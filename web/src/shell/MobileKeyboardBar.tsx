@@ -14,6 +14,7 @@ import { BrulionIcon } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { useAppStore } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
+import { ShellContributionItems } from './ShellContributionItems';
 import { readCurrentViewport } from './useViewport';
 
 const MOBILE_MAX_WIDTH = 768;
@@ -930,6 +931,16 @@ export function MobileKeyboardBar() {
               </div>
             </>
           ) : null}
+
+          <ShellContributionItems
+            slot="mobileBar"
+            pagePath={activePage?.id}
+            onInsertText={(snippet) => {
+              if (activeEditorRef.current) {
+                insertAtCaret(activeEditorRef.current, snippet);
+              }
+            }}
+          />
 
           <span className="mobile-keyboard-bar__sep" aria-hidden="true" />
 

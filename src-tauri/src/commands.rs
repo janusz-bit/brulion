@@ -51,6 +51,7 @@ pub async fn rpc<R: Runtime>(
     };
 
     let method_for_reminders = method.clone();
+    let params_for_automation = params.clone();
     let outcome = tauri::async_runtime::spawn_blocking(move || {
         let state = app_for_work.state::<Mutex<AppBackend>>();
         let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
@@ -93,6 +94,114 @@ pub async fn rpc<R: Runtime>(
             rt.notify_settings_or_vault_changed(vault_changed);
         } else if vault_changed {
             rt.notify_index_changed();
+        }
+    }
+
+    // Dispatch reactive vault automation rules asynchronously without blocking the RPC response.
+    if let Ok(ref res_val) = outcome.result {
+        let maybe_event = match method_for_reminders.as_str() {
+            "page.create" | "page.createUnique" => Some(crate::automation::VaultEventInput {
+                trigger: crate::paths::VaultRuleTriggerKind::NoteCreated,
+                page_path: res_val
+                    .pointer("/page/path")
+                    .or_else(|| res_val.get("path"))
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                page_title: res_val
+                    .pointer("/page/title")
+                    .or_else(|| params_for_automation.get("title"))
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                tag: String::new(),
+                text: params_for_automation
+                    .get("content")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+            }),
+            "page.save" => {
+                let text = params_for_automation
+                    .get("content")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                let page_path = res_val
+                    .pointer("/page/path")
+                    .or_else(|| params_for_automation.get("pageId"))
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                let page_title = res_val
+                    .pointer("/page/title")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                let first_tag = text
+                    .split_whitespace()
+                    .find(|w| w.starts_with('#') && w.len() > 1)
+                    .map(|w| w.trim_start_matches('#').to_owned())
+                    .unwrap_or_default();
+                if !first_tag.is_empty() {
+                    let tag_ev = crate::automation::VaultEventInput {
+                        trigger: crate::paths::VaultRuleTriggerKind::TagAdded,
+                        page_path: page_path.clone(),
+                        page_title: page_title.clone(),
+                        tag: first_tag.clone(),
+                        text: text.to_owned(),
+                    };
+                    let app_tag = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let _ =
+                            crate::automation::dispatch_vault_event_for_app(app_tag, tag_ev).await;
+                    });
+                }
+                Some(crate::automation::VaultEventInput {
+                    trigger: crate::paths::VaultRuleTriggerKind::NoteEdited,
+                    page_path,
+                    page_title,
+                    tag: first_tag,
+                    text: text.to_owned(),
+                })
+            }
+            "tasks.toggle"
+                if params_for_automation
+                    .get("done")
+                    .and_then(serde_json::Value::as_bool)
+                    == Some(true)
+                    || res_val
+                        .pointer("/task/done")
+                        .and_then(serde_json::Value::as_bool)
+                        == Some(true) =>
+            {
+                Some(crate::automation::VaultEventInput {
+                    trigger: crate::paths::VaultRuleTriggerKind::TaskCompleted,
+                    page_path: res_val
+                        .pointer("/task/pagePath")
+                        .or_else(|| params_for_automation.get("pageId"))
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("")
+                        .to_owned(),
+                    page_title: res_val
+                        .pointer("/task/pageTitle")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("")
+                        .to_owned(),
+                    tag: String::new(),
+                    text: res_val
+                        .pointer("/task/text")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("")
+                        .to_owned(),
+                })
+            }
+            _ => None,
+        };
+        if let Some(ev) = maybe_event {
+            let app_ev = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = crate::automation::dispatch_vault_event_for_app(app_ev, ev).await;
+            });
         }
     }
     outcome.result

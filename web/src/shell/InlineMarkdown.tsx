@@ -1,6 +1,9 @@
+import { Lock, Power } from 'lucide-react';
 import type { MouseEvent, ReactNode } from 'react';
 import { BrulionIcon } from '@/components';
+import { useI18n } from '@/i18n/useI18n';
 import { isSafeExternalUrl, isTauriRuntime, openExternalUrl, type SpellMarkDto } from '@/rpc';
+import { useAppStore } from '@/store/appStore';
 import { LinkHoverPreview } from './LinkHoverPreview';
 import { MathRenderer } from './MathRenderer';
 import {
@@ -47,6 +50,190 @@ const IMAGE_EXT_RE = /\.(?:png|jpe?g|gif|webp|svg|bmp|avif|ico)$/i;
 const AUDIO_EXT_RE = /\.(?:mp3|m4a|wav|ogg|opus|flac|webm|3gp)$/i;
 const VIDEO_EXT_RE = /\.(?:mp4|mov|mkv|ogv|m4v)$/i;
 const PDF_EXT_RE = /\.pdf$/i;
+
+const BUILTIN_DIRECTIVE_HEADS = new Set(['embed', 'query', 'renderer', 'cards', 'video']);
+
+function InlineMacroChip({ token }: { token: string }) {
+  const { t } = useI18n();
+  const userMacros = useAppStore((s) => s.userMacros);
+  const extensions = useAppStore((s) => s.extensions);
+  const activePage = useAppStore((s) => s.activePage);
+  const openMacroManager = useAppStore((s) => s.openMacroManager);
+  const openExtMacroDialog = useAppStore((s) => s.openExtMacroDialog);
+
+  const inner = token.slice(2, -2).trim();
+  if (!inner) return <>{token}</>;
+
+  // Extension macro: {{ext:id/name args...}}
+  if (inner.toLowerCase().startsWith('ext:')) {
+    const body = inner.slice(4).trim();
+    const spaceIdx = body.search(/\s/);
+    const spec = spaceIdx >= 0 ? body.slice(0, spaceIdx) : body;
+    const slashIdx = spec.indexOf('/');
+    const extId = slashIdx >= 0 ? spec.slice(0, slashIdx) : spec;
+    const macroName = slashIdx >= 0 ? spec.slice(slashIdx + 1) : 'default';
+    const ext = extensions.find((item) => item.id === extId);
+
+    if (!ext) {
+      return (
+        <button
+          type="button"
+          className="m9b-macro-chip"
+          data-testid="macro-chip"
+          data-state="unknown"
+          data-macro={spec}
+          aria-label={t('extMacroChipUnknownAria', { macro: token })}
+          title={t('extMacroChipUnknownAria', { macro: token })}
+          onClick={(e) => {
+            e.stopPropagation();
+            openExtMacroDialog({
+              reason: 'unknown',
+              subject: token,
+              extensionId: extId,
+            });
+          }}
+        >
+          {token}
+        </button>
+      );
+    }
+
+    if (!ext.enabled) {
+      return (
+        <button
+          type="button"
+          className="m9b-macro-chip"
+          data-testid="macro-chip"
+          data-state="off"
+          data-macro={spec}
+          aria-label={t('extMacroChipOffAria', { macro: token })}
+          title={t('extMacroChipOffAria', { macro: token })}
+          onClick={(e) => {
+            e.stopPropagation();
+            openExtMacroDialog({
+              reason: 'off',
+              subject: token,
+              extensionId: extId,
+              extensionName: ext.name,
+            });
+          }}
+        >
+          <Power size={12} aria-hidden="true" />
+          <span>{t('extMacroChipOff')}</span>
+        </button>
+      );
+    }
+
+    if (!ext.trusted) {
+      return (
+        <button
+          type="button"
+          className="m9b-macro-chip"
+          data-testid="macro-chip"
+          data-state="pending"
+          data-macro={spec}
+          aria-label={t('extMacroChipPendingAria', { macro: token })}
+          title={t('extMacroChipPendingAria', { macro: token })}
+          onClick={(e) => {
+            e.stopPropagation();
+            openExtMacroDialog({
+              reason: 'approve',
+              subject: token,
+              extensionId: extId,
+              extensionName: ext.name,
+            });
+          }}
+        >
+          <Lock size={12} aria-hidden="true" />
+          <span>{t('extMacroChipPending')}</span>
+        </button>
+      );
+    }
+
+    return (
+      <button
+        type="button"
+        className="m9b-macro-chip"
+        data-testid="macro-chip"
+        data-state="resolved"
+        data-macro={spec}
+        title={`${ext.name} · ${macroName}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          openExtMacroDialog({
+            reason: 'approve',
+            subject: token,
+            extensionId: extId,
+            extensionName: ext.name,
+          });
+        }}
+      >
+        {ext.name}: {macroName}
+      </button>
+    );
+  }
+
+  // User macro: {{name arg1 arg2}}
+  const parts = inner.split(/\s+/);
+  const head = parts[0] ?? '';
+  const headLower = head.toLowerCase();
+  if (BUILTIN_DIRECTIVE_HEADS.has(headLower)) {
+    return <>{token}</>;
+  }
+
+  const macro = userMacros.find(
+    (m) => m.trigger.toLowerCase() === headLower || m.name.toLowerCase() === headLower,
+  );
+  if (!macro) {
+    return (
+      <button
+        type="button"
+        className="m9b-macro-chip"
+        data-testid="macro-chip"
+        data-state="unknown"
+        data-macro={head}
+        title={token}
+        onClick={(e) => {
+          e.stopPropagation();
+          openMacroManager({ initialQuery: head });
+        }}
+      >
+        {token}
+      </button>
+    );
+  }
+
+  const args = parts.slice(1);
+  const now = new Date();
+  const dateStr = now.toISOString().slice(0, 10);
+  const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  let expanded = macro.body
+    .replaceAll('{{date}}', dateStr)
+    .replaceAll('{{time}}', timeStr)
+    .replaceAll('{{title}}', activePage?.title ?? '')
+    .replaceAll('{{args}}', args.join(' '));
+  for (let i = 0; i < 5; i += 1) {
+    expanded = expanded.replaceAll(`{{arg${i + 1}}}`, args[i] ?? '');
+  }
+
+  return (
+    <button
+      type="button"
+      className="m9b-macro-chip"
+      data-testid="macro-chip"
+      data-state="resolved"
+      data-macro={macro.trigger}
+      aria-label={t('userMacroChipResolvedAria', { macro: token, text: expanded })}
+      title={t('userMacroChipExpandedFrom', { macro: token })}
+      onClick={(e) => {
+        e.stopPropagation();
+        openMacroManager({ initialMacroId: macro.id });
+      }}
+    >
+      {expanded}
+    </button>
+  );
+}
 
 function handleExternalLinkClick(event: MouseEvent<HTMLAnchorElement>, href: string): void {
   event.stopPropagation();
@@ -428,7 +615,7 @@ function parseInlineNodes(
   if (depth > 5) return [text];
 
   const tokenRegex =
-    /(?:\\[\\`*_{}[\]()#+\-.!~=$<>|]|`[^`\n]+`|\$\$[^$\n]+?\$\$|\$(?!\s)(?:[^$\n\\]|\\.)+?(?<!\s)\$|!\[\[[^\]\n]+\]\]|\[\[[^\]\n]+\]\]|!\[[^\]\n]*\]\([^\s)]+\)|\[(?:\d{1,2}:)?\d{2}:\d{2}\]|\[[^\]\n]+\]\([^\s)]+\)|\[[^\]\n]+\]\[[^\]\n]+\]|\[\^[^\s\]^:]+\](?!:)|\^\[[^\]\n]+\]|<mark(?:\s+[^>\n]*)?>[\s\S]*?<\/mark>|<br\s*\/?>|<(u|sub|sup|kbd|s|del|ins|small)>([^<\n]*?)<\/\1>|https?:\/\/[^\s<>]+|\bwww\.[^\s<>]+|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b|\*\*\*[^\n]+?\*\*\*|___[^\n]+?___|\*\*[^\n]+?\*\*|__[^\n]+?__|==[^=\n]+?==|~~[^\n]+?~~|~[^~\s](?:[^~\n]*?[^~\s])?~|\*[^*\s](?:[^*\n]*?[^*\s])?\*|(?<![\p{L}\p{N}])_[^_\s](?:[^_\n]*?[^_\s])?_(?![\p{L}\p{N}])|(^|[\s([,])(#[\p{L}\p{N}_/-]+))/gu;
+    /(?:\\[\\`*_{}[\]()#+\-.!~=$<>|]|`[^`\n]+`|\$\$[^$\n]+?\$\$|\$(?!\s)(?:[^$\n\\]|\\.)+?(?<!\s)\$|!\[\[[^\]\n]+\]\]|\[\[[^\]\n]+\]\]|\{\{[^}\n]+\}\}|!\[[^\]\n]*\]\([^\s)]+\)|\[(?:\d{1,2}:)?\d{2}:\d{2}\]|\[[^\]\n]+\]\([^\s)]+\)|\[[^\]\n]+\]\[[^\]\n]+\]|\[\^[^\s\]^:]+\](?!:)|\^\[[^\]\n]+\]|<mark(?:\s+[^>\n]*)?>[\s\S]*?<\/mark>|<br\s*\/?>|<(u|sub|sup|kbd|s|del|ins|small)>([^<\n]*?)<\/\1>|https?:\/\/[^\s<>]+|\bwww\.[^\s<>]+|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b|\*\*\*[^\n]+?\*\*\*|___[^\n]+?___|\*\*[^\n]+?\*\*|__[^\n]+?__|==[^=\n]+?==|~~[^\n]+?~~|~[^~\s](?:[^~\n]*?[^~\s])?~|\*[^*\s](?:[^*\n]*?[^*\s])?\*|(?<![\p{L}\p{N}])_[^_\s](?:[^_\n]*?[^_\s])?_(?![\p{L}\p{N}])|(^|[\s([,])(#[\p{L}\p{N}_/-]+))/gu;
 
   const nodes: ReactNode[] = [];
   let lastIndex = 0;
@@ -471,6 +658,8 @@ function parseInlineNodes(
           onOpenLink={ctx.onOpenLink}
         />,
       );
+    } else if (token.startsWith('{{') && token.endsWith('}}') && token.length > 4) {
+      nodes.push(<InlineMacroChip key={key} token={token} />);
     } else if (token.startsWith('![')) {
       const imgMatch = /^!\[([^\]\n]*)\]\(([^\s)]+)\)$/.exec(token);
       if (imgMatch) {

@@ -35,6 +35,7 @@ pub mod paths;
 pub mod platform_desktop;
 pub mod reminders;
 pub mod rpc;
+pub mod services;
 pub mod shell;
 pub mod speech;
 pub mod sync;
@@ -224,12 +225,34 @@ pub fn run() {
             automation::webhook_delete,
             automation::webhook_set_listener,
             automation::webhook_test_trigger,
+            automation::automation_rules_list,
+            automation::automation_rules_save,
+            automation::automation_rules_delete,
+            automation::automation_rules_test_fire,
+            automation::automation_rules_dispatch_event,
+            automation::automation_uri_status,
+            automation::automation_uri_set_policy,
+            automation::automation_uri_key_action,
+            automation::automation_uri_build,
+            automation::automation_uri_preview,
+            automation::automation_uri_execute,
             extensions_vm::ext_vm_list,
             extensions_vm::ext_vm_render_view,
             extensions_vm::ext_vm_dispatch_action,
             extensions_vm::ext_vm_run_command,
             extensions_vm::ext_vm_eval_console,
+            extensions_vm::ext_vm_eval_macro,
+            extensions_vm::ext_vm_answer_question,
             extensions_vm::ext_vm_exercises_search,
+            services::mcp_supervisor_status,
+            services::mcp_supervisor_configure,
+            services::mcp_supervisor_restart,
+            services::mcp_supervisor_clear_log,
+            services::hook_server_status,
+            services::hook_server_configure,
+            services::hook_server_restart,
+            services::hook_server_rotate_token,
+            services::hook_server_clear_log,
             code_mode::code_projects_list,
             code_mode::code_projects_add,
             code_mode::code_projects_remove,
@@ -340,6 +363,7 @@ pub fn run() {
                 integrations::IntegrationsState::with_state_path(state_path.clone());
             let automation_runtime =
                 automation::AutomationRuntime::with_state_path(state_path.clone());
+            let services_runtime = services::ServicesRuntime::with_state_path(state_path.clone());
             let code_mode_runtime = code_mode::CodeModeRuntime::with_state_path(state_path.clone());
             let acp_base_dir = app
                 .path()
@@ -387,7 +411,16 @@ pub fn run() {
                     "cannot auto-start local webhook listener on 127.0.0.1:{webhook_port}: {e}"
                 );
             }
+            automation_runtime.set_background_loop_active(true);
             app.manage(automation_runtime);
+            let (mcp_auto_start, hooks_auto_start) = services_runtime.persisted_enabled_flags();
+            if mcp_auto_start {
+                let _ = services_runtime.apply_mcp(app.handle());
+            }
+            if hooks_auto_start {
+                let _ = services_runtime.apply_hook_server(app.handle(), None);
+            }
+            app.manage(services_runtime);
             app.manage(code_mode_runtime);
             app.manage(acp_runtime);
             app.manage(local_ai::LocalLlamaRuntime::default());
@@ -406,17 +439,29 @@ pub fn run() {
                 });
             }
 
-            // Periodic background sync + scheduled backup loop.
+            // Periodic background sync + scheduled AI conversations + scheduled backup loop.
             let bg_handle = app.handle().clone();
             let _ = std::thread::Builder::new()
                 .name("brulion-bg-sync".to_string())
                 .spawn(move || {
                     use tauri::Emitter;
+                    // Fire `app_start` reactive vault rules once shortly after startup.
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    tauri::async_runtime::block_on(automation::dispatch_vault_event_for_app(
+                        bg_handle.clone(),
+                        automation::VaultEventInput {
+                            trigger: paths::VaultRuleTriggerKind::AppStart,
+                            ..automation::VaultEventInput::default()
+                        },
+                    ));
                     let mut tick: u64 = 0;
                     loop {
                         std::thread::sleep(std::time::Duration::from_secs(30));
                         tick = tick.wrapping_add(1);
                         tauri::async_runtime::block_on(sync::run_scheduled_sync_if_due(
+                            bg_handle.clone(),
+                        ));
+                        tauri::async_runtime::block_on(automation::run_due_schedules_background(
                             bg_handle.clone(),
                         ));
                         if tick.is_multiple_of(2) {

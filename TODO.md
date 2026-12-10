@@ -20,12 +20,12 @@ Audit baseline: pre-PR-#167 C++/Qt/QML state (`1014d8706` / `v0.38.3`) compared 
 `origin/main` (`db65553d6`, `v0.43.0+`, audited 2026-12-09). Delete each item once implemented and
 verified.
 
-**Architectural context (unwired Rust crates):** out of 117 crates in `rust/crates/`, 26 of 32
+**Architectural context (unwired Rust crates):** out of 117 crates in `rust/crates/`, 25 of 32
 `brulion-app-*` crates (all except `brulion-app-shell`, `brulion-app-ui`, `brulion-app-notify`,
-`brulion-app-diag`, `brulion-app-editor`, and `brulion-app-widgets`) and all 10 `atrament-*` crates
+`brulion-app-diag`, `brulion-app-editor`, `brulion-app-widgets`, and `brulion-app-services`) and all 10 `atrament-*` crates
 are not linked by any binary (`src-tauri`, `src-wasm`, `brulion-cli`); 2 core crates are linked by no
-binary (`brulion-codeai`, `brulion-codethreads`); 3 core crates
-are linked only by `brulion-cli` (`brulion-attachments`, `brulion-automation`, `brulion-qsettings`).
+binary (`brulion-codeai`, `brulion-codethreads`); 2 core crates
+are linked only by `brulion-cli` (`brulion-attachments`, `brulion-qsettings`).
 
 #### Priority summary
 
@@ -64,22 +64,6 @@ are linked only by `brulion-cli` (`brulion-attachments`, `brulion-automation`, `
     code threads & snooze (`brulion-codethreads` unwired), project scripts editor, and "Open in IDE".
 * **[Regression / Simplified] Canvas (`CanvasView`)** — add multi-object selection
   (`CanvasSelectionBar`), Undo/Redo, image export, and alignment tools.
-
-#### 5. AI, Agents, Automation, Scripts, Macros, Plugins, Media/Speech, IPC/MCP/ACP
-
-* **[Partial / Backend-only] Reactive vault automations and background schedule loop (`automation.rs`)** —
-  wire `brulion-automation` into `src-tauri` for reactive vault event rules (note create/edit, tag
-  add, task complete, app start) and add a Rust background timer loop calling `schedule_check_due`
-  in `src-tauri/src/lib.rs`.
-* **[Missing] User macros (`ShellMacroDialog`, `{{macro}}`)** — restore macro creation, editing,
-  autocomplete, and expansion in notes (`workspacemacros.cpp`).
-* **[Regression / Simplified] Plugin / Extension UX (`extensions_vm.rs`, `brulion-wasm-plugins`)** —
-  restore interactive extension views & Luau console in WASM, extension permission approval dialog
-  (`ShellExtensionApproval`), interactive extension prompts (`ShellExtensionQuestion`), declarative
-  extension settings panels (`ShellExtensionSettings`), and UI contribution slots (sidebar, editor,
-  mobile bar — `ShellContributionItems`).
-* **[Missing] Built-in MCP supervisor and Chat Hooks server** — restore built-in MCP server
-  supervisor UI (`mcpserversupervisor.cpp`) and Chat Hooks server (`hookserver.cpp`).
 
 #### 7. Platforms and Packaging
 

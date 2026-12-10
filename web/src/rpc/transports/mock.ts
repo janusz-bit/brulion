@@ -1352,6 +1352,115 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
   let mockLayout = createDefaultMockLayout();
   const mockExtSources = new Map<string, string>();
+  const mockExtApprovals = new Map<string, { hash: string; source: string }>();
+  const mockExtSettings = new Map<string, Record<string, unknown>>();
+  let mockQuestionSerial = 1;
+  const mockUserMacros: Array<{
+    id: string;
+    name: string;
+    trigger: string;
+    body: string;
+    description: string;
+    builtIn: boolean;
+    updatedAtMs: number;
+  }> = [
+    {
+      id: 'builtin-today',
+      name: 'Today’s date',
+      trigger: 'today',
+      body: '{{date}}',
+      description: 'Inserts current ISO date (YYYY-MM-DD)',
+      builtIn: true,
+      updatedAtMs: 0,
+    },
+    {
+      id: 'builtin-now',
+      name: 'Date & time',
+      trigger: 'now',
+      body: '{{date}} {{time}}',
+      description: 'Inserts current timestamp',
+      builtIn: true,
+      updatedAtMs: 0,
+    },
+    {
+      id: 'builtin-meeting',
+      name: 'Meeting notes',
+      trigger: 'meeting',
+      body: '## Meeting: {{args}} ({{date}})\n- Attendees: \n- Decisions:\n  - \n- [ ] Follow-up',
+      description: 'Quick meeting section template',
+      builtIn: true,
+      updatedAtMs: 0,
+    },
+    {
+      id: 'builtin-review',
+      name: 'Daily review',
+      trigger: 'daily-review',
+      body: '### Review {{date}}\n- Key win: {{arg1}}\n- Learned: \n- Tomorrow’s priority: ',
+      description: 'Short end-of-day journal reflection',
+      builtIn: true,
+      updatedAtMs: 0,
+    },
+  ];
+  const mockHash = (src: string): string => {
+    let h = 2166136261;
+    for (let i = 0; i < src.length; i += 1) {
+      h ^= src.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return `mock-${(h >>> 0).toString(16).padStart(8, '0')}`;
+  };
+  const mockSettingRowsFor = (extId: string) => {
+    const cid = extId === 'ext-gym' ? 'silownia' : extId === 'ext-habits' ? 'nawyki' : extId === 'ext-flashcards' ? 'fiszki' : extId === 'ext-assistant' ? 'asystent' : extId;
+    const saved = mockExtSettings.get(cid) ?? {};
+    const apply = (rows: Array<{
+      key: string;
+      kind: 'heading' | 'toggle' | 'number' | 'text' | 'choice' | 'button';
+      label: string;
+      description: string;
+      placeholder: string;
+      unit: string;
+      value: unknown;
+      defaultValue: unknown;
+      min?: number;
+      max?: number;
+      step?: number;
+      choices: Array<{ value: string; label: string }>;
+    }>) => rows.map((r) => ({ ...r, value: r.key in saved ? saved[r.key] : r.defaultValue }));
+    if (cid === 'silownia') {
+      return {
+        extensionId: cid,
+        title: 'Gym',
+        rows: apply([
+          { key: 'h-units', kind: 'heading', label: 'Training preferences', description: '', placeholder: '', unit: '', value: null, defaultValue: null, choices: [] },
+          { key: 'weightUnit', kind: 'choice', label: 'Weight unit', description: 'Used for workout sets and personal records.', placeholder: '', unit: '', value: 'kg', defaultValue: 'kg', choices: [{ value: 'kg', label: 'kg' }, { value: 'lb', label: 'lb' }] },
+          { key: 'restSeconds', kind: 'number', label: 'Default rest timer', description: 'Countdown started after logging a set.', placeholder: '', unit: 's', value: 90, defaultValue: 90, min: 15, max: 600, step: 15, choices: [] },
+          { key: 'trackRpe', kind: 'toggle', label: 'Show RPE / RIR column', description: 'Display effort rating next to weight and reps.', placeholder: '', unit: '', value: true, defaultValue: true, choices: [] },
+          { key: 'workoutFolder', kind: 'text', label: 'Workout notes folder', description: 'Relative folder for workout logs.', placeholder: 'Gym', unit: '', value: 'Gym', defaultValue: 'Gym', choices: [] },
+        ]),
+      };
+    }
+    if (cid === 'nawyki') {
+      return {
+        extensionId: cid,
+        title: 'Habits',
+        rows: apply([
+          { key: 'showStreaks', kind: 'toggle', label: 'Highlight active streaks', description: 'Show current streaks on the dashboard.', placeholder: '', unit: '', value: true, defaultValue: true, choices: [] },
+          { key: 'weeklyTarget', kind: 'number', label: 'Default weekly target', description: 'Days per week for new habits.', placeholder: '', unit: 'd/wk', value: 5, defaultValue: 5, min: 1, max: 7, step: 1, choices: [] },
+        ]),
+      };
+    }
+    if (cid === 'fiszki') {
+      return {
+        extensionId: cid,
+        title: 'Flashcards',
+        rows: apply([
+          { key: 'dailyNewLimit', kind: 'number', label: 'New cards per day', description: 'Maximum unseen cards per day.', placeholder: '', unit: 'cards', value: 20, defaultValue: 20, min: 0, max: 200, step: 5, choices: [] },
+          { key: 'targetRetention', kind: 'number', label: 'Target retention', description: 'Desired recall probability.', placeholder: '', unit: '%', value: 90, defaultValue: 90, min: 75, max: 98, step: 1, choices: [] },
+        ]),
+      };
+    }
+    return { extensionId: cid, title: cid, rows: [] };
+  };
   const mockInstalledSemantic = new Set<string>();
   const mockInstalledWhisper = new Set<string>();
   let mockSemanticIndexed = 0;
@@ -9604,6 +9713,323 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               ? `Applied ${added + doneToggled} widget items`
               : '',
           errors: [],
+        } as RpcResult<M>;
+      }
+
+      case 'macros.list': {
+        return { macros: mockUserMacros.map((m) => ({ ...m })) } as RpcResult<M>;
+      }
+
+      case 'macros.save': {
+        const p = params as RpcParams<'macros.save'>;
+        const name = (p.name ?? '').trim();
+        if (!name) throw new Error('Macro name is required');
+        const trigger = ((p.trigger ?? name)
+          .toLowerCase()
+          .replace(/[^a-z0-9_-]+/g, '-')
+          .replace(/^-+|-+$/g, '')) || 'macro';
+        const existingIdx = mockUserMacros.findIndex(
+          (m) => (!m.builtIn && p.id && m.id === p.id) || (!m.builtIn && m.trigger === trigger),
+        );
+        const entry = {
+          id: existingIdx >= 0 ? mockUserMacros[existingIdx]!.id : `macro-${trigger}-${Date.now()}`,
+          name,
+          trigger,
+          body: p.body ?? '',
+          description: (p.description ?? '').trim(),
+          builtIn: false,
+          updatedAtMs: Date.now(),
+        };
+        if (existingIdx >= 0) {
+          mockUserMacros[existingIdx] = entry;
+        } else {
+          mockUserMacros.unshift(entry);
+        }
+        return {
+          macro: { ...entry },
+          macros: mockUserMacros.map((m) => ({ ...m })),
+        } as RpcResult<M>;
+      }
+
+      case 'macros.delete': {
+        const p = params as RpcParams<'macros.delete'>;
+        const idx = mockUserMacros.findIndex((m) => !m.builtIn && (m.id === p.id || m.trigger === p.id));
+        const deleted = idx >= 0;
+        if (deleted) mockUserMacros.splice(idx, 1);
+        return {
+          deleted,
+          id: p.id,
+          macros: mockUserMacros.map((m) => ({ ...m })),
+        } as RpcResult<M>;
+      }
+
+      case 'macros.expand': {
+        const p = params as RpcParams<'macros.expand'>;
+        const raw = (p.source ?? '').trim();
+        const inner = raw.replace(/^\{\{/, '').replace(/\}\}$/, '').trim();
+        const todayIso = new Date().toISOString().slice(0, 10);
+        const timeHm = new Date().toTimeString().slice(0, 5);
+        if (inner.startsWith('ext:')) {
+          const rest = inner.slice(4).trim();
+          const [target, ...argParts] = rest.split(/\s+/);
+          const [extId = '', macroName = ''] = (target ?? '').split('/');
+          const ext = extensions.find((e) => e.id === extId || e.id === `ext-${extId}` || e.name.toLowerCase() === extId.toLowerCase());
+          if (!ext) {
+            return {
+              ok: false,
+              expanded: raw,
+              state: 'unknown',
+              extensionId: extId,
+              extensionTitle: extId,
+              builtIn: false,
+              message: `No extension '${extId}' installed`,
+            } as RpcResult<M>;
+          }
+          if (!ext.enabled) {
+            return {
+              ok: false,
+              expanded: raw,
+              state: 'off',
+              extensionId: ext.id,
+              extensionTitle: ext.name,
+              builtIn: ext.builtIn,
+              message: `Extension '${ext.name}' is off`,
+            } as RpcResult<M>;
+          }
+          const args = argParts.join(' ');
+          return {
+            ok: true,
+            expanded: args ? `${extId}/${macroName}: ${args}` : `${extId}/${macroName} (${todayIso})`,
+            state: 'ok',
+            extensionId: ext.id,
+            extensionTitle: ext.name,
+            builtIn: ext.builtIn,
+          } as RpcResult<M>;
+        }
+        const [head = '', ...restParts] = inner.split(/\s+/);
+        const argsStr = restParts.join(' ');
+        const found = mockUserMacros.find(
+          (m) => m.trigger === head.toLowerCase() || m.name.toLowerCase() === head.toLowerCase(),
+        );
+        if (!found) {
+          return {
+            ok: false,
+            expanded: raw,
+            state: 'unknown',
+            builtIn: false,
+            message: `Unknown macro '${head}'`,
+          } as RpcResult<M>;
+        }
+        const expanded = found.body
+          .replaceAll('{{date}}', todayIso)
+          .replaceAll('{{time}}', timeHm)
+          .replaceAll('{{title}}', p.pageTitle ?? '')
+          .replaceAll('{{args}}', argsStr)
+          .replaceAll('{{arg1}}', restParts[0] ?? '')
+          .replaceAll('{{selection}}', p.selection ?? '');
+        return {
+          ok: true,
+          expanded,
+          state: 'ok',
+          builtIn: found.builtIn,
+        } as RpcResult<M>;
+      }
+
+      case 'extensions.approvalReview': {
+        const p = params as RpcParams<'extensions.approvalReview'>;
+        const ext = extensions.find((e) => e.id === p.id);
+        const src = mockExtSources.get(p.id) ?? `-- ${ext?.name ?? p.id}\npermissions: [read]\nreturn {}\n`;
+        const hash = mockHash(src);
+        const prev = mockExtApprovals.get(p.id);
+        const diffLines = src.split('\n').map((text, idx) => ({
+          kind: prev ? ('context' as const) : ('add' as const),
+          ...(prev ? { oldLine: idx + 1 } : {}),
+          newLine: idx + 1,
+          text,
+        }));
+        return {
+          id: p.id,
+          path: p.path ?? `.brulion/extensions/${p.id}.luau`,
+          title: ext?.name ?? p.id,
+          hash,
+          before: Boolean(prev),
+          builtin: ext?.builtIn && mockExtSources.has(p.id) ? ext.name : '',
+          added: prev ? 0 : diffLines.length,
+          removed: 0,
+          permissions: ['read'],
+          newPermissions: prev ? [] : ['read'],
+          diffLines,
+          approved: prev?.hash === hash || Boolean(ext?.builtIn && !mockExtSources.has(p.id)),
+        } as RpcResult<M>;
+      }
+
+      case 'extensions.approveVersion': {
+        const p = params as RpcParams<'extensions.approveVersion'>;
+        const ext = extensions.find((e) => e.id === p.id);
+        const src = mockExtSources.get(p.id) ?? `-- ${ext?.name ?? p.id}\npermissions: [read]\nreturn {}\n`;
+        const liveHash = mockHash(src);
+        if (p.expectedHash && p.expectedHash !== liveHash) {
+          return {
+            outcome: 'changed',
+            hash: liveHash,
+            state: 'approval',
+            message: 'Code changed while reading.',
+          } as RpcResult<M>;
+        }
+        mockExtApprovals.set(p.id, { hash: liveHash, source: src });
+        return {
+          outcome: 'ok',
+          hash: liveHash,
+          state: 'running',
+          message: `Approved ${ext?.name ?? p.id}`,
+        } as RpcResult<M>;
+      }
+
+      case 'extensions.getSettings': {
+        const p = params as RpcParams<'extensions.getSettings'>;
+        return mockSettingRowsFor(p.extensionId) as RpcResult<M>;
+      }
+
+      case 'extensions.setSetting': {
+        const p = params as RpcParams<'extensions.setSetting'>;
+        const cid = p.extensionId === 'ext-gym' ? 'silownia' : p.extensionId === 'ext-habits' ? 'nawyki' : p.extensionId === 'ext-flashcards' ? 'fiszki' : p.extensionId;
+        const prev = mockExtSettings.get(cid) ?? {};
+        mockExtSettings.set(cid, { ...prev, [p.key]: p.value });
+        return mockSettingRowsFor(cid) as RpcResult<M>;
+      }
+
+      case 'extensions.resetSettings': {
+        const p = params as RpcParams<'extensions.resetSettings'>;
+        const cid = p.extensionId === 'ext-gym' ? 'silownia' : p.extensionId === 'ext-habits' ? 'nawyki' : p.extensionId === 'ext-flashcards' ? 'fiszki' : p.extensionId;
+        mockExtSettings.delete(cid);
+        return mockSettingRowsFor(cid) as RpcResult<M>;
+      }
+
+      case 'extensions.contributions': {
+        const p = params as RpcParams<'extensions.contributions'>;
+        const all = [
+          { extension: 'silownia', extensionTitle: 'Gym', id: 'quick-log-set', slot: 'sidebar' as const, label: 'Log workout set', icon: 'dumbbell', title: 'Gym' },
+          { extension: 'silownia', extensionTitle: 'Gym', id: 'insert-workout-set', slot: 'mobileBar' as const, label: 'Set', icon: 'dumbbell', title: 'Gym' },
+          { extension: 'nawyki', extensionTitle: 'Habits', id: 'quick-checkin', slot: 'pageMenu' as const, label: 'Check in habit', icon: 'flame', title: 'Habits' },
+          { extension: 'fiszki', extensionTitle: 'Flashcards', id: 'make-flashcard', slot: 'blockMenu' as const, label: 'Make flashcard', icon: 'layers', title: 'Flashcards' },
+          { extension: 'fiszki', extensionTitle: 'Flashcards', id: 'insert-cloze', slot: 'mobileBar' as const, label: 'Cloze', icon: 'layers', title: 'Flashcards' },
+          { extension: 'asystent', extensionTitle: 'Assistant', id: 'summarize-page', slot: 'pageMenu' as const, label: 'Summarize page', icon: 'sparkles', title: 'Assistant' },
+        ];
+        const items = p.slot ? all.filter((i) => i.slot === p.slot) : all;
+        return { revision: mockQuestionSerial, items } as RpcResult<M>;
+      }
+
+      case 'extensions.activateContribution': {
+        const p = params as RpcParams<'extensions.activateContribution'>;
+        mockQuestionSerial += 1;
+        if (p.id === 'quick-log-set') {
+          return {
+            ok: true,
+            message: 'Opened workout set form',
+            question: {
+              serial: mockQuestionSerial,
+              extensionId: 'silownia',
+              extensionTitle: 'Gym',
+              kind: 'form',
+              title: 'Log workout set',
+              details: '',
+              placeholder: '',
+              options: [],
+              fields: [
+                { key: 'exercise', kind: 'text', label: 'Exercise', placeholder: 'Squat', unit: '', textValue: '', numberValue: 0, step: 1 },
+                { key: 'weight', kind: 'number', label: 'Weight', placeholder: '', unit: 'kg', textValue: '', numberValue: 60, step: 2.5, min: 0, max: 500 },
+                { key: 'reps', kind: 'number', label: 'Reps', placeholder: '', unit: '×', textValue: '', numberValue: 8, step: 1, min: 1, max: 100 },
+              ],
+            },
+          } as RpcResult<M>;
+        }
+        if (p.id === 'quick-checkin') {
+          return {
+            ok: true,
+            message: 'Choose habit',
+            question: {
+              serial: mockQuestionSerial,
+              extensionId: 'nawyki',
+              extensionTitle: 'Habits',
+              kind: 'choose',
+              title: 'Choose a habit to check in',
+              details: p.pagePath ?? '',
+              placeholder: '',
+              options: ['Water / Hydration', 'Reading 20 min', 'Walk 8000 steps'],
+              fields: [],
+            },
+          } as RpcResult<M>;
+        }
+        if (p.id === 'make-flashcard') {
+          return {
+            ok: true,
+            message: 'Ask flashcard prompt',
+            question: {
+              serial: mockQuestionSerial,
+              extensionId: 'fiszki',
+              extensionTitle: 'Flashcards',
+              kind: 'ask',
+              title: 'Front of flashcard',
+              details: p.pagePath ?? '',
+              placeholder: 'Question :: Answer',
+              options: [],
+              fields: [],
+            },
+          } as RpcResult<M>;
+        }
+        if (p.id === 'insert-cloze') {
+          return { ok: true, message: 'Inserted cloze', insertText: '==cloze==' } as RpcResult<M>;
+        }
+        if (p.id === 'insert-workout-set') {
+          return { ok: true, message: 'Inserted set', insertText: '60 kg × 8' } as RpcResult<M>;
+        }
+        return { ok: true, message: `Activated ${p.extension}/${p.id}` } as RpcResult<M>;
+      }
+
+      case 'extensions.answerQuestion': {
+        const p = params as RpcParams<'extensions.answerQuestion'>;
+        return {
+          ok: true,
+          message: p.cancelled ? 'Cancelled' : p.choice ? `Selected ${p.choice}` : p.text ? `Saved: ${p.text}` : 'Submitted',
+        } as RpcResult<M>;
+      }
+
+      case 'extensions.sandboxRenderView': {
+        const p = params as RpcParams<'extensions.sandboxRenderView'>;
+        return {
+          ok: true,
+          extensionId: p.extensionId,
+          viewId: p.viewId ?? 'main',
+          title: p.extensionId,
+          runtime: 'wasm-sandbox',
+          root: {
+            kind: 'stack',
+            gap: 12,
+            children: [
+              { kind: 'heading', level: 2, text: `Sandbox: ${p.extensionId}` },
+              { kind: 'stats', items: [{ label: 'Pages', value: String(pages.size), tone: 'accent' }] },
+              { kind: 'button', label: 'Refresh', action: 'refresh', primary: true },
+            ],
+          },
+          logs: [`sandbox render ${p.extensionId}`],
+          durationMs: 1,
+        } as RpcResult<M>;
+      }
+
+      case 'extensions.sandboxEvalConsole': {
+        const p = params as RpcParams<'extensions.sandboxEvalConsole'>;
+        const code = (p.code ?? '').trim();
+        const out = code.includes('#brulion.pages()')
+          ? String(pages.size)
+          : code.includes('brulion.today()')
+            ? new Date().toISOString().slice(0, 10)
+            : code;
+        return {
+          ok: true,
+          output: out,
+          logs: code.includes('print(') ? [out] : [],
+          durationMs: 1,
+          mutatedPaths: [],
         } as RpcResult<M>;
       }
 

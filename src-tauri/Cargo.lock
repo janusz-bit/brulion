@@ -386,8 +386,10 @@ dependencies = [
  "brulion-aireport",
  "brulion-app-diag",
  "brulion-app-notify",
+ "brulion-app-services",
  "brulion-app-shell",
  "brulion-appupdate",
+ "brulion-automation",
  "brulion-caldav",
  "brulion-clipper",
  "brulion-cloudimport",
@@ -600,6 +602,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-app-services"
+version = "0.43.0"
+dependencies = [
+ "brulion-acp",
+ "brulion-automation",
+ "brulion-canvas",
+ "brulion-dates",
+ "brulion-extensions",
+ "brulion-host",
+ "brulion-markdown",
+ "brulion-notebook",
+ "brulion-periodic",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-tailscale",
+ "brulion-tr",
+ "brulion-util",
+ "brulion-vault",
+ "brulion-webhook",
+ "getrandom 0.3.4",
+ "jiff 1.1.0",
+ "log",
+ "unicode-properties",
+]
+
+[[package]]
 name = "brulion-app-shell"
 version = "0.43.0"
 dependencies = [
@@ -697,6 +726,23 @@ name = "brulion-appupdate"
 version = "0.43.0"
 dependencies = [
  "brulion-qtjson",
+]
+
+[[package]]
+name = "brulion-automation"
+version = "0.43.0"
+dependencies = [
+ "brulion-dates",
+ "brulion-index",
+ "brulion-markdown",
+ "brulion-notebook",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-text",
+ "brulion-util",
+ "brulion-vault",
+ "regex",
+ "unicode-properties",
 ]
 
 [[package]]

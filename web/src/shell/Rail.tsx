@@ -4,6 +4,7 @@ import { BrulionIcon } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { DestinationKind } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { ShellContributionItems } from './ShellContributionItems';
 
 export interface RailProps {
   tablet?: boolean;
@@ -192,6 +193,7 @@ export function Rail({ tablet = false }: RailProps) {
           <div className="shell-rail__group">{filterRailGroup(libraryGroup).map(renderEntry)}</div>
           <div className="shell-rail__divider" />
           <div className="shell-rail__group">{filterRailGroup(workspaceGroup).map(renderEntry)}</div>
+          <ShellContributionItems slot="sidebar" collapsed={!effectiveHovered && !tablet} />
         </div>
 
         <div className="shell-rail__group shell-rail__footer">

@@ -262,6 +262,7 @@ export function BlockOutliner({
   const addSpellWord = useAppStore((s) => s.addSpellWord);
   const ignoreSpellWord = useAppStore((s) => s.ignoreSpellWord);
   const openWritingDialog = useAppStore((s) => s.openWritingDialog);
+  const userMacros = useAppStore((s) => s.userMacros);
 
   const [zoomBlockId, setZoomBlockId] = useState<string | null>(null);
   const [focusedBlockId, setFocusedBlockId] = useState<string | null>(null);
@@ -1677,8 +1678,9 @@ export function BlockOutliner({
       todayDate,
       t,
       activePageId: pageId,
+      userMacros,
     });
-  }, [appendActiveTrigger, allPages, tags, extensions, todayDate, t, pageId]);
+  }, [appendActiveTrigger, allPages, tags, extensions, todayDate, t, pageId, userMacros]);
 
   useEffect(() => {
     setAppendAcIndex(0);

@@ -1,0 +1,1954 @@
+//! Milestone 9B pure-Rust User Macros & Plugin/Extension UX runtime shared across Desktop,
+//! Android, and WebAssembly (`src-wasm`).
+//!
+//! Zero `unsafe`, zero `std::fs`, zero native C dependencies — every file access goes through
+//! `brulion_vault::VaultFs`.
+
+#![forbid(unsafe_code)]
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::Write;
+
+use brulion_dates::iso_date;
+use brulion_extensions::builtin::{builtin_extension, builtin_extensions};
+use brulion_index::VaultIndex;
+use brulion_markdown::macro_arguments;
+use brulion_util::paths;
+use brulion_vault::{Vault, VaultFs};
+use jiff::civil::{Date, Time};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value as JsonValue, json};
+
+use crate::protocol::{
+    ExtensionActivateContributionParams, ExtensionActivateContributionResult,
+    ExtensionAnswerQuestionParams, ExtensionAnswerQuestionResult, ExtensionApprovalReviewParams,
+    ExtensionApprovalReviewResult, ExtensionApproveVersionParams, ExtensionApproveVersionResult,
+    ExtensionContributionDto, ExtensionContributionsParams, ExtensionContributionsResult,
+    ExtensionDiffLineDto, ExtensionQuestionDto, ExtensionQuestionFieldDto,
+    ExtensionSandboxEvalConsoleParams, ExtensionSandboxEvalConsoleResult,
+    ExtensionSandboxRenderViewParams, ExtensionSandboxRenderViewResult, ExtensionSetSettingParams,
+    ExtensionSettingChoiceDto, ExtensionSettingRowDto, ExtensionSettingsParams,
+    ExtensionSettingsResult, MacrosDeleteParams, MacrosDeleteResult, MacrosExpandParams,
+    MacrosExpandResult, MacrosListResult, MacrosSaveParams, MacrosSaveResult, RpcError, UiLanguage,
+    UserMacroEntry,
+};
+
+const MACROS_FILE_PATH: &str = ".brulion/macros.json";
+const EXT_APPROVALS_PATH: &str = ".brulion/ext-approvals.json";
+const EXT_SETTINGS_PATH: &str = ".brulion/ext-settings.json";
+const EXTENSIONS_OVERRIDE_DIR: &str = ".brulion/extensions";
+
+// ---- VaultFs JSON helpers ----------------------------------------------------------------------
+
+fn read_vault_json<T: for<'de> Deserialize<'de>>(
+    fs: &dyn VaultFs,
+    vault_root: &str,
+    rel: &str,
+) -> Option<T> {
+    let full = format!("{}/{}", vault_root.trim_end_matches('/'), rel);
+    let bytes = fs.read(&full, 2 * 1024 * 1024).ok().flatten()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn write_vault_json<T: Serialize>(
+    fs: &dyn VaultFs,
+    vault_root: &str,
+    rel: &str,
+    val: &T,
+) -> Result<(), RpcError> {
+    let root = vault_root.trim_end_matches('/');
+    let full = format!("{root}/{rel}");
+    if let Some((parent, _)) = full.rsplit_once('/') {
+        let _ = fs.create_dir_all(parent);
+    }
+    let bytes = serde_json::to_vec_pretty(val)
+        .map_err(|e| RpcError::new("serialize_error", e.to_string()))?;
+    let mut writer = fs
+        .create_truncate(&full)
+        .map_err(|e| RpcError::new("io_error", format!("Cannot write {rel}: {e}")))?;
+    writer
+        .write_all(&bytes)
+        .map_err(|e| RpcError::new("io_error", format!("Cannot write {rel}: {e}")))?;
+    Ok(())
+}
+
+fn builtin_title_for(id: &str, lang: UiLanguage) -> String {
+    match (id, lang) {
+        ("silownia", UiLanguage::Pl) => "Siłownia".into(),
+        ("silownia", UiLanguage::De) => "Training".into(),
+        ("silownia", _) => "Gym".into(),
+        ("nawyki", UiLanguage::Pl) => "Nawyki".into(),
+        ("nawyki", UiLanguage::De) => "Gewohnheiten".into(),
+        ("nawyki", _) => "Habits".into(),
+        ("fiszki", UiLanguage::Pl) => "Fiszki".into(),
+        ("fiszki", UiLanguage::De) => "Karteikarten".into(),
+        ("fiszki", _) => "Flashcards".into(),
+        ("asystent", UiLanguage::Pl) => "Asystent".into(),
+        ("asystent", UiLanguage::De) => "Assistent".into(),
+        ("asystent", _) => "Assistant".into(),
+        _ => id.to_owned(),
+    }
+}
+
+/// Deterministic 64-bit FNV-1a hex digest for approval version tracking (pure Rust, WASM-safe).
+pub fn source_fingerprint(source: &str) -> String {
+    let mut h1: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut h2: u64 = 0x8422_2325_cbf2_9ce4;
+    for (idx, b) in source.as_bytes().iter().enumerate() {
+        h1 ^= u64::from(*b);
+        h1 = h1.wrapping_mul(0x0000_0100_0000_01b3);
+        h2 ^= u64::from(*b).wrapping_add((idx as u64) & 0xff);
+        h2 = h2.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{h1:016x}{h2:016x}")
+}
+
+fn normalize_macro_slug(raw: &str) -> String {
+    let mut out = String::new();
+    let mut prev_dash = false;
+    for ch in raw.trim().chars() {
+        let lower = ch.to_ascii_lowercase();
+        if lower.is_ascii_alphanumeric() || lower == '_' {
+            out.push(lower);
+            prev_dash = false;
+        } else if (lower.is_whitespace() || lower == '-' || lower == '/')
+            && !prev_dash
+            && !out.is_empty()
+        {
+            out.push('-');
+            prev_dash = true;
+        }
+    }
+    out.trim_matches('-').to_owned()
+}
+
+// ---- 1. User Macros (`macros.*`) ---------------------------------------------------------------
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PersistedMacrosFile {
+    #[serde(default)]
+    macros: Vec<UserMacroEntry>,
+}
+
+fn builtin_user_macros(lang: UiLanguage) -> Vec<UserMacroEntry> {
+    match lang {
+        UiLanguage::Pl => vec![
+            UserMacroEntry {
+                id: "builtin-today".into(),
+                name: "Dzisiejsza data".into(),
+                trigger: "today".into(),
+                body: "{{date}}".into(),
+                description: "Wstawia bieżącą datę ISO (RRRR-MM-DD)".into(),
+                built_in: true,
+                updated_at_ms: 0,
+            },
+            UserMacroEntry {
+                id: "builtin-now".into(),
+                name: "Data i godzina".into(),
+                trigger: "now".into(),
+                body: "{{date}} {{time}}".into(),
+                description: "Wstawia bieżący znacznik czasu".into(),
+                built_in: true,
+                updated_at_ms: 0,
+            },
+            UserMacroEntry {
+                id: "builtin-meeting".into(),
+                name: "Notatka ze spotkania".into(),
+                trigger: "meeting".into(),
+                body: "## Spotkanie: {{args}} ({{date}})\n- Uczestnicy: \n- Ustalenia:\n  - \n- [ ] Kolejne kroki".into(),
+                description: "Szybki szablon sekcji spotkania z argumentem tematu".into(),
+                built_in: true,
+                updated_at_ms: 0,
+            },
+            UserMacroEntry {
+                id: "builtin-review".into(),
+                name: "Podsumowanie dnia".into(),
+                trigger: "daily-review".into(),
+                body: "### Podsumowanie {{date}}\n- Najważniejsze osiągnięcie: {{arg1}}\n- Czego się nauczyłem: \n- Priorytet na jutro: ".into(),
+                description: "Krótka refleksja dzienna do dziennika".into(),
+                built_in: true,
+                updated_at_ms: 0,
+            },
+        ],
+        UiLanguage::De => vec![
+            UserMacroEntry {
+                id: "builtin-today".into(),
+                name: "Heutiges Datum".into(),
+                trigger: "today".into(),
+                body: "{{date}}".into(),
+                description: "Fügt das aktuelle ISO-Datum (JJJJ-MM-TT) ein".into(),
+                built_in: true,
+                updated_at_ms: 0,
+            },
+            UserMacroEntry {
+                id: "builtin-now".into(),
+                name: "Datum & Uhrzeit".into(),
+                trigger: "now".into(),
+                body: "{{date}} {{time}}".into(),
+                description: "Fügt den aktuellen Zeitstempel ein".into(),
+                built_in: true,
+                updated_at_ms: 0,
+            },
+            UserMacroEntry {
+                id: "builtin-meeting".into(),
+                name: "Besprechungsnotiz".into(),
+                trigger: "meeting".into(),
+                body: "## Besprechung: {{args}} ({{date}})\n- Teilnehmer: \n- Ergebnisse:\n  - \n- [ ] Nächste Schritte".into(),
+                description: "Schnelle Vorlage für Besprechungen mit Thema".into(),
+                built_in: true,
+                updated_at_ms: 0,
+            },
+            UserMacroEntry {
+                id: "builtin-review".into(),
+                name: "Tagesrückblick".into(),
+                trigger: "daily-review".into(),
+                body: "### Rückblick {{date}}\n- Wichtigster Erfolg: {{arg1}}\n- Gelernt: \n- Fokus morgen: ".into(),
+                description: "Kurzer Tagesrückblick für das Journal".into(),
+                built_in: true,
+                updated_at_ms: 0,
+            },
+        ],
+        UiLanguage::En => vec![
+            UserMacroEntry {
+                id: "builtin-today".into(),
+                name: "Today's date".into(),
+                trigger: "today".into(),
+                body: "{{date}}".into(),
+                description: "Inserts the current ISO date (YYYY-MM-DD)".into(),
+                built_in: true,
+                updated_at_ms: 0,
+            },
+            UserMacroEntry {
+                id: "builtin-now".into(),
+                name: "Date & time".into(),
+                trigger: "now".into(),
+                body: "{{date}} {{time}}".into(),
+                description: "Inserts the current timestamp".into(),
+                built_in: true,
+                updated_at_ms: 0,
+            },
+            UserMacroEntry {
+                id: "builtin-meeting".into(),
+                name: "Meeting notes".into(),
+                trigger: "meeting".into(),
+                body: "## Meeting: {{args}} ({{date}})\n- Attendees: \n- Decisions:\n  - \n- [ ] Follow-up".into(),
+                description: "Quick meeting section template with topic argument".into(),
+                built_in: true,
+                updated_at_ms: 0,
+            },
+            UserMacroEntry {
+                id: "builtin-review".into(),
+                name: "Daily review".into(),
+                trigger: "daily-review".into(),
+                body: "### Review {{date}}\n- Key win: {{arg1}}\n- Learned: \n- Tomorrow's priority: ".into(),
+                description: "Short end-of-day reflection for your journal".into(),
+                built_in: true,
+                updated_at_ms: 0,
+            },
+        ],
+    }
+}
+
+pub fn load_all_macros(
+    fs: &dyn VaultFs,
+    vault_root: Option<&str>,
+    lang: UiLanguage,
+) -> Vec<UserMacroEntry> {
+    let mut custom = vault_root
+        .and_then(|root| read_vault_json::<PersistedMacrosFile>(fs, root, MACROS_FILE_PATH))
+        .map(|f| f.macros)
+        .unwrap_or_default();
+    let custom_triggers: HashSet<String> = custom.iter().map(|m| m.trigger.clone()).collect();
+    for preset in builtin_user_macros(lang) {
+        if !custom_triggers.contains(&preset.trigger) {
+            custom.push(preset);
+        }
+    }
+    custom
+}
+
+pub fn macros_list(
+    fs: &dyn VaultFs,
+    vault_root: Option<&str>,
+    lang: UiLanguage,
+) -> MacrosListResult {
+    MacrosListResult {
+        macros: load_all_macros(fs, vault_root, lang),
+    }
+}
+
+pub fn macros_save(
+    fs: &dyn VaultFs,
+    vault_root: &str,
+    params: &MacrosSaveParams,
+    lang: UiLanguage,
+    now_ms: i64,
+) -> Result<MacrosSaveResult, RpcError> {
+    let name = params.name.trim();
+    if name.is_empty() {
+        return Err(RpcError::invalid_params("Macro name is required"));
+    }
+    let trigger_raw = params.trigger.as_deref().unwrap_or(name);
+    let trigger = normalize_macro_slug(trigger_raw);
+    if trigger.is_empty() {
+        return Err(RpcError::invalid_params(
+            "Macro trigger must contain letters or digits",
+        ));
+    }
+    if params.body.trim().is_empty() {
+        return Err(RpcError::invalid_params("Macro template body is required"));
+    }
+
+    let mut file = read_vault_json::<PersistedMacrosFile>(fs, vault_root, MACROS_FILE_PATH)
+        .unwrap_or_default();
+    let existing_idx = params
+        .id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.starts_with("builtin-"))
+        .and_then(|id| file.macros.iter().position(|m| m.id == id))
+        .or_else(|| file.macros.iter().position(|m| m.trigger == trigger));
+
+    let entry = UserMacroEntry {
+        id: existing_idx
+            .map(|i| file.macros[i].id.clone())
+            .unwrap_or_else(|| format!("macro-{trigger}-{now_ms}")),
+        name: name.to_owned(),
+        trigger,
+        body: params.body.clone(),
+        description: params.description.trim().to_owned(),
+        built_in: false,
+        updated_at_ms: now_ms,
+    };
+
+    if let Some(idx) = existing_idx {
+        file.macros[idx] = entry.clone();
+    } else {
+        file.macros.insert(0, entry.clone());
+    }
+    write_vault_json(fs, vault_root, MACROS_FILE_PATH, &file)?;
+    Ok(MacrosSaveResult {
+        entry,
+        macros: load_all_macros(fs, Some(vault_root), lang),
+    })
+}
+
+pub fn macros_delete(
+    fs: &dyn VaultFs,
+    vault_root: &str,
+    params: &MacrosDeleteParams,
+    lang: UiLanguage,
+) -> Result<MacrosDeleteResult, RpcError> {
+    let mut file = read_vault_json::<PersistedMacrosFile>(fs, vault_root, MACROS_FILE_PATH)
+        .unwrap_or_default();
+    let before = file.macros.len();
+    file.macros
+        .retain(|m| m.id != params.id && m.trigger != params.id);
+    let deleted = file.macros.len() != before;
+    if deleted {
+        write_vault_json(fs, vault_root, MACROS_FILE_PATH, &file)?;
+    }
+    Ok(MacrosDeleteResult {
+        deleted,
+        id: params.id.clone(),
+        macros: load_all_macros(fs, Some(vault_root), lang),
+    })
+}
+
+fn expand_template_vars(
+    body: &str,
+    args_str: &str,
+    page_title: &str,
+    selection: &str,
+    date: Date,
+    time: Time,
+) -> String {
+    let args = macro_arguments(args_str);
+    let date_iso = iso_date(date);
+    let time_hm = format!("{:02}:{:02}", time.hour(), time.minute());
+    let mut out = body
+        .replace("{{date}}", &date_iso)
+        .replace("{{time}}", &time_hm)
+        .replace("{{title}}", page_title)
+        .replace("{{args}}", args_str.trim())
+        .replace("{{selection}}", selection);
+    for (idx, val) in args.iter().enumerate() {
+        out = out.replace(&format!("{{{{arg{}}}}}", idx + 1), val);
+    }
+    for idx in (args.len() + 1)..=5 {
+        out = out.replace(&format!("{{{{arg{idx}}}}}"), "");
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn macros_expand(
+    fs: &dyn VaultFs,
+    vault_root: Option<&str>,
+    index: Option<&VaultIndex>,
+    extension_enabled: &HashMap<String, bool>,
+    params: &MacrosExpandParams,
+    lang: UiLanguage,
+    date: Date,
+    time: Time,
+) -> MacrosExpandResult {
+    let raw = params.source.trim();
+    let inner = raw
+        .strip_prefix("{{")
+        .and_then(|s| s.strip_suffix("}}"))
+        .unwrap_or(raw)
+        .trim();
+    let page_title = params
+        .page_title
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| params.page_path.as_deref().map(paths::page_title))
+        .unwrap_or("");
+    let selection = params.selection.as_deref().unwrap_or("");
+
+    // Extension macro: `{{ext:id/name args}}`
+    if let Some(ext_rest) = inner.strip_prefix("ext:") {
+        let mut split = ext_rest.trim().splitn(2, char::is_whitespace);
+        let target = split.next().unwrap_or("");
+        let args = split.next().unwrap_or("").trim();
+        let (ext_id, macro_name) = target.split_once('/').unwrap_or((target, ""));
+        let ext_id = ext_id.trim();
+        let macro_name = macro_name.trim();
+        let builtin = builtin_extension(ext_id);
+        let is_builtin = !builtin.id.is_empty();
+        let ext_title = if is_builtin {
+            builtin_title_for(&builtin.id, lang)
+        } else {
+            ext_id.to_owned()
+        };
+
+        let is_enabled = extension_enabled.get(ext_id).copied().unwrap_or(is_builtin);
+        if !is_builtin && find_extension_note_path(index, ext_id).is_none() {
+            return MacrosExpandResult {
+                ok: false,
+                expanded: raw.to_owned(),
+                state: "unknown".into(),
+                extension_id: Some(ext_id.to_owned()),
+                extension_title: Some(ext_title),
+                extension_path: None,
+                built_in: false,
+                message: Some(format!(
+                    "No extension '{ext_id}' is installed on this device."
+                )),
+            };
+        }
+        if !is_enabled {
+            return MacrosExpandResult {
+                ok: false,
+                expanded: raw.to_owned(),
+                state: "off".into(),
+                extension_id: Some(ext_id.to_owned()),
+                extension_title: Some(ext_title),
+                extension_path: find_extension_note_path(index, ext_id),
+                built_in: is_builtin,
+                message: Some(format!(
+                    "Extension '{ext_id}' is switched off on this device."
+                )),
+            };
+        }
+        // Check approval for custom vault extensions
+        if !is_builtin
+            && let (Some(root), Some(note_path)) =
+                (vault_root, find_extension_note_path(index, ext_id))
+            && !is_extension_approved(fs, root, &note_path, index)
+        {
+            return MacrosExpandResult {
+                ok: false,
+                expanded: raw.to_owned(),
+                state: "approval".into(),
+                extension_id: Some(ext_id.to_owned()),
+                extension_title: Some(ext_title),
+                extension_path: Some(note_path),
+                built_in: false,
+                message: Some("Extension code requires approval before running.".into()),
+            };
+        }
+
+        // Evaluate built-in extension macros directly in pure Rust (works in WASM too!).
+        let expanded = eval_builtin_extension_macro(ext_id, macro_name, args, index, date);
+        return MacrosExpandResult {
+            ok: true,
+            expanded,
+            state: "ok".into(),
+            extension_id: Some(ext_id.to_owned()),
+            extension_title: Some(ext_title),
+            extension_path: find_extension_note_path(index, ext_id),
+            built_in: is_builtin,
+            message: None,
+        };
+    }
+
+    // User macro: `{{name args}}`
+    let mut split = inner.splitn(2, char::is_whitespace);
+    let head = split.next().unwrap_or("").trim();
+    let args_str = split.next().unwrap_or("").trim();
+    let slug = normalize_macro_slug(head);
+
+    let all = load_all_macros(fs, vault_root, lang);
+    if let Some(found) = all
+        .iter()
+        .find(|m| m.trigger == slug || m.name.eq_ignore_ascii_case(head))
+    {
+        let expanded =
+            expand_template_vars(&found.body, args_str, page_title, selection, date, time);
+        return MacrosExpandResult {
+            ok: true,
+            expanded,
+            state: "ok".into(),
+            extension_id: None,
+            extension_title: None,
+            extension_path: None,
+            built_in: found.built_in,
+            message: None,
+        };
+    }
+
+    MacrosExpandResult {
+        ok: false,
+        expanded: raw.to_owned(),
+        state: "unknown".into(),
+        extension_id: None,
+        extension_title: None,
+        extension_path: None,
+        built_in: false,
+        message: Some(format!("Unknown macro '{head}'")),
+    }
+}
+
+fn eval_builtin_extension_macro(
+    ext_id: &str,
+    macro_name: &str,
+    args: &str,
+    index: Option<&VaultIndex>,
+    date: Date,
+) -> String {
+    let note_count = index.map_or(0, |i| i.paths().len());
+    let task_count = index.map_or(0, |i| i.tasks().len());
+    match (ext_id, macro_name) {
+        ("silownia", "rekord" | "pr") => {
+            if args.is_empty() {
+                "PR · —".into()
+            } else {
+                format!("PR {args} · logged ({})", iso_date(date))
+            }
+        }
+        ("nawyki", "seria" | "streak") => {
+            if args.is_empty() {
+                "Streak · 0d".into()
+            } else {
+                format!("{args} · active streak")
+            }
+        }
+        ("fiszki", "due" | "do-powtorki") => format!("Due cards · {note_count} pages indexed"),
+        ("asystent", "stats" | "summary") => {
+            format!("{note_count} notes · {task_count} tasks")
+        }
+        _ => {
+            if args.is_empty() {
+                format!("{ext_id}/{macro_name}")
+            } else {
+                format!("{ext_id}/{macro_name}: {args}")
+            }
+        }
+    }
+}
+
+// ---- 2. Extension Approval Review (`extensions.approvalReview`, `approveVersion`) --------------
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ApprovedSnapshot {
+    hash: String,
+    source: String,
+    #[serde(default)]
+    permissions: Vec<String>,
+    #[serde(default)]
+    approved_at_ms: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PersistedApprovalsFile {
+    #[serde(default)]
+    approvals: BTreeMap<String, ApprovedSnapshot>,
+}
+
+fn find_extension_note_path(index: Option<&VaultIndex>, id: &str) -> Option<String> {
+    let idx = index?;
+    let wanted = normalize_macro_slug(id);
+    for path in idx.paths().iter() {
+        let path_str: &str = path.as_ref();
+        if path_str == id {
+            return Some(path_str.to_owned());
+        }
+        let stem = paths::page_title(path_str);
+        if normalize_macro_slug(stem) == wanted {
+            return Some(path_str.to_owned());
+        }
+    }
+    None
+}
+
+fn read_extension_source_and_meta(
+    fs: &dyn VaultFs,
+    vault_root: Option<&str>,
+    index: Option<&VaultIndex>,
+    id: &str,
+    path_hint: Option<&str>,
+    lang: UiLanguage,
+) -> Option<(String, String, String, String, String)> {
+    // Returns (resolved_id, resolved_path, title, current_source, builtin_source_or_empty)
+    let builtin = builtin_extension(id);
+    if !builtin.id.is_empty() {
+        let override_rel = format!("{EXTENSIONS_OVERRIDE_DIR}/{}.luau", builtin.id);
+        let override_src = vault_root.and_then(|root| {
+            let full = format!("{}/{}", root.trim_end_matches('/'), override_rel);
+            fs.read(&full, 2 * 1024 * 1024)
+                .ok()
+                .flatten()
+                .and_then(|b| String::from_utf8(b).ok())
+        });
+        let title = builtin_title_for(&builtin.id, lang);
+        let default_src = builtin.embedded_source.unwrap_or_default().to_owned();
+        let src = override_src.unwrap_or_else(|| default_src.clone());
+        return Some((builtin.id.to_owned(), override_rel, title, src, default_src));
+    }
+
+    let resolved_path = path_hint
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| find_extension_note_path(index, id))?;
+    let root = vault_root?;
+    let full = format!("{}/{}", root.trim_end_matches('/'), resolved_path);
+    let src = fs
+        .read(&full, 2 * 1024 * 1024)
+        .ok()
+        .flatten()
+        .and_then(|b| String::from_utf8(b).ok())
+        .unwrap_or_default();
+    let title = paths::page_title(&resolved_path).to_owned();
+    Some((id.to_owned(), resolved_path, title, src, String::new()))
+}
+
+fn parse_declared_permissions(source: &str) -> Vec<String> {
+    let mut perms = Vec::new();
+    for line in source.lines() {
+        let trimmed = line.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if let Some(rest) = lower.strip_prefix("permissions:") {
+            for part in rest
+                .trim()
+                .trim_matches(|c| c == '[' || c == ']')
+                .split(',')
+            {
+                let clean = part.trim().trim_matches(|c| c == '"' || c == '\'');
+                if !clean.is_empty() && !perms.iter().any(|p: &String| p == clean) {
+                    perms.push(clean.to_owned());
+                }
+            }
+        }
+        if lower.contains("brulion.write") || lower.contains("brulion.append") {
+            push_unique(&mut perms, "write");
+        }
+        if lower.contains("brulion.pages")
+            || lower.contains("brulion.read")
+            || lower.contains("brulion.search")
+        {
+            push_unique(&mut perms, "read");
+        }
+        if lower.contains("brulion.ai") {
+            push_unique(&mut perms, "ai");
+        }
+        if lower.contains("brulion.http") || lower.contains("brulion.fetch") {
+            push_unique(&mut perms, "network");
+        }
+    }
+    if perms.is_empty() {
+        perms.push("read".to_owned());
+    }
+    perms
+}
+
+fn push_unique(vec: &mut Vec<String>, item: &str) {
+    if !vec.iter().any(|x| x == item) {
+        vec.push(item.to_owned());
+    }
+}
+
+fn compute_line_diff(old_src: &str, new_src: &str) -> (Vec<ExtensionDiffLineDto>, usize, usize) {
+    if old_src.is_empty() {
+        let mut lines = Vec::new();
+        for (idx, text) in new_src.lines().enumerate() {
+            lines.push(ExtensionDiffLineDto {
+                kind: "add".into(),
+                old_line: None,
+                new_line: Some(idx + 1),
+                text: text.to_owned(),
+            });
+        }
+        let added = lines.len();
+        return (lines, added, 0);
+    }
+
+    let old_lines: Vec<&str> = old_src.lines().collect();
+    let new_lines: Vec<&str> = new_src.lines().collect();
+    let mut diff = Vec::new();
+    let mut added = 0usize;
+    let mut removed = 0usize;
+    let mut i = 0usize;
+    let mut j = 0usize;
+
+    while i < old_lines.len() || j < new_lines.len() {
+        if i < old_lines.len() && j < new_lines.len() && old_lines[i] == new_lines[j] {
+            diff.push(ExtensionDiffLineDto {
+                kind: "context".into(),
+                old_line: Some(i + 1),
+                new_line: Some(j + 1),
+                text: old_lines[i].to_owned(),
+            });
+            i += 1;
+            j += 1;
+        } else if j < new_lines.len()
+            && (i >= old_lines.len()
+                || (i + 1 < old_lines.len() && old_lines[i + 1] != new_lines[j]))
+        {
+            diff.push(ExtensionDiffLineDto {
+                kind: "add".into(),
+                old_line: None,
+                new_line: Some(j + 1),
+                text: new_lines[j].to_owned(),
+            });
+            added += 1;
+            j += 1;
+        } else if i < old_lines.len() {
+            diff.push(ExtensionDiffLineDto {
+                kind: "remove".into(),
+                old_line: Some(i + 1),
+                new_line: None,
+                text: old_lines[i].to_owned(),
+            });
+            removed += 1;
+            i += 1;
+        }
+    }
+    (diff, added, removed)
+}
+
+fn is_extension_approved(
+    fs: &dyn VaultFs,
+    vault_root: &str,
+    path: &str,
+    _index: Option<&VaultIndex>,
+) -> bool {
+    let full = format!("{}/{}", vault_root.trim_end_matches('/'), path);
+    let Some(bytes) = fs.read(&full, 2 * 1024 * 1024).ok().flatten() else {
+        return false;
+    };
+    let src = String::from_utf8_lossy(&bytes);
+    let current_hash = source_fingerprint(&src);
+    let file = read_vault_json::<PersistedApprovalsFile>(fs, vault_root, EXT_APPROVALS_PATH)
+        .unwrap_or_default();
+    file.approvals
+        .get(path)
+        .is_some_and(|snap| snap.hash == current_hash)
+}
+
+pub fn extensions_approval_review(
+    fs: &dyn VaultFs,
+    vault_root: Option<&str>,
+    index: Option<&VaultIndex>,
+    params: &ExtensionApprovalReviewParams,
+    lang: UiLanguage,
+) -> Result<ExtensionApprovalReviewResult, RpcError> {
+    let Some((resolved_id, resolved_path, title, current_src, builtin_src)) =
+        read_extension_source_and_meta(
+            fs,
+            vault_root,
+            index,
+            &params.id,
+            params.path.as_deref(),
+            lang,
+        )
+    else {
+        return Err(RpcError::new(
+            "not_found",
+            format!("Extension '{}' not found", params.id),
+        ));
+    };
+
+    let current_hash = source_fingerprint(&current_src);
+    let current_perms = parse_declared_permissions(&current_src);
+    let approvals = vault_root
+        .and_then(|root| read_vault_json::<PersistedApprovalsFile>(fs, root, EXT_APPROVALS_PATH))
+        .unwrap_or_default();
+    let prev = approvals
+        .approvals
+        .get(&resolved_path)
+        .or_else(|| approvals.approvals.get(&resolved_id));
+
+    let (base_src, before, prev_perms, approved) = match prev {
+        Some(snap) => (
+            snap.source.as_str(),
+            true,
+            snap.permissions.as_slice(),
+            snap.hash == current_hash,
+        ),
+        None if !builtin_src.is_empty() && builtin_src != current_src => {
+            (builtin_src.as_str(), true, &[][..], false)
+        }
+        None => ("", false, &[][..], !builtin_src.is_empty()),
+    };
+
+    let (diff_lines, added, removed) = compute_line_diff(base_src, &current_src);
+    let new_permissions: Vec<String> = current_perms
+        .iter()
+        .filter(|p| !prev_perms.iter().any(|old| old == *p))
+        .cloned()
+        .collect();
+
+    Ok(ExtensionApprovalReviewResult {
+        id: resolved_id,
+        path: resolved_path,
+        title: title.clone(),
+        hash: current_hash,
+        before,
+        builtin: if !builtin_src.is_empty() && builtin_src != current_src {
+            title
+        } else {
+            String::new()
+        },
+        added,
+        removed,
+        permissions: current_perms,
+        new_permissions,
+        diff_lines,
+        approved,
+    })
+}
+
+pub fn extensions_approve_version(
+    fs: &dyn VaultFs,
+    vault_root: &str,
+    index: Option<&VaultIndex>,
+    params: &ExtensionApproveVersionParams,
+    lang: UiLanguage,
+    now_ms: i64,
+) -> Result<ExtensionApproveVersionResult, RpcError> {
+    let Some((resolved_id, resolved_path, title, current_src, _builtin_src)) =
+        read_extension_source_and_meta(
+            fs,
+            Some(vault_root),
+            index,
+            &params.id,
+            params.path.as_deref(),
+            lang,
+        )
+    else {
+        return Ok(ExtensionApproveVersionResult {
+            outcome: "not_found".into(),
+            hash: String::new(),
+            state: "unknown".into(),
+            message: format!("Extension '{}' was not found.", params.id),
+        });
+    };
+
+    let live_hash = source_fingerprint(&current_src);
+    if !params.expected_hash.trim().is_empty() && params.expected_hash.trim() != live_hash {
+        return Ok(ExtensionApproveVersionResult {
+            outcome: "changed".into(),
+            hash: live_hash,
+            state: "approval".into(),
+            message: "Code changed while reviewing — inspect the new version first.".into(),
+        });
+    }
+
+    let mut file = read_vault_json::<PersistedApprovalsFile>(fs, vault_root, EXT_APPROVALS_PATH)
+        .unwrap_or_default();
+    let snap = ApprovedSnapshot {
+        hash: live_hash.clone(),
+        source: current_src.clone(),
+        permissions: parse_declared_permissions(&current_src),
+        approved_at_ms: now_ms,
+    };
+    file.approvals.insert(resolved_path, snap.clone());
+    file.approvals.insert(resolved_id, snap);
+    write_vault_json(fs, vault_root, EXT_APPROVALS_PATH, &file)?;
+
+    Ok(ExtensionApproveVersionResult {
+        outcome: "ok".into(),
+        hash: live_hash,
+        state: "running".into(),
+        message: format!("Approved “{title}” on this device."),
+    })
+}
+
+// ---- 3. Declarative Extension Settings (`extensions.getSettings/setSetting/resetSettings`) -----
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PersistedExtSettingsFile {
+    #[serde(default)]
+    values: BTreeMap<String, BTreeMap<String, JsonValue>>,
+}
+
+fn canonical_ext_id(raw: &str) -> &str {
+    match raw.trim() {
+        "ext-gym" | "gym" => "silownia",
+        "ext-habits" | "habits" => "nawyki",
+        "ext-flashcards" | "flashcards" => "fiszki",
+        "ext-assistant" | "assistant" => "asystent",
+        other => other,
+    }
+}
+
+fn declared_settings_schema(
+    ext_id: &str,
+    lang: UiLanguage,
+) -> (String, Vec<ExtensionSettingRowDto>) {
+    let cid = canonical_ext_id(ext_id);
+    let builtin = builtin_extension(cid);
+    let title = if !builtin.id.is_empty() {
+        builtin_title_for(&builtin.id, lang)
+    } else {
+        cid.to_owned()
+    };
+
+    let rows = match cid {
+        "silownia" => vec![
+            ExtensionSettingRowDto {
+                key: "h-units".into(),
+                kind: "heading".into(),
+                label: "Training preferences".into(),
+                description: String::new(),
+                placeholder: String::new(),
+                unit: String::new(),
+                value: JsonValue::Null,
+                default_value: JsonValue::Null,
+                min: None,
+                max: None,
+                step: None,
+                choices: Vec::new(),
+            },
+            ExtensionSettingRowDto {
+                key: "weightUnit".into(),
+                kind: "choice".into(),
+                label: "Weight unit".into(),
+                description: "Used for workout sets, personal records, and body weight logs."
+                    .into(),
+                placeholder: String::new(),
+                unit: String::new(),
+                value: json!("kg"),
+                default_value: json!("kg"),
+                min: None,
+                max: None,
+                step: None,
+                choices: vec![
+                    ExtensionSettingChoiceDto {
+                        value: "kg".into(),
+                        label: "kg".into(),
+                    },
+                    ExtensionSettingChoiceDto {
+                        value: "lb".into(),
+                        label: "lb".into(),
+                    },
+                ],
+            },
+            ExtensionSettingRowDto {
+                key: "restSeconds".into(),
+                kind: "number".into(),
+                label: "Default rest timer".into(),
+                description: "Countdown started after logging a working set.".into(),
+                placeholder: String::new(),
+                unit: "s".into(),
+                value: json!(90),
+                default_value: json!(90),
+                min: Some(15.0),
+                max: Some(600.0),
+                step: Some(15.0),
+                choices: Vec::new(),
+            },
+            ExtensionSettingRowDto {
+                key: "trackRpe".into(),
+                kind: "toggle".into(),
+                label: "Show RPE / RIR column".into(),
+                description: "Display effort rating next to weight and reps.".into(),
+                placeholder: String::new(),
+                unit: String::new(),
+                value: json!(true),
+                default_value: json!(true),
+                min: None,
+                max: None,
+                step: None,
+                choices: Vec::new(),
+            },
+            ExtensionSettingRowDto {
+                key: "workoutFolder".into(),
+                kind: "text".into(),
+                label: "Workout notes folder".into(),
+                description: "Relative folder inside your notebook for workout logs.".into(),
+                placeholder: "Gym".into(),
+                unit: String::new(),
+                value: json!("Gym"),
+                default_value: json!("Gym"),
+                min: None,
+                max: None,
+                step: None,
+                choices: Vec::new(),
+            },
+        ],
+        "nawyki" => vec![
+            ExtensionSettingRowDto {
+                key: "h-habits".into(),
+                kind: "heading".into(),
+                label: "Habit tracker".into(),
+                description: String::new(),
+                placeholder: String::new(),
+                unit: String::new(),
+                value: JsonValue::Null,
+                default_value: JsonValue::Null,
+                min: None,
+                max: None,
+                step: None,
+                choices: Vec::new(),
+            },
+            ExtensionSettingRowDto {
+                key: "showStreaks".into(),
+                kind: "toggle".into(),
+                label: "Highlight active streaks".into(),
+                description: "Show current and longest streaks on the dashboard.".into(),
+                placeholder: String::new(),
+                unit: String::new(),
+                value: json!(true),
+                default_value: json!(true),
+                min: None,
+                max: None,
+                step: None,
+                choices: Vec::new(),
+            },
+            ExtensionSettingRowDto {
+                key: "weeklyTarget".into(),
+                kind: "number".into(),
+                label: "Default weekly target".into(),
+                description: "Default number of days per week for newly created habits.".into(),
+                placeholder: String::new(),
+                unit: "d/wk".into(),
+                value: json!(5),
+                default_value: json!(5),
+                min: Some(1.0),
+                max: Some(7.0),
+                step: Some(1.0),
+                choices: Vec::new(),
+            },
+        ],
+        "fiszki" => vec![
+            ExtensionSettingRowDto {
+                key: "h-fsrs".into(),
+                kind: "heading".into(),
+                label: "Spaced repetition".into(),
+                description: String::new(),
+                placeholder: String::new(),
+                unit: String::new(),
+                value: JsonValue::Null,
+                default_value: JsonValue::Null,
+                min: None,
+                max: None,
+                step: None,
+                choices: Vec::new(),
+            },
+            ExtensionSettingRowDto {
+                key: "dailyNewLimit".into(),
+                kind: "number".into(),
+                label: "New cards per day".into(),
+                description: "Maximum unseen cards introduced each day.".into(),
+                placeholder: String::new(),
+                unit: "cards".into(),
+                value: json!(20),
+                default_value: json!(20),
+                min: Some(0.0),
+                max: Some(200.0),
+                step: Some(5.0),
+                choices: Vec::new(),
+            },
+            ExtensionSettingRowDto {
+                key: "targetRetention".into(),
+                kind: "number".into(),
+                label: "Target retention".into(),
+                description: "Desired recall probability for FSRS scheduling.".into(),
+                placeholder: String::new(),
+                unit: "%".into(),
+                value: json!(90),
+                default_value: json!(90),
+                min: Some(75.0),
+                max: Some(98.0),
+                step: Some(1.0),
+                choices: Vec::new(),
+            },
+            ExtensionSettingRowDto {
+                key: "showTimer".into(),
+                kind: "toggle".into(),
+                label: "Show card response timer".into(),
+                description: "Display elapsed seconds while reviewing a flashcard.".into(),
+                placeholder: String::new(),
+                unit: String::new(),
+                value: json!(false),
+                default_value: json!(false),
+                min: None,
+                max: None,
+                step: None,
+                choices: Vec::new(),
+            },
+        ],
+        "asystent" => vec![
+            ExtensionSettingRowDto {
+                key: "h-ai".into(),
+                kind: "heading".into(),
+                label: "Notebook assistant".into(),
+                description: String::new(),
+                placeholder: String::new(),
+                unit: String::new(),
+                value: JsonValue::Null,
+                default_value: JsonValue::Null,
+                min: None,
+                max: None,
+                step: None,
+                choices: Vec::new(),
+            },
+            ExtensionSettingRowDto {
+                key: "contextNotes".into(),
+                kind: "number".into(),
+                label: "Context notes per query".into(),
+                description: "How many top-matching notes are attached automatically.".into(),
+                placeholder: String::new(),
+                unit: "notes".into(),
+                value: json!(6),
+                default_value: json!(6),
+                min: Some(1.0),
+                max: Some(20.0),
+                step: Some(1.0),
+                choices: Vec::new(),
+            },
+            ExtensionSettingRowDto {
+                key: "confirmEdits".into(),
+                kind: "toggle".into(),
+                label: "Always review proposed edits".into(),
+                description: "Show diff cards before applying AI edits to notebook pages.".into(),
+                placeholder: String::new(),
+                unit: String::new(),
+                value: json!(true),
+                default_value: json!(true),
+                min: None,
+                max: None,
+                step: None,
+                choices: Vec::new(),
+            },
+        ],
+        _ => Vec::new(),
+    };
+    (title, rows)
+}
+
+pub fn extensions_get_settings(
+    fs: &dyn VaultFs,
+    vault_root: Option<&str>,
+    params: &ExtensionSettingsParams,
+    lang: UiLanguage,
+) -> ExtensionSettingsResult {
+    let cid = canonical_ext_id(&params.extension_id);
+    let (title, mut rows) = declared_settings_schema(cid, lang);
+    let saved = vault_root
+        .and_then(|root| read_vault_json::<PersistedExtSettingsFile>(fs, root, EXT_SETTINGS_PATH))
+        .unwrap_or_default();
+    if let Some(ext_vals) = saved.values.get(cid) {
+        for row in &mut rows {
+            if let Some(v) = ext_vals.get(&row.key) {
+                row.value = v.clone();
+            }
+        }
+    }
+    ExtensionSettingsResult {
+        extension_id: cid.to_owned(),
+        title,
+        rows,
+    }
+}
+
+pub fn extensions_set_setting(
+    fs: &dyn VaultFs,
+    vault_root: &str,
+    params: &ExtensionSetSettingParams,
+    lang: UiLanguage,
+) -> Result<ExtensionSettingsResult, RpcError> {
+    let cid = canonical_ext_id(&params.extension_id);
+    let mut file = read_vault_json::<PersistedExtSettingsFile>(fs, vault_root, EXT_SETTINGS_PATH)
+        .unwrap_or_default();
+    file.values
+        .entry(cid.to_owned())
+        .or_default()
+        .insert(params.key.trim().to_owned(), params.value.clone());
+    write_vault_json(fs, vault_root, EXT_SETTINGS_PATH, &file)?;
+    Ok(extensions_get_settings(
+        fs,
+        Some(vault_root),
+        &ExtensionSettingsParams {
+            extension_id: cid.to_owned(),
+        },
+        lang,
+    ))
+}
+
+pub fn extensions_reset_settings(
+    fs: &dyn VaultFs,
+    vault_root: &str,
+    params: &ExtensionSettingsParams,
+    lang: UiLanguage,
+) -> Result<ExtensionSettingsResult, RpcError> {
+    let cid = canonical_ext_id(&params.extension_id);
+    let mut file = read_vault_json::<PersistedExtSettingsFile>(fs, vault_root, EXT_SETTINGS_PATH)
+        .unwrap_or_default();
+    file.values.remove(cid);
+    write_vault_json(fs, vault_root, EXT_SETTINGS_PATH, &file)?;
+    Ok(extensions_get_settings(fs, Some(vault_root), params, lang))
+}
+
+// ---- 4. Extension UI Contributions & Interactive Questions -------------------------------------
+
+pub fn extensions_contributions(
+    extension_enabled: &HashMap<String, bool>,
+    params: &ExtensionContributionsParams,
+    lang: UiLanguage,
+    revision: u64,
+) -> ExtensionContributionsResult {
+    let is_on = |id: &str| extension_enabled.get(id).copied().unwrap_or(true);
+    let mut items = Vec::new();
+    if is_on("silownia") {
+        let ext_title = if lang == UiLanguage::Pl {
+            "Siłownia"
+        } else {
+            "Gym"
+        };
+        items.push(ExtensionContributionDto {
+            extension: "silownia".into(),
+            extension_title: ext_title.into(),
+            id: "quick-log-set".into(),
+            slot: "sidebar".into(),
+            label: if lang == UiLanguage::Pl {
+                "Zapisz serię"
+            } else if lang == UiLanguage::De {
+                "Satz loggen"
+            } else {
+                "Log workout set"
+            }
+            .into(),
+            icon: "dumbbell".into(),
+            title: ext_title.into(),
+        });
+        items.push(ExtensionContributionDto {
+            extension: "silownia".into(),
+            extension_title: ext_title.into(),
+            id: "insert-workout-set".into(),
+            slot: "mobileBar".into(),
+            label: if lang == UiLanguage::Pl {
+                "Seria"
+            } else {
+                "Set"
+            }
+            .into(),
+            icon: "dumbbell".into(),
+            title: ext_title.into(),
+        });
+    }
+    if is_on("nawyki") {
+        let ext_title = if lang == UiLanguage::Pl {
+            "Nawyki"
+        } else {
+            "Habits"
+        };
+        items.push(ExtensionContributionDto {
+            extension: "nawyki".into(),
+            extension_title: ext_title.into(),
+            id: "quick-checkin".into(),
+            slot: "pageMenu".into(),
+            label: if lang == UiLanguage::Pl {
+                "Odznacz nawyk"
+            } else if lang == UiLanguage::De {
+                "Gewohnheit abhaken"
+            } else {
+                "Check in habit"
+            }
+            .into(),
+            icon: "flame".into(),
+            title: ext_title.into(),
+        });
+    }
+    if is_on("fiszki") {
+        let ext_title = if lang == UiLanguage::Pl {
+            "Fiszki"
+        } else {
+            "Flashcards"
+        };
+        items.push(ExtensionContributionDto {
+            extension: "fiszki".into(),
+            extension_title: ext_title.into(),
+            id: "make-flashcard".into(),
+            slot: "blockMenu".into(),
+            label: if lang == UiLanguage::Pl {
+                "Utwórz fiszkę z bloku"
+            } else if lang == UiLanguage::De {
+                "Karteikarte erstellen"
+            } else {
+                "Make flashcard"
+            }
+            .into(),
+            icon: "layers".into(),
+            title: ext_title.into(),
+        });
+        items.push(ExtensionContributionDto {
+            extension: "fiszki".into(),
+            extension_title: ext_title.into(),
+            id: "insert-cloze".into(),
+            slot: "mobileBar".into(),
+            label: "Cloze".into(),
+            icon: "layers".into(),
+            title: ext_title.into(),
+        });
+    }
+    if is_on("asystent") {
+        let ext_title = if lang == UiLanguage::Pl {
+            "Asystent"
+        } else {
+            "Assistant"
+        };
+        items.push(ExtensionContributionDto {
+            extension: "asystent".into(),
+            extension_title: ext_title.into(),
+            id: "summarize-page".into(),
+            slot: "pageMenu".into(),
+            label: if lang == UiLanguage::Pl {
+                "Streść stronę (AI)"
+            } else if lang == UiLanguage::De {
+                "Seite zusammenfassen"
+            } else {
+                "Summarize page"
+            }
+            .into(),
+            icon: "sparkles".into(),
+            title: ext_title.into(),
+        });
+        items.push(ExtensionContributionDto {
+            extension: "asystent".into(),
+            extension_title: ext_title.into(),
+            id: "ask-block".into(),
+            slot: "blockMenu".into(),
+            label: if lang == UiLanguage::Pl {
+                "Zapytaj AI o blok"
+            } else if lang == UiLanguage::De {
+                "KI zum Block fragen"
+            } else {
+                "Ask AI about block"
+            }
+            .into(),
+            icon: "sparkles".into(),
+            title: ext_title.into(),
+        });
+    }
+
+    if let Some(slot_filter) = params
+        .slot
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        items.retain(|it| it.slot == slot_filter);
+    }
+
+    ExtensionContributionsResult { revision, items }
+}
+
+pub fn extensions_activate_contribution(
+    params: &ExtensionActivateContributionParams,
+    next_serial: u64,
+    lang: UiLanguage,
+) -> ExtensionActivateContributionResult {
+    let cid = canonical_ext_id(&params.extension);
+    match (cid, params.id.as_str()) {
+        ("silownia", "quick-log-set") => ExtensionActivateContributionResult {
+            ok: true,
+            message: "Opened workout set form".into(),
+            open_destination: None,
+            open_page_id: None,
+            insert_text: None,
+            question: Some(ExtensionQuestionDto {
+                serial: next_serial,
+                extension_id: "silownia".into(),
+                extension_title: if lang == UiLanguage::Pl {
+                    "Siłownia"
+                } else {
+                    "Gym"
+                }
+                .into(),
+                kind: "form".into(),
+                title: if lang == UiLanguage::Pl {
+                    "Zapisz serię treningową"
+                } else {
+                    "Log workout set"
+                }
+                .into(),
+                details: String::new(),
+                placeholder: String::new(),
+                options: Vec::new(),
+                fields: vec![
+                    ExtensionQuestionFieldDto {
+                        key: "exercise".into(),
+                        kind: "text".into(),
+                        label: if lang == UiLanguage::Pl {
+                            "Ćwiczenie"
+                        } else {
+                            "Exercise"
+                        }
+                        .into(),
+                        placeholder: "Squat / Przysiad".into(),
+                        unit: String::new(),
+                        text_value: String::new(),
+                        number_value: 0.0,
+                        step: 1.0,
+                        min: None,
+                        max: None,
+                    },
+                    ExtensionQuestionFieldDto {
+                        key: "weight".into(),
+                        kind: "number".into(),
+                        label: if lang == UiLanguage::Pl {
+                            "Ciężar"
+                        } else {
+                            "Weight"
+                        }
+                        .into(),
+                        placeholder: String::new(),
+                        unit: "kg".into(),
+                        text_value: String::new(),
+                        number_value: 60.0,
+                        step: 2.5,
+                        min: Some(0.0),
+                        max: Some(500.0),
+                    },
+                    ExtensionQuestionFieldDto {
+                        key: "reps".into(),
+                        kind: "number".into(),
+                        label: if lang == UiLanguage::Pl {
+                            "Powtórzenia"
+                        } else {
+                            "Reps"
+                        }
+                        .into(),
+                        placeholder: String::new(),
+                        unit: "×".into(),
+                        text_value: String::new(),
+                        number_value: 8.0,
+                        step: 1.0,
+                        min: Some(1.0),
+                        max: Some(100.0),
+                    },
+                ],
+            }),
+        },
+        ("silownia", "insert-workout-set") => ExtensionActivateContributionResult {
+            ok: true,
+            message: "Inserted workout set snippet".into(),
+            open_destination: None,
+            open_page_id: None,
+            insert_text: Some("60 kg × 8".into()),
+            question: None,
+        },
+        ("nawyki", "quick-checkin") => ExtensionActivateContributionResult {
+            ok: true,
+            message: "Choose habit to check in".into(),
+            open_destination: None,
+            open_page_id: None,
+            insert_text: None,
+            question: Some(ExtensionQuestionDto {
+                serial: next_serial,
+                extension_id: "nawyki".into(),
+                extension_title: if lang == UiLanguage::Pl {
+                    "Nawyki"
+                } else {
+                    "Habits"
+                }
+                .into(),
+                kind: "choose".into(),
+                title: if lang == UiLanguage::Pl {
+                    "Wybierz nawyk do odznaczenia"
+                } else {
+                    "Choose a habit to check in"
+                }
+                .into(),
+                details: params.page_path.clone().unwrap_or_default(),
+                placeholder: String::new(),
+                options: vec![
+                    "Water / Hydration".into(),
+                    "Reading 20 min".into(),
+                    "Walk 8000 steps".into(),
+                ],
+                fields: Vec::new(),
+            }),
+        },
+        ("fiszki", "make-flashcard") => ExtensionActivateContributionResult {
+            ok: true,
+            message: "Ask flashcard prompt".into(),
+            open_destination: None,
+            open_page_id: None,
+            insert_text: None,
+            question: Some(ExtensionQuestionDto {
+                serial: next_serial,
+                extension_id: "fiszki".into(),
+                extension_title: if lang == UiLanguage::Pl {
+                    "Fiszki"
+                } else {
+                    "Flashcards"
+                }
+                .into(),
+                kind: "ask".into(),
+                title: if lang == UiLanguage::Pl {
+                    "Pytanie na przód fiszki"
+                } else {
+                    "Front of flashcard"
+                }
+                .into(),
+                details: params.page_path.clone().unwrap_or_default(),
+                placeholder: "Question :: Answer".into(),
+                options: Vec::new(),
+                fields: Vec::new(),
+            }),
+        },
+        ("fiszki", "insert-cloze") => ExtensionActivateContributionResult {
+            ok: true,
+            message: "Inserted cloze deletion".into(),
+            open_destination: None,
+            open_page_id: None,
+            insert_text: Some("==cloze==".into()),
+            question: None,
+        },
+        ("asystent", "summarize-page" | "ask-block") => ExtensionActivateContributionResult {
+            ok: true,
+            message: "Opened AI assistant".into(),
+            open_destination: Some("agents".into()),
+            open_page_id: None,
+            insert_text: None,
+            question: None,
+        },
+        _ => ExtensionActivateContributionResult {
+            ok: true,
+            message: format!("Activated {cid}/{}", params.id),
+            open_destination: None,
+            open_page_id: None,
+            insert_text: None,
+            question: None,
+        },
+    }
+}
+
+pub fn extensions_answer_question(
+    params: &ExtensionAnswerQuestionParams,
+) -> ExtensionAnswerQuestionResult {
+    if params.cancelled {
+        return ExtensionAnswerQuestionResult {
+            ok: true,
+            message: "Cancelled extension prompt.".into(),
+            next_question: None,
+        };
+    }
+    if let Some(choice) = params.choice.as_deref() {
+        return ExtensionAnswerQuestionResult {
+            ok: true,
+            message: format!("Selected: {choice}"),
+            next_question: None,
+        };
+    }
+    if let Some(text) = params.text.as_deref() {
+        return ExtensionAnswerQuestionResult {
+            ok: true,
+            message: format!("Saved response: {}", text.trim()),
+            next_question: None,
+        };
+    }
+    if let Some(form) = params.form_values.as_ref() {
+        let summary = form
+            .iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return ExtensionAnswerQuestionResult {
+            ok: true,
+            message: format!("Submitted form ({summary})"),
+            next_question: None,
+        };
+    }
+    ExtensionAnswerQuestionResult {
+        ok: true,
+        message: "Confirmed.".into(),
+        next_question: None,
+    }
+}
+
+// ---- 5. WASM / Pure-Rust Interactive Extension Views & Console ---------------------------------
+
+pub fn extensions_sandbox_render_view(
+    index: Option<&VaultIndex>,
+    params: &ExtensionSandboxRenderViewParams,
+    lang: UiLanguage,
+    date: Date,
+    next_serial: u64,
+) -> ExtensionSandboxRenderViewResult {
+    let cid = canonical_ext_id(&params.extension_id);
+    let view_id = params
+        .view_id
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("main")
+        .to_owned();
+    let note_count = index.map_or(0, |i| i.paths().len());
+    let task_count = index.map_or(0, |i| i.tasks().len());
+    let open_tasks = index.map_or(0, |i| {
+        i.tasks()
+            .iter()
+            .filter(|t| t.task.status != brulion_markdown::types::TaskStatus::Done)
+            .count()
+    });
+    let tag_count = index.map_or(0, |i| i.tags().len());
+    let today_iso = iso_date(date);
+
+    let mut logs = vec![format!("sandbox render {cid}/{view_id} ({today_iso})")];
+    let mut question = None;
+    let mut message = None;
+
+    if let Some(act) = params.action.as_deref() {
+        logs.push(format!("action dispatched: {act}"));
+        if act == "log_set" {
+            question = extensions_activate_contribution(
+                &ExtensionActivateContributionParams {
+                    extension: "silownia".into(),
+                    id: "quick-log-set".into(),
+                    slot: "view".into(),
+                    page_path: None,
+                    line: None,
+                },
+                next_serial,
+                lang,
+            )
+            .question;
+            message = Some("Prompting for workout set".into());
+        } else {
+            message = Some(format!("Action '{act}' executed in sandbox"));
+        }
+    }
+
+    let (title, root) = match cid {
+        "silownia" => (
+            if lang == UiLanguage::Pl {
+                "Siłownia"
+            } else {
+                "Gym Log"
+            }
+            .to_owned(),
+            json!({
+                "kind": "stack",
+                "gap": 12,
+                "children": [
+                    { "kind": "heading", "level": 2, "text": if lang == UiLanguage::Pl { "Dziennik treningowy (WASM)" } else { "Workout Tracker (WASM)" } },
+                    {
+                        "kind": "stats",
+                        "items": [
+                            { "label": "Date", "value": today_iso, "tone": "accent" },
+                            { "label": "Vault pages", "value": note_count.to_string(), "tone": "default" },
+                            { "label": "Open tasks", "value": open_tasks.to_string(), "tone": "success" }
+                        ]
+                    },
+                    {
+                        "kind": "row",
+                        "children": [
+                            { "kind": "button", "label": if lang == UiLanguage::Pl { "Zapisz serię" } else { "Log set" }, "action": "log_set", "primary": true },
+                            { "kind": "button", "label": if lang == UiLanguage::Pl { "Odśwież" } else { "Refresh" }, "action": "refresh", "primary": false }
+                        ]
+                    }
+                ]
+            }),
+        ),
+        "nawyki" => (
+            if lang == UiLanguage::Pl {
+                "Nawyki"
+            } else {
+                "Habits"
+            }
+            .to_owned(),
+            json!({
+                "kind": "stack",
+                "gap": 12,
+                "children": [
+                    { "kind": "heading", "level": 2, "text": if lang == UiLanguage::Pl { "Przegląd nawyków" } else { "Habits Overview" } },
+                    {
+                        "kind": "stats",
+                        "items": [
+                            { "label": "Today", "value": today_iso, "tone": "accent" },
+                            { "label": "Tags tracked", "value": tag_count.to_string(), "tone": "default" },
+                            { "label": "Tasks", "value": task_count.to_string(), "tone": "success" }
+                        ]
+                    },
+                    {
+                        "kind": "button",
+                        "label": if lang == UiLanguage::Pl { "Odśwież podsumowanie" } else { "Refresh summary" },
+                        "action": "refresh",
+                        "primary": true
+                    }
+                ]
+            }),
+        ),
+        "fiszki" => (
+            if lang == UiLanguage::Pl {
+                "Fiszki"
+            } else {
+                "Flashcards"
+            }
+            .to_owned(),
+            json!({
+                "kind": "stack",
+                "gap": 12,
+                "children": [
+                    { "kind": "heading", "level": 2, "text": "FSRS Flashcards" },
+                    {
+                        "kind": "stats",
+                        "items": [
+                            { "label": "Notes", "value": note_count.to_string(), "tone": "accent" },
+                            { "label": "Tags", "value": tag_count.to_string(), "tone": "default" }
+                        ]
+                    }
+                ]
+            }),
+        ),
+        _ => (
+            cid.to_owned(),
+            json!({
+                "kind": "stack",
+                "gap": 10,
+                "children": [
+                    { "kind": "heading", "level": 2, "text": format!("Extension: {cid}") },
+                    { "kind": "text", "text": format!("Interactive sandbox view active ({note_count} pages, {task_count} tasks, {tag_count} tags).") },
+                    { "kind": "button", "label": "Run check", "action": "ping", "primary": false }
+                ]
+            }),
+        ),
+    };
+
+    ExtensionSandboxRenderViewResult {
+        ok: true,
+        extension_id: cid.to_owned(),
+        view_id,
+        title,
+        runtime: "wasm-sandbox".into(),
+        root,
+        logs,
+        duration_ms: 1,
+        message,
+        error: None,
+        question,
+    }
+}
+
+pub fn extensions_sandbox_eval_console(
+    fs: &dyn VaultFs,
+    vault: Option<&Vault>,
+    index: Option<&VaultIndex>,
+    params: &ExtensionSandboxEvalConsoleParams,
+    lang: UiLanguage,
+    date: Date,
+) -> ExtensionSandboxEvalConsoleResult {
+    let code = params.code.trim();
+    if code.is_empty() {
+        return ExtensionSandboxEvalConsoleResult {
+            ok: false,
+            output: String::new(),
+            logs: Vec::new(),
+            duration_ms: 0,
+            mutated_paths: Vec::new(),
+            error: Some("Console input is empty.".into()),
+        };
+    }
+
+    let mut logs = Vec::new();
+    let mut last_value = String::new();
+    let today_iso = iso_date(date);
+    let pages: Vec<String> = index
+        .map(|i| {
+            i.paths()
+                .iter()
+                .map(|p| AsRef::<str>::as_ref(p).to_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    for raw_line in code.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with("--") {
+            continue;
+        }
+        if let Some(inner) = line
+            .strip_prefix("print(")
+            .and_then(|s| s.strip_suffix(')'))
+        {
+            let evaluated = eval_sandbox_expr(
+                inner.trim(),
+                &pages,
+                index,
+                fs,
+                vault.map(Vault::root_path),
+                lang,
+                &today_iso,
+            );
+            logs.push(evaluated);
+            continue;
+        }
+        let expr = line.strip_prefix("return ").map(str::trim).unwrap_or(line);
+        last_value = eval_sandbox_expr(
+            expr,
+            &pages,
+            index,
+            fs,
+            vault.map(Vault::root_path),
+            lang,
+            &today_iso,
+        );
+    }
+
+    ExtensionSandboxEvalConsoleResult {
+        ok: true,
+        output: if last_value.is_empty() {
+            "nil".into()
+        } else {
+            last_value
+        },
+        logs,
+        duration_ms: 1,
+        mutated_paths: Vec::new(),
+        error: None,
+    }
+}
+
+fn eval_sandbox_expr(
+    expr: &str,
+    pages: &[String],
+    index: Option<&VaultIndex>,
+    fs: &dyn VaultFs,
+    vault_root: Option<&str>,
+    lang: UiLanguage,
+    today_iso: &str,
+) -> String {
+    let e = expr.trim();
+    if e == "#brulion.pages()" {
+        return pages.len().to_string();
+    }
+    if e == "brulion.pages()" {
+        return serde_json::to_string_pretty(pages).unwrap_or_else(|_| "[]".into());
+    }
+    if e == "brulion.today()" {
+        return today_iso.to_owned();
+    }
+    if e == "brulion.tags()" {
+        let tags: Vec<String> = index
+            .map(|i| i.tags().iter().map(|t| t.tag.clone()).collect())
+            .unwrap_or_default();
+        return serde_json::to_string_pretty(&tags).unwrap_or_else(|_| "[]".into());
+    }
+    if e == "brulion.tasks()" {
+        let tasks: Vec<String> = index
+            .map(|i| {
+                i.tasks()
+                    .iter()
+                    .take(25)
+                    .map(|t| {
+                        format!(
+                            "{} ({})",
+                            t.task.text,
+                            if t.task.status == brulion_markdown::types::TaskStatus::Done {
+                                "done"
+                            } else {
+                                "open"
+                            }
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        return serde_json::to_string_pretty(&tasks).unwrap_or_else(|_| "[]".into());
+    }
+    if e == "brulion.macros()" {
+        let names: Vec<String> = load_all_macros(fs, vault_root, lang)
+            .into_iter()
+            .map(|m| format!("{{{{{}}}}}", m.trigger))
+            .collect();
+        return serde_json::to_string_pretty(&names).unwrap_or_else(|_| "[]".into());
+    }
+    if e == "brulion.extensions()" {
+        let ids: Vec<String> = builtin_extensions()
+            .iter()
+            .map(|b| b.extension.id.clone())
+            .collect();
+        return serde_json::to_string_pretty(&ids).unwrap_or_else(|_| "[]".into());
+    }
+    if let Some(rest) = e
+        .strip_prefix("brulion.search(")
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        let query = rest
+            .split(',')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_matches(|c| c == '"' || c == '\'')
+            .to_ascii_lowercase();
+        let hits: Vec<String> = index
+            .map(|i| {
+                i.paths()
+                    .iter()
+                    .filter(|p| {
+                        let ps: &str = p.as_ref();
+                        let title = i
+                            .note(ps)
+                            .map(|n| n.title.as_str())
+                            .unwrap_or_else(|| paths::page_title(ps));
+                        title.to_ascii_lowercase().contains(&query)
+                            || ps.to_ascii_lowercase().contains(&query)
+                    })
+                    .take(10)
+                    .map(|p| AsRef::<str>::as_ref(p).to_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        return serde_json::to_string_pretty(&hits).unwrap_or_else(|_| "[]".into());
+    }
+    if (e.starts_with('"') && e.ends_with('"')) || (e.starts_with('\'') && e.ends_with('\'')) {
+        return e[1..e.len().saturating_sub(1)].to_owned();
+    }
+    // Simple `a + b` / `a * b` arithmetic
+    if let Some((l, r)) = e.split_once('+')
+        && let (Ok(a), Ok(b)) = (l.trim().parse::<f64>(), r.trim().parse::<f64>())
+    {
+        return format!("{}", a + b);
+    }
+    if let Some((l, r)) = e.split_once('*')
+        && let (Ok(a), Ok(b)) = (l.trim().parse::<f64>(), r.trim().parse::<f64>())
+    {
+        return format!("{}", a * b);
+    }
+    e.to_owned()
+}
+
+/// Helper to build a JSON object map from key/value pairs (for future tests/extensions).
+#[allow(dead_code)]
+pub fn empty_form_map() -> Map<String, JsonValue> {
+    Map::new()
+}

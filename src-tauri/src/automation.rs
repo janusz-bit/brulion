@@ -24,10 +24,17 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use brulion_dates::{
-    DateSpec, Freq, Now, RecurrenceRule, UiLocale, make_time, normalize_rule, parse_date_spec,
+use brulion_automation::{
+    Action as UriAction, Context as AutomationContext, Decision as UriDecision, KeyStore,
+    NotebookWriter, Request as UriRequest, access_of, action_from_name, action_name, build_uri,
+    decide, execute as execute_uri_plan, key_state, parse_uri, plan as plan_uri,
+    planned as planned_uri, policy_from_name, policy_name, redacted_uri, uri_error_code,
 };
-use brulion_notebook::{ensure_journal, new_page_path};
+use brulion_dates::{
+    DateSpec, Freq, Now, RecurrenceRule, UiLocale, iso_date, make_time, normalize_rule,
+    parse_date_spec,
+};
+use brulion_notebook::{Notebook, NotebookOptions, ensure_journal, new_page_path};
 use brulion_schedule::{
     MAX_INTERVAL_MINUTES, MAX_PROMPT_CHARS, MAX_SCHEDULES, MAX_TITLE_CHARS, MIN_INTERVAL_MINUTES,
     Schedule, When, describe_when, wall_clock,
@@ -47,11 +54,18 @@ use crate::ai::{run_prompt_with_config, truncate_chars};
 use crate::backend::AppBackend;
 use crate::paths::{
     AiProviderKind, AutomationTargetMode, DEFAULT_SCHEDULE_HOUR, DEFAULT_SCHEDULE_INTERVAL_MINUTES,
-    MIN_WEBHOOK_INTERVAL_SECONDS, PersistedAiConfig, PersistedAutomationState,
-    PersistedScheduleRule, PersistedWebhookRule, ScheduleCadenceKind, load_automation_state,
-    normalize_root_str, save_automation_state, validate_root,
+    MAX_VAULT_RULES, MIN_WEBHOOK_INTERVAL_SECONDS, PersistedAiConfig, PersistedAutomationState,
+    PersistedScheduleRule, PersistedVaultRule, PersistedWebhookRule, ScheduleCadenceKind,
+    VaultRuleActionKind, VaultRuleTriggerKind, load_automation_state, normalize_root_str,
+    save_automation_state, validate_root,
 };
 use crate::rpc::SHELL_EVENT;
+
+/// Tauri event emitted when a reactive vault automation rule fires.
+pub const AUTOMATION_RULE_FIRED_EVENT: &str = "brulion://automation-rule-fired";
+
+/// Tauri event emitted when the background schedule loop runs a due scheduled conversation.
+pub const SCHEDULE_RAN_EVENT: &str = "brulion://schedule-ran";
 
 /// Maximum bytes accepted for HTTP request headers on the local webhook listener (16 KiB).
 const MAX_HTTP_HEADER_BYTES: usize = 16 * 1024;
@@ -564,6 +578,8 @@ pub struct AutomationState {
     persisted: PersistedAutomationState,
     hook_rate_limits: HashMap<String, (u32, RateLimit)>,
     http_window: Window,
+    rule_last_fire_ms: HashMap<String, i64>,
+    last_schedule_check_at: String,
 }
 
 impl Default for AutomationState {
@@ -573,7 +589,7 @@ impl Default for AutomationState {
 }
 
 impl AutomationState {
-    /// Loads existing `schedules` and `webhooks` state from `state_path` (when provided).
+    /// Loads existing `schedules`, `webhooks`, `vault_rules`, and URI policy from `state_path`.
     pub fn with_state_path(state_path: Option<PathBuf>) -> Self {
         let persisted = state_path
             .as_deref()
@@ -584,7 +600,138 @@ impl AutomationState {
             persisted,
             hook_rate_limits: HashMap::new(),
             http_window: Window::new(MAX_HTTP_REQUESTS_PER_WINDOW, HTTP_WINDOW_MS),
+            rule_last_fire_ms: HashMap::new(),
+            last_schedule_check_at: String::new(),
         }
+    }
+
+    pub fn keystore_file_path(&self) -> PathBuf {
+        if let Some(sp) = self.state_path.as_deref()
+            && let Some(dir) = sp.parent()
+        {
+            return PathBuf::from(KeyStore::file_in(&dir.to_string_lossy()));
+        }
+        std::env::temp_dir().join("brulion-automation-keys.json")
+    }
+
+    pub fn uri_policy(&self) -> brulion_automation::LinkPolicy {
+        policy_from_name(&self.persisted.uri_policy)
+    }
+
+    pub fn set_uri_policy(&mut self, policy: &str) -> Result<String, String> {
+        let normalized = policy_name(policy_from_name(policy)).to_owned();
+        self.persisted.uri_policy = normalized.clone();
+        self.persist()?;
+        Ok(normalized)
+    }
+
+    pub fn set_last_schedule_check(&mut self, stamp: String) {
+        self.last_schedule_check_at = stamp;
+    }
+
+    pub fn last_schedule_check_at(&self) -> &str {
+        &self.last_schedule_check_at
+    }
+
+    pub fn vault_rules(&self) -> &[PersistedVaultRule] {
+        &self.persisted.vault_rules
+    }
+
+    pub fn save_vault_rule(
+        &mut self,
+        input: VaultAutomationRuleInput,
+    ) -> Result<VaultAutomationRuleDto, String> {
+        let name = input.name.trim();
+        if name.is_empty() {
+            return Err("Rule name is required".to_owned());
+        }
+        let existing_idx = input
+            .id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .and_then(|id| self.persisted.vault_rules.iter().position(|r| r.id == id));
+
+        if existing_idx.is_none() && self.persisted.vault_rules.len() >= MAX_VAULT_RULES {
+            return Err(format!(
+                "Maximum of {MAX_VAULT_RULES} reactive rules reached"
+            ));
+        }
+
+        let mut rule = existing_idx
+            .map(|i| self.persisted.vault_rules[i].clone())
+            .unwrap_or_else(|| PersistedVaultRule {
+                id: generate_rule_id("vrule"),
+                ..PersistedVaultRule::default()
+            });
+        rule.name = name.to_owned();
+        rule.enabled = input.enabled;
+        rule.trigger = input.trigger;
+        rule.filter_folder = input.filter_folder;
+        rule.filter_tag = input.filter_tag;
+        rule.filter_contains = input.filter_contains;
+        rule.action = input.action;
+        rule.action_target = input.action_target;
+        rule.action_payload = input.action_payload;
+        rule.cooldown_seconds = input.cooldown_seconds;
+        rule.normalize();
+
+        let dto = vault_rule_to_dto(&rule);
+        if let Some(idx) = existing_idx {
+            self.persisted.vault_rules[idx] = rule;
+        } else {
+            self.persisted.vault_rules.push(rule);
+        }
+        self.persist()?;
+        Ok(dto)
+    }
+
+    pub fn delete_vault_rule(&mut self, id: &str) -> Result<bool, String> {
+        let target = id.trim();
+        let before = self.persisted.vault_rules.len();
+        self.persisted.vault_rules.retain(|r| r.id != target);
+        self.rule_last_fire_ms.remove(target);
+        let removed = self.persisted.vault_rules.len() != before;
+        if removed {
+            self.persist()?;
+        }
+        Ok(removed)
+    }
+
+    pub fn find_vault_rule(&self, id: &str) -> Option<PersistedVaultRule> {
+        let target = id.trim();
+        self.persisted
+            .vault_rules
+            .iter()
+            .find(|r| r.id == target)
+            .cloned()
+    }
+
+    pub fn can_fire_vault_rule(&self, id: &str, cooldown_seconds: u32, now_ms: i64) -> bool {
+        let Some(&last_ms) = self.rule_last_fire_ms.get(id) else {
+            return true;
+        };
+        let cooldown_ms = i64::from(cooldown_seconds.max(1)) * 1000;
+        now_ms.saturating_sub(last_ms) >= cooldown_ms
+    }
+
+    pub fn record_vault_rule_fire(
+        &mut self,
+        id: &str,
+        now_ms: i64,
+        when_str: &str,
+        status: &str,
+        error: &str,
+    ) -> Result<(), String> {
+        self.rule_last_fire_ms.insert(id.to_owned(), now_ms);
+        if let Some(rule) = self.persisted.vault_rules.iter_mut().find(|r| r.id == id) {
+            rule.run_count = rule.run_count.saturating_add(1);
+            rule.last_triggered_at = when_str.to_owned();
+            rule.last_status = status.to_owned();
+            rule.last_error = error.to_owned();
+            self.persist()?;
+        }
+        Ok(())
     }
 
     pub fn persisted(&self) -> &PersistedAutomationState {
@@ -970,12 +1117,14 @@ impl Drop for WebhookListenerHandle {
     }
 }
 
-/// Managed Tauri state owning persisted automation rules and the optional loopback webhook HTTP
-/// listener.
+/// Managed Tauri state owning persisted automation rules, background schedule loop state, and
+/// the optional loopback webhook HTTP listener.
 #[derive(Debug, Default)]
 pub struct AutomationRuntime {
     state: Arc<Mutex<AutomationState>>,
     listener: Mutex<Option<WebhookListenerHandle>>,
+    bg_loop_active: Arc<AtomicBool>,
+    bg_schedule_running: Arc<AtomicBool>,
 }
 
 impl AutomationRuntime {
@@ -983,7 +1132,27 @@ impl AutomationRuntime {
         Self {
             state: Arc::new(Mutex::new(AutomationState::with_state_path(state_path))),
             listener: Mutex::new(None),
+            bg_loop_active: Arc::new(AtomicBool::new(false)),
+            bg_schedule_running: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    pub fn set_background_loop_active(&self, active: bool) {
+        self.bg_loop_active.store(active, Ordering::SeqCst);
+    }
+
+    pub fn is_background_loop_active(&self) -> bool {
+        self.bg_loop_active.load(Ordering::SeqCst)
+    }
+
+    pub fn try_begin_schedule_tick(&self) -> bool {
+        self.bg_schedule_running
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    }
+
+    pub fn end_schedule_tick(&self) {
+        self.bg_schedule_running.store(false, Ordering::SeqCst);
     }
 
     pub fn state_arc(&self) -> Arc<Mutex<AutomationState>> {
@@ -2165,6 +2334,1093 @@ pub async fn webhook_test_trigger<R: Runtime>(
 }
 
 // ---------------------------------------------------------------------------
+// Reactive Vault Automation Rules, `brulion://` URI Engine & Background Loop
+// ---------------------------------------------------------------------------
+
+/// Reactive vault automation rule DTO sent to the frontend.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultAutomationRuleDto {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+    pub trigger: VaultRuleTriggerKind,
+    pub filter_folder: String,
+    pub filter_tag: String,
+    pub filter_contains: String,
+    pub action: VaultRuleActionKind,
+    pub action_target: String,
+    pub action_payload: String,
+    pub cooldown_seconds: u32,
+    pub run_count: u64,
+    pub last_triggered_at: String,
+    pub last_status: String,
+    pub last_error: String,
+}
+
+/// Input payload for `automation_rules_save`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultAutomationRuleInput {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub trigger: VaultRuleTriggerKind,
+    #[serde(default)]
+    pub filter_folder: String,
+    #[serde(default)]
+    pub filter_tag: String,
+    #[serde(default)]
+    pub filter_contains: String,
+    #[serde(default)]
+    pub action: VaultRuleActionKind,
+    #[serde(default)]
+    pub action_target: String,
+    #[serde(default)]
+    pub action_payload: String,
+    #[serde(default = "default_vault_rule_cooldown_secs")]
+    pub cooldown_seconds: u32,
+}
+
+fn default_vault_rule_cooldown_secs() -> u32 {
+    crate::paths::DEFAULT_VAULT_RULE_COOLDOWN_SECONDS
+}
+
+/// Response of `automation_rules_list`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultAutomationRuleListDto {
+    pub rules: Vec<VaultAutomationRuleDto>,
+    pub background_loop_active: bool,
+    pub last_schedule_check_at: String,
+}
+
+/// Event input passed into reactive rule matching (`automation_rules_dispatch_event` / `test_fire`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultEventInput {
+    pub trigger: VaultRuleTriggerKind,
+    #[serde(default)]
+    pub page_path: String,
+    #[serde(default)]
+    pub page_title: String,
+    #[serde(default)]
+    pub tag: String,
+    #[serde(default)]
+    pub text: String,
+}
+
+/// Result of firing a single reactive vault automation rule (and payload of `brulion://automation-rule-fired`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultRuleFireResultDto {
+    pub rule_id: String,
+    pub rule_name: String,
+    pub trigger: VaultRuleTriggerKind,
+    pub action: VaultRuleActionKind,
+    pub ok: bool,
+    pub target_path: String,
+    pub summary: String,
+    pub timestamp_ms: i64,
+}
+
+/// Response of `automation_uri_status`, `automation_uri_set_policy`, and `automation_uri_key_action`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomationUriStatusDto {
+    pub policy: String,
+    pub has_key: bool,
+    pub key: String,
+    pub vault_path: String,
+}
+
+/// Input payload for `automation_uri_build`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomationUriBuildInput {
+    pub action: String,
+    #[serde(default)]
+    pub page: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub heading: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub remind: String,
+    #[serde(default)]
+    pub include_key: bool,
+}
+
+/// Result of `automation_uri_build`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomationUriBuildResultDto {
+    pub uri: String,
+    pub redacted_uri: String,
+}
+
+/// Result of `automation_uri_preview` (plans via `brulion_automation::plan` without writing).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomationUriPreviewDto {
+    pub ok: bool,
+    pub action: String,
+    /// `"allow" | "confirm" | "refuse"`
+    pub verdict: String,
+    pub target_path: String,
+    pub preview_text: String,
+    pub line: Option<usize>,
+    pub error: String,
+    pub redacted_uri: String,
+}
+
+/// Result of `automation_uri_execute`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomationUriExecuteDto {
+    pub ok: bool,
+    pub action: String,
+    pub path: String,
+    pub line: Option<usize>,
+    pub route_json: String,
+    pub message: String,
+}
+
+pub fn vault_rule_to_dto(rule: &PersistedVaultRule) -> VaultAutomationRuleDto {
+    VaultAutomationRuleDto {
+        id: rule.id.clone(),
+        name: rule.name.clone(),
+        enabled: rule.enabled,
+        trigger: rule.trigger,
+        filter_folder: rule.filter_folder.clone(),
+        filter_tag: rule.filter_tag.clone(),
+        filter_contains: rule.filter_contains.clone(),
+        action: rule.action,
+        action_target: rule.action_target.clone(),
+        action_payload: rule.action_payload.clone(),
+        cooldown_seconds: rule.cooldown_seconds,
+        run_count: rule.run_count,
+        last_triggered_at: rule.last_triggered_at.clone(),
+        last_status: rule.last_status.clone(),
+        last_error: rule.last_error.clone(),
+    }
+}
+
+/// Pure predicate checking whether `rule` matches `event`.
+pub fn vault_rule_matches_event(rule: &PersistedVaultRule, event: &VaultEventInput) -> bool {
+    if !rule.enabled || rule.trigger != event.trigger {
+        return false;
+    }
+    if !rule.filter_folder.is_empty() {
+        let prefix = rule.filter_folder.trim_matches('/').to_lowercase();
+        let path_norm = event.page_path.trim_matches('/').to_lowercase();
+        if !path_norm.starts_with(&prefix) {
+            return false;
+        }
+    }
+    if !rule.filter_tag.is_empty() {
+        let needle = rule.filter_tag.trim_start_matches('#').to_lowercase();
+        let tag_norm = event.tag.trim_start_matches('#').to_lowercase();
+        let in_text = event.text.to_lowercase().contains(&format!("#{needle}"));
+        if tag_norm != needle && !in_text {
+            return false;
+        }
+    }
+    if !rule.filter_contains.is_empty() {
+        let needle = rule.filter_contains.to_lowercase();
+        let hay = format!("{} {} {}", event.page_title, event.page_path, event.text).to_lowercase();
+        if !hay.contains(&needle) {
+            return false;
+        }
+    }
+    true
+}
+
+fn expand_vault_rule_template(template: &str, event: &VaultEventInput, now: &Now) -> String {
+    let dt = wall_clock(now);
+    let date_str = iso_date(dt.date);
+    let time_str = dt
+        .time
+        .map(|t| format!("{:02}:{:02}", t.hour(), t.minute()))
+        .unwrap_or_default();
+    template
+        .replace("{{page}}", &event.page_title)
+        .replace("{{path}}", &event.page_path)
+        .replace("{{tag}}", event.tag.trim_start_matches('#'))
+        .replace("{{task}}", event.text.trim())
+        .replace("{{text}}", event.text.trim())
+        .replace("{{date}}", &date_str)
+        .replace("{{time}}", &time_str)
+}
+
+fn execute_single_vault_rule_sync(
+    vault_root: &str,
+    rule: &PersistedVaultRule,
+    event: &VaultEventInput,
+    now: &Now,
+) -> Result<(String, String), String> {
+    let expanded = expand_vault_rule_template(
+        if rule.action_payload.is_empty() {
+            "- {{page}} {{text}}"
+        } else {
+            &rule.action_payload
+        },
+        event,
+        now,
+    );
+    match rule.action {
+        VaultRuleActionKind::AppendDaily => {
+            let path = write_automation_output_to_vault(
+                vault_root,
+                AutomationTargetMode::Journal,
+                "",
+                &format!("Automation: {}", rule.name),
+                &expanded,
+                now,
+            )?;
+            Ok((path.clone(), format!("Appended to daily note ({path})")))
+        }
+        VaultRuleActionKind::AppendToPage => {
+            let target = if rule.action_target.is_empty() {
+                "Automation Log"
+            } else {
+                &rule.action_target
+            };
+            let path = write_automation_output_to_vault(
+                vault_root,
+                AutomationTargetMode::Page,
+                target,
+                &format!("Automation: {}", rule.name),
+                &expanded,
+                now,
+            )?;
+            Ok((path.clone(), format!("Appended to {path}")))
+        }
+        VaultRuleActionKind::AddTag => {
+            let tag_raw = if !rule.action_target.is_empty() {
+                rule.action_target.trim().trim_start_matches('#')
+            } else {
+                rule.action_payload.trim().trim_start_matches('#')
+            };
+            if tag_raw.is_empty() {
+                return Err("AddTag rule needs a tag name".to_owned());
+            }
+            let target_rel = if !event.page_path.trim().is_empty() {
+                event.page_path.trim().to_owned()
+            } else {
+                return Err("No target note path for AddTag rule".to_owned());
+            };
+            let _ = validate_root(vault_root)?;
+            let abs = crate::paths::resolve_entry(vault_root, &target_rel)?;
+            let current = std::fs::read_to_string(&abs.abs).unwrap_or_default();
+            let marker = format!("#{tag_raw}");
+            if !current.contains(&marker) {
+                let sep = if current.ends_with('\n') || current.is_empty() {
+                    ""
+                } else {
+                    "\n"
+                };
+                let next = format!("{current}{sep}{marker}\n");
+                std::fs::write(&abs.abs, next)
+                    .map_err(|e| format!("Failed writing tag to {target_rel}: {e}"))?;
+            }
+            Ok((
+                target_rel.clone(),
+                format!("Added #{tag_raw} to {target_rel}"),
+            ))
+        }
+        VaultRuleActionKind::CreateTask => {
+            let task_line = if expanded.trim_start().starts_with("- [") {
+                expanded.trim().to_owned()
+            } else {
+                format!("- [ ] {}", expanded.trim())
+            };
+            let mode = if rule.action_target.is_empty() {
+                AutomationTargetMode::Journal
+            } else {
+                AutomationTargetMode::Page
+            };
+            let path = write_automation_output_to_vault(
+                vault_root,
+                mode,
+                &rule.action_target,
+                &format!("Task: {}", rule.name),
+                &task_line,
+                now,
+            )?;
+            Ok((path.clone(), format!("Created task in {path}")))
+        }
+        VaultRuleActionKind::RunAiPrompt => Ok((
+            event.page_path.clone(),
+            format!("Queued AI prompt: {}", truncate_chars(&expanded, 80)),
+        )),
+        VaultRuleActionKind::RunExtensionCommand => Ok((
+            event.page_path.clone(),
+            format!("Triggered extension command '{}'", rule.action_target),
+        )),
+        VaultRuleActionKind::Notify => {
+            Ok((event.page_path.clone(), truncate_chars(&expanded, 160)))
+        }
+    }
+}
+
+/// Evaluates all due scheduled AI rules on a background tick (called every ~30s from `lib.rs`).
+pub async fn run_due_schedules_background<R: Runtime>(app: AppHandle<R>) {
+    let runtime = app.state::<AutomationRuntime>();
+    if !runtime.try_begin_schedule_tick() {
+        return;
+    }
+    let state_arc = runtime.state_arc();
+    let now = current_now();
+    let check_stamp = wall_clock(&now).to_string();
+
+    let due_ids: Vec<String> = {
+        let mut guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+        guard.set_last_schedule_check(check_stamp);
+        guard.schedule_due_dto(&now).due_ids
+    };
+
+    for rule_id in due_ids {
+        match schedule_run_now(app.clone(), rule_id.clone()).await {
+            Ok(res) => {
+                let _ = app.emit(
+                    SCHEDULE_RAN_EVENT,
+                    serde_json::json!({
+                        "ruleId": rule_id,
+                        "ok": res.ok,
+                        "outputPagePath": res.output_page_path,
+                        "message": res.message,
+                    }),
+                );
+            }
+            Err(err) => {
+                log::warn!("background schedule '{rule_id}' failed: {err}");
+            }
+        }
+    }
+
+    app.state::<AutomationRuntime>().end_schedule_tick();
+}
+
+/// Fires matching reactive vault rules in the background for a vault lifecycle event.
+pub async fn dispatch_vault_event_for_app<R: Runtime>(
+    app: AppHandle<R>,
+    event: VaultEventInput,
+) -> Vec<VaultRuleFireResultDto> {
+    let state_arc = app.state::<AutomationRuntime>().state_arc();
+    let vault_root = {
+        let backend_state = app.state::<Mutex<AppBackend>>();
+        let backend = backend_state.lock().unwrap_or_else(|e| e.into_inner());
+        backend.active_vault_path().map(str::to_owned)
+    };
+    let Some(vault_root) = vault_root else {
+        return Vec::new();
+    };
+
+    let now = current_now();
+    let now_ms = current_now_ms();
+    let now_str = wall_clock(&now).to_string();
+
+    let matching: Vec<PersistedVaultRule> = {
+        let guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .vault_rules()
+            .iter()
+            .filter(|r| {
+                vault_rule_matches_event(r, &event)
+                    && guard.can_fire_vault_rule(&r.id, r.cooldown_seconds, now_ms)
+            })
+            .cloned()
+            .collect()
+    };
+
+    let mut results = Vec::with_capacity(matching.len());
+    let mut mutated_vault = false;
+
+    for rule in matching {
+        let (ok, target_path, summary, err_text) = match rule.action {
+            VaultRuleActionKind::RunAiPrompt => {
+                let ai_cfg = {
+                    let backend_state = app.state::<Mutex<AppBackend>>();
+                    let backend = backend_state.lock().unwrap_or_else(|e| e.into_inner());
+                    backend.ai_config()
+                };
+                let prompt = expand_vault_rule_template(&rule.action_payload, &event, &now);
+                let ai_res = run_prompt_with_config(&ai_cfg, &prompt, Some("notes")).await;
+                if ai_res.ok {
+                    let target_mode = if rule.action_target.is_empty() {
+                        AutomationTargetMode::Journal
+                    } else {
+                        AutomationTargetMode::Page
+                    };
+                    match write_automation_output_to_vault(
+                        &vault_root,
+                        target_mode,
+                        &rule.action_target,
+                        &format!("AI Rule: {}", rule.name),
+                        ai_res.text.trim(),
+                        &now,
+                    ) {
+                        Ok(p) => {
+                            mutated_vault = true;
+                            (
+                                true,
+                                p.clone(),
+                                format!("AI reply saved to {p}"),
+                                String::new(),
+                            )
+                        }
+                        Err(e) => (false, String::new(), e.clone(), e),
+                    }
+                } else {
+                    let e = ai_res
+                        .error
+                        .unwrap_or_else(|| "AI provider unavailable".to_owned());
+                    (false, String::new(), e.clone(), e)
+                }
+            }
+            _ => match execute_single_vault_rule_sync(&vault_root, &rule, &event, &now) {
+                Ok((p, msg)) => {
+                    if matches!(
+                        rule.action,
+                        VaultRuleActionKind::AppendDaily
+                            | VaultRuleActionKind::AppendToPage
+                            | VaultRuleActionKind::AddTag
+                            | VaultRuleActionKind::CreateTask
+                    ) {
+                        mutated_vault = true;
+                    }
+                    (true, p, msg, String::new())
+                }
+                Err(e) => (false, String::new(), e.clone(), e),
+            },
+        };
+
+        {
+            let mut guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = guard.record_vault_rule_fire(
+                &rule.id,
+                now_ms,
+                &now_str,
+                if ok { "ok" } else { "error" },
+                &err_text,
+            );
+        }
+
+        let item = VaultRuleFireResultDto {
+            rule_id: rule.id,
+            rule_name: rule.name,
+            trigger: event.trigger,
+            action: rule.action,
+            ok,
+            target_path,
+            summary,
+            timestamp_ms: now_ms,
+        };
+        let _ = app.emit(AUTOMATION_RULE_FIRED_EVENT, &item);
+        results.push(item);
+    }
+
+    if mutated_vault {
+        let _ = refresh_backend_async(&app, vault_root).await;
+    }
+    results
+}
+
+fn open_automation_notebook(
+    vault_root: &str,
+    state_path: Option<&PathBuf>,
+) -> Result<Notebook, String> {
+    let vault_path = validate_root(vault_root)?;
+    let root_norm = normalize_root_str(&vault_path.to_string_lossy());
+    let base_dir = state_path
+        .and_then(|p| p.parent())
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let state_dir = base_dir.join("automation-state");
+    let temp_dir = base_dir.join("automation-tmp");
+    let _ = std::fs::create_dir_all(&state_dir);
+    let _ = std::fs::create_dir_all(&temp_dir);
+    Notebook::open(
+        &root_norm,
+        NotebookOptions {
+            state_dir: state_dir.to_string_lossy().into_owned(),
+            temp_dir: temp_dir.to_string_lossy().into_owned(),
+            ..NotebookOptions::default()
+        },
+        Arc::new(StdFs::new()),
+        Arc::new(SystemClock),
+    )
+    .map_err(|(_, e)| format!("Cannot open notebook for brulion:// automation: {e}"))
+}
+
+// ---------------------------------------------------------------------------
+// Tauri commands — Reactive Vault Automation Rules
+// ---------------------------------------------------------------------------
+
+/// Lists persisted reactive vault automation rules and background scheduler loop status.
+#[tauri::command]
+pub async fn automation_rules_list<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<VaultAutomationRuleListDto, String> {
+    let runtime = app.state::<AutomationRuntime>();
+    let loop_active = runtime.is_background_loop_active();
+    let state_arc = runtime.state_arc();
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+        Ok::<_, String>(VaultAutomationRuleListDto {
+            rules: guard.vault_rules().iter().map(vault_rule_to_dto).collect(),
+            background_loop_active: loop_active,
+            last_schedule_check_at: guard.last_schedule_check_at().to_owned(),
+        })
+    })
+    .await
+    .map_err(|e| format!("Automation rules list failed: {e}"))?
+}
+
+/// Creates or updates a reactive vault automation rule.
+#[tauri::command]
+pub async fn automation_rules_save<R: Runtime>(
+    app: AppHandle<R>,
+    rule: VaultAutomationRuleInput,
+) -> Result<VaultAutomationRuleDto, String> {
+    let state_arc = app.state::<AutomationRuntime>().state_arc();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+        guard.save_vault_rule(rule)
+    })
+    .await
+    .map_err(|e| format!("Automation rule save failed: {e}"))?
+}
+
+/// Deletes a reactive vault automation rule by ID.
+#[tauri::command]
+pub async fn automation_rules_delete<R: Runtime>(
+    app: AppHandle<R>,
+    id: String,
+) -> Result<AutomationOkDto, String> {
+    let state_arc = app.state::<AutomationRuntime>().state_arc();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+        let ok = guard.delete_vault_rule(&id)?;
+        Ok::<_, String>(AutomationOkDto { ok })
+    })
+    .await
+    .map_err(|e| format!("Automation rule delete failed: {e}"))?
+}
+
+/// Fires a specific reactive vault rule immediately against a sample or supplied event.
+#[tauri::command]
+pub async fn automation_rules_test_fire<R: Runtime>(
+    app: AppHandle<R>,
+    id: String,
+    sample_event: Option<VaultEventInput>,
+) -> Result<VaultRuleFireResultDto, String> {
+    let state_arc = app.state::<AutomationRuntime>().state_arc();
+    let (rule, vault_root) = {
+        let rule = {
+            let guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+            guard.find_vault_rule(&id)
+        };
+        let vault_root = {
+            let backend_state = app.state::<Mutex<AppBackend>>();
+            let backend = backend_state.lock().unwrap_or_else(|e| e.into_inner());
+            backend.active_vault_path().map(str::to_owned)
+        };
+        (rule, vault_root)
+    };
+
+    let Some(rule) = rule else {
+        return Err(format!("Automation rule '{id}' not found"));
+    };
+    let Some(vault_root) = vault_root else {
+        return Ok(VaultRuleFireResultDto {
+            rule_id: rule.id,
+            rule_name: rule.name,
+            trigger: rule.trigger,
+            action: rule.action,
+            ok: false,
+            target_path: String::new(),
+            summary: "Open a vault before testing a reactive rule".to_owned(),
+            timestamp_ms: current_now_ms(),
+        });
+    };
+
+    let event = sample_event.unwrap_or_else(|| VaultEventInput {
+        trigger: rule.trigger,
+        page_path: if rule.filter_folder.is_empty() {
+            "Sample Note.md".to_owned()
+        } else {
+            format!("{}/Sample Note.md", rule.filter_folder)
+        },
+        page_title: "Sample Note".to_owned(),
+        tag: rule.filter_tag.clone(),
+        text: "Sample reactive automation test event".to_owned(),
+    });
+
+    let now = current_now();
+    let now_ms = current_now_ms();
+    let now_str = wall_clock(&now).to_string();
+
+    let (ok, target_path, summary, err_text) =
+        match execute_single_vault_rule_sync(&vault_root, &rule, &event, &now) {
+            Ok((p, msg)) => (true, p, msg, String::new()),
+            Err(e) => (false, String::new(), e.clone(), e),
+        };
+
+    {
+        let mut guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = guard.record_vault_rule_fire(
+            &rule.id,
+            now_ms,
+            &now_str,
+            if ok { "ok" } else { "error" },
+            &err_text,
+        );
+    }
+
+    if ok {
+        let _ = refresh_backend_async(&app, vault_root).await;
+    }
+
+    let dto = VaultRuleFireResultDto {
+        rule_id: rule.id,
+        rule_name: rule.name,
+        trigger: event.trigger,
+        action: rule.action,
+        ok,
+        target_path,
+        summary,
+        timestamp_ms: now_ms,
+    };
+    let _ = app.emit(AUTOMATION_RULE_FIRED_EVENT, &dto);
+    Ok(dto)
+}
+
+/// Dispatches a reactive vault lifecycle event to all matching enabled rules.
+#[tauri::command]
+pub async fn automation_rules_dispatch_event<R: Runtime>(
+    app: AppHandle<R>,
+    event: VaultEventInput,
+) -> Result<Vec<VaultRuleFireResultDto>, String> {
+    Ok(dispatch_vault_event_for_app(app, event).await)
+}
+
+// ---------------------------------------------------------------------------
+// Tauri commands — `brulion://` URI Automation (`brulion-automation`)
+// ---------------------------------------------------------------------------
+
+/// Returns the device-local `brulion://` URI policy (`ask | key | off`) and open notebook's key.
+#[tauri::command]
+pub async fn automation_uri_status<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<AutomationUriStatusDto, String> {
+    let state_arc = app.state::<AutomationRuntime>().state_arc();
+    let vault_path = {
+        let backend_state = app.state::<Mutex<AppBackend>>();
+        let backend = backend_state.lock().unwrap_or_else(|e| e.into_inner());
+        backend.active_vault_path().unwrap_or("").to_owned()
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+        let policy = policy_name(guard.uri_policy()).to_owned();
+        let ks = KeyStore::new(guard.keystore_file_path().to_string_lossy().into_owned());
+        let key = if vault_path.is_empty() {
+            String::new()
+        } else {
+            ks.key(&vault_path)
+        };
+        Ok::<_, String>(AutomationUriStatusDto {
+            policy,
+            has_key: !key.is_empty(),
+            key,
+            vault_path,
+        })
+    })
+    .await
+    .map_err(|e| format!("Automation URI status failed: {e}"))?
+}
+
+/// Updates the device-local `brulion://` URI policy (`ask | key | off`).
+#[tauri::command]
+pub async fn automation_uri_set_policy<R: Runtime>(
+    app: AppHandle<R>,
+    policy: String,
+) -> Result<AutomationUriStatusDto, String> {
+    let state_arc = app.state::<AutomationRuntime>().state_arc();
+    let vault_path = {
+        let backend_state = app.state::<Mutex<AppBackend>>();
+        let backend = backend_state.lock().unwrap_or_else(|e| e.into_inner());
+        backend.active_vault_path().unwrap_or("").to_owned()
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+        let saved = guard.set_uri_policy(&policy)?;
+        let ks = KeyStore::new(guard.keystore_file_path().to_string_lossy().into_owned());
+        let key = if vault_path.is_empty() {
+            String::new()
+        } else {
+            ks.key(&vault_path)
+        };
+        Ok::<_, String>(AutomationUriStatusDto {
+            policy: saved,
+            has_key: !key.is_empty(),
+            key,
+            vault_path,
+        })
+    })
+    .await
+    .map_err(|e| format!("Automation URI set policy failed: {e}"))?
+}
+
+/// Creates, renews, or removes the device-local automation key for the open notebook.
+#[tauri::command]
+pub async fn automation_uri_key_action<R: Runtime>(
+    app: AppHandle<R>,
+    action: String,
+) -> Result<AutomationUriStatusDto, String> {
+    let state_arc = app.state::<AutomationRuntime>().state_arc();
+    let vault_path = {
+        let backend_state = app.state::<Mutex<AppBackend>>();
+        let backend = backend_state.lock().unwrap_or_else(|e| e.into_inner());
+        backend.active_vault_path().unwrap_or("").to_owned()
+    };
+    if vault_path.is_empty() {
+        return Err("Open a vault before managing its automation key".to_owned());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+        let policy = policy_name(guard.uri_policy()).to_owned();
+        let ks_path = guard.keystore_file_path();
+        if let Some(parent) = ks_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let mut ks = KeyStore::new(ks_path.to_string_lossy().into_owned());
+        let key = match action.trim() {
+            "create" => ks.ensure_key(&vault_path),
+            "renew" => ks.renew(&vault_path),
+            "remove" => {
+                ks.remove(&vault_path);
+                String::new()
+            }
+            other => return Err(format!("Unsupported automation key action: {other}")),
+        };
+        if !ks.error().is_empty() {
+            return Err(ks.error().to_owned());
+        }
+        Ok::<_, String>(AutomationUriStatusDto {
+            policy,
+            has_key: !key.is_empty(),
+            key,
+            vault_path,
+        })
+    })
+    .await
+    .map_err(|e| format!("Automation key action failed: {e}"))?
+}
+
+/// Builds a properly encoded `brulion://` URI via `brulion_automation::build_uri`.
+#[tauri::command]
+pub async fn automation_uri_build<R: Runtime>(
+    app: AppHandle<R>,
+    input: AutomationUriBuildInput,
+) -> Result<AutomationUriBuildResultDto, String> {
+    let state_arc = app.state::<AutomationRuntime>().state_arc();
+    let vault_path = {
+        let backend_state = app.state::<Mutex<AppBackend>>();
+        let backend = backend_state.lock().unwrap_or_else(|e| e.into_inner());
+        backend.active_vault_path().unwrap_or("").to_owned()
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let action = action_from_name(input.action.trim()).unwrap_or(UriAction::Capture);
+        let mut params = Vec::new();
+        if !input.page.trim().is_empty() {
+            params.push(("page".to_owned(), input.page.trim().to_owned()));
+        }
+        if !input.title.trim().is_empty() {
+            params.push(("title".to_owned(), input.title.trim().to_owned()));
+        }
+        if !input.heading.trim().is_empty() {
+            params.push(("heading".to_owned(), input.heading.trim().to_owned()));
+        }
+        if !input.text.trim().is_empty() {
+            params.push(("text".to_owned(), input.text.trim().to_owned()));
+        }
+        if !input.remind.trim().is_empty() {
+            params.push(("remind".to_owned(), input.remind.trim().to_owned()));
+        }
+        let key = if input.include_key && !vault_path.is_empty() {
+            let guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+            let ks = KeyStore::new(guard.keystore_file_path().to_string_lossy().into_owned());
+            ks.key(&vault_path)
+        } else {
+            String::new()
+        };
+        let req = UriRequest {
+            action,
+            params,
+            key,
+            scheme: "brulion".to_owned(),
+            ..UriRequest::default()
+        };
+        let uri = build_uri(&req);
+        let redacted = redacted_uri(&uri);
+        Ok::<_, String>(AutomationUriBuildResultDto {
+            uri,
+            redacted_uri: redacted,
+        })
+    })
+    .await
+    .map_err(|e| format!("Automation URI build failed: {e}"))?
+}
+
+/// Parses, policy-checks, and previews a `brulion://` URI against the open notebook without writing.
+#[tauri::command]
+pub async fn automation_uri_preview<R: Runtime>(
+    app: AppHandle<R>,
+    uri: String,
+) -> Result<AutomationUriPreviewDto, String> {
+    let state_arc = app.state::<AutomationRuntime>().state_arc();
+    let vault_path = {
+        let backend_state = app.state::<Mutex<AppBackend>>();
+        let backend = backend_state.lock().unwrap_or_else(|e| e.into_inner());
+        backend.active_vault_path().map(str::to_owned)
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let redacted = redacted_uri(&uri);
+        let parsed = parse_uri(&uri);
+        let Some(req) = parsed.request else {
+            return Ok(AutomationUriPreviewDto {
+                ok: false,
+                action: String::new(),
+                verdict: "refuse".to_owned(),
+                target_path: String::new(),
+                preview_text: String::new(),
+                line: None,
+                error: uri_error_code(parsed.error).to_owned(),
+                redacted_uri: redacted,
+            });
+        };
+        let act_name = action_name(req.action).to_owned();
+        let (policy, state_path, stored_key) = {
+            let guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+            let ks = KeyStore::new(guard.keystore_file_path().to_string_lossy().into_owned());
+            let stored = vault_path.as_deref().map(|v| ks.key(v)).unwrap_or_default();
+            (guard.uri_policy(), guard.state_path.clone(), stored)
+        };
+        let verdict = decide(
+            access_of(&req),
+            policy,
+            key_state(&req.key, &stored_key),
+            true,
+        );
+        let verdict_str = match verdict.decision {
+            UriDecision::Allow => "allow",
+            UriDecision::Confirm => "confirm",
+            UriDecision::Refuse => "refuse",
+        }
+        .to_owned();
+        if verdict.decision == UriDecision::Refuse {
+            return Ok(AutomationUriPreviewDto {
+                ok: false,
+                action: act_name,
+                verdict: verdict_str,
+                target_path: String::new(),
+                preview_text: String::new(),
+                line: None,
+                error: verdict.error,
+                redacted_uri: redacted,
+            });
+        }
+
+        let Some(vault_root) = vault_path else {
+            return Ok(AutomationUriPreviewDto {
+                ok: false,
+                action: act_name,
+                verdict: verdict_str,
+                target_path: String::new(),
+                preview_text: String::new(),
+                line: None,
+                error: "no_notebook".to_owned(),
+                redacted_uri: redacted,
+            });
+        };
+
+        let mut notebook = open_automation_notebook(&vault_root, state_path.as_ref())?;
+        let ctx = AutomationContext {
+            now: current_now(),
+            locale: UiLocale::English,
+        };
+        let (vault, index) = notebook.vault_and_index();
+        let plan = plan_uri(&req, vault, index, &ctx);
+        if !plan.ok() {
+            return Ok(AutomationUriPreviewDto {
+                ok: false,
+                action: act_name,
+                verdict: verdict_str,
+                target_path: plan.path.to_string(),
+                preview_text: String::new(),
+                line: None,
+                error: format!("{}: {}", plan.error, plan.detail),
+                redacted_uri: redacted,
+            });
+        }
+        let existing_text = if plan.exists {
+            let _ = validate_root(&vault_root)?;
+            crate::paths::resolve_entry(&vault_root, plan.path.as_str())
+                .ok()
+                .and_then(|e| std::fs::read_to_string(e.abs).ok())
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let (preview_text, line) = match planned_uri(&plan, &existing_text, plan.exists) {
+            Ok(pt) => (truncate_chars(&pt.text, 600), pt.line),
+            Err(_) => (plan.initial_text.clone(), None),
+        };
+        Ok::<_, String>(AutomationUriPreviewDto {
+            ok: true,
+            action: act_name,
+            verdict: verdict_str,
+            target_path: plan.path.to_string(),
+            preview_text,
+            line,
+            error: String::new(),
+            redacted_uri: redacted,
+        })
+    })
+    .await
+    .map_err(|e| format!("Automation URI preview failed: {e}"))?
+}
+
+/// Executes a `brulion://` URI against the open notebook via `brulion_automation::execute`.
+#[tauri::command]
+pub async fn automation_uri_execute<R: Runtime>(
+    app: AppHandle<R>,
+    uri: String,
+    confirmed: bool,
+) -> Result<AutomationUriExecuteDto, String> {
+    let state_arc = app.state::<AutomationRuntime>().state_arc();
+    let vault_path = {
+        let backend_state = app.state::<Mutex<AppBackend>>();
+        let backend = backend_state.lock().unwrap_or_else(|e| e.into_inner());
+        backend.active_vault_path().map(str::to_owned)
+    };
+    let Some(vault_root) = vault_path else {
+        return Ok(AutomationUriExecuteDto {
+            ok: false,
+            action: String::new(),
+            path: String::new(),
+            line: None,
+            route_json: "{}".to_owned(),
+            message: "Open a vault before executing a brulion:// URI".to_owned(),
+        });
+    };
+
+    let vault_for_run = vault_root.clone();
+    let dto = tauri::async_runtime::spawn_blocking(move || {
+        let parsed = parse_uri(&uri);
+        let Some(req) = parsed.request else {
+            return Ok(AutomationUriExecuteDto {
+                ok: false,
+                action: String::new(),
+                path: String::new(),
+                line: None,
+                route_json: "{}".to_owned(),
+                message: format!("Invalid URI: {}", uri_error_code(parsed.error)),
+            });
+        };
+        let act_name = action_name(req.action).to_owned();
+        let (policy, state_path, stored_key) = {
+            let guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+            let ks = KeyStore::new(guard.keystore_file_path().to_string_lossy().into_owned());
+            (
+                guard.uri_policy(),
+                guard.state_path.clone(),
+                ks.key(&vault_for_run),
+            )
+        };
+        let verdict = decide(
+            access_of(&req),
+            policy,
+            key_state(&req.key, &stored_key),
+            true,
+        );
+        if verdict.decision == UriDecision::Refuse {
+            return Ok(AutomationUriExecuteDto {
+                ok: false,
+                action: act_name,
+                path: String::new(),
+                line: None,
+                route_json: "{}".to_owned(),
+                message: format!("Refused by policy ({})", verdict.error),
+            });
+        }
+        if verdict.decision == UriDecision::Confirm && !confirmed {
+            return Ok(AutomationUriExecuteDto {
+                ok: false,
+                action: act_name,
+                path: String::new(),
+                line: None,
+                route_json: "{}".to_owned(),
+                message: "Confirmation required before writing".to_owned(),
+            });
+        }
+
+        let mut notebook = open_automation_notebook(&vault_for_run, state_path.as_ref())?;
+        let ctx = AutomationContext {
+            now: current_now(),
+            locale: UiLocale::English,
+        };
+        let plan = {
+            let (vault, index) = notebook.vault_and_index();
+            plan_uri(&req, vault, index, &ctx)
+        };
+        if !plan.ok() {
+            return Ok(AutomationUriExecuteDto {
+                ok: false,
+                action: act_name,
+                path: plan.path.to_string(),
+                line: None,
+                route_json: "{}".to_owned(),
+                message: format!("{}: {}", plan.error, plan.detail),
+            });
+        }
+        let mut writer = NotebookWriter::new(&mut notebook);
+        let outcome = execute_uri_plan(&plan, &mut writer, &req.id);
+        let route_json = brulion_qtjson::to_json(
+            &brulion_qtjson::Value::Object(outcome.route.clone()),
+            brulion_qtjson::JsonFormat::Compact,
+        );
+        Ok::<_, String>(AutomationUriExecuteDto {
+            ok: outcome.ok,
+            action: act_name,
+            path: outcome.path.to_string(),
+            line: outcome.line,
+            route_json,
+            message: if outcome.ok {
+                format!("Executed {}", outcome.action)
+            } else {
+                outcome.message
+            },
+        })
+    })
+    .await
+    .map_err(|e| format!("Automation URI execute failed: {e}"))??;
+
+    if dto.ok && !dto.path.is_empty() {
+        let _ = refresh_backend_async(&app, vault_root).await;
+    }
+    Ok(dto)
+}
+
+// ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
@@ -2569,5 +3825,104 @@ mod tests {
 
         handle.stop();
         assert!(!handle.is_running());
+    }
+
+    #[test]
+    fn reactive_vault_rules_match_filters_expand_and_write() {
+        let dir = std::env::temp_dir().join(format!("brulion-vrules-{}", new_token()));
+        let vault_dir = dir.join("vault");
+        let _ = fs::create_dir_all(&vault_dir);
+        let state_file = vault_state_path(&dir);
+
+        let mut state = AutomationState::with_state_path(Some(state_file.clone()));
+        let saved = state
+            .save_vault_rule(VaultAutomationRuleInput {
+                id: None,
+                name: "Log completed work tasks".into(),
+                enabled: true,
+                trigger: VaultRuleTriggerKind::TaskCompleted,
+                filter_folder: "Projects".into(),
+                filter_tag: "#work".into(),
+                filter_contains: "ship".into(),
+                action: VaultRuleActionKind::AppendDaily,
+                action_target: String::new(),
+                action_payload: "Done on {{page}}: {{task}}".into(),
+                cooldown_seconds: 15,
+            })
+            .expect("save rule");
+        assert!(!saved.id.is_empty());
+
+        let matching_ev = VaultEventInput {
+            trigger: VaultRuleTriggerKind::TaskCompleted,
+            page_path: "Projects/Release.md".into(),
+            page_title: "Release".into(),
+            tag: "work".into(),
+            text: "Ship M9B #work".into(),
+        };
+        let wrong_folder_ev = VaultEventInput {
+            page_path: "Personal/Diary.md".into(),
+            ..matching_ev.clone()
+        };
+
+        let persisted = state.find_vault_rule(&saved.id).unwrap();
+        assert!(vault_rule_matches_event(&persisted, &matching_ev));
+        assert!(!vault_rule_matches_event(&persisted, &wrong_folder_ev));
+
+        let now = utc_now(2026, 12, 10, 9, 15);
+        let (path, msg) = execute_single_vault_rule_sync(
+            &vault_dir.to_string_lossy(),
+            &persisted,
+            &matching_ev,
+            &now,
+        )
+        .expect("execute rule");
+        assert!(path.contains("2026-12-10"));
+        assert!(msg.contains("Appended"));
+
+        assert!(state.can_fire_vault_rule(&saved.id, 15, 10_000));
+        state
+            .record_vault_rule_fire(&saved.id, 10_000, "2026-12-10 09:15", "ok", "")
+            .unwrap();
+        assert!(!state.can_fire_vault_rule(&saved.id, 15, 15_000));
+        assert!(state.can_fire_vault_rule(&saved.id, 15, 26_000));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn brulion_automation_keystore_and_uri_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("brulion-uri-{}", new_token()));
+        let _ = fs::create_dir_all(&dir);
+        let state_file = vault_state_path(&dir);
+        let state = AutomationState::with_state_path(Some(state_file));
+        let ks_path = state.keystore_file_path();
+        if let Some(p) = ks_path.parent() {
+            let _ = fs::create_dir_all(p);
+        }
+        let mut ks = KeyStore::new(ks_path.to_string_lossy().into_owned());
+        let key = ks.ensure_key("/vault/alpha");
+        assert!(!key.is_empty());
+        assert_eq!(ks.key("/vault/alpha"), key);
+
+        let req = UriRequest {
+            action: UriAction::Capture,
+            params: vec![("text".into(), "Hello from M9B".into())],
+            key: key.clone(),
+            scheme: "brulion".into(),
+            ..UriRequest::default()
+        };
+        let uri = build_uri(&req);
+        assert!(uri.starts_with("brulion://capture?"));
+        let parsed = parse_uri(&uri);
+        let parsed_req = parsed.request.expect("valid uri");
+        let verdict = decide(
+            access_of(&parsed_req),
+            brulion_automation::LinkPolicy::Key,
+            key_state(&parsed_req.key, &key),
+            false,
+        );
+        assert_eq!(verdict.decision, UriDecision::Allow);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -8202,3 +8202,617 @@ export async function pickLocalFile(options?: {
     return null;
   }
 }
+
+// ---------------------------------------------------------------------------
+// Milestone 9B: Reactive Vault Rules, `brulion://` URI Automation,
+// Native Extension Macro/Question VM, MCP Server Supervisor & Chat Hooks Server
+// ---------------------------------------------------------------------------
+
+export type VaultRuleTriggerKind =
+  | 'note_created'
+  | 'note_edited'
+  | 'tag_added'
+  | 'task_completed'
+  | 'app_start';
+
+export type VaultRuleActionKind =
+  | 'append_daily'
+  | 'append_to_page'
+  | 'add_tag'
+  | 'create_task'
+  | 'run_ai_prompt'
+  | 'run_extension_command'
+  | 'notify';
+
+export interface VaultAutomationRuleDto {
+  id: string;
+  name: string;
+  enabled: boolean;
+  trigger: VaultRuleTriggerKind;
+  filterFolder: string;
+  filterTag: string;
+  filterContains: string;
+  action: VaultRuleActionKind;
+  actionTarget: string;
+  actionPayload: string;
+  cooldownSeconds: number;
+  runCount: number;
+  lastTriggeredAt: string;
+  lastStatus: string;
+  lastError: string;
+}
+
+export interface VaultAutomationRuleInput {
+  id?: string | null;
+  name: string;
+  enabled: boolean;
+  trigger: VaultRuleTriggerKind;
+  filterFolder?: string;
+  filterTag?: string;
+  filterContains?: string;
+  action: VaultRuleActionKind;
+  actionTarget?: string;
+  actionPayload?: string;
+  cooldownSeconds?: number;
+}
+
+export interface VaultAutomationRuleListDto {
+  rules: VaultAutomationRuleDto[];
+  backgroundLoopActive: boolean;
+  lastScheduleCheckAt: string;
+}
+
+export interface VaultEventInput {
+  trigger: VaultRuleTriggerKind;
+  pagePath?: string;
+  pageTitle?: string;
+  tag?: string;
+  text?: string;
+}
+
+export interface VaultRuleFireResultDto {
+  ruleId: string;
+  ruleName: string;
+  trigger: VaultRuleTriggerKind;
+  action: VaultRuleActionKind;
+  ok: boolean;
+  targetPath: string;
+  summary: string;
+  timestampMs: number;
+}
+
+export interface AutomationUriStatusDto {
+  policy: 'ask' | 'key' | 'off';
+  hasKey: boolean;
+  key: string;
+  vaultPath: string;
+}
+
+export interface AutomationUriBuildInput {
+  action: string;
+  page?: string;
+  title?: string;
+  heading?: string;
+  text?: string;
+  remind?: string;
+  includeKey?: boolean;
+}
+
+export interface AutomationUriBuildResultDto {
+  uri: string;
+  redactedUri: string;
+}
+
+export interface AutomationUriPreviewDto {
+  ok: boolean;
+  action: string;
+  verdict: 'allow' | 'confirm' | 'refuse';
+  targetPath: string;
+  previewText: string;
+  line: number | null;
+  error: string;
+  redactedUri: string;
+}
+
+export interface AutomationUriExecuteDto {
+  ok: boolean;
+  action: string;
+  path: string;
+  line: number | null;
+  routeJson: string;
+  message: string;
+}
+
+export interface ExtMacroEvalResultDto {
+  ok: boolean;
+  text: string;
+  state: 'ok' | 'off' | 'error' | 'unknown';
+  error?: string;
+}
+
+export interface McpSupervisorStatusDto {
+  available: boolean;
+  enabled: boolean;
+  state: 'off' | 'starting' | 'running' | 'restarting' | 'error';
+  port: number;
+  publicUrl: string;
+  endpoint: string;
+  readOnly: boolean;
+  hasPassword: boolean;
+  vaultPath: string;
+  failures: number;
+  maxFailures: number;
+  nextRestartDelayMs: number;
+  cliCommandPreview: string;
+  error: string;
+  log: string[];
+}
+
+export interface McpSupervisorConfigInput {
+  enabled?: boolean;
+  port?: number;
+  publicUrl?: string;
+  readOnly?: boolean;
+  password?: string;
+  clearPassword?: boolean;
+}
+
+export interface HookServerStatusDto {
+  available: boolean;
+  enabled: boolean;
+  state: 'off' | 'starting' | 'running' | 'error';
+  address: 'local' | 'tailnet';
+  port: number;
+  publicUrl: string;
+  baseUrl: string;
+  tailnetName: string;
+  tokenEnvVar: string;
+  maskedToken: string;
+  revealedToken?: string;
+  cliCommandPreview: string;
+  error: string;
+  log: string[];
+}
+
+export interface HookServerConfigInput {
+  enabled?: boolean;
+  address?: 'local' | 'tailnet';
+  port?: number;
+  publicUrl?: string;
+}
+
+const DEFAULT_VAULT_RULES_LIST: VaultAutomationRuleListDto = {
+  rules: [],
+  backgroundLoopActive: false,
+  lastScheduleCheckAt: '',
+};
+
+const DEFAULT_AUTOMATION_URI_STATUS: AutomationUriStatusDto = {
+  policy: 'ask',
+  hasKey: false,
+  key: '',
+  vaultPath: '',
+};
+
+const DEFAULT_MCP_SUPERVISOR_STATUS: McpSupervisorStatusDto = {
+  available: false,
+  enabled: false,
+  state: 'off',
+  port: 8780,
+  publicUrl: '',
+  endpoint: 'http://127.0.0.1:8780/mcp',
+  readOnly: false,
+  hasPassword: false,
+  vaultPath: '',
+  failures: 0,
+  maxFailures: 5,
+  nextRestartDelayMs: 0,
+  cliCommandPreview: '',
+  error: '',
+  log: [],
+};
+
+const DEFAULT_HOOK_SERVER_STATUS: HookServerStatusDto = {
+  available: false,
+  enabled: false,
+  state: 'off',
+  address: 'local',
+  port: 8791,
+  publicUrl: '',
+  baseUrl: 'http://127.0.0.1:8791',
+  tailnetName: '',
+  tokenEnvVar: 'BRULION_APP_HOOK_TOKEN',
+  maskedToken: '',
+  cliCommandPreview: '',
+  error: '',
+  log: [],
+};
+
+function normalizeVaultRulesList(
+  raw: Partial<VaultAutomationRuleListDto> | null | undefined,
+): VaultAutomationRuleListDto {
+  if (!raw) return { ...DEFAULT_VAULT_RULES_LIST, rules: [] };
+  return {
+    ...DEFAULT_VAULT_RULES_LIST,
+    ...raw,
+    rules: Array.isArray(raw.rules) ? raw.rules : [],
+  };
+}
+
+function normalizeAutomationUriStatus(
+  raw: Partial<AutomationUriStatusDto> | null | undefined,
+): AutomationUriStatusDto {
+  if (!raw) return { ...DEFAULT_AUTOMATION_URI_STATUS };
+  return {
+    ...DEFAULT_AUTOMATION_URI_STATUS,
+    ...raw,
+  };
+}
+
+function normalizeMcpStatus(
+  raw: Partial<McpSupervisorStatusDto> | null | undefined,
+): McpSupervisorStatusDto {
+  if (!raw) return { ...DEFAULT_MCP_SUPERVISOR_STATUS, log: [] };
+  return {
+    ...DEFAULT_MCP_SUPERVISOR_STATUS,
+    ...raw,
+    log: Array.isArray(raw.log) ? raw.log : [],
+  };
+}
+
+function normalizeHookServerStatus(
+  raw: Partial<HookServerStatusDto> | null | undefined,
+): HookServerStatusDto {
+  if (!raw) return { ...DEFAULT_HOOK_SERVER_STATUS, log: [] };
+  return {
+    ...DEFAULT_HOOK_SERVER_STATUS,
+    ...raw,
+    log: Array.isArray(raw.log) ? raw.log : [],
+  };
+}
+
+export async function automationRulesList(): Promise<VaultAutomationRuleListDto> {
+  if (!isTauriRuntime()) return { ...DEFAULT_VAULT_RULES_LIST, rules: [] };
+  const raw = await invoke<Partial<VaultAutomationRuleListDto> | undefined>(
+    'automation_rules_list',
+    {},
+  );
+  return normalizeVaultRulesList(raw);
+}
+
+export async function automationRulesSave(
+  rule: VaultAutomationRuleInput,
+): Promise<VaultAutomationRuleDto> {
+  return invoke<VaultAutomationRuleDto>('automation_rules_save', { rule });
+}
+
+export async function automationRulesDelete(id: string): Promise<{ ok: boolean }> {
+  const res = await invoke<{ ok: boolean } | undefined>('automation_rules_delete', { id });
+  return { ok: Boolean(res?.ok) };
+}
+
+export async function automationRulesTestFire(
+  id: string,
+  sampleEvent?: VaultEventInput,
+): Promise<VaultRuleFireResultDto> {
+  return invoke<VaultRuleFireResultDto>('automation_rules_test_fire', {
+    id,
+    ...(sampleEvent ? { sampleEvent } : {}),
+  });
+}
+
+export async function automationRulesDispatchEvent(
+  event: VaultEventInput,
+): Promise<VaultRuleFireResultDto[]> {
+  if (!isTauriRuntime()) return [];
+  const res = await invoke<VaultRuleFireResultDto[] | undefined>(
+    'automation_rules_dispatch_event',
+    { event },
+  );
+  return Array.isArray(res) ? res : [];
+}
+
+export async function automationUriStatus(): Promise<AutomationUriStatusDto> {
+  if (!isTauriRuntime()) return { ...DEFAULT_AUTOMATION_URI_STATUS };
+  const raw = await invoke<Partial<AutomationUriStatusDto> | undefined>(
+    'automation_uri_status',
+    {},
+  );
+  return normalizeAutomationUriStatus(raw);
+}
+
+export async function automationUriSetPolicy(
+  policy: 'ask' | 'key' | 'off',
+): Promise<AutomationUriStatusDto> {
+  if (!isTauriRuntime()) return { ...DEFAULT_AUTOMATION_URI_STATUS, policy };
+  const raw = await invoke<Partial<AutomationUriStatusDto> | undefined>(
+    'automation_uri_set_policy',
+    { policy },
+  );
+  return normalizeAutomationUriStatus(raw);
+}
+
+export async function automationUriKeyAction(
+  action: 'create' | 'renew' | 'remove',
+): Promise<AutomationUriStatusDto> {
+  if (!isTauriRuntime()) return { ...DEFAULT_AUTOMATION_URI_STATUS };
+  const raw = await invoke<Partial<AutomationUriStatusDto> | undefined>(
+    'automation_uri_key_action',
+    { action },
+  );
+  return normalizeAutomationUriStatus(raw);
+}
+
+export async function automationUriBuild(
+  input: AutomationUriBuildInput,
+): Promise<AutomationUriBuildResultDto> {
+  if (!isTauriRuntime()) {
+    const params = new URLSearchParams();
+    if (input.page) params.set('page', input.page);
+    if (input.title) params.set('title', input.title);
+    if (input.heading) params.set('heading', input.heading);
+    if (input.text) params.set('text', input.text);
+    if (input.remind) params.set('remind', input.remind);
+    const qs = params.toString();
+    const uri = `brulion://${input.action}${qs ? `?${qs}` : ''}`;
+    return { uri, redactedUri: uri };
+  }
+  const raw = await invoke<AutomationUriBuildResultDto | undefined>('automation_uri_build', {
+    input,
+  });
+  return raw ?? { uri: `brulion://${input.action}`, redactedUri: `brulion://${input.action}` };
+}
+
+export async function automationUriPreview(uri: string): Promise<AutomationUriPreviewDto> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      action: '',
+      verdict: 'refuse',
+      targetPath: '',
+      previewText: '',
+      line: null,
+      error: 'Available in desktop/Android app',
+      redactedUri: uri,
+    };
+  }
+  const raw = await invoke<AutomationUriPreviewDto | undefined>('automation_uri_preview', { uri });
+  return (
+    raw ?? {
+      ok: false,
+      action: '',
+      verdict: 'refuse',
+      targetPath: '',
+      previewText: '',
+      line: null,
+      error: 'Preview unavailable',
+      redactedUri: uri,
+    }
+  );
+}
+
+export async function automationUriExecute(
+  uri: string,
+  confirmed: boolean,
+): Promise<AutomationUriExecuteDto> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      action: '',
+      path: '',
+      line: null,
+      routeJson: '{}',
+      message: 'Available in desktop/Android app',
+    };
+  }
+  const raw = await invoke<AutomationUriExecuteDto | undefined>('automation_uri_execute', {
+    uri,
+    confirmed,
+  });
+  return (
+    raw ?? {
+      ok: false,
+      action: '',
+      path: '',
+      line: null,
+      routeJson: '{}',
+      message: 'Execution unavailable',
+    }
+  );
+}
+
+export async function extVmEvalMacro(
+  extensionId: string,
+  macroName: string,
+  args?: string,
+  pagePath?: string,
+): Promise<ExtMacroEvalResultDto> {
+  if (!isTauriRuntime()) {
+    return { ok: false, text: '', state: 'unknown', error: 'Native VM unavailable' };
+  }
+  const raw = await invoke<ExtMacroEvalResultDto | undefined>('ext_vm_eval_macro', {
+    extensionId,
+    macroName,
+    arguments: args ?? '',
+    pagePath,
+  });
+  return raw ?? { ok: false, text: '', state: 'unknown' };
+}
+
+export async function extVmAnswerQuestion(payload: {
+  callId: number;
+  isWasm?: boolean;
+  cancelled?: boolean;
+  answer?: unknown;
+}): Promise<ExtCommandResultDto> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      output: '',
+      value: null,
+      logs: [],
+      mutatedPaths: [],
+      elapsedMs: 0,
+      error: 'Native VM unavailable',
+    };
+  }
+  return invoke<ExtCommandResultDto>('ext_vm_answer_question', payload);
+}
+
+export async function mcpSupervisorStatus(): Promise<McpSupervisorStatusDto> {
+  if (!isTauriRuntime()) return { ...DEFAULT_MCP_SUPERVISOR_STATUS, log: [] };
+  const raw = await invoke<Partial<McpSupervisorStatusDto> | undefined>(
+    'mcp_supervisor_status',
+    {},
+  );
+  return normalizeMcpStatus(raw);
+}
+
+export async function mcpSupervisorConfigure(
+  input: McpSupervisorConfigInput,
+): Promise<McpSupervisorStatusDto> {
+  if (!isTauriRuntime()) return { ...DEFAULT_MCP_SUPERVISOR_STATUS, log: [] };
+  const raw = await invoke<Partial<McpSupervisorStatusDto> | undefined>(
+    'mcp_supervisor_configure',
+    { input },
+  );
+  return normalizeMcpStatus(raw);
+}
+
+export async function mcpSupervisorRestart(): Promise<McpSupervisorStatusDto> {
+  if (!isTauriRuntime()) return { ...DEFAULT_MCP_SUPERVISOR_STATUS, log: [] };
+  const raw = await invoke<Partial<McpSupervisorStatusDto> | undefined>(
+    'mcp_supervisor_restart',
+    {},
+  );
+  return normalizeMcpStatus(raw);
+}
+
+export async function mcpSupervisorClearLog(): Promise<McpSupervisorStatusDto> {
+  if (!isTauriRuntime()) return { ...DEFAULT_MCP_SUPERVISOR_STATUS, log: [] };
+  const raw = await invoke<Partial<McpSupervisorStatusDto> | undefined>(
+    'mcp_supervisor_clear_log',
+    {},
+  );
+  return normalizeMcpStatus(raw);
+}
+
+export async function hookServerStatus(): Promise<HookServerStatusDto> {
+  if (!isTauriRuntime()) return { ...DEFAULT_HOOK_SERVER_STATUS, log: [] };
+  const raw = await invoke<Partial<HookServerStatusDto> | undefined>('hook_server_status', {});
+  return normalizeHookServerStatus(raw);
+}
+
+export async function hookServerConfigure(
+  input: HookServerConfigInput,
+): Promise<HookServerStatusDto> {
+  if (!isTauriRuntime()) return { ...DEFAULT_HOOK_SERVER_STATUS, log: [] };
+  const raw = await invoke<Partial<HookServerStatusDto> | undefined>('hook_server_configure', {
+    input,
+  });
+  return normalizeHookServerStatus(raw);
+}
+
+export async function hookServerRestart(): Promise<HookServerStatusDto> {
+  if (!isTauriRuntime()) return { ...DEFAULT_HOOK_SERVER_STATUS, log: [] };
+  const raw = await invoke<Partial<HookServerStatusDto> | undefined>('hook_server_restart', {});
+  return normalizeHookServerStatus(raw);
+}
+
+export async function hookServerRotateToken(): Promise<HookServerStatusDto> {
+  if (!isTauriRuntime()) return { ...DEFAULT_HOOK_SERVER_STATUS, log: [] };
+  const raw = await invoke<Partial<HookServerStatusDto> | undefined>(
+    'hook_server_rotate_token',
+    {},
+  );
+  return normalizeHookServerStatus(raw);
+}
+
+export async function hookServerClearLog(): Promise<HookServerStatusDto> {
+  if (!isTauriRuntime()) return { ...DEFAULT_HOOK_SERVER_STATUS, log: [] };
+  const raw = await invoke<Partial<HookServerStatusDto> | undefined>('hook_server_clear_log', {});
+  return normalizeHookServerStatus(raw);
+}
+
+export function subscribeAutomationRuleFired(
+  cb: (ev: VaultRuleFireResultDto) => void,
+): () => void {
+  if (!isTauriRuntime()) return () => {};
+  let unlisten: UnlistenFn | null = null;
+  let cancelled = false;
+  void listen<VaultRuleFireResultDto>('brulion://automation-rule-fired', (ev) => {
+    if (!cancelled && ev.payload) cb(ev.payload);
+  })
+    .then((fn) => {
+      if (cancelled) safeUnlisten(fn);
+      else unlisten = fn;
+    })
+    .catch(() => {});
+  return () => {
+    cancelled = true;
+    safeUnlisten(unlisten);
+    unlisten = null;
+  };
+}
+
+export function subscribeScheduleRan(
+  cb: (ev: { ruleId: string; ok: boolean; outputPagePath: string; message: string }) => void,
+): () => void {
+  if (!isTauriRuntime()) return () => {};
+  let unlisten: UnlistenFn | null = null;
+  let cancelled = false;
+  void listen<{ ruleId: string; ok: boolean; outputPagePath: string; message: string }>(
+    'brulion://schedule-ran',
+    (ev) => {
+      if (!cancelled && ev.payload) cb(ev.payload);
+    },
+  )
+    .then((fn) => {
+      if (cancelled) safeUnlisten(fn);
+      else unlisten = fn;
+    })
+    .catch(() => {});
+  return () => {
+    cancelled = true;
+    safeUnlisten(unlisten);
+    unlisten = null;
+  };
+}
+
+export function subscribeMcpStatus(cb: (ev: McpSupervisorStatusDto) => void): () => void {
+  if (!isTauriRuntime()) return () => {};
+  let unlisten: UnlistenFn | null = null;
+  let cancelled = false;
+  void listen<Partial<McpSupervisorStatusDto>>('brulion://mcp-status', (ev) => {
+    if (!cancelled && ev.payload) cb(normalizeMcpStatus(ev.payload));
+  })
+    .then((fn) => {
+      if (cancelled) safeUnlisten(fn);
+      else unlisten = fn;
+    })
+    .catch(() => {});
+  return () => {
+    cancelled = true;
+    safeUnlisten(unlisten);
+    unlisten = null;
+  };
+}
+
+export function subscribeHookServerStatus(cb: (ev: HookServerStatusDto) => void): () => void {
+  if (!isTauriRuntime()) return () => {};
+  let unlisten: UnlistenFn | null = null;
+  let cancelled = false;
+  void listen<Partial<HookServerStatusDto>>('brulion://hook-server-status', (ev) => {
+    if (!cancelled && ev.payload) cb(normalizeHookServerStatus(ev.payload));
+  })
+    .then((fn) => {
+      if (cancelled) safeUnlisten(fn);
+      else unlisten = fn;
+    })
+    .catch(() => {});
+  return () => {
+    cancelled = true;
+    safeUnlisten(unlisten);
+    unlisten = null;
+  };
+}

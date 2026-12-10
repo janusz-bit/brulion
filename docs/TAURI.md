@@ -107,12 +107,34 @@ and the `brulion-android` plugin).
 | `webhook_delete` | `{ id }` | `{ ok }`; deletes a webhook rule and clears its in-memory rate-limit state |
 | `webhook_set_listener` | `{ enabled, port }` | Updated `WebhookListDto`; starts or stops the loopback-only (`127.0.0.1:<port>`) HTTP webhook listener (`POST /hooks/<token>`, enforcing constant-time token matching, `MAX_BODY_BYTES`, `Window`, and `RateLimit`) |
 | `webhook_test_trigger` | `{ id, payload, contentType? }` | `{ ok, statusCode, outputPagePath, bodyKind, preview, message }`; runs the exact `brulion-webhook` `read_body`, `message`, `RateLimit`, and vault-write pipeline in-process, refreshing `AppBackend` and emitting `vault.changed` on success |
+| `automation_rules_list` | – | `{ rules, backgroundLoopActive, lastScheduleCheckAt }`; lists reactive vault automation rules and 30s background schedule loop status |
+| `automation_rules_save` | `{ rule }` | `VaultAutomationRuleDto`; creates or updates a reactive vault automation rule (note create/edit, tag add, task complete, app start) |
+| `automation_rules_delete` | `{ id }` | `{ ok }`; deletes a reactive vault automation rule |
+| `automation_rules_test_fire` | `{ id, sampleEvent? }` | `VaultRuleFireResultDto`; immediately evaluates and fires a reactive vault rule against a sample event |
+| `automation_rules_dispatch_event` | `{ event }` | `VaultRuleFireResultDto[]`; dispatches a reactive vault lifecycle event to all matching enabled rules |
+| `automation_uri_status` | – | `{ policy, hasKey, key, vaultPath }`; reports `brulion-automation` device policy (`ask \| key \| off`) and device-local notebook automation key |
+| `automation_uri_set_policy` | `{ policy }` | Updated `AutomationUriStatusDto`; updates device-local `brulion://` URI policy via `brulion_automation::policy_from_name` |
+| `automation_uri_key_action` | `{ action }` (`"create" \| "renew" \| "remove"`) | Updated `AutomationUriStatusDto`; manages the open notebook's device-local automation key via `brulion_automation::KeyStore` |
+| `automation_uri_build` | `{ input }` | `{ uri, redactedUri }`; builds a properly encoded `brulion://` automation URI via `brulion_automation::build_uri` |
+| `automation_uri_preview` | `{ uri }` | `AutomationUriPreviewDto`; parses, policy-checks, and previews a `brulion://` URI via `brulion_automation::plan` and `planned` without writing |
+| `automation_uri_execute` | `{ uri, confirmed }` | `AutomationUriExecuteDto`; executes a planned `brulion://` URI via `brulion_automation::execute` and refreshes `AppBackend` |
 | `ext_vm_list` | `{ locale? }` | `{ available, vmVersion, extensions: [{ id, name, description, builtin, enabled, permissions, path?, commands, views, errors }], activeVaultPath }`; loads or reloads compiled built-in WebAssembly plugins (`silownia`, `nawyki`, `fiszki`, `asystent`) plus special-folder WASM plugin notes (`Plugins/` / `Wtyczki/` / `Erweiterungen/`) in `brulion-wasm-plugins` (`wasmi`), alongside vault `.luau` / `#extension` pages in `brulion-extensions::Engine` |
 | `ext_vm_render_view` | `{ extensionId, viewId?, locale?, theme?, params? }` | `{ extensionId, viewId, title, root, logs, elapsedMs, timer?, error? }`; renders a WASM or Luau extension's live declarative view through `brulion_extensions::viewtree::parse_view` into a safe `ExtNodeDto` AST |
 | `ext_vm_dispatch_action` | `{ extensionId, viewId?, actionId, payload?, formState? }` | `{ ok, view, toast?, toastTone?, mutatedPaths, openPage?, error? }`; dispatches an interactive view action inside `WasmEngine` or `Engine`, flushes `NotebookHost` vault writes, refreshes `AppBackend` and emits `vault.changed` when files changed, and returns the freshly re-rendered view |
 | `ext_vm_run_command` | `{ extensionId, commandId, args? }` | `{ ok, output, value, logs, toast?, mutatedPaths, elapsedMs, error? }`; executes a named WASM or Luau plugin command in the sandboxed runtime, refreshing `AppBackend` and emitting `vault.changed` if vault notes were mutated |
 | `ext_vm_eval_console` | `{ code, extensionId? }` | `{ ok, status, output, value, logs, elapsedMs, mutatedPaths, error? }`; evaluates an ad-hoc Luau snippet in the sandboxed Interactive Luau Console with timeout and memory limits and live vault `brulion` API access |
+| `ext_vm_eval_macro` | `{ extensionId, macroName, arguments?, pagePath? }` | `{ ok, text, state, error? }`; evaluates an extension macro (`{{ext:id/name args}}`) inside the native Luau / WASM VM |
+| `ext_vm_answer_question` | `{ callId, isWasm?, cancelled?, answer? }` | `ExtCommandResultDto`; resumes or cancels a suspended interactive extension prompt (`brulion.ask`, `choose`, `form`) |
 | `ext_vm_exercises_search` | `{ query?, muscleGroup?, locale?, limit? }` | `{ total, locale, muscles, items }`; offline diacritic-folded search over the bundled Gym Log `exercises.json` catalog with localized Polish/English instructions |
+| `mcp_supervisor_status` | – | `McpSupervisorStatusDto`; reports Remote MCP Server Supervisor (`brulion_app_services::mcpserver`) state, endpoint, read-only mode, failure backoff, and bounded log |
+| `mcp_supervisor_configure` | `{ input }` | Updated `McpSupervisorStatusDto`; saves and applies Remote MCP Server settings (port, public URL, read-only, sign-in password) |
+| `mcp_supervisor_restart` | – | Updated `McpSupervisorStatusDto`; restarts the Remote MCP Server and resets backoff |
+| `mcp_supervisor_clear_log` | – | Updated `McpSupervisorStatusDto`; clears the bounded Remote MCP Server log buffer |
+| `hook_server_status` | – | `HookServerStatusDto`; reports Chat Hooks Server (`brulion_app_services::hookserver`) state, listen scope (`local \| tailnet`), Tailscale DNS name, masked `BRULION_APP_HOOK_TOKEN`, and log |
+| `hook_server_configure` | `{ input }` | Updated `HookServerStatusDto`; saves and applies Chat Hooks Server settings |
+| `hook_server_restart` | – | Updated `HookServerStatusDto`; restarts the Chat Hooks Server |
+| `hook_server_rotate_token` | – | Updated `HookServerStatusDto`; rotates `BRULION_APP_HOOK_TOKEN` and returns the fresh token once |
+| `hook_server_clear_log` | – | Updated `HookServerStatusDto`; clears the bounded Chat Hooks Server log buffer |
 | `code_projects_list` | – | `CodeProjectDto[]` (`{ id, name, rootPath, addedAt, isGitRepo, currentBranch, dirtyCount }`); lists persisted Code Mode local projects from `shell-state.json` with live Git branch and dirty counts |
 | `code_projects_add` | `{ rootPath, name? }` | `CodeProjectDto`; validates that `rootPath` exists as a directory on disk, detects Git repository status, and persists the project entry in `shell-state.json` |
 | `code_projects_remove` | `{ projectId }` | `{ ok }`; removes a project from the persisted Code Mode registry without deleting any files on disk |
@@ -204,6 +226,10 @@ and the `brulion-android` plugin).
 * `brulion://ai-stream` — live AI chat SSE delta, thinking, tool-call, proposed-change, question, drawing, and completion events `{ streamId, kind, delta?, thinking?, toolCall?, proposedChange?, question?, drawing?, workLog?, error? }`.
 * `brulion://speech-progress` — live Whisper audio/video transcription progress `{ path, percent, stage, error? }`.
 * `brulion://dictation-update` — live `brulion-speech::LiveWindows` dictation updates `{ sessionId, active, language, committed, provisional, text, level, recordedMs, error? }`.
+* `brulion://automation-rule-fired` — reactive vault automation rule firing notice `{ ruleId, ruleName, trigger, action, ok, targetPath, summary, timestampMs }`.
+* `brulion://schedule-ran` — background schedule loop execution notice `{ ruleId, ok, outputPagePath, message }`.
+* `brulion://mcp-status` — Remote MCP Server Supervisor live status snapshot (`McpSupervisorStatusDto`).
+* `brulion://hook-server-status` — Chat Hooks Server live status snapshot (`HookServerStatusDto`).
 
 ## Typed RPC Methods (`invoke('rpc', { method, params })`)
 

@@ -153,6 +153,8 @@ import { ExtensionSourceModal } from './SettingsM7Dialogs';
 import { InlineConfirm, SettingsSwitchRow } from './SettingsM7Primitives';
 import { SettingsMediaSection } from './SettingsMediaSection';
 import { AcpSharePanel } from './AcpSharePanel';
+import { ScheduleLoopPill, SettingsAutomationM9b } from './SettingsAutomationM9b';
+import { SettingsMcpSupervisorCard } from './SettingsMcpSupervisorCard';
 import { AndroidPermissionRows, SettingsAndroidSection } from './SettingsAndroidSection';
 import { SettingsAiLocalSection } from './SettingsAiLocalSection';
 import { SettingsRemindersSection } from './SettingsRemindersSection';
@@ -479,6 +481,10 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const [runningScheduleId, setRunningScheduleId] = useState<string | null>(null);
   const [checkingDueSchedules, setCheckingDueSchedules] = useState(false);
   const [scheduleRunResult, setScheduleRunResult] = useState<ScheduleRunResultDto | null>(null);
+  const [scheduleLoopMeta, setScheduleLoopMeta] = useState<{
+    active: boolean;
+    lastCheckedAt: string;
+  }>({ active: nativeTauri, lastCheckedAt: '' });
 
   // Wave 11B: Webhook Automation state
   const [webhookHooks, setWebhookHooks] = useState<WebhookRuleDto[]>([]);
@@ -4694,6 +4700,9 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
             ) : null}
 
             {effectiveSection === 'ai' ? <AcpSharePanel /> : null}
+            {effectiveSection === 'ai' ? (
+              <SettingsMcpSupervisorCard nativeTauri={nativeTauri} />
+            ) : null}
 
             {effectiveSection === 'automation' && !nativeTauri ? (
               <div className="settings-sync-config" data-testid="settings-automation-web-notice">
@@ -4714,6 +4723,10 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                       <div className="settings-field-desc">{t('settingsSchedulesCardDesc')}</div>
                     </div>
                     <div className="automation-item__actions">
+                      <ScheduleLoopPill
+                        active={scheduleLoopMeta.active}
+                        lastCheckedAt={scheduleLoopMeta.lastCheckedAt}
+                      />
                       {schedulesDueCount > 0 ? (
                         <span data-testid="schedules-due-badge">
                           <Chip kind="reminder">
@@ -5424,6 +5437,13 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                   </div>
                 </section>
               </div>
+            ) : null}
+
+            {effectiveSection === 'automation' ? (
+              <SettingsAutomationM9b
+                nativeTauri={nativeTauri}
+                onScheduleLoopMeta={setScheduleLoopMeta}
+              />
             ) : null}
           </div>
         ) : null}
