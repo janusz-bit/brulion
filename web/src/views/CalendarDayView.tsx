@@ -287,6 +287,8 @@ export function CalendarDayView({
                           <Square size={15} className="calendar-entry__task-icon" />
                         )}
                       </button>
+                    ) : entry.kind === 'event' && !entry.time ? (
+                      <BookOpen size={15} className="calendar-entry__journal-icon" aria-hidden="true" />
                     ) : (
                       <AlarmClock size={15} className="calendar-day-view__rem-icon" aria-hidden="true" />
                     )}
@@ -316,6 +318,8 @@ export function CalendarDayView({
                       </Chip>
                     ) : entry.isOverdue ? (
                       <Chip kind="overdue">{t('tasksSectionOverdue')}</Chip>
+                    ) : entry.kind === 'event' && !entry.time ? (
+                      <Chip kind="neutral">{t('navJournal')}</Chip>
                     ) : null}
                   </span>
                 </div>
