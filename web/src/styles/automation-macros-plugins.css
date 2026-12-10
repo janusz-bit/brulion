@@ -835,3 +835,15 @@
   .m9b-contrib-pill,
   .m9b-stepper__btn { transition: none; transform: none; }
 }
+
+/* The runtime badge: the icon keeps its distance from the label, and the label stays on one line. */
+.ext-runtime-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.ext-top-tabs .b-segmented__item {
+  white-space: nowrap;
+}

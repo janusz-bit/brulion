@@ -2,6 +2,7 @@ import {
   AlarmClock,
   AlertCircle,
   Bell,
+  BookOpen,
   CheckSquare,
   HelpCircle,
   Lock,
@@ -416,6 +417,8 @@ export function CalendarWeekGrid({
                               ) : (
                                 <Square size={11} aria-hidden="true" />
                               )
+                            ) : it.kind === 'event' && !it.time ? (
+                              <BookOpen size={11} aria-hidden="true" />
                             ) : (
                               <AlarmClock size={11} aria-hidden="true" />
                             )}

@@ -260,6 +260,7 @@ describe('Outliner keyboard UX, zoom breadcrumbs, and PageView header actions', 
     fireEvent.click(unfavBtn);
     await within(pageView).findByRole('button', { name: 'Dodaj do ulubionych' });
 
+    fireEvent.click(within(pageView).getByTestId('page-properties-toggle'));
     // Add a new property
     fireEvent.click(within(pageView).getByRole('button', { name: 'Właściwość' }));
     const addForm = within(pageView).getByTestId('property-add-form');

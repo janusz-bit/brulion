@@ -1,8 +1,8 @@
 import {
-  CheckSquare,
   Highlighter,
   Image as ImageIcon,
   List,
+  ListChecks,
   Mic,
   PenTool,
   Sparkles,
@@ -755,7 +755,7 @@ export function MobileKeyboardBar() {
             onMouseDown={keepFocus}
             onClick={handleToggleSelectMode}
           >
-            <CheckSquare size={18} aria-hidden="true" />
+            <ListChecks size={18} aria-hidden="true" />
           </button>
 
           <span className="mobile-keyboard-bar__sep" aria-hidden="true" />

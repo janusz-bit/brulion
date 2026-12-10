@@ -410,6 +410,8 @@ textarea,
 .b-segmented__item,
 .b-segmented__btn {
   flex: 1;
+  /* A label such as "Luau Console" or "14 days" stays on one line. */
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -891,8 +893,22 @@ textarea,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--brulion-space-2);
-  padding: 10px 10px 6px 12px;
+  gap: var(--brulion-space-1);
+  padding: 10px 8px 6px 10px;
+}
+
+.shell-tree__head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+/* Four 32px actions left the vault's name some 50px ("bruli…"); the pointer-sized ones give it
+   room. The phone keeps its full touch targets. */
+:root:not([data-mobile-shell='true']) .shell-tree__head-actions .b-btn--icon {
+  width: 26px;
+  height: 26px;
 }
 
 .shell-tree__vault {
@@ -4935,10 +4951,10 @@ input[type='checkbox'].b-switch:focus-visible {
 
 /* Clickable Vault title triggers (PageTree & MobileChrome) */
 .shell-tree__vault-btn {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
   height: 32px;
-  padding: 0 6px;
+  padding: 0 4px;
   border-radius: var(--brulion-radius-sm);
   text-align: left;
   transition: background-color var(--brulion-duration-fast) var(--brulion-ease-enter);

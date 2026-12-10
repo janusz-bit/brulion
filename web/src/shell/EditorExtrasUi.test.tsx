@@ -114,6 +114,7 @@ describe('Wave 9 Editor Extras & Interactive SVG Drawing UI', () => {
   it('sets and clears page icon:: and cover:: properties from the Icon & Cover picker', async () => {
     const { pageView } = await openNocnyPage();
 
+    fireEvent.click(screen.getByTestId('page-desktop-more-btn'));
     fireEvent.click(within(pageView).getByTestId('page-icon-cover-btn'));
     const popover = await screen.findByTestId('page-icon-cover-popover');
 
@@ -137,6 +138,7 @@ describe('Wave 9 Editor Extras & Interactive SVG Drawing UI', () => {
   it('lists, adds, replies to, resolves, and deletes threaded note comments', async () => {
     const { pageView } = await openNocnyPage();
 
+    fireEvent.click(screen.getByTestId('page-desktop-more-btn'));
     fireEvent.click(within(pageView).getByTestId('page-comments-btn'));
     const panel = await screen.findByTestId('comments-panel');
 
@@ -210,6 +212,7 @@ describe('Wave 9 Editor Extras & Interactive SVG Drawing UI', () => {
   it('draws SVG shapes, toggles dark backing, supports undo/redo, saves to assets/, and imports Excalidraw', async () => {
     const { pageView } = await openNocnyPage();
 
+    fireEvent.click(screen.getByTestId('page-desktop-more-btn'));
     fireEvent.click(within(pageView).getByTestId('page-drawing-btn'));
     const modal = await screen.findByTestId('drawing-board-modal');
     const canvas = within(modal).getByTestId('drawing-svg-canvas');

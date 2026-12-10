@@ -620,6 +620,11 @@ export function PageView({
   const [mobilePropsExpanded, setMobilePropsExpanded] = useState(false);
   const [mobileActionsOpen, setMobileActionsOpen] = useState(false);
   const mobileActionsRef = useRef<HTMLDivElement>(null);
+  // Desktop: the secondary page actions live behind one grouped "more" menu, and the properties
+  // panel stays folded until asked for.
+  const [desktopMoreOpen, setDesktopMoreOpen] = useState(false);
+  const desktopMoreRef = useRef<HTMLDivElement>(null);
+  const [desktopPropsOpen, setDesktopPropsOpen] = useState(false);
 
   useAndroidBackHandler(mobileActionsOpen, BACK_PRIORITY.POPOVER, () => {
     setMobileActionsOpen(false);
@@ -651,6 +656,11 @@ export function PageView({
   useEffect(() => {
     setTitleDraft(page?.title ?? '');
   }, [page?.id, page?.title]);
+
+  useEffect(() => {
+    setDesktopMoreOpen(false);
+    setDesktopPropsOpen(false);
+  }, [page?.id]);
 
   useEffect(() => {
     const activePageId = page?.id ?? null;
@@ -800,6 +810,26 @@ export function PageView({
   }, [mobileActionsOpen]);
 
   useEffect(() => {
+    if (!desktopMoreOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (desktopMoreRef.current && !desktopMoreRef.current.contains(event.target as Node)) {
+        setDesktopMoreOpen(false);
+      }
+    };
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setDesktopMoreOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [desktopMoreOpen]);
+
+  useEffect(() => {
     if (!readingSelection) return;
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -928,7 +958,12 @@ export function PageView({
 
   const commitTitle = () => {
     const trimmed = titleDraft.trim();
-    if (trimmed && trimmed !== page.title) {
+    if (!trimmed) {
+      // A page cannot be nameless: an emptied title goes back to the one it had.
+      setTitleDraft(page.title);
+      return;
+    }
+    if (trimmed !== page.title) {
       const targetPageId = page.id;
       const session = sourceSessionRef.current;
       if (editorView === 'source' && (session.dirty || session.inFlightCount > 0)) {
@@ -940,6 +975,39 @@ export function PageView({
       }
     }
   };
+
+  const closeDesktopMore = () => setDesktopMoreOpen(false);
+  const desktopPropsVisible = desktopPropsOpen || addingProp;
+  const moreInsertLabel = t('dictationInsert');
+  const moreAiLabel = `${t('settingsSectionAi')} · ${t('extSlotMenuGroup')}`;
+  const morePageLabel = t('tasksGroupPage');
+  const moreItem = (
+    testId: string,
+    icon: ReactNode,
+    label: string,
+    run: () => void,
+    opts?: { danger?: boolean; checked?: boolean },
+  ) => (
+    <button
+      type="button"
+      role={opts?.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
+      aria-checked={opts?.checked}
+      className={`eo-menu__item${opts?.danger ? ' eo-menu__item--danger' : ''}`}
+      data-testid={testId}
+      onClick={() => {
+        closeDesktopMore();
+        run();
+      }}
+    >
+      <span className="eo-menu__icon">{icon}</span>
+      <span className="eo-menu__text">{label}</span>
+      {opts?.checked ? (
+        <span className="eo-menu__check">
+          <Check size={14} />
+        </span>
+      ) : null}
+    </button>
+  );
 
   const handleModeChange = async (next: PageEditorView) => {
     if (next === editorView) return;
@@ -2138,14 +2206,166 @@ export function PageView({
             />
           )}
           {!compact ? (
-            <Button
-              variant="icon"
-              aria-pressed={page.favorite}
-              aria-label={page.favorite ? t('unfavoritePage') : t('favoritePage')}
-              title={page.favorite ? t('unfavoritePage') : t('favoritePage')}
-              onClick={() => void togglePageFavorite(page.id)}
-              icon={<Star size={18} fill={page.favorite ? 'currentColor' : 'none'} />}
-            />
+            <div className="page-title-row__actions">
+              <Button
+                variant="icon"
+                aria-pressed={page.favorite}
+                aria-label={page.favorite ? t('unfavoritePage') : t('favoritePage')}
+                title={page.favorite ? t('unfavoritePage') : t('favoritePage')}
+                onClick={() => void togglePageFavorite(page.id)}
+                icon={<Star size={18} fill={page.favorite ? 'currentColor' : 'none'} />}
+              />
+              {!(isLockedEncryptedNote && isReading) ? (
+                <div className="page-more" ref={desktopMoreRef}>
+                  <Button
+                    variant="icon"
+                    aria-label={t('moreActions')}
+                    title={t('moreActions')}
+                    aria-haspopup="menu"
+                    aria-expanded={desktopMoreOpen}
+                    data-testid="page-desktop-more-btn"
+                    onClick={() => setDesktopMoreOpen((prev) => !prev)}
+                    icon={<BrulionIcon name="ellipsis" size={18} />}
+                  />
+                  {desktopMoreOpen ? (
+                    <div
+                      className="page-more-menu"
+                      role="menu"
+                      aria-label={t('moreActions')}
+                      data-testid="page-desktop-more-menu"
+                    >
+                      {!isLockedEncryptedNote ? (
+                        <>
+                          <div className="eo-menu__group" role="group" aria-label={moreInsertLabel}>
+                            <div className="eo-menu__label">{moreInsertLabel}</div>
+                            {moreItem('page-drawing-btn', <PenTool size={15} />, t('drawingOpenButton'), () =>
+                              openDrawingBoard({ insertIntoPageId: page.id }),
+                            )}
+                            {!isSplitPane ? (
+                              <>
+                                {moreItem('page-audio-btn', <Mic size={15} />, t('audioRecorderBtn'), () =>
+                                  setAudioRecorderOpen(true),
+                                )}
+                                {moreItem('page-dictate-btn', <Mic size={15} />, t('dictationStart'), () =>
+                                  startDictation('editor'),
+                                )}
+                                {moreItem('page-scan-btn', <ScanLine size={15} />, t('scanOpenBtn'), () =>
+                                  openScanView({ insertIntoPageId: page.id }),
+                                )}
+                                {moreItem('page-table-editor-btn', <Table2 size={15} />, t('tableEditorTitle'), () =>
+                                  setTableEditorOpen(true),
+                                )}
+                              </>
+                            ) : null}
+                          </div>
+
+                          {!isSplitPane ? (
+                            <>
+                              <div className="eo-menu__sep" role="separator" />
+                              <div className="eo-menu__group" role="group" aria-label={moreAiLabel}>
+                                <div className="eo-menu__label">{moreAiLabel}</div>
+                                {moreItem(
+                                  'page-chat-toggle',
+                                  <Sparkles size={15} />,
+                                  t('aiChatPaneTitle'),
+                                  toggleChatSidePane,
+                                  { checked: chatSidePaneOpen },
+                                )}
+                                {moreItem('page-composer-btn', <GitMerge size={15} />, t('composerBtn'), () =>
+                                  setComposerModalOpen(true),
+                                )}
+                                <ShellContributionItems
+                                  slot="pageMenu"
+                                  pagePath={page.id}
+                                  onAfterRun={closeDesktopMore}
+                                />
+                              </div>
+                            </>
+                          ) : null}
+
+                          <div className="eo-menu__sep" role="separator" />
+                          <div className="eo-menu__group" role="group" aria-label={morePageLabel}>
+                            <div className="eo-menu__label">{morePageLabel}</div>
+                            {moreItem('page-icon-cover-btn', <Image size={15} />, t('pageIconCoverButton'), () => {
+                              setSplitPickerOpen(false);
+                              setIconCoverPickerOpen((prev) => !prev);
+                            })}
+                            {!isSplitPane ? (
+                              <>
+                                {moreItem(
+                                  'page-comments-btn',
+                                  <MessageSquare size={15} />,
+                                  openCommentsCount > 0
+                                    ? `${t('commentsTitle')} (${openCommentsCount})`
+                                    : t('commentsTitle'),
+                                  handleOpenComments,
+                                )}
+                                {moreItem('page-slides-btn', <Presentation size={15} />, t('slidesBtn'), () =>
+                                  setSlidesModalOpen(true),
+                                )}
+                                {moreItem('page-history-btn', <History size={15} />, t('lifecycleHistoryButton'), () =>
+                                  setHistoryOpen(true),
+                                )}
+                                {moreItem('page-menu-print-btn', <Printer size={15} />, t('printPdfBtn'), () =>
+                                  window.print(),
+                                )}
+                                {moreItem('page-qr-btn', <QrCode size={15} />, t('lifecycleQrButton'), () =>
+                                  setQrOpen(true),
+                                )}
+                                {moreItem('page-menu-export-btn', <Download size={15} />, t('contentExportMenuItem'), () =>
+                                  setExportOpen(true),
+                                )}
+                                {!isEncryptedNote
+                                  ? moreItem(
+                                      'page-save-template-btn',
+                                      <BookmarkPlus size={15} />,
+                                      t('lifecycleTemplatesSaveButton'),
+                                      () => {
+                                        setTemplateNameDraft(page.title);
+                                        setSavingTemplate((prev) => !prev);
+                                      },
+                                    )
+                                  : null}
+                                {!isEncryptedNote
+                                  ? moreItem('page-encrypt-btn', <Lock size={15} />, t('encEncryptButton'), () =>
+                                      setEncModalMode('encrypt-note'),
+                                    )
+                                  : null}
+                                {isDesktopTauri(platform) && !isStandaloneWindow
+                                  ? moreItem(
+                                      'page-open-window-btn',
+                                      <AppWindow size={15} />,
+                                      t('pageOpenInWindow'),
+                                      () => void desktopOpenPageWindow(page.id, page.title),
+                                    )
+                                  : null}
+                              </>
+                            ) : null}
+                          </div>
+                        </>
+                      ) : null}
+
+                      {!isReading ? (
+                        <>
+                          {!isLockedEncryptedNote ? (
+                            <div className="eo-menu__sep" role="separator" />
+                          ) : null}
+                          <div className="eo-menu__group">
+                            {moreItem(
+                              'page-delete-btn',
+                              <Trash2 size={15} />,
+                              t('deletePage'),
+                              handleDeletePage,
+                              { danger: true },
+                            )}
+                          </div>
+                        </>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
           ) : null}
         </div>
 
@@ -2175,7 +2395,199 @@ export function PageView({
           </div>
         ) : null}
 
-        {!compact || mobilePropsExpanded ? (
+        {!compact ? (
+          <div className="page-toolbar page-toolbar--compact" data-testid="page-desktop-toolbar">
+            <div className="page-toolbar__main">
+              {!isLockedEncryptedNote ? (
+                <>
+                  <SegmentedControl
+                    ariaLabel="Editor mode"
+                    value={editorView}
+                    onChange={(nextMode) => void handleModeChange(nextMode)}
+                    options={[
+                      { value: 'outline', label: t('modeOutline') },
+                      { value: 'source', label: t('modeSource') },
+                      { value: 'reading', label: t('modeReading') },
+                    ]}
+                  />
+                  {editorView === 'outline' ? (
+                    <div className="page-toolbar__history">
+                      <Button
+                        variant="icon"
+                        aria-label={t('editorUndo')}
+                        title={`${t('editorUndo')} (Ctrl+Z)`}
+                        onClick={() => void runEditorCommand(page.id, { type: 'undo' })}
+                        icon={<Undo2 size={15} />}
+                      />
+                      <Button
+                        variant="icon"
+                        aria-label={t('editorRedo')}
+                        title={`${t('editorRedo')} (Ctrl+Shift+Z)`}
+                        onClick={() => void runEditorCommand(page.id, { type: 'redo' })}
+                        icon={<Redo2 size={15} />}
+                      />
+                    </div>
+                  ) : null}
+                  {!isReading && !isSplitPane ? (
+                    <>
+                      <span className="page-toolbar__divider" aria-hidden="true" />
+                      <Button
+                        variant="icon"
+                        aria-label={t('findInFileTitle')}
+                        title={t('findInFileTitle')}
+                        aria-pressed={findBarOpen}
+                        data-testid="page-find-btn"
+                        onClick={() => {
+                          setFindBarOpen((v) => !v);
+                          setFindFocusSignal((n) => n + 1);
+                        }}
+                        icon={<Search size={15} />}
+                      />
+                      <div className="page-toolbar__spell">
+                        <button
+                          type="button"
+                          className={`page-spell-btn${spellLanguages.length === 0 ? ' page-spell-btn--unavailable' : ''}`}
+                          aria-pressed={spellEnabled && spellLanguages.length > 0}
+                          aria-label={t('spellToggle')}
+                          title={
+                            spellLanguages.length === 0
+                              ? t('spellStatusNoDictionary')
+                              : spellEnabled
+                                ? t('spellStatusOn', { count: spellMisspellingCount })
+                                : t('spellStatusOff')
+                          }
+                          data-testid="page-spellcheck-btn"
+                          onClick={() => {
+                            if (spellLanguages.length === 0) {
+                              setSpellNoDictOpen((v) => !v);
+                              return;
+                            }
+                            void setSpellConfig({ enabled: !spellEnabled });
+                          }}
+                        >
+                          <SpellCheck size={16} aria-hidden="true" />
+                          {spellEnabled && spellMisspellingCount > 0 ? (
+                            <span
+                              className="page-spell-btn__count"
+                              data-testid="page-spellcheck-count"
+                            >
+                              {spellMisspellingCount}
+                            </span>
+                          ) : null}
+                        </button>
+                        {spellNoDictOpen ? (
+                          <div
+                            className="eo-popover"
+                            role="status"
+                            data-testid="page-spellcheck-nodict"
+                          >
+                            <div className="spell-popover__empty">
+                              {t('spellStatusNoDictionary')}
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+                      {!isStandaloneWindow ? (
+                        <Button
+                          variant="icon"
+                          aria-label={t('splitViewButton')}
+                          title={t('splitViewButton')}
+                          aria-pressed={splitPickerOpen}
+                          data-testid="page-split-btn"
+                          onClick={() => {
+                            setIconCoverPickerOpen(false);
+                            setSplitPickerOpen((prev) => !prev);
+                          }}
+                          icon={<Columns2 size={15} />}
+                        />
+                      ) : null}
+                    </>
+                  ) : null}
+                  {isReading && !isSplitPane ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      icon={<Printer size={14} />}
+                      data-testid="page-print-btn"
+                      onClick={() => window.print()}
+                    >
+                      {t('printPdfBtn')}
+                    </Button>
+                  ) : null}
+                </>
+              ) : null}
+            </div>
+            {pageStats || vimModeEnabled ? (
+              <div className="page-toolbar__aside">
+                {vimModeEnabled ? (
+                  <span className="page-vim-pill voice-meta" data-testid="page-vim-pill">
+                    <Terminal size={12} aria-hidden="true" />
+                    <span>VIM · {vimStatusText}</span>
+                  </span>
+                ) : null}
+                {pageStats ? (
+                  <button
+                    type="button"
+                    className="page-stats-pill voice-meta"
+                    data-testid="page-stats-pill"
+                    onClick={() => void openMaintenanceTab('stats')}
+                  >
+                    <BarChart3 size={13} aria-hidden="true" />
+                    <span>
+                      {t('lifecycleStatsPagePill', {
+                        words: pageStats.words,
+                        chars: pageStats.characters,
+                        minutes: pageStats.readingMinutes,
+                      })}
+                    </span>
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {!compact ? (
+          <div className="page-meta-bar" data-testid="page-meta-bar">
+            {!isReading || page.properties.length > 0 ? (
+              <button
+                type="button"
+                className="page-props-toggle"
+                data-testid="page-properties-toggle"
+                aria-expanded={desktopPropsVisible}
+                onClick={() => {
+                  setDesktopPropsOpen(!desktopPropsVisible);
+                  setAddingProp(false);
+                }}
+              >
+                <span>{t('propertiesHeading')}</span>
+                <span className="page-props-toggle__count">({page.properties.length})</span>
+                <BrulionIcon
+                  name={desktopPropsVisible ? 'chevron-down' : 'chevron-right'}
+                  size={13}
+                />
+              </button>
+            ) : null}
+            {page.tags.map((tag) => (
+              <Chip key={tag} kind="tag" onClick={() => void navigate({ destination: 'tags', tag })}>
+                #{tag}
+              </Chip>
+            ))}
+            {!isSplitPane ? (
+              <button
+                type="button"
+                className="page-backlinks-chip"
+                data-testid="page-backlinks-chip"
+                onClick={handleOpenBacklinks}
+              >
+                <BrulionIcon name="link" size={13} />
+                <span>{t('pageBacklinksCount', { count: backlinksCount })}</span>
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
+        {(compact ? mobilePropsExpanded : desktopPropsVisible) ? (
         <div className="page-meta-row">
           <div className="page-props" data-testid="page-properties">
             {!isReading ? (
@@ -2331,326 +2743,7 @@ export function PageView({
                 </>
               )
             ) : null}
-
-            {!compact
-              ? page.tags.map((tag) => (
-                  <Chip
-                    key={tag}
-                    kind="tag"
-                    onClick={() => void navigate({ destination: 'tags', tag })}
-                  >
-                    #{tag}
-                  </Chip>
-                ))
-              : null}
-
-            {!isSplitPane && !compact ? (
-              <button
-                type="button"
-                className="page-backlinks-chip"
-                data-testid="page-backlinks-chip"
-                onClick={handleOpenBacklinks}
-              >
-                <BrulionIcon name="link" size={13} />
-                <span>{t('pageBacklinksCount', { count: backlinksCount })}</span>
-              </button>
-            ) : null}
           </div>
-
-          {!compact ? (
-          <div className="page-toolbar">
-            {!isLockedEncryptedNote && editorView === 'outline' ? (
-              <div className="page-toolbar__history">
-                <Button
-                  variant="icon"
-                  aria-label={t('editorUndo')}
-                  title={`${t('editorUndo')} (Ctrl+Z)`}
-                  onClick={() => void runEditorCommand(page.id, { type: 'undo' })}
-                  icon={<Undo2 size={15} />}
-                />
-                <Button
-                  variant="icon"
-                  aria-label={t('editorRedo')}
-                  title={`${t('editorRedo')} (Ctrl+Shift+Z)`}
-                  onClick={() => void runEditorCommand(page.id, { type: 'redo' })}
-                  icon={<Redo2 size={15} />}
-                />
-              </div>
-            ) : null}
-
-            {!isLockedEncryptedNote ? (
-              <>
-                <SegmentedControl
-                  ariaLabel="Editor mode"
-                  value={editorView}
-                  onChange={(nextMode) => void handleModeChange(nextMode)}
-                  options={[
-                    { value: 'outline', label: t('modeOutline') },
-                    { value: 'source', label: t('modeSource') },
-                    { value: 'reading', label: t('modeReading') },
-                  ]}
-                />
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  icon={<Image size={14} />}
-                  data-testid="page-icon-cover-btn"
-                  onClick={() => {
-                    setSplitPickerOpen(false);
-                    setIconCoverPickerOpen((prev) => !prev);
-                  }}
-                >
-                  {t('pageIconCoverButton')}
-                </Button>
-                {!isSplitPane && !compact && !isStandaloneWindow ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    icon={<Columns2 size={14} />}
-                    data-testid="page-split-btn"
-                    onClick={() => {
-                      setIconCoverPickerOpen(false);
-                      setSplitPickerOpen((prev) => !prev);
-                    }}
-                  >
-                    {t('splitViewButton')}
-                  </Button>
-                ) : null}
-                {isDesktopTauri(platform) &&
-                !compact &&
-                !isSplitPane &&
-                !isLockedEncryptedNote &&
-                !isStandaloneWindow ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    icon={<AppWindow size={14} />}
-                    data-testid="page-open-window-btn"
-                    title={t('pageOpenInWindow')}
-                    onClick={() => void desktopOpenPageWindow(page.id, page.title)}
-                  >
-                    {t('pageOpenInWindow')}
-                  </Button>
-                ) : null}
-                {!isSplitPane ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    icon={<Sparkles size={14} />}
-                    aria-pressed={chatSidePaneOpen}
-                    aria-controls="chat-pane"
-                    aria-label={t('aiChatPaneOpen')}
-                    data-testid="page-chat-toggle"
-                    onClick={toggleChatSidePane}
-                  >
-                    {t('aiChatPaneTitle')}
-                  </Button>
-                ) : null}
-                {!isSplitPane ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    icon={<Mic size={14} />}
-                    aria-label={t('dictationStart')}
-                    data-testid="page-dictate-btn"
-                    onClick={() => startDictation('editor')}
-                  >
-                    {t('dictationStart')}
-                  </Button>
-                ) : null}
-                {!isSplitPane ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    icon={<MessageSquare size={14} />}
-                    data-testid="page-comments-btn"
-                    onClick={handleOpenComments}
-                  >
-                    {openCommentsCount > 0
-                      ? `${t('commentsTitle')} (${openCommentsCount})`
-                      : t('commentsTitle')}
-                  </Button>
-                ) : null}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  icon={<PenTool size={14} />}
-                  data-testid="page-drawing-btn"
-                  onClick={() => openDrawingBoard({ insertIntoPageId: page.id })}
-                >
-                  {t('drawingOpenButton')}
-                </Button>
-                {!isSplitPane ? (
-                  <>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      icon={<Search size={14} />}
-                      data-testid="page-find-btn"
-                      onClick={() => {
-                        setFindBarOpen((v) => !v);
-                        setFindFocusSignal((n) => n + 1);
-                      }}
-                    >
-                      {t('findInFileTitle')}
-                    </Button>
-                    <div style={{ position: 'relative', display: 'inline-flex' }}>
-                      <button
-                        type="button"
-                        className={`page-spell-btn${spellLanguages.length === 0 ? ' page-spell-btn--unavailable' : ''}`}
-                        aria-pressed={spellEnabled && spellLanguages.length > 0}
-                        aria-label={t('spellToggle')}
-                        title={
-                          spellLanguages.length === 0
-                            ? t('spellStatusNoDictionary')
-                            : spellEnabled
-                              ? t('spellStatusOn', { count: spellMisspellingCount })
-                              : t('spellStatusOff')
-                        }
-                        data-testid="page-spellcheck-btn"
-                        onClick={() => {
-                          if (spellLanguages.length === 0) {
-                            setSpellNoDictOpen((v) => !v);
-                            return;
-                          }
-                          void setSpellConfig({ enabled: !spellEnabled });
-                        }}
-                      >
-                        <SpellCheck size={16} aria-hidden="true" />
-                        {spellEnabled && spellMisspellingCount > 0 ? (
-                          <span className="page-spell-btn__count" data-testid="page-spellcheck-count">
-                            {spellMisspellingCount}
-                          </span>
-                        ) : null}
-                      </button>
-                      {spellNoDictOpen ? (
-                        <div className="eo-popover" role="status" data-testid="page-spellcheck-nodict">
-                          <div className="spell-popover__empty">{t('spellStatusNoDictionary')}</div>
-                        </div>
-                      ) : null}
-                    </div>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      icon={<GitMerge size={14} />}
-                      data-testid="page-composer-btn"
-                      onClick={() => setComposerModalOpen(true)}
-                    >
-                      {t('composerBtn')}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      icon={<Presentation size={14} />}
-                      data-testid="page-slides-btn"
-                      onClick={() => setSlidesModalOpen(true)}
-                    >
-                      {t('slidesBtn')}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      icon={<Mic size={14} />}
-                      data-testid="page-audio-btn"
-                      onClick={() => setAudioRecorderOpen(true)}
-                    >
-                      {t('audioRecorderBtn')}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      icon={<ScanLine size={14} />}
-                      data-testid="page-scan-btn"
-                      onClick={() => openScanView({ insertIntoPageId: page.id })}
-                    >
-                      {t('scanOpenBtn')}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      icon={<Table2 size={14} />}
-                      data-testid="page-table-editor-btn"
-                      onClick={() => setTableEditorOpen(true)}
-                    >
-                      {t('tableEditorTitle')}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      icon={<Printer size={14} />}
-                      onClick={() => window.print()}
-                    >
-                      {t('printPdfBtn')}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      icon={<History size={14} />}
-                      data-testid="page-history-btn"
-                      onClick={() => setHistoryOpen(true)}
-                    >
-                      {t('lifecycleHistoryButton')}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      icon={<QrCode size={14} />}
-                      data-testid="page-qr-btn"
-                      onClick={() => setQrOpen(true)}
-                    >
-                      {t('lifecycleQrButton')}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      icon={<Download size={14} />}
-                      data-testid="page-menu-export-btn"
-                      onClick={() => setExportOpen(true)}
-                    >
-                      {t('contentExportMenuItem')}
-                    </Button>
-                    {!isEncryptedNote ? (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        icon={<BookmarkPlus size={14} />}
-                        data-testid="page-save-template-btn"
-                        onClick={() => {
-                          setTemplateNameDraft(page.title);
-                          setSavingTemplate((prev) => !prev);
-                        }}
-                      >
-                        {t('lifecycleTemplatesSaveButton')}
-                      </Button>
-                    ) : null}
-                    {!isEncryptedNote ? (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        icon={<Lock size={14} />}
-                        data-testid="page-encrypt-btn"
-                        onClick={() => setEncModalMode('encrypt-note')}
-                      >
-                        {t('encEncryptButton')}
-                      </Button>
-                    ) : null}
-                    <ShellContributionItems slot="pageMenu" pagePath={page.id} />
-                  </>
-                ) : null}
-              </>
-            ) : null}
-            {!isReading ? (
-              <Button
-                variant="danger"
-                size="sm"
-                icon={<Trash2 size={14} />}
-                onClick={handleDeletePage}
-              >
-                {t('deletePage')}
-              </Button>
-            ) : null}
-          </div>
-          ) : null}
         </div>
         ) : null}
 
@@ -2890,31 +2983,12 @@ export function PageView({
           </div>
         ) : null}
 
-        {(!compact && pageStats) || vimModeEnabled ? (
+        {compact && vimModeEnabled ? (
           <div className="page-stats-bar">
-            {!compact && pageStats ? (
-              <button
-                type="button"
-                className="page-stats-pill voice-meta"
-                data-testid="page-stats-pill"
-                onClick={() => void openMaintenanceTab('stats')}
-              >
-                <BarChart3 size={13} aria-hidden="true" />
-                <span>
-                  {t('lifecycleStatsPagePill', {
-                    words: pageStats.words,
-                    chars: pageStats.characters,
-                    minutes: pageStats.readingMinutes,
-                  })}
-                </span>
-              </button>
-            ) : null}
-            {vimModeEnabled ? (
-              <span className="page-vim-pill voice-meta" data-testid="page-vim-pill">
-                <Terminal size={12} aria-hidden="true" />
-                <span>VIM · {vimStatusText}</span>
-              </span>
-            ) : null}
+            <span className="page-vim-pill voice-meta" data-testid="page-vim-pill">
+              <Terminal size={12} aria-hidden="true" />
+              <span>VIM · {vimStatusText}</span>
+            </span>
           </div>
         ) : null}
 
