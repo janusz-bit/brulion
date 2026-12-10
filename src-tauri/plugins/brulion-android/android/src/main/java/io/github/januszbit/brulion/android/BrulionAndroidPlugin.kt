@@ -8,6 +8,7 @@ import android.app.Application
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -224,7 +225,7 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
     hostWebView = webView
     synchronized(pluginLock) { activePlugin = this }
     configureNativeChrome(webView)
-    applySystemBars(light = false, background = null)
+    applySystemBars(light = !isSystemDark(), background = null)
     ReminderNotifier.ensureChannels(activity)
     QuickEntry.publishShortcuts(activity)
     registerLifecycleCallbacks()
@@ -258,12 +259,16 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
     activity.application?.registerActivityLifecycleCallbacks(cb)
   }
 
+  private fun isSystemDark(): Boolean =
+    (activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+      Configuration.UI_MODE_NIGHT_YES
+
   @Suppress("DEPRECATION")
   private fun configureNativeChrome(webView: WebView) {
     webView.isVerticalScrollBarEnabled = false
     webView.isHorizontalScrollBarEnabled = false
     webView.overScrollMode = View.OVER_SCROLL_NEVER
-    webView.setBackgroundColor(Color.BLACK)
+    webView.setBackgroundColor(parseBackgroundColor(null, light = !isSystemDark()))
     webView.settings.textZoom = 100
 
     activity.runOnUiThread {

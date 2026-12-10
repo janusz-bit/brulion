@@ -27,6 +27,7 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde_json::{Value, json};
 
+use crate::legacy_qt::{LegacyQtSource, apply_legacy_qt_import_if_needed};
 use crate::paths::{
     PersistedAiConfig, PersistedSyncConfig, PersistedVaultState, SyncProviderKind,
     load_vault_state, normalize_root_str, save_vault_state,
@@ -177,6 +178,18 @@ impl AppBackend {
         default_vault: Option<PathBuf>,
         docs_base_dir: Option<PathBuf>,
     ) -> Self {
+        Self::with_paths_and_legacy(state_path, default_vault, docs_base_dir, None)
+    }
+
+    /// Creates a backend with explicit paths plus an optional one-time legacy Qt (`Brulion.ini` /
+    /// Android app-storage) migration source checked when `shell-state.json` has no `lastVault`
+    /// and `legacyQtImported` is false.
+    pub fn with_paths_and_legacy(
+        state_path: Option<PathBuf>,
+        default_vault: Option<PathBuf>,
+        docs_base_dir: Option<PathBuf>,
+        legacy_qt: Option<LegacyQtSource>,
+    ) -> Self {
         let mut persisted = state_path
             .as_deref()
             .map(load_vault_state)
@@ -201,6 +214,9 @@ impl AppBackend {
         {
             persisted.last_vault = None;
         }
+        let legacy_imported = legacy_qt.as_ref().is_some_and(|source| {
+            apply_legacy_qt_import_if_needed(&mut persisted, source, &docs_base_str)
+        });
         let language = persisted
             .settings
             .as_ref()
@@ -223,6 +239,7 @@ impl AppBackend {
             state_path,
             default_vault,
             persisted,
+            legacy_imported,
         )
     }
 
@@ -244,7 +261,7 @@ impl AppBackend {
         if config.recent_vaults.is_empty() && !persisted.recent_vaults.is_empty() {
             config.recent_vaults = persisted.recent_vaults.clone();
         }
-        Self::from_parts(fs, clock, config, state_path, None, persisted)
+        Self::from_parts(fs, clock, config, state_path, None, persisted, false)
     }
 
     fn from_parts(
@@ -254,6 +271,7 @@ impl AppBackend {
         state_path: Option<PathBuf>,
         default_vault_dir: Option<PathBuf>,
         mut persisted: PersistedVaultState,
+        mut should_persist_state: bool,
     ) -> Self {
         let active_language = persisted
             .settings
@@ -271,7 +289,6 @@ impl AppBackend {
             persisted.last_vault = Some(status.path.clone());
             status.path
         });
-        let mut should_persist_state = false;
 
         if active_vault_path.is_none()
             && let Some(default_path) = default_vault_dir.as_deref()
@@ -3780,6 +3797,7 @@ mod tests {
                 close_to_tray: None,
                 sync: None,
                 ai: None,
+                legacy_qt_imported: false,
             },
         )
         .unwrap();
@@ -4054,6 +4072,7 @@ mod tests {
                 close_to_tray: None,
                 sync: None,
                 ai: None,
+                legacy_qt_imported: false,
             },
         )
         .unwrap();

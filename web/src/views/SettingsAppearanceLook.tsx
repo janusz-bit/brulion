@@ -155,20 +155,6 @@ export function SettingsAppearanceLook({
     setScaleDraft(interfaceScale);
   }, [interfaceScale]);
 
-  // Listen to OS color-scheme changes while in `system` mode.
-  useEffect(() => {
-    if (themeMode !== 'system' || typeof window === 'undefined' || !window.matchMedia) return;
-    const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    const apply = (isDark: boolean) => {
-      if (isDark !== dark) {
-        void setAppearance({ themeMode: 'system', dark: isDark });
-      }
-    };
-    const onChange = (e: MediaQueryListEvent) => apply(e.matches);
-    mq.addEventListener?.('change', onChange);
-    return () => mq.removeEventListener?.('change', onChange);
-  }, [themeMode, dark, setAppearance]);
-
   const handleModeChange = (nextMode: ThemeMode) => {
     if (nextMode === 'system') {
       const osDark =

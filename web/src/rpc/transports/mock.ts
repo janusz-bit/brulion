@@ -1193,7 +1193,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     backgroundCheckMinutes: 30,
     reminderSound: { mode: 'default', uri: '', title: '' },
     alarmSound: { mode: 'default', uri: '', title: '' },
-    themeMode: (options.dark ?? true) ? 'dark' : 'light',
+    themeMode: options.dark !== undefined ? (options.dark ? 'dark' : 'light') : 'system',
     customAccent: '',
     lightSurface: 'papier2',
     darkSurface: 'nocny2',
@@ -4221,7 +4221,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const p = params as RpcParams<'theme.setAppearance'>;
         const nextMode =
           p.themeMode ??
-          (p.dark !== undefined && settings.themeMode !== 'system'
+          (p.dark !== undefined
             ? p.dark
               ? 'dark'
               : 'light'
@@ -4307,7 +4307,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         settings = {
           ...settings,
           dark: true,
-          themeMode: 'dark',
+          themeMode: 'system',
           newLook: true,
           accent: 'coral',
           customAccent: '',
@@ -4330,7 +4330,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           accent: 'coral',
           outlineStyle: 'dots',
           reduceMotion: false,
-          themeMode: 'dark',
+          themeMode: 'system',
           customAccent: '',
           lightSurface: 'papier2',
           darkSurface: 'nocny2',
@@ -4347,7 +4347,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           accent: 'coral',
           outlineStyle: 'dots',
           reduceMotion: false,
-          themeMode: 'dark',
+          themeMode: 'system',
           customAccent: '',
           lightSurface: 'papier2',
           darkSurface: 'nocny2',

@@ -2813,13 +2813,11 @@ impl AppShell {
             }
         } else if let Some(dark) = params.dark {
             self.settings.dark = dark;
-            if self.settings.theme_mode != ThemeMode::System {
-                self.settings.theme_mode = if dark {
-                    ThemeMode::Dark
-                } else {
-                    ThemeMode::Light
-                };
-            }
+            self.settings.theme_mode = if dark {
+                ThemeMode::Dark
+            } else {
+                ThemeMode::Light
+            };
         }
         if let Some(light_surface) = params.light_surface.as_deref() {
             self.settings.light_surface = normalize_light_surface(light_surface);
@@ -4867,13 +4865,11 @@ impl AppShell {
             }
         } else if let Some(dark) = patch.dark {
             self.settings.dark = dark;
-            if self.settings.theme_mode != ThemeMode::System {
-                self.settings.theme_mode = if dark {
-                    ThemeMode::Dark
-                } else {
-                    ThemeMode::Light
-                };
-            }
+            self.settings.theme_mode = if dark {
+                ThemeMode::Dark
+            } else {
+                ThemeMode::Light
+            };
         }
         if let Some(light_surface) = patch.light_surface.as_deref() {
             self.settings.light_surface = normalize_light_surface(light_surface);

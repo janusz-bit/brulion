@@ -134,6 +134,31 @@ pub(crate) fn default_vault_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathB
     Ok(resolve_private_app_vault(&data))
 }
 
+#[cfg(not(target_os = "android"))]
+pub(crate) fn default_vault_path_for_startup<R: Runtime>(
+    app: &AppHandle<R>,
+) -> Result<PathBuf, String> {
+    default_vault_path(app)
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn default_vault_path_for_startup<R: Runtime>(
+    app: &AppHandle<R>,
+) -> Result<PathBuf, String> {
+    let shared_root = Path::new("/storage/emulated/0");
+    let shared = shared_root.join("Brulion");
+    if (shared.is_dir() && dir_is_writable(&shared))
+        || (shared_root.is_dir() && dir_is_writable(shared_root))
+    {
+        return Ok(shared);
+    }
+    let app_data = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| err("EIO", e, "app data dir"))?;
+    Ok(resolve_private_app_vault(&app_data))
+}
+
 #[cfg(target_os = "android")]
 pub(crate) fn default_vault_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     let shared = PathBuf::from("/storage/emulated/0/Brulion");

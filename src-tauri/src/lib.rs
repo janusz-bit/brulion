@@ -31,6 +31,7 @@ pub mod integrations;
 pub mod io_publish;
 pub mod ipc_server;
 pub mod keychain;
+pub mod legacy_qt;
 pub mod local_ai;
 pub mod media_semantic;
 pub mod paths;
@@ -405,13 +406,16 @@ pub fn run() {
                 acp_base_dir.as_ref().map(|dir| dir.join("secret-drops")),
                 acp_base_dir.as_ref().map(|dir| dir.join("cache")),
             );
-            let default_vault = match shell::default_vault_path(app.handle()) {
+            let default_vault = match shell::default_vault_path_for_startup(app.handle()) {
                 Ok(path) => Some(path),
                 Err(e) => {
                     log::warn!("cannot resolve default vault path: {e}");
                     None
                 }
             };
+            let app_data_dir = app.path().app_data_dir().ok();
+            let legacy_qt_source =
+                legacy_qt::LegacyQtSource::from_process(app_data_dir.as_deref(), &cli_args);
             let docs_base_dir = app
                 .path()
                 .app_data_dir()
@@ -422,7 +426,12 @@ pub fn run() {
                 .app_data_dir()
                 .or_else(|_| app.path().app_config_dir())
                 .ok();
-            let backend = AppBackend::with_paths(state_path, default_vault, docs_base_dir);
+            let backend = AppBackend::with_paths_and_legacy(
+                state_path,
+                default_vault,
+                docs_base_dir,
+                Some(legacy_qt_source),
+            );
             app.state::<tray::CloseToTray>()
                 .set_enabled(backend.close_to_tray());
             let initial_vault = backend.active_vault_path().map(str::to_owned);

@@ -127,6 +127,7 @@ fn themes_surfaces_custom_accent_and_reset_look_work_end_to_end() {
     let reset: ThemeResponse =
         serde_json::from_value(shell.handle_rpc("theme.resetLook", json!({})).unwrap()).unwrap();
     assert!(reset.dark);
+    assert_eq!(reset.theme_mode, ThemeMode::System);
     assert!(reset.new_look);
     assert_eq!(reset.dark_surface, "nocny2");
     assert_eq!(reset.light_surface, "papier2");
@@ -134,6 +135,29 @@ fn themes_surfaces_custom_accent_and_reset_look_work_end_to_end() {
     assert_eq!(reset.interface_scale, 100);
     assert_eq!(reset.density, UiDensity::Comfortable);
     assert!(reset.ui_font.is_empty());
+
+    // System mode preserves `ThemeMode::System` when syncing resolved OS light/dark state,
+    // while toggling `dark` without `themeMode` switches explicitly to Light/Dark.
+    let sys_light: ThemeResponse = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "theme.setAppearance",
+                json!({ "themeMode": "system", "dark": false }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(sys_light.theme_mode, ThemeMode::System);
+    assert!(!sys_light.dark);
+
+    let explicit_dark: ThemeResponse = serde_json::from_value(
+        shell
+            .handle_rpc("theme.setAppearance", json!({ "dark": true }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(explicit_dark.theme_mode, ThemeMode::Dark);
+    assert!(explicit_dark.dark);
 }
 
 #[test]

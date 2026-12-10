@@ -1487,7 +1487,7 @@ impl PersistedAcpState {
 }
 
 /// Persisted Tauri shell state (`lastVault`, `recentVaults`, `settings`, `closeToTray`, `sync`,
-/// and `ai`), stored under the desktop/mobile config directory and fed into
+/// `ai`, and `legacyQtImported`), stored under the desktop/mobile config directory and fed into
 /// [`brulion_app_shell::AppShell`] on startup.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1504,6 +1504,9 @@ pub struct PersistedVaultState {
     pub sync: Option<PersistedSyncConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai: Option<PersistedAiConfig>,
+    /// Whether the one-time legacy Qt (`Brulion.ini` / Android app-storage) migration has run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub legacy_qt_imported: bool,
 }
 
 impl PersistedVaultState {
@@ -2806,6 +2809,7 @@ mod tests {
             close_to_tray: None,
             sync: None,
             ai: None,
+            legacy_qt_imported: false,
         };
         state.normalize();
         save_vault_state(&path, &state).unwrap();
@@ -2889,6 +2893,7 @@ mod tests {
                 system_prompt: "Keep replies concise.".into(),
                 ..PersistedAiConfig::default()
             }),
+            legacy_qt_imported: false,
         };
         save_vault_state(&path, &state).unwrap();
 
@@ -3059,6 +3064,7 @@ mod tests {
             close_to_tray: Some(true),
             sync: None,
             ai: None,
+            legacy_qt_imported: false,
         };
         save_vault_state(&path, &base_vault).unwrap();
 
@@ -3176,6 +3182,7 @@ mod tests {
             close_to_tray: Some(true),
             sync: None,
             ai: None,
+            legacy_qt_imported: false,
         };
         save_vault_state(&path, &base_vault).unwrap();
 
@@ -3296,6 +3303,7 @@ mod tests {
             close_to_tray: Some(true),
             sync: None,
             ai: None,
+            legacy_qt_imported: false,
         };
         save_vault_state(&path, &base_vault).unwrap();
 
@@ -3355,6 +3363,7 @@ mod tests {
             close_to_tray: Some(true),
             sync: None,
             ai: None,
+            legacy_qt_imported: false,
         };
         save_vault_state(&path, &base_vault).unwrap();
 

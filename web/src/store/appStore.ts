@@ -220,7 +220,7 @@ import {
   type VimFeedResult,
   type WebhookListDto,
 } from '@/rpc';
-import { applyEditorSettingsToDom, applyThemeCssVars } from '@/styles/theme';
+import { applyEditorSettingsToDom, applyThemeCssVars, systemPrefersDark } from '@/styles/theme';
 
 export type InspectorTab = 'outline' | 'links' | 'comments' | 'day' | 'graph';
 
@@ -1489,7 +1489,7 @@ const INITIAL_DATA_STATE = {
   platform: 'web' as PlatformKind,
   language: 'pl' as UiLanguage,
   dark: true,
-  themeMode: 'dark' as ThemeMode,
+  themeMode: 'system' as ThemeMode,
   newLook: true,
   borderlessSheet: INITIAL_BORDERLESS_SHEET,
   accent: 'coral' as AccentName,
@@ -1740,6 +1740,24 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
       }
 
+      const initialThemeMode: ThemeMode = boot.themeMode ?? 'system';
+      if (initialThemeMode === 'system') {
+        const osDark = systemPrefersDark();
+        if (osDark !== null && osDark !== boot.dark) {
+          const synced = await client.call('theme.setAppearance', {
+            themeMode: 'system',
+            dark: osDark,
+          });
+          boot = {
+            ...boot,
+            dark: synced.dark,
+            themeMode: synced.themeMode ?? 'system',
+            newLook: synced.newLook,
+            themeCssVars: synced.cssVars,
+          };
+        }
+      }
+
       applyThemeCssVars(boot.themeCssVars, {
         dark: boot.dark,
         outlineStyle: boot.outlineStyle,
@@ -1864,8 +1882,36 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       const unsubscribe = client.onAny(handleEvent);
 
+      const subscribeSystemColorScheme = (): (() => void) => {
+        if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+          return () => {};
+        }
+        const mq = window.matchMedia('(prefers-color-scheme: dark)');
+        const sync = (osDark: boolean) => {
+          if (get().themeMode === 'system' && osDark !== get().dark) {
+            void get().setAppearance({ themeMode: 'system', dark: osDark });
+          }
+        };
+        const onColorSchemeChange = (event: MediaQueryListEvent) => sync(event.matches);
+        const onVisibilityChange = () => {
+          if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+            sync(mq.matches);
+          }
+        };
+        mq.addEventListener?.('change', onColorSchemeChange);
+        if (typeof document !== 'undefined') {
+          document.addEventListener('visibilitychange', onVisibilityChange);
+        }
+        return () => {
+          mq.removeEventListener?.('change', onColorSchemeChange);
+          if (typeof document !== 'undefined') {
+            document.removeEventListener('visibilitychange', onVisibilityChange);
+          }
+        };
+      };
+
       if (!boot.vaultPath) {
-        const emptyCleanups: Array<() => void> = [];
+        const emptyCleanups: Array<() => void> = [subscribeSystemColorScheme()];
         if (isDesktopTauri(boot.platform)) {
           emptyCleanups.push(
             subscribeQuitRequested(async () => {
@@ -1884,6 +1930,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           platform: boot.platform,
           language: boot.language,
           dark: boot.dark,
+          themeMode: boot.themeMode ?? 'system',
           newLook: boot.newLook,
           borderlessSheet,
           accent: boot.accent,
@@ -1986,7 +2033,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
       }
 
-      const nativeCleanups: Array<() => void> = [];
+      const nativeCleanups: Array<() => void> = [subscribeSystemColorScheme()];
       if (isDesktopTauri(boot.platform)) {
         nativeCleanups.push(
           subscribeQuitRequested(async () => {
@@ -2013,7 +2060,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         platform: boot.platform,
         language: boot.language,
         dark: boot.dark,
-        themeMode: boot.themeMode ?? (boot.dark ? 'dark' : 'light'),
+        themeMode: boot.themeMode ?? 'system',
         newLook: boot.newLook,
         borderlessSheet,
         accent: boot.accent,
@@ -4509,7 +4556,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   resetLook: async () => {
     const { client } = get();
     if (!client) return;
-    const res = await client.call('theme.resetLook', {});
+    let res = await client.call('theme.resetLook', {});
+    const resetMode: ThemeMode = res.themeMode ?? 'system';
+    if (resetMode === 'system') {
+      const osDark = systemPrefersDark();
+      if (osDark !== null && osDark !== res.dark) {
+        res = await client.call('theme.setAppearance', { themeMode: 'system', dark: osDark });
+      }
+    }
     applyThemeCssVars(res.cssVars, {
       dark: res.dark,
       outlineStyle: res.outlineStyle,
@@ -4525,7 +4579,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((state) => ({
       themeCssVars: res.cssVars,
       dark: res.dark,
-      themeMode: res.themeMode ?? 'dark',
+      themeMode: res.themeMode ?? 'system',
       newLook: res.newLook,
       accent: res.accent,
       customAccent: res.customAccent ?? '',
@@ -4543,7 +4597,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         ? {
             ...state.settings,
             dark: res.dark,
-            themeMode: res.themeMode ?? 'dark',
+            themeMode: res.themeMode ?? 'system',
             newLook: res.newLook,
             accent: res.accent,
             customAccent: '',
@@ -4660,7 +4714,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       settings: next,
       language: next.language,
       dark: next.dark,
-      themeMode: next.themeMode ?? (next.dark ? 'dark' : 'light'),
+      themeMode: next.themeMode ?? 'system',
       newLook: next.newLook,
       accent: next.accent,
       customAccent: next.customAccent ?? '',

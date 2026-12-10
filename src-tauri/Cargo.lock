@@ -419,6 +419,7 @@ dependencies = [
  "brulion-pdfoutline",
  "brulion-publish",
  "brulion-qr",
+ "brulion-qsettings",
  "brulion-qt",
  "brulion-qtjson",
  "brulion-qurl",

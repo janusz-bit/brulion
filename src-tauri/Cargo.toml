@@ -86,6 +86,7 @@ brulion-notebook = { path = "../rust/crates/brulion-notebook" }
 brulion-pdfoutline = { path = "../rust/crates/brulion-pdfoutline" }
 brulion-publish = { path = "../rust/crates/brulion-publish" }
 brulion-qr = { path = "../rust/crates/brulion-qr" }
+brulion-qsettings = { path = "../rust/crates/brulion-qsettings" }
 brulion-qt = { path = "../rust/crates/brulion-qt" }
 brulion-qtjson = { path = "../rust/crates/brulion-qtjson" }
 brulion-qurl = { path = "../rust/crates/brulion-qurl" }

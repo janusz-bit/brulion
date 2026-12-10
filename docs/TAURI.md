@@ -363,6 +363,32 @@ neutral values (`granted: true`, `scheduled: 0`, empty activation).
 The plugin also emits the events `notification-activated` `{ path, line }`, `share-received` `{ json }`, `automation-uri` `{ uri }`, and `widget-inbox-updated` `{ pendingCount }` (listen with
 `addPluginListener('brulion-android', '<event>', cb)`).
 
+## Upgrading from the Qt app
+
+When the Tauri v2 shell starts for the first time on a profile (`shell-state.json` has no `lastVault`
+and `legacyQtImported` is not set), `src-tauri/src/legacy_qt.rs` performs a one-time migration from
+Brulion `<= v0.38.x` (C++/Qt):
+
+- **Settings file (`Brulion.ini`):** locates the legacy `QSettings` INI file for the active profile
+  (`Brulion` or `Brulion-<profile>`) via `brulion-qsettings` and `brulion-ipc::profile`:
+  `$XDG_CONFIG_HOME/Brulion/Brulion.ini` (fallback `~/.config/Brulion/Brulion.ini`) on Linux,
+  `%APPDATA%\Brulion\Brulion.ini` on Windows, `~/.config/Brulion/Brulion.ini` (plus
+  `~/Library/Preferences/Brulion/Brulion.ini`) on macOS, and
+  `<filesDir>/settings/Brulion/Brulion.ini` / `<filesDir>/.config/Brulion/Brulion.ini` on Android
+  (where `<filesDir>` is `<app_data_dir>/files` relative to Tauri's `activity.dataDir`).
+- **Notebooks:** imports `vaults/current` (when the directory exists) and `vaults/recent`
+  (`@Variant(...)` list of maps, existing directories only, order preserved, capped at
+  `MAX_RECENT_VAULTS`), opening the imported notebook without creating an empty default `~/Brulion`.
+  On Android, if no INI notebook is found, startup falls back to the first existing folder with
+  `.md` notes among `<filesDir>/Brulion`, `<filesDir>/Przykładowy brulion`,
+  `<filesDir>/Sample notebook`, `<filesDir>/Beispiel-Notizbuch`, and `/storage/emulated/0/Brulion`.
+- **Settings & theme:** imports matching 1:1 preferences (UI language, theme mode
+  `system`/`light`/`dark`, accent & custom colour, surfaces, fonts, density, scale, editor options,
+  reminders, and `closeToTray`), ignoring unknown keys. Fresh installs default to `themeMode:
+  "system"` so desktop and Android automatically follow the OS light/dark theme.
+- **Run-once guarantee:** records `"legacyQtImported": true` in `shell-state.json` so the migration
+  never runs twice and never overrides a later user choice.
+
 ## Building & CI Verification
 
 `.github/workflows/tauri.yml` verifies both desktop and Android builds end to end:
