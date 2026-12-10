@@ -23,19 +23,17 @@ verified.
 **Architectural context (unwired Rust crates):** out of 117 crates in `rust/crates/`, 26 of 32
 `brulion-app-*` crates (all except `brulion-app-shell`, `brulion-app-ui`, `brulion-app-notify`,
 `brulion-app-diag`, `brulion-app-editor`, and `brulion-app-widgets`) and all 10 `atrament-*` crates
-are not linked by any binary (`src-tauri`, `src-wasm`, `brulion-cli`); 4 core crates are linked by no
-binary (`brulion-speech`, `brulion-aireport`, `brulion-codeai`, `brulion-codethreads`); 3 core crates
+are not linked by any binary (`src-tauri`, `src-wasm`, `brulion-cli`); 2 core crates are linked by no
+binary (`brulion-codeai`, `brulion-codethreads`); 3 core crates
 are linked only by `brulion-cli` (`brulion-attachments`, `brulion-automation`, `brulion-qsettings`).
 
 #### Priority summary
 
-1. On-device local AI (`llama.cpp` / GGUF), real neural local semantic search, AI chat streaming &
-   vault tool-calling, and on-device Whisper transcription/dictation.
-2. PDF viewer (renderer, thumbnails, text layer, on-page annotations), Drawing editor (PDF/image
+1. PDF viewer (renderer, thumbnails, text layer, on-page annotations), Drawing editor (PDF/image
    backdrop, stylus pressure, selection/lasso, zoom/pan), and interactive PTY terminal + remote Git
    in Code mode.
-3. WASM PWA (`manifest.webmanifest` + offline `sw.js`) and browser/WASM feature parity.
-4. Updating stale `packaging/` manifests (Flathub, F-Droid, AUR, Homebrew, Winget, Inno Setup) from
+2. WASM PWA (`manifest.webmanifest` + offline `sw.js`) and browser/WASM feature parity.
+3. Updating stale `packaging/` manifests (Flathub, F-Droid, AUR, Homebrew, Winget, Inno Setup) from
    C++/Qt `v0.32.0` to Tauri v2.
 
 #### 2. Views and Navigation
@@ -69,30 +67,6 @@ are linked only by `brulion-cli` (`brulion-attachments`, `brulion-automation`, `
 
 #### 5. AI, Agents, Automation, Scripts, Macros, Plugins, Media/Speech, IPC/MCP/ACP
 
-* **[Missing] On-device local LLM (`llama.cpp` / GGUF)** — restore embedded `llama.cpp` engine in
-  `src-tauri/src/ai.rs` (currently HTTP API / external Ollama only), in-app GGUF download/pause/delete,
-  multimodal image projector (`modelProjector`), and custom GGUF file support.
-* **[Regression / Simplified] AI Chat and agent tools (`ai.rs`, `AgentsView.tsx`, `brulion-app-shell`)** —
-  * Add SSE response streaming (`ai.rs:716` currently passes `false` for streaming).
-  * Add vault tool-calling loop (search/read arbitrary notes, proposed edits with diff & approval in
-    `ChatChanges`, multi-choice question cards `ChatQuestionOptions`, drawing previews in chat, and
-    chat side pane `ChatSidePane`).
-  * Persist agent threads and branching lineage to `.brulion/chats/` (`agent_threads` in
-    `brulion-app-shell/src/shell.rs:2960` is RAM-only).
-  * Wire `brulion-aireport` and restore AI Report generator (`ShellAiReportDialog`).
-* **[Partial / Backend-only] Remote ACP agents and linked devices (`acp_agents.rs`)** — extend
-  `acp_session_start` (`src-tauri/src/acp_agents.rs:2740`) to target a linked remote device
-  (`targetDeviceId` instead of local `PATH` binaries only) and restore GUI host sharing (`acpShare`,
-  `devicepublisher.cpp`, `agentshare.cpp` — currently CLI `brulion-cli acp serve` only).
-* **[Regression / Simplified] Local neural semantic search (`media_semantic.rs`)** — replace
-  deterministic n-gram TF-IDF hashing (`local-ngram-tfidf-v1` at `media_semantic.rs:84,1382`) with
-  real on-device GGUF multilingual embeddings (e.g. multilingual E5 via `llama.cpp`) for cross-lingual
-  PL↔EN semantic retrieval without remote APIs.
-* **[Missing] On-device Whisper transcription, live dictation, and media player** — wire
-  `brulion-speech` for automatic voice-note transcription (`transcriber.cpp`) and live editor
-  dictation (`dictation.cpp`, `livetranscript.cpp`) instead of manual text entry in
-  `media_save_transcript`, plus global playback bar (`MediaNowPlaying`) and fullscreen video player
-  (`MediaFullscreen`).
 * **[Partial / Backend-only] Reactive vault automations and background schedule loop (`automation.rs`)** —
   wire `brulion-automation` into `src-tauri` for reactive vault event rules (note create/edit, tag
   add, task complete, app start) and add a Rust background timer loop calling `schedule_check_due`

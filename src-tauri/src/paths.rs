@@ -159,6 +159,7 @@ impl PersistedSyncConfig {
 pub enum AiProviderKind {
     #[default]
     None,
+    Local,
     Anthropic,
     Openai,
 }
@@ -167,6 +168,7 @@ impl AiProviderKind {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::None => "none",
+            Self::Local => "local",
             Self::Anthropic => "anthropic",
             Self::Openai => "openai",
         }
@@ -175,6 +177,7 @@ impl AiProviderKind {
     pub const fn display_name(self) -> &'static str {
         match self {
             Self::None => "Disabled",
+            Self::Local => "On-device (GGUF)",
             Self::Anthropic => "Anthropic",
             Self::Openai => "OpenAI-compatible",
         }
@@ -197,6 +200,22 @@ pub struct PersistedAiConfig {
     pub api_key: String,
     #[serde(default)]
     pub system_prompt: String,
+    /// Active local GGUF model id when `provider == AiProviderKind::Local` (curated id like
+    /// `lfm3-vl-2b` or `own-<12hex>`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub local_model_id: String,
+    /// Optional override multimodal projector `.gguf` path (`mmproj-*.gguf`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub local_projector_path: String,
+    /// Context window tokens for on-device `llama.cpp` (0 = default 16384).
+    #[serde(default)]
+    pub local_context_tokens: u32,
+    /// Thread override for on-device `llama.cpp` (0 = auto via `brulion_ai::cpus`).
+    #[serde(default)]
+    pub local_threads: u32,
+    /// Optional explicit path to `llama-server` / `llama-cli` executable.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub local_runtime_path: String,
 }
 
 impl fmt::Debug for PersistedAiConfig {
@@ -212,6 +231,11 @@ impl fmt::Debug for PersistedAiConfig {
             .field("model", &self.model)
             .field("api_key", &api_key)
             .field("system_prompt", &self.system_prompt)
+            .field("local_model_id", &self.local_model_id)
+            .field("local_projector_path", &self.local_projector_path)
+            .field("local_context_tokens", &self.local_context_tokens)
+            .field("local_threads", &self.local_threads)
+            .field("local_runtime_path", &self.local_runtime_path)
             .finish()
     }
 }
@@ -223,6 +247,15 @@ impl PersistedAiConfig {
         self.model = self.model.trim().to_owned();
         self.api_key = self.api_key.trim().to_owned();
         self.system_prompt = self.system_prompt.trim().to_owned();
+        self.local_model_id = self.local_model_id.trim().to_owned();
+        self.local_projector_path = self.local_projector_path.trim().to_owned();
+        self.local_runtime_path = self.local_runtime_path.trim().to_owned();
+        if self.local_context_tokens > 0 {
+            self.local_context_tokens = self.local_context_tokens.clamp(2048, 131072);
+        }
+        if self.local_threads > 128 {
+            self.local_threads = 128;
+        }
     }
 }
 
@@ -2581,6 +2614,7 @@ mod tests {
                 model: "claude-sonnet-4-5".into(),
                 api_key: "sk-ant-super-secret".into(),
                 system_prompt: "Keep replies concise.".into(),
+                ..PersistedAiConfig::default()
             }),
         };
         save_vault_state(&path, &state).unwrap();
@@ -2662,6 +2696,7 @@ mod tests {
             model: " llama3.2 ".into(),
             api_key: " sk-test-secret-value ".into(),
             system_prompt: " Answer briefly. ".into(),
+            ..PersistedAiConfig::default()
         };
         cfg.normalize();
         assert_eq!(cfg.base_url, "http://localhost:11434/v1");

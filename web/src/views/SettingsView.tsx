@@ -152,7 +152,9 @@ import { SettingsLayoutSection } from './SettingsLayoutSection';
 import { ExtensionSourceModal } from './SettingsM7Dialogs';
 import { InlineConfirm, SettingsSwitchRow } from './SettingsM7Primitives';
 import { SettingsMediaSection } from './SettingsMediaSection';
+import { AcpSharePanel } from './AcpSharePanel';
 import { AndroidPermissionRows, SettingsAndroidSection } from './SettingsAndroidSection';
+import { SettingsAiLocalSection } from './SettingsAiLocalSection';
 import { SettingsRemindersSection } from './SettingsRemindersSection';
 import { SettingsSecurityPrivacy } from './SettingsSecurityPrivacy';
 import { SettingsShortcutsSection } from './SettingsShortcutsSection';
@@ -451,6 +453,9 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const [aiHasApiKey, setAiHasApiKey] = useState(false);
   const [aiClearApiKey, setAiClearApiKey] = useState(false);
   const [aiSystemPrompt, setAiSystemPrompt] = useState('');
+  const [aiLocalModelId, setAiLocalModelId] = useState('');
+  const [aiLocalContextTokens, setAiLocalContextTokens] = useState(8192);
+  const [aiLocalRuntimePath, setAiLocalRuntimePath] = useState('');
   const [testingAi, setTestingAi] = useState(false);
   const [savingAi, setSavingAi] = useState(false);
   const [aiTestResult, setAiTestResult] = useState<AiTestResult | null>(null);
@@ -727,6 +732,9 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
         setAiApiKey('');
         setAiClearApiKey(false);
         setAiSystemPrompt(cfg.systemPrompt);
+        setAiLocalModelId(cfg.localModelId ?? '');
+        setAiLocalContextTokens(cfg.localContextTokens ?? 8192);
+        setAiLocalRuntimePath(cfg.localRuntimePath ?? '');
         setAiTestResult(null);
         setAiConfigStore(cfg);
       });
@@ -757,6 +765,13 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     apiKey: aiApiKey.trim().length > 0 ? aiApiKey.trim() : null,
     clearApiKey: aiClearApiKey,
     systemPrompt: aiSystemPrompt.trim(),
+    ...(aiProvider === 'local'
+      ? {
+          localModelId: aiLocalModelId.trim(),
+          localContextTokens: aiLocalContextTokens,
+          localRuntimePath: aiLocalRuntimePath.trim(),
+        }
+      : {}),
   });
 
   const handleAiProviderChange = (next: AiProviderKind) => {
@@ -788,9 +803,14 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       setAiApiKey('');
       setAiClearApiKey(false);
       setAiSystemPrompt(saved.systemPrompt);
+      setAiLocalModelId(saved.localModelId ?? '');
+      setAiLocalContextTokens(saved.localContextTokens ?? 8192);
+      setAiLocalRuntimePath(saved.localRuntimePath ?? '');
       setAiConfigStore(saved);
       const providerLabel = (() => {
         switch (saved.provider) {
+          case 'local':
+            return t('settingsAiProviderLocal');
           case 'anthropic':
             return t('settingsAiProviderAnthropic');
           case 'openai':
@@ -4482,21 +4502,43 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                   <div className="settings-field-desc">{t('settingsAiConfigDesc')}</div>
                 </div>
 
-                <div className="settings-sync-provider-row">
+                <div className="settings-sync-provider-row ai-provider-seg">
                   <SegmentedControl<AiProviderKind>
                     ariaLabel={t('settingsAiProviderLabel')}
+                    testIdPrefix="settings-ai-provider"
                     value={aiProvider}
                     onChange={handleAiProviderChange}
                     block={compact}
                     options={[
-                      { value: 'none', label: t('settingsAiProviderNone') },
-                      { value: 'anthropic', label: t('settingsAiProviderAnthropic') },
-                      { value: 'openai', label: t('settingsAiProviderOpenai') },
+                      { value: 'none', label: t('settingsAiProviderOff') },
+                      { value: 'local', label: t('settingsAiProviderLocal') },
+                      { value: 'anthropic', label: t('settingsAiProviderAnthropicShort') },
+                      { value: 'openai', label: t('settingsAiProviderOpenaiShort') },
                     ]}
                   />
                 </div>
 
-                {aiProvider !== 'none' ? (
+                {aiProvider === 'local' ? (
+                  <SettingsAiLocalSection
+                    activeModelId={aiLocalModelId}
+                    contextTokens={aiLocalContextTokens}
+                    runtimePath={aiLocalRuntimePath}
+                    onSelectModel={(modelId) => {
+                      setAiLocalModelId(modelId);
+                      setAiTestResult(null);
+                    }}
+                    onChangeContextTokens={(tokens) => {
+                      setAiLocalContextTokens(tokens);
+                      setAiTestResult(null);
+                    }}
+                    onChangeRuntimePath={(path) => {
+                      setAiLocalRuntimePath(path);
+                      setAiTestResult(null);
+                    }}
+                  />
+                ) : null}
+
+                {aiProvider === 'anthropic' || aiProvider === 'openai' ? (
                   <div className="settings-sync-form">
                     <label className="settings-sync-field" htmlFor="ai-model">
                       <span className="settings-sync-label">{t('settingsAiModelLabel')}</span>
@@ -4650,6 +4692,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                 </div>
               )
             ) : null}
+
+            {effectiveSection === 'ai' ? <AcpSharePanel /> : null}
 
             {effectiveSection === 'automation' && !nativeTauri ? (
               <div className="settings-sync-config" data-testid="settings-automation-web-notice">

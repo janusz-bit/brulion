@@ -5588,6 +5588,133 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         return { thread: { ...thread, messages: [...thread.messages] } } as RpcResult<M>;
       }
 
+      case 'agents.fork': {
+        const p = params as RpcParams<'agents.fork'>;
+        const parent = threads.find((th) => th.id === p.threadId);
+        if (!parent) {
+          throw new Error(`Thread not found: ${p.threadId}`);
+        }
+        let messages = parent.messages.map((m) => ({ ...m }));
+        if (p.fromMessageId) {
+          const idx = messages.findIndex((m) => m.id === p.fromMessageId);
+          if (idx >= 0) {
+            messages = messages.slice(0, idx + 1);
+          }
+        }
+        const forked: AgentThread = {
+          ...parent,
+          id: nextId('thread'),
+          title: p.title?.trim() || `${parent.title} (fork)`,
+          state: 'idle',
+          updatedAgo: 'teraz',
+          unread: false,
+          messages,
+          parentThreadId: parent.id,
+          ...(p.fromMessageId ? { forkFromMessageId: p.fromMessageId } : {}),
+          branchLabel: parent.title,
+          updatedAtMs: Date.now(),
+        };
+        threads.unshift(forked);
+        return { thread: { ...forked, messages: [...forked.messages] } } as RpcResult<M>;
+      }
+
+      case 'agents.rename': {
+        const p = params as RpcParams<'agents.rename'>;
+        const thread = threads.find((th) => th.id === p.threadId);
+        if (!thread) {
+          throw new Error(`Thread not found: ${p.threadId}`);
+        }
+        const nextTitle = p.title.trim();
+        if (nextTitle) {
+          thread.title = nextTitle;
+          thread.updatedAtMs = Date.now();
+        }
+        return { thread: { ...thread, messages: [...thread.messages] } } as RpcResult<M>;
+      }
+
+      case 'agents.delete': {
+        const p = params as RpcParams<'agents.delete'>;
+        const idx = threads.findIndex((th) => th.id === p.threadId);
+        const deleted = idx >= 0;
+        if (deleted) {
+          threads.splice(idx, 1);
+        }
+        return { deleted, threadId: p.threadId } as RpcResult<M>;
+      }
+
+      case 'agents.recordTurn': {
+        const p = params as RpcParams<'agents.recordTurn'>;
+        let thread = p.threadId ? threads.find((th) => th.id === p.threadId) : undefined;
+        if (!thread) {
+          thread = {
+            id: p.threadId?.trim() || nextId('thread'),
+            title: (p.title || p.userMessage || 'Nowy wątek').slice(0, 64),
+            project: p.project ?? 'Notatki',
+            model: p.model ?? 'Claude Sonnet',
+            mode: p.mode ?? 'notes',
+            state: 'idle',
+            updatedAgo: 'teraz',
+            changedFilesCount: 0,
+            messages: [],
+            updatedAtMs: Date.now(),
+          };
+          threads.unshift(thread);
+        }
+        if (p.userMessage && p.userMessage.trim().length > 0) {
+          thread.messages.push({
+            id: nextId('msg'),
+            role: 'user',
+            text: p.userMessage.trim(),
+            timestamp: 'teraz',
+          });
+        }
+        if (
+          p.assistantMessage !== undefined ||
+          (p.proposedChanges && p.proposedChanges.length > 0) ||
+          p.question ||
+          (p.drawings && p.drawings.length > 0)
+        ) {
+          thread.messages.push({
+            id: nextId('msg'),
+            role: 'assistant',
+            text: p.assistantMessage ?? '',
+            timestamp: 'teraz',
+            ...(p.thinking ? { thinking: p.thinking } : {}),
+            ...(p.workLog ? { workLog: p.workLog } : {}),
+            ...(p.changedFiles ? { changedFiles: p.changedFiles } : {}),
+            ...(p.proposedChanges ? { proposedChanges: p.proposedChanges } : {}),
+            ...(p.question ? { question: p.question } : {}),
+            ...(p.drawings ? { drawings: p.drawings } : {}),
+          });
+        }
+        if (p.changeStatusUpdate) {
+          const upd = p.changeStatusUpdate;
+          for (const m of thread.messages) {
+            if (m.id === upd.messageId && m.proposedChanges) {
+              m.proposedChanges = m.proposedChanges.map((c) =>
+                c.id === upd.changeId ? { ...c, status: upd.status } : c,
+              );
+            }
+          }
+        }
+        if (p.questionAnswerUpdate) {
+          const upd = p.questionAnswerUpdate;
+          for (const m of thread.messages) {
+            if (m.id === upd.messageId && m.question) {
+              m.question = {
+                ...m.question,
+                ...(upd.optionId !== undefined ? { selectedOptionId: upd.optionId } : {}),
+                ...(upd.customAnswer !== undefined ? { customAnswer: upd.customAnswer } : {}),
+              };
+            }
+          }
+        }
+        thread.state = p.question ? 'waiting' : 'idle';
+        thread.updatedAgo = 'teraz';
+        thread.updatedAtMs = Date.now();
+        return { thread: { ...thread, messages: [...thread.messages] } } as RpcResult<M>;
+      }
+
       case 'settings.get': {
         return { ...settings } as RpcResult<M>;
       }

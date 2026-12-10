@@ -25,6 +25,7 @@ import {
   Search,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   SpellCheck,
   Square,
   Star,
@@ -273,6 +274,9 @@ export function PageView({
   const openInSplitPane = useAppStore((s) => s.openInSplitPane);
   const closeSplitPane = useAppStore((s) => s.closeSplitPane);
   const toggleInspector = useAppStore((s) => s.toggleInspector);
+  const chatSidePaneOpen = useAppStore((s) => s.chatSidePaneOpen);
+  const toggleChatSidePane = useAppStore((s) => s.toggleChatSidePane);
+  const startDictation = useAppStore((s) => s.startDictation);
   const setInspectorTab = useAppStore((s) => s.setInspectorTab);
   const setMobileInspectorOpen = useAppStore((s) => s.setMobileInspectorOpen);
   const openDrawingBoard = useAppStore((s) => s.openDrawingBoard);
@@ -498,6 +502,20 @@ export function PageView({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [isSplitPane, findBarOpen]);
+
+  useEffect(() => {
+    if (isSplitPane || !page) return;
+    const onDictationInsert = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ text?: string; target?: string }>).detail;
+      if (!detail?.text || detail.target !== 'editor') return;
+      const nextContent = page.content.endsWith('\n')
+        ? `${page.content}${detail.text}\n`
+        : `${page.content}\n${detail.text}\n`;
+      void savePageContent(page.id, nextContent, page.title);
+    };
+    window.addEventListener('brulion:dictation-insert', onDictationInsert);
+    return () => window.removeEventListener('brulion:dictation-insert', onDictationInsert);
+  }, [isSplitPane, page, savePageContent]);
 
   if (!page) {
     return null;
@@ -1797,6 +1815,32 @@ export function PageView({
                     onClick={() => void desktopOpenPageWindow(page.id, page.title)}
                   >
                     {t('pageOpenInWindow')}
+                  </Button>
+                ) : null}
+                {!isSplitPane ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={<Sparkles size={14} />}
+                    aria-pressed={chatSidePaneOpen}
+                    aria-controls="chat-pane"
+                    aria-label={t('aiChatPaneOpen')}
+                    data-testid="page-chat-toggle"
+                    onClick={toggleChatSidePane}
+                  >
+                    {t('aiChatPaneTitle')}
+                  </Button>
+                ) : null}
+                {!isSplitPane ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={<Mic size={14} />}
+                    aria-label={t('dictationStart')}
+                    data-testid="page-dictate-btn"
+                    onClick={() => startDictation('editor')}
+                  >
+                    {t('dictationStart')}
                   </Button>
                 ) : null}
                 {!isSplitPane ? (

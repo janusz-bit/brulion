@@ -9,17 +9,67 @@
 
 #![forbid(unsafe_code)]
 
+use std::collections::HashMap;
 use std::fmt;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use brulion_app_shell::{
+    AgentDrawingPreview, AgentProposedChange, AgentQuestionCard, AgentQuestionOption,
+};
+use brulion_markdown::Value as Variant;
+use brulion_qtjson::{Object as QtObject, Value as QtJson};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_http::reqwest;
 
 use crate::backend::AppBackend;
+use crate::local_ai::{
+    LocalLlamaRuntime, ModelKind, app_bin_dir, models_dir_for, resolve_local_model,
+    resolve_local_model_paths,
+};
 use crate::paths::{AiProviderKind, PersistedAiConfig};
+
+/// Live SSE streaming & tool-calling event emitted by `ai_send_message_stream`.
+pub const AI_STREAM_EVENT: &str = "brulion://ai-stream";
+
+/// Maximum multi-turn vault tool-calling iterations per user prompt.
+const MAX_TOOL_ROUNDS: usize = 8;
+
+/// Monotonic sequence counter for stream & tool artifact identifiers.
+static AI_STREAM_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Managed state tracking active SSE AI streams for cancellation.
+#[derive(Default)]
+pub struct AiStreamRuntime {
+    cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
+}
+
+impl AiStreamRuntime {
+    pub fn register(&self, stream_id: &str) -> Arc<AtomicBool> {
+        let flag = Arc::new(AtomicBool::new(false));
+        let mut guard = self.cancels.lock().unwrap_or_else(|e| e.into_inner());
+        guard.insert(stream_id.to_owned(), Arc::clone(&flag));
+        flag
+    }
+
+    pub fn cancel(&self, stream_id: &str) -> bool {
+        let guard = self.cancels.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(flag) = guard.get(stream_id) {
+            flag.store(true, Ordering::Relaxed);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn finish(&self, stream_id: &str) {
+        let mut guard = self.cancels.lock().unwrap_or_else(|e| e.into_inner());
+        guard.remove(stream_id);
+    }
+}
 
 /// Connection test request timeout in milliseconds.
 const TEST_CONNECTION_TIMEOUT_MS: u64 = 20_000;
@@ -44,6 +94,16 @@ pub struct AiConfigDto {
     pub has_api_key: bool,
     pub system_prompt: String,
     pub effective_model: String,
+    #[serde(default)]
+    pub local_model_id: String,
+    #[serde(default)]
+    pub local_projector_path: String,
+    #[serde(default)]
+    pub local_context_tokens: u32,
+    #[serde(default)]
+    pub local_threads: u32,
+    #[serde(default)]
+    pub local_runtime_path: String,
 }
 
 impl From<&PersistedAiConfig> for AiConfigDto {
@@ -55,6 +115,11 @@ impl From<&PersistedAiConfig> for AiConfigDto {
             has_api_key: !cfg.api_key.is_empty(),
             system_prompt: cfg.system_prompt.clone(),
             effective_model: effective_model_for(cfg),
+            local_model_id: cfg.local_model_id.clone(),
+            local_projector_path: cfg.local_projector_path.clone(),
+            local_context_tokens: cfg.local_context_tokens,
+            local_threads: cfg.local_threads,
+            local_runtime_path: cfg.local_runtime_path.clone(),
         }
     }
 }
@@ -75,6 +140,16 @@ pub struct SaveAiConfigArgs {
     pub clear_api_key: bool,
     #[serde(default)]
     pub system_prompt: String,
+    #[serde(default)]
+    pub local_model_id: Option<String>,
+    #[serde(default)]
+    pub local_projector_path: Option<String>,
+    #[serde(default)]
+    pub local_context_tokens: Option<u32>,
+    #[serde(default)]
+    pub local_threads: Option<u32>,
+    #[serde(default)]
+    pub local_runtime_path: Option<String>,
 }
 
 impl fmt::Debug for SaveAiConfigArgs {
@@ -156,6 +231,14 @@ pub fn effective_model_for(cfg: &PersistedAiConfig) -> String {
     if cfg.provider == AiProviderKind::None {
         return String::new();
     }
+    if cfg.provider == AiProviderKind::Local {
+        let trimmed = cfg.local_model_id.trim();
+        return if trimmed.is_empty() {
+            brulion_ai::default_model("local")
+        } else {
+            trimmed.to_owned()
+        };
+    }
     let trimmed = cfg.model.trim();
     if trimmed.is_empty() {
         brulion_ai::default_model(cfg.provider.as_str())
@@ -181,6 +264,19 @@ pub fn merge_ai_config(existing: &PersistedAiConfig, args: SaveAiConfigArgs) -> 
         model: args.model,
         api_key,
         system_prompt: args.system_prompt,
+        local_model_id: args
+            .local_model_id
+            .unwrap_or_else(|| existing.local_model_id.clone()),
+        local_projector_path: args
+            .local_projector_path
+            .unwrap_or_else(|| existing.local_projector_path.clone()),
+        local_context_tokens: args
+            .local_context_tokens
+            .unwrap_or(existing.local_context_tokens),
+        local_threads: args.local_threads.unwrap_or(existing.local_threads),
+        local_runtime_path: args
+            .local_runtime_path
+            .unwrap_or_else(|| existing.local_runtime_path.clone()),
     };
     merged.normalize();
     merged
@@ -585,7 +681,7 @@ pub async fn ai_test_connection<R: Runtime>(
         });
     }
 
-    let settings = match build_ai_settings(&effective) {
+    let settings = match resolve_provider_settings(&app, &effective).await {
         Ok(s) => s,
         Err(message) => {
             return Ok(AiTestResultDto {
@@ -667,6 +763,7 @@ pub async fn ai_send_message<R: Runtime>(
     app: AppHandle<R>,
     args: AiSendArgs,
 ) -> Result<AiSendResultDto, String> {
+    let app_for_local = app.clone();
     let active_page_id = args.active_page_id.clone();
     let (cfg, page_ctx) = tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Mutex<AppBackend>>();
@@ -681,7 +778,7 @@ pub async fn ai_send_message<R: Runtime>(
     .map_err(|e| format!("AI context task failed: {e}"))?;
 
     let fallback_model = effective_model_for(&cfg);
-    let settings = match build_ai_settings(&cfg) {
+    let settings = match resolve_provider_settings(&app_for_local, &cfg).await {
         Ok(s) => s,
         Err(error) => {
             return Ok(AiSendResultDto {
@@ -877,6 +974,7 @@ pub async fn ai_writing_run<R: Runtime>(
         });
     }
 
+    let app_for_writing = app.clone();
     let cfg = tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Mutex<AppBackend>>();
         let backend = state.lock().unwrap_or_else(|e| e.into_inner());
@@ -896,7 +994,7 @@ pub async fn ai_writing_run<R: Runtime>(
         });
     }
 
-    let settings = match build_ai_settings(&cfg) {
+    let settings = match resolve_provider_settings(&app_for_writing, &cfg).await {
         Ok(s) => s,
         Err(error) => {
             return Ok(AiWritingResultDto {
@@ -965,6 +1063,1267 @@ pub async fn ai_writing_run<R: Runtime>(
 }
 
 // ---------------------------------------------------------------------------
+// Local Provider Resolution, Real SSE Streaming & Vault Tool-Calling Loop
+// ---------------------------------------------------------------------------
+
+/// Resolves [`PersistedAiConfig`] to live HTTP [`brulion_ai::Settings`], starting/reusing the
+/// managed on-device `llama-server` when `provider == AiProviderKind::Local`.
+pub async fn resolve_provider_settings<R: Runtime>(
+    app: &AppHandle<R>,
+    cfg: &PersistedAiConfig,
+) -> Result<brulion_ai::Settings, String> {
+    if cfg.provider == AiProviderKind::Local {
+        let dir = models_dir_for(app, ModelKind::Llm)?;
+        let model_id = effective_model_for(cfg);
+        let model = resolve_local_model(&dir, &model_id)
+            .ok_or_else(|| format!("Local GGUF model '{model_id}' not found (Settings → AI)"))?;
+        let (main_path, adapter_path, projector_path) =
+            resolve_local_model_paths(&dir, &model, &cfg.local_projector_path);
+        let runtime = app.state::<LocalLlamaRuntime>();
+        let app_bin = app_bin_dir(app);
+        let explicit_rt =
+            (!cfg.local_runtime_path.is_empty()).then_some(cfg.local_runtime_path.as_str());
+        let endpoint = runtime
+            .ensure_chat_server(
+                &model.id,
+                &main_path,
+                adapter_path.as_deref(),
+                projector_path.as_deref(),
+                cfg.local_context_tokens,
+                cfg.local_threads,
+                explicit_rt,
+                app_bin.as_deref(),
+            )
+            .await?;
+        return Ok(brulion_ai::Settings {
+            provider: "openai".to_owned(),
+            api_key: endpoint.api_key,
+            model: endpoint.model_id,
+            base_url: endpoint.base_url,
+            browser: false,
+        });
+    }
+    build_ai_settings(cfg)
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiStreamSendArgs {
+    #[serde(default)]
+    pub stream_id: String,
+    #[serde(default)]
+    pub messages: Vec<AiChatMessageInput>,
+    #[serde(default)]
+    pub active_page_id: Option<String>,
+    #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub enable_tools: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiStreamEventDto {
+    pub stream_id: String,
+    /// `"delta" | "thinking" | "tool_call" | "tool_result" | "proposal" | "question" | "drawing" | "done" | "error"`
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposal: Option<AgentProposedChange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<AgentQuestionCard>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawing: Option<AgentDrawingPreview>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiStreamFinalResultDto {
+    pub ok: bool,
+    pub stream_id: String,
+    pub text: String,
+    pub thinking: String,
+    pub model: String,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub work_log: String,
+    pub proposed_changes: Vec<AgentProposedChange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<AgentQuestionCard>,
+    pub drawings: Vec<AgentDrawingPreview>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+fn qt_schema(val: Value) -> QtObject {
+    let raw = serde_json::to_vec(&val).unwrap_or_default();
+    match brulion_qtjson::parse(&raw) {
+        Ok(QtJson::Object(obj)) => obj,
+        _ => QtObject::new(),
+    }
+}
+
+/// Built-in notebook tools exposed to the AI assistant for read-only vault retrieval,
+/// diff-backed proposed edits, multi-choice clarifying questions, and inline SVG drawings.
+pub fn vault_tools() -> Vec<brulion_ai::Tool> {
+    vec![
+        brulion_ai::Tool {
+            name: "search_notes".into(),
+            description: "Full-text search across notes in the user's Brulion notebook. Returns matching page IDs, titles, and snippets.".into(),
+            schema: qt_schema(json!({
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "description": "Search query string" },
+                    "limit": { "type": "integer", "description": "Maximum results (default 8, max 20)" }
+                },
+                "required": ["query"]
+            })),
+        },
+        brulion_ai::Tool {
+            name: "read_note".into(),
+            description: "Read the Markdown content and title of a note by its pageId (vault-relative path such as 'notes/plan.md').".into(),
+            schema: qt_schema(json!({
+                "type": "object",
+                "properties": {
+                    "pageId": { "type": "string", "description": "Vault-relative page path" }
+                },
+                "required": ["pageId"]
+            })),
+        },
+        brulion_ai::Tool {
+            name: "list_notes".into(),
+            description: "List folders and note titles/paths in the user's notebook.".into(),
+            schema: qt_schema(json!({
+                "type": "object",
+                "properties": {
+                    "limit": { "type": "integer", "description": "Maximum pages to list (default 40)" }
+                }
+            })),
+        },
+        brulion_ai::Tool {
+            name: "propose_note_edit".into(),
+            description: "Propose creating or editing a note. Does NOT modify the vault until the user clicks Apply in the diff review card.".into(),
+            schema: qt_schema(json!({
+                "type": "object",
+                "properties": {
+                    "pageId": { "type": "string", "description": "Existing page path for edits, or target path/title for new notes" },
+                    "title": { "type": "string", "description": "Human-readable page title" },
+                    "action": { "type": "string", "enum": ["edit", "create"], "description": "Whether to update an existing note or create a new one" },
+                    "content": { "type": "string", "description": "Complete proposed Markdown content" },
+                    "summary": { "type": "string", "description": "Short summary of what changed" }
+                },
+                "required": ["pageId", "content"]
+            })),
+        },
+        brulion_ai::Tool {
+            name: "ask_user_question".into(),
+            description: "Present a concise multi-choice question card to the user in the chat UI so they can pick an option with one click.".into(),
+            schema: qt_schema(json!({
+                "type": "object",
+                "properties": {
+                    "prompt": { "type": "string", "description": "Question text" },
+                    "options": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "id": { "type": "string" },
+                                "label": { "type": "string" },
+                                "description": { "type": "string" }
+                            },
+                            "required": ["label"]
+                        }
+                    },
+                    "allowCustom": { "type": "boolean", "description": "Allow typing a custom answer" }
+                },
+                "required": ["prompt", "options"]
+            })),
+        },
+        brulion_ai::Tool {
+            name: "create_drawing_preview".into(),
+            description: "Render a clean inline SVG diagram or sketch card directly inside the chat message.".into(),
+            schema: qt_schema(json!({
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string", "description": "Diagram title" },
+                    "svg": { "type": "string", "description": "Self-contained <svg>...</svg> markup without scripts" },
+                    "caption": { "type": "string", "description": "Optional caption below the diagram" }
+                },
+                "required": ["title", "svg"]
+            })),
+        },
+    ]
+}
+
+fn variant_str(map: &brulion_ai::VariantMap, key: &str) -> String {
+    match map.get(key) {
+        Some(Variant::String(s)) => s.clone(),
+        Some(Variant::Int(n)) => n.to_string(),
+        Some(Variant::Double(n)) => n.to_string(),
+        Some(Variant::Bool(b)) => b.to_string(),
+        _ => String::new(),
+    }
+}
+
+fn variant_int(map: &brulion_ai::VariantMap, key: &str, default: usize) -> usize {
+    match map.get(key) {
+        Some(Variant::Int(n)) if *n > 0 => *n as usize,
+        Some(Variant::Double(n)) if *n > 0.0 => *n as usize,
+        _ => default,
+    }
+}
+
+fn variant_bool(map: &brulion_ai::VariantMap, key: &str, default: bool) -> bool {
+    match map.get(key) {
+        Some(Variant::Bool(b)) => *b,
+        _ => default,
+    }
+}
+
+/// Counts line-level additions and removals between `before` and `after` using a simple multiset
+/// LCS-free delta suitable for compact diff badges (`+N / -M`).
+pub fn count_line_diff(before: &str, after: &str) -> (usize, usize) {
+    let old_lines: Vec<&str> = if before.is_empty() {
+        Vec::new()
+    } else {
+        before.lines().collect()
+    };
+    let new_lines: Vec<&str> = if after.is_empty() {
+        Vec::new()
+    } else {
+        after.lines().collect()
+    };
+    let mut old_counts: HashMap<&str, usize> = HashMap::new();
+    for line in &old_lines {
+        *old_counts.entry(*line).or_insert(0) += 1;
+    }
+    let mut added = 0usize;
+    for line in &new_lines {
+        if let Some(c) = old_counts.get_mut(*line)
+            && *c > 0
+        {
+            *c -= 1;
+        } else {
+            added += 1;
+        }
+    }
+    let removed: usize = old_counts.values().sum();
+    (added, removed)
+}
+
+/// Sanitizes an inline `<svg>...</svg>` diagram produced by an AI tool call, stripping `<script>`,
+/// `<foreignObject>`, inline event handlers (`on*=`), and `javascript:` URIs.
+pub fn sanitize_drawing_svg(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let start = lower.find("<svg")?;
+    let end = lower.rfind("</svg>")?;
+    if end <= start {
+        return None;
+    }
+    let slice = &trimmed[start..end + "</svg>".len()];
+    if slice.len() > 200_000 {
+        return None;
+    }
+    let lc = slice.to_ascii_lowercase();
+    if lc.contains("<script")
+        || lc.contains("<foreignobject")
+        || lc.contains("javascript:")
+        || lc.contains("vbscript:")
+        || lc.contains("onload=")
+        || lc.contains("onerror=")
+        || lc.contains("onclick=")
+        || lc.contains("onmouseover=")
+    {
+        return None;
+    }
+    Some(slice.to_owned())
+}
+
+#[derive(Default)]
+struct ToolArtifacts {
+    work_entries: Vec<String>,
+    proposed_changes: Vec<AgentProposedChange>,
+    question: Option<AgentQuestionCard>,
+    drawings: Vec<AgentDrawingPreview>,
+}
+
+fn execute_vault_tool<R: Runtime>(
+    app: &AppHandle<R>,
+    stream_id: &str,
+    call: &brulion_ai::ToolCall,
+    artifacts: &mut ToolArtifacts,
+) -> brulion_ai::ToolResult {
+    let next_art_id =
+        |prefix: &str| format!("{prefix}-{}", AI_STREAM_SEQ.fetch_add(1, Ordering::Relaxed));
+    let name = call.name.as_str();
+    let _ = app.emit(
+        AI_STREAM_EVENT,
+        &AiStreamEventDto {
+            stream_id: stream_id.to_owned(),
+            kind: "tool_call".to_owned(),
+            text: None,
+            thinking: None,
+            tool_name: Some(name.to_owned()),
+            tool_summary: Some(match name {
+                "search_notes" => format!("Searching notes: {}", variant_str(&call.input, "query")),
+                "read_note" => format!("Reading {}", variant_str(&call.input, "pageId")),
+                "list_notes" => "Listing notebook pages".to_owned(),
+                "propose_note_edit" => {
+                    format!("Preparing edit for {}", variant_str(&call.input, "pageId"))
+                }
+                "ask_user_question" => "Asking clarifying question".to_owned(),
+                "create_drawing_preview" => {
+                    format!("Rendering drawing: {}", variant_str(&call.input, "title"))
+                }
+                other => format!("Running tool {other}"),
+            }),
+            proposal: None,
+            question: None,
+            drawing: None,
+            error: None,
+        },
+    );
+
+    match name {
+        "search_notes" => {
+            let query = variant_str(&call.input, "query");
+            let limit = variant_int(&call.input, "limit", 8).min(20);
+            let res = {
+                let state = app.state::<Mutex<AppBackend>>();
+                let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                backend.dispatch("search.query", json!({ "query": query, "limit": limit }))
+            };
+            let content = match res {
+                Ok(v) => {
+                    let hits = v
+                        .get("hits")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
+                    let summary = format!("search_notes(\"{query}\") -> {} hits", hits.len());
+                    artifacts.work_entries.push(summary.clone());
+                    let compact: Vec<Value> = hits
+                        .into_iter()
+                        .take(limit)
+                        .map(|h| {
+                            json!({
+                                "pageId": h.get("pageId").and_then(Value::as_str).unwrap_or(""),
+                                "title": h.get("title").and_then(Value::as_str).unwrap_or(""),
+                                "snippet": truncate_chars(
+                                    h.get("snippet").and_then(Value::as_str).unwrap_or(""),
+                                    240
+                                ),
+                            })
+                        })
+                        .collect();
+                    serde_json::to_string(&compact).unwrap_or_else(|_| "[]".to_owned())
+                }
+                Err(e) => {
+                    artifacts
+                        .work_entries
+                        .push(format!("search_notes(\"{query}\") failed: {e}"));
+                    return brulion_ai::ToolResult {
+                        id: call.id.clone(),
+                        content: format!("Search error: {e}"),
+                        is_error: true,
+                    };
+                }
+            };
+            brulion_ai::ToolResult {
+                id: call.id.clone(),
+                content,
+                is_error: false,
+            }
+        }
+        "read_note" => {
+            let page_id = variant_str(&call.input, "pageId");
+            let ctx = {
+                let state = app.state::<Mutex<AppBackend>>();
+                let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                read_active_page_context(&mut backend, &page_id)
+            };
+            match ctx {
+                Some(page) => {
+                    artifacts
+                        .work_entries
+                        .push(format!("read_note(\"{}\")", page.page_id));
+                    let bounded = truncate_chars(&page.content, MAX_PAGE_CONTEXT_CHARS);
+                    brulion_ai::ToolResult {
+                        id: call.id.clone(),
+                        content: json!({
+                            "pageId": page.page_id,
+                            "title": page.title,
+                            "content": bounded,
+                        })
+                        .to_string(),
+                        is_error: false,
+                    }
+                }
+                None => {
+                    artifacts
+                        .work_entries
+                        .push(format!("read_note(\"{page_id}\") -> not found"));
+                    brulion_ai::ToolResult {
+                        id: call.id.clone(),
+                        content: format!("Note not found or empty: {page_id}"),
+                        is_error: true,
+                    }
+                }
+            }
+        }
+        "list_notes" => {
+            let limit = variant_int(&call.input, "limit", 40).min(100);
+            let res = {
+                let state = app.state::<Mutex<AppBackend>>();
+                let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                backend.dispatch("tree.list", json!({}))
+            };
+            match res {
+                Ok(v) => {
+                    let mut pages: Vec<Value> = Vec::new();
+                    if let Some(folders) = v.get("folders").and_then(Value::as_array) {
+                        for f in folders {
+                            if let Some(items) = f.get("pages").and_then(Value::as_array) {
+                                for p in items {
+                                    if pages.len() >= limit {
+                                        break;
+                                    }
+                                    pages.push(json!({
+                                        "pageId": p.get("id").and_then(Value::as_str).unwrap_or(""),
+                                        "title": p.get("title").and_then(Value::as_str).unwrap_or(""),
+                                    }));
+                                }
+                            }
+                        }
+                    }
+                    artifacts
+                        .work_entries
+                        .push(format!("list_notes() -> {} pages", pages.len()));
+                    brulion_ai::ToolResult {
+                        id: call.id.clone(),
+                        content: serde_json::to_string(&pages).unwrap_or_else(|_| "[]".to_owned()),
+                        is_error: false,
+                    }
+                }
+                Err(e) => brulion_ai::ToolResult {
+                    id: call.id.clone(),
+                    content: format!("Error listing notes: {e}"),
+                    is_error: true,
+                },
+            }
+        }
+        "propose_note_edit" => {
+            let page_id = variant_str(&call.input, "pageId").trim().to_owned();
+            let after = variant_str(&call.input, "content");
+            let mut action = variant_str(&call.input, "action").to_ascii_lowercase();
+            let title_input = variant_str(&call.input, "title").trim().to_owned();
+            let summary = variant_str(&call.input, "summary").trim().to_owned();
+
+            let existing = {
+                let state = app.state::<Mutex<AppBackend>>();
+                let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                read_active_page_context(&mut backend, &page_id)
+            };
+            if action != "edit" && action != "create" {
+                action = if existing.is_some() {
+                    "edit".to_owned()
+                } else {
+                    "create".to_owned()
+                };
+            }
+            let before = existing
+                .as_ref()
+                .map(|p| p.content.clone())
+                .unwrap_or_default();
+            let title = if !title_input.is_empty() {
+                title_input
+            } else if let Some(ref p) = existing {
+                p.title.clone()
+            } else {
+                page_id.clone()
+            };
+            let (added_lines, removed_lines) = count_line_diff(&before, &after);
+            let proposal = AgentProposedChange {
+                id: next_art_id("chg"),
+                page_id: page_id.clone(),
+                title: title.clone(),
+                action: action.clone(),
+                before,
+                after,
+                added_lines,
+                removed_lines,
+                summary: if summary.is_empty() {
+                    format!("{action} {title}")
+                } else {
+                    summary
+                },
+                status: "pending".to_owned(),
+            };
+            artifacts.work_entries.push(format!(
+                "propose_note_edit(\"{page_id}\", +{added_lines}/-{removed_lines})"
+            ));
+            let _ = app.emit(
+                AI_STREAM_EVENT,
+                &AiStreamEventDto {
+                    stream_id: stream_id.to_owned(),
+                    kind: "proposal".to_owned(),
+                    text: None,
+                    thinking: None,
+                    tool_name: Some("propose_note_edit".to_owned()),
+                    tool_summary: Some(proposal.summary.clone()),
+                    proposal: Some(proposal.clone()),
+                    question: None,
+                    drawing: None,
+                    error: None,
+                },
+            );
+            artifacts.proposed_changes.push(proposal);
+            brulion_ai::ToolResult {
+                id: call.id.clone(),
+                content: "Proposed edit queued for user review and approval.".to_owned(),
+                is_error: false,
+            }
+        }
+        "ask_user_question" => {
+            let prompt = variant_str(&call.input, "prompt").trim().to_owned();
+            let allow_custom = variant_bool(&call.input, "allowCustom", true);
+            let mut options = Vec::new();
+            if let Some(Variant::List(list)) = call.input.get("options") {
+                for (idx, item) in list.iter().enumerate() {
+                    if let Variant::Map(m) = item {
+                        let label = variant_str(m, "label").trim().to_owned();
+                        if label.is_empty() {
+                            continue;
+                        }
+                        let opt_id = {
+                            let raw = variant_str(m, "id").trim().to_owned();
+                            if raw.is_empty() {
+                                format!("opt-{}", idx + 1)
+                            } else {
+                                raw
+                            }
+                        };
+                        let desc = variant_str(m, "description").trim().to_owned();
+                        options.push(AgentQuestionOption {
+                            id: opt_id,
+                            label,
+                            description: (!desc.is_empty()).then_some(desc),
+                        });
+                    }
+                }
+            }
+            if prompt.is_empty() || options.is_empty() {
+                return brulion_ai::ToolResult {
+                    id: call.id.clone(),
+                    content: "Question requires a non-empty prompt and at least one option."
+                        .to_owned(),
+                    is_error: true,
+                };
+            }
+            let card = AgentQuestionCard {
+                id: next_art_id("q"),
+                prompt,
+                options,
+                allow_custom,
+                selected_option_id: None,
+                custom_answer: None,
+            };
+            artifacts
+                .work_entries
+                .push(format!("ask_user_question(\"{}\")", card.prompt));
+            let _ = app.emit(
+                AI_STREAM_EVENT,
+                &AiStreamEventDto {
+                    stream_id: stream_id.to_owned(),
+                    kind: "question".to_owned(),
+                    text: None,
+                    thinking: None,
+                    tool_name: Some("ask_user_question".to_owned()),
+                    tool_summary: Some(card.prompt.clone()),
+                    proposal: None,
+                    question: Some(card.clone()),
+                    drawing: None,
+                    error: None,
+                },
+            );
+            artifacts.question = Some(card);
+            brulion_ai::ToolResult {
+                id: call.id.clone(),
+                content: "Question card presented to the user; awaiting their selection."
+                    .to_owned(),
+                is_error: false,
+            }
+        }
+        "create_drawing_preview" => {
+            let title = variant_str(&call.input, "title").trim().to_owned();
+            let raw_svg = variant_str(&call.input, "svg");
+            let caption = variant_str(&call.input, "caption").trim().to_owned();
+            let Some(clean_svg) = sanitize_drawing_svg(&raw_svg) else {
+                return brulion_ai::ToolResult {
+                    id: call.id.clone(),
+                    content: "SVG rejected: must be safe, self-contained <svg>...</svg> markup without scripts or event handlers.".to_owned(),
+                    is_error: true,
+                };
+            };
+            let drawing = AgentDrawingPreview {
+                id: next_art_id("drw"),
+                title: if title.is_empty() {
+                    "Sketch".to_owned()
+                } else {
+                    title
+                },
+                svg: clean_svg,
+                caption: (!caption.is_empty()).then_some(caption),
+            };
+            artifacts
+                .work_entries
+                .push(format!("create_drawing_preview(\"{}\")", drawing.title));
+            let _ = app.emit(
+                AI_STREAM_EVENT,
+                &AiStreamEventDto {
+                    stream_id: stream_id.to_owned(),
+                    kind: "drawing".to_owned(),
+                    text: None,
+                    thinking: None,
+                    tool_name: Some("create_drawing_preview".to_owned()),
+                    tool_summary: Some(drawing.title.clone()),
+                    proposal: None,
+                    question: None,
+                    drawing: Some(drawing.clone()),
+                    error: None,
+                },
+            );
+            artifacts.drawings.push(drawing);
+            brulion_ai::ToolResult {
+                id: call.id.clone(),
+                content: "Inline SVG drawing card rendered in chat.".to_owned(),
+                is_error: false,
+            }
+        }
+        other => brulion_ai::ToolResult {
+            id: call.id.clone(),
+            content: format!("Unknown tool: {other}"),
+            is_error: true,
+        },
+    }
+}
+
+async fn execute_ai_http_stream<R: Runtime>(
+    app: &AppHandle<R>,
+    stream_id: &str,
+    settings: &brulion_ai::Settings,
+    call: &brulion_ai::HttpCall,
+    timeout_ms: u64,
+    cancel: &AtomicBool,
+) -> brulion_ai::Response {
+    let client = match build_ai_http_client() {
+        Ok(c) => c,
+        Err(network_error) => {
+            return brulion_ai::Response {
+                network_error,
+                ..brulion_ai::Response::default()
+            };
+        }
+    };
+    let method = match reqwest::Method::from_bytes(call.method.as_bytes()) {
+        Ok(m) => m,
+        Err(e) => {
+            return brulion_ai::Response {
+                network_error: format!("Invalid HTTP method {}: {e}", call.method),
+                ..brulion_ai::Response::default()
+            };
+        }
+    };
+
+    let mut builder = client.request(method, &call.url);
+    for (name, value) in &call.headers {
+        builder = builder.header(name.as_str(), value.as_str());
+    }
+    if !call.body.is_empty() {
+        builder = builder.body(call.body.clone());
+    }
+    if timeout_ms > 0 {
+        builder = builder.timeout(Duration::from_millis(timeout_ms));
+    }
+
+    let mut resp = match builder.send().await {
+        Ok(r) => r,
+        Err(err) => {
+            if err.is_timeout() {
+                return brulion_ai::Response {
+                    timed_out: true,
+                    network_error: "timeout".to_owned(),
+                    ..brulion_ai::Response::default()
+                };
+            }
+            return brulion_ai::Response {
+                network_error: err.without_url().to_string(),
+                ..brulion_ai::Response::default()
+            };
+        }
+    };
+
+    let status = resp.status().as_u16();
+    let mut body = Vec::new();
+    let mut reader = brulion_ai::StreamReader::new(&settings.provider);
+    let mut prev_text_len = 0usize;
+    let mut prev_thoughts_len = 0usize;
+
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return brulion_ai::Response {
+                status,
+                body,
+                network_error: "cancelled".to_owned(),
+                timed_out: false,
+            };
+        }
+        match resp.chunk().await {
+            Ok(Some(chunk)) => {
+                if body.len().saturating_add(chunk.len()) > MAX_AI_RESPONSE_BYTES {
+                    return brulion_ai::Response {
+                        network_error: "Provider response exceeded maximum size limit".to_owned(),
+                        ..brulion_ai::Response::default()
+                    };
+                }
+                body.extend_from_slice(&chunk);
+                if (200..300).contains(&status) && reader.feed(&chunk) {
+                    let partial = reader.partial();
+                    if partial.thoughts.len() > prev_thoughts_len {
+                        let delta = partial.thoughts[prev_thoughts_len..].to_owned();
+                        prev_thoughts_len = partial.thoughts.len();
+                        let _ = app.emit(
+                            AI_STREAM_EVENT,
+                            &AiStreamEventDto {
+                                stream_id: stream_id.to_owned(),
+                                kind: "thinking".to_owned(),
+                                text: None,
+                                thinking: Some(delta),
+                                tool_name: None,
+                                tool_summary: None,
+                                proposal: None,
+                                question: None,
+                                drawing: None,
+                                error: None,
+                            },
+                        );
+                    }
+                    if partial.text.len() > prev_text_len {
+                        let delta = partial.text[prev_text_len..].to_owned();
+                        prev_text_len = partial.text.len();
+                        let _ = app.emit(
+                            AI_STREAM_EVENT,
+                            &AiStreamEventDto {
+                                stream_id: stream_id.to_owned(),
+                                kind: "delta".to_owned(),
+                                text: Some(delta),
+                                thinking: None,
+                                tool_name: None,
+                                tool_summary: None,
+                                proposal: None,
+                                question: None,
+                                drawing: None,
+                                error: None,
+                            },
+                        );
+                    }
+                }
+            }
+            Ok(None) => break,
+            Err(err) => {
+                if err.is_timeout() {
+                    return brulion_ai::Response {
+                        timed_out: true,
+                        network_error: "timeout".to_owned(),
+                        ..brulion_ai::Response::default()
+                    };
+                }
+                return brulion_ai::Response {
+                    network_error: err.without_url().to_string(),
+                    ..brulion_ai::Response::default()
+                };
+            }
+        }
+    }
+
+    brulion_ai::Response {
+        status,
+        body,
+        network_error: String::new(),
+        timed_out: false,
+    }
+}
+
+/// Streams a chat completion over real Server-Sent Events (`brulion_ai::http_request(..., true)` +
+/// `StreamReader`) and runs a bounded multi-turn vault tool-calling loop when `enable_tools` is
+/// set, emitting live `brulion://ai-stream` updates.
+#[tauri::command]
+pub async fn ai_send_message_stream<R: Runtime>(
+    app: AppHandle<R>,
+    args: AiStreamSendArgs,
+) -> Result<AiStreamFinalResultDto, String> {
+    let stream_id = if args.stream_id.trim().is_empty() {
+        format!("stream-{}", AI_STREAM_SEQ.fetch_add(1, Ordering::Relaxed))
+    } else {
+        args.stream_id.trim().to_owned()
+    };
+
+    let streams = app.state::<AiStreamRuntime>();
+    let cancel = streams.register(&stream_id);
+
+    let app_for_ctx = app.clone();
+    let active_page_id = args.active_page_id.clone();
+    let (cfg, page_ctx) = tauri::async_runtime::spawn_blocking(move || {
+        let state = app_for_ctx.state::<Mutex<AppBackend>>();
+        let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        let cfg = backend.ai_config();
+        let page_ctx = active_page_id
+            .as_deref()
+            .and_then(|id| read_active_page_context(&mut backend, id));
+        (cfg, page_ctx)
+    })
+    .await
+    .map_err(|e| format!("AI context task failed: {e}"))?;
+
+    let fallback_model = effective_model_for(&cfg);
+    let settings = match resolve_provider_settings(&app, &cfg).await {
+        Ok(s) => s,
+        Err(error) => {
+            streams.finish(&stream_id);
+            let _ = app.emit(
+                AI_STREAM_EVENT,
+                &AiStreamEventDto {
+                    stream_id: stream_id.clone(),
+                    kind: "error".to_owned(),
+                    text: None,
+                    thinking: None,
+                    tool_name: None,
+                    tool_summary: None,
+                    proposal: None,
+                    question: None,
+                    drawing: None,
+                    error: Some(error.clone()),
+                },
+            );
+            return Ok(AiStreamFinalResultDto {
+                ok: false,
+                stream_id,
+                text: String::new(),
+                thinking: String::new(),
+                model: fallback_model,
+                input_tokens: 0,
+                output_tokens: 0,
+                work_log: String::new(),
+                proposed_changes: Vec::new(),
+                question: None,
+                drawings: Vec::new(),
+                error: Some(error),
+            });
+        }
+    };
+
+    let base_send = AiSendArgs {
+        messages: args.messages,
+        active_page_id: args.active_page_id,
+        mode: args.mode,
+    };
+    let mut request = match build_chat_request(&cfg, &base_send, page_ctx.as_ref()) {
+        Ok(r) => r,
+        Err(error) => {
+            streams.finish(&stream_id);
+            return Ok(AiStreamFinalResultDto {
+                ok: false,
+                stream_id,
+                text: String::new(),
+                thinking: String::new(),
+                model: fallback_model,
+                input_tokens: 0,
+                output_tokens: 0,
+                work_log: String::new(),
+                proposed_changes: Vec::new(),
+                question: None,
+                drawings: Vec::new(),
+                error: Some(error),
+            });
+        }
+    };
+    request.thoughts = true;
+    if args.enable_tools {
+        request.tools = vault_tools();
+    }
+
+    let mut accumulated_text = String::new();
+    let mut accumulated_thinking = String::new();
+    let mut total_in = 0u64;
+    let mut total_out = 0u64;
+    let mut resolved_model = fallback_model.clone();
+    let mut artifacts = ToolArtifacts::default();
+    let mut final_error: Option<String> = None;
+
+    for _round in 0..MAX_TOOL_ROUNDS {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let call = match brulion_ai::http_request(&settings, &request, true) {
+            Ok(c) => c,
+            Err(err) => {
+                final_error = Some(err);
+                break;
+            }
+        };
+        let timeout_ms = u64::from(call.timeout_ms).min(u64::from(brulion_ai::TIMEOUT_MS));
+        let response =
+            execute_ai_http_stream(&app, &stream_id, &settings, &call, timeout_ms, &cancel).await;
+        if response.network_error == "cancelled" {
+            let partial_reply = brulion_ai::read_stream(
+                &settings,
+                &brulion_ai::Response {
+                    network_error: String::new(),
+                    ..response
+                },
+            );
+            if !partial_reply.text.is_empty() {
+                accumulated_text.push_str(&partial_reply.text);
+            }
+            if !partial_reply.thoughts.is_empty() {
+                accumulated_thinking.push_str(&partial_reply.thoughts);
+            }
+            break;
+        }
+
+        let reply = brulion_ai::read_stream(&settings, &response);
+        if !reply.model.trim().is_empty() {
+            resolved_model = reply.model.clone();
+        }
+        total_in = total_in.saturating_add(u64::try_from(reply.input_tokens).unwrap_or(0));
+        total_out = total_out.saturating_add(u64::try_from(reply.output_tokens).unwrap_or(0));
+        if !reply.thoughts.is_empty() {
+            if !accumulated_thinking.is_empty() {
+                accumulated_thinking.push('\n');
+            }
+            accumulated_thinking.push_str(&reply.thoughts);
+        }
+        if !reply.text.is_empty() {
+            if !accumulated_text.is_empty() {
+                accumulated_text.push_str("\n\n");
+            }
+            accumulated_text.push_str(&reply.text);
+        }
+        if !reply.ok {
+            final_error = Some(if reply.error.trim().is_empty() {
+                "AI request failed".to_owned()
+            } else {
+                reply.error.clone()
+            });
+            break;
+        }
+
+        if reply.tool_calls.is_empty() || !args.enable_tools {
+            break;
+        }
+
+        // Append raw assistant tool-calling turn + execute every requested tool locally.
+        let mut assistant_msg = brulion_ai::Message {
+            role: "assistant".to_owned(),
+            content: reply.text.clone(),
+            raw: reply.raw.clone(),
+            ..brulion_ai::Message::default()
+        };
+        if assistant_msg.raw.is_empty() {
+            assistant_msg.raw = Vec::new();
+        }
+        request.messages.push(assistant_msg);
+
+        let mut results = Vec::with_capacity(reply.tool_calls.len());
+        let mut stop_for_user = false;
+        for tc in &reply.tool_calls {
+            let tr = execute_vault_tool(&app, &stream_id, tc, &mut artifacts);
+            if tc.name == "ask_user_question" {
+                stop_for_user = true;
+            }
+            results.push(tr);
+        }
+        request.messages.push(brulion_ai::Message {
+            role: "user".to_owned(),
+            results,
+            ..brulion_ai::Message::default()
+        });
+        if stop_for_user {
+            break;
+        }
+    }
+
+    streams.finish(&stream_id);
+    let ok = final_error.is_none();
+    let _ = app.emit(
+        AI_STREAM_EVENT,
+        &AiStreamEventDto {
+            stream_id: stream_id.clone(),
+            kind: if ok { "done" } else { "error" }.to_owned(),
+            text: Some(accumulated_text.clone()),
+            thinking: (!accumulated_thinking.is_empty()).then_some(accumulated_thinking.clone()),
+            tool_name: None,
+            tool_summary: None,
+            proposal: None,
+            question: None,
+            drawing: None,
+            error: final_error.clone(),
+        },
+    );
+
+    Ok(AiStreamFinalResultDto {
+        ok,
+        stream_id,
+        text: accumulated_text,
+        thinking: accumulated_thinking,
+        model: resolved_model,
+        input_tokens: total_in,
+        output_tokens: total_out,
+        work_log: artifacts.work_entries.join("\n"),
+        proposed_changes: artifacts.proposed_changes,
+        question: artifacts.question,
+        drawings: artifacts.drawings,
+        error: final_error,
+    })
+}
+
+/// Cancels an in-flight `ai_send_message_stream` session.
+#[tauri::command]
+pub async fn ai_cancel_stream<R: Runtime>(
+    app: AppHandle<R>,
+    stream_id: String,
+) -> Result<bool, String> {
+    let streams = app.state::<AiStreamRuntime>();
+    Ok(streams.cancel(stream_id.trim()))
+}
+
+// ---------------------------------------------------------------------------
+// Applying an Approved Proposed Vault Edit (`ChatChanges`)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApplyProposedChangeArgs {
+    pub page_id: String,
+    #[serde(default)]
+    pub title: String,
+    /// `"edit"` or `"create"`
+    #[serde(default)]
+    pub action: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApplyProposedChangeResultDto {
+    pub ok: bool,
+    pub page_id: String,
+    pub title: String,
+}
+
+/// Writes an explicitly approved proposed note edit or creation into the active vault.
+#[tauri::command]
+pub async fn ai_apply_proposed_change<R: Runtime>(
+    app: AppHandle<R>,
+    args: ApplyProposedChangeArgs,
+) -> Result<ApplyProposedChangeResultDto, String> {
+    let app_for_work = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app_for_work.state::<Mutex<AppBackend>>();
+        let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        let is_create = args.action.eq_ignore_ascii_case("create");
+        let (page_id, title) = if is_create {
+            let created = backend
+                .dispatch(
+                    "page.create",
+                    json!({
+                        "title": if args.title.trim().is_empty() { args.page_id.trim() } else { args.title.trim() }
+                    }),
+                )
+                .map_err(|e| format!("Failed to create note: {e}"))?;
+            let id = created
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let title = created
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            backend
+                .dispatch(
+                    "page.write",
+                    json!({ "pageId": id, "content": args.content, "title": title }),
+                )
+                .map_err(|e| format!("Failed to write new note: {e}"))?;
+            (id, title)
+        } else {
+            let written = backend
+                .dispatch(
+                    "page.write",
+                    json!({ "pageId": args.page_id.trim(), "content": args.content }),
+                )
+                .map_err(|e| format!("Failed to write note {}: {e}", args.page_id))?;
+            let id = written
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or(args.page_id.trim())
+                .to_owned();
+            let title = written
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or(&args.title)
+                .to_owned();
+            (id, title)
+        };
+
+        for ev in backend.drain_events() {
+            let _ = app_for_work.emit(crate::rpc::SHELL_EVENT, &ev);
+        }
+
+        Ok(ApplyProposedChangeResultDto {
+            ok: true,
+            page_id,
+            title,
+        })
+    })
+    .await
+    .map_err(|e| format!("Apply proposed change task failed: {e}"))?
+}
+
+// ---------------------------------------------------------------------------
+// AI Response Report Generator (`brulion-aireport`)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiBuildReportArgs {
+    pub reason: String,
+    #[serde(default)]
+    pub comment: String,
+    pub response: String,
+    #[serde(default)]
+    pub question: String,
+    #[serde(default)]
+    pub place_code: String,
+    #[serde(default)]
+    pub model_override: String,
+    #[serde(default)]
+    pub email_address: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiReportReasonDto {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiBuildReportResultDto {
+    pub title: String,
+    pub body: String,
+    pub github_url: String,
+    pub mailto_url: String,
+    pub cut: bool,
+    pub model_label: String,
+    pub where_label: String,
+    pub reasons: Vec<AiReportReasonDto>,
+}
+
+/// Pure helper powered by [`brulion_aireport::report`] that builds an AI response abuse/quality
+/// report (Markdown preview + length-fitted GitHub issue and `mailto:` links).
+pub fn build_ai_report_payload(
+    cfg: &PersistedAiConfig,
+    args: &AiBuildReportArgs,
+) -> AiBuildReportResultDto {
+    let reason = brulion_aireport::report::reason_from_id(&args.reason).unwrap_or_default();
+    let where_label = brulion_aireport::report::place(if args.place_code.trim().is_empty() {
+        "chat"
+    } else {
+        args.place_code.trim()
+    });
+    let settings = brulion_ai::Settings {
+        provider: cfg.provider.as_str().to_owned(),
+        api_key: String::new(),
+        model: effective_model_for(cfg),
+        base_url: String::new(),
+        browser: false,
+    };
+    let model_label = if !args.model_override.trim().is_empty() {
+        args.model_override.trim().to_owned()
+    } else {
+        brulion_aireport::report::model_description(&settings)
+    };
+    let report = brulion_aireport::report::Report {
+        reason,
+        comment: args.comment.clone(),
+        response: args.response.clone(),
+        question: args.question.clone(),
+        where_: where_label.clone(),
+        model: model_label.clone(),
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        device: format!("{}, {}", std::env::consts::OS, std::env::consts::ARCH),
+    };
+    let gh =
+        brulion_aireport::report::issue_link(&report, brulion_aireport::report::MAX_LINK_LENGTH);
+    let email_addr = if args.email_address.trim().is_empty() {
+        "security@brulion.app"
+    } else {
+        args.email_address.trim()
+    };
+    let mail = brulion_aireport::report::email_link(
+        &report,
+        email_addr,
+        brulion_aireport::report::MAX_LINK_LENGTH,
+    );
+    let reasons = brulion_aireport::report::reasons()
+        .into_iter()
+        .map(|r| AiReportReasonDto {
+            id: brulion_aireport::report::reason_id(r).to_owned(),
+            label: brulion_aireport::report::reason_text(r).to_owned(),
+        })
+        .collect();
+
+    AiBuildReportResultDto {
+        title: gh.title,
+        body: gh.body,
+        github_url: gh.url.to_encoded(),
+        mailto_url: mail.url.to_encoded(),
+        cut: gh.cut,
+        model_label,
+        where_label,
+        reasons,
+    }
+}
+
+/// Builds an AI response report via [`brulion_aireport`] for `ShellAiReportDialog`.
+#[tauri::command]
+pub async fn ai_build_report<R: Runtime>(
+    app: AppHandle<R>,
+    args: AiBuildReportArgs,
+) -> Result<AiBuildReportResultDto, String> {
+    let cfg = {
+        let state = app.state::<Mutex<AppBackend>>();
+        let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        backend.ai_config()
+    };
+    Ok(build_ai_report_payload(&cfg, &args))
+}
+
+// ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
@@ -980,6 +2339,7 @@ mod tests {
             model: "claude-sonnet-4-5".to_owned(),
             api_key: "sk-ant-secret-token-123".to_owned(),
             system_prompt: "Be helpful.".to_owned(),
+            ..PersistedAiConfig::default()
         };
 
         let dto = AiConfigDto::from(&initial);
@@ -998,6 +2358,7 @@ mod tests {
             api_key: Some("sk-ant-very-secret".to_owned()),
             clear_api_key: false,
             system_prompt: String::new(),
+            ..SaveAiConfigArgs::default()
         };
         let debug_args = format!("{save_args:?}");
         assert!(!debug_args.contains("sk-ant-very-secret"), "{debug_args}");
@@ -1016,6 +2377,7 @@ mod tests {
                 api_key: None,
                 clear_api_key: false,
                 system_prompt: "Reply in Polish.".to_owned(),
+                ..SaveAiConfigArgs::default()
             },
         );
         assert_eq!(updated.model, "claude-opus-5-5");
@@ -1033,6 +2395,7 @@ mod tests {
                 api_key: Some("   ".to_owned()),
                 clear_api_key: false,
                 system_prompt: String::new(),
+                ..SaveAiConfigArgs::default()
             },
         );
         assert_eq!(updated_blank.api_key, "sk-ant-secret-token-123");
@@ -1051,6 +2414,7 @@ mod tests {
                 api_key: Some(" sk-ant-rotated-456 ".to_owned()),
                 clear_api_key: false,
                 system_prompt: String::new(),
+                ..SaveAiConfigArgs::default()
             },
         );
         assert_eq!(rotated.api_key, "sk-ant-rotated-456");
@@ -1065,6 +2429,7 @@ mod tests {
                 api_key: Some("ignored-when-clearing".to_owned()),
                 clear_api_key: true,
                 system_prompt: String::new(),
+                ..SaveAiConfigArgs::default()
             },
         );
         assert!(cleared.api_key.is_empty());
@@ -1080,6 +2445,7 @@ mod tests {
             model: "claude-sonnet-4-5".to_owned(),
             api_key: "sk-ant-test-key".to_owned(),
             system_prompt: "Answer concisely.".to_owned(),
+            ..PersistedAiConfig::default()
         };
         let anthropic_settings = build_ai_settings(&anthropic_cfg).unwrap();
         let req = brulion_ai::Request {
@@ -1108,6 +2474,7 @@ mod tests {
             model: "openai/gpt-4o-mini".to_owned(),
             api_key: "sk-or-test-key".to_owned(),
             system_prompt: String::new(),
+            ..PersistedAiConfig::default()
         };
         let or_settings = build_ai_settings(&openrouter_cfg).unwrap();
         let or_call = brulion_ai::http_request(&or_settings, &req, false).unwrap();
@@ -1126,6 +2493,7 @@ mod tests {
             model: "llama3.2".to_owned(),
             api_key: String::new(),
             system_prompt: String::new(),
+            ..PersistedAiConfig::default()
         };
         let ollama_settings = build_ai_settings(&ollama_cfg).unwrap();
         let ollama_call = brulion_ai::http_request(&ollama_settings, &req, false).unwrap();
@@ -1377,6 +2745,7 @@ mod tests {
                 model: "claude-sonnet-4-5".to_owned(),
                 api_key: "sk-ant-persisted-key".to_owned(),
                 system_prompt: "Concise.".to_owned(),
+                ..PersistedAiConfig::default()
             });
 
             let journal_val = backend.dispatch("journal.list", json!({})).unwrap();
@@ -1399,5 +2768,54 @@ mod tests {
         assert_eq!(reloaded.model, "claude-sonnet-4-5");
         assert_eq!(reloaded.api_key, "sk-ant-persisted-key");
         assert_eq!(reloaded.system_prompt, "Concise.");
+    }
+
+    #[test]
+    fn vault_tools_svg_sanitizer_diff_and_aireport_work() {
+        let tools = vault_tools();
+        assert_eq!(tools.len(), 6);
+        assert!(tools.iter().any(|t| t.name == "search_notes"));
+        assert!(tools.iter().any(|t| t.name == "propose_note_edit"));
+        assert!(tools.iter().any(|t| t.name == "ask_user_question"));
+        assert!(tools.iter().any(|t| t.name == "create_drawing_preview"));
+
+        assert_eq!(count_line_diff("a\nb\nc", "a\nx\nc\nd"), (2, 1));
+        assert!(
+            sanitize_drawing_svg("<svg viewBox='0 0 10 10'><circle cx='5' cy='5' r='4'/></svg>")
+                .is_some()
+        );
+        assert!(sanitize_drawing_svg("<svg><script>alert(1)</script></svg>").is_none());
+        assert!(sanitize_drawing_svg("<svg onload='evil()'></svg>").is_none());
+
+        let cfg = PersistedAiConfig {
+            provider: AiProviderKind::Local,
+            local_model_id: "lfm3-vl-2b".to_owned(),
+            ..PersistedAiConfig::default()
+        };
+        let report = build_ai_report_payload(
+            &cfg,
+            &AiBuildReportArgs {
+                reason: "misleading".to_owned(),
+                comment: "Wrong date".to_owned(),
+                response: "The year is 1999.".to_owned(),
+                question: "What year is it?".to_owned(),
+                place_code: "chat".to_owned(),
+                model_override: String::new(),
+                email_address: String::new(),
+            },
+        );
+        assert_eq!(report.reasons.len(), 6);
+        assert!(report.title.contains("False or misleading"));
+        assert!(report.model_label.contains("LFM3-VL 2B"));
+        assert!(
+            report
+                .github_url
+                .starts_with("https://github.com/janusz-bit/brulion/issues/new?")
+        );
+        assert!(
+            report
+                .mailto_url
+                .starts_with("mailto:security@brulion.app?")
+        );
     }
 }

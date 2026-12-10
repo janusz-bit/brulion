@@ -789,15 +789,54 @@ export interface AgentApproval {
   resolved?: 'once' | 'always' | 'reject';
 }
 
+export interface AgentProposedChange {
+  id: string;
+  pageId: string;
+  title: string;
+  action: 'edit' | 'create' | string;
+  before: string;
+  after: string;
+  addedLines: number;
+  removedLines: number;
+  summary: string;
+  status: 'pending' | 'applied' | 'rejected' | string;
+}
+
+export interface AgentQuestionOption {
+  id: string;
+  label: string;
+  description?: string;
+}
+
+export interface AgentQuestionCard {
+  id: string;
+  prompt: string;
+  options: AgentQuestionOption[];
+  allowCustom: boolean;
+  selectedOptionId?: string;
+  customAnswer?: string;
+}
+
+export interface AgentDrawingPreview {
+  id: string;
+  title: string;
+  svg: string;
+  caption?: string;
+}
+
 export interface AgentMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
   timestamp: string;
+  thinking?: string;
   workLog?: string;
   plan?: AgentPlanStep[];
   approval?: AgentApproval;
   changedFiles?: string[];
+  proposedChanges?: AgentProposedChange[];
+  question?: AgentQuestionCard;
+  drawings?: AgentDrawingPreview[];
 }
 
 export interface AgentThread {
@@ -812,6 +851,60 @@ export interface AgentThread {
   unread?: boolean;
   changedFilesCount: number;
   messages: AgentMessage[];
+  parentThreadId?: string;
+  forkFromMessageId?: string;
+  branchLabel?: string;
+  updatedAtMs?: number;
+}
+
+export interface AgentsForkParams {
+  threadId: string;
+  fromMessageId?: string;
+  title?: string;
+}
+
+export interface AgentsRenameParams {
+  threadId: string;
+  title: string;
+}
+
+export interface AgentsDeleteParams {
+  threadId: string;
+}
+
+export interface AgentsDeleteResult {
+  deleted: boolean;
+  threadId: string;
+}
+
+export interface AgentChangeStatusUpdate {
+  messageId: string;
+  changeId: string;
+  status: 'applied' | 'rejected' | 'pending' | string;
+}
+
+export interface AgentQuestionAnswerUpdate {
+  messageId: string;
+  optionId?: string;
+  customAnswer?: string;
+}
+
+export interface AgentsRecordTurnParams {
+  threadId?: string;
+  title?: string;
+  project?: string;
+  model?: string;
+  mode?: AgentMode;
+  userMessage?: string;
+  assistantMessage?: string;
+  thinking?: string;
+  workLog?: string;
+  changedFiles?: string[];
+  proposedChanges?: AgentProposedChange[];
+  question?: AgentQuestionCard;
+  drawings?: AgentDrawingPreview[];
+  changeStatusUpdate?: AgentChangeStatusUpdate;
+  questionAnswerUpdate?: AgentQuestionAnswerUpdate;
 }
 
 export interface LinkedDevice {
@@ -2433,6 +2526,22 @@ export interface RpcMethods {
       mode?: AgentMode;
       approvalDecision?: { approvalId: string; decision: 'once' | 'always' | 'reject' };
     };
+    result: { thread: AgentThread };
+  };
+  'agents.fork': {
+    params: AgentsForkParams;
+    result: { thread: AgentThread };
+  };
+  'agents.rename': {
+    params: AgentsRenameParams;
+    result: { thread: AgentThread };
+  };
+  'agents.delete': {
+    params: AgentsDeleteParams;
+    result: AgentsDeleteResult;
+  };
+  'agents.recordTurn': {
+    params: AgentsRecordTurnParams;
     result: { thread: AgentThread };
   };
   'settings.get': { params: Record<string, never>; result: AppSettingsSnapshot };

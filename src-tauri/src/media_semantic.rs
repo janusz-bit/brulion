@@ -19,6 +19,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::local_ai::{
+    LocalLlamaRuntime, LocalModelProgressDto, ModelKind, app_bin_dir, delete_curated_model_files,
+    find_llama_binary, is_model_installed, model_received_bytes, models_dir_for,
+};
 use brulion_app_shell::{ShellEvent, VaultChangeReason};
 use brulion_docscan::{jpeg_info, scan_pdf};
 use brulion_index::search::SearchIndex;
@@ -32,7 +36,9 @@ use brulion_pdfoutline::{
 };
 use brulion_publish::selection::{is_encrypted_file, is_hidden_path, strip_encrypted};
 use brulion_qt::geom::Rect as PdfRect;
+use brulion_semantic::calibration::Calibration;
 use brulion_semantic::fusion::{ScoredId, hybrid_search};
+use brulion_semantic::models::{query_mean_of, semantic_model, semantic_models};
 use brulion_semantic::{
     DEFAULT_CHUNK_WORDS, MAX_CHUNKS_PER_NOTE, VectorIndex, chunk_note, normalize, note_key,
     passage_excerpt,
@@ -207,6 +213,52 @@ pub struct SemanticStatusDto {
     pub last_indexed_at: Option<String>,
     pub vector_dim: usize,
     pub available: bool,
+    /// `"llama-gguf-e5" | "openai-embeddings" | "local-fallback"`
+    #[serde(default)]
+    pub engine: String,
+    #[serde(default)]
+    pub model_id: String,
+    #[serde(default)]
+    pub calibrated: bool,
+    #[serde(default)]
+    pub model_downloaded: bool,
+    #[serde(default)]
+    pub runtime_available: bool,
+    #[serde(default)]
+    pub download_status: String,
+    #[serde(default)]
+    pub download_percent: u8,
+    #[serde(default)]
+    pub model_bytes: u64,
+    #[serde(default)]
+    pub received_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SemanticModelInfoDto {
+    pub id: String,
+    pub name: String,
+    pub label: String,
+    pub file_name: String,
+    pub bytes: u64,
+    pub received_bytes: u64,
+    pub installed: bool,
+    pub status: String,
+    pub percent: u8,
+    pub license: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SemanticModelsStatusDto {
+    pub runtime_available: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_path: Option<String>,
+    pub models_dir: String,
+    pub models: Vec<SemanticModelInfoDto>,
 }
 
 /// Result of `semantic_reindex`.
@@ -252,6 +304,8 @@ struct SemanticIndexMeta {
     last_indexed_at: String,
     #[serde(default)]
     idf: Vec<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    calibration_json: Option<String>,
 }
 
 /// Precomputed embedding vectors paired with their model identifier (`(model_id, vectors)`).
@@ -1518,9 +1572,18 @@ fn load_semantic_index_from_disk(
         return Err("EINVAL: semantic index escapes active vault root".to_owned());
     }
     let bytes = fs::read(&canonical_index).map_err(|e| io_err(&e, SEMANTIC_INDEX_REL_PATH))?;
-    let Some(index) = VectorIndex::load(&bytes, &meta.model_id) else {
+    let Some(mut index) = VectorIndex::load(&bytes, &meta.model_id) else {
         return Ok(None);
     };
+    if index.calibration().is_empty()
+        && let Some(ref cal_raw) = meta.calibration_json
+        && let Ok(brulion_qtjson::Value::Object(obj)) = brulion_qtjson::parse(cal_raw.as_bytes())
+    {
+        let cal = Calibration::from_json(&obj);
+        if !cal.is_empty() {
+            index.set_calibration(cal);
+        }
+    }
     Ok(Some((index, meta)))
 }
 
@@ -1543,22 +1606,54 @@ fn persist_semantic_index(
     Ok(())
 }
 
+fn engine_label_for_model(model_id: &str) -> &'static str {
+    if model_id.starts_with("llama-gguf:") {
+        "llama-gguf-e5"
+    } else if model_id.starts_with("openai:") {
+        "openai-embeddings"
+    } else {
+        "local-fallback"
+    }
+}
+
 /// Inspects the active vault's persisted semantic vector index under `.brulion/state/`.
 pub fn semantic_status_blocking(vault_root: &str) -> Result<SemanticStatusDto, String> {
     match load_semantic_index_from_disk(vault_root)? {
-        Some((index, meta)) => Ok(SemanticStatusDto {
-            indexed_notes: index.len(),
-            indexed_chunks: index.chunk_count(),
-            last_indexed_at: Some(meta.last_indexed_at),
-            vector_dim: index.dimension(),
-            available: true,
-        }),
+        Some((index, meta)) => {
+            let calibrated = !index.calibration().is_empty();
+            let engine = engine_label_for_model(&meta.model_id).to_owned();
+            Ok(SemanticStatusDto {
+                indexed_notes: index.len(),
+                indexed_chunks: index.chunk_count(),
+                last_indexed_at: Some(meta.last_indexed_at),
+                vector_dim: index.dimension(),
+                available: true,
+                engine,
+                model_id: meta.model_id,
+                calibrated,
+                model_downloaded: false,
+                runtime_available: false,
+                download_status: "missing".to_owned(),
+                download_percent: 0,
+                model_bytes: 0,
+                received_bytes: 0,
+            })
+        }
         None => Ok(SemanticStatusDto {
             indexed_notes: 0,
             indexed_chunks: 0,
             last_indexed_at: None,
             vector_dim: 0,
             available: true,
+            engine: "local-fallback".to_owned(),
+            model_id: String::new(),
+            calibrated: false,
+            model_downloaded: false,
+            runtime_available: false,
+            download_status: "missing".to_owned(),
+            download_percent: 0,
+            model_bytes: 0,
+            received_bytes: 0,
         }),
     }
 }
@@ -1583,7 +1678,7 @@ pub fn semantic_reindex_blocking(
         per_note_chunks.push((note, chunks));
     }
 
-    let (model_id, idf, index) = match precomputed {
+    let (model_id, idf, mut index) = match precomputed {
         Some((remote_model, vectors)) if vectors.len() == total_chunks && !vectors.is_empty() => {
             let dim = vectors[0].len();
             let mut idx = VectorIndex::new(dim);
@@ -1616,12 +1711,30 @@ pub fn semantic_reindex_blocking(
         }
     };
 
+    // Estimate cross-lingual PL<->EN calibration whenever a known E5 GGUF model produced the vectors.
+    let mut calibration_json = None;
+    if let Some(raw_model_id) = model_id.strip_prefix("llama-gguf:") {
+        let qmean = query_mean_of(raw_model_id);
+        if !qmean.is_empty() && qmean.len() == index.dimension() {
+            let cal = index.estimate_calibration(&qmean);
+            if !cal.is_empty() {
+                let obj = cal.to_json();
+                calibration_json = Some(brulion_qtjson::to_json(
+                    &brulion_qtjson::Value::Object(obj),
+                    brulion_qtjson::JsonFormat::Compact,
+                ));
+                index.set_calibration(cal);
+            }
+        }
+    }
+
     let indexed_notes = index.len();
     let indexed_chunks = index.chunk_count();
     let meta = SemanticIndexMeta {
         model_id,
         last_indexed_at: current_local_timestamp_string(),
         idf,
+        calibration_json,
     };
     persist_semantic_index(vault_root, &index, &meta)?;
 
@@ -1707,7 +1820,8 @@ pub fn semantic_search_blocking(
     };
 
     let semantic_limit = max_hits.saturating_mul(3).max(40);
-    let raw_sem_hits = index.search(&query_vec, semantic_limit, false);
+    let use_calibrated = !index.calibration().is_empty() && index.calibration().applies_to(trimmed);
+    let raw_sem_hits = index.search(&query_vec, semantic_limit, use_calibrated);
     let sem_score_map: HashMap<String, f64> = raw_sem_hits
         .into_iter()
         .map(|h| (h.id, f64::from(h.score)))
@@ -1897,23 +2011,267 @@ pub async fn docscan_to_pdf<R: Runtime>(
     Ok(result)
 }
 
-/// Returns status metadata for the active vault's local semantic index.
+async fn try_local_e5_gguf_embeddings<R: Runtime>(
+    app: &AppHandle<R>,
+    ai_cfg: &PersistedAiConfig,
+    inputs: &[String],
+    is_query: bool,
+) -> Option<PrecomputedEmbeddings> {
+    if inputs.is_empty() {
+        return None;
+    }
+    let dir = models_dir_for(app, ModelKind::Semantic).ok()?;
+    let model = semantic_model("multilingual-e5-small")?;
+    if !is_model_installed(&dir, model) {
+        return None;
+    }
+    let model_path = dir.join(&model.file.name);
+    let explicit_rt =
+        (!ai_cfg.local_runtime_path.is_empty()).then_some(ai_cfg.local_runtime_path.as_str());
+    let app_bin = app_bin_dir(app);
+    let runtime = app.state::<LocalLlamaRuntime>();
+    let endpoint = runtime
+        .ensure_embedding_server(&model.id, &model_path, explicit_rt, app_bin.as_deref())
+        .await
+        .ok()?;
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_millis(EMBEDDING_HTTP_TIMEOUT_MS.max(60_000)))
+        .build()
+        .ok()?;
+    let url = format!("{}/embeddings", endpoint.base_url);
+    let prefix = if is_query { "query: " } else { "passage: " };
+
+    let mut all_vectors: Vec<Vec<f32>> = Vec::with_capacity(inputs.len());
+    for batch in inputs.chunks(32) {
+        let prefixed: Vec<String> = batch.iter().map(|text| format!("{prefix}{text}")).collect();
+        let payload = serde_json::json!({
+            "model": endpoint.model_id,
+            "input": prefixed,
+        });
+        let resp = client
+            .post(&url)
+            .header("Authorization", format!("Bearer {}", endpoint.api_key))
+            .header("Content-Type", "application/json")
+            .body(payload.to_string())
+            .send()
+            .await
+            .ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let body = resp.bytes().await.ok()?;
+        let parsed: serde_json::Value = serde_json::from_slice(&body).ok()?;
+        let rows = parsed.get("data")?.as_array()?;
+        if rows.len() != batch.len() {
+            return None;
+        }
+        let mut indexed_rows: Vec<(usize, Vec<f32>)> = Vec::with_capacity(rows.len());
+        for (pos, row) in rows.iter().enumerate() {
+            let idx = row
+                .get("index")
+                .and_then(serde_json::Value::as_u64)
+                .map(|n| n as usize)
+                .unwrap_or(pos);
+            let emb = row.get("embedding")?.as_array()?;
+            if emb.is_empty() {
+                return None;
+            }
+            let mut vec = Vec::with_capacity(emb.len());
+            for elem in emb {
+                let f = elem.as_f64()? as f32;
+                if !f.is_finite() {
+                    return None;
+                }
+                vec.push(f);
+            }
+            normalize(&mut vec);
+            indexed_rows.push((idx, vec));
+        }
+        indexed_rows.sort_by_key(|(idx, _)| *idx);
+        for (_, vec) in indexed_rows {
+            all_vectors.push(vec);
+        }
+    }
+    Some((format!("llama-gguf:{}", model.id), all_vectors))
+}
+
+pub fn build_semantic_models_status<R: Runtime>(
+    app: &AppHandle<R>,
+) -> Result<SemanticModelsStatusDto, String> {
+    let dir = models_dir_for(app, ModelKind::Semantic)?;
+    let app_bin = app_bin_dir(app);
+    let ai_cfg = {
+        let state = app.state::<Mutex<AppBackend>>();
+        let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        backend.ai_config()
+    };
+    let explicit_rt =
+        (!ai_cfg.local_runtime_path.is_empty()).then_some(ai_cfg.local_runtime_path.as_str());
+    let runtime_bin = find_llama_binary(
+        explicit_rt,
+        app_bin.as_deref(),
+        &["llama-server", "brulion-llama-server"],
+    );
+    let dl = &app.state::<LocalLlamaRuntime>().downloads;
+
+    let models = semantic_models()
+        .iter()
+        .map(|m| {
+            let installed = is_model_installed(&dir, m);
+            let total = m.bytes().max(0) as u64;
+            let received = model_received_bytes(&dir, m);
+            let job = dl.snapshot(ModelKind::Semantic, &m.id);
+            let (status, percent, err) = if let Some(j) = job {
+                (j.status, j.percent, j.error)
+            } else if installed {
+                ("ready".to_owned(), 100, None)
+            } else if received > 0 {
+                let pct = received
+                    .saturating_mul(100)
+                    .checked_div(total)
+                    .map_or(0, |v| v.min(100) as u8);
+                ("paused".to_owned(), pct, None)
+            } else {
+                ("missing".to_owned(), 0, None)
+            };
+            SemanticModelInfoDto {
+                id: m.id.clone(),
+                name: m.name.clone(),
+                label: m.label.clone(),
+                file_name: m.file.name.clone(),
+                bytes: total,
+                received_bytes: received,
+                installed,
+                status,
+                percent,
+                license: m.license.clone(),
+                error: err,
+            }
+        })
+        .collect();
+
+    Ok(SemanticModelsStatusDto {
+        runtime_available: runtime_bin.is_some(),
+        runtime_path: runtime_bin.map(|p| p.to_string_lossy().into_owned()),
+        models_dir: dir.to_string_lossy().into_owned(),
+        models,
+    })
+}
+
+#[tauri::command]
+pub async fn semantic_models_status<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<SemanticModelsStatusDto, String> {
+    build_semantic_models_status(&app)
+}
+
+#[tauri::command]
+pub async fn semantic_model_download<R: Runtime>(
+    app: AppHandle<R>,
+    model_id: Option<String>,
+) -> Result<LocalModelProgressDto, String> {
+    let dir = models_dir_for(&app, ModelKind::Semantic)?;
+    let wanted = model_id
+        .as_deref()
+        .unwrap_or("multilingual-e5-small")
+        .trim();
+    let model = semantic_model(if wanted.is_empty() {
+        "multilingual-e5-small"
+    } else {
+        wanted
+    })
+    .ok_or_else(|| format!("Unknown semantic embedding model: {wanted}"))?
+    .clone();
+    let runtime = app.state::<LocalLlamaRuntime>();
+    runtime
+        .downloads
+        .start_download(app.clone(), ModelKind::Semantic, dir, model)
+}
+
+#[tauri::command]
+pub async fn semantic_model_pause<R: Runtime>(
+    app: AppHandle<R>,
+    model_id: Option<String>,
+) -> Result<bool, String> {
+    let wanted = model_id
+        .as_deref()
+        .unwrap_or("multilingual-e5-small")
+        .trim();
+    let runtime = app.state::<LocalLlamaRuntime>();
+    Ok(runtime.downloads.pause(
+        ModelKind::Semantic,
+        if wanted.is_empty() {
+            "multilingual-e5-small"
+        } else {
+            wanted
+        },
+    ))
+}
+
+#[tauri::command]
+pub async fn semantic_model_delete<R: Runtime>(
+    app: AppHandle<R>,
+    model_id: Option<String>,
+) -> Result<SemanticModelsStatusDto, String> {
+    let dir = models_dir_for(&app, ModelKind::Semantic)?;
+    let wanted = model_id
+        .as_deref()
+        .unwrap_or("multilingual-e5-small")
+        .trim();
+    let id = if wanted.is_empty() {
+        "multilingual-e5-small"
+    } else {
+        wanted
+    };
+    let runtime = app.state::<LocalLlamaRuntime>();
+    runtime.downloads.pause(ModelKind::Semantic, id);
+    if let Some(m) = semantic_model(id) {
+        delete_curated_model_files(&dir, m, semantic_models())?;
+    }
+    build_semantic_models_status(&app)
+}
+
+/// Returns status metadata for the active vault's local semantic index, enriched with on-device
+/// `multilingual-e5-small` GGUF download & `llama.cpp` runtime availability.
 #[tauri::command]
 pub async fn semantic_status<R: Runtime>(app: AppHandle<R>) -> Result<SemanticStatusDto, String> {
     let vault_root = active_vault_root(&app)?;
-    tauri::async_runtime::spawn_blocking(move || semantic_status_blocking(&vault_root))
-        .await
-        .map_err(|e| format!("Semantic status worker failed: {e}"))?
+    let models_status = build_semantic_models_status(&app).ok();
+    let mut dto =
+        tauri::async_runtime::spawn_blocking(move || semantic_status_blocking(&vault_root))
+            .await
+            .map_err(|e| format!("Semantic status worker failed: {e}"))??;
+    if let Some(ms) = models_status {
+        dto.runtime_available = ms.runtime_available;
+        if let Some(e5) = ms.models.first() {
+            dto.model_downloaded = e5.installed;
+            dto.download_status = e5.status.clone();
+            dto.download_percent = e5.percent;
+            dto.model_bytes = e5.bytes;
+            dto.received_bytes = e5.received_bytes;
+        }
+    }
+    Ok(dto)
 }
 
-/// Rebuilds the active vault's local `brulion-semantic::VectorIndex` over all non-encrypted notes.
+/// Rebuilds the active vault's `brulion-semantic::VectorIndex` over all non-encrypted notes,
+/// preferring on-device `multilingual-e5-small` GGUF neural embeddings via `llama.cpp` (with
+/// cross-lingual PL↔EN calibration), then optional OpenAI-compatible embeddings, then local fallback.
 #[tauri::command]
 pub async fn semantic_reindex<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<SemanticReindexResultDto, String> {
     let (vault_root, ai_cfg) = active_vault_and_ai_config(&app)?;
+    let has_e5 = models_dir_for(&app, ModelKind::Semantic)
+        .ok()
+        .and_then(|dir| {
+            semantic_model("multilingual-e5-small").map(|m| is_model_installed(&dir, m))
+        })
+        .unwrap_or(false);
+    let has_openai = openai_embeddings_endpoint(&ai_cfg).is_some();
 
-    let precomputed = if openai_embeddings_endpoint(&ai_cfg).is_some() {
+    let precomputed = if has_e5 || has_openai {
         let root_for_collect = vault_root.clone();
         let chunk_inputs = tauri::async_runtime::spawn_blocking(move || {
             let notes = collect_indexable_notes(&root_for_collect)?;
@@ -1932,7 +2290,15 @@ pub async fn semantic_reindex<R: Runtime>(
         .and_then(Result::ok)
         .unwrap_or_default();
 
-        try_openai_embeddings(&ai_cfg, &chunk_inputs).await
+        if has_e5 {
+            match try_local_e5_gguf_embeddings(&app, &ai_cfg, &chunk_inputs, false).await {
+                Some(e5_vecs) => Some(e5_vecs),
+                None if has_openai => try_openai_embeddings(&ai_cfg, &chunk_inputs).await,
+                None => None,
+            }
+        } else {
+            try_openai_embeddings(&ai_cfg, &chunk_inputs).await
+        }
     } else {
         None
     };
@@ -1944,7 +2310,9 @@ pub async fn semantic_reindex<R: Runtime>(
     .map_err(|e| format!("Semantic reindex worker failed: {e}"))?
 }
 
-/// Executes local hybrid semantic + lexical search over the active vault.
+/// Executes hybrid semantic + lexical search over the active vault using on-device E5 neural
+/// embeddings (calibrated cross-lingually) when indexed with E5 GGUF, OpenAI embeddings when
+/// indexed with OpenAI, or local fallback otherwise.
 #[tauri::command]
 pub async fn semantic_search<R: Runtime>(
     app: AppHandle<R>,
@@ -1954,15 +2322,22 @@ pub async fn semantic_search<R: Runtime>(
     let (vault_root, ai_cfg) = active_vault_and_ai_config(&app)?;
     let trimmed = query.trim().to_owned();
 
-    let remote_query_vec = if !trimmed.is_empty() && openai_embeddings_endpoint(&ai_cfg).is_some() {
+    let remote_query_vec = if !trimmed.is_empty() {
         let root_for_meta = vault_root.clone();
-        let uses_openai = tauri::async_runtime::spawn_blocking(move || {
+        let model_id = tauri::async_runtime::spawn_blocking(move || {
             let root_norm = normalize_root_str(&root_for_meta);
-            load_semantic_meta(&root_norm).is_some_and(|meta| meta.model_id.starts_with("openai:"))
+            load_semantic_meta(&root_norm).map(|meta| meta.model_id)
         })
         .await
-        .unwrap_or(false);
-        if uses_openai {
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+
+        if model_id.starts_with("llama-gguf:") {
+            try_local_e5_gguf_embeddings(&app, &ai_cfg, std::slice::from_ref(&trimmed), true)
+                .await
+                .and_then(|(_, mut vecs)| vecs.pop())
+        } else if model_id.starts_with("openai:") && openai_embeddings_endpoint(&ai_cfg).is_some() {
             try_openai_embeddings(&ai_cfg, std::slice::from_ref(&trimmed))
                 .await
                 .and_then(|(_, mut vecs)| vecs.pop())

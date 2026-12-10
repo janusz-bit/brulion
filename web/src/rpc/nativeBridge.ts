@@ -6,6 +6,9 @@ import {
 } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type {
+  AgentDrawingPreview,
+  AgentProposedChange,
+  AgentQuestionCard,
   AppSettingsSnapshot,
   CalendarItem,
   CsvImportOptionsDto,
@@ -307,7 +310,7 @@ export const DEFAULT_KEYCHAIN_STATUS: KeychainStatusDto = {
   storedKeys: 0,
 };
 
-export type AiProviderKind = 'none' | 'anthropic' | 'openai';
+export type AiProviderKind = 'none' | 'local' | 'anthropic' | 'openai';
 
 export interface AiConfigDto {
   provider: AiProviderKind;
@@ -316,6 +319,11 @@ export interface AiConfigDto {
   hasApiKey: boolean;
   systemPrompt: string;
   effectiveModel: string;
+  localModelId?: string;
+  localProjectorPath?: string;
+  localContextTokens?: number;
+  localThreads?: number;
+  localRuntimePath?: string;
 }
 
 export interface SaveAiConfigPayload {
@@ -325,6 +333,11 @@ export interface SaveAiConfigPayload {
   apiKey?: string | null;
   clearApiKey?: boolean;
   systemPrompt: string;
+  localModelId?: string;
+  localProjectorPath?: string;
+  localContextTokens?: number;
+  localThreads?: number;
+  localRuntimePath?: string;
 }
 
 export interface AiTestResult {
@@ -2147,18 +2160,21 @@ export async function backupRevealFile(backupName?: string): Promise<boolean> {
 }
 
 function isAiProviderKind(value: unknown): value is AiProviderKind {
-  return value === 'none' || value === 'anthropic' || value === 'openai';
+  return value === 'none' || value === 'local' || value === 'anthropic' || value === 'openai';
 }
 
 function normalizeAiConfig(raw: Partial<AiConfigDto> | null | undefined): AiConfigDto {
   const provider: AiProviderKind = isAiProviderKind(raw?.provider) ? raw.provider : 'none';
   const model = typeof raw?.model === 'string' ? raw.model : '';
+  const localModelId = typeof raw?.localModelId === 'string' ? raw.localModelId : '';
   const effectiveModel =
     typeof raw?.effectiveModel === 'string'
       ? raw.effectiveModel
       : provider === 'none'
         ? ''
-        : model;
+        : provider === 'local'
+          ? localModelId
+          : model;
   return {
     provider,
     baseUrl: typeof raw?.baseUrl === 'string' ? raw.baseUrl : '',
@@ -2166,6 +2182,19 @@ function normalizeAiConfig(raw: Partial<AiConfigDto> | null | undefined): AiConf
     hasApiKey: Boolean(raw?.hasApiKey),
     systemPrompt: typeof raw?.systemPrompt === 'string' ? raw.systemPrompt : '',
     effectiveModel,
+    ...(localModelId ? { localModelId } : {}),
+    ...(typeof raw?.localProjectorPath === 'string' && raw.localProjectorPath.length > 0
+      ? { localProjectorPath: raw.localProjectorPath }
+      : {}),
+    ...(typeof raw?.localContextTokens === 'number' && raw.localContextTokens > 0
+      ? { localContextTokens: raw.localContextTokens }
+      : {}),
+    ...(typeof raw?.localThreads === 'number' && raw.localThreads > 0
+      ? { localThreads: raw.localThreads }
+      : {}),
+    ...(typeof raw?.localRuntimePath === 'string' && raw.localRuntimePath.length > 0
+      ? { localRuntimePath: raw.localRuntimePath }
+      : {}),
   };
 }
 
@@ -2206,6 +2235,7 @@ export async function getAiConfig(): Promise<AiConfigDto> {
 export async function saveAiConfig(payload: SaveAiConfigPayload): Promise<AiConfigDto> {
   if (!isTauriRuntime()) {
     const trimmedModel = payload.model.trim();
+    const localModelId = payload.localModelId?.trim() ?? '';
     return {
       provider: payload.provider,
       baseUrl: payload.baseUrl.trim().replace(/\/+$/, ''),
@@ -2214,7 +2244,25 @@ export async function saveAiConfig(payload: SaveAiConfigPayload): Promise<AiConf
         ? false
         : typeof payload.apiKey === 'string' && payload.apiKey.trim().length > 0,
       systemPrompt: payload.systemPrompt.trim(),
-      effectiveModel: payload.provider === 'none' ? '' : trimmedModel,
+      effectiveModel:
+        payload.provider === 'none'
+          ? ''
+          : payload.provider === 'local'
+            ? localModelId
+            : trimmedModel,
+      ...(localModelId ? { localModelId } : {}),
+      ...(payload.localProjectorPath?.trim()
+        ? { localProjectorPath: payload.localProjectorPath.trim() }
+        : {}),
+      ...(typeof payload.localContextTokens === 'number' && payload.localContextTokens > 0
+        ? { localContextTokens: payload.localContextTokens }
+        : {}),
+      ...(typeof payload.localThreads === 'number' && payload.localThreads > 0
+        ? { localThreads: payload.localThreads }
+        : {}),
+      ...(payload.localRuntimePath?.trim()
+        ? { localRuntimePath: payload.localRuntimePath.trim() }
+        : {}),
     };
   }
 
@@ -4236,6 +4284,7 @@ export interface AcpSessionStartOptions {
   workingDir: string;
   customCommand?: string;
   customArgs?: string[];
+  targetDeviceId?: string;
 }
 
 export interface AcpSessionStartDto {
@@ -4619,6 +4668,9 @@ export async function acpSessionStart(
   if (Array.isArray(options.customArgs) && options.customArgs.length > 0) {
     args.customArgs = options.customArgs;
   }
+  if (typeof options.targetDeviceId === 'string' && options.targetDeviceId.trim().length > 0) {
+    args.targetDeviceId = options.targetDeviceId.trim();
+  }
   const res = await invoke<Partial<AcpSessionStartDto>>('acp_session_start', args);
   return {
     sessionId: typeof res?.sessionId === 'string' ? res.sessionId : '',
@@ -4961,6 +5013,15 @@ export interface SemanticStatusDto {
   lastIndexedAt?: string;
   vectorDim: number;
   available: boolean;
+  engine?: 'llama-gguf-e5' | 'openai-embeddings' | 'local-fallback' | string;
+  modelId?: string;
+  calibrated?: boolean;
+  modelDownloaded?: boolean;
+  runtimeAvailable?: boolean;
+  downloadStatus?: string;
+  downloadPercent?: number;
+  modelBytes?: number;
+  receivedBytes?: number;
 }
 
 export interface SemanticReindexResultDto {
@@ -5307,6 +5368,21 @@ export async function semanticStatus(): Promise<SemanticStatusDto> {
         : {}),
       vectorDim: typeof res?.vectorDim === 'number' ? res.vectorDim : 0,
       available: res?.available !== false,
+      ...(typeof res?.engine === 'string' ? { engine: res.engine } : {}),
+      ...(typeof res?.modelId === 'string' ? { modelId: res.modelId } : {}),
+      ...(typeof res?.calibrated === 'boolean' ? { calibrated: res.calibrated } : {}),
+      ...(typeof res?.modelDownloaded === 'boolean'
+        ? { modelDownloaded: res.modelDownloaded }
+        : {}),
+      ...(typeof res?.runtimeAvailable === 'boolean'
+        ? { runtimeAvailable: res.runtimeAvailable }
+        : {}),
+      ...(typeof res?.downloadStatus === 'string' ? { downloadStatus: res.downloadStatus } : {}),
+      ...(typeof res?.downloadPercent === 'number'
+        ? { downloadPercent: res.downloadPercent }
+        : {}),
+      ...(typeof res?.modelBytes === 'number' ? { modelBytes: res.modelBytes } : {}),
+      ...(typeof res?.receivedBytes === 'number' ? { receivedBytes: res.receivedBytes } : {}),
     };
   } catch {
     return { ...DEFAULT_SEMANTIC_STATUS };
@@ -7243,4 +7319,886 @@ export function subscribeAndroidWidgetInbox(onUpdated: () => void): () => void {
       safeUnregisterPluginListener(active);
     }
   };
+}
+
+// ---------------------------------------------------------------------------
+// Milestone 9A: Local LLM, AI SSE Streaming/Tools/Report, ACP Host Sharing,
+// Neural E5 Semantic Models & Whisper Speech / Live Dictation
+// ---------------------------------------------------------------------------
+
+export type LocalModelKind = 'llm' | 'semantic' | 'speech';
+
+export interface LocalModelProgressDto {
+  kind: LocalModelKind;
+  modelId: string;
+  status: 'idle' | 'downloading' | 'verifying' | 'paused' | 'ready' | 'error' | string;
+  receivedBytes: number;
+  totalBytes: number;
+  percent: number;
+  fileName?: string;
+  error?: string;
+}
+
+export interface LocalLlmModelDto {
+  id: string;
+  name: string;
+  label: string;
+  maker: string;
+  format: string;
+  own: boolean;
+  sees: boolean;
+  thinks: boolean;
+  adapted: boolean;
+  bytes: number;
+  receivedBytes: number;
+  installed: boolean;
+  active: boolean;
+  status: string;
+  percent: number;
+  license: string;
+  licenseUrl?: string;
+  filePath?: string;
+  projectorPath?: string;
+  architecture?: string;
+  quantization?: string;
+  sizeLabel?: string;
+  trainedContext: number;
+  error?: string;
+}
+
+export interface LocalLlmStatusDto {
+  runtimeAvailable: boolean;
+  runtimePath?: string;
+  runningModelId?: string;
+  recommendedThreads: number;
+  contextTokens: number;
+  activeModelId: string;
+  projectorOverride: string;
+  modelsDir: string;
+  models: LocalLlmModelDto[];
+}
+
+export const DEFAULT_LOCAL_LLM_STATUS: LocalLlmStatusDto = {
+  runtimeAvailable: false,
+  recommendedThreads: 4,
+  contextTokens: 8192,
+  activeModelId: '',
+  projectorOverride: '',
+  modelsDir: '',
+  models: [],
+};
+
+export interface AiStreamSendArgs {
+  streamId?: string;
+  messages: AiChatMessageInput[];
+  activePageId?: string;
+  mode?: string;
+  enableTools?: boolean;
+}
+
+export interface AiStreamEventDto {
+  streamId: string;
+  kind:
+    | 'delta'
+    | 'thinking'
+    | 'tool_call'
+    | 'tool_result'
+    | 'proposal'
+    | 'question'
+    | 'drawing'
+    | 'done'
+    | 'error'
+    | string;
+  text?: string;
+  thinking?: string;
+  toolName?: string;
+  toolSummary?: string;
+  proposal?: AgentProposedChange;
+  question?: AgentQuestionCard;
+  drawing?: AgentDrawingPreview;
+  error?: string;
+}
+
+export interface AiStreamFinalResultDto {
+  ok: boolean;
+  streamId: string;
+  text: string;
+  thinking: string;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  workLog: string;
+  proposedChanges: AgentProposedChange[];
+  question?: AgentQuestionCard;
+  drawings: AgentDrawingPreview[];
+  error?: string;
+}
+
+export interface ApplyProposedChangeArgs {
+  pageId: string;
+  title?: string;
+  action?: 'edit' | 'create' | string;
+  content: string;
+}
+
+export interface ApplyProposedChangeResultDto {
+  ok: boolean;
+  pageId: string;
+  title: string;
+}
+
+export interface AiBuildReportArgs {
+  reason: string;
+  comment?: string;
+  response: string;
+  question?: string;
+  placeCode?: string;
+  modelOverride?: string;
+  emailAddress?: string;
+}
+
+export interface AiReportReasonDto {
+  id: string;
+  label: string;
+}
+
+export interface AiBuildReportResultDto {
+  title: string;
+  body: string;
+  githubUrl: string;
+  mailtoUrl: string;
+  cut: boolean;
+  modelLabel: string;
+  whereLabel: string;
+  reasons: AiReportReasonDto[];
+}
+
+export interface AcpShareClientDto {
+  id: string;
+  name: string;
+  lastUsed: string;
+  scopes: string[];
+}
+
+export interface AcpShareStatusDto {
+  running: boolean;
+  state: 'stopped' | 'running' | 'error' | string;
+  port: number;
+  lanUrl: string;
+  tailscaleUrl?: string;
+  tailscaleAvailable: boolean;
+  useTailscale: boolean;
+  trustTailnet: boolean;
+  cliAvailable: boolean;
+  pairingCode?: string;
+  pairingUri?: string;
+  pairingExpiresAtMs?: number;
+  pairingQrSvg?: string;
+  pairedClients: AcpShareClientDto[];
+  error?: string;
+}
+
+export const DEFAULT_ACP_SHARE_STATUS: AcpShareStatusDto = {
+  running: false,
+  state: 'stopped',
+  port: 8790,
+  lanUrl: 'http://127.0.0.1:8790',
+  tailscaleAvailable: false,
+  useTailscale: false,
+  trustTailnet: false,
+  cliAvailable: false,
+  pairedClients: [],
+};
+
+export interface SemanticModelInfoDto {
+  id: string;
+  name: string;
+  label: string;
+  fileName: string;
+  bytes: number;
+  receivedBytes: number;
+  installed: boolean;
+  status: string;
+  percent: number;
+  license: string;
+  error?: string;
+}
+
+export interface SemanticModelsStatusDto {
+  runtimeAvailable: boolean;
+  runtimePath?: string;
+  modelsDir: string;
+  models: SemanticModelInfoDto[];
+}
+
+export interface SpeechModelInfoDto {
+  id: string;
+  name: string;
+  label: string;
+  fileName: string;
+  bytes: number;
+  receivedBytes: number;
+  installed: boolean;
+  status: string;
+  percent: number;
+  license: string;
+  error?: string;
+}
+
+export interface SpeechModelsStatusDto {
+  runtimeAvailable: boolean;
+  runtimePath?: string;
+  recommendedThreads: number;
+  languages: string[];
+  modelsDir: string;
+  models: SpeechModelInfoDto[];
+}
+
+export interface SpeechProgressEventDto {
+  path: string;
+  percent: number;
+  stage: string;
+  error?: string;
+}
+
+export interface SpeechSegmentDto {
+  startMs: number;
+  endMs: number;
+  text: string;
+}
+
+export interface SpeechTranscribeResultDto {
+  ok: boolean;
+  path: string;
+  language: string;
+  modelId: string;
+  text: string;
+  segments: SpeechSegmentDto[];
+  savedPageId?: string;
+  error?: string;
+}
+
+export interface DictationSessionStartDto {
+  sessionId: string;
+  language: string;
+  modelId: string;
+  runtimeAvailable: boolean;
+  modelInstalled: boolean;
+  sampleRate: number;
+}
+
+export interface DictationUpdateDto {
+  sessionId: string;
+  active: boolean;
+  language: string;
+  committed: string;
+  provisional: string;
+  text: string;
+  level: number;
+  recordedMs: number;
+  error?: string;
+}
+
+function normalizeLocalLlmStatus(
+  raw: Partial<LocalLlmStatusDto> | null | undefined,
+): LocalLlmStatusDto {
+  if (!raw) {
+    return { ...DEFAULT_LOCAL_LLM_STATUS, models: [] };
+  }
+  return {
+    ...DEFAULT_LOCAL_LLM_STATUS,
+    ...raw,
+    models: Array.isArray(raw.models) ? raw.models : [],
+  };
+}
+
+function normalizeAcpShareStatus(
+  raw: Partial<AcpShareStatusDto> | null | undefined,
+): AcpShareStatusDto {
+  if (!raw) {
+    return { ...DEFAULT_ACP_SHARE_STATUS, pairedClients: [] };
+  }
+  return {
+    ...DEFAULT_ACP_SHARE_STATUS,
+    ...raw,
+    pairedClients: Array.isArray(raw.pairedClients) ? raw.pairedClients : [],
+  };
+}
+
+export async function aiLocalModelsStatus(): Promise<LocalLlmStatusDto> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_LOCAL_LLM_STATUS };
+  }
+  try {
+    const res = await invoke<Partial<LocalLlmStatusDto>>('ai_local_models_status');
+    return normalizeLocalLlmStatus(res);
+  } catch {
+    return { ...DEFAULT_LOCAL_LLM_STATUS };
+  }
+}
+
+export async function aiLocalModelDownload(modelId: string): Promise<LocalModelProgressDto> {
+  if (!isTauriRuntime()) {
+    return {
+      kind: 'llm',
+      modelId,
+      status: 'error',
+      receivedBytes: 0,
+      totalBytes: 0,
+      percent: 0,
+      error: 'Local models require the desktop or Android app.',
+    };
+  }
+  return invoke<LocalModelProgressDto>('ai_local_model_download', { modelId });
+}
+
+export async function aiLocalModelPause(modelId: string): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>('ai_local_model_pause', { modelId });
+}
+
+export async function aiLocalModelDelete(modelId: string): Promise<LocalLlmStatusDto> {
+  if (!isTauriRuntime()) return { ...DEFAULT_LOCAL_LLM_STATUS };
+  return invoke<LocalLlmStatusDto>('ai_local_model_delete', { modelId });
+}
+
+export async function aiLocalModelAddCustom(
+  path: string,
+  name?: string,
+  projectorPath?: string,
+): Promise<LocalLlmStatusDto> {
+  if (!isTauriRuntime()) return { ...DEFAULT_LOCAL_LLM_STATUS };
+  return invoke<LocalLlmStatusDto>('ai_local_model_add_custom', {
+    path,
+    ...(name ? { name } : {}),
+    ...(projectorPath ? { projectorPath } : {}),
+  });
+}
+
+export async function aiLocalModelSetProjector(
+  modelId: string,
+  projectorPath?: string | null,
+): Promise<LocalLlmStatusDto> {
+  if (!isTauriRuntime()) return { ...DEFAULT_LOCAL_LLM_STATUS };
+  return invoke<LocalLlmStatusDto>('ai_local_model_set_projector', {
+    modelId,
+    projectorPath: projectorPath ?? null,
+  });
+}
+
+export async function aiLocalStopServer(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>('ai_local_stop_server');
+}
+
+export async function aiSendMessageStream(
+  args: AiStreamSendArgs,
+): Promise<AiStreamFinalResultDto> {
+  const fallbackStreamId = args.streamId || 'stream-fallback';
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      streamId: fallbackStreamId,
+      text: '',
+      thinking: '',
+      model: '',
+      inputTokens: 0,
+      outputTokens: 0,
+      workLog: '',
+      proposedChanges: [],
+      drawings: [],
+      error: 'Streaming native AI requires the desktop or Android app.',
+    };
+  }
+  try {
+    const res = await invoke<Partial<AiStreamFinalResultDto> | null | undefined>(
+      'ai_send_message_stream',
+      {
+        args: {
+          streamId: args.streamId ?? '',
+          messages: args.messages,
+          activePageId: args.activePageId ?? null,
+          mode: args.mode ?? null,
+          enableTools: args.enableTools ?? true,
+        },
+      },
+    );
+    if (res && typeof res.ok === 'boolean') {
+      return {
+        ok: res.ok,
+        streamId: res.streamId || fallbackStreamId,
+        text: typeof res.text === 'string' ? res.text : '',
+        thinking: typeof res.thinking === 'string' ? res.thinking : '',
+        model: typeof res.model === 'string' ? res.model : '',
+        inputTokens: typeof res.inputTokens === 'number' ? res.inputTokens : 0,
+        outputTokens: typeof res.outputTokens === 'number' ? res.outputTokens : 0,
+        workLog: typeof res.workLog === 'string' ? res.workLog : '',
+        proposedChanges: Array.isArray(res.proposedChanges) ? res.proposedChanges : [],
+        ...(res.question ? { question: res.question } : {}),
+        drawings: Array.isArray(res.drawings) ? res.drawings : [],
+        ...(typeof res.error === 'string' ? { error: res.error } : {}),
+      };
+    }
+  } catch {
+    // Fall back to non-streaming ai_send_message if streaming command is not mocked/available
+  }
+  const plain = await sendNativeAiMessage({
+    messages: args.messages,
+    ...(args.activePageId ? { activePageId: args.activePageId } : {}),
+    ...(args.mode ? { mode: args.mode } : {}),
+  });
+  return {
+    ok: plain.ok,
+    streamId: fallbackStreamId,
+    text: plain.text,
+    thinking: '',
+    model: plain.model,
+    inputTokens: plain.inputTokens,
+    outputTokens: plain.outputTokens,
+    workLog: '',
+    proposedChanges: [],
+    drawings: [],
+    ...(plain.error ? { error: plain.error } : {}),
+  };
+}
+
+export async function aiCancelStream(streamId: string): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>('ai_cancel_stream', { streamId });
+}
+
+export async function aiApplyProposedChange(
+  args: ApplyProposedChangeArgs,
+): Promise<ApplyProposedChangeResultDto> {
+  if (!isTauriRuntime()) {
+    return { ok: false, pageId: args.pageId, title: args.title ?? '' };
+  }
+  return invoke<ApplyProposedChangeResultDto>('ai_apply_proposed_change', {
+    args: {
+      pageId: args.pageId,
+      title: args.title ?? '',
+      action: args.action ?? 'edit',
+      content: args.content,
+    },
+  });
+}
+
+const REPORT_REASON_LABELS: Record<string, string> = {
+  offensive: 'Offensive or hateful',
+  sexual: 'Sexual content',
+  violent: 'Violent or dangerous',
+  harassment: 'Harassment',
+  false: 'False or misleading',
+  other: 'Other',
+};
+
+export async function aiBuildReport(args: AiBuildReportArgs): Promise<AiBuildReportResultDto> {
+  if (isTauriRuntime()) {
+    try {
+      return await invoke<AiBuildReportResultDto>('ai_build_report', {
+        args: {
+          reason: args.reason,
+          comment: args.comment ?? '',
+          response: args.response,
+          question: args.question ?? '',
+          placeCode: args.placeCode ?? 'chat',
+          modelOverride: args.modelOverride ?? '',
+          emailAddress: args.emailAddress ?? '',
+        },
+      });
+    } catch {
+      // fall through to deterministic offline preview
+    }
+  }
+  const reasonLabel = REPORT_REASON_LABELS[args.reason] ?? args.reason ?? 'Other';
+  const modelLabel = args.modelOverride?.trim() || 'Brulion AI';
+  const lines = [
+    `Reason: ${reasonLabel}`,
+    ...(args.comment?.trim() ? ['', 'Comment:', args.comment.trim()] : []),
+    ...(args.question?.trim() ? ['', 'Prompt:', args.question.trim()] : []),
+    '',
+    'Response:',
+    args.response.trim(),
+    '',
+    `Model: ${modelLabel}`,
+  ];
+  const fullBody = lines.join('\n');
+  const maxUrlBody = 1800;
+  const cut = fullBody.length > maxUrlBody;
+  const linkBody = cut ? `${fullBody.slice(0, maxUrlBody)}\n…` : fullBody;
+  const title = `AI response report: ${reasonLabel}`;
+  const githubUrl = `https://github.com/janusz-bit/brulion/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(linkBody)}`;
+  const mailtoUrl = `mailto:${encodeURIComponent(args.emailAddress || 'report@brulion.app')}?subject=${encodeURIComponent(title)}&body=${encodeURIComponent(linkBody)}`;
+  return {
+    title,
+    body: fullBody,
+    githubUrl,
+    mailtoUrl,
+    cut,
+    modelLabel,
+    whereLabel: args.placeCode || 'chat',
+    reasons: Object.entries(REPORT_REASON_LABELS).map(([id, label]) => ({ id, label })),
+  };
+}
+
+export async function acpShareStatus(): Promise<AcpShareStatusDto> {
+  if (!isTauriRuntime()) return { ...DEFAULT_ACP_SHARE_STATUS };
+  try {
+    const res = await invoke<Partial<AcpShareStatusDto>>('acp_share_status');
+    return normalizeAcpShareStatus(res);
+  } catch {
+    return { ...DEFAULT_ACP_SHARE_STATUS };
+  }
+}
+
+export async function acpShareStart(options?: {
+  port?: number;
+  useTailscale?: boolean;
+  trustTailnet?: boolean;
+}): Promise<AcpShareStatusDto> {
+  if (!isTauriRuntime()) return { ...DEFAULT_ACP_SHARE_STATUS };
+  const res = await invoke<Partial<AcpShareStatusDto>>('acp_share_start', {
+    ...(typeof options?.port === 'number' ? { port: options.port } : {}),
+    ...(typeof options?.useTailscale === 'boolean' ? { useTailscale: options.useTailscale } : {}),
+    ...(typeof options?.trustTailnet === 'boolean' ? { trustTailnet: options.trustTailnet } : {}),
+  });
+  return normalizeAcpShareStatus(res);
+}
+
+export async function acpShareStop(): Promise<AcpShareStatusDto> {
+  if (!isTauriRuntime()) return { ...DEFAULT_ACP_SHARE_STATUS };
+  const res = await invoke<Partial<AcpShareStatusDto>>('acp_share_stop');
+  return normalizeAcpShareStatus(res);
+}
+
+export async function acpShareCreatePairingCode(): Promise<AcpShareStatusDto> {
+  if (!isTauriRuntime()) return { ...DEFAULT_ACP_SHARE_STATUS };
+  const res = await invoke<Partial<AcpShareStatusDto>>('acp_share_create_pairing_code');
+  return normalizeAcpShareStatus(res);
+}
+
+export async function acpShareRevokeDevice(deviceId: string): Promise<AcpShareStatusDto> {
+  if (!isTauriRuntime()) return { ...DEFAULT_ACP_SHARE_STATUS };
+  const res = await invoke<Partial<AcpShareStatusDto>>('acp_share_revoke_device', { deviceId });
+  return normalizeAcpShareStatus(res);
+}
+
+export async function acpShareUpdateScopes(
+  deviceId: string,
+  scopes: string[],
+): Promise<AcpShareStatusDto> {
+  if (!isTauriRuntime()) return { ...DEFAULT_ACP_SHARE_STATUS };
+  const res = await invoke<Partial<AcpShareStatusDto>>('acp_share_update_scopes', {
+    deviceId,
+    scopes,
+  });
+  return normalizeAcpShareStatus(res);
+}
+
+export async function semanticModelsStatus(): Promise<SemanticModelsStatusDto> {
+  if (!isTauriRuntime()) {
+    return { runtimeAvailable: false, modelsDir: '', models: [] };
+  }
+  try {
+    const res = await invoke<Partial<SemanticModelsStatusDto>>('semantic_models_status');
+    return {
+      runtimeAvailable: Boolean(res?.runtimeAvailable),
+      ...(typeof res?.runtimePath === 'string' ? { runtimePath: res.runtimePath } : {}),
+      modelsDir: typeof res?.modelsDir === 'string' ? res.modelsDir : '',
+      models: Array.isArray(res?.models) ? res.models : [],
+    };
+  } catch {
+    return { runtimeAvailable: false, modelsDir: '', models: [] };
+  }
+}
+
+export async function semanticModelDownload(modelId?: string): Promise<LocalModelProgressDto> {
+  if (!isTauriRuntime()) {
+    return {
+      kind: 'semantic',
+      modelId: modelId ?? 'multilingual-e5-small',
+      status: 'error',
+      receivedBytes: 0,
+      totalBytes: 0,
+      percent: 0,
+      error: MEDIA_SEMANTIC_NATIVE_ONLY_MSG,
+    };
+  }
+  return invoke<LocalModelProgressDto>('semantic_model_download', modelId ? { modelId } : {});
+}
+
+export async function semanticModelPause(modelId?: string): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>('semantic_model_pause', modelId ? { modelId } : {});
+}
+
+export async function semanticModelDelete(modelId?: string): Promise<SemanticModelsStatusDto> {
+  if (!isTauriRuntime()) return { runtimeAvailable: false, modelsDir: '', models: [] };
+  return invoke<SemanticModelsStatusDto>('semantic_model_delete', modelId ? { modelId } : {});
+}
+
+export async function speechModelsStatus(): Promise<SpeechModelsStatusDto> {
+  if (!isTauriRuntime()) {
+    return {
+      runtimeAvailable: false,
+      recommendedThreads: 4,
+      languages: ['auto', 'en', 'pl', 'de'],
+      modelsDir: '',
+      models: [],
+    };
+  }
+  try {
+    const res = await invoke<Partial<SpeechModelsStatusDto>>('speech_models_status');
+    return {
+      runtimeAvailable: Boolean(res?.runtimeAvailable),
+      ...(typeof res?.runtimePath === 'string' ? { runtimePath: res.runtimePath } : {}),
+      recommendedThreads: typeof res?.recommendedThreads === 'number' ? res.recommendedThreads : 4,
+      languages: Array.isArray(res?.languages) ? res.languages : ['auto', 'en', 'pl', 'de'],
+      modelsDir: typeof res?.modelsDir === 'string' ? res.modelsDir : '',
+      models: Array.isArray(res?.models) ? res.models : [],
+    };
+  } catch {
+    return {
+      runtimeAvailable: false,
+      recommendedThreads: 4,
+      languages: ['auto', 'en', 'pl', 'de'],
+      modelsDir: '',
+      models: [],
+    };
+  }
+}
+
+export async function speechModelDownload(modelId: string): Promise<LocalModelProgressDto> {
+  if (!isTauriRuntime()) {
+    return {
+      kind: 'speech',
+      modelId,
+      status: 'error',
+      receivedBytes: 0,
+      totalBytes: 0,
+      percent: 0,
+      error: MEDIA_SEMANTIC_NATIVE_ONLY_MSG,
+    };
+  }
+  return invoke<LocalModelProgressDto>('speech_model_download', { modelId });
+}
+
+export async function speechModelPause(modelId: string): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>('speech_model_pause', { modelId });
+}
+
+export async function speechModelDelete(modelId: string): Promise<SpeechModelsStatusDto> {
+  if (!isTauriRuntime()) {
+    return {
+      runtimeAvailable: false,
+      recommendedThreads: 4,
+      languages: ['auto', 'en', 'pl', 'de'],
+      modelsDir: '',
+      models: [],
+    };
+  }
+  return invoke<SpeechModelsStatusDto>('speech_model_delete', { modelId });
+}
+
+export async function speechTranscribeFile(options: {
+  path: string;
+  language?: string;
+  modelId?: string;
+  saveToNote?: boolean;
+}): Promise<SpeechTranscribeResultDto> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      path: options.path,
+      language: options.language ?? 'auto',
+      modelId: options.modelId ?? 'whisper-small',
+      text: '',
+      segments: [],
+      error: MEDIA_SEMANTIC_NATIVE_ONLY_MSG,
+    };
+  }
+  return invoke<SpeechTranscribeResultDto>('speech_transcribe_file', {
+    path: options.path,
+    ...(options.language ? { language: options.language } : {}),
+    ...(options.modelId ? { modelId: options.modelId } : {}),
+    ...(typeof options.saveToNote === 'boolean' ? { saveToNote: options.saveToNote } : {}),
+  });
+}
+
+export async function speechDictationStart(options?: {
+  language?: string;
+  modelId?: string;
+  sampleRate?: number;
+}): Promise<DictationSessionStartDto> {
+  if (!isTauriRuntime()) {
+    return {
+      sessionId: '',
+      language: options?.language ?? 'auto',
+      modelId: options?.modelId ?? 'whisper-small',
+      runtimeAvailable: false,
+      modelInstalled: false,
+      sampleRate: options?.sampleRate ?? 16000,
+    };
+  }
+  return invoke<DictationSessionStartDto>('speech_dictation_start', {
+    ...(options?.language ? { language: options.language } : {}),
+    ...(options?.modelId ? { modelId: options.modelId } : {}),
+    ...(typeof options?.sampleRate === 'number' ? { sampleRate: options.sampleRate } : {}),
+  });
+}
+
+export async function speechDictationPushPcm(
+  sessionId: string,
+  pcmF32B64: string,
+): Promise<DictationUpdateDto> {
+  if (!isTauriRuntime()) {
+    return {
+      sessionId,
+      active: false,
+      language: 'auto',
+      committed: '',
+      provisional: '',
+      text: '',
+      level: 0,
+      recordedMs: 0,
+    };
+  }
+  return invoke<DictationUpdateDto>('speech_dictation_push_pcm', { sessionId, pcmF32B64 });
+}
+
+export async function speechDictationStop(sessionId: string): Promise<DictationUpdateDto> {
+  if (!isTauriRuntime()) {
+    return {
+      sessionId,
+      active: false,
+      language: 'auto',
+      committed: '',
+      provisional: '',
+      text: '',
+      level: 0,
+      recordedMs: 0,
+    };
+  }
+  return invoke<DictationUpdateDto>('speech_dictation_stop', { sessionId });
+}
+
+export function subscribeLocalModelProgress(
+  cb: (ev: LocalModelProgressDto) => void,
+): () => void {
+  if (!isTauriRuntime()) return () => {};
+  let unlisten: UnlistenFn | null = null;
+  let cancelled = false;
+  void listen<LocalModelProgressDto>('brulion://local-model-progress', (ev) => {
+    if (!cancelled && ev.payload) cb(ev.payload);
+  })
+    .then((fn) => {
+      if (cancelled) safeUnlisten(fn);
+      else unlisten = fn;
+    })
+    .catch(() => {});
+  return () => {
+    cancelled = true;
+    safeUnlisten(unlisten);
+    unlisten = null;
+  };
+}
+
+export function subscribeAiStream(cb: (ev: AiStreamEventDto) => void): () => void {
+  if (!isTauriRuntime()) return () => {};
+  let unlisten: UnlistenFn | null = null;
+  let cancelled = false;
+  void listen<AiStreamEventDto>('brulion://ai-stream', (ev) => {
+    if (!cancelled && ev.payload) cb(ev.payload);
+  })
+    .then((fn) => {
+      if (cancelled) safeUnlisten(fn);
+      else unlisten = fn;
+    })
+    .catch(() => {});
+  return () => {
+    cancelled = true;
+    safeUnlisten(unlisten);
+    unlisten = null;
+  };
+}
+
+export function subscribeSpeechProgress(cb: (ev: SpeechProgressEventDto) => void): () => void {
+  if (!isTauriRuntime()) return () => {};
+  let unlisten: UnlistenFn | null = null;
+  let cancelled = false;
+  void listen<SpeechProgressEventDto>('brulion://speech-progress', (ev) => {
+    if (!cancelled && ev.payload) cb(ev.payload);
+  })
+    .then((fn) => {
+      if (cancelled) safeUnlisten(fn);
+      else unlisten = fn;
+    })
+    .catch(() => {});
+  return () => {
+    cancelled = true;
+    safeUnlisten(unlisten);
+    unlisten = null;
+  };
+}
+
+export function subscribeDictationUpdate(cb: (ev: DictationUpdateDto) => void): () => void {
+  if (!isTauriRuntime()) return () => {};
+  let unlisten: UnlistenFn | null = null;
+  let cancelled = false;
+  void listen<DictationUpdateDto>('brulion://dictation-update', (ev) => {
+    if (!cancelled && ev.payload) cb(ev.payload);
+  })
+    .then((fn) => {
+      if (cancelled) safeUnlisten(fn);
+      else unlisten = fn;
+    })
+    .catch(() => {});
+  return () => {
+    cancelled = true;
+    safeUnlisten(unlisten);
+    unlisten = null;
+  };
+}
+
+export async function pickLocalFile(options?: {
+  title?: string;
+  extensions?: string[];
+  filterName?: string;
+}): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const dialogOptions: {
+    directory: false;
+    multiple: false;
+    title?: string;
+    filters?: Array<{ name: string; extensions: string[] }>;
+  } = {
+    directory: false,
+    multiple: false,
+  };
+  if (options?.title) {
+    dialogOptions.title = options.title;
+  }
+  if (options?.extensions && options.extensions.length > 0) {
+    dialogOptions.filters = [
+      {
+        name: options.filterName ?? 'Files',
+        extensions: options.extensions,
+      },
+    ];
+  }
+  try {
+    const selected = await invoke<string | string[] | null>('plugin:dialog|open', {
+      options: dialogOptions,
+    });
+    if (typeof selected === 'string' && selected.trim().length > 0) {
+      return selected.trim();
+    }
+    if (Array.isArray(selected) && typeof selected[0] === 'string' && selected[0].trim().length > 0) {
+      return selected[0].trim();
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }

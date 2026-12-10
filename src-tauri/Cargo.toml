@@ -35,6 +35,7 @@ tauri-plugin-os = "2.4"
 tauri-plugin-deep-link = "2.6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10.9"
 walkdir = "2.5"
 notify = "8.2"
 log = { version = "0.4.35", features = ["std"] }
@@ -48,6 +49,8 @@ brulion-acp = { path = "../rust/crates/brulion-acp" }
 brulion-agentlimits = { path = "../rust/crates/brulion-agentlimits" }
 brulion-agentusage = { path = "../rust/crates/brulion-agentusage" }
 brulion-ai = { path = "../rust/crates/brulion-ai" }
+brulion-aireport = { path = "../rust/crates/brulion-aireport" }
+brulion-markdown = { path = "../rust/crates/brulion-markdown" }
 brulion-app-diag = { path = "../rust/crates/brulion-app-diag" }
 brulion-app-notify = { path = "../rust/crates/brulion-app-notify" }
 brulion-app-shell = { path = "../rust/crates/brulion-app-shell" }
@@ -73,6 +76,7 @@ brulion-mstodo = { path = "../rust/crates/brulion-mstodo" }
 brulion-notebook = { path = "../rust/crates/brulion-notebook" }
 brulion-pdfoutline = { path = "../rust/crates/brulion-pdfoutline" }
 brulion-publish = { path = "../rust/crates/brulion-publish" }
+brulion-qr = { path = "../rust/crates/brulion-qr" }
 brulion-qt = { path = "../rust/crates/brulion-qt" }
 brulion-qtjson = { path = "../rust/crates/brulion-qtjson" }
 brulion-qurl = { path = "../rust/crates/brulion-qurl" }
@@ -80,6 +84,7 @@ brulion-reminders = { path = "../rust/crates/brulion-reminders" }
 brulion-schedule = { path = "../rust/crates/brulion-schedule" }
 brulion-secretdrop = { path = "../rust/crates/brulion-secretdrop" }
 brulion-semantic = { path = "../rust/crates/brulion-semantic" }
+brulion-speech = { path = "../rust/crates/brulion-speech" }
 brulion-sync = { path = "../rust/crates/brulion-sync" }
 brulion-tailscale = { path = "../rust/crates/brulion-tailscale" }
 brulion-text = { path = "../rust/crates/brulion-text" }

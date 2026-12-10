@@ -1,7 +1,7 @@
 # Brulion Tauri v2 Shell & IPC Contract
 
 `src-tauri/` is Brulion's standalone Tauri v2 desktop (Linux, Windows, macOS) and Android shell.
-It delegates the full 160-method typed JSON-RPC and `ShellEvent` contract directly to the shared
+It delegates the full 164-method typed JSON-RPC and `ShellEvent` contract directly to the shared
 pure-Rust `brulion-app-shell` crate (`../rust/crates/brulion-app-shell`), layering native desktop
 and Android host capabilities beside it (OS filesystem `StdFs`, system clock, persisted
 `recentVaults` / `lastVault`, recursive filesystem watching, asset-protocol scoping, desktop tray,
@@ -38,6 +38,17 @@ and the `brulion-android` plugin).
 | `ai_test_connection` | `{ config? }` | `{ ok, message, model? }`; validates config and sends a minimal ping request (`max_tokens: 16`, `"Reply with OK."`) via `brulion-ai` + `reqwest` to verify Anthropic / OpenAI-compatible / Ollama connectivity |
 | `ai_send_message` | `{ args: { messages, activePageId?, mode? } }` | `{ ok, text, model, inputTokens, outputTokens, error? }`; sends conversation history plus bounded active-note context to the configured Anthropic or OpenAI-compatible provider via `brulion-ai` + `reqwest` |
 | `ai_writing_run` | `{ args: { action, preset?, instruction?, text, before?, after?, page?, inline? } }` | `{ ok, configured, result, diff, model, error? }`; runs the in-editor AI writing assistant (`brulion-writing` + `brulion-ai`), cleans the reply, and returns word-by-word diff chunks |
+| `ai_local_models_status` | – | `{ runtimeAvailable, runtimePath?, serverRunning, activeModelId?, activeContextTokens, threads, modelsDir, models, customModels }`; lists curated `brulion-ai` local GGUF models (including multimodal `mmproj`), download progress, custom GGUF models, and local `llama-server` status |
+| `ai_local_model_download` | `{ modelId }` | `LocalModelProgressDto`; starts or resumes a SHA-256-verified HTTP `Range` download of a curated local LLM (weights + optional `mmproj` / `lora`), emitting `brulion://local-model-progress` |
+| `ai_local_model_pause` | `{ modelId }` | `bool`; pauses an active curated local LLM download preserving partial `.part` bytes on disk |
+| `ai_local_model_delete` | `{ modelId }` | `bool`; deletes local LLM model files not shared with another installed model |
+| `ai_local_model_add_custom` | `{ path, name? }` | `CustomGgufModelDto`; inspects a user-supplied `.gguf` header via `brulion-ai::gguf` and persists it in `own-models.json` |
+| `ai_local_model_set_projector` | `{ modelId, projectorPath? }` | `CustomGgufModelDto`; attaches or detaches a multimodal `mmproj` `.gguf` projector on a custom local model |
+| `ai_local_stop_server` | – | `bool`; unloads the active local `llama-server` chat/embedding subprocess |
+| `ai_send_message_stream` | `{ args: { streamId?, threadId?, messages, activePageId?, mode?, enableTools? } }` | `{ ok, streamId, text, thinking, workLog, model, inputTokens, outputTokens, proposedChanges, question, drawings, stopped, error? }`; streams live SSE deltas, reasoning, and 8-round vault tool calls (`search_notes`, `read_note`, `list_notes`, `propose_note_edit`, `ask_user_question`, `create_drawing_preview`) via `brulion-ai::StreamReader`, emitting `brulion://ai-stream` |
+| `ai_cancel_stream` | `{ streamId }` | `bool`; cooperatively aborts an in-flight `ai_send_message_stream` SSE request |
+| `ai_apply_proposed_change` | `{ pageId, title, action, after }` | `{ ok, pageId, title, error? }`; applies a user-approved AI proposed note edit/create to the active vault, refreshes `AppBackend`, and emits `vault.changed` |
+| `ai_build_report` | `{ args: { reason, comment?, modelName?, promptText?, responseText, includePrompt?, includeMeta? } }` | `{ markdown, githubUrl, mailtoUrl, truncated, charCount }`; builds a safe user-reviewed AI response report via `brulion-aireport` |
 | `io_list_capabilities` | – | `{ importers, exporters }`; lists all 19 real `brulion-io` importers (`id`, `name`, `description`, `extensions`, `acceptsDirectory`, `acceptsFile`) and all 13 real exporters (`id`, `name`, `description`, `defaultExtension`, `producesDirectory`) including Markdown, Obsidian, Logseq, HTML, native PDF (`PaperPdfRenderer`), Paper HTML, DOCX, Pandoc, JSON, ICS, OPML, and Tasks CSV |
 | `io_run_import` | `{ request: { importerId, sourcePath, targetFolder?, dryRun?, csvOptions? } }` | `{ importerId, dryRun, importedPages, importedAssets, skipped, samplePaths, warnings, targetFolder }`; reads files/folders/archives from OS disk, runs the selected `brulion-io` importer (supporting dry-run preview and CSV column mapping) safely without clobbering existing notes, refreshes `AppBackend`, and emits `vault.changed` on `brulion:event` |
 | `io_analyze_csv_file` | `{ request: { sourcePath, flavor?, options? } }` | `{ files, warnings }`; analyzes CSV/TSV files on OS disk for column headers, inferred types, encoding, delimiter, and sample rows via `brulion-io::csvimport` |
@@ -126,6 +137,12 @@ and the `brulion-android` plugin).
 | `secret_drop_create` | `{ owner, label, secretValue, lifetimeSeconds? }` | `{ id, owner, label, filePath, createdAtMs, expiresAtMs, maskedPreview }`; writes an owner-only (`0600` on Unix) ephemeral secret file via `brulion_secretdrop::SecretDrop` capped at `MAX_LIFETIME_MS` without persisting or returning `secretValue` |
 | `secret_drop_list_or_discard` | `{ action, owner? }` (`action`: `"list" \| "discard" \| "discardAll"`) | `{ drops, discardedCount }`; sweeps expired secret files via `SecretDrop::tick`, lists active metadata only, or discards drops immediately |
 | `acp_devices_manage` | `{ action, offerOrUrl?, deviceId?, name? }` (`action`: `"status" \| "pair" \| "remove" \| "inspectOffer"`) | `{ ok, action, tailscale, devices, notebookOffers, inspectedOffer?, message? }`; inspects Tailscale status via `brulion-tailscale`, evaluates trust plans for `brulion://` / tailnet / `HostOffer` remote hosts via `brulion-acp`, and persists masked remote device pairings in `shell-state.json` (`0600` on Unix) |
+| `acp_share_status` | – | `AcpShareStatusDto`; inspects GUI Host Sharing (`acpShare`) state, LAN/Tailscale URLs, active pairing code/QR SVG, and paired clients with scopes |
+| `acp_share_start` | `{ port?, useTailscale?, trustTailnet? }` | Updated `AcpShareStatusDto`; starts sharing local ACP agents (`brulion-cli acp serve` when present + vault `.brulion/config.json` host offer publication) |
+| `acp_share_stop` | – | Updated `AcpShareStatusDto`; stops host sharing and removes this host's offer from the vault |
+| `acp_share_create_pairing_code` | – | Updated `AcpShareStatusDto`; generates a 10-minute 8-character pairing code, `brulion://pair` URI, and QR SVG via `brulion-qr` |
+| `acp_share_revoke_device` | `{ deviceId }` | Updated `AcpShareStatusDto`; revokes a paired client device's access |
+| `acp_share_update_scopes` | `{ deviceId, scopes }` | Updated `AcpShareStatusDto`; updates granted scopes (`notes`, `code`, `agents`) for a paired client device |
 | `pdf_inspect` | `{ relativePath }` | `{ path, sizeBytes, outline: [{ title, level, page, top }], annotations: [{ page, index, kind, text, author, left, top, width, height }] }`; reads a path-validated vault PDF via `brulion-pdfoutline` |
 | `pdf_add_annotation` | `{ relativePath, page, text, author? }` | `{ ok, annotationsCount }`; appends a real incremental PDF note annotation via `brulion-pdfoutline`, atomically writes the PDF, refreshes `AppBackend`, and emits `vault.changed` |
 | `media_inspect` | `{ relativePath, fragment? }` | `{ path, kind, startSeconds?, endSeconds?, formattedTime, markdownSnippet, existingTranscript? }`; parses `#t=` time fragments via `brulion-media`, formats canonical timestamps and Markdown embeds, and locates any paired transcript in the vault |
@@ -134,7 +151,19 @@ and the `brulion-android` plugin).
 | `docscan_to_pdf` | `{ sourceImagePaths, outputName?, insertIntoPageId? }` | `{ ok, savedPath, pageCount, sizeBytes, markdownEmbed }`; reads JPEG scan pages, verifies dimensions via `brulion-docscan::jpeg_info`, builds a multi-page PDF via `brulion-docscan::scan_pdf` into `assets/`, optionally links in `insertIntoPageId`, refreshes `AppBackend`, and emits `vault.changed` |
 | `semantic_status` | – | `{ indexedNotes, indexedChunks, lastIndexedAt?, vectorDim, available }`; inspects the active vault's local `brulion-semantic` vector index under `.brulion/state/` |
 | `semantic_reindex` | – | `{ ok, indexedNotes, indexedChunks, elapsedMs }`; chunks non-encrypted Markdown notes via `brulion-semantic::chunk_note`, builds normalized local bag-of-n-grams/TF-IDF embeddings (or optional OpenAI-compatible embeddings when configured), and persists `VectorIndex` under `.brulion/state/` |
-| `semantic_search` | `{ query, limit? }` | `{ query, hits: [{ pageId, path, title, snippet, score, semanticScore, lexicalScore }], indexedChunks }`; fuses local `brulion-semantic::VectorIndex` cosine similarity hits with `brulion-index` BM25+ lexical hits via `brulion-semantic::fusion::hybrid_search` |
+| `semantic_search` | `{ query, limit? }` | `{ query, hits: [{ pageId, path, title, snippet, score, semanticScore, lexicalScore }], indexedChunks }`; fuses local `brulion-semantic::VectorIndex` cosine similarity hits (calibrated PL↔EN E5 GGUF or fallback) with `brulion-index` BM25+ lexical hits via `brulion-semantic::fusion::hybrid_search` |
+| `semantic_models_status` | – | `SemanticModelsStatusDto`; lists `brulion-semantic` E5 GGUF models, download status, runtime availability, and PL↔EN calibration state |
+| `semantic_model_download` | `{ modelId? }` | `LocalModelProgressDto`; downloads or resumes the SHA-256-verified `multilingual-e5-small-q8_0.gguf` embedding model |
+| `semantic_model_pause` | `{ modelId? }` | `bool`; pauses an active semantic embedding model download |
+| `semantic_model_delete` | `{ modelId? }` | `bool`; deletes a downloaded semantic embedding model |
+| `speech_models_status` | – | `SpeechModelsStatusDto`; lists `brulion-speech` Whisper GGUF models (`whisper-base`, `whisper-small`, `whisper-large-v3-turbo`), supported languages, and `whisper-cli` runtime availability |
+| `speech_model_download` | `{ modelId }` | `LocalModelProgressDto`; downloads or resumes a SHA-256-verified Whisper GGUF model |
+| `speech_model_pause` | `{ modelId }` | `bool`; pauses an active Whisper model download |
+| `speech_model_delete` | `{ modelId }` | `bool`; deletes a downloaded Whisper model |
+| `speech_transcribe_file` | `{ path, language?, modelId?, saveToNote? }` | `SpeechTranscribeResultDto`; transcribes a vault audio/video attachment via `whisper-cli` + `brulion-speech::spoken_segments` (emitting `brulion://speech-progress`) and optionally saves timestamped `#t=` transcript via `brulion-media::transcript` |
+| `speech_dictation_start` | `{ language?, modelId?, sampleRate? }` | `DictationSessionStartDto`; opens a live dictation session backed by `brulion-speech::LiveWindows` |
+| `speech_dictation_push_pcm` | `{ sessionId, pcmF32B64 }` | `DictationUpdateDto`; feeds mono f32 PCM audio into `LiveWindows`, runs sliding-window Whisper inference when due, and emits `brulion://dictation-update` |
+| `speech_dictation_stop` | `{ sessionId }` | `DictationUpdateDto`; finalizes and closes an active live dictation session |
 | `reminders_status` | – | `{ backend, canShow, remindersEnabled, snoozeMinutes, alarmRingMinutes, notifyMissed, backgroundCheckMinutes, reminderSound, alarmSound, offeredSoundModes, supportsSoundFiles, themeSounds, hasSystemSoundPicker, hasSystemSoundSettings, upcomingCount, ringingCount, nextFireAt?, upcoming, missed }`; live reminder scheduler and platform notification status (`brulion-reminders` + `brulion-app-notify`) |
 | `reminders_preview_sound` | `{ kind, sound? }` (`kind`: `"reminder" \| "alarm"`) | `{ ok, message }`; plays a short desktop/platform sound preview for reminders or alarms via `DesktopNotifier::preview_sound` |
 | `reminders_send_test` | `{ alarm? }` | `{ ok, backend, message }`; dispatches an immediate test reminder or test alarm through the active OS notification backend (D-Bus on Linux, WinRT Toast XML on Windows, UserNotifications on macOS, or Android notification) |
@@ -171,10 +200,14 @@ and the `brulion-android` plugin).
 * `brulion://tray-action` — system tray menu action `{ action: "sync" }`.
 * `brulion://ipc-ui-request` — UI automation request `{ reqId, method, params }` from a `brulion-cli app ...` client, answered via `ipc_ui_reply`.
 * `brulion://ipc-action` — remote navigation/command/chat action `{ action, ... }` dispatched from a `brulion-cli app ...` client.
+* `brulion://local-model-progress` — live resumable GGUF model download / SHA-256 verification progress `{ kind, modelId, state, receivedBytes, totalBytes, percent, bytesPerSec, verified, error? }`.
+* `brulion://ai-stream` — live AI chat SSE delta, thinking, tool-call, proposed-change, question, drawing, and completion events `{ streamId, kind, delta?, thinking?, toolCall?, proposedChange?, question?, drawing?, workLog?, error? }`.
+* `brulion://speech-progress` — live Whisper audio/video transcription progress `{ path, percent, stage, error? }`.
+* `brulion://dictation-update` — live `brulion-speech::LiveWindows` dictation updates `{ sessionId, active, language, committed, provisional, text, level, recordedMs, error? }`.
 
 ## Typed RPC Methods (`invoke('rpc', { method, params })`)
 
-All 160 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
+All 164 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
 `brulion-wasm`:
 
 | Method | Purpose |
@@ -195,7 +228,7 @@ All 160 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shar
 | `commands.list` / `commands.run` | Localized command palette and execution |
 | `tabs.state` / `tabs.open` / `tabs.close` / `tabs.select` | Workspace tab bar management |
 | `sync.status` / `sync.trigger` | Local sync status and conflict detection |
-| `agents.list` / `agents.send` | Local agent threads and approval responses |
+| `agents.list` / `agents.send` / `agents.fork` / `agents.rename` / `agents.delete` / `agents.recordTurn` | Persistent `.brulion/chats/` AI threads, tool artifacts, approval responses, and branching lineage |
 | `settings.get` / `settings.set` | Application appearance, language, and default note mode settings |
 | `extensions.list` / `extensions.toggle` / `extensions.runCommand` | Built-in plugins, notebook Luau extension pages, and live special-folder WASM plugin notes (`Plugins/` / `Wtyczki/` / `Erweiterungen/`) |
 | `backups.list` / `backups.create` | Streaming ZIP vault backups with manifest verification via `brulion-backup` |

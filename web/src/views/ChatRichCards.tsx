@@ -1,0 +1,608 @@
+import {
+  Check,
+  ChevronRight,
+  CircleAlert,
+  CircleX,
+  FileText,
+  Maximize2,
+  X,
+} from 'lucide-react';
+import { useEffect, useId, useMemo, useState, type FormEvent } from 'react';
+import { Badge, Button, Kbd, Spinner } from '@/components';
+import { useI18n } from '@/i18n/useI18n';
+import type {
+  AgentDrawingPreview,
+  AgentProposedChange,
+  AgentQuestionCard,
+} from '@/rpc';
+import type { ActiveAiToolStep } from '@/store/appStore';
+
+interface DiffLine {
+  kind: 'ctx' | 'add' | 'del';
+  sign: '+' | '−' | ' ';
+  text: string;
+}
+
+function computeSimpleDiff(before: string, after: string): DiffLine[] {
+  const a = before ? before.split('\n') : [];
+  const b = after ? after.split('\n') : [];
+  const out: DiffLine[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length && a[i] === b[j]) {
+    out.push({ kind: 'ctx', sign: ' ', text: a[i]! });
+    i += 1;
+    j += 1;
+  }
+  let aEnd = a.length - 1;
+  let bEnd = b.length - 1;
+  const tail: DiffLine[] = [];
+  while (aEnd >= i && bEnd >= j && a[aEnd] === b[bEnd]) {
+    tail.unshift({ kind: 'ctx', sign: ' ', text: a[aEnd]! });
+    aEnd -= 1;
+    bEnd -= 1;
+  }
+  for (let k = i; k <= aEnd; k += 1) {
+    out.push({ kind: 'del', sign: '−', text: a[k]! });
+  }
+  for (let k = j; k <= bEnd; k += 1) {
+    out.push({ kind: 'add', sign: '+', text: b[k]! });
+  }
+  return [...out, ...tail];
+}
+
+export function sanitizeSvgMarkup(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed.toLowerCase().startsWith('<svg')) {
+    return '';
+  }
+  return trimmed
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
+    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/javascript:/gi, '');
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return (
+    tag === 'INPUT' ||
+    tag === 'TEXTAREA' ||
+    tag === 'SELECT' ||
+    target.isContentEditable
+  );
+}
+
+export function ChatWorklog({
+  steps,
+  streaming,
+  startedAtMs,
+}: {
+  steps: ActiveAiToolStep[];
+  streaming: boolean;
+  startedAtMs: number;
+}) {
+  const { t } = useI18n();
+  if (steps.length === 0) return null;
+  const lastMs = steps.reduce(
+    (max, s) => Math.max(max, s.finishedAtMs ?? Date.now()),
+    startedAtMs,
+  );
+  const durSec = Math.max(0.1, (lastMs - startedAtMs) / 1000).toFixed(1);
+
+  return (
+    <details className="chat-worklog" open={streaming} data-testid="chat-worklog">
+      <summary>
+        <ChevronRight size={13} className="chat-worklog__chevron" aria-hidden="true" />
+        <span>
+          {t('aiChatWorklog')} ·{' '}
+          {t('aiChatWorklogSummary', { count: steps.length, duration: `${durSec} s` })}
+        </span>
+      </summary>
+      <ol>
+        {steps.map((step, idx) => {
+          const stepSec = Math.max(
+            0.1,
+            ((step.finishedAtMs ?? Date.now()) - step.startedAtMs) / 1000,
+          ).toFixed(1);
+          return (
+            <li
+              key={step.id}
+              className="chat-tool"
+              data-testid={`chat-tool-${idx}`}
+              data-status={step.status}
+            >
+              <span className="chat-tool__icon" aria-hidden="true">
+                {step.status === 'running' ? (
+                  <Spinner size={12} />
+                ) : step.status === 'failed' ? (
+                  <CircleX size={13} />
+                ) : (
+                  <Check size={13} />
+                )}
+              </span>
+              <span className="chat-tool__label">{step.summary}</span>
+              <span className="chat-tool__time">{stepSec} s</span>
+            </li>
+          );
+        })}
+      </ol>
+    </details>
+  );
+}
+
+export function ChatThinking({
+  thinking,
+  streaming,
+  durationSec,
+}: {
+  thinking?: string;
+  streaming: boolean;
+  durationSec?: number;
+}) {
+  const { t } = useI18n();
+  if (!thinking || thinking.trim().length === 0) return null;
+  return (
+    <details className="chat-thinking" open={streaming} data-testid="chat-thinking">
+      <summary>
+        <ChevronRight size={13} className="chat-thinking__chevron" aria-hidden="true" />
+        {streaming ? <span className="chat-thinking__live" aria-hidden="true" /> : null}
+        <span>
+          {streaming
+            ? t('aiChatThinking')
+            : t('aiChatThought', { duration: `${Math.max(1, Math.round(durationSec ?? 1))} s` })}
+        </span>
+      </summary>
+      <div className="chat-thinking__body">{thinking}</div>
+    </details>
+  );
+}
+
+export function ChatChanges({
+  changes,
+  streaming = false,
+  onOpenPage,
+  onApply,
+  onReject,
+  onApplyAll,
+  onDismissAll,
+}: {
+  changes: AgentProposedChange[];
+  streaming?: boolean;
+  onOpenPage: (pageId: string) => void;
+  onApply: (change: AgentProposedChange) => Promise<boolean> | void;
+  onReject: (changeId: string) => Promise<void> | void;
+  onApplyAll?: () => Promise<void> | void;
+  onDismissAll?: () => Promise<void> | void;
+}) {
+  const { t } = useI18n();
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [applyingIds, setApplyingIds] = useState<Record<string, boolean>>({});
+  const [conflictIds, setConflictIds] = useState<Record<string, boolean>>({});
+
+  if (changes.length === 0) return null;
+
+  const pendingChanges = changes.filter((c) => c.status !== 'applied' && c.status !== 'rejected');
+  const appliedCount = changes.filter((c) => c.status === 'applied').length;
+  const rejectedCount = changes.filter((c) => c.status === 'rejected').length;
+
+  const handleApplyOne = async (change: AgentProposedChange) => {
+    setApplyingIds((prev) => ({ ...prev, [change.id]: true }));
+    setConflictIds((prev) => ({ ...prev, [change.id]: false }));
+    try {
+      const ok = await onApply(change);
+      if (ok === false) {
+        setConflictIds((prev) => ({ ...prev, [change.id]: true }));
+      }
+    } finally {
+      setApplyingIds((prev) => ({ ...prev, [change.id]: false }));
+    }
+  };
+
+  return (
+    <section
+      className="chat-changes"
+      data-testid="chat-changes"
+      aria-label={t('aiChatChangesTitle')}
+    >
+      <header className="chat-changes__bar">
+        <div>
+          <span>{t('aiChatChangesTitle')}</span>
+          <span className="chat-changes__count">
+            {t('aiChatChangesCount', { count: changes.length })}
+          </span>
+        </div>
+        {pendingChanges.length > 0 ? (
+          <div className="chat-changes__bar-actions">
+            {onDismissAll ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-testid="chat-changes-dismiss-all"
+                onClick={() => void onDismissAll()}
+              >
+                {t('aiChatChangesDismissAll')}
+              </Button>
+            ) : null}
+            {onApplyAll ? (
+              <Button
+                type="button"
+                variant={streaming ? 'primary' : 'secondary'}
+                size="sm"
+                data-testid="chat-changes-apply-all"
+                onClick={() => void onApplyAll()}
+              >
+                {t('aiChatChangesApplyAll')}
+              </Button>
+            ) : null}
+          </div>
+        ) : (
+          <span className="chat-changes__count" data-testid="chat-changes-summary">
+            {t('aiChatChangesSummary', { applied: appliedCount, rejected: rejectedCount })}
+          </span>
+        )}
+      </header>
+
+      {changes.map((change, idx) => {
+        const isApplying = Boolean(applyingIds[change.id]);
+        const hasConflict = Boolean(conflictIds[change.id]);
+        const state = hasConflict
+          ? 'conflict'
+          : isApplying
+            ? 'applying'
+            : change.status === 'applied'
+              ? 'applied'
+              : change.status === 'rejected'
+                ? 'rejected'
+                : 'pending';
+        const diffLines = computeSimpleDiff(change.before, change.after);
+        const expanded = Boolean(expandedIds[change.id]);
+        const visibleLines = expanded ? diffLines : diffLines.slice(0, 16);
+        const hiddenCount = Math.max(0, diffLines.length - visibleLines.length);
+
+        return (
+          <article
+            key={change.id}
+            className="chat-change"
+            data-testid={`chat-change-${idx}`}
+            data-state={state}
+          >
+            <header className="chat-change__head">
+              <button
+                type="button"
+                className="chat-change__title"
+                aria-label={t('aiChatChangesOpenPage', { page: change.title || change.pageId })}
+                data-testid={`chat-change-${idx}-open`}
+                onClick={() => onOpenPage(change.pageId)}
+              >
+                <FileText size={14} aria-hidden="true" />
+                <span>{change.title || change.pageId}</span>
+              </button>
+              {change.action === 'create' ? (
+                <Badge kind="neutral">{t('aiChatChangesNewPage')}</Badge>
+              ) : null}
+              <span
+                className="chat-change__stat"
+                aria-label={t('aiChatChangesStatAria', {
+                  added: change.addedLines,
+                  removed: change.removedLines,
+                })}
+              >
+                <span data-kind="add">+{change.addedLines}</span>
+                <span data-kind="del">−{change.removedLines}</span>
+              </span>
+              <div className="chat-change__actions">
+                {state === 'pending' || state === 'conflict' || state === 'applying' ? (
+                  <>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={isApplying}
+                      data-testid={`chat-change-${idx}-reject`}
+                      onClick={() => void onReject(change.id)}
+                    >
+                      {t('aiChatChangesReject')}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      disabled={isApplying}
+                      data-testid={`chat-change-${idx}-apply`}
+                      onClick={() => void handleApplyOne(change)}
+                    >
+                      {t('aiChatChangesApply')}
+                    </Button>
+                  </>
+                ) : null}
+                {state === 'applied' ? (
+                  <Badge kind="success">{t('aiChatChangesApplied')}</Badge>
+                ) : null}
+                {state === 'rejected' ? (
+                  <Badge kind="neutral">{t('aiChatChangesRejected')}</Badge>
+                ) : null}
+              </div>
+            </header>
+
+            {visibleLines.length > 0 ? (
+              <pre className="chat-diff" role="group" tabIndex={0}>
+                {visibleLines.map((line, lIdx) => (
+                  <div
+                    key={`${change.id}-l-${lIdx}`}
+                    className="chat-diff__line"
+                    data-kind={line.kind}
+                    data-sign={line.sign}
+                  >
+                    <span>{line.text}</span>
+                  </div>
+                ))}
+              </pre>
+            ) : null}
+
+            {hiddenCount > 0 ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="chat-change__more"
+                data-testid={`chat-change-${idx}-more`}
+                onClick={() => setExpandedIds((prev) => ({ ...prev, [change.id]: true }))}
+              >
+                {t('aiChatChangesShowMore', { count: hiddenCount })}
+              </Button>
+            ) : null}
+
+            {hasConflict ? (
+              <div className="sp-inline-error" role="alert">
+                <CircleAlert size={13} aria-hidden="true" />
+                <span>{t('aiChatChangesConflict')}</span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => void handleApplyOne(change)}
+                >
+                  {t('commonRetry')}
+                </Button>
+              </div>
+            ) : null}
+          </article>
+        );
+      })}
+    </section>
+  );
+}
+
+export function ChatQuestionOptions({
+  question,
+  isLatest = true,
+  onAnswer,
+}: {
+  question: AgentQuestionCard;
+  isLatest?: boolean;
+  onAnswer: (answer: { optionId?: string; customAnswer?: string; displayLabel: string }) => void;
+}) {
+  const { t } = useI18n();
+  const promptId = useId();
+  const [customDraft, setCustomDraft] = useState('');
+
+  const answeredLabel = useMemo(() => {
+    if (question.customAnswer) return question.customAnswer;
+    if (question.selectedOptionId) {
+      const opt = question.options.find((o) => o.id === question.selectedOptionId);
+      return opt?.label ?? question.selectedOptionId;
+    }
+    return null;
+  }, [question]);
+
+  const isAnswered = Boolean(answeredLabel);
+
+  useEffect(() => {
+    if (isAnswered || !isLatest || question.options.length === 0) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (isEditableTarget(event.target)) return;
+      const num = Number.parseInt(event.key, 10);
+      if (num >= 1 && num <= Math.min(9, question.options.length)) {
+        const chosen = question.options[num - 1];
+        if (chosen) {
+          event.preventDefault();
+          onAnswer({ optionId: chosen.id, displayLabel: chosen.label });
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isAnswered, isLatest, question.options, onAnswer]);
+
+  const handleCustomSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = customDraft.trim();
+    if (!trimmed) return;
+    onAnswer({ customAnswer: trimmed, displayLabel: trimmed });
+    setCustomDraft('');
+  };
+
+  return (
+    <section
+      className="chat-question"
+      data-testid="chat-question"
+      role="group"
+      aria-labelledby={promptId}
+      data-state={isAnswered ? 'answered' : 'open'}
+    >
+      <p id={promptId} className="chat-question__prompt">
+        {question.prompt}
+      </p>
+
+      {isAnswered ? (
+        <p className="chat-question__answer" data-testid="chat-question-answer">
+          <Check size={14} aria-hidden="true" />
+          <span>{t('aiChatQuestionAnswered', { answer: answeredLabel ?? '' })}</span>
+        </p>
+      ) : (
+        <>
+          <div
+            className="chat-question__options"
+            role="radiogroup"
+            aria-labelledby={promptId}
+          >
+            {question.options.map((opt, idx) => (
+              <button
+                key={opt.id}
+                type="button"
+                role="radio"
+                aria-checked={question.selectedOptionId === opt.id}
+                className="chat-question__opt"
+                data-testid={`chat-question-opt-${idx}`}
+                onClick={() => onAnswer({ optionId: opt.id, displayLabel: opt.label })}
+              >
+                <Kbd>{String(idx + 1)}</Kbd>
+                <span className="chat-question__opt-label">{opt.label}</span>
+                {opt.description ? (
+                  <span className="chat-question__opt-desc">{opt.description}</span>
+                ) : null}
+              </button>
+            ))}
+          </div>
+
+          {question.allowCustom ? (
+            <form className="chat-question__custom" onSubmit={handleCustomSubmit}>
+              <input
+                type="text"
+                className="b-field"
+                value={customDraft}
+                onChange={(e) => setCustomDraft(e.target.value)}
+                placeholder={t('aiChatQuestionCustomPlaceholder')}
+                aria-label={t('aiChatQuestionCustom')}
+                data-testid="chat-question-custom-input"
+              />
+              <Button
+                type="submit"
+                variant="secondary"
+                size="sm"
+                disabled={customDraft.trim().length === 0}
+                data-testid="chat-question-custom-send"
+              >
+                {t('aiChatQuestionSend')}
+              </Button>
+            </form>
+          ) : null}
+
+          {question.options.length > 0 ? (
+            <p className="chat-question__hint">
+              {t('aiChatQuestionKeysHint', { count: Math.min(9, question.options.length) })}
+            </p>
+          ) : null}
+        </>
+      )}
+    </section>
+  );
+}
+
+export function ChatDrawingPreview({
+  drawing,
+  onSaveToNote,
+}: {
+  drawing: AgentDrawingPreview;
+  onSaveToNote?: (drawing: AgentDrawingPreview) => Promise<string | null> | void;
+}) {
+  const { t } = useI18n();
+  const [expanded, setExpanded] = useState(false);
+  const [savedPage, setSavedPage] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const safeSvg = useMemo(() => sanitizeSvgMarkup(drawing.svg), [drawing.svg]);
+  if (!safeSvg) return null;
+
+  const caption = drawing.caption || drawing.title || t('aiChatDrawingUntitled');
+
+  const handleSave = async () => {
+    if (!onSaveToNote || saving) return;
+    setSaving(true);
+    try {
+      const target = await onSaveToNote(drawing);
+      if (target) setSavedPage(target);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <>
+      <figure className="chat-drawing" data-testid="chat-drawing">
+        <button
+          type="button"
+          className="chat-drawing__frame"
+          aria-label={t('aiChatDrawingAria', { caption })}
+          data-testid="chat-drawing-open"
+          onClick={() => setExpanded(true)}
+          dangerouslySetInnerHTML={{ __html: safeSvg }}
+        />
+        <figcaption className="chat-drawing__foot">
+          <span className="chat-drawing__caption">{caption}</span>
+          <div className="chat-drawing__actions">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid="chat-drawing-expand"
+              onClick={() => setExpanded(true)}
+            >
+              <Maximize2 size={13} aria-hidden="true" />
+              <span>{t('aiChatDrawingExpand')}</span>
+            </Button>
+            {savedPage ? (
+              <span className="chat-drawing__saved" data-testid="chat-drawing-saved">
+                <Check size={13} aria-hidden="true" />
+                <span>{t('aiChatDrawingSaved', { page: savedPage })}</span>
+              </span>
+            ) : onSaveToNote ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={saving}
+                data-testid="chat-drawing-save"
+                onClick={() => void handleSave()}
+              >
+                {t('aiChatDrawingSave')}
+              </Button>
+            ) : null}
+          </div>
+        </figcaption>
+      </figure>
+
+      {expanded ? (
+        <div
+          className="ofm-lightbox"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t('aiChatDrawingAria', { caption })}
+          onClick={() => setExpanded(false)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setExpanded(false);
+          }}
+        >
+          <div className="ofm-lightbox__inner" onClick={(e) => e.stopPropagation()}>
+            <Button
+              type="button"
+              variant="icon"
+              size="sm"
+              aria-label={t('close')}
+              onClick={() => setExpanded(false)}
+              icon={<X size={16} />}
+            />
+            <div
+              className="chat-drawing__frame"
+              dangerouslySetInnerHTML={{ __html: safeSvg }}
+            />
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+}

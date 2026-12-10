@@ -1,7 +1,26 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { SegmentedControl } from '@/components';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Badge, Button, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { AppSettingsSnapshot, MediaModelsStatusResult } from '@/rpc';
+import {
+  isTauriRuntime,
+  semanticModelDelete,
+  semanticModelDownload,
+  semanticModelPause,
+  semanticModelsStatus,
+  semanticReindex,
+  semanticStatus,
+  speechModelDelete,
+  speechModelDownload,
+  speechModelPause,
+  speechModelsStatus,
+  subscribeLocalModelProgress,
+  type AppSettingsSnapshot,
+  type LocalModelProgressDto,
+  type MediaModelsStatusResult,
+  type SemanticModelsStatusDto,
+  type SemanticStatusDto,
+  type SpeechModelsStatusDto,
+} from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import {
   ModelDownloadBlock,
@@ -14,7 +33,27 @@ import {
 } from './SettingsM7Primitives';
 
 const OCR_FORMATS = ['pdf', 'docx', 'pptx', 'odt', 'epub', 'xlsx'] as const;
-type WhisperSize = 'tiny' | 'base' | 'small' | 'medium';
+type WhisperTier = 'base' | 'small' | 'large-v3-turbo';
+
+function normalizeWhisperTier(raw: string | undefined): WhisperTier {
+  const v = (raw ?? 'small').trim().toLowerCase();
+  if (v === 'tiny' || v === 'base' || v === 'whisper-base') return 'base';
+  if (v === 'medium' || v === 'large' || v === 'large-v3-turbo' || v === 'whisper-large-v3-turbo') {
+    return 'large-v3-turbo';
+  }
+  return 'small';
+}
+
+function canonicalWhisperId(tier: WhisperTier): string {
+  switch (tier) {
+    case 'base':
+      return 'whisper-base';
+    case 'large-v3-turbo':
+      return 'whisper-large-v3-turbo';
+    default:
+      return 'whisper-small';
+  }
+}
 
 export function SettingsMediaSection({
   isRowHighlighted,
@@ -27,16 +66,36 @@ export function SettingsMediaSection({
   const settings = useAppStore((s) => s.settings);
   const updateSettings = useAppStore((s) => s.updateSettings);
 
+  const fallbackDescId = useId();
   const [saveStatus, setSaveStatus] = useState<SaveStatusState>('idle');
   const [modelsStatus, setModelsStatus] = useState<MediaModelsStatusResult | null>(null);
+  const [nativeSemStatus, setNativeSemStatus] = useState<SemanticStatusDto | null>(null);
+  const [nativeSemModels, setNativeSemModels] = useState<SemanticModelsStatusDto | null>(null);
+  const [nativeSpeechModels, setNativeSpeechModels] = useState<SpeechModelsStatusDto | null>(null);
+  const [liveProgress, setLiveProgress] = useState<Record<string, LocalModelProgressDto>>({});
   const [downloadingSemantic, setDownloadingSemantic] = useState(false);
   const [downloadingWhisper, setDownloadingWhisper] = useState(false);
   const [semanticError, setSemanticError] = useState<string | null>(null);
   const [whisperError, setWhisperError] = useState<string | null>(null);
+  const [reindexing, setReindexing] = useState(false);
+  const [modelChangedNeedsReindex, setModelChangedNeedsReindex] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastPatchRef = useRef<Partial<AppSettingsSnapshot> | null>(null);
 
   const isWeb = platform === 'web';
+  const nativeTauri = isTauriRuntime();
+
+  const refreshNativeStatuses = useCallback(async () => {
+    if (!nativeTauri) return;
+    const [semStat, semMod, spMod] = await Promise.all([
+      semanticStatus(),
+      semanticModelsStatus(),
+      speechModelsStatus(),
+    ]);
+    setNativeSemStatus(semStat);
+    setNativeSemModels(semMod);
+    setNativeSpeechModels(spMod);
+  }, [nativeTauri]);
 
   useEffect(() => {
     if (!client) return;
@@ -47,10 +106,27 @@ export function SettingsMediaSection({
         if (active) setModelsStatus(res);
       })
       .catch(() => {});
+    if (nativeTauri) {
+      void refreshNativeStatuses();
+    }
     return () => {
       active = false;
     };
-  }, [client]);
+  }, [client, nativeTauri, refreshNativeStatuses]);
+
+  useEffect(() => {
+    if (!nativeTauri) return;
+    return subscribeLocalModelProgress((ev) => {
+      if (ev.kind !== 'semantic' && ev.kind !== 'speech') return;
+      setLiveProgress((prev) => ({ ...prev, [`${ev.kind}:${ev.modelId}`]: ev }));
+      if (ev.status === 'ready' || ev.status === 'paused' || ev.status === 'error') {
+        void refreshNativeStatuses();
+        if (ev.kind === 'semantic' && ev.status === 'ready') {
+          setModelChangedNeedsReindex(true);
+        }
+      }
+    });
+  }, [nativeTauri, refreshNativeStatuses]);
 
   useEffect(() => {
     return () => {
@@ -80,58 +156,105 @@ export function SettingsMediaSection({
     .split(/[+,\s]+/)
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
-  const semanticModel = settings?.semanticModel ?? 'bge-small-en-v1.5-q4';
+  const semanticModel = settings?.semanticModel ?? 'multilingual-e5-small';
   const semanticAutoIndex = settings?.semanticAutoIndex ?? true;
-  const whisperModelRaw = settings?.whisperModel ?? 'small';
-  const whisperModel: WhisperSize =
-    whisperModelRaw === 'tiny' ||
-    whisperModelRaw === 'base' ||
-    whisperModelRaw === 'medium'
-      ? whisperModelRaw
-      : 'small';
+  const whisperTier: WhisperTier = normalizeWhisperTier(settings?.whisperModel);
+  const whisperCanonId = canonicalWhisperId(whisperTier);
   const whisperLanguage = settings?.whisperLanguage ?? 'auto';
   const whisperAutoTranscribe = settings?.whisperAutoTranscribe ?? false;
   const whisperLiveDictation = settings?.whisperLiveDictation ?? false;
 
-  const semanticCatalog = modelsStatus?.semanticModels ?? [
-    { id: 'bge-small-en-v1.5-q4', kind: 'semantic', name: 'BGE Small v1.5 (Q4 GGUF)', sizeMb: 24, installed: false, active: true, languages: 'en' },
-    { id: 'multilingual-e5-small-q4', kind: 'semantic', name: 'Multilingual E5 Small (Q4 GGUF)', sizeMb: 82, installed: false, active: false, languages: 'pl, en, de' },
-    { id: 'nomic-embed-text-v1.5-q4', kind: 'semantic', name: 'Nomic Embed Text v1.5 (Q4 GGUF)', sizeMb: 84, installed: false, active: false, languages: 'en, pl, de' },
-  ];
-  const whisperCatalog = modelsStatus?.whisperModels ?? [
-    { id: 'tiny', kind: 'whisper', name: 'Whisper Tiny', sizeMb: 75, installed: false, active: false, languages: 'multilingual' },
-    { id: 'base', kind: 'whisper', name: 'Whisper Base', sizeMb: 142, installed: false, active: false, languages: 'multilingual' },
-    { id: 'small', kind: 'whisper', name: 'Whisper Small', sizeMb: 466, installed: false, active: true, languages: 'multilingual' },
-    { id: 'medium', kind: 'whisper', name: 'Whisper Medium', sizeMb: 1530, installed: false, active: false, languages: 'multilingual' },
+  const semanticCatalog = [
+    {
+      id: 'multilingual-e5-small',
+      kind: 'semantic',
+      name: 'Multilingual E5 Small (Q8 GGUF · 132 MB)',
+      sizeMb: 132,
+      installed:
+        nativeSemModels?.models.find((m) => m.id === 'multilingual-e5-small')?.installed ??
+        modelsStatus?.semanticModels.find((m) => m.id.includes('e5'))?.installed ??
+        false,
+      active: true,
+      languages: 'pl, en, de',
+    },
+    ...(modelsStatus?.semanticModels ?? []).filter((m) => !m.id.includes('e5')),
   ];
 
   const activeSemanticInfo =
     semanticCatalog.find((m) => m.id === semanticModel) ?? semanticCatalog[0]!;
-  const activeWhisperInfo =
-    whisperCatalog.find((m) => m.id === whisperModel) ?? whisperCatalog[2]!;
+  const isE5Model = activeSemanticInfo.id.includes('e5');
 
-  const semanticState: ModelDownloadState = downloadingSemantic
-    ? 'downloading'
-    : semanticError
-      ? 'failed'
-      : activeSemanticInfo.installed
-        ? 'ready'
-        : 'missing';
+  const nativeSemModelInfo = nativeSemModels?.models[0];
+  const liveSemProg = liveProgress[`semantic:${nativeSemModelInfo?.id ?? 'multilingual-e5-small'}`];
 
-  const whisperState: ModelDownloadState = downloadingWhisper
-    ? 'downloading'
-    : whisperError
-      ? 'failed'
-      : activeWhisperInfo.installed
-        ? 'ready'
-        : 'missing';
+  const semanticState: ModelDownloadState = (() => {
+    const raw = liveSemProg?.status ?? nativeSemModelInfo?.status;
+    if (downloadingSemantic || raw === 'downloading') return 'downloading';
+    if (raw === 'verifying') return 'verifying';
+    if (raw === 'paused') return 'paused';
+    if (semanticError || raw === 'error') return 'failed';
+    if (activeSemanticInfo.installed || raw === 'ready') return 'ready';
+    return 'missing';
+  })();
+
+  const semanticProgressPct =
+    liveSemProg?.percent ?? nativeSemModelInfo?.percent ?? (downloadingSemantic ? 62 : 0);
+
+  const nativeWhisperInfo = nativeSpeechModels?.models.find((m) => m.id === whisperCanonId);
+  const rpcWhisperInfo = modelsStatus?.whisperModels.find(
+    (m) => m.id === whisperTier || m.id === whisperCanonId || normalizeWhisperTier(m.id) === whisperTier,
+  );
+  const whisperSizeMb = nativeWhisperInfo
+    ? Math.max(1, Math.round(nativeWhisperInfo.bytes / (1024 * 1024)))
+    : whisperTier === 'base'
+      ? 142
+      : whisperTier === 'large-v3-turbo'
+        ? 574
+        : 466;
+  const whisperName =
+    nativeWhisperInfo?.name ??
+    (whisperTier === 'base'
+      ? 'Whisper Base'
+      : whisperTier === 'large-v3-turbo'
+        ? 'Whisper Large v3 Turbo'
+        : 'Whisper Small');
+  const whisperInstalled = Boolean(nativeWhisperInfo?.installed ?? rpcWhisperInfo?.installed);
+  const liveWhisperProg = liveProgress[`speech:${whisperCanonId}`];
+
+  const whisperState: ModelDownloadState = (() => {
+    const raw = liveWhisperProg?.status ?? nativeWhisperInfo?.status;
+    if (downloadingWhisper || raw === 'downloading') return 'downloading';
+    if (raw === 'verifying') return 'verifying';
+    if (raw === 'paused') return 'paused';
+    if (whisperError || raw === 'error') return 'failed';
+    if (whisperInstalled || raw === 'ready') return 'ready';
+    return 'missing';
+  })();
+
+  const whisperProgressPct =
+    liveWhisperProg?.percent ?? nativeWhisperInfo?.percent ?? (downloadingWhisper ? 48 : 0);
+
+  const semanticEngineKind = nativeSemStatus?.engine ?? (semanticState === 'ready' ? 'llama-gguf-e5' : 'local-fallback');
+  const semanticEngineLabel =
+    semanticEngineKind === 'llama-gguf-e5'
+      ? t('mediaSetEngineLlama')
+      : semanticEngineKind === 'openai-embeddings'
+        ? t('mediaSetEngineOpenai')
+        : t('mediaSetEngineFallback');
+  const semanticEngineBadgeKind =
+    semanticEngineKind === 'llama-gguf-e5'
+      ? 'success'
+      : semanticEngineKind === 'openai-embeddings'
+        ? 'info'
+        : 'neutral';
+
+  const whisperRuntimeReady = Boolean(nativeSpeechModels?.runtimeAvailable && whisperInstalled);
 
   const runModelAction = async (
     kind: 'semantic' | 'whisper',
     modelId: string,
-    action: 'download' | 'delete',
+    action: 'download' | 'pause' | 'delete',
   ) => {
-    if (!client) return;
     if (kind === 'semantic') {
       setSemanticError(null);
       if (action === 'download') setDownloadingSemantic(true);
@@ -140,8 +263,45 @@ export function SettingsMediaSection({
       if (action === 'download') setDownloadingWhisper(true);
     }
     try {
-      const next = await client.call('media.modelAction', { kind, modelId, action });
-      setModelsStatus(next);
+      if (nativeTauri) {
+        if (kind === 'semantic') {
+          if (action === 'download') {
+            const res = await semanticModelDownload(modelId);
+            if (res.status === 'error' && res.error) setSemanticError(res.error);
+          } else if (action === 'pause') {
+            await semanticModelPause(modelId);
+          } else {
+            await semanticModelDelete(modelId);
+          }
+        } else {
+          if (action === 'download') {
+            const res = await speechModelDownload(whisperCanonId);
+            if (res.status === 'error' && res.error) setWhisperError(res.error);
+          } else if (action === 'pause') {
+            await speechModelPause(whisperCanonId);
+          } else {
+            await speechModelDelete(whisperCanonId);
+          }
+        }
+        await refreshNativeStatuses();
+      }
+      if (client && action !== 'pause') {
+        const rpcModelId =
+          kind === 'whisper'
+            ? whisperTier === 'large-v3-turbo'
+              ? 'medium'
+              : whisperTier
+            : modelId;
+        const next = await client.call('media.modelAction', {
+          kind,
+          modelId: rpcModelId,
+          action,
+        });
+        setModelsStatus(next);
+      }
+      if (kind === 'semantic' && action === 'download') {
+        setModelChangedNeedsReindex(true);
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (kind === 'semantic') setSemanticError(msg);
@@ -149,6 +309,26 @@ export function SettingsMediaSection({
     } finally {
       if (kind === 'semantic') setDownloadingSemantic(false);
       else setDownloadingWhisper(false);
+    }
+  };
+
+  const handleReindex = async () => {
+    if (reindexing) return;
+    setReindexing(true);
+    try {
+      if (nativeTauri) {
+        await semanticReindex();
+        await refreshNativeStatuses();
+      } else if (client) {
+        const next = await client.call('media.modelAction', {
+          kind: 'semantic',
+          action: 'reindex',
+        });
+        setModelsStatus(next);
+      }
+      setModelChangedNeedsReindex(false);
+    } finally {
+      setReindexing(false);
     }
   };
 
@@ -161,6 +341,10 @@ export function SettingsMediaSection({
   const updateOcrLangs = (tokens: string[]) => {
     void savePatch({ ocrLanguages: tokens.join('+') });
   };
+
+  const indexedNotesCount =
+    nativeSemStatus?.indexedNotes ?? modelsStatus?.semanticIndexedCount ?? 0;
+  const totalNotesCount = modelsStatus?.totalNotes ?? indexedNotesCount;
 
   return (
     <div className="sheet-list" data-testid="settings-section-media">
@@ -237,8 +421,23 @@ export function SettingsMediaSection({
           )}
         </SettingsCard>
 
-        {/* 2. Local semantic search model */}
-        <SettingsCard title={t('mediaSetSemanticTitle')} testId="settings-semantic-model-card">
+        {/* 2. Local semantic search model (Neural E5 GGUF + PL↔EN Calibration) */}
+        <SettingsCard
+          title={t('mediaSetSemanticTitle')}
+          testId="settings-semantic-model-card"
+          headerRight={
+            !isWeb ? (
+              <Badge
+                kind={semanticEngineBadgeKind}
+                title={semanticEngineKind === 'local-fallback' ? t('mediaSetEngineFallbackDesc') : undefined}
+                aria-describedby={semanticEngineKind === 'local-fallback' ? fallbackDescId : undefined}
+                data-testid="settings-semantic-engine"
+              >
+                {semanticEngineLabel}
+              </Badge>
+            ) : null
+          }
+        >
           {isWeb ? (
             <div className="io-web-notice">{t('commonUnavailableInBuild')}</div>
           ) : (
@@ -248,16 +447,24 @@ export function SettingsMediaSection({
                   isRowHighlighted?.('media', 'media-semantic') ? 'settings-row--search-match' : ''
                 }`.trim()}
               >
-                <div>
-                  <div className="settings-field-title">{t('mediaSetModel')}</div>
+                <div className="sp-model-name">
+                  <div className="settings-field-title">{activeSemanticInfo.name}</div>
+                  {isE5Model ? (
+                    <Badge kind="accent" data-testid="settings-semantic-calibrated">
+                      {t('mediaSetBadgeCalibrated')}
+                    </Badge>
+                  ) : null}
                 </div>
                 <div className="sp-row__control">
                   <select
                     className="b-field"
                     aria-label={t('mediaSetModel')}
                     data-testid="settings-semantic-model-select"
-                    value={semanticModel}
-                    onChange={(e) => void savePatch({ semanticModel: e.target.value })}
+                    value={activeSemanticInfo.id}
+                    onChange={(e) => {
+                      setModelChangedNeedsReindex(true);
+                      void savePatch({ semanticModel: e.target.value });
+                    }}
                   >
                     {semanticCatalog.map((m) => (
                       <option key={m.id} value={m.id}>
@@ -268,17 +475,54 @@ export function SettingsMediaSection({
                 </div>
               </div>
 
+              {semanticEngineKind === 'local-fallback' ? (
+                <p id={fallbackDescId} className="sp-hint">
+                  {t('mediaSetEngineFallbackDesc')}
+                </p>
+              ) : null}
+
               <ModelDownloadBlock
                 modelName={activeSemanticInfo.name}
                 sizeMb={activeSemanticInfo.sizeMb}
                 state={semanticState}
-                progressPct={downloadingSemantic ? 62 : 0}
-                errorMessage={semanticError}
+                progressPct={semanticProgressPct}
+                verified={semanticState === 'ready'}
+                errorMessage={semanticError ?? nativeSemModelInfo?.error}
                 testIdPrefix="settings-semantic-model"
                 onDownload={() => void runModelAction('semantic', activeSemanticInfo.id, 'download')}
-                onCancel={() => setDownloadingSemantic(false)}
+                onPause={() => void runModelAction('semantic', activeSemanticInfo.id, 'pause')}
+                onResume={() => void runModelAction('semantic', activeSemanticInfo.id, 'download')}
+                onCancel={() => void runModelAction('semantic', activeSemanticInfo.id, 'pause')}
                 onDelete={() => void runModelAction('semantic', activeSemanticInfo.id, 'delete')}
               />
+
+              <div className="sheet-divider" />
+
+              <div
+                className={`sp-engine-row ${modelChangedNeedsReindex ? 'settings-row--search-match' : ''}`.trim()}
+                data-testid="settings-semantic-reindex-row"
+              >
+                <span>
+                  {reindexing
+                    ? t('mediaSetReindexing', {
+                        done: indexedNotesCount,
+                        total: Math.max(totalNotesCount, 1),
+                      })
+                    : modelChangedNeedsReindex
+                      ? t('mediaSetReindexNeeded')
+                      : t('mediaSetReindexDone', { count: indexedNotesCount })}
+                </span>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  loading={reindexing}
+                  data-testid="settings-semantic-reindex"
+                  onClick={() => void handleReindex()}
+                >
+                  {t('mediaSetReindex')}
+                </Button>
+              </div>
 
               <div className="sheet-divider" />
               <SettingsSwitchRow
@@ -293,7 +537,22 @@ export function SettingsMediaSection({
         </SettingsCard>
 
         {/* 3. Speech (Whisper) */}
-        <SettingsCard title={t('mediaSetWhisperTitle')} testId="settings-whisper-card">
+        <SettingsCard
+          title={t('mediaSetWhisperTitle')}
+          testId="settings-whisper-card"
+          headerRight={
+            !isWeb ? (
+              <Badge
+                kind={whisperRuntimeReady ? 'success' : 'neutral'}
+                data-testid="settings-whisper-runtime"
+              >
+                {whisperRuntimeReady
+                  ? t('mediaSetWhisperRuntimeReady')
+                  : t('mediaSetWhisperRuntimeFallback')}
+              </Badge>
+            ) : null
+          }
+        >
           {isWeb ? (
             <div className="io-web-notice">{t('commonUnavailableInBuild')}</div>
           ) : (
@@ -306,37 +565,43 @@ export function SettingsMediaSection({
                 <div>
                   <div className="settings-field-title">{t('mediaSetWhisperSize')}</div>
                   <div className="settings-field-desc">
-                    {t('mediaSetWhisperSizeHint', { size: `${activeWhisperInfo.sizeMb} MB` })}
+                    {t('mediaSetWhisperSizeHint', { size: `${whisperSizeMb} MB` })}
                   </div>
                 </div>
                 <div className="sp-row__control">
-                  <SegmentedControl<WhisperSize>
+                  <SegmentedControl<WhisperTier>
                     role="radiogroup"
                     ariaLabel={t('mediaSetWhisperSize')}
                     testIdPrefix="settings-whisper-model"
-                    value={whisperModel}
+                    value={whisperTier}
                     onChange={(next) => void savePatch({ whisperModel: next })}
                     options={[
-                      { value: 'tiny', label: t('mediaSetWhisperTiny') },
                       { value: 'base', label: t('mediaSetWhisperBase') },
                       { value: 'small', label: t('mediaSetWhisperSmall') },
-                      { value: 'medium', label: t('mediaSetWhisperMedium') },
+                      { value: 'large-v3-turbo', label: t('mediaSetWhisperLargeTurbo') },
                     ]}
                   />
                 </div>
               </div>
 
               <ModelDownloadBlock
-                modelName={activeWhisperInfo.name}
-                sizeMb={activeWhisperInfo.sizeMb}
+                modelName={whisperName}
+                sizeMb={whisperSizeMb}
                 state={whisperState}
-                progressPct={downloadingWhisper ? 48 : 0}
-                errorMessage={whisperError}
+                progressPct={whisperProgressPct}
+                verified={whisperState === 'ready'}
+                errorMessage={whisperError ?? nativeWhisperInfo?.error}
                 testIdPrefix="settings-whisper"
-                onDownload={() => void runModelAction('whisper', activeWhisperInfo.id, 'download')}
-                onCancel={() => setDownloadingWhisper(false)}
-                onDelete={() => void runModelAction('whisper', activeWhisperInfo.id, 'delete')}
+                onDownload={() => void runModelAction('whisper', whisperCanonId, 'download')}
+                onPause={() => void runModelAction('whisper', whisperCanonId, 'pause')}
+                onResume={() => void runModelAction('whisper', whisperCanonId, 'download')}
+                onCancel={() => void runModelAction('whisper', whisperCanonId, 'pause')}
+                onDelete={() => void runModelAction('whisper', whisperCanonId, 'delete')}
               />
+
+              {!whisperRuntimeReady ? (
+                <p className="sp-hint">{t('mediaSetWhisperRuntimeFallbackDesc')}</p>
+              ) : null}
 
               <div className="sheet-divider" />
 
@@ -364,9 +629,9 @@ export function SettingsMediaSection({
 
               <SettingsSwitchRow
                 title={t('mediaSetWhisperAuto')}
-                description={!activeWhisperInfo.installed ? t('mediaSetNeedsModel') : undefined}
+                description={!whisperInstalled ? t('mediaSetNeedsModel') : undefined}
                 checked={whisperAutoTranscribe}
-                disabled={!activeWhisperInfo.installed}
+                disabled={!whisperInstalled}
                 testId="settings-whisper-auto-transcribe"
                 onChange={(next) => void savePatch({ whisperAutoTranscribe: next })}
               />
@@ -376,12 +641,12 @@ export function SettingsMediaSection({
               <SettingsSwitchRow
                 title={t('mediaSetWhisperDictation')}
                 description={
-                  activeWhisperInfo.installed
+                  whisperInstalled
                     ? t('mediaSetWhisperDictationDesc')
                     : t('mediaSetNeedsModel')
                 }
                 checked={whisperLiveDictation}
-                disabled={!activeWhisperInfo.installed}
+                disabled={!whisperInstalled}
                 testId="settings-whisper-dictation"
                 onChange={(next) => void savePatch({ whisperLiveDictation: next })}
               />

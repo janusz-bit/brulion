@@ -383,6 +383,7 @@ dependencies = [
  "brulion-agentlimits",
  "brulion-agentusage",
  "brulion-ai",
+ "brulion-aireport",
  "brulion-app-diag",
  "brulion-app-notify",
  "brulion-app-shell",
@@ -402,11 +403,13 @@ dependencies = [
  "brulion-io",
  "brulion-ipc",
  "brulion-log",
+ "brulion-markdown",
  "brulion-media",
  "brulion-mstodo",
  "brulion-notebook",
  "brulion-pdfoutline",
  "brulion-publish",
+ "brulion-qr",
  "brulion-qt",
  "brulion-qtjson",
  "brulion-qurl",
@@ -414,6 +417,7 @@ dependencies = [
  "brulion-schedule",
  "brulion-secretdrop",
  "brulion-semantic",
+ "brulion-speech",
  "brulion-sync",
  "brulion-tailscale",
  "brulion-term",
@@ -432,6 +436,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "tauri-plugin-brulion-android",
@@ -509,6 +514,17 @@ dependencies = [
  "regex",
  "sha1",
  "sha2 0.10.9",
+]
+
+[[package]]
+name = "brulion-aireport"
+version = "0.43.0"
+dependencies = [
+ "brulion-ai",
+ "brulion-qt",
+ "brulion-qurl",
+ "brulion-util",
+ "regex",
 ]
 
 [[package]]
@@ -1239,6 +1255,18 @@ dependencies = [
  "brulion-markdown",
  "brulion-qtjson",
  "brulion-text",
+ "brulion-util",
+ "regex",
+]
+
+[[package]]
+name = "brulion-speech"
+version = "0.43.0"
+dependencies = [
+ "brulion-ai",
+ "brulion-host",
+ "brulion-media",
+ "brulion-qt",
  "brulion-util",
  "regex",
 ]
