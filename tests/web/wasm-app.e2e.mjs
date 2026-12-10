@@ -674,3 +674,104 @@ test('creates & deletes notebooks and opens offline Brulion Documentation in rea
 
   errors.assertClean();
 });
+
+test('PR1 regressions: Source mode auto-save on mode switch (B1), Import/Export clean load (B2), visible switch tracks in Light theme (M7)', async ({
+  page,
+}, testInfo) => {
+  const isMobile = testInfo.project.name === 'mobile';
+  const errors = attachErrorCollectors(page);
+
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+
+  // B1: Open an existing page via All Pages, edit in Source mode with Polish diacritics,
+  //     and switch directly to Outline & Reading without clicking Save.
+  const allPagesDest = CORE_DESTINATIONS.find((d) => d.id === 'allPages');
+  await navigateViaChrome(page, isMobile, allPagesDest);
+  const allPagesView = page.getByTestId('all-pages-view');
+  const firstPageBtn = allPagesView.getByRole('listbox').getByRole('button').first();
+  await expect(firstPageBtn).toBeVisible();
+  await firstPageBtn.click();
+
+  const pageView = page.getByTestId('page-view');
+  await expect(pageView).toBeVisible();
+
+  const switchPageMode = async (label) => {
+    if (isMobile) {
+      await pageView.getByTestId('page-mobile-actions-btn').click();
+      const menu = page.getByTestId('page-mobile-menu');
+      await expect(menu).toBeVisible();
+      await menu.getByRole('tab', { name: label, exact: true }).click();
+      return;
+    }
+    const tab = pageView.getByRole('tab', { name: label, exact: true }).first();
+    await scrollCenter(tab);
+    await tab.click();
+  };
+
+  await switchPageMode('Źródło');
+  const sourceTextarea = pageView.locator('textarea.page-source-editor');
+  await expect(sourceTextarea).toBeVisible();
+
+  const markerOutline = 'Zażółć gęślą jaźń — autozapis konspekt';
+  const markerReading = 'Druga linia ąćęłńóśźż — czytanie';
+  await sourceTextarea.fill(`- ${markerOutline}`);
+  // Switch directly to Outline WITHOUT clicking Save
+  await switchPageMode('Konspekt');
+  await expect(pageView).toContainText(markerOutline);
+
+  // Switch back to Source, append another line, switch directly to Reading WITHOUT clicking Save
+  await switchPageMode('Źródło');
+  await expect(sourceTextarea).toBeVisible();
+  await sourceTextarea.fill(`- ${markerOutline}\n- ${markerReading}`);
+  await switchPageMode('Czytanie');
+  await expect(page.getByTestId('page-reading-view')).toContainText(markerReading);
+
+  // B2: Open Settings -> Import / Export and verify no uncaught pageerror (`Unknown export format`)
+  const settingsDest = CORE_DESTINATIONS.find((d) => d.id === 'settings');
+  await navigateViaChrome(page, isMobile, settingsDest);
+  const settingsView = page.getByTestId('settings-view');
+
+  const ioNavBtn = settingsView.getByTestId('settings-nav-io');
+  await scrollCenter(ioNavBtn);
+  await ioNavBtn.click();
+  await expect(settingsView.getByTestId('settings-content-pane')).toBeVisible();
+  await page.waitForTimeout(400);
+
+  // M7: Switch to Light theme (Papier 2), open Editor settings, and verify .b-switch__track is visible
+  if (isMobile) {
+    await page.getByTestId('mobile-back-btn').click();
+  }
+  const appearanceNavBtn = settingsView.getByTestId('settings-nav-appearance');
+  await scrollCenter(appearanceNavBtn);
+  await appearanceNavBtn.click();
+  const lightThemeRadio = settingsView.getByRole('radio', { name: 'Jasny', exact: true });
+  await scrollCenter(lightThemeRadio);
+  await lightThemeRadio.click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+
+  if (isMobile) {
+    await page.getByTestId('mobile-back-btn').click();
+  }
+  const editorNavBtn = settingsView.getByTestId('settings-nav-editor');
+  await scrollCenter(editorNavBtn);
+  await editorNavBtn.click();
+
+  const tracks = settingsView.locator('.b-switch .b-switch__track');
+  await expect(tracks.first()).toBeVisible();
+  const trackMetrics = await tracks.first().evaluate((el) => {
+    const rect = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    return {
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+      bg: cs.backgroundColor,
+    };
+  });
+  expect(trackMetrics.width).toBeGreaterThanOrEqual(30);
+  expect(trackMetrics.height).toBeGreaterThanOrEqual(16);
+  expect(trackMetrics.bg).not.toBe('rgba(0, 0, 0, 0)');
+  expect(trackMetrics.bg).not.toBe('rgb(255, 255, 255)');
+
+  errors.assertClean();
+});
