@@ -1,5 +1,5 @@
 import { AlertCircle, CheckCircle2, KeyRound, Lock, Shield, ShieldOff, X } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Badge, Button, Chip, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { useAppStore } from '@/store/appStore';
@@ -20,30 +20,38 @@ export function AppLockModal() {
   const [currentSecret, setCurrentSecret] = useState('');
   const [newSecret, setNewSecret] = useState('');
   const [confirmSecret, setConfirmSecret] = useState('');
-  const [hint, setHint] = useState('');
-  const [idleMinutes, setIdleMinutes] = useState<number>(lockStatus.idleTimeoutMinutes ?? 0);
-  const [lockOnBackground, setLockOnBackground] = useState<boolean>(lockStatus.lockOnBackground);
+  const [hint, setHint] = useState(lockStatus.hint ?? '');
+  const [idleMinutes, setIdleMinutes] = useState<number>(
+    lockStatus.idleTimeoutMinutes ?? lockStatus.autoLockMinutes ?? 0,
+  );
+  const [lockOnBackground, setLockOnBackground] = useState<boolean>(
+    Boolean(lockStatus.lockOnBackground),
+  );
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const prevOpenRef = useRef(open);
+  const dirtyRef = useRef(false);
 
   useEffect(() => {
+    const wasOpen = prevOpenRef.current;
+    prevOpenRef.current = open;
     if (!open) return;
     void loadLockStatus();
-    setCurrentSecret('');
-    setNewSecret('');
-    setConfirmSecret('');
+    if (!wasOpen) {
+      dirtyRef.current = false;
+      setCurrentSecret('');
+      setNewSecret('');
+      setConfirmSecret('');
+      setError(null);
+    }
+  }, [open, loadLockStatus]);
+
+  useEffect(() => {
+    if (!open || dirtyRef.current) return;
     setHint(lockStatus.hint ?? '');
     setIdleMinutes(lockStatus.idleTimeoutMinutes ?? lockStatus.autoLockMinutes ?? 0);
     setLockOnBackground(Boolean(lockStatus.lockOnBackground));
-    setError(null);
-  }, [
-    open,
-    loadLockStatus,
-    lockStatus.hint,
-    lockStatus.idleTimeoutMinutes,
-    lockStatus.autoLockMinutes,
-    lockStatus.lockOnBackground,
-  ]);
+  }, [open, lockStatus.hint, lockStatus.idleTimeoutMinutes, lockStatus.autoLockMinutes, lockStatus.lockOnBackground]);
 
   const handleSave = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -77,6 +85,7 @@ export function AppLockModal() {
         setError(res.error ?? t('appLockTitle'));
         return;
       }
+      dirtyRef.current = false;
       setCurrentSecret('');
       setNewSecret('');
       setConfirmSecret('');
@@ -105,6 +114,7 @@ export function AppLockModal() {
         setError(res.error ?? t('appLockTitle'));
         return;
       }
+      dirtyRef.current = false;
       setCurrentSecret('');
       setNewSecret('');
       setConfirmSecret('');
@@ -183,6 +193,7 @@ export function AppLockModal() {
                 data-testid="applock-current-input"
                 value={currentSecret}
                 onChange={(e) => {
+                  dirtyRef.current = true;
                   setCurrentSecret(e.target.value);
                   if (error) setError(null);
                 }}
@@ -200,6 +211,7 @@ export function AppLockModal() {
                 data-testid="applock-new-input"
                 value={newSecret}
                 onChange={(e) => {
+                  dirtyRef.current = true;
                   setNewSecret(e.target.value);
                   if (error) setError(null);
                 }}
@@ -215,6 +227,7 @@ export function AppLockModal() {
                 data-testid="applock-confirm-input"
                 value={confirmSecret}
                 onChange={(e) => {
+                  dirtyRef.current = true;
                   setConfirmSecret(e.target.value);
                   if (error) setError(null);
                 }}
@@ -230,7 +243,10 @@ export function AppLockModal() {
               placeholder={t('appLockHintPlaceholder')}
               data-testid="applock-hint-input"
               value={hint}
-              onChange={(e) => setHint(e.target.value)}
+              onChange={(e) => {
+                dirtyRef.current = true;
+                setHint(e.target.value);
+              }}
             />
           </label>
 
@@ -241,7 +257,10 @@ export function AppLockModal() {
                 className="b-field"
                 data-testid="applock-idle-select"
                 value={String(idleMinutes)}
-                onChange={(e) => setIdleMinutes(Number(e.target.value))}
+                onChange={(e) => {
+                  dirtyRef.current = true;
+                  setIdleMinutes(Number(e.target.value));
+                }}
               >
                 {IDLE_TIMEOUT_OPTIONS.map((mins) => (
                   <option key={mins} value={String(mins)}>
@@ -256,7 +275,10 @@ export function AppLockModal() {
                 type="checkbox"
                 data-testid="applock-bg-toggle"
                 checked={lockOnBackground}
-                onChange={(e) => setLockOnBackground(e.target.checked)}
+                onChange={(e) => {
+                  dirtyRef.current = true;
+                  setLockOnBackground(e.target.checked);
+                }}
               />
               <span>{t('appLockBackgroundLabel')}</span>
             </label>

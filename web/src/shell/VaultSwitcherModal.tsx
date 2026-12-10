@@ -92,14 +92,19 @@ export function VaultSwitcherModal() {
   const [submitting, setSubmitting] = useState(false);
   const [confirmDeletePath, setConfirmDeletePath] = useState<string | null>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const prevOpenRef = useRef(open);
 
   useEffect(() => {
+    const wasOpen = prevOpenRef.current;
+    prevOpenRef.current = open;
     if (!open) return;
-    setNewName('');
-    setNewPath('');
-    setPathManuallyEdited(false);
-    setSubmitting(false);
-    setConfirmDeletePath(null);
+    if (!wasOpen) {
+      setNewName('');
+      setNewPath('');
+      setPathManuallyEdited(false);
+      setSubmitting(false);
+      setConfirmDeletePath(null);
+    }
     const rafId = requestAnimationFrame(() => nameInputRef.current?.focus());
     return () => cancelAnimationFrame(rafId);
   }, [open]);

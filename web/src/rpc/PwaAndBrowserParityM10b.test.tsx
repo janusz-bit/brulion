@@ -1,6 +1,6 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BrulionClient,
@@ -540,11 +540,15 @@ describe('Milestone 10B: PWA Assets, Runtime, Browser Feature Parity & UI', () =
       const { rerender } = render(<StatusBar />);
       expect(screen.getByTestId('statusbar-pwa-pill')).toHaveAttribute('data-state', 'cached');
 
-      __resetPwaRuntimeForTests({ cacheReady: true, offline: true, updateWaiting: false });
+      act(() => {
+        __resetPwaRuntimeForTests({ cacheReady: true, offline: true, updateWaiting: false });
+      });
       rerender(<StatusBar />);
       expect(screen.getByTestId('statusbar-pwa-pill')).toHaveAttribute('data-state', 'offline');
 
-      __resetPwaRuntimeForTests({ cacheReady: true, offline: true, updateWaiting: true });
+      act(() => {
+        __resetPwaRuntimeForTests({ cacheReady: true, offline: true, updateWaiting: true });
+      });
       rerender(<StatusBar />);
       expect(screen.getByTestId('statusbar-pwa-pill')).toHaveAttribute('data-state', 'update');
     } finally {
