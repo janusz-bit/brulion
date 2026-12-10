@@ -164,6 +164,12 @@ function normalizePriority(block: EditorBlock): TaskPriorityValue {
   return 'none';
 }
 
+const TOUCH_LONG_PRESS_MS = 500;
+
+function isTouchLikePointer(pointerType: string | undefined): boolean {
+  return pointerType === 'touch' || pointerType === 'pen';
+}
+
 interface DragState {
   sourceBlockId: string;
   dragIds: Set<string>;
@@ -329,7 +335,10 @@ export function BlockOutliner({
   const skipAppendBlurCommitRef = useRef(false);
   const ephemeralEmptyBlockIdRef = useRef<string | null>(null);
   const pointerBandAnchorRef = useRef<number | null>(null);
+  const pointerBandPointerIdRef = useRef<number | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
+  const bulletGestureCleanupRef = useRef<(() => void) | null>(null);
+  const suppressNextBulletClickRef = useRef<string | null>(null);
   const prevVimModeRef = useRef(vimMode);
 
   useAndroidBackHandler(appendDatePickerOpen, BACK_PRIORITY.EDITOR_MENU, () => {
@@ -378,7 +387,17 @@ export function BlockOutliner({
     setTaskDepsBlockId(null);
     setDateChipMenuState(null);
     ephemeralEmptyBlockIdRef.current = null;
+    pointerBandAnchorRef.current = null;
+    pointerBandPointerIdRef.current = null;
+    suppressNextBulletClickRef.current = null;
+    bulletGestureCleanupRef.current?.();
   }, [pageId]);
+
+  useEffect(() => {
+    return () => {
+      bulletGestureCleanupRef.current?.();
+    };
+  }, []);
 
   useEffect(() => {
     if (zoomBlockId && !blocks.some((b) => b.id === zoomBlockId)) {
@@ -514,9 +533,23 @@ export function BlockOutliner({
   const showBulkBar =
     !vimVisualRange && (selectedCount >= 2 || (mobileSelectionMode && selectedCount >= 1));
 
+  const clearPointerBand = useCallback(() => {
+    pointerBandAnchorRef.current = null;
+    pointerBandPointerIdRef.current = null;
+  }, []);
+
   const clearSelection = useCallback(() => {
+    clearPointerBand();
     setSelectionRange(null);
     setMobileSelectionMode(false);
+  }, [clearPointerBand]);
+
+  const handleZoomBlock = useCallback((blockId: string) => {
+    if (suppressNextBulletClickRef.current === blockId) {
+      suppressNextBulletClickRef.current = null;
+      return;
+    }
+    setZoomBlockId(blockId);
   }, []);
 
   const zoomRoot = useMemo(
@@ -908,6 +941,10 @@ export function BlockOutliner({
 
   const handleToggleSelectBlock = useCallback(
     (blockId: string, shiftKey: boolean) => {
+      if (suppressNextBulletClickRef.current === blockId) {
+        suppressNextBulletClickRef.current = null;
+        return;
+      }
       const visIdx = visibleEntries.findIndex((e) => e.block.id === blockId);
       if (visIdx < 0) return;
       setFocusedBlockId(null);
@@ -1043,39 +1080,65 @@ export function BlockOutliner({
     }
   };
 
-  // Pointer drag across row boundaries converts to block range selection
+  // Mouse drag across row boundaries converts to block range selection.
+  // Touch and pen drags belong to native scrolling; mobile block selection uses
+  // explicit selection mode or a deliberate long-press on a block bullet.
   const handleRowPointerDown = useCallback(
     (blockId: string, event: ReactPointerEvent<HTMLDivElement>) => {
+      if (isTouchLikePointer(event.pointerType)) {
+        clearPointerBand();
+        return;
+      }
       if (event.button !== 0) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest('button, input, textarea, a')) return;
       const visIdx = visibleEntries.findIndex((e) => e.block.id === blockId);
       if (visIdx >= 0) {
         pointerBandAnchorRef.current = visIdx;
+        pointerBandPointerIdRef.current = event.pointerId ?? null;
       }
     },
-    [visibleEntries],
+    [visibleEntries, clearPointerBand],
   );
 
   const handleRowPointerEnter = useCallback(
-    (blockId: string) => {
+    (blockId: string, event: ReactPointerEvent<HTMLDivElement>) => {
       if (pointerBandAnchorRef.current === null || dragState) return;
+      if (isTouchLikePointer(event.pointerType)) {
+        clearPointerBand();
+        return;
+      }
+      if (
+        pointerBandPointerIdRef.current !== null &&
+        event.pointerId !== undefined &&
+        event.pointerId !== pointerBandPointerIdRef.current
+      ) {
+        return;
+      }
+      if (event.pointerType === 'mouse' && (event.buttons & 1) === 0) {
+        clearPointerBand();
+        return;
+      }
       const visIdx = visibleEntries.findIndex((e) => e.block.id === blockId);
       if (visIdx >= 0 && visIdx !== pointerBandAnchorRef.current) {
+        window.getSelection?.()?.removeAllRanges?.();
         setFocusedBlockId(null);
         setSelectionRange({ anchor: pointerBandAnchorRef.current, focus: visIdx });
       }
     },
-    [visibleEntries, dragState],
+    [visibleEntries, dragState, clearPointerBand],
   );
 
   useEffect(() => {
-    const clearBand = () => {
-      pointerBandAnchorRef.current = null;
+    window.addEventListener('pointerup', clearPointerBand);
+    window.addEventListener('pointercancel', clearPointerBand);
+    window.addEventListener('blur', clearPointerBand);
+    return () => {
+      window.removeEventListener('pointerup', clearPointerBand);
+      window.removeEventListener('pointercancel', clearPointerBand);
+      window.removeEventListener('blur', clearPointerBand);
     };
-    window.addEventListener('pointerup', clearBand);
-    return () => window.removeEventListener('pointerup', clearBand);
-  }, []);
+  }, [clearPointerBand]);
 
   // ── Drag & Drop with depth-clamped drop line ───────────────────────────────
   const computeDropTarget = useCallback(
@@ -1153,9 +1216,12 @@ export function BlockOutliner({
   const handleBulletPointerDown = useCallback(
     (blockId: string, event: ReactPointerEvent<HTMLButtonElement>) => {
       if (event.button !== 0) return;
+      bulletGestureCleanupRef.current?.();
+      suppressNextBulletClickRef.current = null;
       const startX = event.clientX;
       const startY = event.clientY;
-      const isTouch = event.pointerType === 'touch';
+      const pointerId = event.pointerId;
+      const isTouch = isTouchLikePointer(event.pointerType);
 
       // Build dragged block set (either multi-selection if block is in it, or block + subtree)
       const inSelection = selectedBlockIds.has(blockId) && selectedBounds !== null;
@@ -1198,12 +1264,13 @@ export function BlockOutliner({
 
       if (isTouch) {
         longPressTimerRef.current = window.setTimeout(() => {
+          longPressTimerRef.current = null;
           lifted = true;
           setLiftedBlockId(blockId);
           if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
             navigator.vibrate(12);
           }
-        }, 350);
+        }, TOUCH_LONG_PRESS_MS);
       }
 
       const startDrag = (x: number, y: number) => {
@@ -1226,15 +1293,41 @@ export function BlockOutliner({
 
       let latestDrag: DragState | null = null;
 
+      const matchesPointer = (ev: PointerEvent) =>
+        pointerId === undefined || ev.pointerId === undefined || ev.pointerId === pointerId;
+
+      const cleanup = () => {
+        if (longPressTimerRef.current !== null) {
+          window.clearTimeout(longPressTimerRef.current);
+          longPressTimerRef.current = null;
+        }
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onCancel);
+        window.removeEventListener('blur', onBlur);
+        window.removeEventListener('scroll', onScroll, true);
+        window.removeEventListener('keydown', onEscape, true);
+        if (bulletGestureCleanupRef.current === cleanup) {
+          bulletGestureCleanupRef.current = null;
+        }
+        setLiftedBlockId(null);
+      };
+
+      const onScroll = () => {
+        if (isTouch && !lifted && !active) {
+          cleanup();
+        }
+      };
+
       const onMove = (moveEvent: PointerEvent) => {
+        if (!matchesPointer(moveEvent)) return;
         const dx = moveEvent.clientX - startX;
         const dy = moveEvent.clientY - startY;
         const dist = Math.hypot(dx, dy);
 
         if (isTouch && !lifted) {
-          if (dist > 8 && longPressTimerRef.current !== null) {
-            window.clearTimeout(longPressTimerRef.current);
-            longPressTimerRef.current = null;
+          if (dist > 8) {
+            cleanup();
           }
           return;
         }
@@ -1273,15 +1366,15 @@ export function BlockOutliner({
         }
       };
 
-      const cleanup = () => {
-        if (longPressTimerRef.current !== null) {
-          window.clearTimeout(longPressTimerRef.current);
-          longPressTimerRef.current = null;
-        }
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
-        window.removeEventListener('keydown', onEscape, true);
-        setLiftedBlockId(null);
+      const onCancel = (cancelEvent: PointerEvent) => {
+        if (!matchesPointer(cancelEvent)) return;
+        cleanup();
+        setDragState(null);
+      };
+
+      const onBlur = () => {
+        cleanup();
+        setDragState(null);
       };
 
       const onEscape = (keyEvent: globalThis.KeyboardEvent) => {
@@ -1293,10 +1386,17 @@ export function BlockOutliner({
         }
       };
 
-      const onUp = () => {
+      const onUp = (upEvent: PointerEvent) => {
+        if (!matchesPointer(upEvent)) return;
         cleanup();
         if (isTouch && lifted && !active) {
           // Released after long-press without travel -> enter mobile selection mode
+          suppressNextBulletClickRef.current = blockId;
+          window.setTimeout(() => {
+            if (suppressNextBulletClickRef.current === blockId) {
+              suppressNextBulletClickRef.current = null;
+            }
+          }, 0);
           const visIdx = visibleEntries.findIndex((e) => e.block.id === blockId);
           setMobileSelectionMode(true);
           if (visIdx >= 0) {
@@ -1305,6 +1405,12 @@ export function BlockOutliner({
           return;
         }
         if (active && latestDrag) {
+          suppressNextBulletClickRef.current = blockId;
+          window.setTimeout(() => {
+            if (suppressNextBulletClickRef.current === blockId) {
+              suppressNextBulletClickRef.current = null;
+            }
+          }, 0);
           const finalDrag = latestDrag;
           setDragState(null);
           if (!finalDrag.invalid) {
@@ -1334,8 +1440,12 @@ export function BlockOutliner({
         }
       };
 
+      bulletGestureCleanupRef.current = cleanup;
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onCancel);
+      window.addEventListener('blur', onBlur);
+      window.addEventListener('scroll', onScroll, { capture: true, passive: true });
       window.addEventListener('keydown', onEscape, true);
     },
     [
@@ -2190,7 +2300,7 @@ export function BlockOutliner({
               onToggleFold={handleToggleFold}
               onUndo={handleUndo}
               onRedo={handleRedo}
-              onZoomBlock={setZoomBlockId}
+              onZoomBlock={handleZoomBlock}
               onOpenLink={onOpenLink}
               onClickTag={onClickTag}
               onClickTick={onClickTick}
