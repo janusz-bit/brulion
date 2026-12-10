@@ -7,6 +7,15 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.44.1 — 10 grudnia 2026
+
+**Poprawki i edytor**
+- **Autozapis w trybie Źródło, tryb Czytania, bloki `query` i bogaty edytor** — dodano automatyczny zapis i flush przy przełączaniu trybu lub strony w Source (`Ctrl+S`); pełne renderowanie calloutów, tabel GFM, bloków kodu, `query`/`dataview`/`calc`/`mermaid`/`chart` i zadań wielostanowych w trybie Reading; ewaluacja wbudowanych bloków ```` ```query ```` w konspekcie; piętrowe granice w `\sum`, obliczenia śródliniowe `` `= expr` `` i Markdown w komórkach tabel; usunięcie duplikowania surowych emoji metadanych obok chipów zadań; ujednolicone liczniki słów w nagłówku i `StatusBar`; ochrona przed pustym tytułem oraz odrębny styl nierozwiązanych `[[wiki-linków]]`.
+- **Kompaktowy nagłówek strony, foldery, skróty i układ** — zastąpiono 7-wierszowy nagłówek strony na desktopie jednym zwartym paskiem, zwijanymi Właściwościami, pogrupowanym menu `⋯` i wyciszonym trybem Reading; dodano tworzenie folderów i przenoszenie stron (`folder.create` / `page.move`) z menu kontekstowego drzewa; przywrócono skróty `Ctrl+,`, `Ctrl+/`, `Ctrl+E`, `Ctrl+T` i fokus tytułu po `Ctrl+N`; usunięto przesunięcie ikon lewego paska przy najechaniu; naprawiono układ narzędzi i zoomu w *Szkic / Rysunek*; dodano przewijalny pasek kart ‹ ›; naprawiono wieloliniową edycję bloków na telefonie oraz dodano **Bazy** do mobilnej szuflady.
+
+**Przeglądarkowe WASM, trwałość i szlify**
+- **Trwałość ustawień, zmiana języka na żywo, korektor pisowni, reset notatnika i kopie WASM** — zapis motywu i języka interfejsu po przeładowaniu; natychmiastowe odświeżanie wszystkich zlokalizowanych widoków po zmianie języka (w tym niemieckie `Woche` i tag `#trainingsplan`); rozbudowane wbudowane słowniki EN/PL/DE z fleksją; pełny reset stanu po zmianie notatnika; natychmiastowe odświeżanie Kalendarza i alarmów; naprawiony *Widok na żywo* wtyczek WASM; dodane **Pobierz ZIP** i **Migawka przeglądarki (JSON)** w Ustawienia → Kopie; usunięty błąd otwierania Import / Eksport; deduplikacja i auto-ukrywanie toastów; aktualny zegar w `MemFs`; pomijanie `tasks: ignore` w licznikach zadań oraz poprawki przełączników, podświetleń/liczników Tagów, statusu PIN w Bezpieczeństwie, Inspektora, chipów wyszukiwania, pól modali, przełączników segmentowych, ucinania w Gym/Nawykach/Wszystkich stronach/Agentach/Kalendarzu oraz odmiany liczebników.
+
 ## 0.44.0 — 10 grudnia 2026
 
 **Nowe**

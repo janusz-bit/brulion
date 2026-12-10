@@ -7,6 +7,15 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.44.1 — December 10, 2026
+
+**Fixes & Editor**
+- **Source mode auto-save, Reading mode, embedded `query` blocks & rich editing** — added debounced auto-save and mode/page-switch flush in Source mode (`Ctrl+S`); rendered callouts, GFM tables, fenced code, `query`/`dataview`/`calc`/`mermaid`/`chart` blocks, and multi-state tasks cleanly in Reading mode; evaluated native ```` ```query ```` blocks in Outline mode; stacked display math limits (`\sum`), evaluated inline `` `= expr` `` calculations and Markdown inside table cells, stripped duplicate raw task metadata beside chips, unified Page/StatusBar word counts, rejected empty page titles, and styled unresolved `[[wiki-links]]` distinctly.
+- **Compact Desktop Page header, folders, shortcuts & layout** — replaced the 7-row Desktop Page header with a single compact toolbar, collapsible Properties, grouped `⋯` More menu, and calm Reading mode; added folder creation and page moving (`folder.create` / `page.move`) with PageTree context menus; restored `Ctrl+,`, `Ctrl+/`, `Ctrl+E`, `Ctrl+T`, and `Ctrl+N` title focus; eliminated Desktop Rail hover shift; fixed Sketch/Drawing toolbar & zoom layout; added scrollable TabStrip with ‹ › buttons; fixed multi-line phone block editing and added **Bases** to the phone drawer.
+
+**Browser WASM, Persistence & Polish**
+- **Settings persistence, live i18n, spellcheck, vault reset & WASM backups** — persisted theme and UI language across reloads; refreshed all localized backend slices on live language switch (including German `Woche` labels and `#trainingsplan` gym tag); expanded built-in EN/PL/DE spellcheck dictionaries with inflection support; reset vault state cleanly on notebook switch; refreshed Calendar & upcoming alarms immediately; fixed WASM Extensions Live View; exposed **Download ZIP** and **Browser snapshot (JSON)** Export/Import in Settings → Backups; fixed Import/Export default format crash; deduplicated auto-dismissing toasts; synced `MemFs` timestamps to the browser clock; excluded `tasks: ignore` from open-task counts; and fixed toggle switch tracks, Tags highlights/counts, Security PIN status, Inspector links, Search operator chips, modal inputs, segmented highlights, truncation/overlaps across Gym/Habits/All Pages/Agents/Calendar, and EN/PL/DE pluralization.
+
 ## 0.44.0 — December 10, 2026
 
 **New**
