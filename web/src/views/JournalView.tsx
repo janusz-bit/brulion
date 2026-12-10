@@ -13,7 +13,9 @@ import { useI18n } from '@/i18n/useI18n';
 import type { MarginTick, UiLanguage } from '@/rpc';
 import { BlockOutliner } from '@/shell/BlockOutliner';
 import { foldText } from '@/shell/fuzzy';
+import { markdownToPreviewText } from '@/shell/plainText';
 import { useAppStore } from '@/store/appStore';
+import { useJournalRichBlocks } from './journalRichBlocks';
 
 /** Plural category of `count` for the UI language (Polish has a separate "few" form). */
 function pluralSuffix(language: UiLanguage, count: number): 'One' | 'Few' | 'Many' {
@@ -95,6 +97,8 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
   const parseNaturalDate = useAppStore((s) => s.parseNaturalDate);
   const chatSidePaneOpen = useAppStore((s) => s.chatSidePaneOpen);
   const toggleChatSidePane = useAppStore((s) => s.toggleChatSidePane);
+  const fetchPageRichBlocks = useAppStore((s) => s.fetchPageRichBlocks);
+  const dayRichBlocks = useJournalRichBlocks(days, fetchPageRichBlocks);
 
   const [captureText, setCaptureText] = useState('');
   // On phone (compact), keep the Daily Brief collapsed by default so journal notes start above the fold (v0.38.3).
@@ -582,7 +586,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
                           data-testid={`journal-missed-item-${item.id}`}
                         >
                           <span className="jv-missed__time">{item.when}</span>
-                          <span className="jv-missed__item-title">{item.text}</span>
+                          <span className="jv-missed__item-title">{markdownToPreviewText(item.text)}</span>
                           <button
                             type="button"
                             className="b-btn b-btn--ghost b-btn--sm"
@@ -689,7 +693,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
                         >
                           <BrulionIcon name="alarm-clock" size={14} />
                           <span className="voice-meta">{nextAlarm.time}</span>
-                          <span>{nextAlarm.title}</span>
+                          <span>{markdownToPreviewText(nextAlarm.title)}</span>
                         </button>
                       ) : null}
 
@@ -805,7 +809,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
                                 {item.kind === 'reminder' || item.alarm ? (
                                   <Bell size={13} className="jv-plan__bell" aria-hidden="true" />
                                 ) : null}
-                                <span>{item.title}</span>
+                                <span>{markdownToPreviewText(item.title)}</span>
                               </button>
                             </li>
                           );
@@ -854,7 +858,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
                                 className="task-check-btn"
                                 role="checkbox"
                                 aria-checked={tk.done}
-                                aria-label={tk.text}
+                                aria-label={markdownToPreviewText(tk.text)}
                                 onClick={() => void toggleTask(tk.id)}
                               >
                                 <span
@@ -864,7 +868,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
                               <span
                                 className={`jv-tasks__text${tk.done ? ' jv-tasks__text--done' : ''}`}
                               >
-                                {tk.text}
+                                {markdownToPreviewText(tk.text)}
                               </span>
                               {tk.overdue && !tk.done ? (
                                 <span className="b-chip b-chip--overdue">{tk.due ?? '!'}</span>
@@ -902,6 +906,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
               pageId={day.pageId}
               pageTitle={day.heading}
               blocks={day.blocks}
+              richBlocks={dayRichBlocks[day.pageId] ?? null}
               onOpenLink={(title) => openLinkedTitle(title, day.heading, day.pageId)}
               onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
               onClickTick={handleTickClick}

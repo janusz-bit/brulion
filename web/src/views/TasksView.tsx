@@ -53,6 +53,9 @@ import {
   type TasksTimeGroup,
   type TasksTimeRange,
 } from '@/rpc';
+import { resolvePageByWikilink } from '@/shell/fuzzy';
+import { InlineMarkdown } from '@/shell/InlineMarkdown';
+import { markdownToPreviewText } from '@/shell/plainText';
 import { useAppStore } from '@/store/appStore';
 import { TasksQueryDialog } from './TasksQueryDialog';
 import { TasksTimeDialog } from './TasksTimeDialog';
@@ -153,6 +156,12 @@ export function TasksView() {
   const addTask = useAppStore((s) => s.addTask);
   const openPage = useAppStore((s) => s.openPage);
   const navigate = useAppStore((s) => s.navigate);
+  const tree = useAppStore((s) => s.tree);
+  const openTaskLink = (title: string) => {
+    const allPages = tree?.folders.flatMap((f) => f.pages) ?? [];
+    const target = resolvePageByWikilink(allPages, title);
+    if (target) void openPage(target.id);
+  };
   const caldavConfig = useAppStore((s) => s.caldavConfig);
   const caldavSyncing = useAppStore((s) => s.caldavSyncing);
   const loadCaldavConfig = useAppStore((s) => s.loadCaldavConfig);
@@ -1232,7 +1241,7 @@ export function TasksView() {
                                 role="checkbox"
                                 aria-checked={item.done}
                                 aria-haspopup="menu"
-                                aria-label={item.text}
+                                aria-label={markdownToPreviewText(item.text)}
                                 data-task-status={item.status ?? (item.done ? 'done' : 'todo')}
                                 onClick={(e) => {
                                   e.stopPropagation();
@@ -1266,7 +1275,11 @@ export function TasksView() {
                                 <div
                                   className={`task-row__text ${item.done ? 'task-row__text--done' : ''}`.trim()}
                                 >
-                                  {stripRenderedTags(item.text, item.tags)}
+                                  <InlineMarkdown
+                                    text={stripRenderedTags(item.text, item.tags)}
+                                    onOpenLink={openTaskLink}
+                                    onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
+                                  />
                                 </div>
 
                                 <div className="task-row__chips">
@@ -1423,7 +1436,7 @@ export function TasksView() {
             </div>
 
             <p className="task-detail-card__text" data-testid="task-detail-text">
-              {selectedTask.text}
+              {markdownToPreviewText(selectedTask.text)}
             </p>
 
             <div className="task-detail-card__meta">

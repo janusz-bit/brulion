@@ -103,6 +103,7 @@ export const pl = {
 
   // Page
   fromOrigin: 'Z {title}',
+  modeDocument: 'Dokument',
   modeOutline: 'Konspekt',
   modeSource: 'Źródło',
   modeReading: 'Czytanie',

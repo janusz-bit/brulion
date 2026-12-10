@@ -19,15 +19,39 @@ export function fuzzyScore(query: string, candidate: string): number {
   const idx = hay.indexOf(q);
   if (idx >= 0) return 65 - Math.min(20, idx);
 
-  // Ordered token / subsequence match
+  // Every query word is the start of a word of the candidate, in order ("nowa str" → "Nowa
+  // strona", "zm jez" → "Zmień język").
+  const queryWords = q.split(/\s+/).filter(Boolean);
+  const hayWords = hay.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  if (queryWords.length > 1) {
+    let wi = 0;
+    let all = true;
+    for (const word of queryWords) {
+      while (wi < hayWords.length && !hayWords[wi]!.startsWith(word)) wi += 1;
+      if (wi >= hayWords.length) {
+        all = false;
+        break;
+      }
+      wi += 1;
+    }
+    if (all) return 55;
+  }
+
+  // Ordered subsequence match, only when it stays compact: letters scattered over a long
+  // description ("zmien" in "zaległe, dziś i przypomnienia") are not a match.
   let pos = 0;
   let score = 0;
+  let first = -1;
   for (const ch of q) {
+    if (ch === ' ') continue;
     const found = hay.indexOf(ch, pos);
     if (found < 0) return 0;
+    if (first < 0) first = found;
     score += found === pos ? 4 : 2;
     pos = found + 1;
   }
+  const span = pos - Math.max(0, first);
+  if (span > q.length * 2 + 2) return 0;
   return Math.min(45, score);
 }
 

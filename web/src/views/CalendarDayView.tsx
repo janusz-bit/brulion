@@ -19,6 +19,7 @@ import {
 import { Badge, Button, Chip, EmptyState } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { ExternalCalendarEventDto } from '@/rpc';
+import { markdownToPreviewText } from '@/shell/plainText';
 import {
   formatDayHeading,
   getIsoWeekNumber,
@@ -300,7 +301,7 @@ export function CalendarDayView({
                       }}
                     >
                       <span className={entry.done ? 'task-row__text--done' : undefined}>
-                        {entry.title}
+                        {markdownToPreviewText(entry.title)}
                       </span>
                     </button>
                   </span>
@@ -488,7 +489,7 @@ export function CalendarDayView({
                         it.done ? 'task-row__text--done' : ''
                       }`.trim()}
                     >
-                      {it.title}
+                      {markdownToPreviewText(it.title)}
                     </span>
                   </div>
                   {(it.reminderTime ?? it.time) ? (

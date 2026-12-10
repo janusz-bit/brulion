@@ -200,6 +200,8 @@ function resolveCoverBackground(coverValue: string | undefined): string | null {
 }
 
 type PageEditorView = 'outline' | 'source' | 'reading';
+/** The mode switch: the two note modes (stored in the note) and the two views. */
+type PageModeChoice = 'document' | 'outline' | 'source' | 'reading';
 
 const SOURCE_AUTOSAVE_DEBOUNCE_MS = 450;
 
@@ -485,9 +487,9 @@ export function PageView({
   );
   const [readingSelection, setReadingSelection] = useState('');
   const [focusFirstBlockTick, setFocusFirstBlockTick] = useState(0);
-  const [editorView, setEditorView] = useState<PageEditorView>(
-    page?.mode === 'document' ? 'source' : 'outline',
-  );
+  // Both note modes edit through the block editor (document mode draws it as a document);
+  // Source and Reading are views the user switches to.
+  const [editorView, setEditorView] = useState<PageEditorView>('outline');
   const [savedFlag, setSavedFlag] = useState(false);
   const [titleFocusTick, setTitleFocusTick] = useState(0);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
@@ -1009,6 +1011,20 @@ export function PageView({
     </button>
   );
 
+  const noteModeView: PageModeChoice =
+    editorView === 'outline' ? (page.mode === 'document' ? 'document' : 'outline') : editorView;
+
+  const handleModeChoice = async (next: PageModeChoice) => {
+    if (next === 'document' || next === 'outline') {
+      await handleModeChange('outline');
+      if (page.mode !== next) {
+        void runEditorCommand(page.id, { type: 'setMode', mode: next });
+      }
+      return;
+    }
+    await handleModeChange(next);
+  };
+
   const handleModeChange = async (next: PageEditorView) => {
     if (next === editorView) return;
     const targetPageId = page.id;
@@ -1024,12 +1040,6 @@ export function PageView({
       }
     }
     setEditorView(next);
-    if (next === 'outline' || next === 'source') {
-      void runEditorCommand(targetPageId, {
-        type: 'setMode',
-        mode: next === 'outline' ? 'outline' : 'document',
-      });
-    }
   };
 
   // Ctrl+E / Ctrl+Shift+E: the named mode ↔ outline (leaving Source flushes its edits above).
@@ -1851,12 +1861,13 @@ export function PageView({
                         <div className="page-mobile-menu__mode">
                           <SegmentedControl
                             ariaLabel="Editor mode"
-                            value={editorView}
+                            value={noteModeView}
                             onChange={(nextMode) => {
-                              void handleModeChange(nextMode);
+                              void handleModeChoice(nextMode);
                               setMobileActionsOpen(false);
                             }}
                             options={[
+                              { value: 'document', label: t('modeDocument') },
                               { value: 'outline', label: t('modeOutline') },
                               { value: 'source', label: t('modeSource') },
                               { value: 'reading', label: t('modeReading') },
@@ -2402,9 +2413,10 @@ export function PageView({
                 <>
                   <SegmentedControl
                     ariaLabel="Editor mode"
-                    value={editorView}
-                    onChange={(nextMode) => void handleModeChange(nextMode)}
+                    value={noteModeView}
+                    onChange={(nextMode) => void handleModeChoice(nextMode)}
                     options={[
+                      { value: 'document', label: t('modeDocument') },
                       { value: 'outline', label: t('modeOutline') },
                       { value: 'source', label: t('modeSource') },
                       { value: 'reading', label: t('modeReading') },
@@ -3162,6 +3174,7 @@ export function PageView({
             pageId={page.id}
             pageTitle={page.title}
             blocks={page.blocks}
+            documentMode={page.mode === 'document'}
             enableCanvasSpacer
             focusFirstTrigger={focusFirstBlockTick}
             onOpenLink={openLinkedTitle}

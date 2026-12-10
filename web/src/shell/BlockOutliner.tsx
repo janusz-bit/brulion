@@ -218,6 +218,11 @@ export interface BlockOutlinerProps {
   footnotes?: Map<string, ParsedFootnoteItem>;
   refLinks?: Map<string, string>;
   onClickFootnote?: (id: string) => void;
+  /**
+   * The note is in document mode (docs/SYNTAX.md "Note mode"): paragraphs and headings without
+   * bullets, lists drawn as Markdown lists; clicking a block still edits its Markdown in place.
+   */
+  documentMode?: boolean;
 }
 
 export function BlockOutliner({
@@ -247,6 +252,7 @@ export function BlockOutliner({
   footnotes,
   refLinks,
   onClickFootnote,
+  documentMode = false,
 }: BlockOutlinerProps) {
   const { t } = useI18n();
   const viewport = useViewport();
@@ -2200,6 +2206,7 @@ export function BlockOutliner({
     <div
       className={[
         'block-outliner',
+        documentMode ? 'block-outliner--document' : '',
         dragState ? 'block-outliner--dragging' : '',
         selectionRange ? 'block-outliner--selecting' : '',
         mobileSelectionMode ? 'block-outliner--selection-mode' : '',
@@ -2276,6 +2283,7 @@ export function BlockOutliner({
               key={block.id}
               block={block}
               displayIndent={displayIndent}
+              documentMode={documentMode}
               editable
               activePageId={pageId}
               isFocused={focusedBlockId === block.id}
@@ -2442,7 +2450,7 @@ export function BlockOutliner({
                 >
                   <span className="task-box" />
                 </button>
-              ) : (
+              ) : documentMode ? null : (
                 <span className="block-bullet-btn block-bullet-btn--ghost" aria-hidden="true">
                   <span className="block-bullet block-bullet--ghost" />
                 </span>

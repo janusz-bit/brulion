@@ -1997,3 +1997,58 @@
   border-bottom-color: var(--brulion-link);
   opacity: 1;
 }
+
+/* ------------------------------------------------------------------------------------------ */
+/* Document mode (docs/SYNTAX.md "Note mode"): the note reads as a formatted document —        */
+/* paragraphs and headings without bullets, lists as Markdown lists; a click edits a block.    */
+/* ------------------------------------------------------------------------------------------ */
+
+.block-outliner--document .block-body {
+  padding-left: 6px;
+}
+
+.block-outliner--document .block-body--indented {
+  margin-left: calc(var(--indent, 0) * 22px);
+}
+
+.block-outliner--document .block-body--indented::before,
+:root[data-outline-style='lines'] .block-outliner--document .block-body--indented {
+  content: none;
+  border-left: 0;
+  padding-left: 6px;
+}
+
+/* Paragraphs keep the space of a document between them; list items stay tight. */
+.block-outliner--document .block-row--doc-paragraph,
+.block-outliner--document .block-row--doc-quote,
+.block-outliner--document .block-row--doc-callout,
+.block-outliner--document .block-row--doc-code,
+.block-outliner--document .block-row--doc-table {
+  margin-block: 6px;
+}
+
+.block-outliner--document .block-row--doc-heading {
+  margin-top: 14px;
+}
+
+.block-outliner--document .block-row--doc-listItem .block-body {
+  padding-left: 18px;
+}
+
+.block-doc-marker {
+  flex-shrink: 0;
+  min-width: 14px;
+  margin-left: -14px;
+  padding-top: 1px;
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-reading);
+  line-height: inherit;
+  text-align: right;
+  user-select: none;
+}
+
+.block-doc-marker--ordered {
+  min-width: 22px;
+  margin-left: -22px;
+  font-variant-numeric: tabular-nums;
+}

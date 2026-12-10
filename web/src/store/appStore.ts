@@ -550,6 +550,8 @@ export interface AppState {
     origin?: { title: string; target: NavigateTarget; fromLink?: boolean },
   ) => Promise<void>;
   loadPageRichBlocks: (pageId: string) => Promise<void>;
+  /** Rich blocks (calc results, tables, embeds…) of any page, without touching the active page. */
+  fetchPageRichBlocks: (pageId: string) => Promise<PageRichBlocksResult | null>;
   createPage: (title?: string, folderId?: string) => Promise<PageDetail | null>;
   createFolder: (name: string, parentFolderId?: string) => Promise<FolderCreateResult | null>;
   renamePage: (pageId: string, title: string) => Promise<void>;
@@ -2521,6 +2523,16 @@ export const useAppStore = create<AppState>((set, get) => ({
       },
       { arrivedFromPage },
     );
+  },
+
+  fetchPageRichBlocks: async (pageId) => {
+    const { client } = get();
+    if (!client) return null;
+    try {
+      return await client.call('page.richBlocks', { pageId });
+    } catch {
+      return null;
+    }
   },
 
   loadPageRichBlocks: async (pageId) => {

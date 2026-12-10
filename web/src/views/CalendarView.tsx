@@ -27,6 +27,7 @@ import {
   type CalendarViewMode,
   type ExternalCalendarEventDto,
 } from '@/rpc';
+import { markdownToPreviewText } from '@/shell/plainText';
 import { useAppStore } from '@/store/appStore';
 import { CalendarAddDialog, type CalendarAddInitial } from './CalendarAddDialog';
 import { CalendarDayView } from './CalendarDayView';
@@ -718,7 +719,7 @@ export function CalendarView() {
                                 {pill.reminderBadge}
                               </span>
                             ) : null}
-                            {pill.title}
+                            {markdownToPreviewText(pill.title)}
                           </span>
                         </span>
                       ))}
@@ -765,7 +766,7 @@ export function CalendarView() {
                       <span className="calendar-day-view__row-lead">
                         {renderEntryLeadingIcon(entry)}
                         <span className={entry.done ? 'task-row__text--done' : undefined}>
-                          {entry.title}
+                          {markdownToPreviewText(entry.title)}
                         </span>
                       </span>
                       <span className="calendar-entry__badges">

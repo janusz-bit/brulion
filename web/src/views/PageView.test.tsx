@@ -227,3 +227,53 @@ describe('PageView Source mode auto-save and flush regression tests (B1)', () =>
     expect(vi.isFakeTimers()).toBe(false);
   });
 });
+
+describe('PageView note mode: Document (restored from the pre-Rust app)', () => {
+  it('opens a document-mode page as a document: no bullets, Document selected', async () => {
+    const { pageView } = await openPageInApp('page-books');
+    const documentTab = within(pageView).getByRole('tab', { name: 'Document' });
+    expect(documentTab).toHaveAttribute('aria-selected', 'true');
+    expect(pageView.querySelector('.block-outliner--document')).not.toBeNull();
+    expect(pageView.querySelector('.block-bullet-btn')).toBeNull();
+  });
+
+  it('switches a document to an outline and back, storing the mode in the note', async () => {
+    const { client, pageView } = await openPageInApp('page-books');
+    const call = vi.spyOn(client, 'call');
+
+    fireEvent.click(within(pageView).getByRole('tab', { name: 'Outline' }));
+    await waitFor(() => {
+      expect(call).toHaveBeenCalledWith(
+        'editor.command',
+        expect.objectContaining({ command: { type: 'setMode', mode: 'outline' } }),
+      );
+    });
+    await waitFor(() => {
+      expect(pageView.querySelector('.block-outliner--document')).toBeNull();
+    });
+
+    fireEvent.click(within(pageView).getByRole('tab', { name: 'Document' }));
+    await waitFor(() => {
+      expect(call).toHaveBeenCalledWith(
+        'editor.command',
+        expect.objectContaining({ command: { type: 'setMode', mode: 'document' } }),
+      );
+    });
+  });
+
+  it('Source and Reading are views and do not change the note mode', async () => {
+    const { client, pageView } = await openPageInApp('page-books');
+    const call = vi.spyOn(client, 'call');
+    fireEvent.click(within(pageView).getByRole('tab', { name: 'Source' }));
+    await within(pageView).findByLabelText('Page Markdown source');
+    fireEvent.click(within(pageView).getByRole('tab', { name: 'Reading' }));
+    await within(pageView).findByTestId('page-reading-view');
+    expect(
+      call.mock.calls.some(
+        ([method, params]) =>
+          method === 'editor.command' &&
+          (params as { command?: { type?: string } }).command?.type === 'setMode',
+      ),
+    ).toBe(false);
+  });
+});

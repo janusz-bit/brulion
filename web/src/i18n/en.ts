@@ -98,6 +98,7 @@ export const en: TranslationDict = {
   collapseBlock: 'Collapse',
 
   fromOrigin: 'From {title}',
+  modeDocument: 'Document',
   modeOutline: 'Outline',
   modeSource: 'Source',
   modeReading: 'Reading',

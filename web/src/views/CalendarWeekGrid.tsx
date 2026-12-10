@@ -20,6 +20,7 @@ import {
 import { Badge } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { ExternalCalendarEventDto } from '@/rpc';
+import { markdownToPreviewText } from '@/shell/plainText';
 import {
   formatDayHeading,
   getIsoWeekNumber,
@@ -427,7 +428,7 @@ export function CalendarWeekGrid({
                                 it.done ? 'task-row__text--done' : ''
                               }`.trim()}
                             >
-                              {it.title}
+                              {markdownToPreviewText(it.title)}
                             </span>
                           </button>
                         );
@@ -631,7 +632,7 @@ export function CalendarWeekGrid({
                                 it.done ? 'task-row__text--done' : ''
                               }`.trim()}
                             >
-                              {it.title}
+                              {markdownToPreviewText(it.title)}
                             </span>
                           </div>
                           {heightPxApprox >= 34 && (it.reminderTime ?? it.time) ? (
