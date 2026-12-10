@@ -30,6 +30,7 @@ const SHORTCUT_CATEGORIES: ShortcutCategory[] = [
       { id: 'inspector', commandId: 'shell.toggleInspector', keys: ['Ctrl', '\\'], labelKey: 'shortcutInspector' },
       { id: 'focus', commandId: 'shell.focusMode', keys: ['F8'], labelKey: 'shortcutFocus' },
       { id: 'new-page', commandId: 'page.new', keys: ['Ctrl', 'N'], labelKey: 'shortcutNewPage' },
+      { id: 'new-tab', commandId: 'new-tab', keys: ['Ctrl', 'T'], labelKey: 'shortcutNewTab' },
       { id: 'journal', commandId: 'nav.journal', keys: ['Ctrl', 'J'], labelKey: 'shortcutJournal' },
       { id: 'settings', commandId: 'go-settings', keys: ['Ctrl', ','], labelKey: 'navSettings' },
       { id: 'source-mode', keys: ['Ctrl', 'E'], labelKey: 'editorSetSourceMode' },

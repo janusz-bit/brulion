@@ -44,6 +44,7 @@ import { QuickSwitcher } from './QuickSwitcher';
 import { Rail } from './Rail';
 import { StatusBar } from './StatusBar';
 import { TabStrip } from './TabStrip';
+import { FolderActionModal } from './FolderActionModal';
 import { TemplatePickerModal } from './TemplatePickerModal';
 import { handleIncomingIpcUiRequest } from './ipcDomBridge';
 import { QuickCaptureModal } from './QuickCaptureWindow';
@@ -589,8 +590,8 @@ export function AppShell() {
       }
       if (mod && !event.altKey && !event.shiftKey && lower === 't') {
         event.preventDefault();
-        // New tab: the list of all pages, to pick what the tab shows.
-        void navigate({ destination: 'allPages' }, { openTab: true });
+        // New tab: the catalog's `new-tab` command (the list of all pages in a fresh tab).
+        void runCommand('new-tab');
         return;
       }
       if (mod && lower === 'j') {
@@ -992,6 +993,7 @@ export function AppShell() {
       {renderLazyModal(shortcutsOpen, <ShortcutsModal />)}
       {renderLazyModal(maintenanceModalOpen, <VaultMaintenanceModal />)}
       <TemplatePickerModal />
+      <FolderActionModal />
       {renderLazyModal(appLockModalOpen, <AppLockModal />)}
       {renderLazyModal(themePagesModalOpen, <ThemePagesModal />)}
       {renderLazyModal(drawingBoardOpen, <DrawingBoardModal />)}
