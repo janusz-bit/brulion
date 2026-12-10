@@ -3707,6 +3707,10 @@ export type ShellEvent =
       monoFont?: string;
     }
   | {
+      type: 'settings.changed';
+      settings: AppSettingsSnapshot;
+    }
+  | {
       type: 'sync.status';
       status: SyncStatus;
     }
