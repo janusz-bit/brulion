@@ -63,6 +63,9 @@ export function FolderActionModal() {
   const initialParentId =
     folderModal?.mode === 'create-folder' ? folderModal.parentFolderId : undefined;
 
+  const isRootFolderId = (id: string | null | undefined): boolean =>
+    !id || id === ROOT_FOLDER_ID || id === 'pages' || id === 'root';
+
   // Top level first, then every folder a page can live in (journals and templates are managed
   // by their own features).
   const folderChoices = useMemo<FolderChoice[]>(() => {
@@ -70,7 +73,7 @@ export function FolderActionModal() {
       (f) => f.systemKind !== 'journals' && f.systemKind !== 'templates',
     );
     const choices: FolderChoice[] = folders
-      .filter((f) => f.id !== ROOT_FOLDER_ID)
+      .filter((f) => !isRootFolderId(f.id))
       .map((f) => ({ id: f.id, label: f.name }));
     return [{ id: ROOT_FOLDER_ID, label: t('folderModalRoot') }, ...choices];
   }, [tree, t]);
@@ -79,10 +82,18 @@ export function FolderActionModal() {
     if (!movePageId) return null;
     for (const folder of tree?.folders ?? []) {
       const found = folder.pages.find((p) => p.id === movePageId);
-      if (found) return { title: found.title, folderId: found.folderId };
+      if (found) {
+        return {
+          title: found.title,
+          folderId: isRootFolderId(found.folderId) ? ROOT_FOLDER_ID : found.folderId,
+        };
+      }
     }
     if (activePage && activePage.id === movePageId) {
-      return { title: activePage.title, folderId: activePage.folderId };
+      return {
+        title: activePage.title,
+        folderId: isRootFolderId(activePage.folderId) ? ROOT_FOLDER_ID : activePage.folderId,
+      };
     }
     return null;
   }, [movePageId, tree, activePage]);
