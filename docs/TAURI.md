@@ -262,7 +262,10 @@ and the `brulion-android` plugin).
 ## Typed RPC Methods (`invoke('rpc', { method, params })`)
 
 All 164 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
-`brulion-wasm`:
+`brulion-wasm`. Every text position exchanged over this JSON-RPC contract (offsets, cursors,
+columns, and ranges) is measured in **UTF-16 code units** (JavaScript string indices) of the string
+the web frontend holds; `brulion-app-shell` converts to and from internal UTF-8 byte offsets at the
+RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 
 | Method | Purpose |
 |---|---|

@@ -1,6 +1,13 @@
 //! Typed JSON-RPC request/response payloads and `ShellEvent` notifications matching
 //! `web/src/rpc/protocol.ts` byte-for-byte in JSON (`camelCase` fields, exact enum tags)
 //! across all 166 RPC methods.
+//!
+//! **Text positions:** every character offset, cursor, column, or span exchanged over JSON-RPC
+//! (`SplitBlock::offset`, `EditorInputRuleParams`/`EditorInputRuleResult`, `SpellMarkDto`,
+//! `InlineEncryptedSpanDto`, `EncryptionEncryptInlineParams`, `TemplatesInsertResult::cursor_offset`,
+//! and `VimFeedParams`/`VimFeedResult`/`VimPositionDto`) is measured in **UTF-16 code units** of
+//! the string held by the web frontend and converted to/from internal UTF-8 byte offsets at the
+//! RPC boundary (`crate::utf16`).
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -1223,6 +1230,7 @@ pub enum EditorCommand {
     #[serde(rename_all = "camelCase")]
     SplitBlock {
         block_id: String,
+        /// Split position in UTF-16 code units relative to the block's display text (after any task marker).
         offset: usize,
     },
     #[serde(rename_all = "camelCase")]

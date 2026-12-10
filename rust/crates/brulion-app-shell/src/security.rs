@@ -30,6 +30,7 @@ use crate::protocol::{
     InlineEncryptedSpanDto, LockActivityEvent, LockConfigureParams, LockStatus, LockUnlockResult,
     RpcError, UiLanguage,
 };
+use crate::utf16::byte_to_utf16_offset;
 
 const APPLOCK_SCHEMA_VERSION: u32 = 1;
 const MAX_APPLOCK_FILE_READ: u64 = 64 * 1024;
@@ -649,8 +650,8 @@ impl SecurityState {
 
             out.push(InlineEncryptedSpanDto {
                 index,
-                start: span.from,
-                end: span.to,
+                start: byte_to_utf16_offset(content, span.from),
+                end: byte_to_utf16_offset(content, span.to),
                 hint: span.hint,
                 version: encrypted_version_label(span.version).to_string(),
                 hidden: span.hidden,

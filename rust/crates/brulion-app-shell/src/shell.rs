@@ -148,6 +148,7 @@ use crate::theme::{
     build_theme_response, compute_css_variables_full, normalize_dark_surface,
     normalize_light_surface, theme_changed_event,
 };
+use crate::utf16::utf16_to_byte_offset;
 use crate::vault_ops::{
     ViewContext, build_backlinks, build_locked_encrypted_page_detail, build_page_detail,
     build_tree, build_unlocked_encrypted_page_detail, delete_property_in_content,
@@ -5988,7 +5989,9 @@ impl AppShell {
 
         let updated = match (params.start, params.end) {
             (Some(start), Some(end)) if start <= end => {
-                fragments::replace_range(&content, start, end, &fragment)
+                let start_byte = utf16_to_byte_offset(&content, start);
+                let end_byte = utf16_to_byte_offset(&content, end);
+                fragments::replace_range(&content, start_byte, end_byte, &fragment)
             }
             _ => {
                 if content.is_empty() {

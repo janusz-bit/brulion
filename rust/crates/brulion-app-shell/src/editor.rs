@@ -20,6 +20,7 @@ use crate::protocol::{
     EditorBlock, EditorCommand, MarginTick, MarginTickKind, MoveDirection, NoteMode,
     OutlineHeading, RpcError, UiLanguage,
 };
+use crate::utf16::utf16_to_byte_offset;
 
 /// Maximum undo deltas retained per open page editor session.
 const MAX_UNDO_HISTORY: usize = 200;
@@ -230,9 +231,13 @@ impl PageEditorSession {
                 let before = self.doc.version();
                 let uid = self.doc.at(idx).uid;
                 let is_collapsed = self.collapsed.contains(&uid);
-                let prefix_len =
-                    match_task_marker(&self.doc.at(idx).body, 0).map_or(0, |m| m.content_start);
-                let doc_cursor = prefix_len.saturating_add(*offset);
+                let doc_cursor = {
+                    let body = &self.doc.at(idx).body;
+                    let prefix_len = match_task_marker(body, 0).map_or(0, |m| m.content_start);
+                    let display_text = &body[prefix_len..];
+                    let byte_offset = utf16_to_byte_offset(display_text, *offset);
+                    prefix_len.saturating_add(byte_offset)
+                };
                 self.doc.split(idx, doc_cursor, is_collapsed);
                 let changed = self.record_delta(&before);
                 Ok(self.finish_outcome(changed))

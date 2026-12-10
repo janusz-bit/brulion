@@ -29,6 +29,7 @@ use crate::protocol::{
     SpellSetConfigParams, UiLanguage, WritingDiffChangeDto, WritingDiffParams, WritingDiffResult,
     WritingPresetDto, WritingPresetsResult,
 };
+use crate::utf16::{byte_to_utf16_offset, utf16_to_byte_offset};
 
 const DICTIONARY_REL_PATH: &str = ".brulion/dictionary.txt";
 
@@ -1865,19 +1866,23 @@ impl SpellState {
         checker.set_ignored_words(&ignored_refs);
 
         let mut marks = Vec::new();
-        for line_offset_and_str in line_spans(&params.text) {
-            let (line_start, line_str) = line_offset_and_str;
+        let mut line_utf16_start = 0usize;
+        for (line_start, line_str) in line_spans(&params.text) {
             for span in find_words(line_str, true) {
                 let word = &line_str[span.from..span.to];
                 if !checker.is_correct(word) {
                     let suggestions = checker.suggestions(word, 5);
                     marks.push(SpellMarkDto {
-                        from: line_start + span.from,
-                        to: line_start + span.to,
+                        from: line_utf16_start + byte_to_utf16_offset(line_str, span.from),
+                        to: line_utf16_start + byte_to_utf16_offset(line_str, span.to),
                         word: word.to_string(),
                         suggestions,
                     });
                 }
+            }
+            line_utf16_start += byte_to_utf16_offset(line_str, line_str.len());
+            if line_start + line_str.len() < params.text.len() {
+                line_utf16_start += 1;
             }
         }
 
@@ -1953,19 +1958,14 @@ fn default_input_rules() -> Vec<InputRule> {
     ]
 }
 
-/// Evaluates built-in smart input rules at `cursor` (byte offset), skipping code spans, math
-/// formulas, URLs, and frontmatter via `brulion-app-editor::inputrules`.
+/// Evaluates built-in smart input rules at `cursor` (UTF-16 code-unit offset), skipping code
+/// spans, math formulas, URLs, and frontmatter via `brulion-app-editor::inputrules`.
+///
+/// Returned `from`/`to` offsets are in UTF-16 code units of `params.text`.
 pub fn evaluate_input_rule(params: &EditorInputRuleParams) -> EditorInputRuleResult {
-    let cursor = params.cursor.min(params.text.len());
-    if !params.text.is_char_boundary(cursor) {
-        return EditorInputRuleResult {
-            matched: false,
-            from: 0,
-            to: 0,
-            replace: String::new(),
-        };
-    }
-    if params.source_mode.unwrap_or(false) && source_input_rule_protected(&params.text, cursor) {
+    let cursor_byte = utf16_to_byte_offset(&params.text, params.cursor);
+    if params.source_mode.unwrap_or(false) && source_input_rule_protected(&params.text, cursor_byte)
+    {
         return EditorInputRuleResult {
             matched: false,
             from: 0,
@@ -1974,12 +1974,19 @@ pub fn evaluate_input_rule(params: &EditorInputRuleParams) -> EditorInputRuleRes
         };
     }
     let rules = default_input_rules();
-    let typed = params.typed.unwrap_or(1);
-    if let Some(hit) = input_rule_hit(&params.text, cursor, typed, &rules) {
+    let typed_utf16 = params.typed.unwrap_or(1);
+    let cursor_utf16 = byte_to_utf16_offset(&params.text, cursor_byte);
+    let typed_bytes = if typed_utf16 == 0 || cursor_utf16 < typed_utf16 {
+        0
+    } else {
+        let start_byte = utf16_to_byte_offset(&params.text, cursor_utf16 - typed_utf16);
+        cursor_byte.saturating_sub(start_byte)
+    };
+    if let Some(hit) = input_rule_hit(&params.text, cursor_byte, typed_bytes, &rules) {
         EditorInputRuleResult {
             matched: true,
-            from: hit.from,
-            to: hit.to,
+            from: byte_to_utf16_offset(&params.text, hit.from),
+            to: byte_to_utf16_offset(&params.text, hit.to),
             replace: hit.replace,
         }
     } else {

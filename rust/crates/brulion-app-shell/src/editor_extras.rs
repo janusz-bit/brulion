@@ -45,6 +45,7 @@ use crate::protocol::{
     VimFeedParams, VimFeedResult, VimPositionDto, VimResetParams, VimResetResult,
 };
 use crate::theme::theme_layer_css_variables;
+use crate::utf16::{byte_to_utf16_offset, utf16_to_byte_offset};
 use crate::vault_ops::sync_vault_events;
 
 const DEFAULT_DRAWING_WIDTH: f64 = 960.0;
@@ -482,26 +483,6 @@ fn dom_key_to_vim_key(raw: &str, ctrl: bool, alt: bool, shift: bool) -> Key {
     }
 
     Key::from_text(raw)
-}
-
-fn utf16_to_byte_offset(line: &str, utf16_col: usize) -> usize {
-    let mut seen = 0usize;
-    for (byte_idx, ch) in line.char_indices() {
-        if seen >= utf16_col {
-            return byte_idx;
-        }
-        seen += ch.len_utf16();
-    }
-    line.len()
-}
-
-fn byte_to_utf16_offset(line: &str, byte_col: usize) -> usize {
-    let clamped = byte_col.min(line.len());
-    let mut boundary = clamped;
-    while boundary > 0 && !line.is_char_boundary(boundary) {
-        boundary -= 1;
-    }
-    line[..boundary].chars().map(char::len_utf16).sum()
 }
 
 // ---- Note Comments (`comments.list`, `comments.add`, `comments.resolve`, `comments.delete`) -----
