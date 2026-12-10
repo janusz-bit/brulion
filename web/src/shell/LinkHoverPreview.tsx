@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BrulionIcon } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { PageDetail } from '@/rpc';
+import type { PageDetail, TreeListResult } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { resolvePageByWikilink } from './fuzzy';
 
@@ -42,21 +42,52 @@ function extractPreviewLines(page: PageDetail): string[] {
     .slice(0, 3);
 }
 
+/** A file target that is not a note (`[[scan.pdf]]`, `[[photo.png]]`): never in the page tree. */
+const NON_NOTE_FILE_RE = /\.(?!md$)[a-z][a-z0-9]{1,4}$/i;
+
+/**
+ * Whether a `[[wiki-link]]` target points at a page that does not exist in the notebook yet.
+ * Matching is case- and diacritic-insensitive over page titles, ids and path stems (journal days
+ * included), after dropping the `|alias`, `#heading` and `^block` parts. Unknown while the tree is
+ * not loaded, so nothing is flagged then; same-page links (`[[#Heading]]`) and attachment targets
+ * are never flagged.
+ */
+export function isUnresolvedWikiTarget(tree: TreeListResult | null, rawTarget: string): boolean {
+  if (!tree) return false;
+  const withoutAlias = rawTarget.split('|')[0] ?? rawTarget;
+  const pagePart = ((withoutAlias.split('#')[0] ?? '').split('^')[0] ?? '').replace(/\\$/, '').trim();
+  if (!pagePart || NON_NOTE_FILE_RE.test(pagePart)) return false;
+  const pages = tree.folders.flatMap((folder) => folder.pages);
+  return resolvePageByWikilink(pages, pagePart) === undefined;
+}
+
 export interface LinkHoverPreviewProps {
   target: string;
   label: string;
   onOpenLink?: (title: string) => void;
+  /** Overrides the lookup in the page tree (a caller that already knows). */
+  isUnresolved?: boolean;
 }
 
 /**
  * Renders a clickable `[[Page]]` wiki-link button with a delayed (~250ms) hover preview popover
  * backed by an in-memory cache and `page.read` / `page.backlinks` RPC calls.
  */
-export function LinkHoverPreview({ target, label, onOpenLink }: LinkHoverPreviewProps) {
+export function LinkHoverPreview({
+  target,
+  label,
+  onOpenLink,
+  isUnresolved,
+}: LinkHoverPreviewProps) {
   const { t } = useI18n();
   const client = useAppStore((s) => s.client);
   const tree = useAppStore((s) => s.tree);
   const vaultPath = useAppStore((s) => s.vaultPath);
+
+  const unresolved = useMemo(
+    () => isUnresolved ?? isUnresolvedWikiTarget(tree, target),
+    [isUnresolved, tree, target],
+  );
 
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -196,7 +227,8 @@ export function LinkHoverPreview({ target, label, onOpenLink }: LinkHoverPreview
     >
       <button
         type="button"
-        className="inline-link"
+        className={unresolved ? 'inline-link wiki-link wiki-link--unresolved' : 'inline-link wiki-link'}
+        data-unresolved={unresolved ? 'true' : undefined}
         onClick={(e) => {
           e.stopPropagation();
           closeImmediately();

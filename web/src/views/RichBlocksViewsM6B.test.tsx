@@ -289,6 +289,7 @@ describe('Milestone 6B — Rich Inline Blocks, Tables, Bases, Properties, Media,
     });
     const pageView = await screen.findByTestId('page-view');
 
+    fireEvent.click(within(pageView).getByTestId('page-properties-toggle'));
     // Properties / Frontmatter segmented toggle
     expect(within(pageView).getByTestId('properties-frontmatter-toggle')).toBeInTheDocument();
     fireEvent.click(within(pageView).getByTestId('properties-view-tab-frontmatter'));
@@ -301,6 +302,7 @@ describe('Milestone 6B — Rich Inline Blocks, Tables, Bases, Properties, Media,
     });
 
     // Cover picker -> Vault images tab
+    fireEvent.click(screen.getByTestId('page-desktop-more-btn'));
     fireEvent.click(within(pageView).getByTestId('page-icon-cover-btn'));
     const popover = await within(pageView).findByTestId('page-icon-cover-popover');
     fireEvent.click(within(popover).getByTestId('page-cover-tab-vault'));

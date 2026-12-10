@@ -1967,3 +1967,23 @@
   font-size: 0.7em;
   line-height: 1.15;
 }
+
+/* ── Wiki-links to pages that do not exist yet ────────────────────────────── */
+
+.inline-link.wiki-link--unresolved {
+  color: var(--brulion-link-missing, var(--brulion-fg-muted));
+  text-decoration: none;
+  border-bottom: 1px dashed var(--brulion-border-strong, var(--brulion-border));
+  opacity: 0.85;
+  transition:
+    color var(--brulion-duration-instant),
+    border-color var(--brulion-duration-instant),
+    opacity var(--brulion-duration-instant);
+}
+
+.inline-link.wiki-link--unresolved:hover,
+.inline-link.wiki-link--unresolved:focus-visible {
+  color: var(--brulion-fg);
+  border-bottom-color: var(--brulion-link);
+  opacity: 1;
+}

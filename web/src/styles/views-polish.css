@@ -3151,6 +3151,8 @@
   .shell-inspector,
   .shell-statusbar,
   .page-toolbar,
+  .page-title-row__actions,
+  .page-meta-bar,
   .mobile-pill-nav {
     display: none !important;
   }
@@ -4169,4 +4171,161 @@
 .search-op-chip:focus-visible {
   outline: 2px solid var(--brulion-focus-ring);
   outline-offset: 2px;
+}
+
+/* ── Desktop page header: one toolbar row, one metadata row, grouped "more" menu ── */
+
+.page-title-row__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.page-toolbar--compact {
+  justify-content: space-between;
+  gap: var(--brulion-space-3);
+  min-height: 44px;
+  margin-top: var(--brulion-space-1);
+}
+
+.page-toolbar__main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--brulion-space-1);
+  min-width: 0;
+}
+
+.page-toolbar__main > .b-segmented {
+  margin-right: var(--brulion-space-1);
+}
+
+.page-toolbar__divider {
+  flex: none;
+  width: 1px;
+  height: 18px;
+  margin: 0 var(--brulion-space-1);
+  background: var(--brulion-border-subtle);
+}
+
+.page-toolbar__spell {
+  position: relative;
+  display: inline-flex;
+}
+
+.page-toolbar__aside {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  margin-left: auto;
+  min-width: 0;
+}
+
+.page-toolbar__aside .page-stats-pill {
+  padding: 4px 6px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--brulion-fg-faint);
+  white-space: nowrap;
+}
+
+.page-toolbar__aside .page-stats-pill:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.page-meta-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+}
+
+.page-props-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px 2px 9px;
+  border: 1px solid var(--brulion-border);
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-bg-sunken);
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-margin);
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  transition:
+    background var(--brulion-duration-fast) var(--brulion-ease-enter),
+    color var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.page-props-toggle:hover,
+.page-props-toggle[aria-expanded='true'] {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.page-props-toggle:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: 2px;
+}
+
+.page-props-toggle__count {
+  color: var(--brulion-fg-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.page-more {
+  position: relative;
+  display: inline-flex;
+}
+
+.page-more-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 64;
+  width: 280px;
+  max-width: calc(100vw - 32px);
+  max-height: min(72vh, 620px);
+  overflow-y: auto;
+  padding: var(--brulion-space-1);
+  border: 1px solid var(--brulion-border-subtle);
+  border-radius: var(--brulion-radius-lg);
+  background: var(--brulion-bg-elevated);
+  box-shadow: var(--brulion-shadow-float);
+  color: var(--brulion-fg);
+  font-family: var(--brulion-font-ui);
+  animation: eo-pop-in var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+:root[data-theme='light'] .page-more-menu {
+  border-color: var(--brulion-border);
+}
+
+/* Extension rows sit in the "AI · Extensions" group as ordinary menu rows. */
+.page-more-menu .m9b-contrib-divider {
+  display: none;
+}
+
+.page-more-menu .m9b-contrib {
+  gap: 10px;
+  padding: 6px 10px;
+}
+
+.page-more-menu .m9b-contrib > svg {
+  width: 18px;
+}
+
+:root[data-reduce-motion='true'] .page-more-menu {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-more-menu {
+    animation: none;
+  }
 }

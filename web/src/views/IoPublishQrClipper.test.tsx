@@ -373,6 +373,7 @@ describe('Milestone 4B: Cloud Import, CSV Mapping, PDF/BRL1 Export, Remote Publi
     await useAppStore.getState().openPage('page-nocny2');
     await screen.findByTestId('page-view');
 
+    fireEvent.click(screen.getByTestId('page-desktop-more-btn'));
     fireEvent.click(screen.getByTestId('page-menu-export-btn'));
     const dialog = await screen.findByTestId('content-export-dialog');
     expect(within(dialog).getByTestId('content-export-format-pdf')).toHaveAttribute(
@@ -499,6 +500,7 @@ describe('Milestone 4B: Cloud Import, CSV Mapping, PDF/BRL1 Export, Remote Publi
     await useAppStore.getState().openPage('page-nocny2');
     await screen.findByTestId('page-view');
 
+    fireEvent.click(screen.getByTestId('page-desktop-more-btn'));
     fireEvent.click(screen.getByTestId('page-qr-btn'));
     await screen.findByTestId('page-qr-modal');
 

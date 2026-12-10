@@ -82,6 +82,7 @@ describe('Wave 7A: Vault Lifecycle, Periodic Notes, Templates, Stats & QR', () =
     expect(statsPill.textContent).toMatch(/words/);
 
     // Version History modal -> view diff and restore oldest snapshot
+    fireEvent.click(screen.getByTestId('page-desktop-more-btn'));
     fireEvent.click(screen.getByTestId('page-history-btn'));
     expect(await screen.findByTestId('page-history-modal')).toBeInTheDocument();
     expect(await screen.findByTestId('history-diff-lines')).toBeInTheDocument();
@@ -101,6 +102,7 @@ describe('Wave 7A: Vault Lifecycle, Periodic Notes, Templates, Stats & QR', () =
         .getState()
         .savePageContent('page-nocny2', 'Long offline note payload for QR pagination.\n'.repeat(80));
     });
+    fireEvent.click(screen.getByTestId('page-desktop-more-btn'));
     fireEvent.click(screen.getByTestId('page-qr-btn'));
     expect(await screen.findByTestId('page-qr-modal')).toBeInTheDocument();
     const svg = await screen.findByTestId('qr-code-svg');
@@ -116,6 +118,7 @@ describe('Wave 7A: Vault Lifecycle, Periodic Notes, Templates, Stats & QR', () =
     });
 
     // Save current page as template
+    fireEvent.click(screen.getByTestId('page-desktop-more-btn'));
     fireEvent.click(screen.getByTestId('page-save-template-btn'));
     const tplInput = await screen.findByTestId('save-template-input');
     fireEvent.change(tplInput, { target: { value: 'Release Checklist' } });

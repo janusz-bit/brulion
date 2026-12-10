@@ -132,9 +132,8 @@ describe('Wave 8 Security UI: App Lock & Real Encrypted Notes', () => {
     await act(async () => {
       await useAppStore.getState().openPage('page-nocny2');
     });
-    await screen.findByTestId('page-encrypt-btn');
-
-    // Open NoteEncryptionModal and switch to inline passage tab
+    // Open NoteEncryptionModal (page "more" menu) and switch to inline passage tab
+    fireEvent.click(await screen.findByTestId('page-desktop-more-btn'));
     fireEvent.click(screen.getByTestId('page-encrypt-btn'));
     const modal = await screen.findByTestId('note-encryption-modal');
     fireEvent.click(within(modal).getByRole('tab', { name: /Fragment tekstu/i }));
