@@ -1,13 +1,16 @@
-import type { CSSProperties } from 'react';
+import { useState, type CSSProperties } from 'react';
 import { BrulionIcon } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { PdfAnnotationDto, PdfOutlineEntryDto } from '@/rpc';
+import { isTauriRuntime, type PdfAnnotationDto, type PdfOutlineEntryDto } from '@/rpc';
+import { PdfViewer } from '@/views/m10a/pdf/PdfViewer';
 
 export const PDF_ZOOM_LEVELS = [75, 100, 125, 150] as const;
 export type PdfZoomLevel = (typeof PDF_ZOOM_LEVELS)[number];
 
 export interface PdfVisualPreviewProps {
   fileName: string;
+  /** Vault-relative path to enable real canvas PDF rendering via `pdf_render_page`. */
+  filePath?: string;
   /** Renderable local PDF URL (Tauri asset://, data:, blob:, http(s):). */
   pdfSrc?: string;
   activePage: number;
@@ -18,6 +21,7 @@ export interface PdfVisualPreviewProps {
   /** OCR / text excerpt shown on the first page of the structural preview card. */
   excerpt?: string;
   onJumpToPage: (page: number) => void;
+  onAnnotationPersisted?: () => void;
 }
 
 /** Decorative text-line widths (percent) for the calm structural page sheet. */
@@ -41,12 +45,13 @@ export function findActiveOutlineEntry(
 /**
  * Visual PDF page preview synced with the outline and incremental annotations.
  *
- * Renders the native PDF viewer (`<iframe src="…#page=N&zoom=Z">`) whenever a local
- * PDF URL is available; otherwise falls back to a calm Nocny 2 / Papier 2 page card
- * that mirrors the current page, active chapter and page annotations.
+ * Uses the interactive canvas `PdfViewer` whenever a vault `filePath` is provided in Tauri;
+ * preserves the iframe fallback when a direct `pdfSrc` is provided outside Tauri (jsdom/mock);
+ * otherwise falls back to the calm Nocny 2 / Papier 2 page card.
  */
 export function PdfVisualPreview({
   fileName,
+  filePath,
   pdfSrc,
   activePage,
   totalPages,
@@ -55,21 +60,27 @@ export function PdfVisualPreview({
   annotations,
   excerpt,
   onJumpToPage,
+  onAnnotationPersisted,
 }: PdfVisualPreviewProps) {
   const { t } = useI18n();
+  const [localZoom, setLocalZoom] = useState<number | 'fit-width'>(zoom);
   const safeTotal = Math.max(1, totalPages);
   const page = Math.min(Math.max(1, activePage), safeTotal);
   const activeChapter = findActiveOutlineEntry(outline, page);
   const pageAnnotations = annotations.filter((ann) => ann.page === page);
   const progressPct = safeTotal <= 1 ? 100 : Math.round(((page - 1) / (safeTotal - 1)) * 100);
   const chapterTicks = outline.filter((entry) => entry.page > 0 && entry.page <= safeTotal);
-  const mode = pdfSrc ? 'native' : 'fallback';
+
+  const canUseCanvas = Boolean(filePath && isTauriRuntime() && typeof document !== 'undefined');
+  const mode = pdfSrc || canUseCanvas ? 'native' : 'fallback';
+  const renderer = canUseCanvas && !pdfSrc ? 'canvas' : 'iframe';
 
   return (
     <section
       className={`pdf-visual-preview pdf-visual-preview--${mode}`}
       data-testid="pdf-visual-preview"
       data-mode={mode}
+      data-renderer={renderer}
       data-page={page}
       data-zoom={zoom}
       aria-label={t('pdfPreviewHeading')}
@@ -91,7 +102,26 @@ export function PdfVisualPreview({
         ))}
       </div>
 
-      {pdfSrc ? (
+      {renderer === 'canvas' && filePath ? (
+        <div className="pdf-visual-preview__viewport">
+          <PdfViewer
+            filePath={filePath}
+            fileName={fileName}
+            pdfSrc={pdfSrc}
+            pageCount={safeTotal}
+            page={page}
+            onPageChange={onJumpToPage}
+            zoom={localZoom}
+            onZoomChange={setLocalZoom}
+            outline={outline}
+            annotations={annotations}
+            excerpt={excerpt}
+            embedded
+            toolbar="compact"
+            onAnnotationPersisted={onAnnotationPersisted}
+          />
+        </div>
+      ) : pdfSrc ? (
         <div className="pdf-visual-preview__viewport">
           <iframe
             // Re-mount on page/zoom change: embedded PDF viewers ignore fragment-only updates.
@@ -166,7 +196,7 @@ export function PdfVisualPreview({
         </div>
       )}
 
-      {pdfSrc ? (
+      {mode === 'native' ? (
         <footer className="pdf-visual-preview__meta voice-meta">
           {activeChapter ? (
             <span className="pdf-visual-preview__chapter" data-testid="pdf-preview-active-chapter">

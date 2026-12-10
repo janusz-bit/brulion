@@ -1,3 +1,4 @@
+import { ScanLine } from 'lucide-react';
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Badge,
@@ -116,6 +117,7 @@ export function AttachmentsView() {
   const openPage = useAppStore((s) => s.openPage);
   const openSettingsSection = useAppStore((s) => s.openSettingsSection);
   const playGlobalMedia = useAppStore((s) => s.playGlobalMedia);
+  const openScanView = useAppStore((s) => s.openScanView);
   const settings = useAppStore((s) => s.settings);
 
   const isNative = isTauriRuntime();
@@ -642,6 +644,15 @@ export function AttachmentsView() {
             }
           >
             {t('attachmentsWebPictureBtn')}
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            data-testid="attachments-scan-camera-btn"
+            icon={<ScanLine size={14} />}
+            onClick={() => openScanView(activePageId ? { insertIntoPageId: activePageId } : undefined)}
+          >
+            {t('scanOpenBtn')}
           </Button>
           <Button
             variant={activeTool === 'docscan' ? 'primary' : 'secondary'}

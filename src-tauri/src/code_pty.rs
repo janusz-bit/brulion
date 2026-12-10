@@ -1,0 +1,1256 @@
+//! Persistent interactive PTY terminal sessions for Code mode (Milestone 10A).
+//!
+//! Built on `brulion-term` (xterm/VT100 parser, screen, alternate screen, scrollback search,
+//! key encoder, link detection) and `brulion-app-terminal::shell` (cross-platform shell launch
+//! helpers) with zero `unsafe` code (`#![forbid(unsafe_code)]`).
+//!
+//! On Unix desktops (Linux/macOS), sessions spawn inside a real OS pseudo-terminal (`pty.openpty()`
+//! and `TIOCSWINSZ` resize support via a minimal in-process Python 3 PTY bridge) so interactive
+//! TUIs (`vim`, `less`, `htop`, `git log`, REPLs, colorized CLIs) receive a true TTY. When Python 3
+//! is unavailable or on Windows/Android, sessions degrade cleanly to piped interactive shells.
+
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use brulion_app_terminal::shell::{is_appimage_variable, shell_kind, shell_launch};
+use brulion_term::keys::{encode_key, encode_paste, key as term_key, modifier as term_mod};
+use brulion_term::links::{LinkKind, find_links};
+use brulion_term::screentext::find_text;
+use brulion_term::{
+    Color, ColorKind, CursorShape, Event as TermEvent, Line, Screen, Terminal, attr,
+};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
+
+use crate::code_mode::{CodeModeRuntime, CodeOkDto};
+
+pub const EVENT_TERMINAL_OUTPUT: &str = "brulion://terminal-output";
+
+const DEFAULT_PTY_COLS: u16 = 100;
+const DEFAULT_PTY_ROWS: u16 = 28;
+const MAX_PTY_COLS: u16 = 300;
+const MAX_PTY_ROWS: u16 = 120;
+const MIN_PTY_COLS: u16 = 20;
+const MIN_PTY_ROWS: u16 = 5;
+const PTY_SCROLLBACK_LIMIT: i32 = 5_000;
+const MAX_CONCURRENT_SESSIONS: usize = 16;
+const MAX_SNAPSHOT_HISTORY_LINES: usize = 200;
+
+/// In-band control escape prefix intercepted exclusively by our Python PTY bridge to call
+/// `fcntl.ioctl(master_fd, termios.TIOCSWINSZ, ...)` and deliver `SIGWINCH`.
+const RESIZE_SENTINEL_PREFIX: &str = "\x1b]9999;brulion-resize;";
+const RESIZE_SENTINEL_SUFFIX: &str = "\x07";
+
+#[cfg(unix)]
+const UNIX_PTY_BRIDGE_PY: &str = r#"
+import fcntl, os, pty, select, signal, struct, subprocess, sys, termios
+
+rows = int(sys.argv[1])
+cols = int(sys.argv[2])
+prog = sys.argv[3]
+args = sys.argv[4:]
+
+master, slave = pty.openpty()
+def set_size(fd, r, c):
+    try:
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", r, c, 0, 0))
+    except OSError:
+        pass
+
+set_size(slave, rows, cols)
+proc = subprocess.Popen(
+    [prog] + args,
+    stdin=slave,
+    stdout=slave,
+    stderr=slave,
+    start_new_session=True,
+    close_fds=True,
+)
+os.close(slave)
+
+in_fd = sys.stdin.fileno()
+out_fd = sys.stdout.fileno()
+os.set_blocking(master, False)
+os.set_blocking(in_fd, False)
+
+PREFIX = b"\x1b]9999;brulion-resize;"
+buf = b""
+stdin_open = True
+
+def handle_stdin(chunk):
+    global buf
+    buf += chunk
+    while True:
+        idx = buf.find(PREFIX)
+        if idx < 0:
+            # Keep possible partial prefix at end of buffer
+            keep = 0
+            for k in range(1, min(len(PREFIX), len(buf)) + 1):
+                if PREFIX.startswith(buf[-k:]):
+                    keep = k
+            send = buf[:-keep] if keep else buf
+            buf = buf[-keep:] if keep else b""
+            if send:
+                try:
+                    os.write(master, send)
+                except OSError:
+                    pass
+            return
+        if idx > 0:
+            try:
+                os.write(master, buf[:idx])
+            except OSError:
+                pass
+            buf = buf[idx:]
+        bel = buf.find(b"\x07", len(PREFIX))
+        if bel < 0:
+            return
+        payload = buf[len(PREFIX):bel].decode("ascii", "ignore")
+        buf = buf[bel + 1:]
+        parts = payload.split(";")
+        if len(parts) == 2:
+            try:
+                r = max(5, min(120, int(parts[0])))
+                c = max(20, min(300, int(parts[1])))
+                set_size(master, r, c)
+                try:
+                    os.killpg(proc.pid, signal.SIGWINCH)
+                except OSError:
+                    pass
+            except ValueError:
+                pass
+
+while True:
+    rlist = [master] + ([in_fd] if stdin_open else [])
+    try:
+        ready, _, _ = select.select(rlist, [], [], 0.1)
+    except (OSError, ValueError):
+        break
+    if master in ready:
+        try:
+            data = os.read(master, 8192)
+            if not data:
+                break
+            os.write(out_fd, data)
+        except OSError:
+            break
+    if stdin_open and in_fd in ready:
+        try:
+            chunk = os.read(in_fd, 4096)
+            if not chunk:
+                stdin_open = False
+                try:
+                    os.write(master, b"\x04")
+                except OSError:
+                    pass
+            else:
+                handle_stdin(chunk)
+        except OSError:
+            stdin_open = False
+    if proc.poll() is not None:
+        # Drain remaining master bytes
+        for _ in range(16):
+            try:
+                data = os.read(master, 8192)
+                if not data:
+                    break
+                os.write(out_fd, data)
+            except OSError:
+                break
+        break
+
+try:
+    os.close(master)
+except OSError:
+    pass
+sys.exit(proc.wait() or 0)
+"#;
+
+// ---------------------------------------------------------------------------
+// DTOs
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PtySessionInfoDto {
+    pub session_id: String,
+    pub project_id: String,
+    pub title: String,
+    pub cwd: String,
+    pub shell: String,
+    pub cols: u16,
+    pub rows: u16,
+    pub running: bool,
+    pub exit_code: Option<i32>,
+    pub uses_pty: bool,
+    pub alt_screen: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PtySpanDto {
+    pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fg: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bg: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub bold: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub dim: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub italic: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub underline: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub inverse: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub strike: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PtyLinkDto {
+    pub kind: String,
+    pub text: String,
+    pub target: String,
+    pub start_col: usize,
+    pub end_col: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub column: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PtyRowDto {
+    pub index: isize,
+    pub text: String,
+    pub spans: Vec<PtySpanDto>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<PtyLinkDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PtyScreenSnapshotDto {
+    pub session_id: String,
+    pub project_id: String,
+    pub title: String,
+    pub cwd: String,
+    pub cols: u16,
+    pub rows: u16,
+    pub running: bool,
+    pub exit_code: Option<i32>,
+    pub uses_pty: bool,
+    pub alt_screen: bool,
+    pub cursor_row: usize,
+    pub cursor_col: usize,
+    pub cursor_visible: bool,
+    pub cursor_shape: String,
+    pub history_size: usize,
+    pub history_rows: Vec<PtyRowDto>,
+    pub screen_rows: Vec<PtyRowDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PtySearchHitDto {
+    pub line: isize,
+    pub start_col: usize,
+    pub end_col: usize,
+    pub snippet: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PtySearchResultDto {
+    pub session_id: String,
+    pub query: String,
+    pub total: usize,
+    pub hits: Vec<PtySearchHitDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PtyKeyModifiersDto {
+    #[serde(default)]
+    pub shift: bool,
+    #[serde(default)]
+    pub ctrl: bool,
+    #[serde(default)]
+    pub alt: bool,
+    #[serde(default)]
+    pub meta: bool,
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
+// ---------------------------------------------------------------------------
+// ANSI color & screen snapshot encoding
+// ---------------------------------------------------------------------------
+
+fn encode_term_color(color: Color) -> Option<String> {
+    match color.kind() {
+        ColorKind::Default => None,
+        ColorKind::Indexed => Some(format!("ansi-{}", color.index())),
+        ColorKind::Rgb => {
+            let v = color.rgb_value();
+            let r = (v >> 16) & 0xff;
+            let g = (v >> 8) & 0xff;
+            let b = v & 0xff;
+            Some(format!("rgb:{r},{g},{b}"))
+        }
+    }
+}
+
+fn cursor_shape_name(shape: CursorShape) -> &'static str {
+    match shape {
+        CursorShape::Block => "block",
+        CursorShape::Underline => "underline",
+        CursorShape::Bar => "bar",
+    }
+}
+
+fn encode_line_dto(line: &Line, index: isize, columns: usize) -> PtyRowDto {
+    let mut spans: Vec<PtySpanDto> = Vec::new();
+    let mut plain = String::new();
+    let max_col = line.cells.len().min(columns);
+
+    // Trim trailing plain blanks to keep IPC payloads compact
+    let mut effective_len = max_col;
+    while effective_len > 0 && line.cells[effective_len - 1].is_plain_blank() {
+        effective_len -= 1;
+    }
+
+    for col in 0..effective_len {
+        let cell = line.cells[col];
+        if cell.is_wide_tail() {
+            continue;
+        }
+        let ch_text = line.cell_text(col);
+        if ch_text.is_empty() {
+            continue;
+        }
+        plain.push_str(&ch_text);
+
+        let fg = encode_term_color(cell.fg);
+        let bg = encode_term_color(cell.bg);
+        let bold = (cell.attrs & attr::BOLD) != 0;
+        let dim = (cell.attrs & attr::DIM) != 0;
+        let italic = (cell.attrs & attr::ITALIC) != 0;
+        let underline = (cell.attrs & (attr::UNDERLINE | attr::DOUBLE_UNDERLINE)) != 0;
+        let inverse = (cell.attrs & attr::INVERSE) != 0;
+        let strike = (cell.attrs & attr::STRIKETHROUGH) != 0;
+
+        let can_merge = spans.last().is_some_and(|prev| {
+            prev.fg == fg
+                && prev.bg == bg
+                && prev.bold == bold
+                && prev.dim == dim
+                && prev.italic == italic
+                && prev.underline == underline
+                && prev.inverse == inverse
+                && prev.strike == strike
+        });
+
+        if can_merge && let Some(last) = spans.last_mut() {
+            last.text.push_str(&ch_text);
+        } else {
+            spans.push(PtySpanDto {
+                text: ch_text,
+                fg,
+                bg,
+                bold,
+                dim,
+                italic,
+                underline,
+                inverse,
+                strike,
+            });
+        }
+    }
+
+    let links: Vec<PtyLinkDto> =
+        if plain.contains("://") || plain.contains('/') || plain.contains(':') {
+            find_links(&plain)
+                .into_iter()
+                .take(8)
+                .map(|lnk| {
+                    let end_byte = lnk.start.saturating_add(lnk.length).min(plain.len());
+                    let start_col = plain[..lnk.start.min(plain.len())].chars().count();
+                    let end_col = plain[..end_byte].chars().count();
+                    let raw_text = plain
+                        .get(lnk.start..end_byte)
+                        .unwrap_or(&lnk.target)
+                        .to_owned();
+                    PtyLinkDto {
+                        kind: match lnk.kind {
+                            LinkKind::Url => "url".to_owned(),
+                            LinkKind::Path => "file".to_owned(),
+                        },
+                        text: raw_text,
+                        target: lnk.target,
+                        start_col,
+                        end_col,
+                        line: (lnk.line > 0).then_some(lnk.line),
+                        column: (lnk.column > 0).then_some(lnk.column),
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+    PtyRowDto {
+        index,
+        text: plain,
+        spans,
+        links,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn snapshot_screen(
+    session_id: &str,
+    project_id: &str,
+    fallback_title: &str,
+    fallback_cwd: &str,
+    uses_pty: bool,
+    running: bool,
+    exit_code: Option<i32>,
+    term: &Terminal,
+) -> PtyScreenSnapshotDto {
+    let screen: &Screen = term.screen();
+    let cols = screen.columns() as u16;
+    let rows = screen.rows() as u16;
+    let history_size = screen.history_size();
+
+    let history_take = history_size.min(MAX_SNAPSHOT_HISTORY_LINES);
+    let mut history_rows = Vec::with_capacity(history_take);
+    let hist_start = history_size.saturating_sub(history_take);
+    for h_idx in hist_start..history_size {
+        let neg_index = -(history_size as isize) + (h_idx as isize);
+        let line = screen.history_line(h_idx);
+        history_rows.push(encode_line_dto(line, neg_index, screen.columns()));
+    }
+
+    let mut screen_rows = Vec::with_capacity(screen.rows());
+    for r in 0..screen.rows() {
+        screen_rows.push(encode_line_dto(
+            screen.line(r),
+            r as isize,
+            screen.columns(),
+        ));
+    }
+
+    let title = if term.title().is_empty() {
+        fallback_title.to_owned()
+    } else {
+        term.title().to_owned()
+    };
+    let cwd = if term.working_directory().is_empty() {
+        fallback_cwd.to_owned()
+    } else {
+        term.working_directory().to_owned()
+    };
+
+    PtyScreenSnapshotDto {
+        session_id: session_id.to_owned(),
+        project_id: project_id.to_owned(),
+        title,
+        cwd,
+        cols,
+        rows,
+        running,
+        exit_code,
+        uses_pty,
+        alt_screen: screen.alternate_screen(),
+        cursor_row: screen.cursor_row(),
+        cursor_col: screen.cursor_column(),
+        cursor_visible: screen.cursor_visible(),
+        cursor_shape: cursor_shape_name(screen.cursor_shape()).to_owned(),
+        history_size,
+        history_rows,
+        screen_rows,
+    }
+}
+
+/// Maps a DOM `KeyboardEvent.key` string into a `brulion_term::keys::key` code so xterm key
+/// encoding (application cursor keys, Ctrl+C, Alt+key, Shift+Tab, arrows, function keys) matches
+/// native terminal semantics.
+pub fn dom_key_to_term_key(key_name: &str) -> i32 {
+    match key_name {
+        "Escape" => term_key::ESCAPE,
+        "Tab" => term_key::TAB,
+        "Backspace" => term_key::BACKSPACE,
+        "Enter" => term_key::RETURN,
+        "Insert" => term_key::INSERT,
+        "Delete" => term_key::DELETE,
+        "Home" => term_key::HOME,
+        "End" => term_key::END,
+        "ArrowLeft" => term_key::LEFT,
+        "ArrowUp" => term_key::UP,
+        "ArrowRight" => term_key::RIGHT,
+        "ArrowDown" => term_key::DOWN,
+        "PageUp" => term_key::PAGE_UP,
+        "PageDown" => term_key::PAGE_DOWN,
+        " " => term_key::SPACE,
+        k if k.starts_with('F') && k.len() <= 3 => {
+            if let Ok(n) = k[1..].parse::<i32>()
+                && (1..=12).contains(&n)
+            {
+                return term_key::F1 + (n - 1);
+            }
+            0
+        }
+        k if k.len() == 1 => {
+            let b = k.as_bytes()[0];
+            if b.is_ascii_alphabetic() {
+                i32::from(b.to_ascii_uppercase())
+            } else {
+                i32::from(b)
+            }
+        }
+        _ => 0,
+    }
+}
+
+pub fn modifiers_to_term_mask(mods: Option<&PtyKeyModifiersDto>) -> u32 {
+    let Some(m) = mods else {
+        return term_mod::NONE;
+    };
+    let mut mask = term_mod::NONE;
+    if m.shift {
+        mask |= term_mod::SHIFT;
+    }
+    if m.ctrl {
+        mask |= term_mod::CONTROL;
+    }
+    if m.alt {
+        mask |= term_mod::ALT;
+    }
+    if m.meta {
+        mask |= term_mod::META;
+    }
+    mask
+}
+
+// ---------------------------------------------------------------------------
+// Session Runtime
+// ---------------------------------------------------------------------------
+
+struct PtySessionHandle {
+    session_id: String,
+    project_id: String,
+    title: String,
+    cwd: String,
+    shell: String,
+    uses_pty: bool,
+    running: Arc<AtomicBool>,
+    exit_code: Arc<Mutex<Option<i32>>>,
+    terminal: Arc<Mutex<Terminal>>,
+    stdin: Arc<Mutex<Option<ChildStdin>>>,
+    child: Arc<Mutex<Option<Child>>>,
+}
+
+impl PtySessionHandle {
+    fn info(&self) -> PtySessionInfoDto {
+        let term = self.terminal.lock().unwrap_or_else(|e| e.into_inner());
+        let screen = term.screen();
+        let title = if term.title().is_empty() {
+            self.title.clone()
+        } else {
+            term.title().to_owned()
+        };
+        let cwd = if term.working_directory().is_empty() {
+            self.cwd.clone()
+        } else {
+            term.working_directory().to_owned()
+        };
+        PtySessionInfoDto {
+            session_id: self.session_id.clone(),
+            project_id: self.project_id.clone(),
+            title,
+            cwd,
+            shell: self.shell.clone(),
+            cols: screen.columns() as u16,
+            rows: screen.rows() as u16,
+            running: self.running.load(Ordering::SeqCst),
+            exit_code: *self.exit_code.lock().unwrap_or_else(|e| e.into_inner()),
+            uses_pty: self.uses_pty,
+            alt_screen: screen.alternate_screen(),
+        }
+    }
+
+    fn snapshot(&self) -> PtyScreenSnapshotDto {
+        let term = self.terminal.lock().unwrap_or_else(|e| e.into_inner());
+        let exit = *self.exit_code.lock().unwrap_or_else(|e| e.into_inner());
+        snapshot_screen(
+            &self.session_id,
+            &self.project_id,
+            &self.title,
+            &self.cwd,
+            self.uses_pty,
+            self.running.load(Ordering::SeqCst),
+            exit,
+            &term,
+        )
+    }
+
+    fn write_bytes(&self, bytes: &[u8]) -> Result<(), String> {
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        let mut guard = self.stdin.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(stdin) = guard.as_mut() else {
+            return Err("Terminal session stdin is closed".to_owned());
+        };
+        stdin
+            .write_all(bytes)
+            .and_then(|_| stdin.flush())
+            .map_err(|e| format!("Failed writing to terminal session: {e}"))
+    }
+
+    fn terminate(&self) {
+        self.running.store(false, Ordering::SeqCst);
+        if let Ok(mut stdin_guard) = self.stdin.lock() {
+            *stdin_guard = None;
+        }
+        if let Ok(mut child_guard) = self.child.lock()
+            && let Some(mut child) = child_guard.take()
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+pub struct PtyTerminalRuntime {
+    next_id: AtomicU64,
+    sessions: Arc<Mutex<HashMap<String, Arc<PtySessionHandle>>>>,
+}
+
+impl Default for PtyTerminalRuntime {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PtyTerminalRuntime {
+    pub fn new() -> Self {
+        Self {
+            next_id: AtomicU64::new(1),
+            sessions: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    fn default_shell() -> String {
+        #[cfg(unix)]
+        {
+            std::env::var("SHELL")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "/bin/sh".to_owned())
+        }
+        #[cfg(windows)]
+        {
+            std::env::var("COMSPEC")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "powershell.exe".to_owned())
+        }
+    }
+
+    fn probe_python3() -> Option<&'static str> {
+        #[cfg(unix)]
+        {
+            for candidate in ["python3", "/usr/bin/python3"] {
+                if Command::new(candidate)
+                    .arg("--version")
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .is_ok_and(|s| s.success())
+                {
+                    return Some(candidate);
+                }
+            }
+            None
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn_session(
+        &self,
+        project_id: &str,
+        cwd: &PathBuf,
+        shell_override: Option<&str>,
+        initial_command: Option<&str>,
+        cols: Option<u16>,
+        rows: Option<u16>,
+        title_override: Option<&str>,
+        on_update: Option<Arc<dyn Fn(PtyScreenSnapshotDto) + Send + Sync>>,
+    ) -> Result<PtySessionInfoDto, String> {
+        {
+            let guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.len() >= MAX_CONCURRENT_SESSIONS {
+                return Err(format!(
+                    "Maximum number of concurrent terminal sessions ({MAX_CONCURRENT_SESSIONS}) reached"
+                ));
+            }
+        }
+
+        let cols = cols
+            .unwrap_or(DEFAULT_PTY_COLS)
+            .clamp(MIN_PTY_COLS, MAX_PTY_COLS);
+        let rows = rows
+            .unwrap_or(DEFAULT_PTY_ROWS)
+            .clamp(MIN_PTY_ROWS, MAX_PTY_ROWS);
+
+        let shell = shell_override
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(Self::default_shell);
+
+        let cmd_str = initial_command.map(str::trim).unwrap_or("");
+        let kind = shell_kind(&shell);
+        let launch = shell_launch(kind, cmd_str);
+
+        let filtered_env: Vec<(String, String)> = std::env::vars()
+            .filter(|(k, v)| !is_appimage_variable(&format!("{k}={v}")))
+            .collect();
+
+        let (mut child, uses_pty) = {
+            #[cfg(unix)]
+            if let Some(py) = Self::probe_python3() {
+                let mut cmd = Command::new(py);
+                cmd.arg("-u")
+                    .arg("-c")
+                    .arg(UNIX_PTY_BRIDGE_PY)
+                    .arg(rows.to_string())
+                    .arg(cols.to_string())
+                    .arg(&shell);
+                for arg in &launch.arguments {
+                    cmd.arg(arg);
+                }
+                cmd.current_dir(cwd)
+                    .env_clear()
+                    .envs(filtered_env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+                    .env("TERM", "xterm-256color")
+                    .env("COLORTERM", "truecolor")
+                    .env("CLICOLOR", "1")
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped());
+                match cmd.spawn() {
+                    Ok(c) => (c, true),
+                    Err(_) => {
+                        let c = Self::spawn_pipe_fallback(
+                            &shell,
+                            &launch.arguments,
+                            cwd,
+                            &filtered_env,
+                        )?;
+                        (c, false)
+                    }
+                }
+            } else {
+                let c = Self::spawn_pipe_fallback(&shell, &launch.arguments, cwd, &filtered_env)?;
+                (c, false)
+            }
+            #[cfg(not(unix))]
+            {
+                let c = Self::spawn_pipe_fallback(&shell, &launch.arguments, cwd, &filtered_env)?;
+                (c, false)
+            }
+        };
+
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+
+        let seq = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let session_id = format!("pty-{seq}");
+        let fallback_title = title_override
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                if !cmd_str.is_empty() {
+                    cmd_str.chars().take(32).collect()
+                } else {
+                    shell
+                        .rsplit(['/', '\\'])
+                        .next()
+                        .unwrap_or("shell")
+                        .to_owned()
+                }
+            });
+        let cwd_str = cwd.to_string_lossy().to_string();
+
+        let mut term = Terminal::new(i32::from(cols), i32::from(rows), PTY_SCROLLBACK_LIMIT);
+        if !uses_pty {
+            term.screen_mut().set_new_line_mode(true);
+        }
+
+        let handle = Arc::new(PtySessionHandle {
+            session_id: session_id.clone(),
+            project_id: project_id.to_owned(),
+            title: fallback_title,
+            cwd: cwd_str,
+            shell,
+            uses_pty,
+            running: Arc::new(AtomicBool::new(true)),
+            exit_code: Arc::new(Mutex::new(None)),
+            terminal: Arc::new(Mutex::new(term)),
+            stdin: Arc::new(Mutex::new(stdin)),
+            child: Arc::new(Mutex::new(Some(child))),
+        });
+
+        let info = handle.info();
+        {
+            let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            guard.insert(session_id.clone(), Arc::clone(&handle));
+        }
+
+        // Spawn reader threads for stdout and stderr (in PTY mode stderr is merged into PTY master)
+        if let Some(mut out_stream) = stdout {
+            let h = Arc::clone(&handle);
+            let cb = on_update.clone();
+            thread::spawn(move || {
+                let mut buf = [0u8; 4096];
+                let mut last_emit = Instant::now() - Duration::from_millis(50);
+                while let Ok(n) = out_stream.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    let reply_bytes: Vec<Vec<u8>> = {
+                        let mut term = h.terminal.lock().unwrap_or_else(|e| e.into_inner());
+                        term.feed(&buf[..n]);
+                        term.take_events()
+                            .into_iter()
+                            .filter_map(|ev| match ev {
+                                TermEvent::Reply(r) => Some(r),
+                                _ => None,
+                            })
+                            .collect()
+                    };
+                    for reply in reply_bytes {
+                        let _ = h.write_bytes(&reply);
+                    }
+                    if let Some(ref emit) = cb
+                        && last_emit.elapsed() >= Duration::from_millis(24)
+                    {
+                        emit(h.snapshot());
+                        last_emit = Instant::now();
+                    }
+                }
+                // Wait for child exit status
+                let code = {
+                    let mut cg = h.child.lock().unwrap_or_else(|e| e.into_inner());
+                    cg.as_mut()
+                        .and_then(|c| c.wait().ok())
+                        .and_then(|s| s.code())
+                };
+                if let Ok(mut ec) = h.exit_code.lock() {
+                    *ec = code.or(Some(0));
+                }
+                h.running.store(false, Ordering::SeqCst);
+                if let Some(ref emit) = cb {
+                    emit(h.snapshot());
+                }
+            });
+        }
+
+        if let Some(mut err_stream) = stderr {
+            let h = Arc::clone(&handle);
+            let cb = on_update;
+            thread::spawn(move || {
+                let mut buf = [0u8; 4096];
+                while let Ok(n) = err_stream.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    {
+                        let mut term = h.terminal.lock().unwrap_or_else(|e| e.into_inner());
+                        term.feed(&buf[..n]);
+                    }
+                    if let Some(ref emit) = cb {
+                        emit(h.snapshot());
+                    }
+                }
+            });
+        }
+
+        Ok(info)
+    }
+
+    fn spawn_pipe_fallback(
+        shell: &str,
+        args: &[String],
+        cwd: &PathBuf,
+        filtered_env: &[(String, String)],
+    ) -> Result<Child, String> {
+        let mut cmd = Command::new(shell);
+        // Strip interactive `-i`/`-l` flags for pipe fallback where no TTY is attached
+        for arg in args {
+            if arg != "-i" && arg != "-l" {
+                cmd.arg(arg);
+            }
+        }
+        cmd.current_dir(cwd)
+            .env_clear()
+            .envs(filtered_env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+            .env("TERM", "xterm-256color")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("Failed spawning shell '{shell}': {e}"))
+    }
+
+    pub fn send_input(
+        &self,
+        session_id: &str,
+        data: Option<&str>,
+        key_name: Option<&str>,
+        modifiers: Option<&PtyKeyModifiersDto>,
+        is_paste: bool,
+    ) -> Result<(), String> {
+        let handle = self.get_session(session_id)?;
+        let bytes = if let Some(kname) = key_name.filter(|s| !s.is_empty()) {
+            let term = handle.terminal.lock().unwrap_or_else(|e| e.into_inner());
+            let modes = *term.modes();
+            let code = dom_key_to_term_key(kname);
+            let mask = modifiers_to_term_mask(modifiers);
+            let text = data.unwrap_or(if kname.len() == 1 { kname } else { "" });
+            let encoded = encode_key(code, mask, text, &modes);
+            if encoded.is_empty() && !text.is_empty() {
+                text.as_bytes().to_vec()
+            } else {
+                encoded
+            }
+        } else if let Some(raw) = data {
+            if is_paste {
+                let term = handle.terminal.lock().unwrap_or_else(|e| e.into_inner());
+                encode_paste(raw, term.modes().bracketed_paste)
+            } else {
+                raw.as_bytes().to_vec()
+            }
+        } else {
+            Vec::new()
+        };
+
+        handle.write_bytes(&bytes)
+    }
+
+    pub fn resize_session(
+        &self,
+        session_id: &str,
+        cols: u16,
+        rows: u16,
+    ) -> Result<PtyScreenSnapshotDto, String> {
+        let handle = self.get_session(session_id)?;
+        let cols = cols.clamp(MIN_PTY_COLS, MAX_PTY_COLS);
+        let rows = rows.clamp(MIN_PTY_ROWS, MAX_PTY_ROWS);
+        {
+            let mut term = handle.terminal.lock().unwrap_or_else(|e| e.into_inner());
+            term.resize(i32::from(cols), i32::from(rows));
+        }
+        if handle.uses_pty && handle.running.load(Ordering::SeqCst) {
+            let control = format!("{RESIZE_SENTINEL_PREFIX}{rows};{cols}{RESIZE_SENTINEL_SUFFIX}");
+            let _ = handle.write_bytes(control.as_bytes());
+        }
+        Ok(handle.snapshot())
+    }
+
+    pub fn snapshot(&self, session_id: &str) -> Result<PtyScreenSnapshotDto, String> {
+        let handle = self.get_session(session_id)?;
+        Ok(handle.snapshot())
+    }
+
+    pub fn search(
+        &self,
+        session_id: &str,
+        query: &str,
+        case_sensitive: bool,
+    ) -> Result<PtySearchResultDto, String> {
+        let handle = self.get_session(session_id)?;
+        let term = handle.terminal.lock().unwrap_or_else(|e| e.into_inner());
+        let screen = term.screen();
+        let ranges = find_text(screen, query, case_sensitive, 200);
+        let hits: Vec<PtySearchHitDto> = ranges
+            .into_iter()
+            .map(|r| {
+                let snippet = screen.line_text(r.start.line);
+                PtySearchHitDto {
+                    line: r.start.line,
+                    start_col: r.start.column,
+                    end_col: r.end.column,
+                    snippet,
+                }
+            })
+            .collect();
+        Ok(PtySearchResultDto {
+            session_id: session_id.to_owned(),
+            query: query.to_owned(),
+            total: hits.len(),
+            hits,
+        })
+    }
+
+    pub fn close_session(&self, session_id: &str) -> bool {
+        let removed = {
+            let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            guard.remove(session_id)
+        };
+        if let Some(handle) = removed {
+            handle.terminate();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn list_sessions(&self, project_id: Option<&str>) -> Vec<PtySessionInfoDto> {
+        let guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let mut items: Vec<PtySessionInfoDto> = guard
+            .values()
+            .filter(|s| project_id.is_none_or(|pid| s.project_id == pid))
+            .map(|s| s.info())
+            .collect();
+        items.sort_by(|a, b| a.session_id.cmp(&b.session_id));
+        items
+    }
+
+    fn get_session(&self, session_id: &str) -> Result<Arc<PtySessionHandle>, String> {
+        let guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .get(session_id)
+            .cloned()
+            .ok_or_else(|| format!("ENOENT: terminal session not found: {session_id}"))
+    }
+}
+
+impl Drop for PtyTerminalRuntime {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.sessions.lock() {
+            for (_, handle) in guard.drain() {
+                handle.terminate();
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tauri IPC Commands (7 commands)
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn code_pty_spawn<R: Runtime>(
+    app: AppHandle<R>,
+    project_id: String,
+    shell: Option<String>,
+    command: Option<String>,
+    cols: Option<u16>,
+    rows: Option<u16>,
+    title: Option<String>,
+) -> Result<PtySessionInfoDto, String> {
+    let code_state = app.state::<CodeModeRuntime>().state_arc();
+    let root = {
+        let guard = code_state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.resolve_project_root(&project_id)?
+    };
+    let app_clone = app.clone();
+    let emitter: Arc<dyn Fn(PtyScreenSnapshotDto) + Send + Sync> = Arc::new(move |snap| {
+        let _ = app_clone.emit(EVENT_TERMINAL_OUTPUT, snap);
+    });
+    let runtime = app.state::<PtyTerminalRuntime>();
+    runtime.spawn_session(
+        &project_id,
+        &root,
+        shell.as_deref(),
+        command.as_deref(),
+        cols,
+        rows,
+        title.as_deref(),
+        Some(emitter),
+    )
+}
+
+#[tauri::command]
+pub async fn code_pty_input<R: Runtime>(
+    app: AppHandle<R>,
+    session_id: String,
+    data: Option<String>,
+    key_name: Option<String>,
+    modifiers: Option<PtyKeyModifiersDto>,
+    is_paste: Option<bool>,
+) -> Result<CodeOkDto, String> {
+    let runtime = app.state::<PtyTerminalRuntime>();
+    runtime.send_input(
+        &session_id,
+        data.as_deref(),
+        key_name.as_deref(),
+        modifiers.as_ref(),
+        is_paste.unwrap_or(false),
+    )?;
+    Ok(CodeOkDto { ok: true })
+}
+
+#[tauri::command]
+pub async fn code_pty_resize<R: Runtime>(
+    app: AppHandle<R>,
+    session_id: String,
+    cols: u16,
+    rows: u16,
+) -> Result<PtyScreenSnapshotDto, String> {
+    let runtime = app.state::<PtyTerminalRuntime>();
+    runtime.resize_session(&session_id, cols, rows)
+}
+
+#[tauri::command]
+pub async fn code_pty_snapshot<R: Runtime>(
+    app: AppHandle<R>,
+    session_id: String,
+) -> Result<PtyScreenSnapshotDto, String> {
+    let runtime = app.state::<PtyTerminalRuntime>();
+    runtime.snapshot(&session_id)
+}
+
+#[tauri::command]
+pub async fn code_pty_search<R: Runtime>(
+    app: AppHandle<R>,
+    session_id: String,
+    query: String,
+    case_sensitive: Option<bool>,
+) -> Result<PtySearchResultDto, String> {
+    let runtime = app.state::<PtyTerminalRuntime>();
+    runtime.search(&session_id, &query, case_sensitive.unwrap_or(false))
+}
+
+#[tauri::command]
+pub async fn code_pty_close<R: Runtime>(
+    app: AppHandle<R>,
+    session_id: String,
+) -> Result<CodeOkDto, String> {
+    let runtime = app.state::<PtyTerminalRuntime>();
+    Ok(CodeOkDto {
+        ok: runtime.close_session(&session_id),
+    })
+}
+
+#[tauri::command]
+pub async fn code_pty_list<R: Runtime>(
+    app: AppHandle<R>,
+    project_id: Option<String>,
+) -> Result<Vec<PtySessionInfoDto>, String> {
+    let runtime = app.state::<PtyTerminalRuntime>();
+    Ok(runtime.list_sessions(project_id.as_deref()))
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pty_session_spawns_runs_command_searches_and_closes() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rt = PtyTerminalRuntime::new();
+        let info = rt
+            .spawn_session(
+                "proj-test",
+                &dir.path().to_path_buf(),
+                None,
+                Some("printf '\\033[32mBRULION_PTY_HELLO\\033[0m\\n'"),
+                Some(80),
+                Some(24),
+                Some("Test PTY"),
+                None,
+            )
+            .expect("spawn pty session");
+        assert_eq!(info.project_id, "proj-test");
+        assert_eq!(info.cols, 80);
+
+        // Wait briefly for command output
+        let mut found_text = false;
+        for _ in 0..40 {
+            let snap = rt.snapshot(&info.session_id).expect("snapshot");
+            if snap
+                .screen_rows
+                .iter()
+                .chain(snap.history_rows.iter())
+                .any(|r| r.text.contains("BRULION_PTY_HELLO"))
+            {
+                found_text = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(
+            found_text,
+            "expected PTY output to contain BRULION_PTY_HELLO"
+        );
+
+        let search = rt
+            .search(&info.session_id, "BRULION_PTY", false)
+            .expect("search");
+        assert!(search.total >= 1);
+
+        let resized = rt
+            .resize_session(&info.session_id, 120, 32)
+            .expect("resize");
+        assert_eq!(resized.cols, 120);
+        assert_eq!(resized.rows, 32);
+
+        assert!(rt.close_session(&info.session_id));
+        assert!(rt.list_sessions(Some("proj-test")).is_empty());
+    }
+
+    #[test]
+    fn dom_key_mapping_encodes_ctrl_c_and_arrows() {
+        let term = Terminal::new(80, 24, 100);
+        let ctrl = PtyKeyModifiersDto {
+            shift: false,
+            ctrl: true,
+            alt: false,
+            meta: false,
+        };
+        let bytes = encode_key(
+            dom_key_to_term_key("c"),
+            modifiers_to_term_mask(Some(&ctrl)),
+            "c",
+            term.modes(),
+        );
+        assert_eq!(bytes, vec![0x03]);
+
+        let up = encode_key(
+            dom_key_to_term_key("ArrowUp"),
+            modifiers_to_term_mask(None),
+            "",
+            term.modes(),
+        );
+        assert_eq!(up, b"\x1b[A");
+    }
+}

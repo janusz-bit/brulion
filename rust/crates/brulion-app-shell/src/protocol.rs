@@ -4504,6 +4504,21 @@ pub struct DrawingElementDto {
     pub text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub svg_path: Option<String>,
+    /// Opacity in 0..=100 (optional, defaults to 100).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<i32>,
+    /// Stroke dash style: `"solid"`, `"dashed"`, or `"dotted"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke_dash: Option<String>,
+    /// Clockwise rotation in radians around the element's center.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<f64>,
+    /// Optional group identifier shared by grouped elements.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<String>,
+    /// True when this freedraw stroke was drawn with the translucent highlighter tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub highlighter: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -4514,6 +4529,16 @@ pub struct DrawingSceneDto {
     pub height: f64,
     pub dark_backing: bool,
     pub elements: Vec<DrawingElementDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paper_pattern: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paper_spacing: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backdrop_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backdrop_page: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backdrop_opacity: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -4536,6 +4561,16 @@ pub struct DrawingSaveParams {
     pub elements: Vec<DrawingElementDto>,
     #[serde(default)]
     pub insert_into_page_id: Option<String>,
+    #[serde(default)]
+    pub paper_pattern: Option<String>,
+    #[serde(default)]
+    pub paper_spacing: Option<f64>,
+    #[serde(default)]
+    pub backdrop_path: Option<String>,
+    #[serde(default)]
+    pub backdrop_page: Option<u32>,
+    #[serde(default)]
+    pub backdrop_opacity: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

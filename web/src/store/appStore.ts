@@ -380,6 +380,8 @@ export interface AppState {
   drawingBoardOpen: boolean;
   activeDrawingPath: string | null;
   drawingInsertTargetPageId: string | null;
+  scanViewOpen: boolean;
+  scanInsertTargetPageId: string | null;
   introOpen: boolean;
   introRerun: boolean;
   logsOpen: boolean;
@@ -909,6 +911,8 @@ export interface AppState {
   ) => Promise<DrawingImportExcalidrawResult | null>;
   openDrawingBoard: (options?: { path?: string; insertIntoPageId?: string }) => void;
   closeDrawingBoard: () => void;
+  openScanView: (options?: { insertIntoPageId?: string }) => void;
+  closeScanView: () => void;
   loadSpellConfig: () => Promise<SpellConfigResult | null>;
   setSpellConfig: (patch: SpellSetConfigParams) => Promise<SpellConfigResult | null>;
   checkSpelling: (text: string, languages?: string[]) => Promise<SpellCheckResult | null>;
@@ -1169,6 +1173,8 @@ const INITIAL_DATA_STATE = {
   drawingBoardOpen: false,
   activeDrawingPath: null as string | null,
   drawingInsertTargetPageId: null as string | null,
+  scanViewOpen: false,
+  scanInsertTargetPageId: null as string | null,
   introOpen: false,
   introRerun: false,
   logsOpen: false,
@@ -5310,6 +5316,21 @@ export const useAppStore = create<AppState>((set, get) => ({
       drawingBoardOpen: false,
       activeDrawingPath: null,
       drawingInsertTargetPageId: null,
+    }),
+
+  openScanView: (options) =>
+    set((s) => ({
+      scanViewOpen: true,
+      scanInsertTargetPageId: options?.insertIntoPageId ?? s.activePageId,
+      paletteOpen: false,
+      switcherOpen: false,
+      shortcutsOpen: false,
+    })),
+
+  closeScanView: () =>
+    set({
+      scanViewOpen: false,
+      scanInsertTargetPageId: null,
     }),
 
   setIntroOpen: (open, rerun = false) =>

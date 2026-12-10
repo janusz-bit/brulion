@@ -20,50 +20,18 @@ Audit baseline: pre-PR-#167 C++/Qt/QML state (`1014d8706` / `v0.38.3`) compared 
 `origin/main` (`db65553d6`, `v0.43.0+`, audited 2026-12-09). Delete each item once implemented and
 verified.
 
-**Architectural context (unwired Rust crates):** out of 117 crates in `rust/crates/`, 25 of 32
+**Architectural context (unwired Rust crates):** out of 117 crates in `rust/crates/`, 21 of 32
 `brulion-app-*` crates (all except `brulion-app-shell`, `brulion-app-ui`, `brulion-app-notify`,
-`brulion-app-diag`, `brulion-app-editor`, `brulion-app-widgets`, and `brulion-app-services`) and all 10 `atrament-*` crates
-are not linked by any binary (`src-tauri`, `src-wasm`, `brulion-cli`); 2 core crates are linked by no
-binary (`brulion-codeai`, `brulion-codethreads`); 2 core crates
-are linked only by `brulion-cli` (`brulion-attachments`, `brulion-qsettings`).
+`brulion-app-diag`, `brulion-app-editor`, `brulion-app-widgets`, `brulion-app-services`,
+`brulion-app-code`, `brulion-app-pdf`, `brulion-app-scan`, and `brulion-app-terminal`) and all 10
+`atrament-*` crates are not linked by any binary (`src-tauri`, `src-wasm`, `brulion-cli`); 0 core
+crates are linked by no binary; 1 core crate is linked only by `brulion-cli` (`brulion-qsettings`).
 
 #### Priority summary
 
-1. PDF viewer (renderer, thumbnails, text layer, on-page annotations), Drawing editor (PDF/image
-   backdrop, stylus pressure, selection/lasso, zoom/pan), and interactive PTY terminal + remote Git
-   in Code mode.
-2. WASM PWA (`manifest.webmanifest` + offline `sw.js`) and browser/WASM feature parity.
-3. Updating stale `packaging/` manifests (Flathub, F-Droid, AUR, Homebrew, Winget, Inno Setup) from
+1. WASM PWA (`manifest.webmanifest` + offline `sw.js`) and browser/WASM feature parity.
+2. Updating stale `packaging/` manifests (Flathub, F-Droid, AUR, Homebrew, Winget, Inno Setup) from
    C++/Qt `v0.32.0` to Tauri v2.
-
-#### 2. Views and Navigation
-
-* **[Missing] Interactive camera document scanner (`ScanView`)** — beyond `docscan_to_pdf` on picked
-  files in `AttachmentsView.tsx`, restore camera capture, edge detection, 4-corner perspective
-  correction, B&W/contrast filters, page rotation, and reordering (legacy: `ScanView.qml`,
-  `scansession.cpp`, `scanimage.cpp`).
-* **[Regression / Simplified] Drawing / Ink (`DrawingBoard` and `DrawingBoardModal`)** — restore
-  image/PDF page backdrop (`DrawingBackdropDialog`), real stylus pressure sensitivity and palm
-  rejection (`pressure: 0.5` is hardcoded in `DrawingBoardModal.tsx:274-288`), highlighter tool,
-  lasso/box selection with move/scale/rotate/group/z-order (`DrawingSelectionBar`), paper patterns
-  (grid/dots/lines — `DrawingPaperDialog`), fill/dash/opacity style panel (`DrawingStylePanel`),
-  zoom/pan beyond fixed 960×600, and vault saving in Canvas Sketch mode (`DrawingBoard.tsx`).
-* **[Regression / Simplified] PDF Viewer (`PdfTabView`, `PdfVisualPreview`)** — replace `<iframe>`
-  (and placeholder gray-line fallback card) with a real high-res page renderer, page thumbnail strip
-  (`PdfThumbnails`), selectable text layer (`PdfTextLayer`), in-PDF text search, and visual on-page
-  annotations/highlights (currently `AttachmentsView.tsx` only lists annotation metadata).
-* **[Regression / Simplified] Code Mode, Git, and Terminal (`CodeView` + `src-tauri/src/code_mode.rs`)** —
-  * **Interactive PTY terminal:** replace one-shot `sh -c` in `code_terminal_exec` with real PTY
-    sessions, multiple tabs/splits, interactive TUI support, scrollback search, and shell config
-    (legacy: `src/app/terminal/*`).
-  * **Git:** add remote ops (`fetch`/`pull`/`push`), `git stash`, repo publish and PR create/review
-    dialogs, diff base branch picker, hunk/line staging, and worktree/clone management
-    (`CodeCloneDialog`, `codeworktrees.cpp`).
-  * **Files & code tools:** add full-text repo search (`CodeSearchPanel`), quick file picker
-    (`CodeFilePicker`), find-in-file (`CodeFileFindBar`), syntax highlighting (`codehighlighter.cpp`),
-    code threads & snooze (`brulion-codethreads` unwired), project scripts editor, and "Open in IDE".
-* **[Regression / Simplified] Canvas (`CanvasView`)** — add multi-object selection
-  (`CanvasSelectionBar`), Undo/Redo, image export, and alignment tools.
 
 #### 7. Platforms and Packaging
 

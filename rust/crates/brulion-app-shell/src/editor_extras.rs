@@ -13,7 +13,8 @@ use brulion_dates::{Now, Weekday, clock_time, format_human, iso_date, parse_natu
 use brulion_drawing::drawingfile::{FileFormat, read_drawing_file};
 use brulion_drawing::geom::Rect;
 use brulion_drawing::model::{
-    Arrowhead, Drawing, Element, ElementType, PaperTheme, Tool, normalize_stroke,
+    Arrowhead, Background, Drawing, Element, ElementType, PaperTheme, StrokeStyle, Tool,
+    normalize_stroke,
 };
 use brulion_drawing::palette::FALLBACK_INK;
 use brulion_drawing::stroke::{StrokePoint, outline_options, outline_to_svg_path, stroke_outline};
@@ -25,6 +26,7 @@ use brulion_extensions::themepage::{
 use brulion_index::VaultIndex;
 use brulion_markdown::{ParsedNote, is_encrypted_note_path, parse_note};
 use brulion_notebook::dialect_config;
+use brulion_qtjson::Value as QtJsonValue;
 use brulion_util::paths;
 use brulion_vault::{ChangeSource, Vault};
 use brulion_vim::{
@@ -1069,12 +1071,50 @@ fn drawing_to_scene_dto(path: String, drawing: &Drawing) -> DrawingSceneDto {
         .filter_map(|(idx, el)| element_to_dto(el, idx))
         .collect();
 
+    let paper_pattern = drawing
+        .app_state
+        .get("brulionPaperPattern")
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+        .or_else(|| match drawing.background {
+            Background::Plain => None,
+            Background::Lines => Some("ruled".to_string()),
+            Background::Grid => Some("grid".to_string()),
+        });
+    let paper_spacing = drawing
+        .app_state
+        .get("brulionPaperSpacing")
+        .filter(|v| v.is_double())
+        .map(|v| v.to_double());
+    let backdrop_path = drawing
+        .app_state
+        .get("brulionBackdropPath")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let backdrop_page = drawing
+        .app_state
+        .get("brulionBackdropPage")
+        .filter(|v| v.is_double())
+        .map(|v| v.to_double())
+        .and_then(|n| if n >= 1.0 { Some(n as u32) } else { None });
+    let backdrop_opacity = drawing
+        .app_state
+        .get("brulionBackdropOpacity")
+        .filter(|v| v.is_double())
+        .map(|v| v.to_double());
+
     DrawingSceneDto {
         path,
         width,
         height,
         dark_backing,
         elements,
+        paper_pattern,
+        paper_spacing,
+        backdrop_path,
+        backdrop_page,
+        backdrop_opacity,
     }
 }
 
@@ -1093,6 +1133,15 @@ fn element_to_dto(el: &Element, idx: usize) -> Option<DrawingElementDto> {
     } else {
         2.0
     };
+    let opacity = (el.opacity != 100).then_some(el.opacity.clamp(5, 100));
+    let stroke_dash = match el.stroke_style {
+        StrokeStyle::Solid => None,
+        StrokeStyle::Dashed => Some("dashed".to_string()),
+        StrokeStyle::Dotted => Some("dotted".to_string()),
+    };
+    let rotation = (el.angle.is_finite() && el.angle.abs() > 1e-4).then_some(el.angle);
+    let group_id = el.group_ids.first().cloned();
+    let highlighter = (el.tool == Tool::Highlighter).then_some(true);
 
     match el.r#type {
         ElementType::Freedraw => {
@@ -1124,6 +1173,11 @@ fn element_to_dto(el: &Element, idx: usize) -> Option<DrawingElementDto> {
                 stroke_width,
                 text: None,
                 svg_path: (!d.is_empty()).then_some(d),
+                opacity,
+                stroke_dash,
+                rotation,
+                group_id,
+                highlighter,
             })
         }
         ElementType::Rectangle | ElementType::Diamond => Some(DrawingElementDto {
@@ -1139,6 +1193,11 @@ fn element_to_dto(el: &Element, idx: usize) -> Option<DrawingElementDto> {
             stroke_width,
             text: None,
             svg_path: None,
+            opacity,
+            stroke_dash,
+            rotation,
+            group_id,
+            highlighter: None,
         }),
         ElementType::Ellipse => Some(DrawingElementDto {
             id,
@@ -1153,6 +1212,11 @@ fn element_to_dto(el: &Element, idx: usize) -> Option<DrawingElementDto> {
             stroke_width,
             text: None,
             svg_path: None,
+            opacity,
+            stroke_dash,
+            rotation,
+            group_id,
+            highlighter: None,
         }),
         ElementType::Line | ElementType::Arrow => {
             let points: Vec<DrawingPointDto> = el
@@ -1195,6 +1259,11 @@ fn element_to_dto(el: &Element, idx: usize) -> Option<DrawingElementDto> {
                 stroke_width,
                 text: None,
                 svg_path: None,
+                opacity,
+                stroke_dash,
+                rotation,
+                group_id,
+                highlighter: None,
             })
         }
         ElementType::Text => Some(DrawingElementDto {
@@ -1210,20 +1279,60 @@ fn element_to_dto(el: &Element, idx: usize) -> Option<DrawingElementDto> {
             stroke_width,
             text: Some(el.text.clone()),
             svg_path: None,
+            opacity,
+            stroke_dash,
+            rotation,
+            group_id,
+            highlighter: None,
         }),
         ElementType::Image => None,
     }
 }
 
 fn scene_dto_to_drawing(params: &DrawingSaveParams, now_ms: i64) -> Drawing {
+    let background = match params.paper_pattern.as_deref() {
+        Some("ruled" | "lines") => Background::Lines,
+        Some("grid" | "dots" | "isometric") => Background::Grid,
+        _ => Background::Plain,
+    };
     let mut drawing = Drawing {
         theme: if params.dark_backing {
             PaperTheme::Dark
         } else {
             PaperTheme::Auto
         },
+        background,
         ..Drawing::default()
     };
+
+    if let Some(pat) = params.paper_pattern.as_deref().filter(|s| !s.is_empty()) {
+        drawing
+            .app_state
+            .insert("brulionPaperPattern".to_string(), QtJsonValue::from(pat));
+    }
+    if let Some(spacing) = params.paper_spacing.filter(|v| v.is_finite() && *v > 0.0) {
+        drawing.app_state.insert(
+            "brulionPaperSpacing".to_string(),
+            QtJsonValue::from(spacing),
+        );
+    }
+    if let Some(bp) = params.backdrop_path.as_deref().filter(|s| !s.is_empty()) {
+        drawing
+            .app_state
+            .insert("brulionBackdropPath".to_string(), QtJsonValue::from(bp));
+    }
+    if let Some(page) = params.backdrop_page.filter(|p| *p >= 1) {
+        drawing.app_state.insert(
+            "brulionBackdropPage".to_string(),
+            QtJsonValue::from(f64::from(page)),
+        );
+    }
+    if let Some(op) = params.backdrop_opacity.filter(|v| v.is_finite()) {
+        drawing.app_state.insert(
+            "brulionBackdropOpacity".to_string(),
+            QtJsonValue::from(op.clamp(0.05, 1.0)),
+        );
+    }
 
     for (idx, dto) in params.elements.iter().enumerate() {
         let id = if dto.id.trim().is_empty() {
@@ -1240,7 +1349,7 @@ fn scene_dto_to_drawing(params: &DrawingSaveParams, now_ms: i64) -> Drawing {
             .map(|c| safe_color(c, "transparent"))
             .unwrap_or_else(|| "transparent".to_string());
         let width = if dto.stroke_width.is_finite() {
-            dto.stroke_width.clamp(0.5, 40.0)
+            dto.stroke_width.clamp(0.5, 48.0)
         } else {
             2.0
         };
@@ -1248,12 +1357,30 @@ fn scene_dto_to_drawing(params: &DrawingSaveParams, now_ms: i64) -> Drawing {
         let y = finite_or(dto.y, 0.0);
         let w = finite_or(dto.width, 0.0);
         let h = finite_or(dto.height, 0.0);
+        let opacity = dto.opacity.map(|o| o.clamp(5, 100)).unwrap_or(100);
+        let stroke_style = match dto.stroke_dash.as_deref() {
+            Some("dashed") => StrokeStyle::Dashed,
+            Some("dotted") => StrokeStyle::Dotted,
+            _ => StrokeStyle::Solid,
+        };
+        let angle = dto.rotation.filter(|a| a.is_finite()).unwrap_or(0.0);
+        let group_ids = dto
+            .group_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| vec![s.to_string()])
+            .unwrap_or_default();
 
         let mut el = Element {
             id,
             color,
             fill,
             width,
+            opacity,
+            stroke_style,
+            angle,
+            group_ids,
             seed: (idx as i32) + 1,
             updated: now_ms,
             ..Element::default()
@@ -1262,8 +1389,13 @@ fn scene_dto_to_drawing(params: &DrawingSaveParams, now_ms: i64) -> Drawing {
         match dto.kind {
             DrawingElementKind::Freedraw => {
                 el.r#type = ElementType::Freedraw;
-                el.tool = Tool::Pen;
-                el.simulate_pressure = true;
+                let is_hi = dto.highlighter.unwrap_or(false);
+                el.tool = if is_hi { Tool::Highlighter } else { Tool::Pen };
+                let has_real_pressure = dto
+                    .points
+                    .iter()
+                    .any(|p| p.pressure.is_some_and(|v| (v - 0.5).abs() > 0.01));
+                el.simulate_pressure = !has_real_pressure;
                 el.points = dto
                     .points
                     .iter()

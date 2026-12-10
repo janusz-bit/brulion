@@ -1,32 +1,107 @@
-import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useState } from 'react';
+import { ListFilter, ListTree, Minus, Plus, Search, Sparkles, Undo2, X } from 'lucide-react';
+import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { BrulionIcon, Button, Chip, EmptyState, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
+  codeFileHighlight,
   codeFileRead,
   codeFilesList,
   codeGitCheckpoint,
   codeGitCommit,
   codeGitDiff,
+  codeGitDiffBase,
   codeGitDiscard,
+  codeGitPr,
+  codeGitRemoteOp,
   codeGitStage,
+  codeGitStageHunk,
   codeGitStatus,
   codeGitSwitchBranch,
+  codeOpenInIde,
   codeProjectsAdd,
   codeProjectsList,
   codeProjectsRemove,
   codeTerminalExec,
+  codeThreadsAction,
+  codeThreadsList,
   DEFAULT_GIT_STATUS,
   isTauriRuntime,
   pickVaultDirectory,
   type CodeFileContentDto,
   type CodeFileEntryDto,
+  type CodeHighlightedFileDto,
   type CodeProjectDto,
+  type CodeScriptEntryDto,
+  type CodeThreadItemDto,
   type GitCheckpointDto,
+  type GitDiffBaseDto,
   type GitDiffDto,
   type GitFileEntryDto,
   type GitStatusDto,
+  type HighlightTokenDto,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import {
+  CodeCloneDialog,
+  CodeFilePicker,
+  CodePrDialog,
+  CodeProjectHeader,
+  CodeScriptsModal,
+  CodeSearchPanel,
+  CodeThreadsDrawer,
+  type OpenInTarget,
+  type SnoozePreset,
+} from '@/views/m10a/code/CodeModals';
+import { EnhancedCodeTerminalPanel } from '@/views/m10a/code/CodeTerminalPanel';
+import { M10aFindBar, M10aInlineConfirm } from '@/views/m10a/shared/M10aPrimitives';
+
+function renderHighlightedText(text: string, tokens?: HighlightTokenDto[]) {
+  if (!tokens || tokens.length === 0) return text;
+  const nodes: Array<{ key: string; text: string; kind?: string }> = [];
+  let cursor = 0;
+  for (const tok of tokens) {
+    const start = Math.max(cursor, Math.min(text.length, tok.start));
+    const end = Math.max(start, Math.min(text.length, tok.end));
+    if (start > cursor) {
+      nodes.push({ key: `p-${cursor}`, text: text.slice(cursor, start) });
+    }
+    if (end > start) {
+      nodes.push({ key: `t-${start}`, text: text.slice(start, end), kind: tok.kind });
+    }
+    cursor = end;
+  }
+  if (cursor < text.length) {
+    nodes.push({ key: `p-${cursor}`, text: text.slice(cursor) });
+  }
+  return nodes.map((n) =>
+    n.kind ? (
+      <span key={n.key} className={`cide-tok--${n.kind}`}>
+        {n.text}
+      </span>
+    ) : (
+      <span key={n.key}>{n.text}</span>
+    ),
+  );
+}
+
+function buildHunkPatch(
+  filePath: string,
+  header: string,
+  lines: Array<{ kind: string; prefix: string; text: string }>,
+  selectedIndices?: Set<number>,
+): string {
+  const body = lines
+    .map((ln, idx) => {
+      if (!selectedIndices) return `${ln.prefix}${ln.text}`;
+      if (selectedIndices.has(idx)) return `${ln.prefix}${ln.text}`;
+      if (ln.kind === 'add') return null;
+      if (ln.kind === 'del') return ` ${ln.text}`;
+      return `${ln.prefix}${ln.text}`;
+    })
+    .filter((x): x is string => x !== null)
+    .join('\n');
+  return `diff --git a/${filePath} b/${filePath}\n--- a/${filePath}\n+++ b/${filePath}\n${header}\n${body}\n`;
+}
 
 export type CodeTabId = 'changes' | 'files' | 'history' | 'terminal';
 
@@ -217,6 +292,20 @@ export function useCodeWorkspace() {
   const [termRunning, setTermRunning] = useState(false);
   const [termEntries, setTermEntries] = useState<TerminalEntry[]>([]);
 
+  // Milestone 10A extended Code IDE state
+  const [baseBranch, setBaseBranch] = useState<string | null>(null);
+  const [remoteBusy, setRemoteBusy] = useState<'fetch' | 'pull' | 'push' | null>(null);
+  const [diffBaseDto, setDiffBaseDto] = useState<GitDiffBaseDto | null>(null);
+  const [diffLayout, setDiffLayout] = useState<'unified' | 'split'>('unified');
+  const [aiCommitBusy, setAiCommitBusy] = useState(false);
+  const [highlightedFile, setHighlightedFile] = useState<CodeHighlightedFileDto | null>(null);
+  const [targetLine, setTargetLine] = useState<number | null>(null);
+  const [recentFiles, setRecentFiles] = useState<string[]>([]);
+  const [threads, setThreads] = useState<CodeThreadItemDto[]>([]);
+  const [threadsOpen, setThreadsOpen] = useState(false);
+  const [neverAutoSettle, setNeverAutoSettle] = useState(false);
+  const [pendingScript, setPendingScript] = useState<CodeScriptEntryDto | null>(null);
+
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
 
   const notify = useCallback(
@@ -321,15 +410,140 @@ export function useCodeWorkspace() {
       try {
         const diff = await codeGitDiff(activeProjectId, filePath, staged);
         setActiveDiff(diff);
+        void codeGitDiffBase({
+          projectId: activeProjectId,
+          filePath,
+          baseRef: baseBranch ?? undefined,
+          staged,
+        })
+          .then((res) => setDiffBaseDto(res))
+          .catch(() => setDiffBaseDto(null));
       } catch (err) {
         setActiveDiff(null);
+        setDiffBaseDto(null);
         notify(formatError(err), 'danger');
       } finally {
         setDiffLoading(false);
       }
     },
-    [activeProjectId, notify],
+    [activeProjectId, baseBranch, notify],
   );
+
+  const loadThreads = useCallback(async () => {
+    try {
+      const res = await codeThreadsList(activeProject?.name);
+      setThreads(res.threads);
+      setNeverAutoSettle(res.threads.some((th) => th.neverAutoSettle));
+    } catch {
+      setThreads([]);
+    }
+  }, [activeProject?.name]);
+
+  useEffect(() => {
+    if (activeProjectId) {
+      void loadThreads();
+    }
+  }, [activeProjectId, loadThreads]);
+
+  const handleRemoteOp = async (op: 'fetch' | 'pull' | 'push') => {
+    if (!activeProjectId || remoteBusy) return;
+    setRemoteBusy(op);
+    setGitError('');
+    try {
+      const res = await codeGitRemoteOp({ projectId: activeProjectId, op });
+      if (res.status) setGitStatus(res.status);
+      const toastKey =
+        op === 'fetch'
+          ? 'codeModeFetchDoneToast'
+          : op === 'pull'
+            ? 'codeModePullDoneToast'
+            : 'codeModePushDoneToast';
+      notify(
+        op === 'pull'
+          ? t(toastKey, { count: 1 })
+          : t(toastKey, { remote: 'origin' }),
+        'success',
+      );
+      await loadProjects(activeProjectId);
+    } catch (err) {
+      const msg = formatError(err);
+      setGitError(msg);
+      notify(t('codeModeRemoteFailed', { error: msg }), 'danger');
+    } finally {
+      setRemoteBusy(null);
+    }
+  };
+
+  const handleStageHunkPatch = async (patch: string, reverse: boolean, cached: boolean) => {
+    if (!activeProjectId) return;
+    setGitBusy(true);
+    try {
+      const nextStatus = await codeGitStageHunk({
+        projectId: activeProjectId,
+        patch,
+        reverse,
+        cached,
+      });
+      setGitStatus(nextStatus);
+      await loadProjects(activeProjectId);
+      if (selectedDiffTarget) {
+        await handleOpenDiff(selectedDiffTarget.filePath, selectedDiffTarget.staged);
+      }
+    } catch (err) {
+      notify(formatError(err), 'danger');
+    } finally {
+      setGitBusy(false);
+    }
+  };
+
+  const handleDraftAiCommit = async () => {
+    if (!activeProjectId || aiCommitBusy) return;
+    setAiCommitBusy(true);
+    try {
+      const res = await codeGitPr({ projectId: activeProjectId, action: 'draft_ai' });
+      const msg = res.draftedCommit || res.draftedTitle || '';
+      if (msg) setCommitMessage(msg);
+    } catch {
+      notify(t('codeModeAiCommitFailed'), 'danger');
+    } finally {
+      setAiCommitBusy(false);
+    }
+  };
+
+  const handleOpenInIde = async (ide: OpenInTarget) => {
+    if (!activeProjectId) return;
+    try {
+      const res = await codeOpenInIde({
+        projectId: activeProjectId,
+        ide,
+        relativePath: openedFile?.relativePath,
+        line: targetLine ?? undefined,
+      });
+      if (!res.ok) notify(res.message || t('codeModeOpenInFailed', { editor: ide }), 'warning');
+    } catch (err) {
+      notify(formatError(err), 'danger');
+    }
+  };
+
+  const handleThreadAction = async (
+    threadPath: string,
+    action: 'settle' | 'unsettle' | 'snooze' | 'wake' | 'never_auto_settle',
+    opts?: { preset?: SnoozePreset; never?: boolean },
+  ) => {
+    try {
+      await codeThreadsAction({
+        threadPath,
+        action,
+        preset: opts?.preset,
+        never: opts?.never,
+      });
+      await loadThreads();
+      if (action === 'settle') notify(t('codeModeThreadSettledToast'), 'neutral');
+      if (action === 'snooze') notify(t('codeModeThreadSnoozedToast', { time: opts?.preset ?? '' }), 'neutral');
+    } catch (err) {
+      notify(formatError(err), 'danger');
+    }
+  };
 
   const handleRefreshAll = async () => {
     await loadProjects(activeProjectId);
@@ -515,12 +729,17 @@ export function useCodeWorkspace() {
     }
   };
 
-  const handleOpenFile = async (relativePath: string) => {
+  const handleOpenFile = async (relativePath: string, line?: number) => {
     if (!activeProjectId) return;
     setFileReadLoading(true);
+    setTargetLine(line ?? null);
+    setRecentFiles((prev) => [relativePath, ...prev.filter((p) => p !== relativePath)].slice(0, 12));
     try {
       const content = await codeFileRead(activeProjectId, relativePath);
       setOpenedFile(content);
+      void codeFileHighlight(activeProjectId, relativePath)
+        .then((hl) => setHighlightedFile(hl))
+        .catch(() => setHighlightedFile(null));
     } catch (err) {
       notify(formatError(err), 'danger');
     } finally {
@@ -689,6 +908,30 @@ export function useCodeWorkspace() {
     handleTerminalSubmit,
     handleTerminalKeyDown,
     activateWorktree,
+    baseBranch,
+    setBaseBranch,
+    remoteBusy,
+    handleRemoteOp,
+    diffBaseDto,
+    diffLayout,
+    setDiffLayout,
+    aiCommitBusy,
+    handleDraftAiCommit,
+    handleStageHunkPatch,
+    highlightedFile,
+    targetLine,
+    setTargetLine,
+    recentFiles,
+    threads,
+    threadsOpen,
+    setThreadsOpen,
+    neverAutoSettle,
+    setNeverAutoSettle,
+    handleThreadAction,
+    handleOpenInIde,
+    pendingScript,
+    setPendingScript,
+    loadProjectGitAndCheckpoints,
   };
 }
 
@@ -703,9 +946,15 @@ export function CodeChangesPanel({ ws }: { ws: CodeWorkspace }) {
     gitBusy,
     selectedDiffTarget,
     activeDiff,
+    diffBaseDto,
+    diffLayout,
+    setDiffLayout,
     diffLoading,
     commitMessage,
     setCommitMessage,
+    aiCommitBusy,
+    handleDraftAiCommit,
+    handleStageHunkPatch,
     totalDirty,
     unstagedAndUntrackedPaths,
     handleOpenDiff,
@@ -713,6 +962,37 @@ export function CodeChangesPanel({ ws }: { ws: CodeWorkspace }) {
     handleDiscardPath,
     handleCommit,
   } = ws;
+
+  const [changesFilter, setChangesFilter] = useState('');
+  const [treeMode, setTreeMode] = useState(false);
+  const [revertConfirmHunk, setRevertConfirmHunk] = useState<number | null>(null);
+  const [pickedLines, setPickedLines] = useState<{ hunkIdx: number; indices: Set<number> } | null>(null);
+
+  useEffect(() => {
+    setPickedLines(null);
+    setRevertConfirmHunk(null);
+  }, [selectedDiffTarget?.filePath, selectedDiffTarget?.staged]);
+
+  const filterMatch = (path: string) => {
+    const q = changesFilter.trim().toLowerCase();
+    return !q || path.toLowerCase().includes(q);
+  };
+
+  const filteredStaged = gitStatus.staged.filter((e) => filterMatch(e.path));
+  const filteredUnstaged = gitStatus.unstaged.filter((e) => filterMatch(e.path));
+  const filteredUntracked = gitStatus.untracked.filter((e) => filterMatch(e.path));
+
+  const toggleLinePick = (hunkIdx: number, lineIdx: number) => {
+    setPickedLines((prev) => {
+      if (!prev || prev.hunkIdx !== hunkIdx) {
+        return { hunkIdx, indices: new Set([lineIdx]) };
+      }
+      const next = new Set(prev.indices);
+      if (next.has(lineIdx)) next.delete(lineIdx);
+      else next.add(lineIdx);
+      return next.size === 0 ? null : { hunkIdx, indices: next };
+    });
+  };
 
   const renderFileChangeRow = (entry: GitFileEntryDto, kind: 'staged' | 'unstaged' | 'untracked') => {
     const stagedFlag = kind === 'staged';
@@ -790,19 +1070,58 @@ export function CodeChangesPanel({ ws }: { ws: CodeWorkspace }) {
       ) : (
         <>
           <div className="code-changes-sidebar">
+            <div className="cide-changes-filter">
+              <input
+                type="search"
+                className="b-input"
+                value={changesFilter}
+                placeholder={t('codeModeFilterChangesPlaceholder')}
+                data-testid="code-changes-filter-input"
+                onChange={(e) => setChangesFilter(e.target.value)}
+              />
+              <button
+                type="button"
+                className="m10a-iconbtn"
+                aria-label={treeMode ? t('codeModeChangesAsList') : t('codeModeChangesAsTree')}
+                aria-pressed={treeMode}
+                title={treeMode ? t('codeModeChangesAsList') : t('codeModeChangesAsTree')}
+                data-testid="code-changes-tree-toggle"
+                onClick={() => setTreeMode((v) => !v)}
+              >
+                {treeMode ? <ListTree size={14} /> : <ListFilter size={14} />}
+              </button>
+            </div>
+
             <form
               className="code-commit-box"
               onSubmit={(e) => void handleCommit(e)}
               data-testid="code-commit-form"
             >
-              <textarea
-                className="b-input code-commit-box__input"
-                rows={2}
-                value={commitMessage}
-                onChange={(e) => setCommitMessage(e.target.value)}
-                placeholder={t('codeModeCommitPlaceholder')}
-                data-testid="code-commit-input"
-              />
+              <div className="cide-commit-wrap">
+                <textarea
+                  className="b-input code-commit-box__input"
+                  rows={2}
+                  value={commitMessage}
+                  onChange={(e) => setCommitMessage(e.target.value)}
+                  placeholder={t('codeModeCommitPlaceholder')}
+                  data-testid="code-commit-input"
+                />
+                <button
+                  type="button"
+                  className="m10a-iconbtn m10a-iconbtn--agent cide-commit-ai"
+                  disabled={aiCommitBusy || gitStatus.staged.length === 0}
+                  title={
+                    gitStatus.staged.length === 0
+                      ? t('codeModeAiCommitNeedsStaged')
+                      : t('codeModeAiCommitBtn')
+                  }
+                  aria-label={t('codeModeAiCommitBtn')}
+                  data-testid="code-ai-commit-btn"
+                  onClick={() => void handleDraftAiCommit()}
+                >
+                  {aiCommitBusy ? <Spinner size={13} /> : <Sparkles size={14} />}
+                </button>
+              </div>
               <div className="code-commit-box__actions">
                 <Button
                   type="submit"
@@ -837,39 +1156,39 @@ export function CodeChangesPanel({ ws }: { ws: CodeWorkspace }) {
                 {t('codeModeNoChanges')}
               </p>
             ) : (
-              <div className="code-changes-groups">
-                {gitStatus.staged.length > 0 ? (
+              <div className={`code-changes-groups ${treeMode ? 'cide-changes--tree' : ''}`.trim()}>
+                {filteredStaged.length > 0 ? (
                   <div className="code-changes-group" data-testid="code-staged-list">
                     <div className="code-changes-group__title voice-meta">
-                      {t('codeModeStagedHeading', { count: gitStatus.staged.length })}
+                      {t('codeModeStagedHeading', { count: filteredStaged.length })}
                     </div>
-                    {gitStatus.staged.map((entry) =>
+                    {filteredStaged.map((entry) =>
                       renderFileChangeRow(entry, 'staged'),
                     )}
                   </div>
                 ) : null}
 
-                {gitStatus.unstaged.length > 0 ? (
+                {filteredUnstaged.length > 0 ? (
                   <div className="code-changes-group" data-testid="code-unstaged-list">
                     <div className="code-changes-group__title voice-meta">
                       {t('codeModeUnstagedHeading', {
-                        count: gitStatus.unstaged.length,
+                        count: filteredUnstaged.length,
                       })}
                     </div>
-                    {gitStatus.unstaged.map((entry) =>
+                    {filteredUnstaged.map((entry) =>
                       renderFileChangeRow(entry, 'unstaged'),
                     )}
                   </div>
                 ) : null}
 
-                {gitStatus.untracked.length > 0 ? (
+                {filteredUntracked.length > 0 ? (
                   <div className="code-changes-group" data-testid="code-untracked-list">
                     <div className="code-changes-group__title voice-meta">
                       {t('codeModeUntrackedHeading', {
-                        count: gitStatus.untracked.length,
+                        count: filteredUntracked.length,
                       })}
                     </div>
-                    {gitStatus.untracked.map((entry) =>
+                    {filteredUntracked.map((entry) =>
                       renderFileChangeRow(entry, 'untracked'),
                     )}
                   </div>
@@ -896,43 +1215,171 @@ export function CodeChangesPanel({ ws }: { ws: CodeWorkspace }) {
                         : t('codeModeDiffWorkingBadge')}
                     </span>
                   </Chip>
+                  <SegmentedControl<'unified' | 'split'>
+                    ariaLabel={t('codeModeDiffViewAria')}
+                    testIdPrefix="code-diff-layout"
+                    value={diffLayout}
+                    onChange={setDiffLayout}
+                    options={[
+                      { value: 'unified', label: t('codeModeDiffUnified') },
+                      { value: 'split', label: t('codeModeDiffSplit') },
+                    ]}
+                  />
                 </div>
                 {activeDiff.isBinary ? (
                   <EmptyState message={t('codeModeDiffBinary')} />
                 ) : activeDiff.hunks.length === 0 ? (
                   <EmptyState message={t('codeModeDiffEmpty')} />
                 ) : (
-                  <div className="code-diff-hunks">
-                    {activeDiff.hunks.map((hunk, hunkIdx) => (
-                      <div
-                        key={`${hunk.header}-${hunkIdx}`}
-                        className="code-diff-hunk"
-                        data-testid={`code-diff-hunk-${hunkIdx}`}
-                      >
-                        <div className="code-diff-hunk__header">{hunk.header}</div>
-                        <div className="code-diff-hunk__lines">
-                          {hunk.lines.map((line, lineIdx) => (
-                            <div
-                              key={`${hunkIdx}-${lineIdx}`}
-                              className={`code-diff-line code-diff-line--${line.kind}`}
-                            >
-                              <span className="code-diff-line__num">
-                                {line.oldLine ?? ''}
-                              </span>
-                              <span className="code-diff-line__num">
-                                {line.newLine ?? ''}
-                              </span>
-                              <span className="code-diff-line__prefix">
-                                {line.prefix}
-                              </span>
-                              <span className="code-diff-line__text">{line.text}</span>
+                  <div className={`code-diff-hunks cide-diff--${diffLayout}`}>
+                    {activeDiff.hunks.map((hunk, hunkIdx) => {
+                      const richHunk = diffBaseDto?.hunks[hunkIdx];
+                      const hunkPatch =
+                        richHunk?.rawPatch ||
+                        buildHunkPatch(activeDiff.filePath, hunk.header, hunk.lines);
+                      return (
+                        <div
+                          key={`${hunk.header}-${hunkIdx}`}
+                          className="code-diff-hunk"
+                          data-testid={`code-diff-hunk-${hunkIdx}`}
+                        >
+                          <div className="code-diff-hunk__header">
+                            <span className="cide-mono">{hunk.header}</span>
+                            <div className="cide-hunk__actions">
+                              {activeDiff.staged ? (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled={gitBusy}
+                                  icon={<Minus size={12} />}
+                                  data-testid={`code-hunk-unstage-${hunkIdx}`}
+                                  onClick={() => void handleStageHunkPatch(hunkPatch, true, true)}
+                                >
+                                  {t('codeModeUnstageHunkBtn')}
+                                </Button>
+                              ) : (
+                                <>
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    disabled={gitBusy}
+                                    icon={<Plus size={12} />}
+                                    data-testid={`code-hunk-stage-${hunkIdx}`}
+                                    onClick={() => void handleStageHunkPatch(hunkPatch, false, true)}
+                                  >
+                                    {t('codeModeStageHunkBtn')}
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    variant="danger"
+                                    size="sm"
+                                    disabled={gitBusy}
+                                    icon={<Undo2 size={12} />}
+                                    data-testid={`code-hunk-revert-${hunkIdx}`}
+                                    onClick={() => setRevertConfirmHunk(hunkIdx)}
+                                  >
+                                    {t('codeModeRevertHunkBtn')}
+                                  </Button>
+                                </>
+                              )}
                             </div>
-                          ))}
+                          </div>
+
+                          {revertConfirmHunk === hunkIdx ? (
+                            <M10aInlineConfirm
+                              message={t('codeModeRevertHunkConfirm')}
+                              confirmLabel={t('codeModeRevertHunkBtn')}
+                              cancelLabel={t('cancel')}
+                              danger
+                              onConfirm={() => {
+                                setRevertConfirmHunk(null);
+                                void handleStageHunkPatch(hunkPatch, true, false);
+                              }}
+                              onCancel={() => setRevertConfirmHunk(null)}
+                            />
+                          ) : null}
+
+                          <div className="code-diff-hunk__lines">
+                            {hunk.lines.map((line, lineIdx) => {
+                              const richLine = richHunk?.lines[lineIdx];
+                              const picked =
+                                pickedLines?.hunkIdx === hunkIdx && pickedLines.indices.has(lineIdx);
+                              const canPick = line.kind === 'add' || line.kind === 'del';
+                              return (
+                                <div
+                                  key={`${hunkIdx}-${lineIdx}`}
+                                  className={`code-diff-line code-diff-line--${line.kind} cide-line`}
+                                  data-kind={line.kind === 'context' ? 'ctx' : line.kind}
+                                  data-picked={picked ? 'true' : undefined}
+                                >
+                                  {canPick ? (
+                                    <button
+                                      type="button"
+                                      className="cide-line__pick"
+                                      aria-pressed={picked}
+                                      aria-label={t('codeModePickLineAria', { line: line.newLine ?? line.oldLine ?? lineIdx + 1 })}
+                                      data-testid={`code-line-pick-${hunkIdx}-${lineIdx}`}
+                                      onClick={() => toggleLinePick(hunkIdx, lineIdx)}
+                                    />
+                                  ) : (
+                                    <span className="cide-line__pick-empty" aria-hidden="true" />
+                                  )}
+                                  <span className="code-diff-line__num">
+                                    {line.oldLine ?? ''}
+                                  </span>
+                                  <span className="code-diff-line__num">
+                                    {line.newLine ?? ''}
+                                  </span>
+                                  <span className="code-diff-line__prefix">
+                                    {line.prefix}
+                                  </span>
+                                  <span className="code-diff-line__text">
+                                    {renderHighlightedText(line.text, richLine?.tokens)}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
+
+                {pickedLines && activeDiff.hunks[pickedLines.hunkIdx] ? (
+                  <div className="m10a-pill cide-linesbar" data-testid="code-lines-bar">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        const hunk = activeDiff.hunks[pickedLines.hunkIdx]!;
+                        const patch = buildHunkPatch(
+                          activeDiff.filePath,
+                          hunk.header,
+                          hunk.lines,
+                          pickedLines.indices,
+                        );
+                        setPickedLines(null);
+                        void handleStageHunkPatch(patch, activeDiff.staged, true);
+                      }}
+                    >
+                      {activeDiff.staged
+                        ? t('codeModeUnstageLinesBtn', { count: pickedLines.indices.size })
+                        : t('codeModeStageLinesBtn', { count: pickedLines.indices.size })}
+                    </Button>
+                    <button
+                      type="button"
+                      className="m10a-iconbtn"
+                      aria-label={t('close')}
+                      onClick={() => setPickedLines(null)}
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                ) : null}
               </>
             )}
           </div>
@@ -942,111 +1389,21 @@ export function CodeChangesPanel({ ws }: { ws: CodeWorkspace }) {
   );
 }
 
-/** Integrated terminal (brulion-term decoded output) for the active Code project. */
-export function CodeTerminalPanel({ ws }: { ws: CodeWorkspace }) {
-  const { t } = useI18n();
-  const {
-    activeProject,
-    termCommand,
-    setTermCommand,
-    termRunning,
-    termEntries,
-    setTermEntries,
-    handleTerminalSubmit,
-    handleTerminalKeyDown,
-  } = ws;
-
-  if (!activeProject) {
-    return <EmptyState message={t('codeModeSelectProjectPrompt')} />;
-  }
-
+/** Integrated PTY + fallback decoded terminal for the active Code project. */
+export function CodeTerminalPanel({
+  ws,
+  onOpenFile,
+}: {
+  ws: CodeWorkspace;
+  onOpenFile?: (path: string, line?: number) => void;
+}) {
   return (
-    <div className="code-terminal-layout" data-testid="code-terminal-panel">
-      <div className="code-terminal-header">
-        <div className="code-terminal-header__cwd voice-meta">
-          <span>{t('codeModeTerminalCwdLabel')}:</span>
-          <code className="code-terminal-cwd-path">{activeProject.rootPath}</code>
-        </div>
-        <div className="code-terminal-header__actions">
-          {termEntries.length > 0 ? (
-            <Chip
-              kind={
-                termEntries[termEntries.length - 1]!.exitCode === 0 ? 'done' : 'overdue'
-              }
-            >
-              <span className="voice-meta" data-testid="code-terminal-exit-badge">
-                {t('codeModeTerminalExitCode', {
-                  code: termEntries[termEntries.length - 1]!.exitCode,
-                })}
-              </span>
-            </Chip>
-          ) : null}
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setTermEntries([])}
-            data-testid="code-terminal-clear-btn"
-          >
-            {t('codeModeTerminalClearBtn')}
-          </Button>
-        </div>
-      </div>
-
-      <div className="code-terminal-log" data-testid="code-terminal-output">
-        {termEntries.length === 0 ? (
-          <p className="voice-meta code-terminal-empty">{t('codeModeTerminalEmpty')}</p>
-        ) : (
-          termEntries.map((entry) => (
-            <div key={entry.id} className="code-terminal-entry">
-              <div className="code-terminal-entry__cmd">
-                <span>$ {entry.command}</span>
-                <span className="voice-meta">
-                  {t('codeModeTerminalExitCode', { code: entry.exitCode })} ·{' '}
-                  {entry.durationMs} ms
-                </span>
-              </div>
-              {entry.outputLines.length > 0 ? (
-                <pre className="code-terminal-entry__lines">
-                  {entry.outputLines.join('\n')}
-                </pre>
-              ) : null}
-              {entry.truncated ? (
-                <div className="voice-meta code-terminal-entry__truncated">
-                  {t('codeModeTerminalTruncated')}
-                </div>
-              ) : null}
-            </div>
-          ))
-        )}
-      </div>
-
-      <form
-        className="code-terminal-form"
-        onSubmit={(e) => void handleTerminalSubmit(e)}
-      >
-        <input
-          type="text"
-          className="b-input code-terminal-form__input"
-          value={termCommand}
-          onChange={(e) => setTermCommand(e.target.value)}
-          onKeyDown={handleTerminalKeyDown}
-          placeholder={t('codeModeTerminalInputPlaceholder')}
-          disabled={termRunning}
-          data-testid="code-terminal-input"
-        />
-        <Button
-          type="submit"
-          variant="primary"
-          size="sm"
-          loading={termRunning}
-          disabled={!termCommand.trim()}
-          icon={<BrulionIcon name="play" size={13} />}
-          data-testid="code-terminal-run-btn"
-        >
-          {t('codeModeTerminalRunBtn')}
-        </Button>
-      </form>
-    </div>
+    <EnhancedCodeTerminalPanel
+      ws={ws}
+      onOpenFile={onOpenFile}
+      pendingScript={ws.pendingScript}
+      onPendingScriptHandled={() => ws.setPendingScript(null)}
+    />
   );
 }
 
@@ -1103,13 +1460,87 @@ export function CodeWorkspaceBody({
     handleFileSearchChange,
     handleOpenFile,
     handleCopyMention,
+    activateWorktree,
+    baseBranch,
+    setBaseBranch,
+    remoteBusy,
+    handleRemoteOp,
+    highlightedFile,
+    targetLine,
+    recentFiles,
+    threads,
+    threadsOpen,
+    setThreadsOpen,
+    neverAutoSettle,
+    setNeverAutoSettle,
+    handleThreadAction,
+    handleOpenInIde,
+    setPendingScript,
+    loadProjects,
+    loadProjectGitAndCheckpoints,
   } = ws;
+
+  const [filesSideTab, setFilesSideTab] = useState<'files' | 'search'>('files');
+  const [fileFindOpen, setFileFindOpen] = useState(false);
+  const [fileFindQuery, setFileFindQuery] = useState('');
+  const [fileFindCase, setFileFindCase] = useState(false);
+  const [fileFindIdx, setFileFindIdx] = useState(0);
+
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [cloneOpen, setCloneOpen] = useState(false);
+  const [prOpen, setPrOpen] = useState(false);
+  const [scriptsOpen, setScriptsOpen] = useState(false);
+
+  const openFileInFilesTab = (path: string, line?: number) => {
+    setActiveTab('files');
+    void handleOpenFile(path, line);
+  };
+
+  const fileFindMatches = useMemo(() => {
+    const q = fileFindQuery.trim();
+    if (!fileFindOpen || !q || !openedFile) return [];
+    const needle = fileFindCase ? q : q.toLowerCase();
+    const lines = openedFile.content.split('\n');
+    const hits: number[] = [];
+    lines.forEach((ln, idx) => {
+      const hay = fileFindCase ? ln : ln.toLowerCase();
+      if (hay.includes(needle)) hits.push(idx + 1);
+    });
+    return hits;
+  }, [fileFindOpen, fileFindQuery, fileFindCase, openedFile]);
+
+  const activeThreadsCount = threads.filter(
+    (th) => th.section === 'active' || th.section === 'pinned',
+  ).length;
+  const branchNames = gitStatus.branches.map((b) => b.name);
+
+  const handleWorkspaceKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'p') {
+      e.preventDefault();
+      setPickerOpen(true);
+    } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      setActiveTab('files');
+      setFilesSideTab('search');
+    } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'f' && activeTab === 'files' && openedFile) {
+      e.preventDefault();
+      setFileFindOpen(true);
+    } else if (e.altKey && e.key.toLowerCase() === 't') {
+      e.preventDefault();
+      setThreadsOpen((v) => !v);
+    } else if (e.altKey && ['1', '2', '3', '4'].includes(e.key)) {
+      e.preventDefault();
+      const map: CodeTabId[] = ['changes', 'files', 'history', 'terminal'];
+      setActiveTab(map[Number(e.key) - 1]!);
+    }
+  };
 
   return (
     <div
       className={`view-container code-mode-view ${embedded ? 'code-mode-view--embedded' : ''}`.trim()}
       data-testid="projects-view"
       data-code-mode="native"
+      onKeyDown={handleWorkspaceKeyDown}
     >
       <header className="view-header">
         <div>
@@ -1330,7 +1761,8 @@ export function CodeWorkspaceBody({
                   {gitStatus.worktrees.map((wt) => (
                     <div key={wt.path} className="code-worktree-row voice-meta">
                       <span className="code-worktree-row__branch">
-                        {wt.branch || (wt.detached ? 'detached' : 'bare')}
+                        {wt.branch ||
+                          (wt.detached ? t('codeModeWorktreeDetached') : t('codeModeWorktreeBare'))}
                       </span>
                       <span className="code-worktree-row__path">{wt.path}</span>
                     </div>
@@ -1386,6 +1818,31 @@ export function CodeWorkspaceBody({
             )
           ) : (
             <>
+              <CodeProjectHeader
+                projects={projects}
+                activeProject={activeProject}
+                branch={gitStatus.branch || activeProject.currentBranch}
+                baseBranch={baseBranch}
+                branches={branchNames}
+                ahead={gitStatus.ahead}
+                behind={gitStatus.behind}
+                hasRemote={gitStatus.ahead > 0 || gitStatus.behind > 0 || Boolean(gitStatus.branch)}
+                remoteBusy={remoteBusy}
+                activeThreadsCount={activeThreadsCount}
+                threadsOpen={threadsOpen}
+                onSelectProject={setActiveProjectId}
+                onAddProject={() => void handlePickFolder()}
+                onBaseBranchChange={setBaseBranch}
+                onRemoteOp={(op) => void handleRemoteOp(op)}
+                onOpenPr={() => setPrOpen(true)}
+                onOpenClone={() => setCloneOpen(true)}
+                onOpenScripts={() => setScriptsOpen(true)}
+                onOpenInIde={(ide) => void handleOpenInIde(ide)}
+                onQuickOpen={() => setPickerOpen(true)}
+                onToggleThreads={() => setThreadsOpen((v) => !v)}
+                onStashChanged={() => void loadProjectGitAndCheckpoints(activeProject.id)}
+              />
+
               <div className="code-main__toolbar">
                 <SegmentedControl<CodeTabId>
                   ariaLabel={t('codeModeTitle')}
@@ -1427,56 +1884,76 @@ export function CodeWorkspaceBody({
                 <CodeChangesPanel ws={ws} />
               ) : null}
 
-              {/* Tab 2: Files & @file Search */}
+              {/* Tab 2: Files, Repo Search & Syntax-Highlighted Viewer */}
               {activeTab === 'files' ? (
                 <div className="code-files-layout" data-testid="code-files-panel">
                   <div className="code-files-sidebar">
-                    <div className="code-files-search">
-                      <BrulionIcon name="search" size={14} className="code-files-search__icon" aria-hidden="true" />
-                      <input
-                        type="text"
-                        className="b-input code-files-search__input"
-                        value={fileQuery}
-                        onChange={(e) => handleFileSearchChange(e.target.value)}
-                        placeholder={t('codeModeFilesSearchPlaceholder')}
-                        data-testid="code-files-search-input"
-                      />
-                    </div>
-                    <div className="voice-meta code-files-count">
-                      {t('codeModeFilesCount', {
-                        shown: fileList.length,
-                        total: fileTotalCount,
-                      })}
-                    </div>
+                    <SegmentedControl<'files' | 'search'>
+                      ariaLabel={t('codeModeSideTabsAria')}
+                      testIdPrefix="code-side-tab"
+                      value={filesSideTab}
+                      onChange={setFilesSideTab}
+                      options={[
+                        { value: 'files', label: t('codeModeSideTabFiles') },
+                        { value: 'search', label: t('codeModeSideTabSearch') },
+                      ]}
+                    />
 
-                    {filesLoading ? (
-                      <div className="code-center-state">
-                        <Spinner size={16} />
-                      </div>
-                    ) : fileList.length === 0 ? (
-                      <p className="voice-meta code-rail__empty">{t('codeModeFilesEmpty')}</p>
+                    {filesSideTab === 'search' ? (
+                      <CodeSearchPanel
+                        projectId={activeProject.id}
+                        onOpenMatch={(path, line) => void handleOpenFile(path, line)}
+                      />
                     ) : (
-                      <div className="code-files-list" data-testid="code-files-list">
-                        {fileList.map((file) => {
-                          const selected = openedFile?.relativePath === file.path;
-                          return (
-                            <button
-                              key={file.path}
-                              type="button"
-                              className={`code-file-row ${selected ? 'code-file-row--active' : ''}`.trim()}
-                              onClick={() => void handleOpenFile(file.path)}
-                              data-testid={`code-file-row-${file.path}`}
-                            >
-                              <span className="code-file-row__path">{file.path}</span>
-                              {file.language ? (
-                                <span className="code-file-row__lang voice-meta">
-                                  {file.language}
-                                </span>
-                              ) : null}
-                            </button>
-                          );
-                        })}
-                      </div>
+                      <>
+                        <div className="code-files-search">
+                          <BrulionIcon name="search" size={14} className="code-files-search__icon" aria-hidden="true" />
+                          <input
+                            type="text"
+                            className="b-input code-files-search__input"
+                            value={fileQuery}
+                            onChange={(e) => handleFileSearchChange(e.target.value)}
+                            placeholder={t('codeModeFilesSearchPlaceholder')}
+                            data-testid="code-files-search-input"
+                          />
+                        </div>
+                        <div className="voice-meta code-files-count">
+                          {t('codeModeFilesCount', {
+                            shown: fileList.length,
+                            total: fileTotalCount,
+                          })}
+                        </div>
+
+                        {filesLoading ? (
+                          <div className="code-center-state">
+                            <Spinner size={16} />
+                          </div>
+                        ) : fileList.length === 0 ? (
+                          <p className="voice-meta code-rail__empty">{t('codeModeFilesEmpty')}</p>
+                        ) : (
+                          <div className="code-files-list" data-testid="code-files-list">
+                            {fileList.map((file) => {
+                              const selected = openedFile?.relativePath === file.path;
+                              return (
+                                <button
+                                  key={file.path}
+                                  type="button"
+                                  className={`code-file-row ${selected ? 'code-file-row--active' : ''}`.trim()}
+                                  onClick={() => void handleOpenFile(file.path)}
+                                  data-testid={`code-file-row-${file.path}`}
+                                >
+                                  <span className="code-file-row__path">{file.path}</span>
+                                  {file.language ? (
+                                    <span className="code-file-row__lang voice-meta">
+                                      {file.language}
+                                    </span>
+                                  ) : null}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
 
@@ -1501,28 +1978,90 @@ export function CodeWorkspaceBody({
                               {t('codeModeFileLinesCount', { count: openedFile.lineCount })}
                             </span>
                           </div>
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            icon={<BrulionIcon name="copy" size={13} />}
-                            onClick={() => void handleCopyMention(openedFile.relativePath)}
-                            data-testid="code-copy-mention-btn"
-                          >
-                            {t('codeModeCopyMentionBtn')}
-                          </Button>
+                          <div className="cide-row">
+                            <button
+                              type="button"
+                              className="m10a-iconbtn"
+                              aria-label={t('codeModeFindInFile')}
+                              title={t('codeModeFindInFile')}
+                              aria-pressed={fileFindOpen}
+                              data-testid="code-find-open-btn"
+                              onClick={() => setFileFindOpen((v) => !v)}
+                            >
+                              <Search size={14} />
+                            </button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              icon={<BrulionIcon name="copy" size={13} />}
+                              onClick={() => void handleCopyMention(openedFile.relativePath)}
+                              data-testid="code-copy-mention-btn"
+                            >
+                              {t('codeModeCopyMentionBtn')}
+                            </Button>
+                          </div>
                         </div>
+                        {fileFindOpen ? (
+                          <M10aFindBar
+                            query={fileFindQuery}
+                            onQueryChange={(q) => {
+                              setFileFindQuery(q);
+                              setFileFindIdx(0);
+                            }}
+                            current={fileFindIdx}
+                            total={fileFindMatches.length}
+                            onPrev={() =>
+                              setFileFindIdx((i) =>
+                                fileFindMatches.length
+                                  ? (i - 1 + fileFindMatches.length) % fileFindMatches.length
+                                  : 0,
+                              )
+                            }
+                            onNext={() =>
+                              setFileFindIdx((i) =>
+                                fileFindMatches.length ? (i + 1) % fileFindMatches.length : 0,
+                              )
+                            }
+                            onClose={() => {
+                              setFileFindOpen(false);
+                              setFileFindQuery('');
+                            }}
+                            placeholder={t('codeModeFindPlaceholder')}
+                            ariaLabel={t('codeModeFindInFile')}
+                            caseSensitive={fileFindCase}
+                            onToggleCase={() => setFileFindCase((v) => !v)}
+                            variant="sticky"
+                            testIdPrefix="code-find"
+                          />
+                        ) : null}
                         {openedFile.truncated ? (
                           <div className="voice-meta code-file-viewer__notice">
                             {t('codeModeFileTruncatedNotice')}
                           </div>
                         ) : null}
                         <pre className="code-source-pre" data-testid="code-file-source">
-                          {openedFile.content.split('\n').map((line, idx) => (
-                            <div key={idx} className="code-source-line">
-                              <span className="code-source-line__num">{idx + 1}</span>
-                              <span className="code-source-line__text">{line}</span>
-                            </div>
-                          ))}
+                          {openedFile.content.split('\n').map((line, idx) => {
+                            const lineNum = idx + 1;
+                            const hlLine =
+                              highlightedFile?.path === openedFile.relativePath
+                                ? highlightedFile.lines[idx]
+                                : undefined;
+                            const isTarget =
+                              targetLine === lineNum ||
+                              (fileFindMatches.length > 0 && fileFindMatches[fileFindIdx] === lineNum);
+                            return (
+                              <div
+                                key={idx}
+                                className="code-source-line"
+                                data-target={isTarget ? 'true' : undefined}
+                              >
+                                <span className="code-source-line__num">{lineNum}</span>
+                                <span className="code-source-line__text">
+                                  {renderHighlightedText(line, hlLine?.tokens)}
+                                </span>
+                              </div>
+                            );
+                          })}
                         </pre>
                       </>
                     )}
@@ -1634,14 +2173,80 @@ export function CodeWorkspaceBody({
                 </div>
               ) : null}
 
-              {/* Tab 4: Integrated Terminal (brulion-term decoded) */}
+              {/* Tab 4: Integrated PTY / Fallback Terminal */}
               {activeTab === 'terminal' ? (
-                <CodeTerminalPanel ws={ws} />
+                <CodeTerminalPanel ws={ws} onOpenFile={openFileInFilesTab} />
               ) : null}
             </>
           )}
         </section>
       </div>
+
+      {/* Milestone 10A Modals & Threads Drawer */}
+      <CodeFilePicker
+        open={pickerOpen}
+        files={fileList}
+        recent={recentFiles}
+        onPick={(path, line) => openFileInFilesTab(path, line)}
+        onClose={() => setPickerOpen(false)}
+      />
+
+      {activeProject ? (
+        <>
+          <CodeCloneDialog
+            open={cloneOpen}
+            projectId={activeProject.id}
+            branches={branchNames}
+            onClose={() => setCloneOpen(false)}
+            onCloned={(proj) => void loadProjects(proj.id)}
+            onOpenWorktree={(path) => void activateWorktree(path)}
+            onWorktreesChanged={() => void loadProjectGitAndCheckpoints(activeProject.id)}
+          />
+
+          <CodePrDialog
+            open={prOpen}
+            projectId={activeProject.id}
+            projectName={activeProject.name}
+            currentBranch={gitStatus.branch || activeProject.currentBranch}
+            branches={branchNames}
+            hasRemote={gitStatus.ahead > 0 || gitStatus.behind > 0 || Boolean(gitStatus.branch)}
+            onClose={() => setPrOpen(false)}
+            onSwitchBranch={(b) => void handleSwitchBranch(b, false)}
+          />
+
+          <CodeScriptsModal
+            open={scriptsOpen}
+            projectId={activeProject.id}
+            onClose={() => setScriptsOpen(false)}
+            onRunScript={(sc) => {
+              setPendingScript(sc);
+              setActiveTab('terminal');
+            }}
+          />
+        </>
+      ) : null}
+
+      <CodeThreadsDrawer
+        open={threadsOpen}
+        threads={threads}
+        neverAutoSettle={neverAutoSettle}
+        onOpenThread={() => {
+          setThreadsOpen(false);
+          if (activeProject) {
+            void navigate({ destination: 'agents', project: activeProject.name });
+          }
+        }}
+        onSettle={(path) => void handleThreadAction(path, 'settle')}
+        onSnooze={(path, preset) => void handleThreadAction(path, 'snooze', { preset })}
+        onReactivate={(path) => void handleThreadAction(path, 'unsettle')}
+        onNeverAutoSettleChange={(next) => {
+          setNeverAutoSettle(next);
+          if (threads[0]) {
+            void handleThreadAction(threads[0].path, 'never_auto_settle', { never: next });
+          }
+        }}
+        onClose={() => setThreadsOpen(false)}
+      />
     </div>
   );
 }

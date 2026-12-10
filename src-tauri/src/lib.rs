@@ -22,6 +22,8 @@ pub mod backend;
 pub mod clipper;
 pub mod cloud_import;
 pub mod code_mode;
+pub mod code_pty;
+pub mod code_tools;
 pub mod commands;
 pub mod diagnostics;
 pub mod extensions_vm;
@@ -35,6 +37,7 @@ pub mod paths;
 pub mod platform_desktop;
 pub mod reminders;
 pub mod rpc;
+pub mod scan_pdf;
 pub mod services;
 pub mod shell;
 pub mod speech;
@@ -326,6 +329,33 @@ pub fn run() {
             ipc_server::ipc_set_enabled,
             ipc_server::ipc_ui_reply,
             ipc_server::ipc_report_ui_state,
+            code_pty::code_pty_spawn,
+            code_pty::code_pty_input,
+            code_pty::code_pty_resize,
+            code_pty::code_pty_snapshot,
+            code_pty::code_pty_search,
+            code_pty::code_pty_close,
+            code_pty::code_pty_list,
+            code_tools::code_git_remote_op,
+            code_tools::code_git_stash,
+            code_tools::code_git_diff_base,
+            code_tools::code_git_stage_hunk,
+            code_tools::code_git_worktrees,
+            code_tools::code_git_clone,
+            code_tools::code_git_pr,
+            code_tools::code_repo_search,
+            code_tools::code_file_highlight,
+            code_tools::code_threads_list,
+            code_tools::code_threads_action,
+            code_tools::code_scripts_load,
+            code_tools::code_scripts_save,
+            code_tools::code_open_in_ide,
+            scan_pdf::docscan_detect_corners,
+            scan_pdf::docscan_process_page,
+            scan_pdf::docscan_save_pages_pdf,
+            scan_pdf::pdf_render_page,
+            scan_pdf::pdf_search_text,
+            scan_pdf::pdf_add_visual_annotation,
         ])
         .setup(|app| {
             let state_path = app
@@ -422,6 +452,7 @@ pub fn run() {
             }
             app.manage(services_runtime);
             app.manage(code_mode_runtime);
+            app.manage(code_pty::PtyTerminalRuntime::new());
             app.manage(acp_runtime);
             app.manage(local_ai::LocalLlamaRuntime::default());
             app.manage(ai::AiStreamRuntime::default());

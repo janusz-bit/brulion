@@ -25,6 +25,7 @@ import {
   Puzzle,
   RefreshCw,
   Replace,
+  ScanLine,
   ScrollText,
   Search,
   Shield,
@@ -73,7 +74,8 @@ interface PaletteOption {
     | 'page-open-window'
     | 'intro-open'
     | 'system-check-updates'
-    | 'manage-macros';
+    | 'manage-macros'
+    | 'scan-open';
 }
 
 const CREATE_PREFIXES = ['nowa strona ', 'new page ', 'neue seite '];
@@ -111,6 +113,7 @@ export function CommandPalette() {
   const setIntroOpen = useAppStore((s) => s.setIntroOpen);
   const checkForUpdates = useAppStore((s) => s.checkForUpdates);
   const openMacroManager = useAppStore((s) => s.openMacroManager);
+  const openScanView = useAppStore((s) => s.openScanView);
 
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -361,6 +364,14 @@ export function CommandPalette() {
         keywords: ['macro', 'macros', 'makro', 'makra', 'template', 'snippet', '{{'],
         lifecycleAction: 'manage-macros',
       },
+      {
+        id: 'm10a-scan-open',
+        title: t('scanPaletteCommand'),
+        description: t('scanTitle'),
+        group: t('paletteGroupCreate'),
+        keywords: ['scan', 'scanner', 'skan', 'skaner', 'camera', 'aparat', 'document', 'pdf'],
+        lifecycleAction: 'scan-open',
+      },
     ];
 
     const out: PaletteOption[] = [];
@@ -586,6 +597,9 @@ export function CommandPalette() {
         case 'manage-macros':
           openMacroManager();
           break;
+        case 'scan-open':
+          openScanView(activePageId ? { insertIntoPageId: activePageId } : undefined);
+          break;
         case 'toggle-split': {
           if (splitPageId) {
             closeSplitPane();
@@ -738,6 +752,8 @@ export function CommandPalette() {
                             <RefreshCw size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           ) : option.lifecycleAction === 'manage-macros' ? (
                             <Braces size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
+                          ) : option.lifecycleAction === 'scan-open' ? (
+                            <ScanLine size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
                           ) : (
                             <Archive size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           )

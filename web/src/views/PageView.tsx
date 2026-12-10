@@ -22,6 +22,7 @@ import {
   Printer,
   QrCode,
   Redo2,
+  ScanLine,
   Search,
   ShieldCheck,
   SlidersHorizontal,
@@ -278,6 +279,7 @@ export function PageView({
   const chatSidePaneOpen = useAppStore((s) => s.chatSidePaneOpen);
   const toggleChatSidePane = useAppStore((s) => s.toggleChatSidePane);
   const startDictation = useAppStore((s) => s.startDictation);
+  const openScanView = useAppStore((s) => s.openScanView);
   const setInspectorTab = useAppStore((s) => s.setInspectorTab);
   const setMobileInspectorOpen = useAppStore((s) => s.setMobileInspectorOpen);
   const openDrawingBoard = useAppStore((s) => s.openDrawingBoard);
@@ -1946,6 +1948,15 @@ export function PageView({
                       onClick={() => setAudioRecorderOpen(true)}
                     >
                       {t('audioRecorderBtn')}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      icon={<ScanLine size={14} />}
+                      data-testid="page-scan-btn"
+                      onClick={() => openScanView({ insertIntoPageId: page.id })}
+                    >
+                      {t('scanOpenBtn')}
                     </Button>
                     <Button
                       variant="ghost"

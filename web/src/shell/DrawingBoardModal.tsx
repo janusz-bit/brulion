@@ -1,64 +1,80 @@
 import {
-  ArrowUpRight,
-  Circle,
   Download,
-  Eraser,
   FileCode2,
-  Minus,
   Moon,
-  Pen,
   Redo2,
   Save,
-  Square,
   Trash2,
-  Type,
   Undo2,
 } from 'lucide-react';
 import {
+  useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
-  type ReactNode,
+  type WheelEvent as ReactWheelEvent,
 } from 'react';
-import { Badge, Button, Modal } from '@/components';
+import { Badge, Button, Chip, Modal, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { DrawingElementDto, DrawingPointDto } from '@/rpc';
+import {
+  isTauriRuntime,
+  pdfRenderPage,
+  type AttachmentItem,
+  type DrawingElementDto,
+  type DrawingPointDto,
+} from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { resolveTokenColorForSvg } from '@/styles/theme';
+import {
+  buildPressureStrokePath,
+  dashArrayFor,
+  DrawingBackdropDialog,
+  DrawingPaperDialog,
+  DrawingSelectionBar,
+  DrawingStylePanel,
+  getElementBounds,
+  INK_SWATCHES,
+  InkBackdropButton,
+  InkPaperButton,
+  InkPaperPatternSvg,
+  InkStatusBadges,
+  InkToolDock,
+  InkZoomPill,
+  pointInPolygon,
+  type InkBackdrop,
+  type InkDash,
+  type InkPaper,
+  type InkSelectMode,
+  type InkStyle,
+  type InkStylusState,
+  type InkTool,
+} from '@/views/m10a/ink/InkControls';
 
-type DrawingTool = 'freedraw' | 'rect' | 'ellipse' | 'line' | 'arrow' | 'text' | 'eraser';
+type DrawingFormat = 'svg' | 'excalidraw';
+type HandleDir = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 
 const CANVAS_WIDTH = 800;
 const CANVAS_HEIGHT = 480;
+const MIN_ZOOM = 0.1;
+const MAX_ZOOM = 8;
 
-const STROKE_COLORS: Array<{ id: string; token: string }> = [
-  { id: 'ink', token: 'var(--brulion-fg)' },
-  { id: 'accent', token: 'var(--brulion-accent)' },
-  { id: 'link', token: 'var(--brulion-link)' },
-  { id: 'success', token: 'var(--brulion-success)' },
-  { id: 'danger', token: 'var(--brulion-danger)' },
-  { id: 'agent', token: 'var(--brulion-agent)' },
-  { id: 'warning', token: 'var(--brulion-warning-text)' },
-];
-
-const STROKE_WIDTHS = [2, 4, 8];
-
-function defaultDrawingPath(): string {
+function defaultDrawingPath(format: DrawingFormat = 'svg'): string {
   const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
-  return `assets/drawing-${stamp}.svg`;
+  return format === 'excalidraw'
+    ? `assets/drawing-${stamp}.excalidraw.md`
+    : `assets/drawing-${stamp}.svg`;
 }
 
-function buildFreedrawPathD(points: DrawingPointDto[]): string {
-  if (points.length === 0) return '';
-  if (points.length === 1) {
-    const p = points[0]!;
-    return `M ${p.x.toFixed(1)} ${p.y.toFixed(1)} L ${(p.x + 0.5).toFixed(1)} ${(p.y + 0.5).toFixed(1)}`;
-  }
-  return points
-    .map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`)
-    .join(' ');
+function withFormatExtension(path: string, format: DrawingFormat): string {
+  const stripped = path
+    .replace(/\.excalidraw\.md$/i, '')
+    .replace(/\.excalidraw$/i, '')
+    .replace(/\.svg$/i, '');
+  const base = stripped.trim() || `assets/drawing-${Date.now()}`;
+  return format === 'excalidraw' ? `${base}.excalidraw.md` : `${base}.svg`;
 }
 
 function buildArrowHeadPoints(x1: number, y1: number, x2: number, y2: number): string {
@@ -92,14 +108,94 @@ function resolveLineEndpoints(el: DrawingElementDto): {
   };
 }
 
+function translateElement(el: DrawingElementDto, dx: number, dy: number): DrawingElementDto {
+  return {
+    ...el,
+    x: el.x + dx,
+    y: el.y + dy,
+    points: el.points.map((pt) => ({ ...pt, x: pt.x + dx, y: pt.y + dy })),
+    svgPath: undefined,
+  };
+}
+
+function scaleElementInBounds(
+  el: DrawingElementDto,
+  oldBox: { x: number; y: number; width: number; height: number },
+  newBox: { x: number; y: number; width: number; height: number },
+): DrawingElementDto {
+  const sx = newBox.width / Math.max(1, oldBox.width);
+  const sy = newBox.height / Math.max(1, oldBox.height);
+  const mapX = (x: number) => newBox.x + (x - oldBox.x) * sx;
+  const mapY = (y: number) => newBox.y + (y - oldBox.y) * sy;
+  if (el.points.length > 0) {
+    const nextPoints = el.points.map((pt) => ({ ...pt, x: mapX(pt.x), y: mapY(pt.y) }));
+    return {
+      ...el,
+      x: mapX(el.x),
+      y: mapY(el.y),
+      width: el.width * sx,
+      height: el.height * sy,
+      points: nextPoints,
+      svgPath: undefined,
+    };
+  }
+  return {
+    ...el,
+    x: mapX(el.x),
+    y: mapY(el.y),
+    width: Math.max(4, el.width * sx),
+    height: Math.max(4, el.height * sy),
+    svgPath: undefined,
+  };
+}
+
+function combinedBounds(items: DrawingElementDto[]): {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+} | null {
+  if (items.length === 0) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const el of items) {
+    const b = getElementBounds(el);
+    if (b.x < minX) minX = b.x;
+    if (b.y < minY) minY = b.y;
+    if (b.x + b.width > maxX) maxX = b.x + b.width;
+    if (b.y + b.height > maxY) maxY = b.y + b.height;
+  }
+  return {
+    x: minX,
+    y: minY,
+    width: Math.max(12, maxX - minX),
+    height: Math.max(12, maxY - minY),
+  };
+}
+
 function renderDrawingElement(
   el: DrawingElementDto,
   index: number,
   isEraser: boolean,
+  usePressure: boolean,
   onErase: (id: string) => void,
 ) {
+  const b = getElementBounds(el);
+  const cx = b.x + b.width / 2;
+  const cy = b.y + b.height / 2;
+  const rotation = el.rotation ?? 0;
+  const transform = Math.abs(rotation) > 0.05 ? `rotate(${rotation.toFixed(1)} ${cx.toFixed(1)} ${cy.toFixed(1)})` : undefined;
+  const opacity = el.opacity ?? (el.highlighter ? 0.4 : 1);
+  const dashArray = dashArrayFor(el.strokeDash as InkDash | undefined, el.strokeWidth);
+  const highlighterClass = el.highlighter ? 'ink-highlighter' : undefined;
+
+  const elKey = el.id || `el-${index}`;
   const commonProps = {
-    key: el.id || `el-${index}`,
+    className: highlighterClass,
+    opacity,
+    transform,
     style: isEraser ? { cursor: 'pointer' } : undefined,
     onClick: isEraser
       ? (e: ReactMouseEvent) => {
@@ -111,15 +207,39 @@ function renderDrawingElement(
 
   switch (el.kind) {
     case 'freedraw': {
-      const d = el.svgPath && el.svgPath.trim().length > 0 ? el.svgPath : buildFreedrawPathD(el.points);
+      if (el.svgPath && el.svgPath.trim().length > 0 && el.points.length === 0) {
+        return (
+          <path
+            key={elKey}
+            {...commonProps}
+            d={el.svgPath}
+            fill="none"
+            stroke={el.strokeColor}
+            strokeWidth={el.strokeWidth}
+            strokeDasharray={dashArray}
+            strokeLinecap={el.highlighter ? 'butt' : 'round'}
+            strokeLinejoin="round"
+          />
+        );
+      }
+      const { d, filled } = buildPressureStrokePath(
+        el.points,
+        el.strokeWidth,
+        usePressure && !el.highlighter,
+      );
+      if (filled) {
+        return <path key={elKey} {...commonProps} d={d} fill={el.strokeColor} stroke="none" />;
+      }
       return (
         <path
+          key={elKey}
           {...commonProps}
           d={d}
           fill="none"
           stroke={el.strokeColor}
           strokeWidth={el.strokeWidth}
-          strokeLinecap="round"
+          strokeDasharray={dashArray}
+          strokeLinecap={el.highlighter ? 'butt' : 'round'}
           strokeLinejoin="round"
         />
       );
@@ -127,6 +247,7 @@ function renderDrawingElement(
     case 'rect': {
       return (
         <rect
+          key={elKey}
           {...commonProps}
           x={el.x}
           y={el.y}
@@ -136,24 +257,27 @@ function renderDrawingElement(
           fill={el.fillColor && el.fillColor !== 'none' ? el.fillColor : 'none'}
           stroke={el.strokeColor}
           strokeWidth={el.strokeWidth}
+          strokeDasharray={dashArray}
         />
       );
     }
     case 'ellipse': {
       const rx = Math.max(2, Math.abs(el.width) / 2);
       const ry = Math.max(2, Math.abs(el.height) / 2);
-      const cx = el.x + el.width / 2;
-      const cy = el.y + el.height / 2;
+      const ecx = el.x + el.width / 2;
+      const ecy = el.y + el.height / 2;
       return (
         <ellipse
+          key={elKey}
           {...commonProps}
-          cx={cx}
-          cy={cy}
+          cx={ecx}
+          cy={ecy}
           rx={rx}
           ry={ry}
           fill={el.fillColor && el.fillColor !== 'none' ? el.fillColor : 'none'}
           stroke={el.strokeColor}
           strokeWidth={el.strokeWidth}
+          strokeDasharray={dashArray}
         />
       );
     }
@@ -161,6 +285,7 @@ function renderDrawingElement(
       const { x1, y1, x2, y2 } = resolveLineEndpoints(el);
       return (
         <line
+          key={elKey}
           {...commonProps}
           x1={x1}
           y1={y1}
@@ -168,6 +293,7 @@ function renderDrawingElement(
           y2={y2}
           stroke={el.strokeColor}
           strokeWidth={el.strokeWidth}
+          strokeDasharray={dashArray}
           strokeLinecap="round"
         />
       );
@@ -175,7 +301,7 @@ function renderDrawingElement(
     case 'arrow': {
       const { x1, y1, x2, y2 } = resolveLineEndpoints(el);
       return (
-        <g {...commonProps}>
+        <g key={elKey} {...commonProps}>
           <line
             x1={x1}
             y1={y1}
@@ -183,6 +309,7 @@ function renderDrawingElement(
             y2={y2}
             stroke={el.strokeColor}
             strokeWidth={el.strokeWidth}
+            strokeDasharray={dashArray}
             strokeLinecap="round"
           />
           <polygon points={buildArrowHeadPoints(x1, y1, x2, y2)} fill={el.strokeColor} />
@@ -192,6 +319,7 @@ function renderDrawingElement(
     case 'text': {
       return (
         <text
+          key={elKey}
           {...commonProps}
           x={el.x}
           y={el.y}
@@ -208,6 +336,7 @@ function renderDrawingElement(
 
 export function DrawingBoardModal() {
   const { t } = useI18n();
+  const client = useAppStore((s) => s.client);
   const open = useAppStore((s) => s.drawingBoardOpen);
   const closeDrawingBoard = useAppStore((s) => s.closeDrawingBoard);
   const activeDrawingPath = useAppStore((s) => s.activeDrawingPath);
@@ -218,87 +347,341 @@ export function DrawingBoardModal() {
   const saveDrawing = useAppStore((s) => s.saveDrawing);
   const importExcalidraw = useAppStore((s) => s.importExcalidraw);
 
-  const [tool, setTool] = useState<DrawingTool>('freedraw');
-  const [strokeColor, setStrokeColor] = useState(STROKE_COLORS[1]!.token);
-  const [strokeWidth, setStrokeWidth] = useState(3);
+  const [tool, setTool] = useState<InkTool>('freedraw');
+  const [selectMode, setSelectMode] = useState<InkSelectMode>('box');
+  const [style, setStyle] = useState<InkStyle>({
+    strokeColor: INK_SWATCHES[1]!.token,
+    fillColor: null,
+    strokeWidth: 3,
+    dash: 'solid',
+    opacity: 1,
+  });
+  const [stylus, setStylus] = useState<InkStylusState>({
+    detected: false,
+    pressure: 0.5,
+    pressureEnabled: true,
+    stylusOnly: false,
+  });
+  const [stylePanelOpen, setStylePanelOpen] = useState(true);
   const [darkBacking, setDarkBacking] = useState(dark);
+  const [paper, setPaper] = useState<InkPaper>('blank');
+  const [paperSpacing, setPaperSpacing] = useState(24);
+  const [paperDialogOpen, setPaperDialogOpen] = useState(false);
+  const [backdropDialogOpen, setBackdropDialogOpen] = useState(false);
+  const [backdrop, setBackdrop] = useState<InkBackdrop | null>(null);
+  const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
+
   const [width, setWidth] = useState(CANVAS_WIDTH);
   const [height, setHeight] = useState(CANVAS_HEIGHT);
-  const [filePath, setFilePath] = useState(defaultDrawingPath);
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [isPanning, setIsPanning] = useState(false);
+  const [spaceHeld, setSpaceHeld] = useState(false);
+
+  const [format, setFormat] = useState<DrawingFormat>('svg');
+  const [filePath, setFilePath] = useState(() => defaultDrawingPath('svg'));
   const [insertIntoNote, setInsertIntoNote] = useState(Boolean(insertTargetPageId));
   const [textDraft, setTextDraft] = useState('');
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const [dirty, setDirty] = useState(false);
   const [importingPath, setImportingPath] = useState<string | null>(null);
 
   const [history, setHistory] = useState<DrawingElementDto[][]>([[]]);
   const [historyIndex, setHistoryIndex] = useState(0);
   const [draftElement, setDraftElement] = useState<DrawingElementDto | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [marquee, setMarquee] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
+  const [lassoPoints, setLassoPoints] = useState<Array<{ x: number; y: number }> | null>(null);
+
   const dragStartRef = useRef<DrawingPointDto | null>(null);
+  const panOriginRef = useRef<{ clientX: number; clientY: number; panX: number; panY: number } | null>(null);
+  const transformRef = useRef<
+    | { kind: 'move'; start: DrawingPointDto; snapshot: DrawingElementDto[] }
+    | {
+        kind: 'scale';
+        dir: HandleDir;
+        start: DrawingPointDto;
+        origBox: { x: number; y: number; width: number; height: number };
+        snapshot: DrawingElementDto[];
+      }
+    | {
+        kind: 'rotate';
+        center: { x: number; y: number };
+        startAngle: number;
+        snapshot: DrawingElementDto[];
+      }
+    | null
+  >(null);
   const svgRef = useRef<SVGSVGElement>(null);
 
   const elements = history[historyIndex] ?? [];
 
-  const pushElements = (next: DrawingElementDto[]) => {
-    setHistory((prev) => [...prev.slice(0, historyIndex + 1), next]);
-    setHistoryIndex((idx) => idx + 1);
-  };
+  const pushElements = useCallback((next: DrawingElementDto[]) => {
+    setHistory((prev) => [...prev.slice(0, historyIndex + 1), next].slice(-100));
+    setHistoryIndex((idx) => Math.min(idx + 1, 99));
+    setDirty(true);
+    setSaveError('');
+  }, [historyIndex]);
+
+  const replaceCurrentElements = useCallback(
+    (next: DrawingElementDto[]) => {
+      setHistory((prev) => {
+        const copy = [...prev];
+        copy[historyIndex] = next;
+        return copy;
+      });
+    },
+    [historyIndex],
+  );
+
+  // Load attachments list for backdrop picker
+  useEffect(() => {
+    if (!open || !client) return;
+    void client
+      .call('attachments.list', {})
+      .then((res) => setAttachments(res.items))
+      .catch(() => {});
+  }, [open, client]);
 
   useEffect(() => {
     if (!open) return;
     setInsertIntoNote(Boolean(insertTargetPageId));
     setDraftElement(null);
+    setSelectedIds([]);
+    setMarquee(null);
+    setLassoPoints(null);
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+    setDirty(false);
+    setSaveError('');
     dragStartRef.current = null;
 
     if (activeDrawingPath) {
       setFilePath(activeDrawingPath);
+      setFormat(activeDrawingPath.toLowerCase().includes('.excalidraw') ? 'excalidraw' : 'svg');
       void readDrawing(activeDrawingPath).then((scene) => {
         if (!scene) return;
         setWidth(scene.width || CANVAS_WIDTH);
         setHeight(scene.height || CANVAS_HEIGHT);
         setDarkBacking(scene.darkBacking);
+        setPaper((scene.paperPattern as InkPaper) || 'blank');
+        setPaperSpacing(scene.paperSpacing || 24);
+        if (scene.backdropPath) {
+          const isPdf = scene.backdropPath.toLowerCase().endsWith('.pdf');
+          setBackdrop({
+            path: scene.backdropPath,
+            url: '',
+            kind: isPdf ? 'pdf' : 'image',
+            page: scene.backdropPage || 1,
+            pageCount: 1,
+            opacity: scene.backdropOpacity ?? 0.5,
+            visible: true,
+          });
+        } else {
+          setBackdrop(null);
+        }
         setHistory([scene.elements]);
         setHistoryIndex(0);
       });
     } else {
-      setFilePath(defaultDrawingPath());
+      setFormat('svg');
+      setFilePath(defaultDrawingPath('svg'));
       setWidth(CANVAS_WIDTH);
       setHeight(CANVAS_HEIGHT);
       setDarkBacking(dark);
+      setPaper('blank');
+      setPaperSpacing(24);
+      setBackdrop(null);
       setHistory([[]]);
       setHistoryIndex(0);
     }
   }, [open, activeDrawingPath, insertTargetPageId, dark, readDrawing]);
 
+  // Resolve PDF backdrop page bitmap via Tauri when backdrop is a PDF
+  useEffect(() => {
+    if (!backdrop || backdrop.kind !== 'pdf' || !isTauriRuntime()) return;
+    let cancelled = false;
+    void pdfRenderPage(backdrop.path, backdrop.page, 1.25)
+      .then((res) => {
+        if (cancelled) return;
+        setBackdrop((prev) =>
+          prev && prev.path === backdrop.path
+            ? {
+                ...prev,
+                url: res.imageDataUrl ?? prev.url,
+                pageCount: Math.max(1, res.totalPages),
+              }
+            : prev,
+        );
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [backdrop?.path, backdrop?.page, backdrop?.kind]);
+
+  const viewBoxW = width / zoom;
+  const viewBoxH = height / zoom;
+  const viewBoxStr = `${pan.x} ${pan.y} ${viewBoxW} ${viewBoxH}`;
+
   const toCanvasPoint = (e: ReactPointerEvent<SVGSVGElement>): DrawingPointDto => {
     const svg = svgRef.current;
-    if (!svg) return { x: 100, y: 100, pressure: 0.5 };
+    const rawPressure =
+      typeof e.pressure === 'number' && Number.isFinite(e.pressure) && e.pressure > 0
+        ? e.pressure
+        : 0.5;
+    if (!svg) return { x: 100, y: 100, pressure: rawPressure };
     const rect = svg.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) {
       return {
         x: Math.round(e.clientX || 120),
         y: Math.round(e.clientY || 120),
-        pressure: 0.5,
+        pressure: rawPressure,
       };
     }
-    const x = ((e.clientX - rect.left) / rect.width) * width;
-    const y = ((e.clientY - rect.top) / rect.height) * height;
+    const x = pan.x + ((e.clientX - rect.left) / rect.width) * viewBoxW;
+    const y = pan.y + ((e.clientY - rect.top) / rect.height) * viewBoxH;
     return {
-      x: Math.max(0, Math.min(width, Math.round(x))),
-      y: Math.max(0, Math.min(height, Math.round(y))),
-      pressure: 0.5,
+      x: Math.round(x * 10) / 10,
+      y: Math.round(y * 10) / 10,
+      pressure: rawPressure,
     };
+  };
+
+  const trackStylus = (e: ReactPointerEvent<SVGSVGElement>) => {
+    if (e.pointerType === 'pen') {
+      const pressure =
+        typeof e.pressure === 'number' && Number.isFinite(e.pressure) && e.pressure > 0
+          ? e.pressure
+          : 0.5;
+      setStylus((prev) => ({ ...prev, detected: true, pressure }));
+    }
+  };
+
+  const handleStyleChange = (patch: Partial<InkStyle>) => {
+    setStyle((prev) => ({ ...prev, ...patch }));
+    if (selectedIds.length > 0) {
+      const idSet = new Set(selectedIds);
+      pushElements(
+        elements.map((el) =>
+          idSet.has(el.id)
+            ? {
+                ...el,
+                ...(patch.strokeColor !== undefined ? { strokeColor: patch.strokeColor } : {}),
+                ...(patch.fillColor !== undefined
+                  ? { fillColor: patch.fillColor ?? 'none' }
+                  : {}),
+                ...(patch.strokeWidth !== undefined ? { strokeWidth: patch.strokeWidth } : {}),
+                ...(patch.dash !== undefined ? { strokeDash: patch.dash } : {}),
+                ...(patch.opacity !== undefined ? { opacity: patch.opacity } : {}),
+              }
+            : el,
+        ),
+      );
+    }
   };
 
   const handleEraseElement = (id: string) => {
     const next = elements.filter((el) => el.id !== id);
     if (next.length !== elements.length) {
       pushElements(next);
+      setSelectedIds((prev) => prev.filter((s) => s !== id));
     }
   };
 
+  const expandSelectionWithGroups = useCallback(
+    (ids: string[]): string[] => {
+      const groupIds = new Set<string>();
+      for (const el of elements) {
+        if (ids.includes(el.id) && el.groupId) groupIds.add(el.groupId);
+      }
+      if (groupIds.size === 0) return Array.from(new Set(ids));
+      return Array.from(
+        new Set([
+          ...ids,
+          ...elements.filter((el) => el.groupId && groupIds.has(el.groupId)).map((el) => el.id),
+        ]),
+      );
+    },
+    [elements],
+  );
+
+  const selectedElements = useMemo(() => {
+    const idSet = new Set(selectedIds);
+    return elements.filter((el) => idSet.has(el.id));
+  }, [elements, selectedIds]);
+
+  const selectionBounds = useMemo(() => combinedBounds(selectedElements), [selectedElements]);
+
   const handlePointerDown = (e: ReactPointerEvent<SVGSVGElement>) => {
+    if (stylus.stylusOnly && e.pointerType === 'touch') {
+      return;
+    }
+    trackStylus(e);
+
+    if (tool === 'hand' || spaceHeld || e.button === 1) {
+      setIsPanning(true);
+      panOriginRef.current = {
+        clientX: e.clientX,
+        clientY: e.clientY,
+        panX: pan.x,
+        panY: pan.y,
+      };
+      return;
+    }
+
     if (tool === 'eraser') return;
+
     const pt = toCanvasPoint(e);
+
+    if (tool === 'select') {
+      // Check if clicking inside an existing selected bounding box -> move
+      if (
+        selectionBounds &&
+        pt.x >= selectionBounds.x &&
+        pt.x <= selectionBounds.x + selectionBounds.width &&
+        pt.y >= selectionBounds.y &&
+        pt.y <= selectionBounds.y + selectionBounds.height &&
+        !e.shiftKey
+      ) {
+        transformRef.current = { kind: 'move', start: pt, snapshot: elements };
+        return;
+      }
+
+      // Hit-test topmost element
+      for (let i = elements.length - 1; i >= 0; i -= 1) {
+        const el = elements[i]!;
+        const b = getElementBounds(el);
+        const pad = 6;
+        if (
+          pt.x >= b.x - pad &&
+          pt.x <= b.x + b.width + pad &&
+          pt.y >= b.y - pad &&
+          pt.y <= b.y + b.height + pad
+        ) {
+          const nextSel = e.shiftKey
+            ? selectedIds.includes(el.id)
+              ? selectedIds.filter((s) => s !== el.id)
+              : expandSelectionWithGroups([...selectedIds, el.id])
+            : expandSelectionWithGroups([el.id]);
+          setSelectedIds(nextSel);
+          transformRef.current = { kind: 'move', start: pt, snapshot: elements };
+          return;
+        }
+      }
+
+      // Empty space -> start marquee or lasso
+      if (!e.shiftKey) setSelectedIds([]);
+      dragStartRef.current = pt;
+      if (selectMode === 'lasso') {
+        setLassoPoints([pt]);
+      } else {
+        setMarquee({ x: pt.x, y: pt.y, width: 0, height: 0 });
+      }
+      return;
+    }
+
     const id = `el-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
 
     if (tool === 'text') {
@@ -313,8 +696,9 @@ export function DrawingBoardModal() {
           width: Math.max(60, label.length * 10),
           height: 20,
           points: [],
-          strokeColor,
-          strokeWidth,
+          strokeColor: style.strokeColor,
+          strokeWidth: style.strokeWidth,
+          opacity: style.opacity,
           text: label,
         },
       ]);
@@ -323,7 +707,8 @@ export function DrawingBoardModal() {
     }
 
     dragStartRef.current = pt;
-    if (tool === 'freedraw') {
+    if (tool === 'freedraw' || tool === 'highlighter') {
+      const isHl = tool === 'highlighter';
       setDraftElement({
         id,
         kind: 'freedraw',
@@ -332,8 +717,11 @@ export function DrawingBoardModal() {
         width: 0,
         height: 0,
         points: [pt],
-        strokeColor,
-        strokeWidth,
+        strokeColor: style.strokeColor,
+        strokeWidth: isHl ? Math.max(12, style.strokeWidth) : style.strokeWidth,
+        strokeDash: isHl ? 'solid' : style.dash,
+        opacity: isHl ? 0.4 : style.opacity,
+        highlighter: isHl,
       });
     } else if (tool === 'rect' || tool === 'ellipse') {
       setDraftElement({
@@ -344,8 +732,11 @@ export function DrawingBoardModal() {
         width: 2,
         height: 2,
         points: [],
-        strokeColor,
-        strokeWidth,
+        strokeColor: style.strokeColor,
+        fillColor: style.fillColor ?? undefined,
+        strokeWidth: style.strokeWidth,
+        strokeDash: style.dash,
+        opacity: style.opacity,
       });
     } else if (tool === 'line' || tool === 'arrow') {
       setDraftElement({
@@ -356,23 +747,103 @@ export function DrawingBoardModal() {
         width: 0,
         height: 0,
         points: [pt, pt],
-        strokeColor,
-        strokeWidth,
+        strokeColor: style.strokeColor,
+        strokeWidth: style.strokeWidth,
+        strokeDash: style.dash,
+        opacity: style.opacity,
       });
     }
   };
 
   const handlePointerMove = (e: ReactPointerEvent<SVGSVGElement>) => {
+    if (stylus.stylusOnly && e.pointerType === 'touch') return;
+    trackStylus(e);
+
+    if (panOriginRef.current) {
+      const svg = svgRef.current;
+      const rect = svg?.getBoundingClientRect();
+      const scaleX = rect && rect.width > 0 ? viewBoxW / rect.width : 1;
+      const scaleY = rect && rect.height > 0 ? viewBoxH / rect.height : 1;
+      const dx = (e.clientX - panOriginRef.current.clientX) * scaleX;
+      const dy = (e.clientY - panOriginRef.current.clientY) * scaleY;
+      setPan({
+        x: Math.round(panOriginRef.current.panX - dx),
+        y: Math.round(panOriginRef.current.panY - dy),
+      });
+      return;
+    }
+
+    if (transformRef.current) {
+      const pt = toCanvasPoint(e);
+      const idSet = new Set(selectedIds);
+      const tr = transformRef.current;
+      if (tr.kind === 'move') {
+        const dx = pt.x - tr.start.x;
+        const dy = pt.y - tr.start.y;
+        replaceCurrentElements(
+          tr.snapshot.map((el) => (idSet.has(el.id) ? translateElement(el, dx, dy) : el)),
+        );
+        setDirty(true);
+      } else if (tr.kind === 'scale') {
+        const dx = pt.x - tr.start.x;
+        const dy = pt.y - tr.start.y;
+        const ob = tr.origBox;
+        let x = ob.x;
+        let y = ob.y;
+        let w = ob.width;
+        let h = ob.height;
+        if (tr.dir.includes('e')) w = Math.max(12, ob.width + dx);
+        if (tr.dir.includes('s')) h = Math.max(12, ob.height + dy);
+        if (tr.dir.includes('w')) {
+          const nw = Math.max(12, ob.width - dx);
+          x = ob.x + (ob.width - nw);
+          w = nw;
+        }
+        if (tr.dir.includes('n')) {
+          const nh = Math.max(12, ob.height - dy);
+          y = ob.y + (ob.height - nh);
+          h = nh;
+        }
+        const nextBox = { x, y, width: w, height: h };
+        replaceCurrentElements(
+          tr.snapshot.map((el) => (idSet.has(el.id) ? scaleElementInBounds(el, ob, nextBox) : el)),
+        );
+        setDirty(true);
+      } else if (tr.kind === 'rotate') {
+        const curAngle = Math.atan2(pt.y - tr.center.y, pt.x - tr.center.x);
+        let deg = ((curAngle - tr.startAngle) * 180) / Math.PI;
+        if (e.shiftKey) deg = Math.round(deg / 15) * 15;
+        replaceCurrentElements(
+          tr.snapshot.map((el) =>
+            idSet.has(el.id) ? { ...el, rotation: (el.rotation ?? 0) + deg } : el,
+          ),
+        );
+        setDirty(true);
+      }
+      return;
+    }
+
     const start = dragStartRef.current;
-    if (!start || !draftElement) return;
+    if (!start) return;
     const pt = toCanvasPoint(e);
 
+    if (tool === 'select') {
+      if (selectMode === 'lasso' && lassoPoints) {
+        setLassoPoints((prev) => (prev ? [...prev, pt] : [pt]));
+      } else if (marquee) {
+        setMarquee({
+          x: Math.min(start.x, pt.x),
+          y: Math.min(start.y, pt.y),
+          width: Math.abs(pt.x - start.x),
+          height: Math.abs(pt.y - start.y),
+        });
+      }
+      return;
+    }
+
+    if (!draftElement) return;
     if (draftElement.kind === 'freedraw') {
-      const nextPts = [...draftElement.points, pt];
-      setDraftElement({
-        ...draftElement,
-        points: nextPts,
-      });
+      setDraftElement({ ...draftElement, points: [...draftElement.points, pt] });
     } else if (draftElement.kind === 'rect' || draftElement.kind === 'ellipse') {
       setDraftElement({
         ...draftElement,
@@ -394,9 +865,57 @@ export function DrawingBoardModal() {
   };
 
   const handlePointerUp = () => {
+    if (panOriginRef.current) {
+      panOriginRef.current = null;
+      setIsPanning(false);
+      return;
+    }
+
+    if (transformRef.current) {
+      const snapshot = transformRef.current.snapshot;
+      transformRef.current = null;
+      // Push committed transform onto undo stack
+      setHistory((prev) => {
+        const before = prev.slice(0, historyIndex);
+        return [...before, snapshot, elements].slice(-100);
+      });
+      setHistoryIndex((idx) => Math.min(idx + 1, 99));
+      return;
+    }
+
+    if (tool === 'select') {
+      if (marquee) {
+        const hits = elements
+          .filter((el) => {
+            const b = getElementBounds(el);
+            return (
+              b.x < marquee.x + marquee.width &&
+              b.x + b.width > marquee.x &&
+              b.y < marquee.y + marquee.height &&
+              b.y + b.height > marquee.y
+            );
+          })
+          .map((el) => el.id);
+        setSelectedIds(expandSelectionWithGroups(hits));
+        setMarquee(null);
+      } else if (lassoPoints && lassoPoints.length >= 3) {
+        const hits = elements
+          .filter((el) => {
+            const b = getElementBounds(el);
+            return pointInPolygon(b.x + b.width / 2, b.y + b.height / 2, lassoPoints);
+          })
+          .map((el) => el.id);
+        setSelectedIds(expandSelectionWithGroups(hits));
+        setLassoPoints(null);
+      } else {
+        setLassoPoints(null);
+      }
+      dragStartRef.current = null;
+      return;
+    }
+
     if (!draftElement) return;
     let committed = draftElement;
-    // Give single clicks a clean default size so touch/keyboard users see immediate feedback
     if (
       (committed.kind === 'rect' || committed.kind === 'ellipse') &&
       committed.width < 4 &&
@@ -425,21 +944,125 @@ export function DrawingBoardModal() {
     dragStartRef.current = null;
   };
 
+  const handleStageWheel = (e: ReactWheelEvent<HTMLDivElement>) => {
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.25 : 0.8;
+      setZoom((z) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number((z * factor).toFixed(3)))));
+    }
+  };
+
+  const handleZoomIn = () =>
+    setZoom((z) => Math.min(MAX_ZOOM, Number((z * 1.25).toFixed(3))));
+  const handleZoomOut = () =>
+    setZoom((z) => Math.max(MIN_ZOOM, Number((z / 1.25).toFixed(3))));
+  const handleZoomReset = () => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  };
+  const handleZoomFit = () => {
+    const b = combinedBounds(elements);
+    if (!b) {
+      handleZoomReset();
+      return;
+    }
+    const pad = 32;
+    const z = Math.max(
+      MIN_ZOOM,
+      Math.min(MAX_ZOOM, Math.min(width / (b.width + pad * 2), height / (b.height + pad * 2))),
+    );
+    setZoom(Number(z.toFixed(2)));
+    setPan({ x: Math.round(b.x - pad), y: Math.round(b.y - pad) });
+  };
+
+  const handleGroupSelection = () => {
+    if (selectedIds.length < 2) return;
+    const gid = `grp-${Date.now()}`;
+    const idSet = new Set(selectedIds);
+    pushElements(elements.map((el) => (idSet.has(el.id) ? { ...el, groupId: gid } : el)));
+  };
+
+  const handleUngroupSelection = () => {
+    const idSet = new Set(selectedIds);
+    pushElements(
+      elements.map((el) => (idSet.has(el.id) ? { ...el, groupId: undefined } : el)),
+    );
+  };
+
+  const handleOrderSelection = (op: 'forward' | 'backward' | 'front' | 'back') => {
+    if (selectedIds.length === 0) return;
+    const idSet = new Set(selectedIds);
+    const list = [...elements];
+    if (op === 'front') {
+      const rest = list.filter((e) => !idSet.has(e.id));
+      const picked = list.filter((e) => idSet.has(e.id));
+      pushElements([...rest, ...picked]);
+    } else if (op === 'back') {
+      const rest = list.filter((e) => !idSet.has(e.id));
+      const picked = list.filter((e) => idSet.has(e.id));
+      pushElements([...picked, ...rest]);
+    } else if (op === 'forward') {
+      for (let i = list.length - 2; i >= 0; i -= 1) {
+        if (idSet.has(list[i]!.id) && !idSet.has(list[i + 1]!.id)) {
+          const tmp = list[i]!;
+          list[i] = list[i + 1]!;
+          list[i + 1] = tmp;
+        }
+      }
+      pushElements(list);
+    } else {
+      for (let i = 1; i < list.length; i += 1) {
+        if (idSet.has(list[i]!.id) && !idSet.has(list[i - 1]!.id)) {
+          const tmp = list[i]!;
+          list[i] = list[i - 1]!;
+          list[i - 1] = tmp;
+        }
+      }
+      pushElements(list);
+    }
+  };
+
+  const handleDuplicateSelection = () => {
+    if (selectedIds.length === 0) return;
+    const idSet = new Set(selectedIds);
+    const clones = elements
+      .filter((el) => idSet.has(el.id))
+      .map((el, idx) =>
+        translateElement(
+          { ...el, id: `el-${Date.now()}-dup-${idx}`, groupId: undefined },
+          20,
+          20,
+        ),
+      );
+    pushElements([...elements, ...clones]);
+    setSelectedIds(clones.map((c) => c.id));
+  };
+
+  const handleDeleteSelection = () => {
+    if (selectedIds.length === 0) return;
+    const idSet = new Set(selectedIds);
+    pushElements(elements.filter((el) => !idSet.has(el.id)));
+    setSelectedIds([]);
+  };
+
   const handleUndo = () => {
     if (historyIndex > 0) {
       setHistoryIndex((idx) => idx - 1);
+      setSelectedIds([]);
     }
   };
 
   const handleRedo = () => {
     if (historyIndex < history.length - 1) {
       setHistoryIndex((idx) => idx + 1);
+      setSelectedIds([]);
     }
   };
 
   const handleClear = () => {
     if (elements.length > 0) {
       pushElements([]);
+      setSelectedIds([]);
     }
   };
 
@@ -447,11 +1070,16 @@ export function DrawingBoardModal() {
     const scene = await readDrawing(path);
     if (!scene) return;
     setFilePath(path);
+    setFormat(path.toLowerCase().includes('.excalidraw') ? 'excalidraw' : 'svg');
     setWidth(scene.width || CANVAS_WIDTH);
     setHeight(scene.height || CANVAS_HEIGHT);
     setDarkBacking(scene.darkBacking);
+    setPaper((scene.paperPattern as InkPaper) || 'blank');
+    setPaperSpacing(scene.paperSpacing || 24);
     setHistory([scene.elements]);
     setHistoryIndex(0);
+    setSelectedIds([]);
+    setDirty(false);
   };
 
   const handleImportExcalidraw = async (sourcePath: string) => {
@@ -467,19 +1095,40 @@ export function DrawingBoardModal() {
       setDarkBacking(scene.darkBacking);
       setHistory([scene.elements]);
       setHistoryIndex(0);
+      setSelectedIds([]);
+      setDirty(false);
     } finally {
       setImportingPath(null);
     }
   };
 
+  const handleFormatChange = (nextFmt: DrawingFormat) => {
+    setFormat(nextFmt);
+    setFilePath((prev) => withFormatExtension(prev, nextFmt));
+  };
+
+  const handlePickBackdrop = (item: AttachmentItem) => {
+    setBackdrop({
+      path: item.path,
+      url: item.previewUrl ?? '',
+      kind: item.kind === 'pdf' ? 'pdf' : 'image',
+      page: 1,
+      pageCount: item.pageCount ?? 1,
+      opacity: 0.5,
+      visible: true,
+    });
+    setDirty(true);
+  };
+
   const handleSave = async () => {
     if (saving) return;
-    const normalizedPath = filePath.trim() || defaultDrawingPath();
+    const normalizedPath = filePath.trim() || defaultDrawingPath(format);
     const safePath = normalizedPath.startsWith('assets/')
       ? normalizedPath
       : `assets/${normalizedPath.replace(/^\/+/, '')}`;
-    const finalPath = safePath.endsWith('.svg') ? safePath : `${safePath}.svg`;
+    const finalPath = withFormatExtension(safePath, format);
     setSaving(true);
+    setSaveError('');
     try {
       const portableElements = elements.map((el) => ({
         ...el,
@@ -492,45 +1141,163 @@ export function DrawingBoardModal() {
         height,
         darkBacking,
         elements: portableElements,
+        paperPattern: paper,
+        paperSpacing,
+        ...(backdrop ? { backdropPath: backdrop.path, backdropPage: backdrop.page, backdropOpacity: backdrop.opacity } : {}),
         ...(insertIntoNote && insertTargetPageId
           ? { insertIntoPageId: insertTargetPageId }
           : {}),
       });
       if (res) {
         setFilePath(res.path);
+        setDirty(false);
       }
+    } catch (err) {
+      setSaveError(t('drawingSaveFailed', { error: err instanceof Error ? err.message : '' }));
     } finally {
       setSaving(false);
     }
   };
 
-  const tools: Array<{ id: DrawingTool; label: string; icon: ReactNode }> = [
-    { id: 'freedraw', label: t('drawingToolPen'), icon: <Pen size={14} /> },
-    { id: 'rect', label: t('drawingToolRect'), icon: <Square size={14} /> },
-    { id: 'ellipse', label: t('drawingToolEllipse'), icon: <Circle size={14} /> },
-    { id: 'line', label: t('drawingToolLine'), icon: <Minus size={14} /> },
-    { id: 'arrow', label: t('drawingToolArrow'), icon: <ArrowUpRight size={14} /> },
-    { id: 'text', label: t('drawingToolText'), icon: <Type size={14} /> },
-    { id: 'eraser', label: t('drawingToolEraser'), icon: <Eraser size={14} /> },
-  ];
-
   const svgDrawings = drawingsList.filter((d) => !d.isExcalidraw);
   const excalidrawSources = drawingsList.filter((d) => d.isExcalidraw);
+  const canGroup = selectedIds.length >= 2;
+  const canUngroup = selectedElements.some((el) => Boolean(el.groupId));
+
+  const startScaleHandle = (dir: HandleDir, e: ReactPointerEvent<SVGRectElement>) => {
+    e.stopPropagation();
+    if (!selectionBounds || !svgRef.current) return;
+    const svg = svgRef.current;
+    const rect = svg.getBoundingClientRect();
+    const pt = {
+      x: pan.x + ((e.clientX - rect.left) / (rect.width || 1)) * viewBoxW,
+      y: pan.y + ((e.clientY - rect.top) / (rect.height || 1)) * viewBoxH,
+      pressure: 0.5,
+    };
+    transformRef.current = {
+      kind: 'scale',
+      dir,
+      start: pt,
+      origBox: selectionBounds,
+      snapshot: elements,
+    };
+  };
+
+  const startRotateHandle = (e: ReactPointerEvent<SVGCircleElement>) => {
+    e.stopPropagation();
+    if (!selectionBounds || !svgRef.current) return;
+    const svg = svgRef.current;
+    const rect = svg.getBoundingClientRect();
+    const pt = {
+      x: pan.x + ((e.clientX - rect.left) / (rect.width || 1)) * viewBoxW,
+      y: pan.y + ((e.clientY - rect.top) / (rect.height || 1)) * viewBoxH,
+    };
+    const center = {
+      x: selectionBounds.x + selectionBounds.width / 2,
+      y: selectionBounds.y + selectionBounds.height / 2,
+    };
+    transformRef.current = {
+      kind: 'rotate',
+      center,
+      startAngle: Math.atan2(pt.y - center.y, pt.x - center.x),
+      snapshot: elements,
+    };
+  };
+
+  const handleStageKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+      return;
+    }
+    if (e.code === 'Space' && !spaceHeld) {
+      setSpaceHeld(true);
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      if (e.shiftKey) handleRedo();
+      else handleUndo();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'g') {
+      e.preventDefault();
+      if (e.shiftKey) handleUngroupSelection();
+      else handleGroupSelection();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+      e.preventDefault();
+      handleDuplicateSelection();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key === '0') {
+      e.preventDefault();
+      handleZoomReset();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key === '1') {
+      e.preventDefault();
+      handleZoomFit();
+      return;
+    }
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      if (selectedIds.length > 0) {
+        e.preventDefault();
+        handleDeleteSelection();
+      }
+      return;
+    }
+    if (e.key === 'Escape') {
+      if (paperDialogOpen) setPaperDialogOpen(false);
+      else if (backdropDialogOpen) setBackdropDialogOpen(false);
+      else if (selectedIds.length > 0) setSelectedIds([]);
+      return;
+    }
+    if (selectedIds.length > 0 && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+      e.preventDefault();
+      const step = e.shiftKey ? 10 : 1;
+      const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+      const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+      const idSet = new Set(selectedIds);
+      pushElements(elements.map((el) => (idSet.has(el.id) ? translateElement(el, dx, dy) : el)));
+      return;
+    }
+    if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+      const k = e.key.toLowerCase();
+      if (k === 'v') {
+        if (e.shiftKey) setSelectMode((m) => (m === 'box' ? 'lasso' : 'box'));
+        else setTool('select');
+      } else if (k === 'h') setTool('hand');
+      else if (k === 'p') setTool('freedraw');
+      else if (k === 'm') setTool('highlighter');
+      else if (k === 'r') setTool('rect');
+      else if (k === 'o') setTool('ellipse');
+      else if (k === 'l') setTool('line');
+      else if (k === 'a') setTool('arrow');
+      else if (k === 't') setTool('text');
+      else if (k === 'e') setTool('eraser');
+    }
+  };
 
   return (
     <Modal
       open={open}
       onClose={closeDrawingBoard}
       ariaLabel={t('drawingBoardTitle')}
-      className="b-modal--wide"
+      className="b-modal--wide m10a-modal--stage"
     >
-      <div className="drawing-board" data-testid="drawing-board-modal">
+      <div className="drawing-board drawing-board--m10a" data-testid="drawing-board-modal">
         <div className="drawing-board__head">
           <div className="drawing-board__title-row">
             <h2 className="drawing-board__title">{t('drawingBoardTitle')}</h2>
             <Badge kind="neutral">
               {t('drawingElementsCount', { count: elements.length })}
             </Badge>
+            {dirty ? (
+              <Chip kind="reminder">
+                <span data-testid="drawing-unsaved-badge">{t('drawingUnsavedBadge')}</span>
+              </Chip>
+            ) : null}
           </div>
           <div className="drawing-board__head-actions">
             <Button
@@ -569,65 +1336,6 @@ export function DrawingBoardModal() {
           </div>
         </div>
 
-        <div className="drawing-board__toolbar">
-          <div className="drawing-board__tools" role="toolbar" aria-label={t('drawingToolsAria')}>
-            {tools.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className={`drawing-tool-btn ${tool === item.id ? 'drawing-tool-btn--active' : ''}`.trim()}
-                aria-pressed={tool === item.id}
-                data-testid={`drawing-tool-${item.id}`}
-                onClick={() => setTool(item.id)}
-              >
-                {item.icon}
-                <span>{item.label}</span>
-              </button>
-            ))}
-          </div>
-
-          <div className="drawing-board__style-controls">
-            <div className="drawing-board__colors" aria-label={t('drawingColorAria')}>
-              {STROKE_COLORS.map((swatch) => (
-                <button
-                  key={swatch.id}
-                  type="button"
-                  className={`drawing-color-swatch ${strokeColor === swatch.token ? 'drawing-color-swatch--active' : ''}`.trim()}
-                  style={{ background: swatch.token }}
-                  aria-label={swatch.id}
-                  aria-pressed={strokeColor === swatch.token}
-                  onClick={() => setStrokeColor(swatch.token)}
-                />
-              ))}
-            </div>
-
-            <div className="drawing-board__widths">
-              {STROKE_WIDTHS.map((w) => (
-                <button
-                  key={w}
-                  type="button"
-                  className={`drawing-width-btn voice-meta ${strokeWidth === w ? 'drawing-width-btn--active' : ''}`.trim()}
-                  aria-pressed={strokeWidth === w}
-                  onClick={() => setStrokeWidth(w)}
-                >
-                  {w}px
-                </button>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              className={`drawing-tool-btn ${darkBacking ? 'drawing-tool-btn--active' : ''}`.trim()}
-              aria-pressed={darkBacking}
-              data-testid="drawing-dark-backing-toggle"
-              onClick={() => setDarkBacking((prev) => !prev)}
-            >
-              <Moon size={13} />
-              <span>{t('drawingDarkBacking')}</span>
-            </button>
-          </div>
-        </div>
-
         {tool === 'text' ? (
           <div className="drawing-board__text-bar">
             <input
@@ -643,46 +1351,281 @@ export function DrawingBoardModal() {
           </div>
         ) : null}
 
-        <div
-          className={`drawing-board__canvas-wrap ${darkBacking ? 'drawing-board__canvas-wrap--dark' : 'drawing-board__canvas-wrap--light'}`.trim()}
-        >
-          <svg
-            ref={svgRef}
-            className="drawing-board__svg"
-            data-testid="drawing-svg-canvas"
-            data-dark-backing={darkBacking ? 'true' : 'false'}
-            viewBox={`0 0 ${width} ${height}`}
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
+        {saveError ? (
+          <div className="m10a-banner m10a-banner--danger" role="alert">
+            {saveError}
+          </div>
+        ) : null}
+
+        <div className="ink-workspace">
+          <DrawingStylePanel
+            style={style}
+            onStyleChange={handleStyleChange}
+            stylus={stylus}
+            onStylusChange={(patch) => setStylus((prev) => ({ ...prev, ...patch }))}
+            collapsed={!stylePanelOpen}
+            openMobile={stylePanelOpen}
+          />
+
+          <div
+            className="ink-stage"
+            tabIndex={0}
+            data-tool={tool}
+            data-panning={isPanning || spaceHeld ? 'true' : undefined}
+            onKeyDown={handleStageKeyDown}
+            onKeyUp={(e) => {
+              if (e.code === 'Space') setSpaceHeld(false);
+            }}
+            onWheel={handleStageWheel}
           >
-            {darkBacking ? (
-              <rect
-                x={0}
-                y={0}
-                width={width}
-                height={height}
-                fill="var(--brulion-preview-dark-bg)"
+            <div
+              className={`drawing-board__canvas-wrap ${darkBacking ? 'drawing-board__canvas-wrap--dark' : 'drawing-board__canvas-wrap--light'}`.trim()}
+            >
+              <svg
+                ref={svgRef}
+                className="drawing-board__svg"
+                data-testid="drawing-svg-canvas"
+                data-dark-backing={darkBacking ? 'true' : 'false'}
+                viewBox={viewBoxStr}
+                onPointerDown={handlePointerDown}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerUp}
+              >
+                {darkBacking ? (
+                  <rect
+                    x={pan.x - width}
+                    y={pan.y - height}
+                    width={width * 3}
+                    height={height * 3}
+                    fill="var(--brulion-preview-dark-bg)"
+                  />
+                ) : (
+                  <rect
+                    x={pan.x - width}
+                    y={pan.y - height}
+                    width={width * 3}
+                    height={height * 3}
+                    fill="var(--brulion-preview-light-bg)"
+                  />
+                )}
+                <InkPaperPatternSvg
+                  pattern={paper}
+                  spacing={paperSpacing}
+                  width={width}
+                  height={height}
+                  idPrefix="modal-ink"
+                />
+                {backdrop && backdrop.visible && backdrop.url ? (
+                  <image
+                    href={backdrop.url}
+                    x={0}
+                    y={0}
+                    width={width}
+                    height={height}
+                    opacity={backdrop.opacity}
+                    preserveAspectRatio="xMidYMid meet"
+                    pointerEvents="none"
+                  />
+                ) : null}
+                {elements.map((el, idx) =>
+                  renderDrawingElement(
+                    el,
+                    idx,
+                    tool === 'eraser',
+                    stylus.pressureEnabled,
+                    handleEraseElement,
+                  ),
+                )}
+                {draftElement
+                  ? renderDrawingElement(
+                      draftElement,
+                      elements.length,
+                      false,
+                      stylus.pressureEnabled,
+                      () => {},
+                    )
+                  : null}
+              </svg>
+
+              {/* Sibling overlay SVG keeps drawing-svg-canvas rect count clean for tests */}
+              <svg
+                className="ink-overlay"
+                data-testid="drawing-overlay"
+                viewBox={viewBoxStr}
+                aria-hidden="true"
+              >
+                {marquee ? (
+                  <rect
+                    className="ink-marquee"
+                    x={marquee.x}
+                    y={marquee.y}
+                    width={marquee.width}
+                    height={marquee.height}
+                  />
+                ) : null}
+                {lassoPoints && lassoPoints.length > 1 ? (
+                  <polygon
+                    className="ink-lasso"
+                    points={lassoPoints.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}
+                  />
+                ) : null}
+                {selectionBounds ? (
+                  <g data-testid="drawing-selection-box">
+                    <rect
+                      className="ink-sel__box"
+                      x={selectionBounds.x - 4}
+                      y={selectionBounds.y - 4}
+                      width={selectionBounds.width + 8}
+                      height={selectionBounds.height + 8}
+                    />
+                    <line
+                      className="ink-sel__stem"
+                      x1={selectionBounds.x + selectionBounds.width / 2}
+                      y1={selectionBounds.y - 4}
+                      x2={selectionBounds.x + selectionBounds.width / 2}
+                      y2={selectionBounds.y - 24}
+                    />
+                    <circle
+                      className="ink-sel__rotate"
+                      cx={selectionBounds.x + selectionBounds.width / 2}
+                      cy={selectionBounds.y - 24}
+                      r={5}
+                      tabIndex={0}
+                      aria-label={t('drawingRotateHandle')}
+                      data-testid="drawing-handle-rotate"
+                      onPointerDown={startRotateHandle}
+                    />
+                    {(
+                      [
+                        ['nw', selectionBounds.x - 4, selectionBounds.y - 4],
+                        ['n', selectionBounds.x + selectionBounds.width / 2, selectionBounds.y - 4],
+                        ['ne', selectionBounds.x + selectionBounds.width + 4, selectionBounds.y - 4],
+                        ['e', selectionBounds.x + selectionBounds.width + 4, selectionBounds.y + selectionBounds.height / 2],
+                        ['se', selectionBounds.x + selectionBounds.width + 4, selectionBounds.y + selectionBounds.height + 4],
+                        ['s', selectionBounds.x + selectionBounds.width / 2, selectionBounds.y + selectionBounds.height + 4],
+                        ['sw', selectionBounds.x - 4, selectionBounds.y + selectionBounds.height + 4],
+                        ['w', selectionBounds.x - 4, selectionBounds.y + selectionBounds.height / 2],
+                      ] as Array<[HandleDir, number, number]>
+                    ).map(([dir, hx, hy]) => (
+                      <rect
+                        key={dir}
+                        className="ink-sel__handle"
+                        data-dir={dir}
+                        x={hx - 4}
+                        y={hy - 4}
+                        width={8}
+                        height={8}
+                        tabIndex={0}
+                        aria-label={t('drawingScaleHandle')}
+                        data-testid={`drawing-handle-${dir}`}
+                        onPointerDown={(ev) => startScaleHandle(dir, ev)}
+                      />
+                    ))}
+                  </g>
+                ) : null}
+              </svg>
+            </div>
+
+            <div className="drawing-board__toolbar ink-dock-wrap">
+              <InkToolDock
+                tool={tool}
+                onToolChange={(nextTool) => {
+                  setTool(nextTool);
+                  if (nextTool !== 'select') setSelectedIds([]);
+                }}
+                selectMode={selectMode}
+                onSelectModeChange={setSelectMode}
+                stylus={stylus}
+                stylePanelOpen={stylePanelOpen}
+                onToggleStylePanel={() => setStylePanelOpen((v) => !v)}
+                trailing={
+                  <>
+                    <InkPaperButton
+                      active={paperDialogOpen}
+                      onClick={() => {
+                        setPaperDialogOpen((v) => !v);
+                        setBackdropDialogOpen(false);
+                      }}
+                    />
+                    <InkBackdropButton
+                      active={backdropDialogOpen}
+                      hasBackdrop={Boolean(backdrop && backdrop.visible)}
+                      onClick={() => {
+                        setBackdropDialogOpen((v) => !v);
+                        setPaperDialogOpen(false);
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className={`m10a-iconbtn drawing-tool-btn ${darkBacking ? 'drawing-tool-btn--active' : ''}`.trim()}
+                      aria-pressed={darkBacking}
+                      aria-label={t('drawingDarkBacking')}
+                      title={t('drawingDarkBacking')}
+                      data-testid="drawing-dark-backing-toggle"
+                      onClick={() => setDarkBacking((prev) => !prev)}
+                    >
+                      <Moon size={14} />
+                      <span className="ink-dock__label">{t('drawingDarkBacking')}</span>
+                    </button>
+                  </>
+                }
               />
-            ) : (
-              <rect
-                x={0}
-                y={0}
-                width={width}
-                height={height}
-                fill="var(--brulion-preview-light-bg)"
-              />
-            )}
-            {elements.map((el, idx) =>
-              renderDrawingElement(el, idx, tool === 'eraser', handleEraseElement),
-            )}
-            {draftElement
-              ? renderDrawingElement(draftElement, elements.length, false, () => {})
-              : null}
-          </svg>
+
+              {paperDialogOpen ? (
+                <DrawingPaperDialog
+                  paper={paper}
+                  spacing={paperSpacing}
+                  onChange={(patch) => {
+                    if (patch.paper !== undefined) setPaper(patch.paper);
+                    if (patch.spacing !== undefined) setPaperSpacing(patch.spacing);
+                    setDirty(true);
+                  }}
+                  onClose={() => setPaperDialogOpen(false)}
+                />
+              ) : null}
+
+              {backdropDialogOpen ? (
+                <DrawingBackdropDialog
+                  attachments={attachments}
+                  backdrop={backdrop}
+                  onPick={handlePickBackdrop}
+                  onChange={(patch) => {
+                    setBackdrop((prev) => (prev ? { ...prev, ...patch } : prev));
+                    setDirty(true);
+                  }}
+                  onClear={() => {
+                    setBackdrop(null);
+                    setDirty(true);
+                  }}
+                  onClose={() => setBackdropDialogOpen(false)}
+                />
+              ) : null}
+            </div>
+
+            <DrawingSelectionBar
+              count={selectedIds.length}
+              canGroup={canGroup}
+              canUngroup={canUngroup}
+              onGroup={handleGroupSelection}
+              onUngroup={handleUngroupSelection}
+              onOrder={handleOrderSelection}
+              onDuplicate={handleDuplicateSelection}
+              onDelete={handleDeleteSelection}
+            />
+
+            <InkZoomPill
+              zoom={zoom}
+              onZoomIn={handleZoomIn}
+              onZoomOut={handleZoomOut}
+              onFit={handleZoomFit}
+              onReset={handleZoomReset}
+            />
+
+            <InkStatusBadges stylus={stylus} />
+          </div>
         </div>
 
-        {(svgDrawings.length > 0 || excalidrawSources.length > 0) ? (
+        {svgDrawings.length > 0 || excalidrawSources.length > 0 ? (
           <div className="drawing-board__library">
             {svgDrawings.length > 0 ? (
               <div className="drawing-board__library-group">
@@ -736,6 +1679,16 @@ export function DrawingBoardModal() {
               aria-label={t('drawingFilenameAria')}
               value={filePath}
               onChange={(e) => setFilePath(e.target.value)}
+            />
+            <SegmentedControl<DrawingFormat>
+              ariaLabel={t('drawingSaveFormatAria')}
+              testIdPrefix="drawing-format"
+              value={format}
+              onChange={handleFormatChange}
+              options={[
+                { value: 'svg', label: t('drawingFormatSvg') },
+                { value: 'excalidraw', label: t('drawingFormatExcalidraw') },
+              ]}
             />
             {insertTargetPageId ? (
               <label className="drawing-board__insert-check">

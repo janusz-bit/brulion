@@ -16,6 +16,7 @@ import './styles/android-mobile.css';
 import './styles/android-platform.css';
 import './styles/ai-speech-media.css';
 import './styles/automation-macros-plugins.css';
+import './styles/views-parity-m10a.css';
 
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
