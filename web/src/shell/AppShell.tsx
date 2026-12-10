@@ -26,7 +26,7 @@ import { applyStoredTypographyPreferences } from './ObsidianSettingsPanels';
 import { AllPagesView } from '@/views/AllPagesView';
 import { BasesView } from '@/views/BasesView';
 import { JournalView } from '@/views/JournalView';
-import { PageView } from '@/views/PageView';
+import { PageView, requestPageTitleFocus } from '@/views/PageView';
 import { SearchView } from '@/views/SearchView';
 import { TagsView } from '@/views/TagsView';
 import { TasksView } from '@/views/TasksView';
@@ -564,9 +564,33 @@ export function AppShell() {
         toggleFocusMode();
         return;
       }
-      if (mod && lower === 'n') {
+      if (mod && !event.altKey && lower === 'n') {
         event.preventDefault();
-        void createPage();
+        // The new page's title takes the focus, selected, so typing names the page right away.
+        void createPage().then((created) => {
+          if (created) requestPageTitleFocus(created.id);
+        });
+        return;
+      }
+      if (mod && !event.altKey && !event.shiftKey && event.key === ',') {
+        event.preventDefault();
+        void navigate({ destination: 'settings' });
+        return;
+      }
+      if (mod && !event.altKey && lower === 'e') {
+        event.preventDefault();
+        // Ctrl+E: Markdown source ↔ outline; Ctrl+Shift+E: Reading ↔ outline (PageView listens).
+        window.dispatchEvent(
+          new CustomEvent(
+            event.shiftKey ? 'brulion:toggle-reading-mode' : 'brulion:toggle-source-mode',
+          ),
+        );
+        return;
+      }
+      if (mod && !event.altKey && !event.shiftKey && lower === 't') {
+        event.preventDefault();
+        // New tab: the list of all pages, to pick what the tab shows.
+        void navigate({ destination: 'allPages' }, { openTab: true });
         return;
       }
       if (mod && lower === 'j') {
@@ -574,7 +598,7 @@ export function AppShell() {
         void navigate({ destination: 'journal' });
         return;
       }
-      if (mod && event.key === '/') {
+      if (mod && !event.altKey && (event.key === '/' || event.code === 'Slash')) {
         event.preventDefault();
         setShortcutsOpen(!shortcutsOpen);
         return;

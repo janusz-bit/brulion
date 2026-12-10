@@ -31,8 +31,12 @@ const SHORTCUT_CATEGORIES: ShortcutCategory[] = [
       { id: 'focus', commandId: 'shell.focusMode', keys: ['F8'], labelKey: 'shortcutFocus' },
       { id: 'new-page', commandId: 'page.new', keys: ['Ctrl', 'N'], labelKey: 'shortcutNewPage' },
       { id: 'journal', commandId: 'nav.journal', keys: ['Ctrl', 'J'], labelKey: 'shortcutJournal' },
+      { id: 'settings', commandId: 'go-settings', keys: ['Ctrl', ','], labelKey: 'navSettings' },
+      { id: 'source-mode', keys: ['Ctrl', 'E'], labelKey: 'editorSetSourceMode' },
+      { id: 'reading-mode', keys: ['Ctrl', 'Shift', 'E'], labelKey: 'modeReading' },
       { id: 'docs', commandId: 'vault.toggleDocs', keys: ['Ctrl', 'Shift', 'B'], labelKey: 'shortcutDocs' },
-      { id: 'help', commandId: 'shell.shortcuts', keys: ['?'], labelKey: 'shortcutHelp' },
+      { id: 'help', commandId: 'shell.shortcuts', keys: ['Ctrl', '/'], labelKey: 'shortcutHelp' },
+      { id: 'help-question', keys: ['?'], labelKey: 'shortcutHelp' },
     ],
   },
   {

@@ -6223,6 +6223,21 @@ input[type='checkbox'].b-switch:focus-visible {
   transform: translateY(2px);
 }
 
+/* Rich blocks (code, callouts, tables, calc, queries, diagrams) shown in place in Reading mode */
+.reading-rich {
+  margin: var(--brulion-space-2) 0;
+  min-width: 0;
+}
+
+.reading-table th,
+.reading-table td {
+  font-family: var(--brulion-font-ui);
+}
+
+.reading-task__icon .task-status-menu__glyph {
+  flex-shrink: 0;
+}
+
 .reading-task__done {
   text-decoration: line-through;
   color: var(--brulion-fg-faint);

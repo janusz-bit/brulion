@@ -32,6 +32,11 @@ import {
   type TouchEvent,
 } from 'react';
 import { Badge, Button, Chip, EmptyState } from '@/components';
+import {
+  TaskStatusMenu,
+  type TaskPriorityValue,
+  type TaskStateValue,
+} from '@/shell/TaskStatusMenu';
 import { useI18n } from '@/i18n/useI18n';
 import {
   isTauriRuntime,
@@ -104,6 +109,30 @@ function triggerHapticTick(): void {
   }
 }
 
+/** The Tasks list knows five statuses; the menu's Logseq-only states fold onto them. */
+const MENU_STATE_TO_STATUS: Record<TaskStateValue, TaskStatusKind> = {
+  todo: 'todo',
+  later: 'todo',
+  doing: 'doing',
+  now: 'doing',
+  waiting: 'waiting',
+  done: 'done',
+  cancelled: 'cancelled',
+};
+
+const MENU_TO_PRIORITY: Record<TaskPriorityValue, TaskPriority | 'none'> = {
+  a: 'high',
+  b: 'medium',
+  c: 'low',
+  none: 'none',
+};
+
+const PRIORITY_TO_MENU: Record<TaskPriority, TaskPriorityValue> = {
+  high: 'a',
+  medium: 'b',
+  low: 'c',
+};
+
 export function TasksView() {
   const { t } = useI18n();
   const taskFilter = useAppStore((s) => s.taskFilter);
@@ -155,6 +184,10 @@ export function TasksView() {
   const [queryDialogOpen, setQueryDialogOpen] = useState(false);
   const [timeDialogOpen, setTimeDialogOpen] = useState(false);
   const [activePopover, setActivePopover] = useState<'due' | 'scheduled' | 'reminder' | null>(null);
+  const [statusMenu, setStatusMenu] = useState<{
+    taskId: string;
+    anchor: { x: number; y: number };
+  } | null>(null);
   const [popoverDateInput, setPopoverDateInput] = useState('');
   const [popoverTimeInput, setPopoverTimeInput] = useState('09:00');
   const [clockTick, setClockTick] = useState(0);
@@ -623,6 +656,10 @@ export function TasksView() {
     { id: 'done', label: t('tasksStatusDone') },
     { id: 'cancelled', label: t('tasksStatusCancelled') },
   ];
+
+  const statusMenuTask = statusMenu
+    ? (allDisplayedTasks.find((task) => task.id === statusMenu.taskId) ?? null)
+    : null;
 
   const applyDetailDate = async (field: 'due' | 'scheduled', value: string) => {
     if (!selectedTask) return;
@@ -1194,14 +1231,32 @@ export function TasksView() {
                                 className="task-check-btn"
                                 role="checkbox"
                                 aria-checked={item.done}
+                                aria-haspopup="menu"
                                 aria-label={item.text}
+                                data-task-status={item.status ?? (item.done ? 'done' : 'todo')}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   void toggleTask(item.id);
                                 }}
+                                onContextMenu={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  setStatusMenu({
+                                    taskId: item.id,
+                                    anchor: { x: e.clientX, y: e.clientY },
+                                  });
+                                }}
                               >
                                 <span
-                                  className={`task-box ${item.done ? 'task-box--done' : ''}`.trim()}
+                                  className={`task-box ${
+                                    item.done
+                                      ? 'task-box--done'
+                                      : item.status === 'doing' ||
+                                          item.status === 'waiting' ||
+                                          item.status === 'cancelled'
+                                        ? `task-state--${item.status}`
+                                        : ''
+                                  }`.trim()}
                                 >
                                   {item.done ? <Check size={12} strokeWidth={2.5} /> : null}
                                 </span>
@@ -1651,6 +1706,31 @@ export function TasksView() {
           });
         }}
         onApplyExample={(patch) => applyFilterPatch(patch)}
+      />
+
+      <TaskStatusMenu
+        open={Boolean(statusMenuTask)}
+        anchor={statusMenu?.anchor ?? null}
+        currentStatus={
+          statusMenuTask ? (statusMenuTask.status ?? (statusMenuTask.done ? 'done' : 'todo')) : 'todo'
+        }
+        currentPriority={
+          statusMenuTask?.priority ? PRIORITY_TO_MENU[statusMenuTask.priority] : 'none'
+        }
+        dependencyCount={0}
+        onSelectStatus={(status) => {
+          if (!statusMenuTask) return;
+          void updateTask({ taskId: statusMenuTask.id, status: MENU_STATE_TO_STATUS[status] });
+        }}
+        onSelectPriority={(priority) => {
+          if (!statusMenuTask) return;
+          void updateTask({ taskId: statusMenuTask.id, priority: MENU_TO_PRIORITY[priority] });
+        }}
+        onOpenDependencies={() => {
+          // Dependencies are edited on the task's own block: open its page.
+          if (statusMenuTask) void openPage(statusMenuTask.pageId);
+        }}
+        onClose={() => setStatusMenu(null)}
       />
 
       <TasksTimeDialog
