@@ -133,6 +133,14 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
       expect(res.totalPages).toBeGreaterThan(0);
     },
   },
+  'folder.create': {
+    params: { name: 'Projekty ąćęłńóśźż' },
+    validate: (res) => {
+      expect(res.folderId).toBe('Projekty ąćęłńóśźż');
+      expect(res.folderName).toBe('Projekty ąćęłńóśźż');
+      expect(res.path).toBe('Projekty ąćęłńóśźż');
+    },
+  },
   'journal.list': {
     params: { limit: 10 },
     validate: (res) => {
@@ -170,6 +178,14 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
     validate: (res) => {
       expect(res.id).toBe('page-release');
       expect(res.title).toBe('Renamed Release Page');
+    },
+  },
+  'page.move': {
+    params: { pageId: 'page-release', folderId: 'folder-projects' },
+    validate: (res) => {
+      expect(res.id).toBe('page-release');
+      expect(res.folderId).toBe('folder-projects');
+      expect(res.folderName).toBe('Projekty');
     },
   },
   'page.delete': {
@@ -306,6 +322,12 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
       expect(Array.isArray(res.commands)).toBe(true);
       expect(res.commands.length).toBeGreaterThan(0);
       expect(Array.isArray(res.recentIds)).toBe(true);
+      const goTasks = res.commands.find((c) => c.id === 'go-tasks');
+      expect(goTasks?.shortcut).toBeUndefined();
+      const newTab = res.commands.find((c) => c.id === 'new-tab');
+      expect(newTab?.shortcut).toBe('Ctrl+T');
+      expect(res.commands.some((c) => c.id === 'new-folder')).toBe(true);
+      expect(res.commands.some((c) => c.id === 'move-page')).toBe(true);
     },
   },
   'commands.run': {
@@ -1589,16 +1611,16 @@ const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
   webViewer: 'web-viewer-view',
 };
 
-describe('RPC protocol parity (212/212) & DestinationKind render contract', () => {
-  it('defines and tests all 212 RPC methods declared in protocol.ts with zero drift', () => {
+describe('RPC protocol parity (214/214) & DestinationKind render contract', () => {
+  it('defines and tests all 214 RPC methods declared in protocol.ts with zero drift', () => {
     const protocolMethods = extractProtocolRpcMethods().sort();
     const matrixMethods = Object.keys(RPC_CONTRACT_MATRIX).sort();
 
-    expect(protocolMethods).toHaveLength(212);
+    expect(protocolMethods).toHaveLength(214);
     expect(matrixMethods).toEqual(protocolMethods);
   });
 
-  it('handles every single one of the 212 RPC methods in createMockTransport() with well-shaped results', async () => {
+  it('handles every single one of the 214 RPC methods in createMockTransport() with well-shaped results', async () => {
     const methods = Object.keys(RPC_CONTRACT_MATRIX) as RpcMethodName[];
 
     for (const method of methods) {

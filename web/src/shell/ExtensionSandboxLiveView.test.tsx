@@ -460,7 +460,8 @@ describe('M11: WASM Sandbox Extension Live View rendering and actions', () => {
 
     const gymRow = view.querySelector('[data-extension-id="ext-gym"]') as HTMLElement;
     expect(gymRow).not.toBeNull();
-    fireEvent.click(within(gymRow).getByRole('button', { name: 'Otwórz widok na żywo' }));
+    const openLiveBtn = await within(gymRow).findByRole('button', { name: 'Otwórz widok na żywo' });
+    fireEvent.click(openLiveBtn);
 
     const livePanel = await within(view).findByTestId('extensions-live-panel');
     await waitFor(() => {

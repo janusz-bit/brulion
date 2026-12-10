@@ -22,7 +22,8 @@ use brulion_markdown::{
     set_task_status,
 };
 use brulion_notebook::{
-    PathProblemKind, build_index, create_page, delete_path, dialect_config, rename_page,
+    PathProblemKind, Relocation, build_index, create_folder, create_page, delete_path,
+    dialect_config, move_path, rename_page,
 };
 use brulion_util::paths;
 use brulion_vault::config::VaultConfig;
@@ -90,23 +91,23 @@ use crate::protocol::{
     EncryptionUnlockNoteParams, EncryptionUnlockNoteResult, ExtensionIdParams,
     ExtensionSaveSourceParams, ExtensionsRunCommandParams, ExtensionsRunCommandResult,
     ExtensionsToggleParams, ExtensionsToggleResult, FlashcardReviewParams, FlashcardsFitParams,
-    FlashcardsSaveSettingsParams, FormatConvertParams, GraphDataParams, GraphSaveConfigParams,
-    GymLogSetParams, GymLogWeightParams, GymStartPlanParams, GymSummaryParams,
-    GymToggleExerciseParams, HabitsCreateParams, HabitsDeleteParams, HabitsLogParams,
-    HabitsToggleParams, HabitsUpdateParams, HistorySnapshotParams, HotkeysSetParams,
-    IoAnalyzeCsvParams, IoExportPageParams, IoExportPlanParams, IoImportFilesParams,
-    JournalDayContextParams, JournalListParams, LinkedDevice, LockActivityParams,
-    LockConfigureParams, LockLockResult, LockStatus, LockUnlockParams, LockUnlockResult,
-    MAX_ALARM_RING_MINUTES, MAX_SNOOZE_MINUTES, MIN_ALARM_RING_MINUTES, MIN_SNOOZE_MINUTES,
-    MediaModelActionParams, NavigateTarget, NoteMode, NotificationItem, NotificationKind,
-    NotificationsListResult, NotificationsMarkAllReadResult, PageCreateParams,
-    PageCreateUniqueParams, PageDeletePropertyParams, PageDeleteResult, PageDetail,
-    PageExtractParams, PageExtractResult, PageIdParams, PageLinkMentionParams, PageMergeParams,
-    PageMergeResult, PageOutlineResult, PagePropertiesResult, PageQrParams, PageQrResult,
-    PageRandomParams, PageRenameParams, PageRichBlocksResult, PageSaveAttachmentParams,
-    PageSetPropertyParams, PageToggleFavoriteResult, PageWriteParams, PagesBulkActionKind,
-    PagesBulkActionParams, PagesBulkActionResult, PagesListMetaParams, PeriodicListParams,
-    PeriodicOpenParams, PeriodicOpenResult, PlatformKind, ProjectsListResult,
+    FlashcardsSaveSettingsParams, FolderCreateParams, FolderCreateResult, FormatConvertParams,
+    GraphDataParams, GraphSaveConfigParams, GymLogSetParams, GymLogWeightParams,
+    GymStartPlanParams, GymSummaryParams, GymToggleExerciseParams, HabitsCreateParams,
+    HabitsDeleteParams, HabitsLogParams, HabitsToggleParams, HabitsUpdateParams,
+    HistorySnapshotParams, HotkeysSetParams, IoAnalyzeCsvParams, IoExportPageParams,
+    IoExportPlanParams, IoImportFilesParams, JournalDayContextParams, JournalListParams,
+    LinkedDevice, LockActivityParams, LockConfigureParams, LockLockResult, LockStatus,
+    LockUnlockParams, LockUnlockResult, MAX_ALARM_RING_MINUTES, MAX_SNOOZE_MINUTES,
+    MIN_ALARM_RING_MINUTES, MIN_SNOOZE_MINUTES, MediaModelActionParams, NavigateTarget, NoteMode,
+    NotificationItem, NotificationKind, NotificationsListResult, NotificationsMarkAllReadResult,
+    PageCreateParams, PageCreateUniqueParams, PageDeletePropertyParams, PageDeleteResult,
+    PageDetail, PageExtractParams, PageExtractResult, PageIdParams, PageLinkMentionParams,
+    PageMergeParams, PageMergeResult, PageMoveParams, PageOutlineResult, PagePropertiesResult,
+    PageQrParams, PageQrResult, PageRandomParams, PageRenameParams, PageRichBlocksResult,
+    PageSaveAttachmentParams, PageSetPropertyParams, PageToggleFavoriteResult, PageWriteParams,
+    PagesBulkActionKind, PagesBulkActionParams, PagesBulkActionResult, PagesListMetaParams,
+    PeriodicListParams, PeriodicOpenParams, PeriodicOpenResult, PlatformKind, ProjectsListResult,
     PropertiesManageParams, QrEncodeParams, QrReceiveParams, RecentVault, ReplaceApplyParams,
     ReplacePreviewParams, RpcError, SearchDeleteParams, SearchQueryParams, SearchSaveParams,
     SettingsSetParams, ShellEvent, SnippetsDeleteParams, SnippetsSaveParams, SnippetsToggleParams,
@@ -149,8 +150,9 @@ use crate::theme::{
 };
 use crate::vault_ops::{
     ViewContext, build_backlinks, build_locked_encrypted_page_detail, build_page_detail,
-    build_tree, build_unlocked_encrypted_page_detail, delete_property_in_content, load_favorites,
-    resolve_create_folder, save_favorite, set_property_in_content, sync_vault_events,
+    build_tree, build_unlocked_encrypted_page_detail, delete_property_in_content,
+    folder_meta_for_path, load_favorites, resolve_create_folder, resolve_folder_path,
+    save_favorite, set_property_in_content, sync_vault_events, validate_relative_folder_input,
     vault_display_name,
 };
 use crate::views::{
@@ -895,6 +897,10 @@ impl AppShell {
                 let open = self.require_vault()?;
                 to_json(build_tree(&open.vault, &open.index, &open.favorites, &ctx))
             }
+            "folder.create" => {
+                let p: FolderCreateParams = parse_params(params)?;
+                to_json(self.folder_create(&p)?)
+            }
             "journal.list" => {
                 let p: JournalListParams = parse_optional_params(params)?;
                 let ctx = self.planning_context();
@@ -922,6 +928,10 @@ impl AppShell {
             "page.rename" => {
                 let p: PageRenameParams = parse_params(params)?;
                 to_json(self.page_rename(&p)?)
+            }
+            "page.move" => {
+                let p: PageMoveParams = parse_params(params)?;
+                to_json(self.page_move(&p)?)
             }
             "page.delete" => {
                 let p: PageIdParams = parse_params(params)?;
@@ -3232,16 +3242,76 @@ impl AppShell {
         Ok(detail)
     }
 
+    fn folder_create(
+        &mut self,
+        params: &FolderCreateParams,
+    ) -> Result<FolderCreateResult, RpcError> {
+        let name = params.name.trim();
+        if name.is_empty() {
+            return Err(RpcError::invalid_params("Folder name cannot be empty"));
+        }
+        validate_relative_folder_input(name)?;
+
+        let ctx = self.view_context();
+        let (vault_path, result) = {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            let parent = match params.parent_folder_id.as_deref() {
+                Some(raw_parent) => resolve_folder_path(raw_parent, open.vault.config())?,
+                None => String::new(),
+            };
+            let raw_path = if parent.is_empty() {
+                name.to_string()
+            } else {
+                format!("{parent}/{name}")
+            };
+            let created = create_folder(&mut open.vault, &raw_path);
+            if created.path.is_empty() || !created.problem.is_ok() {
+                let reason = if !created.problem.detail.is_empty() {
+                    created.problem.detail
+                } else if !created.problem.name.is_empty() {
+                    created.problem.name
+                } else {
+                    format!("{:?}", created.problem.kind)
+                };
+                return match created.problem.kind {
+                    PathProblemKind::Failed => Err(RpcError::io(format!(
+                        "Cannot create folder '{raw_path}': {reason}"
+                    ))),
+                    _ => Err(RpcError::invalid_params(format!(
+                        "Cannot create folder '{raw_path}': {reason}"
+                    ))),
+                };
+            }
+            sync_vault_events(&mut open.vault, &mut open.index);
+            let dummy = format!("{}/_.md", created.path);
+            let (folder_id, folder_name, _) =
+                folder_meta_for_path(&dummy, open.vault.config(), ctx.language);
+            let vault_path = open.vault.root_path().to_string();
+            (
+                vault_path,
+                FolderCreateResult {
+                    folder_id,
+                    folder_name,
+                    path: created.path,
+                },
+            )
+        };
+        self.emit(ShellEvent::VaultChanged {
+            vault_path,
+            reason: VaultChangeReason::Pages,
+        });
+        Ok(result)
+    }
+
     fn page_rename(&mut self, params: &PageRenameParams) -> Result<PageDetail, RpcError> {
         let old_path = normalize_page_id(&params.page_id)?;
         let new_title = params.title.trim();
         if new_title.is_empty() {
             return Err(RpcError::invalid_params("New page title cannot be empty"));
         }
-        let ctx = self.view_context();
-        let (vault_path, new_path) = {
+        let reloc = {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-            let reloc = rename_page(
+            rename_page(
                 &mut open.vault,
                 Some(&open.index),
                 &old_path,
@@ -3249,38 +3319,72 @@ impl AppShell {
                 false,
                 ChangeSource::User,
                 None,
-            );
-            if reloc.path.is_empty() {
-                return match reloc.problem.kind {
-                    PathProblemKind::Missing => {
-                        Err(RpcError::not_found(format!("Page not found: {old_path}")))
-                    }
-                    _ => Err(RpcError::invalid_params(format!(
-                        "Cannot rename page '{old_path}': {}",
-                        if reloc.problem.detail.is_empty() {
-                            reloc.problem.name
-                        } else {
-                            reloc.problem.detail
-                        }
-                    ))),
-                };
-            }
+            )
+        };
+        self.finish_page_relocation(&old_path, reloc, "rename")
+    }
 
+    fn page_move(&mut self, params: &PageMoveParams) -> Result<PageDetail, RpcError> {
+        let old_path = normalize_page_id(&params.page_id)?;
+        let reloc = {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            let target_folder = resolve_folder_path(&params.folder_id, open.vault.config())?;
+            move_path(
+                &mut open.vault,
+                Some(&open.index),
+                &old_path,
+                &target_folder,
+                ChangeSource::User,
+                None,
+            )
+        };
+        self.finish_page_relocation(&old_path, reloc, "move")
+    }
+
+    fn finish_page_relocation(
+        &mut self,
+        old_path: &str,
+        reloc: Relocation,
+        verb: &str,
+    ) -> Result<PageDetail, RpcError> {
+        let ctx = self.view_context();
+        if reloc.path.is_empty() || !reloc.problem.is_ok() {
+            return match reloc.problem.kind {
+                PathProblemKind::Missing => {
+                    Err(RpcError::not_found(format!("Page not found: {old_path}")))
+                }
+                _ => {
+                    let detail = if !reloc.problem.detail.is_empty() {
+                        reloc.problem.detail
+                    } else if !reloc.problem.name.is_empty() {
+                        reloc.problem.name
+                    } else {
+                        format!("{:?}", reloc.problem.kind)
+                    };
+                    Err(RpcError::invalid_params(format!(
+                        "Cannot {verb} page '{old_path}': {detail}"
+                    )))
+                }
+            };
+        }
+
+        let (vault_path, new_path) = {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
             sync_vault_events(&mut open.vault, &mut open.index);
             let new_path = reloc.path;
             if new_path != old_path {
-                if open.favorites.remove(&old_path) {
-                    save_favorite(&mut open.vault, &old_path, false);
+                if open.favorites.remove(old_path) {
+                    save_favorite(&mut open.vault, old_path, false);
                     save_favorite(&mut open.vault, &new_path, true);
                     open.favorites.insert(new_path.clone());
                 }
-                if let Some(session) = self.sessions.remove(&old_path) {
+                if let Some(session) = self.sessions.remove(old_path) {
                     self.sessions.insert(new_path.clone(), session);
                 }
-                follow_comment_rename(&mut open.vault, &old_path, &new_path, &self.time_zone);
-                self.security.renamed(&old_path, &new_path);
+                follow_comment_rename(&mut open.vault, old_path, &new_path, &self.time_zone);
+                self.security.renamed(old_path, &new_path);
             }
-            // Re-sync any pages whose links were rewritten by `rename_page`.
+            // Re-sync any pages whose links were rewritten by `relocate`.
             for rewritten_path in &reloc.rewritten {
                 if let Some(session) = self.sessions.get_mut(rewritten_path)
                     && let Some(updated_text) = open.vault.read_text(rewritten_path)
@@ -3294,7 +3398,7 @@ impl AppShell {
         if is_encrypted_note_path(&new_path) {
             let detail = self.page_read(&new_path)?;
             let resolved_title = detail.title.clone();
-            self.retarget_tabs(&old_path, &new_path, &resolved_title);
+            self.retarget_tabs(old_path, &new_path, &resolved_title);
             self.emit(ShellEvent::VaultChanged {
                 vault_path,
                 reason: VaultChangeReason::Pages,
@@ -3321,7 +3425,7 @@ impl AppShell {
             )
         };
         let resolved_title = detail.title.clone();
-        self.retarget_tabs(&old_path, &new_path, &resolved_title);
+        self.retarget_tabs(old_path, &new_path, &resolved_title);
         self.emit(ShellEvent::VaultChanged {
             vault_path,
             reason: VaultChangeReason::Pages,
@@ -3899,6 +4003,51 @@ impl AppShell {
                     navigate: Some(target),
                 })
             }
+            "new-folder" => {
+                if let Some(name) = params
+                    .argument
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let created = self.folder_create(&FolderCreateParams {
+                        name: name.to_string(),
+                        parent_folder_id: None,
+                    })?;
+                    Ok(CommandRunResult {
+                        ok: true,
+                        message: Some(created.path),
+                        navigate: None,
+                    })
+                } else {
+                    Ok(CommandRunResult {
+                        ok: true,
+                        message: None,
+                        navigate: None,
+                    })
+                }
+            }
+            "new-tab" => {
+                let target = NavigateTarget::destination(DestinationKind::AllPages);
+                let _ = self.tabs_open(TabsOpenParams {
+                    target: target.clone(),
+                    title: None,
+                    activate: Some(true),
+                });
+                self.emit(ShellEvent::Navigate {
+                    target: target.clone(),
+                });
+                Ok(CommandRunResult {
+                    ok: true,
+                    message: None,
+                    navigate: Some(target),
+                })
+            }
+            "move-page" => Ok(CommandRunResult {
+                ok: true,
+                message: None,
+                navigate: None,
+            }),
             "unique-note" => {
                 let now = self.clock.now_local();
                 let fs = Arc::clone(&self.fs);

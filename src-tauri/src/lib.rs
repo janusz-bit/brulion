@@ -914,7 +914,7 @@ mod config_tests {
                 "{cmd} not in docs/TAURI.md"
             );
         }
-        assert_eq!(crate::rpc::RPC_METHODS.len(), 164);
+        assert_eq!(crate::rpc::RPC_METHODS.len(), 166);
     }
 
     #[test]

@@ -548,6 +548,7 @@ impl AppBackend {
         let params_snapshot = if matches!(
             method,
             "page.rename"
+                | "page.move"
                 | "page.delete"
                 | "page.setProperty"
                 | "page.deleteProperty"
@@ -732,7 +733,7 @@ impl AppBackend {
                 }
                 self.record_own_write(".brulion", true);
             }
-            "page.rename" => {
+            "page.rename" | "page.move" => {
                 if let Some(old_id) = params.and_then(|p| p.get("pageId")).and_then(Value::as_str) {
                     self.record_own_write(old_id, false);
                 }
@@ -740,6 +741,11 @@ impl AppBackend {
                     self.record_own_write_with_ancestors(new_id);
                 }
                 self.record_own_write(".brulion", true);
+            }
+            "folder.create" => {
+                if let Some(path) = value.get("path").and_then(Value::as_str) {
+                    self.record_own_write(path, true);
+                }
             }
             "page.delete" => {
                 if let Some(id) = value
@@ -1640,14 +1646,30 @@ mod tests {
         .unwrap();
         assert_eq!(renamed.id, "Szkic finalny.md");
 
-        let deleted: PageDeleteResult = serde_json::from_value(
+        let created_folder = call(
+            &mut backend,
+            "folder.create",
+            json!({ "name": "Projekty ąćęłńóśźż" }),
+        )
+        .result
+        .unwrap();
+        let target_folder_id = created_folder["folderId"].as_str().unwrap().to_owned();
+        let moved: PageDetail = serde_json::from_value(
             call(
                 &mut backend,
-                "page.delete",
-                json!({ "pageId": &renamed.id }),
+                "page.move",
+                json!({ "pageId": &renamed.id, "folderId": &target_folder_id }),
             )
             .result
             .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(moved.id, "Projekty ąćęłńóśźż/Szkic finalny.md");
+
+        let deleted: PageDeleteResult = serde_json::from_value(
+            call(&mut backend, "page.delete", json!({ "pageId": &moved.id }))
+                .result
+                .unwrap(),
         )
         .unwrap();
         assert!(deleted.deleted);
@@ -3367,7 +3389,7 @@ mod tests {
 
         // Verify every single method in `brulion_app_shell::RPC_METHODS` was exercised.
         let expected: HashSet<&'static str> = RPC_METHODS.iter().copied().collect();
-        assert_eq!(called, expected, "all 164 RPC methods must be covered");
+        assert_eq!(called, expected, "all 166 RPC methods must be covered");
     }
 
     #[test]

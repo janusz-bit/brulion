@@ -4,7 +4,6 @@ import {
   BarChart3,
   BookmarkPlus,
   Check,
-  CheckSquare,
   Columns2,
   Download,
   Eye,
@@ -28,7 +27,6 @@ import {
   SlidersHorizontal,
   Sparkles,
   SpellCheck,
-  Square,
   Star,
   Table2,
   Terminal,
@@ -56,13 +54,19 @@ import {
   type MarginTick,
   type PageDetail,
   type PageProperty,
+  type PageRichBlocksResult,
   type RichInlineCalc,
 } from '@/rpc';
 import { BlockOutliner } from '@/shell/BlockOutliner';
 import { FindBar } from '@/shell/FindBar';
 import { resolvePageByWikilink } from '@/shell/fuzzy';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
-import { collectInlineRichKeys } from '@/shell/InlineRichBlock';
+import {
+  collectInlineRichKeys,
+  detectInlineRichBlock,
+  type DetectedInlineRichBlock,
+} from '@/shell/InlineRichBlock';
+import { renderTaskStateGlyph, type TaskStateValue } from '@/shell/TaskStatusMenu';
 import { MathRenderer } from '@/shell/MathRenderer';
 import {
   FrontmatterEditor,
@@ -83,6 +87,7 @@ import {
   extractReferenceLinks,
   ImageLightbox,
   parseCalloutHeader,
+  resolveCalloutTone,
   slugifyHeading,
   type LightboxImageItem,
 } from '@/shell/OfmBlocks';
@@ -97,7 +102,15 @@ import { PageQrModal } from '@/shell/PageQrModal';
 import { ShellContributionItems } from '@/shell/ShellContributionItems';
 import { ContentExportDialog } from './ContentExportDialog';
 import { PropertiesModal } from '@/shell/PropertiesModal';
-import { hasRichBlocks, RichPageBlocks } from '@/shell/RichPageBlocks';
+import {
+  CalcBlockCard,
+  ChartBlockCard,
+  DataviewBlockCard,
+  DiagramBlockCard,
+  hasRichBlocks,
+  RichPageBlocks,
+  TransclusionCard,
+} from '@/shell/RichPageBlocks';
 import { SlidesModal } from '@/shell/SlidesModal';
 import { TableEditorModal } from '@/shell/TableEditorModal';
 import {
@@ -200,31 +213,179 @@ function applyInlineCalcResults(text: string, inlineCalcs: RichInlineCalc[]): st
   return rendered;
 }
 
-function isRichFenceOpener(text: string): boolean {
-  return /^(?:```|~~~)\s*(?:calc|dataview|mermaid|chart)\b/i.test(text.trim());
+const READING_FENCE_OPEN_RE = /^(`{3,}|~{3,})[^\n`]*$/;
+const READING_TABLE_ROW_RE = /^\|.*\|$/;
+const READING_TABLE_SEP_RE = /^\|?[\s:|-]+\|[\s:|-]*$/;
+
+function isReadingCalloutStart(trimmed: string): boolean {
+  if (!trimmed.startsWith('>')) return false;
+  const firstLine = trimmed.split('\n')[0] ?? '';
+  return parseCalloutHeader(firstLine.replace(/^>\s*/, '')) !== null;
 }
 
-function filterReadingBlocks(blocks: EditorBlock[]): EditorBlock[] {
-  const result: EditorBlock[] = [];
-  let inSkippedFence = false;
-  for (const block of blocks) {
-    const trimmed = block.text.trim();
-    if (!inSkippedFence) {
-      if (isRichFenceOpener(trimmed)) {
-        if (!trimmed.includes('\n')) {
-          inSkippedFence = true;
+/**
+ * Normalises a page's blocks for Reading mode: a fenced block, a `$$` display-math block, a GFM
+ * pipe table or a callout that the outline stores as several consecutive one-line blocks becomes
+ * one multi-line block (the shape `detectInlineRichBlock` understands), so both storage shapes
+ * render the same way. Blocks that are already multi-line pass through untouched.
+ */
+export function groupReadingBlocks(blocks: EditorBlock[]): EditorBlock[] {
+  const out: EditorBlock[] = [];
+  let i = 0;
+  while (i < blocks.length) {
+    const block = blocks[i]!;
+    const text = block.text.replace(/\r\n?/g, '\n');
+    const trimmed = text.trim();
+    const singleLine = !trimmed.includes('\n');
+
+    const fence = singleLine && !block.isTask ? READING_FENCE_OPEN_RE.exec(trimmed) : null;
+    if (fence) {
+      const mark = fence[1]!;
+      const lines: string[] = [trimmed];
+      i += 1;
+      while (i < blocks.length) {
+        const lineText = blocks[i]!.text.replace(/\r\n?/g, '\n');
+        const lineTrimmed = lineText.trim();
+        i += 1;
+        if (
+          lineTrimmed.length >= mark.length &&
+          lineTrimmed.split('').every((ch) => ch === mark[0])
+        ) {
+          break;
         }
-        continue;
+        lines.push(lineText);
       }
-      if (/^\|.*\|$/.test(trimmed)) {
-        continue;
-      }
-      result.push(block);
-    } else if (/^(?:```+|~~~+)$/.test(trimmed)) {
-      inSkippedFence = false;
+      // An unterminated fence runs to the end of the page; close it so it still renders as code.
+      lines.push(mark);
+      out.push({ ...block, text: lines.join('\n') });
+      continue;
     }
+
+    if (singleLine && trimmed === '$$') {
+      const lines: string[] = [];
+      i += 1;
+      while (i < blocks.length) {
+        const lineText = blocks[i]!.text;
+        i += 1;
+        if (lineText.trim() === '$$') break;
+        lines.push(lineText);
+      }
+      out.push({ ...block, text: `$$\n${lines.join('\n')}\n$$` });
+      continue;
+    }
+
+    if (singleLine && !block.isTask && READING_TABLE_ROW_RE.test(trimmed)) {
+      const rows: string[] = [trimmed];
+      let j = i + 1;
+      while (j < blocks.length) {
+        const rowTrimmed = blocks[j]!.text.trim();
+        if (rowTrimmed.includes('\n') || !READING_TABLE_ROW_RE.test(rowTrimmed)) break;
+        rows.push(rowTrimmed);
+        j += 1;
+      }
+      if (rows.length >= 2 && READING_TABLE_SEP_RE.test(rows[1]!)) {
+        out.push({ ...block, text: rows.join('\n') });
+        i = j;
+        continue;
+      }
+    }
+
+    if (!block.isTask && isReadingCalloutStart(trimmed)) {
+      const lines: string[] = [trimmed];
+      i += 1;
+      while (i < blocks.length) {
+        const nextTrimmed = blocks[i]!.text.replace(/\r\n?/g, '\n').trim();
+        if (!nextTrimmed.startsWith('>') || isReadingCalloutStart(nextTrimmed)) break;
+        lines.push(nextTrimmed);
+        i += 1;
+      }
+      out.push({ ...block, text: lines.join('\n') });
+      continue;
+    }
+
+    out.push(block);
+    i += 1;
   }
-  return result;
+  return out;
+}
+
+/**
+ * Rich blocks Reading mode renders in place, by block id. Occurrence counting matches
+ * `collectInlineRichKeys`, so a block resolves to the same evaluated result as in the outline.
+ */
+function detectReadingRichBlocks(
+  blocks: EditorBlock[],
+  richBlocks: PageRichBlocksResult | null,
+): Map<string, DetectedInlineRichBlock> {
+  const found = new Map<string, DetectedInlineRichBlock>();
+  const counts: Record<string, number> = {};
+  for (const block of blocks) {
+    if (block.isTask) continue;
+    const probe = detectInlineRichBlock(block.text, null);
+    if (!probe) continue;
+    const occurrence = counts[probe.kind] ?? 0;
+    counts[probe.kind] = occurrence + 1;
+    const detected = detectInlineRichBlock(block.text, richBlocks, occurrence);
+    if (!detected) continue;
+    // An unresolved embed keeps its inline rendering (images, audio, missing notes).
+    if (detected.kind === 'transclusion' && !detected.transclusion) continue;
+    found.set(block.id, detected);
+  }
+  return found;
+}
+
+type ReadingTaskState = TaskStateValue | 'deferred';
+
+const READING_TASK_MARKERS: Record<string, ReadingTaskState> = {
+  ' ': 'todo',
+  x: 'done',
+  X: 'done',
+  '/': 'doing',
+  '-': 'cancelled',
+  '>': 'deferred',
+};
+
+/** Task state of a block shown in Reading mode: the backend's status, else the `[ ]` marker. */
+export function readingTaskState(block: EditorBlock): ReadingTaskState {
+  const raw = (block.taskStatus ?? '').toLowerCase();
+  if (
+    raw === 'todo' ||
+    raw === 'doing' ||
+    raw === 'now' ||
+    raw === 'done' ||
+    raw === 'waiting' ||
+    raw === 'later' ||
+    raw === 'cancelled' ||
+    raw === 'deferred'
+  ) {
+    return raw;
+  }
+  const marker = /^(?:[-*+]\s+)?\[(.)\]/.exec(block.text.trim());
+  const fromMarker = marker ? READING_TASK_MARKERS[marker[1]!] : undefined;
+  if (fromMarker) return fromMarker;
+  return block.done ? 'done' : 'todo';
+}
+
+const READING_TASK_LABEL_KEYS = {
+  todo: 'taskStateTodo',
+  doing: 'taskStateDoing',
+  now: 'taskStateNow',
+  done: 'taskStateDone',
+  waiting: 'taskStateWaiting',
+  later: 'taskStateLater',
+  cancelled: 'taskStateCancelled',
+  deferred: 'taskStateLater',
+} as const;
+
+let pendingTitleFocusPageId: string | null = null;
+
+/**
+ * Asks the page view to focus and select the title of `pageId` (a page just created with Ctrl+N)
+ * as soon as that page is shown, so typing renames it right away.
+ */
+export function requestPageTitleFocus(pageId: string): void {
+  pendingTitleFocusPageId = pageId;
+  window.dispatchEvent(new CustomEvent('brulion:focus-page-title', { detail: { pageId } }));
 }
 
 export function PageView({
@@ -328,6 +489,9 @@ export function PageView({
     page?.mode === 'document' ? 'source' : 'outline',
   );
   const [savedFlag, setSavedFlag] = useState(false);
+  const [titleFocusTick, setTitleFocusTick] = useState(0);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const modeShortcutRef = useRef<((mode: 'source' | 'reading') => void) | null>(null);
 
   const cancelSourceDebounce = useCallback(() => {
     if (sourceDebounceTimerRef.current !== null) {
@@ -703,6 +867,40 @@ export function PageView({
     return () => window.removeEventListener('brulion:dictation-insert', onDictationInsert);
   }, [isSplitPane, page, savePageContent]);
 
+  // Keyboard shortcuts routed from the shell: Ctrl+E / Ctrl+Shift+E switch the page's mode and
+  // Ctrl+N hands the focus to the new page's title.
+  useEffect(() => {
+    if (isSplitPane) return;
+    const onToggleSource = () => modeShortcutRef.current?.('source');
+    const onToggleReading = () => modeShortcutRef.current?.('reading');
+    const onFocusTitle = () => setTitleFocusTick((n) => n + 1);
+    window.addEventListener('brulion:toggle-source-mode', onToggleSource);
+    window.addEventListener('brulion:toggle-reading-mode', onToggleReading);
+    window.addEventListener('brulion:focus-page-title', onFocusTitle);
+    return () => {
+      window.removeEventListener('brulion:toggle-source-mode', onToggleSource);
+      window.removeEventListener('brulion:toggle-reading-mode', onToggleReading);
+      window.removeEventListener('brulion:focus-page-title', onFocusTitle);
+    };
+  }, [isSplitPane]);
+
+  const pageIdForTitleFocus = page?.id;
+  useEffect(() => {
+    if (isSplitPane || !pageIdForTitleFocus || pendingTitleFocusPageId !== pageIdForTitleFocus) {
+      return;
+    }
+    if (editorView === 'reading') {
+      // Reading mode has no title field; the effect runs again once the outline is shown.
+      setEditorView('outline');
+      return;
+    }
+    const input = titleInputRef.current;
+    if (!input) return;
+    pendingTitleFocusPageId = null;
+    input.focus();
+    input.select();
+  }, [isSplitPane, pageIdForTitleFocus, editorView, titleFocusTick]);
+
   if (!page) {
     return null;
   }
@@ -764,6 +962,11 @@ export function PageView({
         mode: next === 'outline' ? 'outline' : 'document',
       });
     }
+  };
+
+  // Ctrl+E / Ctrl+Shift+E: the named mode ↔ outline (leaving Source flushes its edits above).
+  modeShortcutRef.current = (mode) => {
+    void handleModeChange(editorView === mode ? 'outline' : mode);
   };
 
   const handleSaveSource = async () => {
@@ -1181,7 +1384,13 @@ export function PageView({
     !isLockedEncryptedNote && activePageEncryption?.pageId === page.id
       ? activePageEncryption.inlineSpans
       : [];
-  const readingBlocks = isReading ? filterReadingBlocks(page.blocks) : [];
+  const readingBlocks = isReading ? groupReadingBlocks(page.blocks) : [];
+  const readingRich = detectReadingRichBlocks(readingBlocks, activeRich);
+  // Editable Bases stay in the evaluated section below the text; everything else shows in place.
+  const readingRichKeys = new Set<string>();
+  for (const detected of readingRich.values()) {
+    if (detected.richKey && detected.kind !== 'base') readingRichKeys.add(detected.richKey);
+  }
   const inlineCalcs = activeRich?.inlineCalcs ?? [];
   const noteFootnotes = extractNoteFootnotes(page.content);
   const noteRefLinks = extractReferenceLinks(page.content);
@@ -1193,6 +1402,155 @@ export function PageView({
   const scrollToFootnote = (id: string) => {
     const el = document.getElementById(`ofm-fn-${id}`);
     el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
+  const renderReadingInline = (text: string) => (
+    <InlineMarkdown
+      text={text}
+      onOpenLink={openLinkedTitle}
+      onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
+      onOpenImage={openImageInLightbox}
+      onClickFootnote={scrollToFootnote}
+      footnotes={noteFootnotes.defMap}
+      refLinks={noteRefLinks}
+      findQuery={activeSearchQuery}
+      findOptions={activeSearchOptions}
+    />
+  );
+
+  const renderReadingRichBlock = (
+    block: EditorBlock,
+    detected: DetectedInlineRichBlock,
+  ): ReactNode => {
+    const wrap = (node: ReactNode) => (
+      <div
+        key={block.id}
+        className="reading-rich"
+        data-testid={`reading-rich-${detected.kind}`}
+        style={block.indent > 0 ? { marginLeft: block.indent * 20 } : undefined}
+      >
+        {node}
+      </div>
+    );
+    const sourceFallback = () => (
+      <CodeBlockView language={detected.lang || 'text'} code={detected.body} />
+    );
+    switch (detected.kind) {
+      case 'code':
+        return wrap(sourceFallback());
+      case 'math':
+        return wrap(<MathRenderer tex={detected.body} display />);
+      case 'callout': {
+        const bodyLines = detected.body ? detected.body.split('\n') : [];
+        return wrap(
+          <CalloutCard
+            tone={resolveCalloutTone(detected.calloutType ?? 'note')}
+            fold={
+              detected.calloutFold === 'closed' ? '-' : detected.calloutFold === 'open' ? '+' : null
+            }
+            title={renderReadingInline(detected.calloutTitle ?? '')}
+          >
+            {bodyLines.some((line) => line.trim())
+              ? bodyLines.map((line, lIdx) =>
+                  line.trim() ? (
+                    <p key={lIdx} className="ofm-callout__p">
+                      {renderReadingInline(applyInlineCalcResults(line, inlineCalcs))}
+                    </p>
+                  ) : null,
+                )
+              : null}
+          </CalloutCard>,
+        );
+      }
+      case 'calc':
+        return wrap(
+          detected.calcBlock ? <CalcBlockCard block={detected.calcBlock} /> : sourceFallback(),
+        );
+      case 'table': {
+        const table = detected.tableBlock;
+        if (!table) return wrap(sourceFallback());
+        const alignOf = (ci: number) => {
+          const align = table.alignments?.[ci];
+          return align === 'center' || align === 'right' ? align : undefined;
+        };
+        return wrap(
+          <div className="rich-table-wrap">
+            <table className="rich-table reading-table">
+              <thead>
+                <tr>
+                  {table.headers.map((header, ci) => (
+                    <th key={ci} scope="col" style={{ textAlign: alignOf(ci) }}>
+                      {renderReadingInline(header)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {table.rows.map((row, ri) => (
+                  <tr key={ri}>
+                    {table.headers.map((_, ci) => {
+                      const cell = table.evaluatedCells[ri]?.[ci];
+                      const value = cell?.value ?? row[ci] ?? '';
+                      return (
+                        <td
+                          key={ci}
+                          className={
+                            cell?.error
+                              ? 'rich-table__cell--error'
+                              : cell?.isFormula
+                                ? 'rich-table__cell--formula'
+                                : undefined
+                          }
+                          title={cell?.error || (cell?.isFormula ? row[ci] : undefined)}
+                          style={{ textAlign: alignOf(ci) }}
+                        >
+                          {cell?.error || cell?.isFormula ? value : renderReadingInline(value)}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>,
+        );
+      }
+      case 'query':
+        return wrap(
+          detected.dataviewBlock ? (
+            <DataviewBlockCard block={detected.dataviewBlock} onOpenPage={openPageWithOrigin} />
+          ) : (
+            <div className="rbv-empty">
+              {t(detected.richBlocksLoaded ? 'richDataviewEmpty' : 'richInlineLoading')}
+            </div>
+          ),
+        );
+      case 'diagram':
+        return wrap(
+          detected.diagramBlock ? (
+            <DiagramBlockCard block={detected.diagramBlock} />
+          ) : (
+            sourceFallback()
+          ),
+        );
+      case 'chart':
+        return wrap(
+          detected.chartBlock ? <ChartBlockCard block={detected.chartBlock} /> : sourceFallback(),
+        );
+      case 'transclusion':
+        return detected.transclusion
+          ? wrap(
+              <TransclusionCard
+                item={detected.transclusion.item}
+                index={detected.transclusion.index}
+                onOpenPage={openPageWithOrigin}
+              />,
+            )
+          : null;
+      case 'base':
+        // Rendered (editable) by the evaluated section below the text.
+        return null;
+    }
   };
 
   const handleUnlockEncryptedNote = async (event: FormEvent) => {
@@ -1759,6 +2117,7 @@ export function PageView({
             <h1 className="page-reading-title">{page.title || t('untitledPage')}</h1>
           ) : (
             <input
+              ref={titleInputRef}
               type="text"
               className="page-title-input"
               aria-label={t('pageTitleAria')}
@@ -2883,7 +3242,7 @@ export function PageView({
               onAskAi={handleSelectionAskAi}
             />
           ) : null}
-          {readingBlocks.length === 0 && !hasRichBlocks(activeRich, true) ? (
+          {readingBlocks.length === 0 && !hasRichBlocks(activeRich, true, readingRichKeys) ? (
             <p className="rich-empty">{t('readingModeEmpty')}</p>
           ) : (
             <>
@@ -2911,53 +3270,12 @@ export function PageView({
                       continue;
                     }
 
-                    // Fenced code / math blocks in reading mode
-                    const fenceMatch = /^(`{3,}|~{3,})([A-Za-z0-9_-]*)$/.exec(trimmed);
-                    if (fenceMatch) {
-                      const fenceMark = fenceMatch[1]!;
-                      const lang = (fenceMatch[2] ?? '').toLowerCase();
-                      const codeLines: string[] = [];
-                      idx += 1;
-                      while (idx < readingBlocks.length) {
-                        const lineText = readingBlocks[idx]!.text;
-                        if (lineText.trim().startsWith(fenceMark)) {
-                          idx += 1;
-                          break;
-                        }
-                        codeLines.push(lineText);
-                        idx += 1;
-                      }
-                      const codeBody = codeLines.join('\n');
-                      if (lang === 'math' || lang === 'latex' || lang === 'tex') {
-                        rendered.push(<MathRenderer key={block.id} tex={codeBody} display />);
-                      } else if (lang !== 'mermaid' && lang !== 'chart' && lang !== 'calc' && lang !== 'dataview') {
-                        rendered.push(
-                          <CodeBlockView key={block.id} language={lang} code={codeBody} />,
-                        );
-                      }
-                      continue;
-                    }
-
-                    // Multi-line or single-line display math `$$ ... $$`
-                    if (trimmed === '$$') {
-                      const mathLines: string[] = [];
-                      idx += 1;
-                      while (idx < readingBlocks.length) {
-                        const lt = readingBlocks[idx]!.text.trim();
-                        if (lt === '$$') {
-                          idx += 1;
-                          break;
-                        }
-                        mathLines.push(readingBlocks[idx]!.text);
-                        idx += 1;
-                      }
-                      rendered.push(<MathRenderer key={block.id} tex={mathLines.join('\n')} display />);
-                      continue;
-                    }
-                    if (trimmed.startsWith('$$') && trimmed.endsWith('$$') && trimmed.length > 4) {
-                      rendered.push(
-                        <MathRenderer key={block.id} tex={trimmed.slice(2, -2)} display />,
-                      );
+                    // Rich blocks (code, math, callouts, tables, calc, queries, diagrams,
+                    // charts, transclusions) render in place, never as raw Markdown.
+                    const detected = readingRich.get(block.id);
+                    if (detected) {
+                      const richNode = renderReadingRichBlock(block, detected);
+                      if (richNode) rendered.push(richNode);
                       idx += 1;
                       continue;
                     }
@@ -3004,62 +3322,11 @@ export function PageView({
 
                     // Blockquotes & Obsidian Callouts (`> [!type]+/- Title`)
                     if (trimmed.startsWith('>')) {
-                      const firstQuoteText = trimmed.replace(/^>\s?/, '');
-                      const callout = parseCalloutHeader(firstQuoteText);
-                      if (callout) {
-                        const bodyLines: string[] = [];
-                        idx += 1;
-                        while (
-                          idx < readingBlocks.length &&
-                          readingBlocks[idx]!.text.trim().startsWith('>')
-                        ) {
-                          bodyLines.push(readingBlocks[idx]!.text.trim().replace(/^>\s?/, ''));
-                          idx += 1;
-                        }
-                        rendered.push(
-                          <CalloutCard
-                            key={block.id}
-                            tone={callout.tone}
-                            fold={callout.fold}
-                            title={
-                              <InlineMarkdown
-                                text={callout.title}
-                                onOpenLink={openLinkedTitle}
-                                onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
-                                onOpenImage={openImageInLightbox}
-                                onClickFootnote={scrollToFootnote}
-                                footnotes={noteFootnotes.defMap}
-                                refLinks={noteRefLinks}
-                          findQuery={activeSearchQuery}
-                          findOptions={activeSearchOptions}
-                              />
-                            }
-                          >
-                            {bodyLines.length > 0 ? (
-                              bodyLines.map((line, lIdx) =>
-                                line.trim() ? (
-                                  <p key={lIdx} className="ofm-callout__p">
-                                    <InlineMarkdown
-                                      text={line}
-                                      onOpenLink={openLinkedTitle}
-                                      onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
-                                      onOpenImage={openImageInLightbox}
-                                      onClickFootnote={scrollToFootnote}
-                                      footnotes={noteFootnotes.defMap}
-                                      refLinks={noteRefLinks}
-                          findQuery={activeSearchQuery}
-                          findOptions={activeSearchOptions}
-                                    />
-                                  </p>
-                                ) : null,
-                              )
-                            ) : null}
-                          </CalloutCard>,
-                        );
-                        continue;
-                      }
                       const quoteDepth = trimmed.match(/^>+/)?.[0].length ?? 1;
-                      const quoteText = trimmed.replace(/^>+\s?/, '');
+                      const quoteText = trimmed
+                        .split('\n')
+                        .map((line) => line.replace(/^\s*>+\s?/, ''))
+                        .join('\n');
                       rendered.push(
                         <blockquote
                           key={block.id}
@@ -3113,16 +3380,30 @@ export function PageView({
                     }
 
                     if (block.isTask) {
+                      const taskState = readingTaskState(block);
                       rendered.push(
                         <div
                           key={block.id}
                           className="reading-task"
+                          data-testid={`reading-task-${block.id}`}
+                          data-task-state={taskState}
                           style={{ paddingLeft: block.indent * 20 }}
                         >
-                          <span className="reading-task__icon" aria-hidden="true">
-                            {block.done ? <CheckSquare size={15} /> : <Square size={15} />}
+                          <span
+                            className="reading-task__icon"
+                            role="img"
+                            aria-label={t(READING_TASK_LABEL_KEYS[taskState])}
+                            title={t(READING_TASK_LABEL_KEYS[taskState])}
+                          >
+                            {renderTaskStateGlyph(taskState === 'deferred' ? 'later' : taskState)}
                           </span>
-                          <span className={block.done ? 'reading-task__done' : undefined}>
+                          <span
+                            className={
+                              taskState === 'done' || taskState === 'cancelled'
+                                ? 'reading-task__done'
+                                : undefined
+                            }
+                          >
                             <InlineMarkdown
                               text={trimmed}
                               onOpenLink={openLinkedTitle}
@@ -3196,12 +3477,13 @@ export function PageView({
                 </section>
               ) : null}
 
-              {hasRichBlocks(activeRich, true) ? (
+              {hasRichBlocks(activeRich, true, readingRichKeys) ? (
                 <RichPageBlocks
                   richBlocks={activeRich}
                   onOpenPage={openPageWithOrigin}
                   showPlainTables
                   compact={compact || focusMode}
+                  excludeKeys={readingRichKeys}
                 />
               ) : null}
             </>
