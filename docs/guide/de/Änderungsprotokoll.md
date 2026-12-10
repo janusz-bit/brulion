@@ -7,6 +7,17 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.44.0 — 10. Dezember 2026
+
+**Neu**
+- **Vollständige Parität bei Editor, Ansichten & Einstellungen** — Outliner-Drag-and-Drop, Sammelaktionen, BlockMenu, Rechtschreibprüfung, WritingDialog, mehrstufige Aufgaben, Autovervollständigung, Vim & FindBar; reiche Inline-Blöcke, interaktive Tabellen/Bases, typisierte Eigenschaften & Medienkacheln; `ScanView`, Stift-/Textmarker-`DrawingBoard`, `<canvas>`-`PdfViewer`, Code-Modus mit PTY & Git-Hunk-Staging, Canvas-Mehrfachauswahl/Ausrichten/PNG+SVG-Export sowie vereinheitlichte Kartenmenüs und Einstellungen mit Themen, Layout & Tastenkürzeln (keine unangebundenen Kern-Crates).
+- **Erinnerungen, CalDAV, Produktivität, Sync/Backups & Import/Export** — Desktop-Erinnerungsplaner & vollständige **Einstellungen → Erinnerungen**; Tages-/Wochenansichten im Kalender, Multi-Konto-CalDAV (CRUD/RSVP) & VALARM-Planung; dauerhafte Aufgabenfilter/-abfragen/Zeiterfassung, Gewohnheiten-Kalender/Heatmap, Lernkarten-FSRS-Optimierer/Antwort-Eingabe/Statistik & eigene **Trainingsbuch**-Ansicht; Hintergrund-Sync-/Backup-Zeitpläne, Löschschutz, 3-Wege-Merge, System-Schlüsselbunde, Git-Assistenten, Cloud-Import, PDF-/BRL1-Export, Remote-Veröffentlichung, QR-Scanner & Web Clipper.
+- **Lokales LLM (GGUF), Streaming-KI-Werkzeuge, Remote-ACP, Whisper & Automatisierungen** — lokale GGUF-Inferenz auf dem Gerät, Streaming-KI-Chat mit Notizbuch-Werkzeugen & Berichten, Remote-ACP-Agentenfreigabe, lokale semantische E5-Suche, Whisper-Diktat & Medienplayer; reaktive Notizbuch-Automatisierungen, Benutzermakros, Erweiterungs-UI-Slots, MCP-Server-Supervisor & Chat-Hooks-Server.
+
+**Plattformen, PWA & Pakete**
+- **Volle Android- & Desktop-Plattformparität** — Android-Startbildschirm-Widgets, Share Target, Schnelleinstellungen-Kacheln, Quick Add, Biometrie, SAF-Speicher & Hintergrunddienste; Desktop-CLI-IPC-Server, Schnellerfassung, Tray-Kalender-Popup, abkoppelbare Seitenfenster, globale Timer-/Update-Banner, Ereignisprotokoll-Ansicht & Einführungsassistent.
+- **WASM-PWA, Browser-Funktionsparität & Tauri-v2-Paketmanifeste** — installierbare Browser-PWA (`manifest.webmanifest`, Offline-`sw.js`, PNG-Symbole, Installations-/Update-Banner, Statusleisten-Pille & PWA-Karte unter **Einstellungen → Anwendung**); WebDAV-/Nextcloud-Sync im Browser mit CORS-Hinweisen, direkter KI-Chat (OpenAI/Ollama/Anthropic), GitHub/CalDAV, Web-Crypto-`BRL1`-Veröffentlichung, hybride semantische Suche, lokale Automatisierungen, PDF-Anmerkungen & Web-Benachrichtigungen; alle 6 Store-Manifeste (Flathub, F-Droid, Homebrew, AUR, Winget, Inno Setup) auf Tauri v2 aktualisiert.
+
 ## 0.43.0 — 9. Dezember 2026
 
 **Neu**

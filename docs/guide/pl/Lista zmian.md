@@ -7,6 +7,17 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.44.0 — 10 grudnia 2026
+
+**Nowe**
+- **Pełna zgodność z przed-rustowym Brulionem: edytor, widoki i ustawienia** — przeciąganie bloków i operacje zbiorcze w outlinerze, BlockMenu, pisownia, WritingDialog, wielostanowe zadania, autouzupełnianie, Vim i FindBar; bogate bloki śródliniowe, interaktywne tabele/bazy, typowane właściwości i kafelki mediów; `ScanView`, rysowanie rysikiem/zakreślaczem w `DrawingBoard`, podgląd `PdfViewer` na `<canvas>`, tryb Kod z PTY i etapowaniem kawałków Git, Tablica z zaznaczaniem wielokrotnym/wyrównywaniem/eksportem PNG+SVG oraz ujednolicone menu i Ustawienia z motywami, układem i skrótami (0 niepodpiętych bibliotek rdzenia).
+- **Przypomnienia, CalDAV, produktywność, sync, kopie i import/publikacja** — harmonogram przypomnień na desktopie i pełne **Ustawienia → Przypomnienia**; widoki Dnia i Tygodnia w Kalendarzu, wielokontowy CalDAV (CRUD/RSVP) i alarmy VALARM; trwałe filtry/zapytania/czas w Zadaniach, kalendarz i mapa ciepła Nawyków, optymalizator FSRS/wpisywanie odpowiedzi/statystyki Fiszek oraz dedykowany widok **Siłownia**; harmonogramy sync i kopii w tle, strażnik usuwania, scalanie trójstronne, systemowe pęki kluczy, kreatory Git, import z chmury, eksport PDF/BRL1, zdalne publikowanie, skaner QR i Web Clipper.
+- **Lokalny LLM (GGUF), czat AI, ACP, Whisper, automatyzacje, MCP i wtyczki** — lokalne modele GGUF na urządzeniu, strumieniowy czat AI z narzędziami notatnika i raportami AI, zdalne udostępnianie agentów ACP, lokalne wyszukiwanie semantyczne E5, dyktowanie Whisper i odtwarzacz mediów; reaktywne reguły automatyzacji, makra użytkownika, sloty UI rozszerzeń, nadzorca serwera MCP i serwer Chat Hooks.
+
+**Platformy, PWA i pakowanie**
+- **Pełna zgodność platform Android i Desktop** — widżety ekranu głównego Androida, Share Target, kafelki Szybkich ustawień, Quick Add, biometria, obsługa SAF i usługi w tle; desktopowy serwer CLI IPC, okno szybkiej notatki, podgląd kalendarza z zasobnika, odłączane okna stron, globalne banery minutnika i aktualizacji, przeglądarka dziennika zdarzeń i kreator powitalny.
+- **WASM PWA, funkcje przeglądarkowe i manifesty pakowania Tauri v2** — instalowalna aplikacja PWA (`manifest.webmanifest`, offline `sw.js`, ikony PNG, baner instalacji/aktualizacji, pigułka paska stanu i karta PWA w **Ustawienia → Aplikacja**); synchronizacja WebDAV/Nextcloud ze wskazówkami CORS, bezpośredni czat AI (OpenAI/Ollama/Anthropic), GitHub/CalDAV, publikowanie `BRL1` przez Web Crypto, hybrydowe szukanie semantyczne, lokalne automatyzacje, adnotacje PDF i powiadomienia Web Notifications; wszystkie 6 manifestów pakowania (Flathub, F-Droid, Homebrew, AUR, Winget, Inno Setup) zmigrowane do Tauri v2.
+
 ## 0.43.0 — 9 grudnia 2026
 
 **Nowe**

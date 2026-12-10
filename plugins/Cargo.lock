@@ -4,14 +4,14 @@ version = 4
 
 [[package]]
 name = "asystent"
-version = "0.43.0"
+version = "0.44.0"
 dependencies = [
  "brulion-plugin-sdk",
 ]
 
 [[package]]
 name = "brulion-plugin-sdk"
-version = "0.43.0"
+version = "0.44.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -19,14 +19,14 @@ dependencies = [
 
 [[package]]
 name = "example-hello"
-version = "0.43.0"
+version = "0.44.0"
 dependencies = [
  "brulion-plugin-sdk",
 ]
 
 [[package]]
 name = "fiszki"
-version = "0.43.0"
+version = "0.44.0"
 dependencies = [
  "brulion-plugin-sdk",
 ]
@@ -45,7 +45,7 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "nawyki"
-version = "0.43.0"
+version = "0.44.0"
 dependencies = [
  "brulion-plugin-sdk",
 ]
@@ -113,7 +113,7 @@ dependencies = [
 
 [[package]]
 name = "silownia"
-version = "0.43.0"
+version = "0.44.0"
 dependencies = [
  "brulion-plugin-sdk",
 ]

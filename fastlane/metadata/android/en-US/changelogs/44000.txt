@@ -1,0 +1,8 @@
+What's new in 0.44.0:
+• Complete pre-Rust feature parity across editor, views & settings
+• Full reminders, CalDAV, productivity suite & sync/backup center
+• Local LLM (GGUF), streaming AI tools, remote ACP, Whisper & automations
+• Full Android & desktop platform parity
+• WASM PWA, browser feature parity & Tauri v2 packaging manifests
+
+Full release notes: https://github.com/janusz-bit/brulion/releases/tag/v0.44.0
