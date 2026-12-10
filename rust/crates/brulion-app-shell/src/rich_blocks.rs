@@ -32,7 +32,9 @@ use brulion_diagram::{
 };
 use brulion_index::VaultIndex;
 use brulion_index::query::{
-    MAX_QUERY_LIMIT, QueryOptions as IndexQueryOptions, parse_query as parse_index_query,
+    DEFAULT_QUERY_LIMIT, MAX_QUERY_LIMIT, QueryItem as IndexQueryItem,
+    QueryOptions as IndexQueryOptions, QueryType as IndexQueryType, QueryView as IndexQueryView,
+    parse_query as parse_index_query,
 };
 use brulion_index::run_query as run_index_query;
 use brulion_markdown::{
@@ -44,6 +46,7 @@ use brulion_text::split_lines;
 use brulion_util::paths;
 use brulion_util::unicode::to_lower;
 use brulion_vault::Vault;
+use brulion_views::{ViewOptions, build_query_view};
 use jiff::civil::{DateTime, Weekday};
 use jiff::tz::TimeZone;
 
@@ -679,7 +682,298 @@ fn evaluate_tables(content: &str, page_calc: &PageCalc, locale: CalcLocale) -> V
     out
 }
 
-// ---- Dataview Queries ---------------------------------------------------------------------------
+// ---- Dataview & Native Brulion Queries ----------------------------------------------------------
+
+fn query_item_to_dataview_item(
+    kind: IndexQueryType,
+    item: &IndexQueryItem,
+    group_label: Option<String>,
+    index: &VaultIndex,
+) -> RichDataviewItem {
+    let item_page_id =
+        (!item.path.is_empty() && index.note(&item.path).is_some()).then(|| item.path.to_string());
+    let page_title = note_display_title(index, &item.path);
+
+    let block_text = || {
+        item.block
+            .and_then(|b_idx| index.note(&item.path).map(|n| block_excerpt(n, b_idx)))
+            .filter(|t| !t.is_empty())
+    };
+
+    match kind {
+        IndexQueryType::Tasks => {
+            let (text, done, date) = match &item.task {
+                Some(task) => {
+                    let trimmed = task.text.trim();
+                    let text = if !trimmed.is_empty() {
+                        trimmed.to_owned()
+                    } else {
+                        block_text().unwrap_or_else(|| page_title.clone())
+                    };
+                    let done = matches!(task.status, TaskStatus::Done | TaskStatus::Cancelled);
+                    let date = task.due.or(task.scheduled).map(|d| iso_date(d.date));
+                    (text, Some(done), date)
+                }
+                None => (
+                    block_text().unwrap_or_else(|| page_title.clone()),
+                    Some(false),
+                    None,
+                ),
+            };
+            let resolved_group =
+                group_label.or_else(|| (!page_title.is_empty()).then_some(page_title));
+            RichDataviewItem {
+                text,
+                page_id: item_page_id,
+                group_label: resolved_group,
+                date,
+                done,
+            }
+        }
+        IndexQueryType::Pages => {
+            let date = index
+                .note(&item.path)
+                .and_then(|n| n.journal_date)
+                .map(iso_date);
+            RichDataviewItem {
+                text: page_title,
+                page_id: item_page_id,
+                group_label,
+                date,
+                done: None,
+            }
+        }
+        IndexQueryType::Reminders => {
+            let (text, date) = match &item.reminder {
+                Some(rem) => {
+                    let trimmed = rem.text.trim();
+                    let text = if !trimmed.is_empty() {
+                        trimmed.to_owned()
+                    } else {
+                        block_text().unwrap_or_else(|| page_title.clone())
+                    };
+                    let date = match rem.at.time {
+                        Some(time) => format!(
+                            "{} {:02}:{:02}",
+                            iso_date(rem.at.date),
+                            time.hour(),
+                            time.minute()
+                        ),
+                        None => iso_date(rem.at.date),
+                    };
+                    (text, Some(date))
+                }
+                None => (block_text().unwrap_or_else(|| page_title.clone()), None),
+            };
+            let resolved_group =
+                group_label.or_else(|| (!page_title.is_empty()).then_some(page_title));
+            RichDataviewItem {
+                text,
+                page_id: item_page_id,
+                group_label: resolved_group,
+                date,
+                done: None,
+            }
+        }
+        IndexQueryType::Blocks => {
+            let text = block_text().unwrap_or_else(|| page_title.clone());
+            let resolved_group =
+                group_label.or_else(|| (!page_title.is_empty()).then_some(page_title));
+            RichDataviewItem {
+                text,
+                page_id: item_page_id,
+                group_label: resolved_group,
+                date: None,
+                done: None,
+            }
+        }
+    }
+}
+
+fn evaluate_query_block(
+    dv_idx: usize,
+    block: &FencedBlock,
+    env: &RichEnv<'_>,
+) -> RichDataviewBlock {
+    let index = env.index;
+    let page_id = env.page_id;
+    let query = match parse_index_query(&block.source) {
+        Ok(q) => q,
+        Err(msg) => {
+            return RichDataviewBlock {
+                index: dv_idx,
+                start_line: block.start_line,
+                source: block.source.clone(),
+                kind: RichDataviewKind::Error,
+                columns: Vec::new(),
+                rows: Vec::new(),
+                items: Vec::new(),
+                total: 0,
+                error: Some(msg.english()),
+            };
+        }
+    };
+
+    let options = IndexQueryOptions {
+        current_path: page_id.to_owned(),
+        now: Some(env.ctx.now.time()),
+        default_limit: if query.view == IndexQueryView::Calendar {
+            MAX_QUERY_LIMIT
+        } else {
+            DEFAULT_QUERY_LIMIT
+        },
+    };
+    let result = run_index_query(&query, index, env.ctx.now.date(), env.week_start, &options);
+
+    if matches!(query.view, IndexQueryView::Table | IndexQueryView::Calendar) {
+        let view_options = ViewOptions {
+            today: env.ctx.now.date(),
+            now: Some(env.ctx.now),
+            week_start: env.week_start,
+            current_path: page_id.to_owned(),
+            time_zone: env.ctx.tz.clone(),
+            ..ViewOptions::default()
+        };
+        match build_query_view(&query, &result, index, &view_options) {
+            Ok(view) if query.view == IndexQueryView::Table => {
+                let columns = view.columns.iter().map(|c| c.label.clone()).collect();
+                let rows = view
+                    .rows
+                    .iter()
+                    .map(|row| {
+                        row.cells
+                            .iter()
+                            .enumerate()
+                            .map(|(col_idx, cell)| {
+                                let raw = if cell.markdown.is_empty() {
+                                    cell.text.as_str()
+                                } else {
+                                    cell.markdown.as_str()
+                                };
+                                cell_value_from_markdown(
+                                    raw,
+                                    &row.path,
+                                    col_idx == 0,
+                                    index,
+                                    page_id,
+                                )
+                            })
+                            .collect()
+                    })
+                    .collect();
+                return RichDataviewBlock {
+                    index: dv_idx,
+                    start_line: block.start_line,
+                    source: block.source.clone(),
+                    kind: RichDataviewKind::Table,
+                    columns,
+                    rows,
+                    items: Vec::new(),
+                    total: view.total,
+                    error: None,
+                };
+            }
+            Ok(view) => {
+                let items = view
+                    .rows
+                    .iter()
+                    .map(|row| {
+                        let item_page_id = (!row.path.is_empty()
+                            && index.note(&row.path).is_some())
+                        .then(|| row.path.clone());
+                        let text = row
+                            .task
+                            .as_ref()
+                            .map(|t| t.text.trim().to_owned())
+                            .filter(|t| !t.is_empty())
+                            .or_else(|| {
+                                row.cells
+                                    .first()
+                                    .map(|c| c.text.trim().to_owned())
+                                    .filter(|t| !t.is_empty())
+                            })
+                            .unwrap_or_else(|| row.title.clone());
+                        RichDataviewItem {
+                            text,
+                            page_id: item_page_id,
+                            group_label: None,
+                            date: row.date.map(iso_date),
+                            done: row.task.as_ref().map(|t| {
+                                matches!(t.status, TaskStatus::Done | TaskStatus::Cancelled)
+                            }),
+                        }
+                    })
+                    .collect();
+                return RichDataviewBlock {
+                    index: dv_idx,
+                    start_line: block.start_line,
+                    source: block.source.clone(),
+                    kind: RichDataviewKind::Calendar,
+                    columns: Vec::new(),
+                    rows: Vec::new(),
+                    items,
+                    total: view.total,
+                    error: None,
+                };
+            }
+            Err(msg) => {
+                return RichDataviewBlock {
+                    index: dv_idx,
+                    start_line: block.start_line,
+                    source: block.source.clone(),
+                    kind: RichDataviewKind::Error,
+                    columns: Vec::new(),
+                    rows: Vec::new(),
+                    items: Vec::new(),
+                    total: 0,
+                    error: Some(msg),
+                };
+            }
+        }
+    }
+
+    let mut items = Vec::new();
+    if !result.groups.is_empty() {
+        for group in &result.groups {
+            let label = group
+                .label_tr
+                .as_ref()
+                .map_or_else(|| group.label.clone(), brulion_index::Tr::english);
+            let group_label = (!label.is_empty()).then_some(label);
+            for item in &group.items {
+                items.push(query_item_to_dataview_item(
+                    result.kind,
+                    item,
+                    group_label.clone(),
+                    index,
+                ));
+            }
+        }
+    } else {
+        for item in &result.items {
+            items.push(query_item_to_dataview_item(result.kind, item, None, index));
+        }
+    }
+
+    let kind = match result.kind {
+        IndexQueryType::Tasks => RichDataviewKind::Task,
+        IndexQueryType::Pages | IndexQueryType::Blocks | IndexQueryType::Reminders => {
+            RichDataviewKind::List
+        }
+    };
+
+    RichDataviewBlock {
+        index: dv_idx,
+        start_line: block.start_line,
+        source: block.source.clone(),
+        kind,
+        columns: Vec::new(),
+        rows: Vec::new(),
+        items,
+        total: result.total,
+        error: None,
+    }
+}
 
 fn note_display_title(index: &VaultIndex, path: &str) -> String {
     index
@@ -778,9 +1072,13 @@ fn evaluate_dataviews(fenced_blocks: &[FencedBlock], env: &RichEnv<'_>) -> Vec<R
 
     for (dv_idx, block) in fenced_blocks
         .iter()
-        .filter(|b| b.lang == "dataview")
+        .filter(|b| b.lang == "dataview" || b.lang == "query")
         .enumerate()
     {
+        if block.lang == "query" {
+            out.push(evaluate_query_block(dv_idx, block, env));
+            continue;
+        }
         let query = match parse_dataview_query(&block.source) {
             Ok(q) => q,
             Err(msg) => {
