@@ -1011,7 +1011,6 @@ textarea,
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
-  scroll-behavior: smooth;
 }
 
 .shell-tabs__list::-webkit-scrollbar {
