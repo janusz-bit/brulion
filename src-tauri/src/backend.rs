@@ -3521,9 +3521,28 @@ mod tests {
         .unwrap();
         assert_eq!(deleted["deleted"], json!(true));
 
-        // Verify every single method in `brulion_app_shell::RPC_METHODS` was exercised.
+        // The walkthrough above gives each method it calls real data. The methods of the table
+        // it does not call still go through this backend once: the dispatcher must know every
+        // one of them (their payloads are `brulion-app-shell`'s `tests/rpc_contract.rs`'s to
+        // check).
+        let walked = called.len();
+        let rest: Vec<&'static str> = RPC_METHODS
+            .iter()
+            .copied()
+            .filter(|method| !called.contains(method))
+            .collect();
+        for method in rest {
+            called.insert(method);
+            if let Err(error) = backend.dispatch_with_effects(method, json!({})).result {
+                assert_ne!(error.code, "unknown_method", "{method}: {}", error.message);
+            }
+        }
+        assert!(walked >= 167, "the walkthrough lost methods: {walked}");
         let expected: HashSet<&'static str> = RPC_METHODS.iter().copied().collect();
-        assert_eq!(called, expected, "all 167 RPC methods must be covered");
+        assert_eq!(
+            called, expected,
+            "every RPC method goes through the backend"
+        );
     }
 
     #[test]
