@@ -1,0 +1,14 @@
+Nowości w 0.45.0:
+• Aktualizacja z Brulionu 0.38 zachowuje notatnik
+• Enter nie psuje już polskiego tekstu
+• Wraca tryb Dokument
+• Obliczenia w dzienniku
+• Paleta poleceń i skróty z 0.38
+• Jedna karta podczas przechodzenia
+• Sprawdzanie pisowni z prawdziwymi słownikami
+• Poprawione fiszki
+• Linki zamiast surowego Markdownu w listach
+• brulion-cli app działa z aplikacją na komputer
+• …
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.45.0

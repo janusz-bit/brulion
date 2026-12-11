@@ -7,6 +7,22 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.45.0 — 11 grudnia 2026
+
+**Powrót z 0.38**
+- **Aktualizacja z Brulionu 0.38 zachowuje notatnik** — pierwsze uruchomienie po aktualizacji z aplikacji Qt, na komputerze i na Androidzie, otwiera dotychczasowy notatnik z listą ostatnich notatników, językiem, motywem i kolorem akcentu. Nowe instalacje podążają za jasnym lub ciemnym motywem systemu.
+- **Tryb Dokument** — notatki z `brulion: document` otwierają się jako ciągły tekst ze zwykłymi listami (•, 1.). Przełącznik nad notatką ma pozycje Dokument · Konspekt · Źródło · Czytanie, a tytuł nie powtarza się jako nagłówek.
+- **Paleta poleceń i skróty** — wróciło około 25 poleceń (dziennik wczoraj i jutro, wstecz i dalej, karty, zmiana nazwy, kosz, kopiowanie linku, historia, eksport, kod QR, tryb notatki, motyw systemowy, język, O programie) oraz Alt+←/→, Ctrl+W, Ctrl+Tab i F2.
+- **Jedna karta podczas przechodzenia** — otwarcie widoku lub strony zastępuje bieżącą kartę; nową otwiera Ctrl+T albo Ctrl+Enter w szybkim przełączniku.
+
+**Poprawki**
+- **Enter nie psuje już polskiego tekstu** — dzielenie bloku, wcięcia i reguły pisania liczyły pozycję kursora źle po literach takich jak ą czy ż i po emoji.
+- **Obliczenia w dzienniku** — bloki `calc`, formuły w tabelach i osadzenia w dniach dziennika znów pokazują wyniki.
+- **Sprawdzanie pisowni z prawdziwymi słownikami** — słowniki Hunspell zainstalowane na komputerze zamiast krótkiej listy słów, która podkreślała poprawne wyrazy; bez słownika działa sprawdzanie systemowe.
+- **Fiszki** — `::` w kodzie, komentarzach i wzorach nie tworzy już karty, wróciły zagnieżdżone talie, a obie strony karty pokazują formatowanie i linki.
+- **Czytelne listy** — Zadania, Tagi, kalendarz i panel boczny pokazują linki i tekst zamiast surowego Markdownu.
+- **`brulion-cli app`** znów znajduje działającą aplikację na komputer; zip wersji przeglądarkowej działa pod każdą ścieżką.
+
 ## 0.44.2 — 10 grudnia 2026
 
 **Poprawki mobilne i konspektu**

@@ -7,6 +7,22 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.45.0 — 11. Dezember 2026
+
+**Zurück aus 0.38**
+- **Das Update von Brulion 0.38 behält dein Notizbuch** — der erste Start nach dem Update von der Qt-App, am Computer und auf Android, öffnet dein bisheriges Notizbuch mit den zuletzt geöffneten Notizbüchern, Sprache, Design und Akzentfarbe. Neue Installationen folgen dem hellen oder dunklen Design des Systems.
+- **Dokumentmodus** — Notizen mit `brulion: document` öffnen sich als fortlaufender Text mit gewöhnlichen Listen (•, 1.). Der Umschalter über einer Notiz bietet Dokument · Gliederung · Quelltext · Lesen, und der Titel wird nicht als Überschrift wiederholt.
+- **Befehlspalette und Tasten** — etwa 25 Befehle sind zurück (Journal von gestern und morgen, zurück und vor, Tabs, umbenennen, in den Papierkorb, Link kopieren, Verlauf, Export, QR-Code, Notizmodus, System-Design, Sprache, Über), ebenso Alt+←/→, Ctrl+W, Ctrl+Tab und F2.
+- **Ein Tab beim Navigieren** — eine Ansicht oder Seite zu öffnen ersetzt den aktuellen Tab; Ctrl+T oder Ctrl+Enter im Schnellwechsler öffnet einen neuen.
+
+**Korrekturen**
+- **Enter zerstört keinen polnischen Text mehr** — Block teilen, Einrücken und die Eingaberegeln zählten die Cursorposition nach Buchstaben wie ą oder ż und nach Emoji falsch.
+- **Berechnungen im Journal** — `calc`-Blöcke, Tabellenformeln und Einbettungen in Journaltagen zeigen wieder ihre Ergebnisse.
+- **Rechtschreibprüfung mit echten Wörterbüchern** — die auf dem Computer installierten Hunspell-Wörterbücher statt einer kurzen Wortliste, die richtige Wörter markierte; ohne Wörterbuch arbeitet die Prüfung des Systems.
+- **Lernkarten** — `::` in Code, Kommentaren und Formeln ergibt keine Karte mehr, verschachtelte Stapel sind zurück, und beide Seiten zeigen Formatierung und Links.
+- **Lesbare Listen** — Aufgaben, Tags, der Kalender und die Seitenleiste zeigen Links und Text statt rohem Markdown.
+- **`brulion-cli app`** findet die laufende Desktop-App wieder; das ZIP der Browser-Ausgabe läuft unter jedem Pfad.
+
 ## 0.44.2 — 10. Dezember 2026
 
 **Mobile & Gliederung**
