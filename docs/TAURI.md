@@ -472,6 +472,12 @@ Each file starts the app with a new profile and notebook and stops it at its end
   its exit codes (3, 5, 7), refuses to touch anything with `--read-only`, and says
   `app_not_running` once the app is gone.
 
+- `app-control.test.mjs` (Linux, macOS; needs `brulion-cli`) — `scripts/app-control.sh`, the
+  script agents start the app aside with ("Driving the app as an agent" below): an instance comes
+  up at a phone's size with the setup done, a second one of the same name is refused, a note
+  written into its notebook opens in the app, the window's picture has that size, and `down`
+  leaves nothing behind.
+
 A failed test leaves the window's picture (Linux), the app's `state` and its output in the
 artifacts folder.
 
