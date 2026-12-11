@@ -107,6 +107,14 @@ jobs:
         timeout-minutes: 20
         run: cargo test --locked --workspace
 
+      # The build for the desktop end-to-end tests (.github/workflows/desktop-e2e.yml builds it on
+      # Windows): its loopback control port lets nobody in without the token.
+      - name: clippy and tests of the e2e feature
+        timeout-minutes: 15
+        run: |
+          cargo clippy --locked --workspace --all-targets --features e2e -- -D warnings
+          cargo test --locked --features e2e --lib -- e2e_control ipc_server
+
       - name: Build Linux desktop binary (embedded web/dist)
         run: |
           cargo build --locked --bin brulion --features tauri/custom-protocol

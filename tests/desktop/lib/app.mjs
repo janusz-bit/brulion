@@ -1,0 +1,379 @@
+// Starts the real Brulion desktop app for a test: its own profile and notebook in a temporary
+// folder, the remote control on, and a connection to it. Run through scripts/desktop-test.sh,
+// which gives the app a display nobody sees and a session bus of its own on Linux.
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Control } from './control.mjs';
+
+const root = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '../../..');
+const isWindows = process.platform === 'win32';
+const IDENTIFIER = 'io.github.januszbit.brulion';
+
+/** The test build's loopback port instead of the app's socket: Windows has no socket. */
+export const usesPort = isWindows || process.env.BRULION_E2E_TRANSPORT === 'tcp';
+
+/** Where the app writes its own screenshots: Linux only for now (src-tauri/src/webview_capture.rs). */
+export const canScreenshot = process.platform === 'linux';
+
+export function appBinary() {
+  return (
+    process.env.BRULION_APP ??
+    path.join(root, 'src-tauri', 'target', 'debug', isWindows ? 'brulion.exe' : 'brulion')
+  );
+}
+
+export function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Calls `check` until it gives something truthy; that value. Fails with `what` after `ms`. */
+export async function until(check, what, ms = 15_000) {
+  const deadline = Date.now() + ms;
+  let last;
+  for (;;) {
+    try {
+      const value = await check();
+      if (value) {
+        return value;
+      }
+    } catch (err) {
+      last = err;
+    }
+    if (Date.now() >= deadline) {
+      throw new Error(`${what}: not within ${ms} ms${last ? ` (${last.message})` : ''}`);
+    }
+    await sleep(100);
+  }
+}
+
+function removeFolder(folder) {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      fs.rmSync(folder, { recursive: true, force: true });
+      return;
+    } catch {
+      // A WebView that has not let go of its files yet (Windows).
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
+    }
+  }
+}
+
+/**
+ * A user's files as the app sees them: settings, state and the default notebook (`~/Brulion`).
+ * On Linux and macOS all of it is a temporary folder the app is pointed at through its
+ * environment. Windows resolves its folders without the environment, so there the real profile
+ * of the account is used and emptied — which is why Windows runs need `CI` (or
+ * `BRULION_E2E_REAL_PROFILE=1`) to say that this is wanted.
+ */
+export class Profile {
+  constructor() {
+    this.base = fs.mkdtempSync(path.join(os.tmpdir(), 'brl-'));
+    if (isWindows) {
+      if (!process.env.CI && process.env.BRULION_E2E_REAL_PROFILE !== '1') {
+        throw new Error(
+          "On Windows the app's profile cannot be put elsewhere: these tests empty the real " +
+            'one (settings and ~/Brulion). Set BRULION_E2E_REAL_PROFILE=1 if that is wanted.',
+        );
+      }
+      this.home = os.homedir();
+      this.folders = [
+        path.join(process.env.APPDATA ?? '', IDENTIFIER),
+        path.join(process.env.LOCALAPPDATA ?? '', IDENTIFIER),
+        path.join(this.home, 'Brulion'),
+      ];
+      this.folders.forEach(removeFolder);
+    } else {
+      this.home = path.join(this.base, 'home');
+      this.folders = [this.home];
+    }
+    this.run = path.join(this.base, 'run');
+    fs.mkdirSync(this.home, { recursive: true });
+    fs.mkdirSync(this.run, { recursive: true, mode: 0o700 });
+  }
+
+  /** The default notebook's folder. */
+  get vault() {
+    return path.join(this.home, 'Brulion');
+  }
+
+  environment() {
+    const env = { ...process.env };
+    if (!isWindows) {
+      Object.assign(env, {
+        HOME: this.home,
+        XDG_CONFIG_HOME: path.join(this.home, '.config'),
+        XDG_DATA_HOME: path.join(this.home, '.local', 'share'),
+        XDG_CACHE_HOME: path.join(this.home, '.cache'),
+        XDG_STATE_HOME: path.join(this.home, '.local', 'state'),
+        XDG_RUNTIME_DIR: this.run,
+        // The socket's name, so the test need not work out the hash the app would give it.
+        BRULION_APP_INSTANCE: path.join(this.run, 'brulion-e2e'),
+      });
+    }
+    if (process.platform === 'linux') {
+      delete env.WAYLAND_DISPLAY;
+      Object.assign(env, {
+        GDK_BACKEND: 'x11',
+        // No GPU on the test display: WebKitGTK's own renderer, drawn by the CPU.
+        WEBKIT_DISABLE_DMABUF_RENDERER: '1',
+        LIBGL_ALWAYS_SOFTWARE: '1',
+        NO_AT_BRIDGE: '1',
+      });
+    }
+    if (usesPort) {
+      env.BRULION_E2E_CONTROL = this.portFile;
+    }
+    return env;
+  }
+
+  get socket() {
+    return path.join(this.run, 'brulion-e2e-control');
+  }
+
+  get portFile() {
+    return path.join(this.run, 'control.json');
+  }
+
+  remove() {
+    this.folders.forEach(removeFolder);
+    removeFolder(this.base);
+  }
+}
+
+export class App {
+  /** @type {Control} */
+  control;
+
+  constructor(profile, child, control, output) {
+    this.profile = profile;
+    this.child = child;
+    this.control = control;
+    this.output = output;
+  }
+
+  /**
+   * Starts the app with `profile` and waits until its window answers. On Linux this refuses to
+   * run outside scripts/desktop-test.sh: the window would open on the user's own screen and the
+   * app would talk to their session.
+   */
+  static async start(profile, args = []) {
+    if (process.platform === 'linux' && process.env.BRULION_E2E_DISPLAY !== process.env.DISPLAY) {
+      throw new Error('Run these tests through scripts/desktop-test.sh (a display of their own)');
+    }
+    const binary = appBinary();
+    if (!fs.existsSync(binary)) {
+      throw new Error(`No app at ${binary} (build it, or set BRULION_APP)`);
+    }
+    const output = [];
+    const child = spawn(binary, ['--remote-control', ...args], {
+      env: profile.environment(),
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    // A test process that ends without stopping the app must not leave it running.
+    const endWithTests = () => child.kill();
+    process.once('exit', endWithTests);
+    child.once('exit', () => process.removeListener('exit', endWithTests));
+    child.stdout.on('data', (chunk) => output.push(chunk.toString()));
+    child.stderr.on('data', (chunk) => output.push(chunk.toString()));
+    let exited = null;
+    child.once('exit', (code, signal) => {
+      exited = { code, signal };
+    });
+
+    let control;
+    try {
+      control = await until(
+        async () => {
+          if (exited) {
+            throw new Error(`the app exited (${JSON.stringify(exited)})`);
+          }
+          if (usesPort) {
+            if (!fs.existsSync(profile.portFile)) {
+              return null;
+            }
+            const { port, token } = JSON.parse(fs.readFileSync(profile.portFile, 'utf8'));
+            return Control.connect({ port, token });
+          }
+          return fs.existsSync(profile.socket) ? Control.connect({ path: profile.socket }) : null;
+        },
+        'the app listens for control requests',
+        90_000,
+      );
+    } catch (err) {
+      child.kill();
+      throw new Error(`${err.message}\n--- the app's output ---\n${output.join('')}`);
+    }
+    const app = new App(profile, child, control, output);
+    // The page is up once `state` holds what the window shows.
+    await until(async () => (await app.state()).window, 'the window answers', 60_000);
+    return app;
+  }
+
+  state() {
+    return this.control.call('state');
+  }
+
+  /** The items matching a selector (`{ text | objectName | type, exact, … }`). */
+  async find(selector) {
+    return (await this.control.call('find', selector)).items;
+  }
+
+  async exists(selector) {
+    return (await this.find(selector)).length > 0;
+  }
+
+  click(target, options = {}) {
+    return this.control.call('click', { ...target, ...options });
+  }
+
+  type(text) {
+    return this.control.call('type', { text }, 60_000);
+  }
+
+  key(sequence, count = 1) {
+    return this.control.call('key', { sequence, count });
+  }
+
+  /** Waits for a condition of `waitFor` (`{ text | objectName | route | idle, gone }`). */
+  waitFor(condition, ms = 15_000) {
+    return this.control.call('waitFor', { ...condition, ms }, ms + 10_000);
+  }
+
+  idle(ms = 15_000) {
+    return this.waitFor({ idle: true }, ms);
+  }
+
+  /** The notebook's folder the app shows. */
+  async vault() {
+    return (await this.state()).vault.path;
+  }
+
+  /** The text of a file of the notebook ("" while it is not there). */
+  async read(relative) {
+    const file = path.join(await this.vault(), relative);
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  }
+
+  /** Today's journal file: the only one a new notebook has. */
+  async journalFile() {
+    const folder = path.join(await this.vault(), 'journals');
+    const files = fs.existsSync(folder) ? fs.readdirSync(folder).filter((f) => f.endsWith('.md')) : [];
+    if (files.length !== 1) {
+      throw new Error(`expected one journal file, found ${JSON.stringify(files)}`);
+    }
+    return path.join('journals', files[0]);
+  }
+
+  /**
+   * Goes through the first-run setup choosing Polish, so that every test reads the same texts
+   * whatever the machine's language is.
+   */
+  async finishSetup() {
+    await this.waitFor({ objectName: 'intro-view' }, 30_000);
+    await this.click({ objectName: 'intro-lang-pl' });
+    await this.waitFor({ text: 'Witaj w Brulionie', exact: true });
+    for (let step = 0; step < 4; step += 1) {
+      await this.click({ objectName: 'intro-next-btn' });
+    }
+    await this.waitFor({ objectName: 'intro-view', gone: true });
+    await this.idle();
+  }
+
+  /** A PNG of the window where the app can take one; "" elsewhere. */
+  async screenshot(file) {
+    if (!canScreenshot) {
+      return '';
+    }
+    return (await this.control.call('screenshot', { path: file })).path;
+  }
+
+  /** What the app wrote to its output so far. */
+  log() {
+    return this.output.join('');
+  }
+
+  get running() {
+    return this.child.exitCode === null && this.child.signalCode === null;
+  }
+
+  /** Asks the app to quit and waits until its process is gone (ending it if it stays). */
+  async stop() {
+    if (this.running) {
+      const gone = new Promise((resolve) => this.child.once('exit', resolve));
+      try {
+        await this.control.call('quit', {}, 5_000);
+      } catch {
+        // Already going, or not answering: it is ended below.
+      }
+      const left = await Promise.race([gone.then(() => true), sleep(10_000).then(() => false)]);
+      if (!left) {
+        this.child.kill();
+        await Promise.race([gone, sleep(5_000)]);
+        if (this.running) {
+          this.child.kill('SIGKILL');
+        }
+      }
+    }
+    this.control.close();
+  }
+}
+
+/**
+ * For a test file: `await app()` gives the running app — started with a new profile the first
+ * time a test asks for it (and, with `setup`, taken through the first-run setup) —, `restart()`
+ * starts it again with the same profile. After a failed test the window's picture, the app's
+ * state and its output go into `BRULION_E2E_ARTIFACTS`; at the end the app is stopped and the
+ * profile removed.
+ *
+ * (Started on demand, not in a `before` hook: a run that filters this file's tests out by name
+ * then starts nothing, and the test runner does not wait for one `before` of a file before it
+ * runs the next.)
+ */
+export function useApp({ after, afterEach }, { setup = false } = {}) {
+  let profile;
+  let app;
+  let starting;
+  const start = () => {
+    starting ??= (async () => {
+      profile = new Profile();
+      app = await App.start(profile);
+      if (setup) {
+        await app.finishSetup();
+      }
+      return app;
+    })();
+    return starting;
+  };
+  afterEach(async (t) => {
+    const folder = process.env.BRULION_E2E_ARTIFACTS;
+    if (!folder || t.passed !== false || !app) {
+      return;
+    }
+    fs.mkdirSync(folder, { recursive: true });
+    const name = `${path.basename(t.filePath ?? 'test', '.test.mjs')}-${t.name}`.replace(/[^\p{L}\p{N}]+/gu, '-');
+    fs.writeFileSync(path.join(folder, `${name}.log`), app.log());
+    try {
+      fs.writeFileSync(path.join(folder, `${name}.state.json`), JSON.stringify(await app.state(), null, 2));
+      await app.screenshot(path.join(path.resolve(folder), `${name}.png`));
+    } catch {
+      // The app is gone or stuck: its output is what there is.
+    }
+  });
+  after(async () => {
+    await app?.stop();
+    profile?.remove();
+  });
+  return {
+    app: start,
+    profile: () => profile,
+    async restart(args = []) {
+      await (await start()).stop();
+      app = await App.start(profile, args);
+      starting = Promise.resolve(app);
+      return app;
+    },
+  };
+}

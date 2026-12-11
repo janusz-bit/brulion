@@ -44,3 +44,5 @@ __pycache__/
 
 # The design skill impeccable's local state.
 .impeccable/
+/tests/desktop/artifacts/
+/e2e-artifacts/

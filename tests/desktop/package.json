@@ -1,0 +1,12 @@
+{
+  "name": "brulion-desktop-tests",
+  "private": true,
+  "description": "End-to-end tests of the real Brulion desktop app (Tauri v2), driven through its remote control (docs/TAURI.md \"Testing the real app\"). No dependencies: Node's own test runner.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test --test-concurrency=1"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

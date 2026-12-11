@@ -1,0 +1,192 @@
+# End-to-end tests of the real desktop app (tests/desktop, docs/TAURI.md "Testing the real app"):
+# the Tauri binary with the real web/dist is built, started with a profile and a notebook of its
+# own and driven through its remote control — the first run, notes typed into the window and
+# found in their files, files changed by other programs, the control protocol itself, and on
+# Linux and macOS `brulion-cli app …` against it.
+#   - Linux (ubuntu-24.04): WebKitGTK on Xvfb with a session bus of its own; the app's socket
+#   - macOS (macos-15):     WKWebView; the app's socket
+#   - Windows (windows-2022): WebView2; the app has no control socket there yet, so the binary is
+#     built with the `e2e` feature and reached through its loopback port (src-tauri/src/e2e_control.rs)
+name: Desktop E2E
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - src-tauri/**
+      - rust/crates/**
+      - web/src/**
+      - web/package-lock.json
+      - web/index.html
+      - web/vite.config.ts
+      - tests/desktop/**
+      - scripts/desktop-test.sh
+      - scripts/rust-setup.sh
+      - rust/rust-toolchain.toml
+      - .github/workflows/desktop-e2e.yml
+  pull_request:
+    paths:
+      - src-tauri/**
+      - rust/crates/**
+      - web/src/**
+      - web/package-lock.json
+      - web/index.html
+      - web/vite.config.ts
+      - tests/desktop/**
+      - scripts/desktop-test.sh
+      - scripts/rust-setup.sh
+      - rust/rust-toolchain.toml
+      - .github/workflows/desktop-e2e.yml
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-e2e-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  e2e:
+    name: Desktop E2E (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            runner: ubuntu-24.04
+            features: tauri/custom-protocol
+            cli: true
+          - name: macOS
+            runner: macos-15
+            features: tauri/custom-protocol
+            cli: true
+          - name: Windows
+            runner: windows-2022
+            features: tauri/custom-protocol,e2e
+            cli: false
+    steps:
+      - name: Keep LF line endings on Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v7
+
+      - name: Install Linux Tauri dependencies, Xvfb and a session bus
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libsoup-3.0-dev libayatana-appindicator3-dev \
+            librsvg2-dev libssl-dev build-essential pkg-config \
+            xvfb dbus-daemon
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Set up Rust
+        shell: bash
+        run: |
+          # scripts/rust-setup.sh uses bash 4+ associative arrays; macOS /bin/bash is 3.2.
+          if (( BASH_VERSINFO[0] < 4 )); then
+            if [[ -x /opt/homebrew/bin/bash ]]; then
+              /opt/homebrew/bin/bash scripts/rust-setup.sh
+            elif [[ -x /usr/local/bin/bash ]]; then
+              /usr/local/bin/bash scripts/rust-setup.sh
+            else
+              brew install bash
+              "$(brew --prefix)/bin/bash" scripts/rust-setup.sh
+            fi
+          else
+            scripts/rust-setup.sh
+          fi
+
+      - name: Restore Cargo cache
+        id: restore
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+            rust/target
+          key: desktop-e2e-${{ matrix.name }}-${{ hashFiles('src-tauri/Cargo.lock', 'rust/Cargo.lock', 'src-tauri/rust-toolchain.toml') }}
+          restore-keys: desktop-e2e-${{ matrix.name }}-
+
+      - name: Cargo.lock up to date
+        id: lock
+        shell: bash
+        run: cargo metadata --manifest-path src-tauri/Cargo.toml --format-version 1 --locked > /dev/null
+
+      # The real React + Vite frontend: tauri::generate_context!() embeds web/dist into the binary.
+      - name: Build web frontend (web/dist)
+        shell: bash
+        run: |
+          npm --prefix web ci
+          npm --prefix web run build
+          test -f web/dist/index.html
+
+      - name: Build the desktop app (${{ matrix.features }})
+        shell: bash
+        working-directory: src-tauri
+        run: cargo build --locked --bin brulion --features "${{ matrix.features }}"
+
+      - name: Build brulion-cli
+        if: matrix.cli
+        shell: bash
+        working-directory: rust
+        run: cargo build --locked -p brulion-cli
+
+      - name: Run the desktop tests
+        id: tests
+        shell: bash
+        timeout-minutes: 20
+        run: scripts/desktop-test.sh --artifacts e2e-artifacts
+
+      - name: Upload what the failed tests left
+        if: ${{ failure() && steps.tests.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-e2e-${{ matrix.name }}
+          path: e2e-artifacts/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Prune Cargo cache before saving
+        if: >-
+          ${{ !cancelled() && steps.lock.outcome == 'success' && steps.restore.outputs.cache-hit != 'true' &&
+          (github.ref == 'refs/heads/main' || steps.restore.outputs.cache-matched-key == '') }}
+        shell: bash
+        run: |
+          # Keep the compiled dependencies; drop what every run builds anew.
+          rm -rf src-tauri/target/debug/incremental rust/target/debug/incremental \
+            src-tauri/target/debug/brulion src-tauri/target/debug/brulion.exe \
+            src-tauri/target/debug/deps/brulion-* src-tauri/target/debug/deps/libbrulion_lib* \
+            rust/target/debug/brulion-cli-rs rust/target/debug/deps/brulion_cli*
+          du -sh src-tauri/target rust/target 2> /dev/null || true
+
+      - name: Save Cargo cache
+        if: >-
+          ${{ !cancelled() && steps.lock.outcome == 'success' && steps.restore.outputs.cache-hit != 'true' &&
+          (github.ref == 'refs/heads/main' || steps.restore.outputs.cache-matched-key == '') }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+            rust/target
+          key: desktop-e2e-${{ matrix.name }}-${{ hashFiles('src-tauri/Cargo.lock', 'rust/Cargo.lock', 'src-tauri/rust-toolchain.toml') }}

@@ -38,7 +38,10 @@ use brulion_app_shell::{AppSettingsPatch, RpcError};
 use brulion_extensions::appapi::{ThemeLayer, ThemeTokenKind, theme_layer_from, theme_tokens};
 use brulion_extensions::host::{Variant, VariantMap};
 use brulion_ipc::Platform;
-use brulion_ipc::protocol::{CONTROL_PROTOCOL_VERSION, control_error, control_key_for};
+use brulion_ipc::protocol::{
+    CONTROL_PROTOCOL_VERSION, ControlRequest, control_error, control_key_for,
+};
+use brulion_ipc::server::ControlReply;
 use brulion_ipc::{AppMessage, parse_message};
 use brulion_qtjson::{Object as QtObject, Value as QtValue, parse as parse_qt_json};
 use serde::{Deserialize, Serialize};
@@ -172,7 +175,7 @@ struct ChangeRecord {
     after: serde_json::Value,
 }
 
-struct IpcShared {
+pub(crate) struct IpcShared {
     enabled: AtomicBool,
     running: AtomicBool,
     started_by_flag: AtomicBool,
@@ -340,8 +343,40 @@ impl IpcRuntime {
         self.shared.enabled.store(effective, Ordering::Relaxed);
         #[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
         self.spawn_unix_loop(app);
-        #[cfg(not(all(unix, not(any(target_os = "android", target_os = "ios")))))]
+        #[cfg(all(
+            feature = "e2e",
+            not(all(unix, not(any(target_os = "android", target_os = "ios"))))
+        ))]
+        self.spawn_e2e_loop(app);
+        #[cfg(not(any(
+            all(unix, not(any(target_os = "android", target_os = "ios"))),
+            feature = "e2e"
+        )))]
         let _ = app;
+    }
+
+    /// Where the app has no socket of its own (Windows), a build for the end-to-end tests
+    /// still serves the control protocol on its loopback port (`crate::e2e_control`).
+    #[cfg(all(
+        feature = "e2e",
+        not(all(unix, not(any(target_os = "android", target_os = "ios"))))
+    ))]
+    fn spawn_e2e_loop<R: Runtime>(&self, app: AppHandle<R>) {
+        let Some(port) = crate::e2e_control::TcpControl::from_environment() else {
+            return;
+        };
+        let shared = Arc::clone(&self.shared);
+        let _ = std::thread::Builder::new()
+            .name("brulion-e2e-control".to_owned())
+            .spawn(move || {
+                let mut pump = ControlPump::new();
+                pump.add(Box::new(port));
+                while !shared.stop_requested.load(Ordering::Relaxed) {
+                    pump.tick(&app, &shared);
+                    std::thread::sleep(Duration::from_millis(15));
+                }
+                pump.close(&shared);
+            });
     }
 
     pub fn set_enabled<R: Runtime>(&self, _app: AppHandle<R>, enabled: bool) {
@@ -356,16 +391,19 @@ impl IpcRuntime {
             .unwrap_or_else(|e| e.into_inner()) = state;
     }
 
-    /// An answer of the window: the control loop takes it on its next turn. Nothing is kept
-    /// while no socket listens (nobody waits for it then).
+    /// An answer of the window: the control loop takes it on its next turn (and drops one
+    /// nobody waits for).
     pub fn deliver_ui_reply(&self, reply: IpcUiReplyPayload) {
-        if self.shared.running.load(Ordering::Relaxed) {
-            self.shared
-                .ui_replies
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .push(reply);
+        let mut replies = self
+            .shared
+            .ui_replies
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        // Without a loop (a platform with no control transport) nothing takes them: never grow.
+        if replies.len() >= 256 {
+            replies.clear();
         }
+        replies.push(reply);
     }
 
     #[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
@@ -390,7 +428,11 @@ impl IpcRuntime {
                 let mut single = SingleInstance::new(&instance_key);
                 let _ = single.listen();
 
-                let mut pump = ControlPump::new(control_key);
+                let mut pump = ControlPump::with_socket(control_key);
+                #[cfg(feature = "e2e")]
+                if let Some(port) = crate::e2e_control::TcpControl::from_environment() {
+                    pump.add(Box::new(port));
+                }
 
                 while !shared.stop_requested.load(Ordering::Relaxed) {
                     // Single-instance messages (`app open | today | capture`, `uri open`).
@@ -413,101 +455,225 @@ impl IpcRuntime {
 }
 
 // ---------------------------------------------------------------------------
-// The control socket's loop
+// The control protocol's loop
 // ---------------------------------------------------------------------------
 
-/// A request passed on to the window, waiting for its answer.
+/// A way control requests reach the app: the user's socket (Unix), or — in builds for the app's
+/// own end-to-end tests — a loopback port (`crate::e2e_control`).
+#[cfg(any(
+    all(unix, not(any(target_os = "android", target_os = "ios"))),
+    test,
+    feature = "e2e"
+))]
+pub(crate) trait ControlTransport: Send {
+    /// Whether it is to listen now.
+    fn wanted(&self, shared: &IpcShared) -> bool;
+    /// The app's own remote control, whose state the settings show (`ipc_get_status`).
+    fn is_main(&self) -> bool;
+    /// Starts listening; false with [`ControlTransport::error`].
+    fn listen(&mut self) -> bool;
+    /// Stops listening and drops every connection.
+    fn close(&mut self);
+    /// Where it listens (a socket's path, a port), for the event log.
+    fn address(&self) -> String;
+    fn error(&self) -> String;
+    /// Reads and writes what is due; the requests the app is to answer.
+    fn poll(&mut self) -> Vec<(Box<ControlRequest>, ControlReply)>;
+    fn answer_ok(&mut self, reply: &ControlReply, result: &QtValue) -> bool;
+    fn answer_fail(
+        &mut self,
+        reply: &ControlReply,
+        code: &str,
+        message: &str,
+        details: &QtObject,
+    ) -> bool;
+    /// The client of `reply` is still there.
+    fn is_connected(&self, reply: &ControlReply) -> bool;
+}
+
+/// The remote control's socket in the user's runtime folder, open while the setting (or
+/// `--remote-control`) says so.
 #[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
+struct UnixControl {
+    server: brulion_ipc::transport::ControlSocketServer,
+    key: String,
+}
+
+#[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
+impl ControlTransport for UnixControl {
+    fn wanted(&self, shared: &IpcShared) -> bool {
+        shared.enabled.load(Ordering::Relaxed)
+    }
+
+    fn is_main(&self) -> bool {
+        true
+    }
+
+    fn listen(&mut self) -> bool {
+        self.server.set_open(true);
+        self.server.listen(&self.key)
+    }
+
+    fn close(&mut self) {
+        self.server.close();
+    }
+
+    fn address(&self) -> String {
+        self.server.socket_path().to_owned()
+    }
+
+    fn error(&self) -> String {
+        self.server.error_string().to_owned()
+    }
+
+    fn poll(&mut self) -> Vec<(Box<ControlRequest>, ControlReply)> {
+        use brulion_ipc::transport::ControlEvent;
+
+        self.server
+            .poll()
+            .into_iter()
+            .filter_map(|event| match event {
+                ControlEvent::Request { request, reply } => Some((request, reply)),
+                ControlEvent::Refused(_) => None,
+            })
+            .collect()
+    }
+
+    fn answer_ok(&mut self, reply: &ControlReply, result: &QtValue) -> bool {
+        self.server.answer_ok(reply, result)
+    }
+
+    fn answer_fail(
+        &mut self,
+        reply: &ControlReply,
+        code: &str,
+        message: &str,
+        details: &QtObject,
+    ) -> bool {
+        self.server.answer_fail(reply, code, message, details)
+    }
+
+    fn is_connected(&self, reply: &ControlReply) -> bool {
+        self.server.is_connected(reply)
+    }
+}
+
+#[cfg(any(
+    all(unix, not(any(target_os = "android", target_os = "ios"))),
+    test,
+    feature = "e2e"
+))]
+struct ControlLine {
+    transport: Box<dyn ControlTransport>,
+    listening: bool,
+}
+
+/// A request passed on to the window, waiting for its answer.
+#[cfg(any(
+    all(unix, not(any(target_os = "android", target_os = "ios"))),
+    test,
+    feature = "e2e"
+))]
 struct PendingUi {
-    reply: brulion_ipc::server::ControlReply,
+    /// The transport it came on (an index into [`ControlPump::lines`]).
+    line: usize,
+    reply: ControlReply,
     deadline: Instant,
     /// The control method asked for (for the message when the window does not answer).
     method: String,
     then: UiThen,
 }
 
-/// The remote control's socket and the requests the window has not answered yet. One turn
+/// The control protocol's transports and the requests the window has not answered yet. One turn
 /// ([`ControlPump::tick`]) never waits for the window: a request for it is passed on and
 /// answered in a later turn, so a `waitFor` of two minutes does not hold up a `state`.
-#[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
-struct ControlPump {
-    control: brulion_ipc::transport::ControlSocketServer,
-    key: String,
-    listening: bool,
+#[cfg(any(
+    all(unix, not(any(target_os = "android", target_os = "ios"))),
+    test,
+    feature = "e2e"
+))]
+pub(crate) struct ControlPump {
+    lines: Vec<ControlLine>,
     pending: HashMap<u64, PendingUi>,
     /// Tests: the longest the window is waited for, whatever the method allows.
     max_wait: Option<Duration>,
 }
 
-#[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
+#[cfg(any(
+    all(unix, not(any(target_os = "android", target_os = "ios"))),
+    test,
+    feature = "e2e"
+))]
 impl ControlPump {
-    fn new(key: String) -> Self {
+    pub(crate) fn new() -> Self {
         Self {
-            control: brulion_ipc::transport::ControlSocketServer::new(),
-            key,
-            listening: false,
+            lines: Vec::new(),
             pending: HashMap::new(),
             max_wait: None,
         }
     }
 
-    /// One turn: start or stop listening as the setting says, take the requests that came and
-    /// the answers of the window, give up on requests whose time is over or whose client left.
-    fn tick<R: Runtime>(&mut self, app: &AppHandle<R>, shared: &IpcShared) {
-        use brulion_ipc::transport::ControlEvent;
+    pub(crate) fn add(&mut self, transport: Box<dyn ControlTransport>) {
+        self.lines.push(ControlLine {
+            transport,
+            listening: false,
+        });
+    }
 
-        let want = shared.enabled.load(Ordering::Relaxed);
-        if want && !self.listening {
-            self.control.set_open(true);
-            if self.control.listen(&self.key) {
-                self.listening = true;
-                shared.running.store(true, Ordering::Relaxed);
-                *shared.last_error.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                shared.record_event(
-                    "ipc.started",
-                    serde_json::json!({ "socketPath": self.control.socket_path() }),
-                );
-            } else {
-                let err = self.control.error_string().to_owned();
-                shared.running.store(false, Ordering::Relaxed);
-                *shared.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(err);
-                std::thread::sleep(Duration::from_millis(500));
-            }
-        } else if !want && self.listening {
-            self.close(shared);
-            shared.record_event("ipc.stopped", serde_json::json!({}));
-        }
-        if !self.listening {
-            return;
-        }
+    /// With the user's socket at `key`.
+    #[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
+    fn with_socket(key: String) -> Self {
+        let mut pump = Self::new();
+        pump.add(Box::new(UnixControl {
+            server: brulion_ipc::transport::ControlSocketServer::new(),
+            key,
+        }));
+        pump
+    }
 
-        for ev in self.control.poll() {
-            let ControlEvent::Request { request, reply } = ev else {
+    /// One turn: start or stop listening as each transport wants, take the requests that came
+    /// and the answers of the window, give up on requests whose time is over or whose client
+    /// left.
+    pub(crate) fn tick<R: Runtime>(&mut self, app: &AppHandle<R>, shared: &IpcShared) {
+        for index in 0..self.lines.len() {
+            self.keep_listening(index, shared);
+            if !self.lines[index].listening {
                 continue;
-            };
-            let params = qt_object_to_serde(&request.params);
-            match dispatch_control_method(app, shared, &request.method, &request.client, &params) {
-                Dispatched::Ready(Ok(value)) => {
-                    let _ = self.control.answer_ok(&reply, &serde_to_qt(&value));
-                }
-                Dispatched::Ready(Err(failure)) => self.answer_fail(&reply, &failure),
-                Dispatched::Window(call) => {
-                    match emit_ui_request(app, shared, call.method, &call.params) {
-                        Ok(req_id) => {
-                            let patience = self
-                                .max_wait
-                                .map_or(call.timeout, |most| call.timeout.min(most));
-                            self.pending.insert(
-                                req_id,
-                                PendingUi {
-                                    reply,
-                                    deadline: Instant::now() + patience,
-                                    method: request.method.clone(),
-                                    then: call.then,
-                                },
-                            );
+            }
+            for (request, reply) in self.lines[index].transport.poll() {
+                let params = qt_object_to_serde(&request.params);
+                match dispatch_control_method(
+                    app,
+                    shared,
+                    &request.method,
+                    &request.client,
+                    &params,
+                ) {
+                    Dispatched::Ready(Ok(value)) => {
+                        let _ = self.lines[index]
+                            .transport
+                            .answer_ok(&reply, &serde_to_qt(&value));
+                    }
+                    Dispatched::Ready(Err(failure)) => self.answer_fail(index, &reply, &failure),
+                    Dispatched::Window(call) => {
+                        match emit_ui_request(app, shared, call.method, &call.params) {
+                            Ok(req_id) => {
+                                let patience = self
+                                    .max_wait
+                                    .map_or(call.timeout, |most| call.timeout.min(most));
+                                self.pending.insert(
+                                    req_id,
+                                    PendingUi {
+                                        line: index,
+                                        reply,
+                                        deadline: Instant::now() + patience,
+                                        method: request.method.clone(),
+                                        then: call.then,
+                                    },
+                                );
+                            }
+                            Err(failure) => self.answer_fail(index, &reply, &failure),
                         }
-                        Err(failure) => self.answer_fail(&reply, &failure),
                     }
                 }
             }
@@ -525,14 +691,14 @@ impl ControlPump {
         let over: Vec<u64> = self
             .pending
             .iter()
-            .filter(|(_, p)| now >= p.deadline || !self.control.is_connected(&p.reply))
+            .filter(|(_, p)| now >= p.deadline || !self.is_connected(p))
             .map(|(id, _)| *id)
             .collect();
         for req_id in over {
             let Some(waiting) = self.pending.remove(&req_id) else {
                 continue;
             };
-            if self.control.is_connected(&waiting.reply) {
+            if self.is_connected(&waiting) {
                 self.finish(app, shared, waiting, None);
             } else {
                 // Nobody wants that input any more: the window drops it, its typing stops.
@@ -546,6 +712,42 @@ impl ControlPump {
         }
     }
 
+    /// Starts or stops one transport as it wants; the main one's state is the settings'.
+    fn keep_listening(&mut self, index: usize, shared: &IpcShared) {
+        let line = &mut self.lines[index];
+        let want = line.transport.wanted(shared);
+        let main = line.transport.is_main();
+        if want && !line.listening {
+            if line.transport.listen() {
+                line.listening = true;
+                if main {
+                    shared.running.store(true, Ordering::Relaxed);
+                    *shared.last_error.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                }
+                shared.record_event(
+                    "ipc.started",
+                    serde_json::json!({ "socketPath": line.transport.address() }),
+                );
+            } else {
+                if main {
+                    shared.running.store(false, Ordering::Relaxed);
+                    *shared.last_error.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some(line.transport.error());
+                }
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        } else if !want && line.listening {
+            self.close_line(index, shared);
+            shared.record_event("ipc.stopped", serde_json::json!({}));
+        }
+    }
+
+    fn is_connected(&self, waiting: &PendingUi) -> bool {
+        self.lines
+            .get(waiting.line)
+            .is_some_and(|line| line.listening && line.transport.is_connected(&waiting.reply))
+    }
+
     /// Answers a request the window answered (`answer`) or did not answer in time (`None`).
     fn finish<R: Runtime>(
         &mut self,
@@ -556,28 +758,44 @@ impl ControlPump {
     ) {
         match finish_ui_call(app, shared, &waiting.method, waiting.then, answer) {
             Ok(value) => {
-                let _ = self.control.answer_ok(&waiting.reply, &serde_to_qt(&value));
+                if let Some(line) = self.lines.get_mut(waiting.line) {
+                    let _ = line
+                        .transport
+                        .answer_ok(&waiting.reply, &serde_to_qt(&value));
+                }
             }
-            Err(failure) => self.answer_fail(&waiting.reply, &failure),
+            Err(failure) => self.answer_fail(waiting.line, &waiting.reply, &failure),
         }
     }
 
-    fn answer_fail(&mut self, reply: &brulion_ipc::server::ControlReply, failure: &MethodFailure) {
+    fn answer_fail(&mut self, index: usize, reply: &ControlReply, failure: &MethodFailure) {
         let details = match serde_to_qt(&failure.details) {
             QtValue::Object(object) => object,
             _ => QtObject::new(),
         };
-        let _ = self
-            .control
-            .answer_fail(reply, &failure.code, &failure.message, &details);
+        if let Some(line) = self.lines.get_mut(index) {
+            let _ = line
+                .transport
+                .answer_fail(reply, &failure.code, &failure.message, &details);
+        }
     }
 
-    /// Stops listening; what the window still owed is forgotten with the connections.
-    fn close(&mut self, shared: &IpcShared) {
-        self.control.close();
-        self.listening = false;
-        self.pending.clear();
-        shared.running.store(false, Ordering::Relaxed);
+    /// Stops one transport; what the window still owed its clients is forgotten with them.
+    fn close_line(&mut self, index: usize, shared: &IpcShared) {
+        let line = &mut self.lines[index];
+        line.transport.close();
+        line.listening = false;
+        if line.transport.is_main() {
+            shared.running.store(false, Ordering::Relaxed);
+        }
+        self.pending.retain(|_, waiting| waiting.line != index);
+    }
+
+    /// Stops every transport.
+    pub(crate) fn close(&mut self, shared: &IpcShared) {
+        for index in 0..self.lines.len() {
+            self.close_line(index, shared);
+        }
         shared
             .ui_replies
             .lock()
@@ -2016,7 +2234,11 @@ fn state_base<R: Runtime>(app: &AppHandle<R>, shared: &IpcShared) -> serde_json:
 }
 
 /// Answers a control request, or names the request for the window that answers it.
-#[cfg(any(all(unix, not(any(target_os = "android", target_os = "ios"))), test))]
+#[cfg(any(
+    all(unix, not(any(target_os = "android", target_os = "ios"))),
+    test,
+    feature = "e2e"
+))]
 fn dispatch_control_method<R: Runtime>(
     app: &AppHandle<R>,
     shared: &IpcShared,
@@ -2081,7 +2303,11 @@ fn dispatch_control_method<R: Runtime>(
 }
 
 /// The control methods the shell answers itself, at once.
-#[cfg(any(all(unix, not(any(target_os = "android", target_os = "ios"))), test))]
+#[cfg(any(
+    all(unix, not(any(target_os = "android", target_os = "ios"))),
+    test,
+    feature = "e2e"
+))]
 fn dispatch_sync_method<R: Runtime>(
     app: &AppHandle<R>,
     shared: &IpcShared,
@@ -3084,7 +3310,7 @@ mod tests {
             let mut stage = Stage {
                 handle: app.handle().clone(),
                 _app: app,
-                pump: ControlPump::new(socket.clone()),
+                pump: ControlPump::with_socket(socket.clone()),
                 runtime,
                 socket,
                 asked,
@@ -3092,9 +3318,9 @@ mod tests {
             };
             stage.turn();
             assert!(
-                stage.pump.listening,
+                stage.pump.lines[0].listening,
                 "{}",
-                stage.pump.control.error_string()
+                stage.pump.lines[0].transport.error()
             );
             stage
         }

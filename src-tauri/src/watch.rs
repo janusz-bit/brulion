@@ -425,12 +425,35 @@ enum Msg {
 }
 
 /// Collects events into batches until stopped (or the watcher is dropped).
+/// The root as the system names it, when that is another path than the one the notebook was
+/// opened by (a folder reached through a symlink: `/var/…` is `/private/var/…` on macOS).
+fn real_root_of(root: &Path) -> Option<PathBuf> {
+    fs::canonicalize(root).ok().filter(|real| real != root)
+}
+
+/// Puts event paths the system reported under the root's real name back under the root as the
+/// notebook was opened: macOS's FSEvents names every file by its real path, and a path that is
+/// not under `root` would be no file of the notebook.
+fn under_opened_root(root: &Path, real_root: Option<&Path>, events: &mut [Event]) {
+    let Some(real) = real_root else {
+        return;
+    };
+    for path in events.iter_mut().flat_map(|event| event.paths.iter_mut()) {
+        if !path.starts_with(root)
+            && let Ok(rest) = path.strip_prefix(real)
+        {
+            *path = root.join(rest);
+        }
+    }
+}
+
 fn run_batcher(
     rx: Receiver<Msg>,
     root: PathBuf,
     window: Duration,
     emit: impl Fn(Vec<FsEventDto>, bool),
 ) {
+    let real_root = real_root_of(&root);
     loop {
         let mut raw = Vec::new();
         let mut rescan = false;
@@ -465,6 +488,7 @@ fn run_batcher(
                 Err(TryRecvError::Empty) => break,
             }
         }
+        under_opened_root(&root, real_root.as_deref(), &mut raw);
         let (mut events, lost) = map_events(&root, &raw, &probe_fs);
         expand_created_dirs(&root, &mut events);
         if !events.is_empty() || rescan || lost {
@@ -1091,6 +1115,66 @@ mod tests {
                 _ => {}
             }
         }
+    }
+
+    #[test]
+    fn events_named_by_the_roots_real_path_belong_to_the_notebook() {
+        // What macOS reports for a notebook opened through a symlink (`/var` → `/private/var`).
+        let root = Path::new("/var/folders/ab/T/Notatki");
+        let real = Path::new("/private/var/folders/ab/T/Notatki");
+        let event = |paths: &[&str]| {
+            let mut event = Event::new(EventKind::Any);
+            event.paths = paths.iter().map(PathBuf::from).collect();
+            event
+        };
+        let mut events = vec![
+            event(&["/private/var/folders/ab/T/Notatki/Zażółć gęślą.md"]),
+            event(&[
+                "/private/var/folders/ab/T/Notatki/stara.md",
+                "/private/var/folders/ab/T/Notatki/Projekty/nowa.md",
+            ]),
+            // Already under the root as opened, and one of another folder: left as they are.
+            event(&["/var/folders/ab/T/Notatki/journals/2026-12-11.md"]),
+            event(&["/private/var/folders/ab/T/Inny/obca.md"]),
+        ];
+        under_opened_root(root, Some(real), &mut events);
+        let paths: Vec<String> = events
+            .iter()
+            .flat_map(|e| e.paths.iter())
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                "/var/folders/ab/T/Notatki/Zażółć gęślą.md",
+                "/var/folders/ab/T/Notatki/stara.md",
+                "/var/folders/ab/T/Notatki/Projekty/nowa.md",
+                "/var/folders/ab/T/Notatki/journals/2026-12-11.md",
+                "/private/var/folders/ab/T/Inny/obca.md",
+            ]
+        );
+        // With them back under the root, they are files of the notebook again.
+        let (mapped, _) = map_events(root, &events[..1], &|_| Probe::File);
+        assert_eq!(mapped.len(), 1);
+        assert_eq!(mapped[0].path, "Zażółć gęślą.md");
+
+        // A root that is its own real path needs none of it.
+        let mut same = vec![event(&["/home/jan/Notatki/a.md"])];
+        under_opened_root(Path::new("/home/jan/Notatki"), None, &mut same);
+        assert_eq!(same[0].paths, [PathBuf::from("/home/jan/Notatki/a.md")]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_root_reached_through_a_symlink_has_a_real_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("prawdziwy");
+        fs::create_dir(&real).unwrap();
+        let link = dir.path().join("dowiązanie");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert_eq!(real_root_of(&link), Some(fs::canonicalize(&real).unwrap()));
+        assert_eq!(real_root_of(&fs::canonicalize(&real).unwrap()), None);
+        assert_eq!(real_root_of(&dir.path().join("brak")), None);
     }
 
     #[test]

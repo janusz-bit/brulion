@@ -116,6 +116,11 @@
           pkgs.cargo-deny
           pkgs.nodejs_22
           pkgs.pkg-config
+        ]
+        # scripts/desktop-test.sh: a display nobody sees and a session bus of its own for the app.
+        ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+          pkgs.xorg-server
+          pkgs.dbus
         ];
       };
 
