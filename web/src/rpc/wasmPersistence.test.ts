@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mockAppSettings } from './transports/mock';
 import {
   attachWasmSnapshotPersistence,
   bootstrapWasmModule,
@@ -488,15 +489,24 @@ describe('attachWasmSnapshotPersistence', () => {
       settings: { dark: false, themeMode: 'light', language: 'pl' },
     });
     fake.setSnapshot(lightSnapshot);
+    const look = mockAppSettings({ dark: false, themeMode: 'light' });
     fake.emit({
       type: 'theme.changed',
       cssVars: {},
-      dark: false,
-      themeMode: 'light',
-      newLook: true,
-      accent: 'coral',
-      outlineStyle: 'dots',
-      reduceMotion: false,
+      dark: look.dark,
+      themeMode: look.themeMode,
+      newLook: look.newLook,
+      accent: look.accent,
+      outlineStyle: look.outlineStyle,
+      reduceMotion: look.reduceMotion,
+      customAccent: look.customAccent,
+      lightSurface: look.lightSurface,
+      darkSurface: look.darkSurface,
+      interfaceScale: look.interfaceScale,
+      density: look.density,
+      uiFont: look.uiFont,
+      readingFont: look.readingFont,
+      monoFont: look.monoFont,
     });
 
     await vi.advanceTimersByTimeAsync(100);
@@ -516,22 +526,13 @@ describe('attachWasmSnapshotPersistence', () => {
     fake.setSnapshot(englishSnapshot);
     fake.emit({
       type: 'settings.changed',
-      settings: {
+      settings: mockAppSettings({
         language: 'en',
         dark: false,
-        newLook: true,
-        accent: 'coral',
-        outlineStyle: 'dots',
-        reduceMotion: false,
-        defaultNoteMode: 'outline',
-        remindersEnabled: true,
-        snoozeMinutes: 10,
+        themeMode: 'light',
         alarmRingMinutes: 5,
-        notifyMissed: true,
         backgroundCheckMinutes: 15,
-        reminderSound: { mode: 'default', uri: '', title: '' },
-        alarmSound: { mode: 'default', uri: '', title: '' },
-      },
+      }),
     });
 
     await vi.advanceTimersByTimeAsync(150);

@@ -441,7 +441,7 @@ export function SettingsAndroidSection({
         tasksCount: published.tasksWidgets || nextStatus.tasksCount,
         calendarCount: published.calendarWidgets || nextStatus.calendarCount,
         notesCount: published.notesWidgets || nextStatus.notesCount,
-        lastPublishedAt: snap.built || nextStatus.lastPublishedAt,
+        lastPublishedAt: snap.builtAt || nextStatus.lastPublishedAt,
       });
       setWidgetsFeedback(t('androidSetWidgetsRefreshed'));
     } catch (err) {
@@ -462,7 +462,7 @@ export function SettingsAndroidSection({
         actionsJson: inbox.actionsJson,
         doneKeys: inbox.doneKeys,
       });
-      const count = applied.added + applied.doneToggled;
+      const count = applied.applied + applied.doneToggled;
       setWidgetsFeedback(t('androidSetWidgetsProcessed', { count }));
       const nextStatus = await getAndroidWidgetStatus();
       setWidgetStatus(nextStatus);

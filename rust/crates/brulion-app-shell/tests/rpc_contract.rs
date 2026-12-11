@@ -11,10 +11,10 @@ use brulion_app_shell::{
     ExtensionsListResult, ExtensionsRunCommandResult, ExtensionsToggleResult, GraphDataResult,
     IoExportPlanResult, IoFormatsResult, JournalListResult, OutlineStyle, PageBacklinksResult,
     PageDeleteResult, PageDetail, PageOutlineResult, PagePropertiesResult, PageRichBlocksResult,
-    PageToggleFavoriteResult, PlatformKind, ProjectsListResult, RPC_METHODS, RpcError,
-    SearchQueryResult, ShellConfig, ShellEvent, SyncStatus, TabsState, TagsListResult,
-    TaskMutationResult, TasksListResult, ThemeResponse, UiLanguage, VaultChangeReason,
-    VaultCloseResult, VaultStatus,
+    PageToggleFavoriteResult, PlatformKind, ProjectsListResult, RPC_METHODS, RpcError, RpcMethod,
+    RpcMethodVisitor, SearchQueryResult, ShellConfig, ShellEvent, SyncStatus, TabsState,
+    TagsListResult, TaskMutationResult, TasksListResult, ThemeResponse, UiLanguage,
+    VaultChangeReason, VaultCloseResult, VaultStatus, visit_rpc_methods,
 };
 use brulion_host::testing::FixedClock;
 use brulion_vault::MemFs;
@@ -104,11 +104,109 @@ fn new_seeded_shell() -> (AppShell, MemFs, Arc<FixedClock>) {
 }
 
 #[test]
-fn rpc_method_catalog_has_all_167_methods() {
-    assert_eq!(RPC_METHODS.len(), 167);
+fn rpc_method_catalog_has_all_215_methods() {
+    assert_eq!(RPC_METHODS.len(), 215);
+    let unique: std::collections::BTreeSet<&str> = RPC_METHODS.iter().copied().collect();
+    assert_eq!(unique.len(), RPC_METHODS.len(), "a method is listed twice");
     assert!(RPC_METHODS.contains(&"folder.create"));
     assert!(RPC_METHODS.contains(&"page.move"));
     assert!(RPC_METHODS.contains(&"page.followLink"));
+}
+
+/// Calls every method of the typed table (`brulion_app_shell::visit_rpc_methods`) on a seeded
+/// notebook with empty params, and checks the table against what the dispatcher really does:
+///
+/// * the dispatcher answers the name (no `unknown_method`), and in debug builds its arm uses the
+///   marker type of that same name (`parse_params`/`reply` assert it);
+/// * the params type accepts `{}` exactly when the dispatcher does, and what it reads it writes
+///   back as JSON it reads again;
+/// * a result is the JSON of the table's result type: it reads into that type and writes back
+///   unchanged.
+///
+/// The frontend's types are generated from this table (`brulion-rpc-tsgen`), so a table entry
+/// that lied about a method would make the frontend's types lie too.
+#[test]
+fn every_rpc_method_of_the_typed_table_matches_the_dispatcher() {
+    #[derive(Default)]
+    struct Contract {
+        answered: usize,
+        failures: Vec<String>,
+    }
+
+    impl RpcMethodVisitor for Contract {
+        fn visit<M: RpcMethod>(&mut self) {
+            let name = M::NAME;
+            let params_read = match serde_json::from_value::<M::Params>(json!({})) {
+                Ok(params) => {
+                    let written = serde_json::to_value(&params).expect("params serialize");
+                    if serde_json::from_value::<M::Params>(written.clone()).is_err() {
+                        self.failures
+                            .push(format!("{name}: params write {written} they cannot read"));
+                    }
+                    true
+                }
+                Err(_) => false,
+            };
+            let (mut shell, _fs, _clock) = new_seeded_shell();
+            match shell.handle_rpc(name, json!({})) {
+                Ok(value) => {
+                    self.answered += 1;
+                    if !params_read {
+                        self.failures.push(format!(
+                            "{name}: the dispatcher accepted {{}} but the table's params type does not"
+                        ));
+                    }
+                    match serde_json::from_value::<M::Result>(value.clone()) {
+                        Ok(result) => {
+                            let written = serde_json::to_value(&result).expect("result serializes");
+                            if written != value {
+                                self.failures.push(format!(
+                                    "{name}: the result does not round-trip through the table's result type"
+                                ));
+                            }
+                        }
+                        Err(e) => self.failures.push(format!(
+                            "{name}: the result is not the table's result type: {e}"
+                        )),
+                    }
+                }
+                Err(e) => {
+                    if e.code == "unknown_method" {
+                        self.failures
+                            .push(format!("{name}: not answered by the dispatcher"));
+                    }
+                    let unreadable =
+                        e.code == "invalid_params" && e.message.starts_with("Invalid RPC params");
+                    if unreadable && params_read {
+                        self.failures.push(format!(
+                            "{name}: the table's params type reads {{}} but the dispatcher refused it: {}",
+                            e.message
+                        ));
+                    }
+                    if !unreadable && !params_read {
+                        self.failures.push(format!(
+                            "{name}: the dispatcher got past params the table's type cannot read ({})",
+                            e.message
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    let mut contract = Contract::default();
+    visit_rpc_methods(&mut contract);
+    assert!(
+        contract.failures.is_empty(),
+        "the typed RPC table disagrees with the dispatcher:\n{}",
+        contract.failures.join("\n")
+    );
+    // Most methods take `{}` (a fresh shell answers them); the rest refuse it as params.
+    assert!(
+        contract.answered > 50,
+        "only {} methods answered {{}}",
+        contract.answered
+    );
 }
 
 #[test]

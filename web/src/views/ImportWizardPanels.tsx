@@ -742,7 +742,8 @@ export function ImportCsvMappingPanel({
   onValidationChange,
 }: ImportCsvMappingProps) {
   const { t } = useI18n();
-  const mode = options.mode ?? 'pages';
+  // Rust reads `mode` as a string and imports anything but `table` as pages.
+  const mode: 'pages' | 'table' = options.mode === 'table' ? 'table' : 'pages';
   const columns = analysis?.columns ?? [];
 
   const columnErrors = useMemo(() => {

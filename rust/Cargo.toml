@@ -144,6 +144,9 @@ rand = "0.9"
 regex = "1.13"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# JSON Schema of the RPC contract (brulion-app-shell's `schema` feature), the source the
+# frontend's TypeScript types are generated from (brulion-rpc-tsgen, docs/TAURI.md).
+schemars = "1.2"
 unicode-normalization = "0.1.26"
 unicode-segmentation = "1.13"
 unicode-properties = { version = "0.1.5", default-features = false, features = ["general-category"] }

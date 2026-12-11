@@ -53,6 +53,12 @@ flate2.workspace = true
 jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+schemars = { workspace = true, optional = true }
+
+[features]
+# Derives `schemars::JsonSchema` on every RPC payload and `ShellEvent`, and exposes the typed
+# method table's schemas (`protocol::schema`). Only brulion-rpc-tsgen enables it.
+schema = ["dep:schemars"]
 
 [build-dependencies]
 flate2.workspace = true

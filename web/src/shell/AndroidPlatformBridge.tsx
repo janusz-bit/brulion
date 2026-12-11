@@ -14,6 +14,7 @@ import {
   type AndroidSharePayload,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { widgetInboxSavedCount, widgetInboxSummaryItems } from './widgetInbox';
 import {
   AndroidShareSheet,
   type AndroidInboxSummaryItem,
@@ -120,28 +121,10 @@ export function AndroidPlatformBridge() {
         actionsJson: inbox.actionsJson,
         doneKeys: inbox.doneKeys,
       });
-      const totalOk = applied.added + applied.doneToggled;
+      const totalOk = widgetInboxSavedCount(applied);
       if (applied.failed > 0) {
         failedRetryRef.current = { actionsJson: inbox.actionsJson, doneKeys: inbox.doneKeys };
-        const items: AndroidInboxSummaryItem[] = [
-          ...(totalOk > 0
-            ? [
-                {
-                  id: 'ok-summary',
-                  kind: 'task' as const,
-                  text: t('androidShareInboxDone', { count: totalOk }),
-                  ok: true,
-                },
-              ]
-            : []),
-          ...applied.errors.map((errMsg, idx) => ({
-            id: `err-${idx}`,
-            kind: 'automation' as const,
-            text: errMsg,
-            ok: false,
-            error: errMsg,
-          })),
-        ];
+        const items = widgetInboxSummaryItems(applied, t);
         setSummaryItems(items);
         setSummaryOpen(true);
       } else if (totalOk > 0) {
