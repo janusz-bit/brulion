@@ -275,10 +275,9 @@ jobs:
           (github.ref == 'refs/heads/main' || steps.restore.outputs.cache-matched-key == '') }}
         run: |
           triple="${{ matrix.triple }}"
-          # Keep external compiled deps and unpacked crate sources; drop volatile local workspace
-          # outputs, final .so binaries, and redundant .crate tarballs to stay slim under the 10 GB cap.
+          # Keep external compiled deps, .crate cache, and unpacked crate sources (avoiding crates.io
+          # re-downloads on cache hits); drop volatile local workspace outputs and final .so binaries.
           rm -rf \
-            ~/.cargo/registry/cache \
             "src-tauri/target/$triple/release"/libbrulion_lib.* \
             "src-tauri/target/$triple/release/deps"/*brulion* \
             "src-tauri/target/$triple/release/.fingerprint"/brulion* \

@@ -147,11 +147,10 @@ url = "2"
 urlpattern = "0.6"
 
 [profile.release]
-# Parallel ThinLTO matches rust/Cargo.toml and src-wasm/Cargo.toml: keeps binary size within ~1-2%
-# of fat LTO (with `opt-level = "s"`, `codegen-units = 1`, `strip = true`, and `--icf=safe`) while
-# cutting per-ABI Android and desktop link time by 2-3x.
+# Parallel ThinLTO + 16 codegen units lets LLVM use all CPU cores during codegen and LTO while
+# `opt-level = "s"`, `strip = true`, and `--icf=safe` keep APK/desktop binary sizes tight.
 lto = "thin"
-codegen-units = 1
+codegen-units = 16
 opt-level = "s"
 strip = true
 # No `panic = "abort"`: a panic in a command, plugin or the watcher thread must not take the
