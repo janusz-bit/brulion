@@ -9,7 +9,6 @@ import {
   createMockTransport,
   type CalendarItem,
   type CanvasDocument,
-  type JournalDayPlanItem,
   type RpcMethodName,
   type RpcParams,
   type RpcResult,
@@ -19,7 +18,6 @@ import {
 import { MobileKeyboardBar } from '@/shell/MobileKeyboardBar';
 import { useAppStore } from '@/store/appStore';
 import { CanvasView } from './CanvasView';
-import { JournalView } from './JournalView';
 
 const stylesDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'styles');
 const css = (name: string) => readFileSync(join(stylesDir, name), 'utf8');
@@ -39,7 +37,6 @@ function setViewportWidth(width: number) {
 }
 
 interface Overrides {
-  dayPlan?: JournalDayPlanItem[];
   canvas?: Pick<CanvasDocument, 'nodes' | 'edges'>;
   calendarItems?: CalendarItem[];
 }
@@ -50,9 +47,6 @@ function transportWith(language: UiLanguage, overrides: Overrides): RpcTransport
     kind: base.kind,
     async call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
       const res = await base.call(method, params);
-      if (method === 'journal.dayContext' && overrides.dayPlan) {
-        return { ...(res as RpcResult<'journal.dayContext'>), dayPlan: overrides.dayPlan } as RpcResult<M>;
-      }
       if (method === 'canvas.read' && overrides.canvas) {
         return { ...(res as RpcResult<'canvas.read'>), ...overrides.canvas } as RpcResult<M>;
       }
@@ -68,19 +62,6 @@ function transportWith(language: UiLanguage, overrides: Overrides): RpcTransport
       return base.subscribe(listener);
     },
   };
-}
-
-function planItems(count: number): JournalDayPlanItem[] {
-  return Array.from({ length: count }, (_, i) => ({
-    id: `plan-${i}`,
-    time: `0${i + 1}:00`,
-    title: `Zażółć gęślą jaźń ${i + 1}`,
-    kind: 'reminder',
-    pageId: 'journals/2026-12-10.md',
-    pageTitle: '2026-12-10',
-    done: false,
-    alarm: false,
-  }));
 }
 
 function canvasWith(nodes: number, edges: number): Pick<CanvasDocument, 'nodes' | 'edges'> {
@@ -113,30 +94,6 @@ afterEach(() => {
 });
 
 describe('plural forms (c2)', () => {
-  const journalCases: Array<[UiLanguage, number, string]> = [
-    ['en', 0, '0 items'],
-    ['en', 1, '1 item'],
-    ['en', 2, '2 items'],
-    ['en', 5, '5 items'],
-    ['de', 0, '0 Einträge'],
-    ['de', 1, '1 Eintrag'],
-    ['de', 2, '2 Einträge'],
-    ['de', 5, '5 Einträge'],
-    ['pl', 0, '0 pozycji'],
-    ['pl', 1, '1 pozycja'],
-    ['pl', 2, '2 pozycje'],
-    ['pl', 5, '5 pozycji'],
-  ];
-
-  it.each(journalCases)('Journal plan for the day, %s, %i → "%s"', async (language, count, text) => {
-    await bootstrap(language, { dayPlan: planItems(count) });
-    render(<JournalView />);
-    await waitFor(() => {
-      const pill = screen.getByTestId('journal-day-plan').querySelector('.jv-section__count');
-      expect(pill?.textContent).toBe(text);
-    });
-  });
-
   const canvasCases: Array<[UiLanguage, number, number, string]> = [
     ['en', 0, 0, '0 cards · 0 links'],
     ['en', 1, 0, '1 card · 0 links'],

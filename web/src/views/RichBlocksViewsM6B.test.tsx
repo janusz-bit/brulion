@@ -310,7 +310,7 @@ describe('Milestone 6B — Rich Inline Blocks, Tables, Bases, Properties, Media,
     expect(within(popover).getByTestId('page-cover-vault-search')).toBeInTheDocument();
   });
 
-  it('renders JournalView Day Plan, Day Tasks, Year Ago & Date Jump dialog', async () => {
+  it('renders the JournalView stream without day sections, and its Date Jump dialog', async () => {
     const client = new BrulionClient(createMockTransport({ language: 'en' }));
     await act(async () => {
       await useAppStore.getState().bootstrap(client);
@@ -318,12 +318,12 @@ describe('Milestone 6B — Rich Inline Blocks, Tables, Bases, Properties, Media,
     render(<JournalView />);
 
     await waitFor(() => {
-      expect(screen.getByTestId('journal-day-plan')).toBeInTheDocument();
-      expect(screen.getByTestId('journal-day-tasks')).toBeInTheDocument();
-      expect(screen.getByTestId('journal-year-ago')).toBeInTheDocument();
+      expect(screen.getByTestId('journal-stream-meta')).toHaveTextContent(/days? with notes/);
     });
+    expect(screen.queryByTestId('journal-day-plan')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('journal-day-tasks')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('journal-year-ago')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId('journal-year-ago-toggle'));
     fireEvent.click(screen.getByTestId('journal-jump-btn'));
     const dialog = await screen.findByTestId('journal-jump-dialog');
     expect(dialog).toBeInTheDocument();

@@ -104,14 +104,22 @@ critique.md`, its P-tags).
 
 ### Journal (home)
 
-* The stream of days on Ground, today first. **Today's head** is a working surface, not only a
-  date: the day heading (Literata), "Dziś", and under it one line of today's state — the next alarm
-  (amber), how many are overdue (crimson), an agent waiting (violet) — each a link to its place; on
-  the phone a tap on the line opens the Dzień drawer (P2 "Dziś" scattered).
-* Older days quieter: their headings in ink muted, their bodies unchanged.
+The stream laid out as in v0.38 (the user's choice, 2026-12-11):
+
+* The stream of days on Ground, today first. Above it "5 dni z notatkami" (faint) and
+  "Przejdź do dnia…" (the day picker); the missed-reminders banner above them when some were
+  missed.
+* **A day's head:** its date (DESIGN.md "Day heading"), lined up with the blocks' text; on the
+  right a "Dziś" badge (coral, filled) or "Wczoraj" (neutral) and "Otwórz jako stronę". A click on
+  the date opens the day as a page too. Then the day's blocks — nothing between the date and them:
+  no capture field, no week/month cards, no state line, plan or task sections. Today's plan and
+  tasks are in the inspector's Dzień tab, the next alarm in the status bar, the weekly and monthly
+  notes and the quick capture in the palette.
+* A thin line (`border-subtle`) between days, from the text's edge to the column's end, 32 px
+  (phone 20 px) above and below it.
 * **The margin** beside every day: its ticks for that day's blocks (DESIGN.md "The margin").
-* Bottom of the stream: "Przejdź do dnia…" and the count of days with notes (as today).
-* Phone: today's head line as above.
+* Phone: "Dziś · piątek" (or "Wczoraj · czwartek", or the weekday alone) above the date, an icon
+  to open the day as a page; the same meta row at the top.
 
 ### Page
 

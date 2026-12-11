@@ -370,14 +370,11 @@ describe('Vault switching (M1) and Calendar / Alarm sync (M8)', () => {
     const client = new BrulionClient(createStatefulSyncTransport());
     render(<App client={client} />);
 
-    const journalView = await screen.findByTestId('journal-view');
+    await screen.findByTestId('journal-view');
     await waitFor(() => {
-      expect(within(journalView).getByTestId('journal-day-plan')).toHaveTextContent(
-        'Explore outliner shortcuts',
-      );
-      expect(within(journalView).getByTestId('journal-day-tasks')).toHaveTextContent(
-        'Review weekly goals',
-      );
+      const context = useAppStore.getState().journalDayContext;
+      expect(context?.dayPlan.map((item) => item.title)).toContain('Explore outliner shortcuts');
+      expect(context?.dayTasks.map((task) => task.text)).toContain('Review weekly goals');
       expect(useAppStore.getState().notificationsUnreadCount).toBe(1);
       expect(useAppStore.getState().upcomingReminder?.time).toBe('18:00');
       expect(useAppStore.getState().calendarItems.length).toBeGreaterThan(0);
@@ -420,8 +417,8 @@ describe('Vault switching (M1) and Calendar / Alarm sync (M8)', () => {
     });
 
     // UI must no longer display stale seeded notebook entries or alarm.
-    expect(within(screen.getByTestId('journal-day-plan')).queryByText('Explore outliner shortcuts')).not.toBeInTheDocument();
-    expect(within(screen.getByTestId('journal-day-tasks')).queryByText('Review weekly goals')).not.toBeInTheDocument();
+    expect(within(screen.getByTestId('journal-view')).queryByText(/Explore outliner shortcuts/)).not.toBeInTheDocument();
+    expect(within(screen.getByTestId('journal-view')).queryByText(/Review weekly goals/)).not.toBeInTheDocument();
     expect(within(screen.getByTestId('status-bar')).queryByText('18:00')).not.toBeInTheDocument();
   });
 

@@ -18,14 +18,21 @@ describe('Core Views: Journal, Page, Tasks, Agents, Settings', () => {
     const client = new BrulionClient(createMockTransport());
     render(<App client={client} />);
 
-    await screen.findByTestId('journal-view');
-    expect(screen.getByTestId('today-summary-strip')).toBeInTheDocument();
+    const journal = await screen.findByTestId('journal-view');
 
-    const captureInput = screen.getByLabelText('Zapisz szybką notatkę w dzisiejszym dzienniku…');
-    fireEvent.change(captureInput, { target: { value: 'Nowy wpis z testu #design' } });
-    fireEvent.submit(captureInput.closest('form')!);
+    // The journal stream has no capture field (as in v0.38): the palette's "Quick note" opens
+    // the quick capture, which writes into today's journal.
+    expect(journal.querySelector('form.quick-capture')).toBeNull();
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    const palette = await screen.findByLabelText('Wpisz polecenie lub nazwę strony…');
+    fireEvent.change(palette, { target: { value: 'Szybka notatka' } });
+    fireEvent.keyDown(palette, { key: 'Enter' });
 
-    await screen.findByText(/Nowy wpis z testu/);
+    const textarea = (await screen.findByTestId('capture-textarea')) as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: 'Nowy wpis z testu żółć #design' } });
+    fireEvent.click(screen.getByTestId('capture-save-btn'));
+
+    await within(journal).findByText(/Nowy wpis z testu żółć/);
   });
 
   it('edits page title and Markdown source and saves via RPC', async () => {

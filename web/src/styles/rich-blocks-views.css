@@ -1399,7 +1399,7 @@
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   7.1 JournalView (Missed banner, Day plan, Day tasks, Year ago, Jump modal)
+   7.1 JournalView (Missed banner, Jump modal)
    ═══════════════════════════════════════════════════════════════════════════ */
 
 .jv-missed {
@@ -1460,175 +1460,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.jv-section {
-  margin-bottom: var(--brulion-space-4);
-}
-
-.jv-section__head {
-  display: flex;
-  align-items: center;
-  gap: var(--brulion-space-2);
-  width: 100%;
-  padding: var(--brulion-space-1) 0;
-  border: 0;
-  background: transparent;
-  color: var(--brulion-fg-muted);
-  font-family: var(--brulion-font-ui);
-  font-size: var(--brulion-text-label);
-  font-weight: 600;
-  cursor: pointer;
-  text-align: left;
-}
-
-.jv-section__count {
-  margin-left: auto;
-}
-
-.jv-plan__list {
-  list-style: none;
-  margin: var(--brulion-space-2) 0 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: 56px 1fr;
-  column-gap: var(--brulion-space-2);
-  row-gap: var(--brulion-space-1);
-  align-items: center;
-}
-
-.jv-plan__time {
-  font-family: var(--brulion-font-mono);
-  font-size: var(--brulion-text-meta);
-  color: var(--brulion-fg-faint);
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-
-.jv-plan__item {
-  display: flex;
-  align-items: center;
-  gap: var(--brulion-space-2);
-  padding: var(--brulion-space-1) var(--brulion-space-2);
-  border-radius: var(--brulion-radius-sm);
-  background: var(--brulion-bg-elevated);
-  color: var(--brulion-fg);
-  font-size: var(--brulion-text-body);
-  border: 0;
-  text-align: left;
-  cursor: pointer;
-}
-
-.jv-plan__item:hover {
-  background: var(--brulion-bg-hover);
-}
-
-.jv-plan__item--past {
-  color: var(--brulion-fg-muted);
-}
-
-.jv-plan__item--reminder .jv-plan__bell {
-  color: var(--brulion-reminder);
-}
-
-.jv-plan__now {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  gap: var(--brulion-space-1);
-  position: relative;
-  height: 12px;
-}
-
-.jv-plan__now-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: var(--brulion-radius-full);
-  background: var(--brulion-accent);
-  flex-shrink: 0;
-}
-
-.jv-plan__now-line {
-  flex: 1;
-  height: 1px;
-  background: var(--brulion-accent);
-}
-
-.jv-tasks__row {
-  display: flex;
-  align-items: center;
-  gap: var(--brulion-space-2);
-  min-height: 36px;
-}
-
-.jv-tasks__text {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--brulion-text-body);
-  color: var(--brulion-fg);
-}
-
-.jv-tasks__text--done {
-  text-decoration: line-through;
-  color: var(--brulion-done);
-}
-
-.jv-tasks__more {
-  margin-top: var(--brulion-space-2);
-}
-
-.jv-yearago {
-  background: var(--brulion-bg-sunken);
-  border-radius: var(--brulion-radius-md);
-  margin-top: var(--brulion-space-4);
-  overflow: hidden;
-}
-
-.jv-yearago__toggle {
-  display: flex;
-  align-items: center;
-  gap: var(--brulion-space-2);
-  width: 100%;
-  padding: var(--brulion-space-3);
-  border: 0;
-  background: transparent;
-  color: var(--brulion-fg);
-  font-family: var(--brulion-font-ui);
-  font-size: var(--brulion-text-label);
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.jv-yearago__entries {
-  display: grid;
-  gap: var(--brulion-space-2);
-  padding: 0 var(--brulion-space-3) var(--brulion-space-3);
-}
-
-.jv-yearago__entry {
-  display: grid;
-  gap: var(--brulion-space-1);
-  padding: var(--brulion-space-2) var(--brulion-space-3);
-  border-radius: var(--brulion-radius-sm);
-  background: var(--brulion-bg-elevated);
-}
-
-.jv-yearago__entry-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--brulion-space-2);
-}
-
-.jv-yearago__snippet {
-  font-family: var(--brulion-font-reading);
-  font-size: var(--brulion-text-transcript);
-  color: var(--brulion-fg-muted);
-  display: -webkit-box;
-  -webkit-line-clamp: 4;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  margin: 0;
 }
 
 .jv-jump {
@@ -2182,10 +2013,6 @@
 
 :root[data-mobile-shell='true'] .met-media__lines {
   max-height: 40vh;
-}
-
-:root[data-mobile-shell='true'] .jv-plan__list {
-  grid-template-columns: 48px 1fr;
 }
 
 :root[data-mobile-shell='true'] .jv-missed__item {

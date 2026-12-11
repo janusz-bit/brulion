@@ -87,30 +87,30 @@ describe('Android / Mobile UI polish inspired by Brulion v0.38.3', () => {
     await screen.findByTestId('journal-view');
   });
 
-  it('keeps Journal content above the fold on phone with compact meta row, eyebrow date, collapsed daily brief, and compact periodic chips', async () => {
+  it('keeps Journal content above the fold on phone as in v0.38: meta row, eyebrow date, then the day’s blocks', async () => {
     const client = new BrulionClient(createMockTransport());
     render(<App client={client} />);
     const journal = await screen.findByTestId('journal-view');
 
     // Top utility row with days count + Go to day…
-    const meta = within(journal).getByTestId('journal-mobile-meta');
+    const meta = within(journal).getByTestId('journal-stream-meta');
     expect(meta).toHaveTextContent(/dni z notatkami/i);
     expect(within(meta).getByRole('button', { name: /Przejdź do dnia/i })).toBeInTheDocument();
 
-    // Daily brief starts collapsed on phone and expands cleanly on tap
-    const briefToggle = within(journal).getByTestId('daily-brief-toggle');
-    expect(briefToggle).toHaveAttribute('aria-expanded', 'false');
-    expect(within(journal).queryByTestId('daily-brief-items')).not.toBeInTheDocument();
+    // Today: "Dziś · <weekday>" above the date, an icon to open the day as a page.
+    const today = journal.querySelector('.journal-day--today');
+    expect(today).not.toBeNull();
+    expect(today!.querySelector('.journal-day__eyebrow')).toHaveTextContent(/^Dziś · /);
+    expect(within(today as HTMLElement).getByRole('button', { name: 'Otwórz jako stronę' })).toBeInTheDocument();
 
-    fireEvent.click(briefToggle);
-    expect(briefToggle).toHaveAttribute('aria-expanded', 'true');
-    expect(within(journal).getByTestId('daily-brief-items')).toBeInTheDocument();
-
-    // Compact periodic strip preserves testids without oversized desktop cards
-    const periodic = within(journal).getByTestId('periodic-notes-strip');
-    expect(periodic.className).toContain('periodic-strip--compact');
-    expect(within(periodic).getByTestId('periodic-open-weekly-btn')).toBeInTheDocument();
-    expect(within(periodic).getByTestId('periodic-open-monthly-btn')).toBeInTheDocument();
+    // Nothing stands between the date and the day's blocks.
+    expect(journal.querySelector('form.quick-capture')).toBeNull();
+    expect(within(journal).queryByTestId('today-summary-strip')).not.toBeInTheDocument();
+    expect(within(journal).queryByTestId('periodic-notes-strip')).not.toBeInTheDocument();
+    expect(within(journal).queryByTestId('journal-day-plan')).not.toBeInTheDocument();
+    expect(within(journal).queryByTestId('journal-day-tasks')).not.toBeInTheDocument();
+    const head = today!.querySelector('.journal-day__head');
+    expect(head?.nextElementSibling?.querySelector('.block-row')).not.toBeNull();
   });
 
   it('renders editorial v0.38.3 Note header on phone with collapsible Properties summary and overflow page actions menu', async () => {
@@ -457,7 +457,7 @@ describe('Android / Mobile UI polish inspired by Brulion v0.38.3', () => {
     render(<App client={client} />);
     const journal = await screen.findByTestId('journal-view');
 
-    expect(within(journal).getByTestId('journal-mobile-meta')).toHaveTextContent(
+    expect(within(journal).getByTestId('journal-stream-meta')).toHaveTextContent(
       '1 dzień z notatkami',
     );
     expect(within(journal).queryByTestId('outliner-append-row')).not.toBeInTheDocument();
