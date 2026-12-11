@@ -345,6 +345,7 @@ jobs:
       - id: build
         name: Package signed Tauri Android APK/AAB (${{ needs.prepare.outputs.mode }})
         env:
+          BRULION_ANDROID_GRADLE_JVMARGS: -Xmx4096m -Dfile.encoding=UTF-8
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
