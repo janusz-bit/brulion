@@ -569,12 +569,23 @@ export function ExtensionSourceModal({
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [confirmRestore, setConfirmRestore] = useState(false);
 
-  useEffect(() => {
-    if (!open) return;
-    setSource(initialSource);
-    setConfirmDiscard(false);
-    setConfirmRestore(false);
-  }, [open, initialSource, extensionId]);
+  // The text starts over when the dialog opens or is given another source (another extension,
+  // the built-in one restored). Done while rendering, not in an effect: an effect runs after
+  // the dialog is on screen, so for a moment it showed the text of the time before — an empty
+  // editor counted as an unsaved edit — and an edit made in that moment was overwritten.
+  const [shown, setShown] = useState({ open, initialSource, extensionId });
+  if (
+    shown.open !== open ||
+    shown.initialSource !== initialSource ||
+    shown.extensionId !== extensionId
+  ) {
+    setShown({ open, initialSource, extensionId });
+    if (open) {
+      setSource(initialSource);
+      setConfirmDiscard(false);
+      setConfirmRestore(false);
+    }
+  }
 
   const dirty = source !== initialSource;
 
