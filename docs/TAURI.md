@@ -390,6 +390,128 @@ Brulion `<= v0.38.x` (C++/Qt):
 - **Run-once guarantee:** records `"legacyQtImported": true` in `shell-state.json` so the migration
   never runs twice and never overrides a later user choice.
 
+## Android end-to-end tests
+
+`tests/android/` drives the **real Android app** (the Rust `libbrulion_lib.so`, the system WebView
+and the `brulion-android` Kotlin plugin) on an emulator, the way a person uses it: through `adb` and
+the Chrome DevTools Protocol (CDP) of the app's WebView. Node 22 only, no npm packages
+(`node:test`, `node:child_process`, the built-in `fetch` and `WebSocket`).
+
+### The E2E build
+
+A release APK's WebView cannot be inspected. `BRULION_ANDROID_E2E=1` makes
+`scripts/tauri-android-build.sh` compile the library with the `tauri/devtools` feature (wry then
+calls `WebView.setWebContentsDebuggingEnabled(true)`; it is compiled only under `debug_assertions`
+or `devtools`), sign with the throwaway key (keystore secrets are ignored) and name the output
+`dist-android-tauri/brulion-<version>-<abi>-e2e.apk`. It refuses AAB and Play builds. Release
+builds stay as they were, and are checked: the rust and package stages look for the
+`setWebContentsDebuggingEnabled` name in every packaged `libbrulion_lib.so`
+(`tauri-android-helpers.py verify-package --webview-debugging forbid|require`, tested in
+`tests/scripts/tst_tauri_android_helpers.sh`); a release APK carrying it, or an E2E APK without it,
+fails the build.
+
+```bash
+BRULION_ANDROID_E2E=1 BRULION_ANDROID_TARGETS=x86_64 scripts/tauri-android-build.sh
+```
+
+### What the tests check
+
+`tests/android/brulion.e2e.test.mjs` runs in order on one device, each test building on the state
+the previous one left:
+
+1. **First run**: `pm clear`, launch, the welcome wizard's four steps, the start screen's proposed
+   folder, then today's journal with `vault.status` open on that folder.
+2. **A journal entry** typed with trusted input (a touch tap on `outliner-append-trigger`,
+   `Input.insertText`, Enter as `Input.dispatchKeyEvent`) shows in today's journal and is saved as
+   one block in the day's file (`journal.list` + `page.read`).
+3. **Persistence**: `am force-stop`, relaunch, no wizard, the same notebook and the entry.
+4. **Share**: `am start -a android.intent.action.SEND … ShareActivity` opens the share sheet with the
+   text; Save appends it to today's journal.
+5. **System Back** (`input keyevent KEYCODE_BACK`) closes an open share sheet without saving and
+   keeps the app in front; on the root screen it leaves the app (the resumed activity is no longer
+   Brulion's).
+6. **Reminders**: a block `Zadzwonić do Łucji ⏰ <date> <time>` typed in the journal makes
+   `dumpsys alarm` list an alarm of `io.github.januszbit.brulion` (none before).
+7. **Rotation and sizes**: landscape (`user_rotation 1`), then `wm size 720x1600` and `1800x1400`:
+   no horizontal overflow (`scrollWidth <= clientWidth`), the entry visible, a tap still opens a new
+   block.
+
+Typed and shared text is Polish with diacritics. Every step saves a screenshot (CDP
+`Page.captureScreenshot`, or `adb exec-out screencap` outside the app) to `dist-android-e2e/`;
+a failed test also saves `FAILED-<test>.logcat.txt` and a device screenshot, and the run ends with
+the whole `logcat.txt`.
+
+### How the driver works
+
+`tests/android/lib/` holds the driver:
+
+- `adb.mjs` — `adb -s <serial>` for every call. The device is `BRULION_E2E_SERIAL` (or
+  `ANDROID_SERIAL`), else the only running emulator; a phone is used only when named.
+- `cdp.mjs` — a small CDP client. `/json` on the forwarded port lists targets; the WebSocket opens
+  **without an `Origin` header** (Node sends none), as Chromium refuses unknown origins.
+- `app.mjs` — `BrulionApp`: `launch`, `forceStop`, `clearData`, `connect` (`pidof` →
+  `adb forward tcp:<port> localabstract:webview_devtools_remote_<pid>` → `/json` →
+  `webSocketDebuggerUrl` of the `http://tauri.localhost` page), `evaluate`, `waitFor`,
+  `waitForSelector`, `tap` (`Input.dispatchTouchEvent` at the element's centre), `click`
+  (`Input.dispatchMouseEvent`), `insertText`, `press`, `systemBack`, `screenshot`, and `rpc(method,
+  params)`, which calls the app's typed RPC from inside the page as its own frontend does:
+  `window.__TAURI_INTERNALS__.invoke('rpc', { method, params })` (present although
+  `withGlobalTauri` is `false`). Elements are found by `data-testid` (`tid('journal-day-today')`) or
+  by visible text (`{ text, within }`).
+
+### Running it locally
+
+An x86_64 emulator with KVM, an E2E APK and Node 22:
+
+```bash
+# 1. The APK (see "The E2E build"): dist-android-tauri/brulion-<version>-x86_64-e2e.apk
+# 2. A private, headless emulator on its own port (never a shared AVD or the default device):
+emulator -avd <your-avd> -port 5594 -no-window -no-audio -no-boot-anim -no-snapshot -wipe-data &
+# 3. The tests (they install the APK, wipe the app's data and run the steps above):
+BRULION_E2E_SERIAL=emulator-5594 \
+BRULION_E2E_APK=dist-android-tauri/brulion-0.45.1-x86_64-e2e.apk \
+  node --test --test-concurrency=1 'tests/android/*.test.mjs'
+# 4. Stop the emulator by its serial:
+adb -s emulator-5594 emu kill
+```
+
+On NixOS the SDK's emulator runs under `steam-run`, and the npm Tauri CLI that the prepare stage
+uses needs `liblzma` (`LD_LIBRARY_PATH=$(nix build --print-out-paths --no-link nixpkgs#xz.out)/lib`).
+Never restart the adb server (`adb kill-server`) while a phone is attached: it asks for USB debugging
+consent again.
+
+### Driving the app as an agent
+
+The same driver serves an agent that wants to look at or operate the Android app (the desktop's
+`brulion --remote-control` does not exist on Android). A short script is enough:
+
+```js
+import { Adb, resolveSerial } from './tests/android/lib/adb.mjs';
+import { BrulionApp, tid } from './tests/android/lib/app.mjs';
+
+const app = new BrulionApp({ adb: new Adb(await resolveSerial()), artifactsDir: 'shots' });
+await app.launch();                                   // start or bring to front, then connect
+console.log(await app.rpc('vault.status'));           // app state through its own RPC
+await app.tap(`${tid('journal-day-today')} ${tid('outliner-append-trigger')}`);
+await app.insertText('Notatka od agenta');
+await app.press('Enter');
+await app.screenshot('after-typing');                 // shots/01-after-typing.png
+await app.disconnect();
+```
+
+Chrome's `chrome://inspect` on the host shows the same WebView once its port is forwarded.
+
+### In CI
+
+`.github/workflows/android-e2e.yml` runs nightly, on `workflow_dispatch`, and on pull requests
+labelled `e2e-android`. Its `build` job calls `tauri-android.yml` with `e2e: true` (one x86_64 Rust
+job with its own `tauri-android-e2e-rust-*` cache falling back to the release cache, packaging
+without signing secrets, no Kotlin lint; artifact `brulion-tauri-android-e2e`). The `emulator` job
+enables KVM, boots an API 34 x86_64 AOSP image (no Play services, cached), runs the tests with the
+spec and JUnit reporters, writes the passed and failed steps to the job summary
+(`tests/android/summary.mjs`) and uploads `android-e2e-results` (screenshots, logcat, the JUnit
+report, the emulator log).
+
 ## Building & CI Verification
 
 `.github/workflows/tauri.yml` verifies both desktop and Android builds end to end:

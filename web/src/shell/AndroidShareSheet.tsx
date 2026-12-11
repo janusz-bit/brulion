@@ -26,6 +26,7 @@ import {
 } from '@/rpc';
 import { InlineConfirm } from '@/views/SettingsM7Primitives';
 import { useAppStore } from '@/store/appStore';
+import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 
 export type AndroidShareTarget = 'journal' | 'newPage' | 'currentPage';
 
@@ -172,6 +173,11 @@ export function AndroidShareSheet({
     }
     onClose();
   };
+
+  // Android's system Back closes the sheet (asking first about edits) instead of leaving the app.
+  useAndroidBackHandler(true, BACK_PRIORITY.MODAL, () => {
+    requestClose();
+  });
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Escape') {

@@ -3,7 +3,9 @@
 # Release signing supports ANDROID_KEYSTORE_* secrets, falls back to existing repo secrets
 # QT_ANDROID_KEYSTORE_*, and when `play` is true prefers PLAY_UPLOAD_KEYSTORE_* first.
 # Without any keystore secrets, the APK is signed with a throwaway key (shown as a warning in
-# the run summary).
+# the run summary). With `e2e` it builds the x86_64 end-to-end test APK instead
+# (BRULION_ANDROID_E2E=1: WebView debugging on, throwaway key, artifact
+# `brulion-tauri-android-e2e`) for android-e2e.yml.
 name: Tauri Android Package
 
 on:
@@ -31,6 +33,10 @@ on:
         description: Prefer Google Play upload key (PLAY_UPLOAD_KEYSTORE_*) and include universal AAB
         type: boolean
         default: false
+      e2e:
+        description: Build the x86_64 end-to-end test APK (WebView debugging, throwaway key) instead
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       aab:
@@ -45,6 +51,10 @@ on:
         description: Prefer Google Play upload key (PLAY_UPLOAD_KEYSTORE_*) and include AAB
         type: boolean
         default: false
+      e2e:
+        description: Build the x86_64 end-to-end test APK (WebView debugging, throwaway key) instead
+        type: boolean
+        default: false
     outputs:
       version:
         description: App version of the built APK
@@ -54,7 +64,7 @@ on:
         value: ${{ jobs.apk.outputs.signing }}
       artifact:
         description: Name of the uploaded workflow artifact
-        value: brulion-tauri-android
+        value: ${{ jobs.apk.outputs.artifact }}
     secrets:
       ANDROID_KEYSTORE_BASE64:
         required: false
@@ -118,12 +128,18 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           UNIVERSAL: ${{ inputs.universal == true && 'true' || 'false' }}
           WANT_AAB: ${{ (inputs.aab || inputs.play) && 'true' || 'false' }}
+          E2E: ${{ inputs.e2e == true && 'true' || 'false' }}
         run: |
           set -euo pipefail
           deps_hash=$(python3 scripts/tauri-android-helpers.py deps-hash)
           echo "deps_hash=$deps_hash" >> "$GITHUB_OUTPUT"
 
-          if [ "$EVENT_NAME" != "pull_request" ] && [ "$UNIVERSAL" = "true" ]; then
+          if [ "$E2E" = "true" ]; then
+            # The emulator's ABI on GitHub's x86_64 runners.
+            mode=e2e
+            build_targets="x86_64"
+            matrix='{"include":[{"target":"x86_64","triple":"x86_64-linux-android","abi":"x86_64","primary":true}]}'
+          elif [ "$EVENT_NAME" != "pull_request" ] && [ "$UNIVERSAL" = "true" ]; then
             if [ "$WANT_AAB" = "true" ]; then
               mode=universal
               build_targets=""
@@ -187,6 +203,9 @@ jobs:
     needs: prepare
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      # A separate cache for E2E builds: their tauri/wry are compiled with `devtools`.
+      CACHE_PREFIX: ${{ inputs.e2e && 'tauri-android-e2e-rust' || 'tauri-android-rust' }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
@@ -224,10 +243,12 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             src-tauri/target
-          key: tauri-android-rust-${{ matrix.target }}-${{ steps.ndk.outputs.version }}-${{ needs.prepare.outputs.deps-hash }}
+          key: ${{ env.CACHE_PREFIX }}-${{ matrix.target }}-${{ steps.ndk.outputs.version }}-${{ needs.prepare.outputs.deps-hash }}
+          # An E2E build (tauri/devtools) falls back to the release cache of its target.
           restore-keys: |
+            ${{ env.CACHE_PREFIX }}-${{ matrix.target }}-${{ steps.ndk.outputs.version }}-
+            ${{ env.CACHE_PREFIX }}-${{ matrix.target }}-
             tauri-android-rust-${{ matrix.target }}-${{ steps.ndk.outputs.version }}-
-            tauri-android-rust-${{ matrix.target }}-
 
       - name: Download web frontend bundle
         uses: actions/download-artifact@v8
@@ -249,6 +270,7 @@ jobs:
           BRULION_ANDROID_TARGETS: ${{ matrix.target }}
           BRULION_ANDROID_SKIP_WEB_BUILD: "1"
           BRULION_ANDROID_EXPORT_PROJECT: ${{ matrix.primary && '1' || '0' }}
+          BRULION_ANDROID_E2E: ${{ inputs.e2e && '1' || '0' }}
         run: bash scripts/tauri-android-build.sh
 
       - name: Upload compiled Android shared libraries (${{ matrix.target }})
@@ -302,7 +324,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             src-tauri/target
-          key: tauri-android-rust-${{ matrix.target }}-${{ steps.ndk.outputs.version }}-${{ needs.prepare.outputs.deps-hash }}
+          key: ${{ env.CACHE_PREFIX }}-${{ matrix.target }}-${{ steps.ndk.outputs.version }}-${{ needs.prepare.outputs.deps-hash }}
 
   apk:
     name: Build Tauri Android APK
@@ -312,6 +334,7 @@ jobs:
     outputs:
       version: ${{ steps.build.outputs.version }}
       signing: ${{ steps.build.outputs.signing }}
+      artifact: ${{ inputs.e2e && 'brulion-tauri-android-e2e' || 'brulion-tauri-android' }}
     steps:
       - uses: actions/checkout@v7
 
@@ -344,14 +367,14 @@ jobs:
       - id: build
         name: Package signed Tauri Android APK/AAB (${{ needs.prepare.outputs.mode }})
         env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          QT_ANDROID_KEYSTORE_BASE64: ${{ secrets.QT_ANDROID_KEYSTORE_BASE64 }}
-          QT_ANDROID_KEYSTORE_STORE_PASS: ${{ secrets.QT_ANDROID_KEYSTORE_STORE_PASS }}
-          QT_ANDROID_KEYSTORE_KEY_PASS: ${{ secrets.QT_ANDROID_KEYSTORE_KEY_PASS }}
-          QT_ANDROID_KEYSTORE_ALIAS: ${{ secrets.QT_ANDROID_KEYSTORE_ALIAS }}
+          ANDROID_KEYSTORE_BASE64: ${{ !inputs.e2e && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ !inputs.e2e && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          ANDROID_KEY_ALIAS: ${{ !inputs.e2e && secrets.ANDROID_KEY_ALIAS || '' }}
+          ANDROID_KEY_PASSWORD: ${{ !inputs.e2e && secrets.ANDROID_KEY_PASSWORD || '' }}
+          QT_ANDROID_KEYSTORE_BASE64: ${{ !inputs.e2e && secrets.QT_ANDROID_KEYSTORE_BASE64 || '' }}
+          QT_ANDROID_KEYSTORE_STORE_PASS: ${{ !inputs.e2e && secrets.QT_ANDROID_KEYSTORE_STORE_PASS || '' }}
+          QT_ANDROID_KEYSTORE_KEY_PASS: ${{ !inputs.e2e && secrets.QT_ANDROID_KEYSTORE_KEY_PASS || '' }}
+          QT_ANDROID_KEYSTORE_ALIAS: ${{ !inputs.e2e && secrets.QT_ANDROID_KEYSTORE_ALIAS || '' }}
           PLAY_UPLOAD_KEYSTORE_BASE64: ${{ inputs.play && secrets.PLAY_UPLOAD_KEYSTORE_BASE64 || '' }}
           PLAY_UPLOAD_KEYSTORE_STORE_PASS: ${{ inputs.play && secrets.PLAY_UPLOAD_KEYSTORE_STORE_PASS || '' }}
           PLAY_UPLOAD_KEYSTORE_KEY_PASS: ${{ inputs.play && secrets.PLAY_UPLOAD_KEYSTORE_KEY_PASS || '' }}
@@ -360,11 +383,13 @@ jobs:
           BRULION_ANDROID_TARGETS: ${{ needs.prepare.outputs.build-targets }}
           BRULION_ANDROID_AAB: ${{ (inputs.aab || inputs.play) && '1' || '0' }}
           BRULION_ANDROID_PLAY: ${{ inputs.play && '1' || '0' }}
+          BRULION_ANDROID_E2E: ${{ inputs.e2e && '1' || '0' }}
         run: bash scripts/tauri-android-build.sh
 
       # Kotlin plugin unit tests (WallClockTest, ReminderJsonTest, RingTimeoutTest) and Android lint.
       # Reuses the warm Gradle daemon started by packaging above.
       - name: Test and lint the brulion-android plugin
+        if: ${{ !inputs.e2e }}
         working-directory: src-tauri/gen/android
         run: ./gradlew :tauri-plugin-brulion-android:testDebugUnitTest :tauri-plugin-brulion-android:lintDebug
 
@@ -399,7 +424,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: brulion-tauri-android
+          name: ${{ inputs.e2e && 'brulion-tauri-android-e2e' || 'brulion-tauri-android' }}
           path: dist-android-tauri/
           if-no-files-found: error
           retention-days: 14

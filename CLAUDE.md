@@ -76,6 +76,9 @@ Read before changing code:
 * `scripts/` — build, packaging, and check helpers (`wasm-web-pack.sh`, `tauri-android-build.sh`,
   `web-test.sh`, `rust-setup.sh`, `rust-bridge-check.py`, `sync-versions.py`,
   `update-nix-npm-hash.sh`, `release.sh`, `clipper-pack.sh`, `fdroid-repo.sh`).
+* `tests/android/` — Android E2E lane: a zero-dependency Node 22 driver (adb + the WebView's Chrome
+  DevTools Protocol) and tests of the real Tauri Android app (docs/TAURI.md "Android end-to-end
+  tests").
 * `tests/web/` — Playwright E2E suites: `wasm-app.e2e.mjs` (Rust WASM web app, Desktop + Mobile
   in headless Chromium), `clipper.e2e.mjs` (Web Clipper + `brulion-cli`), and `publish.e2e.mjs`
   (password-protected published pages).
@@ -168,6 +171,9 @@ a full x86_64 workstation) run compilations and test suites.
   deployment.
 * `web-e2e.yml` — headless Chromium Playwright E2E suite (Desktop + Mobile) against the built
   Rust+WASM bundle.
+* `android-e2e.yml` — the real Android app on an API 34 x86_64 emulator: `tauri-android.yml` with
+  `e2e: true` builds the WebView-debuggable APK, `tests/android/` drives it over adb + CDP (nightly,
+  `workflow_dispatch`, PRs labelled `e2e-android`).
 * `nix-rust.yml` — `pre-commit` (`nixfmt`, `statix`, `deadnix`, `gitleaks`),
   `nix flake check --no-build`, `.#brulion-cli`, `.#brulion`, and
   `.#checks.x86_64-linux.nixos-module`.
