@@ -105,6 +105,16 @@ export class Adb {
     return this.run(['exec-out', 'screencap', '-p'], { binary: true, timeoutMs: 30_000 });
   }
 
+  /**
+   * Locks the screen rotation (0 portrait, 1 landscape). `cmd window user-rotation` (Android
+   * 12+) also works where the AOSP images ignore the `user_rotation` setting alone.
+   */
+  async setRotation(rotation) {
+    await this.shell('settings put system accelerometer_rotation 0').catch(() => {});
+    await this.shell(`settings put system user_rotation ${rotation}`).catch(() => {});
+    await this.shell(`cmd window user-rotation lock ${rotation}`).catch(() => {});
+  }
+
   logcat() {
     return this.run(['logcat', '-d', '-v', 'threadtime'], { timeoutMs: 60_000 });
   }

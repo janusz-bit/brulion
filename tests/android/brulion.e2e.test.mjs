@@ -45,8 +45,7 @@ before(async () => {
   await mkdir(OUT, { recursive: true });
   // Keep the screen on and portrait, and let animations not slow the checks down.
   await adb.shell('svc power stayon true');
-  await adb.shell('settings put system accelerometer_rotation 0');
-  await adb.shell('settings put system user_rotation 0');
+  await adb.setRotation(0);
   await adb.shell('input keyevent KEYCODE_WAKEUP');
   await adb.shell('wm dismiss-keyguard').catch(() => {});
   if (process.env.BRULION_E2E_APK) {
@@ -61,7 +60,7 @@ after(async () => {
   const log = await adb.logcat().catch((e) => `logcat failed: ${e.message}`);
   await writeFile(path.join(OUT, 'logcat.txt'), log).catch(() => {});
   await adb.shell('wm size reset').catch(() => {});
-  await adb.shell('settings put system user_rotation 0').catch(() => {});
+  await adb.setRotation(0).catch(() => {});
 });
 
 /** A test that saves logcat and a device screenshot when it fails. */
@@ -317,7 +316,7 @@ e2e('rotation and window size changes keep the page usable', async () => {
   assert.ok(portrait.scrollWidth <= portrait.clientWidth, `portrait overflows: ${JSON.stringify(portrait)}`);
 
   try {
-    await adb.shell('settings put system user_rotation 1');
+    await adb.setRotation(1);
     await app.waitFor(() => window.innerWidth > window.innerHeight, {
       timeoutMs: 20_000,
       message: 'the page to turn to landscape',
@@ -335,7 +334,7 @@ e2e('rotation and window size changes keep the page usable', async () => {
     });
     await app.screenshot('landscape');
   } finally {
-    await adb.shell('settings put system user_rotation 0');
+    await adb.setRotation(0);
   }
   await app.waitFor(() => window.innerWidth < window.innerHeight, { message: 'portrait again' });
 

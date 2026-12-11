@@ -432,7 +432,7 @@ the previous one left:
    Brulion's).
 6. **Reminders**: a block `Zadzwonić do Łucji ⏰ <date> <time>` typed in the journal makes
    `dumpsys alarm` list an alarm of `io.github.januszbit.brulion` (none before).
-7. **Rotation and sizes**: landscape (`user_rotation 1`), then `wm size 720x1600` and `1800x1400`:
+7. **Rotation and sizes**: landscape (`cmd window user-rotation lock 1`), then `wm size 720x1600` and `1800x1400`:
    no horizontal overflow (`scrollWidth <= clientWidth`), the entry visible, a tap still opens a new
    block.
 
