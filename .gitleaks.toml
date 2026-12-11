@@ -1,0 +1,22 @@
+title = "Brulion gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Chrome Web Clipper MV3 public extension key (not a private key)"
+paths = ['''^clipper/manifest\.json$''']
+
+[[allowlists]]
+description = "Synthetic test fixtures (TLS test keys, log redaction oracles, mock tokens/recovery keys, VM dummy credentials)"
+paths = [
+  '''^tests/data/mcp-remote/key[12]\.pem$''',
+  '''^nix/tests/web-vm\.nix$''',
+  '''^rust/crates/.+/tests/.+$''',
+  '''^web/src/.+\.test\.tsx?$''',
+]
+
+[[allowlists]]
+description = "PEM header validation string in mcpremote.rs"
+paths = ['''^rust/crates/brulion-cli-serve/src/mcpremote\.rs$''']
+regexes = ['''-----BEGIN (RSA |EC )?PRIVATE KEY-----''']

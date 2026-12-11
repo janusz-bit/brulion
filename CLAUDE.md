@@ -66,10 +66,13 @@ Read before changing code:
 * `web/` — thin React 19 + TypeScript + Vite frontend implementing Nocny 2 (`web/src/components`,
   `views`, `shell`, `rpc`, `store`, `styles`, `i18n/{en,pl,de}.ts`), shared across Tauri desktop,
   Android WebView, and the browser WASM bundle.
-* `nix/` & `flake.nix` — Nix packages (`.#brulion` / `.#brulion-tauri` via `nix/tauri.nix`,
-  `.#brulion-cli` via `nix/cli-rs.nix`, `.#brulion-android-sign`), NixOS module (`nix/module.nix`:
-  `programs.brulion`, `services.brulion-web`, `services.brulion-mcp`, `services.brulion-acp`),
-  and Nix checks (`nix/tests/{fake-web-build,module-eval,web-vm}.nix`).
+* `nix/` & `flake.nix` — `flake-parts` + `import-tree ./nix/modules` flake: skeleton
+  (`nix/modules/default.nix`), pure NixOS option declarations (`nix/modules/options.nix`) and
+  implementations (`nix/modules/impl/{desktop,web,mcp,acp}.nix`: `programs.brulion`,
+  `services.brulion-web`, `services.brulion-mcp`, `services.brulion-acp`), packages
+  (`nix/packages/`: `.#brulion` / `.#brulion-tauri`, `.#brulion-cli`, `.#brulion-android-sign`),
+  pre-commit hooks (`gitleaks`, `nixfmt`, `statix`, `deadnix` via `git-hooks-nix`), and Nix checks
+  (`nix/tests/{fake-web-build,module-eval,web-vm}.nix`).
 * `scripts/` — build, packaging, and check helpers (`wasm-web-pack.sh`, `tauri-android-build.sh`,
   `web-test.sh`, `rust-setup.sh`, `rust-bridge-check.py`, `sync-versions.py`,
   `update-nix-npm-hash.sh`, `release.sh`, `clipper-pack.sh`, `fdroid-repo.sh`).
@@ -104,9 +107,10 @@ Read before changing code:
 ## Commands & verification
 
 * **Dev shell**: `nix develop` provides the pinned Rust toolchain (Linux, Android, Windows, and
-  `wasm32-unknown-unknown` targets), `cargo-deny`, `nodejs_22`, `nixfmt`, `pkg-config`, and Linux
-  Tauri/WebKitGTK libraries. Outside Nix, `scripts/rust-setup.sh [targets…]` installs the pinned
-  Rust toolchain via `rustup`.
+  `wasm32-unknown-unknown` targets), `cargo-deny`, `nodejs_22`, `pkg-config`, Linux
+  Tauri/WebKitGTK libraries, and pre-commit hooks (`gitleaks`, `nixfmt`, `statix`, `deadnix` via
+  `git-hooks-nix`). Outside Nix, `scripts/rust-setup.sh [targets…]` installs the pinned Rust
+  toolchain via `rustup`.
 * **Rust workspace (`rust/`)**:
   * `cargo metadata --format-version 1 --locked > /dev/null` (check `rust/Cargo.lock`; drop
     `--locked` to update it without compiling)
@@ -121,7 +125,7 @@ Read before changing code:
   * `npm --prefix web run check` (`tsc --noEmit` + `oxlint --deny-warnings src` + `vitest run`)
   * `npm --prefix web run build` (production Vite bundle into `web/dist/`)
   * `npm --prefix web run dev` (local Vite dev server on port 1420)
-  * Whenever `web/package-lock.json` changes, refresh `nix/tauri-npm-deps.nix` with
+  * Whenever `web/package-lock.json` changes, refresh `nix/packages/tauri-npm-deps.nix` with
     `scripts/update-nix-npm-hash.sh`.
 * **Tauri v2 desktop & Android (`src-tauri/`)**:
   * `(cd src-tauri && cargo fmt --all --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked --workspace)`
@@ -137,7 +141,8 @@ Read before changing code:
   * Headless Chromium E2E (Desktop + Mobile): `scripts/web-test.sh` (add `--install` on first run;
     `--clipper` and `--publish` test the Web Clipper and encrypted publishing against `brulion-cli`).
 * **Nix (`flake.nix`, `nix/`)**:
-  * Format check: `nix fmt` / `find . -name '*.nix' -print0 | xargs -0 nixfmt --check`
+  * Lint / hooks: `nix fmt` / `nix build -L --no-link .#checks.x86_64-linux.pre-commit` (`nixfmt`,
+    `statix`, `deadnix`, `gitleaks`)
   * Flake evaluation: `nix flake check -L --no-build`
   * Packages: `nix build .#brulion` (Tauri v2 desktop app), `nix build .#brulion-cli` (CLI)
   * Module check: `nix build -L .#checks.x86_64-linux.nixos-module`
@@ -163,7 +168,8 @@ a full x86_64 workstation) run compilations and test suites.
   deployment.
 * `web-e2e.yml` — headless Chromium Playwright E2E suite (Desktop + Mobile) against the built
   Rust+WASM bundle.
-* `nix-rust.yml` — `nixfmt`, `nix flake check --no-build`, `.#brulion-cli`, `.#brulion`, and
+* `nix-rust.yml` — `pre-commit` (`nixfmt`, `statix`, `deadnix`, `gitleaks`),
+  `nix flake check --no-build`, `.#brulion-cli`, `.#brulion`, and
   `.#checks.x86_64-linux.nixos-module`.
 * `tauri-desktop.yml`, `tauri-android.yml`, `tauri-release.yml`, `fdroid.yml` — multi-platform
   desktop packages (Linux `.AppImage`/`.deb`/`.rpm`, Windows NSIS/MSI/ZIP, macOS `.dmg`), Android

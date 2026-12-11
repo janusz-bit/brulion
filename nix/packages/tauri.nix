@@ -9,7 +9,7 @@
   stdenv,
   callPackage,
   makeRustPlatform,
-  # The Rust pinned by rust/rust-toolchain.toml through rust-overlay (flake.nix rustToolchain).
+  # The Rust pinned by rust/rust-toolchain.toml through rust-overlay (nix/packages/default.nix).
   rustToolchain,
   cargo-tauri,
   nodejs_22,
@@ -44,63 +44,63 @@ let
   # Same Node.js major version as CI (.github/workflows/tauri*.yml).
   npmHooks' = npmHooks.override { nodejs = nodejs_22; };
 
-  webUnitTests = fs.fileFilter (f: lib.hasInfix ".test." f.name) ../web/src;
+  webUnitTests = fs.fileFilter (f: lib.hasInfix ".test." f.name) ../../web/src;
 
-  webSources = fs.difference ../web (
+  webSources = fs.difference ../../web (
     fs.unions (
       [ webUnitTests ]
       ++ map fs.maybeMissing [
-        ../web/node_modules
-        ../web/dist
-        ../web/src/wasm
+        ../../web/node_modules
+        ../../web/dist
+        ../../web/src/wasm
       ]
     )
   );
 
-  tauriSources = fs.difference ../src-tauri (
+  tauriSources = fs.difference ../../src-tauri (
     fs.unions (
       map fs.maybeMissing [
-        ../src-tauri/target
-        ../src-tauri/gen
-        ../src-tauri/plugins/brulion-android/android/.tauri
-        ../src-tauri/plugins/brulion-android/android/build
+        ../../src-tauri/target
+        ../../src-tauri/gen
+        ../../src-tauri/plugins/brulion-android/android/.tauri
+        ../../src-tauri/plugins/brulion-android/android/build
       ]
     )
   );
 in
 rustPlatform.buildRustPackage (finalAttrs: {
   pname = "brulion-tauri";
-  version = (lib.importJSON ../src-tauri/tauri.conf.json).version;
+  inherit (lib.importJSON ../../src-tauri/tauri.conf.json) version;
 
   src = fs.toSource {
-    root = ../.;
+    root = ../../.;
     fileset = fs.unions [
       webSources
       # UI fonts imported via @brulion-fonts in web/vite.config.ts.
-      ../assets/fonts/ui
+      ../../assets/fonts/ui
       tauriSources
       # Pure-Rust workspace crates (brulion-app-shell, brulion-host, brulion-vault, ...),
       # without atrament-rs. Includes rust/crates/brulion-extensions/builtin/.
       (import ./rust-sources.nix { inherit lib; })
       # Extension reference embedded by brulion-extensions (include_str!).
-      ../docs/EXTENSIONS.md
+      ../../docs/EXTENSIONS.md
       # Offline documentation notebooks embedded by brulion-app-shell (build.rs).
-      ../docs/guide
+      ../../docs/guide
       # IPC contract checked by src-tauri's and brulion-android's unit tests (include_str!).
-      ../docs/TAURI.md
+      ../../docs/TAURI.md
     ];
   };
 
   cargoRoot = "src-tauri";
   buildAndTestSubdir = finalAttrs.cargoRoot;
   # Vendored from src-tauri/Cargo.lock; no fixed-output Cargo hash to maintain.
-  cargoLock.lockFile = ../src-tauri/Cargo.lock;
+  cargoLock.lockFile = ../../src-tauri/Cargo.lock;
 
   npmRoot = "web";
   inherit npmDeps;
 
   # Normalize web/package.json and web/package-lock.json root versions to "0.0.0" before
-  # npmConfigHook validates the lockfile against nix/tauri-npm-deps.nix and runs `npm ci`,
+  # npmConfigHook validates the lockfile against nix/packages/tauri-npm-deps.nix and runs `npm ci`,
   # so release version bumps do not require updating the npm hash.
   postPatch = ''
     jq '.version = "0.0.0"' web/package.json > web/package.json.tmp

@@ -1,4 +1,4 @@
-# checks.<system>.nixos-module: nix/module.nix in a minimal NixOS system.
+# checks.<system>.nixos-module: nixosModules.default in a minimal NixOS system.
 # * The system with programs.brulion (+ autostart) and services.brulion-web (+ Nextcloud proxy)
 #   evaluates: its toplevel drvPath is computed, the system itself is not built.
 # * The generated nginx.conf (checked by gixy while it is built) and the autostart entry
@@ -29,6 +29,8 @@ let
     extra:
     nixpkgs.lib.nixosSystem {
       modules = [
+        module
+        # Duplicate import must be deduplicated cleanly via module keys.
         module
         {
           nixpkgs.hostPlatform = system;

@@ -9,6 +9,7 @@ compile_commands.json
 /result
 /result-*
 /.direnv/
+/.pre-commit-config.yaml
 *.keystore
 *.jks
 keystore.properties

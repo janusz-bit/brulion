@@ -31,37 +31,39 @@ pkgs.testers.runNixOSTest {
         autostart = true;
       };
 
-      # Uses the pure-Rust brulion-cli package installed by programs.brulion.cliPackage.
-      services.brulion-mcp = {
-        enable = true;
-        package = config.programs.brulion.cliPackage;
-        vault = "/var/lib/notatki";
-        publicUrl = "http://localhost:8780";
-        readOnly = false;
-      };
+      services = {
+        # Uses the pure-Rust brulion-cli package installed by programs.brulion.cliPackage.
+        brulion-mcp = {
+          enable = true;
+          package = config.programs.brulion.cliPackage;
+          vault = "/var/lib/notatki";
+          publicUrl = "http://localhost:8780";
+          readOnly = false;
+        };
 
-      services.brulion-web = {
-        enable = true;
-        package = fakeWebBuild;
-        basePath = "/notatki/";
-        # The fake "Nextcloud" below, installed under /nc like `https://example.com/nc`.
-        nextcloudUrl = "http://127.0.0.1:8081/nc";
-        openFirewall = true;
-      };
+        brulion-web = {
+          enable = true;
+          package = fakeWebBuild;
+          basePath = "/notatki/";
+          # The fake "Nextcloud" below, installed under /nc like `https://example.com/nc`.
+          nextcloudUrl = "http://127.0.0.1:8081/nc";
+          openFirewall = true;
+        };
 
-      # Echoes what the proxy forwarded, and sets a cookie that must not reach the browser.
-      services.nginx.virtualHosts.fake-nextcloud = {
-        listen = [
-          {
-            addr = "127.0.0.1";
-            port = 8081;
-          }
-        ];
-        locations."/nc/remote.php/dav/".extraConfig = ''
-          client_max_body_size 100m;
-          add_header Set-Cookie "oc_session=secret; Path=/";
-          return 207 "method=$request_method uri=$request_uri host=$http_host cookie=[$http_cookie] auth=$http_authorization\n";
-        '';
+        # Echoes what the proxy forwarded, and sets a cookie that must not reach the browser.
+        nginx.virtualHosts.fake-nextcloud = {
+          listen = [
+            {
+              addr = "127.0.0.1";
+              port = 8081;
+            }
+          ];
+          locations."/nc/remote.php/dav/".extraConfig = ''
+            client_max_body_size 100m;
+            add_header Set-Cookie "oc_session=secret; Path=/";
+            return 207 "method=$request_method uri=$request_uri host=$http_host cookie=[$http_cookie] auth=$http_authorization\n";
+          '';
+        };
       };
     };
 

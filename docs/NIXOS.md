@@ -4,14 +4,14 @@ The repository is a Nix flake. It provides:
 
 | Output | What it is |
 |---|---|
-| `packages.<system>.brulion` (= `default`, alias `brulion-tauri`) | the Tauri v2 desktop app (React 19 + Vite frontend over the pure-Rust `brulion-app-shell`, zero Qt): `bin/brulion`, `.desktop` entry, hicolor icons (`nix/tauri.nix`) |
-| `packages.<system>.brulion-cli` (alias `brulion-cli-rs`) | standalone pure-Rust command line (`nix/cli-rs.nix`, zero Qt): `bin/brulion-cli`, compatibility symlink `bin/brulion-cli-rs`, agent skill (`SKILL.md`), and Web Clipper native messaging host manifests |
-| `packages.<system>.brulion-android-sign` | runtime Android APK/AAB signing helper (`nix/android/sign.nix`) for builds from `scripts/tauri-android-build.sh` |
+| `packages.<system>.brulion` (= `default`, alias `brulion-tauri`) | the Tauri v2 desktop app (React 19 + Vite frontend over the pure-Rust `brulion-app-shell`, zero Qt): `bin/brulion`, `.desktop` entry, hicolor icons (`nix/packages/tauri.nix`) |
+| `packages.<system>.brulion-cli` (alias `brulion-cli-rs`) | standalone pure-Rust command line (`nix/packages/cli-rs.nix`, zero Qt): `bin/brulion-cli`, compatibility symlink `bin/brulion-cli-rs`, agent skill (`SKILL.md`), and Web Clipper native messaging host manifests |
+| `packages.<system>.brulion-android-sign` | runtime Android APK/AAB signing helper (`nix/packages/android-sign.nix`) for builds from `scripts/tauri-android-build.sh` |
 | `packages.<system>.rust-toolchain` | pinned Rust toolchain from `rust/rust-toolchain.toml` (via `rust-overlay`) with Linux, Android, Windows, and `wasm32-unknown-unknown` targets |
-| `nixosModules.default` (alias `nixosModules.brulion`) | NixOS module: `programs.brulion` (the desktop app, `brulion-cli`, Web Clipper manifests, autostart in the tray), `services.brulion-web` (the Rust+WASM browser edition through nginx), `services.brulion-mcp` (the remote MCP server for claude.ai and ChatGPT), and `services.brulion-acp` (AI agents of this machine for the app on a phone) |
+| `nixosModules.default` (alias `nixosModules.brulion`) | NixOS module (`modules.nixos.{options,desktop,web,mcp,acp}`): `programs.brulion` (the desktop app, `brulion-cli`, Web Clipper manifests, autostart in the tray), `services.brulion-web` (the Rust+WASM browser edition through nginx), `services.brulion-mcp` (the remote MCP server for claude.ai and ChatGPT), and `services.brulion-acp` (AI agents of this machine for the app on a phone) |
 | `overlays.default` | adds `pkgs.brulion`, `pkgs.brulion-tauri`, `pkgs.brulion-cli`, and `pkgs.brulion-cli-rs` (built with the nixpkgs of whoever uses the overlay) |
-| `devShells.<system>.default` | developer environment (pinned Rust toolchain with all targets, `cargo-deny`, `nodejs_22`, `nixfmt`, `pkg-config`, and Linux Tauri/WebKitGTK/GTK3 libraries from `nix/tauri.nix`) |
-| `checks.<system>.*` | `brulion` (Tauri v2 desktop package + Rust workspace tests + `.desktop` validation), `brulion-cli` (CLI package + end-to-end `installCheckPhase`), `nixos-module` (module evaluation + nginx/systemd/autostart checks), `nixfmt`, and `web-vm` (x86_64-linux NixOS VM test) |
+| `devShells.<system>.default` | developer environment (pinned Rust toolchain with all targets, `cargo-deny`, `nodejs_22`, `pkg-config`, Linux Tauri/WebKitGTK/GTK3 libraries from `nix/packages/tauri.nix`, and `git-hooks-nix` pre-commit hooks: `gitleaks`, `nixfmt`, `statix`, `deadnix`) |
+| `checks.<system>.*` | `brulion` (Tauri v2 desktop package + Rust workspace tests + `.desktop` validation), `brulion-cli` (CLI package + end-to-end `installCheckPhase`), `nixos-module` (module evaluation + nginx/systemd/autostart checks), `pre-commit` (`gitleaks`, `nixfmt`, `statix`, `deadnix`), and `web-vm` (x86_64-linux NixOS VM test) |
 | `formatter.<system>` | `nix fmt` (`nixfmt-tree` for all `.nix` files) |
 
 Systems: `x86_64-linux` and `aarch64-linux` (e.g. Raspberry Pi). `nixpkgs` is pinned in
@@ -73,8 +73,8 @@ Updating to the latest version from GitHub: `nix flake update brulion` in `/etc/
 | Option | Default | Description |
 |---|---|---|
 | `enable` | `false` | installs the Brulion desktop app (`package`) and pure-Rust `brulion-cli` (`cliPackage`) in `environment.systemPackages` |
-| `package` | `brulion.packages.<system>.default` | the Tauri v2 desktop package (`nix/tauri.nix`), e.g. `pkgs.brulion` from the overlay or your own build |
-| `cliPackage` | `brulion.packages.<system>.brulion-cli` | standalone pure-Rust `brulion-cli` package (`nix/cli-rs.nix`), installed alongside the desktop app and used for the Web Clipper's native messaging host manifests |
+| `package` | `brulion.packages.<system>.default` | the Tauri v2 desktop package (`nix/packages/tauri.nix`), e.g. `pkgs.brulion` from the overlay or your own build |
+| `cliPackage` | `brulion.packages.<system>.brulion-cli` | standalone pure-Rust `brulion-cli` package (`nix/packages/cli-rs.nix`), installed alongside the desktop app and used for the Web Clipper's native messaging host manifests |
 | `autostart` | `false` | an entry `/etc/xdg/autostart/io.github.januszbit.brulion.desktop` that runs `brulion --hidden` at login: the app starts hidden in the system tray |
 | `webClipper` | `true` | connects Chromium, Chrome, Edge, Brave and `programs.firefox` to the Web Clipper extension using the native messaging host manifests from `cliPackage` ([below](#web-clipper-browser-extension)) |
 
@@ -109,7 +109,7 @@ nix run github:janusz-bit/brulion
   GNOME: Tweaks → Startup Applications) — this creates an entry with `Hidden=true` in
   `~/.config/autostart/`.
 * On Linux, the Tauri v2 tray backend loads `libayatana-appindicator3.so.1` at run time;
-  `nix/tauri.nix` wraps `bin/brulion` with `wrapGAppsHook3` and adds `libayatana-appindicator` to
+  `nix/packages/tauri.nix` wraps `bin/brulion` with `wrapGAppsHook3` and adds `libayatana-appindicator` to
   `LD_LIBRARY_PATH` (and `xdg-utils` to `PATH`). If no tray backend is available on the desktop,
   Brulion starts with its window visible and exits cleanly on close.
 * KDE Plasma, XFCE, Cinnamon, Budgie, waybar/swaybar: the tray works out of the box. **GNOME** has
@@ -145,7 +145,7 @@ For scripting and `brulion://` automation addresses without opening the GUI, use
 The Brulion Web Clipper ([CLIPPER.md](CLIPPER.md)) saves web pages into the notebook through
 `brulion-cli`, which the browser starts as a native messaging host. With `programs.brulion.enable`
 and `programs.brulion.webClipper = true` (the default), the module installs the native messaging
-host manifests from `programs.brulion.cliPackage` (`nix/cli-rs.nix`):
+host manifests from `programs.brulion.cliPackage` (`nix/packages/cli-rs.nix`):
 
 * Chromium-family browsers: `${cliPackage}/share/brulion/native-messaging-hosts/io.github.januszbit.brulion.json`
   linked into `/etc/chromium/native-messaging-hosts`, `/etc/opt/chrome/native-messaging-hosts`,
@@ -186,7 +186,7 @@ it reads and changes notes with the same pure-Rust crates as the desktop app, an
 offers the commands as MCP tools. It is installed automatically alongside the desktop app by
 `programs.brulion.enable` (via `programs.brulion.cliPackage`), or standalone on a headless machine
 (e.g. a server or Raspberry Pi with an agent) via **`packages.<system>.brulion-cli`** (alias
-`brulion-cli-rs`, built from `nix/cli-rs.nix` with zero Qt or GUI dependencies):
+`brulion-cli-rs`, built from `nix/packages/cli-rs.nix` with zero Qt or GUI dependencies):
 
 ```nix
 environment.systemPackages = [ brulion.packages.${pkgs.stdenv.hostPlatform.system}.brulion-cli ];
@@ -460,7 +460,7 @@ The browser bundle is packaged outside Nix by `scripts/wasm-web-pack.sh` and att
 GitHub release by `.github/workflows/tauri-release.yml`. There are two ways to supply it:
 
 1. **A release from GitHub** (recommended): every release includes
-   `brulion-web-wasm-<version>.zip`. The module fetches and unpacks it via `nix/web-release.nix`:
+   `brulion-web-wasm-<version>.zip`. The module fetches and unpacks it via `nix/packages/web-release.nix`:
 
    ```nix
    services.brulion-web.release = {
@@ -517,7 +517,7 @@ Browsers allow persistent IndexedDB storage, notifications, and PWA installation
 | `basePath` | `"/"` | the app's URL path, e.g. `"/notatki/"` (starts and ends with `/`); for a non-root path build with `BRULION_BASE="./"` or `BRULION_BASE="<basePath>"` in `scripts/wasm-web-pack.sh`; `/notatki` redirects `301` to `/notatki/` |
 | `nextcloudUrl` | `null` | address of the Nextcloud to which nginx forwards WebDAV (below) |
 | `maxUploadSize` | `"512M"` | the largest file uploaded through the WebDAV proxy |
-| `precompress` | `true` | `.gz`/`.br` files next to the originals, computed once at build time (`nix/web-site.nix`, store packages only) |
+| `precompress` | `true` | `.gz`/`.br` files next to the originals, computed once at build time (`nix/packages/web-site.nix`, store packages only) |
 | `brotli` | `true` | also serves brotli (`pkgs.nginxModules.brotli`, about 30% smaller than gzip for `wasm/brulion_wasm_bg.wasm`) |
 | `contentSecurityPolicy` | `null` | the `Content-Security-Policy` header; test in the browser console before turning it on (`wasm/brulion_wasm_bg.wasm` needs `'wasm-unsafe-eval'` in `script-src`) |
 | `frameAncestors` | `"'self'"` | who may show the app inside a frame: a `Content-Security-Policy: frame-ancestors …` header of its own (and `X-Frame-Options: SAMEORIGIN` for the default), preventing clickjacking; name another origin for a site of your own that embeds Brulion (`"'self' https://cloud.example.com"`), `null` sends neither header |
@@ -567,14 +567,14 @@ npm --prefix web run tauri -- dev             # run Tauri desktop shell against 
 ```
 
 Whenever dependencies in `web/package-lock.json` change, refresh the normalized npm dependency
-hash in `nix/tauri-npm-deps.nix` and commit both files together:
+hash in `nix/packages/tauri-npm-deps.nix` and commit both files together:
 
 ```sh
 scripts/update-nix-npm-hash.sh
 ```
 
-Routine release version bumps do not require updating `nix/tauri-npm-deps.nix` because both
-`nix/tauri-npm-deps.nix` and `nix/tauri.nix` normalize the root version fields in
+Routine release version bumps do not require updating `nix/packages/tauri-npm-deps.nix` because both
+`nix/packages/tauri-npm-deps.nix` and `nix/packages/tauri.nix` normalize the root version fields in
 `web/package-lock.json` to `"0.0.0"` before hashing. Details and rules: `CLAUDE.md`,
 [ARCHITECTURE.md](ARCHITECTURE.md), [TAURI.md](TAURI.md), [WASM.md](WASM.md).
 
@@ -595,10 +595,10 @@ What `nix flake check` checks (also verified in CI by `.github/workflows/nix-rus
 
 | Check | What it does |
 |---|---|
-| `brulion` | builds the Tauri v2 desktop app (`nix/tauri.nix`), runs `cargo test --workspace` (including IPC checks against `docs/TAURI.md`), and runs `desktop-file-validate` on the installed `.desktop` file |
-| `brulion-cli` | builds the pure-Rust CLI (`nix/cli-rs.nix`) and runs `installCheckPhase`: `brulion-cli` / `brulion-cli-rs` version, `init`, natural-date `capture`, `info`, `help`, agent `SKILL.md`, and Firefox/Chromium Web Clipper native messaging manifests |
+| `brulion` | builds the Tauri v2 desktop app (`nix/packages/tauri.nix`), runs `cargo test --workspace` (including IPC checks against `docs/TAURI.md`), and runs `desktop-file-validate` on the installed `.desktop` file |
+| `brulion-cli` | builds the pure-Rust CLI (`nix/packages/cli-rs.nix`) and runs `installCheckPhase`: `brulion-cli` / `brulion-cli-rs` version, `init`, natural-date `capture`, `info`, `help`, agent `SKILL.md`, and Firefox/Chromium Web Clipper native messaging manifests |
 | `nixos-module` | evaluates minimal NixOS configurations with `programs.brulion` (+ autostart & Web Clipper), `services.brulion-web` (+ Nextcloud proxy, `basePath`, `release`, `frameAncestors`, missing-package assertion), `services.brulion-mcp`, and `services.brulion-acp`; validates `nginx.conf` (`gixy`), the autostart entry (`desktop-file-validate`), systemd units, and admin wrappers |
-| `nixfmt` | verifies all `.nix` files are formatted (`nix fmt`) |
+| `pre-commit` | runs `git-hooks-nix` hooks: `nixfmt`, `statix`, `deadnix`, and `gitleaks` |
 | `web-vm` (x86_64 only, needs KVM) | boots a NixOS VM testing `services.brulion-web` (MIME types, gzip/brotli precompression, cache headers & ETag, `basePath` redirect, Nextcloud WebDAV proxy with Polish paths, cookie stripping, and large `PUT`), `programs.brulion` (`brulion`, `brulion-cli`, desktop/autostart files), and `services.brulion-mcp` (hardened systemd service, password, OAuth sign-in, write tool call, revoke) |
 
 **Constrained dev machines (e.g. Raspberry Pi 4, 3.7 GB RAM) must not run heavy local builds** —
@@ -609,15 +609,18 @@ stick to lightweight checks locally (`nix fmt`, `nix flake check --no-build`) an
 
 | Path | Contents |
 |---|---|
-| `flake.nix`, `flake.lock` | flake outputs, pinned `nixpkgs` and `rust-overlay` |
-| `nix/tauri.nix` | Tauri v2 desktop app (`packages.<system>.brulion`, `default`, `brulion-tauri`; reads version from `src-tauri/tauri.conf.json`) |
-| `nix/tauri-npm-deps.nix` | fixed-output npm dependency cache for `web/package-lock.json` (updated with `scripts/update-nix-npm-hash.sh`) |
-| `nix/cli-rs.nix` | standalone pure-Rust `brulion-cli` (`packages.<system>.brulion-cli`, `brulion-cli-rs`; reads version from `rust/Cargo.toml`) |
-| `nix/rust-sources.nix` | filters `rust/` without the superseded `atrament-*` workspace |
-| `nix/android/sign.nix` | `packages.<system>.brulion-android-sign`: runtime APK/AAB signing helper (keystores never enter the Nix store) |
-| `nix/module.nix` | NixOS module (`programs.brulion`, `services.brulion-web`, `services.brulion-mcp`, `services.brulion-acp`) |
-| `nix/web-release.nix` | fetches `brulion-web-wasm-<version>.zip` from a GitHub release |
-| `nix/web-site.nix` | copies a Rust+WASM browser build with precompressed `.gz`/`.br` files |
+| `flake.nix`, `flake.lock` | `flake-parts` + `import-tree ./nix/modules` entrypoint; pinned `nixpkgs`, `flake-parts`, `import-tree`, `git-hooks-nix`, and `rust-overlay` |
+| `nix/modules/default.nix` | flake skeleton: systems, `overlays.default`, `nixosModules.{default,brulion}`, per-system `packages`, `apps`, `formatter`, `pre-commit`, `devShells.default`, and `checks` |
+| `nix/modules/options.nix` | pure NixOS option declarations (`flake.modules.nixos.options`: `programs.brulion`, `services.brulion-{web,mcp,acp}`) — zero implementation logic |
+| `nix/modules/impl/` | pure NixOS implementations (`desktop.nix`, `web.nix`, `mcp.nix`, `acp.nix` — zero `options =` declarations) |
+| `nix/packages/default.nix` | repository package set (`local`, `brulion-android-sign`, `rust-toolchain`) and `rustToolchain` helper |
+| `nix/packages/tauri.nix` | Tauri v2 desktop app (`packages.<system>.brulion`, `default`, `brulion-tauri`; reads version from `src-tauri/tauri.conf.json`) |
+| `nix/packages/tauri-npm-deps.nix` | fixed-output npm dependency cache for `web/package-lock.json` (updated with `scripts/update-nix-npm-hash.sh`) |
+| `nix/packages/cli-rs.nix` | standalone pure-Rust `brulion-cli` (`packages.<system>.brulion-cli`, `brulion-cli-rs`; reads version from `rust/Cargo.toml`) |
+| `nix/packages/rust-sources.nix` | filters `rust/` without the superseded `atrament-*` workspace |
+| `nix/packages/android-sign.nix` | `packages.<system>.brulion-android-sign`: runtime APK/AAB signing helper (keystores never enter the Nix store) |
+| `nix/packages/web-release.nix` | fetches `brulion-web-wasm-<version>.zip` from a GitHub release |
+| `nix/packages/web-site.nix` | copies a Rust+WASM browser build with precompressed `.gz`/`.br` files |
 | `nix/tests/` | `module-eval.nix`, `web-vm.nix`, `fake-web-build.nix` (stand-in Rust+WASM site for tests), `mcp-flow.py` |
 | `packaging/` | `io.github.januszbit.brulion.desktop`, `.metainfo.xml`, 256 px PNG icon, `agent/brulion/SKILL.md` (guide for AI agents) |
 
@@ -641,11 +644,11 @@ nix shell nixpkgs#desktop-file-utils nixpkgs#appstream -c sh -c '
 ## Troubleshooting
 
 * **No icon in the tray** — see "Tray, autostart, notifications" (GNOME needs the AppIndicator
-  extension; `nix/tauri.nix` automatically wraps `libayatana-appindicator` in `LD_LIBRARY_PATH`).
+  extension; `nix/packages/tauri.nix` automatically wraps `libayatana-appindicator` in `LD_LIBRARY_PATH`).
 * **Run `brulion`, not `bin/.brulion-wrapped`** — `wrapGAppsHook3` sets the GTK3, WebKitGTK,
   GSettings schema, `libayatana-appindicator`, and `xdg-utils` environment paths.
 * **Build fails with `brulion-web-npm-deps` hash mismatch** — `web/package-lock.json` dependencies
-  changed without updating `nix/tauri-npm-deps.nix`; run `scripts/update-nix-npm-hash.sh` and commit
+  changed without updating `nix/packages/tauri-npm-deps.nix`; run `scripts/update-nix-npm-hash.sh` and commit
   both files together.
 * **Browser version: `hash mismatch` with `release`** — a new version has a new
   `brulion-web-wasm-<version>.zip`: enter the hash from the message (`got: sha256-…`).
