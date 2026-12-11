@@ -46,3 +46,4 @@ __pycache__/
 .impeccable/
 /tests/desktop/artifacts/
 /e2e-artifacts/
+/.claude/settings.local.json

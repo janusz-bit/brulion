@@ -454,7 +454,8 @@ Each file starts the app with a new profile and notebook and stops it at its end
   file from the first moment; lines typed into the window (`Zażółć gęślą jaźń 🙂`, quotes, both
   cases of every Polish letter) are in that file; Tab makes a block a child and an opened block
   is edited in place; after a restart there is no setup again and notes, language and theme are
-  as they were left.
+  as they were left; started with `--size 412x915` the window has a phone's size and the app its
+  phone layout.
 - `notebook-files.test.mjs` — a note written by another program shows up in the page tree, opens,
   and follows the file when it changes under the open page; an edit in the app changes that very
   file and nothing else in it; quick capture lands in today's journal while another page is
@@ -470,6 +471,12 @@ Each file starts the app with a new profile and notebook and stops it at its end
   running app by itself, clicks, types and presses keys into a note, turns the app's errors into
   its exit codes (3, 5, 7), refuses to touch anything with `--read-only`, and says
   `app_not_running` once the app is gone.
+
+- `app-control.test.mjs` (Linux, macOS; needs `brulion-cli`) — `scripts/app-control.sh`, the
+  script agents start the app aside with ("Driving the app as an agent" below): an instance comes
+  up at a phone's size with the setup done, a second one of the same name is refused, a note
+  written into its notebook opens in the app, the window's picture has that size, and `down`
+  leaves nothing behind.
 
 A failed test leaves the window's picture (Linux), the app's `state` and its output in the
 artifacts folder.
@@ -507,6 +514,28 @@ On Linux `scripts/desktop-test.sh` gives the app a display nobody sees (Xvfb) an
 its own (`dbus-run-session`), both part of `nix develop`: the app never opens on your screen, never
 meets a Brulion you are running and never shows you a notification. `tests/desktop/lib/app.mjs`
 refuses to start the app on Linux outside that script.
+
+### Driving the app as an agent
+
+`scripts/app-control.sh` starts the same app aside for an agent (or a person) to look at: its own
+profile and notebook in the user's runtime folder (without one, as on macOS, in a folder of the
+user's in `/tmp`: a socket's path has to be short), on Linux its own Xvfb display and session
+bus, the remote control on, the first-run setup done.
+
+```bash
+scripts/app-control.sh up                              # or: up --name phone --size 412x915
+scripts/app-control.sh cli app find "Dodaj blok"       # brulion-cli with the instance's environment
+scripts/app-control.sh cli app click --object-name outliner-append-trigger
+scripts/app-control.sh cli app type "Notatka od agenta" && scripts/app-control.sh cli app key Return
+scripts/app-control.sh shot journal.png                # the window's own picture
+scripts/app-control.sh down
+```
+
+`--size <width>x<height>` is also an option of the app itself (`brulion --size 412x915`: the main
+window's size for that run, never below its minimum of 360×480), so a desktop shows the phone's
+layout. Instances are per checkout and name, so agents in different worktrees do not meet.
+`.claude/skills/app-control/SKILL.md` is the agents' recipe (finding items, waiting instead of
+sleeping, notes for the picture, before/after screenshots for a pull request).
 
 ### In CI
 
