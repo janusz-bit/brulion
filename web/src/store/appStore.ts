@@ -1027,6 +1027,13 @@ const MAX_VISIBLE_TOASTS = 3;
 const toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const recentToastSignatures = new Map<string, number>();
 
+/**
+ * The last `navigate` event of the shell: how many there were, and where the last one led.
+ * `runCommand` reads it to tell whether the shell's event has already taken the view where the
+ * command's answer says to go.
+ */
+let lastNavigateEvent = { count: 0, target: '' };
+
 function toastDedupKey(toast: Pick<ToastItem, 'message' | 'tone' | 'actionLabel'>): string {
   return `${toast.tone ?? 'neutral'}\u0000${toast.actionLabel ?? ''}\u0000${toast.message}`;
 }
@@ -1913,6 +1920,10 @@ export const useAppStore = create<AppState>((set, get) => ({
             break;
           }
           case 'navigate': {
+            lastNavigateEvent = {
+              count: lastNavigateEvent.count + 1,
+              target: JSON.stringify(event.target),
+            };
             void get().navigate(event.target);
             break;
           }
@@ -3345,16 +3356,28 @@ export const useAppStore = create<AppState>((set, get) => ({
       get().setNotificationsOpen(true);
       return;
     }
+    // A command that leads somewhere is told twice by the shell: in a `navigate` event (for
+    // whoever ran it — an extension, an automation, the remote control) and in its answer.
+    // One navigation is enough: the event's, when it came while the command ran; else the
+    // answer's — and at once, before anything else is asked of the shell. Done after the list
+    // of commands was read anew, it came late and threw the view back from where the user had
+    // gone meanwhile.
+    const eventsBefore = lastNavigateEvent.count;
     const res = await client.call('commands.run', { commandId, argument });
+    if (res.navigate) {
+      const toldByEvent =
+        lastNavigateEvent.count !== eventsBefore &&
+        lastNavigateEvent.target === JSON.stringify(res.navigate);
+      if (!toldByEvent) {
+        await get().navigate(res.navigate);
+      }
+    }
     const cmdList = await client.call('commands.list', {});
     set({
       commands: cmdList.commands,
       recentCommandIds: cmdList.recentIds,
       paletteOpen: false,
     });
-    if (res.navigate) {
-      await get().navigate(res.navigate);
-    }
   },
 
   triggerSync: async () => {
