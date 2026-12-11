@@ -42,7 +42,7 @@ Jeśli z folderu notatnika nagle znikną wszystkie wcześniej synchronizowane no
 Pod kontem Nextcloud karta **Szyfrowanie end-to-end** sprawia, że serwer nie odczyta notatnika: nazwy i pliki są szyfrowane na tym urządzeniu, zanim zostaną wysłane, więc na serwerze leżą tylko zaszyfrowane nazwy i treści — nie odczyta ich nawet właściciel serwera. Na Twoich urządzeniach notatki zostają zwykłymi plikami Markdown.
 
 1. Najpierw zapisz konto. W karcie zostaw proponowany folder (np. `Notatki (zaszyfrowany)`) albo podaj inny **nowy, pusty** folder, wpisz **hasło** notatnika (co najmniej 12 znaków; najlepiej długie zdanie) i wybierz **Szyfruj na serwerze**.
-2. Brulion raz pokaże **klucz odzyskiwania** — 52 litery i cyfry. Zapisz go albo wydrukuj: otwiera notatnik, gdy zapomnisz hasła.
+2. Brulion raz pokaże **klucz odzyskiwania** — 52 litery i cyfry. Zapisz go albo wydrukuj: otwiera notatnik, gdy zapomnisz hasła. **Kopiuj** wkłada go do schowka oznaczony jako poufny, tak jak aplikacja robi z innymi swoimi kluczami, tokenami i kodami parowania: menedżery schowka, które to respektują (Klipper w KDE i inne, historia schowka Windows), nie zachowują go, a Android nie pokazuje jego podglądu — mimo to w schowku nie jest zaszyfrowany.
 3. Na innym urządzeniu ustaw to samo konto z tym samym folderem, wpisz w karcie hasło (albo klucz odzyskiwania) i wybierz **Otwórz zaszyfrowany notatnik**. Urządzenie bez niego pokazuje „Folder na serwerze jest zaszyfrowany” i niczego nie synchronizuje.
 
 - Wszystko działa jak wcześniej: scalanie, konflikty, przenoszenie folderów, duże załączniki.

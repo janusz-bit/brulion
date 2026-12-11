@@ -49,6 +49,7 @@ import {
   type VaultRuleActionKind,
   type VaultRuleTriggerKind,
 } from '@/rpc';
+import { copySecret } from '@/shell/copySecret';
 import { useAppStore } from '@/store/appStore';
 import {
   InlineConfirm,
@@ -1191,8 +1192,10 @@ function UriAutomationCard({ nativeTauri }: { nativeTauri: boolean }) {
     }
   };
 
-  const handleCopy = (val: string) => {
-    if (navigator.clipboard?.writeText) {
+  const handleCopy = (val: string, secret = false) => {
+    if (secret) {
+      void copySecret(val).catch(() => {});
+    } else if (navigator.clipboard?.writeText) {
       void navigator.clipboard.writeText(val);
     }
     pushToast({ id: `m9b-copy-${Date.now()}`, message: t('commonCopied'), tone: 'success' });
@@ -1320,7 +1323,7 @@ function UriAutomationCard({ nativeTauri }: { nativeTauri: boolean }) {
                   hiddenLabel={t('uriLinkKeyHidden')}
                   showLabel={t('uriLinkKeyShow')}
                   hideLabel={t('uriLinkKeyHide')}
-                  onCopy={() => handleCopy(status.key)}
+                  onCopy={() => handleCopy(status.key, true)}
                   testId="uri-link-key"
                 />
                 <div className="m9b-actions">
@@ -1474,7 +1477,8 @@ function UriAutomationCard({ nativeTauri }: { nativeTauri: boolean }) {
                 variant="secondary"
                 size="sm"
                 disabled={missingFields.length > 0}
-                onClick={() => handleCopy(builtUri)}
+                // With the key in it the link is as secret as the key.
+                onClick={() => handleCopy(builtUri, builtUri !== redactedUri)}
                 data-testid="uri-link-copy"
               >
                 <Copy size={13} />
@@ -1805,8 +1809,8 @@ function ChatHooksCard({ nativeTauri }: { nativeTauri: boolean }) {
               hideLabel={t('chatHooksTokenHide')}
               onCopy={() => {
                 const v = freshToken ?? status?.maskedToken ?? '';
-                if (v && navigator.clipboard?.writeText) {
-                  void navigator.clipboard.writeText(v);
+                if (v) {
+                  void copySecret(v).catch(() => {});
                 }
                 pushToast({ id: `m9b-hook-tok-${Date.now()}`, message: t('commonCopied'), tone: 'success' });
               }}

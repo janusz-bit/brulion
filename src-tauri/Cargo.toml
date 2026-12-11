@@ -147,6 +147,13 @@ windows = { version = "0.62.2", features = [
 ] }
 windows-registry = "0.6.1"
 
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+# A secret is copied with the platform's word that it is one (`src/secret_clipboard.rs`): the
+# pasteboard's concealed type on macOS; kept out of the history, the cloud clipboard and
+# monitoring programs on Windows.
+# (Linux does it through GTK's own clipboard, which works on Wayland as copying from the app does.)
+arboard = { version = "3.6", default-features = false }
+
 [target.'cfg(target_os = "android")'.dependencies]
 # Available for Rust-side content:// URI handling on Android; no JS permissions granted.
 tauri-plugin-fs = "2.7"

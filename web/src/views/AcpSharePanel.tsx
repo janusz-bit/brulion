@@ -15,6 +15,7 @@ import {
   type AcpPairedDeviceDto,
   type AcpShareStatusDto,
 } from '@/rpc';
+import { copySecret } from '@/shell/copySecret';
 import { useAppStore } from '@/store/appStore';
 import { sanitizeSvgMarkup } from './ChatRichCards';
 import { InlineConfirm, SettingsCard, SettingsSwitchRow } from './SettingsM7Primitives';
@@ -32,9 +33,13 @@ function formatExpiry(expiresAtMs: number, nowMs: number): { text: string; expir
   };
 }
 
-async function copyText(text: string): Promise<boolean> {
+async function copyText(text: string, secret = false): Promise<boolean> {
   try {
-    await navigator.clipboard?.writeText(text);
+    if (secret) {
+      await copySecret(text);
+    } else {
+      await navigator.clipboard?.writeText(text);
+    }
     return true;
   } catch {
     return false;
@@ -287,7 +292,8 @@ export function AcpSharePanel() {
   };
 
   const handleCopy = async (key: string, value: string) => {
-    await copyText(value);
+    // The code and the link that carries it let a device in; the address does not.
+    await copyText(value, key === 'code' || key === 'uri');
     setCopiedKey(key);
     window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 2000);
   };

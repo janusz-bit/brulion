@@ -572,10 +572,12 @@ describe('Native Tauri UI integration (VaultSwitcherModal & SettingsView)', () =
     const callout = await within(syncConfigCard).findByTestId('sync-recovery-key-callout');
     expect(within(callout).getByTestId('sync-recovery-key-value')).toHaveTextContent(recoveryKey);
 
+    // The key is copied as a secret (kept out of clipboard histories), not as ordinary text.
     fireEvent.click(within(callout).getByTestId('sync-recovery-key-copy-btn'));
     await waitFor(() => {
-      expect(writeText).toHaveBeenCalledWith(recoveryKey);
+      expect(invoke).toHaveBeenCalledWith('clipboard_copy_secret', { text: recoveryKey }, undefined);
     });
+    expect(writeText).not.toHaveBeenCalled();
 
     fireEvent.click(within(callout).getByTestId('sync-recovery-key-dismiss-btn'));
     await waitFor(() => {

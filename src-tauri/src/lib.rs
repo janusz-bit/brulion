@@ -41,6 +41,7 @@ pub mod platform_desktop;
 pub mod reminders;
 pub mod rpc;
 pub mod scan_pdf;
+pub mod secret_clipboard;
 pub mod services;
 pub mod shell;
 pub mod speech;
@@ -336,6 +337,7 @@ pub fn run() {
             ipc_server::ipc_ui_reply,
             ipc_server::ipc_report_ui_state,
             webview_recovery::webview_recovery_take,
+            secret_clipboard::clipboard_copy_secret,
             code_pty::code_pty_spawn,
             code_pty::code_pty_input,
             code_pty::code_pty_resize,
@@ -925,6 +927,7 @@ mod config_tests {
             "ipc_ui_reply",
             "ipc_report_ui_state",
             "webview_recovery_take",
+            "clipboard_copy_secret",
         ] {
             assert!(
                 doc.contains(&format!("| `{cmd}` |")),
