@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { create } from 'zustand';
 import type { ToastItem } from '@/components';
 import { translate } from '@/i18n';
+import { findVaultAttachment } from '@/shell/assetUrls';
 import { NON_NOTE_FILE_RE, resolvePageByWikilink, wikiLinkPagePart } from '@/shell/fuzzy';
 import {
   aiApplyProposedChange,
@@ -21,6 +22,7 @@ import {
   caldavUpdateEvent,
   DEFAULT_AI_CONFIG,
   DEFAULT_CALDAV_CONFIG,
+  DEFAULT_DESKTOP_SETTINGS,
   DEFAULT_KEYCHAIN_STATUS,
   DEFAULT_WEBHOOK_LIST,
   desktopGetSettings,
@@ -234,6 +236,8 @@ export type FolderModalState =
   | { mode: 'move-page'; pageId: string }
   | null;
 
+export type StartScreenReason = 'first-run' | 'after-intro' | 'switch' | 'sync-focus';
+
 export type SettingsSectionId =
   | 'appearance'
   | 'editor'
@@ -394,6 +398,10 @@ export interface AppState {
   scanInsertTargetPageId: string | null;
   introOpen: boolean;
   introRerun: boolean;
+  startScreenOpen: boolean;
+  startScreenReason: StartScreenReason;
+  pendingNotebookStyle: 'outline' | 'document';
+  defaultVaultPath: string;
   logsOpen: boolean;
   quickCaptureOpen: boolean;
   quickCaptureInitialText: string;
@@ -897,6 +905,13 @@ export interface AppState {
   setGlobalReplaceOpen: (open: boolean) => void;
   setNotificationsOpen: (open: boolean) => void;
   setIntroOpen: (open: boolean, rerun?: boolean) => void;
+  setStartScreenOpen: (open: boolean, reason?: StartScreenReason) => void;
+  setPendingNotebookStyle: (mode: 'outline' | 'document') => void;
+  refreshRecentVaults: () => Promise<void>;
+  openOrCreateVault: (
+    path: string,
+    options?: { applyPendingStyle?: boolean; name?: string },
+  ) => Promise<void>;
   setLogsOpen: (open: boolean) => void;
   openQuickCapture: (initialText?: string) => void;
   closeQuickCapture: () => void;
@@ -1586,6 +1601,10 @@ const INITIAL_DATA_STATE = {
   scanInsertTargetPageId: null as string | null,
   introOpen: false,
   introRerun: false,
+  startScreenOpen: false,
+  startScreenReason: 'first-run' as StartScreenReason,
+  pendingNotebookStyle: 'outline' as 'outline' | 'document',
+  defaultVaultPath: '',
   logsOpen: false,
   quickCaptureOpen: false,
   quickCaptureInitialText: '',
@@ -1755,11 +1774,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       let boot = await client.call('app.bootstrap', {});
 
+      let resolvedDefaultVaultDir = '';
       if (!boot.vaultPath && isTauriRuntime()) {
         try {
           const defaultDir = await invoke<string>('default_vault_dir');
           const trimmedDir = typeof defaultDir === 'string' ? defaultDir.trim() : '';
           if (trimmedDir.length > 0) {
+            resolvedDefaultVaultDir = trimmedDir;
             try {
               await client.call('vault.open', { path: trimmedDir });
             } catch {
@@ -2191,6 +2212,65 @@ export const useAppStore = create<AppState>((set, get) => ({
         }));
       });
 
+      if (resolvedDefaultVaultDir) {
+        set({ defaultVaultPath: resolvedDefaultVaultDir });
+      }
+
+      // Query parameters allow launching directly into the welcome wizard or start screen
+      // (mirroring legacy `--intro` / `--onboarding` flags).
+      let forcedSurface: 'intro' | 'start' | null = null;
+      if (typeof window !== 'undefined' && typeof window.location?.search === 'string') {
+        const params = new URLSearchParams(window.location.search);
+        if (params.get('intro') === '1' || params.has('intro')) {
+          forcedSurface = 'intro';
+        } else if (
+          params.get('onboarding') === '1' ||
+          params.get('start') === '1' ||
+          params.has('onboarding')
+        ) {
+          forcedSurface = 'start';
+        }
+      }
+      if (forcedSurface === 'intro') {
+        set({ introOpen: true, introRerun: false, startScreenOpen: false });
+      } else if (forcedSurface === 'start') {
+        set({
+          startScreenOpen: true,
+          startScreenReason: boot.recentVaults.length > 0 ? 'switch' : 'first-run',
+          introOpen: false,
+        });
+      }
+
+      if (isTauriRuntime()) {
+        if (!resolvedDefaultVaultDir) {
+          void invoke<string>('default_vault_dir')
+            .then((dir) => {
+              const trimmed = typeof dir === 'string' ? dir.trim() : '';
+              if (trimmed) set({ defaultVaultPath: trimmed });
+            })
+            .catch(() => {});
+        }
+        void invoke<Partial<DesktopSettingsDto>>('desktop_get_settings')
+          .then((raw) => {
+            if (!raw || typeof raw !== 'object') return;
+            const merged: DesktopSettingsDto = {
+              ...DEFAULT_DESKTOP_SETTINGS,
+              ...raw,
+            };
+            set((state) => ({
+              desktopSettings: merged,
+              ...(forcedSurface === null &&
+              typeof raw.onboardingCompleted === 'boolean' &&
+              !raw.onboardingCompleted &&
+              !state.introOpen &&
+              !state.startScreenOpen
+                ? { introOpen: true, introRerun: false }
+                : {}),
+            }));
+          })
+          .catch(() => {});
+      }
+
       if (isAndroidTauri(boot.platform)) {
         syncAndroidRemindersBestEffort(boot.platform, effectiveCalRes.items, get().settings);
         void takeAndroidActivation()
@@ -2564,6 +2644,36 @@ export const useAppStore = create<AppState>((set, get) => ({
   followLink: async (target, options) => {
     const pagePart = wikiLinkPagePart(target);
     if (!pagePart) return;
+
+    const rawBeforePipe = target.split('|')[0] ?? target;
+    const hashIdx = rawBeforePipe.indexOf('#');
+    const fragPart = hashIdx >= 0 ? rawBeforePipe.slice(hashIdx + 1).trim() : '';
+
+    if (/\.pdf$/i.test(pagePart)) {
+      const hit = findVaultAttachment(pagePart, get().attachments);
+      if (hit) {
+        const pageMatch = /page=(\d+)/i.exec(fragPart);
+        const filePath = pageMatch ? `${hit.path}#page=${pageMatch[1]}` : hit.path;
+        await get().navigate({ destination: 'pdf', filePath });
+      }
+      return;
+    }
+
+    if (/\.canvas$/i.test(pagePart)) {
+      const hit = findVaultAttachment(pagePart, get().attachments);
+      const canvasId = hit ? hit.path : pagePart;
+      await get().navigate({ destination: 'canvas', canvasId });
+      return;
+    }
+
+    if (/\.(?:svg|excalidraw|excalidraw\.md)$/i.test(pagePart)) {
+      const hit = findVaultAttachment(pagePart, get().attachments);
+      if (hit) {
+        get().openDrawingBoard({ path: hit.path, insertIntoPageId: options?.fromPageId });
+      }
+      return;
+    }
+
     const pages = get().tree?.folders.flatMap((folder) => folder.pages) ?? [];
     const known = resolvePageByWikilink(pages, pagePart);
     if (known) {
@@ -6004,9 +6114,65 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((s) => ({
       introOpen: open,
       introRerun: open ? rerun : false,
+      startScreenOpen: open ? false : s.startScreenOpen,
+      vaultSwitcherOpen: open ? false : s.vaultSwitcherOpen,
       paletteOpen: open ? false : s.paletteOpen,
       switcherOpen: open ? false : s.switcherOpen,
     })),
+
+  setStartScreenOpen: (open, reason = 'switch') =>
+    set((s) => ({
+      startScreenOpen: open,
+      startScreenReason: open ? reason : s.startScreenReason,
+      introOpen: open ? false : s.introOpen,
+      vaultSwitcherOpen: open ? false : s.vaultSwitcherOpen,
+      paletteOpen: open ? false : s.paletteOpen,
+      switcherOpen: open ? false : s.switcherOpen,
+    })),
+
+  setPendingNotebookStyle: (mode) => set({ pendingNotebookStyle: mode }),
+
+  refreshRecentVaults: async () => {
+    const { client } = get();
+    if (!client) return;
+    try {
+      const status = await client.call('vault.status', {});
+      set({ recentVaults: status.recentVaults });
+    } catch {
+      // non-fatal
+    }
+  },
+
+  openOrCreateVault: async (rawPath, options) => {
+    const trimmed = rawPath.trim();
+    if (!trimmed) {
+      throw new Error('Vault path is required');
+    }
+    const { client, pendingNotebookStyle } = get();
+    if (!client) {
+      throw new Error('Client is not ready');
+    }
+    let created = false;
+    try {
+      await get().openVault(trimmed);
+    } catch {
+      const segments = trimmed.replace(/[\\/]+$/g, '').split(/[\\/]/).filter(Boolean);
+      const fallbackName = segments[segments.length - 1] || 'Brulion';
+      await get().createVault(options?.name?.trim() || fallbackName, trimmed);
+      created = true;
+    }
+    if (options?.applyPendingStyle || created) {
+      try {
+        await client.call('vault.setConfig', {
+          journalMode: pendingNotebookStyle,
+          pageMode: pendingNotebookStyle,
+        });
+      } catch {
+        // non-fatal if read-only or unavailable
+      }
+    }
+    await get().refreshCoreData();
+  },
 
   setLogsOpen: (open) =>
     set((s) => ({

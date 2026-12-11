@@ -236,7 +236,12 @@ impl AppBackend {
             persisted.last_vault = None;
         }
         let legacy_imported = legacy_qt.as_ref().is_some_and(|source| {
-            apply_legacy_qt_import_if_needed(&mut persisted, source, &docs_base_str)
+            apply_legacy_qt_import_if_needed(
+                &mut persisted,
+                source,
+                &docs_base_str,
+                state_path.as_deref(),
+            )
         });
         let language = persisted
             .settings
@@ -3953,6 +3958,7 @@ mod tests {
                     path: missing_path,
                     last_opened: "2026-12-01".into(),
                     sync_label: None,
+                    available: None,
                 }],
                 settings: None,
                 close_to_tray: None,

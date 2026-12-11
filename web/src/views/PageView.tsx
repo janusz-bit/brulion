@@ -57,6 +57,7 @@ import {
   type PageRichBlocksResult,
   type RichInlineCalc,
 } from '@/rpc';
+import { resolveNoteAssetUrl } from '@/shell/assetUrls';
 import { BlockOutliner } from '@/shell/BlockOutliner';
 import { FindBar } from '@/shell/FindBar';
 import { foldText } from '@/shell/fuzzy';
@@ -426,6 +427,7 @@ export function PageView({
   const vimStatusText = useAppStore((s) => s.vimStatusText);
   const tree = useAppStore((s) => s.tree);
   const tags = useAppStore((s) => s.tags);
+  const vaultPath = useAppStore((s) => s.vaultPath);
   const attachments = useAppStore((s) => s.attachments);
   const loadAttachments = useAppStore((s) => s.loadAttachments);
   const navigationOrigin = useAppStore((s) => s.navigationOrigin);
@@ -1290,18 +1292,8 @@ export function PageView({
         att.path.toLowerCase().includes(coverVaultSearch.trim().toLowerCase())
       : true,
   );
-  const resolveVaultAssetUrl = (target: string): string | null => {
-    const clean = target.trim();
-    if (!clean) return null;
-    if (/^(?:https?:|data:|blob:|asset:|\/)/i.test(clean)) return clean;
-    const hit = attachments.find(
-      (a) =>
-        a.path === clean ||
-        a.name === clean ||
-        a.path.endsWith(`/${clean}`),
-    );
-    return hit ? `/${hit.path.replace(/^\/+/, '')}` : `/${clean.replace(/^\/+/, '')}`;
-  };
+  const resolveVaultAssetUrl = (target: string): string | null =>
+    resolveNoteAssetUrl(target, vaultPath, attachments);
   const coverImageSrc = coverImageTarget ? resolveVaultAssetUrl(coverImageTarget) : null;
   const coverBackground = coverImageSrc ? null : resolveCoverBackground(coverProp?.value);
   const openCommentsCount =
@@ -3403,6 +3395,7 @@ export function PageView({
                           onOpenLink={openLinkedTitle}
                           onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
                           onOpenImage={openImageInLightbox}
+                          resolveAssetUrl={resolveVaultAssetUrl}
                           onClickFootnote={scrollToFootnote}
                           footnotes={noteFootnotes.defMap}
                           refLinks={noteRefLinks}
@@ -3449,6 +3442,7 @@ export function PageView({
                             onOpenLink={openLinkedTitle}
                             onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
                             onOpenImage={openImageInLightbox}
+                            resolveAssetUrl={resolveVaultAssetUrl}
                             onClickFootnote={scrollToFootnote}
                             footnotes={noteFootnotes.defMap}
                             refLinks={noteRefLinks}
@@ -3477,6 +3471,7 @@ export function PageView({
                               onOpenLink={openLinkedTitle}
                               onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
                               onOpenImage={openImageInLightbox}
+                              resolveAssetUrl={resolveVaultAssetUrl}
                               onClickFootnote={scrollToFootnote}
                               footnotes={noteFootnotes.defMap}
                               refLinks={noteRefLinks}
@@ -3520,6 +3515,7 @@ export function PageView({
                               onOpenLink={openLinkedTitle}
                               onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
                               onOpenImage={openImageInLightbox}
+                              resolveAssetUrl={resolveVaultAssetUrl}
                               onClickFootnote={scrollToFootnote}
                               footnotes={noteFootnotes.defMap}
                               refLinks={noteRefLinks}
@@ -3551,6 +3547,7 @@ export function PageView({
                           onOpenLink={openLinkedTitle}
                           onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
                           onOpenImage={openImageInLightbox}
+                          resolveAssetUrl={resolveVaultAssetUrl}
                           onClickFootnote={scrollToFootnote}
                           footnotes={noteFootnotes.defMap}
                           refLinks={noteRefLinks}
@@ -3577,6 +3574,7 @@ export function PageView({
                             onOpenLink={openLinkedTitle}
                             onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
                             onOpenImage={openImageInLightbox}
+                            resolveAssetUrl={resolveVaultAssetUrl}
                             refLinks={noteRefLinks}
                           findQuery={activeSearchQuery}
                           findOptions={activeSearchOptions}

@@ -73,6 +73,7 @@ interface PaletteOption {
     | 'tray-calendar-preview'
     | 'page-open-window'
     | 'intro-open'
+    | 'start-screen-open'
     | 'system-check-updates'
     | 'manage-macros'
     | 'scan-open'
@@ -148,6 +149,7 @@ export function CommandPalette() {
   const openQuickCapture = useAppStore((s) => s.openQuickCapture);
   const setTrayPreviewOpen = useAppStore((s) => s.setTrayPreviewOpen);
   const setIntroOpen = useAppStore((s) => s.setIntroOpen);
+  const setStartScreenOpen = useAppStore((s) => s.setStartScreenOpen);
   const checkForUpdates = useAppStore((s) => s.checkForUpdates);
   const openMacroManager = useAppStore((s) => s.openMacroManager);
   const openScanView = useAppStore((s) => s.openScanView);
@@ -401,6 +403,23 @@ export function CommandPalette() {
         group: t('paletteGroupActions'),
         keywords: ['welcome', 'onboarding', 'intro', 'wizard', 'kreator', 'powitalny', 'assistent'],
         lifecycleAction: 'intro-open',
+      },
+      {
+        id: 'start-screen-open',
+        title: t('paletteStartScreenOpen'),
+        description: t('startTitleReturning'),
+        group: t('paletteGroupActions'),
+        keywords: [
+          'start',
+          'welcome',
+          'notebooks',
+          'vaults',
+          'onboarding',
+          'ekran startowy',
+          'notatniki',
+          'startbildschirm',
+        ],
+        lifecycleAction: 'start-screen-open',
       },
       {
         id: 'system-check-updates',
@@ -871,6 +890,9 @@ export function CommandPalette() {
         case 'intro-open':
           setIntroOpen(true, true);
           break;
+        case 'start-screen-open':
+          setStartScreenOpen(true, 'switch');
+          break;
         case 'system-check-updates':
           void checkForUpdates();
           break;
@@ -1124,6 +1146,8 @@ export function CommandPalette() {
                             <AppWindow size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           ) : option.lifecycleAction === 'intro-open' ? (
                             <Sparkles size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
+                          ) : option.lifecycleAction === 'start-screen-open' ? (
+                            <FolderOpen size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           ) : option.lifecycleAction === 'system-check-updates' ? (
                             <RefreshCw size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           ) : option.lifecycleAction === 'manage-macros' ? (

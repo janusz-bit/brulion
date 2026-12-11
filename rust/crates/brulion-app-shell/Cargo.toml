@@ -16,6 +16,7 @@ brulion-backup.workspace = true
 brulion-calc.workspace = true
 brulion-canvas.workspace = true
 brulion-chart.workspace = true
+brulion-chat.workspace = true
 brulion-comments.workspace = true
 brulion-crypto.workspace = true
 brulion-dataview.workspace = true

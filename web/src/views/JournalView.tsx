@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { BrulionIcon, Button, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { MarginTick } from '@/rpc';
+import { resolveNoteAssetUrl } from '@/shell/assetUrls';
 import { BlockOutliner } from '@/shell/BlockOutliner';
 import { markdownToPreviewText } from '@/shell/plainText';
 import { useAppStore } from '@/store/appStore';
@@ -61,6 +62,10 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
   const totalDaysWithNotes = useAppStore((s) => s.totalDaysWithNotes);
   const journalDayContext = useAppStore((s) => s.journalDayContext);
   const tree = useAppStore((s) => s.tree);
+  const attachments = useAppStore((s) => s.attachments);
+  const [lightboxImage, setLightboxImage] = useState<{ src: string; alt: string } | null>(null);
+  const resolveAssetUrl = (target: string): string | null =>
+    resolveNoteAssetUrl(target, vaultPath, attachments);
   const openPage = useAppStore((s) => s.openPage);
   const followLink = useAppStore((s) => s.followLink);
   const createPage = useAppStore((s) => s.createPage);
@@ -382,11 +387,29 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
               richBlocks={dayRichBlocks[day.pageId] ?? null}
               onOpenLink={(title) => openLinkedTitle(title, day.heading, day.pageId)}
               onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
+              onOpenImage={(src, alt) => setLightboxImage({ src, alt })}
+              resolveAssetUrl={resolveAssetUrl}
               onClickTick={handleTickClick}
             />
           </section>
         );
       })}
+
+      <Modal
+        open={lightboxImage !== null}
+        onClose={() => setLightboxImage(null)}
+        ariaLabel={lightboxImage?.alt ?? ''}
+      >
+        {lightboxImage ? (
+          <div className="image-lightbox" data-testid="journal-image-lightbox">
+            <img
+              src={lightboxImage.src}
+              alt={lightboxImage.alt}
+              className="image-lightbox__img"
+            />
+          </div>
+        ) : null}
+      </Modal>
 
       <Modal
         open={jumpOpen}

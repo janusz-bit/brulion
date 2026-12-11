@@ -48,6 +48,7 @@
   --brulion-accent-on: #1a0703;
   --brulion-accent-bg: #ff7a6624;
   --brulion-margin-rule: #ff7a666b;
+  --brulion-swatch-coral: #ff7a66;
 
   /* Job colours (One Job Rule) */
   --brulion-danger: #ff5d7a;
@@ -234,6 +235,7 @@
   --brulion-accent-on: #ffffff;
   --brulion-accent-bg: #b8461c1f;
   --brulion-margin-rule: #b8461c55;
+  --brulion-swatch-coral: #b8461c;
 
   --brulion-danger: #c01f43;
   --brulion-danger-hover: #a81a3a;

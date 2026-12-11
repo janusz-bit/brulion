@@ -215,4 +215,35 @@ describe('Tauri transport error normalization & empty-vault bootstrap resilience
       });
     }
   });
+
+  it('auto-opens IntroView in Tauri when onboardingCompleted is false and skips it when true', async () => {
+    let onboardingCompleted = false;
+    const invokeMock = vi.fn(async (...args: unknown[]) => {
+      const cmd = args[0];
+      if (cmd === 'default_vault_dir') return '/home/demo/Brulion';
+      if (cmd === 'desktop_get_settings') {
+        return { onboardingCompleted, closeToTray: true };
+      }
+      return undefined;
+    });
+    installMockTauriInternals(invokeMock);
+
+    const client1 = new BrulionClient(createMockTransport());
+    await useAppStore.getState().bootstrap(client1);
+    await vi.waitFor(() => {
+      expect(useAppStore.getState().introOpen).toBe(true);
+    });
+    expect(useAppStore.getState().introRerun).toBe(false);
+    expect(useAppStore.getState().defaultVaultPath).toBe('/home/demo/Brulion');
+
+    // Once onboardingCompleted is true, startup stays in the main workspace
+    useAppStore.getState().dispose();
+    onboardingCompleted = true;
+    const client2 = new BrulionClient(createMockTransport());
+    await useAppStore.getState().bootstrap(client2);
+    await vi.waitFor(() => {
+      expect(useAppStore.getState().desktopSettings?.onboardingCompleted).toBe(true);
+    });
+    expect(useAppStore.getState().introOpen).toBe(false);
+  });
 });
