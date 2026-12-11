@@ -1,0 +1,7 @@
+Nowości w 0.45.1:
+• Dziennik wraca do strumienia z 0.38
+• Kliknięcie brakującego linku tworzy stronę
+• Mniejsze paczki na Androida i szybsze wydania
+• Porządki we flake'u Nix
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.45.1

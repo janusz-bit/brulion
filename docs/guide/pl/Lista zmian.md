@@ -7,6 +7,15 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.45.1 — 11 grudnia 2026
+
+**Powrót z 0.38**
+- **Strumień dziennika** — każdy dzień zaczyna się od razu od daty, plakietki Dziś / Wczoraj, przycisku „Otwórz jako stronę” (kliknięcie daty też otwiera stronę) i bloków tuż pod nią, z licznikiem „N dni z notatkami” i „Przejdź do dnia…” nad dniami oraz cienką linią między nimi. Pole szybkiej notatki, karty tygodnia/miesiąca, pasek Dziś, Plan/Zadania dnia i Rok temu znikają ze strumienia i pozostają dostępne w zakładce Dzień w panelu bocznym, na pasku stanu, w palecie poleceń oraz w „Przejdź do dnia…”.
+- **Kliknięcie brakującego `[[linku]]` tworzy stronę** — kliknięcie nierozwiązanego `[[wiki-linku]]` w notatce, trybie Czytania, dzienniku, Zadaniach, fiszkach i komórkach tabel najpierw sprawdza aliasy w nagłówku, a w przeciwnym razie tworzy nową pustą stronę (zachowując ścieżki folderów i używając szablonu dziennika dla dat, bez tworzenia stron z brakujących załączników i bez zapisu do dokumentacji).
+
+**Pakowanie**
+- **Android i Nix** — mniejsze pakiety APK dzięki odchudzeniu `libc++_shared.so` i równoległemu budowaniu per ABI; flake Nixa uporządkowany z `flake-parts`, `import-tree` i `git-hooks-nix` przy identycznych pakietach i modułach.
+
 ## 0.45.0 — 11 grudnia 2026
 
 **Powrót z 0.38**

@@ -1,0 +1,7 @@
+What's new in 0.45.1:
+• Journal back to the 0.38 stream
+• Clicking a missing link creates the page
+• Smaller Android packages & faster builds
+• Nix flake cleanup
+
+Full release notes: https://github.com/janusz-bit/brulion/releases/tag/v0.45.1
