@@ -5311,6 +5311,8 @@ export const pl = {
   snapshotImportDone: "Zaimportowano migawkę {name}",
   snapshotImportFailed: "Nie udało się zaimportować migawki: {error}",
   snapshotImportInvalid: "Ten plik nie jest migawką Brulionu (nieprawidłowy JSON).",
+  webviewRecoveredToast: "Widok przestał działać i został wczytany ponownie. To, co było właśnie wpisywane, mogło przepaść.",
+  webviewRecoveredMemoryToast: "Widok zajął za dużo pamięci i został wczytany ponownie. To, co było właśnie wpisywane, mogło przepaść.",
 } as const;
 
 export type TranslationKey = keyof typeof pl;
