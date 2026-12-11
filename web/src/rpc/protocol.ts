@@ -215,6 +215,22 @@ export interface FolderCreateResult {
   path: string;
 }
 
+/** `page.followLink`: a clicked `[[target]]` written in `fromPageId`. */
+export interface PageFollowLinkParams {
+  /** As written: `Dom`, `Projekty/Dom`, `Dom#Kuchnia`, `Dom|alias`, a date. */
+  target: string;
+  /** The note the link is written in (relative targets resolve against its folder). */
+  fromPageId?: string;
+}
+
+/** The note a followed link opens: the one it resolves to, or the new empty one made for it. */
+export interface PageFollowLinkResult {
+  pageId: string;
+  title: string;
+  /** The note did not exist and was created (empty, or a journal day from its template). */
+  created: boolean;
+}
+
 export interface PageMoveParams {
   pageId: string;
   folderId: string;
@@ -2484,6 +2500,7 @@ export interface RpcMethods {
     params: { title?: string; folderId?: string; mode?: NoteMode };
     result: PageDetail;
   };
+  'page.followLink': { params: PageFollowLinkParams; result: PageFollowLinkResult };
   'page.rename': { params: { pageId: string; title: string }; result: PageDetail };
   'page.move': { params: PageMoveParams; result: PageDetail };
   'page.delete': {

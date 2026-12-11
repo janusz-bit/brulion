@@ -1,6 +1,6 @@
 //! Typed JSON-RPC request/response payloads and `ShellEvent` notifications matching
 //! `web/src/rpc/protocol.ts` byte-for-byte in JSON (`camelCase` fields, exact enum tags)
-//! across all 166 RPC methods.
+//! across all 167 RPC methods.
 //!
 //! **Text positions:** every character offset, cursor, column, or span exchanged over JSON-RPC
 //! (`SplitBlock::offset`, `EditorInputRuleParams`/`EditorInputRuleResult`, `SpellMarkDto`,
@@ -14,7 +14,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-/// All 166 RPC method names supported by [`crate::AppShell`], achieving 1:1 parity with
+/// All 167 RPC method names supported by [`crate::AppShell`], achieving 1:1 parity with
 /// `web/src/rpc/protocol.ts`.
 pub const RPC_METHODS: &[&str] = &[
     "app.bootstrap",
@@ -32,6 +32,7 @@ pub const RPC_METHODS: &[&str] = &[
     "page.read",
     "page.write",
     "page.create",
+    "page.followLink",
     "page.rename",
     "page.move",
     "page.delete",
@@ -1141,6 +1142,27 @@ pub struct PageCreateParams {
     pub folder_id: Option<String>,
     #[serde(default)]
     pub mode: Option<NoteMode>,
+}
+
+/// `page.followLink`: a clicked `[[target]]` written in `from_page_id`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageFollowLinkParams {
+    /// The link target as written (`Dom`, `Projekty/Dom`, `Dom#Kuchnia`, `Dom|alias`, a date).
+    pub target: String,
+    /// The note the link is written in (relative targets resolve against its folder).
+    #[serde(default)]
+    pub from_page_id: Option<String>,
+}
+
+/// The note a followed link opens: the one it resolves to, or the new empty one created for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageFollowLinkResult {
+    pub page_id: String,
+    pub title: String,
+    /// The note did not exist and was created (empty, or a journal day from its template).
+    pub created: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

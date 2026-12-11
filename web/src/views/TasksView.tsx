@@ -53,7 +53,6 @@ import {
   type TasksTimeGroup,
   type TasksTimeRange,
 } from '@/rpc';
-import { resolvePageByWikilink } from '@/shell/fuzzy';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import { markdownToPreviewText } from '@/shell/plainText';
 import { useAppStore } from '@/store/appStore';
@@ -156,12 +155,7 @@ export function TasksView() {
   const addTask = useAppStore((s) => s.addTask);
   const openPage = useAppStore((s) => s.openPage);
   const navigate = useAppStore((s) => s.navigate);
-  const tree = useAppStore((s) => s.tree);
-  const openTaskLink = (title: string) => {
-    const allPages = tree?.folders.flatMap((f) => f.pages) ?? [];
-    const target = resolvePageByWikilink(allPages, title);
-    if (target) void openPage(target.id);
-  };
+  const followLink = useAppStore((s) => s.followLink);
   const caldavConfig = useAppStore((s) => s.caldavConfig);
   const caldavSyncing = useAppStore((s) => s.caldavSyncing);
   const loadCaldavConfig = useAppStore((s) => s.loadCaldavConfig);
@@ -1277,7 +1271,9 @@ export function TasksView() {
                                 >
                                   <InlineMarkdown
                                     text={stripRenderedTags(item.text, item.tags)}
-                                    onOpenLink={openTaskLink}
+                                    onOpenLink={(title) =>
+                                      void followLink(title, { fromPageId: item.pageId })
+                                    }
                                     onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
                                   />
                                 </div>

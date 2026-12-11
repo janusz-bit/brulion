@@ -173,6 +173,14 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
       expect(Array.isArray(res.blocks)).toBe(true);
     },
   },
+  'page.followLink': {
+    params: { target: 'Nowa strona z linku|alias', fromPageId: 'page-nocny2' },
+    validate: (res) => {
+      expect(res.pageId).toBeTruthy();
+      expect(res.title).toBe('Nowa strona z linku');
+      expect(res.created).toBe(true);
+    },
+  },
   'page.rename': {
     params: { pageId: 'page-release', title: 'Renamed Release Page' },
     validate: (res) => {
@@ -1613,16 +1621,16 @@ const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
   webViewer: 'web-viewer-view',
 };
 
-describe('RPC protocol parity (214/214) & DestinationKind render contract', () => {
-  it('defines and tests all 214 RPC methods declared in protocol.ts with zero drift', () => {
+describe('RPC protocol parity (215/215) & DestinationKind render contract', () => {
+  it('defines and tests all 215 RPC methods declared in protocol.ts with zero drift', () => {
     const protocolMethods = extractProtocolRpcMethods().sort();
     const matrixMethods = Object.keys(RPC_CONTRACT_MATRIX).sort();
 
-    expect(protocolMethods).toHaveLength(214);
+    expect(protocolMethods).toHaveLength(215);
     expect(matrixMethods).toEqual(protocolMethods);
   });
 
-  it('handles every single one of the 214 RPC methods in createMockTransport() with well-shaped results', async () => {
+  it('handles every single one of the 215 RPC methods in createMockTransport() with well-shaped results', async () => {
     const methods = Object.keys(RPC_CONTRACT_MATRIX) as RpcMethodName[];
 
     for (const method of methods) {

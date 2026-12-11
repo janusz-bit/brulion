@@ -55,6 +55,18 @@ export function fuzzyScore(query: string, candidate: string): number {
   return Math.min(45, score);
 }
 
+/** A file target that is not a note (`[[scan.pdf]]`, `[[photo.png]]`): never in the page tree. */
+export const NON_NOTE_FILE_RE = /\.(?!md$)[a-z][a-z0-9]{1,4}$/i;
+
+/**
+ * The page a `[[wiki-link]]` target names: without its `|alias`, `#heading` and `^block` parts
+ * (and the `\` a table cell puts before `|`); "" for a same-page link (`[[#Heading]]`).
+ */
+export function wikiLinkPagePart(rawTarget: string): string {
+  const withoutAlias = rawTarget.split('|')[0] ?? rawTarget;
+  return ((withoutAlias.split('#')[0] ?? '').split('^')[0] ?? '').replace(/\\$/, '').trim();
+}
+
 /**
  * Resolves a `[[Target#Heading]]` / `[[Folder/Page]]` / `[[Page]]` wikilink target against
  * known sidebar pages by matching heading title, filename stem, or relative path (diacritic- and

@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { create } from 'zustand';
 import type { ToastItem } from '@/components';
 import { translate } from '@/i18n';
+import { NON_NOTE_FILE_RE, resolvePageByWikilink, wikiLinkPagePart } from '@/shell/fuzzy';
 import {
   aiApplyProposedChange,
   aiCancelStream,
@@ -556,6 +557,19 @@ export interface AppState {
   openPage: (
     pageId: string,
     origin?: { title: string; target: NavigateTarget; fromLink?: boolean },
+  ) => Promise<void>;
+  /**
+   * Opens the note a clicked `[[target]]` names: the page it resolves to, otherwise a new empty
+   * page made for it (`page.followLink`, docs/SYNTAX.md §2). `fromPageId` is the note the link is
+   * written in (relative links, aliases). Same-page `[[#Heading]]` links and attachments do
+   * nothing here.
+   */
+  followLink: (
+    target: string,
+    options?: {
+      fromPageId?: string;
+      origin?: { title: string; target: NavigateTarget; fromLink?: boolean };
+    },
   ) => Promise<void>;
   loadPageRichBlocks: (pageId: string) => Promise<void>;
   /** Rich blocks (calc results, tables, embeds…) of any page, without touching the active page. */
@@ -2545,6 +2559,33 @@ export const useAppStore = create<AppState>((set, get) => ({
       },
       { arrivedFromPage },
     );
+  },
+
+  followLink: async (target, options) => {
+    const pagePart = wikiLinkPagePart(target);
+    if (!pagePart) return;
+    const pages = get().tree?.folders.flatMap((folder) => folder.pages) ?? [];
+    const known = resolvePageByWikilink(pages, pagePart);
+    if (known) {
+      await get().openPage(known.id, options?.origin);
+      return;
+    }
+    const { client } = get();
+    if (!client || NON_NOTE_FILE_RE.test(pagePart)) return;
+    try {
+      const followed = await client.call('page.followLink', {
+        target: pagePart,
+        ...(options?.fromPageId ? { fromPageId: options.fromPageId } : {}),
+      });
+      if (followed.created) await get().refreshCoreData();
+      await get().openPage(followed.pageId, options?.origin);
+    } catch (err) {
+      get().pushToast({
+        id: `follow-link-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
+    }
   },
 
   fetchPageRichBlocks: async (pageId) => {

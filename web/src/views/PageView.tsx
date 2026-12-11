@@ -59,7 +59,7 @@ import {
 } from '@/rpc';
 import { BlockOutliner } from '@/shell/BlockOutliner';
 import { FindBar } from '@/shell/FindBar';
-import { foldText, resolvePageByWikilink } from '@/shell/fuzzy';
+import { foldText } from '@/shell/fuzzy';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import {
   collectInlineRichKeys,
@@ -443,6 +443,7 @@ export function PageView({
   const deletePage = useAppStore((s) => s.deletePage);
   const runEditorCommand = useAppStore((s) => s.runEditorCommand);
   const openPage = useAppStore((s) => s.openPage);
+  const followLink = useAppStore((s) => s.followLink);
   const navigate = useAppStore((s) => s.navigate);
   const loadStatsSummary = useAppStore((s) => s.loadStatsSummary);
   const saveTemplateFromPage = useAppStore((s) => s.saveTemplateFromPage);
@@ -1244,11 +1245,10 @@ export function PageView({
   };
 
   const openLinkedTitle = (title: string) => {
-    const allPages = tree?.folders.flatMap((f) => f.pages) ?? [];
-    const target = resolvePageByWikilink(allPages, title);
-    if (target) {
-      openPageWithOrigin(target.id);
-    }
+    void followLink(title, {
+      fromPageId: page.id,
+      origin: { title: page.title, target: { destination: 'page', pageId: page.id }, fromLink: true },
+    });
   };
 
   const handleTickClick = (tick: MarginTick) => {

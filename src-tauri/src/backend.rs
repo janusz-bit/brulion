@@ -826,6 +826,12 @@ impl AppBackend {
                 }
                 self.record_own_write(".brulion", true);
             }
+            "page.followLink" if value.get("created").and_then(Value::as_bool) == Some(true) => {
+                if let Some(id) = value.get("pageId").and_then(Value::as_str) {
+                    self.record_own_write_with_ancestors(id);
+                }
+                self.record_own_write(".brulion", true);
+            }
             "page.rename" | "page.move" => {
                 if let Some(old_id) = params.and_then(|p| p.get("pageId")).and_then(Value::as_str) {
                     self.record_own_write(old_id, false);
@@ -1777,6 +1783,17 @@ mod tests {
         )
         .unwrap();
         assert_eq!(moved.id, "Projekty ąćęłńóśźż/Szkic finalny.md");
+
+        // A followed link opens the page it names; a page that does not exist is made empty.
+        let followed = call(
+            &mut backend,
+            "page.followLink",
+            json!({ "target": "Szkic finalny#Plan", "fromPageId": "Architektura Tauri.md" }),
+        )
+        .result
+        .unwrap();
+        assert_eq!(followed["pageId"], json!(moved.id));
+        assert_eq!(followed["created"], json!(false));
 
         let deleted: PageDeleteResult = serde_json::from_value(
             call(&mut backend, "page.delete", json!({ "pageId": &moved.id }))
@@ -3501,7 +3518,7 @@ mod tests {
 
         // Verify every single method in `brulion_app_shell::RPC_METHODS` was exercised.
         let expected: HashSet<&'static str> = RPC_METHODS.iter().copied().collect();
-        assert_eq!(called, expected, "all 166 RPC methods must be covered");
+        assert_eq!(called, expected, "all 167 RPC methods must be covered");
     }
 
     #[test]
@@ -3651,6 +3668,55 @@ mod tests {
                 .unwrap();
         assert!(!status.open);
         assert_eq!(status.recent_vaults.len(), 2);
+    }
+
+    #[test]
+    fn page_created_by_a_followed_link_is_an_own_write_not_an_external_change() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_dir = tmp.path().join("LinkVault");
+        let vault_path = vault_dir.to_str().unwrap().to_owned();
+
+        let mut backend = AppBackend::new();
+        backend
+            .dispatch(
+                "vault.create",
+                json!({ "name": "LinkVault", "path": &vault_path }),
+            )
+            .unwrap();
+        let _ = backend.drain_events();
+
+        let followed = backend
+            .dispatch(
+                "page.followLink",
+                json!({ "target": "Projekty/Żółw ąćęłńóśźż" }),
+            )
+            .unwrap();
+        assert_eq!(followed["pageId"], "Projekty/Żółw ąćęłńóśźż.md");
+        assert_eq!(followed["created"], true);
+        assert!(vault_dir.join("Projekty/Żółw ąćęłńóśźż.md").is_file());
+        let _ = backend.drain_events();
+
+        // The watcher's echo of the new file and its new folder is ours: no second refresh.
+        backend.on_watcher_events(
+            &vault_path,
+            &[
+                FsEventDto::new(FsEventType::Create, "Projekty"),
+                FsEventDto::new(FsEventType::Create, "Projekty/Żółw ąćęłńóśźż.md"),
+            ],
+            false,
+        );
+        assert!(backend.drain_events().is_empty());
+
+        // Following it again opens the same page and writes nothing.
+        let again = backend
+            .dispatch(
+                "page.followLink",
+                json!({ "target": "projekty/żółw ĄĆĘŁŃÓŚŹŻ" }),
+            )
+            .unwrap();
+        assert_eq!(again["pageId"], "Projekty/Żółw ąćęłńóśźż.md");
+        assert_eq!(again["created"], false);
+        assert!(backend.drain_events().is_empty());
     }
 
     #[test]
