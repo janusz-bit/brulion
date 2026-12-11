@@ -83,6 +83,11 @@ pub struct DeepLinkAction {
     pub host: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub destination: Option<String>,
+    /// The number of a link the app also keeps for a page that was not listening yet
+    /// (`desktop_take_pending_deep_links`): 1, 2, … in the order they came, so that the page acts
+    /// once on a link it both hears and takes. 0: a link that is only emitted.
+    #[serde(default)]
+    pub seq: u64,
 }
 
 fn percent_decode(raw: &str) -> String {
@@ -214,6 +219,7 @@ pub fn parse_deep_link_url(raw: &str) -> Option<DeepLinkAction> {
         code,
         host,
         destination,
+        seq: 0,
     })
 }
 
@@ -353,6 +359,8 @@ pub fn apply_os_autostart(enabled: bool) -> Result<(), String> {
 #[derive(Debug, Default)]
 struct DesktopInner {
     pending_deep_links: Vec<DeepLinkAction>,
+    /// The number the last kept link got ([`DeepLinkAction::seq`]).
+    last_deep_link_seq: u64,
     active_shortcut: String,
     shortcut_registered: bool,
     shortcut_error: Option<String>,
@@ -365,12 +373,18 @@ pub struct DesktopRuntime {
 }
 
 impl DesktopRuntime {
-    pub fn push_deep_link(&self, action: DeepLinkAction) {
+    /// Keeps `action` for a page that is not listening yet and gives it its number: what is
+    /// returned is what to emit, so that a page that hears the link and later takes the kept
+    /// ones acts on it once.
+    pub fn push_deep_link(&self, mut action: DeepLinkAction) -> DeepLinkAction {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.last_deep_link_seq += 1;
+        action.seq = guard.last_deep_link_seq;
         if guard.pending_deep_links.len() >= 32 {
             guard.pending_deep_links.remove(0);
         }
-        guard.pending_deep_links.push(action);
+        guard.pending_deep_links.push(action.clone());
+        action
     }
 
     pub fn take_pending_deep_links(&self) -> Vec<DeepLinkAction> {
@@ -424,9 +438,10 @@ pub fn handle_incoming_urls<R: Runtime>(app: &AppHandle<R>, urls: &[String]) -> 
         } else {
             reveal_main_window(app);
         }
-        if let Some(rt) = app.try_state::<DesktopRuntime>() {
-            rt.push_deep_link(action.clone());
-        }
+        let action = match app.try_state::<DesktopRuntime>() {
+            Some(rt) => rt.push_deep_link(action),
+            None => action,
+        };
         let _ = app.emit(DEEP_LINK_EVENT, &action);
     }
     handled
@@ -523,6 +538,7 @@ pub fn open_quick_capture_window<R: Runtime>(
                     code: None,
                     host: None,
                     destination: None,
+                    seq: 0,
                 },
             );
         }
@@ -865,6 +881,7 @@ pub fn desktop_return_to_main<R: Runtime>(
             code: None,
             host: None,
             destination: None,
+            seq: 0,
         };
         let _ = app.emit(DEEP_LINK_EVENT, &action);
     }
@@ -1030,6 +1047,42 @@ mod tests {
         assert_eq!(today.kind, "today");
 
         assert!(parse_deep_link_url("https://example.com").is_none());
+    }
+
+    #[test]
+    fn a_kept_link_is_numbered_so_that_the_page_acts_on_it_once() {
+        let runtime = DesktopRuntime::default();
+        let link = |url: &str| parse_deep_link_url(url).unwrap();
+        // A parsed link has no number yet: only the ones the app keeps get one.
+        assert_eq!(link("brulion://today").seq, 0);
+
+        let first = runtime.push_deep_link(link("brulion://new?title=Zakupy+na+sobot%C4%99"));
+        let second = runtime.push_deep_link(link("brulion://new?title=Zakupy+na+sobot%C4%99"));
+        assert_eq!((first.seq, second.seq), (1, 2));
+        assert_eq!(first.title.as_deref(), Some("Zakupy na sobotę"));
+        // What is emitted and what is kept carry the same numbers, and the same link twice is
+        // two links.
+        assert_eq!(
+            runtime.take_pending_deep_links(),
+            vec![first.clone(), second.clone()]
+        );
+        assert!(runtime.take_pending_deep_links().is_empty());
+
+        // Numbers are never given again, taken or not.
+        let third = runtime.push_deep_link(link("brulion://today"));
+        assert_eq!(third.seq, 3);
+        let json = serde_json::to_value(&third).unwrap();
+        assert_eq!(json["seq"], 3);
+        assert_eq!(json["kind"], "today");
+
+        // The list is short: the oldest links go first, with their numbers.
+        for _ in 0..40 {
+            runtime.push_deep_link(link("brulion://today"));
+        }
+        let kept = runtime.take_pending_deep_links();
+        assert_eq!(kept.len(), 32);
+        assert_eq!(kept.first().map(|a| a.seq), Some(12));
+        assert_eq!(kept.last().map(|a| a.seq), Some(43));
     }
 
     #[test]

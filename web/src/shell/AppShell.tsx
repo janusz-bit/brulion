@@ -3,22 +3,15 @@ import { Suspense, useEffect, useState, type ReactNode } from 'react';
 import { Button, Spinner, ToastStack } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
-  desktopTakePendingDeepLinks,
   ipcReportUiState,
   isDesktopTauri,
   isTauriRuntime,
   registerActiveBrowserClient,
   startWebReminderWatcher,
   subscribeAutomationRuleFired,
-  subscribeDeepLink,
-  subscribeIpcAction,
-  subscribeIpcUiRequest,
   subscribePwaInstalled,
   subscribeScheduleRan,
   subscribeSyncProgress,
-  subscribeTrayAction,
-  type DeepLinkActionDto,
-  type DestinationKind,
   type HotkeyBindingDto,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
@@ -46,7 +39,6 @@ import { StatusBar } from './StatusBar';
 import { TabStrip } from './TabStrip';
 import { FolderActionModal } from './FolderActionModal';
 import { TemplatePickerModal } from './TemplatePickerModal';
-import { handleIncomingIpcUiRequest, startIpcUiBridge } from './ipcDomBridge';
 import { QuickCaptureModal } from './QuickCaptureWindow';
 import { ChatSidePane } from './ChatSidePane';
 import { LiveDictationBar } from './LiveDictationBar';
@@ -61,6 +53,7 @@ import { ShellPwaBanner } from './ShellPwaBanner';
 import { ShellTimerBanner } from './ShellTimerBanner';
 import { ShellUpdateBanner } from './ShellUpdateBanner';
 import { TrayCalendarPreviewModal } from './TrayCalendarPopup';
+import { useNativeAppEvents } from './useNativeAppEvents';
 import { useViewport } from './useViewport';
 
 // Heavy, infrequently visited views are split into their own chunks so the
@@ -193,15 +186,8 @@ export function AppShell() {
   const quickCaptureOpen = useAppStore((s) => s.quickCaptureOpen);
   const trayPreviewOpen = useAppStore((s) => s.trayPreviewOpen);
   const platform = useAppStore((s) => s.platform);
-  const tree = useAppStore((s) => s.tree);
-  const openQuickCapture = useAppStore((s) => s.openQuickCapture);
-  const setLogsOpen = useAppStore((s) => s.setLogsOpen);
-  const savePageContent = useAppStore((s) => s.savePageContent);
-  const triggerSync = useAppStore((s) => s.triggerSync);
-  const loadDesktopSettings = useAppStore((s) => s.loadDesktopSettings);
   const loadUserMacros = useAppStore((s) => s.loadUserMacros);
   const loadExtensionContributions = useAppStore((s) => s.loadExtensionContributions);
-  const checkForUpdates = useAppStore((s) => s.checkForUpdates);
   const pushToast = useAppStore((s) => s.pushToast);
   const isLocked = useAppStore((s) => s.lockStatus.locked);
   const pinConfigured = useAppStore((s) => s.lockStatus.pinConfigured);
@@ -303,177 +289,8 @@ export function AppShell() {
     };
   }, [ready, pushToast]);
 
-  // Subscribe to Milestone 5 desktop platform events: deep links, tray actions, IPC automation
-  useEffect(() => {
-    if (!ready || !isTauriRuntime()) return;
-
-    const VALID_DESTS = new Set<DestinationKind>([
-      'journal',
-      'calendar',
-      'tasks',
-      'flashcards',
-      'habits',
-      'gym',
-      'canvas',
-      'bases',
-      'pdf',
-      'webViewer',
-      'allPages',
-      'tags',
-      'graph',
-      'search',
-      'attachments',
-      'agents',
-      'projects',
-      'extensions',
-      'settings',
-      'page',
-    ]);
-
-    const handleDeepLink = (action: DeepLinkActionDto) => {
-      switch (action.kind) {
-        case 'today':
-          void navigate({ destination: 'journal' });
-          break;
-        case 'open': {
-          const wanted = (action.page || action.path || '').trim();
-          if (!wanted) break;
-          const allPages = useAppStore.getState().tree?.folders.flatMap((f) => f.pages) ?? [];
-          const match = allPages.find(
-            (p) =>
-              p.id === wanted ||
-              p.title.toLowerCase() === wanted.toLowerCase(),
-          );
-          void openPage(match ? match.id : wanted);
-          break;
-        }
-        case 'new': {
-          void createPage(action.title, action.folder).then((created) => {
-            if (created && action.content) {
-              void savePageContent(created.id, action.content, created.title);
-            }
-          });
-          break;
-        }
-        case 'capture':
-          openQuickCapture(action.text || action.content || '');
-          break;
-        case 'pair':
-          void navigate({ destination: 'agents' });
-          if (action.code) {
-            pushToast({
-              id: `deep-link-pair-${Date.now()}`,
-              message: `${action.host ? `${action.host} · ` : ''}${action.code}`,
-              tone: 'neutral',
-            });
-          }
-          break;
-        case 'navigate': {
-          const dest = action.destination as DestinationKind | undefined;
-          if (dest && VALID_DESTS.has(dest)) {
-            void navigate({ destination: dest });
-          }
-          break;
-        }
-      }
-    };
-
-    void desktopTakePendingDeepLinks().then((pending) => {
-      for (const act of pending) handleDeepLink(act);
-    });
-
-    const unsubDeepLink = subscribeDeepLink(handleDeepLink);
-    const unsubTray = subscribeTrayAction((payload) => {
-      if (payload.action === 'sync') {
-        void triggerSync();
-      } else if (payload.action === 'capture') {
-        openQuickCapture();
-      }
-    });
-    const stopIpcUiBridge = startIpcUiBridge();
-    const unsubIpcUi = subscribeIpcUiRequest((req) => {
-      handleIncomingIpcUiRequest(req);
-    });
-    const unsubIpcAction = subscribeIpcAction((payload) => {
-      if (payload.action === 'navigate') {
-        const dest = (payload.target?.destination ?? payload.destination) as
-          | DestinationKind
-          | undefined;
-        if (dest && VALID_DESTS.has(dest)) {
-          const t = payload.target;
-          if (payload.side && t?.pageId) {
-            void useAppStore.getState().openInSplitPane(t.pageId);
-          } else {
-            void navigate({
-              destination: dest,
-              ...(t?.pageId ? { pageId: t.pageId } : {}),
-              ...(t?.blockId ? { blockId: t.blockId } : {}),
-              ...(t?.threadId ? { threadId: t.threadId } : {}),
-              ...(t?.project ? { project: t.project } : {}),
-              ...(t?.tag ? { tag: t.tag } : {}),
-              ...(t?.date ? { date: t.date } : {}),
-              ...(t?.canvasId ? { canvasId: t.canvasId } : {}),
-              ...(t?.baseId ? { baseId: t.baseId } : {}),
-              ...(t?.filePath ? { filePath: t.filePath } : {}),
-              ...(t?.url ? { url: t.url } : {}),
-            });
-          }
-        }
-      } else if (payload.action === 'open') {
-        const pageId = payload.id || payload.path || payload.target?.pageId;
-        if (pageId) {
-          if (payload.side) {
-            void useAppStore.getState().openInSplitPane(pageId);
-          } else if (payload.target?.blockId) {
-            void navigate({
-              destination: 'page',
-              pageId,
-              blockId: payload.target.blockId,
-            });
-          } else {
-            void openPage(pageId);
-          }
-        }
-      } else if (payload.action === 'command' && payload.id) {
-        void runCommand(payload.id);
-      } else if (payload.action === 'quick-capture') {
-        openQuickCapture(typeof payload.params?.text === 'string' ? payload.params.text : '');
-      } else if (payload.action === 'logs') {
-        setLogsOpen(true);
-      }
-    });
-
-    if (isDesktopTauri(platform)) {
-      void loadDesktopSettings().then((cfg) => {
-        if (cfg?.checkUpdates) {
-          void checkForUpdates({ silent: true });
-        }
-      });
-    }
-
-    return () => {
-      unsubDeepLink();
-      unsubTray();
-      unsubIpcUi();
-      stopIpcUiBridge();
-      unsubIpcAction();
-    };
-  }, [
-    ready,
-    platform,
-    tree,
-    navigate,
-    openPage,
-    createPage,
-    savePageContent,
-    openQuickCapture,
-    triggerSync,
-    runCommand,
-    setLogsOpen,
-    loadDesktopSettings,
-    checkForUpdates,
-    pushToast,
-  ]);
+  // The desktop app's events: control requests, navigation, `brulion://` links, tray actions.
+  useNativeAppEvents(ready, platform);
 
   // Keep native IPC server informed of the active destination & page
   useEffect(() => {

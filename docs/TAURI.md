@@ -197,7 +197,7 @@ and the `brulion-android` plugin).
 | `diag_log_event` | `{ request: { category, level, message } }` | `null`; records a structured frontend diagnostic entry into the redacted `brulion-log` ring and file sink |
 | `desktop_get_settings` | – | `DesktopSettingsDto` (`startAtLogin`, `closeToTray`, `trayClick`, `globalCaptureShortcut`, `shortcutRegistered`, `shortcutError?`, `remoteControl`, `checkUpdates`, `dismissedUpdateVersion`, `detailedLog`, `onboardingCompleted`, `trayLanguage`, `appVersion`, `sourceUrl`, `licenseUrl`, `defaultShortcut`) |
 | `desktop_save_settings` | `{ patch }` | Updated `DesktopSettingsDto`; atomically persists desktop settings and applies OS autostart, global Quick Capture shortcut, tray click action & locale, IPC remote control, and detailed logging |
-| `desktop_take_pending_deep_links` | – | `DeepLinkAction[]`; drains any `brulion://` deep links queued before the frontend mounted |
+| `desktop_take_pending_deep_links` | – | `DeepLinkAction[]`; drains the `brulion://` links the shell keeps. It keeps every link it emits (a page that is not listening yet, or has no notebook open, takes it later), numbered by `seq`; the page takes them when a notebook opens and after each link it acted on, and acts on a number once |
 | `desktop_open_page_window` | `{ pageId, title? }` | Window label `string`; opens or focuses a dedicated OS `WebviewWindow` (`page-*`) showing `pageId` |
 | `desktop_open_quick_capture` | `{ initialText? }` | `null`; opens or focuses the always-on-top floating `quick-capture` OS window on desktop |
 | `desktop_open_tray_calendar` | – | `null`; opens or toggles the compact `tray-calendar` OS popup window from the desktop system tray |
@@ -246,10 +246,17 @@ and the `brulion-android` plugin).
 * `brulion://fs-events` — debounced (~300 ms) raw filesystem batches `{ root, events, rescan? }`.
 * `brulion://quit-requested` — emitted on desktop quit (no payload): flush pending edits, then call
   `quit_app` (forced exit after 3 s grace period).
-* `brulion://deep-link` — parsed `brulion://` deep-link action `{ rawUrl, kind, path?, page?, title?, folder?, content?, text?, target?, code?, host?, destination? }`.
+* `brulion://deep-link` — parsed `brulion://` deep-link action `{ rawUrl, kind, path?, page?, title?, folder?, content?, text?, target?, code?, host?, destination?, seq }`. `seq` is the number of a link the shell also keeps for `desktop_take_pending_deep_links` (1, 2, …), so that the page acts once on a link it both hears and takes; 0 for an action that is only emitted (the control socket's `open`, a window handing a page back to the main one).
 * `brulion://tray-action` — system tray menu action `{ action: "sync" }`.
 * `brulion://ipc-ui-request` — a request for the window `{ reqId, method, params }`, answered via `ipc_ui_reply` by the main window's `web/src/shell/ipcDomBridge.ts`. `method` is the control protocol's own name: one of `find`, `click`, `longPress`, `doubleClick`, `drag`, `scroll`, `type`, `key`, `waitFor`, `inspect`, `setProperty` from a `brulion-cli app ...` client (parameters as docs/CLI.md "Remote control" lists them; a `waitFor` route arrives as a `NavigateTarget`), or one the shell asks for itself — `uiState` (what the window shows, for `state`), `settle` (wait until the page stopped changing, before a screenshot) and `cancel` (`{ reqId }`: that request's client left). Both sides read the list from `web/src/shell/ipcUiMethods.json`'s tests. `screenshot` is not passed on: the shell reads the WebView's own picture (`src-tauri/src/webview_capture.rs`: WebKitGTK's snapshot on Linux).
 * `brulion://ipc-action` — remote navigation/command/chat action `{ action, ... }` dispatched from a `brulion-cli app ...` client.
+
+  The main window subscribes to `brulion://deep-link`, `brulion://tray-action`,
+  `brulion://ipc-ui-request` and `brulion://ipc-action` once, for the life of the page
+  (`web/src/shell/useNativeAppEvents.ts`), and acts on the app's state as it is when an event
+  comes. Subscribing takes a call to the shell, and an event emitted before it is answered is
+  lost: a subscription must not hang on state that changes while the app runs (the page tree,
+  for one, changes with every edit).
 * `brulion://local-model-progress` — live resumable GGUF model download / SHA-256 verification progress `{ kind, modelId, state, receivedBytes, totalBytes, percent, bytesPerSec, verified, error? }`.
 * `brulion://ai-stream` — live AI chat SSE delta, thinking, tool-call, proposed-change, question, drawing, and completion events `{ streamId, kind, delta?, thinking?, toolCall?, proposedChange?, question?, drawing?, workLog?, error? }`.
 * `brulion://speech-progress` — live Whisper audio/video transcription progress `{ path, percent, stage, error? }`.
