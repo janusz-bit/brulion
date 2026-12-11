@@ -74,11 +74,14 @@ Read before changing code:
   pre-commit hooks (`gitleaks`, `nixfmt`, `statix`, `deadnix` via `git-hooks-nix`), and Nix checks
   (`nix/tests/{fake-web-build,module-eval,web-vm}.nix`).
 * `scripts/` — build, packaging, and check helpers (`wasm-web-pack.sh`, `tauri-android-build.sh`,
-  `web-test.sh`, `rust-setup.sh`, `rust-bridge-check.py`, `sync-versions.py`,
+  `web-test.sh`, `desktop-test.sh`, `rust-setup.sh`, `rust-bridge-check.py`, `sync-versions.py`,
   `update-nix-npm-hash.sh`, `release.sh`, `clipper-pack.sh`, `fdroid-repo.sh`).
 * `tests/android/` — Android E2E lane: a zero-dependency Node 22 driver (adb + the WebView's Chrome
   DevTools Protocol) and tests of the real Tauri Android app (docs/TAURI.md "Android end-to-end
   tests").
+* `tests/desktop/` — desktop E2E: zero-dependency Node 22 tests that start the real Tauri desktop
+  app with its own profile and drive it through its remote control, and `brulion-cli app …`
+  against it (docs/TAURI.md "Desktop end-to-end tests").
 * `tests/web/` — Playwright E2E suites: `wasm-app.e2e.mjs` (Rust WASM web app, Desktop + Mobile
   in headless Chromium), `clipper.e2e.mjs` (Web Clipper + `brulion-cli`), and `publish.e2e.mjs`
   (password-protected published pages).
@@ -140,6 +143,9 @@ Read before changing code:
     `(cd src-tauri && cargo build --locked --bin brulion --features tauri/custom-protocol)` (or
     `npm --prefix web run tauri -- dev` / `build`).
   * Android APK / AAB: `scripts/tauri-android-build.sh` (see `docs/RELEASE_TAURI.md`).
+  * Desktop E2E of the built binary: `scripts/desktop-test.sh` (Linux: on Xvfb with a session bus
+    of its own, both in `nix develop`; `--tcp` for a build with the `e2e` feature; see
+    docs/TAURI.md "Desktop end-to-end tests").
 * **Browser WebAssembly (`src-wasm/`) & Playwright E2E (`tests/web/`)**:
   * `(cd src-wasm && cargo fmt --all --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked)`
   * `(cd src-wasm && cargo clippy --locked --target wasm32-unknown-unknown --lib -- -D warnings && cargo build --locked --target wasm32-unknown-unknown --lib)`
@@ -168,8 +174,11 @@ a full x86_64 workstation) run compilations and test suites.
 * `rust.yml` — `rust/` workspace (`Cargo.lock`, `rustfmt`, `clippy -D warnings`, `cargo test`,
   `cargo-deny`, `scripts/rust-bridge-check.py`).
 * `web.yml` — `web/` frontend (`typecheck`, `oxlint`, `vitest`, Vite `build`).
-* `tauri.yml` — `src-tauri/` + `web/dist` (Linux `brulion` binary, workspace tests, Android
-  `aarch64-linux-android` `libbrulion_lib.so` & Clippy).
+* `tauri.yml` — `src-tauri/` + `web/dist` (Linux `brulion` binary, workspace tests, the `e2e`
+  feature's Clippy & tests, Android `aarch64-linux-android` `libbrulion_lib.so` & Clippy).
+* `desktop-e2e.yml` — the real desktop app on Linux (Xvfb), macOS and Windows: builds the binary
+  with `web/dist` and runs `tests/desktop/` against it through the remote control (Windows: the
+  `e2e` feature's loopback port).
 * `wasm-shell.yml` — `src-wasm/` (native Clippy & tests, `wasm32-unknown-unknown` Clippy & cdylib).
 * `wasm-pages.yml` — `scripts/wasm-web-pack.sh`, Node 22 WASM runtime smoke test, and GitHub Pages
   deployment.
@@ -198,8 +207,9 @@ a full x86_64 workstation) run compilations and test suites.
   by `web/src/rpc/protocol.ts`). Keep `npm --prefix web run check`
   warning-free.
 * **Tests**: Unit and integration tests in Rust (`cargo test`), React/RPC tests in `web/` (Vitest),
-  and Playwright E2E in `tests/web/`. Include Polish text with diacritics (`ąćęłńóśźż`), edge
-  cases, and malformed input.
+  Playwright E2E in `tests/web/` (the WASM build), and E2E of the real apps in `tests/desktop/`
+  and `tests/android/`. Include Polish text with diacritics (`ąćęłńóśźż`), edge cases, and
+  malformed input.
 * **Dates**: Reminders are local wall-clock time (`jiff::civil` / `DateSpec`); never convert
   reminders through UTC.
 * **Content edits**: Pure functions (content in → content out) preserving line endings and

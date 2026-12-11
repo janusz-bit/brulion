@@ -26,6 +26,8 @@ pub mod code_pty;
 pub mod code_tools;
 pub mod commands;
 pub mod diagnostics;
+#[cfg(feature = "e2e")]
+pub mod e2e_control;
 pub mod extensions_vm;
 pub mod integrations;
 pub mod io_publish;

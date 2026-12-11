@@ -23,6 +23,12 @@ members = ["plugins/brulion-android"]
 name = "brulion_lib"
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# For the app's own end-to-end tests (tests/desktop): the control protocol also on a loopback
+# port, open only to the holder of a token the app writes for the test (`src/e2e_control.rs`).
+# Windows has no control socket yet, so its tests come this way. Never in a release build.
+e2e = []
+
 [build-dependencies]
 tauri-build = { version = "2.7", features = [] }
 

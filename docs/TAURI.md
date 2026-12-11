@@ -431,6 +431,84 @@ Brulion `<= v0.38.x` (C++/Qt):
 - **Run-once guarantee:** records `"legacyQtImported": true` in `shell-state.json` so the migration
   never runs twice and never overrides a later user choice.
 
+## Desktop end-to-end tests
+
+`tests/desktop/` runs the **real desktop app** — the built `brulion` binary with the real
+`web/dist`, its own WebView (WebKitGTK, WKWebView, WebView2), the folder watcher and the files on
+disk — and drives it the way an AI agent does: through the app's remote control (docs/CLI.md
+"Remote control"). Node 22 only, no npm packages (`node:test`, `node:net`, `node:child_process`).
+
+### What the tests check
+
+Each file starts the app with a new profile and notebook and stops it at its end:
+
+- `first-run.test.mjs` — a new profile is greeted with the setup (Polish chosen in its first
+  step, so every machine reads the same texts) and lands in today's journal, which is a Markdown
+  file from the first moment; lines typed into the window (`Zażółć gęślą jaźń 🙂`, quotes, both
+  cases of every Polish letter) are in that file; Tab makes a block a child and an opened block
+  is edited in place; after a restart there is no setup again and notes, language and theme are
+  as they were left.
+- `notebook-files.test.mjs` — a note written by another program shows up in the page tree, opens,
+  and follows the file when it changes under the open page; an edit in the app changes that very
+  file and nothing else in it; quick capture lands in today's journal while another page is
+  shown; a note deleted by another program is gone from the app.
+- `remote-control.test.mjs` — the control protocol against the real window: `state` (route,
+  popups, the focused item, the window), the palette opened with `Ctrl+K` and a command run from
+  the keyboard, items found by text, name and type, a handle going stale with its item, errors
+  that say why (`not_found` with the selector, `bad_params`, `timeout` with the route), an item
+  160 blocks down scrolled to before it is clicked, a long `waitFor` not holding up other
+  requests, a screenshot that is a real picture of the window (Linux), a setting changed, `quit`
+  ending the process.
+- `cli.test.mjs` (Linux, macOS; needs a built `brulion-cli`) — `brulion-cli app …` finds the
+  running app by itself, clicks, types and presses keys into a note, turns the app's errors into
+  its exit codes (3, 5, 7), refuses to touch anything with `--read-only`, and says
+  `app_not_running` once the app is gone.
+
+A failed test leaves the window's picture (Linux), the app's `state` and its output in the
+artifacts folder.
+
+### How the tests reach the app
+
+`tests/desktop/lib/` holds the driver: `control.mjs` (the protocol's JSON lines), `app.mjs` (the
+profile, starting and stopping the app, `find` / `click` / `type` / `key` / `waitFor`), `png.mjs`
+(reads a screenshot far enough to tell its size and that it is not blank).
+
+- **Linux, macOS** — the binary as shipped, started with `--remote-control`: the tests connect to
+  its socket. The profile is a temporary folder the app is pointed at through its environment
+  (`HOME`, `XDG_*`; `BRULION_APP_INSTANCE` names the socket).
+- **Windows** — the app has no control socket there yet. A build with the Cargo feature `e2e`
+  serves the same protocol on a loopback port (`src-tauri/src/e2e_control.rs`): started with
+  `BRULION_E2E_CONTROL=<file>`, it listens on `127.0.0.1:<a free port>`, writes
+  `{"port", "token", "pid"}` into the file and answers nothing before `hello {token}` shows the
+  token (256 random bits; other users of a machine can reach a loopback port). The feature is
+  never part of a release build. Windows also resolves its folders without the environment, so
+  the tests use the account's real profile and empty it first — they refuse to run there unless
+  `CI` or `BRULION_E2E_REAL_PROFILE=1` says that this is wanted.
+
+### Running them locally
+
+```bash
+npm --prefix web run build
+(cd src-tauri && cargo build --locked --bin brulion --features tauri/custom-protocol)
+(cd rust && cargo build --locked -p brulion-cli)    # optional: the command-line tests
+scripts/desktop-test.sh                             # all four files, about a minute
+scripts/desktop-test.sh -- --test-name-pattern 'journal'
+scripts/desktop-test.sh --tcp                       # through the e2e port (a build with `,e2e`)
+```
+
+On Linux `scripts/desktop-test.sh` gives the app a display nobody sees (Xvfb) and a session bus of
+its own (`dbus-run-session`), both part of `nix develop`: the app never opens on your screen, never
+meets a Brulion you are running and never shows you a notification. `tests/desktop/lib/app.mjs`
+refuses to start the app on Linux outside that script.
+
+### In CI
+
+`.github/workflows/desktop-e2e.yml` builds the app and runs the tests on `ubuntu-24.04`,
+`macos-15` and `windows-2022` (there with `--features tauri/custom-protocol,e2e`) for every pull
+request and push to `main` that touches the app, the frontend or the tests; a failed job uploads
+what the tests left as `desktop-e2e-<system>`. `tauri.yml` lints and tests the `e2e` feature on
+Linux (its port lets nobody in without the token).
+
 ## Android end-to-end tests
 
 `tests/android/` drives the **real Android app** (the Rust `libbrulion_lib.so`, the system WebView
@@ -555,7 +633,8 @@ report, the emulator log).
 
 ## Building & CI Verification
 
-`.github/workflows/tauri.yml` verifies both desktop and Android builds end to end:
+`.github/workflows/tauri.yml` verifies that both the desktop and the Android shell build and pass
+their unit tests (the running apps are tested by `desktop-e2e.yml` and `android-e2e.yml`, above):
 
 - **Linux desktop (`tauri-linux`)** — builds the real React 19 + Vite frontend in `web/` (`web/dist/`
   with all bundled UI fonts), checks `Cargo.lock` and `rustfmt`, runs Clippy (`-D warnings`) and
