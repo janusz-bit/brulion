@@ -17,8 +17,11 @@ members = ["plugins/brulion-android"]
 
 [lib]
 # The `_lib` suffix keeps the library name distinct from the binary (cargo issue #8519).
+# `cdylib` is for Android (`libbrulion_lib.so`) and `rlib` is for the desktop binary (`src/main.rs`)
+# and workspace tests. `staticlib` is only needed for iOS (which Brulion does not target) and
+# otherwise builds a redundant full-LTO `.a` archive on every Android target.
 name = "brulion_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2.7", features = [] }
