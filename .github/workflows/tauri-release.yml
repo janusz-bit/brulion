@@ -532,6 +532,7 @@ jobs:
       - name: Download all workflow artifacts
         uses: actions/download-artifact@v8
         with:
+          pattern: brulion-*
           path: artifacts
 
       - name: Collect release assets and compute SHA256SUMS.txt

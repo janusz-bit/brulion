@@ -17,8 +17,11 @@ members = ["plugins/brulion-android"]
 
 [lib]
 # The `_lib` suffix keeps the library name distinct from the binary (cargo issue #8519).
+# `cdylib` is for Android (`libbrulion_lib.so`) and `rlib` is for the desktop binary (`src/main.rs`)
+# and workspace tests. `staticlib` is only needed for iOS (which Brulion does not target) and
+# otherwise builds a redundant full-LTO `.a` archive on every Android target.
 name = "brulion_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2.7", features = [] }
@@ -144,7 +147,9 @@ url = "2"
 urlpattern = "0.6"
 
 [profile.release]
-lto = true
+# ThinLTO with `codegen-units = 1`, `opt-level = "s"`, `strip = true`, and `--icf=safe` matches
+# `rust/Cargo.toml` and `src-wasm/Cargo.toml` while keeping Android APK sizes at/below fat LTO.
+lto = "thin"
 codegen-units = 1
 opt-level = "s"
 strip = true

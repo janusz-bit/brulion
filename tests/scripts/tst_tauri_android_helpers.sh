@@ -1,0 +1,205 @@
+#!/usr/bin/env bash
+# tests/scripts/tst_tauri_android_helpers.sh: unit tests for scripts/tauri-android-helpers.py.
+set -uo pipefail
+script=${1:-scripts/tauri-android-helpers.py}
+command -v python3 >/dev/null || { echo "SKIP   : no python3"; exit 77; }
+
+python3 - "$script" <<'PY'
+import importlib.util
+import json
+import pathlib
+import sys
+import tempfile
+import zipfile
+
+script_path = pathlib.Path(sys.argv[1])
+spec = importlib.util.spec_from_file_location("tauri_android_helpers", script_path)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+failures = 0
+
+
+def check(desc: str, cond: bool) -> None:
+    global failures
+    if cond:
+        print(f"PASS   : {desc}")
+    else:
+        print(f"FAIL!  : {desc}")
+        failures += 1
+
+
+# 1. deps-hash ignores local package version bumps, but changes when external deps or profile change.
+with tempfile.TemporaryDirectory() as td:
+    root = pathlib.Path(td)
+    toolchain = root / "rust-toolchain.toml"
+    toolchain.write_text('[toolchain]\nchannel = "1.99.0"\n', encoding="utf-8")
+    manifest = root / "Cargo.toml"
+    manifest.write_text(
+        '[package]\nname = "brulion"\nversion = "0.45.0"\n'
+        '[lib]\nname = "brulion_lib"\ncrate-type = ["cdylib", "rlib"]\n'
+        '[profile.release]\nlto = true\ncodegen-units = 1\nopt-level = "s"\n',
+        encoding="utf-8",
+    )
+    lock_v1 = root / "Cargo1.lock"
+    lock_v1.write_text(
+        'version = 4\n\n'
+        '[[package]]\nname = "brulion"\nversion = "0.45.0"\n\n'
+        '[[package]]\nname = "brulion-core"\nversion = "0.45.0"\n\n'
+        '[[package]]\nname = "serde"\nversion = "1.0.210"\n'
+        'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+        'checksum = "aaa"\n',
+        encoding="utf-8",
+    )
+    lock_v2 = root / "Cargo2.lock"
+    lock_v2.write_text(
+        lock_v1.read_text(encoding="utf-8").replace("0.45.0", "0.46.0"),
+        encoding="utf-8",
+    )
+    lock_v3 = root / "Cargo3.lock"
+    lock_v3.write_text(
+        lock_v1.read_text(encoding="utf-8").replace("1.0.210", "1.0.211"),
+        encoding="utf-8",
+    )
+
+    h1 = mod.compute_deps_hash(lock_v1, toolchain, manifest)
+    h2 = mod.compute_deps_hash(lock_v2, toolchain, manifest)
+    h3 = mod.compute_deps_hash(lock_v3, toolchain, manifest)
+    check("deps-hash stable across local brulion version bumps", h1 == h2 and len(h1) == 64)
+    check("deps-hash changes when an external crate version changes", h1 != h3)
+
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace("lto = true", 'lto = "thin"'),
+        encoding="utf-8",
+    )
+    h4 = mod.compute_deps_hash(lock_v1, toolchain, manifest)
+    check("deps-hash changes when [profile.release] changes", h1 != h4)
+
+# 2. write-metadata merges tauri.conf.json + tauri.android.conf.json + --config overlays and computes versionCode.
+with tempfile.TemporaryDirectory() as td:
+    root = pathlib.Path(td)
+    gen = root / "gen" / "android"
+    tauri_conf = root / "tauri.conf.json"
+    android_conf = root / "tauri.android.conf.json"
+    tauri_conf.write_text(
+        json.dumps({
+            "version": "0.45.2",
+            "identifier": "io.github.januszbit.brulion",
+            "bundle": {"icon": ["a.png", "b.png"], "android": {"minSdkVersion": 24}},
+        }),
+        encoding="utf-8",
+    )
+    android_conf.write_text(
+        json.dumps({"bundle": {"icon": ["icons/32x32.png"]}}),
+        encoding="utf-8",
+    )
+    rc = mod.main([
+        "write-metadata",
+        "--gen-dir", str(gen),
+        "--tauri-conf", str(tauri_conf),
+        "--android-conf", str(android_conf),
+        "--config", '{"productName":"Brulion Test"}',
+    ])
+    check("write-metadata exits 0", rc == 0)
+    props = (gen / "app" / "tauri.properties").read_text(encoding="utf-8")
+    check("tauri.properties has versionName=0.45.2", "tauri.android.versionName=0.45.2" in props)
+    check("tauri.properties has versionCode=45002", "tauri.android.versionCode=45002" in props)
+    merged = json.loads((gen / "app" / "src" / "main" / "assets" / "tauri.conf.json").read_text(encoding="utf-8"))
+    check("merged tauri.conf.json applied android overlay", merged["bundle"]["icon"] == ["icons/32x32.png"])
+    check("merged tauri.conf.json preserved minSdkVersion", merged["bundle"]["android"]["minSdkVersion"] == 24)
+    check("merged tauri.conf.json applied --config overlay", merged["productName"] == "Brulion Test")
+
+# 3. relocate-plugins and restore-local-plugins make tauri.settings.gradle portable.
+with tempfile.TemporaryDirectory() as td:
+    base = pathlib.Path(td)
+    repo = base / "repo"
+    cargo_reg = base / "cargo-reg"
+    gen = repo / "src-tauri" / "gen" / "android"
+    local_plugin = repo / "src-tauri" / "plugins" / "brulion-android" / "android"
+    tauri_android = cargo_reg / "tauri-2.12.7" / "mobile" / "android"
+    ext_plugin = cargo_reg / "tauri-plugin-fs-2.7.1" / "android"
+
+    for d in (
+        gen / "app" / "src" / "main" / "assets",
+        gen / "app" / "src" / "main" / "java" / "io" / "github" / "januszbit" / "brulion" / "generated",
+        local_plugin / "src",
+        tauri_android / "src",
+        tauri_android / "build" / "should-skip",
+        ext_plugin / "src",
+    ):
+        d.mkdir(parents=True, exist_ok=True)
+
+    (tauri_android / "src" / "Tauri.kt").write_text("// tauri\n", encoding="utf-8")
+    (tauri_android / "build" / "should-skip" / "junk.txt").write_text("junk", encoding="utf-8")
+    (ext_plugin / "src" / "FsPlugin.kt").write_text("// fs\n", encoding="utf-8")
+    (local_plugin / "src" / "BrulionPlugin.kt").write_text("// local\n", encoding="utf-8")
+
+    (gen / "app" / "tauri.build.gradle.kts").write_text("// deps\n", encoding="utf-8")
+    (gen / "app" / "proguard-tauri.pro").write_text("# proguard\n", encoding="utf-8")
+    (gen / "app" / "tauri.properties").write_text("tauri.android.versionCode=45000\n", encoding="utf-8")
+    (gen / "app" / "src" / "main" / "assets" / "tauri.conf.json").write_text("{}", encoding="utf-8")
+    (gen / "app" / "src" / "main" / "java" / "io" / "github" / "januszbit" / "brulion" / "generated" / "RustWebView.kt").write_text("// rwv\n", encoding="utf-8")
+    (gen / "app" / "src" / "main" / "java" / "io" / "github" / "januszbit" / "brulion" / "generated" / "WryActivity.kt").write_text("// wa\n", encoding="utf-8")
+    (gen / "app" / "src" / "main" / "java" / "io" / "github" / "januszbit" / "brulion" / "generated" / "TauriActivity.kt").write_text("// ta\n", encoding="utf-8")
+    (gen / "tauri.settings.gradle").write_text(
+        "// THIS IS AN AUTOGENERATED FILE. DO NOT EDIT THIS FILE DIRECTLY.\n"
+        "include ':tauri-android'\n"
+        f'project(\':tauri-android\').projectDir = new File("{tauri_android}")\n'
+        "include ':tauri-plugin-brulion-android'\n"
+        f'project(\':tauri-plugin-brulion-android\').projectDir = new File("{local_plugin}")\n'
+        "include ':tauri-plugin-fs'\n"
+        f'project(\':tauri-plugin-fs\').projectDir = new File("{ext_plugin}")\n',
+        encoding="utf-8",
+    )
+
+    rc = mod.main([
+        "relocate-plugins",
+        "--gen-dir", str(gen),
+        "--repo-root", str(repo),
+        "--app-identifier", "io.github.januszbit.brulion",
+    ])
+    check("relocate-plugins exits 0", rc == 0)
+    rewritten = (gen / "tauri.settings.gradle").read_text(encoding="utf-8")
+    check("tauri-android rewritten to settingsDir/tauri-plugins", 'new File(settingsDir, "tauri-plugins/tauri-android")' in rewritten)
+    check("external plugin rewritten to settingsDir/tauri-plugins", 'new File(settingsDir, "tauri-plugins/tauri-plugin-fs")' in rewritten)
+    check("local plugin rewritten to relative path", 'new File(settingsDir, "../../plugins/brulion-android/android")' in rewritten)
+    check("external plugin got missing .tauri/tauri-api", (gen / "tauri-plugins" / "tauri-plugin-fs" / ".tauri" / "tauri-api" / "src" / "Tauri.kt").is_file())
+    check("build/ directory excluded from vendored plugins", not (gen / "tauri-plugins" / "tauri-android" / "build").exists())
+    check("relocate-plugins is idempotent", mod.main([
+        "relocate-plugins", "--gen-dir", str(gen), "--repo-root", str(repo), "--app-identifier", "io.github.januszbit.brulion"
+    ]) == 0)
+
+    # Simulate fresh package runner checkout without .tauri/tauri-api in local plugin.
+    rc = mod.main(["restore-local-plugins", "--gen-dir", str(gen), "--repo-root", str(repo)])
+    check("restore-local-plugins exits 0", rc == 0)
+    check("local plugin .tauri/tauri-api restored", (local_plugin / ".tauri" / "tauri-api" / "src" / "Tauri.kt").is_file())
+
+# 4. verify-package checks ABIs and compression on APK and AAB.
+with tempfile.TemporaryDirectory() as td:
+    root = pathlib.Path(td)
+    apk_ok = root / "ok.apk"
+    with zipfile.ZipFile(apk_ok, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("lib/arm64-v8a/libbrulion_lib.so", b"ELF" * 100)
+    apk_stored = root / "stored.apk"
+    with zipfile.ZipFile(apk_stored, "w", compression=zipfile.ZIP_STORED) as zf:
+        zf.writestr("lib/arm64-v8a/libbrulion_lib.so", b"ELF" * 100)
+    aab_ok = root / "ok.aab"
+    with zipfile.ZipFile(aab_ok, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for abi in ("arm64-v8a", "armeabi-v7a", "x86", "x86_64"):
+            zf.writestr(f"base/lib/{abi}/libbrulion_lib.so", b"ELF" * 10)
+
+    check("verify-package accepts compressed arm64-v8a APK", mod.main([
+        "verify-package", "--kind", "apk", "--path", str(apk_ok), "--expected-abis", "arm64-v8a", "--expect-compressed"
+    ]) == 0)
+    check("verify-package rejects uncompressed APK when --expect-compressed", mod.main([
+        "verify-package", "--kind", "apk", "--path", str(apk_stored), "--expected-abis", "arm64-v8a", "--expect-compressed"
+    ]) != 0)
+    check("verify-package accepts 4-ABI AAB", mod.main([
+        "verify-package", "--kind", "aab", "--path", str(aab_ok), "--expected-abis", "arm64-v8a,armeabi-v7a,x86,x86_64"
+    ]) == 0)
+    check("verify-package rejects AAB missing an ABI", mod.main([
+        "verify-package", "--kind", "aab", "--path", str(aab_ok), "--expected-abis", "arm64-v8a"
+    ]) != 0)
+
+sys.exit(1 if failures else 0)
+PY
