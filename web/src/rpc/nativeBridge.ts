@@ -6731,6 +6731,37 @@ export async function desktopReturnToMain(
   await invoke<void>('desktop_return_to_main', { pageId, closeWindowLabel });
 }
 
+/** What the app notes when the page's process ended and it loaded the page again. */
+export interface WebviewRecoveryNoticeDto {
+  /** `memory`: the WebView ended the process for the memory it took; `crashed`: anything else. */
+  reason: 'crashed' | 'memory';
+  /** How many times the page was loaded again since it last asked. */
+  times: number;
+}
+
+/**
+ * What to tell the user after the app loaded this page again because its process had ended
+ * (`src-tauri/src/webview_recovery.rs`), or `null` when it had not. The app gives it once.
+ */
+export async function takeWebviewRecoveryNotice(): Promise<WebviewRecoveryNoticeDto | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  try {
+    const res = await invoke<Partial<WebviewRecoveryNoticeDto> | null>('webview_recovery_take');
+    if (!res) {
+      return null;
+    }
+    const times = Number(res.times);
+    return {
+      reason: res.reason === 'memory' ? 'memory' : 'crashed',
+      times: Number.isFinite(times) && times >= 1 ? Math.floor(times) : 1,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function appCheckUpdate(): Promise<AppUpdateStatusDto> {
   if (!isTauriRuntime()) {
     const cfg = loadWebDesktopSettings();

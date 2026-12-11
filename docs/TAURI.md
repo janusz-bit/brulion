@@ -208,6 +208,7 @@ and the `brulion-android` plugin).
 | `ipc_set_enabled` | `{ enabled }` | Updated `IpcStatusDto`; starts or stops the `brulion-ipc` remote-control server and persists `remoteControl` |
 | `ipc_ui_reply` | `{ reply: { reqId, ok, result, errorCode?, errorMessage?, errorDetails? } }` | `null`; the window's answer to a `brulion://ipc-ui-request`, which the control socket's loop passes on to the waiting `brulion-cli app ...` client (the error's code, message and details are the control protocol's) |
 | `ipc_report_ui_state` | `{ state: { destination, pageId, pageTitle, focused } }` | `null`; updates the live UI state snapshot served by `brulion-ipc` `state` requests |
+| `webview_recovery_take` | – | `{ reason: "crashed" \| "memory", times } \| null`; what the page tells the user after the shell loaded it again because the process that draws it had ended (`src-tauri/src/webview_recovery.rs`, "When the page's process ends" below); asked for by the page when it starts and given once |
 | `code_pty_spawn` | `{ projectId, shell?, command?, cols?, rows?, title? }` | `PtySessionInfoDto`; spawns a persistent interactive PTY terminal session backed by `brulion-term` + `brulion-app-terminal::shell` |
 | `code_pty_input` | `{ sessionId, data?, keyName?, modifiers?, isPaste? }` | `{ ok }`; forwards raw text, bracketed paste, or xterm-encoded keys (`brulion-term::keys::encode_key`) into a running PTY session |
 | `code_pty_resize` | `{ sessionId, cols, rows }` | `PtyScreenSnapshotDto`; resizes both the `brulion-term::Terminal` grid and the OS PTY (`TIOCSWINSZ` + `SIGWINCH`) |
@@ -437,6 +438,29 @@ Brulion `<= v0.38.x` (C++/Qt):
   "system"` so desktop and Android automatically follow the OS light/dark theme.
 - **Run-once guarantee:** records `"legacyQtImported": true` in `shell-state.json` so the migration
   never runs twice and never overrides a later user choice.
+
+## When the page's process ends
+
+A WebView draws its page in a process of its own. When that process crashes, or the WebView ends
+it for the memory it took, the window stays up, blank and deaf, while the rest of the app (the
+notebook, sync, reminders) runs on. `src-tauri/src/webview_recovery.rs` loads the page again in a
+new process — on Linux, where WebKitGTK tells of it (`web-process-terminated`) and does nothing
+by itself. The new page asks `webview_recovery_take` when it starts and tells the user in a toast
+that the view was loaded again: what was being typed into a block at that moment is gone, the
+notes on disk are as they were.
+
+A page that keeps dying is not loaded forever: after three reloads within a minute the window is
+left as it is and the log says so (`MAX_RELOADS`, `RELOAD_WINDOW`).
+
+On macOS Tauri loads the page again by itself (the page does not learn of it); on Windows WebView2
+shows its own error page; on Android the system ends the app together with its WebView's process
+and the next start is a fresh one. `tests/desktop/recovery.test.mjs` ends the page's process of
+the real app and checks all of the above on Linux.
+
+A request of the remote control for the window that arrives while the page loads — at the start
+of the app, or after a reload — is lost and answered `timeout` when its time is up. `state` asks
+the page only briefly and answers without `window` meanwhile: wait for `window` before asking
+the page for anything else.
 
 ## Desktop end-to-end tests
 

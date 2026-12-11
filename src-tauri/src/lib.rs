@@ -48,6 +48,7 @@ pub mod sync;
 pub mod tray;
 pub mod watch;
 pub mod webview_capture;
+pub mod webview_recovery;
 
 use backend::AppBackend;
 
@@ -136,6 +137,7 @@ pub fn run() {
         .manage(tray::CloseToTray::default())
         .manage(diagnostics::DiagnosticsRuntime)
         .manage(platform_desktop::DesktopRuntime::default())
+        .manage(webview_recovery::WebviewRecovery::default())
         .manage(extensions_vm::ExtensionsVmRuntime::new())
         .manage(cloud_import::CloudImportRuntime::new())
         .invoke_handler(tauri::generate_handler![
@@ -333,6 +335,7 @@ pub fn run() {
             ipc_server::ipc_set_enabled,
             ipc_server::ipc_ui_reply,
             ipc_server::ipc_report_ui_state,
+            webview_recovery::webview_recovery_take,
             code_pty::code_pty_spawn,
             code_pty::code_pty_input,
             code_pty::code_pty_resize,
@@ -525,6 +528,7 @@ pub fn run() {
 
             tray::setup(app);
             platform_desktop::setup(app.handle());
+            webview_recovery::setup(app.handle());
             ipc_runtime.start_if_desktop(app.handle().clone(), desktop_cfg.remote_control);
 
             // Register deep-link listener (`brulion://open`, `new`, `capture`, `pair`, `today`).
@@ -920,6 +924,7 @@ mod config_tests {
             "ipc_set_enabled",
             "ipc_ui_reply",
             "ipc_report_ui_state",
+            "webview_recovery_take",
         ] {
             assert!(
                 doc.contains(&format!("| `{cmd}` |")),

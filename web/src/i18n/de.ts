@@ -5292,4 +5292,6 @@ export const de: TranslationDict = {
   snapshotImportDone: "Snapshot {name} importiert",
   snapshotImportFailed: "Der Snapshot konnte nicht importiert werden: {error}",
   snapshotImportInvalid: "Diese Datei ist kein Brulion-Snapshot (ungültiges JSON).",
+  webviewRecoveredToast: "Die Ansicht funktionierte nicht mehr und wurde neu geladen. Was gerade eingegeben wurde, ist möglicherweise verloren.",
+  webviewRecoveredMemoryToast: "Die Ansicht belegte zu viel Speicher und wurde neu geladen. Was gerade eingegeben wurde, ist möglicherweise verloren.",
 };

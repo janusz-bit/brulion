@@ -130,9 +130,10 @@ libloading = "0.7"
 zbus = { version = "6.6", default-features = false, features = ["default-rt", "proxy"] }
 futures-lite = "2"
 # The remote control's screenshot reads the WebView's own picture (`src/webview_capture.rs`):
-# WebKitGTK's snapshot, encoded as PNG by gdk-pixbuf. Both are the crates Tauri links already
-# (their `-sys` crates set a `links` key, so there is one version of each).
-webkit2gtk = "2.0"
+# WebKitGTK's snapshot, encoded as PNG by gdk-pixbuf; `src/webview_recovery.rs` listens for the
+# end of the page's process (`web-process-terminated`, WebKitGTK 2.20). Both are the crates Tauri
+# links already (their `-sys` crates set a `links` key, so there is one version of each).
+webkit2gtk = { version = "2.0", features = ["v2_20"] }
 gtk = "0.18"
 
 [target.'cfg(target_os = "windows")'.dependencies]

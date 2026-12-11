@@ -55,6 +55,7 @@ import { ShellUpdateBanner } from './ShellUpdateBanner';
 import { TrayCalendarPreviewModal } from './TrayCalendarPopup';
 import { useNativeAppEvents } from './useNativeAppEvents';
 import { useViewport } from './useViewport';
+import { useWebviewRecoveryNotice } from './useWebviewRecoveryNotice';
 
 // Heavy, infrequently visited views are split into their own chunks so the
 // critical startup path (Journal, Page, Tasks, Search, All pages, Tags) stays lean.
@@ -220,6 +221,8 @@ export function AppShell() {
   useEffect(() => {
     applyStoredTypographyPreferences();
   }, []);
+
+  useWebviewRecoveryNotice(ready);
 
   // Wire browser/WASM parity client, reminder notification watcher, and PWA install toast
   useEffect(() => {
