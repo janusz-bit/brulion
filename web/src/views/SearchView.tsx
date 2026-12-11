@@ -13,7 +13,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, Chip, EmptyState, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
@@ -134,6 +134,19 @@ export function SearchView() {
   const [addFilterNegate, setAddFilterNegate] = useState(false);
   const [savePopoverOpen, setSavePopoverOpen] = useState(false);
   const [saveNameDraft, setSaveNameDraft] = useState('');
+  const queryInputRef = useRef<HTMLInputElement>(null);
+
+  // Shown, the search takes the keys with its query selected, so a click on Search (or its
+  // shortcut) is followed by typing. On a phone only an empty search does: the keyboard would
+  // cover the results the user came back to (docs/UI.md "Navigation", `search`).
+  useEffect(() => {
+    const input = queryInputRef.current;
+    if (!input || (compact && input.value.length > 0)) return;
+    input.focus();
+    input.select();
+    // Only when the view is shown, not on every change of the layout.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     void loadSavedSearches();
@@ -400,6 +413,7 @@ export function SearchView() {
         <div className="search-bar__field">
           <Search size={16} className="search-bar__icon" aria-hidden="true" />
           <input
+            ref={queryInputRef}
             type="search"
             className="b-field b-field--capsule search-bar__input"
             placeholder={t('searchPlaceholder')}
