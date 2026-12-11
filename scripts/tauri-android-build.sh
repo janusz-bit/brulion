@@ -53,9 +53,17 @@
 #   BRULION_ANDROID_SPLIT_ABI               1 (default) = per-ABI APKs (brulion-<ver>-<abi>.apk);
 #                                           0 = single multi-ABI APK (brulion-<ver>-tauri.apk)
 #   BRULION_ANDROID_AAB=1                   also build a universal Android App Bundle (.aab)
+#   BRULION_ANDROID_E2E=1                   (rust, package, all) end-to-end test build for
+#                                           tests/android/: compiles with `tauri/devtools` so the
+#                                           app's WebView is inspectable over the Chrome DevTools
+#                                           Protocol, always signs with the throwaway key (keystore
+#                                           secrets are ignored), refuses AAB/Play builds and names
+#                                           outputs brulion-<version>-<abi>-e2e.apk. Never set it
+#                                           for a release: without it the package stage asserts
+#                                           that no packaged library carries WebView debugging.
 #
 # Output: dist-android-tauri/brulion-<version>-<abi>.apk (or -tauri.apk when SPLIT_ABI=0)
-# (+ brulion-<version>-tauri.aab when BRULION_ANDROID_AAB=1). On GitHub Actions the paths
+# (+ brulion-<version>-tauri.aab when BRULION_ANDROID_AAB=1; -e2e.apk when BRULION_ANDROID_E2E=1). On GitHub Actions the paths
 # and metadata are also written to $GITHUB_OUTPUT as `version`, `apk`, `apks`, `aab` and `signing`.
 set -euo pipefail
 
@@ -210,6 +218,24 @@ PY
 
 split_abi=${BRULION_ANDROID_SPLIT_ABI:-1}
 build_aab=${BRULION_ANDROID_AAB:-0}
+e2e=${BRULION_ANDROID_E2E:-0}
+case $e2e in
+  0 | 1) ;;
+  *) die "BRULION_ANDROID_E2E must be 0 or 1, not '$e2e'" ;;
+esac
+if [[ $e2e == 1 ]]; then
+  [[ $build_aab != 1 ]] || die "BRULION_ANDROID_E2E=1 builds test APKs only (unset BRULION_ANDROID_AAB)"
+  [[ ${BRULION_ANDROID_PLAY:-0} != 1 ]] || die "BRULION_ANDROID_E2E=1 cannot be combined with BRULION_ANDROID_PLAY=1"
+fi
+# Cargo features of the Android library: the E2E build adds tauri/devtools (WebView debugging).
+cargo_features=tauri/custom-protocol
+webview_debugging=forbid
+apk_suffix=""
+if [[ $e2e == 1 ]]; then
+  cargo_features+=,tauri/devtools
+  webview_debugging=require
+  apk_suffix=-e2e
+fi
 
 aab_targets=()
 apk_targets=()
@@ -505,7 +531,7 @@ run_rust() {
       --release \
       --lib \
       --target "$rt" \
-      --features tauri/custom-protocol
+      --features "$cargo_features"
 
     local so_path="src-tauri/target/$rt/release/lib${LIB_NAME}.so"
     [[ -f $so_path ]] || die "Cargo build did not produce $so_path"
@@ -516,6 +542,14 @@ run_rust() {
     dyn_syms=$("$LLVM_READELF" --dyn-syms --wide "$so_path")
     if ! grep -Fq "Java_app_tauri_plugin_PluginManager_handlePluginResponse" <<<"$dyn_syms"; then
       die "$so_path is missing Tauri mobile entry-point JNI symbols"
+    fi
+
+    # wry names `setWebContentsDebuggingEnabled` only when built with devtools (see
+    # scripts/tauri-android-helpers.py, verify-package): fail early rather than at packaging.
+    if grep -aqF setWebContentsDebuggingEnabled "$so_path"; then
+      [[ $e2e == 1 ]] || die "$so_path has WebView debugging compiled in, but this is not an E2E build"
+    else
+      [[ $e2e == 0 ]] || die "$so_path lacks WebView debugging (BRULION_ANDROID_E2E=1 needs tauri/devtools)"
     fi
 
     local cxx_shared=""
@@ -603,6 +637,17 @@ configure_signing() {
   SIGNING=release
   local ks_source="" ks_base64="" ks_file="" ks_store_pass="" ks_key_pass="" ks_alias=""
 
+  if [[ $e2e == 1 ]]; then
+    # A test build never touches release keys: drop them and any non-throwaway signing config.
+    unset ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_FILE QT_ANDROID_KEYSTORE_BASE64 \
+      QT_ANDROID_KEYSTORE_PATH QT_ANDROID_KEYSTORE_FILE PLAY_UPLOAD_KEYSTORE_BASE64 \
+      PLAY_UPLOAD_KEYSTORE_PATH PLAY_UPLOAD_KEYSTORE_FILE
+    if [[ -f $KS_PROPS ]] && ! grep -q 'brulion-throwaway' "$KS_PROPS"; then
+      echo "E2E build: ignoring the release signing config in $KS_PROPS"
+      rm -f "$KS_PROPS"
+    fi
+  fi
+
   if [[ ${BRULION_ANDROID_PLAY:-0} == 1 ]] &&
     [[ -n ${PLAY_UPLOAD_KEYSTORE_BASE64:-} || -n ${PLAY_UPLOAD_KEYSTORE_PATH:-} || -n ${PLAY_UPLOAD_KEYSTORE_FILE:-} ]]; then
     ks_source="PLAY_UPLOAD_KEYSTORE_*"
@@ -682,7 +727,9 @@ configure_signing() {
     QT_ANDROID_KEYSTORE_BASE64 QT_ANDROID_KEYSTORE_STORE_PASS QT_ANDROID_KEYSTORE_KEY_PASS \
     PLAY_UPLOAD_KEYSTORE_BASE64 PLAY_UPLOAD_KEYSTORE_STORE_PASS PLAY_UPLOAD_KEYSTORE_KEY_PASS
 
-  if [[ $SIGNING == throwaway ]]; then
+  if [[ $SIGNING == throwaway && $e2e == 1 ]]; then
+    echo "E2E build: signed with the throwaway key"
+  elif [[ $SIGNING == throwaway ]]; then
     warn "APK signed with a THROWAWAY key" \
       "No release keystore (ANDROID_KEYSTORE_*, QT_ANDROID_KEYSTORE_*, or PLAY_UPLOAD_KEYSTORE_*) was provided. The APK installs, but it cannot update a Brulion APK signed with another key (uninstall first, which deletes app-private data) and later builds cannot update it. See scripts/android-new-keystore.sh."
   fi
@@ -802,7 +849,8 @@ PY
       --kind aab \
       --path "$aab" \
       --lib-name "$LIB_NAME" \
-      --expected-abis "$abi_csv"
+      --expected-abis "$abi_csv" \
+      --webview-debugging "$webview_debugging"
 
     final_aab=$OUT_DIR/brulion-$VERSION-tauri.aab
     cp "$aab" "$final_aab"
@@ -884,13 +932,14 @@ PY
       --path "$apk" \
       --lib-name "$LIB_NAME" \
       --expect-compressed \
+      --webview-debugging "$webview_debugging" \
       --print-abi-tag) || die "APK verification failed for $apk"
 
     if [[ $split_abi == 1 && $abi_tag == "tauri" ]]; then
       die "BRULION_ANDROID_SPLIT_ABI=1 expected single-ABI APKs, but $apk contains multiple ABIs"
     fi
 
-    dest=$OUT_DIR/brulion-$VERSION-$abi_tag.apk
+    dest=$OUT_DIR/brulion-$VERSION-$abi_tag$apk_suffix.apk
     if [[ -e $dest ]]; then
       die "duplicate APK output $dest (from $apk)"
     fi

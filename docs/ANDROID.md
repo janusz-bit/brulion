@@ -2214,12 +2214,12 @@ None of the below has been sent. The order:
 
 ## For developers
 
-Driving the running app by AI agents (`brulion --remote-control`, `brulion-cli app …`,
-docs/CLI.md "Remote control") does not exist on Android. The app on a phone or emulator is driven
-with Android's tools: a debuggable APK accepts command-line options through
-`adb shell am start -n io.github.januszbit.brulion/.android.BrulionActivity --es
-applicationArguments '…'` (docs/UI.md, the `--scroll-probe` line), `adb shell input tap|swipe|text`
-taps, swipes and types, and `adb exec-out screencap -p > ekran.png` takes a screenshot.
+The desktop's remote control (`brulion --remote-control`, `brulion-cli app …`) does not exist on
+Android. The Tauri app on an emulator or phone is driven through `adb` and the Chrome DevTools
+Protocol of its WebView: an APK built with `BRULION_ANDROID_E2E=1` has WebView debugging on, and
+`tests/android/` (the end-to-end lane, also a driver for agents) forwards
+`webview_devtools_remote_<pid>`, taps and types with trusted input events, reads state through the
+app's RPC and takes screenshots. See docs/TAURI.md "Android end-to-end tests".
 
 ### Files
 

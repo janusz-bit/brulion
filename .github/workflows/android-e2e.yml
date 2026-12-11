@@ -1,0 +1,142 @@
+# End-to-end tests of the real Tauri v2 Android app on an emulator (docs/TAURI.md "Android
+# end-to-end tests"): tauri-android.yml builds the x86_64 E2E APK (BRULION_ANDROID_E2E=1: WebView
+# debugging on, throwaway key), then tests/android/ drives it on an API 34 emulator through adb
+# and the WebView's Chrome DevTools Protocol. Runs nightly, on demand, and on pull requests that
+# carry the `e2e-android` label.
+name: Android E2E
+
+on:
+  schedule:
+    - cron: "41 2 * * *"
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-e2e-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  API_LEVEL: 34
+  # AOSP image without Play services: boots faster than google_apis.
+  SYSTEM_IMAGE: system-images;android-34;default;x86_64
+  SERIAL: emulator-5554
+
+jobs:
+  build:
+    name: Build E2E APK
+    if: >-
+      github.event_name != 'pull_request' ||
+      contains(github.event.pull_request.labels.*.name, 'e2e-android')
+    uses: ./.github/workflows/tauri-android.yml
+    with:
+      e2e: true
+
+  emulator:
+    name: Emulator tests (API 34, x86_64)
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - uses: android-actions/setup-android@v4
+        with:
+          log-accepted-android-sdk-licenses: false
+
+      - id: sdk
+        name: Locate the Android SDK
+        run: echo "root=${ANDROID_HOME:-$ANDROID_SDK_ROOT}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the emulator system image
+        uses: actions/cache@v6
+        with:
+          path: |
+            ${{ steps.sdk.outputs.root }}/system-images/android-${{ env.API_LEVEL }}/default/x86_64
+            ${{ steps.sdk.outputs.root }}/emulator
+          key: android-e2e-image-${{ env.API_LEVEL }}-default-x86_64-v1
+
+      - name: Install the emulator and create the AVD
+        run: |
+          set -euo pipefail
+          sdkmanager --install emulator platform-tools "$SYSTEM_IMAGE" > /dev/null
+          echo no | avdmanager create avd --force -n brulion-e2e -k "$SYSTEM_IMAGE" -d pixel_6
+          cat >> ~/.android/avd/brulion-e2e.avd/config.ini <<'EOF'
+          hw.ramSize=3072
+          hw.cpu.ncore=4
+          hw.keyboard=yes
+          disk.dataPartition.size=4G
+          EOF
+
+      - name: Download the E2E APK
+        uses: actions/download-artifact@v8
+        with:
+          name: brulion-tauri-android-e2e
+          path: dist-android-tauri
+
+      - name: Boot the emulator
+        run: |
+          set -euo pipefail
+          sdk=${{ steps.sdk.outputs.root }}
+          nohup "$sdk/emulator/emulator" -avd brulion-e2e -port 5554 -no-window -no-audio \
+            -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none \
+            > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          adb -s "$SERIAL" wait-for-device
+          for _ in $(seq 1 180); do
+            if [ "$(adb -s "$SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then
+              break
+            fi
+            sleep 2
+          done
+          [ "$(adb -s "$SERIAL" shell getprop sys.boot_completed | tr -d '\r')" = 1 ]
+          for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
+            adb -s "$SERIAL" shell settings put global "$scale" 0
+          done
+          adb -s "$SERIAL" shell getprop ro.build.version.release
+
+      - name: Run the Android E2E tests
+        env:
+          BRULION_E2E_SERIAL: ${{ env.SERIAL }}
+          BRULION_E2E_OUT: dist-android-e2e
+        run: |
+          set -euo pipefail
+          apk=$(ls dist-android-tauri/*-x86_64-e2e.apk)
+          echo "APK: $apk"
+          mkdir -p dist-android-e2e
+          BRULION_E2E_APK=$apk node --test --test-concurrency=1 \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=junit --test-reporter-destination=dist-android-e2e/report.xml \
+            'tests/android/*.test.mjs'
+
+      - name: Summary
+        if: ${{ !cancelled() }}
+        run: node tests/android/summary.mjs dist-android-e2e/report.xml >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stop the emulator
+        if: always()
+        run: |
+          adb -s "$SERIAL" emu kill || true
+          cp "$RUNNER_TEMP/emulator.log" dist-android-e2e/ 2>/dev/null || true
+
+      - name: Upload screenshots, logcat and the test report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-e2e-results
+          path: dist-android-e2e/
+          if-no-files-found: warn
+          retention-days: 14
