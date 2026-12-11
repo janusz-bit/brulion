@@ -4,7 +4,6 @@ import { BrulionIcon, Button, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { MarginTick } from '@/rpc';
 import { BlockOutliner } from '@/shell/BlockOutliner';
-import { foldText } from '@/shell/fuzzy';
 import { markdownToPreviewText } from '@/shell/plainText';
 import { useAppStore } from '@/store/appStore';
 import { useJournalRichBlocks } from './journalRichBlocks';
@@ -63,6 +62,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
   const journalDayContext = useAppStore((s) => s.journalDayContext);
   const tree = useAppStore((s) => s.tree);
   const openPage = useAppStore((s) => s.openPage);
+  const followLink = useAppStore((s) => s.followLink);
   const createPage = useAppStore((s) => s.createPage);
   const navigate = useAppStore((s) => s.navigate);
   const toggleTask = useAppStore((s) => s.toggleTask);
@@ -162,15 +162,14 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
   };
 
   const openLinkedTitle = (title: string, originHeading: string, originPageId: string) => {
-    const allPages = tree?.folders.flatMap((f) => f.pages) ?? [];
-    const target = allPages.find((p) => foldText(p.title) === foldText(title));
-    if (target) {
-      void openPage(target.id, {
+    void followLink(title, {
+      fromPageId: originPageId,
+      origin: {
         title: originHeading,
         target: { destination: 'journal', pageId: originPageId },
         fromLink: true,
-      });
-    }
+      },
+    });
   };
 
   const openDayAsPage = (pageId: string) => {

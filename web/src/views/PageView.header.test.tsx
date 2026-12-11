@@ -182,6 +182,30 @@ describe('c2: wiki-links to pages that do not exist look different', () => {
     await waitFor(() => check(pageView));
   });
 
+  it('opens a new empty page when the clicked link names a page that does not exist', async () => {
+    const { pageView } = await openPageInApp();
+    const missing = 'Pusta Strona Z Linku ąćęłńóśźż';
+
+    fireEvent.click(within(pageView).getByRole('tab', { name: 'Source' }));
+    const editor = await within(pageView).findByLabelText('Page Markdown source');
+    fireEvent.change(editor, { target: { value: `- Brak: [[${missing}#Plan|nowa]]` } });
+    fireEvent.click(within(pageView).getByRole('tab', { name: 'Reading' }));
+    const reading = await within(pageView).findByTestId('page-reading-view');
+
+    fireEvent.click(within(reading).getByRole('button', { name: 'nowa' }));
+
+    await waitFor(() => expect(useAppStore.getState().activePage?.title).toBe(missing));
+    const created = useAppStore.getState().activePage!;
+    expect(created.id).not.toBe('page-nocny2');
+    expect(created.blocks.every((block) => block.text.trim() === '')).toBe(true);
+    expect(
+      useAppStore
+        .getState()
+        .tree!.folders.flatMap((folder) => folder.pages)
+        .some((page) => page.id === created.id),
+    ).toBe(true);
+  });
+
   it('matches titles, ids and path stems without regard to case, aliases or headings', () => {
     const page = (id: string, title: string) => ({
       id,

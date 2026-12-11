@@ -3,7 +3,7 @@ import { BrulionIcon } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { PageDetail, TreeListResult } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
-import { resolvePageByWikilink } from './fuzzy';
+import { NON_NOTE_FILE_RE, resolvePageByWikilink, wikiLinkPagePart } from './fuzzy';
 
 export interface LinkPreviewData {
   pageId: string;
@@ -42,9 +42,6 @@ function extractPreviewLines(page: PageDetail): string[] {
     .slice(0, 3);
 }
 
-/** A file target that is not a note (`[[scan.pdf]]`, `[[photo.png]]`): never in the page tree. */
-const NON_NOTE_FILE_RE = /\.(?!md$)[a-z][a-z0-9]{1,4}$/i;
-
 /**
  * Whether a `[[wiki-link]]` target points at a page that does not exist in the notebook yet.
  * Matching is case- and diacritic-insensitive over page titles, ids and path stems (journal days
@@ -54,8 +51,7 @@ const NON_NOTE_FILE_RE = /\.(?!md$)[a-z][a-z0-9]{1,4}$/i;
  */
 export function isUnresolvedWikiTarget(tree: TreeListResult | null, rawTarget: string): boolean {
   if (!tree) return false;
-  const withoutAlias = rawTarget.split('|')[0] ?? rawTarget;
-  const pagePart = ((withoutAlias.split('#')[0] ?? '').split('^')[0] ?? '').replace(/\\$/, '').trim();
+  const pagePart = wikiLinkPagePart(rawTarget);
   if (!pagePart || NON_NOTE_FILE_RE.test(pagePart)) return false;
   const pages = tree.folders.flatMap((folder) => folder.pages);
   return resolvePageByWikilink(pages, pagePart) === undefined;

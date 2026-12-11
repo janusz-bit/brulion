@@ -29,6 +29,8 @@ aqtinstall.log
 /tests/web/playwright-report-clipper/
 /tests/web/test-results-publish/
 /tests/web/playwright-report-publish/
+/tests/web/test-results-wasm-app/
+/tests/web/playwright-report-wasm-app/
 /dist-clipper/
 .claude/worktrees/
 

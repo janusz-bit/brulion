@@ -18,6 +18,7 @@ use brulion_extensions::appapi::ThemeLayer;
 use brulion_extensions::notebookhost::{NotebookHost, Options as HostOptions};
 use brulion_host::Clock;
 use brulion_index::VaultIndex;
+use brulion_index::resolve::{TargetForm, clean_target, is_page_target};
 use brulion_markdown::{
     ENCRYPTED_NOTE_EXTENSION, TaskStatus, find_encrypted_fragments, is_encrypted_note_path,
     is_valid_encrypted_hint, journal_date_from_path, resolve_note_mode, set_note_mode_key,
@@ -26,7 +27,8 @@ use brulion_markdown::{
 use brulion_notebook::{
     CaptureKind, PathProblemKind, Relocation, append_block, build_capture_line, build_index,
     capture_kind_name, create_folder, create_page, delete_path, dialect_config, ensure_journal,
-    journal_file_for, move_path, parse_item_ref, rename_page, resolve as resolve_item_ref,
+    journal_file_for, move_path, new_page_path, parse_item_ref, rename_page,
+    resolve as resolve_item_ref,
 };
 use brulion_util::paths;
 use brulion_vault::config::VaultConfig;
@@ -105,29 +107,30 @@ use crate::protocol::{
     MIN_ALARM_RING_MINUTES, MIN_SNOOZE_MINUTES, MediaModelActionParams, NavigateTarget, NoteMode,
     NotificationItem, NotificationKind, NotificationsListResult, NotificationsMarkAllReadResult,
     PageCreateParams, PageCreateUniqueParams, PageDeletePropertyParams, PageDeleteResult,
-    PageDetail, PageExtractParams, PageExtractResult, PageIdParams, PageLinkMentionParams,
-    PageMergeParams, PageMergeResult, PageMoveParams, PageOutlineResult, PagePropertiesResult,
-    PageQrParams, PageQrResult, PageRandomParams, PageRenameParams, PageRichBlocksResult,
-    PageSaveAttachmentParams, PageSetPropertyParams, PageToggleFavoriteResult, PageWriteParams,
-    PagesBulkActionKind, PagesBulkActionParams, PagesBulkActionResult, PagesListMetaParams,
-    PeriodicListParams, PeriodicOpenParams, PeriodicOpenResult, PlatformKind, ProjectsListResult,
-    PropertiesManageParams, QrEncodeParams, QrReceiveParams, QuickCaptureResult, RecentVault,
-    ReplaceApplyParams, ReplacePreviewParams, ResolvedOpenRef, RpcError, SearchDeleteParams,
-    SearchQueryParams, SearchSaveParams, SettingsSetParams, ShellEvent, SnippetsDeleteParams,
-    SnippetsSaveParams, SnippetsToggleParams, SpellCheckParams, SpellSetConfigParams,
-    SpellWordParams, StatsSummaryParams, StatsSummaryResult, SyncStateKind, SyncStatus,
-    TabIdParams, TabItem, TableExportCsvParams, TableMutateParams, TableMutateResult,
-    TabsOpenParams, TabsPinParams, TabsState, TagsBlocksParams, TagsRenameParams, TagsRenameResult,
-    TasksAddParams, TasksDeleteQueryParams, TasksListParams, TasksSaveQueryParams,
-    TasksTimeSummaryParams, TasksToggleParams, TasksUpdateParams, TemplateCreatePageParams,
-    TemplateCreatePageResult, TemplateSaveFromPageParams, TemplateSaveFromPageResult,
-    TemplatesInsertParams, ThemeGetCssVariablesParams, ThemeMode, ThemeResponse, ThemesApplyParams,
-    ThemesApplyResult, ToastTone, TrashDeleteResult, TrashEmptyResult, TrashPathParams,
-    TrashRestoreResult, UiDensity, UiLanguage, UiLayoutPatch, UpcomingReminder, VaultChangeReason,
-    VaultCloseResult, VaultConfigPatch, VaultCreateParams, VaultDeleteParams, VaultDeleteResult,
-    VaultDocsResult, VaultOpenDocsParams, VaultOpenParams, VaultStatus, VimFeedParams,
-    VimResetParams, WidgetsApplyInboxParams, WidgetsSnapshotParams, WorkspacesSaveParams,
-    WritingDiffParams, normalize_background_check_minutes,
+    PageDetail, PageExtractParams, PageExtractResult, PageFollowLinkParams, PageFollowLinkResult,
+    PageIdParams, PageLinkMentionParams, PageMergeParams, PageMergeResult, PageMoveParams,
+    PageOutlineResult, PagePropertiesResult, PageQrParams, PageQrResult, PageRandomParams,
+    PageRenameParams, PageRichBlocksResult, PageSaveAttachmentParams, PageSetPropertyParams,
+    PageToggleFavoriteResult, PageWriteParams, PagesBulkActionKind, PagesBulkActionParams,
+    PagesBulkActionResult, PagesListMetaParams, PeriodicListParams, PeriodicOpenParams,
+    PeriodicOpenResult, PlatformKind, ProjectsListResult, PropertiesManageParams, QrEncodeParams,
+    QrReceiveParams, QuickCaptureResult, RecentVault, ReplaceApplyParams, ReplacePreviewParams,
+    ResolvedOpenRef, RpcError, SearchDeleteParams, SearchQueryParams, SearchSaveParams,
+    SettingsSetParams, ShellEvent, SnippetsDeleteParams, SnippetsSaveParams, SnippetsToggleParams,
+    SpellCheckParams, SpellSetConfigParams, SpellWordParams, StatsSummaryParams,
+    StatsSummaryResult, SyncStateKind, SyncStatus, TabIdParams, TabItem, TableExportCsvParams,
+    TableMutateParams, TableMutateResult, TabsOpenParams, TabsPinParams, TabsState,
+    TagsBlocksParams, TagsRenameParams, TagsRenameResult, TasksAddParams, TasksDeleteQueryParams,
+    TasksListParams, TasksSaveQueryParams, TasksTimeSummaryParams, TasksToggleParams,
+    TasksUpdateParams, TemplateCreatePageParams, TemplateCreatePageResult,
+    TemplateSaveFromPageParams, TemplateSaveFromPageResult, TemplatesInsertParams,
+    ThemeGetCssVariablesParams, ThemeMode, ThemeResponse, ThemesApplyParams, ThemesApplyResult,
+    ToastTone, TrashDeleteResult, TrashEmptyResult, TrashPathParams, TrashRestoreResult, UiDensity,
+    UiLanguage, UiLayoutPatch, UpcomingReminder, VaultChangeReason, VaultCloseResult,
+    VaultConfigPatch, VaultCreateParams, VaultDeleteParams, VaultDeleteResult, VaultDocsResult,
+    VaultOpenDocsParams, VaultOpenParams, VaultStatus, VimFeedParams, VimResetParams,
+    WidgetsApplyInboxParams, WidgetsSnapshotParams, WorkspacesSaveParams, WritingDiffParams,
+    normalize_background_check_minutes,
 };
 use crate::rich_blocks::{RichBlocksContext, compute_page_rich_blocks};
 use crate::security::{
@@ -1271,6 +1274,10 @@ impl AppShell {
             "page.create" => {
                 let p: PageCreateParams = parse_optional_params(params)?;
                 to_json(self.page_create(&p)?)
+            }
+            "page.followLink" => {
+                let p: PageFollowLinkParams = parse_params(params)?;
+                to_json(self.page_follow_link(&p)?)
             }
             "page.rename" => {
                 let p: PageRenameParams = parse_params(params)?;
@@ -3585,6 +3592,125 @@ impl AppShell {
             reason: VaultChangeReason::Pages,
         });
         Ok(detail)
+    }
+
+    /// `page.followLink`: the note a clicked `[[target]]` opens (docs/SYNTAX.md §2) — the one
+    /// the link resolves to (vault path, path relative to `from_page_id`, base name, alias),
+    /// otherwise a new empty page where an unresolved link points: in `newPagesFolder`
+    /// ("Projekty/Dom" keeps its folders), a date that day's journal page (from the journal
+    /// template, as any new day). A missing attachment (`[[scan.pdf]]`) is never made a page.
+    fn page_follow_link(
+        &mut self,
+        params: &PageFollowLinkParams,
+    ) -> Result<PageFollowLinkResult, RpcError> {
+        let target = clean_target(&params.target, TargetForm::Raw);
+        if target.trim().is_empty() {
+            return Err(RpcError::invalid_params("Link target cannot be empty"));
+        }
+        let from = match params
+            .from_page_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|raw| !raw.is_empty())
+        {
+            Some(raw) => normalize_page_id(raw)?,
+            None => String::new(),
+        };
+        let in_docs = self.is_in_docs_vault();
+        let default_mode = self.settings.default_note_mode;
+        let now = Now::new(self.clock.now_local(), self.time_zone.clone());
+        let locale = match self.settings.language {
+            UiLanguage::Pl => UiLocale::Polish,
+            UiLanguage::En => UiLocale::English,
+            UiLanguage::De => UiLocale::German,
+        };
+        let note_title = |index: &VaultIndex, path: &str| {
+            index
+                .note(path)
+                .map(|n| n.title.clone())
+                .unwrap_or_else(|| paths::page_title(path).to_string())
+        };
+
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        if let Some(hit) = open.index.resolve_link(&target, &from) {
+            if !paths::is_markdown(&hit) && !is_encrypted_note_path(&hit) {
+                return Err(RpcError::not_found(format!("Not a note: {hit}")));
+            }
+            return Ok(PageFollowLinkResult {
+                title: note_title(&open.index, &hit),
+                page_id: hit.to_string(),
+                created: false,
+            });
+        }
+        if !is_page_target(&target, TargetForm::Parsed) {
+            return Err(RpcError::not_found(format!(
+                "Attachment not found: {target}"
+            )));
+        }
+        let wanted = new_page_path(&open.vault, &target);
+        if wanted.is_empty() {
+            return Err(RpcError::invalid_params(format!(
+                "Not a page name: {target}"
+            )));
+        }
+        if open.vault.exists(&wanted) {
+            return Ok(PageFollowLinkResult {
+                title: note_title(&open.index, &wanted),
+                page_id: wanted,
+                created: false,
+            });
+        }
+        if in_docs {
+            return Err(RpcError::new(
+                "refused",
+                "Cannot create pages in the documentation notebook",
+            ));
+        }
+
+        let dialect = dialect_config(open.vault.config());
+        let (path, created, reason) = if let Some(day) = journal_date_from_path(&wanted, &dialect) {
+            let ensured = ensure_journal(&mut open.vault, day, &now, locale, ChangeSource::User);
+            if ensured.path.is_empty() {
+                return Err(RpcError::io(if ensured.error.is_empty() {
+                    format!("Cannot create the journal page for {}", iso_date(day))
+                } else {
+                    ensured.error
+                }));
+            }
+            (ensured.path, ensured.created, VaultChangeReason::Journal)
+        } else {
+            // The path is final (folders spelled as the vault spells them): created from the root.
+            let made = create_page(
+                &mut open.vault,
+                paths::strip_markdown_extension(&wanted),
+                Some(""),
+                Some(default_mode.into()),
+                "",
+                ChangeSource::User,
+            );
+            if made.path.is_empty() {
+                return Err(RpcError::invalid_params(format!(
+                    "Cannot create page '{target}': {}",
+                    if made.problem.detail.is_empty() {
+                        made.problem.name
+                    } else {
+                        made.problem.detail
+                    }
+                )));
+            }
+            (made.path, !made.existing, VaultChangeReason::Pages)
+        };
+        sync_vault_events(&mut open.vault, &mut open.index);
+        let title = note_title(&open.index, &path);
+        let vault_path = open.vault.root_path().to_string();
+        if created {
+            self.emit(ShellEvent::VaultChanged { vault_path, reason });
+        }
+        Ok(PageFollowLinkResult {
+            page_id: path,
+            title,
+            created,
+        })
     }
 
     fn folder_create(

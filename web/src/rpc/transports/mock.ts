@@ -4783,6 +4783,43 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         return { ...created } as RpcResult<M>;
       }
 
+      case 'page.followLink': {
+        const p = params as RpcParams<'page.followLink'>;
+        const name = ((p.target.split('|')[0] ?? '').split('#')[0] ?? '')
+          .replace(/\\$/, '')
+          .replace(/\.md$/i, '')
+          .trim();
+        if (!name) throw new Error('Link target cannot be empty');
+        const fold = (text: string) =>
+          text.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('pl');
+        const existing = [...pages.values()].find(
+          (page) => fold(page.title) === fold(name) || fold(page.id) === fold(name),
+        );
+        if (existing) {
+          return { pageId: existing.id, title: existing.title, created: false } as RpcResult<M>;
+        }
+        if (/\.(?!md$)[a-z][a-z0-9]{1,4}$/i.test(name)) {
+          throw new Error(`Attachment not found: ${name}`);
+        }
+        const id = nextId('page');
+        const created: PageDetail = {
+          id,
+          title: name,
+          folderId: 'folder-notes',
+          folderName: 'Notatki',
+          mode: settings.defaultNoteMode,
+          favorite: false,
+          updatedAt: 'teraz',
+          properties: [],
+          tags: [],
+          blocks: [{ id: `${id}-b1`, indent: 0, text: '' }],
+          content: '',
+        };
+        pages.set(id, created);
+        emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        return { pageId: id, title: name, created: true } as RpcResult<M>;
+      }
+
       case 'page.rename': {
         const p = params as RpcParams<'page.rename'>;
         const page = getPageOrThrow(p.pageId);

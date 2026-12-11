@@ -12,7 +12,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, Chip, Kbd, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { FlashcardRating } from '@/rpc';
-import { resolvePageByWikilink } from '@/shell/fuzzy';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import { useAppStore } from '@/store/appStore';
 import { FlashcardsSettingsModal } from './FlashcardsSettingsModal';
@@ -141,11 +140,7 @@ export function FlashcardsView() {
   const saveFlashcardsSettings = useAppStore((s) => s.saveFlashcardsSettings);
   const fitFlashcardsFsrs = useAppStore((s) => s.fitFlashcardsFsrs);
   const openPage = useAppStore((s) => s.openPage);
-  // A card's Markdown is drawn as in the note (bold, links, highlights), as v0.38 did.
-  const openCardLink = (title: string) => {
-    const target = resolvePageByWikilink(tree?.folders.flatMap((f) => f.pages) ?? [], title);
-    if (target) void openPage(target.id);
-  };
+  const followLink = useAppStore((s) => s.followLink);
   const navigate = useAppStore((s) => s.navigate);
 
   const [activeTab, setActiveTab] = useState<FlashcardsTab>('review');
@@ -211,6 +206,10 @@ export function FlashcardsView() {
   }, [cards, selectedDeck]);
 
   const activeCard = visibleCards[0] ?? null;
+  // A card's Markdown is drawn as in the note (bold, links, highlights), as v0.38 did; a link
+  // opens like one in its note (relative to it), a page that does not exist as a new empty one.
+  const openCardLink = (title: string) =>
+    void followLink(title, activeCard ? { fromPageId: activeCard.pageId } : undefined);
   const flipped = activeCard !== null && flippedCardId === activeCard.id;
   const isMultilineAnswer = Boolean(activeCard?.back.includes('\n'));
 

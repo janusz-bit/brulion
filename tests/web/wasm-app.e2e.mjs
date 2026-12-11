@@ -1453,3 +1453,61 @@ test('PR7 regressions: c1 Option A compact Desktop Page header + grouped More me
 
   errors.assertClean();
 });
+
+test('a click on a [[wiki-link]] to a page that does not exist opens a new empty page', async ({
+  page,
+}, testInfo) => {
+  const isMobile = testInfo.project.name === 'mobile';
+  const errors = attachErrorCollectors(page);
+
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+
+  const allPagesDest = CORE_DESTINATIONS.find((d) => d.id === 'allPages');
+  await navigateViaChrome(page, isMobile, allPagesDest);
+  await page.getByTestId('all-pages-view').getByRole('button', { name: /Witaj w Brulionie/i }).first().click();
+  const pageView = page.getByTestId('page-view');
+  await expect(pageView).toBeVisible();
+
+  const switchPageMode = async (label) => {
+    if (isMobile) {
+      await pageView.getByTestId('page-mobile-actions-btn').click();
+      const menu = page.getByTestId('page-mobile-menu');
+      await expect(menu).toBeVisible();
+      await menu.getByRole('tab', { name: label, exact: true }).click();
+      return;
+    }
+    const tab = pageView.getByRole('tab', { name: label, exact: true }).first();
+    await scrollCenter(tab);
+    await tab.click();
+  };
+
+  const missing = 'Pusta Strona Z Linku żółw';
+  await switchPageMode('Źródło');
+  await pageView
+    .locator('textarea.page-source-editor')
+    .fill(`- Do zrobienia: [[${missing}#Plan|nowa strona]]`);
+  await switchPageMode('Czytanie');
+
+  const readingView = page.getByTestId('page-reading-view');
+  const link = readingView.locator('[data-unresolved="true"]').filter({ hasText: 'nowa strona' });
+  await expect(link).toBeVisible();
+  await link.click();
+
+  // The new page opens, named as the link names it, with nothing in it.
+  await expect(pageView).not.toContainText('Do zrobienia');
+  const titleInput = pageView.locator('input.page-title-input');
+  if ((await titleInput.count()) > 0) {
+    await expect(titleInput.first()).toHaveValue(missing);
+  } else {
+    await expect(pageView.locator('h1.page-reading-title').first()).toHaveText(missing);
+  }
+
+  // It is a page of the notebook now: listed in All pages.
+  await navigateViaChrome(page, isMobile, allPagesDest);
+  await expect(
+    page.getByTestId('all-pages-view').getByRole('button', { name: new RegExp(escapeRegExp(missing)) }).first(),
+  ).toBeVisible();
+
+  errors.assertClean();
+});

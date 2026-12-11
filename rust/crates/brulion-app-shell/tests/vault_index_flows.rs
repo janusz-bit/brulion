@@ -13,9 +13,9 @@ use brulion_app_shell::{
     AppShell, BackupsCreateResult, BackupsListResult, CalendarItemKind, CalendarRangeResult,
     CommandRunResult, CommandsListResult, ExtensionsListResult, FolderCreateResult,
     IoExportPlanResult, JournalDayContextResult, JournalListResult, NotificationsListResult,
-    PageDetail, PagePropertiesResult, PlatformKind, SearchQueryResult, ShellConfig, ShellEvent,
-    SyncStateKind, SyncStatus, TabsState, TaskMutationResult, TaskPriority, TaskSectionKey,
-    TasksListResult, TreeListResult, UiLanguage, VaultChangeReason,
+    PageDetail, PageFollowLinkResult, PagePropertiesResult, PlatformKind, SearchQueryResult,
+    ShellConfig, ShellEvent, SyncStateKind, SyncStatus, TabsState, TaskMutationResult,
+    TaskPriority, TaskSectionKey, TasksListResult, TreeListResult, UiLanguage, VaultChangeReason,
 };
 use brulion_host::testing::FixedClock;
 use brulion_vault::MemFs;
@@ -1004,4 +1004,129 @@ fn commands_list_aligns_ctrl_t_to_new_tab_and_exposes_folder_and_move_commands()
     let tabs: TabsState =
         serde_json::from_value(shell.handle_rpc("tabs.state", json!({})).unwrap()).unwrap();
     assert!(tabs.tabs.len() >= 2);
+}
+
+#[test]
+fn page_follow_link_opens_the_linked_note_or_creates_an_empty_one() {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault");
+    fs.write_file(
+        "/vault/Projekty/Dom.md",
+        "- Remont łazienki\n".as_bytes(),
+        None,
+    );
+    fs.write_file(
+        "/vault/Ludzie/Jan Kowalski.md",
+        "---\naliases: [Janek]\n---\n- Telefon\n".as_bytes(),
+        None,
+    );
+    fs.write_file(
+        "/vault/Indeks.md",
+        "- [[Dom]] [[Janek]] [[Żółw zielony]] [[Projekty/Kuchnia]] [[2026-12-24]] [[skan.pdf]]\n"
+            .as_bytes(),
+        None,
+    );
+    let mut shell = AppShell::new(
+        Arc::new(fs.clone()),
+        make_clock(),
+        ShellConfig {
+            platform: PlatformKind::Web,
+            language: UiLanguage::Pl,
+            vault_path: Some("/vault".to_string()),
+            ..ShellConfig::default()
+        },
+    );
+    let _ = shell.drain_events();
+    fn follow(
+        shell: &mut AppShell,
+        target: &str,
+    ) -> Result<serde_json::Value, brulion_app_shell::RpcError> {
+        shell.handle_rpc(
+            "page.followLink",
+            json!({ "target": target, "fromPageId": "Indeks.md" }),
+        )
+    }
+
+    // An existing note by base name (with a heading and display text): opened, nothing written.
+    let dom: PageFollowLinkResult =
+        serde_json::from_value(follow(&mut shell, "Dom#Łazienka|dom").unwrap()).unwrap();
+    assert_eq!(dom.page_id, "Projekty/Dom.md");
+    assert_eq!(dom.title, "Dom");
+    assert!(!dom.created);
+    // By a frontmatter alias, which the web tree does not know.
+    let janek: PageFollowLinkResult =
+        serde_json::from_value(follow(&mut shell, "Janek").unwrap()).unwrap();
+    assert_eq!(janek.page_id, "Ludzie/Jan Kowalski.md");
+    assert!(!janek.created);
+    assert!(shell.drain_events().is_empty());
+
+    // A note that does not exist: an empty page in newPagesFolder (the root here).
+    let turtle: PageFollowLinkResult =
+        serde_json::from_value(follow(&mut shell, "Żółw zielony").unwrap()).unwrap();
+    assert_eq!(turtle.page_id, "Żółw zielony.md");
+    assert_eq!(turtle.title, "Żółw zielony");
+    assert!(turtle.created);
+    let text = String::from_utf8(fs.file("/vault/Żółw zielony.md").expect("page created")).unwrap();
+    assert!(!text.contains("Żółw"), "the new page is empty: {text:?}");
+    let events = shell.drain_events();
+    assert!(events.iter().any(|e| matches!(
+        e,
+        ShellEvent::VaultChanged {
+            reason: VaultChangeReason::Pages,
+            ..
+        }
+    )));
+    let read: PageDetail = serde_json::from_value(
+        shell
+            .handle_rpc("page.read", json!({ "pageId": "Żółw zielony.md" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(read.blocks.iter().all(|b| b.text.trim().is_empty()));
+    // Following it again opens the same page: no "Żółw zielony 2".
+    let again: PageFollowLinkResult =
+        serde_json::from_value(follow(&mut shell, "żółw ZIELONY").unwrap()).unwrap();
+    assert_eq!(again.page_id, "Żółw zielony.md");
+    assert!(!again.created);
+    assert_eq!(fs.files_below("/vault").len(), 4);
+
+    // A path keeps its folders, spelled as the vault spells them.
+    let kitchen: PageFollowLinkResult =
+        serde_json::from_value(follow(&mut shell, "projekty/Kuchnia").unwrap()).unwrap();
+    assert_eq!(kitchen.page_id, "Projekty/Kuchnia.md");
+    assert!(kitchen.created);
+    let tree: TreeListResult =
+        serde_json::from_value(shell.handle_rpc("tree.list", json!({})).unwrap()).unwrap();
+    assert!(
+        tree.folders
+            .iter()
+            .flat_map(|f| f.pages.iter())
+            .any(|p| p.id == "Projekty/Kuchnia.md")
+    );
+
+    // A date opens that day's journal page.
+    let _ = shell.drain_events();
+    let day: PageFollowLinkResult =
+        serde_json::from_value(follow(&mut shell, "2026-12-24").unwrap()).unwrap();
+    assert_eq!(day.page_id, "journals/2026-12-24.md");
+    assert!(day.created);
+    assert!(fs.file("/vault/journals/2026-12-24.md").is_some());
+    assert!(shell.drain_events().iter().any(|e| matches!(
+        e,
+        ShellEvent::VaultChanged {
+            reason: VaultChangeReason::Journal,
+            ..
+        }
+    )));
+
+    // A missing attachment never becomes a page; a same-page heading names no page.
+    let before = fs.files_below("/vault").len();
+    assert_eq!(
+        follow(&mut shell, "skan.pdf").unwrap_err().code,
+        "not_found"
+    );
+    assert!(follow(&mut shell, "#Nagłówek").is_err());
+    assert!(follow(&mut shell, "  ").is_err());
+    assert_eq!(fs.files_below("/vault").len(), before);
+    assert!(fs.file("/vault/skan.pdf.md").is_none());
 }

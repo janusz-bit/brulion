@@ -28,7 +28,6 @@ import { Chip } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { RichTableBlock, TableOp } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
-import { resolvePageByWikilink } from './fuzzy';
 import { InlineMarkdown } from './InlineMarkdown';
 
 export interface InteractiveTableBlockProps {
@@ -63,16 +62,14 @@ export function InteractiveTableBlock({
   const { t } = useI18n();
   const mutateTable = useAppStore((s) => s.mutateTable);
   const exportTableCsv = useAppStore((s) => s.exportTableCsv);
-  const tree = useAppStore((s) => s.tree);
-  const openPage = useAppStore((s) => s.openPage);
+  const followLink = useAppStore((s) => s.followLink);
 
   const openLinkedTitle = (title: string) => {
     if (onOpenLink) {
       onOpenLink(title);
       return;
     }
-    const target = resolvePageByWikilink(tree?.folders.flatMap((f) => f.pages) ?? [], title);
-    if (target) void openPage(target.id);
+    void followLink(title, pageId ? { fromPageId: pageId } : undefined);
   };
   const pushToast = useAppStore((s) => s.pushToast);
 

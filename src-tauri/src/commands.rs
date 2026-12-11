@@ -121,6 +121,26 @@ pub async fn rpc<R: Runtime>(
                     .unwrap_or("")
                     .to_owned(),
             }),
+            // A clicked link to a page that did not exist made it (empty, or a journal day).
+            "page.followLink"
+                if res_val.get("created").and_then(serde_json::Value::as_bool) == Some(true) =>
+            {
+                Some(crate::automation::VaultEventInput {
+                    trigger: crate::paths::VaultRuleTriggerKind::NoteCreated,
+                    page_path: res_val
+                        .get("pageId")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("")
+                        .to_owned(),
+                    page_title: res_val
+                        .get("title")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("")
+                        .to_owned(),
+                    tag: String::new(),
+                    text: String::new(),
+                })
+            }
             "page.save" => {
                 let text = params_for_automation
                     .get("content")
