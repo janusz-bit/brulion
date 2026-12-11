@@ -7221,14 +7221,33 @@ export async function authenticateAndroidBiometric(args: {
   }
 }
 
-export async function copyAndroidSensitiveClipboard(text: string): Promise<void> {
-  if (!isTauriRuntime()) {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
+/**
+ * Copies a secret — a recovery key, a token, a link that carries one — with the platform's word
+ * that it is one, so that it is not kept where copies are kept. Android shows no preview of its
+ * text (the plugin's `copy_sensitive_clipboard`); the desktop app marks it for clipboard managers
+ * (`clipboard_copy_secret`, `src-tauri/src/secret_clipboard.rs`: KDE's hint on Linux, the
+ * concealed type on macOS, out of the history and the cloud clipboard on Windows).
+ *
+ * In a browser, and wherever the app cannot do it, it is an ordinary copy: better than none.
+ * Rejects only when nothing could be copied at all.
+ */
+export async function copySecretText(text: string, platform: PlatformKind): Promise<void> {
+  if (isTauriRuntime() && platform !== 'web' && platform !== 'ios') {
+    try {
+      if (platform === 'android') {
+        await invoke<void>(`plugin:${ANDROID_PLUGIN_NAME}|copy_sensitive_clipboard`, { text });
+      } else {
+        await invoke<void>('clipboard_copy_secret', { text });
+      }
+      return;
+    } catch {
+      // The ordinary copy below.
     }
-    return;
   }
-  await invoke<void>(`plugin:${ANDROID_PLUGIN_NAME}|copy_sensitive_clipboard`, { text });
+  if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+    throw new Error('Clipboard API unavailable');
+  }
+  await navigator.clipboard.writeText(text);
 }
 
 export async function scheduleAndroidBackgroundCheck(

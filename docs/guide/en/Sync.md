@@ -42,7 +42,7 @@ If every note that was synced before suddenly disappears from the notebook folde
 Under the Nextcloud account, the **End-to-end encryption** card keeps the server from reading the notebook: names and files are encrypted on this device before they are sent, so on the server there are only encrypted names and contents — not even the server's owner can read them. On your devices the notes stay ordinary Markdown files.
 
 1. Save the account first. In the card, keep the proposed folder (e.g. `Notatki (encrypted)`) or give another **new, empty** one, type the notebook's **password** (at least 12 characters; a long phrase is best) and choose **Encrypt on the server**.
-2. Brulion shows the **recovery key** once — 52 letters and digits. Write it down or print it: it opens the notebook when the password is forgotten.
+2. Brulion shows the **recovery key** once — 52 letters and digits. Write it down or print it: it opens the notebook when the password is forgotten. **Copy** puts it on the clipboard marked as a secret, as the app does with its other keys, tokens and pairing codes: clipboard managers that honour the mark (KDE's Klipper and others, Windows' clipboard history) do not keep it, and Android shows no preview of it — still, it is not encrypted on the clipboard.
 3. On another device, set up the same account with the same folder, type the password (or the recovery key) in the card and choose **Open the encrypted notebook**. A device without it shows “The server folder is encrypted” and syncs nothing.
 
 - Everything works as before: merging, conflicts, moving folders, large attachments.

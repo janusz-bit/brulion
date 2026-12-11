@@ -144,6 +144,7 @@ import {
 } from '@/rpc';
 import { useAppStore, type SettingsSectionId } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
+import { copySecret } from '@/shell/copySecret';
 import { ObsidianSettingsPanels } from '@/shell/ObsidianSettingsPanels';
 import { applyBorderlessSheetPreference } from '@/styles/theme';
 import { BackupDownloadZipButton, BrowserSnapshotCard } from './BackupsView';
@@ -1165,7 +1166,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const handleCopyWebhookUrl = async () => {
     if (!revealedWebhookUrl) return;
     try {
-      await navigator.clipboard?.writeText(revealedWebhookUrl.endpointUrl);
+      // The address carries the hook's token.
+      await copySecret(revealedWebhookUrl.endpointUrl);
       pushToast({
         id: `wh-copy-${Date.now()}`,
         message: t('settingsWebhooksUrlCopiedToast'),
@@ -1237,7 +1239,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const handleCopyRecoveryKey = async () => {
     if (!syncRecoveryKey) return;
     try {
-      await navigator.clipboard?.writeText(syncRecoveryKey);
+      await copySecret(syncRecoveryKey);
       pushToast({
         id: `sync-recovery-copied-${Date.now()}`,
         message: t('settingsSyncRecoveryKeyCopiedToast'),

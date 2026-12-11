@@ -80,7 +80,7 @@ jobs:
 
       - uses: actions/checkout@v7
 
-      - name: Install Linux Tauri dependencies, Xvfb and a session bus
+      - name: Install Linux Tauri dependencies, Xvfb, a session bus and xclip
         if: runner.os == 'Linux'
         shell: bash
         run: |
@@ -88,7 +88,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev libsoup-3.0-dev libayatana-appindicator3-dev \
             librsvg2-dev libssl-dev build-essential pkg-config \
-            xvfb dbus-daemon
+            xvfb dbus-daemon xclip
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
