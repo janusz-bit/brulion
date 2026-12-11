@@ -45,6 +45,7 @@ pub mod speech;
 pub mod sync;
 pub mod tray;
 pub mod watch;
+pub mod webview_capture;
 
 use backend::AppBackend;
 

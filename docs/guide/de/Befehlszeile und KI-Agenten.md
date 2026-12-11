@@ -132,7 +132,7 @@ Der Code läuft in der App erst, wenn du ihn dort freigibst (**Lesen und ausfüh
 ## Die laufende App steuern
 Ein Agent kann auch das Fenster von Brulion selbst steuern: prüfen, was auf dem Bildschirm ist, zu einer Ansicht wechseln, klicken, Text tippen, ein Tastenkürzel drücken (z. B. Ctrl+K), einen Befehl aus der Befehlspalette ausführen und einen Screenshot machen. Das ist praktisch, wenn der Agent dir etwas zeigen oder prüfen soll, wie eine Seite oder Ansicht aussieht.
 
-Standardmäßig ist das **aus**. Du schaltest es unter **Einstellungen → App → Für Entwickler → „Agenten die App steuern lassen (lokaler Socket)“** ein — es wirkt sofort, ohne Neustart; unter dem Schalter siehst du, auf welchem Socket die App lauscht. Für einen einzelnen Lauf kannst du es auch mit der Option `brulion --remote-control` einschalten.
+Standardmäßig ist das **aus**. Du schaltest es unter **Einstellungen → Anwendung → Fernsteuerung (CLI / IPC) → „CLI und Agenten die Steuerung der App erlauben“** ein — es wirkt sofort, ohne Neustart; unter dem Schalter siehst du, auf welchem Socket die App lauscht. Für einen einzelnen Lauf kannst du es auch mit der Option `brulion --remote-control` einschalten.
 
 ```sh
 brulion-cli app state                     # was die App zeigt

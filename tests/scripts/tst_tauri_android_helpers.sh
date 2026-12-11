@@ -201,5 +201,32 @@ with tempfile.TemporaryDirectory() as td:
         "verify-package", "--kind", "aab", "--path", str(aab_ok), "--expected-abis", "arm64-v8a"
     ]) != 0)
 
+# 5. verify-package forbids WebView debugging by default (release) and requires it on request (E2E).
+with tempfile.TemporaryDirectory() as td:
+    root = pathlib.Path(td)
+    plain = root / "plain.apk"
+    with zipfile.ZipFile(plain, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("lib/x86_64/libbrulion_lib.so", b"ELF" * 100)
+    debuggable = root / "debuggable.apk"
+    with zipfile.ZipFile(debuggable, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("lib/x86_64/libbrulion_lib.so", b"ELF" + b"setWebContentsDebuggingEnabled" + b"ELF")
+        zf.writestr("lib/x86_64/libc++_shared.so", b"ELF")
+
+    check("verify-package accepts a release APK without WebView debugging", mod.main([
+        "verify-package", "--kind", "apk", "--path", str(plain)
+    ]) == 0)
+    check("verify-package rejects WebView debugging in a release APK (default)", mod.main([
+        "verify-package", "--kind", "apk", "--path", str(debuggable)
+    ]) != 0)
+    check("verify-package rejects WebView debugging with --webview-debugging forbid", mod.main([
+        "verify-package", "--kind", "apk", "--path", str(debuggable), "--webview-debugging", "forbid"
+    ]) != 0)
+    check("verify-package accepts an E2E APK with WebView debugging", mod.main([
+        "verify-package", "--kind", "apk", "--path", str(debuggable), "--webview-debugging", "require"
+    ]) == 0)
+    check("verify-package rejects an E2E APK without WebView debugging", mod.main([
+        "verify-package", "--kind", "apk", "--path", str(plain), "--webview-debugging", "require"
+    ]) != 0)
+
 sys.exit(1 if failures else 0)
 PY

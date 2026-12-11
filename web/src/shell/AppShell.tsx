@@ -46,7 +46,7 @@ import { StatusBar } from './StatusBar';
 import { TabStrip } from './TabStrip';
 import { FolderActionModal } from './FolderActionModal';
 import { TemplatePickerModal } from './TemplatePickerModal';
-import { handleIncomingIpcUiRequest } from './ipcDomBridge';
+import { handleIncomingIpcUiRequest, startIpcUiBridge } from './ipcDomBridge';
 import { QuickCaptureModal } from './QuickCaptureWindow';
 import { ChatSidePane } from './ChatSidePane';
 import { LiveDictationBar } from './LiveDictationBar';
@@ -390,6 +390,7 @@ export function AppShell() {
         openQuickCapture();
       }
     });
+    const stopIpcUiBridge = startIpcUiBridge();
     const unsubIpcUi = subscribeIpcUiRequest((req) => {
       handleIncomingIpcUiRequest(req);
     });
@@ -454,6 +455,7 @@ export function AppShell() {
       unsubDeepLink();
       unsubTray();
       unsubIpcUi();
+      stopIpcUiBridge();
       unsubIpcAction();
     };
   }, [

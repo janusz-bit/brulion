@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BrulionClient, createMockTransport } from '@/rpc';
 import * as rpc from '@/rpc';
+import { handleAndroidBack } from '@/shell/androidBack';
 import { AndroidShareSheet } from '@/shell/AndroidShareSheet';
 import { LockScreenOverlay } from '@/shell/LockScreenOverlay';
 import { useAppStore } from '@/store/appStore';
@@ -276,6 +277,22 @@ describe('Milestone 8: Android Platform Parity UI', () => {
           files: [],
         }),
       );
+    });
+
+    it('closes on Android system Back instead of letting the app exit', () => {
+      const onClose = vi.fn();
+      const { unmount } = render(
+        <AndroidShareSheet
+          mode="review"
+          payload={{ text: 'Udostępniono: źdźbło i łódź' }}
+          todayLabel="Piątek, 11 grudnia"
+          onSave={vi.fn()}
+          onClose={onClose}
+        />,
+      );
+      expect(handleAndroidBack()).toBe(true);
+      expect(onClose).toHaveBeenCalledTimes(1);
+      unmount();
     });
 
     it('renders partial-failure inbox summary mode with retry button', () => {

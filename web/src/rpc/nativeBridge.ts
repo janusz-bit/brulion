@@ -6479,6 +6479,8 @@ export interface IpcUiReplyPayload {
   result?: unknown;
   errorCode?: string;
   errorMessage?: string;
+  /** What the control protocol's error carries as `details` (the item, the selector, …). */
+  errorDetails?: Record<string, unknown>;
 }
 
 export interface IpcActionTarget {

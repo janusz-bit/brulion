@@ -16,6 +16,9 @@ keystore.properties
 .env
 .claude/scheduled_tasks.lock
 /dist-android/
+/dist-android-e2e/
+/dist-android-libs/
+/dist-android-tauri/
 /dist-wasm/
 /dist-wasm-single/
 /dist-fdroid/

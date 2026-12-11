@@ -316,6 +316,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
             key={day.date}
             className={`journal-day${day.isToday ? ' journal-day--today' : ''}`}
             aria-label={day.heading}
+            data-testid={day.isToday ? 'journal-day-today' : `journal-day-${day.date}`}
           >
             <div className="journal-day__head">
               {compact ? (

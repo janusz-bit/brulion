@@ -468,26 +468,33 @@ describe('Milestone 5 — Desktop Platform, Windows, Diagnostics & Onboarding', 
       </div>,
     );
 
+    // The control protocol's own method names and parameters, as the shell passes them on
+    // (`src-tauri/src/ipc_server.rs`); `shell/ipcDomBridge.test.tsx` covers the bridge in full.
     const findRes = await executeIpcUiRequest({
       reqId: 1,
-      method: 'ui.find',
-      params: { testId: 'ipc-demo-btn' },
+      method: 'find',
+      params: { objectName: 'ipc-demo-btn' },
     });
     expect(findRes.ok).toBe(true);
-    expect((findRes.result as { count: number }).count).toBe(1);
+    expect((findRes.result as { total: number }).total).toBe(1);
 
-    const typeRes = await executeIpcUiRequest({
+    await executeIpcUiRequest({
       reqId: 2,
-      method: 'ui.type',
-      params: { testId: 'ipc-demo-input', text: 'hello cli', clear: true },
+      method: 'click',
+      params: { objectName: 'ipc-demo-input' },
+    });
+    const typeRes = await executeIpcUiRequest({
+      reqId: 3,
+      method: 'type',
+      params: { text: 'hello cli' },
     });
     expect(typeRes.ok).toBe(true);
     expect((screen.getByTestId('ipc-demo-input') as HTMLInputElement).value).toBe('hello cli');
 
     const clickRes = await executeIpcUiRequest({
-      reqId: 3,
-      method: 'ui.click',
-      params: { testId: 'ipc-demo-btn' },
+      reqId: 4,
+      method: 'click',
+      params: { text: 'Trigger IPC' },
     });
     expect(clickRes.ok).toBe(true);
     expect(clicked).toBe(true);

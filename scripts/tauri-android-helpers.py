@@ -10,7 +10,9 @@ Subcommands:
   relocate-plugins       Make src-tauri/gen/android/tauri.settings.gradle portable across CI runners
                          by vendoring Cargo-registry Android plugin dirs into gen/android/tauri-plugins/.
   restore-local-plugins  Restore .tauri/tauri-api for repo-local Android plugins on the package runner.
-  verify-package         Verify ABIs (and optional .so DEFLATE compression) inside a built APK or AAB.
+  verify-package         Verify ABIs (and optional .so DEFLATE compression) inside a built APK or AAB,
+                         and that WebView debugging is compiled in only where asked for
+                         (--webview-debugging forbid|require; release builds forbid it).
 """
 
 from __future__ import annotations
@@ -324,6 +326,12 @@ def cmd_restore_local_plugins(args: argparse.Namespace) -> int:
     return 0
 
 
+# wry calls `WebView.setWebContentsDebuggingEnabled` over JNI only when it is built with
+# `debug_assertions` or the `devtools` feature (`src/android/main_pipe.rs`), so the method name is
+# present in the main library exactly when the app's WebView can be inspected over CDP.
+WEBVIEW_DEBUGGING_MARKER = b"setWebContentsDebuggingEnabled"
+
+
 def cmd_verify_package(args: argparse.Namespace) -> int:
     pkg_path: Path = args.path
     if not pkg_path.is_file():
@@ -339,10 +347,17 @@ def cmd_verify_package(args: argparse.Namespace) -> int:
             for info in zf.infolist()
             if info.filename.startswith(prefix) and info.filename.endswith(".so")
         ]
+        main_libs = {
+            info.filename: zf.read(info.filename)
+            for info in infos
+            if info.filename.endswith(f"/lib{lib_name}.so")
+        }
 
     abis_with_main: set[str] = set()
     all_abis: set[str] = set()
     uncompressed_libs: list[str] = []
+    debuggable_libs: list[str] = []
+    plain_libs: list[str] = []
 
     for info in infos:
         rest = info.filename[len(prefix) :]
@@ -353,6 +368,8 @@ def cmd_verify_package(args: argparse.Namespace) -> int:
         all_abis.add(abi)
         if fname == f"lib{lib_name}.so":
             abis_with_main.add(abi)
+            data = main_libs[info.filename]
+            (debuggable_libs if WEBVIEW_DEBUGGING_MARKER in data else plain_libs).append(info.filename)
         if args.expect_compressed and info.compress_type != zipfile.ZIP_DEFLATED:
             uncompressed_libs.append(info.filename)
 
@@ -372,6 +389,21 @@ def cmd_verify_package(args: argparse.Namespace) -> int:
     if uncompressed_libs:
         print(
             f"error: {pkg_path} expected DEFLATE-compressed .so files, found uncompressed: {uncompressed_libs}",
+            file=sys.stderr,
+        )
+        return 1
+
+    if args.webview_debugging == "forbid" and debuggable_libs:
+        print(
+            f"error: {pkg_path} has WebView debugging compiled in (tauri/devtools or a debug build): "
+            f"{debuggable_libs}; only BRULION_ANDROID_E2E=1 builds may carry it",
+            file=sys.stderr,
+        )
+        return 1
+    if args.webview_debugging == "require" and plain_libs:
+        print(
+            f"error: {pkg_path} lacks WebView debugging (setWebContentsDebuggingEnabled): {plain_libs}; "
+            "an end-to-end build needs the tauri/devtools feature",
             file=sys.stderr,
         )
         return 1
@@ -423,6 +455,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--lib-name", default="brulion_lib")
     p.add_argument("--expect-compressed", action="store_true")
     p.add_argument("--print-abi-tag", action="store_true")
+    p.add_argument("--webview-debugging", choices=("forbid", "require"), default="forbid")
     p.set_defaults(func=cmd_verify_package)
 
     args = parser.parse_args(argv)
