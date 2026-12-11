@@ -1566,109 +1566,119 @@ Automation says.
 
 AI agents and scripts can drive the running app itself: see what it shows, navigate, click, type,
 press shortcuts, run palette commands, wait for the UI and take screenshots — to work with the
-user in the app, or to test the UI. Desktop (Linux) only.
+user in the app, or to test the UI. Desktop only: Linux and macOS (screenshots on Linux; the
+Windows app does not listen yet).
 
 **Off by default.** The app listens only while it runs with `--remote-control` or the device
-setting is on: Settings → Application → For developers → "Allow agents to control the app
-(local socket)" (`devtools/remoteControl` in `Brulion.ini`; switching it takes effect at once — switched off,
-the socket and its connections close; the settings show the socket while it listens).
+setting is on: Settings → Application → Remote control (CLI / IPC) → "Allow the CLI and agents to
+control the app" (switching it takes effect at once — switched off, the socket and its connections
+close; the settings show the socket while it listens).
 `--remote-control` applies to a new run: a second launch while Brulion runs only brings it to
-the front (and says so on stderr). Without it every command below exits 5:
+the front. Without it every command below exits 5:
 `app_not_running` when no app runs, `remote_control_off` when it runs without remote control,
-both with a `hint`. (While an AI agent the app started may change it, the socket is there for
-that agent alone: a command line without its token still gets `remote_control_off` — "Live
-changes" below.)
+both with a `hint`.
 
 **Security.** The socket is `<single-instance socket>-control` in the user's runtime folder
 (`$XDG_RUNTIME_DIR/brulion-<hash>-control`, a folder only the user can enter), the socket itself
 owner-only (0600), and connections of other users are refused (their credentials are checked).
-It is never anywhere else: without a private runtime folder (no `$XDG_RUNTIME_DIR`, and Qt's
-`/tmp/runtime-<user>` taken by someone else) or in a folder others can write to, the remote
-control does not start (the settings show why); `brulion-cli` talks only to a socket of its own
-user (another user's socket at that name: exit 5 `app_not_reached`, nothing sent).
+It is never anywhere else: without a private runtime folder (no `$XDG_RUNTIME_DIR`) or in a folder
+others can write to, the remote control does not start (the settings show why); `brulion-cli`
+talks only to a socket of its own user (another user's socket at that name: exit 5
+`app_not_reached`, nothing sent).
 But while it is on, **any program of this user can drive the UI and read the notes it shows** (and
 type into them): turn it on only while an agent needs it. `state` holds nothing secret (no
-passwords, no tokens), and the text of a password field never leaves the app (`find`, `state` and
-the input commands describe it as `"secret": true` with no text, a text selector never matches
-it); a screenshot is written only to the path asked for (an absolute `.png` in a
-folder that exists — any such path the user can write to, as the user's own programs can; an
-existing file there is replaced) or, by default, into `$XDG_RUNTIME_DIR/brulion-screenshots/`,
-and the MCP server hands the agent the file only when it is a PNG; every request is
-in the event log ("Event log", detailed mode: the method and its parameters — typed and
-captured text only by its length).
+passwords, no tokens), and the text of a password field (or of anything inside an element marked
+`data-secret`) never leaves the app (`find`, `state`, `inspect` and the input commands describe it
+as `"secret": true` with no text, a text selector never matches it); a screenshot is written only
+to the path asked for (an absolute `.png` in a folder that exists — any such path the user can
+write to, as the user's own programs can; an existing file there is replaced) or, by default, into
+`$XDG_RUNTIME_DIR/brulion-screenshots/` (made owner-only), and the MCP server hands the agent the
+file only when it is a PNG; every request is in the app's event log (`app events`: its method and
+client).
 
 ```sh
 brulion --remote-control &                       # or the switch in the settings
-brulion-cli app state                            # status, notebook, route, focus, toasts, window
+brulion-cli app state                            # status, notebook, route, focus, popups, toasts, window
 brulion-cli app open "Projekty/Dom" --heading Zakupy
 brulion-cli app find Zadania --exact             # items with handles and window coordinates
 brulion-cli app click h12                        # or: app click --text Zadania, app click 120,340
 brulion-cli app wait --route tasks
 brulion-cli app key Ctrl+K && brulion-cli app type kalendarz && brulion-cli app key Return
 brulion-cli app screenshot ~/zrzut.png
-brulion-cli app wait --idle                      # nothing moving, nothing indexing, every edit saved
+brulion-cli app wait --idle                      # nothing moving, nothing loading, no input waiting
 ```
 
+* **The window is the page.** An item is an element of the app's page (the app is a WebView):
+  its `objectName` is its `data-testid` (else its `id`), its `type` its ARIA role — given, or
+  implied by its tag: `button`, `link`, `textbox`, `searchbox`, `checkbox`, `radio`, `heading`,
+  `dialog`, `menu`, `menuitem`, `option`, `tab`, `listitem`, `row` … — else its tag (`div`,
+  `span`, `svg`); a `type` selector also takes the tag (`input`, `textarea`) and an input's type.
+  Its text is what it shows (a field: its value, else its placeholder), else its `aria-label` or
+  `title`. A text selector gives one item per text on screen: a control for the caption inside it
+  (the button, not the span it holds), otherwise the innermost item with that text. Coordinates
+  and sizes are CSS pixels of the window; a screenshot's pixels are those times
+  `devicePixelRatio` (the page's zoom and the display's scale).
 * **Targets** of `click`, `long-press`, `double-click`, `drag` and `scroll`: a handle (`h12`,
-  from `find` or `state`; stable while its item lives — `stale_handle`, exit 4, once it is gone),
-  a point in window coordinates (`120,340`), or the topmost shown item with a text (part of it,
-  any letter case; `--exact` for all of it), an `objectName` or a QML type (`BButton`,
-  `TasksRow`, `TextEdit` — Qt Quick types also by their QML names). An item off screen inside a
-  list is scrolled into view first (down / up; sideways in a row that scrolls sideways). An item
-  that scrolling cannot bring into the window — its middle still outside the window or outside
-  the view of a list around it (beyond the width of a list that only scrolls up and down, in a
-  clipped part nothing scrolls) — is **not touched**: `off_screen` (exit 3) with the item and its
-  geometry, never a click at a point that belongs to another item. A point target is used as
-  given.
-* **Real input.** Mouse and touch events go through Qt like a device's (pointer handlers see
-  whole clicks and long presses), keys like a keyboard's (shortcuts first, so `Ctrl+K` opens the
-  palette as it does for a user — and a text field keeps the keys it handles). `--device touch`
-  taps, holds and drags with a finger (default: a finger when the app runs with `--touch`, except
-  for `scroll`, which turns the wheel unless asked for a finger). Input needs a shown, active
-  window: it is shown and asked to be active first.
+  from `find`, `inspect` or `state`; stable while its item lives — `stale_handle`, exit 4, once it
+  is gone), a point in window coordinates (`120,340`), or the first shown item with a text (part
+  of it, any letter case; `--exact` for all of it), an `objectName` or a type — those a click
+  would reach first (what is on top: an open dialog's items before the page's behind it), then
+  the rest, each in the page's order. An item off screen is scrolled into view first. An item
+  that scrolling cannot bring into the window — its middle still outside the window or outside a
+  scrolling or clipping area around it — is **not touched**: `off_screen` (exit 3) with the item
+  and the window's size, never a click at a point that belongs to another item. An item on
+  screen with something drawn over its middle says `"obscured": true`; a click there lands on
+  what is on top, as a user's would (`pressGrabbedBy` in the answer names it). A point target is
+  used as given.
+* **Input is played in the page**, as DOM events at the point or on the focused item, in the
+  order a device makes them (pointer and mouse events and the click; `keydown`, `beforeinput`,
+  `input`, `keyup`). The page's own handlers see them first — a shortcut (`Ctrl+K`), Enter in the
+  outliner, a click on a button work as they do for a user. The events are made by script (their
+  `isTrusted` is false), so what the browser itself would do next is done by the app's bridge when
+  no handler took the key: characters go into the focused field at the caret (through the
+  browser's own editing where it has one: undo keeps working), Backspace and Delete remove,
+  arrows, Home and End move the caret (Shift stretches the selection), Tab and Shift+Tab move
+  the focus, Enter and Space press a focused button, Space ticks a box, Enter in a form's field
+  sends the form, `Ctrl+A` selects all. Not done: the styles of a hovering pointer (`:hover`),
+  the clipboard's keys (`Ctrl+C`, `Ctrl+V`), a text selection dragged with the mouse, input
+  methods, and anything outside the page — the system's file dialogs, the tray, other windows.
+  `--device touch` sends a finger's events instead (pointer events of type `touch`, touch events
+  where the WebView has them, and the click a tap is followed by; a finger's long press opens the
+  context menu and makes no click).
 * **Scrolling** answers `scrolled: {dx, dy}`, how far the content under the point moved (0 at the
-  end of a list). The wheel scrolls whatever is under it. A finger (`--device touch`) first
-  travels the drag threshold and then the distance asked, so the content moves by it (within its
-  bounds); it is put down only where a list or page under it — the item the press would reach
-  and the lists around that item — can move that way: not at its end (a list that stops at its
-  ends), not where the content fits its view, not on an open popup's dimmed area. Elsewhere a real
-  finger would press what it is on (a switch, a button, the area that closes a popup): nothing is
-  touched then, and the answer says `"touched": false` with `scrolled` 0 (else `"touched": true`).
-  A finger over an item that keeps the drag itself (a slider, text being selected) drags that
-  item, as a real one does.
-* **One at a time, settled.** Gestures are played on the app's event loop, one after another
-  (nothing nested: the app stays in real use), started and answered once the window has stopped
-  changing (no new frame for 100 ms and no popup opening or closing, at most 2 s) — so the next
-  command sees a settled UI (a palette that opened has given its field the keyboard). Input asked
-  for by a client that has gone (an interrupted command) is dropped, and its typing stops.
+  end of a list): the page hears a `wheel` event and, unless it takes it, the innermost area under
+  the point that can move that way is moved. A finger (`--device touch`) moves the content the
+  same way without a wheel event, and says `"touched": false` with `scrolled` 0 where nothing
+  under it can move that way (a real finger would press what it is on).
+* **Dragging** presses at the start, moves in steps and releases at the end (sliders, splitters,
+  the drawing board); an item marked `draggable` is moved with the drag-and-drop events instead
+  (`dragstart` … `drop`), as the outliner's blocks and the board's cards expect.
+* **One at a time, settled.** Gestures (clicks, drags, keys, typing, `set-property`) are played
+  one after another, each started and answered once the page has stopped changing (no change of
+  the page and no transition running for 100 ms, at most 2 s) — so the next command sees a
+  settled UI (a palette that opened has given its field the keyboard). `state`, `find`, `inspect`
+  and `wait` do not wait for them, and the socket keeps answering while a long `wait` runs. Input
+  asked for by a client that has gone (an interrupted command) is dropped, and its typing stops.
 * `app wait` polls without blocking the app; several conditions must all hold; `--idle` means no
-  new frame for 300 ms, no popup opening or closing, no indexing, no input queued and every page
-  saved. A page with a **conflict** waiting for the user — changed in the app and by another
-  program or device at once in a way that could not be merged; the banner "This page was also
-  changed elsewhere…" — is not saved until the user decides, so it is not idle:
-  `wait --idle` times out (exit 3) with `details.conflicts: [{page}]`, and `app state` lists
-  such pages in `conflicts` (and `editing.conflict` for the edited one). Agents should report it
-  to the user rather than click the banner's choices themselves. `syncConflicts` counts the
-  conflict copies sync left to merge (Synchronizacja → Konflikty); they do not keep the app from
-  being idle.
+  change of the page and no transition for 300 ms, no request to the backend unanswered and no
+  input queued. Its timeout (exit 3) says what it saw last: `details: {route, idle}`.
 * `app open` with remote control on: the app resolves the ref in the notebook it shows, as this
   command line resolves refs (paths, names as `[[links]]` read them, aliases, `today`, dates,
-  `Dom.md#L12@hash`, `^id`), and answers with the route it opened (`not_found` with
-  `suggestions`, `ambiguous_ref` with `candidates`). With `--vault` (or `BRULION_VAULT`) naming
-  another notebook than the app shows: exit 4 `other_notebook`.
+  `^id`), and answers with the route it opened (`not_found` when nothing matches).
 * `--dry-run` prints the request it would send (`{method, params}`), `--read-only` refuses the
   commands that can change notes (click, type, key, command, capture, quit …) and a screenshot
   path (it could replace a picture of the notebook; without one the screenshot goes to the
   runtime folder).
 * Exit codes of the app's errors: `bad_params` 2, `not_found`, `off_screen` and `timeout` 3,
-  `stale_handle`, `ambiguous_ref` and `busy` (a conversation's turn runs) 4, `not_ready` (no notebook open yet) and `unauthorized` (a
-  token that is no grant) 5, `refused` (a disabled command, the documentation notebook for
-  capture, a read-only property) 7, `failed` 1; Luau that fails in `app eval` or `app load` 6
-  (`extension_error`).
+  `stale_handle`, `ambiguous_ref` and `busy` (a conversation's turn runs) 4, `not_ready` (no
+  window yet, a window hidden in the tray for a screenshot) and `unauthorized` (a token that is
+  no grant) 5, `refused` (a disabled command, a password field's text) 7, `failed` 1; Luau that
+  fails in `app eval` or `app load` 6 (`extension_error`).
 
 ### Protocol
 
-JSON lines over the socket (`src/ipc/controlprotocol.h`, version 1):
+JSON lines over the socket (`rust/crates/brulion-ipc`, version 1; the app's side is
+`src-tauri/src/ipc_server.rs`, the page's `web/src/shell/ipcDomBridge.ts`):
 `{"id": 1, "method": "state", "params": {}}` → `{"id": 1, "ok": true, "result": {…}}` or
 `{"id": 1, "ok": false, "error": {"code": "bad_params", "message": "…", "details": {…}}}`. Requests
 may be pipelined; answers come as they finish (the `id` ties them). Malformed lines get
@@ -1678,14 +1688,14 @@ mistyped parameters `bad_params` (with `param`) before the app runs anything.
 | Method | Parameters | Result |
 |---|---|---|
 | `hello` | `client` (a name for the live changes), `token` (a grant's) | `{protocol, app, version, platform, methods, client, granted}`; a token that is no grant: `unauthorized` |
-| `state` | | `{status, ready, indexing, vault: {path, name, documentation}, currentRoute, sidePanelRoute, sidePanelVisible, canGoBack, focusedItem, editing: {page, row, text, cursorPosition, source, conflict}, conflicts: [{page}], syncConflicts, openPopups: [{type, objectName}], lastToasts: [{text, kind, at}], window: {width, height, visible, active, devicePixelRatio}, theme, themeSetting, touchUi, appearance: {accent, accentColor, surface, background, density, fontUi, fontEditor, fontMono, lineSpacing}, language, version}` |
+| `state` | | `{status, ready, vault: {path, name, documentation}, currentRoute, canGoBack, focusedItem, openPopups: [{type, objectName, handle, text}], lastToasts: [{text, kind, at}], window: {width, height, visible, active, devicePixelRatio}, theme: {dark, accent}, touchUi, language, version, platform}` — an item is `{handle, type, tag, objectName, text, geometry: {x, y, width, height}, visible, enabled, focus, onScreen, obscured?, checked?, secret?}`; what the window shows (from `currentRoute` to `touchUi`) is left out while the page is still loading |
 | `navigate` | `route` (a view name or a route object, docs/UI.md "Navigation"), `side` | `{route, sidePanelRoute}` |
 | `open` | `ref`, `line` (0-based), `blockId`, `heading`, `side` | `{route, currentRoute}` |
 | `commands` / `command` | — / `id` | `{commands}` / `{id, route}` |
 | `capture` | `text` | quick capture's `{kind, text, date, time, when, line, path}` |
-| `screenshot` | `path` | `{path, width, height, devicePixelRatio}` |
-| `find` | `text`, `objectName`, `type`, `exact`, `visibleOnly` (true), `within` (a handle), `limit` (50) | `{items, total}` |
-| `click`, `doubleClick` | a target (`handle` \| `x`, `y` \| `text`, `objectName`, `type`, `exact`), `button`, `modifiers`, `device` | `{x, y, device, item?, windowActive, pressGrabbedBy?}` (`pressGrabbedBy`: a mouse click's — the item that held the mouse just before the release, `{}` when none: where a click that did nothing went); `off_screen` |
+| `screenshot` | `path` | `{path, width, height, devicePixelRatio}` (the size in the picture's own pixels): the WebView's own picture of what it shows, taken once the page settled — not the screen, so it works on a display nobody sees and never shows another window; `not_ready` with `reason: not_visible` while the window is hidden in the tray |
+| `find` | `text`, `objectName`, `type`, `exact`, `visibleOnly` (true), `within` (a handle), `limit` (50) | `{items, total}` (items as in `state`) |
+| `click`, `doubleClick` | a target (`handle` \| `x`, `y` \| `text`, `objectName`, `type`, `exact`), `button`, `modifiers`, `device` | `{x, y, device, item?, windowActive, pressGrabbedBy?}` (`pressGrabbedBy`: a mouse click's — the item under the point that the press went to, `{}` when it is gone since: where a click that did nothing went); `off_screen` |
 | `longPress` | a target, `ms` (800), `device` | the same |
 | `drag` | `from`, `to` (target objects), `holdMs`, `button`, `modifiers`, `device` | `{from, to, device}`; `off_screen` with `param` |
 | `scroll` | a target (optional), `dx`, `dy`, `device` | the same as click and `scrolled: {dx, dy}`; with a finger `touched` |
@@ -1702,8 +1712,8 @@ mistyped parameters `bad_params` (with `param`) before the app runs anything.
 | `settings` / `set` | — / `key`, `value` (any JSON) | `{settings}` / `{key, value}`; a value that does not fit: `bad_params` with the reason |
 | `theme` | `tokens` (an object), `clear`, `catalog` | `{extensions: [{extension, tokens}], live: [{who, tokens}], light, dark, catalog?: [{name, kind, min?, max?}]}`; a bad token: `bad_params` |
 | `contributions` | `slot` | `{contributions: [{extension, title, slot, id, label, icon, tooltip, tone, command, view, params, page, run, insert, key, live}]}` |
-| `inspect` | `handle`, `depth` (3, at most 8), `properties`, `limit` (500, at most 2000) | `{root, items, truncated}` |
-| `setProperty` | `handle`, `name` (`opacity`, `font.pixelSize`), `value` | `{handle, name, before, after}`; `not_found`, `refused` (read-only, a password's text), `bad_params` |
+| `inspect` | `handle`, `depth` (3, at most 8), `properties`, `limit` (500, at most 2000) | `{root, items, truncated}`: `root` an item with `childCount` and, down to the depth, `children`; with `properties` each has `properties: {attributes, style}` |
+| `setProperty` | `handle`, `name` (a style: `opacity`, `font-size`, `--brulion-accent`; an attribute: `aria-label`, `data-…`, `attr.title`; or `value`, `checked`, `scrollTop`, `scrollLeft`, `hidden`, `disabled`, `open`, `className`, `textContent`), `value` | `{handle, name, before, after}`; `not_found`, `refused` (read-only, a password's text, an attribute that runs code or loads something: `on…`, `href`, `src` …), `bad_params` |
 | `events` | `since` (an event id), `wait` (ms, at most 30000) | `{events: [{id, type, at, …}], next, first}` |
 | `changes` | | `{changes: [{at, who, kind, key?, before?, after?}], clients: [{who, name, changes}], revision}` |
 | `revert` | `who` (one client's; default everyone's) | `{undone, changes}` |
@@ -1763,13 +1773,16 @@ brulion-cli app changes && brulion-cli app revert          # what changed, and a
   extensions …, and the notebook's: its folders, file names, `weekStartsOn`, the flashcards'
   settings, `themePage` — written to `.brulion/config.json`, synced), checked against its kind;
   `revert` puts a notebook's setting back too.
-* **inspect** gives the window's items as a tree (or an item's, by its handle) — handle, QML
-  type, objectName, text, geometry, visible; with `--properties` every property that is plain
-  data (colours `#aarrggbb`, enums by name, an item as `{handle}`); a password field's text never.
-  **set-property** writes one (QQmlProperty) and answers the value before and after. It is a
-  developer's experiment: the value written **replaces the property's binding**, so it no longer
-  follows the theme or the state it was bound to until the item is made again; revert writes the
-  old value back, not the binding. Lasting changes belong in the theme, a setting or an extension.
+* **inspect** gives the window's items as a tree (or an item's, by its handle) — handle, type,
+  tag, objectName, text, geometry, visible; an icon is one item (its paths are not listed). With
+  `--properties` each item has its attributes and the styles that say how it looks (`display`,
+  `color`, `background-color`, `opacity`, the font, `border-radius`, `padding`, `margin` …); a
+  password field's value never.
+  **set-property** writes one — an inline style, an attribute, or one of the item's own values
+  (`value` and `checked` as a user's input would, so the app hears of it) — and answers the value
+  before and after. It is a developer's experiment: an inline style **overrides the theme** for
+  that item until the app makes the item again; revert writes the old value back (nothing, when
+  the item is gone). Lasting changes belong in the theme, a setting or an extension.
 * **events**: the app keeps its last 500 events while the socket listens — `route` (the main
   view's route), `toast`, `console` (a line of the Luau console), `live` (the live changes
   changed), `extensions` (extensions, commands or UI items changed), `notes` (files of the

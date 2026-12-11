@@ -1,0 +1,16 @@
+{
+  "control": [
+    "find",
+    "click",
+    "longPress",
+    "doubleClick",
+    "drag",
+    "scroll",
+    "type",
+    "key",
+    "waitFor",
+    "inspect",
+    "setProperty"
+  ],
+  "internal": ["uiState", "settle", "cancel"]
+}

@@ -132,7 +132,7 @@ Kod nie uruchomi się w aplikacji, dopóki go tam nie zatwierdzisz (**Przeczytaj
 ## Sterowanie działającą aplikacją
 Agent może też sterować samym oknem Brulionu: sprawdzić, co jest na ekranie, przejść do widoku, kliknąć, wpisać tekst, nacisnąć skrót (np. Ctrl+K), uruchomić polecenie z palety i zrobić zrzut ekranu. Przydaje się, gdy agent ma Ci coś pokazać albo sprawdzić, jak wygląda strona czy widok.
 
-Domyślnie jest to **wyłączone**. Włączasz w **Ustawienia → Aplikacja → Dla programistów → „Pozwól agentom sterować aplikacją (gniazdo lokalne)”** — działa od razu, bez ponownego uruchamiania; pod przełącznikiem widać, na jakim gnieździe aplikacja nasłuchuje. Na jedno uruchomienie można też włączyć je opcją `brulion --remote-control`.
+Domyślnie jest to **wyłączone**. Włączasz w **Ustawienia → Aplikacja → Zdalne sterowanie (CLI / IPC) → „Pozwól CLI i agentom sterować aplikacją”** — działa od razu, bez ponownego uruchamiania; pod przełącznikiem widać, na jakim gnieździe aplikacja nasłuchuje. Na jedno uruchomienie można też włączyć je opcją `brulion --remote-control`.
 
 ```sh
 brulion-cli app state                     # co pokazuje aplikacja

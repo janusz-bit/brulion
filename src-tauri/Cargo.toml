@@ -123,6 +123,11 @@ libloading = "0.7"
 # sound-name/sound-file/suppress-sound hints, and alarm residency via brulion-app-notify).
 zbus = { version = "6.6", default-features = false, features = ["default-rt", "proxy"] }
 futures-lite = "2"
+# The remote control's screenshot reads the WebView's own picture (`src/webview_capture.rs`):
+# WebKitGTK's snapshot, encoded as PNG by gdk-pixbuf. Both are the crates Tauri links already
+# (their `-sys` crates set a `links` key, so there is one version of each).
+webkit2gtk = "2.0"
+gtk = "0.18"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 # Native Windows WinRT toast notifications with action buttons, looping alarm sounds, and
@@ -141,6 +146,8 @@ tauri-plugin-fs = "2.7"
 
 [dev-dependencies]
 tempfile = "3"
+# The mock runtime: the control socket's tests run a real server against an app without a window.
+tauri = { version = "2.12", features = ["test"] }
 # Config tests replay tauri-plugin-http's URL-scope matching (same crate versions).
 regex = "1"
 url = "2"

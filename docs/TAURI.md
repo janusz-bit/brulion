@@ -206,7 +206,7 @@ and the `brulion-android` plugin).
 | `app_dismiss_update` | `{ version }` | Updated `DesktopSettingsDto`; remembers `dismissedUpdateVersion` in `shell-state.json` |
 | `ipc_get_status` | – | `{ enabled, running, startedByFlag, instanceKey, socketPath, platform, protocolVersion, error? }`; reports `brulion-ipc` GUI↔CLI server status |
 | `ipc_set_enabled` | `{ enabled }` | Updated `IpcStatusDto`; starts or stops the `brulion-ipc` remote-control server and persists `remoteControl` |
-| `ipc_ui_reply` | `{ reply: { reqId, ok, result, errorCode?, errorMessage? } }` | `null`; returns a frontend DOM automation result back to a waiting `brulion-cli app ...` IPC client |
+| `ipc_ui_reply` | `{ reply: { reqId, ok, result, errorCode?, errorMessage?, errorDetails? } }` | `null`; the window's answer to a `brulion://ipc-ui-request`, which the control socket's loop passes on to the waiting `brulion-cli app ...` client (the error's code, message and details are the control protocol's) |
 | `ipc_report_ui_state` | `{ state: { destination, pageId, pageTitle, focused } }` | `null`; updates the live UI state snapshot served by `brulion-ipc` `state` requests |
 | `code_pty_spawn` | `{ projectId, shell?, command?, cols?, rows?, title? }` | `PtySessionInfoDto`; spawns a persistent interactive PTY terminal session backed by `brulion-term` + `brulion-app-terminal::shell` |
 | `code_pty_input` | `{ sessionId, data?, keyName?, modifiers?, isPaste? }` | `{ ok }`; forwards raw text, bracketed paste, or xterm-encoded keys (`brulion-term::keys::encode_key`) into a running PTY session |
@@ -247,7 +247,7 @@ and the `brulion-android` plugin).
   `quit_app` (forced exit after 3 s grace period).
 * `brulion://deep-link` — parsed `brulion://` deep-link action `{ rawUrl, kind, path?, page?, title?, folder?, content?, text?, target?, code?, host?, destination? }`.
 * `brulion://tray-action` — system tray menu action `{ action: "sync" }`.
-* `brulion://ipc-ui-request` — UI automation request `{ reqId, method, params }` from a `brulion-cli app ...` client, answered via `ipc_ui_reply`.
+* `brulion://ipc-ui-request` — a request for the window `{ reqId, method, params }`, answered via `ipc_ui_reply` by the main window's `web/src/shell/ipcDomBridge.ts`. `method` is the control protocol's own name: one of `find`, `click`, `longPress`, `doubleClick`, `drag`, `scroll`, `type`, `key`, `waitFor`, `inspect`, `setProperty` from a `brulion-cli app ...` client (parameters as docs/CLI.md "Remote control" lists them; a `waitFor` route arrives as a `NavigateTarget`), or one the shell asks for itself — `uiState` (what the window shows, for `state`), `settle` (wait until the page stopped changing, before a screenshot) and `cancel` (`{ reqId }`: that request's client left). Both sides read the list from `web/src/shell/ipcUiMethods.json`'s tests. `screenshot` is not passed on: the shell reads the WebView's own picture (`src-tauri/src/webview_capture.rs`: WebKitGTK's snapshot on Linux).
 * `brulion://ipc-action` — remote navigation/command/chat action `{ action, ... }` dispatched from a `brulion-cli app ...` client.
 * `brulion://local-model-progress` — live resumable GGUF model download / SHA-256 verification progress `{ kind, modelId, state, receivedBytes, totalBytes, percent, bytesPerSec, verified, error? }`.
 * `brulion://ai-stream` — live AI chat SSE delta, thinking, tool-call, proposed-change, question, drawing, and completion events `{ streamId, kind, delta?, thinking?, toolCall?, proposedChange?, question?, drawing?, workLog?, error? }`.

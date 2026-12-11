@@ -14,9 +14,13 @@
 //!      `chatPartners`, `chatLive`, `chatSchedules`, `chatScheduleAdd`, `chatScheduleSet`,
 //!      `chatScheduleRemove`, `chatScheduleRun`, `chatRequestSecret`, `chatNotify`, `chatAnswer`,
 //!      `chatHook`).
-//!    - WebView UI-automation commands (`screenshot`, `find`, `click`, `longPress`, `doubleClick`,
-//!      `drag`, `scroll`, `type`, `key`, `waitFor`, `inspect`, `setProperty`) bridged to the
-//!      frontend via [`IPC_UI_REQUEST_EVENT`] and answered via `ipc_ui_reply`.
+//!    - The window's commands ([`UI_CONTROL_METHODS`]: `find`, `click`, `longPress`,
+//!      `doubleClick`, `drag`, `scroll`, `type`, `key`, `waitFor`, `inspect`, `setProperty`),
+//!      passed to the frontend under the same names as an [`IPC_UI_REQUEST_EVENT`]
+//!      (`web/src/shell/ipcDomBridge.ts`) and answered when its `ipc_ui_reply` comes — the socket
+//!      keeps serving meanwhile (a long `waitFor` does not hold up a `state`).
+//!    - `screenshot`: the WebView's own picture ([`crate::webview_capture`]) once the page
+//!      settled, written as a PNG; `state`: what the shell knows plus what the window shows.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -25,9 +29,10 @@
 )]
 
 use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use brulion_app_shell::{AppSettingsPatch, RpcError};
 use brulion_extensions::appapi::{ThemeLayer, ThemeTokenKind, theme_layer_from, theme_tokens};
@@ -46,9 +51,33 @@ use crate::platform_desktop::{DEEP_LINK_EVENT, DeepLinkAction, handle_incoming_u
 use crate::rpc::SHELL_EVENT;
 use crate::tray::reveal_main_window;
 
-/// Emitted to the main window when an IPC client requests a UI automation action (`find`, `click`,
-/// `type`, `key`, `screenshot`, `inspect`, `setProperty`, `scroll`, `drag`, `waitFor`, etc.).
+/// Emitted when an IPC client asks something of the window: `{ reqId, method, params }` with one
+/// of [`UI_CONTROL_METHODS`] (or [`UI_INTERNAL_METHODS`]) under the control protocol's own name.
+/// The main window's `web/src/shell/ipcDomBridge.ts` answers through `ipc_ui_reply`.
 pub const IPC_UI_REQUEST_EVENT: &str = "brulion://ipc-ui-request";
+
+/// The control methods the window answers, passed on under these names. The page's list is
+/// `web/src/shell/ipcUiMethods.json` (`control`); a test on each side keeps the two the same.
+pub const UI_CONTROL_METHODS: &[&str] = &[
+    "find",
+    "click",
+    "longPress",
+    "doubleClick",
+    "drag",
+    "scroll",
+    "type",
+    "key",
+    "waitFor",
+    "inspect",
+    "setProperty",
+];
+
+/// What the shell itself asks of the window: what it shows (for `state`), to wait until it
+/// settled (before a screenshot), and to drop the input of a client that left.
+pub const UI_INTERNAL_METHODS: &[&str] = &[UI_STATE_METHOD, UI_SETTLE_METHOD, UI_CANCEL_METHOD];
+const UI_STATE_METHOD: &str = "uiState";
+const UI_SETTLE_METHOD: &str = "settle";
+const UI_CANCEL_METHOD: &str = "cancel";
 
 /// Emitted to the main window when an IPC client triggers a navigation or shell command.
 pub const IPC_ACTION_EVENT: &str = "brulion://ipc-action";
@@ -115,6 +144,9 @@ pub struct IpcUiReplyPayload {
     pub error_code: Option<String>,
     #[serde(default)]
     pub error_message: Option<String>,
+    /// The error's `details` (the item, the selector, the parameter at fault).
+    #[serde(default)]
+    pub error_details: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -151,7 +183,8 @@ struct IpcShared {
     socket_path: Mutex<String>,
     last_error: Mutex<Option<String>>,
     ui_state: Mutex<UiLiveState>,
-    pending_ui: Mutex<HashMap<u64, mpsc::Sender<IpcUiReplyPayload>>>,
+    /// The window's answers not yet taken by the control loop.
+    ui_replies: Mutex<Vec<IpcUiReplyPayload>>,
     events: Mutex<VecDeque<serde_json::Value>>,
     changes: Mutex<VecDeque<ChangeRecord>>,
     live_theme_tokens: Mutex<Option<(String, serde_json::Value)>>,
@@ -173,7 +206,7 @@ impl IpcShared {
                 destination: "journal".to_owned(),
                 ..UiLiveState::default()
             }),
-            pending_ui: Mutex::new(HashMap::new()),
+            ui_replies: Mutex::new(Vec::new()),
             events: Mutex::new(VecDeque::with_capacity(MAX_EVENT_LOG)),
             changes: Mutex::new(VecDeque::with_capacity(MAX_CHANGE_LOG)),
             live_theme_tokens: Mutex::new(None),
@@ -323,23 +356,21 @@ impl IpcRuntime {
             .unwrap_or_else(|e| e.into_inner()) = state;
     }
 
+    /// An answer of the window: the control loop takes it on its next turn. Nothing is kept
+    /// while no socket listens (nobody waits for it then).
     pub fn deliver_ui_reply(&self, reply: IpcUiReplyPayload) {
-        let tx = self
-            .shared
-            .pending_ui
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&reply.req_id);
-        if let Some(sender) = tx {
-            let _ = sender.send(reply);
+        if self.shared.running.load(Ordering::Relaxed) {
+            self.shared
+                .ui_replies
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(reply);
         }
     }
 
     #[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
     fn spawn_unix_loop<R: Runtime>(&self, app: AppHandle<R>) {
-        use brulion_ipc::transport::{
-            ControlEvent, ControlSocketServer, SingleInstance, SingleInstanceEvent,
-        };
+        use brulion_ipc::transport::{SingleInstance, SingleInstanceEvent};
 
         let shared = Arc::clone(&self.shared);
         let _ = std::thread::Builder::new()
@@ -359,11 +390,10 @@ impl IpcRuntime {
                 let mut single = SingleInstance::new(&instance_key);
                 let _ = single.listen();
 
-                let mut control = ControlSocketServer::new();
-                let mut listening = false;
+                let mut pump = ControlPump::new(control_key);
 
                 while !shared.stop_requested.load(Ordering::Relaxed) {
-                    // 1. Poll single-instance messages (`app open | today | capture`, `uri open`).
+                    // Single-instance messages (`app open | today | capture`, `uri open`).
                     if single.is_listening() {
                         for ev in single.poll() {
                             if let SingleInstanceEvent::Message(raw) = ev
@@ -373,68 +403,186 @@ impl IpcRuntime {
                             }
                         }
                     }
-
-                    // 2. Start or stop the remote-control socket when `enabled` toggles.
-                    let want = shared.enabled.load(Ordering::Relaxed);
-                    if want && !listening {
-                        control.set_open(true);
-                        if control.listen(&control_key) {
-                            listening = true;
-                            shared.running.store(true, Ordering::Relaxed);
-                            *shared.last_error.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                            shared.record_event(
-                                "ipc.started",
-                                serde_json::json!({ "socketPath": control.socket_path() }),
-                            );
-                        } else {
-                            let err = control.error_string().to_owned();
-                            shared.running.store(false, Ordering::Relaxed);
-                            *shared.last_error.lock().unwrap_or_else(|e| e.into_inner()) =
-                                Some(err);
-                            std::thread::sleep(Duration::from_millis(500));
-                        }
-                    } else if !want && listening {
-                        control.close();
-                        listening = false;
-                        shared.running.store(false, Ordering::Relaxed);
-                        shared.record_event("ipc.stopped", serde_json::json!({}));
-                    }
-
-                    // 3. Poll incoming control requests and dispatch answers.
-                    if listening {
-                        for ev in control.poll() {
-                            if let ControlEvent::Request { request, reply } = ev {
-                                let params_json = qt_object_to_serde(&request.params);
-                                match dispatch_control_method(
-                                    &app,
-                                    &shared,
-                                    &request.method,
-                                    &request.client,
-                                    &params_json,
-                                ) {
-                                    Ok(val) => {
-                                        let qt = serde_to_qt(&val);
-                                        let _ = control.answer_ok(&reply, &qt);
-                                    }
-                                    Err((code, msg)) => {
-                                        let _ = control.answer_fail(
-                                            &reply,
-                                            &code,
-                                            &msg,
-                                            &QtObject::new(),
-                                        );
-                                    }
-                                }
-                            }
-                        }
-                    }
-
+                    pump.tick(&app, &shared);
                     std::thread::sleep(Duration::from_millis(15));
                 }
 
-                control.close();
-                shared.running.store(false, Ordering::Relaxed);
+                pump.close(&shared);
             });
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The control socket's loop
+// ---------------------------------------------------------------------------
+
+/// A request passed on to the window, waiting for its answer.
+#[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
+struct PendingUi {
+    reply: brulion_ipc::server::ControlReply,
+    deadline: Instant,
+    /// The control method asked for (for the message when the window does not answer).
+    method: String,
+    then: UiThen,
+}
+
+/// The remote control's socket and the requests the window has not answered yet. One turn
+/// ([`ControlPump::tick`]) never waits for the window: a request for it is passed on and
+/// answered in a later turn, so a `waitFor` of two minutes does not hold up a `state`.
+#[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
+struct ControlPump {
+    control: brulion_ipc::transport::ControlSocketServer,
+    key: String,
+    listening: bool,
+    pending: HashMap<u64, PendingUi>,
+    /// Tests: the longest the window is waited for, whatever the method allows.
+    max_wait: Option<Duration>,
+}
+
+#[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
+impl ControlPump {
+    fn new(key: String) -> Self {
+        Self {
+            control: brulion_ipc::transport::ControlSocketServer::new(),
+            key,
+            listening: false,
+            pending: HashMap::new(),
+            max_wait: None,
+        }
+    }
+
+    /// One turn: start or stop listening as the setting says, take the requests that came and
+    /// the answers of the window, give up on requests whose time is over or whose client left.
+    fn tick<R: Runtime>(&mut self, app: &AppHandle<R>, shared: &IpcShared) {
+        use brulion_ipc::transport::ControlEvent;
+
+        let want = shared.enabled.load(Ordering::Relaxed);
+        if want && !self.listening {
+            self.control.set_open(true);
+            if self.control.listen(&self.key) {
+                self.listening = true;
+                shared.running.store(true, Ordering::Relaxed);
+                *shared.last_error.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                shared.record_event(
+                    "ipc.started",
+                    serde_json::json!({ "socketPath": self.control.socket_path() }),
+                );
+            } else {
+                let err = self.control.error_string().to_owned();
+                shared.running.store(false, Ordering::Relaxed);
+                *shared.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(err);
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        } else if !want && self.listening {
+            self.close(shared);
+            shared.record_event("ipc.stopped", serde_json::json!({}));
+        }
+        if !self.listening {
+            return;
+        }
+
+        for ev in self.control.poll() {
+            let ControlEvent::Request { request, reply } = ev else {
+                continue;
+            };
+            let params = qt_object_to_serde(&request.params);
+            match dispatch_control_method(app, shared, &request.method, &request.client, &params) {
+                Dispatched::Ready(Ok(value)) => {
+                    let _ = self.control.answer_ok(&reply, &serde_to_qt(&value));
+                }
+                Dispatched::Ready(Err(failure)) => self.answer_fail(&reply, &failure),
+                Dispatched::Window(call) => {
+                    match emit_ui_request(app, shared, call.method, &call.params) {
+                        Ok(req_id) => {
+                            let patience = self
+                                .max_wait
+                                .map_or(call.timeout, |most| call.timeout.min(most));
+                            self.pending.insert(
+                                req_id,
+                                PendingUi {
+                                    reply,
+                                    deadline: Instant::now() + patience,
+                                    method: request.method.clone(),
+                                    then: call.then,
+                                },
+                            );
+                        }
+                        Err(failure) => self.answer_fail(&reply, &failure),
+                    }
+                }
+            }
+        }
+
+        let replies =
+            std::mem::take(&mut *shared.ui_replies.lock().unwrap_or_else(|e| e.into_inner()));
+        for answer in replies {
+            if let Some(waiting) = self.pending.remove(&answer.req_id) {
+                self.finish(app, shared, waiting, Some(answer));
+            }
+        }
+
+        let now = Instant::now();
+        let over: Vec<u64> = self
+            .pending
+            .iter()
+            .filter(|(_, p)| now >= p.deadline || !self.control.is_connected(&p.reply))
+            .map(|(id, _)| *id)
+            .collect();
+        for req_id in over {
+            let Some(waiting) = self.pending.remove(&req_id) else {
+                continue;
+            };
+            if self.control.is_connected(&waiting.reply) {
+                self.finish(app, shared, waiting, None);
+            } else {
+                // Nobody wants that input any more: the window drops it, its typing stops.
+                let _ = emit_ui_request(
+                    app,
+                    shared,
+                    UI_CANCEL_METHOD,
+                    &serde_json::json!({ "reqId": req_id }),
+                );
+            }
+        }
+    }
+
+    /// Answers a request the window answered (`answer`) or did not answer in time (`None`).
+    fn finish<R: Runtime>(
+        &mut self,
+        app: &AppHandle<R>,
+        shared: &IpcShared,
+        waiting: PendingUi,
+        answer: Option<IpcUiReplyPayload>,
+    ) {
+        match finish_ui_call(app, shared, &waiting.method, waiting.then, answer) {
+            Ok(value) => {
+                let _ = self.control.answer_ok(&waiting.reply, &serde_to_qt(&value));
+            }
+            Err(failure) => self.answer_fail(&waiting.reply, &failure),
+        }
+    }
+
+    fn answer_fail(&mut self, reply: &brulion_ipc::server::ControlReply, failure: &MethodFailure) {
+        let details = match serde_to_qt(&failure.details) {
+            QtValue::Object(object) => object,
+            _ => QtObject::new(),
+        };
+        let _ = self
+            .control
+            .answer_fail(reply, &failure.code, &failure.message, &details);
+    }
+
+    /// Stops listening; what the window still owed is forgotten with the connections.
+    fn close(&mut self, shared: &IpcShared) {
+        self.control.close();
+        self.listening = false;
+        self.pending.clear();
+        shared.running.store(false, Ordering::Relaxed);
+        shared
+            .ui_replies
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
     }
 }
 
@@ -1462,62 +1610,412 @@ fn dispatch_backend_rpc<R: Runtime>(
     Ok(res)
 }
 
-fn call_frontend_ui<R: Runtime>(
+/// An error answer of the control protocol: its code, message and details.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MethodFailure {
+    pub code: String,
+    pub message: String,
+    pub details: serde_json::Value,
+}
+
+impl MethodFailure {
+    fn new(code: &str, message: impl Into<String>) -> Self {
+        Self {
+            code: code.to_owned(),
+            message: message.into(),
+            details: serde_json::Value::Null,
+        }
+    }
+
+    fn with_details(mut self, details: serde_json::Value) -> Self {
+        self.details = details;
+        self
+    }
+}
+
+impl From<(String, String)> for MethodFailure {
+    fn from((code, message): (String, String)) -> Self {
+        Self {
+            code,
+            message,
+            details: serde_json::Value::Null,
+        }
+    }
+}
+
+/// What the answer of the window is turned into.
+#[derive(Debug, Clone, PartialEq)]
+enum UiThen {
+    /// The request's answer, as it is.
+    Answer,
+    /// `state`: what the window shows goes into what the shell knows (answered without it when
+    /// the window does not answer: the page may still be loading).
+    State(serde_json::Value),
+    /// `screenshot`: the page settled, its picture is written to this file.
+    Screenshot(PathBuf),
+    /// `setProperty`: the change is noted for `changes` and `revert`.
+    SetProperty { client: String },
+}
+
+/// A request passed on to the window.
+#[derive(Debug, Clone, PartialEq)]
+struct UiCall {
+    method: &'static str,
+    params: serde_json::Value,
+    /// How long the window has to answer.
+    timeout: Duration,
+    then: UiThen,
+}
+
+/// What a control request leads to: its answer at once, or a request for the window.
+#[derive(Debug)]
+enum Dispatched {
+    Ready(Result<serde_json::Value, MethodFailure>),
+    Window(UiCall),
+}
+
+/// Passes a request on to the window (`web/src/shell/ipcDomBridge.ts`): its number, which the
+/// answer (`ipc_ui_reply`) carries.
+fn emit_ui_request<R: Runtime>(
     app: &AppHandle<R>,
     shared: &IpcShared,
     method: &str,
     params: &serde_json::Value,
-    timeout: Duration,
-) -> Result<serde_json::Value, (String, String)> {
+) -> Result<u64, MethodFailure> {
     let req_id = shared.next_ui_req_id.fetch_add(1, Ordering::Relaxed);
-    let (tx, rx) = mpsc::channel();
-    shared
-        .pending_ui
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(req_id, tx);
-
     let payload = IpcUiRequestPayload {
         req_id,
         method: method.to_owned(),
         params: params.clone(),
     };
-    if let Err(e) = app.emit(IPC_UI_REQUEST_EVENT, &payload) {
-        shared
-            .pending_ui
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&req_id);
-        return Err((
-            control_error::NOT_READY.to_owned(),
-            format!("UI bridge unavailable: {e}"),
-        ));
-    }
+    app.emit(IPC_UI_REQUEST_EVENT, &payload).map_err(|e| {
+        MethodFailure::new(
+            control_error::NOT_READY,
+            format!("The window cannot be reached: {e}"),
+        )
+    })?;
+    Ok(req_id)
+}
 
-    match rx.recv_timeout(timeout) {
-        Ok(reply) if reply.ok => Ok(reply.result),
-        Ok(reply) => Err((
-            reply
+/// How long the window has for a method: a little less than `brulion-cli` waits itself (20 s; a
+/// wait its own time, typing by its length), so the client hears `timeout` from the app.
+pub fn ui_timeout(method: &str, params: &serde_json::Value) -> Duration {
+    let ms = |key: &str, default: u64| {
+        params
+            .get(key)
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(default)
+    };
+    let millis = match method {
+        "waitFor" => ms("ms", 5000).min(120_000) + 5_000,
+        "type" => {
+            let chars = params
+                .get("text")
+                .and_then(serde_json::Value::as_str)
+                .map_or(0, |t| u64::try_from(t.chars().count()).unwrap_or(u64::MAX));
+            chars.saturating_mul(30).saturating_add(25_000).min(900_000)
+        }
+        "longPress" => ms("ms", 800).min(10_000) + 15_000,
+        "drag" => ms("holdMs", 0).min(10_000) + 15_000,
+        _ => 15_000,
+    };
+    Duration::from_millis(millis)
+}
+
+/// A control request's parameters as the window takes them: a `waitFor` route becomes the
+/// frontend's `NavigateTarget` (`{destination, pageId, tag, date}`), its page resolved in the
+/// notebook as `navigate` resolves it.
+fn window_params<R: Runtime>(
+    app: &AppHandle<R>,
+    method: &str,
+    params: &serde_json::Value,
+) -> Result<serde_json::Value, MethodFailure> {
+    if method != "waitFor" {
+        return Ok(params.clone());
+    }
+    let Some(route) = params.get("route") else {
+        return Ok(params.clone());
+    };
+    let mut parsed =
+        parse_navigate_params(&serde_json::json!({ "route": route })).map_err(|f| {
+            MethodFailure::from(f).with_details(serde_json::json!({ "param": "route" }))
+        })?;
+    if parsed.destination == "page"
+        && let Some(raw_page) = parsed.page_id.clone()
+        && let Some(state) = app.try_state::<Mutex<AppBackend>>()
+    {
+        let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Ok(resolved) = backend.resolve_open_ref(&raw_page, None, None, None) {
+            parsed.page_id = Some(resolved.path);
+        }
+    }
+    let mut out = params.clone();
+    out["route"] = parsed.to_target_json();
+    Ok(out)
+}
+
+/// The window's answer as the request's: its result, its error, or `timeout` without one.
+fn window_result(
+    method: &str,
+    answer: Option<IpcUiReplyPayload>,
+) -> Result<serde_json::Value, MethodFailure> {
+    match answer {
+        Some(a) if a.ok => Ok(a.result),
+        Some(a) => Err(MethodFailure {
+            code: a
                 .error_code
                 .unwrap_or_else(|| control_error::FAILED.to_owned()),
-            reply
+            message: a
                 .error_message
-                .unwrap_or_else(|| "UI action failed".to_owned()),
+                .unwrap_or_else(|| "The window could not do that".to_owned()),
+            details: a.error_details.unwrap_or(serde_json::Value::Null),
+        }),
+        None => Err(MethodFailure::new(
+            control_error::TIMEOUT,
+            format!("The window did not answer `{method}` in time"),
         )),
-        Err(_) => {
-            shared
-                .pending_ui
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&req_id);
-            Err((
-                control_error::TIMEOUT.to_owned(),
-                format!("UI did not answer `{method}` in time"),
-            ))
+    }
+}
+
+/// What the window shows (`uiState`) put into what the shell knows of the app.
+pub fn merge_window_state(
+    mut base: serde_json::Value,
+    window: Option<&serde_json::Value>,
+) -> serde_json::Value {
+    let Some(shown) = window.and_then(serde_json::Value::as_object) else {
+        return base;
+    };
+    for key in [
+        "currentRoute",
+        "canGoBack",
+        "focusedItem",
+        "openPopups",
+        "lastToasts",
+        "window",
+        "touchUi",
+    ] {
+        if let Some(value) = shown.get(key) {
+            base[key] = value.clone();
+        }
+    }
+    base
+}
+
+/// The file a screenshot goes to: the path asked for (absolute, `.png`, in a folder that
+/// exists) or a new file in `<runtime>/brulion-screenshots/` — the user's private runtime
+/// folder, never the shared temp folder, where another user could read the notes shown.
+pub fn screenshot_file(
+    params: &serde_json::Value,
+    runtime: &str,
+    stamp: &str,
+) -> Result<PathBuf, MethodFailure> {
+    let bad = |message: String| {
+        MethodFailure::new(control_error::BAD_PARAMS, message)
+            .with_details(serde_json::json!({ "param": "path" }))
+    };
+    let asked = params
+        .get("path")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if asked.is_empty() {
+        if runtime.is_empty() {
+            return Err(bad(
+                "There is no private runtime folder ($XDG_RUNTIME_DIR): give a path".to_owned(),
+            ));
+        }
+        return Ok(Path::new(runtime)
+            .join("brulion-screenshots")
+            .join(format!("screenshot-{stamp}.png")));
+    }
+    let path = Path::new(asked);
+    if !path.is_absolute() {
+        return Err(bad("The path is absolute".to_owned()));
+    }
+    if !asked.to_ascii_lowercase().ends_with(".png") {
+        return Err(bad("The path ends with .png".to_owned()));
+    }
+    let folder = path.parent().unwrap_or(Path::new("/"));
+    if !folder.is_dir() {
+        return Err(bad(format!(
+            "The folder {} does not exist",
+            folder.display()
+        )));
+    }
+    Ok(path.to_path_buf())
+}
+
+/// Writes a screenshot: a folder of its own in the runtime folder is made owner-only, the file
+/// replaces one that is there in one step.
+fn write_screenshot(path: &Path, png: &[u8]) -> Result<(), MethodFailure> {
+    let failed = |e: std::io::Error| {
+        MethodFailure::new(
+            control_error::FAILED,
+            format!("Could not write {}: {e}", path.display()),
+        )
+        .with_details(serde_json::json!({ "path": path }))
+    };
+    if let Some(folder) = path.parent()
+        && !folder.is_dir()
+    {
+        std::fs::create_dir_all(folder).map_err(failed)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700));
+        }
+    }
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let partial = path.with_file_name(format!(".{name}.{}.part", std::process::id()));
+    std::fs::write(&partial, png).map_err(failed)?;
+    std::fs::rename(&partial, path).map_err(|e| {
+        let _ = std::fs::remove_file(&partial);
+        failed(e)
+    })
+}
+
+/// The main window's picture written to `path`: `{path, width, height, devicePixelRatio}`.
+fn take_screenshot<R: Runtime>(
+    app: &AppHandle<R>,
+    path: &Path,
+    pixel_ratio: Option<f64>,
+) -> Result<serde_json::Value, MethodFailure> {
+    use crate::webview_capture::CaptureError;
+
+    let Some(window) = app.get_webview_window(crate::tray::MAIN_WINDOW) else {
+        return Err(MethodFailure::new(
+            control_error::NOT_READY,
+            "The window is not there yet",
+        ));
+    };
+    if !window.is_visible().unwrap_or(false) {
+        return Err(MethodFailure::new(
+            control_error::NOT_READY,
+            "The window is not on screen (Brulion is hidden in the tray): it can be captured once \
+             it is shown",
+        )
+        .with_details(serde_json::json!({ "reason": "not_visible" })));
+    }
+    let picture = crate::webview_capture::capture_window(&window, Duration::from_secs(10))
+        .map_err(|e| match e {
+            CaptureError::Unsupported => MethodFailure::new(
+                control_error::FAILED,
+                "Screenshots are not available on this platform yet",
+            )
+            .with_details(serde_json::json!({ "reason": "unsupported" })),
+            other => MethodFailure::new(
+                control_error::FAILED,
+                format!("The window could not be captured: {other}"),
+            ),
+        })?;
+    write_screenshot(path, &picture.png)?;
+    let ratio = pixel_ratio
+        .or_else(|| window.scale_factor().ok())
+        .unwrap_or(1.0);
+    Ok(serde_json::json!({
+        "path": path,
+        "width": picture.width,
+        "height": picture.height,
+        "devicePixelRatio": ratio,
+    }))
+}
+
+/// Turns the window's answer (`None`: none came in time) into the request's.
+fn finish_ui_call<R: Runtime>(
+    app: &AppHandle<R>,
+    shared: &IpcShared,
+    method: &str,
+    then: UiThen,
+    answer: Option<IpcUiReplyPayload>,
+) -> Result<serde_json::Value, MethodFailure> {
+    match then {
+        UiThen::Answer => window_result(method, answer),
+        UiThen::State(base) => {
+            let shown = answer.filter(|a| a.ok).map(|a| a.result);
+            Ok(merge_window_state(base, shown.as_ref()))
+        }
+        UiThen::Screenshot(path) => {
+            let ratio = answer
+                .as_ref()
+                .filter(|a| a.ok)
+                .and_then(|a| a.result.get("devicePixelRatio"))
+                .and_then(serde_json::Value::as_f64);
+            take_screenshot(app, &path, ratio)
+        }
+        UiThen::SetProperty { client } => {
+            let result = window_result(method, answer)?;
+            let side = |key: &str| {
+                serde_json::json!({
+                    "handle": result.get("handle"),
+                    "name": result.get("name"),
+                    "value": result.get(key),
+                })
+            };
+            shared.record_change("setProperty", &client, side("before"), side("after"));
+            Ok(result)
         }
     }
 }
 
+/// What the shell knows of the app for `state` (the window adds what it shows).
+fn state_base<R: Runtime>(app: &AppHandle<R>, shared: &IpcShared) -> serde_json::Value {
+    let ui = shared
+        .ui_state
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let boot = dispatch_backend_rpc(app, "app.bootstrap", serde_json::json!({}))
+        .unwrap_or_else(|_| serde_json::json!({}));
+    let vault_path = boot
+        .get("vaultPath")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    let vault_name = boot
+        .get("vaultName")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    let is_docs = boot
+        .get("isDocsVault")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let destination = if ui.destination.is_empty() {
+        "journal"
+    } else {
+        ui.destination.as_str()
+    };
+    let mut current_route = serde_json::json!({ "view": destination });
+    if !ui.page_id.is_empty() {
+        current_route["path"] = serde_json::Value::String(ui.page_id.clone());
+    }
+    serde_json::json!({
+        "status": "ready",
+        "ready": true,
+        "version": env!("CARGO_PKG_VERSION"),
+        "platform": std::env::consts::OS,
+        "vault": {
+            "path": vault_path,
+            "name": vault_name,
+            "documentation": is_docs,
+        },
+        "vaultPath": vault_path,
+        "vaultName": vault_name,
+        "currentRoute": current_route,
+        "destination": destination,
+        "pageId": ui.page_id,
+        "pageTitle": ui.page_title,
+        "focused": ui.focused,
+        "theme": {
+            "dark": boot.get("dark").and_then(serde_json::Value::as_bool).unwrap_or(true),
+            "accent": boot.get("accent").and_then(serde_json::Value::as_str).unwrap_or("coral"),
+        },
+        "language": boot.get("language").and_then(serde_json::Value::as_str).unwrap_or("pl"),
+    })
+}
+
+/// Answers a control request, or names the request for the window that answers it.
 #[cfg(any(all(unix, not(any(target_os = "android", target_os = "ios"))), test))]
 fn dispatch_control_method<R: Runtime>(
     app: &AppHandle<R>,
@@ -1525,12 +2023,72 @@ fn dispatch_control_method<R: Runtime>(
     method: &str,
     client: &str,
     params: &serde_json::Value,
-) -> Result<serde_json::Value, (String, String)> {
+) -> Dispatched {
     shared.record_event(
         "ipc.call",
         serde_json::json!({ "method": method, "client": client }),
     );
+    if method == "state" {
+        return Dispatched::Window(UiCall {
+            method: UI_STATE_METHOD,
+            params: serde_json::json!({}),
+            timeout: Duration::from_millis(1500),
+            then: UiThen::State(state_base(app, shared)),
+        });
+    }
+    if method == "screenshot" {
+        let now = jiff::tz::TimeZone::system().to_datetime(jiff::Timestamp::now());
+        let stamp = format!(
+            "{:04}{:02}{:02}-{:02}{:02}{:02}-{:03}",
+            now.year(),
+            now.month(),
+            now.day(),
+            now.hour(),
+            now.minute(),
+            now.second(),
+            now.millisecond()
+        );
+        return match screenshot_file(params, &brulion_ipc::instance::runtime_folder(), &stamp) {
+            Ok(path) => Dispatched::Window(UiCall {
+                method: UI_SETTLE_METHOD,
+                params: serde_json::json!({ "quietMs": 100, "maxMs": 2000 }),
+                timeout: Duration::from_secs(4),
+                then: UiThen::Screenshot(path),
+            }),
+            Err(failure) => Dispatched::Ready(Err(failure)),
+        };
+    }
+    if let Some(name) = UI_CONTROL_METHODS.iter().copied().find(|m| *m == method) {
+        return match window_params(app, name, params) {
+            Ok(prepared) => Dispatched::Window(UiCall {
+                method: name,
+                timeout: ui_timeout(name, &prepared),
+                params: prepared,
+                then: if name == "setProperty" {
+                    UiThen::SetProperty {
+                        client: client.to_owned(),
+                    }
+                } else {
+                    UiThen::Answer
+                },
+            }),
+            Err(failure) => Dispatched::Ready(Err(failure)),
+        };
+    }
+    Dispatched::Ready(
+        dispatch_sync_method(app, shared, method, client, params).map_err(MethodFailure::from),
+    )
+}
 
+/// The control methods the shell answers itself, at once.
+#[cfg(any(all(unix, not(any(target_os = "android", target_os = "ios"))), test))]
+fn dispatch_sync_method<R: Runtime>(
+    app: &AppHandle<R>,
+    shared: &IpcShared,
+    method: &str,
+    client: &str,
+    params: &serde_json::Value,
+) -> Result<serde_json::Value, (String, String)> {
     match method {
         "hello" => Ok(serde_json::json!({
             "app": "Brulion",
@@ -1540,60 +2098,6 @@ fn dispatch_control_method<R: Runtime>(
             "shell": "tauri-v2",
             "client": client,
         })),
-
-        "state" => {
-            let ui = shared
-                .ui_state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clone();
-            let boot = dispatch_backend_rpc(app, "app.bootstrap", serde_json::json!({}))
-                .unwrap_or_else(|_| serde_json::json!({}));
-            let vault_path = boot
-                .get("vaultPath")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("");
-            let vault_name = boot
-                .get("vaultName")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("");
-            let is_docs = boot
-                .get("isDocsVault")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false);
-            let destination = if ui.destination.is_empty() {
-                "journal"
-            } else {
-                ui.destination.as_str()
-            };
-            let mut current_route = serde_json::json!({ "view": destination });
-            if !ui.page_id.is_empty() {
-                current_route["path"] = serde_json::Value::String(ui.page_id.clone());
-            }
-            Ok(serde_json::json!({
-                "status": "ready",
-                "ready": true,
-                "version": env!("CARGO_PKG_VERSION"),
-                "platform": std::env::consts::OS,
-                "vault": {
-                    "path": vault_path,
-                    "name": vault_name,
-                    "documentation": is_docs,
-                },
-                "vaultPath": vault_path,
-                "vaultName": vault_name,
-                "currentRoute": current_route,
-                "destination": destination,
-                "pageId": ui.page_id,
-                "pageTitle": ui.page_title,
-                "focused": ui.focused,
-                "theme": {
-                    "dark": boot.get("dark").and_then(serde_json::Value::as_bool).unwrap_or(true),
-                    "accent": boot.get("accent").and_then(serde_json::Value::as_str).unwrap_or("coral"),
-                },
-                "language": boot.get("language").and_then(serde_json::Value::as_str).unwrap_or("pl"),
-            }))
-        }
 
         "navigate" => {
             let mut parsed = parse_navigate_params(params)?;
@@ -2094,6 +2598,9 @@ fn dispatch_control_method<R: Runtime>(
                 } else {
                     None
                 };
+            } else if rec.method == "setProperty" {
+                // The value before is written back (the item may be gone: then nothing is).
+                let _ = emit_ui_request(app, shared, "setProperty", &rec.before);
             }
             Ok(serde_json::json!({ "ok": true, "revertedId": rec.id, "method": rec.method }))
         }
@@ -2118,23 +2625,6 @@ fn dispatch_control_method<R: Runtime>(
                 serde_json::json!({ "action": method, "params": params }),
             );
             Ok(serde_json::json!({ "ok": true, "method": method }))
-        }
-
-        // UI automation methods bridged live to the WebView DOM
-        "screenshot" | "find" | "click" | "longPress" | "doubleClick" | "drag" | "scroll"
-        | "type" | "key" | "waitFor" | "inspect" | "setProperty" => {
-            let timeout_ms = params
-                .get("timeoutMs")
-                .and_then(serde_json::Value::as_u64)
-                .unwrap_or(5000)
-                .clamp(250, 30_000);
-            call_frontend_ui(
-                app,
-                shared,
-                method,
-                params,
-                Duration::from_millis(timeout_ms),
-            )
         }
 
         other => Err((
@@ -2528,5 +3018,526 @@ mod tests {
             .collect();
         assert!(keys.contains(&"density"));
         assert!(keys.contains(&"language"));
+    }
+
+    // ---- The window's methods: the socket, the shell and a window that answers ----------------
+
+    type WindowScript = dyn Fn(&IpcUiRequestPayload) -> Option<Result<serde_json::Value, MethodFailure>>
+        + Send
+        + Sync;
+
+    /// A real control socket served by [`ControlPump`] for an app on Tauri's mock runtime, and a
+    /// stand-in for the window: what it is asked is noted in `asked`, and answered as `script`
+    /// says (`None`: no answer at all).
+    struct Stage {
+        _app: tauri::App<tauri::test::MockRuntime>,
+        handle: AppHandle<tauri::test::MockRuntime>,
+        runtime: IpcRuntime,
+        pump: ControlPump,
+        socket: String,
+        asked: Arc<Mutex<Vec<IpcUiRequestPayload>>>,
+        _dir: tempfile::TempDir,
+    }
+
+    impl Stage {
+        fn new(script: Box<WindowScript>) -> Stage {
+            use tauri::Listener;
+
+            let dir = tempfile::tempdir().unwrap();
+            let socket = dir
+                .path()
+                .join("brulion-test-control")
+                .to_string_lossy()
+                .into_owned();
+            let app = tauri::test::mock_app();
+            app.manage(Mutex::new(AppBackend::new()));
+            let runtime = IpcRuntime {
+                shared: Arc::new(IpcShared::new("test".to_owned(), socket.clone(), true)),
+            };
+            let asked = Arc::new(Mutex::new(Vec::new()));
+            let (noted, answers) = (Arc::clone(&asked), runtime.clone());
+            app.listen_any(IPC_UI_REQUEST_EVENT, move |event| {
+                let request: IpcUiRequestPayload = serde_json::from_str(event.payload()).unwrap();
+                noted.lock().unwrap().push(request.clone());
+                let Some(answer) = script(&request) else {
+                    return;
+                };
+                answers.deliver_ui_reply(match answer {
+                    Ok(result) => IpcUiReplyPayload {
+                        req_id: request.req_id,
+                        ok: true,
+                        result,
+                        error_code: None,
+                        error_message: None,
+                        error_details: None,
+                    },
+                    Err(failure) => IpcUiReplyPayload {
+                        req_id: request.req_id,
+                        ok: false,
+                        result: serde_json::Value::Null,
+                        error_code: Some(failure.code),
+                        error_message: Some(failure.message),
+                        error_details: Some(failure.details),
+                    },
+                });
+            });
+            let mut stage = Stage {
+                handle: app.handle().clone(),
+                _app: app,
+                pump: ControlPump::new(socket.clone()),
+                runtime,
+                socket,
+                asked,
+                _dir: dir,
+            };
+            stage.turn();
+            assert!(
+                stage.pump.listening,
+                "{}",
+                stage.pump.control.error_string()
+            );
+            stage
+        }
+
+        fn turn(&mut self) {
+            self.pump.tick(&self.handle, &self.runtime.shared);
+        }
+
+        /// Runs `client` on a thread of its own while the socket is served.
+        fn serve<T: Send + 'static>(
+            &mut self,
+            client: impl FnOnce(String) -> T + Send + 'static,
+        ) -> T {
+            let socket = self.socket.clone();
+            let worker = std::thread::spawn(move || client(socket));
+            while !worker.is_finished() {
+                self.turn();
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            worker.join().unwrap()
+        }
+
+        /// One call of a client that connects, asks and leaves.
+        fn call(&mut self, method: &'static str, params: serde_json::Value) -> Answer {
+            self.serve(move |socket| ask(&socket, method, &params, Duration::from_secs(10)))
+        }
+
+        fn asked(&self) -> Vec<(String, serde_json::Value)> {
+            self.asked
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|r| (r.method.clone(), r.params.clone()))
+                .collect()
+        }
+    }
+
+    /// A control answer as plain JSON.
+    #[derive(Debug)]
+    struct Answer {
+        ok: bool,
+        result: serde_json::Value,
+        code: String,
+        message: String,
+        details: serde_json::Value,
+    }
+
+    fn ask(socket: &str, method: &str, params: &serde_json::Value, wait: Duration) -> Answer {
+        let mut client = ControlClient::with_environment(socket, |name| {
+            (name == brulion_ipc::client::CLIENT_VARIABLE).then(|| "test-client".to_owned())
+        });
+        assert!(
+            client.connect(Duration::from_secs(5)),
+            "{}",
+            client.error_string()
+        );
+        let QtValue::Object(object) = serde_to_qt(params) else {
+            panic!("params are an object");
+        };
+        let response = client.call(method, &object, wait);
+        let result = match &response.result {
+            QtValue::Object(o) => qt_object_to_serde(o),
+            _ => serde_json::Value::Null,
+        };
+        Answer {
+            ok: response.ok,
+            result,
+            code: response.code,
+            message: response.message,
+            details: qt_object_to_serde(&response.details),
+        }
+    }
+
+    fn silent() -> Box<WindowScript> {
+        Box::new(|_| None)
+    }
+
+    #[test]
+    fn the_page_and_the_shell_name_the_windows_methods_alike() {
+        let page: serde_json::Value =
+            serde_json::from_str(include_str!("../../web/src/shell/ipcUiMethods.json")).unwrap();
+        let names = |key: &str| -> Vec<String> {
+            page[key]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(names("control"), UI_CONTROL_METHODS);
+        assert_eq!(names("internal"), UI_INTERNAL_METHODS);
+        // Each is a method of the control protocol, which checks its parameters first.
+        for name in UI_CONTROL_METHODS {
+            assert!(
+                brulion_ipc::find_control_method(name).is_some(),
+                "{name} is no control method"
+            );
+        }
+    }
+
+    #[test]
+    fn every_method_of_the_protocol_has_an_answer() {
+        let stage = Stage::new(silent());
+        for spec in brulion_ipc::control_methods() {
+            // (Quitting needs the real app; the conversations' own methods are tested with them.)
+            if spec.name == "quit" || spec.name.starts_with("chat") {
+                continue;
+            }
+            let outcome = dispatch_control_method(
+                &stage.handle,
+                &stage.runtime.shared,
+                spec.name,
+                "test",
+                &serde_json::json!({}),
+            );
+            if let Dispatched::Ready(Err(failure)) = &outcome {
+                assert_ne!(
+                    failure.code,
+                    control_error::UNKNOWN_METHOD,
+                    "{} has no answer",
+                    spec.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_window_method_reaches_the_window_under_its_own_name() {
+        let mut stage = Stage::new(Box::new(|request| {
+            Some(Ok(serde_json::json!({
+                "items": [{ "handle": "h1", "text": "Zażółć gęślą jaźń" }],
+                "total": 1,
+                "echo": request.method,
+            })))
+        }));
+        let params = serde_json::json!({ "text": "Zażółć", "exact": true, "limit": 5 });
+        let answer = stage.call("find", params.clone());
+        assert!(answer.ok, "{} {}", answer.code, answer.message);
+        assert_eq!(answer.result["total"], 1);
+        assert_eq!(answer.result["items"][0]["text"], "Zażółć gęślą jaźń");
+        // Not `ui.find`, not `app.ui.find`: the name the page's bridge answers to.
+        assert_eq!(stage.asked(), vec![("find".to_owned(), params)]);
+
+        for method in UI_CONTROL_METHODS {
+            let params = match *method {
+                "type" => serde_json::json!({ "text": "ąę" }),
+                "key" => serde_json::json!({ "sequence": "Ctrl+K" }),
+                "drag" => {
+                    serde_json::json!({ "from": { "x": 1, "y": 1 }, "to": { "x": 9, "y": 9 } })
+                }
+                "click" | "longPress" | "doubleClick" => serde_json::json!({ "x": 1, "y": 1 }),
+                "setProperty" => {
+                    serde_json::json!({ "handle": "h1", "name": "opacity", "value": 1 })
+                }
+                "find" => serde_json::json!({ "text": "x" }),
+                "scroll" => serde_json::json!({ "dy": 120 }),
+                "waitFor" => serde_json::json!({ "idle": true }),
+                _ => serde_json::json!({}),
+            };
+            let answer = stage.call(method, params);
+            assert!(answer.ok, "{method}: {} {}", answer.code, answer.message);
+            assert_eq!(answer.result["echo"], *method);
+        }
+    }
+
+    #[test]
+    fn the_windows_error_comes_back_with_its_details() {
+        let mut stage = Stage::new(Box::new(|_| {
+            Some(Err(MethodFailure::new(
+                control_error::OFF_SCREEN,
+                "The item is outside the window",
+            )
+            .with_details(
+                serde_json::json!({ "item": { "handle": "h7" }, "param": "to" }),
+            )))
+        }));
+        let answer = stage.call("click", serde_json::json!({ "text": "Zapisz" }));
+        assert!(!answer.ok);
+        assert_eq!(answer.code, control_error::OFF_SCREEN);
+        assert_eq!(answer.message, "The item is outside the window");
+        assert_eq!(answer.details["item"]["handle"], "h7");
+        assert_eq!(answer.details["param"], "to");
+    }
+
+    #[test]
+    fn a_window_that_does_not_answer_is_a_timeout() {
+        let mut stage = Stage::new(silent());
+        stage.pump.max_wait = Some(Duration::from_millis(60));
+        let answer = stage.call("find", serde_json::json!({ "text": "x" }));
+        assert!(!answer.ok);
+        assert_eq!(answer.code, control_error::TIMEOUT);
+        assert_eq!(answer.message, "The window did not answer `find` in time");
+        assert!(stage.pump.pending.is_empty());
+    }
+
+    #[test]
+    fn a_long_wait_does_not_hold_up_other_requests_and_ends_when_its_client_leaves() {
+        let mut stage = Stage::new(silent());
+        let waited = stage.serve(|socket| {
+            let waiting_socket = socket.clone();
+            // This client gives up after a moment; the window never answers its wait.
+            let waiter = std::thread::spawn(move || {
+                ask(
+                    &waiting_socket,
+                    "waitFor",
+                    &serde_json::json!({ "text": "Nigdy", "ms": 60_000 }),
+                    Duration::from_millis(600),
+                )
+            });
+            std::thread::sleep(Duration::from_millis(150));
+            let started = Instant::now();
+            let hello = ask(
+                &socket,
+                "hello",
+                &serde_json::json!({}),
+                Duration::from_secs(5),
+            );
+            let took = started.elapsed();
+            (waiter.join().unwrap(), hello, took)
+        });
+        let (waited, hello, took) = (waited.0, waited.1, waited.2);
+        assert!(hello.ok, "{}", hello.message);
+        // Answered while the other client still waited (it gives up 450 ms later).
+        assert!(took < Duration::from_millis(300), "hello waited {took:?}");
+        assert!(!waited.ok);
+
+        // The waiting client is gone: the window is told to drop what it was doing for it.
+        for _ in 0..50 {
+            stage.turn();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let asked = stage.asked.lock().unwrap().clone();
+        assert_eq!(asked[0].method, "waitFor");
+        let cancel = asked.iter().find(|r| r.method == UI_CANCEL_METHOD).unwrap();
+        assert_eq!(cancel.params["reqId"], asked[0].req_id);
+        assert!(stage.pump.pending.is_empty());
+    }
+
+    #[test]
+    fn wait_for_gets_its_route_as_the_page_names_routes() {
+        let mut stage = Stage::new(Box::new(|_| Some(Ok(serde_json::json!({ "waitedMs": 0 })))));
+        let answer = stage.call(
+            "waitFor",
+            serde_json::json!({ "route": "all-pages", "ms": 100 }),
+        );
+        assert!(answer.ok, "{}", answer.message);
+        let answer = stage.call(
+            "waitFor",
+            serde_json::json!({ "route": { "view": "tags", "tag": "#zażółć" }, "idle": true }),
+        );
+        assert!(answer.ok, "{}", answer.message);
+        let asked = stage.asked();
+        assert_eq!(
+            asked[0].1["route"],
+            serde_json::json!({ "destination": "allPages" })
+        );
+        assert_eq!(asked[0].1["ms"], 100);
+        assert_eq!(
+            asked[1].1["route"],
+            serde_json::json!({ "destination": "tags", "tag": "zażółć" })
+        );
+        assert_eq!(asked[1].1["idle"], true);
+
+        let answer = stage.call("waitFor", serde_json::json!({ "route": "nie-ma-takiego" }));
+        assert_eq!(answer.code, control_error::BAD_PARAMS);
+        assert_eq!(answer.details["param"], "route");
+        assert_eq!(stage.asked().len(), 2);
+    }
+
+    #[test]
+    fn state_holds_what_the_shell_knows_and_what_the_window_shows() {
+        let mut stage = Stage::new(Box::new(|request| {
+            assert_eq!(request.method, UI_STATE_METHOD);
+            Some(Ok(serde_json::json!({
+                "currentRoute": { "view": "calendar", "date": "2026-12-11" },
+                "focusedItem": { "handle": "h3", "text": "Szukaj…" },
+                "openPopups": [{ "type": "dialog", "objectName": "palette" }],
+                "lastToasts": [{ "text": "Zapisano żółć", "kind": "success" }],
+                "window": { "width": 1200, "height": 800, "active": true },
+                "somethingElse": "is not passed on",
+            })))
+        }));
+        let answer = stage.call("state", serde_json::json!({}));
+        assert!(answer.ok, "{}", answer.message);
+        assert_eq!(answer.result["status"], "ready");
+        assert_eq!(answer.result["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(answer.result["currentRoute"]["view"], "calendar");
+        assert_eq!(answer.result["focusedItem"]["text"], "Szukaj…");
+        assert_eq!(answer.result["openPopups"][0]["objectName"], "palette");
+        assert_eq!(answer.result["lastToasts"][0]["text"], "Zapisano żółć");
+        assert_eq!(answer.result["window"]["width"], 1200);
+        assert!(answer.result.get("somethingElse").is_none());
+
+        // A window that is still loading: the state is the shell's alone, not an error.
+        let mut stage = Stage::new(silent());
+        stage.pump.max_wait = Some(Duration::from_millis(60));
+        let answer = stage.call("state", serde_json::json!({}));
+        assert!(answer.ok, "{}", answer.message);
+        assert_eq!(answer.result["currentRoute"]["view"], "journal");
+        assert!(answer.result.get("window").is_none());
+    }
+
+    #[test]
+    fn a_screenshot_waits_for_the_page_to_settle_and_needs_a_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut stage = Stage::new(Box::new(|_| {
+            Some(Ok(
+                serde_json::json!({ "settled": true, "devicePixelRatio": 2.0 }),
+            ))
+        }));
+
+        let answer = stage.call("screenshot", serde_json::json!({ "path": "zrzut.png" }));
+        assert_eq!(answer.code, control_error::BAD_PARAMS);
+        assert_eq!(answer.message, "The path is absolute");
+        assert_eq!(answer.details["param"], "path");
+        // A path that will not do never reaches the window.
+        assert!(stage.asked().is_empty());
+
+        let target = dir.path().join("zrzut żółć.png");
+        let answer = stage.call("screenshot", serde_json::json!({ "path": target }));
+        assert_eq!(stage.asked()[0].0, UI_SETTLE_METHOD);
+        // (The mock runtime has no window: with one the picture is written — the real app's
+        // test, tests/desktop, checks the file.)
+        assert_eq!(answer.code, control_error::NOT_READY);
+        assert_eq!(answer.message, "The window is not there yet");
+        assert!(!target.exists());
+    }
+
+    #[test]
+    fn a_property_written_is_a_change_that_revert_writes_back() {
+        let mut stage = Stage::new(Box::new(|request| {
+            Some(Ok(serde_json::json!({
+                "handle": request.params["handle"],
+                "name": request.params["name"],
+                "before": "1",
+                "after": request.params["value"],
+            })))
+        }));
+        let answer = stage.call(
+            "setProperty",
+            serde_json::json!({ "handle": "h4", "name": "opacity", "value": "0.5" }),
+        );
+        assert!(answer.ok, "{}", answer.message);
+        assert_eq!(answer.result["after"], "0.5");
+
+        let changes = stage.call("changes", serde_json::json!({}));
+        let change = &changes.result["changes"][0];
+        assert_eq!(change["method"], "setProperty");
+        assert_eq!(change["client"], "test-client");
+        assert_eq!(
+            change["before"],
+            serde_json::json!({ "handle": "h4", "name": "opacity", "value": "1" })
+        );
+
+        let reverted = stage.call("revert", serde_json::json!({}));
+        assert!(reverted.ok, "{}", reverted.message);
+        assert_eq!(
+            stage.asked().last().unwrap(),
+            &(
+                "setProperty".to_owned(),
+                serde_json::json!({ "handle": "h4", "name": "opacity", "value": "1" })
+            )
+        );
+    }
+
+    #[test]
+    fn the_window_gets_as_long_as_the_method_takes() {
+        let ms = |method: &str, params: serde_json::Value| ui_timeout(method, &params).as_millis();
+        assert_eq!(ms("find", serde_json::json!({})), 15_000);
+        assert_eq!(ms("waitFor", serde_json::json!({})), 10_000);
+        assert_eq!(ms("waitFor", serde_json::json!({ "ms": 60_000 })), 65_000);
+        assert_eq!(
+            ms("waitFor", serde_json::json!({ "ms": 999_999_999 })),
+            125_000
+        );
+        assert_eq!(ms("type", serde_json::json!({ "text": "żółć" })), 25_120);
+        assert_eq!(
+            ms("type", serde_json::json!({ "text": "x".repeat(100_000) })),
+            900_000
+        );
+        assert_eq!(ms("longPress", serde_json::json!({ "ms": 3000 })), 18_000);
+        assert_eq!(ms("drag", serde_json::json!({ "holdMs": 500 })), 15_500);
+    }
+
+    #[test]
+    fn a_screenshot_goes_where_asked_or_into_the_private_runtime_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().to_string_lossy().into_owned();
+        let file = |params: serde_json::Value, runtime: &str| {
+            screenshot_file(&params, runtime, "20261211-183000-007")
+        };
+
+        assert_eq!(
+            file(serde_json::json!({}), &folder).unwrap(),
+            dir.path()
+                .join("brulion-screenshots")
+                .join("screenshot-20261211-183000-007.png")
+        );
+        let none = file(serde_json::json!({ "path": "  " }), "").unwrap_err();
+        assert_eq!(none.code, control_error::BAD_PARAMS);
+        assert!(none.message.contains("XDG_RUNTIME_DIR"), "{}", none.message);
+
+        let given = dir.path().join("Zrzut ekranu.PNG");
+        assert_eq!(
+            file(serde_json::json!({ "path": given }), "").unwrap(),
+            given
+        );
+        for (path, why) in [
+            ("zrzut.png".to_owned(), "The path is absolute"),
+            (format!("{folder}/zrzut.jpg"), "The path ends with .png"),
+            (format!("{folder}/nie-ma/zrzut.png"), "does not exist"),
+        ] {
+            let refused = file(serde_json::json!({ "path": path }), &folder).unwrap_err();
+            assert_eq!(refused.code, control_error::BAD_PARAMS);
+            assert!(refused.message.contains(why), "{}", refused.message);
+            assert_eq!(refused.details["param"], "path");
+        }
+    }
+
+    #[test]
+    fn a_screenshot_file_replaces_the_one_before_in_a_folder_of_the_users_own() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("brulion-screenshots").join("a.png");
+        write_screenshot(&file, b"first").unwrap();
+        write_screenshot(&file, b"second picture").unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"second picture");
+        let folder = file.parent().unwrap();
+        assert_eq!(
+            std::fs::metadata(folder).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        // Nothing half written is left beside it.
+        let names: Vec<_> = std::fs::read_dir(folder)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, vec![std::ffi::OsString::from("a.png")]);
+
+        let blocked = dir.path().join("a-file");
+        std::fs::write(&blocked, b"x").unwrap();
+        let failure = write_screenshot(&blocked.join("b.png"), b"x").unwrap_err();
+        assert_eq!(failure.code, control_error::FAILED);
     }
 }

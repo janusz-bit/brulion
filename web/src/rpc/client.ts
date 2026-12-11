@@ -134,6 +134,16 @@ export type EventHandler<T extends ShellEventType> = (
   event: Extract<ShellEvent, { type: T }>,
 ) => void;
 
+let pendingCalls = 0;
+
+/**
+ * How many RPC calls of this page wait for the backend's answer. The remote control's
+ * `waitFor idle` (`shell/ipcDomBridge.ts`) takes the page for busy while there are any.
+ */
+export function pendingRpcCalls(): number {
+  return pendingCalls;
+}
+
 /**
  * Strongly typed RPC + Event client consumed by the Zustand store and views.
  * Keeps the web UI completely decoupled from Tauri, WASM, or test mocks.
@@ -150,7 +160,13 @@ export class BrulionClient {
   }
 
   call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
-    return this.transport.call(method, params);
+    pendingCalls += 1;
+    const settle = () => {
+      pendingCalls -= 1;
+    };
+    const answer = this.transport.call(method, params);
+    answer.then(settle, settle);
+    return answer;
   }
 
   onAny(listener: (event: ShellEvent) => void): () => void {

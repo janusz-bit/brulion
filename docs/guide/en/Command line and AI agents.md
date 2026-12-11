@@ -132,7 +132,7 @@ The code never runs in the app until you approve it there (**Read and run** on t
 ## Controlling the running app
 An agent can also control the Brulion window itself: check what is on the screen, go to a view, click, type text, press a shortcut (e.g. Ctrl+K), run a command from the palette and take a screenshot. It comes in handy when the agent is to show you something or check how a page or view looks.
 
-This is **off** by default. You turn it on in **Settings → Application → For developers → “Allow agents to control the app (local socket)”** — it works right away, without a restart; below the switch you see which socket the app listens on. For a single run you can also turn it on with the `brulion --remote-control` option.
+This is **off** by default. You turn it on in **Settings → Application → Remote control (CLI / IPC) → “Allow the CLI and agents to control the app”** — it works right away, without a restart; below the switch you see which socket the app listens on. For a single run you can also turn it on with the `brulion --remote-control` option.
 
 ```sh
 brulion-cli app state                     # what the app shows
