@@ -4,12 +4,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { after, afterEach, before, test } from 'node:test';
+import { after, afterEach, test } from 'node:test';
 import { canScreenshot, until, useApp } from './lib/app.mjs';
 import { ControlError } from './lib/control.mjs';
 import { readPng } from './lib/png.mjs';
 
-const session = useApp({ before, after, afterEach }, { setup: true });
+const session = useApp({ after, afterEach }, { setup: true });
 
 /** The error a request is expected to fail with. */
 async function failure(promise) {
@@ -23,7 +23,7 @@ async function failure(promise) {
 }
 
 test('state tells what the window shows', async () => {
-  const app = session.app();
+  const app = await session.app();
   const state = await app.state();
   assert.equal(state.status, 'ready');
   assert.match(state.version, /^\d+\.\d+\.\d+/);
@@ -46,7 +46,7 @@ test('state tells what the window shows', async () => {
 });
 
 test('the palette runs a command typed with the keyboard', async () => {
-  const app = session.app();
+  const app = await session.app();
   await app.key('Ctrl+K');
   await app.type('kalendarz');
   const first = (await app.find({ type: 'option' }))[0];
@@ -59,7 +59,7 @@ test('the palette runs a command typed with the keyboard', async () => {
 });
 
 test('items are found by text, name and type, and a handle lasts as long as its item', async () => {
-  const app = session.app();
+  const app = await session.app();
   const [trigger] = await app.find({ objectName: 'outliner-append-trigger' });
   assert.equal(trigger.type, 'button');
   assert.equal(trigger.text, 'Dodaj blok…');
@@ -84,7 +84,7 @@ test('items are found by text, name and type, and a handle lasts as long as its 
 });
 
 test('a target that is not there, or cannot be, is an error that says why', async () => {
-  const app = session.app();
+  const app = await session.app();
   const missing = await failure(app.click({ text: 'Nie ma takiego napisu nigdzie' }));
   assert.equal(missing.code, 'not_found');
   assert.deepEqual(missing.details.selector, { text: 'Nie ma takiego napisu nigdzie' });
@@ -104,7 +104,7 @@ test('a target that is not there, or cannot be, is an error that says why', asyn
 });
 
 test('an item far down a long page is scrolled to before it is clicked', async () => {
-  const app = session.app();
+  const app = await session.app();
   const lines = Array.from({ length: 160 }, (_, i) => `- Wiersz numer ${i + 1}`);
   fs.writeFileSync(path.join(await app.vault(), 'Długa strona.md'), `${lines.join('\n')}\n`);
   await app.waitFor({ text: 'Długa strona', exact: true }, 20_000);
@@ -127,7 +127,7 @@ test('an item far down a long page is scrolled to before it is clicked', async (
 });
 
 test('a long wait does not hold up other requests', async () => {
-  const app = session.app();
+  const app = await session.app();
   const waiting = app.waitFor({ text: 'Pojawi się za chwilę', exact: true }, 20_000);
   const started = Date.now();
   await app.state();
@@ -140,7 +140,7 @@ test('a long wait does not hold up other requests', async () => {
 });
 
 test('a screenshot is the window\'s own picture', { skip: !canScreenshot && 'Linux only for now' }, async () => {
-  const app = session.app();
+  const app = await session.app();
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'brl-shot-'));
   try {
     await app.control.call('navigate', { route: 'journal' });
@@ -170,7 +170,7 @@ test('a screenshot is the window\'s own picture', { skip: !canScreenshot && 'Lin
 });
 
 test('a setting changed through the control is the app\'s, and quit ends the app', async () => {
-  const app = session.app();
+  const app = await session.app();
   const before = (await app.control.call('settings')).settings.find((s) => s.key === 'density');
   assert.ok(before, 'density is a setting');
   const target = before.value === 'compact' ? 'spacious' : 'compact';

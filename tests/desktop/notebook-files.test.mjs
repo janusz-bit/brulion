@@ -3,13 +3,13 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { after, afterEach, before, test } from 'node:test';
+import { after, afterEach, test } from 'node:test';
 import { until, useApp } from './lib/app.mjs';
 
-const session = useApp({ before, after, afterEach }, { setup: true });
+const session = useApp({ after, afterEach }, { setup: true });
 
 test('a note written by another program shows up, opens, and follows the file', async () => {
-  const app = session.app();
+  const app = await session.app();
   const vault = await app.vault();
   const file = path.join(vault, 'Zewnętrzna notatka.md');
   assert.equal(await app.exists({ text: 'Zewnętrzna notatka', exact: true }), false);
@@ -35,7 +35,7 @@ test('a note written by another program shows up, opens, and follows the file', 
 });
 
 test('an edit in the app is written into that very file, the rest of it untouched', async () => {
-  const app = session.app();
+  const app = await session.app();
   const file = path.join(await app.vault(), 'Zewnętrzna notatka.md');
   await app.click({ text: 'Druga linia z dysku', exact: true });
   assert.equal((await app.state()).focusedItem.text, 'Druga linia z dysku');
@@ -54,7 +54,7 @@ test('an edit in the app is written into that very file, the rest of it untouche
 });
 
 test('quick capture goes to today\'s journal, also while another page is shown', async () => {
-  const app = session.app();
+  const app = await session.app();
   assert.equal((await app.state()).currentRoute.view, 'page');
   const captured = await app.control.call('capture', { text: 'Kupić żółty ser' });
   assert.equal(captured.kind, 'note');
@@ -68,7 +68,7 @@ test('quick capture goes to today\'s journal, also while another page is shown',
 });
 
 test('a note deleted by another program is gone from the app', async () => {
-  const app = session.app();
+  const app = await session.app();
   const file = path.join(await app.vault(), 'Zewnętrzna notatka.md');
   assert.equal(await app.exists({ text: 'Zewnętrzna notatka', exact: true }), true);
   fs.rmSync(file);

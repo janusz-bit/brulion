@@ -108,8 +108,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Xvfb picks a free display itself and writes its number to the file.
-Xvfb -displayfd 3 -screen 0 1280x800x24 -nolisten tcp 3> "$work/display" 2> "$work/xvfb.log" &
+# Xvfb picks a free display itself and writes its number to the file. 96 dpi: one pixel of the
+# page is one pixel of the window (Xvfb's own default makes WebKitGTK zoom the page by 4 %).
+Xvfb -displayfd 3 -screen 0 1280x800x24 -dpi 96 -nolisten tcp 3> "$work/display" 2> "$work/xvfb.log" &
 xvfb_pid=$!
 for _ in $(seq 100); do
   [[ -s $work/display ]] && break

@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { after, afterEach, before, test } from 'node:test';
+import { after, afterEach, test } from 'node:test';
 import { canScreenshot, until, useApp, usesPort } from './lib/app.mjs';
 import { readPng } from './lib/png.mjs';
 
@@ -16,7 +16,7 @@ const skip =
   (usesPort && 'the command line speaks to the socket, not to the test port') ||
   (!cli && 'no brulion-cli (BRULION_CLI, or scripts/desktop-test.sh --cli)');
 
-const session = skip ? null : useApp({ before, after, afterEach }, { setup: true });
+const session = skip ? null : useApp({ after, afterEach }, { setup: true });
 
 /** Runs brulion-cli in the app's profile: its exit status and what it printed, parsed. */
 function run(...args) {
@@ -31,11 +31,12 @@ function run(...args) {
 }
 
 test('the command line finds the running app and reads what it shows', { skip }, async () => {
+  const app = await session.app();
   const state = run('app', 'state');
   assert.equal(state.status, 0, state.stdout + state.stderr);
   assert.equal(state.answer.ok, true);
   assert.equal(state.answer.result.currentRoute.view, 'journal');
-  assert.equal(state.answer.result.vault.path, await session.app().vault());
+  assert.equal(state.answer.result.vault.path, await app.vault());
 
   const found = run('app', 'find', 'Dodaj blok');
   assert.equal(found.status, 0, found.stdout + found.stderr);
@@ -46,7 +47,7 @@ test('the command line finds the running app and reads what it shows', { skip },
 });
 
 test('click, type and key through the command line write a note', { skip }, async () => {
-  const app = session.app();
+  const app = await session.app();
   assert.equal(run('app', 'click', '--object-name', 'outliner-append-trigger').status, 0);
   const typed = run('app', 'type', 'Z wiersza poleceń: zażółć gęślą jaźń');
   assert.equal(typed.status, 0, typed.stdout + typed.stderr);
@@ -61,6 +62,7 @@ test('click, type and key through the command line write a note', { skip }, asyn
 });
 
 test('the app\'s errors become exit codes, and --read-only touches nothing', { skip }, async () => {
+  const app = await session.app();
   const missing = run('app', 'click', 'Nie ma takiego napisu');
   assert.equal(missing.status, 3, missing.stdout);
   assert.equal(missing.answer.error.code, 'not_found');
@@ -74,10 +76,11 @@ test('the app\'s errors become exit codes, and --read-only touches nothing', { s
 
   const refused = run('--read-only', 'app', 'click', '--object-name', 'outliner-append-trigger');
   assert.equal(refused.status, 7, refused.stdout);
-  assert.equal(await session.app().exists({ objectName: 'outliner-append-input' }), false);
+  assert.equal(await app.exists({ objectName: 'outliner-append-input' }), false);
 });
 
-test('a screenshot through the command line is a PNG of the window', { skip: skip || (!canScreenshot && 'Linux only for now') }, () => {
+test('a screenshot through the command line is a PNG of the window', { skip: skip || (!canScreenshot && 'Linux only for now') }, async () => {
+  await session.app();
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'brl-cli-'));
   try {
     const file = path.join(folder, 'okno.png');
@@ -93,7 +96,7 @@ test('a screenshot through the command line is a PNG of the window', { skip: ski
 });
 
 test('without the app the command line says so', { skip }, async () => {
-  await session.app().stop();
+  await (await session.app()).stop();
   const state = run('app', 'state');
   assert.equal(state.status, 5, state.stdout);
   assert.equal(state.answer.error.code, 'app_not_running');

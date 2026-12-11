@@ -3,13 +3,13 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { after, afterEach, before, test } from 'node:test';
+import { after, afterEach, test } from 'node:test';
 import { until, useApp } from './lib/app.mjs';
 
-const session = useApp({ before, after, afterEach });
+const session = useApp({ after, afterEach });
 
 test('a new profile is greeted with the setup, which ends in today\'s journal', async () => {
-  const app = session.app();
+  const app = await session.app();
   const state = await app.state();
   assert.equal(state.ready, true);
   assert.equal(state.currentRoute.view, 'journal');
@@ -25,15 +25,16 @@ test('a new profile is greeted with the setup, which ends in today\'s journal', 
   assert.equal(after.language, 'pl');
   assert.deepEqual(after.openPopups, []);
   // The notebook is a folder of Markdown files from the first moment.
+  // (Compared as paths: the app writes Windows' with forward slashes.)
   const vault = await app.vault();
-  assert.equal(vault, session.profile().vault);
+  assert.equal(path.resolve(vault), path.resolve(session.profile().vault));
   const journal = await app.read(await app.journalFile());
   assert.match(journal, /^- Witaj w Brulionie/m);
   assert.equal(await app.exists({ text: 'Witaj w Brulionie — to Twój dzisiejszy dziennik' }), true);
 });
 
 test('what is typed into the journal is in its file, Polish letters and all', async () => {
-  const app = session.app();
+  const app = await session.app();
   await app.click({ objectName: 'outliner-append-trigger' });
   const typed = await app.type('Zażółć gęślą jaźń 🙂');
   assert.equal(typed.focusedItem.objectName, 'outliner-append-input');
@@ -59,7 +60,7 @@ test('what is typed into the journal is in its file, Polish letters and all', as
 });
 
 test('Tab makes the next block a child, and a block is edited where it stands', async () => {
-  const app = session.app();
+  const app = await session.app();
   await app.click({ objectName: 'outliner-append-trigger' });
   await app.type('Zakupy');
   await app.key('Return');
@@ -87,10 +88,12 @@ test('Tab makes the next block a child, and a block is edited where it stands', 
 });
 
 test('after a restart there is no setup again, and the notes and the look are as they were left', async () => {
-  let app = session.app();
-  assert.equal((await app.state()).theme.dark, true);
-  await app.click({ text: 'Przełącz na jasny motyw', exact: true });
-  await until(async () => (await app.state()).theme.dark === false, 'the light theme is on');
+  let app = await session.app();
+  // The first look follows the system, dark or light: the other one is chosen here.
+  const dark = (await app.state()).theme.dark;
+  const other = dark ? 'Przełącz na jasny motyw' : 'Przełącz na ciemny motyw';
+  await app.click({ text: other, exact: true });
+  await until(async () => (await app.state()).theme.dark === !dark, 'the other theme is on');
   await app.idle();
   const file = await app.journalFile();
   const before = await app.read(file);
@@ -100,7 +103,7 @@ test('after a restart there is no setup again, and the notes and the look are as
   assert.equal(await app.exists({ objectName: 'intro-view' }), false);
   const state = await app.state();
   assert.equal(state.language, 'pl');
-  assert.equal(state.theme.dark, false);
+  assert.equal(state.theme.dark, !dark);
   assert.equal(state.currentRoute.view, 'journal');
   await app.waitFor({ text: 'Zakupy na sobotę', exact: true });
   assert.equal(await app.exists({ text: 'mleko', exact: true }), true);

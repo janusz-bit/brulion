@@ -172,6 +172,10 @@ export class App {
       env: profile.environment(),
       stdio: ['ignore', 'pipe', 'pipe'],
     });
+    // A test process that ends without stopping the app must not leave it running.
+    const endWithTests = () => child.kill();
+    process.once('exit', endWithTests);
+    child.once('exit', () => process.removeListener('exit', endWithTests));
     child.stdout.on('data', (chunk) => output.push(chunk.toString()));
     child.stderr.on('data', (chunk) => output.push(chunk.toString()));
     let exited = null;
@@ -318,24 +322,31 @@ export class App {
 }
 
 /**
- * For a test file: starts the app with a new profile before its tests (and, with `setup`, goes
- * through the first-run setup), `app()` gives it, `restart()` starts it again with the same
- * profile. After a failed test the window's picture, the app's state and its output go into
- * `BRULION_E2E_ARTIFACTS`; at the end the app is stopped and the profile removed.
+ * For a test file: `await app()` gives the running app — started with a new profile the first
+ * time a test asks for it (and, with `setup`, taken through the first-run setup) —, `restart()`
+ * starts it again with the same profile. After a failed test the window's picture, the app's
+ * state and its output go into `BRULION_E2E_ARTIFACTS`; at the end the app is stopped and the
+ * profile removed.
  *
- * (One hook does the starting and the setup: the test runner does not wait for one `before` of
- * a file before it runs the next.)
+ * (Started on demand, not in a `before` hook: a run that filters this file's tests out by name
+ * then starts nothing, and the test runner does not wait for one `before` of a file before it
+ * runs the next.)
  */
-export function useApp({ before, after, afterEach }, { setup = false } = {}) {
+export function useApp({ after, afterEach }, { setup = false } = {}) {
   let profile;
   let app;
-  before(async () => {
-    profile = new Profile();
-    app = await App.start(profile);
-    if (setup) {
-      await app.finishSetup();
-    }
-  });
+  let starting;
+  const start = () => {
+    starting ??= (async () => {
+      profile = new Profile();
+      app = await App.start(profile);
+      if (setup) {
+        await app.finishSetup();
+      }
+      return app;
+    })();
+    return starting;
+  };
   afterEach(async (t) => {
     const folder = process.env.BRULION_E2E_ARTIFACTS;
     if (!folder || t.passed !== false || !app) {
@@ -356,11 +367,12 @@ export function useApp({ before, after, afterEach }, { setup = false } = {}) {
     profile?.remove();
   });
   return {
-    app: () => app,
+    app: start,
     profile: () => profile,
     async restart(args = []) {
-      await app.stop();
+      await (await start()).stop();
       app = await App.start(profile, args);
+      starting = Promise.resolve(app);
       return app;
     },
   };
