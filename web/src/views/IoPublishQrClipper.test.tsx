@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import {
@@ -544,6 +544,41 @@ describe('Milestone 4B: Cloud Import, CSV Mapping, PDF/BRL1 Export, Remote Publi
     await waitFor(() => {
       expect(rpcCalls.some((c) => c.method === 'qr.receive')).toBe(true);
     });
+  });
+
+  it('leaves no timer behind when the QR dialog goes away right after a scanned part', async () => {
+    const client = new BrulionClient(createSpyPlatformTransport('web', []));
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+    await useAppStore.getState().openPage('page-nocny2');
+    await screen.findByTestId('page-view');
+    fireEvent.click(screen.getByTestId('page-desktop-more-btn'));
+    fireEvent.click(screen.getByTestId('page-qr-btn'));
+    await screen.findByTestId('page-qr-modal');
+    fireEvent.click(screen.getByTestId('qr-mode-scan'));
+
+    const set = vi.spyOn(window, 'setTimeout');
+    const clear = vi.spyOn(window, 'clearTimeout');
+    try {
+      fireEvent.change(screen.getByTestId('qr-scan-paste-input'), {
+        target: { value: '[1/2] Zażółć gęślą jaźń\n' },
+      });
+      expect(await screen.findByTestId('qr-scan-chunk-1')).toBeInTheDocument();
+      // The mark on the part that just came is taken off by a timer.
+      const marks = set.mock.calls
+        .map((call, index) => ({ delay: call[1], id: set.mock.results[index]?.value as unknown }))
+        .filter((timer) => timer.delay === 250);
+      expect(marks).toHaveLength(1);
+      const mark = marks[0]?.id;
+
+      // The dialog goes away before that timer is due: the timer goes with it. (Left running, it
+      // fired into a test environment that was gone, and failed the whole run now and then.)
+      cleanup();
+      expect(clear.mock.calls.map((call) => call[0])).toContain(mark);
+    } finally {
+      set.mockRestore();
+      clear.mockRestore();
+    }
   });
 
   it('connects browsers and previews clips in Settings → Integrations → Web Clipper', async () => {
