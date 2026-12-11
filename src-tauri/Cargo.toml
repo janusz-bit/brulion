@@ -147,10 +147,10 @@ url = "2"
 urlpattern = "0.6"
 
 [profile.release]
-# Parallel ThinLTO + 16 codegen units lets LLVM use all CPU cores during codegen and LTO while
-# `opt-level = "s"`, `strip = true`, and `--icf=safe` keep APK/desktop binary sizes tight.
+# ThinLTO with `codegen-units = 1`, `opt-level = "s"`, `strip = true`, and `--icf=safe` matches
+# `rust/Cargo.toml` and `src-wasm/Cargo.toml` while keeping Android APK sizes at/below fat LTO.
 lto = "thin"
-codegen-units = 16
+codegen-units = 1
 opt-level = "s"
 strip = true
 # No `panic = "abort"`: a panic in a command, plugin or the watcher thread must not take the

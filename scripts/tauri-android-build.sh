@@ -732,23 +732,16 @@ PY
 
   # Remove any legacy `org.gradle.workers.max=1` throttle left in an existing local gen/android:
   # Rust libraries are prebuilt before Gradle runs, so the tauri-api copy race cannot occur.
-  # Also enable parallel subproject execution for faster multi-module Kotlin/R8 packaging.
-  if [[ -f $GEN/gradle.properties ]]; then
-    python3 - "$GEN/gradle.properties" "${BRULION_ANDROID_GRADLE_JVMARGS:-}" <<'PY'
+  if [[ -f $GEN/gradle.properties ]] && grep -q 'tauri-api copy race' "$GEN/gradle.properties"; then
+    python3 - "$GEN/gradle.properties" <<'PY'
 import sys
 from pathlib import Path
 p = Path(sys.argv[1])
-jvmargs = sys.argv[2].strip()
 lines = p.read_text(encoding="utf-8").splitlines()
 out = [
     line for line in lines
     if "tauri-api copy race" not in line and line.strip() != "org.gradle.workers.max=1"
 ]
-if jvmargs:
-    out = [line for line in out if not line.strip().startswith("org.gradle.jvmargs=")]
-    out.append(f"org.gradle.jvmargs={jvmargs}")
-if not any(line.strip().startswith("org.gradle.parallel=") for line in out):
-    out.append("org.gradle.parallel=true")
 p.write_text("\n".join(out).rstrip() + "\n", encoding="utf-8")
 PY
   fi
