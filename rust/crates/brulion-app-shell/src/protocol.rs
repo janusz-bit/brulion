@@ -472,6 +472,8 @@ pub struct RecentVault {
     pub last_opened: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sync_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub available: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

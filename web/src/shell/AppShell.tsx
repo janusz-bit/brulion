@@ -139,6 +139,9 @@ const ShortcutsModal = lazyWithPreload(() =>
 const IntroView = lazyWithPreload(() =>
   import('@/views/IntroView').then((m) => ({ default: m.IntroView })),
 );
+const StartView = lazyWithPreload(() =>
+  import('@/views/StartView').then((m) => ({ default: m.StartView })),
+);
 const LogsView = lazyWithPreload(() =>
   import('@/views/LogsView').then((m) => ({ default: m.LogsView })),
 );
@@ -185,6 +188,7 @@ export function AppShell() {
   const drawingBoardOpen = useAppStore((s) => s.drawingBoardOpen);
   const scanViewOpen = useAppStore((s) => s.scanViewOpen);
   const introOpen = useAppStore((s) => s.introOpen);
+  const startScreenOpen = useAppStore((s) => s.startScreenOpen);
   const logsOpen = useAppStore((s) => s.logsOpen);
   const quickCaptureOpen = useAppStore((s) => s.quickCaptureOpen);
   const trayPreviewOpen = useAppStore((s) => s.trayPreviewOpen);
@@ -720,6 +724,7 @@ export function AppShell() {
         !themePagesModalOpen &&
         !drawingBoardOpen &&
         !introOpen &&
+        !startScreenOpen &&
         !logsOpen &&
         !quickCaptureOpen &&
         !trayPreviewOpen
@@ -747,6 +752,7 @@ export function AppShell() {
     themePagesModalOpen,
     drawingBoardOpen,
     introOpen,
+    startScreenOpen,
     logsOpen,
     quickCaptureOpen,
     trayPreviewOpen,
@@ -980,7 +986,7 @@ export function AppShell() {
       {isMobileChrome && !focusMode ? <MobileChrome title={currentViewTitle} /> : null}
       <MobileKeyboardBar />
 
-      <div className="app-shell__body">
+      <div className="app-shell__body" inert={introOpen || startScreenOpen || undefined}>
         {!isMobileChrome && !focusMode ? <Rail tablet={!isDesktop} /> : null}
 
         {showDesktopTree ? <PageTree /> : null}
@@ -1085,6 +1091,7 @@ export function AppShell() {
       {renderLazyModal(drawingBoardOpen, <DrawingBoardModal />)}
       {renderLazyModal(scanViewOpen, <ScanView />)}
       {renderLazyModal(logsOpen, <LogsView compact={isMobileChrome} />)}
+      {renderLazyModal(startScreenOpen, <StartView />)}
       {renderLazyModal(introOpen, <IntroView />)}
       <QuickCaptureModal compact={isMobileChrome} />
       <TrayCalendarPreviewModal />

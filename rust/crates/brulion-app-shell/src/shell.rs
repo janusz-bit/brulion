@@ -3116,7 +3116,7 @@ impl AppShell {
             mono_font: self.settings.mono_font.clone(),
             vault_path,
             vault_name,
-            recent_vaults: self.recent_vaults.clone(),
+            recent_vaults: self.recent_vaults_with_availability(),
             is_docs_vault: in_docs.then_some(true),
             previous_vault_path: in_docs.then(|| self.previous_user_vault.clone()).flatten(),
         }
@@ -3137,7 +3137,7 @@ impl AppShell {
                     path: open.vault.root_path().to_string(),
                     name: open.name.clone(),
                     page_count: open.vault.markdown_files().len() + encrypted_count,
-                    recent_vaults: self.recent_vaults.clone(),
+                    recent_vaults: self.recent_vaults_with_availability(),
                     is_docs_vault: in_docs.then_some(true),
                     previous_vault_path: in_docs
                         .then(|| self.previous_user_vault.clone())
@@ -3149,7 +3149,7 @@ impl AppShell {
                 path: String::new(),
                 name: String::new(),
                 page_count: 0,
-                recent_vaults: self.recent_vaults.clone(),
+                recent_vaults: self.recent_vaults_with_availability(),
                 is_docs_vault: None,
                 previous_vault_path: None,
             },
@@ -4813,26 +4813,146 @@ impl AppShell {
         format!("{clean}.json")
     }
 
-    fn load_persisted_agent_threads(&self, vault_root: &str) -> Vec<AgentThread> {
+    fn load_persisted_agent_threads(&mut self, vault_root: &str) -> Vec<AgentThread> {
         let dir = Self::chats_dir_for_root(vault_root);
-        let Ok(entries) = self.fs.read_dir(&dir) else {
-            return Vec::new();
-        };
         let mut loaded: Vec<AgentThread> = Vec::new();
-        for name in entries {
-            if !name.ends_with(".json") || name.starts_with('.') {
-                continue;
-            }
-            let path = format!("{dir}/{name}");
-            let Ok(Some(bytes)) = self.fs.read(&path, 8 * 1024 * 1024) else {
-                continue;
-            };
-            if let Ok(thread) = serde_json::from_slice::<AgentThread>(&bytes)
-                && !thread.id.trim().is_empty()
-            {
-                loaded.push(thread);
+        let mut seen_ids: HashSet<String> = HashSet::new();
+
+        if let Ok(entries) = self.fs.read_dir(&dir) {
+            for name in entries {
+                if !name.ends_with(".json") || name.starts_with('.') {
+                    continue;
+                }
+                let path = format!("{dir}/{name}");
+                let Ok(Some(bytes)) = self.fs.read(&path, 8 * 1024 * 1024) else {
+                    continue;
+                };
+                if let Ok(thread) = serde_json::from_slice::<AgentThread>(&bytes)
+                    && !thread.id.trim().is_empty()
+                    && seen_ids.insert(thread.id.clone())
+                {
+                    loaded.push(thread);
+                }
             }
         }
+
+        // Also import legacy `AI/*.md` conversations written by pre-Rust Brulion (docs/SYNTAX.md §14)
+        // when no `.brulion/chats/*.json` thread with the same deterministic ID already exists.
+        let default_notes_project = self.default_agent_project(AgentMode::Notes);
+        if let Some(open) = self.open.as_mut() {
+            let mut ai_files: Vec<(String, i64)> = open
+                .vault
+                .files()
+                .into_iter()
+                .filter(|stat| {
+                    stat.path.ends_with(".md")
+                        && !stat.path.starts_with(".trash/")
+                        && brulion_chat::in_folder(&stat.path)
+                })
+                .map(|stat| (stat.path, stat.mtime))
+                .collect();
+            ai_files.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+
+            for (path, mtime_ms) in ai_files {
+                let id = format!("ai-note-{}", brulion_text::content_hash(&path));
+                if seen_ids.contains(&id) {
+                    continue;
+                }
+                let Some(content) = open.vault.read_text(&path) else {
+                    continue;
+                };
+                let conv = brulion_chat::parse(&content);
+                if conv.archived || conv.messages.is_empty() {
+                    continue;
+                }
+                let stem = path
+                    .trim_end_matches(".md")
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&path);
+                let (date_part, topic) = brulion_chat::split_title(stem);
+                let title = if !topic.trim().is_empty() {
+                    topic
+                } else {
+                    stem.to_string()
+                };
+                let has_code_context = !conv.project.is_empty()
+                    || !conv.worktree.is_empty()
+                    || !conv.branch.is_empty();
+                let mode = if has_code_context {
+                    AgentMode::Build
+                } else {
+                    AgentMode::Notes
+                };
+                let project = if !conv.project.is_empty() {
+                    conv.project.clone()
+                } else {
+                    default_notes_project.clone()
+                };
+                let branch = (!conv.branch.is_empty()).then(|| conv.branch.clone());
+                let model = if !conv.partner.is_empty() {
+                    conv.partner.clone()
+                } else {
+                    "Brulion AI".to_string()
+                };
+                let mut messages = Vec::with_capacity(conv.messages.len());
+                let mut last_time_label = date_part;
+                for (idx, msg) in conv.messages.iter().enumerate() {
+                    let ts = msg
+                        .time
+                        .map(|dt| {
+                            format!(
+                                "{:04}-{:02}-{:02} {:02}:{:02}",
+                                dt.year(),
+                                dt.month(),
+                                dt.day(),
+                                dt.hour(),
+                                dt.minute()
+                            )
+                        })
+                        .unwrap_or_default();
+                    if !ts.is_empty() {
+                        last_time_label = ts.clone();
+                    }
+                    messages.push(AgentMessage {
+                        id: format!("{id}-m{}", idx + 1),
+                        role: match msg.role {
+                            brulion_chat::Role::User => AgentMessageRole::User,
+                            brulion_chat::Role::Assistant => AgentMessageRole::Assistant,
+                        },
+                        text: msg.text.clone(),
+                        timestamp: ts,
+                        thinking: None,
+                        work_log: None,
+                        plan: None,
+                        approval: None,
+                        changed_files: None,
+                        proposed_changes: None,
+                        question: None,
+                        drawings: None,
+                    });
+                }
+                seen_ids.insert(id.clone());
+                loaded.push(AgentThread {
+                    id,
+                    title,
+                    project,
+                    branch,
+                    model,
+                    mode,
+                    state: AgentThreadState::Idle,
+                    updated_ago: last_time_label,
+                    unread: None,
+                    changed_files_count: 0,
+                    messages,
+                    parent_thread_id: None,
+                    fork_from_message_id: None,
+                    branch_label: None,
+                    updated_at_ms: mtime_ms,
+                });
+            }
+        }
+
         loaded.sort_by(|a, b| {
             b.updated_at_ms
                 .cmp(&a.updated_at_ms)
@@ -7125,6 +7245,17 @@ impl AppShell {
         }
     }
 
+    fn recent_vaults_with_availability(&self) -> Vec<RecentVault> {
+        self.recent_vaults
+            .iter()
+            .cloned()
+            .map(|mut rv| {
+                rv.available = Some(self.fs.metadata(&rv.path).is_some_and(|m| m.is_dir()));
+                rv
+            })
+            .collect()
+    }
+
     fn record_recent_vault(&mut self, name: &str, path: &str) {
         let opened = iso_date(self.clock.now_local().date());
         self.recent_vaults.retain(|v| v.path != path);
@@ -7135,6 +7266,7 @@ impl AppShell {
                 path: path.to_string(),
                 last_opened: opened,
                 sync_label: Some(self.sync_status.provider.clone()),
+                available: Some(true),
             },
         );
         self.recent_vaults.truncate(10);

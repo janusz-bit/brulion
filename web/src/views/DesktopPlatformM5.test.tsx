@@ -1,7 +1,13 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
-import { BrulionClient, createMockTransport, diagClearLogs, diagLogEvent } from '@/rpc';
+import {
+  BrulionClient,
+  createMockTransport,
+  diagClearLogs,
+  diagLogEvent,
+  type RecentVault,
+} from '@/rpc';
 import { executeIpcUiRequest } from '@/shell/ipcDomBridge';
 import { ShortcutField } from '@/shell/ShortcutField';
 import { useAppStore } from '@/store/appStore';
@@ -19,19 +25,33 @@ describe('Milestone 5 — Desktop Platform, Windows, Diagnostics & Onboarding', 
 
   afterEach(() => {
     cleanup();
+    delete window.__TAURI_INTERNALS__;
     useAppStore.getState().dispose();
     localStorage.clear();
   });
 
-  it('runs the 3-step IntroView onboarding wizard on non-Android and creates/keeps notebook', async () => {
+  it('runs the 4-step IntroView onboarding wizard across language, look, reminders and notes', async () => {
     const client = createTestClient();
     render(<App client={client} />);
     await screen.findByTestId('app-shell');
 
+    // Simulate desktop Tauri runtime so desktop reminder switches & notebook folder row render
+    window.__TAURI_INTERNALS__ = {
+      invoke: vi.fn(async (...args: unknown[]) => {
+        const cmd = args[0];
+        if (cmd === 'desktop_get_settings' || cmd === 'desktop_save_settings') {
+          return { onboardingCompleted: false, closeToTray: true, startAtLogin: false };
+        }
+        return undefined;
+      }),
+      transformCallback: vi.fn(() => 0),
+    };
+    useAppStore.setState({ platform: 'linux', defaultVaultPath: '/home/demo/Brulion' });
     useAppStore.getState().setIntroOpen(true, true);
     const intro = await screen.findByTestId('intro-view');
     expect(intro).toHaveAttribute('data-step', 'language');
-    expect(screen.getByTestId('intro-step-count').textContent).toMatch(/1.*3/);
+    expect(screen.getByTestId('intro-step-count').textContent).toMatch(/1.*4/);
+    expect(screen.getByTestId('intro-date-hint')).toBeInTheDocument();
 
     // Switch language to English live
     fireEvent.click(screen.getByTestId('intro-lang-en'));
@@ -39,12 +59,17 @@ describe('Milestone 5 — Desktop Platform, Windows, Diagnostics & Onboarding', 
       expect(useAppStore.getState().language).toBe('en');
     });
 
-    // Step 2: Look & accent
+    // Step 2: Look, 4 theme tiles, 7 accent swatches, scale, reduce motion, preview
     fireEvent.click(screen.getByTestId('intro-next-btn'));
     await waitFor(() => {
       expect(screen.getByTestId('intro-view')).toHaveAttribute('data-step', 'look');
     });
+    expect(screen.getByTestId('intro-theme-graphite')).toBeInTheDocument();
+    expect(screen.getByTestId('intro-theme-dark')).toBeInTheDocument();
+    expect(screen.getByTestId('intro-theme-light')).toBeInTheDocument();
+    expect(screen.getByTestId('intro-theme-system')).toBeInTheDocument();
     expect(screen.getByTestId('intro-preview')).toBeInTheDocument();
+
     fireEvent.click(screen.getByTestId('intro-theme-light'));
     await waitFor(() => {
       expect(useAppStore.getState().dark).toBe(false);
@@ -53,27 +78,115 @@ describe('Milestone 5 — Desktop Platform, Windows, Diagnostics & Onboarding', 
     await waitFor(() => {
       expect(useAppStore.getState().accent).toBe('teal');
     });
+    fireEvent.click(screen.getByTestId('intro-reduce-motion'));
+    await waitFor(() => {
+      expect(useAppStore.getState().reduceMotion).toBe(true);
+    });
 
-    // Step 3 (last step on web/desktop): Notebook
+    // Step 3: Permissions & Reminders
     fireEvent.click(screen.getByTestId('intro-next-btn'));
     await waitFor(() => {
-      expect(screen.getByTestId('intro-view')).toHaveAttribute('data-step', 'notebook');
+      expect(screen.getByTestId('intro-view')).toHaveAttribute('data-step', 'permissions');
     });
-    expect(screen.getByTestId('intro-notebook-create')).toBeInTheDocument();
-    expect(screen.getByTestId('intro-notebook-sync')).toBeInTheDocument();
-    expect(screen.getByTestId('intro-notebook-demo')).toBeInTheDocument();
+    expect(screen.getByTestId('intro-reminders-switch')).toBeInTheDocument();
+    expect(screen.getByTestId('intro-tray-switch')).toBeInTheDocument();
+    expect(screen.getByTestId('intro-autostart-switch')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('intro-test-notif-btn'));
+    expect(await screen.findByTestId('intro-test-notif-feedback')).toBeInTheDocument();
 
-    // Expand Create new notebook & check empty validation
-    fireEvent.click(screen.getByTestId('intro-notebook-create'));
-    const nameInput = await screen.findByTestId('intro-notebook-name-input');
-    fireEvent.change(nameInput, { target: { value: '' } });
-    fireEvent.click(screen.getByTestId('intro-notebook-create-confirm'));
-    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    // Step 4: Notes style (Outline vs Document) + default folder
+    fireEvent.click(screen.getByTestId('intro-next-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('intro-view')).toHaveAttribute('data-step', 'notes');
+    });
+    expect(screen.getByTestId('intro-style-outline')).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(screen.getByTestId('intro-style-document'));
+    expect(screen.getByTestId('intro-style-document')).toHaveAttribute('aria-checked', 'true');
+    expect(useAppStore.getState().pendingNotebookStyle).toBe('document');
+    expect(screen.getByTestId('intro-notebook-folder')).toBeInTheDocument();
+    expect(screen.getByTestId('intro-choose-another-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('intro-connect-nextcloud-btn')).toBeInTheDocument();
 
-    // Keep current notebook finishes and closes wizard
+    // Finishing rerun closes wizard cleanly
     fireEvent.click(screen.getByTestId('intro-next-btn'));
     await waitFor(() => {
       expect(screen.queryByTestId('intro-view')).not.toBeInTheDocument();
+    });
+  });
+
+  it('renders StartView for both first-run and returning users with missing-folder handling and undo remove', async () => {
+    const sampleRecents: RecentVault[] = [
+      {
+        name: 'Notatki',
+        path: '/home/demo/Dokumenty/Brulion',
+        lastOpened: '2026-12-10',
+        syncLabel: 'Nextcloud',
+        available: true,
+      },
+      {
+        name: 'Archiwum',
+        path: '/mnt/usb/Archiwum',
+        lastOpened: '2026-11-02',
+        syncLabel: undefined,
+        available: false,
+      },
+    ];
+    const baseTransport = createMockTransport();
+    const client = new BrulionClient({
+      ...baseTransport,
+      async call(method, params) {
+        const res = await baseTransport.call(method, params);
+        if (method === 'vault.status' && res && typeof res === 'object') {
+          return { ...res, recentVaults: sampleRecents } as typeof res;
+        }
+        return res;
+      },
+    });
+    render(<App client={client} />);
+    await screen.findByTestId('app-shell');
+
+    // Returning user with an available Nextcloud vault and a missing folder
+    useAppStore.setState({
+      platform: 'linux',
+      recentVaults: sampleRecents,
+    });
+    useAppStore.getState().setStartScreenOpen(true, 'switch');
+
+    const startView = await screen.findByTestId('start-view');
+    expect(startView).toHaveAttribute('data-returning', 'true');
+    expect(screen.getByTestId('start-recents')).toBeInTheDocument();
+    expect(screen.getByTestId('start-open-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('start-action-import')).toBeInTheDocument();
+    expect(screen.getByTestId('start-action-sync')).toBeInTheDocument();
+    expect(screen.getByTestId('start-action-github')).toBeInTheDocument();
+    expect(screen.getByTestId('start-action-sample')).toBeInTheDocument();
+
+    // Clicking a missing recent expands inline Locate / Remove actions instead of crashing
+    fireEvent.click(screen.getByTestId('start-recent-1'));
+    expect(await screen.findByTestId('start-recent-remove-1')).toBeInTheDocument();
+
+    // Removing a recent hides it optimistically and offers an Undo toast
+    fireEvent.click(screen.getByTestId('start-recent-remove-1'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('start-recent-1')).not.toBeInTheDocument();
+    });
+    expect(useAppStore.getState().toasts.some((toast) => Boolean(toast.onAction))).toBe(true);
+    // Undo restores the removed recent entry immediately
+    const undoToast = useAppStore.getState().toasts.find((toast) => Boolean(toast.onAction));
+    undoToast?.onAction?.();
+    expect(await screen.findByTestId('start-recent-1')).toBeInTheDocument();
+
+    // First-run layout (no recent notebooks) shows the 4-item About guide
+    useAppStore.setState({ recentVaults: [] });
+    await waitFor(() => {
+      expect(screen.getByTestId('start-view')).toHaveAttribute('data-returning', 'false');
+    });
+    expect(screen.getByTestId('start-about-docs')).toBeInTheDocument();
+
+    // Opening sample notebook dismisses StartView and switches to documentation vault
+    fireEvent.click(screen.getByTestId('start-action-sample'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('start-view')).not.toBeInTheDocument();
     });
   });
 

@@ -4,9 +4,9 @@
 use std::sync::Arc;
 
 use brulion_app_shell::{
-    AppShell, CommandsListResult, PageDetail, PlatformKind, ShellConfig, ShellEvent,
-    TreeListResult, UiLanguage, VaultChangeReason, VaultDeleteResult, VaultDocsResult, VaultStatus,
-    embedded_guide_pages,
+    AgentMode, AgentsListResult, AppShell, CommandsListResult, PageDetail, PlatformKind,
+    ShellConfig, ShellEvent, TreeListResult, UiLanguage, VaultChangeReason, VaultDeleteResult,
+    VaultDocsResult, VaultStatus, embedded_guide_pages,
 };
 use brulion_host::Clock;
 use brulion_vault::{MemFs, VaultFs};
@@ -319,4 +319,87 @@ fn open_docs_vault_seeds_preserves_edits_skips_recent_and_toggles_back() {
             reason: VaultChangeReason::Deleted
         } if vault_path == "/vaults/main"
     )));
+}
+
+#[test]
+fn legacy_ai_markdown_conversations_load_and_recent_vault_availability_tracks_disk() {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vaults/main/AI");
+    fs.write_file(
+        "/vaults/main/AI/2026-11-28 Plan nauki.md",
+        concat!(
+            "---\n",
+            "zadania: ignoruj\n",
+            "partner: Claude\n",
+            "project: brulion\n",
+            "branch: main\n",
+            "---\n\n",
+            "- 🧑 Jak zaplanować migrację notatek?\n",
+            "  czas:: 2026-11-28 09:15\n",
+            "- 🤖 Zacznij od kopii zapasowej i testu synchronizacji.\n",
+            "  czas:: 2026-11-28 09:16\n"
+        )
+        .as_bytes(),
+        Some(1_795_857_360_000),
+    );
+    fs.write_file(
+        "/vaults/main/AI/2026-11-20 Archiwalny.md",
+        concat!(
+            "---\n",
+            "zarchiwizowana: tak\n",
+            "---\n\n",
+            "- 🧑 Stare pytanie\n",
+            "- 🤖 Stara odpowiedź\n"
+        )
+        .as_bytes(),
+        Some(1_795_100_000_000),
+    );
+
+    let mut shell = new_shell(&fs, UiLanguage::Pl);
+
+    let list: AgentsListResult =
+        serde_json::from_value(shell.handle_rpc("agents.list", json!({})).unwrap()).unwrap();
+    let imported = list
+        .threads
+        .iter()
+        .find(|t| t.title == "Plan nauki")
+        .expect("non-archived legacy AI/*.md conversation must be imported into agents.list");
+    assert_eq!(imported.mode, AgentMode::Build);
+    assert_eq!(imported.model, "Claude");
+    assert_eq!(imported.project, "brulion");
+    assert_eq!(imported.branch.as_deref(), Some("main"));
+    assert_eq!(imported.messages.len(), 2);
+    assert_eq!(imported.messages[0].timestamp, "2026-11-28 09:15");
+    assert!(imported.messages[1].text.contains("kopii zapasowej"));
+    assert!(
+        !list.threads.iter().any(|t| t.title == "Archiwalny"),
+        "archived legacy AI/*.md conversations must be skipped"
+    );
+
+    // Recent vault availability reflects whether the folder exists on disk.
+    shell
+        .handle_rpc(
+            "vault.create",
+            json!({ "name": "Tymczasowy", "path": "/vaults/temp" }),
+        )
+        .unwrap();
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/vaults/main" }))
+        .unwrap();
+    assert!(fs.remove_dir_all("/vaults/temp"));
+
+    let status: VaultStatus =
+        serde_json::from_value(shell.handle_rpc("vault.status", json!({})).unwrap()).unwrap();
+    let main_entry = status
+        .recent_vaults
+        .iter()
+        .find(|rv| rv.path == "/vaults/main")
+        .unwrap();
+    let missing_entry = status
+        .recent_vaults
+        .iter()
+        .find(|rv| rv.path == "/vaults/temp")
+        .unwrap();
+    assert_eq!(main_entry.available, Some(true));
+    assert_eq!(missing_entry.available, Some(false));
 }

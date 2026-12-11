@@ -78,6 +78,7 @@ export interface RecentVault {
   path: string;
   lastOpened: string;
   syncLabel?: string;
+  available?: boolean;
 }
 
 export interface VaultStatus {

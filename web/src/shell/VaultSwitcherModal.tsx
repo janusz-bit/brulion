@@ -81,6 +81,7 @@ export function VaultSwitcherModal() {
   const deleteVault = useAppStore((s) => s.deleteVault);
   const openDocsVault = useAppStore((s) => s.openDocsVault);
   const toggleDocsVault = useAppStore((s) => s.toggleDocsVault);
+  const setStartScreenOpen = useAppStore((s) => s.setStartScreenOpen);
   const pushToast = useAppStore((s) => s.pushToast);
 
   const desktopNative = isDesktopTauri(platform);
@@ -282,18 +283,33 @@ export function VaultSwitcherModal() {
           <section className="vault-modal__section">
             <div className="vault-modal__section-header">
               <h3 className="vault-modal__section-title">{t('vaultSwitcherRecentHeading')}</h3>
-              {desktopNative ? (
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--brulion-space-2)' }}>
                 <Button
-                  variant="secondary"
+                  type="button"
+                  variant="ghost"
                   size="sm"
-                  data-testid="vault-open-folder-btn"
+                  data-testid="vault-open-start-screen-btn"
                   disabled={submitting}
-                  icon={<FolderOpen size={14} />}
-                  onClick={() => void handleOpenFolder()}
+                  onClick={() => {
+                    setOpen(false);
+                    setStartScreenOpen(true, 'switch');
+                  }}
                 >
-                  {t('vaultSwitcherOpenFolder')}
+                  {t('paletteStartScreenOpen')}
                 </Button>
-              ) : null}
+                {desktopNative ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    data-testid="vault-open-folder-btn"
+                    disabled={submitting}
+                    icon={<FolderOpen size={14} />}
+                    onClick={() => void handleOpenFolder()}
+                  >
+                    {t('vaultSwitcherOpenFolder')}
+                  </Button>
+                ) : null}
+              </div>
             </div>
             <div className="vault-list" role="list">
               {recentVaults.length === 0 ? (

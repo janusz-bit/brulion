@@ -29,7 +29,10 @@ use brulion_qsettings::{
     Value as QSettingsValue, settings_file, user_config_folder,
 };
 
-use crate::paths::{MAX_RECENT_VAULTS, PersistedVaultState, SKIPPED_DIRS, normalize_root_str};
+use crate::paths::{
+    MAX_RECENT_VAULTS, PersistedSyncConfig, PersistedVaultState, SKIPPED_DIRS, SyncProviderKind,
+    load_desktop_config, normalize_root_str, save_desktop_config,
+};
 
 /// Sample notebook folder names used by the legacy Qt app (`demovault.cpp:sampleNotebookFolder`).
 const ANDROID_LEGACY_PRIVATE_FOLDERS: &[&str] = &[
@@ -239,6 +242,9 @@ pub struct LegacyQtImport {
     pub recent_vaults: Vec<RecentVault>,
     pub settings: Option<AppSettingsSnapshot>,
     pub close_to_tray: Option<bool>,
+    pub sync: Option<PersistedSyncConfig>,
+    pub intro_done: Option<bool>,
+    pub remote_control: Option<bool>,
     pub source_ini: Option<PathBuf>,
 }
 
@@ -249,12 +255,14 @@ pub fn apply_legacy_qt_import_if_needed(
     persisted: &mut PersistedVaultState,
     source: &LegacyQtSource,
     docs_base_dir: &str,
+    state_path: Option<&Path>,
 ) -> bool {
     if persisted.legacy_qt_imported || persisted.last_vault.is_some() {
         return false;
     }
 
     let imported = import_legacy_qt(source, docs_base_dir);
+    let had_legacy_vault = imported.last_vault.is_some();
     if let Some(path) = imported.last_vault {
         log::info!("imported legacy Qt notebook: {path}");
         persisted.last_vault = Some(path);
@@ -271,6 +279,33 @@ pub fn apply_legacy_qt_import_if_needed(
         && let Some(close_to_tray) = imported.close_to_tray
     {
         persisted.close_to_tray = Some(close_to_tray);
+    }
+    if persisted.sync.is_none()
+        && let Some(sync) = imported.sync
+    {
+        log::info!(
+            "imported legacy Qt Nextcloud sync target (folder={})",
+            sync.remote_folder
+        );
+        persisted.sync = Some(sync);
+    }
+    if let Some(sp) = state_path {
+        let mut desktop = load_desktop_config(sp);
+        let mut changed = false;
+        let should_mark_done = imported.intro_done.unwrap_or(had_legacy_vault);
+        if should_mark_done && !desktop.onboarding_completed {
+            desktop.onboarding_completed = true;
+            changed = true;
+        }
+        if let Some(rc) = imported.remote_control
+            && desktop.remote_control != rc
+        {
+            desktop.remote_control = rc;
+            changed = true;
+        }
+        if changed {
+            let _ = save_desktop_config(sp, &desktop);
+        }
     }
     persisted.legacy_qt_imported = true;
     persisted.normalize();
@@ -315,6 +350,7 @@ pub fn import_legacy_qt(source: &LegacyQtSource, docs_base_dir: &str) -> LegacyQ
                     path: norm,
                     last_opened: String::new(),
                     sync_label: None,
+                    available: None,
                 });
             }
         }
@@ -379,6 +415,7 @@ pub fn import_from_qsettings(
                 path,
                 last_opened: last_opened.trim().to_owned(),
                 sync_label: None,
+                available: None,
             });
             if imported.recent_vaults.len() >= MAX_RECENT_VAULTS {
                 break;
@@ -392,11 +429,117 @@ pub fn import_from_qsettings(
         && let Some(first) = imported.recent_vaults.first()
     {
         imported.last_vault = Some(first.path.clone());
+    } else if let Some(current) = imported.last_vault.as_ref()
+        && !imported.recent_vaults.iter().any(|rv| rv.path == *current)
+        && imported.recent_vaults.len() < MAX_RECENT_VAULTS
+    {
+        imported.recent_vaults.insert(
+            0,
+            RecentVault {
+                name: dir_basename(current),
+                path: current.clone(),
+                last_opened: String::new(),
+                sync_label: None,
+                available: None,
+            },
+        );
     }
 
     imported.settings = import_settings_snapshot(parsed);
     imported.close_to_tray = parsed.value("app/closeToTray").map(QSettingsValue::to_bool);
+    imported.intro_done = parsed.value("app/introDone").map(QSettingsValue::to_bool);
+    imported.remote_control = parsed
+        .value("devtools/remoteControl")
+        .map(QSettingsValue::to_bool);
+    imported.sync = import_nextcloud_sync(
+        parsed,
+        home,
+        imported.last_vault.as_deref(),
+        &mut imported.recent_vaults,
+    );
     imported
+}
+
+/// Extracts legacy Qt Nextcloud WebDAV sync configuration (`[sync] nextcloud/*`) for the active
+/// vault and tags matching `recent_vaults` with `sync_label = "Nextcloud"`. Passwords stay empty
+/// so the user signs in once and stores the app password in the OS keychain.
+fn import_nextcloud_sync(
+    parsed: &QSettings,
+    home: Option<&str>,
+    active_vault: Option<&str>,
+    recent_vaults: &mut [RecentVault],
+) -> Option<PersistedSyncConfig> {
+    let server_url = parsed
+        .value("sync/nextcloud/url")
+        .map(QSettingsValue::to_qstring)
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())?;
+    let username = parsed
+        .value("sync/nextcloud/user")
+        .map(QSettingsValue::to_qstring)
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())?;
+
+    let interval_minutes = parsed
+        .value("sync/intervalMinutes")
+        .and_then(QSettingsValue::to_int)
+        .map(|m| u32::try_from(m.clamp(0, 1440)).unwrap_or(0))
+        .unwrap_or(15);
+
+    let mut matched_folder: Option<String> = None;
+    let mut first_enabled_folder: Option<String> = None;
+
+    for nb_id in parsed.child_groups("sync/nextcloud/notebooks") {
+        let prefix = format!("sync/nextcloud/notebooks/{nb_id}");
+        let enabled = parsed
+            .value(&format!("{prefix}/enabled"))
+            .is_none_or(QSettingsValue::to_bool);
+        if !enabled {
+            continue;
+        }
+        let folder = parsed
+            .value(&format!("{prefix}/folder"))
+            .map(QSettingsValue::to_qstring)
+            .map(|s| s.trim().to_owned())
+            .unwrap_or_default();
+        if folder.is_empty() {
+            continue;
+        }
+        let nb_path = parsed
+            .value(&format!("{prefix}/path"))
+            .map(QSettingsValue::to_qstring)
+            .map(|raw| normalize_root_str(&expand_home(&raw, home)))
+            .unwrap_or_default();
+
+        if !nb_path.is_empty() {
+            for recent in recent_vaults.iter_mut() {
+                if recent.path == nb_path && recent.sync_label.is_none() {
+                    recent.sync_label = Some("Nextcloud".to_owned());
+                }
+            }
+        }
+        if first_enabled_folder.is_none() {
+            first_enabled_folder = Some(folder.clone());
+        }
+        if active_vault.is_some_and(|v| !nb_path.is_empty() && v == nb_path) {
+            matched_folder = Some(folder);
+        }
+    }
+
+    let remote_folder = matched_folder.or(first_enabled_folder)?;
+    let mut cfg = PersistedSyncConfig {
+        provider: SyncProviderKind::Nextcloud,
+        server_url,
+        remote_folder,
+        username,
+        password: String::new(),
+        local_folder: String::new(),
+        e2e_enabled: false,
+        e2e_passphrase: String::new(),
+        sync_interval_minutes: interval_minutes,
+    };
+    cfg.normalize();
+    Some(cfg)
 }
 
 fn expand_home(raw: &str, home: Option<&str>) -> String {
@@ -1263,5 +1406,93 @@ mod tests {
             imported.last_vault.as_deref(),
             Some(normalize_root_str(&work_vault.to_string_lossy()).as_str())
         );
+    }
+
+    #[test]
+    fn imports_legacy_nextcloud_sync_intro_done_and_remote_control() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let xdg = dir.path().join("xdg");
+        let state_path = xdg
+            .join("io.github.januszbit.brulion")
+            .join("shell-state.json");
+        let docs_vault = home.join("Dokumenty").join("Brulion");
+        fs::create_dir_all(&docs_vault).unwrap();
+        fs::write(docs_vault.join("Start.md"), "# Start\n").unwrap();
+
+        let ini_dir = xdg.join("Brulion");
+        fs::create_dir_all(&ini_dir).unwrap();
+        let mut qs = QSettings::new();
+        qs.set(
+            "vaults/current",
+            QSettingsValue::String(docs_vault.to_string_lossy().into_owned()),
+        );
+        qs.set("app/introDone", QSettingsValue::String("true".to_owned()));
+        qs.set(
+            "devtools/remoteControl",
+            QSettingsValue::String("true".to_owned()),
+        );
+        qs.set(
+            "sync/intervalMinutes",
+            QSettingsValue::String("15".to_owned()),
+        );
+        qs.set(
+            "sync/nextcloud/url",
+            QSettingsValue::String("https://cloud.example.ts.net:8443".to_owned()),
+        );
+        qs.set(
+            "sync/nextcloud/user",
+            QSettingsValue::String("Janusz Chmaruk".to_owned()),
+        );
+        qs.set(
+            "sync/nextcloud/notebooks/1/path",
+            QSettingsValue::String(docs_vault.to_string_lossy().into_owned()),
+        );
+        qs.set(
+            "sync/nextcloud/notebooks/1/folder",
+            QSettingsValue::String("Notatki".to_owned()),
+        );
+        qs.set(
+            "sync/nextcloud/notebooks/1/enabled",
+            QSettingsValue::String("true".to_owned()),
+        );
+        fs::write(ini_dir.join("Brulion.ini"), qs.to_bytes(LineEnding::Lf)).unwrap();
+
+        let source = linux_source(&home, &xdg, "");
+        let imported = import_legacy_qt(&source, "");
+        let sync = imported.sync.expect("expected Nextcloud sync config");
+        assert_eq!(sync.provider, SyncProviderKind::Nextcloud);
+        assert_eq!(sync.server_url, "https://cloud.example.ts.net:8443");
+        assert_eq!(sync.username, "Janusz Chmaruk");
+        assert_eq!(sync.remote_folder, "Notatki");
+        assert!(
+            sync.password.is_empty(),
+            "password must stay empty for OS keychain entry"
+        );
+        assert_eq!(sync.sync_interval_minutes, 15);
+        assert_eq!(imported.intro_done, Some(true));
+        assert_eq!(imported.remote_control, Some(true));
+        assert_eq!(
+            imported.recent_vaults[0].sync_label.as_deref(),
+            Some("Nextcloud")
+        );
+
+        // End-to-end startup persists Nextcloud target into shell-state.json and introDone +
+        // remoteControl into desktop-config.json.
+        let _backend = AppBackend::with_paths_and_legacy(
+            Some(state_path.clone()),
+            Some(home.join("Brulion")),
+            None,
+            Some(source),
+        );
+        let persisted = load_vault_state(&state_path);
+        let persisted_sync = persisted.sync.expect("sync should be persisted");
+        assert_eq!(persisted_sync.provider, SyncProviderKind::Nextcloud);
+        assert_eq!(persisted_sync.remote_folder, "Notatki");
+        assert_eq!(persisted_sync.username, "Janusz Chmaruk");
+
+        let desktop = load_desktop_config(&state_path);
+        assert!(desktop.onboarding_completed);
+        assert!(desktop.remote_control);
     }
 }
