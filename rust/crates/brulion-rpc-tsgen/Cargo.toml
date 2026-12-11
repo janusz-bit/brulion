@@ -1,0 +1,19 @@
+[package]
+name = "brulion-rpc-tsgen"
+description = "Generates web/src/rpc/protocol.generated.ts, the frontend's TypeScript types of the JSON-RPC contract, from brulion-app-shell's Rust types (via their JSON Schema)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-app-shell = { workspace = true, features = ["schema"] }
+schemars.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+serde.workspace = true
+
+[lints]
+workspace = true

@@ -1,6 +1,8 @@
-//! Typed JSON-RPC request/response payloads and `ShellEvent` notifications matching
-//! `web/src/rpc/protocol.ts` byte-for-byte in JSON (`camelCase` fields, exact enum tags)
-//! across all 167 RPC methods.
+//! Typed JSON-RPC request/response payloads and `ShellEvent` notifications (`camelCase` fields,
+//! exact enum tags) for every RPC method of the typed table in `crate::methods`. The frontend's
+//! TypeScript types (`web/src/rpc/protocol.generated.ts`) are generated from these types by
+//! `brulion-rpc-tsgen` through their JSON Schema (the `schema` feature derives
+//! `schemars::JsonSchema` on each; docs/TAURI.md, "The RPC contract").
 //!
 //! **Text positions:** every character offset, cursor, column, or span exchanged over JSON-RPC
 //! (`SplitBlock::offset`, `EditorInputRuleParams`/`EditorInputRuleResult`, `SpellMarkDto`,
@@ -14,183 +16,21 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-/// All 167 RPC method names supported by [`crate::AppShell`], achieving 1:1 parity with
-/// `web/src/rpc/protocol.ts`.
-pub const RPC_METHODS: &[&str] = &[
-    "app.bootstrap",
-    "theme.getCssVariables",
-    "theme.setAppearance",
-    "vault.open",
-    "vault.create",
-    "vault.close",
-    "vault.delete",
-    "vault.openDocs",
-    "vault.status",
-    "tree.list",
-    "folder.create",
-    "journal.list",
-    "page.read",
-    "page.write",
-    "page.create",
-    "page.followLink",
-    "page.rename",
-    "page.move",
-    "page.delete",
-    "page.backlinks",
-    "page.outline",
-    "page.richBlocks",
-    "page.toggleFavorite",
-    "page.setProperty",
-    "page.deleteProperty",
-    "editor.open",
-    "editor.command",
-    "editor.blocks",
-    "tasks.list",
-    "tasks.toggle",
-    "tasks.add",
-    "calendar.range",
-    "search.query",
-    "tags.list",
-    "graph.data",
-    "commands.list",
-    "commands.run",
-    "tabs.state",
-    "tabs.open",
-    "tabs.close",
-    "tabs.select",
-    "sync.status",
-    "sync.trigger",
-    "agents.list",
-    "agents.send",
-    "agents.fork",
-    "agents.rename",
-    "agents.delete",
-    "agents.recordTurn",
-    "settings.get",
-    "settings.set",
-    "extensions.list",
-    "extensions.toggle",
-    "extensions.runCommand",
-    "backups.list",
-    "backups.create",
-    "io.formats",
-    "io.exportPlan",
-    "projects.list",
-    "flashcards.due",
-    "flashcards.review",
-    "habits.summary",
-    "habits.toggle",
-    "canvas.read",
-    "canvas.save",
-    "conflicts.list",
-    "conflicts.resolve",
-    "replace.preview",
-    "replace.apply",
-    "attachments.list",
-    "lock.status",
-    "lock.unlock",
-    "lock.lock",
-    "notifications.list",
-    "notifications.markAllRead",
-    "trash.list",
-    "trash.restore",
-    "trash.deletePermanent",
-    "trash.empty",
-    "history.list",
-    "history.read",
-    "history.restore",
-    "cleanup.scan",
-    "cleanup.trash",
-    "periodic.list",
-    "periodic.open",
-    "templates.list",
-    "templates.createPage",
-    "templates.saveFromPage",
-    "stats.summary",
-    "page.qr",
-    "lock.configure",
-    "lock.activity",
-    "encryption.status",
-    "encryption.unlockNote",
-    "encryption.lockNote",
-    "encryption.encryptNote",
-    "encryption.decryptNotePermanently",
-    "encryption.encryptInline",
-    "encryption.decryptInline",
-    "dates.parse",
-    "vim.feed",
-    "vim.reset",
-    "comments.list",
-    "comments.add",
-    "comments.resolve",
-    "comments.delete",
-    "themes.list",
-    "themes.apply",
-    "drawing.list",
-    "drawing.read",
-    "drawing.save",
-    "drawing.importExcalidraw",
-    "canvas.list",
-    "bases.list",
-    "bases.evaluate",
-    "bases.save",
-    "properties.list",
-    "properties.manage",
-    "bookmarks.list",
-    "bookmarks.save",
-    "page.merge",
-    "page.extract",
-    "page.createUnique",
-    "page.random",
-    "page.linkMention",
-    "page.saveAttachment",
-    "templates.insert",
-    "snippets.list",
-    "snippets.save",
-    "snippets.toggle",
-    "snippets.delete",
-    "hotkeys.list",
-    "hotkeys.set",
-    "workspaces.list",
-    "workspaces.save",
-    "graph.saveConfig",
-    "format.convert",
-    "tabs.pin",
-    "backups.restore",
-    "tasks.update",
-    "tasks.timeSummary",
-    "tasks.savedQueries",
-    "tasks.saveQuery",
-    "tasks.deleteQuery",
-    "habits.create",
-    "habits.update",
-    "habits.delete",
-    "habits.log",
-    "flashcards.stats",
-    "flashcards.getSettings",
-    "flashcards.saveSettings",
-    "flashcards.fitFsrs",
-    "gym.summary",
-    "gym.logSet",
-    "gym.startPlan",
-    "gym.toggleExercise",
-    "gym.logWeight",
-    "backups.saveConfig",
-    "backups.delete",
-    "backups.runScheduled",
-    "backups.restoreFromFile",
-    "qr.encode",
-    "qr.receive",
-    "io.analyzeCsv",
-    "io.importFiles",
-    "io.exportPage",
-];
+pub use crate::methods::{
+    PayloadSchema, RPC_METHODS, RpcMethod, RpcMethodVisitor, rpc_method, visit_rpc_methods,
+};
+
+/// The params of a method that takes none: any JSON object (or `null`) is accepted and ignored.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct NoParams {}
 
 // ---- Structured RPC error -----------------------------------------------------------------------
 
 /// Structured error returned by [`crate::AppShell::handle_rpc`] and
 /// [`crate::AppShell::handle_rpc_json`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RpcError {
     pub code: String,
@@ -248,6 +88,7 @@ impl std::error::Error for RpcError {}
 // ---- Primitives & Enums -------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum PlatformKind {
     #[default]
@@ -260,6 +101,7 @@ pub enum PlatformKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum UiLanguage {
     #[default]
@@ -279,6 +121,7 @@ impl UiLanguage {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum AccentName {
     #[default]
@@ -308,6 +151,7 @@ impl AccentName {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeMode {
     #[default]
@@ -317,6 +161,7 @@ pub enum ThemeMode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum UiDensity {
     Compact,
@@ -326,6 +171,7 @@ pub enum UiDensity {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum ScreenSecurityMode {
     #[default]
@@ -335,6 +181,7 @@ pub enum ScreenSecurityMode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum OutlineStyle {
     #[default]
@@ -343,6 +190,7 @@ pub enum OutlineStyle {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum NoteMode {
     #[default]
@@ -369,6 +217,7 @@ impl From<brulion_markdown::NoteMode> for NoteMode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum DestinationKind {
     #[default]
@@ -395,6 +244,7 @@ pub enum DestinationKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct NavigateTarget {
     pub destination: DestinationKind,
@@ -465,6 +315,7 @@ impl NavigateTarget {
 // ---- Bootstrap, Theme & Vault -------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RecentVault {
     pub name: String,
@@ -477,6 +328,7 @@ pub struct RecentVault {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct VaultStatus {
     pub open: bool,
@@ -491,6 +343,7 @@ pub struct VaultStatus {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BootstrapResult {
     pub platform: PlatformKind,
@@ -529,6 +382,7 @@ pub struct BootstrapResult {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ThemeGetCssVariablesParams {
     #[serde(default)]
@@ -546,6 +400,7 @@ pub struct ThemeGetCssVariablesParams {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AppearanceParams {
     #[serde(default)]
@@ -579,6 +434,7 @@ pub struct AppearanceParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ThemeResponse {
     pub css_vars: BTreeMap<String, String>,
@@ -610,12 +466,14 @@ pub struct ThemeResponse {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct VaultOpenParams {
     pub path: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct VaultCreateParams {
     pub name: String,
@@ -623,12 +481,14 @@ pub struct VaultCreateParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct VaultCloseResult {
     pub closed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct VaultDeleteParams {
     pub path: String,
@@ -637,6 +497,7 @@ pub struct VaultDeleteParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct VaultDeleteResult {
     pub deleted_path: String,
@@ -645,6 +506,7 @@ pub struct VaultDeleteResult {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct VaultOpenDocsParams {
     #[serde(default)]
@@ -654,6 +516,7 @@ pub struct VaultOpenDocsParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct VaultDocsResult {
     pub is_docs_vault: bool,
@@ -667,6 +530,7 @@ pub struct VaultDocsResult {
 // ---- Tree ---------------------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum SystemFolderKind {
     Journals,
@@ -675,6 +539,7 @@ pub enum SystemFolderKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TreePageRef {
     pub id: String,
@@ -693,6 +558,7 @@ pub struct TreePageRef {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TreeFolder {
     pub id: String,
@@ -704,6 +570,7 @@ pub struct TreeFolder {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TreeListResult {
     pub folders: Vec<TreeFolder>,
@@ -715,6 +582,7 @@ pub struct TreeListResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct FolderCreateParams {
     pub name: String,
@@ -723,6 +591,7 @@ pub struct FolderCreateParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct FolderCreateResult {
     pub folder_id: String,
@@ -733,6 +602,7 @@ pub struct FolderCreateResult {
 // ---- Editor Blocks & Journal --------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum MarginTickKind {
     Reminder,
@@ -743,6 +613,7 @@ pub enum MarginTickKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct MarginTick {
     pub kind: MarginTickKind,
@@ -753,6 +624,7 @@ pub struct MarginTick {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum EditorBlockKind {
     ListItem,
@@ -767,6 +639,7 @@ pub enum EditorBlockKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EditorBlock {
     pub id: String,
@@ -833,6 +706,7 @@ pub struct EditorBlock {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct UpcomingReminder {
     pub id: String,
@@ -847,6 +721,7 @@ pub struct UpcomingReminder {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TodaySummary {
     pub date: String,
@@ -856,6 +731,7 @@ pub struct TodaySummary {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct JournalDay {
     pub date: String,
@@ -867,6 +743,7 @@ pub struct JournalDay {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct JournalListParams {
     #[serde(default)]
@@ -876,6 +753,7 @@ pub struct JournalListParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct JournalListResult {
     pub days: Vec<JournalDay>,
@@ -886,6 +764,7 @@ pub struct JournalListResult {
 // ---- Pages & Properties -------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageProperty {
     pub key: String,
@@ -895,6 +774,7 @@ pub struct PageProperty {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageDetail {
     pub id: String,
@@ -917,6 +797,7 @@ pub struct PageDetail {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BacklinkItem {
     pub page_id: String,
@@ -927,6 +808,7 @@ pub struct BacklinkItem {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageBacklinksResult {
     pub linked: Vec<BacklinkItem>,
@@ -938,6 +820,7 @@ pub struct PageBacklinksResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct OutlineHeading {
     pub id: String,
@@ -946,6 +829,7 @@ pub struct OutlineHeading {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageOutlineResult {
     pub items: Vec<OutlineHeading>,
@@ -954,6 +838,7 @@ pub struct PageOutlineResult {
 // ---- Rich Note Blocks (Calc, Formula Tables, Dataview, Diagrams, Charts, Transclusions) ---------
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RichCalcLine {
     pub line: usize,
@@ -967,6 +852,7 @@ pub struct RichCalcLine {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RichCalcBlock {
     pub index: usize,
@@ -976,6 +862,7 @@ pub struct RichCalcBlock {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RichInlineCalc {
     pub line: usize,
@@ -988,6 +875,7 @@ pub struct RichInlineCalc {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RichTableCell {
     pub value: String,
@@ -997,6 +885,7 @@ pub struct RichTableCell {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RichTableBlock {
     pub index: usize,
@@ -1010,6 +899,7 @@ pub struct RichTableBlock {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum RichDataviewKind {
     Table,
@@ -1020,6 +910,7 @@ pub enum RichDataviewKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RichCellValue {
     pub text: String,
@@ -1028,6 +919,7 @@ pub struct RichCellValue {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RichDataviewItem {
     pub text: String,
@@ -1042,6 +934,7 @@ pub struct RichDataviewItem {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RichDataviewBlock {
     pub index: usize,
@@ -1057,6 +950,7 @@ pub struct RichDataviewBlock {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RichDiagramBlock {
     pub index: usize,
@@ -1069,6 +963,7 @@ pub struct RichDiagramBlock {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RichChartBlock {
     pub index: usize,
@@ -1085,6 +980,7 @@ pub struct RichChartBlock {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum RichTransclusionKind {
     Block,
@@ -1092,6 +988,7 @@ pub enum RichTransclusionKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RichTransclusion {
     pub kind: RichTransclusionKind,
@@ -1104,6 +1001,7 @@ pub struct RichTransclusion {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageRichBlocksResult {
     pub page_id: String,
@@ -1121,12 +1019,14 @@ pub struct PageRichBlocksResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageIdParams {
     pub page_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageWriteParams {
     pub page_id: String,
@@ -1136,6 +1036,7 @@ pub struct PageWriteParams {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageCreateParams {
     #[serde(default)]
@@ -1148,6 +1049,7 @@ pub struct PageCreateParams {
 
 /// `page.followLink`: a clicked `[[target]]` written in `from_page_id`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageFollowLinkParams {
     /// The link target as written (`Dom`, `Projekty/Dom`, `Dom#Kuchnia`, `Dom|alias`, a date).
@@ -1159,6 +1061,7 @@ pub struct PageFollowLinkParams {
 
 /// The note a followed link opens: the one it resolves to, or the new empty one created for it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageFollowLinkResult {
     pub page_id: String,
@@ -1168,6 +1071,7 @@ pub struct PageFollowLinkResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageRenameParams {
     pub page_id: String,
@@ -1175,6 +1079,7 @@ pub struct PageRenameParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageMoveParams {
     pub page_id: String,
@@ -1182,6 +1087,7 @@ pub struct PageMoveParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageDeleteResult {
     pub deleted: bool,
@@ -1189,6 +1095,7 @@ pub struct PageDeleteResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageToggleFavoriteResult {
     pub page_id: String,
@@ -1196,6 +1103,7 @@ pub struct PageToggleFavoriteResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageSetPropertyParams {
     pub page_id: String,
@@ -1206,6 +1114,7 @@ pub struct PageSetPropertyParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageDeletePropertyParams {
     pub page_id: String,
@@ -1213,6 +1122,7 @@ pub struct PageDeletePropertyParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PagePropertiesResult {
     pub properties: Vec<PageProperty>,
@@ -1221,6 +1131,7 @@ pub struct PagePropertiesResult {
 // ---- Editor Commands ----------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum MoveDirection {
     Up,
@@ -1228,6 +1139,7 @@ pub enum MoveDirection {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum EditorCommand {
     #[serde(rename_all = "camelCase")]
@@ -1366,6 +1278,7 @@ pub enum EditorCommand {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EditorOpenParams {
     pub page_id: String,
@@ -1374,6 +1287,7 @@ pub struct EditorOpenParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EditorCommandParams {
     pub page_id: String,
@@ -1381,6 +1295,7 @@ pub struct EditorCommandParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EditorStateResult {
     pub page_id: String,
@@ -1392,6 +1307,7 @@ pub struct EditorStateResult {
 // ---- Tasks --------------------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum TaskPriority {
     High,
@@ -1400,6 +1316,7 @@ pub enum TaskPriority {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum TaskSectionKey {
     Overdue,
@@ -1410,6 +1327,7 @@ pub enum TaskSectionKey {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum TaskFilter {
     #[default]
@@ -1421,6 +1339,7 @@ pub enum TaskFilter {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum TaskStatusKind {
     #[default]
@@ -1432,6 +1351,7 @@ pub enum TaskStatusKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum TaskGroupBy {
     #[default]
@@ -1442,6 +1362,7 @@ pub enum TaskGroupBy {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum TaskSortBy {
     #[default]
@@ -1452,6 +1373,7 @@ pub enum TaskSortBy {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TaskItem {
     pub id: String,
@@ -1486,6 +1408,7 @@ pub struct TaskItem {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TaskSection {
     pub key: TaskSectionKey,
@@ -1497,6 +1420,7 @@ pub struct TaskSection {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TaskPageOption {
     pub id: String,
@@ -1505,6 +1429,7 @@ pub struct TaskPageOption {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TaskCounts {
     pub all: usize,
@@ -1516,6 +1441,7 @@ pub struct TaskCounts {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TasksListParams {
     #[serde(default)]
@@ -1537,6 +1463,7 @@ pub struct TasksListParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TasksListResult {
     pub sections: Vec<TaskSection>,
@@ -1550,6 +1477,7 @@ pub struct TasksListResult {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum TaskClockAction {
     Start,
@@ -1557,6 +1485,7 @@ pub enum TaskClockAction {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TasksUpdateParams {
     pub task_id: String,
@@ -1581,6 +1510,7 @@ pub struct TasksUpdateParams {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum TasksTimeRange {
     Today,
@@ -1591,6 +1521,7 @@ pub enum TasksTimeRange {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum TasksTimeGroup {
     #[default]
@@ -1601,6 +1532,7 @@ pub enum TasksTimeGroup {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TasksTimeSummaryParams {
     #[serde(default)]
@@ -1622,6 +1554,7 @@ pub struct TasksTimeSummaryParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TasksTimeRow {
     pub key: String,
@@ -1636,6 +1569,7 @@ pub struct TasksTimeRow {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TasksTimeSummaryResult {
     pub rows: Vec<TasksTimeRow>,
@@ -1645,6 +1579,7 @@ pub struct TasksTimeSummaryResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SavedTaskQuery {
     pub id: String,
@@ -1669,12 +1604,14 @@ pub struct SavedTaskQuery {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TasksSavedQueriesResult {
     pub queries: Vec<SavedTaskQuery>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TasksSaveQueryParams {
     #[serde(default)]
@@ -1701,12 +1638,14 @@ pub struct TasksSaveQueryParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TasksDeleteQueryParams {
     pub id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TasksDeleteQueryResult {
     pub deleted: bool,
@@ -1714,6 +1653,7 @@ pub struct TasksDeleteQueryResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TasksToggleParams {
     pub task_id: String,
@@ -1722,6 +1662,7 @@ pub struct TasksToggleParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TasksAddParams {
     pub text: String,
@@ -1740,6 +1681,7 @@ pub struct TasksAddParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TaskMutationResult {
     pub task: TaskItem,
@@ -1749,6 +1691,7 @@ pub struct TaskMutationResult {
 // ---- Calendar -----------------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum CalendarViewMode {
     #[default]
@@ -1759,6 +1702,7 @@ pub enum CalendarViewMode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum CalendarItemKind {
     Event,
@@ -1769,6 +1713,7 @@ pub enum CalendarItemKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CalendarItem {
     pub id: String,
@@ -1784,6 +1729,7 @@ pub struct CalendarItem {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CalendarRangeParams {
     pub start: String,
@@ -1793,6 +1739,7 @@ pub struct CalendarRangeParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CalendarRangeResult {
     pub start: String,
@@ -1804,6 +1751,7 @@ pub struct CalendarRangeResult {
 // ---- Search, Tags & Graph -----------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum SearchResultKind {
     Page,
@@ -1813,6 +1761,7 @@ pub enum SearchResultKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SearchResult {
     pub id: String,
@@ -1829,6 +1778,7 @@ pub struct SearchResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SearchQueryParams {
     pub query: String,
@@ -1845,6 +1795,7 @@ pub struct SearchQueryParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SearchQueryResult {
     pub query: String,
@@ -1855,6 +1806,7 @@ pub struct SearchQueryResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TagEntry {
     pub name: String,
@@ -1865,12 +1817,14 @@ pub struct TagEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TagsListResult {
     pub tags: Vec<TagEntry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct GraphNode {
     pub id: String,
@@ -1891,6 +1845,7 @@ pub struct GraphNode {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct GraphEdge {
     pub source: String,
@@ -1898,6 +1853,7 @@ pub struct GraphEdge {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct GraphDataParams {
     #[serde(default)]
@@ -1923,6 +1879,7 @@ pub struct GraphDataParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct GraphDataResult {
     pub nodes: Vec<GraphNode>,
@@ -1936,6 +1893,7 @@ pub struct GraphDataResult {
 // ---- Commands & Tabs ----------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum CommandGroup {
     Recent,
@@ -1946,6 +1904,7 @@ pub enum CommandGroup {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CommandEntry {
     pub id: String,
@@ -1964,6 +1923,7 @@ pub struct CommandEntry {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CommandsListParams {
     #[serde(default)]
@@ -1971,6 +1931,7 @@ pub struct CommandsListParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CommandsListResult {
     pub commands: Vec<CommandEntry>,
@@ -1978,6 +1939,7 @@ pub struct CommandsListResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CommandsRunParams {
     pub command_id: String,
@@ -1986,6 +1948,7 @@ pub struct CommandsRunParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CommandRunResult {
     pub ok: bool,
@@ -1996,6 +1959,7 @@ pub struct CommandRunResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TabItem {
     pub id: String,
@@ -2006,6 +1970,7 @@ pub struct TabItem {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TabsState {
     pub tabs: Vec<TabItem>,
@@ -2013,6 +1978,7 @@ pub struct TabsState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TabsOpenParams {
     pub target: NavigateTarget,
@@ -2025,6 +1991,7 @@ pub struct TabsOpenParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TabIdParams {
     pub tab_id: String,
@@ -2033,6 +2000,7 @@ pub struct TabIdParams {
 // ---- Sync, Agents & Settings --------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum SyncStateKind {
     Synced,
@@ -2044,6 +2012,7 @@ pub enum SyncStateKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SyncStatus {
     pub state: SyncStateKind,
@@ -2053,6 +2022,7 @@ pub struct SyncStatus {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum AgentThreadState {
     #[default]
@@ -2063,6 +2033,7 @@ pub enum AgentThreadState {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum AgentMode {
     #[default]
@@ -2072,6 +2043,7 @@ pub enum AgentMode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum AgentPlanStepStatus {
     Pending,
@@ -2082,6 +2054,7 @@ pub enum AgentPlanStepStatus {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AgentPlanStep {
     pub id: String,
@@ -2090,6 +2063,7 @@ pub struct AgentPlanStep {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum AgentApprovalDecisionKind {
     Once,
@@ -2098,6 +2072,7 @@ pub enum AgentApprovalDecisionKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AgentApproval {
     pub id: String,
@@ -2109,6 +2084,7 @@ pub struct AgentApproval {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum AgentMessageRole {
     User,
@@ -2116,6 +2092,7 @@ pub enum AgentMessageRole {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AgentProposedChange {
     pub id: String,
@@ -2140,6 +2117,7 @@ pub struct AgentProposedChange {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AgentQuestionOption {
     pub id: String,
@@ -2149,6 +2127,7 @@ pub struct AgentQuestionOption {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AgentQuestionCard {
     pub id: String,
@@ -2164,6 +2143,7 @@ pub struct AgentQuestionCard {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AgentDrawingPreview {
     pub id: String,
@@ -2174,6 +2154,7 @@ pub struct AgentDrawingPreview {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AgentMessage {
     pub id: String,
@@ -2199,6 +2180,7 @@ pub struct AgentMessage {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AgentThread {
     pub id: String,
@@ -2225,6 +2207,7 @@ pub struct AgentThread {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum LinkedDeviceKind {
     Desktop,
@@ -2233,6 +2216,7 @@ pub enum LinkedDeviceKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LinkedDevice {
     pub id: String,
@@ -2244,6 +2228,7 @@ pub struct LinkedDevice {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AgentsListResult {
     pub threads: Vec<AgentThread>,
@@ -2253,6 +2238,7 @@ pub struct AgentsListResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AgentApprovalDecision {
     pub approval_id: String,
@@ -2260,6 +2246,7 @@ pub struct AgentApprovalDecision {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AgentsSendParams {
     #[serde(default)]
@@ -2277,12 +2264,14 @@ pub struct AgentsSendParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AgentsSendResult {
     pub thread: AgentThread,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AgentsForkParams {
     pub thread_id: String,
@@ -2293,6 +2282,7 @@ pub struct AgentsForkParams {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AgentsRenameParams {
     pub thread_id: String,
@@ -2300,12 +2290,14 @@ pub struct AgentsRenameParams {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AgentsDeleteParams {
     pub thread_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AgentsDeleteResult {
     pub deleted: bool,
@@ -2313,6 +2305,7 @@ pub struct AgentsDeleteResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AgentChangeStatusUpdate {
     pub message_id: String,
@@ -2322,6 +2315,7 @@ pub struct AgentChangeStatusUpdate {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AgentQuestionAnswerUpdate {
     pub message_id: String,
@@ -2332,6 +2326,7 @@ pub struct AgentQuestionAnswerUpdate {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AgentsRecordTurnParams {
     #[serde(default)]
@@ -2419,6 +2414,7 @@ fn default_background_check_minutes() -> i32 {
 
 /// How a reminder or alarm notification sounds (`brulion_app_notify::SoundMode`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum ReminderSoundMode {
     #[default]
@@ -2430,6 +2426,7 @@ pub enum ReminderSoundMode {
 
 /// Device-local sound configuration for `⏰` reminders or `⏰!` alarms.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ReminderSoundConfig {
     #[serde(default)]
@@ -2509,6 +2506,7 @@ fn default_encryption_key_timeout_minutes() -> i32 {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettingsSnapshot {
     pub language: UiLanguage,
@@ -2717,6 +2715,7 @@ impl Default for AppSettingsSnapshot {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettingsPatch {
     #[serde(default)]
@@ -2854,6 +2853,7 @@ pub struct AppSettingsPatch {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsSetParams {
     pub patch: AppSettingsPatch,
@@ -2862,6 +2862,7 @@ pub struct SettingsSetParams {
 // ---- Phase 9 M2 Extensions: Extensions, Backups, IO & Projects ----------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionCommandRef {
     pub id: String,
@@ -2871,6 +2872,7 @@ pub struct ExtensionCommandRef {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionSummary {
     pub id: String,
@@ -2885,12 +2887,14 @@ pub struct ExtensionSummary {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionsListResult {
     pub extensions: Vec<ExtensionSummary>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionsToggleParams {
     pub id: String,
@@ -2898,12 +2902,14 @@ pub struct ExtensionsToggleParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionsToggleResult {
     pub extension: ExtensionSummary,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionsRunCommandParams {
     pub extension_id: String,
@@ -2911,6 +2917,7 @@ pub struct ExtensionsRunCommandParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionsRunCommandResult {
     pub ok: bool,
@@ -2918,6 +2925,7 @@ pub struct ExtensionsRunCommandResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BackupEntry {
     pub name: String,
@@ -2927,6 +2935,7 @@ pub struct BackupEntry {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum BackupIntervalKind {
     Off,
@@ -2936,6 +2945,7 @@ pub enum BackupIntervalKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BackupsListResult {
     pub enabled: bool,
@@ -2955,6 +2965,7 @@ fn default_true_bool() -> bool {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BackupsSaveConfigParams {
     #[serde(default)]
@@ -2970,12 +2981,14 @@ pub struct BackupsSaveConfigParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BackupsDeleteParams {
     pub backup_name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BackupsDeleteResult {
     pub deleted: bool,
@@ -2983,6 +2996,7 @@ pub struct BackupsDeleteResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BackupsRunScheduledResult {
     pub decision: String,
@@ -2993,6 +3007,7 @@ pub struct BackupsRunScheduledResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BackupsRestoreFromFileParams {
     pub file_path: String,
@@ -3005,6 +3020,7 @@ pub struct BackupsRestoreFromFileParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BackupsCreateResult {
     pub created: bool,
@@ -3013,6 +3029,7 @@ pub struct BackupsCreateResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct IoFormatEntry {
     pub id: String,
@@ -3022,6 +3039,7 @@ pub struct IoFormatEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct IoFormatsResult {
     pub import_formats: Vec<IoFormatEntry>,
@@ -3029,6 +3047,7 @@ pub struct IoFormatsResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct IoExportPlanParams {
     pub format: String,
@@ -3039,6 +3058,7 @@ pub struct IoExportPlanParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct IoExportPlanResult {
     pub file_count: usize,
@@ -3047,6 +3067,7 @@ pub struct IoExportPlanResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CodeProjectSummary {
     pub id: String,
@@ -3059,6 +3080,7 @@ pub struct CodeProjectSummary {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectsListResult {
     pub projects: Vec<CodeProjectSummary>,
@@ -3067,6 +3089,7 @@ pub struct ProjectsListResult {
 // ---- Phase 9 M3 & M4: Flashcards, Habits, Canvas, Conflicts, Replace, Attachments, Lock & Notifications ----
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct FlashcardDeckSummary {
     pub id: String,
@@ -3078,6 +3101,7 @@ pub struct FlashcardDeckSummary {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct FlashcardItem {
     pub id: String,
@@ -3096,6 +3120,7 @@ pub struct FlashcardItem {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct FlashcardsDueResult {
     pub due_count: usize,
@@ -3106,6 +3131,7 @@ pub struct FlashcardsDueResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct FlashcardReviewParams {
     pub card_id: String,
@@ -3113,6 +3139,7 @@ pub struct FlashcardReviewParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct FlashcardReviewResult {
     pub card_id: String,
@@ -3121,6 +3148,7 @@ pub struct FlashcardReviewResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct FlashcardDayStats {
     pub date: String,
@@ -3131,6 +3159,7 @@ pub struct FlashcardDayStats {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct FlashcardForecastDay {
     pub date: String,
@@ -3138,6 +3167,7 @@ pub struct FlashcardForecastDay {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct FlashcardsStatsResult {
     pub total_cards: usize,
@@ -3181,6 +3211,7 @@ fn default_desired_retention() -> i32 {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct FlashcardsSettingsDto {
     #[serde(default = "default_new_per_day")]
@@ -3226,6 +3257,7 @@ pub struct FlashcardsSettingsDto {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct FlashcardsSaveSettingsParams {
     #[serde(default)]
@@ -3279,6 +3311,7 @@ pub struct FlashcardsSaveSettingsParams {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct FlashcardsFitParams {
     #[serde(default)]
@@ -3288,6 +3321,7 @@ pub struct FlashcardsFitParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct FlashcardsFitResult {
     pub fitted: bool,
@@ -3304,6 +3338,7 @@ pub struct FlashcardsFitResult {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum HabitScheduleKind {
     #[default]
@@ -3313,6 +3348,7 @@ pub enum HabitScheduleKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum HabitKind {
     #[default]
@@ -3321,6 +3357,7 @@ pub enum HabitKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum HabitLogState {
     Done,
@@ -3329,6 +3366,7 @@ pub enum HabitLogState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HabitEntry {
     pub id: String,
@@ -3363,6 +3401,7 @@ pub struct HabitEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HabitsSummaryResult {
     pub today: String,
@@ -3370,6 +3409,7 @@ pub struct HabitsSummaryResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HabitsToggleParams {
     pub habit_id: String,
@@ -3378,12 +3418,14 @@ pub struct HabitsToggleParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HabitsToggleResult {
     pub habit: HabitEntry,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HabitsCreateParams {
     pub name: String,
@@ -3404,6 +3446,7 @@ pub struct HabitsCreateParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HabitsUpdateParams {
     pub habit_id: String,
@@ -3424,12 +3467,14 @@ pub struct HabitsUpdateParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HabitsDeleteParams {
     pub habit_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HabitsDeleteResult {
     pub deleted: bool,
@@ -3437,6 +3482,7 @@ pub struct HabitsDeleteResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HabitsLogParams {
     pub habit_id: String,
@@ -3449,6 +3495,7 @@ pub struct HabitsLogParams {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CanvasNode {
     pub id: String,
@@ -3476,6 +3523,7 @@ pub struct CanvasNode {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CanvasEdge {
     pub id: String,
@@ -3496,6 +3544,7 @@ pub struct CanvasEdge {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CanvasDocument {
     pub id: String,
@@ -3505,18 +3554,21 @@ pub struct CanvasDocument {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CanvasReadParams {
     pub canvas_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CanvasSaveParams {
     pub canvas: CanvasDocument,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum ConflictResolutionChoice {
     Local,
@@ -3526,6 +3578,7 @@ pub enum ConflictResolutionChoice {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum ConflictHunkKind {
     Ok,
@@ -3533,6 +3586,7 @@ pub enum ConflictHunkKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ConflictHunkDto {
     pub kind: ConflictHunkKind,
@@ -3547,6 +3601,7 @@ pub struct ConflictHunkDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ConflictEntry {
     pub id: String,
@@ -3568,12 +3623,14 @@ pub struct ConflictEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ConflictsListResult {
     pub conflicts: Vec<ConflictEntry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ConflictsResolveParams {
     pub conflict_id: String,
@@ -3583,6 +3640,7 @@ pub struct ConflictsResolveParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ConflictsResolveResult {
     pub resolved: bool,
@@ -3590,6 +3648,7 @@ pub struct ConflictsResolveResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ReplaceSample {
     pub line: usize,
@@ -3598,6 +3657,7 @@ pub struct ReplaceSample {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ReplaceFileMatch {
     pub page_id: String,
@@ -3607,6 +3667,7 @@ pub struct ReplaceFileMatch {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ReplacePreviewParams {
     pub find: String,
@@ -3618,6 +3679,7 @@ pub struct ReplacePreviewParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ReplacePreviewResult {
     pub total_matches: usize,
@@ -3625,6 +3687,7 @@ pub struct ReplacePreviewResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ReplaceApplyParams {
     pub find: String,
@@ -3638,6 +3701,7 @@ pub struct ReplaceApplyParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ReplaceApplyResult {
     pub replaced_count: usize,
@@ -3645,6 +3709,7 @@ pub struct ReplaceApplyResult {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum AttachmentKind {
     Image,
@@ -3654,6 +3719,7 @@ pub enum AttachmentKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum AttachmentFilterKind {
     #[default]
@@ -3665,6 +3731,7 @@ pub enum AttachmentFilterKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AttachmentReference {
     pub page_id: String,
@@ -3672,6 +3739,7 @@ pub struct AttachmentReference {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AttachmentItem {
     pub id: String,
@@ -3690,6 +3758,7 @@ pub struct AttachmentItem {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AttachmentsListParams {
     #[serde(default)]
@@ -3699,6 +3768,7 @@ pub struct AttachmentsListParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AttachmentsListResult {
     pub items: Vec<AttachmentItem>,
@@ -3706,6 +3776,7 @@ pub struct AttachmentsListResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LockStatus {
     pub enabled: bool,
@@ -3731,6 +3802,7 @@ pub struct LockStatus {
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LockUnlockParams {
     #[serde(default)]
@@ -3750,6 +3822,7 @@ impl fmt::Debug for LockUnlockParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LockUnlockResult {
     pub unlocked: bool,
@@ -3764,6 +3837,7 @@ pub struct LockUnlockResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LockLockResult {
     pub locked: bool,
@@ -3772,6 +3846,7 @@ pub struct LockLockResult {
 // ---- Wave 8: Cryptographic App Lock & Real Encrypted Notes (.mdenc + Inline Meld Encrypt) -------
 
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LockConfigureParams {
     #[serde(default)]
@@ -3808,6 +3883,7 @@ impl fmt::Debug for LockConfigureParams {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum LockActivityEvent {
     Activity,
@@ -3817,12 +3893,14 @@ pub enum LockActivityEvent {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LockActivityParams {
     pub event: LockActivityEvent,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct InlineEncryptedSpanDto {
     pub index: usize,
@@ -3853,6 +3931,7 @@ impl fmt::Debug for InlineEncryptedSpanDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EncryptionStatusResult {
     pub page_id: String,
@@ -3865,6 +3944,7 @@ pub struct EncryptionStatusResult {
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EncryptionUnlockNoteParams {
     pub page_id: String,
@@ -3881,6 +3961,7 @@ impl fmt::Debug for EncryptionUnlockNoteParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EncryptionUnlockNoteResult {
     pub ok: bool,
@@ -3892,6 +3973,7 @@ pub struct EncryptionUnlockNoteResult {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EncryptionLockNoteParams {
     #[serde(default)]
@@ -3899,6 +3981,7 @@ pub struct EncryptionLockNoteParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EncryptionLockNoteResult {
     pub ok: bool,
@@ -3906,6 +3989,7 @@ pub struct EncryptionLockNoteResult {
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EncryptionEncryptNoteParams {
     pub page_id: String,
@@ -3925,6 +4009,7 @@ impl fmt::Debug for EncryptionEncryptNoteParams {
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EncryptionDecryptNoteParams {
     pub page_id: String,
@@ -3941,6 +4026,7 @@ impl fmt::Debug for EncryptionDecryptNoteParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EncryptionNoteTransformResult {
     pub ok: bool,
@@ -3953,6 +4039,7 @@ pub struct EncryptionNoteTransformResult {
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EncryptionEncryptInlineParams {
     pub page_id: String,
@@ -3983,6 +4070,7 @@ impl fmt::Debug for EncryptionEncryptInlineParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EncryptionEncryptInlineResult {
     pub ok: bool,
@@ -3991,6 +4079,7 @@ pub struct EncryptionEncryptInlineResult {
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EncryptionDecryptInlineParams {
     pub page_id: String,
@@ -4013,6 +4102,7 @@ impl fmt::Debug for EncryptionDecryptInlineParams {
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EncryptionDecryptInlineResult {
     pub ok: bool,
@@ -4036,6 +4126,7 @@ impl fmt::Debug for EncryptionDecryptInlineResult {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum NotificationKind {
     Reminder,
@@ -4046,6 +4137,7 @@ pub enum NotificationKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct NotificationItem {
     pub id: String,
@@ -4059,6 +4151,7 @@ pub struct NotificationItem {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct NotificationsListResult {
     pub unread_count: usize,
@@ -4066,6 +4159,7 @@ pub struct NotificationsListResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct NotificationsMarkAllReadResult {
     pub unread_count: usize,
@@ -4074,6 +4168,7 @@ pub struct NotificationsMarkAllReadResult {
 // ---- Wave 7A: Vault Lifecycle (Trash, History, Cleanup), Periodic, Templates, Stats & QR --------
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TrashItemDto {
     pub trash_path: String,
@@ -4084,18 +4179,21 @@ pub struct TrashItemDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TrashListResult {
     pub items: Vec<TrashItemDto>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TrashPathParams {
     pub trash_path: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TrashRestoreResult {
     pub restored_path: String,
@@ -4104,18 +4202,21 @@ pub struct TrashRestoreResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TrashDeleteResult {
     pub ok: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TrashEmptyResult {
     pub removed_count: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryEntryDto {
     pub id: String,
@@ -4125,6 +4226,7 @@ pub struct HistoryEntryDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryListResult {
     pub page_id: String,
@@ -4133,6 +4235,7 @@ pub struct HistoryListResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HistorySnapshotParams {
     pub page_id: String,
@@ -4140,6 +4243,7 @@ pub struct HistorySnapshotParams {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum DiffLineKind {
     Context,
@@ -4148,6 +4252,7 @@ pub enum DiffLineKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct DiffLineDto {
     pub kind: DiffLineKind,
@@ -4159,6 +4264,7 @@ pub struct DiffLineDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryReadResult {
     pub snapshot_id: String,
@@ -4168,6 +4274,7 @@ pub struct HistoryReadResult {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum CleanupItemKind {
     Attachment,
@@ -4175,6 +4282,7 @@ pub enum CleanupItemKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CleanupItemDto {
     pub path: String,
@@ -4184,6 +4292,7 @@ pub struct CleanupItemDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CleanupScanResult {
     pub items: Vec<CleanupItemDto>,
@@ -4191,12 +4300,14 @@ pub struct CleanupScanResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CleanupTrashParams {
     pub paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CleanupTrashResult {
     pub trashed_count: usize,
@@ -4204,6 +4315,7 @@ pub struct CleanupTrashResult {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum PeriodicKind {
     Weekly,
@@ -4211,6 +4323,7 @@ pub enum PeriodicKind {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PeriodicListParams {
     #[serde(default)]
@@ -4218,6 +4331,7 @@ pub struct PeriodicListParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PeriodicNoteSummary {
     pub period: PeriodicKind,
@@ -4230,6 +4344,7 @@ pub struct PeriodicNoteSummary {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PeriodicListResult {
     pub current_weekly: PeriodicNoteSummary,
@@ -4239,6 +4354,7 @@ pub struct PeriodicListResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PeriodicOpenParams {
     pub period: PeriodicKind,
@@ -4247,6 +4363,7 @@ pub struct PeriodicOpenParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PeriodicOpenResult {
     pub page_id: String,
@@ -4257,6 +4374,7 @@ pub struct PeriodicOpenResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TemplateEntryDto {
     pub path: String,
@@ -4265,12 +4383,14 @@ pub struct TemplateEntryDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TemplatesListResult {
     pub templates: Vec<TemplateEntryDto>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TemplateCreatePageParams {
     pub template_path: String,
@@ -4280,6 +4400,7 @@ pub struct TemplateCreatePageParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TemplateCreatePageResult {
     pub page_id: String,
@@ -4287,6 +4408,7 @@ pub struct TemplateCreatePageResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TemplateSaveFromPageParams {
     pub page_id: String,
@@ -4294,6 +4416,7 @@ pub struct TemplateSaveFromPageParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TemplateSaveFromPageResult {
     pub template_path: String,
@@ -4301,6 +4424,7 @@ pub struct TemplateSaveFromPageResult {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct StatsSummaryParams {
     #[serde(default)]
@@ -4308,6 +4432,7 @@ pub struct StatsSummaryParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageStatsDto {
     pub page_id: String,
@@ -4324,6 +4449,7 @@ pub struct PageStatsDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct VaultStatsDto {
     pub total_pages: usize,
@@ -4341,6 +4467,7 @@ pub struct VaultStatsDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct StatsSummaryResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4349,6 +4476,7 @@ pub struct StatsSummaryResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct QrPartDto {
     pub index: usize,
@@ -4358,6 +4486,7 @@ pub struct QrPartDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageQrResult {
     pub page_id: String,
@@ -4369,6 +4498,7 @@ pub struct PageQrResult {
 // ---- Wave 9: Natural-Language Dates, Vim Mode, Comments, Theme Pages & Interactive SVG Drawings -
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct DatesParseParams {
     pub phrase: String,
@@ -4377,6 +4507,7 @@ pub struct DatesParseParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct DatesParseResult {
     pub matched: bool,
@@ -4391,6 +4522,7 @@ pub struct DatesParseResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct VimFeedParams {
     pub text: String,
@@ -4408,6 +4540,7 @@ pub struct VimFeedParams {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct VimPositionDto {
     pub line: usize,
@@ -4415,6 +4548,7 @@ pub struct VimPositionDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct VimFeedResult {
     pub text: String,
@@ -4433,6 +4567,7 @@ pub struct VimFeedResult {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct VimResetParams {
     #[serde(default)]
@@ -4440,12 +4575,14 @@ pub struct VimResetParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct VimResetResult {
     pub mode: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CommentItemDto {
     pub id: String,
@@ -4461,6 +4598,7 @@ pub struct CommentItemDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CommentThreadDto {
     pub root: CommentItemDto,
@@ -4469,6 +4607,7 @@ pub struct CommentThreadDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CommentListResult {
     pub page_id: String,
@@ -4477,6 +4616,7 @@ pub struct CommentListResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CommentsAddParams {
     pub page_id: String,
@@ -4490,6 +4630,7 @@ pub struct CommentsAddParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CommentsResolveParams {
     pub page_id: String,
@@ -4498,6 +4639,7 @@ pub struct CommentsResolveParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CommentsDeleteParams {
     pub page_id: String,
@@ -4505,6 +4647,7 @@ pub struct CommentsDeleteParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ThemePageDto {
     pub path: String,
@@ -4518,6 +4661,7 @@ pub struct ThemePageDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ThemesListResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4526,6 +4670,7 @@ pub struct ThemesListResult {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ThemesApplyParams {
     #[serde(default)]
@@ -4533,6 +4678,7 @@ pub struct ThemesApplyParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ThemesApplyResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4542,6 +4688,7 @@ pub struct ThemesApplyResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct DrawingSummaryDto {
     pub path: String,
@@ -4552,12 +4699,14 @@ pub struct DrawingSummaryDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct DrawingListResult {
     pub drawings: Vec<DrawingSummaryDto>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct DrawingPointDto {
     pub x: f64,
@@ -4567,6 +4716,7 @@ pub struct DrawingPointDto {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum DrawingElementKind {
     Freedraw,
@@ -4578,6 +4728,7 @@ pub enum DrawingElementKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct DrawingElementDto {
     pub id: String,
@@ -4614,6 +4765,7 @@ pub struct DrawingElementDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct DrawingSceneDto {
     pub path: String,
@@ -4634,12 +4786,14 @@ pub struct DrawingSceneDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct DrawingReadParams {
     pub path: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct DrawingSaveParams {
     #[serde(default)]
@@ -4666,6 +4820,7 @@ pub struct DrawingSaveParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct DrawingSaveResult {
     pub path: String,
@@ -4674,6 +4829,7 @@ pub struct DrawingSaveResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct DrawingImportExcalidrawParams {
     pub source_path: String,
@@ -4682,6 +4838,7 @@ pub struct DrawingImportExcalidrawParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct DrawingImportExcalidrawResult {
     pub path: String,
@@ -4691,6 +4848,7 @@ pub struct DrawingImportExcalidrawResult {
 // ---- Wave 10: Full Obsidian Parity (Canvas 1.0, Bases, Properties, Bookmarks, Composer, Snippets, Hotkeys, Workspaces) ----
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageFootnoteDto {
     pub id: String,
@@ -4703,6 +4861,7 @@ pub struct PageFootnoteDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CanvasSummaryDto {
     pub id: String,
@@ -4714,12 +4873,14 @@ pub struct CanvasSummaryDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CanvasListResult {
     pub canvases: Vec<CanvasSummaryDto>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BaseColumnDto {
     pub id: String,
@@ -4736,6 +4897,7 @@ pub struct BaseColumnDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BaseCellDto {
     pub text: String,
@@ -4747,6 +4909,7 @@ pub struct BaseCellDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BaseRowDto {
     pub path: String,
@@ -4763,6 +4926,7 @@ pub struct BaseRowDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BaseGroupDto {
     pub key: String,
@@ -4775,6 +4939,7 @@ pub struct BaseGroupDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BaseViewTabDto {
     pub index: usize,
@@ -4783,6 +4948,7 @@ pub struct BaseViewTabDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RichBaseBlock {
     pub index: usize,
@@ -4807,6 +4973,7 @@ pub struct RichBaseBlock {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BaseFileSummaryDto {
     pub path: String,
@@ -4816,12 +4983,14 @@ pub struct BaseFileSummaryDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BasesListResult {
     pub bases: Vec<BaseFileSummaryDto>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BasesEvaluateParams {
     #[serde(default)]
@@ -4839,6 +5008,7 @@ pub struct BasesEvaluateParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BasesEvaluateResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4848,6 +5018,7 @@ pub struct BasesEvaluateResult {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BasesSaveParams {
     #[serde(default)]
@@ -4865,6 +5036,7 @@ pub struct BasesSaveParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BasesSaveResult {
     pub ok: bool,
@@ -4875,6 +5047,7 @@ pub struct BasesSaveResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct VaultPropertySummaryDto {
     pub key: String,
@@ -4884,12 +5057,14 @@ pub struct VaultPropertySummaryDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PropertiesListResult {
     pub properties: Vec<VaultPropertySummaryDto>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PropertiesManageParams {
     pub action: String,
@@ -4901,6 +5076,7 @@ pub struct PropertiesManageParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PropertiesManageResult {
     pub ok: bool,
@@ -4909,6 +5085,7 @@ pub struct PropertiesManageResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BookmarkItemDto {
     pub id: String,
@@ -4925,18 +5102,21 @@ pub struct BookmarkItemDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BookmarksListResult {
     pub items: Vec<BookmarkItemDto>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BookmarksSaveParams {
     pub items: Vec<BookmarkItemDto>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageMergeParams {
     pub source_page_id: String,
@@ -4946,6 +5126,7 @@ pub struct PageMergeParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageMergeResult {
     pub target_page: PageDetail,
@@ -4954,6 +5135,7 @@ pub struct PageMergeResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageExtractParams {
     pub source_page_id: String,
@@ -4966,6 +5148,7 @@ pub struct PageExtractParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageExtractResult {
     pub source_page: PageDetail,
@@ -4973,6 +5156,7 @@ pub struct PageExtractResult {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageCreateUniqueParams {
     #[serde(default)]
@@ -4984,6 +5168,7 @@ pub struct PageCreateUniqueParams {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageRandomParams {
     #[serde(default)]
@@ -4995,6 +5180,7 @@ pub struct PageRandomParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageRandomResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5004,6 +5190,7 @@ pub struct PageRandomResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageLinkMentionParams {
     pub source_page_id: String,
@@ -5013,6 +5200,7 @@ pub struct PageLinkMentionParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageLinkMentionResult {
     pub linked: bool,
@@ -5020,6 +5208,7 @@ pub struct PageLinkMentionResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageSaveAttachmentParams {
     pub filename: String,
@@ -5029,6 +5218,7 @@ pub struct PageSaveAttachmentParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageSaveAttachmentResult {
     pub path: String,
@@ -5037,6 +5227,7 @@ pub struct PageSaveAttachmentResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TemplatesInsertParams {
     pub template_path: String,
@@ -5047,6 +5238,7 @@ pub struct TemplatesInsertParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TemplatesInsertResult {
     pub expanded: String,
@@ -5055,6 +5247,7 @@ pub struct TemplatesInsertResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CssSnippetDto {
     pub name: String,
@@ -5064,12 +5257,14 @@ pub struct CssSnippetDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SnippetsListResult {
     pub snippets: Vec<CssSnippetDto>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SnippetsSaveParams {
     pub name: String,
@@ -5079,6 +5274,7 @@ pub struct SnippetsSaveParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SnippetsToggleParams {
     pub name: String,
@@ -5086,12 +5282,14 @@ pub struct SnippetsToggleParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SnippetsDeleteParams {
     pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HotkeyBindingDto {
     pub command_id: String,
@@ -5099,12 +5297,14 @@ pub struct HotkeyBindingDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HotkeysListResult {
     pub bindings: Vec<HotkeyBindingDto>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HotkeysSetParams {
     pub command_id: String,
@@ -5113,6 +5313,7 @@ pub struct HotkeysSetParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceLayoutDto {
     pub name: String,
@@ -5121,12 +5322,14 @@ pub struct WorkspaceLayoutDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspacesListResult {
     pub workspaces: Vec<WorkspaceLayoutDto>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspacesSaveParams {
     pub name: String,
@@ -5137,6 +5340,7 @@ pub struct WorkspacesSaveParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct GraphColorGroupDto {
     pub query: String,
@@ -5144,6 +5348,7 @@ pub struct GraphColorGroupDto {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct GraphConfigDto {
     #[serde(default)]
@@ -5167,12 +5372,14 @@ pub struct GraphConfigDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct GraphSaveConfigParams {
     pub config: GraphConfigDto,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct FormatConvertParams {
     #[serde(default)]
@@ -5186,6 +5393,7 @@ pub struct FormatConvertParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct FormatConvertResult {
     pub modified_pages: usize,
@@ -5195,6 +5403,7 @@ pub struct FormatConvertResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TabsPinParams {
     pub tab_id: String,
@@ -5202,6 +5411,7 @@ pub struct TabsPinParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BackupsRestoreParams {
     pub backup_name: String,
@@ -5210,6 +5420,7 @@ pub struct BackupsRestoreParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BackupsRestoreResult {
     pub ok: bool,
@@ -5230,6 +5441,7 @@ pub struct BackupsRestoreResult {
 // ---- Gym (Workout Log, Plans, Progress, Volume, Body Weight & Catalog) --------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum GymUnit {
     #[default]
@@ -5238,6 +5450,7 @@ pub enum GymUnit {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct GymSetDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5255,6 +5468,7 @@ pub struct GymSetDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct GymExerciseEntryDto {
     pub id: String,
@@ -5276,6 +5490,7 @@ pub struct GymExerciseEntryDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct GymWorkoutDto {
     pub date: String,
@@ -5290,6 +5505,7 @@ pub struct GymWorkoutDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct GymPlanExerciseDto {
     pub name: String,
@@ -5301,6 +5517,7 @@ pub struct GymPlanExerciseDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct GymPlanDto {
     pub page_id: String,
@@ -5310,6 +5527,7 @@ pub struct GymPlanDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct GymProgressPointDto {
     pub date: String,
@@ -5321,6 +5539,7 @@ pub struct GymProgressPointDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct GymExerciseProgressDto {
     pub name: String,
@@ -5332,6 +5551,7 @@ pub struct GymExerciseProgressDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct GymMuscleWeekDto {
     pub week_label: String,
@@ -5340,6 +5560,7 @@ pub struct GymMuscleWeekDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct GymVolumeRowDto {
     pub muscle: String,
@@ -5351,6 +5572,7 @@ pub struct GymVolumeRowDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct GymWeighInDto {
     pub date: String,
@@ -5364,6 +5586,7 @@ pub struct GymWeighInDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct GymCatalogExerciseDto {
     pub id: String,
@@ -5377,6 +5600,7 @@ pub struct GymCatalogExerciseDto {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct GymSummaryParams {
     #[serde(default)]
@@ -5386,6 +5610,7 @@ pub struct GymSummaryParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct GymSummaryResult {
     pub today: String,
@@ -5400,6 +5625,7 @@ pub struct GymSummaryResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct GymLogSetParams {
     pub exercise: String,
@@ -5428,6 +5654,7 @@ pub struct GymLogSetParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct GymStartPlanParams {
     pub plan_page_id: String,
@@ -5438,6 +5665,7 @@ pub struct GymStartPlanParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct GymToggleExerciseParams {
     pub page_id: String,
@@ -5447,6 +5675,7 @@ pub struct GymToggleExerciseParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct GymLogWeightParams {
     pub weight: f64,
@@ -5461,6 +5690,7 @@ pub struct GymLogWeightParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct GymMutationResult {
     pub ok: bool,
@@ -5471,6 +5701,7 @@ pub struct GymMutationResult {
 // ---- Milestone 4B: QR Codes (Block/Pairing/Receive), CSV Analysis, WASM Import & Single-Page Export ----
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageQrParams {
     pub page_id: String,
@@ -5481,6 +5712,7 @@ pub struct PageQrParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct QrEncodeParams {
     #[serde(default)]
@@ -5491,6 +5723,7 @@ pub struct QrEncodeParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct QrReceiveParams {
     #[serde(default)]
@@ -5502,6 +5735,7 @@ pub struct QrReceiveParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct QrReceiveResult {
     pub ok: bool,
@@ -5511,6 +5745,7 @@ pub struct QrReceiveResult {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CsvColumnMappingDto {
     #[serde(default)]
@@ -5520,6 +5755,7 @@ pub struct CsvColumnMappingDto {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CsvImportOptionsDto {
     /// `"pages"` | `"table"`
@@ -5550,6 +5786,7 @@ pub struct CsvImportOptionsDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CsvColumnInfoDto {
     pub name: String,
@@ -5563,6 +5800,7 @@ pub struct CsvColumnInfoDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CsvFileAnalysisDto {
     pub path: String,
@@ -5582,6 +5820,7 @@ pub struct CsvFileAnalysisDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct IoCsvAnalysisResult {
     pub files: Vec<CsvFileAnalysisDto>,
@@ -5589,6 +5828,7 @@ pub struct IoCsvAnalysisResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct IoMemoryFileDto {
     pub path: String,
@@ -5596,6 +5836,7 @@ pub struct IoMemoryFileDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct IoAnalyzeCsvParams {
     pub files: Vec<IoMemoryFileDto>,
@@ -5606,6 +5847,7 @@ pub struct IoAnalyzeCsvParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct IoImportFilesParams {
     pub importer_id: String,
@@ -5619,6 +5861,7 @@ pub struct IoImportFilesParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct IoImportFilesResult {
     pub importer_id: String,
@@ -5632,6 +5875,7 @@ pub struct IoImportFilesResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct IoExportPageParams {
     pub page_id: String,
@@ -5652,6 +5896,7 @@ pub struct IoExportPageParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct IoExportPageResult {
     pub format: String,
@@ -5666,6 +5911,7 @@ pub struct IoExportPageResult {
 // ---- Milestone 6A: Spellcheck, Writing Assistant, Block Refs, Headings & Input Rules -----------
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SpellMarkDto {
     pub from: usize,
@@ -5675,6 +5921,7 @@ pub struct SpellMarkDto {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SpellCheckParams {
     pub text: String,
@@ -5683,6 +5930,7 @@ pub struct SpellCheckParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SpellCheckResult {
     pub enabled: bool,
@@ -5692,6 +5940,7 @@ pub struct SpellCheckResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SpellWordParams {
     pub word: String,
@@ -5699,6 +5948,7 @@ pub struct SpellWordParams {
 
 /// Availability of a real Hunspell dictionary for one spelling language.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SpellDictionaryStatusDto {
     /// Primary language subtag (`"en"`, `"pl"`, `"de"`, …).
@@ -5711,6 +5961,7 @@ pub struct SpellDictionaryStatusDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SpellConfigResult {
     pub enabled: bool,
@@ -5725,6 +5976,7 @@ pub struct SpellConfigResult {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SpellSetConfigParams {
     #[serde(default)]
@@ -5736,6 +5988,7 @@ pub struct SpellSetConfigParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct WritingPresetDto {
     pub id: String,
@@ -5743,6 +5996,7 @@ pub struct WritingPresetDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct WritingPresetsResult {
     pub presets: Vec<WritingPresetDto>,
@@ -5751,6 +6005,7 @@ pub struct WritingPresetsResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct WritingDiffChangeDto {
     /// `"same"` | `"removed"` | `"added"`
@@ -5759,6 +6014,7 @@ pub struct WritingDiffChangeDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct WritingDiffParams {
     pub before: String,
@@ -5766,12 +6022,14 @@ pub struct WritingDiffParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct WritingDiffResult {
     pub changes: Vec<WritingDiffChangeDto>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EditorBlocksParams {
     #[serde(default)]
@@ -5783,6 +6041,7 @@ pub struct EditorBlocksParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EditorBlockRefDto {
     pub page_id: String,
@@ -5795,12 +6054,14 @@ pub struct EditorBlockRefDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EditorBlocksResult {
     pub items: Vec<EditorBlockRefDto>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EditorHeadingsParams {
     #[serde(default)]
@@ -5810,6 +6071,7 @@ pub struct EditorHeadingsParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EditorHeadingRefDto {
     pub page_id: String,
@@ -5821,12 +6083,14 @@ pub struct EditorHeadingRefDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EditorHeadingsResult {
     pub items: Vec<EditorHeadingRefDto>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EditorInputRuleParams {
     pub text: String,
@@ -5838,6 +6102,7 @@ pub struct EditorInputRuleParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EditorInputRuleResult {
     pub matched: bool,
@@ -5849,6 +6114,7 @@ pub struct EditorInputRuleResult {
 // ---- Reactive Shell Events ----------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum VaultChangeReason {
     Opened,
@@ -5861,6 +6127,7 @@ pub enum VaultChangeReason {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum ToastTone {
     Neutral,
@@ -5870,6 +6137,7 @@ pub enum ToastTone {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type")]
 pub enum ShellEvent {
     #[serde(rename = "vault.changed", rename_all = "camelCase")]
@@ -5937,6 +6205,7 @@ pub enum ShellEvent {
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum TableOp {
     #[serde(rename_all = "camelCase")]
@@ -5977,6 +6246,7 @@ pub enum TableOp {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TableMutateParams {
     pub page_id: String,
@@ -5985,6 +6255,7 @@ pub struct TableMutateParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TableMutateResult {
     pub page: PageDetail,
@@ -5992,6 +6263,7 @@ pub struct TableMutateResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TableExportCsvParams {
     pub page_id: String,
@@ -6001,6 +6273,7 @@ pub struct TableExportCsvParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TableExportCsvResult {
     pub csv: String,
@@ -6009,6 +6282,7 @@ pub struct TableExportCsvResult {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct JournalDayContextParams {
     #[serde(default)]
@@ -6016,6 +6290,7 @@ pub struct JournalDayContextParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct JournalYearAgoItem {
     pub page_id: String,
@@ -6027,6 +6302,7 @@ pub struct JournalYearAgoItem {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct JournalDayPlanItem {
     pub id: String,
@@ -6041,6 +6317,7 @@ pub struct JournalDayPlanItem {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct JournalDayTaskItem {
     pub id: String,
@@ -6058,6 +6335,7 @@ pub struct JournalDayTaskItem {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct JournalMissedReminderItem {
     pub id: String,
@@ -6069,6 +6347,7 @@ pub struct JournalMissedReminderItem {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct JournalDayContextResult {
     pub date: String,
@@ -6079,6 +6358,7 @@ pub struct JournalDayContextResult {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PagesListMetaParams {
     #[serde(default)]
@@ -6086,6 +6366,7 @@ pub struct PagesListMetaParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageMetaEntry {
     pub id: String,
@@ -6105,12 +6386,14 @@ pub struct PageMetaEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PagesListMetaResult {
     pub pages: Vec<PageMetaEntry>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum PagesBulkActionKind {
     AddTag,
@@ -6120,6 +6403,7 @@ pub enum PagesBulkActionKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PagesBulkActionParams {
     pub action: PagesBulkActionKind,
@@ -6129,6 +6413,7 @@ pub struct PagesBulkActionParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PagesBulkActionResult {
     pub affected: usize,
@@ -6136,6 +6421,7 @@ pub struct PagesBulkActionResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TagsRenameParams {
     pub old_tag: String,
@@ -6143,6 +6429,7 @@ pub struct TagsRenameParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TagsRenameResult {
     pub updated_pages: usize,
@@ -6151,6 +6438,7 @@ pub struct TagsRenameResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TagsBlocksParams {
     pub tag: String,
@@ -6159,6 +6447,7 @@ pub struct TagsBlocksParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TagBlockPreviewDto {
     pub page_id: String,
@@ -6170,12 +6459,14 @@ pub struct TagBlockPreviewDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TagsBlocksResult {
     pub items: Vec<TagBlockPreviewDto>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SavedSearchDto {
     pub id: String,
@@ -6187,12 +6478,14 @@ pub struct SavedSearchDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SearchSavedListResult {
     pub items: Vec<SavedSearchDto>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SearchSaveParams {
     pub name: String,
@@ -6202,6 +6495,7 @@ pub struct SearchSaveParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SearchDeleteParams {
     pub id: String,
@@ -6212,6 +6506,7 @@ pub struct SearchDeleteParams {
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct VaultConfigDto {
     pub journals_folder: String,
@@ -6249,6 +6544,7 @@ pub struct VaultConfigDto {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct VaultConfigPatch {
     #[serde(default)]
@@ -6290,6 +6586,7 @@ pub struct VaultConfigPatch {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LayoutItemDto {
     pub id: String,
@@ -6299,6 +6596,7 @@ pub struct LayoutItemDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct UiLayoutSnapshot {
     pub sidebar_hidden: bool,
@@ -6319,6 +6617,7 @@ pub struct UiLayoutSnapshot {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct UiLayoutPatch {
     #[serde(default)]
@@ -6342,12 +6641,14 @@ pub struct UiLayoutPatch {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionIdParams {
     pub id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionSaveSourceParams {
     pub id: String,
@@ -6355,6 +6656,7 @@ pub struct ExtensionSaveSourceParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionSourceResult {
     pub id: String,
@@ -6368,6 +6670,7 @@ pub struct ExtensionSourceResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct MediaModelInfoDto {
     pub id: String,
@@ -6380,6 +6683,7 @@ pub struct MediaModelInfoDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct MediaModelsStatusResult {
     pub semantic_models: Vec<MediaModelInfoDto>,
@@ -6391,6 +6695,7 @@ pub struct MediaModelsStatusResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct MediaModelActionParams {
     /// `"semantic"` | `"whisper"` | `"ocr"`
@@ -6404,6 +6709,7 @@ pub struct MediaModelActionParams {
 // ---- Milestone 8: Android Home-Screen Widgets (`brulion-app-widgets`) ----------------------------
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct WidgetsSnapshotParams {
     #[serde(default)]
@@ -6411,6 +6717,7 @@ pub struct WidgetsSnapshotParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct WidgetsSnapshotResult {
     /// Byte-exact v1 snapshot JSON consumed by Android `WidgetSnapshot.kt` / `WidgetStore.kt`.
@@ -6427,6 +6734,7 @@ pub struct WidgetsSnapshotResult {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct WidgetsApplyInboxParams {
     /// JSON array of queued widget entries (`WidgetInbox.kt` / `QuickAddActivity` format).
@@ -6438,6 +6746,7 @@ pub struct WidgetsApplyInboxParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct WidgetsApplyInboxResult {
     pub applied: usize,
@@ -6451,6 +6760,7 @@ pub struct WidgetsApplyInboxResult {
 // ---- Milestone 9B: User Macros & Plugin/Extension UX (Desktop, Android & WASM) ------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct UserMacroEntry {
     pub id: String,
@@ -6466,12 +6776,14 @@ pub struct UserMacroEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct MacrosListResult {
     pub macros: Vec<UserMacroEntry>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct MacrosSaveParams {
     #[serde(default)]
@@ -6485,6 +6797,7 @@ pub struct MacrosSaveParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct MacrosSaveResult {
     #[serde(rename = "macro")]
@@ -6493,12 +6806,14 @@ pub struct MacrosSaveResult {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct MacrosDeleteParams {
     pub id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct MacrosDeleteResult {
     pub deleted: bool,
@@ -6507,6 +6822,7 @@ pub struct MacrosDeleteResult {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct MacrosExpandParams {
     pub source: String,
@@ -6519,6 +6835,7 @@ pub struct MacrosExpandParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct MacrosExpandResult {
     pub ok: bool,
@@ -6538,6 +6855,7 @@ pub struct MacrosExpandResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionDiffLineDto {
     /// `"context" | "add" | "remove"`
@@ -6550,6 +6868,7 @@ pub struct ExtensionDiffLineDto {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionApprovalReviewParams {
     pub id: String,
@@ -6558,6 +6877,7 @@ pub struct ExtensionApprovalReviewParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionApprovalReviewResult {
     pub id: String,
@@ -6575,6 +6895,7 @@ pub struct ExtensionApprovalReviewResult {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionApproveVersionParams {
     pub id: String,
@@ -6584,6 +6905,7 @@ pub struct ExtensionApproveVersionParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionApproveVersionResult {
     /// `"ok" | "changed" | "not_found"`
@@ -6594,6 +6916,7 @@ pub struct ExtensionApproveVersionResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionSettingChoiceDto {
     pub value: String,
@@ -6601,6 +6924,7 @@ pub struct ExtensionSettingChoiceDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionSettingRowDto {
     pub key: String,
@@ -6628,12 +6952,14 @@ pub struct ExtensionSettingRowDto {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionSettingsParams {
     pub extension_id: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionSetSettingParams {
     pub extension_id: String,
@@ -6642,6 +6968,7 @@ pub struct ExtensionSetSettingParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionSettingsResult {
     pub extension_id: String,
@@ -6650,6 +6977,7 @@ pub struct ExtensionSettingsResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionContributionDto {
     pub extension: String,
@@ -6665,6 +6993,7 @@ pub struct ExtensionContributionDto {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionContributionsParams {
     #[serde(default)]
@@ -6672,6 +7001,7 @@ pub struct ExtensionContributionsParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionContributionsResult {
     pub revision: u64,
@@ -6679,6 +7009,7 @@ pub struct ExtensionContributionsResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionQuestionFieldDto {
     pub key: String,
@@ -6702,6 +7033,7 @@ pub struct ExtensionQuestionFieldDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionQuestionDto {
     pub serial: u64,
@@ -6721,6 +7053,7 @@ pub struct ExtensionQuestionDto {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionActivateContributionParams {
     pub extension: String,
@@ -6733,6 +7066,7 @@ pub struct ExtensionActivateContributionParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionActivateContributionResult {
     pub ok: bool,
@@ -6748,6 +7082,7 @@ pub struct ExtensionActivateContributionResult {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionAnswerQuestionParams {
     pub serial: u64,
@@ -6762,6 +7097,7 @@ pub struct ExtensionAnswerQuestionParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionAnswerQuestionResult {
     pub ok: bool,
@@ -6771,6 +7107,7 @@ pub struct ExtensionAnswerQuestionResult {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionSandboxRenderViewParams {
     pub extension_id: String,
@@ -6783,6 +7120,7 @@ pub struct ExtensionSandboxRenderViewParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionSandboxRenderViewResult {
     pub ok: bool,
@@ -6802,6 +7140,7 @@ pub struct ExtensionSandboxRenderViewResult {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionSandboxEvalConsoleParams {
     pub code: String,
@@ -6810,6 +7149,7 @@ pub struct ExtensionSandboxEvalConsoleParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionSandboxEvalConsoleResult {
     pub ok: bool,
@@ -6823,6 +7163,7 @@ pub struct ExtensionSandboxEvalConsoleResult {
 
 /// Outcome of quick-capturing a line into today's journal (used by desktop remote control).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct QuickCaptureResult {
     pub kind: String,
@@ -6836,6 +7177,7 @@ pub struct QuickCaptureResult {
 
 /// Resolved target of an `open` reference (page path/title/alias, `today`, date, or block ref).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ResolvedOpenRef {
     /// `"journal"` or `"page"`.

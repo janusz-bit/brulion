@@ -1,6 +1,10 @@
 import type { RpcTransport } from '../client';
 import type {
   AccentName,
+  AgentProposedChange,
+  AgentProposedChangeInput,
+  AgentQuestionCard,
+  AgentQuestionCardInput,
   AgentThread,
   AppSettingsSnapshot,
   AttachmentItem,
@@ -20,7 +24,6 @@ import type {
   CssSnippetDto,
   DatesParseResult,
   DiffLineDto,
-  DrawingElementDto,
   DrawingSceneDto,
   DrawingSummaryDto,
   EditorBlock,
@@ -891,10 +894,17 @@ function computeMockRichBlocks(
           };
         }),
       );
+      // Rust writes one alignment per column: `center`, `right`, else `left`.
+      const alignments = headers.map((_, col) => {
+        const sep = splitRow(delimLine)[col] ?? '';
+        if (sep.startsWith(':') && sep.endsWith(':')) return 'center';
+        return sep.endsWith(':') ? 'right' : 'left';
+      });
       tables.push({
         index: tables.length,
         startLine,
         headers,
+        alignments,
         rows: rawRows,
         evaluatedCells,
         hasFormulas,
@@ -1189,21 +1199,17 @@ export interface MockTransportOptions {
  * Stateful in-memory mock backend for browser dev/preview and Vitest.
  * Mirrors the exact Rust RPC contract and emits real `ShellEvent`s on state changes.
  */
-export function createMockTransport(options: MockTransportOptions = {}): RpcTransport {
-  const listeners = new Set<(event: ShellEvent) => void>();
-
-  const emit = (event: ShellEvent) => {
-    for (const listener of listeners) {
-      listener(event);
-    }
-  };
-
-  let settings: AppSettingsSnapshot = {
-    language: options.language ?? 'pl',
-    dark: options.dark ?? true,
+/**
+ * A complete settings snapshot with the mock backend's defaults (Rust always writes every field
+ * of `AppSettingsSnapshot`), with `overrides` on top. Tests build their settings from it.
+ */
+export function mockAppSettings(overrides: Partial<AppSettingsSnapshot> = {}): AppSettingsSnapshot {
+  return {
+    language: 'pl',
+    dark: true,
     newLook: true,
     accent: 'coral',
-    outlineStyle: options.outlineStyle ?? 'dots',
+    outlineStyle: 'dots',
     reduceMotion: false,
     defaultNoteMode: 'outline',
     remindersEnabled: true,
@@ -1213,7 +1219,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     backgroundCheckMinutes: 30,
     reminderSound: { mode: 'default', uri: '', title: '' },
     alarmSound: { mode: 'default', uri: '', title: '' },
-    themeMode: options.dark !== undefined ? (options.dark ? 'dark' : 'light') : 'system',
+    themeMode: 'system',
     customAccent: '',
     lightSurface: 'papier2',
     darkSurface: 'nocny2',
@@ -1262,7 +1268,47 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     androidAlarmRingtoneTitle: '',
     androidSafTreeUri: '',
     androidSafFolderName: '',
+    ...overrides,
   };
+}
+
+/** An agent's proposed change as Rust reads it: left-out keys take their zero values. */
+const mockProposedChange = (c: AgentProposedChangeInput): AgentProposedChange => ({
+  id: c.id,
+  pageId: c.pageId,
+  title: c.title,
+  action: c.action ?? '',
+  before: c.before ?? '',
+  after: c.after ?? '',
+  addedLines: c.addedLines ?? 0,
+  removedLines: c.removedLines ?? 0,
+  summary: c.summary ?? '',
+  status: c.status ?? '',
+});
+
+/** An agent's question card as Rust reads it: left-out keys take their zero values. */
+const mockQuestionCard = (q: AgentQuestionCardInput): AgentQuestionCard => ({
+  ...q,
+  options: q.options ?? [],
+  allowCustom: q.allowCustom ?? false,
+});
+
+export function createMockTransport(options: MockTransportOptions = {}): RpcTransport {
+  const listeners = new Set<(event: ShellEvent) => void>();
+
+  const emit = (event: ShellEvent) => {
+    for (const listener of listeners) {
+      listener(event);
+    }
+  };
+
+  let settings: AppSettingsSnapshot = mockAppSettings({
+    language: options.language ?? 'pl',
+    dark: options.dark ?? true,
+    outlineStyle: options.outlineStyle ?? 'dots',
+    themeMode: options.dark !== undefined ? (options.dark ? 'dark' : 'light') : 'system',
+  });
+
 
   let mockVaultConfig = {
     journalsFolder: 'journals',
@@ -1356,7 +1402,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
   const createDefaultMockLayout = () => {
     const base = {
       sidebarHidden: false,
-      sidebarSections: DEFAULT_MOCK_PANEL_IDS.map((id) => ({ id, visible: true })),
+      sidebarSections: DEFAULT_MOCK_PANEL_IDS.map((id) => ({ id, visible: true, separatorAfter: false })),
       railItems: DEFAULT_MOCK_RAIL_IDS.map((id) => ({ id, visible: true, separatorAfter: false })),
       railExpands: true,
       bottomNavTabs: [...DEFAULT_MOCK_BOTTOM_TABS],
@@ -1891,6 +1937,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       id: 'task-1',
       text: 'Domknąć kontrast etykiet marginesu w obu trybach',
       done: false,
+      status: 'todo',
       section: 'overdue',
       dueLabel: 'nd 6 gru, zaległe',
       overdue: true,
@@ -1903,6 +1950,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       id: 'task-2',
       text: 'Zweryfikować bundlowanie 12 fontów UI w Vite',
       done: false,
+      status: 'todo',
       section: 'overdue',
       dueLabel: 'sob 5 gru, zaległe',
       overdue: true,
@@ -1914,6 +1962,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       id: 'task-3',
       text: 'Sprawdzić połączenie RPC w Tauri v2',
       done: false,
+      status: 'todo',
       section: 'today',
       dueLabel: 'dziś',
       reminderLabel: '17:30',
@@ -1926,6 +1975,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       id: 'task-4',
       text: 'Przejrzeć wątek agenta w projekcie brulion',
       done: false,
+      status: 'todo',
       section: 'today',
       dueLabel: 'dziś',
       tags: ['agenci'],
@@ -1936,6 +1986,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       id: 'task-5',
       text: 'Napisać notatkę o synchronizacji WebDAV',
       done: false,
+      status: 'todo',
       section: 'tomorrow',
       dueLabel: 'wt 8 gru',
       tags: ['sync'],
@@ -1946,6 +1997,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       id: 'task-6',
       text: 'Porządek w tagach i linkach zwrotnych',
       done: false,
+      status: 'todo',
       section: 'thisWeek',
       dueLabel: 'czw 10 gru',
       recurrenceLabel: 'Co tydzień',
@@ -1957,6 +2009,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       id: 'task-7',
       text: 'Szkic mobilnego paska narzędzi edytora',
       done: false,
+      status: 'todo',
       section: 'later',
       dueLabel: 'pon 14 gru',
       tags: ['design'],
@@ -1967,6 +2020,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       id: 'task-8',
       text: 'Zmapować zmienne CSS z brulion-app-ui::palette',
       done: true,
+      status: 'done',
       section: 'today',
       dueLabel: 'dziś',
       tags: ['rust', 'design'],
@@ -2047,6 +2101,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       mode: 'build',
       state: 'waiting',
       updatedAgo: '2 min',
+      updatedAtMs: Date.UTC(2026, 11, 7, 9, 5),
       unread: true,
       changedFilesCount: 3,
       messages: [
@@ -2085,6 +2140,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       mode: 'notes',
       state: 'working',
       updatedAgo: 'teraz',
+      updatedAtMs: Date.UTC(2026, 11, 7, 9, 10),
       changedFilesCount: 0,
       messages: [
         {
@@ -2111,6 +2167,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       mode: 'plan',
       state: 'idle',
       updatedAgo: '2 godz.',
+      updatedAtMs: Date.UTC(2026, 11, 7, 9, 15),
       changedFilesCount: 1,
       messages: [
         {
@@ -2798,9 +2855,9 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           done: true,
           rawSummary: '100 kg 3×5',
           sets: [
-            { weight: 100, reps: 5 },
-            { weight: 100, reps: 5 },
-            { weight: 100, reps: 5 },
+            { weight: 100, reps: 5, bodyweight: false },
+            { weight: 100, reps: 5, bodyweight: false },
+            { weight: 100, reps: 5, bodyweight: false },
           ],
           volume: 1500,
           est1rm: 116.7,
@@ -2892,6 +2949,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       pageId: 'page-nocny2',
       intervalDays: 2,
       reps: 3,
+      intervalPreviews: [1, 3, 7, 14],
     },
     {
       id: 'fc-2',
@@ -2901,6 +2959,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       pageId: 'page-nocny2',
       intervalDays: 4,
       reps: 5,
+      intervalPreviews: [1, 3, 7, 14],
     },
     {
       id: 'fc-3',
@@ -2910,6 +2969,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       pageId: 'page-tauri',
       intervalDays: 1,
       reps: 2,
+      intervalPreviews: [1, 3, 7, 14],
     },
     {
       id: 'fc-4',
@@ -2919,6 +2979,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       pageId: 'page-books',
       intervalDays: 6,
       reps: 4,
+      intervalPreviews: [1, 3, 7, 14],
     },
   ];
 
@@ -2936,7 +2997,34 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     return streak;
   };
 
-  let habits: HabitEntry[] = [
+  /** A seeded habit: the fields the mock varies; `mockHabit` fills in the rest as Rust would. */
+  type HabitSeed = Pick<
+    HabitEntry,
+    'id' | 'name' | 'targetPerWeek' | 'completedToday' | 'last14Days' | 'streak'
+  >;
+  const mockHabit = (seed: HabitSeed): HabitEntry => {
+    const today = new Date(`${HABITS_TODAY}T00:00:00Z`);
+    const completedDates = seed.last14Days.flatMap((done, idx) => {
+      if (!done) return [];
+      const day = new Date(today);
+      day.setUTCDate(today.getUTCDate() - (seed.last14Days.length - 1 - idx));
+      return [day.toISOString().slice(0, 10)];
+    });
+    return {
+      ...seed,
+      bestStreak: seed.streak,
+      completedDates,
+      completionRate30d: completedDates.length / 30,
+      kind: 'boolean',
+      scheduleKind: 'timesPerWeek',
+      skippedDates: [],
+      valuesByDate: {},
+      weekdays: [],
+    };
+  };
+
+  let habits: HabitEntry[] = (
+    [
     {
       id: 'hab-gym',
       name: 'Trening siłowy (Push / Pull / Legs)',
@@ -3029,11 +3117,14 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       ],
       streak: 4,
     },
-  ].map((entry) => ({
-    ...entry,
-    completedToday: Boolean(entry.last14Days[entry.last14Days.length - 1]),
-    streak: computeHabitStreak(entry.last14Days),
-  }));
+    ] satisfies HabitSeed[]
+  ).map((entry) =>
+    mockHabit({
+      ...entry,
+      completedToday: Boolean(entry.last14Days[entry.last14Days.length - 1]),
+      streak: computeHabitStreak(entry.last14Days),
+    }),
+  );
 
   // --- JSON Canvas state ---
   const cloneCanvas = (doc: CanvasDocument): CanvasDocument => ({
@@ -4176,6 +4267,24 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     ];
   };
 
+  /** The look fields Rust writes in `BootstrapResult`, `ThemeResponse` and `theme.changed`. */
+  const lookFields = () => ({
+    dark: settings.dark,
+    newLook: settings.newLook,
+    accent: settings.accent,
+    outlineStyle: settings.outlineStyle,
+    reduceMotion: settings.reduceMotion,
+    themeMode: settings.themeMode,
+    customAccent: settings.customAccent,
+    lightSurface: settings.lightSurface,
+    darkSurface: settings.darkSurface,
+    interfaceScale: settings.interfaceScale,
+    density: settings.density,
+    uiFont: settings.uiFont,
+    readingFont: settings.readingFont,
+    monoFont: settings.monoFont,
+  });
+
   const getPageOrThrow = (pageId: string): PageDetail => {
     const page = pages.get(pageId);
     if (!page) {
@@ -4188,24 +4297,24 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     method: M,
     params: RpcParams<M>,
   ): Promise<RpcResult<M>> => {
+    // `method` does not narrow `M`, so each case states its method: the value is checked against
+    // that method's generated result type, then handed back as the generic `RpcResult<M>`.
+    const reply = <K extends RpcMethodName>(value: RpcResult<K>): RpcResult<M> =>
+      value as unknown as RpcResult<M>;
     switch (method) {
       case 'app.bootstrap': {
         const result: RpcResult<'app.bootstrap'> = {
           platform: options.platform ?? 'web',
           language: settings.language,
           themeCssVars: computeMockCssVars(settings.dark, settings.accent),
-          dark: settings.dark,
-          newLook: settings.newLook,
-          accent: settings.accent,
-          outlineStyle: settings.outlineStyle,
-          reduceMotion: settings.reduceMotion,
+          ...lookFields(),
           vaultPath,
           vaultName,
           recentVaults: recentVaults.map((v) => ({ ...v })),
           ...(isDocsVault ? { isDocsVault: true } : {}),
           ...(isDocsVault && previousUserVaultPath ? { previousVaultPath: previousUserVaultPath } : {}),
         };
-        return result as RpcResult<M>;
+        return reply<'app.bootstrap'>(result);
       }
 
       case 'theme.getCssVariables': {
@@ -4234,7 +4343,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           monoFont: settings.monoFont,
           accentContrast: 5.2,
         };
-        return result as RpcResult<M>;
+        return reply<'theme.getCssVariables'>(result);
       }
 
       case 'theme.setAppearance': {
@@ -4320,7 +4429,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           readingFont: settings.readingFont,
           monoFont: settings.monoFont,
         });
-        return result as RpcResult<M>;
+        return reply<'theme.setAppearance'>(result);
       }
 
       case 'theme.resetLook': {
@@ -4360,7 +4469,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           readingFont: '',
           monoFont: '',
         });
-        return {
+        return reply<'theme.resetLook'>({
           cssVars,
           dark: true,
           newLook: true,
@@ -4377,7 +4486,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           readingFont: '',
           monoFont: '',
           accentContrast: 6.4,
-        } as RpcResult<M>;
+        });
       }
 
       case 'vault.status': {
@@ -4390,7 +4499,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           ...(isDocsVault ? { isDocsVault: true } : {}),
           ...(isDocsVault && previousUserVaultPath ? { previousVaultPath: previousUserVaultPath } : {}),
         };
-        return result as RpcResult<M>;
+        return reply<'vault.status'>(result);
       }
 
       case 'vault.open': {
@@ -4431,7 +4540,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           pageCount: pages.size,
           recentVaults: recentVaults.map((v) => ({ ...v })),
         };
-        return result as RpcResult<M>;
+        return reply<'vault.open'>(result);
       }
 
       case 'vault.create': {
@@ -4469,13 +4578,13 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           pageCount: pages.size,
           recentVaults: recentVaults.map((v) => ({ ...v })),
         };
-        return result as RpcResult<M>;
+        return reply<'vault.create'>(result);
       }
 
       case 'vault.close': {
         vaultOpen = false;
         emit({ type: 'vault.changed', vaultPath, reason: 'closed' });
-        return { closed: true } as RpcResult<M>;
+        return reply<'vault.close'>({ closed: true });
       }
 
       case 'vault.delete': {
@@ -4523,7 +4632,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           filesDeleted: Boolean(p.deleteFiles),
           status,
         };
-        return result as RpcResult<M>;
+        return reply<'vault.delete'>(result);
       }
 
       case 'vault.openDocs': {
@@ -4560,7 +4669,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             isDocsVault: false,
             status,
           };
-          return result as RpcResult<M>;
+          return reply<'vault.openDocs'>(result);
         }
 
         if (!isDocsVault) {
@@ -4651,11 +4760,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           ...(previousUserVaultPath ? { previousVaultPath: previousUserVaultPath } : {}),
           status,
         };
-        return result as RpcResult<M>;
+        return reply<'vault.openDocs'>(result);
       }
 
       case 'tree.list': {
-        return buildTree() as RpcResult<M>;
+        return reply<'tree.list'>(buildTree());
       }
 
       case 'folder.create': {
@@ -4675,11 +4784,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           customFolders.push({ id: folderId, name: folderName, path: fullPath });
         }
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return { folderId, folderName, path: fullPath } as RpcResult<M>;
+        return reply<'folder.create'>({ folderId, folderName, path: fullPath });
       }
 
       case 'journal.list': {
-        return buildJournal() as RpcResult<M>;
+        return reply<'journal.list'>(buildJournal());
       }
 
       case 'page.read': {
@@ -4688,7 +4797,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const enc = encryptedNotes.get(page.id);
         if (enc) {
           if (!unlockedNotes.has(page.id)) {
-            return {
+            return reply<'page.read'>({
               ...page,
               content: '',
               blocks: [],
@@ -4697,19 +4806,19 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               encrypted: true,
               unlocked: false,
               ...(enc.hint ? { encryptionHint: enc.hint } : {}),
-            } as RpcResult<M>;
+            });
           }
           const blocks = recomputeBlockMeta(markdownToBlocks(page.id, enc.plaintext));
-          return {
+          return reply<'page.read'>({
             ...page,
             content: enc.plaintext,
             blocks,
             encrypted: true,
             unlocked: true,
             ...(enc.hint ? { encryptionHint: enc.hint } : {}),
-          } as RpcResult<M>;
+          });
         }
-        return { ...page } as RpcResult<M>;
+        return reply<'page.read'>({ ...page });
       }
 
       case 'page.write': {
@@ -4734,7 +4843,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           };
           pages.set(page.id, updated);
           emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-          return { ...updated } as RpcResult<M>;
+          return reply<'page.write'>({ ...updated });
         }
         if (page.content !== p.content) {
           recordPageHistory(page.id, page.content, 'edit');
@@ -4753,7 +4862,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           vaultPath,
           reason: page.folderId === 'folder-journals' ? 'journal' : 'pages',
         });
-        return { ...updated } as RpcResult<M>;
+        return reply<'page.write'>({ ...updated });
       }
 
       case 'page.create': {
@@ -4780,7 +4889,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         };
         pages.set(id, created);
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return { ...created } as RpcResult<M>;
+        return reply<'page.create'>({ ...created });
       }
 
       case 'page.followLink': {
@@ -4796,7 +4905,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           (page) => fold(page.title) === fold(name) || fold(page.id) === fold(name),
         );
         if (existing) {
-          return { pageId: existing.id, title: existing.title, created: false } as RpcResult<M>;
+          return reply<'page.followLink'>({ pageId: existing.id, title: existing.title, created: false });
         }
         if (/\.(?!md$)[a-z][a-z0-9]{1,4}$/i.test(name)) {
           throw new Error(`Attachment not found: ${name}`);
@@ -4817,7 +4926,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         };
         pages.set(id, created);
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return { pageId: id, title: name, created: true } as RpcResult<M>;
+        return reply<'page.followLink'>({ pageId: id, title: name, created: true });
       }
 
       case 'page.rename': {
@@ -4832,7 +4941,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             : tab,
         );
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return { ...updated } as RpcResult<M>;
+        return reply<'page.rename'>({ ...updated });
       }
 
       case 'page.move': {
@@ -4857,7 +4966,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         };
         pages.set(page.id, updated);
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return { ...updated } as RpcResult<M>;
+        return reply<'page.move'>({ ...updated });
       }
 
       case 'page.delete': {
@@ -4883,7 +4992,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           activeTabId = 'tab-journal';
         }
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return { deleted, pageId: p.pageId } as RpcResult<M>;
+        return reply<'page.delete'>({ deleted, pageId: p.pageId });
       }
 
       case 'page.backlinks': {
@@ -4914,19 +5023,19 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             }
           }
         }
-        return { linked, unlinked } as RpcResult<M>;
+        return reply<'page.backlinks'>({ linked, unlinked });
       }
 
       case 'page.outline': {
         const p = params as RpcParams<'page.outline'>;
         const page = getPageOrThrow(p.pageId);
-        return { items: extractHeadings(page) } as RpcResult<M>;
+        return reply<'page.outline'>({ items: extractHeadings(page) });
       }
 
       case 'page.richBlocks': {
         const p = params as RpcParams<'page.richBlocks'>;
         const page = getPageOrThrow(p.pageId);
-        return computeMockRichBlocks(page, pages, settings.dark) as RpcResult<M>;
+        return reply<'page.richBlocks'>(computeMockRichBlocks(page, pages, settings.dark));
       }
 
       case 'page.toggleFavorite': {
@@ -4935,7 +5044,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const favorite = !page.favorite;
         pages.set(page.id, { ...page, favorite, updatedAt: 'teraz' });
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return { pageId: page.id, favorite } as RpcResult<M>;
+        return reply<'page.toggleFavorite'>({ pageId: page.id, favorite });
       }
 
       case 'page.setProperty': {
@@ -4943,7 +5052,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const page = getPageOrThrow(p.pageId);
         const key = p.key.trim();
         if (!key) {
-          return { properties: [...page.properties] } as RpcResult<M>;
+          return reply<'page.setProperty'>({ properties: [...page.properties] });
         }
         const value = p.value.trim();
         const existingIdx = page.properties.findIndex(
@@ -4957,7 +5066,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         }
         pages.set(page.id, { ...page, properties: nextProperties, updatedAt: 'teraz' });
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return { properties: nextProperties } as RpcResult<M>;
+        return reply<'page.setProperty'>({ properties: nextProperties });
       }
 
       case 'page.deleteProperty': {
@@ -4968,7 +5077,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         );
         pages.set(page.id, { ...page, properties: nextProperties, updatedAt: 'teraz' });
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return { properties: nextProperties } as RpcResult<M>;
+        return reply<'page.deleteProperty'>({ properties: nextProperties });
       }
 
       case 'editor.open': {
@@ -4978,23 +5087,23 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           pages.set(page.id, { ...page, mode: p.mode });
         }
         const current = getPageOrThrow(p.pageId);
-        return {
+        return reply<'editor.open'>({
           pageId: current.id,
           mode: current.mode,
           blocks: current.blocks.map((b) => ({ ...b })),
           source: current.content,
-        } as RpcResult<M>;
+        });
       }
 
       case 'editor.blocks': {
         const p = params as RpcParams<'editor.blocks'>;
         const page = getPageOrThrow(p.pageId);
-        return {
+        return reply<'editor.blocks'>({
           pageId: page.id,
           mode: page.mode,
           blocks: page.blocks.map((b) => ({ ...b })),
           source: page.content,
-        } as RpcResult<M>;
+        });
       }
 
       case 'editor.command': {
@@ -5452,12 +5561,12 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           vaultPath,
           reason: page.folderId === 'folder-journals' ? 'journal' : 'pages',
         });
-        return { pageId: page.id, mode, blocks, source: content } as RpcResult<M>;
+        return reply<'editor.command'>({ pageId: page.id, mode, blocks, source: content });
       }
 
       case 'tasks.list': {
         const p = params as RpcParams<'tasks.list'>;
-        return buildTasksList(p) as RpcResult<M>;
+        return reply<'tasks.list'>(buildTasksList(p));
       }
 
       case 'tasks.toggle': {
@@ -5473,7 +5582,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           throw new Error(`Task not found: ${p.taskId}`);
         }
         emit({ type: 'vault.changed', vaultPath, reason: 'tasks' });
-        return { task: toggled, counts: computeTaskCounts() } as RpcResult<M>;
+        return reply<'tasks.toggle'>({ task: toggled, counts: computeTaskCounts() });
       }
 
       case 'tasks.add': {
@@ -5504,6 +5613,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           dueLabel,
           reminderLabel: p.reminder,
           priority: p.priority,
+          status: 'todo',
           tags,
           pageId,
           pageTitle,
@@ -5528,18 +5638,18 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           },
         ];
         emit({ type: 'vault.changed', vaultPath, reason: 'tasks' });
-        return { task: item, counts: computeTaskCounts() } as RpcResult<M>;
+        return reply<'tasks.add'>({ task: item, counts: computeTaskCounts() });
       }
 
       case 'calendar.range': {
         const p = params as RpcParams<'calendar.range'>;
         const items = calendarItems.filter((item) => item.date >= p.start && item.date <= p.end);
-        return {
+        return reply<'calendar.range'>({
           start: p.start,
           end: p.end,
           today: '2026-12-07',
           items,
-        } as RpcResult<M>;
+        });
       }
 
       case 'search.query': {
@@ -5572,11 +5682,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             });
           }
         }
-        return {
+        return reply<'search.query'>({
           query: p.query,
           total: results.length,
           results: results.slice(0, p.limit ?? 25),
-        } as RpcResult<M>;
+        });
       }
 
       case 'tags.list': {
@@ -5606,7 +5716,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             };
           })
           .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-        return { tags: entries } as RpcResult<M>;
+        return reply<'tags.list'>({ tags: entries });
       }
 
       case 'graph.data': {
@@ -5650,7 +5760,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             y: Math.round(160 + Math.sin(angle) * radius),
           };
         });
-        return { nodes, edges } as RpcResult<M>;
+        return reply<'graph.data'>({ nodes, edges });
       }
 
       case 'commands.list': {
@@ -5666,7 +5776,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
                 );
                 return hay.includes(q);
               });
-        return { commands: filtered, recentIds: [...recentCommandIds] } as RpcResult<M>;
+        return reply<'commands.list'>({ commands: filtered, recentIds: [...recentCommandIds] });
       }
 
       case 'commands.run': {
@@ -5674,72 +5784,72 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         recentCommandIds = [p.commandId, ...recentCommandIds.filter((id) => id !== p.commandId)].slice(0, 4);
         switch (p.commandId) {
           case 'go-journal':
-            return { ok: true, navigate: { destination: 'journal' } } as RpcResult<M>;
+            return reply<'commands.run'>({ ok: true, navigate: { destination: 'journal' } });
           case 'go-tasks':
-            return { ok: true, navigate: { destination: 'tasks' } } as RpcResult<M>;
+            return reply<'commands.run'>({ ok: true, navigate: { destination: 'tasks' } });
           case 'go-calendar':
-            return { ok: true, navigate: { destination: 'calendar' } } as RpcResult<M>;
+            return reply<'commands.run'>({ ok: true, navigate: { destination: 'calendar' } });
           case 'go-flashcards':
-            return { ok: true, navigate: { destination: 'flashcards' } } as RpcResult<M>;
+            return reply<'commands.run'>({ ok: true, navigate: { destination: 'flashcards' } });
           case 'go-habits':
-            return { ok: true, navigate: { destination: 'habits' } } as RpcResult<M>;
+            return reply<'commands.run'>({ ok: true, navigate: { destination: 'habits' } });
           case 'go-gym':
-            return { ok: true, navigate: { destination: 'gym' } } as RpcResult<M>;
+            return reply<'commands.run'>({ ok: true, navigate: { destination: 'gym' } });
           case 'go-canvas':
-            return { ok: true, navigate: { destination: 'canvas', canvasId: 'canvas-main' } } as RpcResult<M>;
+            return reply<'commands.run'>({ ok: true, navigate: { destination: 'canvas', canvasId: 'canvas-main' } });
           case 'go-agents':
-            return { ok: true, navigate: { destination: 'agents' } } as RpcResult<M>;
+            return reply<'commands.run'>({ ok: true, navigate: { destination: 'agents' } });
           case 'go-projects':
-            return { ok: true, navigate: { destination: 'projects' } } as RpcResult<M>;
+            return reply<'commands.run'>({ ok: true, navigate: { destination: 'projects' } });
           case 'go-extensions':
-            return { ok: true, navigate: { destination: 'extensions' } } as RpcResult<M>;
+            return reply<'commands.run'>({ ok: true, navigate: { destination: 'extensions' } });
           case 'go-settings':
-            return { ok: true, navigate: { destination: 'settings' } } as RpcResult<M>;
+            return reply<'commands.run'>({ ok: true, navigate: { destination: 'settings' } });
           case 'go-attachments':
-            return { ok: true, navigate: { destination: 'attachments' } } as RpcResult<M>;
+            return reply<'commands.run'>({ ok: true, navigate: { destination: 'attachments' } });
           case 'new-page': {
             const created = await call('page.create', { title: p.argument });
-            return {
+            return reply<'commands.run'>({
               ok: true,
               navigate: { destination: 'page', pageId: created.id },
-            } as RpcResult<M>;
+            });
           }
           case 'new-folder': {
             if (p.argument?.trim()) {
               const created = await call('folder.create', { name: p.argument.trim() });
-              return { ok: true, message: created.path } as RpcResult<M>;
+              return reply<'commands.run'>({ ok: true, message: created.path });
             }
-            return { ok: true } as RpcResult<M>;
+            return reply<'commands.run'>({ ok: true });
           }
           case 'new-tab': {
             const target = { destination: 'allPages' as const };
             await call('tabs.open', { target, activate: true });
-            return { ok: true, navigate: target } as RpcResult<M>;
+            return reply<'commands.run'>({ ok: true, navigate: target });
           }
           case 'move-page': {
-            return { ok: true } as RpcResult<M>;
+            return reply<'commands.run'>({ ok: true });
           }
           case 'toggle-theme': {
             await call('theme.setAppearance', { dark: !settings.dark });
-            return { ok: true } as RpcResult<M>;
+            return reply<'commands.run'>({ ok: true });
           }
           case 'toggle-outline-style': {
             await call('theme.setAppearance', {
               outlineStyle: settings.outlineStyle === 'dots' ? 'lines' : 'dots',
             });
-            return { ok: true } as RpcResult<M>;
+            return reply<'commands.run'>({ ok: true });
           }
           case 'sync-now': {
             await call('sync.trigger', {});
-            return { ok: true } as RpcResult<M>;
+            return reply<'commands.run'>({ ok: true });
           }
           default:
-            return { ok: true } as RpcResult<M>;
+            return reply<'commands.run'>({ ok: true });
         }
       }
 
       case 'tabs.state': {
-        return { tabs: [...tabs], activeTabId } as RpcResult<M>;
+        return reply<'tabs.state'>({ tabs: [...tabs], activeTabId });
       }
 
       case 'tabs.open': {
@@ -5753,7 +5863,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           if (p.activate !== false) {
             activeTabId = existing.id;
           }
-          return { tabs: [...tabs], activeTabId } as RpcResult<M>;
+          return reply<'tabs.open'>({ tabs: [...tabs], activeTabId });
         }
         const resolvedTitle =
           p.title ??
@@ -5769,7 +5879,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               target: p.target,
             };
             tabs = tabs.map((t, i) => (i === activeIdx ? updated : t));
-            return { tabs: [...tabs], activeTabId } as RpcResult<M>;
+            return reply<'tabs.open'>({ tabs: [...tabs], activeTabId });
           }
         }
         const tab: TabItem = {
@@ -5781,7 +5891,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         if (p.activate !== false) {
           activeTabId = tab.id;
         }
-        return { tabs: [...tabs], activeTabId } as RpcResult<M>;
+        return reply<'tabs.open'>({ tabs: [...tabs], activeTabId });
       }
 
       case 'tabs.close': {
@@ -5796,7 +5906,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             activeTabId = (tabs[Math.max(0, idx - 1)] ?? tabs[0])!.id;
           }
         }
-        return { tabs: [...tabs], activeTabId } as RpcResult<M>;
+        return reply<'tabs.close'>({ tabs: [...tabs], activeTabId });
       }
 
       case 'tabs.select': {
@@ -5804,11 +5914,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         if (tabs.some((t) => t.id === p.tabId)) {
           activeTabId = p.tabId;
         }
-        return { tabs: [...tabs], activeTabId } as RpcResult<M>;
+        return reply<'tabs.select'>({ tabs: [...tabs], activeTabId });
       }
 
       case 'sync.status': {
-        return { ...syncStatus } as RpcResult<M>;
+        return reply<'sync.status'>({ ...syncStatus });
       }
 
       case 'sync.trigger': {
@@ -5830,17 +5940,17 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
                 : 'Synchronizacja zakończona',
           tone: 'success',
         });
-        return { ...syncStatus } as RpcResult<M>;
+        return reply<'sync.trigger'>({ ...syncStatus });
       }
 
       case 'agents.list': {
         const counts = countAgents();
-        return {
+        return reply<'agents.list'>({
           threads: threads.map((th) => ({ ...th, messages: th.messages.map((m) => ({ ...m })) })),
           waitingCount: counts.waitingCount,
           runningCount: counts.runningCount,
           devices: [...devices],
-        } as RpcResult<M>;
+        });
       }
 
       case 'agents.send': {
@@ -5855,6 +5965,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             mode: p.mode ?? 'notes',
             state: 'idle',
             updatedAgo: 'teraz',
+            updatedAtMs: Date.now(),
             changedFilesCount: 0,
             messages: [],
           };
@@ -5916,7 +6027,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           waitingCount: counts.waitingCount,
           runningCount: counts.runningCount,
         });
-        return { thread: { ...thread, messages: [...thread.messages] } } as RpcResult<M>;
+        return reply<'agents.send'>({ thread: { ...thread, messages: [...thread.messages] } });
       }
 
       case 'agents.fork': {
@@ -5946,7 +6057,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           updatedAtMs: Date.now(),
         };
         threads.unshift(forked);
-        return { thread: { ...forked, messages: [...forked.messages] } } as RpcResult<M>;
+        return reply<'agents.fork'>({ thread: { ...forked, messages: [...forked.messages] } });
       }
 
       case 'agents.rename': {
@@ -5960,7 +6071,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           thread.title = nextTitle;
           thread.updatedAtMs = Date.now();
         }
-        return { thread: { ...thread, messages: [...thread.messages] } } as RpcResult<M>;
+        return reply<'agents.rename'>({ thread: { ...thread, messages: [...thread.messages] } });
       }
 
       case 'agents.delete': {
@@ -5970,7 +6081,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         if (deleted) {
           threads.splice(idx, 1);
         }
-        return { deleted, threadId: p.threadId } as RpcResult<M>;
+        return reply<'agents.delete'>({ deleted, threadId: p.threadId });
       }
 
       case 'agents.recordTurn': {
@@ -6013,8 +6124,8 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             ...(p.thinking ? { thinking: p.thinking } : {}),
             ...(p.workLog ? { workLog: p.workLog } : {}),
             ...(p.changedFiles ? { changedFiles: p.changedFiles } : {}),
-            ...(p.proposedChanges ? { proposedChanges: p.proposedChanges } : {}),
-            ...(p.question ? { question: p.question } : {}),
+            ...(p.proposedChanges ? { proposedChanges: p.proposedChanges.map(mockProposedChange) } : {}),
+            ...(p.question ? { question: mockQuestionCard(p.question) } : {}),
             ...(p.drawings ? { drawings: p.drawings } : {}),
           });
         }
@@ -6043,11 +6154,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         thread.state = p.question ? 'waiting' : 'idle';
         thread.updatedAgo = 'teraz';
         thread.updatedAtMs = Date.now();
-        return { thread: { ...thread, messages: [...thread.messages] } } as RpcResult<M>;
+        return reply<'agents.recordTurn'>({ thread: { ...thread, messages: [...thread.messages] } });
       }
 
       case 'settings.get': {
-        return { ...settings } as RpcResult<M>;
+        return reply<'settings.get'>({ ...settings });
       }
 
       case 'settings.set': {
@@ -6058,7 +6169,9 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const prevNewLook = settings.newLook;
         const prevReduceMotion = settings.reduceMotion;
 
-        const next: AppSettingsSnapshot = { ...settings, ...p.patch };
+        // Sound configs are read with Rust's defaults (`mode: 'default'`, empty uri and title).
+        const { reminderSound, alarmSound, ...patch } = p.patch;
+        const next: AppSettingsSnapshot = { ...settings, ...patch };
         if (typeof p.patch.snoozeMinutes === 'number') {
           next.snoozeMinutes = Math.min(120, Math.max(1, Math.round(p.patch.snoozeMinutes)));
         }
@@ -6077,16 +6190,18 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             next.backgroundCheckMinutes = best;
           }
         }
-        if (p.patch.reminderSound) {
-          const uri = p.patch.reminderSound.uri.trim();
-          const title = p.patch.reminderSound.title.trim().replace(/\s+/g, ' ');
-          const mode = p.patch.reminderSound.mode === 'custom' && !uri ? 'default' : p.patch.reminderSound.mode;
+        if (reminderSound) {
+          const uri = (reminderSound.uri ?? '').trim();
+          const title = (reminderSound.title ?? '').trim().replace(/\s+/g, ' ');
+          const requested = reminderSound.mode ?? 'default';
+          const mode = requested === 'custom' && !uri ? 'default' : requested;
           next.reminderSound = { mode, uri, title };
         }
-        if (p.patch.alarmSound) {
-          const uri = p.patch.alarmSound.uri.trim();
-          const title = p.patch.alarmSound.title.trim().replace(/\s+/g, ' ');
-          const mode = p.patch.alarmSound.mode === 'custom' && !uri ? 'default' : p.patch.alarmSound.mode;
+        if (alarmSound) {
+          const uri = (alarmSound.uri ?? '').trim();
+          const title = (alarmSound.title ?? '').trim().replace(/\s+/g, ' ');
+          const requested = alarmSound.mode ?? 'default';
+          const mode = requested === 'custom' && !uri ? 'default' : requested;
           next.alarmSound = { mode, uri, title };
         }
         settings = next;
@@ -6101,28 +6216,24 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           emit({
             type: 'theme.changed',
             cssVars: computeMockCssVars(settings.dark, settings.accent),
-            dark: settings.dark,
-            newLook: settings.newLook,
-            accent: settings.accent,
-            outlineStyle: settings.outlineStyle,
-            reduceMotion: settings.reduceMotion,
+            ...lookFields(),
           });
         }
         emit({
           type: 'settings.changed',
           settings: { ...settings },
         });
-        return { ...settings } as RpcResult<M>;
+        return reply<'settings.set'>({ ...settings });
       }
 
       case 'extensions.list': {
-        return {
+        return reply<'extensions.list'>({
           extensions: extensions.map((ext) => ({
             ...ext,
             ...(mockExtSources.has(ext.id) ? { customized: true } : {}),
             commands: ext.commands.map((c) => ({ ...c })),
           })),
-        } as RpcResult<M>;
+        });
       }
 
       case 'extensions.toggle': {
@@ -6136,17 +6247,17 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         if (!updated) {
           throw new Error(`Extension not found: ${p.id}`);
         }
-        return { extension: updated } as RpcResult<M>;
+        return reply<'extensions.toggle'>({ extension: updated });
       }
 
       case 'extensions.runCommand': {
         const p = params as RpcParams<'extensions.runCommand'>;
         const ext = extensions.find((item) => item.id === p.extensionId);
         if (!ext) {
-          return { ok: false, message: `Unknown extension: ${p.extensionId}` } as RpcResult<M>;
+          return reply<'extensions.runCommand'>({ ok: false, message: `Unknown extension: ${p.extensionId}` });
         }
         if (!ext.enabled) {
-          return {
+          return reply<'extensions.runCommand'>({
             ok: false,
             message:
               settings.language === 'en'
@@ -6154,11 +6265,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
                 : settings.language === 'de'
                   ? `${ext.name} ist deaktiviert`
                   : `Rozszerzenie ${ext.name} jest wyłączone`,
-          } as RpcResult<M>;
+          });
         }
         const cmd = ext.commands.find((c) => c.id === p.commandId);
         if (!cmd) {
-          return { ok: false, message: `Unknown command: ${p.commandId}` } as RpcResult<M>;
+          return reply<'extensions.runCommand'>({ ok: false, message: `Unknown command: ${p.commandId}` });
         }
         const message =
           settings.language === 'en'
@@ -6166,11 +6277,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             : settings.language === 'de'
               ? `${ext.name}: „${cmd.title}” ausgeführt`
               : `${ext.name}: wykonano „${cmd.title}”`;
-        return { ok: true, message } as RpcResult<M>;
+        return reply<'extensions.runCommand'>({ ok: true, message });
       }
 
       case 'backups.list': {
-        return {
+        return reply<'backups.list'>({
           enabled: backupsEnabled,
           folder: backupsFolder,
           keep: backupsKeep,
@@ -6178,7 +6289,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           skipIfUnchanged: backupsSkipIfUnchanged,
           ...(backupsLastAt ? { lastBackupAt: backupsLastAt } : {}),
           backups: backups.map((b) => ({ ...b })),
-        } as RpcResult<M>;
+        });
       }
 
       case 'backups.create': {
@@ -6199,7 +6310,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             : settings.language === 'de'
               ? `Sicherung erstellt: ${created.name}`
               : `Utworzono kopię zapasową: ${created.name}`;
-        return { created: true, backup: { ...created }, message } as RpcResult<M>;
+        return reply<'backups.create'>({ created: true, backup: { ...created }, message });
       }
 
       case 'backups.saveConfig': {
@@ -6219,7 +6330,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         if (typeof p.skipIfUnchanged === 'boolean') {
           backupsSkipIfUnchanged = p.skipIfUnchanged;
         }
-        return {
+        return reply<'backups.saveConfig'>({
           enabled: backupsEnabled,
           folder: backupsFolder,
           keep: backupsKeep,
@@ -6227,14 +6338,14 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           skipIfUnchanged: backupsSkipIfUnchanged,
           ...(backupsLastAt ? { lastBackupAt: backupsLastAt } : {}),
           backups: backups.map((b) => ({ ...b })),
-        } as RpcResult<M>;
+        });
       }
 
       case 'backups.delete': {
         const p = params as RpcParams<'backups.delete'>;
         const before = backups.length;
         backups = backups.filter((b) => b.name !== p.backupName);
-        return {
+        return reply<'backups.delete'>({
           deleted: backups.length < before,
           list: {
             enabled: backupsEnabled,
@@ -6245,16 +6356,16 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             ...(backupsLastAt ? { lastBackupAt: backupsLastAt } : {}),
             backups: backups.map((b) => ({ ...b })),
           },
-        } as RpcResult<M>;
+        });
       }
 
       case 'backups.runScheduled': {
         if (!backupsEnabled || backupsInterval === 'off') {
-          return {
+          return reply<'backups.runScheduled'>({
             decision: 'off',
             created: false,
             message: 'Automatic backups are off',
-          } as RpcResult<M>;
+          });
         }
         backupSeq += 1;
         const created: BackupEntry = {
@@ -6265,19 +6376,19 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         };
         backups = [created, ...backups].slice(0, backupsKeep);
         backupsLastAt = created.createdAt;
-        return {
+        return reply<'backups.runScheduled'>({
           decision: 'create',
           created: true,
           backup: { ...created },
           message: `Scheduled backup created: ${created.name}`,
-        } as RpcResult<M>;
+        });
       }
 
       case 'backups.restoreFromFile': {
         const p = params as RpcParams<'backups.restoreFromFile'>;
         const foreignVault = p.filePath.includes('foreign');
         if (foreignVault && !p.dryRun && !p.allowForeignVault) {
-          return {
+          return reply<'backups.restoreFromFile'>({
             ok: false,
             dryRun: false,
             restoredFiles: 0,
@@ -6286,7 +6397,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             overwrittenFiles: pages.size,
             foreignVault: true,
             message: 'Archive belongs to a different notebook',
-          } as RpcResult<M>;
+          });
         }
         const safetyBackupName =
           !p.dryRun && p.createSafetyBackup !== false
@@ -6303,7 +6414,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             ...backups,
           ];
         }
-        return {
+        return reply<'backups.restoreFromFile'>({
           ok: true,
           dryRun: Boolean(p.dryRun),
           restoredFiles: pages.size,
@@ -6313,14 +6424,14 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           foreignVault,
           ...(safetyBackupName ? { safetyBackupName } : {}),
           message: `Restored ${p.filePath}`,
-        } as RpcResult<M>;
+        });
       }
 
       case 'io.formats': {
-        return {
+        return reply<'io.formats'>({
           importFormats: importFormats.map((f) => ({ ...f, extensions: [...f.extensions] })),
           exportFormats: exportFormats.map((f) => ({ ...f, extensions: [...f.extensions] })),
-        } as RpcResult<M>;
+        });
       }
 
       case 'io.exportPlan': {
@@ -6339,7 +6450,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               : settings.language === 'de'
                 ? `Einzelne Seite „${page?.title ?? 'Unbenannt'}” -> ${fmt.name}`
                 : `Pojedyncza strona „${page?.title ?? 'Bez tytułu'}” -> ${fmt.name}`;
-          return { fileCount: 1, previewPath, summary } as RpcResult<M>;
+          return reply<'io.exportPlan'>({ fileCount: 1, previewPath, summary });
         }
         const fileCount = pages.size;
         const previewPath =
@@ -6352,7 +6463,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             : settings.language === 'de'
               ? `Ganzes Notizbuch (${fileCount} Seiten) -> ${fmt.name}`
               : `Cały brulion (${fileCount} stron) -> ${fmt.name}`;
-        return { fileCount, previewPath, summary } as RpcResult<M>;
+        return reply<'io.exportPlan'>({ fileCount, previewPath, summary });
       }
 
       case 'projects.list': {
@@ -6360,15 +6471,16 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           ...proj,
           openThreads: threads.filter((th) => th.project === proj.name).length,
         }));
-        return { projects } as RpcResult<M>;
+        return reply<'projects.list'>({ projects });
       }
 
       case 'flashcards.due': {
-        return {
+        return reply<'flashcards.due'>({
           dueCount: dueFlashcards.length,
           reviewedToday: flashcardsReviewedToday,
           cards: dueFlashcards.map((card) => ({ ...card })),
-        } as RpcResult<M>;
+          decks: [],
+        });
       }
 
       case 'flashcards.review': {
@@ -6389,18 +6501,18 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
                 : Math.max(6, Math.round(baseDays * 4));
         dueFlashcards = dueFlashcards.filter((c) => c.id !== p.cardId);
         flashcardsReviewedToday += 1;
-        return {
+        return reply<'flashcards.review'>({
           cardId: p.cardId,
           nextIntervalDays,
           remaining: dueFlashcards.length,
-        } as RpcResult<M>;
+        });
       }
 
       case 'habits.summary': {
-        return {
+        return reply<'habits.summary'>({
           today: HABITS_TODAY,
           habits: habits.map((h) => ({ ...h, last14Days: [...h.last14Days] })),
-        } as RpcResult<M>;
+        });
       }
 
       case 'habits.toggle': {
@@ -6435,14 +6547,14 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         if (!updated) {
           throw new Error(`Habit not found: ${p.habitId}`);
         }
-        return { habit: { ...(updated as HabitEntry), last14Days: [...(updated as HabitEntry).last14Days] } } as RpcResult<M>;
+        return reply<'habits.toggle'>({ habit: { ...(updated as HabitEntry), last14Days: [...(updated as HabitEntry).last14Days] } });
       }
 
       case 'canvas.read': {
         const p = params as RpcParams<'canvas.read'>;
         const existing = canvases.get(p.canvasId);
         if (existing) {
-          return cloneCanvas(existing) as RpcResult<M>;
+          return reply<'canvas.read'>(cloneCanvas(existing));
         }
         const fresh: CanvasDocument = {
           id: p.canvasId,
@@ -6451,27 +6563,27 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           edges: [],
         };
         canvases.set(fresh.id, fresh);
-        return cloneCanvas(fresh) as RpcResult<M>;
+        return reply<'canvas.read'>(cloneCanvas(fresh));
       }
 
       case 'canvas.save': {
         const p = params as RpcParams<'canvas.save'>;
         const saved = cloneCanvas(p.canvas);
         canvases.set(saved.id, saved);
-        return cloneCanvas(saved) as RpcResult<M>;
+        return reply<'canvas.save'>(cloneCanvas(saved));
       }
 
       case 'conflicts.list': {
-        return {
+        return reply<'conflicts.list'>({
           conflicts: conflicts.map((c) => ({ ...c })),
-        } as RpcResult<M>;
+        });
       }
 
       case 'conflicts.resolve': {
         const p = params as RpcParams<'conflicts.resolve'>;
         const exists = conflicts.some((c) => c.id === p.conflictId);
         if (!exists) {
-          return { resolved: false, remaining: conflicts.length } as RpcResult<M>;
+          return reply<'conflicts.resolve'>({ resolved: false, remaining: conflicts.length });
         }
         conflicts = conflicts.filter((c) => c.id !== p.conflictId);
         if (syncStatus.state === 'conflict' || syncStatus.conflictCount > 0) {
@@ -6512,14 +6624,14 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           message: choiceLabel,
           tone: 'success',
         });
-        return { resolved: true, remaining: conflicts.length } as RpcResult<M>;
+        return reply<'conflicts.resolve'>({ resolved: true, remaining: conflicts.length });
       }
 
       case 'replace.preview': {
         const p = params as RpcParams<'replace.preview'>;
         const re = compileReplaceRegex(p.find, Boolean(p.caseSensitive), Boolean(p.regex));
         if (!re) {
-          return { totalMatches: 0, files: [] } as RpcResult<M>;
+          return reply<'replace.preview'>({ totalMatches: 0, files: [] });
         }
         const files: ReplaceFileMatch[] = [];
         let totalMatches = 0;
@@ -6553,14 +6665,14 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           }
         }
 
-        return { totalMatches, files } as RpcResult<M>;
+        return reply<'replace.preview'>({ totalMatches, files });
       }
 
       case 'replace.apply': {
         const p = params as RpcParams<'replace.apply'>;
         const re = compileReplaceRegex(p.find, Boolean(p.caseSensitive), Boolean(p.regex));
         if (!re) {
-          return { replacedCount: 0, modifiedPages: 0 } as RpcResult<M>;
+          return reply<'replace.apply'>({ replacedCount: 0, modifiedPages: 0 });
         }
         const allowedIds = p.pageIds !== undefined ? new Set(p.pageIds) : null;
         let replacedCount = 0;
@@ -6600,7 +6712,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
         }
 
-        return { replacedCount, modifiedPages } as RpcResult<M>;
+        return reply<'replace.apply'>({ replacedCount, modifiedPages });
       }
 
       case 'attachments.list': {
@@ -6620,23 +6732,23 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           return true;
         });
         const totalBytes = filtered.reduce((acc, item) => acc + item.sizeBytes, 0);
-        return {
+        return reply<'attachments.list'>({
           items: filtered.map((item) => ({
             ...item,
             referencedBy: item.referencedBy.map((ref) => ({ ...ref })),
           })),
           totalBytes,
-        } as RpcResult<M>;
+        });
       }
 
       case 'lock.status': {
-        return buildLockStatus() as RpcResult<M>;
+        return reply<'lock.status'>(buildLockStatus());
       }
 
       case 'lock.lock': {
         isLocked = true;
         clearMockSessionSecrets();
-        return { locked: true } as RpcResult<M>;
+        return reply<'lock.lock'>({ locked: true });
       }
 
       case 'lock.unlock': {
@@ -6647,7 +6759,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           failedAttempts = 0;
           retryUntilMs = 0;
           lastActivityMs = now;
-          return { unlocked: true, retryAfterMs: 0, failedAttempts: 0 } as RpcResult<M>;
+          return reply<'lock.unlock'>({ unlocked: true, retryAfterMs: 0, failedAttempts: 0 });
         }
         if (retryUntilMs > now) {
           const waitMs = retryUntilMs - now;
@@ -6658,28 +6770,28 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               : settings.language === 'de'
                 ? `Zu viele Fehlversuche. Bitte ${secs} s bis zum nächsten Versuch warten.`
                 : `Zbyt wiele prób. Odczekaj ${secs} s przed kolejną próbą.`;
-          return {
+          return reply<'lock.unlock'>({
             unlocked: false,
             error: msg,
             message: msg,
             retryAfterMs: waitMs,
             failedAttempts,
-          } as RpcResult<M>;
+          });
         }
         if (p.biometricVerified && settings.biometricUnlock) {
           isLocked = false;
           failedAttempts = 0;
           retryUntilMs = 0;
           lastActivityMs = now;
-          return { unlocked: true, retryAfterMs: 0, failedAttempts: 0 } as RpcResult<M>;
+          return reply<'lock.unlock'>({ unlocked: true, retryAfterMs: 0, failedAttempts: 0 });
         }
-        const candidate = p.passphrase.trim();
+        const candidate = (p.passphrase ?? '').trim();
         if (candidate === mockPassphrase) {
           isLocked = false;
           failedAttempts = 0;
           retryUntilMs = 0;
           lastActivityMs = now;
-          return { unlocked: true, retryAfterMs: 0, failedAttempts: 0 } as RpcResult<M>;
+          return reply<'lock.unlock'>({ unlocked: true, retryAfterMs: 0, failedAttempts: 0 });
         }
         failedAttempts += 1;
         const delayIdx = failedAttempts - 5;
@@ -6700,13 +6812,13 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               : settings.language === 'de'
                 ? 'Falsches Passwort. Bitte erneut versuchen.'
                 : 'Nieprawidłowe hasło. Spróbuj ponownie.';
-        return {
+        return reply<'lock.unlock'>({
           unlocked: false,
           error,
           message: error,
           retryAfterMs: waitMs,
           failedAttempts,
-        } as RpcResult<M>;
+        });
       }
 
       case 'lock.configure': {
@@ -6752,7 +6864,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           retryUntilMs = 0;
           lastActivityMs = Date.now();
         }
-        return buildLockStatus() as RpcResult<M>;
+        return reply<'lock.configure'>(buildLockStatus());
       }
 
       case 'lock.activity': {
@@ -6784,7 +6896,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             clearMockSessionSecrets();
           }
         }
-        return buildLockStatus() as RpcResult<M>;
+        return reply<'lock.activity'>(buildLockStatus());
       }
 
       case 'encryption.status': {
@@ -6815,7 +6927,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             ...(decryptedText !== undefined ? { decryptedText } : {}),
           };
         });
-        return {
+        return reply<'encryption.status'>({
           pageId: page.id,
           path: page.id,
           isEncryptedNote: Boolean(enc),
@@ -6823,7 +6935,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           hint: enc?.hint ?? '',
           inlineSpans,
           keyringCount: sessionKeyring.size,
-        } as RpcResult<M>;
+        });
       }
 
       case 'encryption.unlockNote': {
@@ -6840,11 +6952,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               : settings.language === 'de'
                 ? 'Falsches Passwort (oder der verschlüsselte Text wurde geändert).'
                 : 'Nieprawidłowe hasło (lub zaszyfrowana treść została zmieniona).';
-          return {
+          return reply<'encryption.unlockNote'>({
             ok: false,
             error,
             keyringCount: sessionKeyring.size,
-          } as RpcResult<M>;
+          });
         }
         unlockedNotes.add(page.id);
         sessionKeyring.set(page.id, p.password);
@@ -6857,11 +6969,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           ...(enc.hint ? { encryptionHint: enc.hint } : {}),
         };
         pages.set(page.id, detail);
-        return {
+        return reply<'encryption.unlockNote'>({
           ok: true,
           page: { ...detail },
           keyringCount: sessionKeyring.size,
-        } as RpcResult<M>;
+        });
       }
 
       case 'encryption.lockNote': {
@@ -6878,7 +6990,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         } else {
           clearMockSessionSecrets();
         }
-        return { ok: true, keyringCount: sessionKeyring.size } as RpcResult<M>;
+        return reply<'encryption.lockNote'>({ ok: true, keyringCount: sessionKeyring.size });
       }
 
       case 'encryption.encryptNote': {
@@ -6912,12 +7024,12 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         };
         pages.set(targetId, detail);
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return {
+        return reply<'encryption.encryptNote'>({
           ok: true,
           pageId: targetId,
           path: targetId,
           page: { ...detail },
-        } as RpcResult<M>;
+        });
       }
 
       case 'encryption.decryptNotePermanently': {
@@ -6934,12 +7046,12 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               : settings.language === 'de'
                 ? 'Falsches Passwort (oder der verschlüsselte Text wurde geändert).'
                 : 'Nieprawidłowe hasło (lub zaszyfrowana treść została zmieniona).';
-          return {
+          return reply<'encryption.decryptNotePermanently'>({
             ok: false,
             pageId: page.id,
             path: page.id,
             error,
-          } as RpcResult<M>;
+          });
         }
         const targetId = page.id.replace(/\.(mdenc|encrypted)$/i, '') || `${page.id}-plain`;
         const plainBlocks = recomputeBlockMeta(markdownToBlocks(targetId, enc.plaintext));
@@ -6959,12 +7071,12 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         pages.delete(page.id);
         pages.set(targetId, restored);
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return {
+        return reply<'encryption.decryptNotePermanently'>({
           ok: true,
           pageId: targetId,
           path: targetId,
           page: { ...restored },
-        } as RpcResult<M>;
+        });
       }
 
       case 'encryption.encryptInline': {
@@ -7015,11 +7127,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         sessionKeyring.set(page.id, p.password);
         revealedFragments.set(`${page.id}::${payload}`, p.text);
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return {
+        return reply<'encryption.encryptInline'>({
           ok: true,
           fragment,
           page: { ...updatedPage },
-        } as RpcResult<M>;
+        });
       }
 
       case 'encryption.decryptInline': {
@@ -7044,7 +7156,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               : settings.language === 'de'
                 ? 'Gib ein Passwort ein, um diesen Abschnitt zu entschlüsseln.'
                 : 'Podaj hasło, aby odszyfrować ten fragment.';
-          return { ok: false, error } as RpcResult<M>;
+          return reply<'encryption.decryptInline'>({ ok: false, error });
         }
         if (!secret || secret.password !== candidatePw) {
           const error =
@@ -7053,7 +7165,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               : settings.language === 'de'
                 ? 'Falsches Passwort (oder der verschlüsselte Text wurde geändert).'
                 : 'Nieprawidłowe hasło (lub zaszyfrowana treść została zmieniona).';
-          return { ok: false, error } as RpcResult<M>;
+          return reply<'encryption.decryptInline'>({ ok: false, error });
         }
         sessionKeyring.set(page.id, candidatePw);
         if (p.permanent) {
@@ -7073,39 +7185,39 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           pages.set(page.id, updatedPage);
           revealedFragments.delete(`${page.id}::${span.payload}`);
           emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-          return {
+          return reply<'encryption.decryptInline'>({
             ok: true,
             plaintext: secret.plaintext,
             page: { ...updatedPage },
-          } as RpcResult<M>;
+          });
         }
         revealedFragments.set(`${page.id}::${span.payload}`, secret.plaintext);
-        return {
+        return reply<'encryption.decryptInline'>({
           ok: true,
           plaintext: secret.plaintext,
-        } as RpcResult<M>;
+        });
       }
 
       case 'notifications.list': {
         const unreadCount = notifications.filter((n) => !n.read).length;
-        return {
+        return reply<'notifications.list'>({
           unreadCount,
           items: notifications.map((n) => ({
             ...n,
             target: n.target ? { ...n.target } : undefined,
           })),
-        } as RpcResult<M>;
+        });
       }
 
       case 'notifications.markAllRead': {
         notifications = notifications.map((n) => ({ ...n, read: true }));
-        return { unreadCount: 0 } as RpcResult<M>;
+        return reply<'notifications.markAllRead'>({ unreadCount: 0 });
       }
 
       case 'trash.list': {
-        return {
+        return reply<'trash.list'>({
           items: trashRecords.map((rec) => ({ ...rec.item })),
-        } as RpcResult<M>;
+        });
       }
 
       case 'trash.restore': {
@@ -7139,10 +7251,10 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           restoredPageId = newId;
         }
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return {
+        return reply<'trash.restore'>({
           restoredPath,
           ...(restoredPageId ? { pageId: restoredPageId } : {}),
-        } as RpcResult<M>;
+        });
       }
 
       case 'trash.deletePermanent': {
@@ -7153,25 +7265,25 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         }
         trashRecords.splice(idx, 1);
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return { ok: true } as RpcResult<M>;
+        return reply<'trash.deletePermanent'>({ ok: true });
       }
 
       case 'trash.empty': {
         const removedCount = trashRecords.length;
         trashRecords = [];
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return { removedCount } as RpcResult<M>;
+        return reply<'trash.empty'>({ removedCount });
       }
 
       case 'history.list': {
         const p = params as RpcParams<'history.list'>;
         const page = getPageOrThrow(p.pageId);
         const list = historyStore.get(page.id) ?? [];
-        return {
+        return reply<'history.list'>({
           pageId: page.id,
           path: page.id,
           entries: list.map((s) => ({ ...s.entry })),
-        } as RpcResult<M>;
+        });
       }
 
       case 'history.read': {
@@ -7182,12 +7294,12 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         if (!found) {
           throw new Error(`Snapshot not found: ${p.snapshotId}`);
         }
-        return {
+        return reply<'history.read'>({
           snapshotId: found.entry.id,
           content: found.content,
           currentContent: page.content,
           diffLines: computeMockLineDiff(found.content, page.content),
-        } as RpcResult<M>;
+        });
       }
 
       case 'history.restore': {
@@ -7212,7 +7324,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           vaultPath,
           reason: page.folderId === 'folder-journals' ? 'journal' : 'pages',
         });
-        return { ...updated } as RpcResult<M>;
+        return reply<'history.restore'>({ ...updated });
       }
 
       case 'cleanup.scan': {
@@ -7246,7 +7358,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           }
         }
         const totalBytes = items.reduce((sum, item) => sum + item.sizeBytes, 0);
-        return { items, totalBytes } as RpcResult<M>;
+        return reply<'cleanup.scan'>({ items, totalBytes });
       }
 
       case 'cleanup.trash': {
@@ -7287,7 +7399,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         if (trashedPaths.length > 0) {
           emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
         }
-        return { trashedCount: trashedPaths.length, trashedPaths } as RpcResult<M>;
+        return reply<'cleanup.trash'>({ trashedCount: trashedPaths.length, trashedPaths });
       }
 
       case 'periodic.list': {
@@ -7330,12 +7442,12 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const weeklyList = p.period === 'monthly' ? [] : periodicEntries.filter((e) => e.period === 'weekly');
         const monthlyList = p.period === 'weekly' ? [] : periodicEntries.filter((e) => e.period === 'monthly');
 
-        return {
+        return reply<'periodic.list'>({
           currentWeekly,
           currentMonthly,
           weekly: weeklyList.map((e) => ({ ...e })),
           monthly: monthlyList.map((e) => ({ ...e })),
-        } as RpcResult<M>;
+        });
       }
 
       case 'periodic.open': {
@@ -7387,13 +7499,13 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           }
           emit({ type: 'vault.changed', vaultPath, reason: 'journal' });
         }
-        return {
+        return reply<'periodic.open'>({
           pageId: path,
           path,
           label,
           period: p.period,
           created,
-        } as RpcResult<M>;
+        });
       }
 
       case 'templates.list': {
@@ -7406,7 +7518,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             .trim()
             .slice(0, 140),
         }));
-        return { templates } as RpcResult<M>;
+        return reply<'templates.list'>({ templates });
       }
 
       case 'templates.createPage': {
@@ -7448,7 +7560,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           content: expanded,
         });
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return { pageId, path: `${title}.md` } as RpcResult<M>;
+        return reply<'templates.createPage'>({ pageId, path: `${title}.md` });
       }
 
       case 'templates.saveFromPage': {
@@ -7470,7 +7582,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           content: page.content,
         });
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return { templatePath, name: cleanName } as RpcResult<M>;
+        return reply<'templates.saveFromPage'>({ templatePath, name: cleanName });
       }
 
       case 'stats.summary': {
@@ -7540,10 +7652,10 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           currentJournalStreakDays: 2,
           longestJournalStreakDays: 4,
         };
-        return {
+        return reply<'stats.summary'>({
           ...(pageStats ? { page: pageStats } : {}),
           vault: vaultStats,
-        } as RpcResult<M>;
+        });
       }
 
       case 'page.qr': {
@@ -7574,7 +7686,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           truncated,
           parts: bounded.map((chunk, idx) => buildMockQrPart(chunk, idx + 1, bounded.length)),
         };
-        return qrResult as RpcResult<M>;
+        return reply<'page.qr'>(qrResult);
       }
 
       case 'dates.parse': {
@@ -7645,7 +7757,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             reminderToken: '',
             alarmToken: '',
           };
-          return empty as RpcResult<M>;
+          return reply<'dates.parse'>(empty);
         }
 
         const res: DatesParseResult = {
@@ -7657,7 +7769,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           reminderToken: time ? `⏰ ${isoDate} ${time}` : `⏰ ${isoDate}`,
           alarmToken: time ? `⏰! ${isoDate} ${time}` : `⏰! ${isoDate} 09:00`,
         };
-        return res as RpcResult<M>;
+        return reply<'dates.parse'>(res);
       }
 
       case 'vim.feed': {
@@ -7750,7 +7862,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
                 ? `NORMAL (${mockVimPending})`
                 : 'NORMAL';
 
-        return {
+        return reply<'vim.feed'>({
           text: lines.join('\n'),
           line,
           column: col,
@@ -7758,19 +7870,19 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           statusText,
           commandBuffer: mockVimPending,
           handled,
-        } as RpcResult<M>;
+        });
       }
 
       case 'vim.reset': {
         const p = (params ?? {}) as RpcParams<'vim.reset'>;
         mockVimMode = p.mode?.toLowerCase() === 'insert' ? 'insert' : 'normal';
         mockVimPending = '';
-        return { mode: mockVimMode } as RpcResult<M>;
+        return reply<'vim.reset'>({ mode: mockVimMode });
       }
 
       case 'comments.list': {
         const p = params as RpcParams<'comments.list'>;
-        return buildMockCommentList(p.pageId) as RpcResult<M>;
+        return reply<'comments.list'>(buildMockCommentList(p.pageId));
       }
 
       case 'comments.add': {
@@ -7793,7 +7905,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         existing.push(entry);
         mockComments.set(p.pageId, existing);
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return buildMockCommentList(p.pageId) as RpcResult<M>;
+        return reply<'comments.add'>(buildMockCommentList(p.pageId));
       }
 
       case 'comments.resolve': {
@@ -7805,7 +7917,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         }
         target.resolved = p.resolved;
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return buildMockCommentList(p.pageId) as RpcResult<M>;
+        return reply<'comments.resolve'>(buildMockCommentList(p.pageId));
       }
 
       case 'comments.delete': {
@@ -7816,18 +7928,18 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         );
         mockComments.set(p.pageId, filtered);
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return buildMockCommentList(p.pageId) as RpcResult<M>;
+        return reply<'comments.delete'>(buildMockCommentList(p.pageId));
       }
 
       case 'themes.list': {
-        return {
+        return reply<'themes.list'>({
           ...(activeThemePath ? { activeThemePath } : {}),
           pages: mockThemePages.map((tp) => ({
             ...tp,
             issues: [...tp.issues],
             cssVariables: { ...tp.cssVariables },
           })),
-        } as RpcResult<M>;
+        });
       }
 
       case 'themes.apply': {
@@ -7839,16 +7951,12 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           emit({
             type: 'theme.changed',
             cssVars: base,
-            dark: settings.dark,
-            newLook: settings.newLook,
-            accent: settings.accent,
-            outlineStyle: settings.outlineStyle,
-            reduceMotion: settings.reduceMotion,
+            ...lookFields(),
           });
-          return {
+          return reply<'themes.apply'>({
             appliedTokens: 0,
             cssVariables: base,
-          } as RpcResult<M>;
+          });
         }
         const found = mockThemePages.find((tp) => tp.path === requested);
         if (!found) {
@@ -7859,17 +7967,13 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         emit({
           type: 'theme.changed',
           cssVars: merged,
-          dark: settings.dark,
-          newLook: settings.newLook,
-          accent: settings.accent,
-          outlineStyle: settings.outlineStyle,
-          reduceMotion: settings.reduceMotion,
+          ...lookFields(),
         });
-        return {
+        return reply<'themes.apply'>({
           activeThemePath: found.path,
           appliedTokens: found.tokenCount,
           cssVariables: merged,
-        } as RpcResult<M>;
+        });
       }
 
       case 'drawing.list': {
@@ -7887,7 +7991,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             sizeBytes: Math.max(256, scene.elements.length * 412),
           };
         });
-        return { drawings } as RpcResult<M>;
+        return reply<'drawing.list'>({ drawings });
       }
 
       case 'drawing.read': {
@@ -7899,7 +8003,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         if (!scene) {
           throw new Error(`Drawing not found: ${p.path}`);
         }
-        return cloneDrawingScene(scene) as RpcResult<M>;
+        return reply<'drawing.read'>(cloneDrawingScene(scene));
       }
 
       case 'drawing.save': {
@@ -7922,10 +8026,10 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           path: targetPath,
           width: p.width,
           height: p.height,
-          darkBacking: p.darkBacking,
-          elements: p.elements.map((el: DrawingElementDto) => ({
+          darkBacking: p.darkBacking ?? false,
+          elements: p.elements.map((el) => ({
             ...el,
-            points: el.points.map((pt) => ({ ...pt })),
+            points: (el.points ?? []).map((pt) => ({ ...pt })),
           })),
         };
         mockDrawings.set(targetPath, savedScene);
@@ -7939,11 +8043,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           }
         }
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return {
+        return reply<'drawing.save'>({
           path: targetPath,
           sizeBytes: Math.max(512, p.elements.length * 420),
           elementCount: p.elements.length,
-        } as RpcResult<M>;
+        });
       }
 
       case 'drawing.importExcalidraw': {
@@ -7968,14 +8072,14 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           path: targetPath,
         });
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return {
+        return reply<'drawing.importExcalidraw'>({
           path: targetPath,
           elementCount: src.elements.length,
-        } as RpcResult<M>;
+        });
       }
 
       case 'canvas.list': {
-        return {
+        return reply<'canvas.list'>({
           canvases: Array.from(canvases.values()).map((c) => ({
             id: c.id,
             path: c.id.endsWith('.canvas') ? c.id : `${c.id}.canvas`,
@@ -7984,18 +8088,18 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             edgeCount: c.edges.length,
             updatedAt: 'teraz',
           })),
-        } as RpcResult<M>;
+        });
       }
 
       case 'bases.list': {
-        return {
+        return reply<'bases.list'>({
           bases: Array.from(mockBases.entries()).map(([path, yaml]) => ({
             path,
             name: path.replace(/\.base$/i, ''),
             viewCount: (yaml.match(/^\s*-\s*type:/gm) ?? []).length || 1,
             updatedAt: 'teraz',
           })),
-        } as RpcResult<M>;
+        });
       }
 
       case 'bases.evaluate': {
@@ -8003,11 +8107,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const path = p.path?.trim() || (p.yaml ? undefined : 'Projekty.base');
         const yaml = p.yaml ?? (path ? mockBases.get(path) : undefined) ?? 'views:\n  - type: table\n    name: Tabela\n';
         const viewIdx = p.viewIndex ?? (p.viewName?.toLowerCase().includes('tablica') ? 1 : 0);
-        return {
+        return reply<'bases.evaluate'>({
           ...(path ? { path } : {}),
           yaml,
           result: buildMockBaseBlock(path, yaml, viewIdx),
-        } as RpcResult<M>;
+        });
       }
 
       case 'bases.save': {
@@ -8021,18 +8125,18 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           }
           page.properties = nextProps;
           emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-          return { ok: true, path: page.id, message: 'Property updated' } as RpcResult<M>;
+          return reply<'bases.save'>({ ok: true, path: page.id, message: 'Property updated' });
         }
         const target = (p.path?.trim() || 'Nowa.base').endsWith('.base')
           ? p.path!.trim()
           : `${p.path?.trim() || 'Nowa'}.base`;
         mockBases.set(target, p.yaml ?? 'views:\n  - type: table\n    name: Table\n');
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return { ok: true, path: target, message: 'Base saved' } as RpcResult<M>;
+        return reply<'bases.save'>({ ok: true, path: target, message: 'Base saved' });
       }
 
       case 'properties.list': {
-        return { properties: buildMockPropertySummaries() } as RpcResult<M>;
+        return reply<'properties.list'>({ properties: buildMockPropertySummaries() });
       }
 
       case 'properties.manage': {
@@ -8061,21 +8165,21 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           }
           mockPropertyTypes.delete(p.key.toLowerCase());
         }
-        return {
+        return reply<'properties.manage'>({
           ok: true,
           modifiedPages,
           properties: buildMockPropertySummaries(),
-        } as RpcResult<M>;
+        });
       }
 
       case 'bookmarks.list': {
-        return { items: mockBookmarks } as RpcResult<M>;
+        return reply<'bookmarks.list'>({ items: mockBookmarks });
       }
 
       case 'bookmarks.save': {
         const p = params as RpcParams<'bookmarks.save'>;
         mockBookmarks = p.items.map((item) => ({ ...item }));
-        return { items: mockBookmarks } as RpcResult<M>;
+        return reply<'bookmarks.save'>({ items: mockBookmarks });
       }
 
       case 'page.merge': {
@@ -8091,11 +8195,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           pages.delete(src.id);
         }
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return {
+        return reply<'page.merge'>({
           targetPage: { ...dst },
           updatedLinks: 1,
           deletedSource,
-        } as RpcResult<M>;
+        });
       }
 
       case 'page.extract': {
@@ -8122,10 +8226,10 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           : `${src.content.trimEnd()}\n${replacement}\n`;
         src.blocks = recomputeBlockMeta(markdownToBlocks(src.id, src.content));
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return {
+        return reply<'page.extract'>({
           sourcePage: { ...src },
           createdPage: { ...created },
-        } as RpcResult<M>;
+        });
       }
 
       case 'page.createUnique': {
@@ -8148,39 +8252,39 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         };
         pages.set(newId, created);
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return { ...created } as RpcResult<M>;
+        return reply<'page.createUnique'>({ ...created });
       }
 
       case 'page.random': {
         const p = (params ?? {}) as RpcParams<'page.random'>;
         const candidates = Array.from(pages.values()).filter((pg) => pg.id !== p.excludePageId);
         const picked = candidates[0];
-        return (picked ? { pageId: picked.id, title: picked.title } : {}) as RpcResult<M>;
+        return reply<'page.random'>((picked ? { pageId: picked.id, title: picked.title } : {}));
       }
 
       case 'page.linkMention': {
         const p = params as RpcParams<'page.linkMention'>;
-        return { linked: true, sourcePageId: p.sourcePageId } as RpcResult<M>;
+        return reply<'page.linkMention'>({ linked: true, sourcePageId: p.sourcePageId });
       }
 
       case 'page.saveAttachment': {
         const p = params as RpcParams<'page.saveAttachment'>;
         const path = `assets/${p.filename}`;
-        return {
+        return reply<'page.saveAttachment'>({
           path,
           embedMarkdown: `![[${path}]]`,
           sizeBytes: Math.max(1, Math.floor((p.base64Data.length * 3) / 4)),
-        } as RpcResult<M>;
+        });
       }
 
       case 'templates.insert': {
         const p = params as RpcParams<'templates.insert'>;
         const expanded = `# ${p.title ?? 'Untitled'} (2026-12-09)\n\n`;
-        return { expanded, cursorOffset: expanded.length } as RpcResult<M>;
+        return reply<'templates.insert'>({ expanded, cursorOffset: expanded.length });
       }
 
       case 'snippets.list': {
-        return { snippets: Array.from(mockSnippets.values()) } as RpcResult<M>;
+        return reply<'snippets.list'>({ snippets: Array.from(mockSnippets.values()) });
       }
 
       case 'snippets.save': {
@@ -8193,7 +8297,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           css: p.css,
           source: 'brulion',
         });
-        return { snippets: Array.from(mockSnippets.values()) } as RpcResult<M>;
+        return reply<'snippets.save'>({ snippets: Array.from(mockSnippets.values()) });
       }
 
       case 'snippets.toggle': {
@@ -8203,21 +8307,21 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         if (prev) {
           mockSnippets.set(stem, { ...prev, enabled: p.enabled });
         }
-        return { snippets: Array.from(mockSnippets.values()) } as RpcResult<M>;
+        return reply<'snippets.toggle'>({ snippets: Array.from(mockSnippets.values()) });
       }
 
       case 'snippets.delete': {
         const p = params as RpcParams<'snippets.delete'>;
         const stem = p.name.replace(/\.css$/i, '').trim();
         mockSnippets.delete(stem);
-        return { snippets: Array.from(mockSnippets.values()) } as RpcResult<M>;
+        return reply<'snippets.delete'>({ snippets: Array.from(mockSnippets.values()) });
       }
 
       case 'hotkeys.list': {
         const bindings: HotkeyBindingDto[] = Array.from(mockHotkeys.entries()).map(
           ([commandId, keys]) => ({ commandId, keys }),
         );
-        return { bindings } as RpcResult<M>;
+        return reply<'hotkeys.list'>({ bindings });
       }
 
       case 'hotkeys.set': {
@@ -8230,11 +8334,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const bindings: HotkeyBindingDto[] = Array.from(mockHotkeys.entries()).map(
           ([commandId, keys]) => ({ commandId, keys }),
         );
-        return { bindings } as RpcResult<M>;
+        return reply<'hotkeys.set'>({ bindings });
       }
 
       case 'workspaces.list': {
-        return { workspaces: Array.from(mockWorkspaces.values()) } as RpcResult<M>;
+        return reply<'workspaces.list'>({ workspaces: Array.from(mockWorkspaces.values()) });
       }
 
       case 'workspaces.save': {
@@ -8248,30 +8352,41 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             updatedAt: 'teraz',
           });
         }
-        return { workspaces: Array.from(mockWorkspaces.values()) } as RpcResult<M>;
+        return reply<'workspaces.save'>({ workspaces: Array.from(mockWorkspaces.values()) });
       }
 
       case 'graph.saveConfig': {
         const p = params as RpcParams<'graph.saveConfig'>;
-        mockGraphConfig = { ...p.config, colorGroups: [...p.config.colorGroups] };
-        return mockGraphConfig as RpcResult<M>;
+        // Rust reads a left-out key as its zero value (`GraphConfigDto`'s `#[serde(default)]`).
+        mockGraphConfig = {
+          centerStrength: p.config.centerStrength ?? 0,
+          colorGroups: [...(p.config.colorGroups ?? [])],
+          linkDistance: p.config.linkDistance ?? 0,
+          linkStrength: p.config.linkStrength ?? 0,
+          repelStrength: p.config.repelStrength ?? 0,
+          showArrows: p.config.showArrows ?? false,
+          showAttachments: p.config.showAttachments ?? false,
+          showOrphans: p.config.showOrphans ?? false,
+          showTags: p.config.showTags ?? false,
+        };
+        return reply<'graph.saveConfig'>(mockGraphConfig);
       }
 
       case 'format.convert': {
         const p = (params ?? {}) as RpcParams<'format.convert'>;
-        return {
+        return reply<'format.convert'>({
           modifiedPages: 1,
           changes: 2,
           dryRun: Boolean(p.dryRun),
           samplePaths: ['page-nocny2'],
-        } as RpcResult<M>;
+        });
       }
 
       case 'tabs.pin': {
         const p = params as RpcParams<'tabs.pin'>;
         tabs = tabs.map((t) => (t.id === p.tabId ? { ...t, pinned: p.pinned || undefined } : t));
         tabs.sort((a, b) => Number(!a.pinned) - Number(!b.pinned));
-        return { tabs: tabs.map((t) => ({ ...t })), activeTabId } as RpcResult<M>;
+        return reply<'tabs.pin'>({ tabs: tabs.map((t) => ({ ...t })), activeTabId });
       }
 
       case 'backups.restore': {
@@ -8290,7 +8405,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             ...backups,
           ];
         }
-        return {
+        return reply<'backups.restore'>({
           ok: true,
           dryRun: Boolean(p.dryRun),
           restoredFiles: pages.size,
@@ -8300,7 +8415,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           foreignVault: false,
           ...(safetyBackupName ? { safetyBackupName } : {}),
           message: `Restored ${p.backupName}`,
-        } as RpcResult<M>;
+        });
       }
 
       case 'tasks.update': {
@@ -8345,8 +8460,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             next.done = p.status === 'done' || p.status === 'cancelled';
           }
           if (p.priority !== undefined) {
-            if (p.priority === 'none') delete next.priority;
-            else next.priority = p.priority;
+            if (p.priority === 'high' || p.priority === 'medium' || p.priority === 'low') {
+              next.priority = p.priority;
+            } else {
+              delete next.priority;
+            }
           }
           if (p.clockAction === 'start') {
             next.clockRunning = true;
@@ -8361,13 +8479,13 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           throw new Error(`Task not found: ${p.taskId}`);
         }
         emit({ type: 'vault.changed', vaultPath, reason: 'tasks' });
-        return { task: updated, counts: computeTaskCounts() } as RpcResult<M>;
+        return reply<'tasks.update'>({ task: updated, counts: computeTaskCounts() });
       }
 
       case 'tasks.timeSummary': {
         const clocked = tasks.filter((t) => (t.clockedSeconds ?? 0) > 0);
         const totalSeconds = clocked.reduce((acc, t) => acc + (t.clockedSeconds ?? 0), 0);
-        return {
+        return reply<'tasks.timeSummary'>({
           rows: clocked.map((t) => ({
             key: t.id,
             label: t.text,
@@ -8380,11 +8498,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           totalSeconds,
           totalLabel: totalSeconds > 0 ? `${Math.max(1, Math.round(totalSeconds / 60))} min` : '0 min',
           tasks: clocked.length,
-        } as RpcResult<M>;
+        });
       }
 
       case 'tasks.savedQueries': {
-        return { queries: savedTaskQueries.map((q) => ({ ...q })) } as RpcResult<M>;
+        return reply<'tasks.savedQueries'>({ queries: savedTaskQueries.map((q) => ({ ...q })) });
       }
 
       case 'tasks.saveQuery': {
@@ -8407,17 +8525,17 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         savedTaskQueries = exists
           ? savedTaskQueries.map((q) => (q.id === id ? next : q))
           : [...savedTaskQueries, next];
-        return { queries: savedTaskQueries.map((q) => ({ ...q })) } as RpcResult<M>;
+        return reply<'tasks.saveQuery'>({ queries: savedTaskQueries.map((q) => ({ ...q })) });
       }
 
       case 'tasks.deleteQuery': {
         const p = params as RpcParams<'tasks.deleteQuery'>;
         const before = savedTaskQueries.length;
         savedTaskQueries = savedTaskQueries.filter((q) => q.id !== p.id);
-        return {
+        return reply<'tasks.deleteQuery'>({
           deleted: savedTaskQueries.length < before,
           queries: savedTaskQueries.map((q) => ({ ...q })),
-        } as RpcResult<M>;
+        });
       }
 
       case 'habits.create': {
@@ -8447,7 +8565,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           valuesByDate: {},
         };
         habits = [...habits, entry];
-        return { habit: { ...entry, last14Days: [...entry.last14Days] } } as RpcResult<M>;
+        return reply<'habits.create'>({ habit: { ...entry, last14Days: [...entry.last14Days] } });
       }
 
       case 'habits.update': {
@@ -8469,14 +8587,14 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           return next;
         });
         if (!updated) throw new Error(`Habit not found: ${p.habitId}`);
-        return { habit: updated } as RpcResult<M>;
+        return reply<'habits.update'>({ habit: updated });
       }
 
       case 'habits.delete': {
         const p = params as RpcParams<'habits.delete'>;
         const before = habits.length;
         habits = habits.filter((h) => h.id !== p.habitId);
-        return { deleted: habits.length < before, habitId: p.habitId } as RpcResult<M>;
+        return reply<'habits.delete'>({ deleted: habits.length < before, habitId: p.habitId });
       }
 
       case 'habits.log': {
@@ -8536,11 +8654,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           return next;
         });
         if (!updated) throw new Error(`Habit not found: ${p.habitId}`);
-        return { habit: updated } as RpcResult<M>;
+        return reply<'habits.log'>({ habit: updated });
       }
 
       case 'flashcards.stats': {
-        return {
+        return reply<'flashcards.stats'>({
           totalCards: dueFlashcards.length + flashcardsReviewedToday,
           dueCount: dueFlashcards.length,
           newCount: Math.max(0, dueFlashcards.length - 1),
@@ -8567,11 +8685,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           usingCustomWeights: flashcardsSettings.usingCustomWeights,
           loggedReviews: 42 + flashcardsReviewedToday,
           minReviewsForFit: 64,
-        } as RpcResult<M>;
+        });
       }
 
       case 'flashcards.getSettings': {
-        return { ...flashcardsSettings, tags: [...flashcardsSettings.tags], fsrsWeights: [...flashcardsSettings.fsrsWeights] } as RpcResult<M>;
+        return reply<'flashcards.getSettings'>({ ...flashcardsSettings, tags: [...flashcardsSettings.tags], fsrsWeights: [...flashcardsSettings.fsrsWeights] });
       }
 
       case 'flashcards.saveSettings': {
@@ -8607,14 +8725,14 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           ...(p.maxNoteInterval !== undefined ? { maxNoteInterval: Math.min(36525, Math.max(1, Math.round(p.maxNoteInterval))) } : {}),
           ...(p.loadBalance !== undefined ? { loadBalance: p.loadBalance } : {}),
         };
-        return { ...flashcardsSettings, tags: [...flashcardsSettings.tags], fsrsWeights: [...flashcardsSettings.fsrsWeights] } as RpcResult<M>;
+        return reply<'flashcards.saveSettings'>({ ...flashcardsSettings, tags: [...flashcardsSettings.tags], fsrsWeights: [...flashcardsSettings.fsrsWeights] });
       }
 
       case 'flashcards.fitFsrs': {
         const p = params as RpcParams<'flashcards.fitFsrs'>;
         if (p.resetToDefaults) {
           flashcardsSettings = { ...flashcardsSettings, usingCustomWeights: false };
-          return {
+          return reply<'flashcards.fitFsrs'>({
             fitted: false,
             saved: true,
             reset: true,
@@ -8626,9 +8744,9 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             improvementPct: 0,
             weights: [...flashcardsSettings.fsrsWeights],
             summary: 'Restored default FSRS-6 parameters.',
-          } as RpcResult<M>;
+          });
         }
-        return {
+        return reply<'flashcards.fitFsrs'>({
           fitted: false,
           saved: false,
           reset: false,
@@ -8640,13 +8758,13 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           improvementPct: 0,
           weights: [...flashcardsSettings.fsrsWeights],
           summary: `Not enough reviews yet: ${42 + flashcardsReviewedToday} of 64 needed.`,
-        } as RpcResult<M>;
+        });
       }
 
       case 'gym.summary': {
         const p = params as RpcParams<'gym.summary'>;
         if (p.unit) gymUnitState = p.unit;
-        return buildMockGymSummary(gymUnitState) as RpcResult<M>;
+        return reply<'gym.summary'>(buildMockGymSummary(gymUnitState));
       }
 
       case 'gym.logSet': {
@@ -8658,7 +8776,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           weight: p.weight,
           reps: p.reps ?? 8,
           rpe: p.rpe,
-          bodyweight: p.bodyweight,
+          bodyweight: p.bodyweight ?? false,
         }));
         let workout = mockGymWorkouts.find((w) => w.date === todayIso);
         if (!workout) {
@@ -8705,11 +8823,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         workout.totalSets += setsN;
         workout.totalVolume += addedVol;
         emit({ type: 'vault.changed', vaultPath, reason: 'journal' });
-        return {
+        return reply<'gym.logSet'>({
           ok: true,
           pageId: workout.pageId,
           summary: buildMockGymSummary(unit),
-        } as RpcResult<M>;
+        });
       }
 
       case 'gym.startPlan': {
@@ -8732,6 +8850,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             sets: Array.from({ length: ex.targetSets }, () => ({
               weight: ex.suggestedWeight ?? 60,
               reps: ex.targetReps,
+              bodyweight: false,
             })),
             volume: (ex.suggestedWeight ?? 60) * ex.targetSets * ex.targetReps,
             est1rm: ex.suggestedWeight
@@ -8746,11 +8865,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         };
         mockGymWorkouts = [...mockGymWorkouts, workout];
         emit({ type: 'vault.changed', vaultPath, reason: 'journal' });
-        return {
+        return reply<'gym.startPlan'>({
           ok: true,
           pageId: workout.pageId,
           summary: buildMockGymSummary(p.unit ?? gymUnitState),
-        } as RpcResult<M>;
+        });
       }
 
       case 'gym.toggleExercise': {
@@ -8763,11 +8882,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               : e,
           ),
         }));
-        return {
+        return reply<'gym.toggleExercise'>({
           ok: true,
           pageId: p.pageId,
           summary: buildMockGymSummary(gymUnitState),
-        } as RpcResult<M>;
+        });
       }
 
       case 'gym.logWeight': {
@@ -8786,11 +8905,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           pageId: `journal-${todayIso}`,
         };
         mockGymWeighIns = [...mockGymWeighIns.filter((w) => w.date !== todayIso), entry];
-        return {
+        return reply<'gym.logWeight'>({
           ok: true,
           pageId: entry.pageId,
           summary: buildMockGymSummary(p.unit ?? gymUnitState),
-        } as RpcResult<M>;
+        });
       }
 
       case 'qr.encode': {
@@ -8802,12 +8921,12 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           chunks.push(text.slice(i, i + limit));
         }
         const bounded = chunks.slice(0, 20);
-        return {
+        return reply<'qr.encode'>({
           pageId: '__qr_custom__',
-          title: p.title.trim() || 'QR',
+          title: (p.title ?? '').trim() || 'QR',
           truncated: chunks.length > 20,
           parts: bounded.map((chunk, idx) => buildMockQrPart(chunk, idx + 1, bounded.length)),
-        } as RpcResult<M>;
+        });
       }
 
       case 'qr.receive': {
@@ -8824,12 +8943,12 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             existing.updatedAt = new Date().toISOString();
           }
           emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-          return {
+          return reply<'qr.receive'>({
             ok: true,
             pageId: jId,
             path: 'journals/2026-12-07.md',
             title: '2026-12-07',
-          } as RpcResult<M>;
+          });
         }
         const title = (p.title?.trim() || body.split('\n')[0]?.replace(/^#+\s*/, '').trim() || 'QR Note').slice(0, 48);
         const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'qr-note';
@@ -8849,7 +8968,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           updatedAt: new Date().toISOString(),
         });
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return { ok: true, pageId, path, title } as RpcResult<M>;
+        return reply<'qr.receive'>({ ok: true, pageId, path, title });
       }
 
       case 'io.analyzeCsv': {
@@ -8907,7 +9026,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             truncated: dataRows.length > 8,
           };
         });
-        return { files, warnings: [] } as RpcResult<M>;
+        return reply<'io.analyzeCsv'>({ files, warnings: [] });
       }
 
       case 'io.importFiles': {
@@ -8952,7 +9071,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         if (!p.dryRun && (importedPages > 0 || importedAssets > 0)) {
           emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
         }
-        return {
+        return reply<'io.importFiles'>({
           importerId: p.importerId,
           dryRun: Boolean(p.dryRun),
           importedPages,
@@ -8961,7 +9080,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           samplePaths,
           warnings: [],
           targetFolder,
-        } as RpcResult<M>;
+        });
       }
 
       case 'io.exportPage': {
@@ -8996,7 +9115,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               ? `<!doctype html><!-- brulion-sealed BRL1 ${p.passwordHint ?? ''} --><html><body>Locked</body></html>`
               : page.content;
         const b64 = btoa(unescape(encodeURIComponent(rawPayload)));
-        return {
+        return reply<'io.exportPage'>({
           format: fmt,
           fileName: `${page.title}${ext}`,
           mimeType: mime,
@@ -9004,7 +9123,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           contentBase64: b64,
           protected: isProtected,
           warnings: [],
-        } as RpcResult<M>;
+        });
       }
 
       case 'spell.check': {
@@ -9030,19 +9149,19 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             }
           }
         }
-        return {
+        return reply<'spell.check'>({
           enabled: mockSpellEnabled,
           languages: p.languages ?? mockSpellLangs,
           marks,
           dictionaryWords: Array.from(mockSpellDict),
-        } as RpcResult<M>;
+        });
       }
 
       case 'spell.addWord': {
         const p = params as RpcParams<'spell.addWord'>;
         const w = p.word.trim().toLowerCase();
         if (w) mockSpellDict.add(w);
-        return {
+        return reply<'spell.addWord'>({
           enabled: mockSpellEnabled,
           languages: mockSpellLangs,
           dictionaryWords: Array.from(mockSpellDict),
@@ -9052,14 +9171,14 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             { language: 'pl', available: true, dictionaryName: 'pl_PL' },
             { language: 'de', available: true, dictionaryName: 'de_DE' },
           ],
-        } as RpcResult<M>;
+        });
       }
 
       case 'spell.ignoreWord': {
         const p = params as RpcParams<'spell.ignoreWord'>;
         const w = p.word.trim().toLowerCase();
         if (w) mockSpellIgnored.add(w);
-        return {
+        return reply<'spell.ignoreWord'>({
           enabled: mockSpellEnabled,
           languages: mockSpellLangs,
           dictionaryWords: Array.from(mockSpellDict),
@@ -9069,11 +9188,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             { language: 'pl', available: true, dictionaryName: 'pl_PL' },
             { language: 'de', available: true, dictionaryName: 'de_DE' },
           ],
-        } as RpcResult<M>;
+        });
       }
 
       case 'spell.getConfig': {
-        return {
+        return reply<'spell.getConfig'>({
           enabled: mockSpellEnabled,
           languages: mockSpellLangs,
           dictionaryWords: Array.from(mockSpellDict),
@@ -9083,7 +9202,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             { language: 'pl', available: true, dictionaryName: 'pl_PL' },
             { language: 'de', available: true, dictionaryName: 'de_DE' },
           ],
-        } as RpcResult<M>;
+        });
       }
 
       case 'spell.setConfig': {
@@ -9097,7 +9216,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             if (w) mockSpellDict.add(w);
           }
         }
-        return {
+        return reply<'spell.setConfig'>({
           enabled: mockSpellEnabled,
           languages: mockSpellLangs,
           dictionaryWords: Array.from(mockSpellDict),
@@ -9107,11 +9226,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             { language: 'pl', available: true, dictionaryName: 'pl_PL' },
             { language: 'de', available: true, dictionaryName: 'de_DE' },
           ],
-        } as RpcResult<M>;
+        });
       }
 
       case 'writing.presets': {
-        return {
+        return reply<'writing.presets'>({
           presets: [
             { id: 'shorter', instruction: 'Make it shorter: say the same in fewer words.' },
             { id: 'clearer', instruction: 'Make it clearer and easier to read, without changing what it says.' },
@@ -9123,7 +9242,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           ],
           maxText: 20000,
           maxContext: 1500,
-        } as RpcResult<M>;
+        });
       }
 
       case 'writing.diff': {
@@ -9135,7 +9254,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           if (p.before) changes.push({ kind: 'removed', text: p.before });
           if (p.after) changes.push({ kind: 'added', text: p.after });
         }
-        return { changes } as RpcResult<M>;
+        return reply<'writing.diff'>({ changes });
       }
 
       case 'editor.blockRefs': {
@@ -9167,7 +9286,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             });
           });
         }
-        return { items: items.slice(0, limit) } as RpcResult<M>;
+        return reply<'editor.blockRefs'>({ items: items.slice(0, limit) });
       }
 
       case 'editor.headings': {
@@ -9200,7 +9319,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             });
           }
         }
-        return { items: items.slice(0, 40) } as RpcResult<M>;
+        return reply<'editor.headings'>({ items: items.slice(0, 40) });
       }
 
       case 'editor.inputRule': {
@@ -9221,16 +9340,16 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         if (!inCode) {
           for (const [pat, rep] of pairs) {
             if (before.endsWith(pat)) {
-              return {
+              return reply<'editor.inputRule'>({
                 matched: true,
                 from: before.length - pat.length,
                 to: before.length,
                 replace: rep,
-              } as RpcResult<M>;
+              });
             }
           }
         }
-        return { matched: false, from: 0, to: 0, replace: '' } as RpcResult<M>;
+        return reply<'editor.inputRule'>({ matched: false, from: 0, to: 0, replace: '' });
       }
 
       case 'table.mutate': {
@@ -9257,7 +9376,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const span = tables[p.tableIndex];
         if (!span) {
           const richBlocks = computeMockRichBlocks(page, pages, settings.dark);
-          return { page, richBlocks } as RpcResult<M>;
+          return reply<'table.mutate'>({ page, richBlocks });
         }
         const parseRow = (line: string) =>
           line
@@ -9310,7 +9429,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             if (c !== undefined) r.splice(op.to, 0, c);
           });
         } else if (op.type === 'setAlignment') {
-          aligns[op.col] = op.align;
+          aligns[op.col] = op.align === 'center' || op.align === 'right' ? op.align : 'left';
         } else if (op.type === 'sortByColumn') {
           rows.sort((a, b) => {
             const va = (a[op.col] ?? '').trim();
@@ -9339,7 +9458,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         pages.set(page.id, updatedPage);
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
         const richBlocks = computeMockRichBlocks(updatedPage, pages, settings.dark);
-        return { page: updatedPage, richBlocks } as RpcResult<M>;
+        return reply<'table.mutate'>({ page: updatedPage, richBlocks });
       }
 
       case 'table.exportCsv': {
@@ -9348,7 +9467,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const rich = computeMockRichBlocks(page, pages, settings.dark);
         const tbl = rich.tables[p.tableIndex];
         const sep = p.separator || ',';
-        if (!tbl) return { csv: '', rows: 0, cols: 0 } as RpcResult<M>;
+        if (!tbl) return reply<'table.exportCsv'>({ csv: '', rows: 0, cols: 0 });
         const esc = (v: string) =>
           v.includes(sep) || v.includes('"') || v.includes('\n')
             ? `"${v.replace(/"/g, '""')}"`
@@ -9357,11 +9476,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           tbl.headers.map(esc).join(sep),
           ...tbl.evaluatedCells.map((r) => r.map((c) => esc(c.value)).join(sep)),
         ];
-        return {
+        return reply<'table.exportCsv'>({
           csv: `${outLines.join('\r\n')}\r\n`,
           rows: tbl.rows.length,
           cols: tbl.headers.length,
-        } as RpcResult<M>;
+        });
       }
 
       case 'journal.dayContext': {
@@ -9426,7 +9545,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             pageTitle: 'Nocny 2 — założenia',
           },
         ];
-        return { date, yearAgo, dayPlan, dayTasks, missedReminders } as RpcResult<M>;
+        return reply<'journal.dayContext'>({ date, yearAgo, dayPlan, dayTasks, missedReminders });
       }
 
       case 'pages.listMeta': {
@@ -9462,7 +9581,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               openTasks: pg.blocks.filter((b) => b.isTask && !b.done).length,
             };
           });
-        return { pages: list } as RpcResult<M>;
+        return reply<'pages.listMeta'>({ pages: list });
       }
 
       case 'pages.bulkAction': {
@@ -9490,7 +9609,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           }
         }
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return { affected, message: `Updated ${affected} pages` } as RpcResult<M>;
+        return reply<'pages.bulkAction'>({ affected, message: `Updated ${affected} pages` });
       }
 
       case 'tags.rename': {
@@ -9527,7 +9646,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             .map((pg) => pg.id),
         }));
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return { updatedPages, replacements, tags: tagsOut } as RpcResult<M>;
+        return reply<'tags.rename'>({ updatedPages, replacements, tags: tagsOut });
       }
 
       case 'tags.blocks': {
@@ -9559,11 +9678,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             }
           });
         }
-        return { items: items.slice(0, p.limit ?? 50) } as RpcResult<M>;
+        return reply<'tags.blocks'>({ items: items.slice(0, p.limit ?? 50) });
       }
 
       case 'search.savedList': {
-        return { items: [...mockSavedSearches] } as RpcResult<M>;
+        return reply<'search.savedList'>({ items: [...mockSavedSearches] });
       }
 
       case 'search.save': {
@@ -9577,17 +9696,17 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           createdAt: '2026-12-09',
         };
         mockSavedSearches = [entry, ...mockSavedSearches.filter((s) => s.id !== id)];
-        return { items: [...mockSavedSearches] } as RpcResult<M>;
+        return reply<'search.save'>({ items: [...mockSavedSearches] });
       }
 
       case 'search.delete': {
         const p = params as RpcParams<'search.delete'>;
         mockSavedSearches = mockSavedSearches.filter((s) => s.id !== p.id);
-        return { items: [...mockSavedSearches] } as RpcResult<M>;
+        return reply<'search.delete'>({ items: [...mockSavedSearches] });
       }
 
       case 'vault.getConfig': {
-        return { ...mockVaultConfig, warnings: [...mockVaultConfig.warnings] } as RpcResult<M>;
+        return reply<'vault.getConfig'>({ ...mockVaultConfig, warnings: [...mockVaultConfig.warnings] });
       }
 
       case 'vault.setConfig': {
@@ -9627,11 +9746,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         next.monthlyPreview = mFolder ? `${mFolder}/2026-12.md` : '2026-12.md';
         next.warnings = warnings;
         mockVaultConfig = next;
-        return { ...mockVaultConfig, warnings: [...mockVaultConfig.warnings] } as RpcResult<M>;
+        return reply<'vault.setConfig'>({ ...mockVaultConfig, warnings: [...mockVaultConfig.warnings] });
       }
 
       case 'layout.get': {
-        return {
+        return reply<'layout.get'>({
           ...mockLayout,
           sidebarSections: mockLayout.sidebarSections.map((s) => ({ ...s })),
           railItems: mockLayout.railItems.map((r) => ({ ...r })),
@@ -9639,7 +9758,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           moreHidden: [...mockLayout.moreHidden],
           warnings: [...mockLayout.warnings],
           availableMoreIds: [...mockLayout.availableMoreIds],
-        } as RpcResult<M>;
+        });
       }
 
       case 'layout.set': {
@@ -9648,7 +9767,13 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           ...mockLayout,
           ...(p.sidebarHidden !== undefined ? { sidebarHidden: p.sidebarHidden } : {}),
           ...(p.sidebarSections !== undefined
-            ? { sidebarSections: p.sidebarSections.map((s) => ({ ...s })) }
+            ? {
+                sidebarSections: p.sidebarSections.map((s) => ({
+                  id: s.id,
+                  visible: s.visible,
+                  separatorAfter: Boolean(s.separatorAfter),
+                })),
+              }
             : {}),
           ...(p.railItems !== undefined
             ? {
@@ -9671,7 +9796,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         };
         next.dslText = p.dslText !== undefined ? p.dslText : buildMockLayoutDsl(next);
         mockLayout = next;
-        return {
+        return reply<'layout.set'>({
           ...mockLayout,
           sidebarSections: mockLayout.sidebarSections.map((s) => ({ ...s })),
           railItems: mockLayout.railItems.map((r) => ({ ...r })),
@@ -9679,12 +9804,12 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           moreHidden: [...mockLayout.moreHidden],
           warnings: [...mockLayout.warnings],
           availableMoreIds: [...mockLayout.availableMoreIds],
-        } as RpcResult<M>;
+        });
       }
 
       case 'layout.reset': {
         mockLayout = createDefaultMockLayout();
-        return {
+        return reply<'layout.reset'>({
           ...mockLayout,
           sidebarSections: mockLayout.sidebarSections.map((s) => ({ ...s })),
           railItems: mockLayout.railItems.map((r) => ({ ...r })),
@@ -9692,7 +9817,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           moreHidden: [...mockLayout.moreHidden],
           warnings: [...mockLayout.warnings],
           availableMoreIds: [...mockLayout.availableMoreIds],
-        } as RpcResult<M>;
+        });
       }
 
       case 'extensions.getSource': {
@@ -9703,7 +9828,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         }
         const defaultSource = `-- Built-in Luau extension: ${ext.name}\nreturn {\n  id = "${ext.id}",\n  name = "${ext.name}",\n}\n`;
         const override = mockExtSources.get(ext.id);
-        return {
+        return reply<'extensions.getSource'>({
           id: ext.id,
           name: ext.name,
           builtIn: ext.builtIn,
@@ -9711,7 +9836,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           source: override ?? defaultSource,
           defaultSource,
           filePath: ext.builtIn ? `.brulion/extensions/${ext.id}.luau` : undefined,
-        } as RpcResult<M>;
+        });
       }
 
       case 'extensions.saveSource': {
@@ -9725,7 +9850,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         }
         const defaultSource = `-- Built-in Luau extension: ${ext.name}\nreturn {\n  id = "${ext.id}",\n  name = "${ext.name}",\n}\n`;
         mockExtSources.set(ext.id, p.source);
-        return {
+        return reply<'extensions.saveSource'>({
           id: ext.id,
           name: ext.name,
           builtIn: ext.builtIn,
@@ -9733,7 +9858,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           source: p.source,
           defaultSource,
           filePath: ext.builtIn ? `.brulion/extensions/${ext.id}.luau` : undefined,
-        } as RpcResult<M>;
+        });
       }
 
       case 'extensions.restoreBuiltIn': {
@@ -9744,7 +9869,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         }
         mockExtSources.delete(ext.id);
         const defaultSource = `-- Built-in Luau extension: ${ext.name}\nreturn {\n  id = "${ext.id}",\n  name = "${ext.name}",\n}\n`;
-        return {
+        return reply<'extensions.restoreBuiltIn'>({
           id: ext.id,
           name: ext.name,
           builtIn: true,
@@ -9752,16 +9877,16 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           source: defaultSource,
           defaultSource,
           filePath: `.brulion/extensions/${ext.id}.luau`,
-        } as RpcResult<M>;
+        });
       }
 
       case 'hotkeys.resetAll': {
         mockHotkeys.clear();
-        return { bindings: [] } as RpcResult<M>;
+        return reply<'hotkeys.resetAll'>({ bindings: [] });
       }
 
       case 'media.modelsStatus': {
-        return {
+        return reply<'media.modelsStatus'>({
           semanticModels: [
             {
               id: 'bge-small-en-v1.5-q4',
@@ -9833,7 +9958,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           semanticIndexedCount: mockSemanticIndexed,
           totalNotes: pages.size,
           message: '',
-        } as RpcResult<M>;
+        });
       }
 
       case 'media.modelAction': {
@@ -9867,7 +9992,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           msg = 'Scanned 2 attachments for OCR';
         }
         const status = (await call('media.modelsStatus', {})) as RpcResult<'media.modelsStatus'>;
-        return { ...status, message: msg } as RpcResult<M>;
+        return reply<'media.modelAction'>({ ...status, message: msg });
       }
 
       case 'widgets.snapshot': {
@@ -9901,10 +10026,10 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           version: 1,
           built,
           today,
-          weekStart: p.weekStartsOn ?? 1,
+          weekStart: 1,
           locale: settings.language,
           locked,
-          reminders: p.remindersOn ?? true,
+          reminders: settings.remindersEnabled,
           vault: locked
             ? null
             : { id: 'mock-vault', name: vaultName, root: vaultPath },
@@ -9925,15 +10050,18 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           },
           capture: { days: [] },
         };
-        return {
+        return reply<'widgets.snapshot'>({
           snapshotJson: JSON.stringify(snapshot),
           version: 1,
-          built,
+          builtAt: built,
           locked,
           taskCount: openTasks.length,
-          dayCount: 0,
-          noteCount: locked ? 0 : Math.min(pages.size, 8),
-        } as RpcResult<M>;
+          overdueCount: 0,
+          todayCount: openTasks.length,
+          calendarDayCount: 0,
+          favoritesCount: snapshot.notes.favorites.length,
+          recentCount: snapshot.notes.recent.length,
+        });
       }
 
       case 'widgets.applyInbox': {
@@ -9954,20 +10082,21 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           added += 1;
         }
         const doneToggled = (p.doneKeys ?? []).filter((k) => k.trim().length > 0).length;
-        return {
-          added,
+        return reply<'widgets.applyInbox'>({
+          applied: added,
           doneToggled,
           failed: 0,
           message:
             added > 0 || doneToggled > 0
               ? `Applied ${added + doneToggled} widget items`
               : '',
-          errors: [],
-        } as RpcResult<M>;
+          modifiedPaths: [],
+          failedIds: [],
+        });
       }
 
       case 'macros.list': {
-        return { macros: mockUserMacros.map((m) => ({ ...m })) } as RpcResult<M>;
+        return reply<'macros.list'>({ macros: mockUserMacros.map((m) => ({ ...m })) });
       }
 
       case 'macros.save': {
@@ -9995,10 +10124,10 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         } else {
           mockUserMacros.unshift(entry);
         }
-        return {
+        return reply<'macros.save'>({
           macro: { ...entry },
           macros: mockUserMacros.map((m) => ({ ...m })),
-        } as RpcResult<M>;
+        });
       }
 
       case 'macros.delete': {
@@ -10006,11 +10135,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const idx = mockUserMacros.findIndex((m) => !m.builtIn && (m.id === p.id || m.trigger === p.id));
         const deleted = idx >= 0;
         if (deleted) mockUserMacros.splice(idx, 1);
-        return {
+        return reply<'macros.delete'>({
           deleted,
           id: p.id,
           macros: mockUserMacros.map((m) => ({ ...m })),
-        } as RpcResult<M>;
+        });
       }
 
       case 'macros.expand': {
@@ -10025,7 +10154,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           const [extId = '', macroName = ''] = (target ?? '').split('/');
           const ext = extensions.find((e) => e.id === extId || e.id === `ext-${extId}` || e.name.toLowerCase() === extId.toLowerCase());
           if (!ext) {
-            return {
+            return reply<'macros.expand'>({
               ok: false,
               expanded: raw,
               state: 'unknown',
@@ -10033,10 +10162,10 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               extensionTitle: extId,
               builtIn: false,
               message: `No extension '${extId}' installed`,
-            } as RpcResult<M>;
+            });
           }
           if (!ext.enabled) {
-            return {
+            return reply<'macros.expand'>({
               ok: false,
               expanded: raw,
               state: 'off',
@@ -10044,17 +10173,17 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               extensionTitle: ext.name,
               builtIn: ext.builtIn,
               message: `Extension '${ext.name}' is off`,
-            } as RpcResult<M>;
+            });
           }
           const args = argParts.join(' ');
-          return {
+          return reply<'macros.expand'>({
             ok: true,
             expanded: args ? `${extId}/${macroName}: ${args}` : `${extId}/${macroName} (${todayIso})`,
             state: 'ok',
             extensionId: ext.id,
             extensionTitle: ext.name,
             builtIn: ext.builtIn,
-          } as RpcResult<M>;
+          });
         }
         const [head = '', ...restParts] = inner.split(/\s+/);
         const argsStr = restParts.join(' ');
@@ -10062,13 +10191,13 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           (m) => m.trigger === head.toLowerCase() || m.name.toLowerCase() === head.toLowerCase(),
         );
         if (!found) {
-          return {
+          return reply<'macros.expand'>({
             ok: false,
             expanded: raw,
             state: 'unknown',
             builtIn: false,
             message: `Unknown macro '${head}'`,
-          } as RpcResult<M>;
+          });
         }
         const expanded = found.body
           .replaceAll('{{date}}', todayIso)
@@ -10077,12 +10206,12 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           .replaceAll('{{args}}', argsStr)
           .replaceAll('{{arg1}}', restParts[0] ?? '')
           .replaceAll('{{selection}}', p.selection ?? '');
-        return {
+        return reply<'macros.expand'>({
           ok: true,
           expanded,
           state: 'ok',
           builtIn: found.builtIn,
-        } as RpcResult<M>;
+        });
       }
 
       case 'extensions.approvalReview': {
@@ -10097,7 +10226,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           newLine: idx + 1,
           text,
         }));
-        return {
+        return reply<'extensions.approvalReview'>({
           id: p.id,
           path: p.path ?? `.brulion/extensions/${p.id}.luau`,
           title: ext?.name ?? p.id,
@@ -10110,7 +10239,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           newPermissions: prev ? [] : ['read'],
           diffLines,
           approved: prev?.hash === hash || Boolean(ext?.builtIn && !mockExtSources.has(p.id)),
-        } as RpcResult<M>;
+        });
       }
 
       case 'extensions.approveVersion': {
@@ -10119,25 +10248,25 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const src = mockExtSources.get(p.id) ?? `-- ${ext?.name ?? p.id}\npermissions: [read]\nreturn {}\n`;
         const liveHash = mockHash(src);
         if (p.expectedHash && p.expectedHash !== liveHash) {
-          return {
+          return reply<'extensions.approveVersion'>({
             outcome: 'changed',
             hash: liveHash,
             state: 'approval',
             message: 'Code changed while reading.',
-          } as RpcResult<M>;
+          });
         }
         mockExtApprovals.set(p.id, { hash: liveHash, source: src });
-        return {
+        return reply<'extensions.approveVersion'>({
           outcome: 'ok',
           hash: liveHash,
           state: 'running',
           message: `Approved ${ext?.name ?? p.id}`,
-        } as RpcResult<M>;
+        });
       }
 
       case 'extensions.getSettings': {
         const p = params as RpcParams<'extensions.getSettings'>;
-        return mockSettingRowsFor(p.extensionId) as RpcResult<M>;
+        return reply<'extensions.getSettings'>(mockSettingRowsFor(p.extensionId));
       }
 
       case 'extensions.setSetting': {
@@ -10145,14 +10274,14 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const cid = p.extensionId === 'ext-gym' ? 'silownia' : p.extensionId === 'ext-habits' ? 'nawyki' : p.extensionId === 'ext-flashcards' ? 'fiszki' : p.extensionId;
         const prev = mockExtSettings.get(cid) ?? {};
         mockExtSettings.set(cid, { ...prev, [p.key]: p.value });
-        return mockSettingRowsFor(cid) as RpcResult<M>;
+        return reply<'extensions.setSetting'>(mockSettingRowsFor(cid));
       }
 
       case 'extensions.resetSettings': {
         const p = params as RpcParams<'extensions.resetSettings'>;
         const cid = p.extensionId === 'ext-gym' ? 'silownia' : p.extensionId === 'ext-habits' ? 'nawyki' : p.extensionId === 'ext-flashcards' ? 'fiszki' : p.extensionId;
         mockExtSettings.delete(cid);
-        return mockSettingRowsFor(cid) as RpcResult<M>;
+        return reply<'extensions.resetSettings'>(mockSettingRowsFor(cid));
       }
 
       case 'extensions.contributions': {
@@ -10166,14 +10295,14 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           { extension: 'asystent', extensionTitle: 'Assistant', id: 'summarize-page', slot: 'pageMenu' as const, label: 'Summarize page', icon: 'sparkles', title: 'Assistant' },
         ];
         const items = p.slot ? all.filter((i) => i.slot === p.slot) : all;
-        return { revision: mockQuestionSerial, items } as RpcResult<M>;
+        return reply<'extensions.contributions'>({ revision: mockQuestionSerial, items });
       }
 
       case 'extensions.activateContribution': {
         const p = params as RpcParams<'extensions.activateContribution'>;
         mockQuestionSerial += 1;
         if (p.id === 'quick-log-set') {
-          return {
+          return reply<'extensions.activateContribution'>({
             ok: true,
             message: 'Opened workout set form',
             question: {
@@ -10191,10 +10320,10 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
                 { key: 'reps', kind: 'number', label: 'Reps', placeholder: '', unit: '×', textValue: '', numberValue: 8, step: 1, min: 1, max: 100 },
               ],
             },
-          } as RpcResult<M>;
+          });
         }
         if (p.id === 'quick-checkin') {
-          return {
+          return reply<'extensions.activateContribution'>({
             ok: true,
             message: 'Choose habit',
             question: {
@@ -10208,10 +10337,10 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               options: ['Water / Hydration', 'Reading 20 min', 'Walk 8000 steps'],
               fields: [],
             },
-          } as RpcResult<M>;
+          });
         }
         if (p.id === 'make-flashcard') {
-          return {
+          return reply<'extensions.activateContribution'>({
             ok: true,
             message: 'Ask flashcard prompt',
             question: {
@@ -10225,28 +10354,28 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               options: [],
               fields: [],
             },
-          } as RpcResult<M>;
+          });
         }
         if (p.id === 'insert-cloze') {
-          return { ok: true, message: 'Inserted cloze', insertText: '==cloze==' } as RpcResult<M>;
+          return reply<'extensions.activateContribution'>({ ok: true, message: 'Inserted cloze', insertText: '==cloze==' });
         }
         if (p.id === 'insert-workout-set') {
-          return { ok: true, message: 'Inserted set', insertText: '60 kg × 8' } as RpcResult<M>;
+          return reply<'extensions.activateContribution'>({ ok: true, message: 'Inserted set', insertText: '60 kg × 8' });
         }
-        return { ok: true, message: `Activated ${p.extension}/${p.id}` } as RpcResult<M>;
+        return reply<'extensions.activateContribution'>({ ok: true, message: `Activated ${p.extension}/${p.id}` });
       }
 
       case 'extensions.answerQuestion': {
         const p = params as RpcParams<'extensions.answerQuestion'>;
-        return {
+        return reply<'extensions.answerQuestion'>({
           ok: true,
           message: p.cancelled ? 'Cancelled' : p.choice ? `Selected ${p.choice}` : p.text ? `Saved: ${p.text}` : 'Submitted',
-        } as RpcResult<M>;
+        });
       }
 
       case 'extensions.sandboxRenderView': {
         const p = params as RpcParams<'extensions.sandboxRenderView'>;
-        return {
+        return reply<'extensions.sandboxRenderView'>({
           ok: true,
           extensionId: p.extensionId,
           viewId: p.viewId ?? 'main',
@@ -10263,7 +10392,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           },
           logs: [`sandbox render ${p.extensionId}`],
           durationMs: 1,
-        } as RpcResult<M>;
+        });
       }
 
       case 'extensions.sandboxEvalConsole': {
@@ -10274,13 +10403,13 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           : code.includes('brulion.today()')
             ? new Date().toISOString().slice(0, 10)
             : code;
-        return {
+        return reply<'extensions.sandboxEvalConsole'>({
           ok: true,
           output: out,
           logs: code.includes('print(') ? [out] : [],
           durationMs: 1,
           mutatedPaths: [],
-        } as RpcResult<M>;
+        });
       }
 
       default: {

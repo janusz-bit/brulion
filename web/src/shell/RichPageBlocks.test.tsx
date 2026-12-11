@@ -30,6 +30,7 @@ const FULL_RICH_BLOCKS: PageRichBlocksResult = {
       index: 0,
       startLine: 10,
       headers: ['Item', 'Cost'],
+      alignments: ['left', 'right'],
       rows: [
         ['Hosting', '100'],
         ['Domain', '250'],

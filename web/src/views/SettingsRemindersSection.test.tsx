@@ -5,6 +5,7 @@ import {
   type AppSettingsSnapshot,
   type RemindersStatusDto,
 } from '@/rpc';
+import { mockAppSettings } from '@/rpc/transports/mock';
 import { useAppStore } from '@/store/appStore';
 
 const bridgeMocks = vi.hoisted(() => ({
@@ -37,7 +38,7 @@ vi.mock('@/rpc', async (importOriginal) => {
 
 import { SettingsRemindersSection } from './SettingsRemindersSection';
 
-const DEFAULT_SETTINGS: AppSettingsSnapshot = {
+const DEFAULT_SETTINGS: AppSettingsSnapshot = mockAppSettings({
   language: 'en',
   dark: true,
   newLook: true,
@@ -52,7 +53,7 @@ const DEFAULT_SETTINGS: AppSettingsSnapshot = {
   backgroundCheckMinutes: 30,
   reminderSound: { mode: 'default', uri: '', title: '' },
   alarmSound: { mode: 'default', uri: '', title: '' },
-};
+});
 
 const ALL_ANDROID_PERMS: AndroidPermissionsState = {
   allFiles: true,

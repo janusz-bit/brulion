@@ -9,8 +9,8 @@ Read before changing code:
 
 * `docs/SYNTAX.md` — the Markdown dialect (single source of truth for parsing/rendering).
 * `docs/TAURI.md` — the Tauri v2 desktop and Android shell (`src-tauri/`), native commands, the
-  `brulion-android` Kotlin plugin, and the 65-method typed JSON-RPC & `ShellEvent` contract served
-  by `brulion-app-shell`.
+  `brulion-android` Kotlin plugin, and the 215-method typed JSON-RPC & `ShellEvent` contract served
+  by `brulion-app-shell` (its TypeScript generated from the Rust types).
 * `docs/WASM.md` — the standalone browser WebAssembly shell (`src-wasm/`, `brulion-wasm`),
   `window.__BRULION_WASM__`, and IndexedDB snapshot persistence.
 * `docs/ARCHITECTURE.md` — layers, modules, platform strategy.
@@ -49,7 +49,7 @@ Read before changing code:
   * `rust/crates/brulion-*` — UI-free core crates (Markdown, dates, calc, vault, index, search,
     sync, reminders, encryption, drawing, canvas, Luau extensions, import/export, publishing,
     Web Clipper, MCP/ACP), application-layer crates (`brulion-app-*`), `brulion-app-shell` (the
-    shared 65-method typed JSON-RPC & `ShellEvent` engine), and `brulion-cli` (standalone CLI
+    shared 215-method typed JSON-RPC & `ShellEvent` engine), and `brulion-cli` (standalone CLI
     binary `brulion-cli-rs`, installed as `brulion-cli` in Nix and releases).
   * `rust/crates/atrament-*` — superseded GPU UI crates kept in their separate `rust/atrament`
     workspace as a record (`docs/DECISIONS.md`).
@@ -123,6 +123,10 @@ Read before changing code:
   * `cargo deny check licenses bans sources`
   * `python3 scripts/rust-bridge-check.py .` (verifies `#![forbid(unsafe_code)]` and
     `[lints] workspace = true` on all `rust/crates/brulion-*` crates)
+* **RPC contract types**: `(cd rust && cargo run -q -p brulion-rpc-tsgen)` regenerates
+  `web/src/rpc/protocol.generated.ts` from `brulion-app-shell`'s Rust types after any change to an
+  RPC payload, `ShellEvent` or the method table (`src/methods.rs`); never edit the file by hand.
+  CI fails when it is stale (docs/TAURI.md, "The RPC contract").
 * **Web frontend (`web/`)**:
   * `npm --prefix web ci`
   * `npm --prefix web run check` (`tsc --noEmit` + `oxlint --deny-warnings src` + `vitest run`)
@@ -190,7 +194,8 @@ a full x86_64 workstation) run compilations and test suites.
   (R13). Text is UTF-8 and positions are byte offsets.
 * **Web / React / TypeScript (`web/`)**: Keep `web/` a thin UI layer following `DESIGN.md`
   ("Nocny 2" tokens `--brulion-*`). Put domain/vault/parser/sync logic in Rust (`rust/crates/`) and
-  expose it via `brulion-app-shell` and `web/src/rpc/protocol.ts`. Keep `npm --prefix web run check`
+  expose it via `brulion-app-shell` (the generated `web/src/rpc/protocol.generated.ts`, re-exported
+  by `web/src/rpc/protocol.ts`). Keep `npm --prefix web run check`
   warning-free.
 * **Tests**: Unit and integration tests in Rust (`cargo test`), React/RPC tests in `web/` (Vitest),
   and Playwright E2E in `tests/web/`. Include Polish text with diacritics (`ąćęłńóśźż`), edge

@@ -3682,6 +3682,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             mode: targetMode,
             state: 'working',
             updatedAgo: timestamp,
+            updatedAtMs: Date.now(),
             unread: false,
             changedFilesCount: 0,
             messages: [userMessage],
@@ -6568,7 +6569,17 @@ export const useAppStore = create<AppState>((set, get) => ({
     } else {
       result = base.charAt(0).toUpperCase() + base.slice(1);
     }
-    const diff = await get().computeWritingDiff(base, result);
+    // `writing.diff` writes `kind` as a string (Rust's `WritingDiffChangeDto`); the native AI
+    // result's chunks name exactly three kinds.
+    const diff = (await get().computeWritingDiff(base, result)).map((change) => ({
+      kind:
+        change.kind === 'added'
+          ? ('added' as const)
+          : change.kind === 'removed'
+            ? ('removed' as const)
+            : ('same' as const),
+      text: change.text,
+    }));
     return { ok: true, configured: true, result, diff, model: aiConfig.model || 'local' };
   },
 

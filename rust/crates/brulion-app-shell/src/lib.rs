@@ -34,6 +34,7 @@ mod extensions_m9b;
 mod gym;
 pub mod io_bridge;
 mod lifecycle;
+mod methods;
 mod obsidian_features;
 pub mod paper_pdf;
 mod planning;

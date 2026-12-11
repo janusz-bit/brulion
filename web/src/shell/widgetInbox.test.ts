@@ -1,0 +1,53 @@
+import { describe, expect, it } from 'vitest';
+import { translate, type TranslationKey } from '@/i18n';
+import type { WidgetsApplyInboxResult } from '@/rpc/protocol';
+import { widgetInboxSavedCount, widgetInboxSummaryItems } from './widgetInbox';
+
+const t = (key: TranslationKey, params?: Record<string, string | number>) =>
+  translate('en', key, params);
+
+// The JSON Rust's `widgets.applyInbox` writes (`WidgetsApplyInboxResult`): the frontend used to
+// read `added` and `errors`, which Rust never sends — the count came out NaN and a failed entry
+// threw (`errors.map` of undefined).
+const result = (over: Partial<WidgetsApplyInboxResult>): WidgetsApplyInboxResult => ({
+  applied: 0,
+  failed: 0,
+  doneToggled: 0,
+  message: '',
+  modifiedPaths: [],
+  failedIds: [],
+  ...over,
+});
+
+describe('widget inbox summary', () => {
+  it('counts saved captures and tasks checked off', () => {
+    expect(widgetInboxSavedCount(result({ applied: 2, doneToggled: 1 }))).toBe(3);
+    expect(widgetInboxSavedCount(result({}))).toBe(0);
+  });
+
+  it('lists what was saved and what failed', () => {
+    const items = widgetInboxSummaryItems(
+      result({ applied: 2, failed: 1, failedIds: ['w-3'], message: 'Added 2 items.' }),
+      t,
+    );
+    expect(items).toEqual([
+      { id: 'ok-summary', kind: 'task', text: 'Saved from outside the app: 2', ok: true },
+      {
+        id: 'failed-summary',
+        kind: 'automation',
+        text: 'Not saved: 1',
+        ok: false,
+        error: 'w-3',
+      },
+    ]);
+  });
+
+  it("names the failed entry with Rust's message when nothing was saved", () => {
+    const items = widgetInboxSummaryItems(
+      result({ failed: 1, failedIds: ['w-1'], message: 'Nie zapisano: „Zadzwonić do Łucji”' }),
+      t,
+    );
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ ok: false, error: 'Nie zapisano: „Zadzwonić do Łucji”' });
+  });
+});

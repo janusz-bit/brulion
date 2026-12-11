@@ -11,6 +11,7 @@ on:
       - rust/**
       - scripts/rust-setup.sh
       - scripts/rust-bridge-check.py
+      - web/src/rpc/protocol.generated.ts
       - .github/workflows/rust.yml
   workflow_dispatch:
 
@@ -90,6 +91,17 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 30
         run: cargo test --workspace --no-fail-fast
+
+      # The frontend's RPC types are generated from brulion-app-shell's Rust types (docs/TAURI.md,
+      # "The RPC contract"): regenerating must leave the committed file as it is.
+      - name: RPC TypeScript types up to date
+        if: ${{ !cancelled() }}
+        run: |
+          cargo run -q -p brulion-rpc-tsgen
+          git diff --exit-code -- ../web/src/rpc/protocol.generated.ts || {
+            echo "::error file=web/src/rpc/protocol.generated.ts::stale; regenerate with (cd rust && cargo run -q -p brulion-rpc-tsgen)"
+            exit 1
+          }
 
       - name: cargo-deny (licenses, bans, sources), workspace rules
         if: ${{ !cancelled() }}

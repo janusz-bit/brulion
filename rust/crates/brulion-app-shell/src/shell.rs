@@ -61,6 +61,7 @@ use crate::lifecycle::{
     restore_from_trash, save_template_from_page, scan_vault_cleanup, trash_cleanup_paths,
     vault_device_state_dir,
 };
+use crate::methods::{RpcMethod, rpc_method};
 use crate::obsidian_features::{
     build_enhanced_graph_data, convert_vault_format, create_unique_note_path, delete_snippet,
     evaluate_base_request, expand_template_for_insert, extract_selection_in_vault,
@@ -1210,140 +1211,161 @@ impl AppShell {
     /// Dispatch a JSON-RPC request given a pre-parsed `serde_json::Value` payload.
     pub fn handle_rpc(&mut self, method: &str, params: JsonValue) -> Result<JsonValue, RpcError> {
         match method {
-            "app.bootstrap" => to_json(self.bootstrap()),
+            "app.bootstrap" => reply::<rpc_method::AppBootstrap>(method, self.bootstrap()),
             "theme.getCssVariables" => {
-                let p: ThemeGetCssVariablesParams = parse_optional_params(params)?;
-                to_json(build_theme_response(
-                    &self.settings,
-                    Some(&p),
-                    self.active_theme_layer.as_ref(),
-                ))
+                let p: ThemeGetCssVariablesParams =
+                    parse_optional_params::<rpc_method::ThemeGetCssVariables>(method, params)?;
+                reply::<rpc_method::ThemeGetCssVariables>(
+                    method,
+                    build_theme_response(
+                        &self.settings,
+                        Some(&p),
+                        self.active_theme_layer.as_ref(),
+                    ),
+                )
             }
             "theme.setAppearance" => {
-                let p: AppearanceParams = parse_optional_params(params)?;
-                to_json(self.set_appearance(&p))
+                let p: AppearanceParams =
+                    parse_optional_params::<rpc_method::ThemeSetAppearance>(method, params)?;
+                reply::<rpc_method::ThemeSetAppearance>(method, self.set_appearance(&p))
             }
-            "theme.resetLook" => to_json(self.reset_look()),
+            "theme.resetLook" => reply::<rpc_method::ThemeResetLook>(method, self.reset_look()),
             "vault.open" => {
-                let p: VaultOpenParams = parse_params(params)?;
-                to_json(self.open_vault(&p.path)?)
+                let p: VaultOpenParams = parse_params::<rpc_method::VaultOpen>(method, params)?;
+                reply::<rpc_method::VaultOpen>(method, self.open_vault(&p.path)?)
             }
             "vault.create" => {
-                let p: VaultCreateParams = parse_params(params)?;
-                to_json(self.create_vault(&p.name, &p.path)?)
+                let p: VaultCreateParams = parse_params::<rpc_method::VaultCreate>(method, params)?;
+                reply::<rpc_method::VaultCreate>(method, self.create_vault(&p.name, &p.path)?)
             }
-            "vault.close" => to_json(self.close_vault()),
+            "vault.close" => reply::<rpc_method::VaultClose>(method, self.close_vault()),
             "vault.delete" => {
-                let p: VaultDeleteParams = parse_params(params)?;
-                to_json(self.delete_vault(&p.path, p.delete_files)?)
+                let p: VaultDeleteParams = parse_params::<rpc_method::VaultDelete>(method, params)?;
+                reply::<rpc_method::VaultDelete>(
+                    method,
+                    self.delete_vault(&p.path, p.delete_files)?,
+                )
             }
             "vault.openDocs" => {
-                let p: VaultOpenDocsParams = parse_optional_params(params)?;
-                to_json(self.open_docs_vault(p.toggle, p.language)?)
+                let p: VaultOpenDocsParams =
+                    parse_optional_params::<rpc_method::VaultOpenDocs>(method, params)?;
+                reply::<rpc_method::VaultOpenDocs>(
+                    method,
+                    self.open_docs_vault(p.toggle, p.language)?,
+                )
             }
-            "vault.status" => to_json(self.vault_status()),
+            "vault.status" => reply::<rpc_method::VaultStatus>(method, self.vault_status()),
             "tree.list" => {
                 let ctx = self.view_context();
                 let open = self.require_vault()?;
-                to_json(build_tree(&open.vault, &open.index, &open.favorites, &ctx))
+                reply::<rpc_method::TreeList>(
+                    method,
+                    build_tree(&open.vault, &open.index, &open.favorites, &ctx),
+                )
             }
             "folder.create" => {
-                let p: FolderCreateParams = parse_params(params)?;
-                to_json(self.folder_create(&p)?)
+                let p: FolderCreateParams =
+                    parse_params::<rpc_method::FolderCreate>(method, params)?;
+                reply::<rpc_method::FolderCreate>(method, self.folder_create(&p)?)
             }
             "journal.list" => {
-                let p: JournalListParams = parse_optional_params(params)?;
+                let p: JournalListParams =
+                    parse_optional_params::<rpc_method::JournalList>(method, params)?;
                 let ctx = self.planning_context();
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(build_journal_list(
-                    &mut open.vault,
-                    &open.index,
-                    &mut self.sessions,
-                    &p,
-                    &ctx,
-                )?)
+                reply::<rpc_method::JournalList>(
+                    method,
+                    build_journal_list(&mut open.vault, &open.index, &mut self.sessions, &p, &ctx)?,
+                )
             }
             "page.read" => {
-                let p: PageIdParams = parse_params(params)?;
-                to_json(self.page_read(&p.page_id)?)
+                let p: PageIdParams = parse_params::<rpc_method::PageRead>(method, params)?;
+                reply::<rpc_method::PageRead>(method, self.page_read(&p.page_id)?)
             }
             "page.write" => {
-                let p: PageWriteParams = parse_params(params)?;
-                to_json(self.page_write(&p)?)
+                let p: PageWriteParams = parse_params::<rpc_method::PageWrite>(method, params)?;
+                reply::<rpc_method::PageWrite>(method, self.page_write(&p)?)
             }
             "page.create" => {
-                let p: PageCreateParams = parse_optional_params(params)?;
-                to_json(self.page_create(&p)?)
+                let p: PageCreateParams =
+                    parse_optional_params::<rpc_method::PageCreate>(method, params)?;
+                reply::<rpc_method::PageCreate>(method, self.page_create(&p)?)
             }
             "page.followLink" => {
-                let p: PageFollowLinkParams = parse_params(params)?;
-                to_json(self.page_follow_link(&p)?)
+                let p: PageFollowLinkParams =
+                    parse_params::<rpc_method::PageFollowLink>(method, params)?;
+                reply::<rpc_method::PageFollowLink>(method, self.page_follow_link(&p)?)
             }
             "page.rename" => {
-                let p: PageRenameParams = parse_params(params)?;
-                to_json(self.page_rename(&p)?)
+                let p: PageRenameParams = parse_params::<rpc_method::PageRename>(method, params)?;
+                reply::<rpc_method::PageRename>(method, self.page_rename(&p)?)
             }
             "page.move" => {
-                let p: PageMoveParams = parse_params(params)?;
-                to_json(self.page_move(&p)?)
+                let p: PageMoveParams = parse_params::<rpc_method::PageMove>(method, params)?;
+                reply::<rpc_method::PageMove>(method, self.page_move(&p)?)
             }
             "page.delete" => {
-                let p: PageIdParams = parse_params(params)?;
-                to_json(self.page_delete(&p.page_id)?)
+                let p: PageIdParams = parse_params::<rpc_method::PageDelete>(method, params)?;
+                reply::<rpc_method::PageDelete>(method, self.page_delete(&p.page_id)?)
             }
             "page.backlinks" => {
-                let p: PageIdParams = parse_params(params)?;
-                to_json(self.page_backlinks(&p.page_id)?)
+                let p: PageIdParams = parse_params::<rpc_method::PageBacklinks>(method, params)?;
+                reply::<rpc_method::PageBacklinks>(method, self.page_backlinks(&p.page_id)?)
             }
             "page.outline" => {
-                let p: PageIdParams = parse_params(params)?;
-                to_json(self.page_outline(&p.page_id)?)
+                let p: PageIdParams = parse_params::<rpc_method::PageOutline>(method, params)?;
+                reply::<rpc_method::PageOutline>(method, self.page_outline(&p.page_id)?)
             }
             "page.richBlocks" => {
-                let p: PageIdParams = parse_params(params)?;
-                to_json(self.page_rich_blocks(&p.page_id)?)
+                let p: PageIdParams = parse_params::<rpc_method::PageRichBlocks>(method, params)?;
+                reply::<rpc_method::PageRichBlocks>(method, self.page_rich_blocks(&p.page_id)?)
             }
             "page.toggleFavorite" => {
-                let p: PageIdParams = parse_params(params)?;
-                to_json(self.page_toggle_favorite(&p.page_id)?)
+                let p: PageIdParams =
+                    parse_params::<rpc_method::PageToggleFavorite>(method, params)?;
+                reply::<rpc_method::PageToggleFavorite>(
+                    method,
+                    self.page_toggle_favorite(&p.page_id)?,
+                )
             }
             "page.setProperty" => {
-                let p: PageSetPropertyParams = parse_params(params)?;
-                to_json(self.page_set_property(&p)?)
+                let p: PageSetPropertyParams =
+                    parse_params::<rpc_method::PageSetProperty>(method, params)?;
+                reply::<rpc_method::PageSetProperty>(method, self.page_set_property(&p)?)
             }
             "page.deleteProperty" => {
-                let p: PageDeletePropertyParams = parse_params(params)?;
-                to_json(self.page_delete_property(&p)?)
+                let p: PageDeletePropertyParams =
+                    parse_params::<rpc_method::PageDeleteProperty>(method, params)?;
+                reply::<rpc_method::PageDeleteProperty>(method, self.page_delete_property(&p)?)
             }
             "editor.open" => {
-                let p: EditorOpenParams = parse_params(params)?;
-                to_json(self.editor_open(&p)?)
+                let p: EditorOpenParams = parse_params::<rpc_method::EditorOpen>(method, params)?;
+                reply::<rpc_method::EditorOpen>(method, self.editor_open(&p)?)
             }
             "editor.blocks" => {
-                let p: PageIdParams = parse_params(params)?;
-                to_json(self.editor_blocks(&p.page_id)?)
+                let p: PageIdParams = parse_params::<rpc_method::EditorBlocks>(method, params)?;
+                reply::<rpc_method::EditorBlocks>(method, self.editor_blocks(&p.page_id)?)
             }
             "editor.command" => {
-                let p: EditorCommandParams = parse_params(params)?;
-                to_json(self.editor_command(&p)?)
+                let p: EditorCommandParams =
+                    parse_params::<rpc_method::EditorCommand>(method, params)?;
+                reply::<rpc_method::EditorCommand>(method, self.editor_command(&p)?)
             }
             "tasks.list" => {
-                let p: TasksListParams = parse_optional_params(params)?;
+                let p: TasksListParams =
+                    parse_optional_params::<rpc_method::TasksList>(method, params)?;
                 let now_local = self.clock.now_local();
                 let today = now_local.date();
                 let language = self.settings.language;
                 let tz = self.time_zone.clone();
                 let open = self.require_vault()?;
-                to_json(build_tasks_list(
-                    &open.index,
-                    &p,
-                    today,
-                    language,
-                    Some((now_local, &tz)),
-                ))
+                reply::<rpc_method::TasksList>(
+                    method,
+                    build_tasks_list(&open.index, &p, today, language, Some((now_local, &tz))),
+                )
             }
             "tasks.toggle" => {
-                let p: TasksToggleParams = parse_params(params)?;
+                let p: TasksToggleParams = parse_params::<rpc_method::TasksToggle>(method, params)?;
                 let today = self.clock.now_local().date();
                 let language = self.settings.language;
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
@@ -1360,10 +1382,10 @@ impl AppShell {
                     vault_path,
                     reason: VaultChangeReason::Tasks,
                 });
-                to_json(result)
+                reply::<rpc_method::TasksToggle>(method, result)
             }
             "tasks.add" => {
-                let p: TasksAddParams = parse_params(params)?;
+                let p: TasksAddParams = parse_params::<rpc_method::TasksAdd>(method, params)?;
                 let ctx = self.planning_context();
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 let vault_path = open.vault.root_path().to_string();
@@ -1378,10 +1400,10 @@ impl AppShell {
                     vault_path,
                     reason: VaultChangeReason::Tasks,
                 });
-                to_json(result)
+                reply::<rpc_method::TasksAdd>(method, result)
             }
             "tasks.update" => {
-                let p: TasksUpdateParams = parse_params(params)?;
+                let p: TasksUpdateParams = parse_params::<rpc_method::TasksUpdate>(method, params)?;
                 let ctx = self.planning_context();
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 let vault_path = open.vault.root_path().to_string();
@@ -1396,144 +1418,171 @@ impl AppShell {
                     vault_path,
                     reason: VaultChangeReason::Tasks,
                 });
-                to_json(result)
+                reply::<rpc_method::TasksUpdate>(method, result)
             }
             "tasks.timeSummary" => {
-                let p: TasksTimeSummaryParams = parse_optional_params(params)?;
+                let p: TasksTimeSummaryParams =
+                    parse_optional_params::<rpc_method::TasksTimeSummary>(method, params)?;
                 let ctx = self.planning_context();
                 let open = self.require_vault()?;
-                to_json(build_tasks_time_summary(&open.index, &p, &ctx))
+                reply::<rpc_method::TasksTimeSummary>(
+                    method,
+                    build_tasks_time_summary(&open.index, &p, &ctx),
+                )
             }
             "tasks.savedQueries" => {
                 let open = self.require_vault()?;
-                to_json(list_saved_task_queries(&open.vault))
+                reply::<rpc_method::TasksSavedQueries>(method, list_saved_task_queries(&open.vault))
             }
             "tasks.saveQuery" => {
-                let p: TasksSaveQueryParams = parse_params(params)?;
+                let p: TasksSaveQueryParams =
+                    parse_params::<rpc_method::TasksSaveQuery>(method, params)?;
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(save_task_query(&mut open.vault, &p)?)
+                reply::<rpc_method::TasksSaveQuery>(method, save_task_query(&mut open.vault, &p)?)
             }
             "tasks.deleteQuery" => {
-                let p: TasksDeleteQueryParams = parse_params(params)?;
+                let p: TasksDeleteQueryParams =
+                    parse_params::<rpc_method::TasksDeleteQuery>(method, params)?;
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(delete_task_query(&mut open.vault, &p)?)
+                reply::<rpc_method::TasksDeleteQuery>(
+                    method,
+                    delete_task_query(&mut open.vault, &p)?,
+                )
             }
             "calendar.range" => {
-                let p: CalendarRangeParams = parse_params(params)?;
+                let p: CalendarRangeParams =
+                    parse_params::<rpc_method::CalendarRange>(method, params)?;
                 let today = self.clock.now_local().date();
                 let open = self.require_vault()?;
-                to_json(build_calendar_range(&open.index, &p, today)?)
+                reply::<rpc_method::CalendarRange>(
+                    method,
+                    build_calendar_range(&open.index, &p, today)?,
+                )
             }
             "search.query" => {
-                let p: SearchQueryParams = parse_params(params)?;
+                let p: SearchQueryParams = parse_params::<rpc_method::SearchQuery>(method, params)?;
                 let language = self.settings.language;
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(run_obsidian_search(
-                    &mut open.vault,
-                    &open.index,
-                    &p,
-                    language,
-                ))
+                reply::<rpc_method::SearchQuery>(
+                    method,
+                    run_obsidian_search(&mut open.vault, &open.index, &p, language),
+                )
             }
             "tags.list" => {
                 let open = self.require_vault()?;
-                to_json(build_tags_list(&open.index))
+                reply::<rpc_method::TagsList>(method, build_tags_list(&open.index))
             }
             "graph.data" => {
-                let p: GraphDataParams = parse_optional_params(params)?;
+                let p: GraphDataParams =
+                    parse_optional_params::<rpc_method::GraphData>(method, params)?;
                 let today = self.clock.now_local().date();
                 let fs = Arc::clone(&self.fs);
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(build_enhanced_graph_data(
-                    fs.as_ref(),
-                    &mut open.vault,
-                    &open.index,
-                    &p,
-                    today,
-                ))
+                reply::<rpc_method::GraphData>(
+                    method,
+                    build_enhanced_graph_data(fs.as_ref(), &mut open.vault, &open.index, &p, today),
+                )
             }
             "commands.list" => {
-                let p: CommandsListParams = parse_optional_params(params)?;
-                to_json(build_commands_list(
-                    &self.settings,
-                    p.query.as_deref(),
-                    &self.recent_command_ids,
-                    self.is_in_docs_vault(),
-                ))
+                let p: CommandsListParams =
+                    parse_optional_params::<rpc_method::CommandsList>(method, params)?;
+                reply::<rpc_method::CommandsList>(
+                    method,
+                    build_commands_list(
+                        &self.settings,
+                        p.query.as_deref(),
+                        &self.recent_command_ids,
+                        self.is_in_docs_vault(),
+                    ),
+                )
             }
             "commands.run" => {
-                let p: CommandsRunParams = parse_params(params)?;
-                to_json(self.run_command(&p)?)
+                let p: CommandsRunParams = parse_params::<rpc_method::CommandsRun>(method, params)?;
+                reply::<rpc_method::CommandsRun>(method, self.run_command(&p)?)
             }
-            "tabs.state" => to_json(self.tabs_state()),
+            "tabs.state" => reply::<rpc_method::TabsState>(method, self.tabs_state()),
             "tabs.open" => {
-                let p: TabsOpenParams = parse_params(params)?;
-                to_json(self.tabs_open(p))
+                let p: TabsOpenParams = parse_params::<rpc_method::TabsOpen>(method, params)?;
+                reply::<rpc_method::TabsOpen>(method, self.tabs_open(p))
             }
             "tabs.close" => {
-                let p: TabIdParams = parse_params(params)?;
-                to_json(self.tabs_close(&p.tab_id))
+                let p: TabIdParams = parse_params::<rpc_method::TabsClose>(method, params)?;
+                reply::<rpc_method::TabsClose>(method, self.tabs_close(&p.tab_id))
             }
             "tabs.select" => {
-                let p: TabIdParams = parse_params(params)?;
-                to_json(self.tabs_select(&p.tab_id))
+                let p: TabIdParams = parse_params::<rpc_method::TabsSelect>(method, params)?;
+                reply::<rpc_method::TabsSelect>(method, self.tabs_select(&p.tab_id))
             }
-            "sync.status" => to_json(self.current_sync_status()),
-            "sync.trigger" => to_json(self.trigger_sync()),
-            "agents.list" => to_json(self.agents_list()),
+            "sync.status" => reply::<rpc_method::SyncStatus>(method, self.current_sync_status()),
+            "sync.trigger" => reply::<rpc_method::SyncTrigger>(method, self.trigger_sync()),
+            "agents.list" => reply::<rpc_method::AgentsList>(method, self.agents_list()),
             "agents.send" => {
-                let p: AgentsSendParams = parse_optional_params(params)?;
-                to_json(self.agents_send(p))
+                let p: AgentsSendParams =
+                    parse_optional_params::<rpc_method::AgentsSend>(method, params)?;
+                reply::<rpc_method::AgentsSend>(method, self.agents_send(p))
             }
             "agents.fork" => {
-                let p: AgentsForkParams = parse_params(params)?;
-                to_json(self.agents_fork(p)?)
+                let p: AgentsForkParams = parse_params::<rpc_method::AgentsFork>(method, params)?;
+                reply::<rpc_method::AgentsFork>(method, self.agents_fork(p)?)
             }
             "agents.rename" => {
-                let p: AgentsRenameParams = parse_params(params)?;
-                to_json(self.agents_rename(p)?)
+                let p: AgentsRenameParams =
+                    parse_params::<rpc_method::AgentsRename>(method, params)?;
+                reply::<rpc_method::AgentsRename>(method, self.agents_rename(p)?)
             }
             "agents.delete" => {
-                let p: AgentsDeleteParams = parse_params(params)?;
-                to_json(self.agents_delete(p))
+                let p: AgentsDeleteParams =
+                    parse_params::<rpc_method::AgentsDelete>(method, params)?;
+                reply::<rpc_method::AgentsDelete>(method, self.agents_delete(p))
             }
             "agents.recordTurn" => {
-                let p: AgentsRecordTurnParams = parse_params(params)?;
-                to_json(self.agents_record_turn(p))
+                let p: AgentsRecordTurnParams =
+                    parse_params::<rpc_method::AgentsRecordTurn>(method, params)?;
+                reply::<rpc_method::AgentsRecordTurn>(method, self.agents_record_turn(p))
             }
-            "settings.get" => to_json(self.settings.clone()),
+            "settings.get" => reply::<rpc_method::SettingsGet>(method, self.settings.clone()),
             "settings.set" => {
-                let p: SettingsSetParams = parse_params(params)?;
-                to_json(self.settings_set(p))
+                let p: SettingsSetParams = parse_params::<rpc_method::SettingsSet>(method, params)?;
+                reply::<rpc_method::SettingsSet>(method, self.settings_set(p))
             }
             "extensions.list" => {
                 let index = self.open.as_ref().map(|o| &o.index);
                 let vault = self.open.as_ref().map(|o| &o.vault);
                 let customized = list_customized_builtins(self.fs.as_ref(), vault);
-                to_json(build_extensions_list(
-                    index,
-                    &self.extension_enabled,
-                    &customized,
-                    self.settings.language,
-                ))
+                reply::<rpc_method::ExtensionsList>(
+                    method,
+                    build_extensions_list(
+                        index,
+                        &self.extension_enabled,
+                        &customized,
+                        self.settings.language,
+                    ),
+                )
             }
             "extensions.toggle" => {
-                let p: ExtensionsToggleParams = parse_params(params)?;
-                to_json(self.extensions_toggle(&p)?)
+                let p: ExtensionsToggleParams =
+                    parse_params::<rpc_method::ExtensionsToggle>(method, params)?;
+                reply::<rpc_method::ExtensionsToggle>(method, self.extensions_toggle(&p)?)
             }
             "extensions.runCommand" => {
-                let p: ExtensionsRunCommandParams = parse_params(params)?;
-                to_json(self.extensions_run_command(&p)?)
+                let p: ExtensionsRunCommandParams =
+                    parse_params::<rpc_method::ExtensionsRunCommand>(method, params)?;
+                reply::<rpc_method::ExtensionsRunCommand>(method, self.extensions_run_command(&p)?)
             }
             "extensions.getSource" => {
-                let p: ExtensionIdParams = parse_params(params)?;
+                let p: ExtensionIdParams =
+                    parse_params::<rpc_method::ExtensionsGetSource>(method, params)?;
                 let fs = Arc::clone(&self.fs);
                 let lang = self.settings.language;
                 let vault = self.open.as_mut().map(|o| &mut o.vault);
-                to_json(get_extension_source(fs.as_ref(), vault, &p.id, lang)?)
+                reply::<rpc_method::ExtensionsGetSource>(
+                    method,
+                    get_extension_source(fs.as_ref(), vault, &p.id, lang)?,
+                )
             }
             "extensions.saveSource" => {
-                let p: ExtensionSaveSourceParams = parse_params(params)?;
+                let p: ExtensionSaveSourceParams =
+                    parse_params::<rpc_method::ExtensionsSaveSource>(method, params)?;
                 let fs = Arc::clone(&self.fs);
                 let lang = self.settings.language;
                 let res = {
@@ -1543,83 +1592,107 @@ impl AppShell {
                 if let Some(open) = self.open.as_mut() {
                     sync_vault_events(&mut open.vault, &mut open.index);
                 }
-                to_json(res)
+                reply::<rpc_method::ExtensionsSaveSource>(method, res)
             }
             "extensions.restoreBuiltIn" => {
-                let p: ExtensionIdParams = parse_params(params)?;
+                let p: ExtensionIdParams =
+                    parse_params::<rpc_method::ExtensionsRestoreBuiltIn>(method, params)?;
                 let fs = Arc::clone(&self.fs);
                 let lang = self.settings.language;
                 let vault = self.open.as_ref().map(|o| &o.vault);
-                to_json(restore_builtin_extension(fs.as_ref(), vault, &p.id, lang)?)
+                reply::<rpc_method::ExtensionsRestoreBuiltIn>(
+                    method,
+                    restore_builtin_extension(fs.as_ref(), vault, &p.id, lang)?,
+                )
             }
             "macros.list" => {
                 let root = self.open.as_ref().map(|o| o.vault.root_path().to_owned());
-                to_json(crate::extensions_m9b::macros_list(
-                    self.fs.as_ref(),
-                    root.as_deref(),
-                    self.settings.language,
-                ))
+                reply::<rpc_method::MacrosList>(
+                    method,
+                    crate::extensions_m9b::macros_list(
+                        self.fs.as_ref(),
+                        root.as_deref(),
+                        self.settings.language,
+                    ),
+                )
             }
             "macros.save" => {
-                let p: crate::protocol::MacrosSaveParams = parse_params(params)?;
+                let p: crate::protocol::MacrosSaveParams =
+                    parse_params::<rpc_method::MacrosSave>(method, params)?;
                 let root = self
                     .open
                     .as_ref()
                     .map(|o| o.vault.root_path().to_owned())
                     .ok_or_else(RpcError::vault_not_open)?;
                 let now_ms = self.clock.now_utc_ms();
-                to_json(crate::extensions_m9b::macros_save(
-                    self.fs.as_ref(),
-                    &root,
-                    &p,
-                    self.settings.language,
-                    now_ms,
-                )?)
+                reply::<rpc_method::MacrosSave>(
+                    method,
+                    crate::extensions_m9b::macros_save(
+                        self.fs.as_ref(),
+                        &root,
+                        &p,
+                        self.settings.language,
+                        now_ms,
+                    )?,
+                )
             }
             "macros.delete" => {
-                let p: crate::protocol::MacrosDeleteParams = parse_params(params)?;
+                let p: crate::protocol::MacrosDeleteParams =
+                    parse_params::<rpc_method::MacrosDelete>(method, params)?;
                 let root = self
                     .open
                     .as_ref()
                     .map(|o| o.vault.root_path().to_owned())
                     .ok_or_else(RpcError::vault_not_open)?;
-                to_json(crate::extensions_m9b::macros_delete(
-                    self.fs.as_ref(),
-                    &root,
-                    &p,
-                    self.settings.language,
-                )?)
+                reply::<rpc_method::MacrosDelete>(
+                    method,
+                    crate::extensions_m9b::macros_delete(
+                        self.fs.as_ref(),
+                        &root,
+                        &p,
+                        self.settings.language,
+                    )?,
+                )
             }
             "macros.expand" => {
-                let p: crate::protocol::MacrosExpandParams = parse_params(params)?;
+                let p: crate::protocol::MacrosExpandParams =
+                    parse_params::<rpc_method::MacrosExpand>(method, params)?;
                 let root = self.open.as_ref().map(|o| o.vault.root_path().to_owned());
                 let index = self.open.as_ref().map(|o| &o.index);
                 let local = self.clock.now_local();
-                to_json(crate::extensions_m9b::macros_expand(
-                    self.fs.as_ref(),
-                    root.as_deref(),
-                    index,
-                    &self.extension_enabled,
-                    &p,
-                    self.settings.language,
-                    local.date(),
-                    local.time(),
-                ))
+                reply::<rpc_method::MacrosExpand>(
+                    method,
+                    crate::extensions_m9b::macros_expand(
+                        self.fs.as_ref(),
+                        root.as_deref(),
+                        index,
+                        &self.extension_enabled,
+                        &p,
+                        self.settings.language,
+                        local.date(),
+                        local.time(),
+                    ),
+                )
             }
             "extensions.approvalReview" => {
-                let p: crate::protocol::ExtensionApprovalReviewParams = parse_params(params)?;
+                let p: crate::protocol::ExtensionApprovalReviewParams =
+                    parse_params::<rpc_method::ExtensionsApprovalReview>(method, params)?;
                 let root = self.open.as_ref().map(|o| o.vault.root_path().to_owned());
                 let index = self.open.as_ref().map(|o| &o.index);
-                to_json(crate::extensions_m9b::extensions_approval_review(
-                    self.fs.as_ref(),
-                    root.as_deref(),
-                    index,
-                    &p,
-                    self.settings.language,
-                )?)
+                reply::<rpc_method::ExtensionsApprovalReview>(
+                    method,
+                    crate::extensions_m9b::extensions_approval_review(
+                        self.fs.as_ref(),
+                        root.as_deref(),
+                        index,
+                        &p,
+                        self.settings.language,
+                    )?,
+                )
             }
             "extensions.approveVersion" => {
-                let p: crate::protocol::ExtensionApproveVersionParams = parse_params(params)?;
+                let p: crate::protocol::ExtensionApproveVersionParams =
+                    parse_params::<rpc_method::ExtensionsApproveVersion>(method, params)?;
                 let root = self
                     .open
                     .as_ref()
@@ -1627,186 +1700,242 @@ impl AppShell {
                     .ok_or_else(RpcError::vault_not_open)?;
                 let index = self.open.as_ref().map(|o| &o.index);
                 let now_ms = self.clock.now_utc_ms();
-                to_json(crate::extensions_m9b::extensions_approve_version(
-                    self.fs.as_ref(),
-                    &root,
-                    index,
-                    &p,
-                    self.settings.language,
-                    now_ms,
-                )?)
+                reply::<rpc_method::ExtensionsApproveVersion>(
+                    method,
+                    crate::extensions_m9b::extensions_approve_version(
+                        self.fs.as_ref(),
+                        &root,
+                        index,
+                        &p,
+                        self.settings.language,
+                        now_ms,
+                    )?,
+                )
             }
             "extensions.getSettings" => {
-                let p: crate::protocol::ExtensionSettingsParams = parse_params(params)?;
+                let p: crate::protocol::ExtensionSettingsParams =
+                    parse_params::<rpc_method::ExtensionsGetSettings>(method, params)?;
                 let root = self.open.as_ref().map(|o| o.vault.root_path().to_owned());
-                to_json(crate::extensions_m9b::extensions_get_settings(
-                    self.fs.as_ref(),
-                    root.as_deref(),
-                    &p,
-                    self.settings.language,
-                ))
+                reply::<rpc_method::ExtensionsGetSettings>(
+                    method,
+                    crate::extensions_m9b::extensions_get_settings(
+                        self.fs.as_ref(),
+                        root.as_deref(),
+                        &p,
+                        self.settings.language,
+                    ),
+                )
             }
             "extensions.setSetting" => {
-                let p: crate::protocol::ExtensionSetSettingParams = parse_params(params)?;
+                let p: crate::protocol::ExtensionSetSettingParams =
+                    parse_params::<rpc_method::ExtensionsSetSetting>(method, params)?;
                 let root = self
                     .open
                     .as_ref()
                     .map(|o| o.vault.root_path().to_owned())
                     .ok_or_else(RpcError::vault_not_open)?;
-                to_json(crate::extensions_m9b::extensions_set_setting(
-                    self.fs.as_ref(),
-                    &root,
-                    &p,
-                    self.settings.language,
-                )?)
+                reply::<rpc_method::ExtensionsSetSetting>(
+                    method,
+                    crate::extensions_m9b::extensions_set_setting(
+                        self.fs.as_ref(),
+                        &root,
+                        &p,
+                        self.settings.language,
+                    )?,
+                )
             }
             "extensions.resetSettings" => {
-                let p: crate::protocol::ExtensionSettingsParams = parse_params(params)?;
+                let p: crate::protocol::ExtensionSettingsParams =
+                    parse_params::<rpc_method::ExtensionsResetSettings>(method, params)?;
                 let root = self
                     .open
                     .as_ref()
                     .map(|o| o.vault.root_path().to_owned())
                     .ok_or_else(RpcError::vault_not_open)?;
-                to_json(crate::extensions_m9b::extensions_reset_settings(
-                    self.fs.as_ref(),
-                    &root,
-                    &p,
-                    self.settings.language,
-                )?)
+                reply::<rpc_method::ExtensionsResetSettings>(
+                    method,
+                    crate::extensions_m9b::extensions_reset_settings(
+                        self.fs.as_ref(),
+                        &root,
+                        &p,
+                        self.settings.language,
+                    )?,
+                )
             }
             "extensions.contributions" => {
-                let p: crate::protocol::ExtensionContributionsParams = parse_params(params)?;
-                to_json(crate::extensions_m9b::extensions_contributions(
-                    &self.extension_enabled,
-                    &p,
-                    self.settings.language,
-                    self.ext_question_serial.saturating_add(1),
-                ))
+                let p: crate::protocol::ExtensionContributionsParams =
+                    parse_params::<rpc_method::ExtensionsContributions>(method, params)?;
+                reply::<rpc_method::ExtensionsContributions>(
+                    method,
+                    crate::extensions_m9b::extensions_contributions(
+                        &self.extension_enabled,
+                        &p,
+                        self.settings.language,
+                        self.ext_question_serial.saturating_add(1),
+                    ),
+                )
             }
             "extensions.activateContribution" => {
-                let p: crate::protocol::ExtensionActivateContributionParams = parse_params(params)?;
+                let p: crate::protocol::ExtensionActivateContributionParams =
+                    parse_params::<rpc_method::ExtensionsActivateContribution>(method, params)?;
                 self.ext_question_serial = self.ext_question_serial.saturating_add(1);
-                to_json(crate::extensions_m9b::extensions_activate_contribution(
-                    &p,
-                    self.ext_question_serial,
-                    self.settings.language,
-                ))
+                reply::<rpc_method::ExtensionsActivateContribution>(
+                    method,
+                    crate::extensions_m9b::extensions_activate_contribution(
+                        &p,
+                        self.ext_question_serial,
+                        self.settings.language,
+                    ),
+                )
             }
             "extensions.answerQuestion" => {
-                let p: crate::protocol::ExtensionAnswerQuestionParams = parse_params(params)?;
-                to_json(crate::extensions_m9b::extensions_answer_question(&p))
+                let p: crate::protocol::ExtensionAnswerQuestionParams =
+                    parse_params::<rpc_method::ExtensionsAnswerQuestion>(method, params)?;
+                reply::<rpc_method::ExtensionsAnswerQuestion>(
+                    method,
+                    crate::extensions_m9b::extensions_answer_question(&p),
+                )
             }
             "extensions.sandboxRenderView" => {
-                let p: crate::protocol::ExtensionSandboxRenderViewParams = parse_params(params)?;
+                let p: crate::protocol::ExtensionSandboxRenderViewParams =
+                    parse_params::<rpc_method::ExtensionsSandboxRenderView>(method, params)?;
                 self.ext_question_serial = self.ext_question_serial.saturating_add(1);
                 let index = self.open.as_ref().map(|o| &o.index);
                 let date = self.clock.now_local().date();
-                to_json(crate::extensions_m9b::extensions_sandbox_render_view(
-                    index,
-                    &p,
-                    self.settings.language,
-                    date,
-                    self.ext_question_serial,
-                ))
+                reply::<rpc_method::ExtensionsSandboxRenderView>(
+                    method,
+                    crate::extensions_m9b::extensions_sandbox_render_view(
+                        index,
+                        &p,
+                        self.settings.language,
+                        date,
+                        self.ext_question_serial,
+                    ),
+                )
             }
             "extensions.sandboxEvalConsole" => {
-                let p: crate::protocol::ExtensionSandboxEvalConsoleParams = parse_params(params)?;
+                let p: crate::protocol::ExtensionSandboxEvalConsoleParams =
+                    parse_params::<rpc_method::ExtensionsSandboxEvalConsole>(method, params)?;
                 let vault = self.open.as_ref().map(|o| &o.vault);
                 let index = self.open.as_ref().map(|o| &o.index);
                 let date = self.clock.now_local().date();
-                to_json(crate::extensions_m9b::extensions_sandbox_eval_console(
-                    self.fs.as_ref(),
-                    vault,
-                    index,
-                    &p,
-                    self.settings.language,
-                    date,
-                ))
+                reply::<rpc_method::ExtensionsSandboxEvalConsole>(
+                    method,
+                    crate::extensions_m9b::extensions_sandbox_eval_console(
+                        self.fs.as_ref(),
+                        vault,
+                        index,
+                        &p,
+                        self.settings.language,
+                        date,
+                    ),
+                )
             }
-            "backups.list" => to_json(self.backups_list()),
-            "backups.create" => to_json(self.backups_create()?),
-            "io.formats" => to_json(build_io_formats(self.settings.language)),
+            "backups.list" => reply::<rpc_method::BackupsList>(method, self.backups_list()),
+            "backups.create" => reply::<rpc_method::BackupsCreate>(method, self.backups_create()?),
+            "io.formats" => {
+                reply::<rpc_method::IoFormats>(method, build_io_formats(self.settings.language))
+            }
             "io.exportPlan" => {
-                let p: IoExportPlanParams = parse_params(params)?;
+                let p: IoExportPlanParams =
+                    parse_params::<rpc_method::IoExportPlan>(method, params)?;
                 let today = self.clock.now_local().date();
                 let language = self.settings.language;
                 let open = self.require_vault()?;
-                to_json(build_io_export_plan(
-                    &open.vault,
-                    &open.index,
-                    &open.name,
-                    &p,
-                    today,
-                    language,
-                )?)
+                reply::<rpc_method::IoExportPlan>(
+                    method,
+                    build_io_export_plan(
+                        &open.vault,
+                        &open.index,
+                        &open.name,
+                        &p,
+                        today,
+                        language,
+                    )?,
+                )
             }
-            "projects.list" => to_json(ProjectsListResult {
-                projects: self.projects.clone(),
-            }),
+            "projects.list" => reply::<rpc_method::ProjectsList>(
+                method,
+                ProjectsListResult {
+                    projects: self.projects.clone(),
+                },
+            ),
             "flashcards.due" => {
                 let today = self.clock.now_local().date();
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(build_flashcards_due(&mut open.vault, &open.index, today))
+                reply::<rpc_method::FlashcardsDue>(
+                    method,
+                    build_flashcards_due(&mut open.vault, &open.index, today),
+                )
             }
             "flashcards.review" => {
-                let p: FlashcardReviewParams = parse_params(params)?;
+                let p: FlashcardReviewParams =
+                    parse_params::<rpc_method::FlashcardsReview>(method, params)?;
                 let now_local = self.clock.now_local();
                 let language = self.settings.language;
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(review_flashcard(
-                    &mut open.vault,
-                    &open.index,
-                    &p,
-                    now_local,
-                    language,
-                )?)
+                reply::<rpc_method::FlashcardsReview>(
+                    method,
+                    review_flashcard(&mut open.vault, &open.index, &p, now_local, language)?,
+                )
             }
             "flashcards.stats" => {
                 let today = self.clock.now_local().date();
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(build_flashcards_stats(&mut open.vault, &open.index, today))
+                reply::<rpc_method::FlashcardsStats>(
+                    method,
+                    build_flashcards_stats(&mut open.vault, &open.index, today),
+                )
             }
             "flashcards.getSettings" => {
                 let open = self.require_vault()?;
-                to_json(get_flashcards_settings(&open.vault))
+                reply::<rpc_method::FlashcardsGetSettings>(
+                    method,
+                    get_flashcards_settings(&open.vault),
+                )
             }
             "flashcards.saveSettings" => {
-                let p: FlashcardsSaveSettingsParams = parse_params(params)?;
+                let p: FlashcardsSaveSettingsParams =
+                    parse_params::<rpc_method::FlashcardsSaveSettings>(method, params)?;
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(save_flashcards_settings(&mut open.vault, &p)?)
+                reply::<rpc_method::FlashcardsSaveSettings>(
+                    method,
+                    save_flashcards_settings(&mut open.vault, &p)?,
+                )
             }
             "flashcards.fitFsrs" => {
-                let p: FlashcardsFitParams = parse_optional_params(params)?;
+                let p: FlashcardsFitParams =
+                    parse_optional_params::<rpc_method::FlashcardsFitFsrs>(method, params)?;
                 let language = self.settings.language;
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(fit_flashcards_fsrs(&mut open.vault, &p, language)?)
+                reply::<rpc_method::FlashcardsFitFsrs>(
+                    method,
+                    fit_flashcards_fsrs(&mut open.vault, &p, language)?,
+                )
             }
             "habits.summary" => {
                 let today = self.clock.now_local().date();
                 let fs = Arc::clone(&self.fs);
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(build_habits_summary(
-                    fs.as_ref(),
-                    &mut open.vault,
-                    &open.index,
-                    today,
-                ))
+                reply::<rpc_method::HabitsSummary>(
+                    method,
+                    build_habits_summary(fs.as_ref(), &mut open.vault, &open.index, today),
+                )
             }
             "habits.toggle" => {
-                let p: HabitsToggleParams = parse_params(params)?;
+                let p: HabitsToggleParams =
+                    parse_params::<rpc_method::HabitsToggle>(method, params)?;
                 let today = self.clock.now_local().date();
                 let fs = Arc::clone(&self.fs);
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(toggle_habit(
-                    fs.as_ref(),
-                    &mut open.vault,
-                    &open.index,
-                    &p,
-                    today,
-                )?)
+                reply::<rpc_method::HabitsToggle>(
+                    method,
+                    toggle_habit(fs.as_ref(), &mut open.vault, &open.index, &p, today)?,
+                )
             }
             "habits.create" => {
-                let p: HabitsCreateParams = parse_params(params)?;
+                let p: HabitsCreateParams =
+                    parse_params::<rpc_method::HabitsCreate>(method, params)?;
                 let today = self.clock.now_local().date();
                 let language = self.settings.language;
                 let fs = Arc::clone(&self.fs);
@@ -1822,55 +1951,52 @@ impl AppShell {
                 if p.write_to_markdown {
                     sync_vault_events(&mut open.vault, &mut open.index);
                 }
-                to_json(result)
+                reply::<rpc_method::HabitsCreate>(method, result)
             }
             "habits.update" => {
-                let p: HabitsUpdateParams = parse_params(params)?;
+                let p: HabitsUpdateParams =
+                    parse_params::<rpc_method::HabitsUpdate>(method, params)?;
                 let today = self.clock.now_local().date();
                 let fs = Arc::clone(&self.fs);
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(update_habit(
-                    fs.as_ref(),
-                    &mut open.vault,
-                    &open.index,
-                    &p,
-                    today,
-                )?)
+                reply::<rpc_method::HabitsUpdate>(
+                    method,
+                    update_habit(fs.as_ref(), &mut open.vault, &open.index, &p, today)?,
+                )
             }
             "habits.delete" => {
-                let p: HabitsDeleteParams = parse_params(params)?;
+                let p: HabitsDeleteParams =
+                    parse_params::<rpc_method::HabitsDelete>(method, params)?;
                 let fs = Arc::clone(&self.fs);
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(delete_habit(fs.as_ref(), &mut open.vault, &open.index, &p)?)
+                reply::<rpc_method::HabitsDelete>(
+                    method,
+                    delete_habit(fs.as_ref(), &mut open.vault, &open.index, &p)?,
+                )
             }
             "habits.log" => {
-                let p: HabitsLogParams = parse_params(params)?;
+                let p: HabitsLogParams = parse_params::<rpc_method::HabitsLog>(method, params)?;
                 let today = self.clock.now_local().date();
                 let fs = Arc::clone(&self.fs);
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(log_habit(
-                    fs.as_ref(),
-                    &mut open.vault,
-                    &open.index,
-                    &p,
-                    today,
-                )?)
+                reply::<rpc_method::HabitsLog>(
+                    method,
+                    log_habit(fs.as_ref(), &mut open.vault, &open.index, &p, today)?,
+                )
             }
             "gym.summary" => {
-                let p: GymSummaryParams = parse_optional_params(params)?;
+                let p: GymSummaryParams =
+                    parse_optional_params::<rpc_method::GymSummary>(method, params)?;
                 let today = self.clock.now_local().date();
                 let language = self.settings.language;
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(build_gym_summary(
-                    &mut open.vault,
-                    &open.index,
-                    &p,
-                    today,
-                    language,
-                ))
+                reply::<rpc_method::GymSummary>(
+                    method,
+                    build_gym_summary(&mut open.vault, &open.index, &p, today, language),
+                )
             }
             "gym.logSet" => {
-                let p: GymLogSetParams = parse_params(params)?;
+                let p: GymLogSetParams = parse_params::<rpc_method::GymLogSet>(method, params)?;
                 let ctx = self.planning_context();
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 let vault_path = open.vault.root_path().to_string();
@@ -1885,10 +2011,11 @@ impl AppShell {
                     vault_path,
                     reason: VaultChangeReason::Journal,
                 });
-                to_json(result)
+                reply::<rpc_method::GymLogSet>(method, result)
             }
             "gym.startPlan" => {
-                let p: GymStartPlanParams = parse_params(params)?;
+                let p: GymStartPlanParams =
+                    parse_params::<rpc_method::GymStartPlan>(method, params)?;
                 let ctx = self.planning_context();
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 let vault_path = open.vault.root_path().to_string();
@@ -1903,10 +2030,11 @@ impl AppShell {
                     vault_path,
                     reason: VaultChangeReason::Journal,
                 });
-                to_json(result)
+                reply::<rpc_method::GymStartPlan>(method, result)
             }
             "gym.toggleExercise" => {
-                let p: GymToggleExerciseParams = parse_params(params)?;
+                let p: GymToggleExerciseParams =
+                    parse_params::<rpc_method::GymToggleExercise>(method, params)?;
                 let ctx = self.planning_context();
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 let vault_path = open.vault.root_path().to_string();
@@ -1921,10 +2049,11 @@ impl AppShell {
                     vault_path,
                     reason: VaultChangeReason::Journal,
                 });
-                to_json(result)
+                reply::<rpc_method::GymToggleExercise>(method, result)
             }
             "gym.logWeight" => {
-                let p: GymLogWeightParams = parse_params(params)?;
+                let p: GymLogWeightParams =
+                    parse_params::<rpc_method::GymLogWeight>(method, params)?;
                 let ctx = self.planning_context();
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 let vault_path = open.vault.root_path().to_string();
@@ -1939,15 +2068,18 @@ impl AppShell {
                     vault_path,
                     reason: VaultChangeReason::Journal,
                 });
-                to_json(result)
+                reply::<rpc_method::GymLogWeight>(method, result)
             }
             "canvas.read" => {
-                let p: CanvasReadParams = parse_params(params)?;
+                let p: CanvasReadParams = parse_params::<rpc_method::CanvasRead>(method, params)?;
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(read_canvas_document(&mut open.vault, &p.canvas_id)?)
+                reply::<rpc_method::CanvasRead>(
+                    method,
+                    read_canvas_document(&mut open.vault, &p.canvas_id)?,
+                )
             }
             "canvas.save" => {
-                let p: CanvasSaveParams = parse_params(params)?;
+                let p: CanvasSaveParams = parse_params::<rpc_method::CanvasSave>(method, params)?;
                 let (saved, vault_path) = {
                     let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                     let saved = save_canvas_document(&mut open.vault, &mut open.index, &p)?;
@@ -1957,24 +2089,30 @@ impl AppShell {
                     vault_path,
                     reason: VaultChangeReason::Pages,
                 });
-                to_json(saved)
+                reply::<rpc_method::CanvasSave>(method, saved)
             }
             "conflicts.list" => {
                 let ctx = self.view_context();
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(list_conflicts(&mut open.vault, &ctx))
+                reply::<rpc_method::ConflictsList>(method, list_conflicts(&mut open.vault, &ctx))
             }
             "conflicts.resolve" => {
-                let p: ConflictsResolveParams = parse_params(params)?;
-                to_json(self.conflicts_resolve(&p)?)
+                let p: ConflictsResolveParams =
+                    parse_params::<rpc_method::ConflictsResolve>(method, params)?;
+                reply::<rpc_method::ConflictsResolve>(method, self.conflicts_resolve(&p)?)
             }
             "replace.preview" => {
-                let p: ReplacePreviewParams = parse_params(params)?;
+                let p: ReplacePreviewParams =
+                    parse_params::<rpc_method::ReplacePreview>(method, params)?;
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(preview_replace(&mut open.vault, &open.index, &p)?)
+                reply::<rpc_method::ReplacePreview>(
+                    method,
+                    preview_replace(&mut open.vault, &open.index, &p)?,
+                )
             }
             "replace.apply" => {
-                let p: ReplaceApplyParams = parse_params(params)?;
+                let p: ReplaceApplyParams =
+                    parse_params::<rpc_method::ReplaceApply>(method, params)?;
                 let (result, vault_path) = {
                     let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                     let res =
@@ -1987,149 +2125,212 @@ impl AppShell {
                         reason: VaultChangeReason::Pages,
                     });
                 }
-                to_json(result)
+                reply::<rpc_method::ReplaceApply>(method, result)
             }
             "attachments.list" => {
-                let p: AttachmentsListParams = parse_optional_params(params)?;
+                let p: AttachmentsListParams =
+                    parse_optional_params::<rpc_method::AttachmentsList>(method, params)?;
                 let ctx = self.view_context();
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(list_attachments(&mut open.vault, &open.index, &p, &ctx))
+                reply::<rpc_method::AttachmentsList>(
+                    method,
+                    list_attachments(&mut open.vault, &open.index, &p, &ctx),
+                )
             }
-            "lock.status" => to_json(self.lock_status()),
+            "lock.status" => reply::<rpc_method::LockStatus>(method, self.lock_status()),
             "lock.unlock" => {
-                let p: LockUnlockParams = parse_params(params)?;
-                to_json(self.lock_unlock(&p))
+                let p: LockUnlockParams = parse_params::<rpc_method::LockUnlock>(method, params)?;
+                reply::<rpc_method::LockUnlock>(method, self.lock_unlock(&p))
             }
-            "lock.lock" => to_json(self.lock_now()),
+            "lock.lock" => reply::<rpc_method::LockLock>(method, self.lock_now()),
             "lock.configure" => {
-                let p: LockConfigureParams = parse_optional_params(params)?;
-                to_json(self.lock_configure(&p)?)
+                let p: LockConfigureParams =
+                    parse_optional_params::<rpc_method::LockConfigure>(method, params)?;
+                reply::<rpc_method::LockConfigure>(method, self.lock_configure(&p)?)
             }
             "lock.activity" => {
-                let p: LockActivityParams = parse_params(params)?;
-                to_json(self.lock_activity(&p))
+                let p: LockActivityParams =
+                    parse_params::<rpc_method::LockActivity>(method, params)?;
+                reply::<rpc_method::LockActivity>(method, self.lock_activity(&p))
             }
             "encryption.status" => {
-                let p: PageIdParams = parse_params(params)?;
-                to_json(self.encryption_status(&p.page_id)?)
+                let p: PageIdParams = parse_params::<rpc_method::EncryptionStatus>(method, params)?;
+                reply::<rpc_method::EncryptionStatus>(method, self.encryption_status(&p.page_id)?)
             }
             "encryption.unlockNote" => {
-                let p: EncryptionUnlockNoteParams = parse_params(params)?;
-                to_json(self.encryption_unlock_note(&p)?)
+                let p: EncryptionUnlockNoteParams =
+                    parse_params::<rpc_method::EncryptionUnlockNote>(method, params)?;
+                reply::<rpc_method::EncryptionUnlockNote>(method, self.encryption_unlock_note(&p)?)
             }
             "encryption.lockNote" => {
-                let p: EncryptionLockNoteParams = parse_optional_params(params)?;
-                to_json(self.encryption_lock_note(&p)?)
+                let p: EncryptionLockNoteParams =
+                    parse_optional_params::<rpc_method::EncryptionLockNote>(method, params)?;
+                reply::<rpc_method::EncryptionLockNote>(method, self.encryption_lock_note(&p)?)
             }
             "encryption.encryptNote" => {
-                let p: EncryptionEncryptNoteParams = parse_params(params)?;
-                to_json(self.encryption_encrypt_note(&p)?)
+                let p: EncryptionEncryptNoteParams =
+                    parse_params::<rpc_method::EncryptionEncryptNote>(method, params)?;
+                reply::<rpc_method::EncryptionEncryptNote>(
+                    method,
+                    self.encryption_encrypt_note(&p)?,
+                )
             }
             "encryption.decryptNotePermanently" => {
-                let p: EncryptionDecryptNoteParams = parse_params(params)?;
-                to_json(self.encryption_decrypt_note_permanently(&p)?)
+                let p: EncryptionDecryptNoteParams =
+                    parse_params::<rpc_method::EncryptionDecryptNotePermanently>(method, params)?;
+                reply::<rpc_method::EncryptionDecryptNotePermanently>(
+                    method,
+                    self.encryption_decrypt_note_permanently(&p)?,
+                )
             }
             "encryption.encryptInline" => {
-                let p: EncryptionEncryptInlineParams = parse_params(params)?;
-                to_json(self.encryption_encrypt_inline(&p)?)
+                let p: EncryptionEncryptInlineParams =
+                    parse_params::<rpc_method::EncryptionEncryptInline>(method, params)?;
+                reply::<rpc_method::EncryptionEncryptInline>(
+                    method,
+                    self.encryption_encrypt_inline(&p)?,
+                )
             }
             "encryption.decryptInline" => {
-                let p: EncryptionDecryptInlineParams = parse_params(params)?;
-                to_json(self.encryption_decrypt_inline(&p)?)
+                let p: EncryptionDecryptInlineParams =
+                    parse_params::<rpc_method::EncryptionDecryptInline>(method, params)?;
+                reply::<rpc_method::EncryptionDecryptInline>(
+                    method,
+                    self.encryption_decrypt_inline(&p)?,
+                )
             }
-            "notifications.list" => to_json(self.notifications_list()),
-            "notifications.markAllRead" => to_json(self.notifications_mark_all_read()),
+            "notifications.list" => {
+                reply::<rpc_method::NotificationsList>(method, self.notifications_list())
+            }
+            "notifications.markAllRead" => reply::<rpc_method::NotificationsMarkAllRead>(
+                method,
+                self.notifications_mark_all_read(),
+            ),
             "trash.list" => {
                 let tz = self.time_zone.clone();
                 let open = self.require_vault()?;
-                to_json(build_trash_list(&open.vault, &tz))
+                reply::<rpc_method::TrashList>(method, build_trash_list(&open.vault, &tz))
             }
             "trash.restore" => {
-                let p: TrashPathParams = parse_params(params)?;
-                to_json(self.trash_restore(&p.trash_path)?)
+                let p: TrashPathParams = parse_params::<rpc_method::TrashRestore>(method, params)?;
+                reply::<rpc_method::TrashRestore>(method, self.trash_restore(&p.trash_path)?)
             }
             "trash.deletePermanent" => {
-                let p: TrashPathParams = parse_params(params)?;
-                to_json(self.trash_delete_permanent(&p.trash_path)?)
+                let p: TrashPathParams =
+                    parse_params::<rpc_method::TrashDeletePermanent>(method, params)?;
+                reply::<rpc_method::TrashDeletePermanent>(
+                    method,
+                    self.trash_delete_permanent(&p.trash_path)?,
+                )
             }
-            "trash.empty" => to_json(self.trash_empty()?),
+            "trash.empty" => reply::<rpc_method::TrashEmpty>(method, self.trash_empty()?),
             "history.list" => {
-                let p: PageIdParams = parse_params(params)?;
+                let p: PageIdParams = parse_params::<rpc_method::HistoryList>(method, params)?;
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(build_history_list(&mut open.vault, &p.page_id)?)
+                reply::<rpc_method::HistoryList>(
+                    method,
+                    build_history_list(&mut open.vault, &p.page_id)?,
+                )
             }
             "history.read" => {
-                let p: HistorySnapshotParams = parse_params(params)?;
+                let p: HistorySnapshotParams =
+                    parse_params::<rpc_method::HistoryRead>(method, params)?;
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(read_history_snapshot(&mut open.vault, &p)?)
+                reply::<rpc_method::HistoryRead>(
+                    method,
+                    read_history_snapshot(&mut open.vault, &p)?,
+                )
             }
             "history.restore" => {
-                let p: HistorySnapshotParams = parse_params(params)?;
-                to_json(self.history_restore(&p)?)
+                let p: HistorySnapshotParams =
+                    parse_params::<rpc_method::HistoryRestore>(method, params)?;
+                reply::<rpc_method::HistoryRestore>(method, self.history_restore(&p)?)
             }
             "cleanup.scan" => {
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(scan_vault_cleanup(&mut open.vault, &open.index))
+                reply::<rpc_method::CleanupScan>(
+                    method,
+                    scan_vault_cleanup(&mut open.vault, &open.index),
+                )
             }
             "cleanup.trash" => {
-                let p: CleanupTrashParams = parse_params(params)?;
-                to_json(self.cleanup_trash(&p)?)
+                let p: CleanupTrashParams =
+                    parse_params::<rpc_method::CleanupTrash>(method, params)?;
+                reply::<rpc_method::CleanupTrash>(method, self.cleanup_trash(&p)?)
             }
             "periodic.list" => {
-                let p: PeriodicListParams = parse_optional_params(params)?;
+                let p: PeriodicListParams =
+                    parse_optional_params::<rpc_method::PeriodicList>(method, params)?;
                 let ctx = self.lifecycle_context();
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(build_periodic_list(&mut open.vault, &p, &ctx))
+                reply::<rpc_method::PeriodicList>(
+                    method,
+                    build_periodic_list(&mut open.vault, &p, &ctx),
+                )
             }
             "periodic.open" => {
-                let p: PeriodicOpenParams = parse_params(params)?;
-                to_json(self.periodic_open(&p)?)
+                let p: PeriodicOpenParams =
+                    parse_params::<rpc_method::PeriodicOpen>(method, params)?;
+                reply::<rpc_method::PeriodicOpen>(method, self.periodic_open(&p)?)
             }
             "templates.list" => {
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(build_templates_list(&mut open.vault))
+                reply::<rpc_method::TemplatesList>(method, build_templates_list(&mut open.vault))
             }
             "templates.createPage" => {
-                let p: TemplateCreatePageParams = parse_params(params)?;
-                to_json(self.templates_create_page(&p)?)
+                let p: TemplateCreatePageParams =
+                    parse_params::<rpc_method::TemplatesCreatePage>(method, params)?;
+                reply::<rpc_method::TemplatesCreatePage>(method, self.templates_create_page(&p)?)
             }
             "templates.saveFromPage" => {
-                let p: TemplateSaveFromPageParams = parse_params(params)?;
-                to_json(self.templates_save_from_page(&p)?)
+                let p: TemplateSaveFromPageParams =
+                    parse_params::<rpc_method::TemplatesSaveFromPage>(method, params)?;
+                reply::<rpc_method::TemplatesSaveFromPage>(
+                    method,
+                    self.templates_save_from_page(&p)?,
+                )
             }
             "stats.summary" => {
-                let p: StatsSummaryParams = parse_optional_params(params)?;
-                to_json(self.stats_summary(&p)?)
+                let p: StatsSummaryParams =
+                    parse_optional_params::<rpc_method::StatsSummary>(method, params)?;
+                reply::<rpc_method::StatsSummary>(method, self.stats_summary(&p)?)
             }
             "page.qr" => {
-                let p: PageQrParams = parse_params(params)?;
-                to_json(self.page_qr(&p)?)
+                let p: PageQrParams = parse_params::<rpc_method::PageQr>(method, params)?;
+                reply::<rpc_method::PageQr>(method, self.page_qr(&p)?)
             }
             "dates.parse" => {
-                let p: DatesParseParams = parse_params(params)?;
-                to_json(parse_date_phrase(
-                    &p,
-                    self.clock.now_local(),
-                    &self.time_zone,
-                    self.settings.language,
-                ))
+                let p: DatesParseParams = parse_params::<rpc_method::DatesParse>(method, params)?;
+                reply::<rpc_method::DatesParse>(
+                    method,
+                    parse_date_phrase(
+                        &p,
+                        self.clock.now_local(),
+                        &self.time_zone,
+                        self.settings.language,
+                    ),
+                )
             }
             "vim.feed" => {
-                let p: VimFeedParams = parse_params(params)?;
-                to_json(self.vim_session.feed(&p))
+                let p: VimFeedParams = parse_params::<rpc_method::VimFeed>(method, params)?;
+                reply::<rpc_method::VimFeed>(method, self.vim_session.feed(&p))
             }
             "vim.reset" => {
-                let p: VimResetParams = parse_optional_params(params)?;
-                to_json(self.vim_session.reset(&p))
+                let p: VimResetParams =
+                    parse_optional_params::<rpc_method::VimReset>(method, params)?;
+                reply::<rpc_method::VimReset>(method, self.vim_session.reset(&p))
             }
             "comments.list" => {
-                let p: PageIdParams = parse_params(params)?;
+                let p: PageIdParams = parse_params::<rpc_method::CommentsList>(method, params)?;
                 let tz = self.time_zone.clone();
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(list_page_comments(&mut open.vault, &p.page_id, &tz)?)
+                reply::<rpc_method::CommentsList>(
+                    method,
+                    list_page_comments(&mut open.vault, &p.page_id, &tz)?,
+                )
             }
             "comments.add" => {
-                let p: CommentsAddParams = parse_params(params)?;
+                let p: CommentsAddParams = parse_params::<rpc_method::CommentsAdd>(method, params)?;
                 let now_local = self.clock.now_local();
                 let tz = self.time_zone.clone();
                 let (result, vault_path) = {
@@ -2142,10 +2343,11 @@ impl AppShell {
                     vault_path,
                     reason: VaultChangeReason::Pages,
                 });
-                to_json(result)
+                reply::<rpc_method::CommentsAdd>(method, result)
             }
             "comments.resolve" => {
-                let p: CommentsResolveParams = parse_params(params)?;
+                let p: CommentsResolveParams =
+                    parse_params::<rpc_method::CommentsResolve>(method, params)?;
                 let tz = self.time_zone.clone();
                 let (result, vault_path) = {
                     let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
@@ -2156,10 +2358,11 @@ impl AppShell {
                     vault_path,
                     reason: VaultChangeReason::Pages,
                 });
-                to_json(result)
+                reply::<rpc_method::CommentsResolve>(method, result)
             }
             "comments.delete" => {
-                let p: CommentsDeleteParams = parse_params(params)?;
+                let p: CommentsDeleteParams =
+                    parse_params::<rpc_method::CommentsDelete>(method, params)?;
                 let tz = self.time_zone.clone();
                 let (result, vault_path) = {
                     let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
@@ -2170,36 +2373,40 @@ impl AppShell {
                     vault_path,
                     reason: VaultChangeReason::Pages,
                 });
-                to_json(result)
+                reply::<rpc_method::CommentsDelete>(method, result)
             }
             "themes.list" => {
                 let dark = self.settings.dark;
                 let tz = self.time_zone.clone();
                 let active_path = self.active_theme_path.clone();
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(list_theme_pages(
-                    &mut open.vault,
-                    &open.index,
-                    active_path.as_deref(),
-                    dark,
-                    &tz,
-                ))
+                reply::<rpc_method::ThemesList>(
+                    method,
+                    list_theme_pages(
+                        &mut open.vault,
+                        &open.index,
+                        active_path.as_deref(),
+                        dark,
+                        &tz,
+                    ),
+                )
             }
             "themes.apply" => {
-                let p: ThemesApplyParams = parse_optional_params(params)?;
-                to_json(self.themes_apply(&p)?)
+                let p: ThemesApplyParams =
+                    parse_optional_params::<rpc_method::ThemesApply>(method, params)?;
+                reply::<rpc_method::ThemesApply>(method, self.themes_apply(&p)?)
             }
             "drawing.list" => {
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(list_drawings(&mut open.vault))
+                reply::<rpc_method::DrawingList>(method, list_drawings(&mut open.vault))
             }
             "drawing.read" => {
-                let p: DrawingReadParams = parse_params(params)?;
+                let p: DrawingReadParams = parse_params::<rpc_method::DrawingRead>(method, params)?;
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(read_drawing_scene(&mut open.vault, &p)?)
+                reply::<rpc_method::DrawingRead>(method, read_drawing_scene(&mut open.vault, &p)?)
             }
             "drawing.save" => {
-                let p: DrawingSaveParams = parse_params(params)?;
+                let p: DrawingSaveParams = parse_params::<rpc_method::DrawingSave>(method, params)?;
                 let now_ms = self.clock.now_utc_ms();
                 let (result, inserted_page, vault_path) = {
                     let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
@@ -2218,10 +2425,11 @@ impl AppShell {
                     vault_path,
                     reason: VaultChangeReason::Pages,
                 });
-                to_json(result)
+                reply::<rpc_method::DrawingSave>(method, result)
             }
             "drawing.importExcalidraw" => {
-                let p: DrawingImportExcalidrawParams = parse_params(params)?;
+                let p: DrawingImportExcalidrawParams =
+                    parse_params::<rpc_method::DrawingImportExcalidraw>(method, params)?;
                 let now_ms = self.clock.now_utc_ms();
                 let (result, vault_path) = {
                     let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
@@ -2233,33 +2441,34 @@ impl AppShell {
                     vault_path,
                     reason: VaultChangeReason::Pages,
                 });
-                to_json(result)
+                reply::<rpc_method::DrawingImportExcalidraw>(method, result)
             }
             "canvas.list" => {
                 let ctx = self.view_context();
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(list_canvas_documents(&mut open.vault, &ctx))
+                reply::<rpc_method::CanvasList>(
+                    method,
+                    list_canvas_documents(&mut open.vault, &ctx),
+                )
             }
             "bases.list" => {
                 let ctx = self.view_context();
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(list_bases(&mut open.vault, &ctx))
+                reply::<rpc_method::BasesList>(method, list_bases(&mut open.vault, &ctx))
             }
             "bases.evaluate" => {
-                let p: BasesEvaluateParams = parse_optional_params(params)?;
+                let p: BasesEvaluateParams =
+                    parse_optional_params::<rpc_method::BasesEvaluate>(method, params)?;
                 let now = self.clock.now_local();
                 let tz = self.time_zone.clone();
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(evaluate_base_request(
-                    &mut open.vault,
-                    &open.index,
-                    &p,
-                    now,
-                    tz,
-                )?)
+                reply::<rpc_method::BasesEvaluate>(
+                    method,
+                    evaluate_base_request(&mut open.vault, &open.index, &p, now, tz)?,
+                )
             }
             "bases.save" => {
-                let p: BasesSaveParams = parse_params(params)?;
+                let p: BasesSaveParams = parse_params::<rpc_method::BasesSave>(method, params)?;
                 let today = self.clock.now_local().date();
                 let (result, vault_path) = {
                     let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
@@ -2270,15 +2479,19 @@ impl AppShell {
                     vault_path,
                     reason: VaultChangeReason::Pages,
                 });
-                to_json(result)
+                reply::<rpc_method::BasesSave>(method, result)
             }
             "properties.list" => {
                 let fs = Arc::clone(&self.fs);
                 let open = self.require_vault()?;
-                to_json(list_vault_properties(fs.as_ref(), &open.vault, &open.index))
+                reply::<rpc_method::PropertiesList>(
+                    method,
+                    list_vault_properties(fs.as_ref(), &open.vault, &open.index),
+                )
             }
             "properties.manage" => {
-                let p: PropertiesManageParams = parse_params(params)?;
+                let p: PropertiesManageParams =
+                    parse_params::<rpc_method::PropertiesManage>(method, params)?;
                 let fs = Arc::clone(&self.fs);
                 let (result, vault_path) = {
                     let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
@@ -2292,21 +2505,25 @@ impl AppShell {
                         reason: VaultChangeReason::Pages,
                     });
                 }
-                to_json(result)
+                reply::<rpc_method::PropertiesManage>(method, result)
             }
             "bookmarks.list" => {
                 let fs = Arc::clone(&self.fs);
                 let open = self.require_vault()?;
-                to_json(list_bookmarks(fs.as_ref(), &open.vault))
+                reply::<rpc_method::BookmarksList>(method, list_bookmarks(fs.as_ref(), &open.vault))
             }
             "bookmarks.save" => {
-                let p: BookmarksSaveParams = parse_params(params)?;
+                let p: BookmarksSaveParams =
+                    parse_params::<rpc_method::BookmarksSave>(method, params)?;
                 let fs = Arc::clone(&self.fs);
                 let open = self.require_vault()?;
-                to_json(save_bookmarks(fs.as_ref(), &open.vault, &p)?)
+                reply::<rpc_method::BookmarksSave>(
+                    method,
+                    save_bookmarks(fs.as_ref(), &open.vault, &p)?,
+                )
             }
             "page.merge" => {
-                let p: PageMergeParams = parse_params(params)?;
+                let p: PageMergeParams = parse_params::<rpc_method::PageMerge>(method, params)?;
                 let (target_id, updated_links, deleted_source, vault_path) = {
                     let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                     let (t, u, d) = merge_pages_in_vault(&mut open.vault, &mut open.index, &p)?;
@@ -2322,14 +2539,17 @@ impl AppShell {
                     vault_path,
                     reason: VaultChangeReason::Pages,
                 });
-                to_json(PageMergeResult {
-                    target_page,
-                    updated_links,
-                    deleted_source,
-                })
+                reply::<rpc_method::PageMerge>(
+                    method,
+                    PageMergeResult {
+                        target_page,
+                        updated_links,
+                        deleted_source,
+                    },
+                )
             }
             "page.extract" => {
-                let p: PageExtractParams = parse_params(params)?;
+                let p: PageExtractParams = parse_params::<rpc_method::PageExtract>(method, params)?;
                 let (source_id, created_id, vault_path) = {
                     let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                     let (s, c) = extract_selection_in_vault(&mut open.vault, &mut open.index, &p)?;
@@ -2342,13 +2562,17 @@ impl AppShell {
                     vault_path,
                     reason: VaultChangeReason::Pages,
                 });
-                to_json(PageExtractResult {
-                    source_page,
-                    created_page,
-                })
+                reply::<rpc_method::PageExtract>(
+                    method,
+                    PageExtractResult {
+                        source_page,
+                        created_page,
+                    },
+                )
             }
             "page.createUnique" => {
-                let p: PageCreateUniqueParams = parse_optional_params(params)?;
+                let p: PageCreateUniqueParams =
+                    parse_optional_params::<rpc_method::PageCreateUnique>(method, params)?;
                 let now = self.clock.now_local();
                 let fs = Arc::clone(&self.fs);
                 let (created_path, vault_path) = {
@@ -2369,20 +2593,22 @@ impl AppShell {
                     vault_path,
                     reason: VaultChangeReason::Pages,
                 });
-                to_json(page)
+                reply::<rpc_method::PageCreateUnique>(method, page)
             }
             "page.random" => {
-                let p: PageRandomParams = parse_optional_params(params)?;
+                let p: PageRandomParams =
+                    parse_optional_params::<rpc_method::PageRandom>(method, params)?;
                 self.id_counter = self.id_counter.wrapping_add(1);
                 let seed = self
                     .clock
                     .monotonic_ms()
                     .wrapping_add(self.id_counter.wrapping_mul(2_654_435_761));
                 let open = self.require_vault()?;
-                to_json(pick_random_page(&open.index, &p, seed))
+                reply::<rpc_method::PageRandom>(method, pick_random_page(&open.index, &p, seed))
             }
             "page.linkMention" => {
-                let p: PageLinkMentionParams = parse_params(params)?;
+                let p: PageLinkMentionParams =
+                    parse_params::<rpc_method::PageLinkMention>(method, params)?;
                 let (result, vault_path) = {
                     let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                     let res = link_unlinked_mention(&mut open.vault, &mut open.index, &p)?;
@@ -2395,10 +2621,11 @@ impl AppShell {
                         reason: VaultChangeReason::Pages,
                     });
                 }
-                to_json(result)
+                reply::<rpc_method::PageLinkMention>(method, result)
             }
             "page.saveAttachment" => {
-                let p: PageSaveAttachmentParams = parse_params(params)?;
+                let p: PageSaveAttachmentParams =
+                    parse_params::<rpc_method::PageSaveAttachment>(method, params)?;
                 let fs = Arc::clone(&self.fs);
                 let (result, vault_path) = {
                     let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
@@ -2413,78 +2640,104 @@ impl AppShell {
                     vault_path,
                     reason: VaultChangeReason::Pages,
                 });
-                to_json(result)
+                reply::<rpc_method::PageSaveAttachment>(method, result)
             }
             "templates.insert" => {
-                let p: TemplatesInsertParams = parse_params(params)?;
+                let p: TemplatesInsertParams =
+                    parse_params::<rpc_method::TemplatesInsert>(method, params)?;
                 let now = self.clock.now_local();
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(expand_template_for_insert(
-                    &mut open.vault,
-                    &open.index,
-                    &p,
-                    now,
-                )?)
+                reply::<rpc_method::TemplatesInsert>(
+                    method,
+                    expand_template_for_insert(&mut open.vault, &open.index, &p, now)?,
+                )
             }
             "snippets.list" => {
                 let fs = Arc::clone(&self.fs);
                 let open = self.require_vault()?;
-                to_json(list_snippets(fs.as_ref(), &open.vault))
+                reply::<rpc_method::SnippetsList>(method, list_snippets(fs.as_ref(), &open.vault))
             }
             "snippets.save" => {
-                let p: SnippetsSaveParams = parse_params(params)?;
+                let p: SnippetsSaveParams =
+                    parse_params::<rpc_method::SnippetsSave>(method, params)?;
                 let fs = Arc::clone(&self.fs);
                 let open = self.require_vault()?;
-                to_json(save_snippet(fs.as_ref(), &open.vault, &p)?)
+                reply::<rpc_method::SnippetsSave>(
+                    method,
+                    save_snippet(fs.as_ref(), &open.vault, &p)?,
+                )
             }
             "snippets.toggle" => {
-                let p: SnippetsToggleParams = parse_params(params)?;
+                let p: SnippetsToggleParams =
+                    parse_params::<rpc_method::SnippetsToggle>(method, params)?;
                 let fs = Arc::clone(&self.fs);
                 let open = self.require_vault()?;
-                to_json(toggle_snippet(fs.as_ref(), &open.vault, &p)?)
+                reply::<rpc_method::SnippetsToggle>(
+                    method,
+                    toggle_snippet(fs.as_ref(), &open.vault, &p)?,
+                )
             }
             "snippets.delete" => {
-                let p: SnippetsDeleteParams = parse_params(params)?;
+                let p: SnippetsDeleteParams =
+                    parse_params::<rpc_method::SnippetsDelete>(method, params)?;
                 let fs = Arc::clone(&self.fs);
                 let open = self.require_vault()?;
-                to_json(delete_snippet(fs.as_ref(), &open.vault, &p)?)
+                reply::<rpc_method::SnippetsDelete>(
+                    method,
+                    delete_snippet(fs.as_ref(), &open.vault, &p)?,
+                )
             }
             "hotkeys.list" => {
                 let fs = Arc::clone(&self.fs);
                 let open = self.require_vault()?;
-                to_json(list_hotkeys(fs.as_ref(), &open.vault))
+                reply::<rpc_method::HotkeysList>(method, list_hotkeys(fs.as_ref(), &open.vault))
             }
             "hotkeys.set" => {
-                let p: HotkeysSetParams = parse_params(params)?;
+                let p: HotkeysSetParams = parse_params::<rpc_method::HotkeysSet>(method, params)?;
                 let fs = Arc::clone(&self.fs);
                 let open = self.require_vault()?;
-                to_json(set_hotkey(fs.as_ref(), &open.vault, &p)?)
+                reply::<rpc_method::HotkeysSet>(method, set_hotkey(fs.as_ref(), &open.vault, &p)?)
             }
             "hotkeys.resetAll" => {
                 let fs = Arc::clone(&self.fs);
                 let open = self.require_vault()?;
-                to_json(reset_all_hotkeys(fs.as_ref(), &open.vault)?)
+                reply::<rpc_method::HotkeysResetAll>(
+                    method,
+                    reset_all_hotkeys(fs.as_ref(), &open.vault)?,
+                )
             }
             "workspaces.list" => {
                 let fs = Arc::clone(&self.fs);
                 let open = self.require_vault()?;
-                to_json(list_workspaces(fs.as_ref(), &open.vault))
+                reply::<rpc_method::WorkspacesList>(
+                    method,
+                    list_workspaces(fs.as_ref(), &open.vault),
+                )
             }
             "workspaces.save" => {
-                let p: WorkspacesSaveParams = parse_params(params)?;
+                let p: WorkspacesSaveParams =
+                    parse_params::<rpc_method::WorkspacesSave>(method, params)?;
                 let now = self.clock.now_local();
                 let fs = Arc::clone(&self.fs);
                 let open = self.require_vault()?;
-                to_json(save_workspace(fs.as_ref(), &open.vault, &p, now)?)
+                reply::<rpc_method::WorkspacesSave>(
+                    method,
+                    save_workspace(fs.as_ref(), &open.vault, &p, now)?,
+                )
             }
             "graph.saveConfig" => {
-                let p: GraphSaveConfigParams = parse_params(params)?;
+                let p: GraphSaveConfigParams =
+                    parse_params::<rpc_method::GraphSaveConfig>(method, params)?;
                 let fs = Arc::clone(&self.fs);
                 let open = self.require_vault()?;
-                to_json(save_graph_config(fs.as_ref(), &open.vault, &p.config)?)
+                reply::<rpc_method::GraphSaveConfig>(
+                    method,
+                    save_graph_config(fs.as_ref(), &open.vault, &p.config)?,
+                )
             }
             "format.convert" => {
-                let p: FormatConvertParams = parse_optional_params(params)?;
+                let p: FormatConvertParams =
+                    parse_optional_params::<rpc_method::FormatConvert>(method, params)?;
                 let (result, vault_path) = {
                     let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                     let res = convert_vault_format(&mut open.vault, &mut open.index, &p)?;
@@ -2497,14 +2750,15 @@ impl AppShell {
                         reason: VaultChangeReason::Pages,
                     });
                 }
-                to_json(result)
+                reply::<rpc_method::FormatConvert>(method, result)
             }
             "tabs.pin" => {
-                let p: TabsPinParams = parse_params(params)?;
-                to_json(self.tabs_pin(&p.tab_id, p.pinned))
+                let p: TabsPinParams = parse_params::<rpc_method::TabsPin>(method, params)?;
+                reply::<rpc_method::TabsPin>(method, self.tabs_pin(&p.tab_id, p.pinned))
             }
             "backups.restore" => {
-                let p: BackupsRestoreParams = parse_params(params)?;
+                let p: BackupsRestoreParams =
+                    parse_params::<rpc_method::BackupsRestore>(method, params)?;
                 let fs = Arc::clone(&self.fs);
                 let backups_override = self.backups_folder.clone();
                 let (result, vault_path) = {
@@ -2526,33 +2780,41 @@ impl AppShell {
                         reason: VaultChangeReason::Pages,
                     });
                 }
-                to_json(result)
+                reply::<rpc_method::BackupsRestore>(method, result)
             }
             "backups.saveConfig" => {
-                let p: BackupsSaveConfigParams = parse_params(params)?;
+                let p: BackupsSaveConfigParams =
+                    parse_params::<rpc_method::BackupsSaveConfig>(method, params)?;
                 {
                     let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                     update_backup_config(&mut open.vault, &p)?;
                 }
-                to_json(self.backups_list())
+                reply::<rpc_method::BackupsSaveConfig>(method, self.backups_list())
             }
             "backups.delete" => {
-                let p: BackupsDeleteParams = parse_params(params)?;
+                let p: BackupsDeleteParams =
+                    parse_params::<rpc_method::BackupsDelete>(method, params)?;
                 let fs = Arc::clone(&self.fs);
                 let backups_override = self.backups_folder.clone();
                 let open = self.open.as_ref().ok_or_else(RpcError::vault_not_open)?;
                 let folder = effective_backups_folder(&open.vault, backups_override.as_deref());
-                to_json(delete_vault_backup(
-                    fs.as_ref(),
-                    &open.vault,
-                    &folder,
-                    &open.name,
-                    &p.backup_name,
-                )?)
+                reply::<rpc_method::BackupsDelete>(
+                    method,
+                    delete_vault_backup(
+                        fs.as_ref(),
+                        &open.vault,
+                        &folder,
+                        &open.name,
+                        &p.backup_name,
+                    )?,
+                )
             }
-            "backups.runScheduled" => to_json(self.backups_run_scheduled()?),
+            "backups.runScheduled" => {
+                reply::<rpc_method::BackupsRunScheduled>(method, self.backups_run_scheduled()?)
+            }
             "backups.restoreFromFile" => {
-                let p: BackupsRestoreFromFileParams = parse_params(params)?;
+                let p: BackupsRestoreFromFileParams =
+                    parse_params::<rpc_method::BackupsRestoreFromFile>(method, params)?;
                 let dry_run = p.dry_run.unwrap_or(false);
                 let safety_backup_name = if !dry_run && p.create_safety_backup.unwrap_or(true) {
                     self.backups_create()
@@ -2580,14 +2842,14 @@ impl AppShell {
                         reason: VaultChangeReason::Pages,
                     });
                 }
-                to_json(result)
+                reply::<rpc_method::BackupsRestoreFromFile>(method, result)
             }
             "qr.encode" => {
-                let p: QrEncodeParams = parse_params(params)?;
-                to_json(crate::io_bridge::encode_arbitrary_qr(&p)?)
+                let p: QrEncodeParams = parse_params::<rpc_method::QrEncode>(method, params)?;
+                reply::<rpc_method::QrEncode>(method, crate::io_bridge::encode_arbitrary_qr(&p)?)
             }
             "qr.receive" => {
-                let p: QrReceiveParams = parse_params(params)?;
+                let p: QrReceiveParams = parse_params::<rpc_method::QrReceive>(method, params)?;
                 let now_local = self.clock.now_local();
                 let (result, vault_path) = {
                     let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
@@ -2603,14 +2865,19 @@ impl AppShell {
                     vault_path,
                     reason: VaultChangeReason::Pages,
                 });
-                to_json(result)
+                reply::<rpc_method::QrReceive>(method, result)
             }
             "io.analyzeCsv" => {
-                let p: IoAnalyzeCsvParams = parse_params(params)?;
-                to_json(crate::io_bridge::analyze_csv_memory(&p, &self.time_zone)?)
+                let p: IoAnalyzeCsvParams =
+                    parse_params::<rpc_method::IoAnalyzeCsv>(method, params)?;
+                reply::<rpc_method::IoAnalyzeCsv>(
+                    method,
+                    crate::io_bridge::analyze_csv_memory(&p, &self.time_zone)?,
+                )
             }
             "io.importFiles" => {
-                let p: IoImportFilesParams = parse_params(params)?;
+                let p: IoImportFilesParams =
+                    parse_params::<rpc_method::IoImportFiles>(method, params)?;
                 let tz = self.time_zone.clone();
                 let (result, vault_path) = {
                     let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
@@ -2628,67 +2895,84 @@ impl AppShell {
                         reason: VaultChangeReason::Pages,
                     });
                 }
-                to_json(result)
+                reply::<rpc_method::IoImportFiles>(method, result)
             }
             "io.exportPage" => {
-                let p: IoExportPageParams = parse_params(params)?;
+                let p: IoExportPageParams =
+                    parse_params::<rpc_method::IoExportPage>(method, params)?;
                 let now_local = self.clock.now_local();
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(crate::io_bridge::export_single_page(
-                    &mut open.vault,
-                    &p,
-                    now_local,
-                )?)
+                reply::<rpc_method::IoExportPage>(
+                    method,
+                    crate::io_bridge::export_single_page(&mut open.vault, &p, now_local)?,
+                )
             }
             "spell.check" => {
-                let p: SpellCheckParams = parse_params(params)?;
+                let p: SpellCheckParams = parse_params::<rpc_method::SpellCheck>(method, params)?;
                 let open = self.open.as_ref().ok_or_else(RpcError::vault_not_open)?;
-                to_json(self.spell.check_text(&p, &open.index))
+                reply::<rpc_method::SpellCheck>(method, self.spell.check_text(&p, &open.index))
             }
             "spell.addWord" => {
-                let p: SpellWordParams = parse_params(params)?;
+                let p: SpellWordParams = parse_params::<rpc_method::SpellAddWord>(method, params)?;
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(self.spell.add_word(&mut open.vault, &p.word)?)
+                reply::<rpc_method::SpellAddWord>(
+                    method,
+                    self.spell.add_word(&mut open.vault, &p.word)?,
+                )
             }
             "spell.ignoreWord" => {
-                let p: SpellWordParams = parse_params(params)?;
-                to_json(self.spell.ignore_word(&p.word)?)
+                let p: SpellWordParams =
+                    parse_params::<rpc_method::SpellIgnoreWord>(method, params)?;
+                reply::<rpc_method::SpellIgnoreWord>(method, self.spell.ignore_word(&p.word)?)
             }
-            "spell.getConfig" => to_json(self.spell.config_snapshot()),
+            "spell.getConfig" => {
+                reply::<rpc_method::SpellGetConfig>(method, self.spell.config_snapshot())
+            }
             "spell.setConfig" => {
-                let p: SpellSetConfigParams = parse_optional_params(params)?;
+                let p: SpellSetConfigParams =
+                    parse_optional_params::<rpc_method::SpellSetConfig>(method, params)?;
                 let vault = self.open.as_mut().map(|o| &mut o.vault);
-                to_json(self.spell.set_config(&p, vault)?)
+                reply::<rpc_method::SpellSetConfig>(method, self.spell.set_config(&p, vault)?)
             }
-            "writing.presets" => to_json(crate::spell_writing::get_writing_presets()),
+            "writing.presets" => reply::<rpc_method::WritingPresets>(
+                method,
+                crate::spell_writing::get_writing_presets(),
+            ),
             "writing.diff" => {
-                let p: WritingDiffParams = parse_params(params)?;
-                to_json(crate::spell_writing::compute_writing_diff(&p))
+                let p: WritingDiffParams = parse_params::<rpc_method::WritingDiff>(method, params)?;
+                reply::<rpc_method::WritingDiff>(
+                    method,
+                    crate::spell_writing::compute_writing_diff(&p),
+                )
             }
             "editor.blockRefs" => {
-                let p: EditorBlocksParams = parse_optional_params(params)?;
+                let p: EditorBlocksParams =
+                    parse_optional_params::<rpc_method::EditorBlockRefs>(method, params)?;
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(crate::spell_writing::list_vault_block_refs(
-                    &mut open.vault,
-                    &open.index,
-                    &p,
-                ))
+                reply::<rpc_method::EditorBlockRefs>(
+                    method,
+                    crate::spell_writing::list_vault_block_refs(&mut open.vault, &open.index, &p),
+                )
             }
             "editor.headings" => {
-                let p: EditorHeadingsParams = parse_optional_params(params)?;
+                let p: EditorHeadingsParams =
+                    parse_optional_params::<rpc_method::EditorHeadings>(method, params)?;
                 let open = self.open.as_ref().ok_or_else(RpcError::vault_not_open)?;
-                to_json(crate::spell_writing::list_vault_headings(
-                    &open.vault,
-                    &open.index,
-                    &p,
-                ))
+                reply::<rpc_method::EditorHeadings>(
+                    method,
+                    crate::spell_writing::list_vault_headings(&open.vault, &open.index, &p),
+                )
             }
             "editor.inputRule" => {
-                let p: EditorInputRuleParams = parse_params(params)?;
-                to_json(crate::spell_writing::evaluate_input_rule(&p))
+                let p: EditorInputRuleParams =
+                    parse_params::<rpc_method::EditorInputRule>(method, params)?;
+                reply::<rpc_method::EditorInputRule>(
+                    method,
+                    crate::spell_writing::evaluate_input_rule(&p),
+                )
             }
             "table.mutate" => {
-                let p: TableMutateParams = parse_params(params)?;
+                let p: TableMutateParams = parse_params::<rpc_method::TableMutate>(method, params)?;
                 let current_content = {
                     let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                     open.vault.read_text(&p.page_id).ok_or_else(|| {
@@ -2706,10 +2990,11 @@ impl AppShell {
                     title: None,
                 })?;
                 let rich_blocks = self.page_rich_blocks(&p.page_id)?;
-                to_json(TableMutateResult { page, rich_blocks })
+                reply::<rpc_method::TableMutate>(method, TableMutateResult { page, rich_blocks })
             }
             "table.exportCsv" => {
-                let p: TableExportCsvParams = parse_params(params)?;
+                let p: TableExportCsvParams =
+                    parse_params::<rpc_method::TableExportCsv>(method, params)?;
                 let locale = self.settings.language.to_dates_locale();
                 let sep = p
                     .separator
@@ -2721,38 +3006,50 @@ impl AppShell {
                     .vault
                     .read_text(&p.page_id)
                     .ok_or_else(|| RpcError::not_found(format!("Page not found: {}", p.page_id)))?;
-                to_json(crate::editor_views_m6b::export_markdown_table_csv(
-                    &content,
-                    p.table_index,
-                    locale,
-                    sep,
-                )?)
+                reply::<rpc_method::TableExportCsv>(
+                    method,
+                    crate::editor_views_m6b::export_markdown_table_csv(
+                        &content,
+                        p.table_index,
+                        locale,
+                        sep,
+                    )?,
+                )
             }
             "journal.dayContext" => {
-                let p: JournalDayContextParams = parse_optional_params(params)?;
+                let p: JournalDayContextParams =
+                    parse_optional_params::<rpc_method::JournalDayContext>(method, params)?;
                 let now_local = self.clock.now_local();
                 let language = self.settings.language;
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(crate::editor_views_m6b::build_journal_day_context(
-                    &mut open.vault,
-                    &open.index,
-                    p.date.as_deref(),
-                    now_local,
-                    language,
-                ))
+                reply::<rpc_method::JournalDayContext>(
+                    method,
+                    crate::editor_views_m6b::build_journal_day_context(
+                        &mut open.vault,
+                        &open.index,
+                        p.date.as_deref(),
+                        now_local,
+                        language,
+                    ),
+                )
             }
             "pages.listMeta" => {
-                let p: PagesListMetaParams = parse_optional_params(params)?;
+                let p: PagesListMetaParams =
+                    parse_optional_params::<rpc_method::PagesListMeta>(method, params)?;
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(crate::editor_views_m6b::build_pages_list_meta(
-                    &mut open.vault,
-                    &open.index,
-                    &open.favorites,
-                    p.query.as_deref(),
-                ))
+                reply::<rpc_method::PagesListMeta>(
+                    method,
+                    crate::editor_views_m6b::build_pages_list_meta(
+                        &mut open.vault,
+                        &open.index,
+                        &open.favorites,
+                        p.query.as_deref(),
+                    ),
+                )
             }
             "pages.bulkAction" => {
-                let p: PagesBulkActionParams = parse_params(params)?;
+                let p: PagesBulkActionParams =
+                    parse_params::<rpc_method::PagesBulkAction>(method, params)?;
                 let mut affected = 0usize;
                 match p.action {
                     PagesBulkActionKind::AddTag => {
@@ -2811,13 +3108,16 @@ impl AppShell {
                         }
                     }
                 }
-                to_json(PagesBulkActionResult {
-                    affected,
-                    message: format!("Updated {affected} pages"),
-                })
+                reply::<rpc_method::PagesBulkAction>(
+                    method,
+                    PagesBulkActionResult {
+                        affected,
+                        message: format!("Updated {affected} pages"),
+                    },
+                )
             }
             "tags.rename" => {
-                let p: TagsRenameParams = parse_params(params)?;
+                let p: TagsRenameParams = parse_params::<rpc_method::TagsRename>(method, params)?;
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 let (updated_pages, replacements) = crate::editor_views_m6b::rename_vault_tag(
                     &mut open.vault,
@@ -2827,53 +3127,64 @@ impl AppShell {
                 )?;
                 open.index.flush_search();
                 let tags = build_tags_list(&open.index).tags;
-                to_json(TagsRenameResult {
-                    updated_pages,
-                    replacements,
-                    tags,
-                })
+                reply::<rpc_method::TagsRename>(
+                    method,
+                    TagsRenameResult {
+                        updated_pages,
+                        replacements,
+                        tags,
+                    },
+                )
             }
             "tags.blocks" => {
-                let p: TagsBlocksParams = parse_params(params)?;
+                let p: TagsBlocksParams = parse_params::<rpc_method::TagsBlocks>(method, params)?;
                 let open = self.require_vault()?;
-                to_json(crate::editor_views_m6b::list_tag_blocks(
-                    &open.index,
-                    &p.tag,
-                    p.limit.unwrap_or(50),
-                ))
+                reply::<rpc_method::TagsBlocks>(
+                    method,
+                    crate::editor_views_m6b::list_tag_blocks(
+                        &open.index,
+                        &p.tag,
+                        p.limit.unwrap_or(50),
+                    ),
+                )
             }
             "search.savedList" => {
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(crate::editor_views_m6b::load_saved_searches(
-                    &mut open.vault,
-                ))
+                reply::<rpc_method::SearchSavedList>(
+                    method,
+                    crate::editor_views_m6b::load_saved_searches(&mut open.vault),
+                )
             }
             "search.save" => {
-                let p: SearchSaveParams = parse_params(params)?;
+                let p: SearchSaveParams = parse_params::<rpc_method::SearchSave>(method, params)?;
                 let today_iso = brulion_dates::iso_date(self.clock.now_local().date());
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(crate::editor_views_m6b::save_saved_search(
-                    &mut open.vault,
-                    &p,
-                    &today_iso,
-                )?)
+                reply::<rpc_method::SearchSave>(
+                    method,
+                    crate::editor_views_m6b::save_saved_search(&mut open.vault, &p, &today_iso)?,
+                )
             }
             "search.delete" => {
-                let p: SearchDeleteParams = parse_params(params)?;
+                let p: SearchDeleteParams =
+                    parse_params::<rpc_method::SearchDelete>(method, params)?;
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(crate::editor_views_m6b::delete_saved_search(
-                    &mut open.vault,
-                    &p.id,
-                )?)
+                reply::<rpc_method::SearchDelete>(
+                    method,
+                    crate::editor_views_m6b::delete_saved_search(&mut open.vault, &p.id)?,
+                )
             }
             "vault.getConfig" => {
                 let fs = Arc::clone(&self.fs);
                 let today = self.clock.now_local().date();
                 let open = self.require_vault()?;
-                to_json(get_vault_config(fs.as_ref(), &open.vault, today))
+                reply::<rpc_method::VaultGetConfig>(
+                    method,
+                    get_vault_config(fs.as_ref(), &open.vault, today),
+                )
             }
             "vault.setConfig" => {
-                let p: VaultConfigPatch = parse_params(params)?;
+                let p: VaultConfigPatch =
+                    parse_params::<rpc_method::VaultSetConfig>(method, params)?;
                 let fs = Arc::clone(&self.fs);
                 let today = self.clock.now_local().date();
                 let (result, vault_path) = {
@@ -2886,50 +3197,47 @@ impl AppShell {
                     vault_path,
                     reason: VaultChangeReason::Pages,
                 });
-                to_json(result)
+                reply::<rpc_method::VaultSetConfig>(method, result)
             }
             "layout.get" => {
                 let fs = Arc::clone(&self.fs);
                 let vault = self.open.as_ref().map(|o| &o.vault);
-                to_json(get_ui_layout(fs.as_ref(), vault))
+                reply::<rpc_method::LayoutGet>(method, get_ui_layout(fs.as_ref(), vault))
             }
             "layout.set" => {
-                let p: UiLayoutPatch = parse_params(params)?;
+                let p: UiLayoutPatch = parse_params::<rpc_method::LayoutSet>(method, params)?;
                 let fs = Arc::clone(&self.fs);
                 let vault = self.open.as_ref().map(|o| &o.vault);
-                to_json(set_ui_layout(fs.as_ref(), vault, &p)?)
+                reply::<rpc_method::LayoutSet>(method, set_ui_layout(fs.as_ref(), vault, &p)?)
             }
             "layout.reset" => {
                 let fs = Arc::clone(&self.fs);
                 let vault = self.open.as_ref().map(|o| &o.vault);
-                to_json(reset_ui_layout(fs.as_ref(), vault)?)
+                reply::<rpc_method::LayoutReset>(method, reset_ui_layout(fs.as_ref(), vault)?)
             }
             "media.modelsStatus" => {
                 let fs = Arc::clone(&self.fs);
                 let vault = self.open.as_ref().map(|o| &o.vault);
                 let index = self.open.as_ref().map(|o| &o.index);
-                to_json(media_models_status(
-                    fs.as_ref(),
-                    vault,
-                    index,
-                    &self.settings,
-                ))
+                reply::<rpc_method::MediaModelsStatus>(
+                    method,
+                    media_models_status(fs.as_ref(), vault, index, &self.settings),
+                )
             }
             "media.modelAction" => {
-                let p: MediaModelActionParams = parse_params(params)?;
+                let p: MediaModelActionParams =
+                    parse_params::<rpc_method::MediaModelAction>(method, params)?;
                 let fs = Arc::clone(&self.fs);
                 let vault = self.open.as_ref().map(|o| &o.vault);
                 let index = self.open.as_ref().map(|o| &o.index);
-                to_json(media_model_action(
-                    fs.as_ref(),
-                    vault,
-                    index,
-                    &self.settings,
-                    &p,
-                )?)
+                reply::<rpc_method::MediaModelAction>(
+                    method,
+                    media_model_action(fs.as_ref(), vault, index, &self.settings, &p)?,
+                )
             }
             "widgets.snapshot" => {
-                let p: WidgetsSnapshotParams = parse_optional_params(params)?;
+                let p: WidgetsSnapshotParams =
+                    parse_optional_params::<rpc_method::WidgetsSnapshot>(method, params)?;
                 let now = self.clock.now_local();
                 let is_locked = self.lock_status().locked;
                 let settings = self.settings.clone();
@@ -2957,10 +3265,11 @@ impl AppShell {
                         &p,
                     )
                 };
-                to_json(res)
+                reply::<rpc_method::WidgetsSnapshot>(method, res)
             }
             "widgets.applyInbox" => {
-                let p: WidgetsApplyInboxParams = parse_optional_params(params)?;
+                let p: WidgetsApplyInboxParams =
+                    parse_optional_params::<rpc_method::WidgetsApplyInbox>(method, params)?;
                 let now = self.clock.now_local();
                 let lang = self.settings.language;
                 let (res, vault_path) = {
@@ -2975,7 +3284,7 @@ impl AppShell {
                         reason: VaultChangeReason::Pages,
                     });
                 }
-                to_json(res)
+                reply::<rpc_method::WidgetsApplyInbox>(method, res)
             }
             _ => Err(RpcError::unknown_method(method)),
         }
@@ -7423,21 +7732,41 @@ fn normalize_page_id(raw: &str) -> Result<String, RpcError> {
     Ok(norm)
 }
 
-fn parse_params<T: DeserializeOwned>(value: JsonValue) -> Result<T, RpcError> {
+fn parse_json<T: DeserializeOwned>(value: JsonValue) -> Result<T, RpcError> {
     serde_json::from_value(value)
         .map_err(|e| RpcError::invalid_params(format!("Invalid RPC params: {e}")))
 }
 
-fn parse_optional_params<T: DeserializeOwned>(value: JsonValue) -> Result<T, RpcError> {
+/// Reads the params of method `M` (its [`RpcMethod::Params`]) for the request named `method`.
+fn parse_params<M: RpcMethod>(method: &str, value: JsonValue) -> Result<M::Params, RpcError> {
+    debug_assert_eq!(
+        method,
+        M::NAME,
+        "the dispatcher arm uses another method's types"
+    );
+    parse_json(value)
+}
+
+/// [`parse_params`], taking a missing (`null`) params as an empty object.
+fn parse_optional_params<M: RpcMethod>(
+    method: &str,
+    value: JsonValue,
+) -> Result<M::Params, RpcError> {
     let normalized = if value.is_null() {
         JsonValue::Object(serde_json::Map::new())
     } else {
         value
     };
-    parse_params(normalized)
+    parse_params::<M>(method, normalized)
 }
 
-fn to_json<T: serde::Serialize>(value: T) -> Result<JsonValue, RpcError> {
+/// Writes the result of method `M` (its [`RpcMethod::Result`]) for the request named `method`.
+fn reply<M: RpcMethod>(method: &str, value: M::Result) -> Result<JsonValue, RpcError> {
+    debug_assert_eq!(
+        method,
+        M::NAME,
+        "the dispatcher arm uses another method's types"
+    );
     serde_json::to_value(value)
         .map_err(|e| RpcError::internal(format!("Failed to encode RPC result: {e}")))
 }

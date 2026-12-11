@@ -1,7 +1,7 @@
 # Brulion Tauri v2 Shell & IPC Contract
 
 `src-tauri/` is Brulion's standalone Tauri v2 desktop (Linux, Windows, macOS) and Android shell.
-It delegates the full 164-method typed JSON-RPC and `ShellEvent` contract directly to the shared
+It delegates the full 215-method typed JSON-RPC and `ShellEvent` contract directly to the shared
 pure-Rust `brulion-app-shell` crate (`../rust/crates/brulion-app-shell`), layering native desktop
 and Android host capabilities beside it (OS filesystem `StdFs`, system clock, persisted
 `recentVaults` / `lastVault`, recursive filesystem watching, asset-protocol scoping, desktop tray,
@@ -240,7 +240,8 @@ and the `brulion-android` plugin).
 
 * `brulion:event` — typed `brulion_app_shell::ShellEvent` push notifications tagged by `type`
   (`vault.changed`, `theme.changed`, `sync.status`, `reminder.upcoming`, `agent.status`,
-  `navigate`, `toast`), matching `web/src/rpc/protocol.ts`.
+  `navigate`, `toast`); the frontend's `ShellEvent` type is generated from the Rust enum (see
+  [The RPC contract](#the-rpc-contract)).
 * `brulion:sync-progress` — live file/byte synchronization progress `{ running, phase, done, total, path, bytesDone, changes, errors, elapsedMs }`.
 * `brulion://fs-events` — debounced (~300 ms) raw filesystem batches `{ root, events, rescan? }`.
 * `brulion://quit-requested` — emitted on desktop quit (no payload): flush pending edits, then call
@@ -261,7 +262,7 @@ and the `brulion-android` plugin).
 
 ## Typed RPC Methods (`invoke('rpc', { method, params })`)
 
-All 164 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
+All 215 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
 `brulion-wasm`. Every text position exchanged over this JSON-RPC contract (offsets, cursors,
 columns, and ranges) is measured in **UTF-16 code units** (JavaScript string indices) of the string
 the web frontend holds; `brulion-app-shell` converts to and from internal UTF-8 byte offsets at the
@@ -313,6 +314,46 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `comments.list` / `comments.add` / `comments.resolve` / `comments.delete` | Threaded per-note comments persisted in `.brulion/comments/` via `brulion-comments::CommentStore` |
 | `themes.list` / `themes.apply` | Custom `theme::` / `#theme` vault theme page discovery and live allowlisted `--brulion-*` CSS token override application via `brulion-extensions::themepage` |
 | `drawing.list` / `drawing.read` / `drawing.save` / `drawing.importExcalidraw` | Persistent interactive SVG drawings saved under `assets/` with lossless Excalidraw scene metadata and Obsidian `*.excalidraw.md` import via `brulion-drawing` |
+
+### The RPC contract
+
+The Rust types are the contract; the frontend's TypeScript is generated from them.
+
+* **The method table** — `rust/crates/brulion-app-shell/src/methods.rs` lists every method with
+  the type its params are read into and the type its result is written from
+  (`"page.read" => PageRead(PageIdParams) -> PageDetail`). Each entry makes a marker type
+  (`rpc_method::PageRead`) implementing `RpcMethod`, and every arm of `AppShell::handle_rpc` reads
+  its params with `parse_params::<rpc_method::X>` and writes its result with
+  `reply::<rpc_method::X>`, so an entry whose types differ from what the arm does does not
+  compile. `RPC_METHODS` is the table's names. `tests/rpc_contract.rs` calls every method and
+  checks the rest: the dispatcher answers each name with its own marker (a debug assertion), the
+  params type accepts `{}` exactly when the dispatcher does, and each result is the JSON of the
+  table's result type.
+* **The generated file** — `web/src/rpc/protocol.generated.ts` holds every payload type, the
+  `ShellEvent` union, `RpcMethods` (method → `{ params; result }`) and `RPC_METHOD_NAMES`.
+  `brulion-rpc-tsgen` writes it: with `brulion-app-shell`'s `schema` feature every payload derives
+  `schemars::JsonSchema`, and a small emitter turns the JSON Schema into TypeScript. The feature is
+  off in every shipped build (Tauri, WASM, CLI); only the generator enables it.
+* **Two directions** — params are rendered as Rust *reads* them (`#[serde(default)]` or an `Option`
+  → an optional key), results and events as Rust *writes* them (`skip_serializing_if` → an optional
+  key, a plain `Option<T>` → `T | null`, everything else required). A type used both ways whose two
+  renderings differ is emitted twice: `Foo` (written) and `FooInput` (read). Integers are `number`,
+  maps `Record<string, T>`, `serde_json::Value` is `unknown`; doc comments become JSDoc.
+* **`web/src/rpc/protocol.ts`** — what the rest of `web/` imports: it re-exports the generated
+  file and adds only what cannot be generated (`RpcMethodName`, `RpcParams<M>`, `RpcResult<M>`,
+  `ShellEventType`, UI-only types).
+* **Changing the contract** — change the Rust types (and the table for a new method), then
+  regenerate from the repository root:
+
+  ```sh
+  (cd rust && cargo run -q -p brulion-rpc-tsgen)
+  ```
+
+  `.github/workflows/rust.yml` regenerates the file and fails when it differs from the committed
+  one (`git diff --exit-code`); `brulion-rpc-tsgen`'s own test (`cargo test --workspace`) checks
+  the same.
+* **The mock backend** — `createMockTransport` answers each method with `reply<'method'>(…)`, so
+  tsc checks every mock result against the generated result type.
 
 ## Android plugin `brulion-android`
 

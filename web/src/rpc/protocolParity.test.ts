@@ -1,6 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { act, render, screen } from '@testing-library/react';
 import { createElement } from 'react';
 import { describe, expect, it, vi } from 'vitest';
@@ -9,30 +6,12 @@ import { useAppStore } from '@/store/appStore';
 import {
   BrulionClient,
   createMockTransport,
+  RPC_METHOD_NAMES,
   type DestinationKind,
   type RpcMethodName,
   type RpcParams,
   type RpcResult,
 } from './index';
-
-const PROTOCOL_PATH = resolve(dirname(fileURLToPath(import.meta.url)), 'protocol.ts');
-
-function extractProtocolRpcMethods(): string[] {
-  const source = readFileSync(PROTOCOL_PATH, 'utf8');
-  const start = source.indexOf('export interface RpcMethods {');
-  const end = source.indexOf('export type RpcMethodName');
-  expect(start).toBeGreaterThan(-1);
-  expect(end).toBeGreaterThan(start);
-  const block = source.slice(start, end);
-  return [...block.matchAll(/^\s{2}'([a-zA-Z0-9_.]+)':/gm)].map((match) => match[1]!);
-}
-
-function extractProtocolDestinations(): string[] {
-  const source = readFileSync(PROTOCOL_PATH, 'utf8');
-  const match = source.match(/export type DestinationKind\s*=([\s\S]*?);/);
-  expect(match).not.toBeNull();
-  return [...(match?.[1] ?? '').matchAll(/'([a-zA-Z0-9_]+)'/g)].map((m) => m[1]!);
-}
 
 type RpcContractSpec<M extends RpcMethodName> = {
   params: RpcParams<M>;
@@ -1498,7 +1477,7 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
       doneKeys: [],
     },
     validate: (res) => {
-      expect(res.added).toBe(1);
+      expect(res.applied).toBe(1);
       expect(res.failed).toBe(0);
     },
   },
@@ -1622,12 +1601,13 @@ const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
 };
 
 describe('RPC protocol parity (215/215) & DestinationKind render contract', () => {
-  it('defines and tests all 215 RPC methods declared in protocol.ts with zero drift', () => {
-    const protocolMethods = extractProtocolRpcMethods().sort();
+  // `RpcMethods` and `RPC_METHOD_NAMES` are generated from Rust's typed method table
+  // (protocol.generated.ts), and the matrix's mapped type makes tsc demand an entry per method.
+  it('covers every RPC method of the generated table', () => {
     const matrixMethods = Object.keys(RPC_CONTRACT_MATRIX).sort();
 
-    expect(protocolMethods).toHaveLength(215);
-    expect(matrixMethods).toEqual(protocolMethods);
+    expect(RPC_METHOD_NAMES).toHaveLength(215);
+    expect(matrixMethods).toEqual([...RPC_METHOD_NAMES].sort());
   });
 
   it('handles every single one of the 215 RPC methods in createMockTransport() with well-shaped results', async () => {
@@ -1653,10 +1633,9 @@ describe('RPC protocol parity (215/215) & DestinationKind render contract', () =
   });
 
   it('renders every single DestinationKind (20/20) cleanly inside AppShell with zero console errors', async () => {
-    const protocolDestinations = extractProtocolDestinations().sort();
-    const mappedDestinations = Object.keys(DESTINATION_TEST_IDS).sort();
-    expect(protocolDestinations).toHaveLength(20);
-    expect(mappedDestinations).toEqual(protocolDestinations);
+    // `DESTINATION_TEST_IDS` is a `Record<DestinationKind, string>`: tsc demands every
+    // destination of the generated union.
+    expect(Object.keys(DESTINATION_TEST_IDS)).toHaveLength(20);
 
     Object.defineProperty(window, 'innerWidth', {
       writable: true,

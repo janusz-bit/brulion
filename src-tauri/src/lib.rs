@@ -924,7 +924,12 @@ mod config_tests {
                 "{cmd} not in docs/TAURI.md"
             );
         }
-        assert_eq!(crate::rpc::RPC_METHODS.len(), 167);
+        // The contract's size as the document states it is the method table's.
+        let methods = crate::rpc::RPC_METHODS.len();
+        assert!(
+            doc.contains(&format!("{methods}-method")),
+            "docs/TAURI.md does not say the contract has {methods} methods"
+        );
     }
 
     #[test]
