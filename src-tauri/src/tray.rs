@@ -26,6 +26,16 @@ pub const MAIN_WINDOW: &str = "main";
 #[cfg_attr(mobile, allow(dead_code))]
 pub const HIDDEN_FLAG: &str = "--hidden";
 
+/// CLI option: the main window's size for this run, `--size 412x915` (or `--size=412x915`), in
+/// the window's own pixels — a phone's width on a desktop, for screenshots and tests
+/// (docs/CLI.md "Remote control"). Never below the smallest size the window takes.
+#[cfg_attr(mobile, allow(dead_code))]
+pub const SIZE_FLAG: &str = "--size";
+
+/// The smallest size the main window takes (`minWidth` × `minHeight` in tauri.conf.json).
+#[cfg_attr(mobile, allow(dead_code))]
+pub const MIN_WINDOW_SIZE: (f64, f64) = (360.0, 480.0);
+
 /// Emitted (no payload) when the app is about to quit: flush, then call `quit_app`.
 #[cfg_attr(mobile, allow(dead_code))]
 pub const QUIT_EVENT: &str = "brulion://quit-requested";
@@ -124,6 +134,37 @@ pub fn start_hidden<S: AsRef<str>>(args: &[S]) -> bool {
     args.iter().skip(1).any(|a| a.as_ref() == HIDDEN_FLAG)
 }
 
+/// The window size the command line asks for ([`SIZE_FLAG`]): `None` without the option or when
+/// its value is no `<width>x<height>` of whole numbers; smaller values are raised to
+/// [`MIN_WINDOW_SIZE`].
+#[cfg_attr(mobile, allow(dead_code))]
+pub fn start_size<S: AsRef<str>>(args: &[S]) -> Option<(f64, f64)> {
+    let mut rest = args.iter().skip(1).map(AsRef::as_ref);
+    let value = loop {
+        let arg = rest.next()?;
+        if arg == SIZE_FLAG {
+            break rest.next()?;
+        }
+        if let Some(value) = arg
+            .strip_prefix(SIZE_FLAG)
+            .and_then(|v| v.strip_prefix('='))
+        {
+            break value;
+        }
+    };
+    let (width, height) = value.split_once(['x', 'X'])?;
+    let side = |text: &str| -> Option<f64> {
+        if text.is_empty() || text.len() > 5 || !text.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        text.parse::<u32>().ok().map(f64::from)
+    };
+    Some((
+        side(width)?.max(MIN_WINDOW_SIZE.0),
+        side(height)?.max(MIN_WINDOW_SIZE.1),
+    ))
+}
+
 /// Shows, un-minimises and focuses the main window.
 pub fn reveal_main_window<R: Runtime>(app: &AppHandle<R>) {
     let Some(window) = app.get_webview_window(MAIN_WINDOW) else {
@@ -155,6 +196,11 @@ pub fn setup<R: Runtime>(app: &tauri::App<R>) {
         };
         handle.state::<CloseToTray>().set_tray_available(tray_ok);
         let args: Vec<String> = std::env::args().collect();
+        if let Some((width, height)) = start_size(&args)
+            && let Some(window) = handle.get_webview_window(MAIN_WINDOW)
+        {
+            let _ = window.set_size(tauri::LogicalSize::new(width, height));
+        }
         // Never start invisible without a tray to bring the window back.
         if !(tray_ok && start_hidden(&args)) {
             reveal_main_window(handle);
@@ -413,6 +459,48 @@ mod tests {
         assert!(!start_hidden(&["--hidden"]), "argv[0] is the program");
         assert!(!start_hidden(&["brulion", "--hidden=no"]));
         assert!(!start_hidden::<&str>(&[]));
+    }
+
+    #[test]
+    fn size_option_is_a_width_and_a_height() {
+        assert_eq!(
+            start_size(&["brulion", "--size", "412x915"]),
+            Some((412.0, 915.0))
+        );
+        assert_eq!(
+            start_size(&["brulion", "--remote-control", "--size=1280X800", "--hidden"]),
+            Some((1280.0, 800.0))
+        );
+        // Never smaller than the window may be.
+        assert_eq!(
+            start_size(&["brulion", "--size", "100x100"]),
+            Some(MIN_WINDOW_SIZE)
+        );
+        assert_eq!(
+            start_size(&["brulion", "--size", "400x200"]),
+            Some((400.0, 480.0))
+        );
+        for bad in [
+            vec!["brulion"],
+            vec!["brulion", "--size"],
+            vec!["brulion", "--size", "412"],
+            vec!["brulion", "--size", "412x"],
+            vec!["brulion", "--size", "x915"],
+            vec!["brulion", "--size", "412x915x3"],
+            vec!["brulion", "--size", "-412x915"],
+            vec!["brulion", "--size", "41.5x915"],
+            vec!["brulion", "--size", "999999x915"],
+            vec!["brulion", "--size=szeroki"],
+            vec!["brulion", "--sizes", "412x915"],
+            vec!["--size", "412x915"],
+        ] {
+            assert_eq!(start_size(&bad), None, "{bad:?}");
+        }
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let window = &conf["app"]["windows"][0];
+        assert_eq!(window["minWidth"].as_f64(), Some(MIN_WINDOW_SIZE.0));
+        assert_eq!(window["minHeight"].as_f64(), Some(MIN_WINDOW_SIZE.1));
     }
 
     #[test]

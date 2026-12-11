@@ -1574,7 +1574,9 @@ setting is on: Settings → Application → Remote control (CLI / IPC) → "Allo
 control the app" (switching it takes effect at once — switched off, the socket and its connections
 close; the settings show the socket while it listens).
 `--remote-control` applies to a new run: a second launch while Brulion runs only brings it to
-the front. Without it every command below exits 5:
+the front. (For development, `scripts/app-control.sh` starts an app aside with a profile, notebook
+and display of its own — docs/TAURI.md "Driving the app as an agent"; `brulion --size 412x915`
+gives the window a phone's size.) Without it every command below exits 5:
 `app_not_running` when no app runs, `remote_control_off` when it runs without remote control,
 both with a `hint`.
 

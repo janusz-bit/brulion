@@ -74,7 +74,7 @@ Read before changing code:
   pre-commit hooks (`gitleaks`, `nixfmt`, `statix`, `deadnix` via `git-hooks-nix`), and Nix checks
   (`nix/tests/{fake-web-build,module-eval,web-vm}.nix`).
 * `scripts/` — build, packaging, and check helpers (`wasm-web-pack.sh`, `tauri-android-build.sh`,
-  `web-test.sh`, `desktop-test.sh`, `rust-setup.sh`, `rust-bridge-check.py`, `sync-versions.py`,
+  `web-test.sh`, `desktop-test.sh`, `app-control.sh`, `rust-setup.sh`, `rust-bridge-check.py`, `sync-versions.py`,
   `update-nix-npm-hash.sh`, `release.sh`, `clipper-pack.sh`, `fdroid-repo.sh`).
 * `tests/android/` — Android E2E lane: a zero-dependency Node 22 driver (adb + the WebView's Chrome
   DevTools Protocol) and tests of the real Tauri Android app (docs/TAURI.md "Android end-to-end
@@ -86,6 +86,8 @@ Read before changing code:
   in headless Chromium), `clipper.e2e.mjs` (Web Clipper + `brulion-cli`), and `publish.e2e.mjs`
   (password-protected published pages).
 * `docs/guide/{en,pl,de}/` — in-app documentation notebook in English, Polish, and German.
+* `.claude/skills/app-control/` — the skill for coding agents: start the real desktop app aside
+  with `scripts/app-control.sh`, drive it with `brulion-cli app …`, take its pictures.
 * `clipper/` — Web Clipper browser extension (Chromium & Firefox).
 
 ## Working with the user
@@ -109,6 +111,27 @@ Read before changing code:
   done, what comes next.
 * **Clean up after a merge.** Delete worktree build directories (`rust/target`, `src-tauri/target`,
   `src-wasm/target`, `web/dist`, `dist-*`): separate worktree target directories quickly fill disk.
+
+## Before a change is done
+
+"Done means merged" needs these first, and the pull request's description says how each was met.
+
+* **A test that fails without the change.** Put the old behaviour back once (or break what the
+  test checks) and see the new test fail; name in the PR what you checked this way. A test that
+  passes either way is no test of the change.
+* **The checks of every area touched** ("Commands & verification"). What you did not run is
+  listed as "not run" with the reason, never left out.
+* **What the running app does is checked in the running app**, not concluded from unit tests:
+  `scripts/desktop-test.sh` (the desktop app's own end-to-end tests), a look of your own with the
+  app-control skill (`.claude/skills/app-control/`, `scripts/app-control.sh`), and for Android the
+  `e2e-android` label, which runs the emulator lane on the pull request.
+* **A UI change** has its before/after pictures (desktop and phone width) taken from the real app
+  with the app-control skill.
+* **Generated files are regenerated and committed** with the change: the RPC types
+  (`web/src/rpc/protocol.generated.ts`), the `Cargo.lock` of every workspace a dependency reaches
+  (`rust/`, `src-tauri/`, `src-wasm/`), `nix/packages/tauri-npm-deps.nix`.
+* **Merge the head you checked**, after the pull request's checks passed on that commit
+  (`gh pr merge --squash --match-head-commit <sha>`).
 
 ## Commands & verification
 
@@ -146,6 +169,9 @@ Read before changing code:
   * Desktop E2E of the built binary: `scripts/desktop-test.sh` (Linux: on Xvfb with a session bus
     of its own, both in `nix develop`; `--tcp` for a build with the `e2e` feature; see
     docs/TAURI.md "Desktop end-to-end tests").
+  * The app to look at and drive: `scripts/app-control.sh up [--size 412x915]`, then
+    `scripts/app-control.sh cli app …` and `shot <file.png>`, `down` (its own profile, notebook and
+    display; the app-control skill has the recipes).
 * **Browser WebAssembly (`src-wasm/`) & Playwright E2E (`tests/web/`)**:
   * `(cd src-wasm && cargo fmt --all --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked)`
   * `(cd src-wasm && cargo clippy --locked --target wasm32-unknown-unknown --lib -- -D warnings && cargo build --locked --target wasm32-unknown-unknown --lib)`

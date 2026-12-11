@@ -508,6 +508,27 @@ its own (`dbus-run-session`), both part of `nix develop`: the app never opens on
 meets a Brulion you are running and never shows you a notification. `tests/desktop/lib/app.mjs`
 refuses to start the app on Linux outside that script.
 
+### Driving the app as an agent
+
+`scripts/app-control.sh` starts the same app aside for an agent (or a person) to look at: its own
+profile and notebook in the user's runtime folder, on Linux its own Xvfb display and session bus,
+the remote control on, the first-run setup done.
+
+```bash
+scripts/app-control.sh up                              # or: up --name phone --size 412x915
+scripts/app-control.sh cli app find "Dodaj blok"       # brulion-cli with the instance's environment
+scripts/app-control.sh cli app click --object-name outliner-append-trigger
+scripts/app-control.sh cli app type "Notatka od agenta" && scripts/app-control.sh cli app key Return
+scripts/app-control.sh shot journal.png                # the window's own picture
+scripts/app-control.sh down
+```
+
+`--size <width>x<height>` is also an option of the app itself (`brulion --size 412x915`: the main
+window's size for that run, never below its minimum of 360×480), so a desktop shows the phone's
+layout. Instances are per checkout and name, so agents in different worktrees do not meet.
+`.claude/skills/app-control/SKILL.md` is the agents' recipe (finding items, waiting instead of
+sleeping, notes for the picture, before/after screenshots for a pull request).
+
 ### In CI
 
 `.github/workflows/desktop-e2e.yml` builds the app and runs the tests on `ubuntu-24.04`,
