@@ -98,17 +98,21 @@ case $system in
   *) die "the app has a control socket on Linux and macOS only" ;;
 esac
 
-# One folder per checkout and name, in the user's private runtime folder: short paths (a socket's
-# path is at most about a hundred bytes) that nobody else can read.
+# One folder per checkout and name that nobody else can read, with a short path: a socket's path
+# is at most about a hundred bytes (104 on macOS, 108 on Linux), and macOS's own temporary folder
+# alone takes half of that. So: the user's runtime folder, or a folder of the user's in /tmp.
 if [[ -n ${XDG_RUNTIME_DIR:-} && -d $XDG_RUNTIME_DIR ]]; then
   base=$XDG_RUNTIME_DIR/brulion-app-control
 else
-  base=${TMPDIR:-/tmp}/brulion-app-control-$(id -u)
+  base=/tmp/brulion-ac-$(id -u)
 fi
 checkout=$(printf '%s' "$root" | cksum | cut -d' ' -f1)
 dir=$base/$checkout-$name
 home=$dir/home
 run=$dir/run
+# The app's control socket: `<BRULION_APP_INSTANCE>-control`.
+instance=$run/app
+socket=$instance-control
 
 if [[ -z $app ]]; then
   app=$root/src-tauri/target/debug/brulion
@@ -137,7 +141,7 @@ in_instance() {
     "XDG_CACHE_HOME=$home/.cache"
     "XDG_STATE_HOME=$home/.local/state"
     "XDG_RUNTIME_DIR=$run"
-    "BRULION_APP_INSTANCE=$run/brulion-app"
+    "BRULION_APP_INSTANCE=$instance"
   )
   if [[ $system == Linux ]]; then
     vars+=(
@@ -165,7 +169,12 @@ case $command in
     alive "$dir/app.pid" && die "instance $name runs already (scripts/app-control.sh down --name $name)"
     [[ -x $app ]] || die "no app at $app (build it, or --app FILE)"
     [[ -n $cli && -x $cli ]] || die "no brulion-cli (build it: (cd rust && cargo build -p brulion-cli), or --cli FILE)"
-    mkdir -p "$base" "$home" "$run"
+    [[ $(printf '%s' "$socket" | wc -c) -le 100 ]] ||
+      die "the instance's folder is too deep for a socket ($socket): use a shorter --name"
+    mkdir -p "$base"
+    # In /tmp anybody may have made a folder of that name first.
+    [[ -O $base ]] || die "$base belongs to somebody else"
+    mkdir -p "$home" "$run"
     chmod 700 "$base" "$dir" "$run"
 
     launcher=()
@@ -207,8 +216,14 @@ case $command in
     done
     if [[ $ready != 1 ]]; then
       tail -n 30 "$dir/app.log" >&2 || true
+      if alive "$dir/app.pid"; then
+        why="it runs, but its window does not answer"
+        [[ -S $socket ]] || why="it runs, but has no control socket at $socket"
+      else
+        why="it ended"
+      fi
       "$script" down --name "$name" > /dev/null 2>&1 || true
-      die "the app did not come up (its last output is above)"
+      die "the app did not come up: $why (its last output is above)"
     fi
 
     if [[ $setup == 1 ]] && run_cli app wait --object-name intro-view --timeout 3000 > /dev/null 2>&1; then

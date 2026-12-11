@@ -79,8 +79,9 @@ A UI change needs pictures of the desktop and the phone width, before and after 
 
 ## When something is off
 
-- `up` says the app did not come up: its output is printed; the whole log is `app.log` in the
-  instance's folder (`scripts/app-control.sh env` shows where: `XDG_RUNTIME_DIR` is `…/run`).
+- `up` says the app did not come up, and why (it ended, it has no control socket, its window
+  does not answer): its output is printed; the whole log is `app.log` in the instance's folder
+  (`scripts/app-control.sh env` shows where: `XDG_RUNTIME_DIR` is `…/run`).
 - `app_not_running` from `brulion-cli`: you called it without the script; use
   `scripts/app-control.sh cli …`, which gives it the instance's environment.
 - A behaviour worth keeping gets a test in `tests/desktop/` (`scripts/desktop-test.sh`,

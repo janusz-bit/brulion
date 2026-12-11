@@ -518,8 +518,9 @@ refuses to start the app on Linux outside that script.
 ### Driving the app as an agent
 
 `scripts/app-control.sh` starts the same app aside for an agent (or a person) to look at: its own
-profile and notebook in the user's runtime folder, on Linux its own Xvfb display and session bus,
-the remote control on, the first-run setup done.
+profile and notebook in the user's runtime folder (without one, as on macOS, in a folder of the
+user's in `/tmp`: a socket's path has to be short), on Linux its own Xvfb display and session
+bus, the remote control on, the first-run setup done.
 
 ```bash
 scripts/app-control.sh up                              # or: up --name phone --size 412x915
