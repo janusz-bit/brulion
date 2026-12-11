@@ -7,6 +7,15 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.45.1 — December 11, 2026
+
+**Back from 0.38**
+- **Journal stream** — each day starts straight with its date, Today / Yesterday badge, "Open as page" (clicking the date opens it too) and its blocks underneath, with "N days with notes" and "Go to day…" above the days and a thin line between them. The quick-capture field, week/month cards, Today strip, Plan/Tasks for the day and On this day leave the stream and remain accessible from the Day side panel, status bar, command palette and "Go to day…".
+- **Clicking a missing `[[link]]` creates the page** — clicking an unresolved `[[wiki-link]]` across notes, Reading mode, the journal, Tasks, flashcards and table cells checks frontmatter aliases first and otherwise creates a new empty page (keeping folder paths and using the journal template for dates, while never turning missing attachments into pages or writing to the documentation notebook).
+
+**Packaging**
+- **Android & Nix** — slimmer Android APKs via stripped `libc++_shared.so` and parallel per-ABI release builds; Nix flake structured with `flake-parts`, `import-tree` and `git-hooks-nix` with identical packages and modules.
+
 ## 0.45.0 — December 11, 2026
 
 **Back from 0.38**
