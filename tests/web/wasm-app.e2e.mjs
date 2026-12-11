@@ -1218,7 +1218,7 @@ test('PR5 regressions: spellcheck (m1), live language switch (m2), tags counts/h
   await expect(page.locator('.b-toast-stack .b-toast')).toHaveCount(1);
   await expect(page.locator('.b-toast-stack .b-toast')).toHaveCount(0, { timeout: 6500 });
 
-  // m2: Live language switch PL -> DE updates Journal weekly card ("Woche") & PageTree ("Seiten") without reload.
+  // m2: Live language switch PL -> DE updates the Journal stream ("Tage mit Notizen", "Heute") & PageTree ("Seiten") without reload.
   if (isMobile) {
     await page.getByTestId('mobile-back-btn').click();
   }
@@ -1239,8 +1239,12 @@ test('PR5 regressions: spellcheck (m1), live language switch (m2), tags counts/h
   }
   const journalView = page.getByTestId('journal-view');
   await expect(journalView).toBeVisible();
-  await expect(journalView).toContainText('Woche ');
-  await expect(journalView).not.toContainText('Week ');
+  // The stream's own words and the days' dates follow the language at once.
+  await expect(journalView.getByTestId('journal-stream-meta')).toContainText('Tage mit Notizen');
+  await expect(journalView.getByTestId('journal-stream-meta')).toContainText('Zu Tag springen…');
+  await expect(journalView.locator('.journal-day--today')).toContainText('Heute');
+  await expect(journalView).not.toContainText('days with notes');
+  await expect(journalView).not.toContainText('Today');
 
   errors.assertClean();
 });
