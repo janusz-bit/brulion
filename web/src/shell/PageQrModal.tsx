@@ -138,6 +138,18 @@ export function PageQrModal({ open, pageId, pageTitle, onClose }: PageQrModalPro
   const streamRef = useRef<MediaStream | null>(null);
   const scanLoopRef = useRef<number | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
+  // The timer that takes the mark off the part that came last: one at a time, and none left
+  // once the dialog is gone.
+  const chunkFlashTimer = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (chunkFlashTimer.current !== null) {
+        window.clearTimeout(chunkFlashTimer.current);
+        chunkFlashTimer.current = null;
+      }
+    },
+    [],
+  );
 
   const stopCamera = () => {
     if (scanLoopRef.current !== null) {
@@ -318,7 +330,13 @@ export function PageQrModal({ open, pageId, pageTitle, onClose }: PageQrModalPro
       return next;
     });
     setLastChunkIdx(parsed.index);
-    window.setTimeout(() => setLastChunkIdx(null), 250);
+    if (chunkFlashTimer.current !== null) {
+      window.clearTimeout(chunkFlashTimer.current);
+    }
+    chunkFlashTimer.current = window.setTimeout(() => {
+      chunkFlashTimer.current = null;
+      setLastChunkIdx(null);
+    }, 250);
   };
 
   const resetScan = () => {

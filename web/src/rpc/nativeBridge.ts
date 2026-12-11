@@ -6412,6 +6412,12 @@ export interface DeepLinkActionDto {
   code?: string;
   host?: string;
   destination?: string;
+  /**
+   * The number of a link the app also keeps for a page that was not listening yet
+   * (`desktopTakePendingDeepLinks`), so that a page which hears it and takes it acts once;
+   * 0 or absent: a link that is only emitted.
+   */
+  seq?: number;
 }
 
 export interface DesktopSettingsDto {

@@ -931,6 +931,7 @@ fn handle_app_message<R: Runtime>(app: &AppHandle<R>, shared: &IpcShared, msg: &
                     code: None,
                     host: None,
                     destination: mapped_dest.map(str::to_owned),
+                    seq: 0,
                 };
                 let _ = app.emit(DEEP_LINK_EVENT, &action);
             }
