@@ -114,3 +114,21 @@ test('after a restart there is no setup again, and the notes and the look are as
     [path.basename(file)],
   );
 });
+
+test('--size gives the window a phone\'s size, and the app its phone layout', async () => {
+  let app = await session.app();
+  // The desktop layout has the rail down its side and no bottom bar.
+  assert.equal(await app.exists({ objectName: 'rail-vault-btn' }), true);
+  assert.equal(await app.exists({ objectName: 'mobile-pill' }), false);
+
+  app = await session.restart(['--size', '412x915']);
+  const { window } = await app.state();
+  assert.ok(
+    Math.abs(window.width - 412) <= 2 && Math.abs(window.height - 915) <= 2,
+    JSON.stringify(window),
+  );
+  await app.waitFor({ objectName: 'mobile-pill' });
+  assert.equal(await app.exists({ objectName: 'rail-vault-btn' }), false);
+  // The notes are the same ones, whatever the window's size.
+  await app.waitFor({ text: 'Zakupy na sobotę', exact: true });
+});
