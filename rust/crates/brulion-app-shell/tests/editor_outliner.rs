@@ -526,3 +526,158 @@ fn editor_blocks_expose_kind_and_list_marker_across_modes_and_rpcs() {
     assert_eq!(today_day.blocks[1].kind, Some(EditorBlockKind::ListItem));
     assert_eq!(today_day.blocks[1].list_marker.as_deref(), Some("1."));
 }
+
+#[test]
+fn spell_rpc_loads_iso8859_2_hunspell_directory_and_never_marks_without_dictionary() {
+    use brulion_app_shell::{SpellCheckResult, SpellConfigResult};
+    use brulion_spell::encode_dictionary_text;
+
+    // 1. Without any dictionary directory configured, spell checking defaults to disabled and
+    //    reports zero marks even if explicitly enabled.
+    let (mut shell_no_dict, _fs) = make_shell();
+    let cfg_empty: SpellConfigResult = serde_json::from_value(
+        shell_no_dict
+            .handle_rpc("spell.getConfig", json!({}))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(!cfg_empty.enabled);
+    assert!(!cfg_empty.available);
+    assert!(cfg_empty.dictionaries.iter().all(|d| !d.available));
+
+    let enabled_cfg: SpellConfigResult = serde_json::from_value(
+        shell_no_dict
+            .handle_rpc("spell.setConfig", json!({ "enabled": true }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(enabled_cfg.enabled);
+    let no_dict_check: SpellCheckResult = serde_json::from_value(
+        shell_no_dict
+            .handle_rpc(
+                "spell.check",
+                json!({
+                    "text": "Na komputerze napisałem dzisiejszy Konspekt za pomocą Wydatki",
+                    "languages": ["pl"]
+                }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(no_dict_check.marks.is_empty());
+
+    // 2. With a real ISO8859-2 Polish Hunspell dictionary discovered from disk via ShellConfig,
+    //    spell checking defaults to enabled, accepts inflected Polish words, and flags real typos.
+    let dict_dir = std::env::temp_dir().join(format!(
+        "brulion-app-shell-spell-rpc-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dict_dir);
+    std::fs::create_dir_all(&dict_dir).unwrap();
+
+    let aff_utf8 = "\
+SET ISO8859-2
+TRY aąbcćdeęfghijklłmnńoópqrsśtuvwxyzźż
+
+SFX R Y 1
+SFX R 0 ze r
+
+SFX P Y 1
+SFX P 0 ą c
+
+SFX W Y 1
+SFX W ek ki ek
+";
+    let dic_utf8 = "\
+6
+komputer/R
+pomoc/P
+wydatek/W
+dzisiejszy
+błąd
+zażółć
+";
+    std::fs::write(
+        dict_dir.join("pl_PL.aff"),
+        encode_dictionary_text(aff_utf8, b"ISO8859-2").unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        dict_dir.join("pl_PL.dic"),
+        encode_dictionary_text(dic_utf8, b"ISO8859-2").unwrap(),
+    )
+    .unwrap();
+
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault");
+    fs.write_file("/vault/Konspekt.md", b"- Start\n", None);
+    let dt = jiff::civil::date(2026, 12, 7).at(10, 30, 0, 0);
+    let clock = Arc::new(FixedClock::new(dt, 1_796_639_400_000));
+    let mut shell = AppShell::new(
+        Arc::new(fs.clone()),
+        clock,
+        ShellConfig {
+            platform: PlatformKind::Linux,
+            language: UiLanguage::Pl,
+            vault_path: Some("/vault".to_string()),
+            spell_dictionary_dirs: vec![dict_dir.to_string_lossy().into_owned()],
+            ..ShellConfig::default()
+        },
+    );
+
+    let cfg: SpellConfigResult =
+        serde_json::from_value(shell.handle_rpc("spell.getConfig", json!({})).unwrap()).unwrap();
+    assert!(cfg.enabled);
+    assert!(cfg.available);
+    let pl = cfg
+        .dictionaries
+        .iter()
+        .find(|d| d.language == "pl")
+        .unwrap();
+    assert!(pl.available);
+    assert_eq!(pl.dictionary_name.as_deref(), Some("pl_PL"));
+
+    let checked: SpellCheckResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "spell.check",
+                json!({
+                    "text": "komputerze Konspekt Wydatki dzisiejszy pomocą bląd zażułć Syncthing",
+                    "languages": ["pl"]
+                }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    let words: Vec<&str> = checked.marks.iter().map(|m| m.word.as_str()).collect();
+    assert_eq!(words, vec!["bląd", "zażułć", "Syncthing"]);
+
+    // Notebook dictionary + ignore list still work over RPC.
+    let after_add: SpellConfigResult = serde_json::from_value(
+        shell
+            .handle_rpc("spell.addWord", json!({ "word": "Syncthing" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(after_add.dictionary_words.iter().any(|w| w == "Syncthing"));
+    let _ = shell
+        .handle_rpc("spell.ignoreWord", json!({ "word": "bląd" }))
+        .unwrap();
+
+    let rechecked: SpellCheckResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "spell.check",
+                json!({
+                    "text": "komputerze bląd zażułć Syncthing",
+                    "languages": ["pl"]
+                }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    let rechecked_words: Vec<&str> = rechecked.marks.iter().map(|m| m.word.as_str()).collect();
+    assert_eq!(rechecked_words, vec!["zażułć"]);
+
+    let _ = std::fs::remove_dir_all(&dict_dir);
+}

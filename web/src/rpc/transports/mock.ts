@@ -9009,6 +9009,12 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           enabled: mockSpellEnabled,
           languages: mockSpellLangs,
           dictionaryWords: Array.from(mockSpellDict),
+          available: true,
+          dictionaries: [
+            { language: 'en', available: true, dictionaryName: 'en_US' },
+            { language: 'pl', available: true, dictionaryName: 'pl_PL' },
+            { language: 'de', available: true, dictionaryName: 'de_DE' },
+          ],
         } as RpcResult<M>;
       }
 
@@ -9020,6 +9026,12 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           enabled: mockSpellEnabled,
           languages: mockSpellLangs,
           dictionaryWords: Array.from(mockSpellDict),
+          available: true,
+          dictionaries: [
+            { language: 'en', available: true, dictionaryName: 'en_US' },
+            { language: 'pl', available: true, dictionaryName: 'pl_PL' },
+            { language: 'de', available: true, dictionaryName: 'de_DE' },
+          ],
         } as RpcResult<M>;
       }
 
@@ -9028,6 +9040,12 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           enabled: mockSpellEnabled,
           languages: mockSpellLangs,
           dictionaryWords: Array.from(mockSpellDict),
+          available: true,
+          dictionaries: [
+            { language: 'en', available: true, dictionaryName: 'en_US' },
+            { language: 'pl', available: true, dictionaryName: 'pl_PL' },
+            { language: 'de', available: true, dictionaryName: 'de_DE' },
+          ],
         } as RpcResult<M>;
       }
 
@@ -9046,6 +9064,12 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           enabled: mockSpellEnabled,
           languages: mockSpellLangs,
           dictionaryWords: Array.from(mockSpellDict),
+          available: true,
+          dictionaries: [
+            { language: 'en', available: true, dictionaryName: 'en_US' },
+            { language: 'pl', available: true, dictionaryName: 'pl_PL' },
+            { language: 'de', available: true, dictionaryName: 'de_DE' },
+          ],
         } as RpcResult<M>;
       }
 

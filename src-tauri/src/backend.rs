@@ -67,6 +67,25 @@ impl Clock for SystemHostClock {
     }
 }
 
+/// Resolves desktop Hunspell dictionary search directories (empty on Android/iOS, where the
+/// WebView's native spell checker handles underlining by default).
+fn desktop_spell_dictionary_dirs() -> Vec<String> {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let app_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(Path::to_path_buf));
+        brulion_spell::system_dictionary_dirs(app_dir.as_deref())
+            .into_iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect()
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        Vec::new()
+    }
+}
+
 /// Detects the current native Tauri host platform for [`ShellConfig::platform`].
 pub const fn current_platform() -> PlatformKind {
     #[cfg(target_os = "android")]
@@ -232,6 +251,9 @@ impl AppBackend {
             recent_vaults: persisted.recent_vaults.clone(),
             time_zone: TimeZone::system(),
             projects: Vec::new(),
+            spell_dictionary_dirs: desktop_spell_dictionary_dirs(),
+            spell_enabled: persisted.spell.as_ref().and_then(|s| s.enabled),
+            spell_languages: persisted.spell.as_ref().and_then(|s| s.languages.clone()),
             ..ShellConfig::default()
         };
         Self::from_parts(
@@ -262,6 +284,12 @@ impl AppBackend {
         }
         if config.recent_vaults.is_empty() && !persisted.recent_vaults.is_empty() {
             config.recent_vaults = persisted.recent_vaults.clone();
+        }
+        if config.spell_enabled.is_none() {
+            config.spell_enabled = persisted.spell.as_ref().and_then(|s| s.enabled);
+        }
+        if config.spell_languages.is_none() {
+            config.spell_languages = persisted.spell.as_ref().and_then(|s| s.languages.clone());
         }
         Self::from_parts(fs, clock, config, state_path, None, persisted, false)
     }
@@ -620,6 +648,7 @@ impl AppBackend {
                 | "encryption.decryptNotePermanently"
                 | "encryption.encryptInline"
                 | "encryption.decryptInline"
+                | "spell.setConfig"
                 | "commands.run"
         ) {
             Some(params.clone())
@@ -921,6 +950,25 @@ impl AppBackend {
                     self.persisted.settings = Some(snapshot);
                     self.persist_state();
                 }
+            }
+            "spell.setConfig" => {
+                if params
+                    .and_then(|p| p.get("dictionaryWords"))
+                    .is_some_and(Value::is_array)
+                {
+                    self.record_own_write(".brulion", true);
+                }
+                let explicit_enabled = self.shell.spell_explicit_enabled();
+                let explicit_langs = self.shell.spell_explicit_languages();
+                if explicit_enabled.is_some() || explicit_langs.is_some() {
+                    let spell = self.persisted.spell.get_or_insert_default();
+                    spell.enabled = explicit_enabled;
+                    spell.languages = explicit_langs;
+                    self.persist_state();
+                }
+            }
+            "spell.addWord" => {
+                self.record_own_write(".brulion", true);
             }
             "theme.setAppearance" | "theme.resetLook" => {
                 self.sync_and_persist_settings();
@@ -3845,6 +3893,7 @@ mod tests {
                 sync: None,
                 ai: None,
                 legacy_qt_imported: false,
+                spell: None,
             },
         )
         .unwrap();
@@ -4120,6 +4169,7 @@ mod tests {
                 sync: None,
                 ai: None,
                 legacy_qt_imported: false,
+                spell: None,
             },
         )
         .unwrap();
@@ -4184,5 +4234,99 @@ mod tests {
             expand_tilde_path_with_home("~other/path", Some(PathBuf::from("/home/jan")), None),
             None
         );
+    }
+
+    #[test]
+    fn persisted_spell_config_defaults_off_without_dicts_and_respects_explicit_choice() {
+        use brulion_app_shell::{SpellCheckResult, SpellConfigResult};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let state_path = tmp.path().join("config").join("shell-state.json");
+        let vault_dir = tmp.path().join("Vault");
+        std::fs::create_dir_all(&vault_dir).unwrap();
+
+        // Simulate an existing config from an older version (no `spell` field in shell-state.json).
+        save_vault_state(
+            &state_path,
+            &PersistedVaultState {
+                last_vault: Some(normalize_root_str(vault_dir.to_str().unwrap())),
+                recent_vaults: Vec::new(),
+                settings: Some(AppSettingsSnapshot {
+                    language: UiLanguage::Pl,
+                    ..AppSettingsSnapshot::default()
+                }),
+                close_to_tray: None,
+                sync: None,
+                ai: None,
+                legacy_qt_imported: false,
+                spell: None,
+            },
+        )
+        .unwrap();
+
+        // First boot with no Hunspell dictionaries: defaults to enabled = false and marks nothing.
+        {
+            let mut backend = AppBackend::with_shell_config(
+                Arc::new(StdFs::new()),
+                Arc::new(SystemHostClock::new()),
+                ShellConfig {
+                    platform: PlatformKind::Linux,
+                    language: UiLanguage::Pl,
+                    spell_dictionary_dirs: Vec::new(),
+                    ..ShellConfig::default()
+                },
+                Some(state_path.clone()),
+            );
+            let cfg: SpellConfigResult =
+                serde_json::from_value(backend.dispatch("spell.getConfig", json!({})).unwrap())
+                    .unwrap();
+            assert!(!cfg.enabled);
+            assert!(!cfg.available);
+
+            // Explicit user choice persists to shell-state.json.
+            let updated: SpellConfigResult = serde_json::from_value(
+                backend
+                    .dispatch(
+                        "spell.setConfig",
+                        json!({ "enabled": true, "languages": ["pl"] }),
+                    )
+                    .unwrap(),
+            )
+            .unwrap();
+            assert!(updated.enabled);
+            assert_eq!(updated.languages, vec!["pl".to_string()]);
+        }
+
+        // Second boot: explicit user choice is restored, while still producing zero marks without
+        // a real dictionary.
+        {
+            let mut backend = AppBackend::with_shell_config(
+                Arc::new(StdFs::new()),
+                Arc::new(SystemHostClock::new()),
+                ShellConfig {
+                    platform: PlatformKind::Linux,
+                    language: UiLanguage::Pl,
+                    spell_dictionary_dirs: Vec::new(),
+                    ..ShellConfig::default()
+                },
+                Some(state_path),
+            );
+            let cfg: SpellConfigResult =
+                serde_json::from_value(backend.dispatch("spell.getConfig", json!({})).unwrap())
+                    .unwrap();
+            assert!(cfg.enabled);
+            assert_eq!(cfg.languages, vec!["pl".to_string()]);
+
+            let checked: SpellCheckResult = serde_json::from_value(
+                backend
+                    .dispatch(
+                        "spell.check",
+                        json!({ "text": "komputerze dzisiejszy pomocą Wydatki" }),
+                    )
+                    .unwrap(),
+            )
+            .unwrap();
+            assert!(checked.marks.is_empty());
+        }
     }
 }

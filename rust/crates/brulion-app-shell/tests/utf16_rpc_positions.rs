@@ -405,7 +405,42 @@ fn editor_input_rule_converts_cursor_and_span_to_utf16_after_polish_and_emoji() 
 
 #[test]
 fn spell_check_returns_utf16_ranges_after_polish_and_emoji() {
-    let (mut shell, _) = make_shell(&[]);
+    let dict_dir = std::env::temp_dir().join(format!(
+        "brulion-app-shell-utf16-spell-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dict_dir);
+    std::fs::create_dir_all(&dict_dir).expect("create temp Hunspell dictionary dir");
+    std::fs::write(
+        dict_dir.join("pl_PL.aff"),
+        "SET UTF-8\nTRY aąbcćdeęfghijklłmnńoópqrsśtuvwxyzźż\n",
+    )
+    .expect("write pl_PL.aff");
+    std::fs::write(dict_dir.join("pl_PL.dic"), "2\nzażółć\nbłąd\n").expect("write pl_PL.dic");
+
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _cleanup = Cleanup(dict_dir.clone());
+
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault");
+    let dt = jiff::civil::date(2026, 12, 10).at(12, 0, 0, 0);
+    let clock = Arc::new(FixedClock::new(dt, 1_796_900_400_000));
+    let mut shell = AppShell::new(
+        Arc::new(fs),
+        clock,
+        ShellConfig {
+            platform: PlatformKind::Linux,
+            language: UiLanguage::Pl,
+            vault_path: Some("/vault".to_string()),
+            spell_dictionary_dirs: vec![dict_dir.to_string_lossy().into_owned()],
+            ..ShellConfig::default()
+        },
+    );
 
     let single = "zażółć bląd";
     let res: SpellCheckResult = rpc(

@@ -191,6 +191,14 @@ pub struct ShellConfig {
     pub lock_enabled: bool,
     pub lock_passphrase: Option<String>,
     pub auto_lock_minutes: u32,
+    /// Directories searched for real Hunspell `.aff`/`.dic` dictionaries on desktop hosts.
+    /// Empty on WASM, Android, and deterministic unit tests.
+    pub spell_dictionary_dirs: Vec<String>,
+    /// Persisted explicit user choice for app spell checking (`None` = auto default: enabled
+    /// only when a real dictionary exists for at least one configured language).
+    pub spell_enabled: Option<bool>,
+    /// Persisted explicit spelling languages (`None` = default from UI language).
+    pub spell_languages: Option<Vec<String>>,
 }
 
 impl fmt::Debug for ShellConfig {
@@ -209,6 +217,9 @@ impl fmt::Debug for ShellConfig {
                 &self.lock_passphrase.as_ref().map(|_| "[REDACTED]"),
             )
             .field("auto_lock_minutes", &self.auto_lock_minutes)
+            .field("spell_dictionary_dirs", &self.spell_dictionary_dirs.len())
+            .field("spell_enabled", &self.spell_enabled)
+            .field("spell_languages", &self.spell_languages)
             .finish()
     }
 }
@@ -227,6 +238,9 @@ impl Default for ShellConfig {
             lock_enabled: true,
             lock_passphrase: None,
             auto_lock_minutes: 15,
+            spell_dictionary_dirs: Vec::new(),
+            spell_enabled: None,
+            spell_languages: None,
         }
     }
 }
@@ -326,6 +340,19 @@ impl AppShell {
             .and_then(|raw| clean_root_path(raw).ok())
             .unwrap_or_else(|| DEFAULT_DOCS_BASE_DIR.to_string());
 
+        let spell_dirs: Vec<std::path::PathBuf> = config
+            .spell_dictionary_dirs
+            .iter()
+            .filter(|d| !d.trim().is_empty())
+            .map(std::path::PathBuf::from)
+            .collect();
+        let spell = crate::spell_writing::SpellState::from_config(
+            &spell_dirs,
+            config.language,
+            config.spell_enabled,
+            config.spell_languages,
+        );
+
         let mut shell = Self {
             fs,
             clock,
@@ -353,7 +380,7 @@ impl AppShell {
             projects: config.projects,
             security,
             vim_session: VimSession::new(),
-            spell: crate::spell_writing::SpellState::default(),
+            spell,
             active_theme_path: None,
             ext_question_serial: 0,
             active_theme_layer: None,
@@ -706,7 +733,27 @@ impl AppShell {
         self.security
             .set_keyring_timeout_minutes(settings.encryption_key_timeout_minutes);
         self.settings = settings;
+        self.spell.sync_ui_language(self.settings.language);
         self.relocalize_tabs();
+    }
+
+    /// Explicit user spell-check toggle persisted by host adapters (`None` = auto default).
+    pub fn spell_explicit_enabled(&self) -> Option<bool> {
+        self.spell.explicit_enabled()
+    }
+
+    /// Explicit user spell-check languages persisted by host adapters (`None` = UI default).
+    pub fn spell_explicit_languages(&self) -> Option<Vec<String>> {
+        self.spell.explicit_languages()
+    }
+
+    /// Restore persisted explicit spell preferences (e.g. from a browser WASM snapshot).
+    pub fn restore_spell_preferences(
+        &mut self,
+        enabled: Option<bool>,
+        languages: Option<Vec<String>>,
+    ) {
+        self.spell.restore_preferences(enabled, languages);
     }
 
     /// Borrow the active vault's live [`VaultIndex`] (if a vault is open).
@@ -5161,6 +5208,7 @@ impl AppShell {
         let patch = params.patch;
         if let Some(language) = patch.language {
             self.settings.language = language;
+            self.spell.sync_ui_language(language);
             if language != prev_language {
                 self.relocalize_tabs();
             }

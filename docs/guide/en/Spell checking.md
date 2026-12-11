@@ -39,6 +39,6 @@ The personal dictionary belongs to the notebook: it is saved in the notebook (th
 A word added as `London` is also correct as `LONDON`, but not as `london`. A word added in lowercase (`brulion`) is also correct at the start of a sentence (`Brulion`).
 
 ## On different devices
-- **Computer (Linux, Windows)** — Brulion uses Hunspell with the English and Polish dictionaries that come with the app (AppImage, Windows, Nix package). Other builds of Brulion use the system's dictionaries (e.g. the `hunspell-en-us` and `hunspell-pl` packages). Without any dictionary, the spell checking settings are hidden.
-- **Android** — Brulion asks the system spell checker (the same one the keyboard uses). If it is turned off in Android's settings (Settings → System → Language → Spell checker), Brulion underlines nothing, and its spelling settings are hidden. With **Underline in the whole page** on, the words of the whole screen go to it too.
-- **Browser** — the web version doesn't check spelling.
+- **Computer (Linux, Windows, macOS)** — Brulion loads real Hunspell `.aff`/`.dic` dictionaries from the system (`DICPATH`, `$XDG_DATA_DIRS/hunspell`, `/usr/share/hunspell`, `/usr/share/myspell`, NixOS `/run/current-system/sw/share/hunspell` and `~/.nix-profile/share/hunspell`, LibreOffice dictionary extensions, or macOS `/Library/Spelling`). When no dictionary is installed for the chosen languages, Brulion's own checker stays off by default and leaves spell checking to the native WebView checker; it never marks words without a real dictionary.
+- **Android** — Brulion leaves app-level checking off by default so Android's native WebView/keyboard spell checker handles underlining with the system dictionaries.
+- **Browser** — without local Hunspell dictionaries, Brulion's own checker stays off by default and the browser's built-in spell checker handles edited text.

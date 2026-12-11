@@ -49,6 +49,12 @@ pub struct VaultSnapshot {
     /// Persisted application settings (theme, surfaces, accent, UI language, editor/layout prefs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<AppSettingsSnapshot>,
+    /// Persisted explicit user toggle for app spell checking (`None` = auto default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spell_enabled: Option<bool>,
+    /// Persisted explicit spelling languages (`None` = UI default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spell_languages: Option<Vec<String>>,
 }
 
 /// Stateful browser shell wrapping [`AppShell`] over an in-memory [`MemFs`] and [`BrowserClock`].
@@ -245,6 +251,8 @@ impl BrowserShell {
             extra_vaults,
             recent_vaults,
             settings: Some(self.shell.settings_snapshot()),
+            spell_enabled: self.shell.spell_explicit_enabled(),
+            spell_languages: self.shell.spell_explicit_languages(),
         };
         serde_json::to_string(&snapshot)
             .map_err(|err| format!("Failed to serialize vault snapshot: {err}"))
@@ -342,6 +350,8 @@ impl BrowserShell {
         if let Some(settings) = snapshot.settings {
             self.shell.restore_settings_snapshot(settings);
         }
+        self.shell
+            .restore_spell_preferences(snapshot.spell_enabled, snapshot.spell_languages);
 
         self.vault_path = target_root.clone();
         self.shell
@@ -666,5 +676,51 @@ mod tests {
             shell.fs().file("/brulion-web/Legacy.md").as_deref(),
             Some(b"# Legacy v1 note".as_slice())
         );
+    }
+
+    #[test]
+    fn wasm_spellcheck_defaults_disabled_with_zero_marks_and_persists_explicit_choice() {
+        let dt = jiff::civil::date(2026, 12, 10).at(12, 0, 0, 0);
+        let clock = Arc::new(BrowserClock::fixed(
+            dt,
+            1_796_900_400_000,
+            jiff::tz::TimeZone::UTC,
+        ));
+        let mut shell = BrowserShell::new_demo_with_clock("pl", clock.clone());
+
+        let cfg: brulion_app_shell::SpellConfigResult =
+            serde_json::from_str(&shell.rpc_json("spell.getConfig", "{}").unwrap()).unwrap();
+        assert!(!cfg.enabled);
+        assert!(!cfg.available);
+        assert!(cfg.dictionaries.iter().all(|d| !d.available));
+
+        // Explicit enable persists across snapshot reload, and still emits zero marks without a
+        // real Hunspell dictionary.
+        let updated: brulion_app_shell::SpellConfigResult = serde_json::from_str(
+            &shell
+                .rpc_json("spell.setConfig", r#"{"enabled":true}"#)
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(updated.enabled);
+
+        let checked: brulion_app_shell::SpellCheckResult = serde_json::from_str(
+            &shell
+                .rpc_json(
+                    "spell.check",
+                    r#"{"text":"Na komputerze napisałem dzisiejszy Konspekt za pomocą Wydatki","languages":["pl"]}"#,
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(checked.marks.is_empty());
+
+        let snapshot = shell.export_snapshot_json().unwrap();
+        let mut reloaded = BrowserShell::new_demo_with_clock("pl", clock);
+        reloaded.import_snapshot_json(&snapshot).unwrap();
+        let restored_cfg: brulion_app_shell::SpellConfigResult =
+            serde_json::from_str(&reloaded.rpc_json("spell.getConfig", "{}").unwrap()).unwrap();
+        assert!(restored_cfg.enabled);
+        assert!(!restored_cfg.available);
     }
 }

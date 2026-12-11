@@ -39,6 +39,6 @@ Słownik użytkownika należy do notatnika: jest zapisany w notatniku (plik `.br
 Słowo dodane jako `Kraków` jest poprawne także jako `KRAKÓW`, ale nie jako `kraków`. Słowo dodane małymi literami (`brulion`) jest poprawne także na początku zdania (`Brulion`).
 
 ## Na różnych urządzeniach
-- **Komputer (Linux, Windows)** — Brulion używa Hunspella i słowników polskiego i angielskiego dołączonych do aplikacji (AppImage, Windows, pakiet Nix). Inna wersja Brulionu sięga po słowniki systemu (np. pakiety `hunspell-pl` i `hunspell-en-us`). Bez żadnego słownika ustawienia sprawdzania pisowni są ukryte.
-- **Android** — Brulion pyta systemowe sprawdzanie pisowni (to samo, którego używa klawiatura). Jeśli jest wyłączone w ustawieniach Androida (Ustawienia → System → Język → Sprawdzanie pisowni), Brulion niczego nie podkreśla, a jego ustawienia pisowni są ukryte. Przy włączonym **Podkreślaj na całej stronie** trafiają do niego także słowa z całego ekranu.
-- **Przeglądarka** — wersja webowa nie sprawdza pisowni.
+- **Komputer (Linux, Windows, macOS)** — Brulion wczytuje prawdziwe słowniki Hunspell (`.aff`/`.dic`) z systemu (`DICPATH`, `$XDG_DATA_DIRS/hunspell`, `/usr/share/hunspell`, `/usr/share/myspell`, na NixOS `/run/current-system/sw/share/hunspell` i `~/.nix-profile/share/hunspell`, słowniki LibreOffice oraz `/Library/Spelling` na macOS). Gdy dla wybranych języków nie ma zainstalowanego słownika, własny korektor Brulionu pozostaje domyślnie wyłączony i oddaje sprawdzanie natywnemu korektorowi WebView — Brulion nigdy nie podkreśla słów bez prawdziwego słownika.
+- **Android** — własny korektor aplikacji jest domyślnie wyłączony, dzięki czemu podkreślaniem zajmuje się natywne sprawdzanie pisowni Androida i klawiatury.
+- **Przeglądarka** — bez lokalnych słowników Hunspell własny korektor Brulionu pozostaje domyślnie wyłączony, a edytowany tekst sprawdza wbudowany korektor przeglądarki.

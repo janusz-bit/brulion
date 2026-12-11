@@ -37,12 +37,21 @@
 #![forbid(unsafe_code)]
 
 pub mod checker;
+pub mod dictionaries;
 pub mod encoding;
+pub mod hunspell;
 pub mod languages;
 mod qchar;
 pub mod words;
 
 pub use checker::{SpellBackend, SpellChecker, WordListBackend, edit_distance, matches_word_list};
+pub use dictionaries::{
+    SpellDictionary, dictionary_dirs, expand_libreoffice_extension_dirs, find_dictionaries,
+    system_dictionary_dirs,
+};
 pub use encoding::{decode_dictionary_text, encode_dictionary_text, is_known_dictionary_encoding};
+pub use hunspell::{
+    HunspellBackend, HunspellDictionary, HunspellError, decode_hunspell_files, detect_aff_encoding,
+};
 pub use languages::{primary_language, resolve_languages};
 pub use words::{WordSpan, checked_text, find_words, hyphen_parts, normalized_word, word_at};
