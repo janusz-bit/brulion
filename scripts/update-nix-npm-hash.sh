@@ -1,25 +1,25 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Recompute the hash of the npm dependencies in nix/tauri-npm-deps.nix from web/package-lock.json.
+# Recompute the hash of the npm dependencies in nix/packages/tauri-npm-deps.nix from web/package-lock.json.
 # The root version fields (.version and .packages[""].version) are normalized to "0.0.0" in a
-# temporary copy before hashing (matching nix/tauri-npm-deps.nix and nix/tauri.nix), so routine
+# temporary copy before hashing (matching nix/packages/tauri-npm-deps.nix and nix/packages/tauri.nix), so routine
 # release version bumps do not invalidate the hash; run this script whenever dependencies in
 # web/package-lock.json change and commit both files together.
 #
 # Usage: scripts/update-nix-npm-hash.sh [--check]
-#   --check  only compare: exit 1 when nix/tauri-npm-deps.nix is out of date (CI, pre-commit)
+#   --check  only compare: exit 1 when nix/packages/tauri-npm-deps.nix is out of date (CI, pre-commit)
 # Exit status 2: the hash could not be computed (no nix, network, unexpected file layout).
 #
 # The hash comes from prefetch-npm-deps of the nixpkgs pinned in flake.lock, the same tool
-# fetchNpmDeps runs in the build. Cargo needs no hash: nix/tauri.nix vendors the crates straight
+# fetchNpmDeps runs in the build. Cargo needs no hash: nix/packages/tauri.nix vendors the crates straight
 # from src-tauri/Cargo.lock (only git dependencies would need `outputHashes`).
 set -euo pipefail
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
 
-FILE=nix/tauri-npm-deps.nix
+FILE=nix/packages/tauri-npm-deps.nix
 LOCKFILE=web/package-lock.json
 HASH_LINE='^  hash = ("sha256-[A-Za-z0-9+/]*=*"|lib\.fakeHash);$'
 

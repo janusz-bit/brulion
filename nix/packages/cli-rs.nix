@@ -7,7 +7,7 @@
   lib,
   stdenv,
   makeRustPlatform,
-  # The Rust pinned by rust/rust-toolchain.toml through rust-overlay (flake.nix rustToolchain).
+  # The Rust pinned by rust/rust-toolchain.toml through rust-overlay (nix/packages/default.nix).
   rustToolchain,
 }:
 
@@ -20,24 +20,24 @@ let
 in
 rustPlatform.buildRustPackage {
   pname = "brulion-cli";
-  version = (lib.importTOML ../rust/Cargo.toml).workspace.package.version;
+  inherit ((lib.importTOML ../../rust/Cargo.toml).workspace.package) version;
 
   src = lib.fileset.toSource {
-    root = ../.;
+    root = ../../.;
     fileset = lib.fileset.unions [
-      # The Rust workspace without atrament-rs (nix/rust-sources.nix): a change in atrament-rs
-      # never rebuilds brulion-cli. Includes rust/crates/brulion-extensions/builtin/.
+      # The Rust workspace without atrament-rs (nix/packages/rust-sources.nix): a change in
+      # atrament-rs never rebuilds brulion-cli. Includes rust/crates/brulion-extensions/builtin/.
       (import ./rust-sources.nix { inherit lib; })
       # Extension reference embedded by brulion-extensions (include_str!).
-      ../docs/EXTENSIONS.md
+      ../../docs/EXTENSIONS.md
       # Agent skill installed into share/brulion/agent-skills/brulion/SKILL.md.
-      ../packaging/agent/brulion/SKILL.md
+      ../../packaging/agent/brulion/SKILL.md
     ];
   };
 
   cargoRoot = "rust";
   buildAndTestSubdir = "rust";
-  cargoLock.lockFile = ../rust/Cargo.lock;
+  cargoLock.lockFile = ../../rust/Cargo.lock;
 
   cargoBuildFlags = [
     "--package"

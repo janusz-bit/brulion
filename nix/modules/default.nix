@@ -1,0 +1,143 @@
+# Flake skeleton (flake-parts + import-tree ./nix/modules): systems, overlay, NixOS modules,
+# per-system packages, apps, formatter, pre-commit hooks, devShell and checks.
+{ inputs, self, ... }:
+{
+  systems = [
+    "x86_64-linux"
+    "aarch64-linux"
+  ];
+
+  imports = [
+    inputs.flake-parts.flakeModules.modules
+    inputs.git-hooks-nix.flakeModule
+  ];
+
+  flake = {
+    # pkgs.brulion (Tauri v2), pkgs.brulion-tauri, pkgs.brulion-cli and pkgs.brulion-cli-rs
+    # built with the nixpkgs of whoever applies the overlay.
+    overlays.default =
+      final: _prev:
+      let
+        pkgSet = import ../packages {
+          inherit inputs;
+          pkgs = final;
+        };
+      in
+      {
+        inherit (pkgSet.local) brulion brulion-cli;
+        brulion-tauri = final.brulion;
+        brulion-cli-rs = final.brulion-cli;
+      };
+
+    # programs.brulion (desktop app, autostart in the tray), services.brulion-web (the browser
+    # edition behind nginx), services.brulion-mcp and services.brulion-acp: docs/NIXOS.md.
+    nixosModules = {
+      default = {
+        key = "brulion:nixos:default";
+        imports = [
+          self.modules.nixos.options
+          self.modules.nixos.desktop
+          self.modules.nixos.web
+          self.modules.nixos.mcp
+          self.modules.nixos.acp
+        ];
+      };
+      brulion = self.nixosModules.default;
+    };
+  };
+
+  perSystem =
+    {
+      config,
+      lib,
+      pkgs,
+      system,
+      ...
+    }:
+    let
+      pkgSet = import ../packages { inherit inputs pkgs; };
+      brulionApp = {
+        type = "app";
+        program = lib.getExe config.packages.brulion;
+        meta.description = "Brulion desktop app (Tauri v2)";
+      };
+    in
+    {
+      # nix build .#brulion                 desktop app (Tauri v2 + pure-Rust brulion-app-shell; default)
+      # nix build .#brulion-tauri           alias of .#brulion
+      # nix build .#brulion-cli             pure-Rust command line (alias: .#brulion-cli-rs)
+      # nix run .#brulion-android-sign -- result/*.apk   signs an APK/AAB with the release key
+      packages = pkgSet.local // {
+        default = pkgSet.local.brulion;
+        inherit (pkgSet) brulion-android-sign rust-toolchain;
+      };
+
+      # nix run .#brulion                                      desktop app (Tauri v2; also default)
+      # nix run .#brulion-tauri                                desktop app (Tauri v2)
+      # nix run .#brulion-cli -- --vault ~/Notatki task list   the command line (docs/CLI.md)
+      apps = {
+        brulion = brulionApp;
+        default = brulionApp;
+        brulion-tauri = brulionApp;
+        brulion-cli = {
+          type = "app";
+          program = lib.getExe config.packages.brulion-cli;
+          meta.description = "Brulion's command line for scripts and AI agents (brulion-cli mcp: MCP server)";
+        };
+        brulion-cli-rs = {
+          type = "app";
+          program = lib.getExe config.packages.brulion-cli-rs;
+          meta.description = "Brulion's pure-Rust command line for scripts and AI agents (alias of brulion-cli)";
+        };
+      };
+
+      formatter = pkgs.nixfmt-tree;
+
+      pre-commit.settings.hooks = {
+        gitleaks.enable = true;
+        nixfmt.enable = true;
+        statix.enable = true;
+        deadnix = {
+          enable = true;
+          settings.noLambdaPatternNames = true;
+        };
+      };
+
+      devShells.default = pkgs.mkShell {
+        inputsFrom = [ config.packages.brulion-tauri ];
+        shellHook = config.pre-commit.installationScript;
+        packages = [
+          # First: wins over the package's own Rust, which has the host target only.
+          config.packages.rust-toolchain
+        ]
+        ++ config.pre-commit.settings.enabledPackages
+        ++ [
+          config.pre-commit.settings.package
+          pkgs.cargo-deny
+          pkgs.nodejs_22
+          pkgs.pkg-config
+        ];
+      };
+
+      checks = {
+        # Builds the Tauri v2 desktop app (running cargo test --workspace and
+        # desktop-file-validate) and pure-Rust brulion-cli (with end-to-end installCheckPhase).
+        inherit (config.packages) brulion brulion-cli;
+
+        # The NixOS module evaluates; its nginx config, autostart entry and systemd units build.
+        nixos-module = import ../tests/module-eval.nix {
+          inherit pkgs lib;
+          inherit (inputs) nixpkgs;
+          module = self.nixosModules.default;
+        };
+      }
+      # services.brulion-web, programs.brulion and services.brulion-mcp in a VM (needs KVM;
+      # x86_64 only, so aarch64 skips it).
+      // lib.optionalAttrs (system == "x86_64-linux") {
+        web-vm = import ../tests/web-vm.nix {
+          inherit pkgs;
+          module = self.nixosModules.default;
+        };
+      };
+    };
+}

@@ -6,7 +6,6 @@
 #
 #   scripts/update-nix-npm-hash.sh
 {
-  lib,
   runCommand,
   jq,
   fetchNpmDeps,
@@ -16,7 +15,7 @@ let
   normalizedLock = runCommand "brulion-web-lock" { nativeBuildInputs = [ jq ]; } ''
     mkdir -p "$out"
     jq '.version = "0.0.0" | .packages[""].version = "0.0.0"' \
-      ${../web/package-lock.json} > "$out/package-lock.json"
+      ${../../web/package-lock.json} > "$out/package-lock.json"
   '';
 in
 fetchNpmDeps {

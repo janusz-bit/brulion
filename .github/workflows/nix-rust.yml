@@ -1,7 +1,7 @@
 # Nix verification for Brulion's pure-Rust brulion-cli, Tauri v2 desktop package (.#brulion),
-# and NixOS module evaluation: checks .nix formatting, flake evaluation across every output/check,
-# builds and verifies nixos-module, brulion-cli, and brulion (including cargo test --workspace
-# and desktop-file-validate).
+# and NixOS module evaluation: runs pre-commit hooks (nixfmt, statix, deadnix, gitleaks), checks
+# flake evaluation across every output/check, and builds nixos-module, brulion-cli, and brulion
+# (including cargo test --workspace and desktop-file-validate).
 name: Nix Rust & Tauri Packages
 
 on:
@@ -10,6 +10,7 @@ on:
     paths:
       - flake.nix
       - flake.lock
+      - .gitleaks.toml
       - nix/**
       - scripts/update-nix-npm-hash.sh
       - .github/workflows/nix-rust.yml
@@ -17,6 +18,7 @@ on:
     paths:
       - flake.nix
       - flake.lock
+      - .gitleaks.toml
       - nix/**
       - scripts/update-nix-npm-hash.sh
       - .github/workflows/nix-rust.yml
@@ -44,8 +46,8 @@ jobs:
 
       - uses: DeterminateSystems/nix-installer-action@v23
 
-      - name: Check .nix formatting
-        run: nix build -L --no-link .#checks.x86_64-linux.nixfmt
+      - name: Check pre-commit hooks (nixfmt, statix, deadnix, gitleaks)
+        run: nix build -L --no-link .#checks.x86_64-linux.pre-commit
 
       - name: Check flake evaluation
         run: nix flake check -L --no-build
