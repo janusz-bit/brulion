@@ -7,6 +7,7 @@
 use std::collections::HashSet;
 
 use brulion_app_editor::blockmove::{BlockPlace, apply_move_step, plan_block_move};
+use brulion_app_editor::model::{block_sources, match_blocks};
 use brulion_dates::{Date, clock_time, format_human, iso_date};
 use brulion_markdown::{
     BlockDocument, BlockKind, Delta, LinkKind, ParsedNote, Priority, TaskStatus, TokenKind,
@@ -60,12 +61,21 @@ impl PageEditorSession {
     }
 
     /// Synchronize the session if `source` changed outside this session (e.g. via `page.write`,
-    /// `tasks.toggle`, or property edits). Preserves UIDs and undo history when unchanged.
+    /// `tasks.toggle`, property edits, or another program writing the file). Preserves UIDs and
+    /// undo history when unchanged; otherwise the blocks the change left alone keep their UIDs
+    /// (`blk-<uid>` ids), so a block being edited, its fold and its place stay what they were.
     pub fn sync_from_source(&mut self, source: &str) {
         if self.last_synced_source == source {
             return;
         }
+        let before = block_sources(&self.doc);
+        let uids: Vec<u64> = (0..self.doc.count()).map(|i| self.doc.at(i).uid).collect();
         self.doc.reread(source);
+        let kept: Vec<(usize, u64)> = match_blocks(&before, &block_sources(&self.doc))
+            .into_iter()
+            .map(|(old, new)| (new, uids[old]))
+            .collect();
+        self.doc.adopt_uids(&kept);
         self.last_synced_source = self.doc.text();
         self.prune_collapsed();
     }
@@ -1024,6 +1034,37 @@ fn overdue_label(language: UiLanguage) -> &'static str {
 mod tests {
     use super::*;
     use brulion_markdown::{VaultConfig, parse_note};
+
+    #[test]
+    fn a_change_from_outside_keeps_the_ids_of_the_blocks_it_left_alone() {
+        let today = Date::new(2026, 12, 9).expect("valid date");
+        let mut session =
+            PageEditorSession::from_source("- pierwszy blok\n- drugi blok\n  - dziecko\n");
+        let ids = |s: &PageEditorSession| -> Vec<(String, String)> {
+            s.to_editor_blocks(None, today, UiLanguage::Pl)
+                .into_iter()
+                .map(|b| (b.text, b.id))
+                .collect()
+        };
+        let before = ids(&session);
+        session.sync_from_source(
+            "- pierwszy blok z dysku\n- nowy z dysku\n- drugi blok\n  - dziecko\n- ostatni\n",
+        );
+        let after = ids(&session);
+        assert_eq!(after.len(), 5);
+        // The blocks the change left alone are the same blocks; the changed and new ones are not.
+        assert_eq!(after[2], before[1]);
+        assert_eq!(after[3], before[2]);
+        let old: HashSet<&String> = before.iter().map(|(_, id)| id).collect();
+        for (text, id) in [&after[0], &after[1], &after[4]] {
+            assert!(!old.contains(id), "{text} kept an old id");
+        }
+        // The same text again changes nothing.
+        session.sync_from_source(
+            "- pierwszy blok z dysku\n- nowy z dysku\n- drugi blok\n  - dziecko\n- ostatni\n",
+        );
+        assert_eq!(ids(&session), after);
+    }
 
     #[test]
     fn move_block_to_range_ops_and_multi_state_tasks_work() {

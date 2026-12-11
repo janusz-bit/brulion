@@ -877,7 +877,7 @@ pub fn rich_text_to_plain(html: &str) -> String {
 
 /// Longest common subsequence of two lists as matched index pairs, common prefix and suffix
 /// first; a middle part over 4 000 000 cells is treated as replaced (`matchBlocks`).
-fn match_blocks(a: &[String], b: &[String]) -> Vec<(usize, usize)> {
+pub fn match_blocks(a: &[String], b: &[String]) -> Vec<(usize, usize)> {
     let mut pairs = Vec::new();
     let mut start = 0;
     while start < a.len() && start < b.len() && a[start] == b[start] {
@@ -924,7 +924,8 @@ fn match_blocks(a: &[String], b: &[String]) -> Vec<(usize, usize)> {
     pairs
 }
 
-fn block_sources(doc: &BlockDocument) -> Vec<String> {
+/// Each block of `doc` as the text [`match_blocks`] compares: kind, prefix, body and depth.
+pub fn block_sources(doc: &BlockDocument) -> Vec<String> {
     (0..doc.count())
         .map(|i| {
             let e = doc.at(i);
