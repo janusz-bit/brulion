@@ -466,7 +466,21 @@ run_rust() {
       flags="$flags -C link-arg=-Wl,-z,max-page-size=16384"
     fi
 
-    local cargo_env=(
+    local cargo_env=()
+    if [[ $want_codegen == 1 && $did_codegen == 0 ]]; then
+      local generated_dir="$ROOT/$GEN/app/src/main/java/${APP_IDENTIFIER//./\/}/generated"
+      mkdir -p "$generated_dir"
+      cargo_env+=(
+        "TAURI_ANDROID_PROJECT_PATH=$ROOT/$GEN"
+        "WRY_ANDROID_KOTLIN_FILES_OUT_DIR=$generated_dir"
+      )
+      did_codegen=1
+    else
+      # `-u` options must precede NAME=VALUE arguments for `env`.
+      cargo_env+=(-u TAURI_ANDROID_PROJECT_PATH -u WRY_ANDROID_KOTLIN_FILES_OUT_DIR)
+    fi
+
+    cargo_env+=(
       "ANDROID_NATIVE_API_LEVEL=$MIN_SDK"
       "TARGET_CC=$cc"
       "TARGET_CXX=$cxx"
@@ -484,18 +498,6 @@ run_rust() {
       cargo_env+=("TAURI_CONFIG=$merged_override")
     fi
 
-    if [[ $want_codegen == 1 && $did_codegen == 0 ]]; then
-      local generated_dir="$ROOT/$GEN/app/src/main/java/${APP_IDENTIFIER//./\/}/generated"
-      mkdir -p "$generated_dir"
-      cargo_env+=(
-        "TAURI_ANDROID_PROJECT_PATH=$ROOT/$GEN"
-        "WRY_ANDROID_KOTLIN_FILES_OUT_DIR=$generated_dir"
-      )
-      did_codegen=1
-    else
-      cargo_env+=(-u TAURI_ANDROID_PROJECT_PATH -u WRY_ANDROID_KOTLIN_FILES_OUT_DIR)
-    fi
-
     info "Compiling Rust library for $target ($rt, ABI $abi)"
     env "${cargo_env[@]}" cargo build \
       --manifest-path src-tauri/Cargo.toml \
@@ -508,12 +510,17 @@ run_rust() {
     local so_path="src-tauri/target/$rt/release/lib${LIB_NAME}.so"
     [[ -f $so_path ]] || die "Cargo build did not produce $so_path"
 
-    if ! "$LLVM_READELF" --dyn-syms --wide "$so_path" | grep -Fq "Java_app_tauri_plugin_PluginManager_handlePluginResponse"; then
+    # Capture llvm-readelf output before grepping so `grep -q` closing stdin does not trigger
+    # SIGPIPE (141) under `set -o pipefail`.
+    local dyn_syms dyn_section
+    dyn_syms=$("$LLVM_READELF" --dyn-syms --wide "$so_path")
+    if ! grep -Fq "Java_app_tauri_plugin_PluginManager_handlePluginResponse" <<<"$dyn_syms"; then
       die "$so_path is missing Tauri mobile entry-point JNI symbols"
     fi
 
     local cxx_shared=""
-    if "$LLVM_READELF" -d "$so_path" | grep -Fq "[libc++_shared.so]"; then
+    dyn_section=$("$LLVM_READELF" -d "$so_path")
+    if grep -Fq "[libc++_shared.so]" <<<"$dyn_section"; then
       cxx_shared="$NDK_SYSROOT/usr/lib/$sysroot_triple/libc++_shared.so"
       [[ -f $cxx_shared ]] || die "$so_path requires libc++_shared.so, but $cxx_shared was not found"
     fi
@@ -563,7 +570,9 @@ stage_jnilibs() {
       local so_path="$ROOT/src-tauri/target/$rt/release/lib${LIB_NAME}.so"
       [[ -f $so_path ]] || die "missing compiled library $so_path"
       ln -sf "$so_path" "$jni_root/$abi/lib${LIB_NAME}.so"
-      if "$LLVM_READELF" -d "$so_path" | grep -Fq "[libc++_shared.so]"; then
+      local dyn_section
+      dyn_section=$("$LLVM_READELF" -d "$so_path")
+      if grep -Fq "[libc++_shared.so]" <<<"$dyn_section"; then
         local cxx_shared="$NDK_SYSROOT/usr/lib/$sysroot_triple/libc++_shared.so"
         [[ -f $cxx_shared ]] || die "missing NDK libc++_shared.so at $cxx_shared"
         ln -sf "$cxx_shared" "$jni_root/$abi/libc++_shared.so"
