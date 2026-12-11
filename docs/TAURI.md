@@ -548,7 +548,7 @@ profile, starting and stopping the app, `find` / `click` / `type` / `key` / `wai
 npm --prefix web run build
 (cd src-tauri && cargo build --locked --bin brulion --features tauri/custom-protocol)
 (cd rust && cargo build --locked -p brulion-cli)    # optional: the command-line tests
-scripts/desktop-test.sh                             # every file, about two minutes
+scripts/desktop-test.sh                             # every file, about two and a half minutes
 scripts/desktop-test.sh -- --test-name-pattern 'journal'
 scripts/desktop-test.sh --tcp                       # through the e2e port (a build with `,e2e`)
 ```
