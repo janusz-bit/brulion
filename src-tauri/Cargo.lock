@@ -377,7 +377,7 @@ dependencies = [
 
 [[package]]
 name = "brulion"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-acp",
  "brulion-agentlimits",
@@ -472,7 +472,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-acp"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-chat",
  "brulion-host",
@@ -487,7 +487,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-agentlimits"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-host",
  "brulion-log",
@@ -499,7 +499,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-agentusage"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-agentlimits",
  "brulion-host",
@@ -514,7 +514,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-ai"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-host",
  "brulion-markdown",
@@ -529,7 +529,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-aireport"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-ai",
  "brulion-qt",
@@ -540,7 +540,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-app-code"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-ai",
  "brulion-codeai",
@@ -557,7 +557,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-app-diag"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-drawing",
  "brulion-io",
@@ -574,7 +574,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-app-editor"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-calc",
  "brulion-dates",
@@ -596,7 +596,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-app-notify"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-dates",
  "brulion-qt",
@@ -611,7 +611,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-app-pdf"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-attachments",
  "brulion-pdfoutline",
@@ -627,7 +627,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-app-planning"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-app-editor",
  "brulion-dates",
@@ -645,7 +645,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-app-scan"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-dates",
  "brulion-docscan",
@@ -658,7 +658,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-app-services"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-acp",
  "brulion-automation",
@@ -685,7 +685,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-app-shell"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-app-editor",
  "brulion-app-ui",
@@ -735,7 +735,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-app-terminal"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-acp",
  "brulion-host",
@@ -750,7 +750,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-app-ui"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-dates",
  "brulion-extensions",
@@ -768,7 +768,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-app-widgets"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-app-planning",
  "brulion-dates",
@@ -786,21 +786,21 @@ dependencies = [
 
 [[package]]
 name = "brulion-applock"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-crypto",
 ]
 
 [[package]]
 name = "brulion-appupdate"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-qtjson",
 ]
 
 [[package]]
 name = "brulion-attachments"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-index",
  "brulion-qt",
@@ -814,7 +814,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-automation"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-dates",
  "brulion-index",
@@ -831,7 +831,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-backup"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-dates",
  "brulion-qt",
@@ -845,7 +845,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-calc"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-dates",
  "brulion-qt",
@@ -857,7 +857,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-caldav"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-dates",
  "brulion-index",
@@ -882,7 +882,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-canvas"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-markdown",
  "brulion-qt",
@@ -896,7 +896,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-chart"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-calc",
  "brulion-diagram",
@@ -908,7 +908,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-chat"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-qt",
  "brulion-util",
@@ -918,7 +918,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-clipper"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-dates",
  "brulion-io",
@@ -934,7 +934,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-cloudimport"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-io",
  "brulion-log",
@@ -950,7 +950,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-codeai"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-ai",
  "brulion-chat",
@@ -962,7 +962,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-codefiles"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-qt",
  "brulion-qtjson",
@@ -978,7 +978,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-codethreads"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-chat",
  "brulion-dates",
@@ -990,7 +990,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-comments"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-qt",
  "brulion-text",
@@ -1002,7 +1002,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-crypto"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "aes",
  "aes-siv",
@@ -1019,7 +1019,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-dataview"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-dates",
  "brulion-index",
@@ -1032,7 +1032,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-dates"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-text",
  "brulion-util",
@@ -1042,7 +1042,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-diagram"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-qt",
  "brulion-util",
@@ -1052,11 +1052,11 @@ dependencies = [
 
 [[package]]
 name = "brulion-docscan"
-version = "0.44.2"
+version = "0.45.0"
 
 [[package]]
 name = "brulion-drawing"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-qt",
  "brulion-qtjson",
@@ -1069,7 +1069,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-encryption"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-crypto",
  "brulion-markdown",
@@ -1080,7 +1080,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-extensions"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-crypto",
  "brulion-dates",
@@ -1103,14 +1103,14 @@ dependencies = [
 
 [[package]]
 name = "brulion-fsrsfit"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "regex",
 ]
 
 [[package]]
 name = "brulion-gitcli"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-qt",
  "brulion-qtjson",
@@ -1120,7 +1120,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-github"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-canvas",
  "brulion-drawing",
@@ -1138,14 +1138,14 @@ dependencies = [
 
 [[package]]
 name = "brulion-host"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "jiff 1.1.0",
 ]
 
 [[package]]
 name = "brulion-index"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-canvas",
  "brulion-dates",
@@ -1160,7 +1160,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-io"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-calc",
  "brulion-canvas",
@@ -1190,7 +1190,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-ipc"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-qsettings",
  "brulion-qt",
@@ -1203,7 +1203,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-log"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-qt",
  "brulion-util",
@@ -1213,7 +1213,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-markdown"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-dates",
  "brulion-qt",
@@ -1227,7 +1227,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-media"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-markdown",
  "brulion-qt",
@@ -1238,7 +1238,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-mstodo"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-host",
  "brulion-log",
@@ -1252,7 +1252,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-notebook"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-dataview",
  "brulion-dates",
@@ -1276,7 +1276,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-pdfoutline"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-io",
  "brulion-qt",
@@ -1286,7 +1286,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-periodic"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-dates",
  "brulion-text",
@@ -1295,7 +1295,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-publish"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-calc",
  "brulion-chat",
@@ -1319,7 +1319,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-qr"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-markdown",
  "brulion-qt",
@@ -1328,7 +1328,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-qsettings"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-qt",
  "brulion-qtjson",
@@ -1337,7 +1337,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-qt"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-util",
  "unicode-segmentation",
@@ -1345,11 +1345,11 @@ dependencies = [
 
 [[package]]
 name = "brulion-qtjson"
-version = "0.44.2"
+version = "0.45.0"
 
 [[package]]
 name = "brulion-qurl"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-qt",
  "brulion-util",
@@ -1359,7 +1359,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-qxml"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-qt",
  "brulion-util",
@@ -1367,7 +1367,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-reminders"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-dates",
  "brulion-index",
@@ -1382,7 +1382,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-schedule"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-dates",
  "brulion-qt",
@@ -1394,7 +1394,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-secretdrop"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-log",
  "brulion-qt",
@@ -1403,7 +1403,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-semantic"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-ai",
  "brulion-markdown",
@@ -1415,7 +1415,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-speech"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-ai",
  "brulion-host",
@@ -1427,7 +1427,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-spell"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-markdown",
  "brulion-qt",
@@ -1441,7 +1441,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-stats"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-markdown",
  "brulion-qt",
@@ -1451,7 +1451,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-sync"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-canvas",
  "brulion-crypto",
@@ -1471,11 +1471,11 @@ dependencies = [
 
 [[package]]
 name = "brulion-syntax"
-version = "0.44.2"
+version = "0.45.0"
 
 [[package]]
 name = "brulion-tailscale"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-qt",
  "brulion-qtjson",
@@ -1485,7 +1485,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-term"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-qt",
  "unicode-properties",
@@ -1493,7 +1493,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-text"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-util",
  "fancy-regex",
@@ -1502,22 +1502,22 @@ dependencies = [
 
 [[package]]
 name = "brulion-text-offsets"
-version = "0.44.2"
+version = "0.45.0"
 
 [[package]]
 name = "brulion-tr"
-version = "0.44.2"
+version = "0.45.0"
 
 [[package]]
 name = "brulion-uilayout"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "regex",
 ]
 
 [[package]]
 name = "brulion-util"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "flate2",
  "rand 0.9.5",
@@ -1527,7 +1527,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-vault"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-dates",
  "brulion-fsrsfit",
@@ -1545,7 +1545,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-views"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-dataview",
  "brulion-dates",
@@ -1560,14 +1560,14 @@ dependencies = [
 
 [[package]]
 name = "brulion-vim"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "unicode-properties",
 ]
 
 [[package]]
 name = "brulion-wasm-plugins"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-crypto",
  "brulion-dates",
@@ -1590,7 +1590,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-webhook"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-qtjson",
  "getrandom 0.3.4",
@@ -1599,7 +1599,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-webpicture"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-qt",
  "brulion-qurl",
@@ -1609,7 +1609,7 @@ dependencies = [
 
 [[package]]
 name = "brulion-writing"
-version = "0.44.2"
+version = "0.45.0"
 dependencies = [
  "brulion-ai",
  "brulion-qt",

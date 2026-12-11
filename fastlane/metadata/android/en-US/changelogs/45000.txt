@@ -1,0 +1,14 @@
+What's new in 0.45.0:
+• Upgrading from Brulion 0.38 keeps your notebook
+• Enter no longer breaks Polish text
+• Document mode is back
+• Calculations in the journal
+• Command palette and keys of 0.38
+• One tab while you move around
+• Spell checking with real dictionaries
+• Flashcards fixed
+• Links instead of raw Markdown in lists
+• brulion-cli app works with the desktop app
+• …
+
+Full release notes: https://github.com/janusz-bit/brulion/releases/tag/v0.45.0

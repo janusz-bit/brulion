@@ -7,6 +7,22 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.45.0 — December 11, 2026
+
+**Back from 0.38**
+- **Upgrading from Brulion 0.38 keeps your notebook** — the first start after an upgrade from the Qt app, on the computer and on Android, opens the notebook you had, with your recent notebooks, language, theme and accent. New installs follow the system's light or dark theme.
+- **Document mode** — notes with `brulion: document` open as continuous text with ordinary lists (•, 1.). The switch above a note reads Document · Outline · Source · Reading, and the title is not repeated as a heading.
+- **Command palette and keys** — about 25 commands are back (yesterday's and tomorrow's journal, back and forward, tabs, rename, move to trash, copy link, history, export, QR code, note mode, system theme, language, About), and so are Alt+←/→, Ctrl+W, Ctrl+Tab and F2.
+- **One tab while you move around** — opening a view or a page replaces the current tab; Ctrl+T, or Ctrl+Enter in the quick switcher, opens a new one.
+
+**Fixes**
+- **Enter no longer breaks Polish text** — splitting a block, indenting and the typing rules counted the cursor position wrongly after letters such as ą or ż and after emoji.
+- **Calculations in the journal** — `calc` blocks, table formulas and embeds in journal days show their results again.
+- **Spell checking with real dictionaries** — the Hunspell dictionaries installed on the computer instead of a short word list that marked correct words; without a dictionary the system's own checker works.
+- **Flashcards** — `::` inside code, comments and maths no longer makes a card, nested decks are back, and both faces show formatting and links.
+- **Readable lists** — Tasks, Tags, the calendar and the side panel show links and text instead of raw Markdown.
+- **`brulion-cli app`** finds the running desktop app again; the browser edition's zip runs at any path.
+
 ## 0.44.2 — December 10, 2026
 
 **Mobile & Outliner Fixes**
