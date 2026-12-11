@@ -34,12 +34,10 @@
   display: none;
 }
 
-:root[data-borderless-sheet='true'] .journal-day__head,
 :root[data-borderless-sheet='true'] .page-header,
 :root[data-borderless-sheet='true'] .page-source-region,
 :root[data-borderless-sheet='true'] .page-rich-region,
-:root[data-borderless-sheet='true'] .page-reading-body,
-:root[data-borderless-sheet='true'] .journal-footer-row {
+:root[data-borderless-sheet='true'] .page-reading-body {
   padding-left: 0;
 }
 
@@ -128,143 +126,8 @@
 .shell-tree__section-title,
 .settings-field-desc,
 .prop-pill,
-.page-stats-pill,
-.today-badge,
-.journal-footer-row__meta {
+.page-stats-pill {
   font-size: var(--brulion-text-margin);
-}
-
-.journal-footer-row {
-  padding-left: 72px;
-  display: flex;
-  align-items: center;
-  gap: var(--brulion-space-3);
-  color: var(--brulion-fg-muted);
-}
-
-.note-canvas--mobile .journal-footer-row,
-.note-canvas--focus .journal-footer-row {
-  padding-left: 0;
-}
-
-/* ==========================================================================
-   4. Daily Brief Strip (JournalView)
-   ========================================================================== */
-
-.daily-brief {
-  margin-top: var(--brulion-space-3);
-  display: flex;
-  align-items: center;
-  gap: var(--brulion-space-2);
-  padding: 6px 10px;
-  border-radius: var(--brulion-radius-md);
-  background: var(--brulion-bg-sunken);
-  border: 1px solid var(--brulion-border-subtle);
-  font-size: var(--brulion-text-margin);
-}
-
-.daily-brief--collapsed {
-  width: fit-content;
-}
-
-.daily-brief__toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 6px;
-  border-radius: var(--brulion-radius-sm);
-  color: var(--brulion-fg-muted);
-  font-size: var(--brulion-text-margin);
-  font-weight: 600;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.daily-brief__toggle:hover {
-  background: var(--brulion-bg-hover);
-  color: var(--brulion-fg);
-}
-
-.daily-brief__items {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.daily-brief__pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 9px;
-  border-radius: var(--brulion-radius-full);
-  font-family: var(--brulion-font-ui);
-  font-size: var(--brulion-text-margin);
-  font-weight: 500;
-  line-height: 1.35;
-  white-space: nowrap;
-  transition: background var(--brulion-duration-fast) var(--brulion-ease-enter);
-}
-
-.daily-brief__pill--overdue {
-  background: var(--brulion-danger-bg);
-  color: var(--brulion-danger-text);
-}
-
-.daily-brief__pill--overdue:hover {
-  background: var(--brulion-bg-hover);
-}
-
-.daily-brief__pill--reminder {
-  background: var(--brulion-warning-bg);
-  color: var(--brulion-warning-text);
-}
-
-.daily-brief__pill--reminder:hover {
-  background: var(--brulion-bg-hover);
-}
-
-.daily-brief__pill--agent {
-  background: var(--brulion-agent-bg);
-  color: var(--brulion-agent);
-}
-
-.daily-brief__pill--agent:hover {
-  background: var(--brulion-bg-hover);
-}
-
-.daily-brief__divider {
-  width: 1px;
-  height: 16px;
-  background: var(--brulion-border);
-  flex-shrink: 0;
-}
-
-.daily-brief__habit {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 9px;
-  border-radius: var(--brulion-radius-full);
-  background: var(--brulion-bg-elevated);
-  color: var(--brulion-fg-muted);
-  border: 1px solid var(--brulion-border);
-  font-family: var(--brulion-font-ui);
-  font-size: var(--brulion-text-margin);
-  font-weight: 500;
-  line-height: 1.35;
-}
-
-.daily-brief__habit:hover {
-  background: var(--brulion-bg-hover);
-  color: var(--brulion-fg);
-}
-
-.daily-brief__habit--done {
-  background: var(--brulion-success-bg);
-  color: var(--brulion-success-text);
-  border-color: transparent;
 }
 
 /* ==========================================================================

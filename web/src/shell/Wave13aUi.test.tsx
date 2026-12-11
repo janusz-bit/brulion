@@ -207,37 +207,28 @@ describe('Wave 13A: Original Brulion SVG Icons, Borderless Nocny 2 & Editor/Jour
     );
   });
 
-  it('shows JournalView Daily Brief strip with overdue, reminder, agent pills and 1-click habit chips', async () => {
+  it('shows the desktop journal stream as in v0.38: meta row, day headings with Today / Yesterday badges, no brief', async () => {
     setViewportWidth(1280);
     const client = new BrulionClient(createMockTransport());
     render(<App client={client} />);
-    await screen.findByTestId('journal-view');
+    const journal = await screen.findByTestId('journal-view');
 
-    const strip = screen.getByTestId('today-summary-strip');
-    expect(within(strip).getByTestId('daily-brief-overdue')).toBeInTheDocument();
-    expect(within(strip).getByTestId('daily-brief-reminder')).toBeInTheDocument();
-    expect(within(strip).getByTestId('daily-brief-agent')).toBeInTheDocument();
+    const meta = within(journal).getByTestId('journal-stream-meta');
+    expect(meta).toHaveTextContent(/dni z notatkami/);
+    expect(within(meta).getByTestId('journal-jump-btn')).toHaveTextContent('Przejdź do dnia…');
 
-    // Habit chip toggles completion in 1 click
-    const gymChip = within(strip).getByTestId('daily-brief-habit-hab-gym');
-    expect(gymChip).toHaveAttribute('aria-pressed', 'false');
-    fireEvent.click(gymChip);
-    await waitFor(() => {
-      expect(within(strip).getByTestId('daily-brief-habit-hab-gym')).toHaveAttribute(
-        'aria-pressed',
-        'true',
-      );
-    });
+    const days = journal.querySelectorAll('section.journal-day');
+    expect(days.length).toBeGreaterThan(1);
+    const today = days[0] as HTMLElement;
+    expect(today).toHaveClass('journal-day--today');
+    expect(within(today).getByRole('heading', { level: 1 })).toHaveTextContent(/2026/);
+    expect(today.querySelector('.journal-day__badge--today')).toHaveTextContent('Dziś');
+    expect(within(today).getByRole('button', { name: /Otwórz jako stronę/ })).toBeInTheDocument();
+    expect(within(journal).queryByTestId('today-summary-strip')).not.toBeInTheDocument();
 
-    // Collapsible toggle hides & restores brief items
-    const collapseBtn = within(strip).getByTestId('daily-brief-toggle');
-    expect(collapseBtn).toHaveAttribute('aria-expanded', 'true');
-    fireEvent.click(collapseBtn);
-    expect(collapseBtn).toHaveAttribute('aria-expanded', 'false');
-    expect(within(strip).queryByTestId('daily-brief-items')).toBeNull();
-
-    fireEvent.click(collapseBtn);
-    expect(within(strip).getByTestId('daily-brief-items')).toBeInTheDocument();
+    // The heading opens the day as a page.
+    fireEvent.click(within(today).getByRole('heading', { level: 1 }).querySelector('button')!);
+    await screen.findByTestId('page-view');
   });
 
   it('tracks arrivedFromPage on [[link]] click, shows ghost return chip and clickable backlinks counter', async () => {

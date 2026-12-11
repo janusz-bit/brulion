@@ -63,9 +63,9 @@ typography:
     fontWeight: 400
     lineHeight: 1.65
   day-heading:
-    fontFamily: "Brulion Literata, Literata, Georgia, serif"
-    fontSize: "25px"
-    fontWeight: 700
+    fontFamily: "Brulion Inter, Inter, system-ui, sans-serif"
+    fontSize: "30px"
+    fontWeight: 600
     lineHeight: 1.25
     letterSpacing: "-0.01em"
   page-title:
@@ -369,8 +369,9 @@ for what you measure — three voices with three jobs, never mixed inside one ro
 
 ### Hierarchy
 - **Page title** (Literata 700, 30 px desktop / 26 px phone, 1.25, −0.01 em): a page's title.
-- **Day heading** (Literata 700, 25 px / 22 px, 1.25, −0.01 em): "środa, 14 października 2026";
-  yesterday and older at `ink-muted`.
+- **Day heading** (Inter 600, 1.25, −0.01 em; desktop: today 30 px, other days 24 px; phone:
+  21 px under the "Dziś · piątek" eyebrow): "środa, 14 października 2026" — the journal stream's
+  dates as in v0.38, in `ink` on every day, lined up with the blocks' text.
 - **Reading** (Literata 400, the editor size: 16 px desktop, 17 px touch; line spacing Normal
   1.65; measure 680 px ≈ 70–85 characters): the note, the chat's messages, quoted blocks.
 - **Transcript** (Inter 400, 15 px / 16 px, 1.5): an agent's messages in a thread of Agenci and the

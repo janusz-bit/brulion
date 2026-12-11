@@ -170,16 +170,14 @@ function createLocaleAwareTransport(options?: LocaleTestTransportOptions) {
         return {
           ...res,
           date: '2026-12-10',
-          dayPlan: [
+          missedReminders: [
             {
-              id: `plan-${lang}`,
-              time: '18:00',
-              title: lang === 'de' ? 'Tagesrückblick' : lang === 'pl' ? 'Podsumowanie dnia' : 'Daily review',
-              kind: 'reminder',
-              pageId: 'journals/2026-12-10.md',
-              pageTitle: '2026-12-10',
-              done: false,
+              id: `missed-${lang}`,
+              when: lang === 'de' ? 'gestern 18:00' : lang === 'pl' ? 'wczoraj 18:00' : 'yesterday 18:00',
+              text: lang === 'de' ? 'Tagesrückblick' : lang === 'pl' ? 'Podsumowanie dnia' : 'Daily review',
               alarm: true,
+              pageId: 'journals/2026-12-09.md',
+              pageTitle: '2026-12-09',
             },
           ],
         } as RpcResult<M>;
@@ -269,7 +267,7 @@ describe('live UI language switching (m2)', () => {
     expect(useAppStore.getState().tabs.map((t) => t.title)).toEqual(['Tagebuch', 'Einstellungen']);
   });
 
-  it('re-fetches JournalView day context and periodic notes when language switches live', async () => {
+  it('re-fetches JournalView day headings and day context when language switches live', async () => {
     const { transport, calls } = createLocaleAwareTransport({ initialLanguage: 'en' });
     const client = new BrulionClient(transport);
 
@@ -281,11 +279,11 @@ describe('live UI language switching (m2)', () => {
 
     await waitFor(() => {
       expect(screen.getByText('Thursday, December 10, 2026')).toBeInTheDocument();
-      expect(screen.getByText('Week 50 (Dec 7–13, 2026)')).toBeInTheDocument();
-      expect(screen.getByText('Daily review')).toBeInTheDocument();
+      expect(screen.getByText('1 reminder was missed')).toBeInTheDocument();
     });
+    fireEvent.click(screen.getByTestId('journal-missed-review'));
+    expect(await screen.findByText('Daily review')).toBeInTheDocument();
 
-    const periodicCallsBefore = calls.filter((c) => c.method === 'periodic.list').length;
     const dayCtxCallsBefore = calls.filter((c) => c.method === 'journal.dayContext').length;
 
     await act(async () => {
@@ -294,14 +292,10 @@ describe('live UI language switching (m2)', () => {
 
     await waitFor(() => {
       expect(screen.getByText('Donnerstag, 10. Dezember 2026')).toBeInTheDocument();
-      expect(screen.getByText('Woche 50 (7.–13. Dez. 2026)')).toBeInTheDocument();
-      expect(screen.getByText('Dezember 2026')).toBeInTheDocument();
+      expect(screen.getByText('1 Erinnerung wurde verpasst')).toBeInTheDocument();
       expect(screen.getByText('Tagesrückblick')).toBeInTheDocument();
     });
 
-    expect(calls.filter((c) => c.method === 'periodic.list').length).toBeGreaterThan(
-      periodicCallsBefore,
-    );
     expect(calls.filter((c) => c.method === 'journal.dayContext').length).toBeGreaterThan(
       dayCtxCallsBefore,
     );

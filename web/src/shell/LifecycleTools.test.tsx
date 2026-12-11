@@ -130,14 +130,17 @@ describe('Wave 7A: Vault Lifecycle, Periodic Notes, Templates, Stats & QR', () =
     });
   });
 
-  it('displays Periodic Notes strip in JournalView and creates pages from TemplatePickerModal', async () => {
+  it('opens this week’s note from the command palette and creates pages from TemplatePickerModal', async () => {
     const client = new BrulionClient(createMockTransport({ language: 'en' }));
     render(<App client={client} />);
     await screen.findByTestId('journal-view');
 
-    // Periodic Notes strip: click This Week -> opens weekly note
-    expect(await screen.findByTestId('periodic-notes-strip')).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('periodic-open-weekly-btn'));
+    // The journal stream shows only the days (as in v0.38); periodic notes open from the palette.
+    expect(screen.queryByTestId('periodic-notes-strip')).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    const input = await screen.findByLabelText('Type a command or page name…');
+    fireEvent.change(input, { target: { value: 'This Week' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
     await screen.findByTestId('page-view');
     expect(useAppStore.getState().activePageId).toBe('journals/2026-W50.md');
 

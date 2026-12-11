@@ -343,7 +343,12 @@ test('boots real brulion_wasm module with seeded Journal content and zero crash 
   const journal = page.getByTestId('journal-view');
   await expect(journal).toContainText('Witaj w Brulionie');
   await expect(journal).toContainText('Architektura WASM');
-  await expect(page.getByTestId('today-summary-strip')).toBeVisible();
+  // The stream as in v0.38: "N days with notes" + "Go to day…" above the days, nothing between
+  // a day's date and its blocks.
+  await expect(page.getByTestId('journal-stream-meta')).toBeVisible();
+  await expect(journal.locator('.journal-day--today .day-heading')).toBeVisible();
+  await expect(page.getByTestId('today-summary-strip')).toHaveCount(0);
+  await expect(journal.locator('form.quick-capture')).toHaveCount(0);
 
   const shell = page.getByTestId('app-shell');
   if (isMobile) {
@@ -401,12 +406,17 @@ test('captures notes/tasks, toggles completion, switches theme & language, and p
   await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
   await waitForWasmAppBoot(page);
 
-  // 1. Quick-capture a unique note into today's Journal and verify immediate rendering.
+  // 1. Quick-capture a unique note into today's Journal (the palette's "Szybka notatka") and
+  //    verify immediate rendering.
   const journal = page.getByTestId('journal-view');
-  const captureInput = journal.locator('form.quick-capture input[type="text"]');
-  await captureInput.fill(CAPTURED_NOTE);
-  await journal.locator('form.quick-capture button[type="submit"]').click();
-  await expect(captureInput).toHaveValue('');
+  await page.keyboard.press('Control+k');
+  const palette = page.getByLabel('Wpisz polecenie lub nazwę strony…');
+  await palette.fill('Szybka notatka');
+  await palette.press('Enter');
+  const captureTextarea = page.getByTestId('capture-textarea');
+  await captureTextarea.fill(CAPTURED_NOTE);
+  await page.getByTestId('capture-save-btn').click();
+  await expect(page.getByTestId('quick-capture')).toHaveCount(0);
   await expect(journal).toContainText(CAPTURED_NOTE);
 
   // 2. Navigate to Tasks, add a unique task, toggle it complete, and verify it moves to Done.

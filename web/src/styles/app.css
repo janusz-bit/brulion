@@ -1661,72 +1661,157 @@ textarea,
   padding: var(--brulion-space-4) var(--brulion-space-4) 110px;
 }
 
+/* The journal stream as in v0.38 (docs/REDESIGN.md "Journal"): "N days with notes" with
+ * "Go to day…", then each day — its date lined up with the blocks' text, a Today / Yesterday
+ * badge, "Open as page" — and its blocks; a thin line between days. `--journal-text-inset` is
+ * where a top-level block's text starts (the outliner's gutter, bullet column and gap). */
+.journal-stream {
+  --journal-text-inset: 50px;
+}
+
+:root:not([data-borderless-sheet='true']) .journal-stream:not(.note-canvas--mobile, .note-canvas--focus) {
+  --journal-text-inset: 122px;
+}
+
+.journal-stream > .jv-missed {
+  margin-left: var(--journal-text-inset);
+}
+
+.journal-stream__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+  min-height: 28px;
+  padding-left: var(--journal-text-inset);
+  margin-bottom: var(--brulion-space-1);
+}
+
+.journal-stream__count {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--brulion-text-margin);
+  color: var(--brulion-fg-faint);
+}
+
+.journal-stream__jump {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  margin-right: -8px;
+  border: none;
+  border-radius: var(--brulion-radius-sm);
+  background: transparent;
+  color: var(--brulion-fg);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-margin);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.journal-stream__jump svg {
+  color: var(--brulion-fg-muted);
+}
+
+.journal-stream__jump:hover {
+  background: var(--brulion-bg-hover);
+}
+
+.journal-stream__jump:active {
+  background: var(--brulion-bg-pressed);
+}
+
 .journal-day {
-  margin-bottom: var(--brulion-space-10);
+  position: relative;
+}
+
+.journal-day + .journal-day {
+  margin-top: var(--brulion-space-8);
+  padding-top: var(--brulion-space-8);
+}
+
+.journal-day + .journal-day::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: var(--journal-text-inset);
+  right: 0;
+  height: 1px;
+  background: var(--brulion-border-subtle);
 }
 
 .journal-day__head {
-  padding-left: 72px;
-  margin-bottom: var(--brulion-space-4);
+  padding-left: var(--journal-text-inset);
+  margin-bottom: var(--brulion-space-1);
 }
 
-.note-canvas--mobile .journal-day__head,
-.note-canvas--focus .journal-day__head {
-  padding-left: 16px;
+.journal-day__title-row {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+}
+
+.journal-day__title-row .day-heading {
+  flex: 1;
+  min-width: 0;
 }
 
 .day-heading {
   margin: 0;
-  font-family: var(--brulion-font-reading);
-  font-size: var(--brulion-text-day-heading);
-  font-weight: 700;
+  font-family: var(--brulion-font-ui);
+  font-size: 1.5rem;
+  font-weight: 600;
   line-height: 1.25;
   letter-spacing: -0.01em;
   color: var(--brulion-fg);
 }
 
-.day-heading--older {
-  color: var(--brulion-fg-muted);
+.journal-day--today .day-heading {
+  font-size: var(--brulion-text-page-title);
 }
 
-.today-strip {
-  display: flex;
-  flex-wrap: wrap;
+.day-heading__link {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.day-heading__link:hover {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
+}
+
+.journal-day__badge {
+  display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
-  gap: 10px;
-  margin-top: var(--brulion-space-2);
-}
-
-.today-badge {
-  color: var(--brulion-accent-text);
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--brulion-radius-xs);
+  background: var(--brulion-chip-neutral-bg);
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-ui);
   font-size: var(--brulion-text-label);
   font-weight: 600;
 }
 
-.today-strip__link {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: var(--brulion-text-body);
-  font-weight: 500;
-  border-radius: var(--brulion-radius-sm);
-  padding: 2px 6px;
+.journal-day__badge--today {
+  background: var(--brulion-accent-solid);
+  color: var(--brulion-accent-on);
 }
 
-.today-strip__link:hover {
-  background: var(--brulion-bg-hover);
-}
-
-.today-strip__link--alarm {
-  color: var(--brulion-reminder);
-}
-
-.today-strip__link--overdue {
-  color: var(--brulion-danger-text);
-}
-
-.today-strip__link--agent {
-  color: var(--brulion-agent);
+.journal-day__open {
+  flex-shrink: 0;
 }
 
 /* Live Margin + Blocks */
@@ -6882,59 +6967,6 @@ input[type='checkbox'].b-switch:focus-visible {
 .save-template-bar .b-field {
   flex: 1;
   min-width: 180px;
-}
-
-.periodic-strip {
-  margin: var(--brulion-space-4) 0 var(--brulion-space-5);
-  display: flex;
-  flex-direction: column;
-  gap: var(--brulion-space-2);
-}
-
-.periodic-strip__cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: var(--brulion-space-2);
-}
-
-.periodic-card {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  padding: var(--brulion-space-3);
-  border: 1px solid var(--brulion-border-subtle);
-  border-radius: var(--brulion-radius-md);
-  background: var(--brulion-bg-sunken);
-  color: var(--brulion-fg);
-  text-align: left;
-  cursor: pointer;
-  transition:
-    background var(--brulion-duration-fast),
-    border-color var(--brulion-duration-fast);
-}
-
-.periodic-card:hover {
-  background: var(--brulion-bg-elevated);
-  border-color: var(--brulion-border-strong);
-}
-
-.periodic-card__head {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--brulion-text-body);
-}
-
-.periodic-card__label {
-  font-size: var(--brulion-text-meta);
-  color: var(--brulion-fg-muted);
-}
-
-.periodic-strip__existing {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
 }
 
 .lifecycle-modal {

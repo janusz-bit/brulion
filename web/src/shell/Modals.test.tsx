@@ -135,11 +135,14 @@ describe('ConflictResolverModal & ShortcutsModal (?)', () => {
     render(<App client={client} />);
     await screen.findByTestId('journal-view');
 
-    const captureInput = screen.getByLabelText('Zapisz szybką notatkę w dzisiejszym dzienniku…');
-    captureInput.focus();
-    fireEvent.keyDown(captureInput, { key: '?' });
+    const field = document.createElement('input');
+    field.setAttribute('aria-label', 'Notatka ąćęłńóśźż');
+    document.body.appendChild(field);
+    field.focus();
+    fireEvent.keyDown(field, { key: '?' });
 
     expect(screen.queryByTestId('shortcuts-modal')).not.toBeInTheDocument();
+    field.remove();
   });
 
   it('filters shortcuts inside ShortcutsModal and displays empty state when unmatched', async () => {
