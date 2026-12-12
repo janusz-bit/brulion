@@ -349,7 +349,9 @@ fn periodic_weekly_and_monthly_list_and_open() {
     assert!(initial.weekly.is_empty());
     assert!(initial.monthly.is_empty());
 
-    // Open current weekly note -> created from weekly template
+    // Open the current weekly note: its page, shown as what the week starts with (the weekly
+    // template). Opening makes no file and tells of no change: the note is written by its
+    // first change (tests/unwritten_days.rs).
     let _ = shell.drain_events();
     let opened_week: PeriodicOpenResult = serde_json::from_value(
         shell
@@ -357,17 +359,12 @@ fn periodic_weekly_and_monthly_list_and_open() {
             .unwrap(),
     )
     .unwrap();
-    assert!(opened_week.created);
+    assert!(!opened_week.created);
     assert_eq!(opened_week.path, "journals/2026-W50.md");
     assert_eq!(opened_week.page_id, "journals/2026-W50.md");
     assert_eq!(opened_week.period, PeriodicKind::Weekly);
-    assert!(shell.drain_events().iter().any(|e| matches!(
-        e,
-        ShellEvent::VaultChanged {
-            reason: VaultChangeReason::Journal,
-            ..
-        }
-    )));
+    assert!(shell.drain_events().is_empty());
+    assert!(fs.file("/vault/journals/2026-W50.md").is_none());
 
     let week_page: PageDetail = serde_json::from_value(
         shell
@@ -375,10 +372,11 @@ fn periodic_weekly_and_monthly_list_and_open() {
             .unwrap(),
     )
     .unwrap();
+    assert_eq!(week_page.unwritten, Some(true));
     assert!(week_page.content.contains("2026-12-07 .. 2026-12-13"));
     assert!(week_page.content.contains("W50"));
 
-    // Opening again does not recreate
+    // Opening again is the same page, still not made.
     let reopened_week: PeriodicOpenResult = serde_json::from_value(
         shell
             .handle_rpc("periodic.open", json!({ "period": "weekly" }))
@@ -386,6 +384,7 @@ fn periodic_weekly_and_monthly_list_and_open() {
     )
     .unwrap();
     assert!(!reopened_week.created);
+    assert_eq!(reopened_week.page_id, opened_week.page_id);
 
     // Open an explicit monthly date
     let opened_month: PeriodicOpenResult = serde_json::from_value(
@@ -397,8 +396,31 @@ fn periodic_weekly_and_monthly_list_and_open() {
             .unwrap(),
     )
     .unwrap();
-    assert!(opened_month.created);
+    assert!(!opened_month.created);
     assert_eq!(opened_month.path, "journals/2026-11.md");
+    assert!(fs.file("/vault/journals/2026-11.md").is_none());
+
+    // Written in, each is a note: the template with what was written, and a change is told.
+    for page_id in [&opened_week.page_id, &opened_month.page_id] {
+        shell
+            .handle_rpc(
+                "editor.command",
+                json!({ "pageId": page_id, "command": { "type": "appendBlock", "text": "Przegląd: żółw" } }),
+            )
+            .unwrap();
+    }
+    let week_file = String::from_utf8(fs.file("/vault/journals/2026-W50.md").unwrap()).unwrap();
+    assert!(
+        week_file.contains("Period: 2026-12-07 .. 2026-12-13 (W50)"),
+        "{week_file}"
+    );
+    assert!(week_file.contains("Przegląd: żółw"), "{week_file}");
+    assert!(
+        shell
+            .drain_events()
+            .iter()
+            .any(|e| matches!(e, ShellEvent::VaultChanged { .. }))
+    );
 
     // Filtered periodic.list
     let weekly_only: PeriodicListResult = serde_json::from_value(

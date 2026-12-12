@@ -179,6 +179,33 @@ describe('a day of the journal opened by its date', () => {
     expect(calls.map(([method]) => method)).not.toContain('page.create');
   });
 
+  it("opens this week's note from the palette without making it, and writes it with the first block", async () => {
+    const calls = await startApp();
+    act(() => useAppStore.getState().setPaletteOpen(true));
+    fireEvent.change(await screen.findByLabelText('Wpisz polecenie lub nazwę strony…'), {
+      target: { value: 'Ten tydzień' },
+    });
+    fireEvent.click(await screen.findByRole('option', { name: /Ten tydzień/ }));
+
+    const page = await screen.findByTestId('page-view');
+    await waitFor(() => expect(useAppStore.getState().activePage?.id).toBe('journals/2026-W50.md'));
+    expect(useAppStore.getState().activePage?.unwritten).toBe(true);
+    expect(calls).toContainEqual(['periodic.open', { period: 'weekly' }]);
+    // Looked at: the week still has no note.
+    expect(useAppStore.getState().periodicNotes?.currentWeekly.exists).toBe(false);
+    expect(calls.map(([method]) => method)).not.toContain('editor.command');
+
+    fireEvent.click(within(page).getByTestId('outliner-append-trigger'));
+    const draft = await within(page).findByTestId('outliner-append-input');
+    fireEvent.change(draft, { target: { value: 'Przegląd tygodnia: żółw' } });
+    fireEvent.keyDown(draft, { key: 'Enter' });
+    await waitFor(() => expect(useAppStore.getState().activePage?.unwritten).toBeUndefined());
+    await act(async () => {
+      await useAppStore.getState().loadPeriodicNotes();
+    });
+    expect(useAppStore.getState().periodicNotes?.currentWeekly.exists).toBe(true);
+  });
+
   it('says so when the shell cannot name the day', async () => {
     await startApp();
     await act(async () => {

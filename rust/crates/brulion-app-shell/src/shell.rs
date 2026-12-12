@@ -155,7 +155,7 @@ use crate::theme::{
     build_theme_response, compute_css_variables_full, normalize_dark_surface,
     normalize_light_surface, theme_changed_event,
 };
-use crate::unwritten::{UnwrittenDays, on_disk};
+use crate::unwritten::{UnwrittenNotes, on_disk};
 use crate::utf16::utf16_to_byte_offset;
 use crate::vault_ops::{
     ViewContext, build_backlinks, build_locked_encrypted_page_detail, build_page_detail,
@@ -289,7 +289,7 @@ pub struct AppShell {
     recent_vaults: Vec<RecentVault>,
     sessions: HashMap<String, PageEditorSession>,
     /// What the journal days without a note start with (`crate::unwritten`).
-    unwritten: UnwrittenDays,
+    unwritten: UnwrittenNotes,
     tabs: Vec<TabItem>,
     active_tab_id: String,
     recent_command_ids: Vec<String>,
@@ -402,7 +402,7 @@ impl AppShell {
             open: None,
             recent_vaults: Vec::new(),
             sessions: HashMap::new(),
-            unwritten: UnwrittenDays::default(),
+            unwritten: UnwrittenNotes::default(),
             tabs: vec![default_tab],
             active_tab_id,
             recent_command_ids: Vec::new(),
@@ -7567,22 +7567,10 @@ impl AppShell {
         &mut self,
         params: &PeriodicOpenParams,
     ) -> Result<PeriodicOpenResult, RpcError> {
+        // Opening makes no file (`open_periodic_note`): there is no change to tell of.
         let ctx = self.lifecycle_context();
-        let (result, vault_path) = {
-            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-            let res = open_periodic_note(&mut open.vault, params, &ctx)?;
-            if res.created {
-                sync_vault_events(&mut open.vault, &mut open.index);
-            }
-            (res, open.vault.root_path().to_string())
-        };
-        if result.created {
-            self.emit(ShellEvent::VaultChanged {
-                vault_path,
-                reason: VaultChangeReason::Journal,
-            });
-        }
-        Ok(result)
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        open_periodic_note(&mut open.vault, params, &ctx)
     }
 
     fn templates_create_page(

@@ -35,7 +35,7 @@ use crate::protocol::{
     TasksTimeSummaryParams, TasksTimeSummaryResult, TasksToggleParams, TasksUpdateParams,
     TodaySummary, UiLanguage, UpcomingReminder,
 };
-use crate::unwritten::UnwrittenDays;
+use crate::unwritten::UnwrittenNotes;
 use crate::vault_ops::sync_vault_events;
 
 const SAVED_TASK_QUERIES_KEY: &str = "shell/tasks/saved_queries";
@@ -93,7 +93,7 @@ pub fn build_journal_list(
     vault: &mut Vault,
     index: &VaultIndex,
     sessions: &mut HashMap<String, PageEditorSession>,
-    unwritten: &mut UnwrittenDays,
+    unwritten: &mut UnwrittenNotes,
     params: &JournalListParams,
     ctx: &PlanningContext,
 ) -> Result<JournalListResult, RpcError> {

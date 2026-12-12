@@ -315,7 +315,7 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `trash.list` / `trash.restore` / `trash.deletePermanent` / `trash.empty` | Vault trash inspection, one-click restore, permanent single-item deletion, and empty trash via `brulion-vault` |
 | `history.list` / `history.read` / `history.restore` | Per-page device-local version history snapshots, unified line diffs, and one-click rollback via `brulion-vault::History` |
 | `cleanup.scan` / `cleanup.trash` | Unreferenced attachment and isolated orphan page detection (`brulion-notebook::cleanup::unreferenced_files`) with safe move-to-trash |
-| `periodic.list` / `periodic.open` | ISO weekly and monthly periodic notes with localized labels and template instantiation via `brulion-periodic` + `brulion-notebook::periodicnotes` |
+| `periodic.list` / `periodic.open` | ISO weekly and monthly periodic notes with localized labels via `brulion-periodic` + `brulion-notebook::periodicnotes`; `periodic.open` gives the period's page and never writes — the note starts from its template with its first change ("Days without a note") |
 | `templates.list` / `templates.createPage` / `templates.saveFromPage` | Vault templates discovery, `{{title}}`/`{{date}}`/`{{time}}`/`{{week}}`/`{{month}}` variable expansion, and save-page-as-template |
 | `stats.summary` | Polish-aware page and vault word/character/reading-time statistics, task totals, and journal streaks via `brulion-stats` |
 | `page.qr` / `qr.encode` / `qr.receive` | Multi-part scannable QR code matrix generation (whole page, single block, plain/markdown, or arbitrary pairing/E2EE key text) and saving scanned QR text into a new note or today's journal via `brulion-qr` |
@@ -329,7 +329,10 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 
 A journal day has a page before it has a file: the journal lists today, "Go to day" opens any
 date, a link names a day. Looking at a day never makes its file
-(`rust/crates/brulion-app-shell/src/unwritten.rs`):
+(`rust/crates/brulion-app-shell/src/unwritten.rs`). The notes of a week and of a month are the
+same: `periodic.open` says where the note is or will be and makes nothing, the page reads as
+the week's or month's template filled in for the period, and the first change writes the file.
+For a day:
 
 * **Its page is where the note will be** — `journal.dayPage` gives it for a date (the journal's
   own folder and file-name format; a note under another accepted name, such as Logseq's
@@ -559,7 +562,8 @@ Each file starts the app with a new profile and notebook and stops it at its end
 - `journal-days.test.mjs` — a day gone to and written in gets its own file and no other day one;
   a day only looked at ("Przejdź do dnia", the palette's tomorrow, a link to a date, the remote
   control's `open`) is shown and leaves no file; today opens as a page before anything is written
-  in it; a day without a note starts from the journal template, written with its first change.
+  in it; a day without a note starts from the journal template, written with its first change;
+  this week's note opens from the palette without being made, and starts from its template.
 - `undo.test.mjs` — Ctrl+Z and Ctrl+Shift+Z in a block, in the window and in the file.
 - `disk-changes.test.mjs` — a page's file changed by another program while one of its blocks is
   typed into: the change shows, the block stays open with what was typed, and both are saved;
