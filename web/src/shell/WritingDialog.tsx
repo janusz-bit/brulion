@@ -35,7 +35,7 @@ export function WritingDialog() {
   const [errorMessage, setErrorMessage] = useState('');
   const [liveAnnounce, setLiveAnnounce] = useState('');
 
-  const cancelledRef = useRef(false);
+  const requestIdRef = useRef(0);
   const retryBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const open = Boolean(writingDialog?.open);
@@ -48,7 +48,11 @@ export function WritingDialog() {
   }, [aiConfig]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      requestIdRef.current += 1;
+      return;
+    }
+    requestIdRef.current += 1;
     setMode('rewrite');
     setPreset(null);
     setInstruction('');
@@ -58,14 +62,13 @@ export function WritingDialog() {
     setChanges([]);
     setErrorMessage('');
     setLiveAnnounce('');
-    cancelledRef.current = false;
   }, [open, sourceText]);
 
   const handleGenerate = async (overridePreset?: PresetId | null, overrideMode?: AiWritingMode) => {
-    if (!writingDialog || isEmptySource) return;
+    if (!writingDialog || isEmptySource || status === 'streaming') return;
     const activeMode = overrideMode ?? mode;
     const activePreset = overridePreset !== undefined ? overridePreset : preset;
-    cancelledRef.current = false;
+    const reqId = ++requestIdRef.current;
     setStatus('streaming');
     setErrorMessage('');
     setLiveAnnounce('');
@@ -80,7 +83,7 @@ export function WritingDialog() {
         targetLanguage: activePreset === 'translate' ? targetLanguage : undefined,
         inline: writingDialog.scope === 'selection',
       });
-      if (cancelledRef.current) return;
+      if (requestIdRef.current !== reqId) return;
       if (!response.ok) {
         setStatus('error');
         setErrorMessage(
@@ -96,7 +99,7 @@ export function WritingDialog() {
       setStatus('done');
       setLiveAnnounce(t('writingDoneAnnounce'));
     } catch (err) {
-      if (cancelledRef.current) return;
+      if (requestIdRef.current !== reqId) return;
       const msg = err instanceof Error ? err.message : String(err);
       setStatus('error');
       setErrorMessage(t('writingErrorGeneric', { message: msg }));
@@ -105,7 +108,7 @@ export function WritingDialog() {
   };
 
   const handleStop = () => {
-    cancelledRef.current = true;
+    requestIdRef.current += 1;
     setStatus(resultText ? 'done' : 'idle');
   };
 
@@ -228,14 +231,17 @@ export function WritingDialog() {
                         kind={preset === id ? 'tag' : 'neutral'}
                         ariaPressed={preset === id}
                         data-testid={`writing-preset-${id}`}
-                        onClick={() => {
-                          if (isEmptySource) return;
-                          const next = preset === id ? null : id;
-                          setPreset(next);
-                          if (next && next !== 'translate') {
-                            void handleGenerate(next, 'rewrite');
-                          }
-                        }}
+                        onClick={
+                          isEmptySource || status === 'streaming'
+                            ? undefined
+                            : () => {
+                                const next = preset === id ? null : id;
+                                setPreset(next);
+                                if (next && next !== 'translate') {
+                                  void handleGenerate(next, 'rewrite');
+                                }
+                              }
+                        }
                       >
                         {presetLabel(id)}
                       </Chip>
@@ -278,7 +284,9 @@ export function WritingDialog() {
                   onKeyDown={(e) => {
                     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
                       e.preventDefault();
-                      void handleGenerate();
+                      if (status !== 'streaming') {
+                        void handleGenerate();
+                      }
                     }
                   }}
                 />

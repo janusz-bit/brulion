@@ -374,10 +374,14 @@ export function FontPickerDialog({
       const lastIdx = filtered.length - 1;
       setActiveIndex(lastIdx);
       setSelected(filtered[lastIdx]!.name);
-    } else if (e.key === 'Enter' && selected) {
-      e.preventDefault();
-      onApply(selected);
-      onClose();
+    } else if (e.key === 'Enter') {
+      const targetFont = filtered[activeIndex]?.name ?? (filtered.length > 0 ? selected : '');
+      if (targetFont) {
+        e.preventDefault();
+        setSelected(targetFont);
+        onApply(targetFont);
+        onClose();
+      }
     }
   };
 
@@ -610,14 +614,10 @@ export function ExtensionSourceModal({
   return (
     <Modal
       open={open}
-      onClose={onClose}
-      onEscape={() => {
-        if (dirty && !confirmDiscard) {
-          setConfirmDiscard(true);
-          return true;
-        }
-        return false;
+      onClose={() => {
+        void requestClose();
       }}
+      onEscape={() => requestClose()}
       ariaLabel={t('extSetSourceTitle', { name })}
       className="b-modal--wide b-modal--ext-source"
     >

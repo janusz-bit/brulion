@@ -191,6 +191,7 @@ export function SettingsAndroidSection({
   const lockStatus = useAppStore((s) => s.lockStatus);
   const vaultPath = useAppStore((s) => s.vaultPath);
   const agentThreads = useAppStore((s) => s.agentThreads);
+  const refreshCoreData = useAppStore((s) => s.refreshCoreData);
 
   const [saveStatus, setSaveStatus] = useState<SaveStatusState>('idle');
   const [announcement, setAnnouncement] = useState('');
@@ -395,13 +396,14 @@ export function SettingsAndroidSection({
   };
 
   const handleSyncSaf = async () => {
-    if (!safTreeUri) return;
+    const trimmedVaultPath = (vaultPath || '').trim();
+    if (!safTreeUri || !trimmedVaultPath) return;
     setSafBusy(true);
     setSafError(null);
     try {
       const res = await syncAndroidSafFolder({
         treeUri: safTreeUri,
-        localDir: vaultPath || '',
+        localDir: trimmedVaultPath,
         direction: 'both',
       });
       if (res.error) {
@@ -410,6 +412,7 @@ export function SettingsAndroidSection({
         );
       } else {
         setSafLastSync(res.syncedAt);
+        await refreshCoreData();
       }
     } catch (err) {
       setSafError(err instanceof Error ? err.message : String(err));
@@ -466,6 +469,7 @@ export function SettingsAndroidSection({
       setWidgetsFeedback(t('androidSetWidgetsProcessed', { count }));
       const nextStatus = await getAndroidWidgetStatus();
       setWidgetStatus(nextStatus);
+      await refreshCoreData();
     } catch (err) {
       setWidgetsError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -496,6 +500,11 @@ export function SettingsAndroidSection({
     try {
       const status = await scheduleAndroidBackgroundCheck(next, bgMinutes);
       if (status.lastRunAt) setBgLastRunAt(status.lastRunAt);
+      if (status.lastResult !== undefined) {
+        setBgLastOk(status.lastResult === 'ok');
+      } else if (status.lastRunAt && bgLastOk === null) {
+        setBgLastOk(true);
+      }
     } catch (err) {
       setBgError(err instanceof Error ? err.message : String(err));
     }
@@ -505,7 +514,11 @@ export function SettingsAndroidSection({
     setBgError(null);
     await savePatch({ androidBackgroundCheckMinutes: minutes });
     try {
-      await scheduleAndroidBackgroundCheck(bgEnabled, minutes);
+      const status = await scheduleAndroidBackgroundCheck(bgEnabled, minutes);
+      if (status.lastRunAt) setBgLastRunAt(status.lastRunAt);
+      if (status.lastResult !== undefined) {
+        setBgLastOk(status.lastResult === 'ok');
+      }
     } catch (err) {
       setBgError(err instanceof Error ? err.message : String(err));
     }
@@ -543,7 +556,10 @@ export function SettingsAndroidSection({
   const handlePickRingtone = async (kind: 'reminder' | 'alarm') => {
     const currentUri = kind === 'reminder' ? reminderRingtoneUri : alarmRingtoneUri;
     try {
-      const res = await pickAndroidRingtone(kind, currentUri || undefined);
+      const res = await pickAndroidRingtone(
+        kind,
+        currentUri && currentUri !== 'silent' ? currentUri : undefined,
+      );
       if (res.cancelled) return;
       const nextUri = res.mode === 'custom' ? res.uri : res.mode === 'silent' ? 'silent' : '';
       const nextTitle =
@@ -569,12 +585,17 @@ export function SettingsAndroidSection({
   };
 
   const handleResetRingtone = async (kind: 'reminder' | 'alarm') => {
-    if (kind === 'reminder') {
-      await savePatch({ androidReminderRingtoneUri: '', androidReminderRingtoneTitle: '' });
-      requestAnimationFrame(() => reminderRingtoneChooseRef.current?.focus());
-    } else {
-      await savePatch({ androidAlarmRingtoneUri: '', androidAlarmRingtoneTitle: '' });
-      requestAnimationFrame(() => alarmRingtoneChooseRef.current?.focus());
+    try {
+      await pickAndroidRingtone(kind, undefined, { reset: true });
+      if (kind === 'reminder') {
+        await savePatch({ androidReminderRingtoneUri: '', androidReminderRingtoneTitle: '' });
+        requestAnimationFrame(() => reminderRingtoneChooseRef.current?.focus());
+      } else {
+        await savePatch({ androidAlarmRingtoneUri: '', androidAlarmRingtoneTitle: '' });
+        requestAnimationFrame(() => alarmRingtoneChooseRef.current?.focus());
+      }
+    } catch {
+      setSaveStatus('error');
     }
   };
 

@@ -1,4 +1,4 @@
-import { Edit2, Trash2 } from 'lucide-react';
+import { Edit2, ListFilter, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Badge, Button, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
@@ -27,6 +27,7 @@ export function PropertiesModal({ open, onClose }: PropertiesModalProps) {
   const setPageProperty = useAppStore((s) => s.setPageProperty);
   const deletePageProperty = useAppStore((s) => s.deletePageProperty);
   const savePageContent = useAppStore((s) => s.savePageContent);
+  const pushToast = useAppStore((s) => s.pushToast);
 
   const [items, setItems] = useState<VaultPropertySummaryDto[]>([]);
   const [filter, setFilter] = useState('');
@@ -36,9 +37,17 @@ export function PropertiesModal({ open, onClose }: PropertiesModalProps) {
 
   const refresh = useCallback(async () => {
     if (!client) return;
-    const res = await client.call('properties.list', {});
-    setItems(res.properties);
-  }, [client]);
+    try {
+      const res = await client.call('properties.list', {});
+      setItems(res.properties);
+    } catch (err) {
+      pushToast({
+        id: `props-list-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    }
+  }, [client, pushToast]);
 
   useEffect(() => {
     if (open) void refresh();
@@ -46,8 +55,16 @@ export function PropertiesModal({ open, onClose }: PropertiesModalProps) {
 
   const handleSetType = async (key: string, valueType: string) => {
     if (!client) return;
-    const res = await client.call('properties.manage', { action: 'setType', key, valueType });
-    setItems(res.properties);
+    try {
+      const res = await client.call('properties.manage', { action: 'setType', key, valueType });
+      setItems(res.properties);
+    } catch (err) {
+      pushToast({
+        id: `props-type-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    }
   };
 
   const handleRename = async (key: string) => {
@@ -55,19 +72,35 @@ export function PropertiesModal({ open, onClose }: PropertiesModalProps) {
       setRenamingKey(null);
       return;
     }
-    const res = await client.call('properties.manage', {
-      action: 'rename',
-      key,
-      newKey: renameDraft.trim(),
-    });
-    setItems(res.properties);
-    setRenamingKey(null);
+    try {
+      const res = await client.call('properties.manage', {
+        action: 'rename',
+        key,
+        newKey: renameDraft.trim(),
+      });
+      setItems(res.properties);
+      setRenamingKey(null);
+    } catch (err) {
+      pushToast({
+        id: `props-rename-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    }
   };
 
   const handleDelete = async (key: string) => {
     if (!client) return;
-    const res = await client.call('properties.manage', { action: 'delete', key });
-    setItems(res.properties);
+    try {
+      const res = await client.call('properties.manage', { action: 'delete', key });
+      setItems(res.properties);
+    } catch (err) {
+      pushToast({
+        id: `props-delete-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    }
   };
 
   const visible = items.filter((it) =>
@@ -77,7 +110,20 @@ export function PropertiesModal({ open, onClose }: PropertiesModalProps) {
 
   return (
     <Modal open={open} onClose={onClose} ariaLabel={t('propertiesViewTitle')}>
-      <div className="obsidian-modal-stack" data-testid="properties-modal">
+      <div className="applock-modal obsidian-modal-stack" data-testid="properties-modal">
+        <div className="applock-modal__header">
+          <div className="applock-modal__heading">
+            <ListFilter size={18} aria-hidden="true" />
+            <h2 className="applock-modal__title">{t('propertiesViewTitle')}</h2>
+          </div>
+          <Button
+            variant="icon"
+            aria-label={t('close')}
+            icon={<X size={16} />}
+            onClick={onClose}
+          />
+        </div>
+
         {activePage ? (
           <div className="tp-header">
             <PropertiesFrontmatterToggle mode={displayMode} onChange={setDisplayMode} />

@@ -119,6 +119,7 @@ export function GraphView() {
   );
   const [linkStrength, setLinkStrength] = useState(() => storeGraph.config?.linkStrength ?? 0.6);
   const [remoteGraph, setRemoteGraph] = useState<GraphDataResult | null>(null);
+  const [configVersion, setConfigVersion] = useState(0);
   const [timelapseActive, setTimelapseActive] = useState(false);
   const [timelapseStep, setTimelapseStep] = useState<number>(0);
 
@@ -130,7 +131,7 @@ export function GraphView() {
   const suppressClickNodeIdRef = useRef<string | null>(null);
 
   const needsCustomFetch =
-    localOnly || showTags || showAttachments || !showOrphans || colorGroups.length > 0;
+    localOnly || showTags || showAttachments || !showOrphans || colorGroups.length > 0 || configVersion > 0;
 
   useEffect(() => {
     if (!client || !needsCustomFetch) {
@@ -169,7 +170,7 @@ export function GraphView() {
     showTags,
     showAttachments,
     showOrphans,
-    colorGroups,
+    configVersion,
   ]);
 
   const graph = remoteGraph ?? storeGraph;
@@ -191,6 +192,7 @@ export function GraphView() {
           linkDistance: 120,
         },
       });
+      setConfigVersion((v) => v + 1);
     } catch (err) {
       pushToast({ id: `graph-cfg-${Date.now()}`, message: String(err), tone: 'danger' });
     }
@@ -331,9 +333,21 @@ export function GraphView() {
     }
   }, [graph.nodes, selectedNodeId]);
 
-  // Load live page preview whenever a node is selected (never leaving graph until "Open page")
+  // Load live page preview whenever a page node is selected (never leaving graph until "Open page")
+  const selectedNodeRecord = useMemo(
+    () => (selectedNodeId ? graph.nodes.find((n) => n.id === selectedNodeId) ?? null : null),
+    [graph.nodes, selectedNodeId],
+  );
+  const selectedNodeIsNonPage = Boolean(
+    selectedNodeRecord &&
+      (selectedNodeRecord.kind === 'tag' ||
+        selectedNodeRecord.kind === 'attachment' ||
+        selectedNodeRecord.id.startsWith('tag:') ||
+        selectedNodeRecord.id.startsWith('attachment:')),
+  );
+
   useEffect(() => {
-    if (!selectedNodeId || !client) {
+    if (!selectedNodeId || !client || selectedNodeIsNonPage) {
       setPreviewPage(null);
       setPreviewLoading(false);
       return;
@@ -357,7 +371,7 @@ export function GraphView() {
     return () => {
       cancelled = true;
     };
-  }, [selectedNodeId, client]);
+  }, [selectedNodeId, client, selectedNodeIsNonPage]);
 
   const depthAnchorId = useMemo(() => {
     if (selectedNodeId && graph.nodes.some((n) => n.id === selectedNodeId)) {
@@ -1159,36 +1173,40 @@ export function GraphView() {
                   </div>
                 </div>
 
-                <div className="graph-preview-pane__section">
-                  <div className="graph-preview-pane__label">{t('graphPreviewExcerpt')}</div>
-                  <div className="graph-preview-pane__excerpt" data-testid="graph-preview-excerpt">
-                    {previewLoading ? (
-                      <span className="settings-field-desc">{t('graphPreviewLoading')}</span>
-                    ) : previewBlocks.length > 0 ? (
-                      previewBlocks.map((block) => (
-                        <div key={block.id} className="graph-preview-pane__block">
-                          {block.isTask ? (block.done ? '☑ ' : '☐ ') : '• '}
-                          {block.text}
-                        </div>
-                      ))
-                    ) : (
-                      <span className="settings-field-desc">{t('readingModeEmpty')}</span>
-                    )}
+                {!selectedNodeIsNonPage ? (
+                  <div className="graph-preview-pane__section">
+                    <div className="graph-preview-pane__label">{t('graphPreviewExcerpt')}</div>
+                    <div className="graph-preview-pane__excerpt" data-testid="graph-preview-excerpt">
+                      {previewLoading ? (
+                        <span className="settings-field-desc">{t('graphPreviewLoading')}</span>
+                      ) : previewBlocks.length > 0 ? (
+                        previewBlocks.map((block) => (
+                          <div key={block.id} className="graph-preview-pane__block">
+                            {block.isTask ? (block.done ? '☑ ' : '☐ ') : '• '}
+                            {block.text}
+                          </div>
+                        ))
+                      ) : (
+                        <span className="settings-field-desc">{t('readingModeEmpty')}</span>
+                      )}
+                    </div>
                   </div>
-                </div>
+                ) : null}
 
-                <div className="graph-preview-pane__footer">
-                  <Button
-                    type="button"
-                    variant="primary"
-                    size="sm"
-                    icon={<ExternalLink size={14} />}
-                    data-testid="graph-preview-open-btn"
-                    onClick={() => void openPage(selectedNode.id)}
-                  >
-                    {t('graphPreviewOpenPage')}
-                  </Button>
-                </div>
+                {!selectedNodeIsNonPage ? (
+                  <div className="graph-preview-pane__footer">
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      icon={<ExternalLink size={14} />}
+                      data-testid="graph-preview-open-btn"
+                      onClick={() => void openPage(selectedNode.id)}
+                    >
+                      {t('graphPreviewOpenPage')}
+                    </Button>
+                  </div>
+                ) : null}
               </aside>
             ) : null}
           </div>

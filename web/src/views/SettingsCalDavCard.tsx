@@ -21,7 +21,7 @@ import {
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 
-interface EditableAccount {
+export interface EditableAccount {
   id: string;
   isPrimary: boolean;
   label: string;
@@ -54,7 +54,7 @@ function hostOf(url: string): string {
   }
 }
 
-function accountsFromConfig(cfg: CalDavConfigDto): EditableAccount[] {
+export function accountsFromConfig(cfg: CalDavConfigDto): EditableAccount[] {
   const list: EditableAccount[] = [];
   const hasPrimary =
     cfg.serverUrl.trim().length > 0 ||
@@ -62,10 +62,11 @@ function accountsFromConfig(cfg: CalDavConfigDto): EditableAccount[] {
     cfg.taskListUrl.trim().length > 0 ||
     cfg.username.trim().length > 0;
   if (hasPrimary || cfg.extraAccounts.length === 0) {
+    const cfgPrimaryLabel = (cfg as CalDavConfigDto & { label?: string }).label?.trim();
     list.push({
       id: 'a-primary',
       isPrimary: true,
-      label: 'CalDAV',
+      label: cfgPrimaryLabel || 'CalDAV',
       enabled: true,
       serverUrl: cfg.serverUrl,
       username: cfg.username,
@@ -100,6 +101,64 @@ function accountsFromConfig(cfg: CalDavConfigDto): EditableAccount[] {
     });
   }
   return list;
+}
+
+export function buildCalDavSavePayload(
+  list: EditableAccount[],
+  feedsRaw: string,
+): SaveCalDavConfigPayload & { label?: string } {
+  const primary = list.find((a) => a.isPrimary) ?? null;
+  const extras: SaveCalDavAccountPayload[] = list
+    .filter((a) => a !== primary)
+    .filter(
+      (a) =>
+        a.serverUrl.trim().length > 0 ||
+        a.calendarUrl.trim().length > 0 ||
+        a.taskListUrl.trim().length > 0,
+    )
+    .map((a) => ({
+      id: a.id,
+      label: a.label.trim() || hostOf(a.serverUrl) || 'CalDAV',
+      enabled: a.enabled,
+      serverUrl: a.serverUrl.trim(),
+      username: a.username.trim(),
+      password: a.password.length > 0 ? a.password : null,
+      clearPassword: a.clearPassword,
+      emailAddresses: splitEmails(a.emailsText),
+      calendarUrl: a.calendarUrl.trim(),
+      calendarName: a.calendarName.trim() || a.label.trim(),
+      taskListUrl: a.taskListUrl.trim(),
+      syncTasksBidirectional: a.syncTasksBidirectional,
+      alarmsEnabled: a.alarmsEnabled,
+    }));
+  const icsFeedUrls = feedsRaw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  const primaryHas = Boolean(
+    primary &&
+      (primary.serverUrl.trim().length > 0 ||
+        primary.calendarUrl.trim().length > 0 ||
+        primary.taskListUrl.trim().length > 0),
+  );
+  const enabled = primaryHas || extras.length > 0 || icsFeedUrls.length > 0;
+  return {
+    enabled,
+    ...(primary ? { label: primary.label.trim() || hostOf(primary.serverUrl) || 'CalDAV' } : {}),
+    serverUrl: primary?.serverUrl.trim() ?? '',
+    username: primary?.username.trim() ?? '',
+    password: primary && primary.password.length > 0 ? primary.password : null,
+    // When primary is deleted while extra accounts remain, explicitly clear the orphaned primary
+    // credential slot while keeping surviving extra accounts intact under their own IDs.
+    clearPassword: primary ? primary.clearPassword : true,
+    emailAddresses: primary ? splitEmails(primary.emailsText) : [],
+    calendarUrl: primary?.calendarUrl.trim() ?? '',
+    taskListUrl: primary?.taskListUrl.trim() ?? '',
+    icsFeedUrls,
+    syncTasksBidirectional: primary?.syncTasksBidirectional ?? false,
+    alarmsEnabled: primary ? primary.alarmsEnabled : true,
+    extraAccounts: extras,
+  };
 }
 
 function emptyNewAccount(): EditableAccount {
@@ -203,60 +262,8 @@ export function SettingsCalDavCard() {
     [accounts],
   );
 
-  const buildPayloadFromList = (
-    list: EditableAccount[],
-    feedsRaw: string,
-  ): SaveCalDavConfigPayload => {
-    const primary = list.find((a) => a.isPrimary) ?? list[0];
-    const extras: SaveCalDavAccountPayload[] = list
-      .filter((a) => a !== primary)
-      .filter(
-        (a) =>
-          a.serverUrl.trim().length > 0 ||
-          a.calendarUrl.trim().length > 0 ||
-          a.taskListUrl.trim().length > 0,
-      )
-      .map((a) => ({
-        id: a.id,
-        label: a.label.trim() || hostOf(a.serverUrl) || 'CalDAV',
-        enabled: a.enabled,
-        serverUrl: a.serverUrl.trim(),
-        username: a.username.trim(),
-        password: a.password.length > 0 ? a.password : null,
-        clearPassword: a.clearPassword,
-        emailAddresses: splitEmails(a.emailsText),
-        calendarUrl: a.calendarUrl.trim(),
-        calendarName: a.calendarName.trim() || a.label.trim(),
-        taskListUrl: a.taskListUrl.trim(),
-        syncTasksBidirectional: a.syncTasksBidirectional,
-        alarmsEnabled: a.alarmsEnabled,
-      }));
-    const icsFeedUrls = feedsRaw
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0);
-    const primaryHas = Boolean(
-      primary &&
-        (primary.serverUrl.trim().length > 0 ||
-          primary.calendarUrl.trim().length > 0 ||
-          primary.taskListUrl.trim().length > 0),
-    );
-    const enabled = primaryHas || extras.length > 0 || icsFeedUrls.length > 0;
-    return {
-      enabled,
-      serverUrl: primary?.serverUrl.trim() ?? '',
-      username: primary?.username.trim() ?? '',
-      password: primary && primary.password.length > 0 ? primary.password : null,
-      clearPassword: primary?.clearPassword ?? false,
-      emailAddresses: primary ? splitEmails(primary.emailsText) : [],
-      calendarUrl: primary?.calendarUrl.trim() ?? '',
-      taskListUrl: primary?.taskListUrl.trim() ?? '',
-      icsFeedUrls,
-      syncTasksBidirectional: primary?.syncTasksBidirectional ?? false,
-      alarmsEnabled: primary ? primary.alarmsEnabled : true,
-      extraAccounts: extras,
-    };
-  };
+  const buildPayloadFromList = (list: EditableAccount[], feedsRaw: string) =>
+    buildCalDavSavePayload(list, feedsRaw);
 
   const mergedAccountsWithDraft = (): EditableAccount[] => {
     if (!draft) return accounts;
@@ -309,6 +316,12 @@ export function SettingsCalDavCard() {
       };
       const res = await caldavTestConnection(payload);
       setTestResult(res);
+    } catch (err) {
+      setTestResult({
+        ok: false,
+        message: normalizeRpcError(err).message,
+        calendars: [],
+      });
     } finally {
       setTesting(false);
     }
@@ -341,6 +354,12 @@ export function SettingsCalDavCard() {
           return copy;
         });
       }, 6000);
+    } catch (err) {
+      const msg = normalizeRpcError(err).message;
+      setRowTestResults((prev) => ({
+        ...prev,
+        [acct.id]: { ok: false, msg },
+      }));
     } finally {
       setTestingRowId(null);
     }
@@ -384,15 +403,13 @@ export function SettingsCalDavCard() {
   };
 
   const handleRemoveAccount = async (targetId: string) => {
+    // Keep surviving extra accounts with their original ids so the backend preserves
+    // their stored passwords and labels rather than overwriting them with the removed primary slot.
     const remaining = accounts.filter((a) => a.id !== targetId);
-    const nextList =
-      remaining.length > 0
-        ? remaining.map((a, idx) => (idx === 0 ? { ...a, isPrimary: true } : a))
-        : [];
     setConfirmRemoveId(null);
     setOpenAccountId(null);
     setDraft(null);
-    await handleSave(nextList, null);
+    await handleSave(remaining, null);
   };
 
   const openEditorFor = (acct: EditableAccount) => {

@@ -7,7 +7,7 @@ import {
   Maximize2,
   X,
 } from 'lucide-react';
-import { useEffect, useId, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Badge, Button, Kbd, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type {
@@ -15,6 +15,7 @@ import type {
   AgentProposedChange,
   AgentQuestionCard,
 } from '@/rpc';
+import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import type { ActiveAiToolStep } from '@/store/appStore';
 
 interface DiffLine {
@@ -51,16 +52,130 @@ function computeSimpleDiff(before: string, after: string): DiffLine[] {
   return [...out, ...tail];
 }
 
+const SAFE_SVG_TAGS = new Set([
+  'svg',
+  'g',
+  'path',
+  'rect',
+  'circle',
+  'ellipse',
+  'line',
+  'polyline',
+  'polygon',
+  'text',
+  'tspan',
+  'defs',
+  'lineargradient',
+  'radialgradient',
+  'stop',
+  'clippath',
+  'mask',
+  'pattern',
+  'marker',
+  'title',
+  'desc',
+  'symbol',
+]);
+
+const URL_ATTR_NAMES = new Set(['href', 'xlink:href', 'src', 'action', 'formaction']);
+
+function isSafeSvgHref(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('#')) return true;
+  // Block javascript:, data:, vbscript:, file:, etc. — allow only http(s) if external
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function isSafeSvgStyle(value: string): boolean {
+  const lower = value.toLowerCase();
+  if (
+    lower.includes('javascript:') ||
+    lower.includes('vbscript:') ||
+    lower.includes('data:') ||
+    lower.includes('expression(') ||
+    lower.includes('@import') ||
+    /url\s*\(\s*['"]?\s*(?!#)/i.test(value)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function sanitizeSvgNode(node: Element): void {
+  const children = Array.from(node.children);
+  for (const child of children) {
+    const tag = child.localName.toLowerCase();
+    if (!SAFE_SVG_TAGS.has(tag)) {
+      child.remove();
+      continue;
+    }
+    for (const attr of Array.from(child.attributes)) {
+      const name = attr.name.toLowerCase();
+      const val = attr.value;
+      if (name.startsWith('on')) {
+        child.removeAttribute(attr.name);
+        continue;
+      }
+      if (URL_ATTR_NAMES.has(name)) {
+        if (!isSafeSvgHref(val)) {
+          child.removeAttribute(attr.name);
+        }
+        continue;
+      }
+      if (name === 'style' && !isSafeSvgStyle(val)) {
+        child.removeAttribute(attr.name);
+        continue;
+      }
+      if (/javascript\s*:|vbscript\s*:|data\s*:/i.test(val)) {
+        child.removeAttribute(attr.name);
+      }
+    }
+    sanitizeSvgNode(child);
+  }
+}
+
 export function sanitizeSvgMarkup(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed.toLowerCase().startsWith('<svg')) {
     return '';
   }
-  return trimmed
-    .replace(/<script[\s\S]*?<\/script>/gi, '')
-    .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/javascript:/gi, '');
+  if (typeof DOMParser === 'undefined' || typeof XMLSerializer === 'undefined') {
+    return '';
+  }
+  try {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(trimmed, 'image/svg+xml');
+    if (doc.getElementsByTagName('parsererror').length > 0) {
+      return '';
+    }
+    const root = doc.documentElement;
+    if (!root || root.localName.toLowerCase() !== 'svg') {
+      return '';
+    }
+    for (const attr of Array.from(root.attributes)) {
+      const name = attr.name.toLowerCase();
+      const val = attr.value;
+      if (name.startsWith('on')) {
+        root.removeAttribute(attr.name);
+      } else if (URL_ATTR_NAMES.has(name) && !isSafeSvgHref(val)) {
+        root.removeAttribute(attr.name);
+      } else if (name === 'style' && !isSafeSvgStyle(val)) {
+        root.removeAttribute(attr.name);
+      } else if (/javascript\s*:|vbscript\s*:|data\s*:/i.test(val)) {
+        root.removeAttribute(attr.name);
+      }
+    }
+    sanitizeSvgNode(root);
+    return new XMLSerializer().serializeToString(root);
+  } catch {
+    return '';
+  }
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -514,8 +629,27 @@ export function ChatDrawingPreview({
   const [expanded, setExpanded] = useState(false);
   const [savedPage, setSavedPage] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const lightboxRef = useRef<HTMLDivElement | null>(null);
 
   const safeSvg = useMemo(() => sanitizeSvgMarkup(drawing.svg), [drawing.svg]);
+
+  useAndroidBackHandler(expanded, BACK_PRIORITY.MODAL, () => {
+    setExpanded(false);
+  });
+
+  useEffect(() => {
+    if (!expanded) return;
+    lightboxRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setExpanded(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [expanded]);
+
   if (!safeSvg) return null;
 
   const caption = drawing.caption || drawing.title || t('aiChatDrawingUntitled');
@@ -578,13 +712,18 @@ export function ChatDrawingPreview({
 
       {expanded ? (
         <div
+          ref={lightboxRef}
+          tabIndex={-1}
           className="ofm-lightbox"
           role="dialog"
           aria-modal="true"
           aria-label={t('aiChatDrawingAria', { caption })}
           onClick={() => setExpanded(false)}
           onKeyDown={(e) => {
-            if (e.key === 'Escape') setExpanded(false);
+            if (e.key === 'Escape') {
+              e.stopPropagation();
+              setExpanded(false);
+            }
           }}
         >
           <div className="ofm-lightbox__inner" onClick={(e) => e.stopPropagation()}>

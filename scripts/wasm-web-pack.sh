@@ -209,19 +209,28 @@ Install the matching CLI version:
 
   if [[ "${BRULION_WASM_OPT:-1}" != "0" ]]; then
     if command -v wasm-opt >/dev/null 2>&1; then
-      log "optimizing brulion_wasm_bg.wasm with wasm-opt -Os"
-      wasm_opt_tmp="${wasm_src_bg}.opt.$$"
-      trap 'rm -f "$wasm_opt_tmp"' EXIT
-      wasm-opt -Os \
-        --enable-bulk-memory \
-        --enable-nontrapping-float-to-int \
-        --enable-sign-ext \
-        --enable-mutable-globals \
-        --enable-reference-types \
-        --enable-multivalue \
-        -o "$wasm_opt_tmp" "$wasm_src_bg"
-      mv -f "$wasm_opt_tmp" "$wasm_src_bg"
-      trap - EXIT
+      wasm_opt_raw=$(wasm-opt --version 2>/dev/null || true)
+      wasm_opt_ver=$(sed -nE 's/.*version[[:space:]]+([0-9]+).*/\1/p' <<<"$wasm_opt_raw" | head -n1)
+      if [[ -z "$wasm_opt_ver" ]]; then
+        wasm_opt_ver=$(grep -oE '[0-9]+' <<<"$wasm_opt_raw" | head -n1 || true)
+      fi
+      if [[ -z "$wasm_opt_ver" || "$wasm_opt_ver" -lt 117 ]]; then
+        log "skipping wasm-opt: found '${wasm_opt_raw:-<unknown>}' (version ${wasm_opt_ver:-unknown} < 117); binaryen < 117 corrupts wasm-bindgen multi-table externrefs"
+      else
+        log "optimizing brulion_wasm_bg.wasm with wasm-opt -Os (version ${wasm_opt_ver})"
+        wasm_opt_tmp="${wasm_src_bg}.opt.$$"
+        trap 'rm -f "$wasm_opt_tmp"' EXIT
+        wasm-opt -Os \
+          --enable-bulk-memory \
+          --enable-nontrapping-float-to-int \
+          --enable-sign-ext \
+          --enable-mutable-globals \
+          --enable-reference-types \
+          --enable-multivalue \
+          -o "$wasm_opt_tmp" "$wasm_src_bg"
+        mv -f "$wasm_opt_tmp" "$wasm_src_bg"
+        trap - EXIT
+      fi
     else
       log "wasm-opt not on PATH; skipping optional post-optimization"
     fi

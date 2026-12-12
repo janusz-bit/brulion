@@ -134,7 +134,25 @@ export function TrayCalendarBody({ host, onClose }: TrayCalendarBodyProps) {
   const [hiddenDoneIds, setHiddenDoneIds] = useState<Set<string>>(() => new Set());
 
   const captureInputRef = useRef<HTMLInputElement | null>(null);
+  const syncedTodayRef = useRef(false);
+  const userPickedDateRef = useRef(false);
+  const pendingUndoTimersRef = useRef<Record<string, number>>({});
   const locale = language === 'pl' ? 'pl-PL' : language === 'de' ? 'de-DE' : 'en-GB';
+
+  const selectDateByUser = useCallback((next: string | ((prev: string) => string)) => {
+    userPickedDateRef.current = true;
+    setSelectedDate(next);
+  }, []);
+
+  // Sync initial selectedDate to the live calendarToday once bootstrap finishes, without
+  // overwriting a date the user manually picked.
+  useEffect(() => {
+    if (!ready || syncedTodayRef.current || !calendarToday) return;
+    syncedTodayRef.current = true;
+    if (!userPickedDateRef.current) {
+      setSelectedDate(calendarToday);
+    }
+  }, [ready, calendarToday]);
 
   useEffect(() => {
     const start = addDays(selectedDate, -14);
@@ -152,12 +170,13 @@ export function TrayCalendarBody({ host, onClose }: TrayCalendarBodyProps) {
     return () => window.removeEventListener('blur', onBlur);
   }, [host]);
 
-  // Clear pending undo timeouts on unmount
+  // Clear pending undo timeouts ONLY on unmount so checking a 2nd task never cancels the 1st task's timer.
   useEffect(() => {
     return () => {
-      Object.values(pendingUndoTasks).forEach((timerId) => window.clearTimeout(timerId));
+      Object.values(pendingUndoTimersRef.current).forEach((timerId) => window.clearTimeout(timerId));
+      pendingUndoTimersRef.current = {};
     };
-  }, [pendingUndoTasks]);
+  }, []);
 
   const allTasks = useMemo<TaskItem[]>(
     () => taskSections.flatMap((sec) => sec.items),
@@ -274,8 +293,9 @@ export function TrayCalendarBody({ host, onClose }: TrayCalendarBodyProps) {
   );
 
   const handleToggleTask = (task: TaskItem) => {
-    if (task.id in pendingUndoTasks) {
-      window.clearTimeout(pendingUndoTasks[task.id]);
+    if (task.id in pendingUndoTimersRef.current) {
+      window.clearTimeout(pendingUndoTimersRef.current[task.id]);
+      delete pendingUndoTimersRef.current[task.id];
       setPendingUndoTasks((prev) => {
         const next = { ...prev };
         delete next[task.id];
@@ -288,6 +308,7 @@ export function TrayCalendarBody({ host, onClose }: TrayCalendarBodyProps) {
     void toggleTask(task.id);
     setLiveStatus(t('trayTaskDoneStatus', { title: task.text }));
     const timerId = window.setTimeout(() => {
+      delete pendingUndoTimersRef.current[task.id];
       setPendingUndoTasks((prev) => {
         const next = { ...prev };
         delete next[task.id];
@@ -295,13 +316,15 @@ export function TrayCalendarBody({ host, onClose }: TrayCalendarBodyProps) {
       });
       setHiddenDoneIds((prev) => new Set(prev).add(task.id));
     }, 2000);
+    pendingUndoTimersRef.current[task.id] = timerId;
     setPendingUndoTasks((prev) => ({ ...prev, [task.id]: timerId }));
   };
 
   const handleUndoTask = (task: TaskItem) => {
-    const timerId = pendingUndoTasks[task.id];
+    const timerId = pendingUndoTimersRef.current[task.id];
     if (timerId !== undefined) {
       window.clearTimeout(timerId);
+      delete pendingUndoTimersRef.current[task.id];
     }
     setPendingUndoTasks((prev) => {
       const next = { ...prev };
@@ -359,21 +382,21 @@ export function TrayCalendarBody({ host, onClose }: TrayCalendarBodyProps) {
       captureInputRef.current?.focus();
     } else if (event.key === 't' || event.key === 'T') {
       event.preventDefault();
-      setSelectedDate(todayIso);
+      selectDateByUser(todayIso);
     } else if (event.key === 'ArrowLeft') {
       event.preventDefault();
-      setSelectedDate((d) => addDays(d, -1));
+      selectDateByUser((d) => addDays(d, -1));
     } else if (event.key === 'ArrowRight') {
       event.preventDefault();
-      setSelectedDate((d) => addDays(d, 1));
+      selectDateByUser((d) => addDays(d, 1));
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
       setMonthExpanded(true);
-      setSelectedDate((d) => addDays(d, -7));
+      selectDateByUser((d) => addDays(d, -7));
     } else if (event.key === 'ArrowDown') {
       event.preventDefault();
       setMonthExpanded(true);
-      setSelectedDate((d) => addDays(d, 7));
+      selectDateByUser((d) => addDays(d, 7));
     }
   };
 
@@ -425,7 +448,7 @@ export function TrayCalendarBody({ host, onClose }: TrayCalendarBodyProps) {
         aria-label={cellLabel}
         className={`tray-day ${outside ? 'tray-day--outside' : ''}`.trim()}
         data-testid={`tray-day-${iso}`}
-        onClick={() => setSelectedDate(iso)}
+        onClick={() => selectDateByUser(iso)}
       >
         {showWeekday ? <span className="tray-day__wd">{weekdayLetter(iso)}</span> : null}
         <span className="tray-day__num">{dayNum}</span>
@@ -458,7 +481,7 @@ export function TrayCalendarBody({ host, onClose }: TrayCalendarBodyProps) {
                 variant="ghost"
                 size="sm"
                 data-testid="tray-today-btn"
-                onClick={() => setSelectedDate(todayIso)}
+                onClick={() => selectDateByUser(todayIso)}
               >
                 {t('trayToday')}
               </Button>
@@ -471,7 +494,7 @@ export function TrayCalendarBody({ host, onClose }: TrayCalendarBodyProps) {
               title={monthExpanded ? t('trayPrevMonth') : t('trayPrevWeek')}
               data-testid="tray-prev-btn"
               icon={<ChevronLeft size={15} />}
-              onClick={() => setSelectedDate((d) => addDays(d, monthExpanded ? -30 : -7))}
+              onClick={() => selectDateByUser((d) => addDays(d, monthExpanded ? -30 : -7))}
             />
             <Button
               type="button"
@@ -481,7 +504,7 @@ export function TrayCalendarBody({ host, onClose }: TrayCalendarBodyProps) {
               title={monthExpanded ? t('trayNextMonth') : t('trayNextWeek')}
               data-testid="tray-next-btn"
               icon={<ChevronRight size={15} />}
-              onClick={() => setSelectedDate((d) => addDays(d, monthExpanded ? 30 : 7))}
+              onClick={() => selectDateByUser((d) => addDays(d, monthExpanded ? 30 : 7))}
             />
             <Button
               type="button"

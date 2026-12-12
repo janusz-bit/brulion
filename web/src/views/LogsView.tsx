@@ -251,7 +251,7 @@ export function LogsView({ compact = false }: { compact?: boolean }) {
         a.href = url;
         a.download = res.fileName || 'brulion-log.txt';
         a.click();
-        URL.revokeObjectURL(url);
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
         pushToast({
           id: `logs-save-${Date.now()}`,
           message: t('logsSavedToast', { path: res.fileName }),
@@ -268,16 +268,32 @@ export function LogsView({ compact = false }: { compact?: boolean }) {
   };
 
   const handleToggleDetailed = async () => {
-    const nextVal = !(snapshot?.detailed ?? false);
-    const snap = await diagSetDetailed(nextVal);
-    setSnapshot(snap);
+    try {
+      const nextVal = !(snapshot?.detailed ?? false);
+      const snap = await diagSetDetailed(nextVal);
+      setSnapshot(snap);
+    } catch (err) {
+      pushToast({
+        id: `logs-detailed-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : t('logsLoadError'),
+        tone: 'danger',
+      });
+    }
   };
 
   const handleClearConfirm = async () => {
-    const snap = await diagClearLogs();
-    setSnapshot(snap);
-    setClearArmed(false);
-    setExpandedSeqs(new Set());
+    try {
+      const snap = await diagClearLogs();
+      setSnapshot(snap);
+      setClearArmed(false);
+      setExpandedSeqs(new Set());
+    } catch (err) {
+      pushToast({
+        id: `logs-clear-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : t('logsLoadError'),
+        tone: 'danger',
+      });
+    }
   };
 
   const handleClearFilters = () => {
@@ -316,6 +332,8 @@ export function LogsView({ compact = false }: { compact?: boolean }) {
       event.preventDefault();
       setActiveRowIdx(visibleEntries.length - 1);
     } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c') {
+      const selected = window.getSelection()?.toString();
+      if (selected && selected.length > 0) return;
       const active = visibleEntries[activeRowIdx];
       if (active) {
         event.preventDefault();
@@ -367,6 +385,7 @@ export function LogsView({ compact = false }: { compact?: boolean }) {
                     type="button"
                     role="switch"
                     aria-checked={detailed}
+                    aria-label={t('logsDetailed')}
                     aria-labelledby="logs-detailed-label"
                     className={`b-switch ${detailed ? 'b-switch--on' : ''}`.trim()}
                     data-testid="logs-detailed-switch"
@@ -405,7 +424,15 @@ export function LogsView({ compact = false }: { compact?: boolean }) {
                     size="sm"
                     icon={<FolderOpen size={13} />}
                     data-testid="logs-open-folder-btn"
-                    onClick={() => void openExternalPath(snapshot.logDir)}
+                    onClick={() => {
+                      void openExternalPath(snapshot.logDir).catch((err) => {
+                        pushToast({
+                          id: `logs-open-dir-err-${Date.now()}`,
+                          message: err instanceof Error ? err.message : t('logsLoadError'),
+                          tone: 'danger',
+                        });
+                      });
+                    }}
                   >
                     {t('logsOpenFolder')}
                   </Button>
@@ -469,6 +496,7 @@ export function LogsView({ compact = false }: { compact?: boolean }) {
                         type="button"
                         role="switch"
                         aria-checked={detailed}
+                        aria-label={t('logsDetailed')}
                         aria-labelledby="logs-detailed-mobile-label"
                         className={`b-switch ${detailed ? 'b-switch--on' : ''}`.trim()}
                         data-testid="logs-detailed-switch"
@@ -668,7 +696,7 @@ export function LogsView({ compact = false }: { compact?: boolean }) {
                         <span className={`logs-sev-dot logs-sev-dot--${lvl}`} aria-hidden="true" />
                         <span className="logs-row__sev-word">{levelWord(lvl)}</span>
                       </span>
-                      <span className="logs-row__cat b-chip">{entry.group}</span>
+                      <span className="logs-row__cat b-chip">{catLabel(entry.group)}</span>
                       <span className="logs-row__msg">
                         {highlightText(entry.message, debouncedSearch)}
                         {entry.repeat > 1 ? ` (×${entry.repeat})` : ''}
@@ -744,6 +772,7 @@ export function LogsView({ compact = false }: { compact?: boolean }) {
               type="button"
               role="switch"
               aria-checked={includeEarlier}
+              aria-label={t('logsIncludeEarlier')}
               aria-labelledby="logs-earlier-label"
               className={`b-switch ${includeEarlier ? 'b-switch--on' : ''}`.trim()}
               data-testid="logs-earlier-switch"

@@ -249,6 +249,7 @@ export function SettingsSystemSection({
                     type="button"
                     role="switch"
                     aria-checked={cfg.startAtLogin}
+                    aria-label={t('settingsSystemStartAtLoginTitle')}
                     aria-labelledby="sys-autostart-title"
                     aria-describedby="sys-autostart-desc"
                     className={`b-switch ${cfg.startAtLogin ? 'b-switch--on' : ''}`.trim()}
@@ -282,6 +283,7 @@ export function SettingsSystemSection({
                     type="button"
                     role="switch"
                     aria-checked={closeToTray}
+                    aria-label={t('settingsCloseToTrayTitle')}
                     aria-labelledby="sys-tray-close-title"
                     aria-describedby="sys-tray-close-desc"
                     className={`b-switch ${closeToTray ? 'b-switch--on' : ''}`.trim()}
@@ -427,6 +429,7 @@ export function SettingsSystemSection({
                 type="button"
                 role="switch"
                 aria-checked={remoteEnabled}
+                aria-label={t('settingsSystemRemoteTitle')}
                 aria-labelledby="sys-remote-title"
                 aria-describedby="sys-remote-desc"
                 className={`b-switch ${remoteEnabled ? 'b-switch--on' : ''}`.trim()}
@@ -551,6 +554,7 @@ export function SettingsSystemSection({
                     type="button"
                     role="switch"
                     aria-checked={cfg.checkUpdates}
+                    aria-label={t('settingsSystemAutoUpdateTitle')}
                     aria-labelledby="sys-autoupdate-title"
                     aria-describedby="sys-autoupdate-desc"
                     className={`b-switch ${cfg.checkUpdates ? 'b-switch--on' : ''}`.trim()}
@@ -683,6 +687,7 @@ export function SettingsSystemSection({
                     type="button"
                     role="switch"
                     aria-checked={detailedLog}
+                    aria-label={t('settingsSystemDetailedLogTitle')}
                     aria-labelledby="sys-detailed-log-title"
                     aria-describedby="sys-detailed-log-desc"
                     className={`b-switch ${detailedLog ? 'b-switch--on' : ''}`.trim()}

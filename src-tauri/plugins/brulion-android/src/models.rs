@@ -351,6 +351,8 @@ pub struct PickRingtoneArgs {
     pub kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_uri: Option<String>,
+    #[serde(default)]
+    pub reset: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -733,5 +735,33 @@ mod tests {
         );
         let off: BackHandlerArgs = serde_json::from_value(json!({ "enabled": false })).unwrap();
         assert_eq!(off, BackHandlerArgs { enabled: false });
+    }
+
+    #[test]
+    fn pick_ringtone_args_reset_defaults_false_and_round_trips() {
+        let without_reset: PickRingtoneArgs = serde_json::from_value(json!({
+            "kind": "alarm",
+            "currentUri": "content://media/internal/audio/media/42"
+        }))
+        .unwrap();
+        assert_eq!(without_reset.kind, "alarm");
+        assert_eq!(
+            without_reset.current_uri.as_deref(),
+            Some("content://media/internal/audio/media/42")
+        );
+        assert!(!without_reset.reset);
+
+        let with_reset: PickRingtoneArgs = serde_json::from_value(json!({
+            "kind": "reminder",
+            "reset": true
+        }))
+        .unwrap();
+        assert_eq!(with_reset.kind, "reminder");
+        assert_eq!(with_reset.current_uri, None);
+        assert!(with_reset.reset);
+        assert_eq!(
+            serde_json::to_value(&with_reset).unwrap(),
+            json!({ "kind": "reminder", "reset": true })
+        );
     }
 }

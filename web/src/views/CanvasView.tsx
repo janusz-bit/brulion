@@ -195,6 +195,7 @@ export function CanvasView() {
   >(null);
   const textEditSnapshotRef = useRef<CanvasDocument | null>(null);
   const newNodeSeqRef = useRef(0);
+  const pointerSelectionHandledRef = useRef(false);
 
   const pushDraft = useCallback(
     (updater: CanvasDocument | ((prev: CanvasDocument) => CanvasDocument)) => {
@@ -242,7 +243,12 @@ export function CanvasView() {
 
   useEffect(() => {
     if (!client) return;
-    void client.call('canvas.list', {}).then((res) => setCanvasList(res.canvases));
+    void client
+      .call('canvas.list', {})
+      .then((res) => setCanvasList(res.canvases))
+      .catch(() => {
+        // Ignore transient list fetch errors
+      });
   }, [client, justSaved]);
 
   const allPages = useMemo(() => {
@@ -561,8 +567,16 @@ export function CanvasView() {
 
   const handleSwitchCanvas = async (canvasId: string) => {
     if (!client || !canvasId) return;
-    const loaded = await client.call('canvas.read', { canvasId });
-    resetHistory(loaded);
+    try {
+      const loaded = await client.call('canvas.read', { canvasId });
+      resetHistory(loaded);
+    } catch (err) {
+      pushToast({
+        id: `cvs-switch-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    }
   };
 
   const handleNewCanvas = async () => {
@@ -574,10 +588,18 @@ export function CanvasView() {
       nodes: [],
       edges: [],
     };
-    const saved = await saveCanvas(fresh);
-    resetHistory(saved ?? fresh);
-    const listRes = await client.call('canvas.list', {});
-    setCanvasList(listRes.canvases);
+    try {
+      const saved = await saveCanvas(fresh);
+      resetHistory(saved ?? fresh);
+      const listRes = await client.call('canvas.list', {});
+      setCanvasList(listRes.canvases);
+    } catch (err) {
+      pushToast({
+        id: `cvs-new-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    }
   };
 
   const handleSave = async () => {
@@ -593,6 +615,12 @@ export function CanvasView() {
       }
       setDirty(false);
       setJustSaved(true);
+    } catch (err) {
+      pushToast({
+        id: `cvs-save-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
     } finally {
       setSaving(false);
     }
@@ -655,7 +683,7 @@ export function CanvasView() {
       a.href = url;
       a.download = `${baseName}.svg`;
       a.click();
-      URL.revokeObjectURL(url);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       pushToast({
         id: `cvs-exp-${Date.now()}`,
         message: t('canvasExportedToast', { path: `${baseName}.svg` }),
@@ -701,15 +729,16 @@ export function CanvasView() {
     img.onload = () => {
       ctx!.scale(2, 2);
       ctx!.drawImage(img, 0, 0, built.width, built.height);
-      URL.revokeObjectURL(svgUrl);
+      window.setTimeout(() => URL.revokeObjectURL(svgUrl), 1000);
       triggerPngDownload(canvas.toDataURL('image/png'));
     };
     img.onerror = () => {
       URL.revokeObjectURL(svgUrl);
-      // Direct vector fallback on canvas when SVG image rasterization is blocked
-      ctx!.fillStyle = resolveTokenColorForSvg('var(--brulion-bg)');
-      ctx!.fillRect(0, 0, canvas.width, canvas.height);
-      triggerPngDownload(canvas.toDataURL('image/png'));
+      pushToast({
+        id: `cvs-exp-fail-${Date.now()}`,
+        message: t('canvasExportFailed', { error: 'SVG rasterization failed' }),
+        tone: 'danger',
+      });
     };
     img.src = svgUrl;
   };
@@ -766,6 +795,7 @@ export function CanvasView() {
       return;
     }
     event.stopPropagation();
+    pointerSelectionHandledRef.current = true;
     if (connectFromId && connectFromId !== node.id) {
       handleConnectNode(node.id);
       return;
@@ -894,6 +924,9 @@ export function CanvasView() {
       setHistory((prev) => [...prev.slice(0, historyIndex), active.snapshot, draft].slice(-HISTORY_LIMIT));
       setHistoryIndex((idx) => Math.min(idx + 1, HISTORY_LIMIT - 1));
     }
+    window.setTimeout(() => {
+      pointerSelectionHandledRef.current = false;
+    }, 0);
   };
 
   const handleBoardKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -1583,6 +1616,10 @@ export function CanvasView() {
                     onPointerDown={(e) => handleNodePointerDown(e, node)}
                     onClick={(e) => {
                       e.stopPropagation();
+                      if (pointerSelectionHandledRef.current) {
+                        pointerSelectionHandledRef.current = false;
+                        return;
+                      }
                       if (connectFromId && connectFromId !== node.id) {
                         handleConnectNode(node.id);
                       } else if (e.shiftKey || e.ctrlKey || e.metaKey) {

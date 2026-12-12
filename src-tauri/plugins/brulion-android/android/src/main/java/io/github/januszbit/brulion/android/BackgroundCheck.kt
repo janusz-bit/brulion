@@ -116,9 +116,11 @@ internal object BackgroundCheck {
     val app = context.applicationContext
     val ranAt = isoNow()
     return try {
-      AlarmScheduler.rearmFromStore(app)
+      val reminders = synchronized(AlarmScheduler.lock) {
+        AlarmScheduler.rearmFromStore(app)
+        ReminderStore(app).load().size
+      }
       val counts = WidgetUpdater.refreshAll(app)
-      val reminders = ReminderStore(app).load().size
       val summary = "ok (reminders=$reminders, widgets=${counts.total})"
       recordRun(app, ranAt, "ok")
       RunOutcome(ok = true, ranAt = ranAt, summary = summary)

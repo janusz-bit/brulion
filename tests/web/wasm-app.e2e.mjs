@@ -1328,12 +1328,12 @@ test('PR6 regressions: Search chips & mobile replace (m11), Settings Android hid
   await expect(taskBlock).not.toContainText('📅 2026-12-10');
   await expect(taskBlock).not.toContainText('⏰! 2026-12-10');
 
-  // m10 (Desktop): Page stat pill and StatusBar word count agree.
+  // m10 (Desktop): Page stat pill and StatusBar word count agree (and StatusBar is localized).
   if (!isMobile) {
     const statPillText = await pageView.getByTestId('page-stats-pill').first().innerText();
-    const statusText = await page.getByTestId('status-bar').innerText();
+    const statusWordCount = await page.getByTestId('statusbar-word-count').innerText();
     const pillWords = statPillText.match(/(\d+)\s*(?:słów|words|Wörter|słowa|słowo)/i)?.[1];
-    const statusWords = statusText.match(/(\d+)w\b/)?.[1];
+    const statusWords = statusWordCount.match(/(\d+)\s*(?:słów|words|Wörter|słowa|słowo)/i)?.[1];
     expect(pillWords).toBeTruthy();
     expect(statusWords).toBe(pillWords);
   }
@@ -1511,3 +1511,85 @@ test('a click on a [[wiki-link]] to a page that does not exist opens a new empty
 
   errors.assertClean();
 });
+
+test('deep audit regressions: editor skipBlurCommit + normalized Ctrl+Z, Focus Mode Escape, Settings scroll, Inspector Overdue, Bases mobile tabs', async ({
+  page,
+}, testInfo) => {
+  const isMobile = testInfo.project.name === 'mobile';
+  const errors = attachErrorCollectors(page);
+
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+
+  if (!isMobile) {
+    // 1. Inspector Day tab places overdue tasks under Overdue (never under Tomorrow).
+    const dayTab = page.locator('.shell-inspector button, [data-testid="inspector"] button').filter({ hasText: 'Dzień' }).first();
+    await dayTab.click();
+    await expect(page.getByTestId('inspector-day-overdue')).toContainText('Dopisać przykładową notatkę roboczą');
+    await expect(page.getByTestId('inspector-day-tomorrow')).not.toContainText('Dopisać przykładową notatkę roboczą');
+
+    // 2. Editor: ArrowUp boundary at block 0 keeps typed leading-space text on blur,
+    //    and subsequent edit + Ctrl+Z reverts cleanly without false conflict toast.
+    await page.keyboard.press('Control+n');
+    await expect(page.getByTestId('page-view')).toBeVisible();
+    await page.getByTestId('outliner-append-trigger').first().click();
+    const appendInput = page.getByTestId('outliner-append-input').first();
+    await appendInput.fill('Blok pierwszy');
+    await appendInput.press('Enter');
+    await page.locator('main.shell-sheet').getByText('Blok pierwszy').first().click();
+    const ta = page.locator('main.shell-sheet textarea.block-input').first();
+    await expect(ta).toBeVisible();
+    await ta.press('Home');
+    await ta.press('ArrowUp');
+    await ta.type(' — DOPISANO');
+    await page.getByTestId('desktop-rail').click({ position: { x: 10, y: 10 } });
+    await expect(page.locator('main.shell-sheet')).toContainText('DOPISANO');
+
+    // Now edit again and press Ctrl+Z: must revert cleanly and NEVER show conflict toast.
+    await page.locator('main.shell-sheet').getByText('Blok pierwszy').first().click();
+    const ta2 = page.locator('main.shell-sheet textarea.block-input').first();
+    await expect(ta2).toBeVisible();
+    await ta2.type(' ZMIANA_DO_COFNIECIA');
+    await ta2.press('Control+z');
+    await expect(ta2).not.toHaveValue(/ZMIANA_DO_COFNIECIA/);
+    await expect(page.locator('.b-toast', { hasText: 'Ten blok zmienił się w pliku' })).toHaveCount(0);
+
+    // 3. Focus Mode: Escape blurs editor without exiting Focus Mode.
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('F8');
+    await expect(page.getByTestId('app-shell')).toHaveAttribute('data-focus-mode', 'true');
+    await page.getByTestId('outliner-append-trigger').first().click();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('app-shell')).toHaveAttribute('data-focus-mode', 'true');
+    await page.keyboard.press('F8');
+    await expect(page.getByTestId('app-shell')).toHaveAttribute('data-focus-mode', 'false');
+
+    // 4. Settings independent scroll: clicking Publish at bottom of nav keeps right detail visible in viewport.
+    await page.keyboard.press('Control+,');
+    const settingsView = page.getByTestId('settings-view');
+    await expect(settingsView).toBeVisible();
+    const pubNav = settingsView.getByTestId('settings-nav-publish');
+    await pubNav.scrollIntoViewIfNeeded();
+    await pubNav.click();
+    const detailHeading = settingsView.getByTestId('settings-content-pane').locator('h1.settings-section-title').first();
+    await expect(detailHeading).toBeVisible();
+    const box = await detailHeading.boundingBox();
+    expect(box).toBeTruthy();
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y).toBeLessThan(300);
+  } else {
+    // Mobile: Bases view renders localized Polish controls with zero horizontal overflow at phone width.
+    await page.getByTestId('mobile-avatar-btn').click();
+    const drawer = page.getByTestId('mobile-drawer');
+    await expect(drawer).toBeVisible();
+    await drawer.locator('button.mobile-drawer__place').filter({ hasText: /^Bazy$/ }).first().click();
+    const basesView = page.getByTestId('bases-view');
+    await expect(basesView).toBeVisible();
+    await expect(basesView).toContainText('Wszystkie notatki');
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow).toBeLessThanOrEqual(2);
+  }
+
+  errors.assertClean();
+});
+

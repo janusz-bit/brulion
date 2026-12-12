@@ -5141,6 +5141,9 @@ impl AppShell {
 
     fn tabs_close(&mut self, tab_id: &str) -> TabsState {
         if let Some(pos) = self.tabs.iter().position(|t| t.id == tab_id) {
+            if self.tabs[pos].pinned.unwrap_or(false) {
+                return self.tabs_state();
+            }
             self.tabs.remove(pos);
             self.ensure_valid_tabs();
             if self.active_tab_id == tab_id {

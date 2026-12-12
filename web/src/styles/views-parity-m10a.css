@@ -347,6 +347,11 @@
 .m10a-findbar .m10a-iconbtn[aria-pressed='true'] > svg { color: inherit; }
 
 /* Large work-surface modal (scanner, drawing board). Added next to .b-modal. */
+.b-modal-backdrop:has(.m10a-modal--stage) {
+  z-index: 105;
+  align-items: center;
+  padding: var(--brulion-space-4);
+}
 .b-modal.m10a-modal--stage {
   display: flex;
   flex-direction: column;

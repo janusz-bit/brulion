@@ -1,4 +1,4 @@
-import { Mic, Square } from 'lucide-react';
+import { Mic, Square, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
@@ -21,11 +21,26 @@ export function AudioRecorderModal({
   const client = useAppStore((s) => s.client);
 
   const [recording, setRecording] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
+
+  const stopMediaResources = () => {
+    try {
+      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+        recorderRef.current.onstop = null;
+        recorderRef.current.stop();
+      }
+    } catch {
+      // Ignore MediaRecorder stop errors during teardown.
+    }
+    recorderRef.current = null;
+    streamRef.current?.getTracks().forEach((tr) => tr.stop());
+    streamRef.current = null;
+  };
 
   useEffect(() => {
     if (!recording) return;
@@ -34,14 +49,25 @@ export function AudioRecorderModal({
   }, [recording]);
 
   useEffect(() => {
-    if (!open && recorderRef.current && recorderRef.current.state !== 'inactive') {
-      recorderRef.current.stop();
-      streamRef.current?.getTracks().forEach((tr) => tr.stop());
-      setRecording(false);
+    if (open) {
+      setError(null);
+      setSeconds(0);
+      setSaving(false);
+      return;
     }
+    stopMediaResources();
+    setRecording(false);
+    setSaving(false);
   }, [open]);
 
+  useEffect(() => {
+    return () => {
+      stopMediaResources();
+    };
+  }, []);
+
   const startRecording = async () => {
+    if (saving) return;
     setError(null);
     setSeconds(0);
     chunksRef.current = [];
@@ -60,42 +86,82 @@ export function AudioRecorderModal({
       recorderRef.current = recorder;
       setRecording(true);
     } catch (err) {
+      streamRef.current?.getTracks().forEach((tr) => tr.stop());
+      streamRef.current = null;
       setError(err instanceof Error ? err.message : String(err));
     }
   };
 
   const stopAndSave = async () => {
     const rec = recorderRef.current;
-    if (!rec || !client) return;
+    if (!rec || !client || saving) return;
     setRecording(false);
-    const blob = await new Promise<Blob>((resolve) => {
-      rec.onstop = () => {
-        resolve(new Blob(chunksRef.current, { type: rec.mimeType || 'audio/webm' }));
-      };
-      rec.stop();
-    });
-    streamRef.current?.getTracks().forEach((tr) => tr.stop());
+    setSaving(true);
+    setError(null);
+    try {
+      const blob = await new Promise<Blob>((resolve, reject) => {
+        rec.onstop = () => {
+          resolve(new Blob(chunksRef.current, { type: rec.mimeType || 'audio/webm' }));
+        };
+        rec.onerror = () => reject(new Error('Failed to stop audio recording'));
+        try {
+          if (rec.state !== 'inactive') {
+            rec.stop();
+          } else {
+            resolve(new Blob(chunksRef.current, { type: rec.mimeType || 'audio/webm' }));
+          }
+        } catch (err) {
+          reject(err);
+        }
+      });
+      streamRef.current?.getTracks().forEach((tr) => tr.stop());
+      streamRef.current = null;
+      recorderRef.current = null;
 
-    const base64 = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
-      reader.onerror = () => reject(new Error('Failed to encode audio'));
-      reader.readAsDataURL(blob);
-    });
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+        reader.onerror = () => reject(new Error('Failed to encode audio'));
+        reader.readAsDataURL(blob);
+      });
 
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const res = await client.call('page.saveAttachment', {
-      filename: `recording-${stamp}.webm`,
-      base64Data: base64,
-      pageId,
-    });
-    onSaved(res.embedMarkdown);
-    onClose();
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const res = await client.call('page.saveAttachment', {
+        filename: `recording-${stamp}.webm`,
+        base64Data: base64,
+        pageId,
+      });
+      onSaved(res.embedMarkdown);
+      onClose();
+    } catch (err) {
+      streamRef.current?.getTracks().forEach((tr) => tr.stop());
+      streamRef.current = null;
+      recorderRef.current = null;
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
     <Modal open={open} onClose={onClose} ariaLabel={t('audioRecorderBtn')}>
-      <div className="obsidian-modal-stack" data-testid="audio-recorder-modal">
+      <div
+        className="applock-modal obsidian-modal-stack"
+        data-testid="audio-recorder-modal"
+      >
+        <div className="applock-modal__header">
+          <div className="applock-modal__heading">
+            <Mic size={18} aria-hidden="true" />
+            <h2 className="applock-modal__title">{t('audioRecorderBtn')}</h2>
+          </div>
+          <Button
+            variant="icon"
+            aria-label={t('close')}
+            icon={<X size={16} />}
+            disabled={saving}
+            onClick={onClose}
+          />
+        </div>
         <div className="audio-recorder-timer">
           {String(Math.floor(seconds / 60)).padStart(2, '0')}:
           {String(seconds % 60).padStart(2, '0')}
@@ -106,6 +172,8 @@ export function AudioRecorderModal({
             <Button
               variant="primary"
               size="sm"
+              loading={saving}
+              disabled={saving}
               icon={<Mic size={14} />}
               onClick={() => void startRecording()}
             >
@@ -115,6 +183,8 @@ export function AudioRecorderModal({
             <Button
               variant="danger"
               size="sm"
+              loading={saving}
+              disabled={saving}
               icon={<Square size={14} />}
               onClick={() => void stopAndSave()}
             >

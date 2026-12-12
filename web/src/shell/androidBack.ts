@@ -230,20 +230,38 @@ export function useAndroidBackSync(): void {
     window.__BRULION_HANDLE_ANDROID_BACK__ = handleAndroidBack;
 
     let lastSent: boolean | null = null;
-    const syncNative = () => {
+    const syncNative = (force = false) => {
       const enabled = computeCanHandleAndroidBack(useAppStore.getState());
-      if (enabled === lastSent) return;
+      if (!force && enabled === lastSent) return;
       lastSent = enabled;
       void setAndroidBackHandlerEnabled(enabled);
     };
 
-    const unsubscribeStore = useAppStore.subscribe(syncNative);
-    registryListeners.add(syncNative);
-    syncNative();
+    const handleStoreOrRegistry = () => syncNative(false);
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        syncNative(true);
+      }
+    };
+    const handleWindowFocus = () => {
+      syncNative(true);
+    };
+
+    const unsubscribeStore = useAppStore.subscribe(handleStoreOrRegistry);
+    registryListeners.add(handleStoreOrRegistry);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+    window.addEventListener('focus', handleWindowFocus);
+    syncNative(true);
 
     return () => {
       unsubscribeStore();
-      registryListeners.delete(syncNative);
+      registryListeners.delete(handleStoreOrRegistry);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
+      window.removeEventListener('focus', handleWindowFocus);
       if (window.__BRULION_HANDLE_ANDROID_BACK__ === handleAndroidBack) {
         delete window.__BRULION_HANDLE_ANDROID_BACK__;
       }

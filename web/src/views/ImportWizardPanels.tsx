@@ -101,6 +101,8 @@ export function CloudImportPanel({
 
   const pollTimerRef = useRef<number | null>(null);
   const tickTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+  const pendingSessionIdRef = useRef<string | null>(null);
 
   const clearTimers = () => {
     if (pollTimerRef.current !== null) {
@@ -113,12 +115,24 @@ export function CloudImportPanel({
     }
   };
 
-  useEffect(() => () => clearTimers(), []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearTimers();
+      const pendingId = pendingSessionIdRef.current;
+      if (pendingId) {
+        pendingSessionIdRef.current = null;
+        void cloudMsTodoCancelAuth(pendingId).catch(() => {});
+      }
+    };
+  }, []);
 
   const loadOneNoteNotebooks = async (sessionId: string) => {
     setLoadingNotebooks(true);
     try {
       const list = await cloudOneNoteListNotebooks(sessionId);
+      if (!mountedRef.current) return;
       setNotebooks(list);
       onChange({
         ...value,
@@ -127,15 +141,23 @@ export function CloudImportPanel({
         oneNoteNotebookIds: list.map((n) => n.id),
       });
     } catch (err) {
+      if (!mountedRef.current) return;
       setOauthError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoadingNotebooks(false);
+      if (mountedRef.current) {
+        setLoadingNotebooks(false);
+      }
     }
   };
 
   const handleStartMsAuth = async () => {
     if (!nativeTauri || disabled) return;
     clearTimers();
+    if (pendingSessionIdRef.current) {
+      const prevId = pendingSessionIdRef.current;
+      pendingSessionIdRef.current = null;
+      void cloudMsTodoCancelAuth(prevId).catch(() => {});
+    }
     setOauthState('requesting');
     setOauthError(null);
     try {
@@ -145,6 +167,11 @@ export function CloudImportPanel({
         authority: msAuthority.trim() || 'consumers',
         scope,
       });
+      if (!mountedRef.current) {
+        void cloudMsTodoCancelAuth(started.sessionId).catch(() => {});
+        return;
+      }
+      pendingSessionIdRef.current = started.sessionId;
       const safeExpires = Number.isFinite(started.expiresInSeconds)
         ? started.expiresInSeconds
         : 900;
@@ -155,6 +182,7 @@ export function CloudImportPanel({
       onChange({ ...value, msSessionId: started.sessionId, msSignedIn: false });
 
       tickTimerRef.current = window.setInterval(() => {
+        if (!mountedRef.current) return;
         setExpiresIn((prev) => Math.max(0, prev - 1));
       }, 1000);
 
@@ -163,9 +191,11 @@ export function CloudImportPanel({
       pollTimerRef.current = window.setInterval(() => {
         void cloudMsTodoPollAuth(started.sessionId)
           .then((res) => {
+            if (!mountedRef.current) return;
             setExpiresIn(res.expiresInSeconds);
             if (res.status === 'signed_in') {
               clearTimers();
+              pendingSessionIdRef.current = null;
               setAccountLabel(res.account ?? 'Microsoft Account');
               setOauthState('success');
               if (value.service === 'onenote') {
@@ -175,13 +205,16 @@ export function CloudImportPanel({
               }
             } else if (res.status === 'expired') {
               clearTimers();
+              pendingSessionIdRef.current = null;
               setOauthState('expired');
             } else if (res.status === 'declined') {
               clearTimers();
+              pendingSessionIdRef.current = null;
               setOauthState('denied');
               setOauthError(res.message ?? t('settingsIoOauthDenied'));
             } else if (res.status === 'error') {
               clearTimers();
+              pendingSessionIdRef.current = null;
               setOauthState('error');
               setOauthError(res.message ?? 'Microsoft sign-in failed');
             }
@@ -191,6 +224,7 @@ export function CloudImportPanel({
           });
       }, pollMs);
     } catch (err) {
+      if (!mountedRef.current) return;
       setOauthState('error');
       setOauthError(err instanceof Error ? err.message : String(err));
     }
@@ -198,9 +232,16 @@ export function CloudImportPanel({
 
   const handleCancelMsAuth = async () => {
     clearTimers();
-    if (value.msSessionId) {
-      await cloudMsTodoCancelAuth(value.msSessionId);
+    const sessionToCancel = pendingSessionIdRef.current ?? value.msSessionId;
+    pendingSessionIdRef.current = null;
+    if (sessionToCancel) {
+      try {
+        await cloudMsTodoCancelAuth(sessionToCancel);
+      } catch {
+        // ignore cancellation failure when resetting local auth state
+      }
     }
+    if (!mountedRef.current) return;
     setOauthState('idle');
     setUserCode('');
     setAccountLabel('');
@@ -212,8 +253,11 @@ export function CloudImportPanel({
     if (!userCode) return;
     try {
       await navigator.clipboard.writeText(userCode);
+      if (!mountedRef.current) return;
       setCopiedCode(true);
-      window.setTimeout(() => setCopiedCode(false), 2000);
+      window.setTimeout(() => {
+        if (mountedRef.current) setCopiedCode(false);
+      }, 2000);
     } catch {
       // ignore clipboard errors
     }
@@ -224,19 +268,23 @@ export function CloudImportPanel({
     setTodoistStatus(null);
     try {
       const res = await cloudTodoistVerify(value.todoistToken);
+      if (!mountedRef.current) return;
       setTodoistStatus({
         ok: res.ok,
         msg: res.ok ? t('settingsIoCloudVerified') : res.message || t('settingsIoCloudRejected'),
       });
       onChange({ ...value, todoistVerified: res.ok });
     } catch (err) {
+      if (!mountedRef.current) return;
       setTodoistStatus({
         ok: false,
         msg: err instanceof Error ? err.message : t('settingsIoCloudRejected'),
       });
       onChange({ ...value, todoistVerified: false });
     } finally {
-      setVerifyingTodoist(false);
+      if (mountedRef.current) {
+        setVerifyingTodoist(false);
+      }
     }
   };
 
@@ -245,10 +293,12 @@ export function CloudImportPanel({
     setAirtableError(null);
     try {
       const list = await cloudAirtableListBases(value.airtableToken);
+      if (!mountedRef.current) return;
       setBases(list);
       const firstBase = list[0];
       if (firstBase) {
         const tbls = await cloudAirtableListTables(value.airtableToken, firstBase.id);
+        if (!mountedRef.current) return;
         setTables(tbls);
         onChange({
           ...value,
@@ -258,9 +308,12 @@ export function CloudImportPanel({
         });
       }
     } catch (err) {
+      if (!mountedRef.current) return;
       setAirtableError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoadingBases(false);
+      if (mountedRef.current) {
+        setLoadingBases(false);
+      }
     }
   };
 
@@ -278,6 +331,7 @@ export function CloudImportPanel({
     }
     try {
       const tbls = await cloudAirtableListTables(value.airtableToken, baseId);
+      if (!mountedRef.current) return;
       setTables(tbls);
       onChange({
         ...value,
@@ -286,6 +340,7 @@ export function CloudImportPanel({
         airtableTableId: tbls[0]?.id ?? '',
       });
     } catch (err) {
+      if (!mountedRef.current) return;
       setAirtableError(err instanceof Error ? err.message : String(err));
     }
   };
@@ -305,6 +360,11 @@ export function CloudImportPanel({
           value={value.service}
           onChange={(service) => {
             clearTimers();
+            const sessionToCancel = pendingSessionIdRef.current ?? value.msSessionId;
+            pendingSessionIdRef.current = null;
+            if (sessionToCancel) {
+              void cloudMsTodoCancelAuth(sessionToCancel).catch(() => {});
+            }
             setOauthState('idle');
             setOauthError(null);
             setNotebooks([]);
@@ -558,6 +618,10 @@ export function CloudImportPanel({
                 target="_blank"
                 rel="noopener noreferrer"
                 className="voice-meta"
+                onClick={(e) => {
+                  e.preventDefault();
+                  void openExternalUrl('https://app.todoist.com/app/settings/integrations/developer');
+                }}
               >
                 {t('settingsIoTodoistTokenHelp')}
               </a>
@@ -1310,9 +1374,13 @@ export function WasmImportDropzone({
         rejected += 1;
         continue;
       }
-      const b64 = await readFileAsBase64(f);
-      const rel = (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name;
-      accepted.push({ path: rel, contentBase64: b64, size: f.size });
+      try {
+        const b64 = await readFileAsBase64(f);
+        const rel = (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name;
+        accepted.push({ path: rel, contentBase64: b64, size: f.size });
+      } catch {
+        rejected += 1;
+      }
     }
     setRejectedCount(rejected);
     if (accepted.length > 0) {

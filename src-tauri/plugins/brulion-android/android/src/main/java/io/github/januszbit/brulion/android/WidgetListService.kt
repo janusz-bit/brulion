@@ -52,7 +52,12 @@ class WidgetListService : RemoteViewsService() {
             val tall = WidgetViews.heightDp(manager?.getAppWidgetOptions(widgetId)) >= WidgetViews.TALL_TASKS_DP
             taskRows(text, snapshot, today, tall)
           }
-          WidgetKind.CALENDAR -> agendaRows(snapshot, WidgetViews.selectedDay(context, widgetId, today), today)
+          WidgetKind.CALENDAR -> {
+            val manager = AppWidgetManager.getInstance(context)
+            val tall = WidgetViews.heightDp(manager?.getAppWidgetOptions(widgetId)) >= WidgetViews.TALL_CALENDAR_DP
+            val from = calendarStartDay(tall, today) { WidgetViews.selectedDay(context, widgetId, today) }
+            agendaRows(snapshot, from, today)
+          }
           WidgetKind.NOTES -> pageRows(text, snapshot)
         }
     }
@@ -183,6 +188,9 @@ internal fun taskDetail(task: WidgetTask, section: String, today: YmdDate, local
   if (task.page.isNotEmpty() && JournalAppend.parseDate(task.page) == null) parts.add(task.page)
   return parts.joinToString(" · ")
 }
+
+internal fun calendarStartDay(tall: Boolean, today: YmdDate, selected: () -> YmdDate): YmdDate =
+  if (tall) selected() else today
 
 internal fun agendaRows(snapshot: WidgetSnapshot, from: YmdDate, today: YmdDate): List<WidgetRow> {
   val out = ArrayList<WidgetRow>()

@@ -49,10 +49,63 @@ function fmtTimer(seconds: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
-interface LocalSetRow {
+function localTodayIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export interface LocalSetRow {
   weight: number;
   reps: number;
   done: boolean;
+}
+
+export function formatGymSetsSpec(rows: LocalSetRow[], unit: GymUnit): string {
+  if (rows.length === 0) return '';
+  const runs: Array<{ weight: number; reps: number; count: number }> = [];
+  for (const row of rows) {
+    const prev = runs[runs.length - 1];
+    if (prev && Math.abs(prev.weight - row.weight) < 1e-6 && prev.reps === row.reps) {
+      prev.count += 1;
+    } else {
+      runs.push({ weight: row.weight, reps: row.reps, count: 1 });
+    }
+  }
+  return runs
+    .map((run) => {
+      if (run.weight > 0) {
+        return run.count > 1
+          ? `${fmtNum(run.weight)} ${unit} ${run.count}×${run.reps}`
+          : `${fmtNum(run.weight)} ${unit} × ${run.reps}`;
+      }
+      return `${run.count}×${run.reps}`;
+    })
+    .join('; ');
+}
+
+export function formatGymExerciseLine(
+  existingLine: string,
+  exerciseName: string,
+  rows: LocalSetRow[],
+  unit: GymUnit,
+  done: boolean,
+): string {
+  const indentMatch = /^(\s*)/.exec(existingLine);
+  const indent = indentMatch ? indentMatch[1] : '  ';
+  const trimmed = existingLine.trim();
+  const bullet = trimmed.startsWith('* ') ? '* ' : '- ';
+  const afterBullet = trimmed.replace(/^[-*]\s+/, '');
+  const afterCheckbox = afterBullet.replace(/^\[[xX\s-]\]\s+/, '');
+  const hasWiki = afterCheckbox.startsWith('[[');
+  const nameToken = hasWiki ? `[[${exerciseName}]]` : exerciseName;
+  const trailingMetaMatch = /(\s+(?:✅|❌|📅|⏳|🛫|⏰|🔁|\/\/|—|\(|\^|#).*)$/.exec(afterCheckbox);
+  const trailingMeta = trailingMetaMatch ? trailingMetaMatch[1] : '';
+  const spec = formatGymSetsSpec(rows, unit);
+  const box = done ? '[x]' : '[ ]';
+  return `${indent}${bullet}${box} ${nameToken}${spec ? ` ${spec}` : ''}${trailingMeta}`;
 }
 
 export function GymView() {
@@ -67,6 +120,8 @@ export function GymView() {
   const startGymPlan = useAppStore((s) => s.startGymPlan);
   const toggleGymExercise = useAppStore((s) => s.toggleGymExercise);
   const logGymWeight = useAppStore((s) => s.logGymWeight);
+  const client = useAppStore((s) => s.client);
+  const savePageContent = useAppStore((s) => s.savePageContent);
   const openPage = useAppStore((s) => s.openPage);
   const pushToast = useAppStore((s) => s.pushToast);
   const paletteOpen = useAppStore((s) => s.paletteOpen);
@@ -298,16 +353,119 @@ export function GymView() {
     [setDrafts],
   );
 
+  const persistTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+
+  useEffect(() => {
+    const timers = persistTimersRef.current;
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
+
+  const hasEditedSets = useCallback((ex: GymExerciseEntryDto, rows: LocalSetRow[]): boolean => {
+    if (rows.length !== Math.max(1, ex.sets.length)) return true;
+    return rows.some((row, idx) => {
+      const orig = ex.sets[idx];
+      const origWeight = orig?.weight ?? ex.lastWeight ?? 0;
+      const origReps = orig?.reps ?? ex.lastReps ?? 8;
+      return Math.abs(row.weight - origWeight) > 1e-6 || row.reps !== origReps;
+    });
+  }, []);
+
+  const persistExerciseSets = useCallback(
+    async (
+      ex: GymExerciseEntryDto,
+      rows: LocalSetRow[],
+      doneOverride?: boolean,
+    ): Promise<boolean> => {
+      const pending = persistTimersRef.current.get(ex.id);
+      if (pending) {
+        clearTimeout(pending);
+        persistTimersRef.current.delete(ex.id);
+      }
+      if (!client) return false;
+      try {
+        const page = await client.call('page.read', { pageId: ex.pageId });
+        if (!page || typeof page.content !== 'string') return false;
+        const lines = page.content.split(/\r?\n/);
+        if (ex.line < 0 || ex.line >= lines.length) return false;
+        const existingLine = lines[ex.line] ?? '';
+        const targetDone = doneOverride ?? ex.done;
+        const nextLine = formatGymExerciseLine(existingLine, ex.name, rows, activeUnit, targetDone);
+        if (nextLine !== existingLine) {
+          lines[ex.line] = nextLine;
+          await savePageContent(ex.pageId, lines.join('\n'));
+          await loadGymSummary(activeUnit, 8);
+        }
+        return true;
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+        return false;
+      }
+    },
+    [client, activeUnit, savePageContent, loadGymSummary],
+  );
+
+  const schedulePersistSets = useCallback(
+    (ex: GymExerciseEntryDto, nextRows: LocalSetRow[], doneFlag: boolean) => {
+      const existing = persistTimersRef.current.get(ex.id);
+      if (existing) clearTimeout(existing);
+      const timer = setTimeout(() => {
+        persistTimersRef.current.delete(ex.id);
+        void persistExerciseSets(ex, nextRows, doneFlag);
+      }, 350);
+      persistTimersRef.current.set(ex.id, timer);
+    },
+    [persistExerciseSets],
+  );
+
   const updateLocalSet = (
     ex: GymExerciseEntryDto,
     setIdx: number,
     patch: Partial<LocalSetRow>,
+    options?: { immediate?: boolean },
   ) => {
-    setSetDrafts((prev) => {
-      const base = prev[ex.id] ?? getExerciseSets(ex);
-      const next = base.map((row, idx) => (idx === setIdx ? { ...row, ...patch } : row));
-      return { ...prev, [ex.id]: next };
-    });
+    const base = setDrafts[ex.id] ?? getExerciseSets(ex);
+    const next = base.map((row, idx) => (idx === setIdx ? { ...row, ...patch } : row));
+    setSetDrafts((prev) => ({ ...prev, [ex.id]: next }));
+    const allSetsDone = next.length > 0 && next.every((r) => r.done);
+    const nextDone = patch.done !== undefined ? allSetsDone : ex.done;
+    if (options?.immediate) {
+      void persistExerciseSets(ex, next, nextDone).then((persisted) => {
+        if (!persisted && nextDone !== ex.done) {
+          void toggleGymExercise({ pageId: ex.pageId, line: ex.line, done: nextDone }).catch(
+            (err) => setErrorMsg(err instanceof Error ? err.message : String(err)),
+          );
+        }
+      });
+    } else {
+      schedulePersistSets(ex, next, nextDone);
+    }
+  };
+
+  const handleToggleExercise = async (ex: GymExerciseEntryDto) => {
+    const nextDone = !ex.done;
+    const rows = getExerciseSets(ex);
+    const updatedRows = rows.map((r) => ({ ...r, done: nextDone }));
+    setSetDrafts((prev) => ({ ...prev, [ex.id]: updatedRows }));
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const edited = hasEditedSets(ex, updatedRows);
+      if (edited) {
+        const persisted = await persistExerciseSets(ex, updatedRows, nextDone);
+        if (!persisted) {
+          await toggleGymExercise({ pageId: ex.pageId, line: ex.line, done: nextDone });
+        }
+      } else {
+        await toggleGymExercise({ pageId: ex.pageId, line: ex.line, done: nextDone });
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
   };
 
   // Keyboard shortcuts
@@ -382,6 +540,7 @@ export function GymView() {
     const repsNum = Number.parseInt(logReps, 10);
     const setsNum = Number.parseInt(logSets, 10);
     setBusy(true);
+    setErrorMsg(null);
     try {
       const res = await logGymSet({
         exercise: name,
@@ -398,6 +557,8 @@ export function GymView() {
           startRestTimer();
         }
       }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -406,8 +567,11 @@ export function GymView() {
   const handleStartPlan = async (planPageId: string) => {
     if (busy) return;
     setBusy(true);
+    setErrorMsg(null);
     try {
       await startGymPlan({ planPageId, unit: activeUnit });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -417,7 +581,11 @@ export function GymView() {
     const rows = getExerciseSets(ex);
     const last = rows[rows.length - 1] ?? { weight: ex.lastWeight ?? 0, reps: ex.lastReps ?? 8 };
     setBusy(true);
+    setErrorMsg(null);
     try {
+      if (hasEditedSets(ex, rows)) {
+        await persistExerciseSets(ex, rows, ex.done);
+      }
       const res = await logGymSet({
         exercise: ex.name,
         weight: last.weight > 0 ? last.weight : undefined,
@@ -429,19 +597,33 @@ export function GymView() {
       if (res?.ok && autoRest) {
         startRestTimer();
       }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
   };
 
   const handleFinishWorkout = async () => {
-    const pending = todayWorkouts.flatMap((w) => w.exercises).filter((ex) => !ex.done);
+    const allExercises = todayWorkouts.flatMap((w) => w.exercises);
     setBusy(true);
+    setErrorMsg(null);
     try {
-      for (const ex of pending) {
-        await toggleGymExercise({ pageId: ex.pageId, line: ex.line, done: true });
+      for (const ex of allExercises) {
+        const rows = getExerciseSets(ex);
+        const edited = hasEditedSets(ex, rows);
+        if (edited) {
+          const persisted = await persistExerciseSets(ex, rows, true);
+          if (!persisted && !ex.done) {
+            await toggleGymExercise({ pageId: ex.pageId, line: ex.line, done: true });
+          }
+        } else if (!ex.done) {
+          await toggleGymExercise({ pageId: ex.pageId, line: ex.line, done: true });
+        }
       }
       resetRestTimer();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -485,7 +667,7 @@ export function GymView() {
   const filteredWeighIns = useMemo(() => {
     if (weightRange === 'all' || allWeighIns.length === 0) return allWeighIns;
     const days = Number.parseInt(weightRange, 10);
-    const todayMs = Date.parse(`${summary?.today ?? new Date().toISOString().slice(0, 10)}T00:00:00Z`);
+    const todayMs = Date.parse(`${summary?.today ?? localTodayIso()}T00:00:00Z`);
     const cutoffMs = todayMs - days * 86_400_000;
     return allWeighIns.filter((w) => Date.parse(`${w.date}T00:00:00Z`) >= cutoffMs);
   }, [allWeighIns, weightRange, summary?.today]);
@@ -516,6 +698,7 @@ export function GymView() {
     }
     const parsedFat = Number.parseFloat(weighFat.replace(',', '.'));
     setBusy(true);
+    setErrorMsg(null);
     setConfirmReplaceToday(false);
     try {
       const res = await logGymWeight({
@@ -529,6 +712,8 @@ export function GymView() {
         setWeighFat('');
         setWeighNote('');
       }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -578,6 +763,7 @@ export function GymView() {
 
   const handleCatalogAddToday = async (item: GymCatalogExerciseDto) => {
     setBusy(true);
+    setErrorMsg(null);
     try {
       const res = await logGymSet({
         exercise: item.name,
@@ -596,6 +782,8 @@ export function GymView() {
         });
         setActiveTab('today');
       }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -611,7 +799,11 @@ export function GymView() {
             variant="secondary"
             size="sm"
             data-testid="gym-plugin-enable-btn"
-            onClick={() => void toggleExtension(gymExtension.id, true)}
+            onClick={() => {
+              void toggleExtension(gymExtension.id, true).catch((err) => {
+                setErrorMsg(err instanceof Error ? err.message : String(err));
+              });
+            }}
           >
             {t('gymPluginEnable')}
           </Button>
@@ -637,7 +829,11 @@ export function GymView() {
             testIdPrefix="gym-unit"
             ariaLabel={t('gymUnitAria')}
             value={activeUnit}
-            onChange={(next) => void setGymUnit(next)}
+            onChange={(next) => {
+              void setGymUnit(next).catch((err) => {
+                setErrorMsg(err instanceof Error ? err.message : String(err));
+              });
+            }}
             options={[
               { value: 'kg', label: 'kg' },
               { value: 'lb', label: 'lb' },
@@ -988,7 +1184,7 @@ export function GymView() {
                   {workout.exercises.map((ex, exIdx) => {
                     const expanded = expandedExerciseId === ex.id;
                     const rows = getExerciseSets(ex);
-                    const prEntry = summary?.progress.find((p) => p.name === ex.name);
+                    const prEntry = summary?.progress?.find((p) => p.name === ex.name);
                     const isPr = Boolean(
                       prEntry &&
                         ex.est1rm != null &&
@@ -1012,13 +1208,7 @@ export function GymView() {
                                 aria-label={ex.name}
                                 className="task-check-btn"
                                 data-testid={`gym-exercise-check-${ex.id}`}
-                                onClick={() =>
-                                  void toggleGymExercise({
-                                    pageId: ex.pageId,
-                                    line: ex.line,
-                                    done: !ex.done,
-                                  })
-                                }
+                                onClick={() => void handleToggleExercise(ex)}
                               >
                                 <span
                                   className={`task-box ${ex.done ? 'task-box--done' : ''}`.trim()}
@@ -1157,7 +1347,12 @@ export function GymView() {
                                         data-testid={`gym-set-check-${ex.id}-${setNum}`}
                                         onClick={() => {
                                           const nextDone = !setRow.done;
-                                          updateLocalSet(ex, sIdx, { done: nextDone });
+                                          updateLocalSet(
+                                            ex,
+                                            sIdx,
+                                            { done: nextDone },
+                                            { immediate: true },
+                                          );
                                           if (nextDone && autoRest) {
                                             startRestTimer(workout.restSeconds || restPreset);
                                           }

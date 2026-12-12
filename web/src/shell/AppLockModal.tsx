@@ -36,7 +36,7 @@ export function AppLockModal() {
     const wasOpen = prevOpenRef.current;
     prevOpenRef.current = open;
     if (!open) return;
-    void loadLockStatus();
+    void loadLockStatus().catch(() => {});
     if (!wasOpen) {
       dirtyRef.current = false;
       setCurrentSecret('');
@@ -94,6 +94,8 @@ export function AppLockModal() {
         message: t('appLockSavedToast'),
         tone: 'success',
       });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
     }
@@ -126,18 +128,24 @@ export function AppLockModal() {
         message: t('appLockRemovedToast'),
         tone: 'neutral',
       });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
     }
   };
 
   const handleClearKeyring = async () => {
-    await lockEncryptedNote();
-    pushToast({
-      id: `keyring-cleared-${Date.now()}`,
-      message: t('appLockKeyringClearedToast'),
-      tone: 'neutral',
-    });
+    try {
+      await lockEncryptedNote();
+      pushToast({
+        id: `keyring-cleared-${Date.now()}`,
+        message: t('appLockKeyringClearedToast'),
+        tone: 'neutral',
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
   };
 
   return (
@@ -176,7 +184,11 @@ export function AppLockModal() {
             size="sm"
             icon={<Lock size={13} />}
             data-testid="applock-lock-now-btn"
-            onClick={() => void lockVault()}
+            onClick={() =>
+              void lockVault().catch((err) => {
+                setError(err instanceof Error ? err.message : String(err));
+              })
+            }
           >
             {t('appLockLockNowButton')}
           </Button>

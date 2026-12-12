@@ -142,7 +142,9 @@ export function AllPagesView() {
         ev.preventDefault();
         setSelectedIds(new Set(filtered.map((p) => p.id)));
       } else if (ev.key === 'Escape') {
-        if (selectedIds.size > 0) {
+        if (bulkTagOpen) {
+          setBulkTagOpen(false);
+        } else if (selectedIds.size > 0) {
           setSelectedIds(new Set());
         } else if (query) {
           setQuery('');
@@ -151,7 +153,7 @@ export function AllPagesView() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [filtered, selectedIds.size, query]);
+  }, [filtered, bulkTagOpen, selectedIds.size, query]);
 
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) => {
@@ -166,15 +168,23 @@ export function AllPagesView() {
     const clean = bulkTagDraft.trim().replace(/^#/, '');
     if (!clean || selectedIds.size === 0) return;
     const ids = Array.from(selectedIds);
-    const res = await runPagesBulkAction({ action: 'addTag', pageIds: ids, tag: clean });
-    setBulkTagDraft('');
-    setBulkTagOpen(false);
-    setSelectedIds(new Set());
-    if (res) {
+    try {
+      const res = await runPagesBulkAction({ action: 'addTag', pageIds: ids, tag: clean });
+      if (res) {
+        setBulkTagDraft('');
+        setBulkTagOpen(false);
+        setSelectedIds(new Set());
+        pushToast({
+          id: `ap-bulk-tag-${Date.now()}`,
+          message: t('allPagesBulkTagged', { count: res.affected }),
+          tone: 'success',
+        });
+      }
+    } catch (err) {
       pushToast({
-        id: `ap-bulk-tag-${Date.now()}`,
-        message: t('allPagesBulkTagged', { count: res.affected }),
-        tone: 'success',
+        id: `ap-bulk-tag-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
       });
     }
   };
@@ -182,13 +192,21 @@ export function AllPagesView() {
   const handleBulkFavorite = async () => {
     if (selectedIds.size === 0) return;
     const ids = Array.from(selectedIds);
-    const res = await runPagesBulkAction({ action: 'favorite', pageIds: ids });
-    setSelectedIds(new Set());
-    if (res) {
+    try {
+      const res = await runPagesBulkAction({ action: 'favorite', pageIds: ids });
+      if (res) {
+        setSelectedIds(new Set());
+        pushToast({
+          id: `ap-bulk-fav-${Date.now()}`,
+          message: t('allPagesBulkFavorited', { count: res.affected }),
+          tone: 'success',
+        });
+      }
+    } catch (err) {
       pushToast({
-        id: `ap-bulk-fav-${Date.now()}`,
-        message: t('allPagesBulkFavorited', { count: res.affected }),
-        tone: 'success',
+        id: `ap-bulk-fav-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
       });
     }
   };
@@ -197,13 +215,21 @@ export function AllPagesView() {
     if (selectedIds.size === 0) return;
     const ids = Array.from(selectedIds);
     setBulkDeleteConfirmOpen(false);
-    const res = await runPagesBulkAction({ action: 'delete', pageIds: ids });
-    setSelectedIds(new Set());
-    if (res) {
+    try {
+      const res = await runPagesBulkAction({ action: 'delete', pageIds: ids });
+      if (res) {
+        setSelectedIds(new Set());
+        pushToast({
+          id: `ap-bulk-del-${Date.now()}`,
+          message: t('allPagesBulkDeleted', { count: res.affected }),
+          tone: 'neutral',
+        });
+      }
+    } catch (err) {
       pushToast({
-        id: `ap-bulk-del-${Date.now()}`,
-        message: t('allPagesBulkDeleted', { count: res.affected }),
-        tone: 'neutral',
+        id: `ap-bulk-del-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
       });
     }
   };

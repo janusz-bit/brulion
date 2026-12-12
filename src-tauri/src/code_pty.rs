@@ -14,7 +14,7 @@ use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -63,6 +63,13 @@ def set_size(fd, r, c):
     except OSError:
         pass
 
+def setup_ctty():
+    # `start_new_session=True` already invoked `os.setsid()`; fd 0 is the dup2'd slave PTY.
+    try:
+        fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+    except OSError:
+        pass
+
 set_size(slave, rows, cols)
 proc = subprocess.Popen(
     [prog] + args,
@@ -70,14 +77,60 @@ proc = subprocess.Popen(
     stdout=slave,
     stderr=slave,
     start_new_session=True,
+    preexec_fn=setup_ctty,
     close_fds=True,
 )
 os.close(slave)
+
+def hangup_child_group():
+    if proc.poll() is None:
+        try:
+            os.killpg(proc.pid, signal.SIGHUP)
+        except OSError:
+            pass
+
+stop_requested = False
+
+def on_term_signal(_signum, _frame):
+    global stop_requested
+    stop_requested = True
+    hangup_child_group()
+
+for _sig in (signal.SIGTERM, signal.SIGHUP):
+    try:
+        signal.signal(_sig, on_term_signal)
+    except (OSError, ValueError):
+        pass
 
 in_fd = sys.stdin.fileno()
 out_fd = sys.stdout.fileno()
 os.set_blocking(master, False)
 os.set_blocking(in_fd, False)
+
+def write_all(fd, data):
+    view = memoryview(data)
+    written = 0
+    total = len(view)
+    while written < total:
+        try:
+            n = os.write(fd, view[written:])
+            if n <= 0:
+                return False
+            written += n
+        except BlockingIOError:
+            if fd == master and proc.poll() is not None:
+                return False
+            try:
+                _, wready, _ = select.select([], [fd], [], 0.1)
+                if not wready and fd == master and proc.poll() is not None:
+                    return False
+            except (OSError, ValueError):
+                return False
+        except InterruptedError:
+            continue
+        except OSError:
+            return False
+    return True
 
 PREFIX = b"\x1b]9999;brulion-resize;"
 buf = b""
@@ -97,16 +150,10 @@ def handle_stdin(chunk):
             send = buf[:-keep] if keep else buf
             buf = buf[-keep:] if keep else b""
             if send:
-                try:
-                    os.write(master, send)
-                except OSError:
-                    pass
+                write_all(master, send)
             return
         if idx > 0:
-            try:
-                os.write(master, buf[:idx])
-            except OSError:
-                pass
+            write_all(master, buf[:idx])
             buf = buf[idx:]
         bel = buf.find(b"\x07", len(PREFIX))
         if bel < 0:
@@ -126,50 +173,76 @@ def handle_stdin(chunk):
             except ValueError:
                 pass
 
-while True:
-    rlist = [master] + ([in_fd] if stdin_open else [])
-    try:
-        ready, _, _ = select.select(rlist, [], [], 0.1)
-    except (OSError, ValueError):
-        break
-    if master in ready:
+try:
+    while not stop_requested:
+        rlist = [master] + ([in_fd] if stdin_open else [])
         try:
-            data = os.read(master, 8192)
-            if not data:
-                break
-            os.write(out_fd, data)
-        except OSError:
+            ready, _, _ = select.select(rlist, [], [], 0.1)
+        except InterruptedError:
+            continue
+        except (OSError, ValueError):
             break
-    if stdin_open and in_fd in ready:
-        try:
-            chunk = os.read(in_fd, 4096)
-            if not chunk:
-                stdin_open = False
-                try:
-                    os.write(master, b"\x04")
-                except OSError:
-                    pass
-            else:
-                handle_stdin(chunk)
-        except OSError:
-            stdin_open = False
-    if proc.poll() is not None:
-        # Drain remaining master bytes
-        for _ in range(16):
+        if master in ready:
             try:
                 data = os.read(master, 8192)
                 if not data:
                     break
-                os.write(out_fd, data)
+                if not write_all(out_fd, data):
+                    break
+            except BlockingIOError:
+                pass
             except OSError:
                 break
-        break
-
+        if stdin_open and in_fd in ready:
+            try:
+                chunk = os.read(in_fd, 4096)
+                if not chunk:
+                    stdin_open = False
+                    hangup_child_group()
+                    break
+                else:
+                    handle_stdin(chunk)
+            except BlockingIOError:
+                pass
+            except OSError:
+                stdin_open = False
+                hangup_child_group()
+                break
+        if proc.poll() is not None:
+            # Drain remaining master bytes
+            for _ in range(16):
+                try:
+                    data = os.read(master, 8192)
+                    if not data:
+                        break
+                    write_all(out_fd, data)
+                except BlockingIOError:
+                    break
+                except OSError:
+                    break
+            break
+finally:
+    hangup_child_group()
+    try:
+        os.close(master)
+    except OSError:
+        pass
 try:
-    os.close(master)
-except OSError:
-    pass
-sys.exit(proc.wait() or 0)
+    rc = proc.wait(timeout=1.0)
+except subprocess.TimeoutExpired:
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except OSError:
+        pass
+    try:
+        rc = proc.wait(timeout=0.5)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        rc = proc.wait()
+sys.exit(rc or 0)
 "#;
 
 // ---------------------------------------------------------------------------
@@ -623,14 +696,29 @@ impl PtySessionHandle {
 
     fn terminate(&self) {
         self.running.store(false, Ordering::SeqCst);
+        // Drop stdin first so UNIX_PTY_BRIDGE_PY observes EOF and sends SIGHUP to the child
+        // process group before we fall back to SIGKILL.
         if let Ok(mut stdin_guard) = self.stdin.lock() {
             *stdin_guard = None;
         }
         if let Ok(mut child_guard) = self.child.lock()
             && let Some(mut child) = child_guard.take()
         {
-            let _ = child.kill();
-            let _ = child.wait();
+            let mut exited = false;
+            for _ in 0..15 {
+                match child.try_wait() {
+                    Ok(Some(_)) => {
+                        exited = true;
+                        break;
+                    }
+                    Ok(None) => thread::sleep(Duration::from_millis(10)),
+                    Err(_) => break,
+                }
+            }
+            if !exited {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
         }
     }
 }
@@ -832,10 +920,53 @@ impl PtyTerminalRuntime {
         // Spawn reader threads for stdout and stderr (in PTY mode stderr is merged into PTY master)
         if let Some(mut out_stream) = stdout {
             let h = Arc::clone(&handle);
-            let cb = on_update.clone();
+            let flush_tx = on_update.clone().map(|emit| {
+                let (tx, rx) = mpsc::sync_channel::<()>(1);
+                let h_flush = Arc::clone(&handle);
+                thread::spawn(move || {
+                    const COALESCE_WINDOW: Duration = Duration::from_millis(24);
+                    let mut last_emit = Instant::now() - COALESCE_WINDOW;
+                    let mut dirty = false;
+                    loop {
+                        if !dirty {
+                            match rx.recv() {
+                                Ok(()) => {
+                                    if last_emit.elapsed() >= COALESCE_WINDOW {
+                                        emit(h_flush.snapshot());
+                                        last_emit = Instant::now();
+                                    } else {
+                                        dirty = true;
+                                    }
+                                }
+                                Err(_) => break,
+                            }
+                        } else {
+                            let wait = COALESCE_WINDOW.saturating_sub(last_emit.elapsed());
+                            match rx.recv_timeout(wait) {
+                                Ok(()) => {
+                                    if last_emit.elapsed() >= COALESCE_WINDOW {
+                                        emit(h_flush.snapshot());
+                                        last_emit = Instant::now();
+                                        dirty = false;
+                                    }
+                                }
+                                Err(mpsc::RecvTimeoutError::Timeout) => {
+                                    emit(h_flush.snapshot());
+                                    last_emit = Instant::now();
+                                    dirty = false;
+                                }
+                                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                            }
+                        }
+                    }
+                    // Always emit a final snapshot when the reader finishes so exit state and
+                    // trailing bytes are never stranded.
+                    emit(h_flush.snapshot());
+                });
+                tx
+            });
             thread::spawn(move || {
                 let mut buf = [0u8; 4096];
-                let mut last_emit = Instant::now() - Duration::from_millis(50);
                 while let Ok(n) = out_stream.read(&mut buf) {
                     if n == 0 {
                         break;
@@ -854,14 +985,12 @@ impl PtyTerminalRuntime {
                     for reply in reply_bytes {
                         let _ = h.write_bytes(&reply);
                     }
-                    if let Some(ref emit) = cb
-                        && last_emit.elapsed() >= Duration::from_millis(24)
-                    {
-                        emit(h.snapshot());
-                        last_emit = Instant::now();
+                    if let Some(ref tx) = flush_tx {
+                        let _ = tx.try_send(());
                     }
                 }
-                // Wait for child exit status
+                // Wait for child exit status before closing `flush_tx` so the flusher's final
+                // snapshot reflects `running == false` and the exit code.
                 let code = {
                     let mut cg = h.child.lock().unwrap_or_else(|e| e.into_inner());
                     cg.as_mut()
@@ -872,9 +1001,7 @@ impl PtyTerminalRuntime {
                     *ec = code.or(Some(0));
                 }
                 h.running.store(false, Ordering::SeqCst);
-                if let Some(ref emit) = cb {
-                    emit(h.snapshot());
-                }
+                drop(flush_tx);
             });
         }
 
@@ -1252,5 +1379,102 @@ mod tests {
             term.modes(),
         );
         assert_eq!(up, b"\x1b[A");
+    }
+
+    #[test]
+    fn pty_trailing_edge_flush_emits_prompt_within_rate_limit_window() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rt = PtyTerminalRuntime::new();
+        let emitted: Arc<Mutex<Vec<PtyScreenSnapshotDto>>> = Arc::new(Mutex::new(Vec::new()));
+        let emitted_cb = Arc::clone(&emitted);
+        let cb: Arc<dyn Fn(PtyScreenSnapshotDto) + Send + Sync> = Arc::new(move |snap| {
+            emitted_cb
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(snap);
+        });
+
+        // Print first burst, wait 5ms (inside 24ms rate-limit window), print second burst, then
+        // stay alive for 400ms so the test verifies the trailing-edge flush fires while running.
+        let info = rt
+            .spawn_session(
+                "proj-flush",
+                &dir.path().to_path_buf(),
+                Some("/bin/sh"),
+                Some(
+                    "printf 'FIRST_CHUNK\\n'; sleep 0.005; printf 'TRAILING_PROMPT_OK'; sleep 0.4",
+                ),
+                Some(80),
+                Some(24),
+                Some("Flush Test"),
+                Some(cb),
+            )
+            .expect("spawn pty session");
+
+        let mut saw_trailing_while_running = false;
+        for _ in 0..30 {
+            let guard = emitted.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.iter().any(|snap| {
+                snap.running
+                    && snap
+                        .screen_rows
+                        .iter()
+                        .chain(snap.history_rows.iter())
+                        .any(|r| r.text.contains("TRAILING_PROMPT_OK"))
+            }) {
+                saw_trailing_while_running = true;
+                break;
+            }
+            drop(guard);
+            thread::sleep(Duration::from_millis(15));
+        }
+        assert!(
+            saw_trailing_while_running,
+            "expected trailing-edge flush to emit TRAILING_PROMPT_OK while session is still running"
+        );
+        assert!(rt.close_session(&info.session_id));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_pty_bridge_sets_controlling_terminal() {
+        if PtyTerminalRuntime::probe_python3().is_none() {
+            return;
+        }
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rt = PtyTerminalRuntime::new();
+        let info = rt
+            .spawn_session(
+                "proj-ctty",
+                &dir.path().to_path_buf(),
+                Some("/bin/sh"),
+                Some("if (exec </dev/tty) 2>/dev/null; then echo CTTY_ATTACHED_OK; else echo NO_CTTY; fi"),
+                Some(80),
+                Some(24),
+                Some("CTTY Test"),
+                None,
+            )
+            .expect("spawn unix pty");
+        assert!(info.uses_pty);
+
+        let mut saw_ctty = false;
+        for _ in 0..40 {
+            let snap = rt.snapshot(&info.session_id).expect("snapshot");
+            if snap
+                .screen_rows
+                .iter()
+                .chain(snap.history_rows.iter())
+                .any(|r| r.text.contains("CTTY_ATTACHED_OK"))
+            {
+                saw_ctty = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(
+            saw_ctty,
+            "expected spawned Unix PTY shell to have a real controlling terminal (/dev/tty)"
+        );
+        assert!(rt.close_session(&info.session_id));
     }
 }

@@ -414,24 +414,147 @@ pub fn docscan_save_pages_pdf_blocking(
 // 2. PDF Page Rendering, Pure-Rust Text/Image Extraction & Search (`brulion-app-pdf`)
 // ---------------------------------------------------------------------------
 
+/// Parses the `Pages: <N>` line from `pdfinfo` or `mutool info` stdout.
+fn parse_cli_pdf_page_count(stdout: &str) -> Option<u32> {
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        let Some(rest) = trimmed
+            .strip_prefix("Pages:")
+            .or_else(|| trimmed.strip_prefix("Pages :"))
+        else {
+            continue;
+        };
+        if let Some(tok) = rest.split_whitespace().next()
+            && let Ok(n) = tok.parse::<u32>()
+            && n > 0
+        {
+            return Some(n);
+        }
+    }
+    None
+}
+
+/// Optional desktop PDF page counter via `pdfinfo` or `mutool info` (handles compressed PDF 1.5+
+/// `/Type /ObjStm` page trees where even `/Pages` is inside a FlateDecode object stream).
+fn try_system_pdf_page_count(pdf_path: &Path) -> Option<u32> {
+    for (bin, args) in [("pdfinfo", &[][..]), ("mutool", &["info"][..])] {
+        if let Ok(output) = Command::new(bin)
+            .args(args)
+            .arg(pdf_path)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            && output.status.success()
+            && let Ok(text) = std::str::from_utf8(&output.stdout)
+            && let Some(pages) = parse_cli_pdf_page_count(text)
+        {
+            return Some(pages);
+        }
+    }
+    None
+}
+
+/// Parses a positive integer immediately following `/Count` (skipping indirect refs like `5 0 R`).
+fn parse_positive_count_in_slice(slice: &str) -> Option<u32> {
+    let mut max_val: Option<u32> = None;
+    let mut rest = slice;
+    while let Some(idx) = rest.find("/Count") {
+        let after_key = &rest[idx + 6..];
+        let next_ch = after_key.chars().next();
+        if next_ch.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
+            rest = after_key;
+            continue;
+        }
+        let trimmed = after_key.trim_start();
+        let digits_len = trimmed.bytes().take_while(|b| b.is_ascii_digit()).count();
+        if digits_len > 0
+            && let Ok(n) = trimmed[..digits_len].parse::<u32>()
+            && n > 0
+        {
+            // Ignore indirect references such as `/Count 12 0 R`
+            let tail = trimmed[digits_len..].trim_start();
+            let is_indirect = tail
+                .split_whitespace()
+                .take(2)
+                .collect::<Vec<_>>()
+                .as_slice()
+                .last()
+                .is_some_and(|tok| *tok == "R");
+            if !is_indirect {
+                max_val = Some(max_val.map_or(n, |cur| cur.max(n)));
+            }
+        }
+        rest = after_key;
+    }
+    max_val
+}
+
+/// Returns `true` when `dict` contains `/Type /Pages` (not `/Type /Page`).
+fn dict_is_pages_tree(dict: &str) -> bool {
+    let mut rest = dict;
+    while let Some(idx) = rest.find("/Type") {
+        let after = rest[idx + 5..].trim_start();
+        if let Some(after_pages) = after.strip_prefix("/Pages") {
+            let next_ch = after_pages.chars().next();
+            if next_ch.is_none_or(|c| !c.is_ascii_alphanumeric()) {
+                return true;
+            }
+        }
+        rest = &rest[idx + 5..];
+    }
+    false
+}
+
 /// Lightweight pure-Rust page counter & text/JPEG extractor for PDF bytes so the PDF viewer
 /// renders crisp pages + selectable text even without native Poppler/MuPDF installed.
 fn count_pdf_pages(bytes: &[u8]) -> u32 {
     let text = String::from_utf8_lossy(bytes);
-    // Count `/Type /Page` (excluding `/Type /Pages`)
-    let mut count = 0u32;
+    // 1. Count uncompressed `/Type /Page` leaf objects (excluding `/Type /Pages`).
+    let mut page_objs = 0u32;
     let mut rest = text.as_ref();
     while let Some(idx) = rest.find("/Type") {
         let after = rest[idx + 5..].trim_start();
         if let Some(after_page) = after.strip_prefix("/Page") {
             let next_ch = after_page.chars().next();
             if next_ch.is_none_or(|c| !c.is_ascii_alphanumeric()) {
-                count += 1;
+                page_objs += 1;
             }
         }
         rest = &rest[idx + 5..];
     }
-    count.max(1)
+
+    // 2. Inspect `/Type /Pages` dictionaries for `/Count N` (handles PDF 1.5+ files whose
+    //    `/Type /Page` leaf objects are packed inside compressed `/Type /ObjStm` streams).
+    let mut pages_tree_count = 0u32;
+    let src = text.as_ref();
+    let mut pos = 0usize;
+    while let Some(rel_open) = src[pos..].find("<<") {
+        let dict_start = pos + rel_open + 2;
+        if let Some(rel_close) = src[dict_start..].find(">>") {
+            let dict_end = dict_start + rel_close;
+            let dict = &src[dict_start..dict_end];
+            if dict_is_pages_tree(dict)
+                && let Some(n) = parse_positive_count_in_slice(dict)
+            {
+                pages_tree_count = pages_tree_count.max(n);
+            }
+            pos = dict_end + 2;
+        } else {
+            break;
+        }
+    }
+
+    let counted = page_objs.max(pages_tree_count);
+    if counted > 0 {
+        return counted;
+    }
+
+    // 3. Fallback: any positive `/Count N` when neither `/Type /Page` nor `/Type /Pages` matched.
+    parse_positive_count_in_slice(src).unwrap_or(1).max(1)
+}
+
+fn count_pdf_pages_with_path(pdf_path: &Path, bytes: &[u8]) -> u32 {
+    try_system_pdf_page_count(pdf_path).unwrap_or_else(|| count_pdf_pages(bytes))
 }
 
 fn extract_embedded_jpegs(bytes: &[u8]) -> Vec<Vec<u8>> {
@@ -623,7 +746,7 @@ pub fn pdf_render_page_blocking(
         return Err(format!("EINVAL: not a valid PDF file: {rel}"));
     }
 
-    let total_pages = count_pdf_pages(&bytes);
+    let total_pages = count_pdf_pages_with_path(&canonical_file, &bytes);
     let safe_page = page.clamp(1, total_pages);
     let limits = PdfLimits::default();
 
@@ -723,7 +846,7 @@ pub fn pdf_search_text_blocking(
         });
     }
     let bytes = fs::read(&canonical_file).map_err(|e| format!("Cannot read '{rel}': {e}"))?;
-    let total_pages = count_pdf_pages(&bytes);
+    let total_pages = count_pdf_pages_with_path(&canonical_file, &bytes);
     let pages_text = extract_pdf_pages_text(&bytes, total_pages);
     let mut hits = Vec::new();
 
@@ -1052,5 +1175,29 @@ trailer << /Size 5 /Root 1 0 R >>\nstartxref\n291\n%%EOF\n";
         .expect("visual annotation");
         assert!(ann.ok);
         assert_eq!(ann.annotations_count, 1);
+    }
+
+    #[test]
+    fn count_pdf_pages_handles_compressed_objstm_pages_tree_and_cli_output() {
+        // PDF 1.5+ with /Type /Pages /Count 7 and leaf /Type /Page objects compressed inside
+        // an /ObjStm (zero uncompressed `/Type /Page` entries).
+        let compressed_pdf = b"%PDF-1.5\n\
+1 0 obj << /Type /Catalog /Pages 2 0 R /Outlines 9 0 R >> endobj\n\
+9 0 obj << /Type /Outlines /Count 42 >> endobj\n\
+2 0 obj << /Count 7 /Kids [3 0 R 4 0 R] /Type /Pages >> endobj\n\
+5 0 obj << /Type /ObjStm /N 7 /First 32 /Filter /FlateDecode /Length 12 >> stream\ncompressed..\nendstream endobj\n\
+%%EOF\n";
+        assert_eq!(count_pdf_pages(compressed_pdf), 7);
+
+        // Indirect /Count ref must not be mistaken for a literal page count.
+        let indirect_only = b"%PDF-1.5\n1 0 obj << /Type /Pages /Count 12 0 R >> endobj\n";
+        assert_eq!(count_pdf_pages(indirect_only), 1);
+
+        // pdfinfo and mutool info output parsers.
+        let pdfinfo_out = "Title:          Report\nAuthor:         Jan\nPages:          19\n";
+        assert_eq!(parse_cli_pdf_page_count(pdfinfo_out), Some(19));
+
+        let mutool_out = "PDF-1.7\nInfo object (1 0 R):\nPages: 24\n";
+        assert_eq!(parse_cli_pdf_page_count(mutool_out), Some(24));
     }
 }

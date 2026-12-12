@@ -107,6 +107,8 @@ export interface ImportRunRequest {
   targetFolder?: string;
   dryRun?: boolean;
   csvOptions?: CsvImportOptionsDto;
+  files?: Array<{ name: string; content: string }>;
+  content?: string;
 }
 
 export interface ImportRunResult {
@@ -322,6 +324,7 @@ export interface SyncRunResult {
   merged: number;
   conflicts: number;
   message: string;
+  error?: string;
   encrypted?: boolean;
   recoveryKey?: string;
   needsConfirmation?: boolean;
@@ -7322,13 +7325,16 @@ export async function syncAndroidSafFolder(args: {
 export async function pickAndroidRingtone(
   kind: 'reminder' | 'alarm',
   currentUri?: string,
+  options?: { reset?: boolean },
 ): Promise<AndroidPickRingtoneResult> {
+  const reset = Boolean(options?.reset);
   if (!isTauriRuntime()) {
-    return { mode: 'default', uri: '', title: '', cancelled: true };
+    return { mode: 'default', uri: '', title: '', cancelled: !reset };
   }
   return invoke<AndroidPickRingtoneResult>(`plugin:${ANDROID_PLUGIN_NAME}|pick_ringtone`, {
     kind,
     ...(currentUri ? { currentUri } : {}),
+    reset,
   });
 }
 
@@ -7872,6 +7878,25 @@ export async function aiSendMessageStream(
 ): Promise<AiStreamFinalResultDto> {
   const fallbackStreamId = args.streamId || 'stream-fallback';
   if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      const browserRes = await browserSendAiMessage({
+        messages: args.messages,
+        activePageId: args.activePageId,
+      });
+      return {
+        ok: browserRes.ok,
+        streamId: fallbackStreamId,
+        text: browserRes.text,
+        thinking: '',
+        model: browserRes.model,
+        inputTokens: browserRes.inputTokens,
+        outputTokens: browserRes.outputTokens,
+        workLog: browserRes.model || '',
+        proposedChanges: [],
+        drawings: [],
+        error: browserRes.error,
+      };
+    }
     return {
       ok: false,
       streamId: fallbackStreamId,
@@ -9323,6 +9348,35 @@ export interface PdfSearchResultDto {
   hits: PdfSearchHitDto[];
 }
 
+const M10A_CODE_NATIVE_ONLY_MSG =
+  'Code Mode terminal, git operations, and external IDE launch require the native Desktop or Android app.';
+
+function emptyPtyScreenSnapshot(
+  sessionId: string,
+  cols: number,
+  rows: number,
+): PtyScreenSnapshotDto {
+  return {
+    sessionId,
+    projectId: '',
+    title: '',
+    cwd: '',
+    cols,
+    rows,
+    running: false,
+    exitCode: null,
+    usesPty: false,
+    altScreen: false,
+    cursorRow: 0,
+    cursorCol: 0,
+    cursorVisible: false,
+    cursorShape: 'block',
+    historySize: 0,
+    historyRows: [],
+    screenRows: [],
+  };
+}
+
 export async function codePtySpawn(params: {
   projectId: string;
   shell?: string;
@@ -9331,6 +9385,21 @@ export async function codePtySpawn(params: {
   rows?: number;
   title?: string;
 }): Promise<PtySessionInfoDto> {
+  if (!isTauriRuntime()) {
+    return {
+      sessionId: '',
+      projectId: params.projectId,
+      title: params.title ?? 'Terminal',
+      cwd: '',
+      shell: params.shell ?? '',
+      cols: params.cols ?? 100,
+      rows: params.rows ?? 28,
+      running: false,
+      exitCode: null,
+      usesPty: false,
+      altScreen: false,
+    };
+  }
   return invoke<PtySessionInfoDto>('code_pty_spawn', params);
 }
 
@@ -9341,6 +9410,9 @@ export async function codePtyInput(params: {
   modifiers?: PtyKeyModifiersDto;
   isPaste?: boolean;
 }): Promise<CodeOkDto> {
+  if (!isTauriRuntime()) {
+    return { ok: false };
+  }
   return invoke<CodeOkDto>('code_pty_input', params);
 }
 
@@ -9349,10 +9421,16 @@ export async function codePtyResize(
   cols: number,
   rows: number,
 ): Promise<PtyScreenSnapshotDto> {
+  if (!isTauriRuntime()) {
+    return emptyPtyScreenSnapshot(sessionId, cols, rows);
+  }
   return invoke<PtyScreenSnapshotDto>('code_pty_resize', { sessionId, cols, rows });
 }
 
 export async function codePtySnapshot(sessionId: string): Promise<PtyScreenSnapshotDto> {
+  if (!isTauriRuntime()) {
+    return emptyPtyScreenSnapshot(sessionId, 80, 24);
+  }
   return invoke<PtyScreenSnapshotDto>('code_pty_snapshot', { sessionId });
 }
 
@@ -9361,14 +9439,23 @@ export async function codePtySearch(
   query: string,
   caseSensitive = false,
 ): Promise<PtySearchResultDto> {
+  if (!isTauriRuntime()) {
+    return { sessionId, query, total: 0, hits: [] };
+  }
   return invoke<PtySearchResultDto>('code_pty_search', { sessionId, query, caseSensitive });
 }
 
 export async function codePtyClose(sessionId: string): Promise<CodeOkDto> {
+  if (!isTauriRuntime()) {
+    return { ok: false };
+  }
   return invoke<CodeOkDto>('code_pty_close', { sessionId });
 }
 
 export async function codePtyList(projectId?: string): Promise<PtySessionInfoDto[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
   return invoke<PtySessionInfoDto[]>('code_pty_list', projectId ? { projectId } : {});
 }
 
@@ -9398,6 +9485,14 @@ export async function codeGitRemoteOp(params: {
   branch?: string;
   setUpstream?: boolean;
 }): Promise<GitRemoteOpResultDto> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      op: params.op,
+      output: M10A_CODE_NATIVE_ONLY_MSG,
+      status: { ...DEFAULT_GIT_STATUS },
+    };
+  }
   return invoke<GitRemoteOpResultDto>('code_git_remote_op', params);
 }
 
@@ -9408,6 +9503,14 @@ export async function codeGitStash(params: {
   stashRef?: string;
   includeUntracked?: boolean;
 }): Promise<GitStashResultDto> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      message: M10A_CODE_NATIVE_ONLY_MSG,
+      stashes: [],
+      status: { ...DEFAULT_GIT_STATUS },
+    };
+  }
   return invoke<GitStashResultDto>('code_git_stash', params);
 }
 
@@ -9417,6 +9520,19 @@ export async function codeGitDiffBase(params: {
   baseRef?: string;
   staged?: boolean;
 }): Promise<GitDiffBaseDto> {
+  if (!isTauriRuntime()) {
+    return {
+      filePath: params.filePath,
+      baseRef: params.baseRef ?? 'HEAD',
+      staged: Boolean(params.staged),
+      language: 'text',
+      diffText: '',
+      addedLines: 0,
+      removedLines: 0,
+      hunks: [],
+      branches: [],
+    };
+  }
   return invoke<GitDiffBaseDto>('code_git_diff_base', params);
 }
 
@@ -9426,6 +9542,9 @@ export async function codeGitStageHunk(params: {
   reverse?: boolean;
   cached?: boolean;
 }): Promise<GitStatusDto> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_GIT_STATUS };
+  }
   return invoke<GitStatusDto>('code_git_stage_hunk', params);
 }
 
@@ -9437,6 +9556,13 @@ export async function codeGitWorktrees(params: {
   createBranch?: boolean;
   force?: boolean;
 }): Promise<GitWorktreesResultDto> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      message: M10A_CODE_NATIVE_ONLY_MSG,
+      worktrees: [],
+    };
+  }
   return invoke<GitWorktreesResultDto>('code_git_worktrees', params);
 }
 
@@ -9445,6 +9571,9 @@ export async function codeGitClone(params: {
   destinationDir: string;
   name?: string;
 }): Promise<CodeProjectDto> {
+  if (!isTauriRuntime()) {
+    throw new Error(M10A_CODE_NATIVE_ONLY_MSG);
+  }
   return invoke<CodeProjectDto>('code_git_clone', params);
 }
 
@@ -9458,6 +9587,19 @@ export async function codeGitPr(params: {
   draft?: boolean;
   visibility?: 'private' | 'public';
 }): Promise<GitPrResultDto> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      action: params.action,
+      message: M10A_CODE_NATIVE_ONLY_MSG,
+      url: null,
+      draftedTitle: null,
+      draftedBody: null,
+      draftedCommit: null,
+      pullRequests: [],
+      ghAvailable: false,
+    };
+  }
   return invoke<GitPrResultDto>('code_git_pr', params);
 }
 
@@ -9468,6 +9610,15 @@ export async function codeRepoSearch(params: {
   useRegex?: boolean;
   maxResults?: number;
 }): Promise<CodeSearchResultDto> {
+  if (!isTauriRuntime()) {
+    return {
+      query: params.query,
+      totalMatches: 0,
+      filesScanned: 0,
+      truncated: false,
+      matches: [],
+    };
+  }
   return invoke<CodeSearchResultDto>('code_repo_search', params);
 }
 
@@ -9475,10 +9626,22 @@ export async function codeFileHighlight(
   projectId: string,
   relativePath: string,
 ): Promise<CodeHighlightedFileDto> {
+  if (!isTauriRuntime()) {
+    return {
+      path: relativePath,
+      language: 'text',
+      totalLines: 0,
+      truncated: false,
+      lines: [],
+    };
+  }
   return invoke<CodeHighlightedFileDto>('code_file_highlight', { projectId, relativePath });
 }
 
 export async function codeThreadsList(projectFilter?: string): Promise<CodeThreadsListDto> {
+  if (!isTauriRuntime()) {
+    return { threads: [] };
+  }
   return invoke<CodeThreadsListDto>(
     'code_threads_list',
     projectFilter ? { projectFilter } : {},
@@ -9492,10 +9655,25 @@ export async function codeThreadsAction(params: {
   customUntil?: string;
   never?: boolean;
 }): Promise<CodeThreadItemDto> {
+  if (!isTauriRuntime()) {
+    return {
+      path: params.threadPath,
+      title: '',
+      project: '',
+      section: 'active',
+      settledAt: null,
+      snoozedUntil: null,
+      neverAutoSettle: Boolean(params.never),
+      updatedAtMs: 0,
+    };
+  }
   return invoke<CodeThreadItemDto>('code_threads_action', params);
 }
 
 export async function codeScriptsLoad(projectId: string): Promise<CodeScriptsResultDto> {
+  if (!isTauriRuntime()) {
+    return { scripts: [] };
+  }
   return invoke<CodeScriptsResultDto>('code_scripts_load', { projectId });
 }
 
@@ -9503,6 +9681,9 @@ export async function codeScriptsSave(
   projectId: string,
   scripts: CodeScriptEntryDto[],
 ): Promise<CodeScriptsResultDto> {
+  if (!isTauriRuntime()) {
+    return { scripts: [] };
+  }
   return invoke<CodeScriptsResultDto>('code_scripts_save', { projectId, scripts });
 }
 
@@ -9512,6 +9693,14 @@ export async function codeOpenInIde(params: {
   relativePath?: string;
   line?: number;
 }): Promise<CodeOpenIdeResultDto> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      ide: params.ide ?? '',
+      message: M10A_CODE_NATIVE_ONLY_MSG,
+      availableIdes: [],
+    };
+  }
   return invoke<CodeOpenIdeResultDto>('code_open_in_ide', params);
 }
 
@@ -9520,6 +9709,17 @@ export async function docscanDetectCorners(
   width: number,
   height: number,
 ): Promise<DocScanCornersDto> {
+  if (!isTauriRuntime()) {
+    return {
+      detected: false,
+      corners: [
+        { x: 0.08, y: 0.08 },
+        { x: 0.92, y: 0.08 },
+        { x: 0.92, y: 0.92 },
+        { x: 0.08, y: 0.92 },
+      ],
+    };
+  }
   return invoke<DocScanCornersDto>('docscan_detect_corners', { rgbaBase64, width, height });
 }
 
@@ -9531,6 +9731,14 @@ export async function docscanProcessPage(params: {
   look?: string;
   rotationSteps?: number;
 }): Promise<DocScanProcessedPageDto> {
+  if (!isTauriRuntime()) {
+    return {
+      width: params.width,
+      height: params.height,
+      pngDataUrl: '',
+      look: params.look ?? 'color',
+    };
+  }
   return invoke<DocScanProcessedPageDto>('docscan_process_page', params);
 }
 
@@ -9539,6 +9747,16 @@ export async function docscanSavePagesPdf(params: {
   outputName?: string;
   insertIntoPageId?: string;
 }): Promise<DocScanToPdfResultDto> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      savedPath: '',
+      pageCount: 0,
+      sizeBytes: 0,
+      markdownEmbed: '',
+      error: MEDIA_SEMANTIC_NATIVE_ONLY_MSG,
+    };
+  }
   return invoke<DocScanToPdfResultDto>('docscan_save_pages_pdf', params);
 }
 
@@ -9547,6 +9765,20 @@ export async function pdfRenderPage(
   page: number,
   scale = 1.25,
 ): Promise<PdfRenderedPageDto> {
+  if (!isTauriRuntime()) {
+    return {
+      path: relativePath,
+      page,
+      totalPages: 0,
+      width: 0,
+      height: 0,
+      imageDataUrl: null,
+      textSpans: [],
+      plainText: '',
+      outline: [],
+      annotations: [],
+    };
+  }
   return invoke<PdfRenderedPageDto>('pdf_render_page', { relativePath, page, scale });
 }
 
@@ -9555,6 +9787,14 @@ export async function pdfSearchText(
   query: string,
   caseSensitive = false,
 ): Promise<PdfSearchResultDto> {
+  if (!isTauriRuntime()) {
+    return {
+      path: relativePath,
+      query,
+      totalHits: 0,
+      hits: [],
+    };
+  }
   return invoke<PdfSearchResultDto>('pdf_search_text', { relativePath, query, caseSensitive });
 }
 
@@ -9570,5 +9810,12 @@ export async function pdfAddVisualAnnotation(params: {
   height: number;
   color?: 'yellow' | 'green' | 'blue' | 'pink';
 }): Promise<PdfAddAnnotationResultDto> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      annotationsCount: 0,
+      error: MEDIA_SEMANTIC_NATIVE_ONLY_MSG,
+    };
+  }
   return invoke<PdfAddAnnotationResultDto>('pdf_add_visual_annotation', params);
 }

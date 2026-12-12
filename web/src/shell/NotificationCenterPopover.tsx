@@ -13,6 +13,7 @@ import { Badge, Button } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { NotificationItem, NotificationKind } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 
 function iconForNotification(kind: NotificationKind) {
   switch (kind) {
@@ -38,6 +39,11 @@ export function NotificationCenterPopover({ mobile = false }: { mobile?: boolean
   const loadNotifications = useAppStore((s) => s.loadNotifications);
   const markAllNotificationsRead = useAppStore((s) => s.markAllNotificationsRead);
   const navigate = useAppStore((s) => s.navigate);
+
+  useAndroidBackHandler(open, BACK_PRIORITY.POPOVER, () => {
+    setOpen(false);
+    return true;
+  });
 
   useEffect(() => {
     if (!open) return;

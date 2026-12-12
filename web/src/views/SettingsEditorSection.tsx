@@ -30,10 +30,11 @@ export function SettingsEditorSection({
   const [spellEnabled, setSpellEnabled] = useState(true);
   const [spellLanguages, setSpellLanguages] = useState<string[]>(['en', 'pl', 'de']);
   const [spellDictionary, setSpellDictionary] = useState<string[]>([]);
-  const [spellWholePage, setSpellWholePage] = useState(false);
   const [spellMinWarn, setSpellMinWarn] = useState(false);
   const lastPatchRef = useRef<Partial<AppSettingsSnapshot> | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fontSizeInputRef = useRef<HTMLInputElement | null>(null);
+  const lineSpacingInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!client) return;
@@ -78,6 +79,49 @@ export function SettingsEditorSection({
   const editorFont = settings?.editorFont ?? '';
   const editorFontSize = Math.min(24, Math.max(12, settings?.editorFontSize ?? 15));
   const editorLineSpacing = Math.min(2.2, Math.max(1.2, (settings?.editorLineSpacing ?? 160) / 100));
+  const [fontSizeDraft, setFontSizeDraft] = useState(() => String(editorFontSize));
+  const [lineSpacingDraft, setLineSpacingDraft] = useState(() => editorLineSpacing.toFixed(1));
+
+  useEffect(() => {
+    if (document.activeElement !== fontSizeInputRef.current) {
+      setFontSizeDraft(String(editorFontSize));
+    }
+  }, [editorFontSize]);
+
+  useEffect(() => {
+    if (document.activeElement !== lineSpacingInputRef.current) {
+      setLineSpacingDraft(editorLineSpacing.toFixed(1));
+    }
+  }, [editorLineSpacing]);
+
+  const commitFontSize = () => {
+    const raw = fontSizeDraft.trim();
+    const parsed = raw ? Number(raw) : Number.NaN;
+    if (!Number.isFinite(parsed)) {
+      setFontSizeDraft(String(editorFontSize));
+      return;
+    }
+    const clamped = Math.min(24, Math.max(12, Math.round(parsed)));
+    setFontSizeDraft(String(clamped));
+    if (clamped !== editorFontSize) {
+      void savePatch({ editorFontSize: clamped });
+    }
+  };
+
+  const commitLineSpacing = () => {
+    const raw = lineSpacingDraft.trim();
+    const parsed = raw ? Number(raw) : Number.NaN;
+    if (!Number.isFinite(parsed)) {
+      setLineSpacingDraft(editorLineSpacing.toFixed(1));
+      return;
+    }
+    const clampedPct = Math.min(220, Math.max(120, Math.round(parsed * 100)));
+    setLineSpacingDraft((clampedPct / 100).toFixed(1));
+    if (clampedPct !== Math.round(editorLineSpacing * 100)) {
+      void savePatch({ editorLineSpacing: clampedPct });
+    }
+  };
+
   const rawWidth = settings?.editorWidth ?? 'normal';
   const editorWidth: EditorWidthKind =
     rawWidth === 'narrow' || rawWidth === 'wide' || rawWidth === 'full' ? rawWidth : 'normal';
@@ -98,6 +142,7 @@ export function SettingsEditorSection({
       return;
     }
     setSpellMinWarn(false);
+    const prev = spellLanguages;
     const next = active
       ? spellLanguages.filter((l) => l !== code)
       : [...spellLanguages, code];
@@ -109,11 +154,13 @@ export function SettingsEditorSection({
       setSaveStatus('saved');
       timerRef.current = setTimeout(() => setSaveStatus('idle'), 2000);
     } catch {
+      setSpellLanguages(prev);
       setSaveStatus('error');
     }
   };
 
   const handleToggleSpellEnabled = async (next: boolean) => {
+    const prev = spellEnabled;
     setSpellEnabled(next);
     if (!client) return;
     setSaveStatus('saving');
@@ -123,6 +170,7 @@ export function SettingsEditorSection({
       setSaveStatus('saved');
       timerRef.current = setTimeout(() => setSaveStatus('idle'), 2000);
     } catch {
+      setSpellEnabled(prev);
       setSaveStatus('error');
     }
   };
@@ -235,9 +283,14 @@ export function SettingsEditorSection({
                   disabled={editorFontSize <= 12}
                   aria-label={t('lookScaleSmaller')}
                   icon={<Minus size={14} />}
-                  onClick={() => void savePatch({ editorFontSize: Math.max(12, editorFontSize - 1) })}
+                  onClick={() => {
+                    const next = Math.max(12, editorFontSize - 1);
+                    setFontSizeDraft(String(next));
+                    void savePatch({ editorFontSize: next });
+                  }}
                 />
                 <input
+                  ref={fontSizeInputRef}
                   type="number"
                   className="b-field settings-stepper__input sp-field--short"
                   min={12}
@@ -245,11 +298,20 @@ export function SettingsEditorSection({
                   step={1}
                   aria-label={t('editorSetFontSize')}
                   data-testid="settings-editor-editorFontSize"
-                  value={editorFontSize}
+                  value={fontSizeDraft}
                   onChange={(e) => {
-                    const n = Number(e.target.value);
-                    if (Number.isFinite(n)) {
-                      void savePatch({ editorFontSize: Math.min(24, Math.max(12, Math.round(n))) });
+                    const raw = e.target.value;
+                    setFontSizeDraft(raw);
+                    const n = raw.trim() ? Number(raw) : Number.NaN;
+                    if (Number.isInteger(n) && n >= 12 && n <= 24) {
+                      void savePatch({ editorFontSize: n });
+                    }
+                  }}
+                  onBlur={commitFontSize}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitFontSize();
                     }
                   }}
                 />
@@ -261,7 +323,11 @@ export function SettingsEditorSection({
                   disabled={editorFontSize >= 24}
                   aria-label={t('lookScaleLarger')}
                   icon={<Plus size={14} />}
-                  onClick={() => void savePatch({ editorFontSize: Math.min(24, editorFontSize + 1) })}
+                  onClick={() => {
+                    const next = Math.min(24, editorFontSize + 1);
+                    setFontSizeDraft(String(next));
+                    void savePatch({ editorFontSize: next });
+                  }}
                 />
               </div>
             </div>
@@ -282,13 +348,14 @@ export function SettingsEditorSection({
                   disabled={editorLineSpacing <= 1.2}
                   aria-label={t('lookScaleSmaller')}
                   icon={<Minus size={14} />}
-                  onClick={() =>
-                    void savePatch({
-                      editorLineSpacing: Math.max(120, Math.round((editorLineSpacing - 0.1) * 100)),
-                    })
-                  }
+                  onClick={() => {
+                    const nextPct = Math.max(120, Math.round((editorLineSpacing - 0.1) * 100));
+                    setLineSpacingDraft((nextPct / 100).toFixed(1));
+                    void savePatch({ editorLineSpacing: nextPct });
+                  }}
                 />
                 <input
+                  ref={lineSpacingInputRef}
                   type="number"
                   className="b-field settings-stepper__input sp-field--short"
                   min={1.2}
@@ -297,13 +364,13 @@ export function SettingsEditorSection({
                   inputMode="decimal"
                   aria-label={t('editorSetLineSpacing')}
                   data-testid="settings-editor-editorLineSpacing"
-                  value={editorLineSpacing.toFixed(1)}
-                  onChange={(e) => {
-                    const n = Number(e.target.value);
-                    if (Number.isFinite(n)) {
-                      void savePatch({
-                        editorLineSpacing: Math.min(220, Math.max(120, Math.round(n * 100))),
-                      });
+                  value={lineSpacingDraft}
+                  onChange={(e) => setLineSpacingDraft(e.target.value)}
+                  onBlur={commitLineSpacing}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitLineSpacing();
                     }
                   }}
                 />
@@ -314,11 +381,11 @@ export function SettingsEditorSection({
                   disabled={editorLineSpacing >= 2.2}
                   aria-label={t('lookScaleLarger')}
                   icon={<Plus size={14} />}
-                  onClick={() =>
-                    void savePatch({
-                      editorLineSpacing: Math.min(220, Math.round((editorLineSpacing + 0.1) * 100)),
-                    })
-                  }
+                  onClick={() => {
+                    const nextPct = Math.min(220, Math.round((editorLineSpacing + 0.1) * 100));
+                    setLineSpacingDraft((nextPct / 100).toFixed(1));
+                    void savePatch({ editorLineSpacing: nextPct });
+                  }}
                 />
               </div>
             </div>
@@ -460,15 +527,6 @@ export function SettingsEditorSection({
                 </div>
               </div>
             </div>
-
-            <div className="sheet-divider" />
-            <SettingsSwitchRow
-              title={t('editorSetSpellWholePage')}
-              description={t('editorSetSpellWholePageDesc')}
-              checked={spellWholePage}
-              testId="settings-editor-spellWholePage"
-              onChange={(next) => setSpellWholePage(next)}
-            />
 
             <div className="sheet-divider" />
             <div className="sp-subgroup">

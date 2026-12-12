@@ -76,6 +76,7 @@ import {
   ioAnalyzeCsvFile,
   ioRunExport,
   ioRunImport,
+  isAndroidPlayBuild,
   isDesktopTauri,
   isTauriRuntime,
   isWasmRuntime,
@@ -401,7 +402,19 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const [deletingVault, setDeletingVault] = useState(false);
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
   const settingsRootRef = useRef<HTMLDivElement | null>(null);
+  const contentPaneRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  const reportSettingsError = useCallback(
+    (err: unknown, prefix = 'settings-action-err') => {
+      pushToast({
+        id: `${prefix}-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
+    },
+    [pushToast],
+  );
 
   useEffect(() => {
     applyBorderlessSheetPreference(borderlessSheet);
@@ -454,6 +467,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
 
   // Native AI provider configuration state (Tauri runtime only)
   const [aiProvider, setAiProvider] = useState<AiProviderKind>('none');
+  const [aiConfigLoaded, setAiConfigLoaded] = useState(false);
   const [aiModel, setAiModel] = useState('');
   const [aiBaseUrl, setAiBaseUrl] = useState('');
   const [aiApiKey, setAiApiKey] = useState('');
@@ -477,8 +491,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const [schedKind, setSchedKind] = useState<ScheduleCadenceKind>('daily');
   const [schedTime, setSchedTime] = useState('09:00');
   const [schedWeekday, setSchedWeekday] = useState(1);
-  const [schedDayOfMonth, setSchedDayOfMonth] = useState(1);
-  const [schedIntervalMinutes, setSchedIntervalMinutes] = useState(60);
+  const [schedDayOfMonthDraft, setSchedDayOfMonthDraft] = useState('1');
+  const [schedIntervalDraft, setSchedIntervalDraft] = useState('60');
   const [schedTargetMode, setSchedTargetMode] = useState<AutomationTargetMode>('journal');
   const [schedTargetPageTitle, setSchedTargetPageTitle] = useState('');
   const [schedEnabled, setSchedEnabled] = useState(true);
@@ -501,7 +515,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const [whPrompt, setWhPrompt] = useState('');
   const [whTargetMode, setWhTargetMode] = useState<AutomationTargetMode>('journal');
   const [whTargetPageTitle, setWhTargetPageTitle] = useState('');
-  const [whMinIntervalSec, setWhMinIntervalSec] = useState(60);
+  const [whMinIntervalDraft, setWhMinIntervalDraft] = useState('60');
   const [creatingWebhook, setCreatingWebhook] = useState(false);
   const [rotatingWebhookId, setRotatingWebhookId] = useState<string | null>(null);
   const [revealedWebhookUrl, setRevealedWebhookUrl] = useState<{
@@ -572,6 +586,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     exactAlarms: true,
     fullScreenIntent: true,
   });
+  const [androidPlayBuild, setAndroidPlayBuild] = useState(false);
   const [requestingPermission, setRequestingPermission] = useState<AndroidPermissionKind | null>(
     null,
   );
@@ -585,12 +600,19 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   useEffect(() => {
     if (!isAndroid) return;
     let active = true;
+    void isAndroidPlayBuild()
+      .then((play) => {
+        if (active) setAndroidPlayBuild(play);
+      })
+      .catch(() => {});
     const refresh = () => {
-      void getAndroidPermissions().then((next) => {
-        if (active) {
-          setAndroidPermissions(next);
-        }
-      });
+      void getAndroidPermissions()
+        .then((next) => {
+          if (active) {
+            setAndroidPermissions(next);
+          }
+        })
+        .catch(() => {});
     };
     refresh();
     const onVisibilityChange = () => {
@@ -734,36 +756,43 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     if (!nativeTauri || (section !== 'ai' && section !== 'automation')) return;
     let active = true;
     if (section === 'ai') {
-      void getAiConfig().then((cfg) => {
-        if (!active) return;
-        setAiProvider(cfg.provider);
-        setAiModel(cfg.model);
-        setAiBaseUrl(cfg.baseUrl);
-        setAiHasApiKey(cfg.hasApiKey);
-        setAiApiKey('');
-        setAiClearApiKey(false);
-        setAiSystemPrompt(cfg.systemPrompt);
-        setAiLocalModelId(cfg.localModelId ?? '');
-        setAiLocalContextTokens(cfg.localContextTokens ?? 8192);
-        setAiLocalRuntimePath(cfg.localRuntimePath ?? '');
-        setAiTestResult(null);
-        setAiConfigStore(cfg);
-      });
+      void getAiConfig()
+        .then((cfg) => {
+          if (!active) return;
+          setAiProvider(cfg.provider);
+          setAiConfigLoaded(true);
+          setAiModel(cfg.model);
+          setAiBaseUrl(cfg.baseUrl);
+          setAiHasApiKey(cfg.hasApiKey);
+          setAiApiKey('');
+          setAiClearApiKey(false);
+          setAiSystemPrompt(cfg.systemPrompt);
+          setAiLocalModelId(cfg.localModelId ?? '');
+          setAiLocalContextTokens(cfg.localContextTokens ?? 8192);
+          setAiLocalRuntimePath(cfg.localRuntimePath ?? '');
+          setAiTestResult(null);
+          setAiConfigStore(cfg);
+        })
+        .catch(() => {});
     }
-    void scheduleList().then((list) => {
-      if (!active) return;
-      setSchedules(list.rules);
-      setSchedulesDueCount(list.dueCount);
-      setScheduledListStore(list);
-    });
-    void webhookList().then((wh) => {
-      if (!active) return;
-      setWebhookHooks(wh.hooks);
-      setWebhookListenerRunning(wh.listenerRunning);
-      setWebhookListenPort(String(wh.listenPort));
-      setWebhookBaseUrl(wh.baseUrl);
-      setWebhookStateStore(wh);
-    });
+    void scheduleList()
+      .then((list) => {
+        if (!active) return;
+        setSchedules(list.rules);
+        setSchedulesDueCount(list.dueCount);
+        setScheduledListStore(list);
+      })
+      .catch(() => {});
+    void webhookList()
+      .then((wh) => {
+        if (!active) return;
+        setWebhookHooks(wh.hooks);
+        setWebhookListenerRunning(wh.listenerRunning);
+        setWebhookListenPort(String(wh.listenPort));
+        setWebhookBaseUrl(wh.baseUrl);
+        setWebhookStateStore(wh);
+      })
+      .catch(() => {});
     return () => {
       active = false;
     };
@@ -787,6 +816,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
 
   const handleAiProviderChange = (next: AiProviderKind) => {
     setAiProvider(next);
+    setAiConfigLoaded(true);
     setAiTestResult(null);
   };
 
@@ -797,6 +827,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     try {
       const result = await testAiConnection(buildAiDraftPayload());
       setAiTestResult(result);
+    } catch (err) {
+      reportSettingsError(err, 'ai-test-err');
     } finally {
       setTestingAi(false);
     }
@@ -865,6 +897,24 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     return wh;
   }, [setWebhookStateStore]);
 
+  const clampScheduleDayOfMonth = (raw: string): number => {
+    const parsed = Number.parseInt(raw.trim(), 10);
+    if (!Number.isFinite(parsed)) return 1;
+    return Math.min(31, Math.max(1, parsed));
+  };
+
+  const clampScheduleIntervalMinutes = (raw: string): number => {
+    const parsed = Number.parseInt(raw.trim(), 10);
+    if (!Number.isFinite(parsed)) return 15;
+    return Math.min(44640, Math.max(15, parsed));
+  };
+
+  const clampWebhookMinInterval = (raw: string): number => {
+    const parsed = Number.parseInt(raw.trim(), 10);
+    if (!Number.isFinite(parsed)) return 60;
+    return Math.max(60, parsed);
+  };
+
   const resetScheduleForm = () => {
     setEditingScheduleId(null);
     setSchedName('');
@@ -872,8 +922,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     setSchedKind('daily');
     setSchedTime('09:00');
     setSchedWeekday(1);
-    setSchedDayOfMonth(1);
-    setSchedIntervalMinutes(60);
+    setSchedDayOfMonthDraft('1');
+    setSchedIntervalDraft('60');
     setSchedTargetMode('journal');
     setSchedTargetPageTitle('');
     setSchedEnabled(true);
@@ -887,8 +937,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     setSchedKind('daily');
     setSchedTime('09:00');
     setSchedWeekday(1);
-    setSchedDayOfMonth(1);
-    setSchedIntervalMinutes(60);
+    setSchedDayOfMonthDraft('1');
+    setSchedIntervalDraft('60');
     setSchedTargetMode('journal');
     setSchedTargetPageTitle('');
     setSchedEnabled(true);
@@ -904,8 +954,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       `${String(rule.hour).padStart(2, '0')}:${String(rule.minute).padStart(2, '0')}`,
     );
     setSchedWeekday(rule.weekday);
-    setSchedDayOfMonth(rule.dayOfMonth);
-    setSchedIntervalMinutes(rule.intervalMinutes);
+    setSchedDayOfMonthDraft(String(rule.dayOfMonth));
+    setSchedIntervalDraft(String(rule.intervalMinutes));
     setSchedTargetMode(rule.targetMode);
     setSchedTargetPageTitle(rule.targetPageTitle);
     setSchedEnabled(rule.enabled);
@@ -917,6 +967,10 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     const [rawH, rawM] = schedTime.split(':');
     const hour = Math.min(23, Math.max(0, Number.parseInt(rawH ?? '9', 10) || 0));
     const minute = Math.min(59, Math.max(0, Number.parseInt(rawM ?? '0', 10) || 0));
+    const effectiveDayOfMonth = clampScheduleDayOfMonth(schedDayOfMonthDraft);
+    const effectiveInterval = clampScheduleIntervalMinutes(schedIntervalDraft);
+    setSchedDayOfMonthDraft(String(effectiveDayOfMonth));
+    setSchedIntervalDraft(String(effectiveInterval));
     setSavingSchedule(true);
     try {
       await scheduleSave({
@@ -928,8 +982,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
         hour,
         minute,
         weekday: schedWeekday,
-        dayOfMonth: schedDayOfMonth,
-        intervalMinutes: schedIntervalMinutes,
+        dayOfMonth: effectiveDayOfMonth,
+        intervalMinutes: effectiveInterval,
         targetMode: schedTargetMode,
         targetPageTitle: schedTargetPageTitle.trim(),
       });
@@ -1014,6 +1068,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
         message: res.message,
         tone: res.ok ? 'success' : 'danger',
       });
+    } catch (err) {
+      reportSettingsError(err, 'schedule-run-err');
     } finally {
       setRunningScheduleId(null);
     }
@@ -1035,6 +1091,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
             : t('settingsSchedulesNoneDueToast'),
         tone: res.dueIds.length > 0 ? 'warning' : 'neutral',
       });
+    } catch (err) {
+      reportSettingsError(err, 'schedule-due-err');
     } finally {
       setCheckingDueSchedules(false);
     }
@@ -1072,6 +1130,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
 
   const handleCreateWebhook = async () => {
     if (creatingWebhook) return;
+    const effectiveMinInterval = clampWebhookMinInterval(whMinIntervalDraft);
+    setWhMinIntervalDraft(String(effectiveMinInterval));
     setCreatingWebhook(true);
     try {
       const saved = await webhookSave({
@@ -1080,7 +1140,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
         prompt: whPrompt.trim(),
         targetMode: whTargetMode,
         targetPageTitle: whTargetPageTitle.trim(),
-        minIntervalSeconds: Math.max(60, whMinIntervalSec),
+        minIntervalSeconds: effectiveMinInterval,
       });
       if (saved.endpointUrl) {
         setRevealedWebhookUrl({ name: saved.rule.name, endpointUrl: saved.endpointUrl });
@@ -1089,7 +1149,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       setWhPrompt('');
       setWhTargetMode('journal');
       setWhTargetPageTitle('');
-      setWhMinIntervalSec(60);
+      setWhMinIntervalDraft('60');
       await refreshWebhooksList();
       pushToast({
         id: `wh-created-${Date.now()}`,
@@ -1273,13 +1333,15 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     try {
       const result = await testSyncConnection(buildSyncDraftPayload());
       setSyncTestResult(result);
+    } catch (err) {
+      reportSettingsError(err, 'sync-test-err');
     } finally {
       setTestingSync(false);
     }
   };
 
-  const handleSaveSyncConfig = async () => {
-    if (savingSync) return;
+  const handleSaveSyncConfig = async (): Promise<boolean> => {
+    if (savingSync) return false;
     setSavingSync(true);
     try {
       const saved = await saveSyncConfig(buildSyncDraftPayload());
@@ -1315,12 +1377,14 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
         message: t('settingsSyncSavedToast', { provider: providerLabel }),
         tone: 'success',
       });
+      return true;
     } catch (err) {
       pushToast({
         id: `sync-config-error-${Date.now()}`,
         message: normalizeRpcError(err).message,
         tone: 'danger',
       });
+      return false;
     } finally {
       setSavingSync(false);
     }
@@ -1476,6 +1540,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       if (res.ok && res.folderId && stFolderId.trim().length === 0) {
         setStFolderId(res.folderId);
       }
+    } catch (err) {
+      reportSettingsError(err, 'syncthing-status-err');
     } finally {
       setCheckingSyncthing(false);
     }
@@ -1506,9 +1572,15 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   };
 
   const handleToggleCloseToTray = async () => {
-    const next = !closeToTray;
+    const prev = closeToTray;
+    const next = !prev;
     setCloseToTrayState(next);
-    await setCloseToTray(next);
+    try {
+      await setCloseToTray(next);
+    } catch (err) {
+      setCloseToTrayState(prev);
+      reportSettingsError(err, 'close-to-tray-err');
+    }
   };
 
   const handleRequestAndroidPermission = async (kind: AndroidPermissionKind) => {
@@ -1520,6 +1592,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       } else {
         await refreshAndroidPermissions();
       }
+    } catch (err) {
+      reportSettingsError(err, 'android-perm-err');
     } finally {
       setRequestingPermission(null);
     }
@@ -1613,12 +1687,32 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const [copiedPublishUrl, setCopiedPublishUrl] = useState<boolean>(false);
   const [publishError, setPublishError] = useState<string | null>(null);
 
+  const prevVaultPathRef = useRef<string>(vaultPath);
   useEffect(() => {
-    if (!exportPageId && (activePageId || allPages[0]?.id)) {
-      setExportPageId(activePageId ?? allPages[0]?.id ?? '');
+    if (prevVaultPathRef.current !== vaultPath) {
+      prevVaultPathRef.current = vaultPath;
+      const fallbackPageId = activePageId ?? allPages[0]?.id ?? '';
+      setExportPageId(fallbackPageId);
+      setPublishPageId(fallbackPageId);
+      setPublishSiteTitle(vaultName || 'Brulion');
+      setExportResult(null);
+      setExportError(null);
+      setPublishPreviewResult(null);
+      setPublishFolderResult(null);
+      setPublishRemoteResult(null);
+      setPublishError(null);
     }
-    if (!publishPageId && (activePageId || allPages[0]?.id)) {
-      setPublishPageId(activePageId ?? allPages[0]?.id ?? '');
+  }, [vaultPath, vaultName, activePageId, allPages]);
+
+  useEffect(() => {
+    const fallbackPageId = activePageId ?? allPages[0]?.id ?? '';
+    const hasExportPage = exportPageId && allPages.some((p) => p.id === exportPageId);
+    if ((!exportPageId || (allPages.length > 0 && !hasExportPage)) && fallbackPageId) {
+      setExportPageId(fallbackPageId);
+    }
+    const hasPublishPage = publishPageId && allPages.some((p) => p.id === publishPageId);
+    if ((!publishPageId || (allPages.length > 0 && !hasPublishPage)) && fallbackPageId) {
+      setPublishPageId(fallbackPageId);
     }
   }, [activePageId, allPages, exportPageId, publishPageId]);
 
@@ -1955,20 +2049,24 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const handlePreviewImport = async () => executeImport(true);
 
   const handleBrowseExportFolder = async () => {
-    const picked = await pickVaultDirectory({
-      defaultPath: exportDestPath.trim() || vaultPath || undefined,
-      title: t('settingsIoExportDestLabel'),
-    });
-    if (picked) {
-      setExportDestPath(picked);
-      setExportError(null);
+    try {
+      const picked = await pickVaultDirectory({
+        defaultPath: exportDestPath.trim() || vaultPath || undefined,
+        title: t('settingsIoExportDestLabel'),
+      });
+      if (picked) {
+        setExportDestPath(picked);
+        setExportError(null);
+      }
+    } catch (err) {
+      reportSettingsError(err, 'io-export-browse-err');
     }
   };
 
   const handleRunExport = async () => {
     if (runningExport) return;
     const destinationPath = exportDestPath.trim();
-    if (!destinationPath) {
+    if (desktopNative && !destinationPath) {
       setExportError(t('settingsIoPathRequired'));
       return;
     }
@@ -2024,13 +2122,17 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   };
 
   const handleBrowsePublishFolder = async () => {
-    const picked = await pickVaultDirectory({
-      defaultPath: publishDestDir.trim() || vaultPath || undefined,
-      title: t('settingsIoPublishDestLabel'),
-    });
-    if (picked) {
-      setPublishDestDir(picked);
-      setPublishError(null);
+    try {
+      const picked = await pickVaultDirectory({
+        defaultPath: publishDestDir.trim() || vaultPath || undefined,
+        title: t('settingsIoPublishDestLabel'),
+      });
+      if (picked) {
+        setPublishDestDir(picked);
+        setPublishError(null);
+      }
+    } catch (err) {
+      reportSettingsError(err, 'io-publish-browse-err');
     }
   };
 
@@ -2082,7 +2184,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
             : undefined,
       });
       if (!result.ok) {
-        const msg = result.error || 'Publish failed';
+        const msg = result.error || t('settingsIoPublishFailed');
         setPublishError(msg);
         pushToast({
           id: `io-publish-err-${Date.now()}`,
@@ -2113,15 +2215,19 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
 
   const handlePublishSite = async () => {
     if (publishingSite) return;
-    if (publishTargetKind !== 'local' && selectedPublishTargetId) {
-      const target = publishTargets.find((item) => item.id === selectedPublishTargetId);
-      if (target) {
-        await handlePublishSavedTarget(target);
+    if (publishTargetKind !== 'local') {
+      const target = selectedPublishTargetId
+        ? publishTargets.find((item) => item.id === selectedPublishTargetId)
+        : undefined;
+      if (!target) {
+        setPublishError(t('settingsIoPublishTargetRequired'));
         return;
       }
+      await handlePublishSavedTarget(target);
+      return;
     }
     const destinationDir = publishDestDir.trim();
-    if (!destinationDir) {
+    if (desktopNative && !destinationDir) {
       setPublishError(t('settingsIoPathRequired'));
       return;
     }
@@ -2171,6 +2277,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     setCreatingBackup(true);
     try {
       await createBackup();
+    } catch (err) {
+      reportSettingsError(err, 'backup-create-err');
     } finally {
       setCreatingBackup(false);
     }
@@ -2191,10 +2299,13 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     }
   })();
 
-  const effectiveAiProvider: AiProviderKind =
-    aiProvider !== 'none' ? aiProvider : aiConfigStore.provider;
+  const effectiveAiProvider: AiProviderKind = aiConfigLoaded
+    ? aiProvider
+    : aiConfigStore.provider;
   const aiStatusPill = (() => {
     switch (effectiveAiProvider) {
+      case 'local':
+        return t('settingsAiProviderLocal');
       case 'anthropic':
         return 'Claude';
       case 'openai':
@@ -2249,12 +2360,20 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const pinActive = Boolean(lockStatus.pinConfigured);
   const canLockNow = Boolean(lockStatus.pinConfigured || lockStatus.encryptedVault);
   const enabledExtensionsCount = extensions.filter((ext) => ext.enabled).length;
-  const androidGrantedCount = [
-    androidPermissions.allFiles,
-    androidPermissions.notifications,
-    androidPermissions.exactAlarms,
-    androidPermissions.fullScreenIntent,
-  ].filter(Boolean).length;
+  const androidRelevantPermissions = androidPlayBuild
+    ? [
+        androidPermissions.notifications,
+        androidPermissions.exactAlarms,
+        androidPermissions.fullScreenIntent,
+      ]
+    : [
+        androidPermissions.allFiles,
+        androidPermissions.notifications,
+        androidPermissions.exactAlarms,
+        androidPermissions.fullScreenIntent,
+      ];
+  const androidGrantedCount = androidRelevantPermissions.filter(Boolean).length;
+  const androidPermTotal = androidRelevantPermissions.length;
   // The Android section is about the Android app (permissions, widgets, background services):
   // a narrow browser window is not an Android device.
   const showAndroidSection = isAndroid;
@@ -2410,8 +2529,10 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                 id: 'android' as const,
                 label: t('settingsSectionAndroid'),
                 icon: <Smartphone size={navIconSize} strokeWidth={1.8} />,
-                statusPill: `${androidGrantedCount}/4`,
-                statusTone: (androidGrantedCount === 4 ? 'success' : 'warning') as SettingsStatusTone,
+                statusPill: `${androidGrantedCount}/${androidPermTotal}`,
+                statusTone: (androidGrantedCount === androidPermTotal
+                  ? 'success'
+                  : 'warning') as SettingsStatusTone,
               },
             ]
           : []),
@@ -3142,6 +3263,16 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       ? visibleSectionIds[0]!
       : section;
 
+  useEffect(() => {
+    if (contentPaneRef.current) {
+      contentPaneRef.current.scrollTop = 0;
+    }
+    const sheet = settingsRootRef.current?.closest('.shell-sheet');
+    if (sheet) {
+      sheet.scrollTop = 0;
+    }
+  }, [effectiveSection]);
+
   const isSearching = queryTokens.length > 0;
   const activeSectionMatches = matchingSettingEntries.filter(
     (entry) => entry.section === effectiveSection,
@@ -3345,6 +3476,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
 
       {showContentPane ? (
         <div
+          ref={contentPaneRef}
           className="settings-content-pane"
           data-testid="settings-content-pane"
           onTouchStart={handleContentTouchStart}
@@ -3403,7 +3535,11 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                   <SegmentedControl<OutlineStyle>
                     ariaLabel={t('settingsOutlineStyle')}
                     value={outlineStyle}
-                    onChange={(value) => void setAppearance({ outlineStyle: value })}
+                    onChange={(value) =>
+                      void setAppearance({ outlineStyle: value }).catch((err) =>
+                        reportSettingsError(err, 'appearance-err'),
+                      )
+                    }
                     options={[
                       { value: 'dots', label: t('settingsOutlineDots') },
                       { value: 'lines', label: t('settingsOutlineLines') },
@@ -3432,7 +3568,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                     aria-pressed={borderlessSheet}
                     onClick={handleToggleBorderlessSheet}
                   >
-                    {borderlessSheet ? 'ON' : 'OFF'}
+                    {borderlessSheet ? t('settingsToggleOn') : t('settingsToggleOff')}
                   </Button>
                 </div>
               </>
@@ -3452,9 +3588,13 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                     variant={reduceMotion ? 'primary' : 'secondary'}
                     size="sm"
                     aria-pressed={reduceMotion}
-                    onClick={() => void setAppearance({ reduceMotion: !reduceMotion })}
+                    onClick={() =>
+                      void setAppearance({ reduceMotion: !reduceMotion }).catch((err) =>
+                        reportSettingsError(err, 'appearance-err'),
+                      )
+                    }
                   >
-                    {reduceMotion ? 'ON' : 'OFF'}
+                    {reduceMotion ? t('settingsToggleOn') : t('settingsToggleOff')}
                   </Button>
                 </div>
               </>
@@ -3472,9 +3612,13 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                   variant={newLook ? 'primary' : 'secondary'}
                   size="sm"
                   aria-pressed={newLook}
-                  onClick={() => void setAppearance({ newLook: !newLook })}
+                  onClick={() =>
+                    void setAppearance({ newLook: !newLook }).catch((err) =>
+                      reportSettingsError(err, 'appearance-err'),
+                    )
+                  }
                 >
-                  {newLook ? 'ON' : 'OFF'}
+                  {newLook ? t('settingsToggleOn') : t('settingsToggleOff')}
                 </Button>
               </div>
             ) : null}
@@ -3520,7 +3664,11 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                 type="button"
                 className={`sheet-row sheet-row--interactive ${language === lang.code ? 'sheet-row--active' : ''}`.trim()}
                 aria-pressed={language === lang.code}
-                onClick={() => void updateSettings({ language: lang.code })}
+                onClick={() =>
+                  void updateSettings({ language: lang.code }).catch((err) =>
+                    reportSettingsError(err, 'language-err'),
+                  )
+                }
               >
                 <span>{lang.nativeLabel}</span>
                 <span className="voice-meta settings-code-meta">
@@ -3605,7 +3753,9 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                       cancelling={cancellingSync}
                       onCancel={() => {
                         setCancellingSync(true);
-                        void cancelSync().finally(() => setCancellingSync(false));
+                        void cancelSync()
+                          .catch((err) => reportSettingsError(err, 'sync-cancel-err'))
+                          .finally(() => setCancellingSync(false));
                       }}
                     />
                   ) : null}
@@ -3783,7 +3933,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                             setSyncTestResult(null);
                           }}
                         >
-                          {syncE2eEnabled ? 'ON' : 'OFF'}
+                          {syncE2eEnabled ? t('settingsToggleOn') : t('settingsToggleOff')}
                         </Button>
                       </div>
 
@@ -3900,12 +4050,14 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                           testId="sync-keychain-badge"
                           showDescription
                           onMigrate={async () => {
-                            await handleSaveSyncConfig();
-                            pushToast({
-                              id: `keychain-mig-${Date.now()}`,
-                              message: t('settingsSyncKeychainMigratedToast'),
-                              tone: 'success',
-                            });
+                            const ok = await handleSaveSyncConfig();
+                            if (ok) {
+                              pushToast({
+                                id: `keychain-mig-${Date.now()}`,
+                                message: t('settingsSyncKeychainMigratedToast'),
+                                tone: 'success',
+                              });
+                            }
                           }}
                         />
                       </div>
@@ -4002,7 +4154,11 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
 
                   <SyncHistoryList
                     runs={syncHistory}
-                    onClear={() => clearSyncHistory()}
+                    onClear={() => {
+                      void Promise.resolve(clearSyncHistory()).catch((err) =>
+                        reportSettingsError(err, 'sync-history-clear-err'),
+                      );
+                    }}
                     onOpenConflicts={() => setConflictModalOpen(true)}
                     onOpenGuard={() => setSyncDeletionGuardOpen(true)}
                   />
@@ -4921,10 +5077,12 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                               max={44640}
                               className="b-field"
                               data-testid="schedule-interval-input"
-                              value={schedIntervalMinutes}
-                              onChange={(e) =>
-                                setSchedIntervalMinutes(Number.parseInt(e.target.value, 10) || 15)
-                              }
+                              value={schedIntervalDraft}
+                              onChange={(e) => setSchedIntervalDraft(e.target.value)}
+                              onBlur={() => {
+                                const clamped = clampScheduleIntervalMinutes(schedIntervalDraft);
+                                setSchedIntervalDraft(String(clamped));
+                              }}
                             />
                           </label>
                         ) : (
@@ -4981,10 +5139,12 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                             max={31}
                             className="b-field"
                             data-testid="schedule-monthday-input"
-                            value={schedDayOfMonth}
-                            onChange={(e) =>
-                              setSchedDayOfMonth(Number.parseInt(e.target.value, 10) || 1)
-                            }
+                            value={schedDayOfMonthDraft}
+                            onChange={(e) => setSchedDayOfMonthDraft(e.target.value)}
+                            onBlur={() => {
+                              const clamped = clampScheduleDayOfMonth(schedDayOfMonthDraft);
+                              setSchedDayOfMonthDraft(String(clamped));
+                            }}
                           />
                         </label>
                       ) : null}
@@ -5465,10 +5625,12 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                           min={60}
                           className="b-field"
                           data-testid="webhook-interval-input"
-                          value={whMinIntervalSec}
-                          onChange={(e) =>
-                            setWhMinIntervalSec(Number.parseInt(e.target.value, 10) || 60)
-                          }
+                          value={whMinIntervalDraft}
+                          onChange={(e) => setWhMinIntervalDraft(e.target.value)}
+                          onBlur={() => {
+                            const clamped = clampWebhookMinInterval(whMinIntervalDraft);
+                            setWhMinIntervalDraft(String(clamped));
+                          }}
                         />
                       </label>
                     </div>
@@ -6365,7 +6527,9 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                           setPublishPreviewResult(null);
                         }}
                       >
-                        {publishIncludeAttachments ? 'ON' : 'OFF'}
+                        {publishIncludeAttachments
+                          ? t('settingsToggleOn')
+                          : t('settingsToggleOff')}
                       </Button>
                     </div>
 
@@ -6398,7 +6562,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                             setPublishError(null);
                           }}
                         >
-                          {publishProtect ? 'ON' : 'OFF'}
+                          {publishProtect ? t('settingsToggleOn') : t('settingsToggleOff')}
                         </Button>
                       </div>
 
@@ -6482,7 +6646,10 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                       size="sm"
                       icon={<Globe size={14} />}
                       loading={publishingSite}
-                      disabled={previewingPublish}
+                      disabled={
+                        previewingPublish ||
+                        (publishTargetKind !== 'local' && !selectedPublishTargetId)
+                      }
                       data-testid="io-publish-run-btn"
                       onClick={() => void handlePublishSite()}
                     >
@@ -6545,9 +6712,9 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                     >
                       <div className="io-result-banner__summary">
                         <Chip kind="done">
-                          {t('settingsIoPublishResultSummary', {
+                          {t('settingsIoPublishRemoteResultSummary', {
                             files: publishRemoteResult.filesWritten,
-                            size: `${publishRemoteResult.uploaded + publishRemoteResult.updated}`,
+                            uploaded: publishRemoteResult.uploaded + publishRemoteResult.updated,
                           })}
                         </Chip>
                         {publishRemoteResult.protected ? (
@@ -6580,7 +6747,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                                 .then(() => {
                                   setCopiedPublishUrl(true);
                                   window.setTimeout(() => setCopiedPublishUrl(false), 1800);
-                                });
+                                })
+                                .catch(() => {});
                             }}
                           >
                             {copiedPublishUrl ? t('settingsIoOauthCopied') : t('settingsIoOauthCopyBtn')}
@@ -6710,7 +6878,11 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                 size="sm"
                 data-testid="settings-vault-docs-btn"
                 icon={isDocsVault ? <ArrowLeft size={14} /> : <BookOpen size={14} />}
-                onClick={() => void (isDocsVault ? toggleDocsVault() : openDocsVault())}
+                onClick={() =>
+                  void (isDocsVault ? toggleDocsVault() : openDocsVault()).catch((err) =>
+                    reportSettingsError(err, 'docs-vault-err'),
+                  )
+                }
               >
                 {isDocsVault ? t('vaultSwitcherDocsBackBtn') : t('settingsAboutDocsBtn')}
               </Button>
@@ -6737,7 +6909,9 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                 icon={<Lock size={14} />}
                 disabled={!canLockNow}
                 title={canLockNow ? undefined : t('lockNowNeedsPinHint')}
-                onClick={() => void lockVault()}
+                onClick={() =>
+                  void lockVault().catch((err) => reportSettingsError(err, 'lock-vault-err'))
+                }
               >
                 {t('lockNowButton')}
               </Button>
@@ -6757,49 +6931,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                     aria-pressed={closeToTray}
                     onClick={() => void handleToggleCloseToTray()}
                   >
-                    {closeToTray ? 'ON' : 'OFF'}
+                    {closeToTray ? t('settingsToggleOn') : t('settingsToggleOff')}
                   </Button>
-                  {syncRecoveryKey ? (
-                    <div
-                      className="settings-sync-recovery"
-                      data-testid="sync-recovery-key-callout"
-                      role="status"
-                    >
-                      <div className="settings-field-title settings-sync-recovery__header">
-                        <KeyRound size={15} />
-                        <span>{t('settingsSyncRecoveryKeyTitle')}</span>
-                      </div>
-                      <div className="settings-field-desc">{t('settingsSyncRecoveryKeyDesc')}</div>
-                      <code
-                        className="inline-code settings-sync-recovery__code"
-                        data-testid="sync-recovery-key-value"
-                      >
-                        {syncRecoveryKey}
-                      </code>
-                      <div className="settings-sync-recovery__actions">
-                        <Button
-                          type="button"
-                          variant="primary"
-                          size="sm"
-                          icon={<Copy size={14} />}
-                          data-testid="sync-recovery-key-copy-btn"
-                          onClick={() => void handleCopyRecoveryKey()}
-                        >
-                          {t('settingsSyncRecoveryKeyCopy')}
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          icon={<X size={14} />}
-                          data-testid="sync-recovery-key-dismiss-btn"
-                          onClick={() => dismissSyncRecoveryKey()}
-                        >
-                          {t('settingsSyncRecoveryKeyDismiss')}
-                        </Button>
-                      </div>
-                    </div>
-                  ) : null}
                 </div>
               </>
             ) : null}
@@ -6808,51 +6941,11 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                 <div className="sheet-divider" />
                 <AndroidPermissionRows
                   permissions={androidPermissions}
+                  playBuild={androidPlayBuild}
                   requestingPermission={requestingPermission}
                   heading={t('settingsAndroidPermissionsHeading')}
                   onRequest={(kind) => void handleRequestAndroidPermission(kind)}
                 />
-                {syncRecoveryKey ? (
-                  <div
-                    className="settings-sync-recovery"
-                    data-testid="sync-recovery-key-callout"
-                    role="status"
-                  >
-                    <div className="settings-field-title settings-sync-recovery__header">
-                      <KeyRound size={15} />
-                      <span>{t('settingsSyncRecoveryKeyTitle')}</span>
-                    </div>
-                    <div className="settings-field-desc">{t('settingsSyncRecoveryKeyDesc')}</div>
-                    <code
-                        className="inline-code settings-sync-recovery__code"
-                        data-testid="sync-recovery-key-value"
-                      >
-                        {syncRecoveryKey}
-                      </code>
-                      <div className="settings-sync-recovery__actions">
-                        <Button
-                          type="button"
-                          variant="primary"
-                          size="sm"
-                          icon={<Copy size={14} />}
-                          data-testid="sync-recovery-key-copy-btn"
-                          onClick={() => void handleCopyRecoveryKey()}
-                        >
-                          {t('settingsSyncRecoveryKeyCopy')}
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          icon={<X size={14} />}
-                          data-testid="sync-recovery-key-dismiss-btn"
-                          onClick={() => dismissSyncRecoveryKey()}
-                        >
-                          {t('settingsSyncRecoveryKeyDismiss')}
-                        </Button>
-                      </div>
-                    </div>
-                  ) : null}
               </>
             ) : null}
             <div className="sheet-divider" />
@@ -6892,7 +6985,11 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                           variant="secondary"
                           size="sm"
                           disabled={deletingVault}
-                          onClick={() => void openVault(vault.path)}
+                          onClick={() =>
+                            void openVault(vault.path).catch((err) =>
+                              reportSettingsError(err, 'open-vault-err'),
+                            )
+                          }
                         >
                           {t('settingsOpenVault')}
                         </Button>
@@ -7025,7 +7122,9 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                   data-testid="settings-security-lock-now-btn"
                   disabled={!canLockNow}
                   title={canLockNow ? undefined : t('lockNowNeedsPinHint')}
-                  onClick={() => void lockVault()}
+                  onClick={() =>
+                    void lockVault().catch((err) => reportSettingsError(err, 'lock-vault-err'))
+                  }
                 >
                   {t('lockNowButton')}
                 </Button>
@@ -7103,7 +7202,9 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
             </div>
             <div className="sheet-row">
               <span className="settings-field-desc">{t('settingsAboutTheme')}</span>
-              <span className="voice-meta">{dark ? 'Nocny 2' : 'Papier 2'}</span>
+              <span className="voice-meta">
+                {dark ? t('settingsThemeDark') : t('settingsThemeLight')}
+              </span>
             </div>
             <div className="sheet-divider" />
             <div
@@ -7120,7 +7221,11 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                 size="sm"
                 data-testid="settings-about-docs-btn"
                 icon={isDocsVault ? <ArrowLeft size={14} /> : <BookOpen size={14} />}
-                onClick={() => void (isDocsVault ? toggleDocsVault() : openDocsVault())}
+                onClick={() =>
+                  void (isDocsVault ? toggleDocsVault() : openDocsVault()).catch((err) =>
+                    reportSettingsError(err, 'docs-vault-err'),
+                  )
+                }
               >
                 {isDocsVault ? t('vaultSwitcherDocsBackBtn') : t('settingsAboutDocsBtn')}
               </Button>
@@ -7152,7 +7257,11 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
               description={t('extSetNotificationsDesc')}
               checked={settings?.extensionNotifications ?? true}
               testId="settings-ext-notifications-toggle"
-              onChange={(next) => void updateSettings({ extensionNotifications: next })}
+              onChange={(next) =>
+                void updateSettings({ extensionNotifications: next }).catch((err) =>
+                  reportSettingsError(err, 'ext-notif-err'),
+                )
+              }
             />
             <div className="sheet-divider" />
 
@@ -7225,7 +7334,11 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                       aria-label={t('extSetEnable', { name: ext.name })}
                       className={`b-switch ${ext.enabled ? 'b-switch--on' : ''}`.trim()}
                       data-testid={`settings-ext-toggle-${ext.id}`}
-                      onClick={() => void toggleExtension(ext.id, !ext.enabled)}
+                      onClick={() =>
+                        void toggleExtension(ext.id, !ext.enabled).catch((err) =>
+                          reportSettingsError(err, 'ext-toggle-err'),
+                        )
+                      }
                     >
                       <span className="b-switch__track" aria-hidden="true">
                         <span className="b-switch__thumb" />

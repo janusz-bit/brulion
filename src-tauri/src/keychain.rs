@@ -531,36 +531,76 @@ fn windows_dpapi_delete(account: &str) -> bool {
 
 // ---- Android: private app keystore store --------------------------------------------------------
 
-#[cfg(target_os = "android")]
-fn android_keystore_file(account: &str) -> Option<std::path::PathBuf> {
-    let base = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("TMPDIR"))
-        .map(std::path::PathBuf::from)?;
+fn android_data_dir_slot() -> &'static Mutex<Option<std::path::PathBuf>> {
+    static DIR: OnceLock<Mutex<Option<std::path::PathBuf>>> = OnceLock::new();
+    DIR.get_or_init(|| Mutex::new(None))
+}
+
+/// Registers the app-private persistent data directory (e.g. `app.path().app_data_dir()`) at
+/// Tauri setup time so Android credential storage uses private app storage (`0700`/`0600`) rather
+/// than unset `$HOME` or volatile cache `$TMPDIR`.
+pub fn set_android_data_dir(dir: std::path::PathBuf) {
+    if !dir.as_os_str().is_empty() {
+        *android_data_dir_slot()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(dir);
+    }
+}
+
+#[cfg(any(target_os = "android", test))]
+fn android_keystore_file_in(base: &Path, account: &str) -> Option<std::path::PathBuf> {
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+
     let dir = base.join(".brulion-keystore");
-    let _ = std::fs::create_dir_all(&dir);
+    if std::fs::create_dir_all(&dir).is_err() {
+        return None;
+    }
+    #[cfg(unix)]
+    let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
     Some(dir.join(format!("{}.ks", fnv1a64_hex(account.as_bytes()))))
 }
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", test))]
+fn android_keystore_file(account: &str) -> Option<std::path::PathBuf> {
+    let base = android_data_dir_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()?;
+    android_keystore_file_in(&base, account)
+}
+
+#[cfg(any(target_os = "android", test))]
 fn android_keystore_store(account: &str, secret: &str) -> bool {
-    use std::os::unix::fs::PermissionsExt;
+    use std::io::Write;
+    #[cfg(unix)]
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
     let Some(file) = android_keystore_file(account) else {
         return false;
     };
-    if std::fs::write(&file, secret.as_bytes()).is_err() {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create(true).write(true).truncate(true);
+    #[cfg(unix)]
+    opts.mode(0o600);
+    let Ok(mut handle) = opts.open(&file) else {
+        return false;
+    };
+    if handle.write_all(secret.as_bytes()).is_err() {
         return false;
     }
+    #[cfg(unix)]
     let _ = std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600));
     true
 }
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", test))]
 fn android_keystore_load(account: &str) -> Option<String> {
     let file = android_keystore_file(account)?;
     std::fs::read_to_string(file).ok().filter(|s| !s.is_empty())
 }
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", test))]
 fn android_keystore_delete(account: &str) -> bool {
     if let Some(file) = android_keystore_file(account) {
         let _ = std::fs::remove_file(file);
@@ -590,5 +630,34 @@ mod tests {
         let mut sentinel = KEYCHAIN_SENTINEL.to_string();
         resolve_secret(&scope, "sync.password", &mut sentinel);
         assert!(sentinel.is_empty());
+    }
+
+    #[test]
+    fn android_keystore_uses_registered_data_dir_with_owner_only_permissions() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        // Without a registered data dir it must not fall back to volatile TMPDIR.
+        *android_data_dir_slot().lock().unwrap() = None;
+        assert!(android_keystore_file("acct-unset").is_none());
+
+        set_android_data_dir(tmp.path().to_path_buf());
+        assert!(android_keystore_store("acct-1", "android-secret-token"));
+        assert_eq!(
+            android_keystore_load("acct-1").as_deref(),
+            Some("android-secret-token")
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let ks_dir = tmp.path().join(".brulion-keystore");
+            let dir_mode = std::fs::metadata(&ks_dir).unwrap().permissions().mode() & 0o777;
+            assert_eq!(dir_mode, 0o700);
+            let file = android_keystore_file("acct-1").unwrap();
+            let file_mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+            assert_eq!(file_mode, 0o600);
+        }
+
+        assert!(android_keystore_delete("acct-1"));
+        assert!(android_keystore_load("acct-1").is_none());
     }
 }

@@ -188,7 +188,9 @@ pub fn recommended_speech_threads() -> i32 {
 pub fn write_pcm16_wav_16khz(path: &Path, samples: &[f32], sample_rate: i32) -> Result<(), String> {
     let src_rate = sample_rate.max(8_000) as usize;
     let dst_rate = 16_000usize;
-    let resampled: Vec<i16> = if src_rate == dst_rate {
+    let resampled: Vec<i16> = if samples.is_empty() {
+        Vec::new()
+    } else if src_rate == dst_rate {
         samples
             .iter()
             .map(|&s| (s.clamp(-1.0, 1.0) * 32767.0).round() as i16)
@@ -458,7 +460,9 @@ pub async fn speech_model_delete<R: Runtime>(
     let dir = models_dir_for(&app, ModelKind::Speech)?;
     let canon = canonical_speech_model_id(&model_id);
     let runtime = app.state::<LocalLlamaRuntime>();
-    runtime.downloads.pause(ModelKind::Speech, canon);
+    runtime
+        .downloads
+        .cancel_and_remove(ModelKind::Speech, canon);
     if let Some(m) = speech_model(canon) {
         delete_curated_model_files(&dir, m, speech_models())?;
     }
@@ -913,6 +917,24 @@ mod tests {
         assert_eq!(&bytes[0..4], b"RIFF");
         assert_eq!(&bytes[8..12], b"WAVE");
         assert!(bytes.len() >= 44 + 4);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wav_encoder_handles_empty_samples_without_panicking() {
+        let dir =
+            std::env::temp_dir().join(format!("brulion-wav-empty-test-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        for rate in [16_000, 44_100, 48_000] {
+            let path = dir.join(format!("empty-{rate}.wav"));
+            write_pcm16_wav_16khz(&path, &[], rate).expect("empty WAV must succeed");
+            let bytes = fs::read(&path).expect("read empty WAV");
+            assert_eq!(bytes.len(), 44, "empty WAV header must be exactly 44 bytes");
+            assert_eq!(&bytes[0..4], b"RIFF");
+            assert_eq!(&bytes[8..12], b"WAVE");
+            assert_eq!(&bytes[36..40], b"data");
+            assert_eq!(u32::from_le_bytes(bytes[40..44].try_into().unwrap()), 0);
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 

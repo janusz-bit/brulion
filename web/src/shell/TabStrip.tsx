@@ -190,7 +190,14 @@ export function TabStrip() {
                       .call('tabs.pin', { tabId: tab.id, pinned: !tab.pinned })
                       .then((next) =>
                         useAppStore.setState({ tabs: next.tabs, activeTabId: next.activeTabId }),
-                      );
+                      )
+                      .catch((err) => {
+                        useAppStore.getState().pushToast({
+                          id: `tab-pin-err-${Date.now()}`,
+                          message: err instanceof Error ? err.message : String(err),
+                          tone: 'danger',
+                        });
+                      });
                   }}
                 >
                   {tab.pinned ? <PinOff size={11} /> : <Pin size={11} />}

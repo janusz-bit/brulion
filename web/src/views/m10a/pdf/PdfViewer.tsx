@@ -32,6 +32,7 @@ import {
 import { Button, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
+  browserPdfAddAnnotation,
   isTauriRuntime,
   pdfAddVisualAnnotation,
   pdfRenderPage,
@@ -44,6 +45,9 @@ import {
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { M10aFindBar } from '@/views/m10a/shared/M10aPrimitives';
+
+const EMPTY_OUTLINE: PdfOutlineEntryDto[] = [];
+const EMPTY_ANNOTATIONS: PdfAnnotationDto[] = [];
 
 export type PdfHighlightColor = 'yellow' | 'green' | 'blue' | 'pink';
 export type PdfTool = 'select' | 'highlight' | 'note';
@@ -184,7 +188,9 @@ function PdfPageCard({
   const pageWrapRef = useRef<HTMLDivElement>(null);
 
   const spans = useMemo<PdfTextSpanDto[]>(() => {
-    if (rendered && rendered.textSpans.length > 0) return rendered.textSpans;
+    if (rendered && Array.isArray(rendered.textSpans) && rendered.textSpans.length > 0) {
+      return rendered.textSpans;
+    }
     return synthesizeTextSpans(fileName, pageNumber, excerpt, rendered?.plainText);
   }, [rendered, fileName, pageNumber, excerpt]);
 
@@ -430,8 +436,8 @@ export function PdfViewer({
   onPageChange,
   zoom,
   onZoomChange,
-  outline: initialOutline = [],
-  annotations: initialAnnotations = [],
+  outline: initialOutline = EMPTY_OUTLINE,
+  annotations: initialAnnotations = EMPTY_ANNOTATIONS,
   excerpt,
   embedded = false,
   toolbar = 'full',
@@ -519,10 +525,18 @@ export function PdfViewer({
       try {
         const scale = Math.min(2, Math.max(0.75, numericZoom / 100));
         const res = await pdfRenderPage(filePath, pageNum, scale);
+        if (!res || typeof res.totalPages !== 'number') {
+          setPageErrors((prev) => ({ ...prev, [pageNum]: t('pdfLoadFailed') }));
+          return;
+        }
         setRenderedPages((prev) => ({ ...prev, [pageNum]: res }));
         if (res.totalPages > 0) setDetectedTotalPages(res.totalPages);
-        if (res.outline.length > 0) setLiveOutline(res.outline);
-        if (res.annotations.length > 0 && initialAnnotations.length === 0) {
+        if (Array.isArray(res.outline) && res.outline.length > 0) setLiveOutline(res.outline);
+        if (
+          Array.isArray(res.annotations) &&
+          res.annotations.length > 0 &&
+          initialAnnotations.length === 0
+        ) {
           setLocalAnnotations(res.annotations.map(dtoToVisualAnnotation));
         }
       } catch (err) {
@@ -656,6 +670,23 @@ export function PdfViewer({
           width: rect.width,
           height: rect.height,
           color: ann.color,
+        });
+        onAnnotationPersisted?.();
+      } catch {
+        setLocalAnnotations((prev) => prev.filter((a) => a.id !== tempId));
+        pushToast({
+          id: `pdf-ann-err-${Date.now()}`,
+          message: t('pdfAnnotationSaveFailed'),
+          tone: 'danger',
+        });
+      }
+    } else if (filePath) {
+      try {
+        browserPdfAddAnnotation({
+          relativePath: filePath,
+          page: ann.page,
+          text: ann.text,
+          author: ann.author,
         });
         onAnnotationPersisted?.();
       } catch {

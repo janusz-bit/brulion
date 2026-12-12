@@ -260,6 +260,12 @@ e2e('system Back closes an open sheet, then leaves the app from the root screen'
     message: 'Back on the root screen to leave the app',
   });
   await app.screenshot('after-back-from-root', { device: true });
+  // Tauri's Android event loop exits after MainActivity finishes; wait briefly for teardown to
+  // complete so the next test's launch does not race with a dying PID on API 34 emulators.
+  await waitUntil(async () => (await adb.pidOf()) === null, {
+    timeoutMs: 5_000,
+    message: 'the exiting process to finish tearing down',
+  }).catch(() => {});
 });
 
 e2e('a reminder typed into a block schedules a native alarm', async () => {
@@ -300,6 +306,49 @@ e2e('a reminder typed into a block schedules a native alarm', async () => {
     `an alarm is set for ${when} (${at}); scheduled: ${alarms.map((a) => a.when).join(', ')}`,
   );
   await app.screenshot('reminder-scheduled');
+});
+
+e2e('browsing Calendar months keeps scheduled alarms, and Bases & Settings fit without overflow', async () => {
+  await app.launch();
+  await app.waitForSelector(tid('journal-day-today'));
+  const alarmsBefore = await reminderAlarms();
+  assert.ok(alarmsBefore.length > 0, 'the reminder alarm from the previous test is active');
+
+  // Open Calendar from the mobile drawer and browse two months ahead.
+  await app.tap(tid('mobile-avatar-btn'));
+  await app.waitForSelector(tid('mobile-drawer'));
+  await app.tap(`${tid('mobile-drawer')} [data-destination="calendar"]`);
+  await app.waitForSelector(tid('calendar-view'));
+  await app.tap(tid('calendar-next'));
+  await sleep(300);
+  await app.tap(tid('calendar-next'));
+  await sleep(800);
+
+  // Moving the Calendar view cursor must NEVER clear AlarmManager alarms for today's reminders.
+  const alarmsAfter = await reminderAlarms();
+  assert.ok(
+    alarmsAfter.some((a) => alarmsBefore.some((b) => b.when === a.when)),
+    `browsing Calendar months wiped scheduled alarms! before=${JSON.stringify(alarmsBefore)} after=${JSON.stringify(alarmsAfter)}`,
+  );
+
+  // Navigate to Bases and verify zero horizontal overflow on Android phone width.
+  await app.tap(tid('mobile-back-btn'));
+  await app.waitForSelector(tid('journal-day-today'));
+  await app.tap(tid('mobile-avatar-btn'));
+  await app.waitForSelector(tid('mobile-drawer'));
+  await app.tap(`${tid('mobile-drawer')} [data-destination="bases"]`);
+  await app.waitForSelector(tid('bases-view'));
+  await sleep(300);
+  const basesOverflow = await hasNoHorizontalOverflow();
+  assert.ok(
+    basesOverflow.scrollWidth <= basesOverflow.clientWidth,
+    `Bases view overflows on Android: ${JSON.stringify(basesOverflow)}`,
+  );
+  await app.screenshot('bases-android');
+
+  // Return cleanly to root Journal via Back so subsequent tests start on Journal.
+  await app.systemBack();
+  await app.waitForSelector(tid('journal-day-today'));
 });
 
 e2e('rotation and window size changes keep the page usable', async () => {

@@ -892,7 +892,16 @@ mod linux_dbus {
                         }
                     }
                     let mut stream = zbus::MessageStream::from(&signal_conn);
-                    while let Some(Ok(msg)) = stream.next().await {
+                    while let Some(item) = stream.next().await {
+                        let msg = match item {
+                            Ok(msg) => msg,
+                            Err(err) => {
+                                log::debug!(
+                                    "ignoring transient D-Bus notification signal error: {err}"
+                                );
+                                continue;
+                            }
+                        };
                         let header = msg.header();
                         if header.message_type() != zbus::message::Type::Signal {
                             continue;
@@ -1958,7 +1967,7 @@ fn fallback_status_from_backend(backend: &AppBackend) -> RemindersStatusDto {
         offered_sound_modes: offered_modes,
         supports_sound_files: supports_files,
         theme_sounds,
-        has_system_sound_picker: false,
+        has_system_sound_picker: cfg!(target_os = "android"),
         has_system_sound_settings: has_sys_settings,
         upcoming_count: upcoming_list.len(),
         ringing_count: 0,
@@ -1966,6 +1975,113 @@ fn fallback_status_from_backend(backend: &AppBackend) -> RemindersStatusDto {
         upcoming,
         missed: Vec::new(),
     }
+}
+
+#[cfg(any(target_os = "android", test))]
+const ANDROID_TEST_ALARM_ID: i32 = -99_001;
+#[cfg(any(target_os = "android", test))]
+const ANDROID_TEST_REMINDER_ID: i32 = -99_002;
+
+/// Builds the full `AndroidReminder` batch sent to `brulion-android::schedule_reminders` when
+/// firing a test reminder or test alarm on Android.
+///
+/// `AlarmScheduler.replaceAll` replaces all non-snoozed alarms, so we preserve all currently
+/// upcoming vault reminders alongside the near-immediate test item (which uses a dedicated
+/// negative ID that never collides with positive 31-bit `native_id`s).
+#[cfg(any(target_os = "android", test))]
+fn build_android_test_schedule(
+    upcoming: &[ScheduledNotification],
+    payload: &ScheduledNotification,
+    fire_at_ms: i64,
+    default_ring_minutes: i32,
+) -> Vec<tauri_plugin_brulion_android::AndroidReminder> {
+    let mut items: Vec<tauri_plugin_brulion_android::AndroidReminder> = upcoming
+        .iter()
+        .filter(|n| n.native_id != 0)
+        .map(|n| tauri_plugin_brulion_android::AndroidReminder {
+            id: n.native_id,
+            title: n.title.clone(),
+            body: n.body.clone(),
+            at: n.at.timestamp().as_millisecond(),
+            alarm: n.alarm,
+            path: n.path.clone(),
+            line: i32::try_from(n.line).unwrap_or(0),
+            ring_minutes: n.alarm.then(|| {
+                let mins = if n.ring_minutes > 0 {
+                    n.ring_minutes
+                } else {
+                    default_ring_minutes
+                };
+                u32::try_from(mins.clamp(1, 60))
+                    .unwrap_or(tauri_plugin_brulion_android::DEFAULT_RING_MINUTES)
+            }),
+        })
+        .collect();
+
+    let test_id = if payload.alarm {
+        ANDROID_TEST_ALARM_ID
+    } else {
+        ANDROID_TEST_REMINDER_ID
+    };
+    items.push(tauri_plugin_brulion_android::AndroidReminder {
+        id: test_id,
+        title: payload.title.clone(),
+        body: payload.body.clone(),
+        at: fire_at_ms,
+        alarm: payload.alarm,
+        path: payload.path.clone(),
+        line: i32::try_from(payload.line).unwrap_or(0),
+        ring_minutes: payload.alarm.then(|| {
+            u32::try_from(payload.ring_minutes.clamp(1, 60))
+                .unwrap_or(tauri_plugin_brulion_android::DEFAULT_RING_MINUTES)
+        }),
+    });
+    items
+}
+
+#[cfg(any(target_os = "android", test))]
+fn android_preview_sound_result(
+    language: UiLanguage,
+    kind: SoundKind,
+    effective_mode: ReminderSoundMode,
+) -> ReminderPreviewResultDto {
+    if effective_mode == ReminderSoundMode::Silent {
+        let message = match language {
+            UiLanguage::Pl => {
+                "Tryb cichy — powiadomienie zostanie wyświetlone bez dźwięku.".to_owned()
+            }
+            UiLanguage::De => "Stummmodus — Benachrichtigung wird ohne Ton angezeigt.".to_owned(),
+            UiLanguage::En => "Silent mode — notification will be shown without sound.".to_owned(),
+        };
+        return ReminderPreviewResultDto { ok: true, message };
+    }
+    let message = match (kind, language) {
+        (SoundKind::Alarm, UiLanguage::Pl) => {
+            "Na Androidzie odsłuchaj dźwięk alarmu w systemowym wyborze dzwonka lub użyj przycisku „Wyślij testowy alarm”."
+                .to_owned()
+        }
+        (SoundKind::Alarm, UiLanguage::De) => {
+            "Auf Android kannst du den Weckton in der System-Klingeltonauswahl anhören oder „Testalarm senden“ verwenden."
+                .to_owned()
+        }
+        (SoundKind::Alarm, UiLanguage::En) => {
+            "On Android, preview alarm tones in the system ringtone picker or use Send test alarm."
+                .to_owned()
+        }
+        (SoundKind::Reminder, UiLanguage::Pl) => {
+            "Na Androidzie odsłuchaj dźwięk przypomnienia w systemowym wyborze dzwonka lub użyj przycisku „Wyślij testowe przypomnienie”."
+                .to_owned()
+        }
+        (SoundKind::Reminder, UiLanguage::De) => {
+            "Auf Android kannst du den Erinnerungston in der System-Klingeltonauswahl anhören oder „Test-Erinnerung senden“ verwenden."
+                .to_owned()
+        }
+        (SoundKind::Reminder, UiLanguage::En) => {
+            "On Android, preview reminder tones in the system ringtone picker or use Send test reminder."
+                .to_owned()
+        }
+    };
+    ReminderPreviewResultDto { ok: false, message }
 }
 
 /// Returns live reminder scheduler status, platform notification capabilities, upcoming reminders,
@@ -2006,7 +2122,23 @@ pub async fn reminders_preview_sound<R: Runtime>(
 ) -> Result<ReminderPreviewResultDto, String> {
     let parsed_kind = parse_sound_kind(&kind)?;
     #[cfg(target_os = "android")]
-    let _ = (runtime, sound);
+    {
+        let _ = runtime;
+        let settings = {
+            let state = app.state::<Mutex<AppBackend>>();
+            let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+            backend.settings_snapshot()
+        };
+        let effective_mode = sound.map(|s| s.mode).unwrap_or_else(|| match parsed_kind {
+            SoundKind::Alarm => settings.alarm_sound.mode,
+            SoundKind::Reminder => settings.reminder_sound.mode,
+        });
+        Ok(android_preview_sound_result(
+            settings.language,
+            parsed_kind,
+            effective_mode,
+        ))
+    }
     #[cfg(not(target_os = "android"))]
     {
         let choice = sound.map(SoundChoice::from);
@@ -2028,16 +2160,16 @@ pub async fn reminders_preview_sound<R: Runtime>(
                 return Ok(dto);
             }
         }
+        let language = {
+            let state = app.state::<Mutex<AppBackend>>();
+            let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+            backend.settings_snapshot().language
+        };
+        Ok(ReminderPreviewResultDto {
+            ok: false,
+            message: localized_preview_message(language, false, parsed_kind),
+        })
     }
-    let language = {
-        let state = app.state::<Mutex<AppBackend>>();
-        let backend = state.lock().unwrap_or_else(|e| e.into_inner());
-        backend.settings_snapshot().language
-    };
-    Ok(ReminderPreviewResultDto {
-        ok: false,
-        message: localized_preview_message(language, false, parsed_kind),
-    })
 }
 
 /// Immediately dispatches a test reminder (or test alarm when `alarm: true`) through the active
@@ -2077,22 +2209,65 @@ pub async fn reminders_send_test<R: Runtime>(
 
     #[cfg(target_os = "android")]
     {
-        use tauri_plugin_notification::NotificationExt;
-        let now = system_now_zoned(&TimeZone::system());
+        let (tz, upcoming_list) = {
+            let state = app.state::<Mutex<AppBackend>>();
+            let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+            let tz = backend.time_zone().clone();
+            let now_z = system_now_zoned(&tz);
+            let list = backend
+                .active_index()
+                .map(|idx| {
+                    upcoming_notifications(
+                        idx,
+                        &now_z,
+                        14,
+                        i32::try_from(tauri_plugin_brulion_android::MAX_REMINDERS)
+                            .unwrap_or(i32::MAX),
+                        settings.language.to_dates_locale(),
+                    )
+                    .notifications
+                })
+                .unwrap_or_default();
+            (tz, list)
+        };
+        let now = system_now_zoned(&tz);
         let payload = test_notification_payload(
-            now,
+            now.clone(),
             is_alarm,
             settings.alarm_ring_minutes,
             settings.language,
             1,
         );
-        let ok = app
-            .notification()
-            .builder()
-            .title(&payload.title)
-            .body(&payload.body)
-            .show()
-            .is_ok();
+        let fire_at_ms = now.timestamp().as_millisecond().saturating_add(1_500);
+        let items = build_android_test_schedule(
+            &upcoming_list,
+            &payload,
+            fire_at_ms,
+            settings.alarm_ring_minutes,
+        );
+        let ok = match tauri_plugin_brulion_android::schedule_reminders(&app, items).await {
+            Ok(res) if res.scheduled > 0 => true,
+            other => {
+                match other {
+                    Ok(res) => log::warn!(
+                        "brulion-android schedule_reminders scheduled 0 items (exact={}); falling back to notification plugin",
+                        res.exact
+                    ),
+                    Err(err) => log::warn!(
+                        "brulion-android schedule_reminders test dispatch failed ({err}); falling back to notification plugin"
+                    ),
+                }
+                use tauri_plugin_notification::NotificationExt;
+                let channel_id = if is_alarm { "alarms" } else { "reminders" };
+                app.notification()
+                    .builder()
+                    .channel_id(channel_id)
+                    .title(&payload.title)
+                    .body(&payload.body)
+                    .show()
+                    .is_ok()
+            }
+        };
         Ok(ReminderTestResultDto {
             ok,
             backend: "android".to_owned(),
@@ -2388,5 +2563,73 @@ mod tests {
         // Dismiss missed reminder.
         engine2.dismiss_missed(Some(&st.missed[0].id), backend.active_index());
         assert!(engine2.status().missed.is_empty());
+    }
+
+    #[test]
+    fn android_test_schedule_preserves_upcoming_and_appends_native_test_alarm() {
+        let now = zoned(2026, 12, 7, 14, 0);
+        let mut upcoming_item =
+            ScheduledNotification::new("note-1".to_owned(), zoned(2026, 12, 7, 15, 30));
+        upcoming_item.native_id = 42;
+        upcoming_item.title = "Dentist".to_owned();
+        upcoming_item.body = "Bring records".to_owned();
+        upcoming_item.alarm = false;
+        upcoming_item.path = "Tasks.md".to_owned();
+        upcoming_item.line = 7;
+
+        let alarm_payload = test_notification_payload(now.clone(), true, 12, UiLanguage::En, 1);
+        let fire_at_ms = now.timestamp().as_millisecond() + 1_500;
+        let scheduled =
+            build_android_test_schedule(&[upcoming_item], &alarm_payload, fire_at_ms, 10);
+
+        assert_eq!(scheduled.len(), 2);
+        assert_eq!(scheduled[0].id, 42);
+        assert_eq!(scheduled[0].title, "Dentist");
+        assert!(!scheduled[0].alarm);
+        assert_eq!(scheduled[0].ring_minutes, None);
+
+        assert_eq!(scheduled[1].id, ANDROID_TEST_ALARM_ID);
+        assert!(scheduled[1].alarm);
+        assert_eq!(scheduled[1].at, fire_at_ms);
+        assert_eq!(scheduled[1].ring_minutes, Some(12));
+
+        let rem_payload = test_notification_payload(now, false, 12, UiLanguage::Pl, 2);
+        let scheduled_rem = build_android_test_schedule(&[], &rem_payload, fire_at_ms, 10);
+        assert_eq!(scheduled_rem.len(), 1);
+        assert_eq!(scheduled_rem[0].id, ANDROID_TEST_REMINDER_ID);
+        assert!(!scheduled_rem[0].alarm);
+        assert_eq!(scheduled_rem[0].ring_minutes, None);
+    }
+
+    #[test]
+    fn android_preview_sound_returns_informative_localized_guidance() {
+        let silent = android_preview_sound_result(
+            UiLanguage::En,
+            SoundKind::Reminder,
+            ReminderSoundMode::Silent,
+        );
+        assert!(silent.ok);
+        assert!(silent.message.to_lowercase().contains("silent"));
+
+        let pl_alarm = android_preview_sound_result(
+            UiLanguage::Pl,
+            SoundKind::Alarm,
+            ReminderSoundMode::Default,
+        );
+        assert!(!pl_alarm.ok);
+        assert!(pl_alarm.message.contains("Android"));
+        assert!(
+            !pl_alarm
+                .message
+                .contains("Brak aktywnej usługi powiadomień")
+        );
+
+        let de_rem = android_preview_sound_result(
+            UiLanguage::De,
+            SoundKind::Reminder,
+            ReminderSoundMode::Custom,
+        );
+        assert!(!de_rem.ok);
+        assert!(de_rem.message.contains("Android"));
     }
 }

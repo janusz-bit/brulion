@@ -17,10 +17,10 @@ import {
   Table2,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Button, Chip } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { BaseFileSummaryDto, RichBaseBlock } from '@/rpc';
+import { normalizeRpcError, type BaseFileSummaryDto, type RichBaseBlock } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 
 export interface BaseBlockRendererProps {
@@ -88,6 +88,43 @@ export function BaseBlockRenderer({
   const [columnsOpen, setColumnsOpen] = useState(false);
   const [columnsFilter, setColumnsFilter] = useState('');
   const [hiddenColumns, setHiddenColumns] = useState<Set<string>>(() => new Set());
+  const columnsToolsRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!columnsOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (columnsToolsRef.current && !columnsToolsRef.current.contains(event.target as Node)) {
+        setColumnsOpen(false);
+      }
+    };
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setColumnsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [columnsOpen]);
+
+  const localizeColumnLabel = useCallback(
+    (col: RichBaseBlock['columns'][number]): string => {
+      const id = col.id.toLowerCase();
+      const label = col.label.trim();
+      if (id === 'file.name' || label === 'Name') return t('basesColName');
+      if (id === 'file.folder' || label === 'Folder') return t('basesColFolder');
+      if (id === 'file.tags' || label === 'Tags') return t('basesColTags');
+      return col.label;
+    },
+    [t],
+  );
+
+  const displayBlockTitle =
+    block.title.trim() === 'All Notes' ? t('basesAllNotesTitle') : block.title;
 
   // Query editor strip
   const [queryOpen, setQueryOpen] = useState(false);
@@ -309,7 +346,7 @@ export function BaseBlockRenderer({
 
   const filteredPickerColumns = block.columns.filter((col) =>
     columnsFilter.trim()
-      ? col.label.toLowerCase().includes(columnsFilter.trim().toLowerCase())
+      ? localizeColumnLabel(col).toLowerCase().includes(columnsFilter.trim().toLowerCase())
       : true,
   );
 
@@ -318,7 +355,7 @@ export function BaseBlockRenderer({
       <div className="base-card__header">
         <div className="base-card__title-wrap">
           {renderKindIcon(effectiveKind)}
-          <span className="base-card__title">{block.title}</span>
+          <span className="base-card__title">{displayBlockTitle}</span>
         </div>
 
         <div
@@ -345,7 +382,7 @@ export function BaseBlockRenderer({
                     }}
                   >
                     {renderKindIcon(v.kind)}
-                    <span>{v.name}</span>
+                    <span>{v.name === 'All Notes' ? t('basesAllNotesTitle') : v.name}</span>
                   </button>
                 );
               })
@@ -368,7 +405,7 @@ export function BaseBlockRenderer({
               })}
         </div>
 
-        <div className="bv-tools">
+        <div ref={columnsToolsRef} className="bv-tools">
           <button
             type="button"
             className="rbv-icon-btn"
@@ -417,6 +454,7 @@ export function BaseBlockRenderer({
               <div className="bv-columns__list">
                 {filteredPickerColumns.map((col, idx) => {
                   const visible = !hiddenColumns.has(col.id);
+                  const colLabel = localizeColumnLabel(col);
                   return (
                     <label key={col.id} className="bv-columns__row">
                       <input
@@ -431,7 +469,7 @@ export function BaseBlockRenderer({
                           setHiddenColumns(next);
                         }}
                       />
-                      <span>{col.label}</span>
+                      <span>{colLabel}</span>
                     </label>
                   );
                 })}
@@ -849,7 +887,15 @@ export function BaseBlockRenderer({
           </div>
 
           <div className="bv-cal">
-            {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d, idx) => (
+            {[
+              t('calendarWeekdayMon'),
+              t('calendarWeekdayTue'),
+              t('calendarWeekdayWed'),
+              t('calendarWeekdayThu'),
+              t('calendarWeekdayFri'),
+              t('calendarWeekdaySat'),
+              t('calendarWeekdaySun'),
+            ].map((d, idx) => (
               <div key={idx} className="bv-cal__head">
                 {d}
               </div>
@@ -933,7 +979,7 @@ export function BaseBlockRenderer({
                           }
                         }}
                       >
-                        <span>{col.label}</span>
+                        <span>{localizeColumnLabel(col)}</span>
                         {sortCol === origIdx ? <span>{sortDesc ? ' ↓' : ' ↑'}</span> : null}
                       </button>
                     </th>
@@ -951,6 +997,7 @@ export function BaseBlockRenderer({
                         editingCell?.rowIdx === rIdx && editingCell?.colIdx === origIdx;
                       const isCheckbox = col.typeName === 'checkbox';
                       const isDate = col.typeName === 'date';
+                      const colLabel = localizeColumnLabel(col);
                       const tdClass = [
                         savingKey === cellStateKey ? 'bv-cell--saving' : '',
                         cellErrorKey === cellStateKey ? 'bv-cell--error' : '',
@@ -966,7 +1013,7 @@ export function BaseBlockRenderer({
                           {isCheckbox && col.editable && onCellSave ? (
                             <input
                               type="checkbox"
-                              aria-label={t('baseViewCellEditAria', { property: col.label })}
+                              aria-label={t('baseViewCellEditAria', { property: colLabel })}
                               checked={(cell?.text ?? '').toLowerCase() === 'true'}
                               onChange={(e) =>
                                 void commitCell(
@@ -982,7 +1029,7 @@ export function BaseBlockRenderer({
                               type={isDate ? 'date' : 'text'}
                               className="base-table__input"
                               data-testid="base-cell-input"
-                              aria-label={t('baseViewCellEditAria', { property: col.label })}
+                              aria-label={t('baseViewCellEditAria', { property: colLabel })}
                               autoFocus
                               value={editingCell.draft}
                               onChange={(e) =>
@@ -1088,6 +1135,9 @@ export function BasesView() {
   const { t } = useI18n();
   const client = useAppStore((s) => s.client);
   const openPage = useAppStore((s) => s.openPage);
+  const createPage = useAppStore((s) => s.createPage);
+  const setPageProperty = useAppStore((s) => s.setPageProperty);
+  const pushToast = useAppStore((s) => s.pushToast);
 
   const [bases, setBases] = useState<BaseFileSummaryDto[]>([]);
   const [activePath, setActivePath] = useState<string | undefined>(undefined);
@@ -1099,22 +1149,37 @@ export function BasesView() {
   const [creating, setCreating] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
 
+  const reportError = useCallback(
+    (err: unknown) => {
+      pushToast({
+        id: `bases-err-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
+    },
+    [pushToast],
+  );
+
   const loadListAndEval = useCallback(
     async (targetPath?: string, nextViewIndex = 0) => {
       if (!client) return;
-      const listRes = await client.call('bases.list', {});
-      setBases(listRes.bases);
-      const chosen = targetPath ?? listRes.bases[0]?.path;
-      setActivePath(chosen);
-      const evalRes = await client.call('bases.evaluate', {
-        ...(chosen ? { path: chosen } : {}),
-        viewIndex: nextViewIndex,
-      });
-      setYaml(evalRes.yaml);
-      setEvaluated(evalRes.result);
-      setViewIndex(evalRes.result.activeView);
+      try {
+        const listRes = await client.call('bases.list', {});
+        setBases(listRes.bases);
+        const chosen = targetPath ?? listRes.bases[0]?.path;
+        setActivePath(chosen);
+        const evalRes = await client.call('bases.evaluate', {
+          ...(chosen ? { path: chosen } : {}),
+          viewIndex: nextViewIndex,
+        });
+        setYaml(evalRes.yaml);
+        setEvaluated(evalRes.result);
+        setViewIndex(evalRes.result.activeView);
+      } catch (err) {
+        reportError(err);
+      }
     },
-    [client],
+    [client, reportError],
   );
 
   useEffect(() => {
@@ -1124,30 +1189,42 @@ export function BasesView() {
   const handleSelectView = async (idx: number) => {
     setViewIndex(idx);
     if (!client) return;
-    const res = await client.call('bases.evaluate', {
-      ...(activePath ? { path: activePath } : {}),
-      yaml,
-      viewIndex: idx,
-    });
-    setEvaluated(res.result);
+    try {
+      const res = await client.call('bases.evaluate', {
+        ...(activePath ? { path: activePath } : {}),
+        yaml,
+        viewIndex: idx,
+      });
+      setEvaluated(res.result);
+    } catch (err) {
+      reportError(err);
+    }
   };
 
   const handleSaveYaml = async () => {
     if (!client) return;
-    const path = activePath ?? 'Database.base';
-    await client.call('bases.save', { path, yaml });
-    setSavedNotice(true);
-    window.setTimeout(() => setSavedNotice(false), 1800);
-    await loadListAndEval(path, viewIndex);
+    try {
+      const path = activePath ?? 'Database.base';
+      await client.call('bases.save', { path, yaml });
+      setSavedNotice(true);
+      window.setTimeout(() => setSavedNotice(false), 1800);
+      await loadListAndEval(path, viewIndex);
+    } catch (err) {
+      reportError(err);
+    }
   };
 
   const handleCreateBase = async () => {
     if (!client || !newName.trim()) return;
-    const clean = newName.trim().endsWith('.base') ? newName.trim() : `${newName.trim()}.base`;
-    await client.call('bases.save', { path: clean, yaml: DEFAULT_NEW_BASE_YAML });
-    setNewName('');
-    setCreating(false);
-    await loadListAndEval(clean, 0);
+    try {
+      const clean = newName.trim().endsWith('.base') ? newName.trim() : `${newName.trim()}.base`;
+      await client.call('bases.save', { path: clean, yaml: DEFAULT_NEW_BASE_YAML });
+      setNewName('');
+      setCreating(false);
+      await loadListAndEval(clean, 0);
+    } catch (err) {
+      reportError(err);
+    }
   };
 
   const handleCellSave = async (
@@ -1169,6 +1246,29 @@ export function BasesView() {
       viewIndex,
     });
     setEvaluated(res.result);
+  };
+
+  const handleRunQuery = async (source: string) => {
+    if (!client) return;
+    setYaml(source);
+    const res = await client.call('bases.evaluate', {
+      ...(activePath ? { path: activePath } : {}),
+      yaml: source,
+      viewIndex,
+    });
+    setEvaluated(res.result);
+  };
+
+  const handleCreateCard = async (title: string, groupProperty: string, groupValue: string) => {
+    try {
+      const created = await createPage(title);
+      if (created && groupValue) {
+        await setPageProperty(created.id, groupProperty, groupValue);
+      }
+      await loadListAndEval(activePath, viewIndex);
+    } catch (err) {
+      reportError(err);
+    }
   };
 
   return (
@@ -1254,8 +1354,11 @@ export function BasesView() {
       {evaluated ? (
         <BaseBlockRenderer
           block={evaluated}
+          querySource={yaml}
           onSelectView={(idx) => void handleSelectView(idx)}
           onCellSave={handleCellSave}
+          onCreateCard={handleCreateCard}
+          onRunQuery={handleRunQuery}
           onOpenPage={(pid) => void openPage(pid)}
         />
       ) : null}

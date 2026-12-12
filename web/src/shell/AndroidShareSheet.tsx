@@ -2,6 +2,7 @@ import {
   AlertCircle,
   Check,
   FileText,
+  Image as ImageIcon,
   Link2,
   ListChecks,
   StickyNote,
@@ -354,20 +355,36 @@ export function AndroidShareSheet({
                       const isImage =
                         Boolean(file.mime?.startsWith('image/')) ||
                         /\.(png|jpe?g|webp|gif)$/i.test(label);
+                      const rawPath = file.path?.trim() ?? '';
+                      const isUnsafeSharePath =
+                        rawPath.startsWith('/') ||
+                        /^[A-Za-z]:[\\/]/.test(rawPath) ||
+                        rawPath.startsWith('file://') ||
+                        rawPath.includes('/share-in/') ||
+                        rawPath.includes('\\share-in\\');
+                      const previewUrl =
+                        isImage && rawPath
+                          ? /^(?:data:|blob:|https?:|asset:)/i.test(rawPath)
+                            ? rawPath
+                            : isUnsafeSharePath
+                              ? null
+                              : resolveVaultAssetUrl(vaultPath ?? '', rawPath) ?? null
+                          : null;
                       return (
                         <li
                           key={`${label}-${idx}`}
                           className="as-attachment"
                           data-testid={`android-share-attachment-${idx}`}
                         >
-                          {isImage && file.path ? (
-                            <img
-                              src={resolveVaultAssetUrl(vaultPath ?? '', file.path) ?? file.path}
-                              alt={label}
-                            />
+                          {previewUrl ? (
+                            <img src={previewUrl} alt={label} />
                           ) : (
                             <div className="as-attachment__file">
-                              <FileText size={18} aria-hidden="true" />
+                              {isImage ? (
+                                <ImageIcon size={18} aria-hidden="true" />
+                              ) : (
+                                <FileText size={18} aria-hidden="true" />
+                              )}
                               <span className="as-attachment__name">{label}</span>
                             </div>
                           )}

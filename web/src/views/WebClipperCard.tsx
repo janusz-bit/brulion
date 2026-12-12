@@ -40,7 +40,10 @@ export function WebClipperCard() {
   const [copiedPreview, setCopiedPreview] = useState(false);
 
   const saveTimerRef = useRef<number | null>(null);
+  const savedNoticeTimerRef = useRef<number | null>(null);
   const hydratedRef = useRef(false);
+  const configRef = useRef<PersistedClipperConfig>(config);
+  configRef.current = config;
 
   const loadStatus = async () => {
     if (!desktopNative) return;
@@ -48,6 +51,7 @@ export function WebClipperCard() {
     try {
       const res = await clipperGetStatus();
       setStatus(res);
+      configRef.current = res.config;
       setConfig(res.config);
       setExtraIdsInput(res.config.extraChromeIds.join(', '));
       hydratedRef.current = true;
@@ -64,39 +68,59 @@ export function WebClipperCard() {
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
       }
+      if (savedNoticeTimerRef.current !== null) {
+        window.clearTimeout(savedNoticeTimerRef.current);
+      }
     };
   }, [desktopNative]);
 
-  const scheduleSave = (nextCfg: PersistedClipperConfig, rawExtraIds: string) => {
+  const scheduleSave = (
+    nextCfg: PersistedClipperConfig,
+    rawExtraIds: string,
+    extraIdsEdited = false,
+  ) => {
     if (!desktopNative || !hydratedRef.current) return;
     const parsedIds = rawExtraIds
       .split(',')
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean);
     const badId = parsedIds.find((id) => !CHROME_EXT_ID_RE.test(id));
+    let payload: PersistedClipperConfig;
     if (badId) {
       setExtraIdsError(t('settingsClipperExtraIdsInvalid', { id: badId }));
-      return;
+      if (extraIdsEdited) {
+        return;
+      }
+      // Do not let an invalid draft in extraChromeIds block saving other settings;
+      // preserve the last valid extraChromeIds until the user fixes the field.
+      payload = { ...nextCfg };
+    } else {
+      setExtraIdsError(null);
+      payload = { ...nextCfg, extraChromeIds: parsedIds };
     }
-    setExtraIdsError(null);
-    const payload: PersistedClipperConfig = { ...nextCfg, extraChromeIds: parsedIds };
     if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current);
     }
     saveTimerRef.current = window.setTimeout(() => {
-      void clipperSaveConfig(payload).then(() => {
-        setSavedNotice(true);
-        window.setTimeout(() => setSavedNotice(false), 2000);
-      });
+      void clipperSaveConfig(payload)
+        .then(() => {
+          setSavedNotice(true);
+          if (savedNoticeTimerRef.current !== null) {
+            window.clearTimeout(savedNoticeTimerRef.current);
+          }
+          savedNoticeTimerRef.current = window.setTimeout(() => setSavedNotice(false), 2000);
+        })
+        .catch((err) => {
+          setTestError(err instanceof Error ? err.message : String(err));
+        });
     }, 400);
   };
 
   const updateConfig = (patch: Partial<PersistedClipperConfig>) => {
-    setConfig((prev) => {
-      const next = { ...prev, ...patch };
-      scheduleSave(next, extraIdsInput);
-      return next;
-    });
+    const next = { ...configRef.current, ...patch };
+    configRef.current = next;
+    setConfig(next);
+    scheduleSave(next, extraIdsInput, false);
   };
 
   const sortedBrowsers = [...(status?.browsers ?? [])].sort((a, b) => {
@@ -374,7 +398,7 @@ export function WebClipperCard() {
               onChange={(e) => {
                 const val = e.target.value;
                 setExtraIdsInput(val);
-                scheduleSave(config, val);
+                scheduleSave(configRef.current, val, true);
               }}
             />
             {extraIdsError ? (

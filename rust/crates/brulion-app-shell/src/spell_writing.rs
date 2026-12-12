@@ -209,11 +209,22 @@ impl SpellState {
         langs.iter().any(|l| self.has_dictionary(l))
     }
 
-    /// Effective enabled state: explicit user choice if set, otherwise `true` only when at least
-    /// one configured language has a real dictionary available.
+    /// Effective enabled state: explicit user choice if set, otherwise:
+    /// - when the user explicitly configured spelling languages (`languages_explicit`), `true` if
+    ///   any chosen language has a real dictionary available;
+    /// - when following the UI language default (`!languages_explicit`), `true` only when the
+    ///   primary UI language (`languages.first()`) has a real dictionary available, not merely
+    ///   because the fallback `"en"` dictionary exists on disk.
     pub fn is_enabled(&self) -> bool {
-        self.enabled_override
-            .unwrap_or_else(|| self.has_any_dictionary_for(&self.languages))
+        self.enabled_override.unwrap_or_else(|| {
+            if self.languages_explicit {
+                self.has_any_dictionary_for(&self.languages)
+            } else {
+                self.languages
+                    .first()
+                    .is_some_and(|primary| self.has_dictionary(primary))
+            }
+        })
     }
 
     fn sanitize_languages(&self, langs: &[String]) -> Vec<String> {
@@ -973,6 +984,37 @@ note/S
         mismatch.insert_dictionary(english_utf8_hunspell());
         assert!(!mismatch.is_enabled());
         assert!(mismatch.config_snapshot().available);
+    }
+
+    #[test]
+    fn polish_ui_does_not_auto_enable_with_only_english_dictionary() {
+        // Polish UI defaults to ["pl", "en"] (implicit). With only en_US installed on disk,
+        // spellcheck must stay disabled by default so Polish prose is not underlined in red.
+        let mut pl_with_only_en = SpellState::from_config(&[], UiLanguage::Pl, None, None);
+        pl_with_only_en.insert_dictionary(english_utf8_hunspell());
+        assert!(!pl_with_only_en.is_enabled());
+        assert!(pl_with_only_en.config_snapshot().available);
+
+        // English UI defaults to ["en"]. With en_US installed, primary UI language has a
+        // dictionary so spellcheck auto-enables.
+        let mut en_with_en = SpellState::from_config(&[], UiLanguage::En, None, None);
+        en_with_en.insert_dictionary(english_utf8_hunspell());
+        assert!(en_with_en.is_enabled());
+
+        // Explicit `enabled_override = Some(true)` still enables spellcheck for Polish UI.
+        let mut pl_explicit_on = SpellState::from_config(&[], UiLanguage::Pl, Some(true), None);
+        pl_explicit_on.insert_dictionary(english_utf8_hunspell());
+        assert!(pl_explicit_on.is_enabled());
+
+        // Explicit language list ["pl", "en"] with en_US available uses `has_any_dictionary_for`.
+        let mut pl_explicit_langs = SpellState::from_config(
+            &[],
+            UiLanguage::Pl,
+            None,
+            Some(vec!["pl".to_string(), "en".to_string()]),
+        );
+        pl_explicit_langs.insert_dictionary(english_utf8_hunspell());
+        assert!(pl_explicit_langs.is_enabled());
     }
 
     #[test]

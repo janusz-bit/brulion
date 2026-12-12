@@ -196,7 +196,15 @@ export function GitHubCommitDialog({
     let oldLine = 1;
     let newLine = 1;
     return activeChange.diffPreview.split('\n').map((raw, idx) => {
-      if (raw.startsWith('@@') || raw.startsWith('---') || raw.startsWith('+++')) {
+      if (raw.startsWith('@@')) {
+        const match = /^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/.exec(raw);
+        if (match?.[1] && match[2]) {
+          oldLine = Number.parseInt(match[1], 10);
+          newLine = Number.parseInt(match[2], 10);
+        }
+        return { idx, kind: 'hunk' as const, oldNo: '', newNo: '', marker: '', text: raw };
+      }
+      if (raw.startsWith('---') || raw.startsWith('+++')) {
         return { idx, kind: 'hunk' as const, oldNo: '', newNo: '', marker: '', text: raw };
       }
       if (raw.startsWith('+')) {
@@ -297,7 +305,7 @@ export function GitHubCommitDialog({
           </div>
         ) : (
           <>
-            <div className="git-commit">
+            <div className="git-commit" data-mobile-diff-open={mobileDiffOpen ? 'true' : 'false'}>
               <div
                 className="git-commit__list"
                 role="listbox"
@@ -385,7 +393,6 @@ export function GitHubCommitDialog({
                 role="region"
                 aria-label={activeChange?.path ?? t('settingsGithubCommitDiffPick')}
                 data-testid="github-commit-diff"
-                style={mobileDiffOpen ? undefined : undefined}
               >
                 {activeChange ? (
                   <>

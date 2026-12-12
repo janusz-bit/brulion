@@ -75,7 +75,9 @@ export function ShortcutsModal() {
   const overrideMap = useMemo(() => {
     const map = new Map<string, string[]>();
     for (const h of hotkeys) {
-      if (h.keys && h.keys !== '__unset__') {
+      if (h.keys === '__unset__') {
+        map.set(h.commandId, []);
+      } else if (h.keys) {
         map.set(h.commandId, h.keys.split('+').map((k) => k.trim()).filter(Boolean));
       }
     }
@@ -95,7 +97,7 @@ export function ShortcutsModal() {
         ...cat,
         items: cat.items.map((item) => {
           const override = item.commandId ? overrideMap.get(item.commandId) : undefined;
-          return override ? { ...item, keys: override } : item;
+          return override !== undefined ? { ...item, keys: override } : item;
         }),
       })),
     [overrideMap],
@@ -175,9 +177,13 @@ export function ShortcutsModal() {
                     <div key={item.id} className="shortcuts-row">
                       <span className="shortcuts-row__label">{t(item.labelKey)}</span>
                       <span className="shortcuts-row__keys">
-                        {item.keys.map((keyCap) => (
-                          <Kbd key={keyCap}>{keyCap}</Kbd>
-                        ))}
+                        {item.keys.length === 0 ? (
+                          <span className="voice-meta">—</span>
+                        ) : (
+                          item.keys.map((keyCap) => (
+                            <Kbd key={keyCap}>{keyCap}</Kbd>
+                          ))
+                        )}
                       </span>
                     </div>
                   ))}

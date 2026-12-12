@@ -77,10 +77,32 @@ export function TasksQueryDialog({
         return `#${value}`;
       case 'page':
         return `${t('tasksFilterPage')}: "${value}"`;
-      case 'group':
-        return `${t('tasksFilterGroupBy')}: ${value}`;
-      case 'sort':
-        return `${t('tasksFilterSortBy')}: ${value}`;
+      case 'group': {
+        const groupLabel =
+          value === 'page'
+            ? t('tasksGroupPage')
+            : value === 'priority'
+              ? t('tasksGroupPriority')
+              : value === 'tag'
+                ? t('tasksGroupTag')
+                : value === 'date'
+                  ? t('tasksGroupDate')
+                  : value;
+        return `${t('tasksFilterGroupBy')}: ${groupLabel}`;
+      }
+      case 'sort': {
+        const sortLabel =
+          value === 'priority'
+            ? t('tasksSortPriority')
+            : value === 'page'
+              ? t('tasksSortPage')
+              : value === 'status'
+                ? t('tasksSortStatus')
+                : value === 'due'
+                  ? t('tasksSortDue')
+                  : value;
+        return `${t('tasksFilterSortBy')}: ${sortLabel}`;
+      }
       default:
         return isPl
           ? `zawierające „${value}”`
@@ -123,6 +145,8 @@ export function TasksQueryDialog({
     try {
       await onSaveQuery(trimmed);
       setSaveName('');
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
     }

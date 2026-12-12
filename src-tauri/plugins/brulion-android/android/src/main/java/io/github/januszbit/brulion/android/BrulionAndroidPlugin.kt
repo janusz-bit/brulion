@@ -6,7 +6,9 @@ import android.Manifest
 import android.app.Activity
 import android.app.Application
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
@@ -41,6 +43,7 @@ import app.tauri.plugin.Plugin
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Executors
 
@@ -51,6 +54,10 @@ private const val EVENT_ACTIVATED = "notification-activated"
 private const val EVENT_SHARE_RECEIVED = "share-received"
 private const val EVENT_AUTOMATION_URI = "automation-uri"
 private const val EVENT_WIDGET_INBOX = "widget-inbox-updated"
+
+private const val PLUGIN_PREFS = "io.github.januszbit.brulion.android.plugin"
+private const val KEY_PENDING_RINGTONE_KIND = "pendingRingtoneKind"
+private const val KEY_CAMERA_PHOTOS = "cameraPhotos"
 
 private const val TAG = "BrulionAndroid"
 
@@ -166,6 +173,7 @@ class SafSyncFolderArgs {
 class PickRingtoneArgs {
   var kind: String = "reminder"
   var currentUri: String? = null
+  var reset: Boolean = false
 }
 
 @InvokeArg
@@ -233,13 +241,19 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
     flushPendingBridgeQueues()
   }
 
+  private fun pluginPrefs(): SharedPreferences =
+    activity.applicationContext.getSharedPreferences(PLUGIN_PREFS, Context.MODE_PRIVATE)
+
   private fun registerLifecycleCallbacks() {
     lifecycleCallbacks?.let { activity.application?.unregisterActivityLifecycleCallbacks(it) }
     val cb = object : Application.ActivityLifecycleCallbacks {
       override fun onActivityCreated(a: Activity, savedInstanceState: Bundle?) = Unit
       override fun onActivityStarted(a: Activity) = Unit
       override fun onActivityResumed(a: Activity) {
-        if (a === activity) AppLock.apply(activity)
+        if (a === activity) {
+          AppLock.apply(activity)
+          backHandler?.onActivityResumed()
+        }
       }
       override fun onActivityPaused(a: Activity) {
         if (a === activity) AppLock.paused(activity)
@@ -248,10 +262,18 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
       override fun onActivitySaveInstanceState(a: Activity, outState: Bundle) = Unit
       override fun onActivityDestroyed(a: Activity) {
         if (a === activity) {
+          insetsObserver?.detach()
+          insetsObserver = null
+          backHandler?.detach()
+          backHandler = null
+          SpellCheck.closeAll()
+          worker.shutdownNow()
+          hostWebView = null
           synchronized(pluginLock) {
             if (activePlugin === this@BrulionAndroidPlugin) activePlugin = null
           }
           a.application?.unregisterActivityLifecycleCallbacks(this)
+          lifecycleCallbacks = null
         }
       }
     }
@@ -472,7 +494,7 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
     try {
       val args = invoke.parseArgs(NotificationChannelArgs::class.java)
       val channelId =
-        when (args.channel.trim().lowercase()) {
+        when (args.channel.trim().lowercase(Locale.ROOT)) {
           ReminderNotifier.CHANNEL_ALARMS, "alarm" -> ReminderSounds.channelId(activity, SoundKind.ALARM)
           ReminderNotifier.CHANNEL_MISSED_ALARMS, "missed_alarms", "missed" -> ReminderNotifier.CHANNEL_MISSED_ALARMS
           else -> ReminderSounds.channelId(activity, SoundKind.REMINDER)
@@ -639,7 +661,7 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
   fun setSecureWindow(invoke: Invoke) {
     try {
       val args = invoke.parseArgs(SecureWindowArgs::class.java)
-      AppLock.secure = args.secure
+      AppLock.configuredSecure = args.secure
       AppLock.hideRecents = args.hideRecents
       activity.runOnUiThread { AppLock.apply(activity) }
       invoke.resolve()
@@ -726,21 +748,31 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
   fun setAgentService(invoke: Invoke) {
     try {
       val args = invoke.parseArgs(AgentServiceArgs::class.java)
-      val running = if (args.active) {
-        AgentService.update(
-          context = activity,
-          title = args.title?.takeIf { it.isNotBlank() } ?: activity.getString(R.string.brulion_agent_working),
-          text = args.body.orEmpty(),
-          stop = "",
-          waiting = false,
-          progress = -1,
-          kind = args.kind ?: "agent"
-        )
+      val title = if (args.active) {
+        args.title?.takeIf { it.isNotBlank() } ?: activity.getString(R.string.brulion_agent_working)
       } else {
-        AgentService.update(activity, "", "", "", false)
-        false
+        ""
       }
-      invoke.resolve(JSObject().apply { put("running", running || AgentService.isRunning()) })
+      AgentService.updateAsync(
+        context = activity,
+        title = title,
+        text = if (args.active) args.body.orEmpty() else "",
+        stop = "",
+        waiting = false,
+        progress = -1,
+        kind = args.kind ?: "agent"
+      ) { running, error ->
+        if (error != null) {
+          val msg = "setAgentService failed: ${error.message ?: error.javaClass.simpleName}"
+          if (error is Exception) {
+            invoke.reject(msg, error)
+          } else {
+            invoke.reject(msg)
+          }
+        } else {
+          invoke.resolve(JSObject().apply { put("running", running) })
+        }
+      }
     } catch (e: Exception) {
       invoke.reject("setAgentService failed: ${e.message}", e)
     }
@@ -830,13 +862,22 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
   fun pickRingtone(invoke: Invoke) {
     try {
       val args = invoke.parseArgs(PickRingtoneArgs::class.java)
-      val kind = SoundKind.fromKey(args.kind.trim().lowercase()) ?: SoundKind.REMINDER
-      pendingRingtoneKind = kind
-      val current = if (!args.currentUri.isNullOrBlank()) {
-        SoundChoice(SoundChoice.CUSTOM, args.currentUri!!, "")
-      } else {
-        SoundStore(activity).channel(kind).choice
+      val kind = SoundKind.fromKey(args.kind.trim().lowercase(Locale.ROOT)) ?: SoundKind.REMINDER
+      if (args.reset) {
+        ReminderSounds.reset(activity, kind)
+        invoke.resolve(
+          JSObject().apply {
+            put("mode", SoundChoice.DEFAULT)
+            put("uri", "")
+            put("title", "")
+            put("cancelled", false)
+          }
+        )
+        return
       }
+      pendingRingtoneKind = kind
+      pluginPrefs().edit().putString(KEY_PENDING_RINGTONE_KIND, kind.key).apply()
+      val current = SoundChoice.fromCurrentUri(args.currentUri, SoundStore(activity).channel(kind).choice)
       val intent = ReminderSounds.pickerIntent(activity, kind, current)
       startActivityForResult(invoke, intent, "pickRingtoneResult")
     } catch (e: Exception) {
@@ -846,6 +887,9 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
 
   @ActivityCallback
   private fun pickRingtoneResult(invoke: Invoke, result: ActivityResult) {
+    val prefs = pluginPrefs()
+    val kind = SoundKind.fromKey(prefs.getString(KEY_PENDING_RINGTONE_KIND, null)) ?: pendingRingtoneKind
+    prefs.edit().remove(KEY_PENDING_RINGTONE_KIND).apply()
     if (result.resultCode != Activity.RESULT_OK) {
       invoke.resolve(
         JSObject().apply {
@@ -858,8 +902,8 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
       return
     }
     try {
-      val choice = ReminderSounds.picked(activity, pendingRingtoneKind, result.data)
-      ReminderSounds.applyOne(activity, pendingRingtoneKind, choice)
+      val choice = ReminderSounds.picked(activity, kind, result.data)
+      ReminderSounds.applyOne(activity, kind, choice)
       val answer = JSObject()
       answer.put("mode", choice.mode)
       answer.put("uri", choice.uri)
@@ -889,8 +933,17 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
       val file = File(args.path)
       val jobName = args.jobName?.takeIf { it.isNotBlank() } ?: file.nameWithoutExtension.ifBlank { "Brulion" }
       activity.runOnUiThread {
-        val started = PdfPrint.print(activity, file, jobName)
-        invoke.resolve(JSObject().apply { put("started", started) })
+        try {
+          val started = PdfPrint.print(activity, file, jobName)
+          invoke.resolve(JSObject().apply { put("started", started) })
+        } catch (e: Throwable) {
+          val msg = "printPdf failed: ${e.message}"
+          if (e is Exception) {
+            invoke.reject(msg, e)
+          } else {
+            invoke.reject(msg)
+          }
+        }
       }
     } catch (e: Exception) {
       invoke.reject("printPdf failed: ${e.message}", e)
@@ -899,14 +952,39 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
 
   @Command
   fun captureCameraPhoto(invoke: Invoke) {
+    var createdFile: File? = null
     try {
       val args = invoke.parseArgs(CaptureCameraPhotoArgs::class.java)
-      val dir = if (args.destDir.isNotBlank()) File(args.destDir) else File(activity.cacheDir, "camera")
-      dir.mkdirs()
-      val photoFile = File(dir, "brulion-${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(8)}.jpg")
-      pendingCameraFile = photoFile
+      val fileName = "brulion-${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(8)}.jpg"
       val authority = activity.packageName + ".brulionprovider"
-      val uri = FileProvider.getUriForFile(activity, authority, photoFile)
+      val requestedDir = if (args.destDir.isNotBlank()) File(args.destDir) else File(activity.cacheDir, "camera")
+      requestedDir.mkdirs()
+      var photoFile = File(requestedDir, fileName)
+      val uri = try {
+        FileProvider.getUriForFile(activity, authority, photoFile)
+      } catch (_: IllegalArgumentException) {
+        // Requested dir (e.g. removable SD storage) is outside FileProvider roots; fall back to cacheDir.
+        val fallbackDir = File(activity.cacheDir, "camera")
+        fallbackDir.mkdirs()
+        photoFile = File(fallbackDir, fileName)
+        FileProvider.getUriForFile(activity, authority, photoFile)
+      }
+      createdFile = photoFile
+      val prefs = pluginPrefs()
+      val now = System.currentTimeMillis()
+      val expired = CameraPhotos.parse(prefs.getString(KEY_CAMERA_PHOTOS, null)).expire(now)
+      expired.gone.forEach { File(it).delete() }
+      val began = expired.photos.begin(
+        PhotoRecord(
+          file = photoFile.absolutePath,
+          notebook = args.destDir.trim(),
+          purpose = "capture",
+          started = now
+        )
+      )
+      began.gone.forEach { File(it).delete() }
+      prefs.edit().putString(KEY_CAMERA_PHOTOS, began.photos.toJson()).apply()
+      pendingCameraFile = photoFile
       val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
         putExtra(MediaStore.EXTRA_OUTPUT, uri)
         addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -914,23 +992,72 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
       startActivityForResult(invoke, intent, "captureCameraPhotoResult")
     } catch (e: Exception) {
       pendingCameraFile = null
+      createdFile?.delete()
+      val prefs = pluginPrefs()
+      val cleared = CameraPhotos.parse(prefs.getString(KEY_CAMERA_PHOTOS, null)).answer(false) { 0L }
+      prefs.edit().putString(KEY_CAMERA_PHOTOS, cleared.photos.toJson()).apply()
       invoke.reject("captureCameraPhoto failed: ${e.message}", e)
     }
   }
 
   @ActivityCallback
   private fun captureCameraPhotoResult(invoke: Invoke, result: ActivityResult) {
-    val file = pendingCameraFile
+    val prefs = pluginPrefs()
+    val stored = CameraPhotos.parse(prefs.getString(KEY_CAMERA_PHOTOS, null))
+    val file = pendingCameraFile ?: stored.pending?.file?.let { File(it) }
+    val requestedDestDir = stored.pending?.notebook.orEmpty()
     pendingCameraFile = null
-    if (result.resultCode != Activity.RESULT_OK || file == null || !file.isFile || file.length() <= 0L) {
+    val ok = result.resultCode == Activity.RESULT_OK && file != null
+    val answered = stored.answer(ok) { path -> File(path).takeIf { it.isFile }?.length() ?: 0L }
+    // Handed straight back to JS below: remove from `taken` so expire() never deletes delivered photos later.
+    val deliveredPath = answered.kept?.file
+    val persisted = if (deliveredPath != null) {
+      answered.photos.copy(taken = answered.photos.taken.filter { it.file != deliveredPath })
+    } else {
+      answered.photos
+    }
+    prefs.edit().putString(KEY_CAMERA_PHOTOS, persisted.toJson()).apply()
+    answered.gone.forEach { File(it).delete() }
+    if (file == null || !ok || !file.isFile || file.length() <= 0L) {
       file?.delete()
       invoke.resolve(JSObject().apply { put("cancelled", true) })
       return
     }
+    val finalFile = moveFallbackCameraPhotoIfNeeded(file, requestedDestDir)
     val answer = JSObject()
-    answer.put("path", file.absolutePath)
+    answer.put("path", finalFile.absolutePath)
     answer.put("cancelled", false)
     invoke.resolve(answer)
+  }
+
+  private fun moveFallbackCameraPhotoIfNeeded(file: File, destDir: String): File {
+    if (destDir.isBlank()) return file
+    val targetDir = File(destDir)
+    val alreadyInDest = try {
+      file.canonicalFile.parentFile == targetDir.canonicalFile
+    } catch (_: Exception) {
+      false
+    }
+    if (alreadyInDest) return file
+    return try {
+      if (!targetDir.isDirectory && !targetDir.mkdirs()) return file
+      val moved = File(targetDir, file.name)
+      if (file.renameTo(moved)) {
+        moved
+      } else {
+        file.inputStream().use { inp -> moved.outputStream().use { out -> inp.copyTo(out) } }
+        if (moved.isFile && moved.length() > 0L) {
+          file.delete()
+          moved
+        } else {
+          moved.delete()
+          file
+        }
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "could not move fallback camera photo to $destDir; keeping ${file.absolutePath}", e)
+      file
+    }
   }
 
   @Command

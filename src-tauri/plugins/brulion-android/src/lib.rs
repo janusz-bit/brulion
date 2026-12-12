@@ -159,6 +159,15 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
     builder.setup(platform::setup).build()
 }
 
+/// Schedules Android reminders/alarms directly from Rust through the `brulion-android` plugin
+/// (`AlarmScheduler` + `ReminderNotifier`), returning a neutral zero result on desktop.
+pub async fn schedule_reminders<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    items: Vec<AndroidReminder>,
+) -> Result<ScheduleResult, String> {
+    platform::schedule_reminders(app, items).await
+}
+
 /// The plugin's three faces (Rust commands, ACL permissions, Kotlin methods) and the
 /// documented contract must name the same commands.
 #[cfg(test)]

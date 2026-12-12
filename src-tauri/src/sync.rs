@@ -76,10 +76,36 @@ static SYNC_CANCEL_REQUESTED: AtomicBool = AtomicBool::new(false);
 /// Epoch seconds of the most recent completed/attempted sync run (used by the background scheduler).
 static LAST_SYNC_EPOCH_SECS: AtomicU64 = AtomicU64::new(0);
 
-/// Pending mass-deletion items held back by the deletion guard of the active vault.
-fn pending_deletions_store() -> &'static Mutex<Vec<SyncDeletionItemDto>> {
-    static STORE: OnceLock<Mutex<Vec<SyncDeletionItemDto>>> = OnceLock::new();
-    STORE.get_or_init(|| Mutex::new(Vec::new()))
+/// Pending mass-deletion items held back by the deletion guard, keyed by normalized vault root.
+fn pending_deletions_store() -> &'static Mutex<HashMap<String, Vec<SyncDeletionItemDto>>> {
+    static STORE: OnceLock<Mutex<HashMap<String, Vec<SyncDeletionItemDto>>>> = OnceLock::new();
+    STORE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn set_pending_deletions_for_vault(vault_root: &str, items: Vec<SyncDeletionItemDto>) {
+    let key = normalize_root_str(vault_root);
+    if key.is_empty() {
+        return;
+    }
+    let mut guard = pending_deletions_store()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if items.is_empty() {
+        guard.remove(&key);
+    } else {
+        guard.insert(key, items);
+    }
+}
+
+fn get_pending_deletions_for_vault(vault_root: &str) -> Vec<SyncDeletionItemDto> {
+    let key = normalize_root_str(vault_root);
+    if key.is_empty() {
+        return Vec::new();
+    }
+    let guard = pending_deletions_store()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    guard.get(&key).cloned().unwrap_or_default()
 }
 
 fn epoch_secs_now() -> u64 {
@@ -92,6 +118,9 @@ struct SyncRunGuard;
 
 impl Drop for SyncRunGuard {
     fn drop(&mut self) {
+        // Record attempt completion time even when a sync pass errors (e.g. bad config/offline)
+        // so the background ticker respects `sync_interval_minutes` instead of retrying every 30s.
+        LAST_SYNC_EPOCH_SECS.store(epoch_secs_now(), Ordering::Release);
         SYNC_CANCEL_REQUESTED.store(false, Ordering::Release);
         SYNC_IN_FLIGHT.store(false, Ordering::Release);
     }
@@ -1362,6 +1391,16 @@ pub fn load_sync_history_blocking(
     vault_root: &str,
     sync_state_dir: Option<&Path>,
 ) -> Result<Vec<SyncHistoryRunDto>, String> {
+    load_sync_history_blocking_with_limit(vault_root, sync_state_dir, None)
+}
+
+/// Loads recorded sync run history for the vault at `vault_root`, optionally capped to `limit`
+/// newest runs.
+pub fn load_sync_history_blocking_with_limit(
+    vault_root: &str,
+    sync_state_dir: Option<&Path>,
+    limit: Option<usize>,
+) -> Result<Vec<SyncHistoryRunDto>, String> {
     let vault_path = validate_root(vault_root)?;
     let vault_root_norm = normalize_root_str(&vault_path.to_string_lossy());
     let fs: Arc<dyn VaultFs> = Arc::new(StdFs::new());
@@ -1379,11 +1418,15 @@ pub fn load_sync_history_blocking(
     let changes_map = history_changes_path(sync_state_dir, &vault_id)
         .map(|p| load_changes_map(&p))
         .unwrap_or_default();
-    Ok(history
+    let mut runs: Vec<SyncHistoryRunDto> = history
         .runs()
         .iter()
         .map(|r| record_to_dto(r, &changes_map))
-        .collect())
+        .collect();
+    if let Some(max) = limit {
+        runs.truncate(max);
+    }
+    Ok(runs)
 }
 
 /// Clears recorded sync run history for the vault at `vault_root`.
@@ -1657,15 +1700,10 @@ pub fn run_sync_blocking_with_options(
     record_sync_history(Arc::clone(&fs), sync_state_dir, &vault_id, &report);
 
     let result = summarize_sync_report(&report, provider_label, cfg.e2e_enabled, recovery_key);
-    {
-        let mut pending = pending_deletions_store()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if result.needs_confirmation {
-            *pending = result.pending_deletions.clone();
-        } else {
-            pending.clear();
-        }
+    if result.needs_confirmation {
+        set_pending_deletions_for_vault(&vault_root_norm, result.pending_deletions.clone());
+    } else {
+        set_pending_deletions_for_vault(&vault_root_norm, Vec::new());
     }
     Ok(result)
 }
@@ -1983,13 +2021,20 @@ pub async fn sync_cancel() -> Result<bool, String> {
     Ok(false)
 }
 
-/// Returns files currently held back by the mass-deletion safety guard.
+/// Returns files currently held back by the mass-deletion safety guard for the active vault.
 #[tauri::command]
-pub async fn sync_get_pending_deletions() -> Result<Vec<SyncDeletionItemDto>, String> {
-    let guard = pending_deletions_store()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    Ok(guard.clone())
+pub async fn sync_get_pending_deletions<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<Vec<SyncDeletionItemDto>, String> {
+    let vault = {
+        let state = app.state::<Mutex<AppBackend>>();
+        let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        backend.active_vault_path().map(str::to_owned)
+    };
+    Ok(vault
+        .as_deref()
+        .map(get_pending_deletions_for_vault)
+        .unwrap_or_default())
 }
 
 /// Resolves a paused mass-deletion guard (`"allow"` applies deletions; `"keep"` preserves files
@@ -2012,10 +2057,12 @@ pub async fn sync_resolve_deletion_guard<R: Runtime>(
     }
 }
 
-/// Returns recorded sync run history for the active vault (newest first).
+/// Returns recorded sync run history for the active vault (newest first), optionally capped to
+/// `limit` entries.
 #[tauri::command]
 pub async fn sync_get_history<R: Runtime>(
     app: AppHandle<R>,
+    limit: Option<usize>,
 ) -> Result<Vec<SyncHistoryRunDto>, String> {
     let (vault_root, state_dir) = {
         let state = app.state::<Mutex<AppBackend>>();
@@ -2032,7 +2079,7 @@ pub async fn sync_get_history<R: Runtime>(
         (vault, state_dir)
     };
     tauri::async_runtime::spawn_blocking(move || {
-        load_sync_history_blocking(&vault_root, state_dir.as_deref())
+        load_sync_history_blocking_with_limit(&vault_root, state_dir.as_deref(), limit)
     })
     .await
     .map_err(|e| format!("Sync history task failed: {e}"))?
@@ -2073,24 +2120,25 @@ pub async fn run_scheduled_sync_if_due<R: Runtime>(app: AppHandle<R>) {
     if SYNC_IN_FLIGHT.load(Ordering::Acquire) {
         return;
     }
-    let pending_guard = !pending_deletions_store()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .is_empty();
-    if pending_guard {
-        return;
-    }
-    let interval_mins = {
+    let (active_vault, interval_mins) = {
         let state = app.state::<Mutex<AppBackend>>();
         let backend = state.lock().unwrap_or_else(|e| e.into_inner());
         let cfg = backend.sync_config();
-        if cfg.provider == SyncProviderKind::Local || backend.active_vault_path().is_none() {
+        let active_vault = backend.active_vault_path().map(str::to_owned);
+        let interval = if cfg.provider == SyncProviderKind::Local || active_vault.is_none() {
             0
         } else {
             cfg.sync_interval_minutes
-        }
+        };
+        (active_vault, interval)
+    };
+    let Some(vault_root) = active_vault else {
+        return;
     };
     if interval_mins == 0 {
+        return;
+    }
+    if !get_pending_deletions_for_vault(&vault_root).is_empty() {
         return;
     }
     let interval_secs = u64::from(interval_mins) * 60;
@@ -2621,5 +2669,104 @@ mod tests {
             fs::read_to_string(vault_b.join("Secret.md")).unwrap(),
             plaintext
         );
+    }
+
+    #[test]
+    fn pending_deletions_are_isolated_per_normalized_vault() {
+        let vault_a = "/tmp/brulion-sync-test-vault-a";
+        let vault_b = "/tmp/brulion-sync-test-vault-b";
+        let item_a = SyncDeletionItemDto {
+            path: "Notes/Alpha.md".to_owned(),
+            direction: "local".to_owned(),
+        };
+        let item_b = SyncDeletionItemDto {
+            path: "Notes/Beta.md".to_owned(),
+            direction: "remote".to_owned(),
+        };
+
+        set_pending_deletions_for_vault(vault_a, vec![item_a.clone()]);
+        set_pending_deletions_for_vault(vault_b, vec![item_b.clone()]);
+
+        // Trailing slashes normalize to the same vault slot without leaking across vaults.
+        assert_eq!(
+            get_pending_deletions_for_vault("/tmp/brulion-sync-test-vault-a/"),
+            vec![item_a]
+        );
+        assert_eq!(
+            get_pending_deletions_for_vault(vault_b),
+            vec![item_b.clone()]
+        );
+
+        // Clearing vault A leaves vault B untouched.
+        set_pending_deletions_for_vault(vault_a, Vec::new());
+        assert!(get_pending_deletions_for_vault(vault_a).is_empty());
+        assert_eq!(get_pending_deletions_for_vault(vault_b), vec![item_b]);
+
+        set_pending_deletions_for_vault(vault_b, Vec::new());
+        assert!(get_pending_deletions_for_vault(vault_b).is_empty());
+    }
+
+    #[test]
+    fn sync_run_guard_drop_records_attempt_timestamp() {
+        LAST_SYNC_EPOCH_SECS.store(0, Ordering::Release);
+        {
+            let _guard = SyncRunGuard;
+        }
+        assert!(
+            LAST_SYNC_EPOCH_SECS.load(Ordering::Acquire) > 0,
+            "dropping SyncRunGuard must record LAST_SYNC_EPOCH_SECS even on error paths"
+        );
+    }
+
+    #[test]
+    fn load_sync_history_blocking_with_limit_truncates_results() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_dir = tmp.path().join("vault");
+        let remote_dir = tmp.path().join("remote");
+        let state_dir = tmp.path().join("state");
+        fs::create_dir_all(&vault_dir).unwrap();
+        fs::create_dir_all(&remote_dir).unwrap();
+        fs::create_dir_all(&state_dir).unwrap();
+
+        let cfg = PersistedSyncConfig {
+            provider: SyncProviderKind::Folder,
+            server_url: String::new(),
+            remote_folder: String::new(),
+            username: String::new(),
+            password: String::new(),
+            local_folder: remote_dir.to_string_lossy().into_owned(),
+            e2e_enabled: false,
+            e2e_passphrase: String::new(),
+            sync_interval_minutes: 0,
+        };
+        let vault_str = vault_dir.to_string_lossy().into_owned();
+
+        fs::write(vault_dir.join("One.md"), "# One\n").unwrap();
+        let run1 = run_sync_blocking(&vault_str, &cfg, Some(state_dir.as_path())).unwrap();
+        assert!(run1.ok);
+
+        fs::write(vault_dir.join("Two.md"), "# Two\n").unwrap();
+        let run2 = run_sync_blocking(&vault_str, &cfg, Some(state_dir.as_path())).unwrap();
+        assert!(run2.ok);
+
+        let all =
+            load_sync_history_blocking_with_limit(&vault_str, Some(state_dir.as_path()), None)
+                .unwrap();
+        assert!(
+            all.len() >= 2,
+            "expected at least 2 runs, got {}",
+            all.len()
+        );
+
+        let capped =
+            load_sync_history_blocking_with_limit(&vault_str, Some(state_dir.as_path()), Some(1))
+                .unwrap();
+        assert_eq!(capped.len(), 1);
+        assert_eq!(capped[0].run_number, all[0].run_number);
+
+        let zero =
+            load_sync_history_blocking_with_limit(&vault_str, Some(state_dir.as_path()), Some(0))
+                .unwrap();
+        assert!(zero.is_empty());
     }
 }

@@ -57,14 +57,18 @@ internal class AndroidInsetsObserver(
   private val observer = View(activity)
   // Stores active API 30+ WindowInsetsAnimation instances without exposing that type on API 24-29.
   private val activeImeAnimations = HashSet<Any>()
+  private val hostImeAnimations = HashSet<Any>()
   private var hostContainer: ViewGroup? = null
   private var baseHostPaddingBottom: Int = 0
   private var appliedImePaddingPx: Int = 0
   private var attached = false
   private var last: InsetsSnapshot? = null
 
+  private fun isImeAnimating(): Boolean =
+    activeImeAnimations.isNotEmpty() || hostImeAnimations.isNotEmpty()
+
   private val layoutListener = ViewTreeObserver.OnGlobalLayoutListener {
-    if (activeImeAnimations.isEmpty()) {
+    if (!isImeAnimating()) {
       reportNow(force = false)
     }
   }
@@ -109,7 +113,7 @@ internal class AndroidInsetsObserver(
     observer.visibility = View.INVISIBLE
     decor.addView(observer, ViewGroup.LayoutParams(0, 0))
     ViewCompat.setOnApplyWindowInsetsListener(observer) { _, insets ->
-      if (activeImeAnimations.isEmpty()) {
+      if (!isImeAnimating()) {
         report(insets, moving = false, force = false)
       }
       insets
@@ -129,6 +133,7 @@ internal class AndroidInsetsObserver(
     if (!attached) return
     attached = false
     activeImeAnimations.clear()
+    hostImeAnimations.clear()
     activity.application?.unregisterComponentCallbacks(configCallbacks)
     webView.removeOnAttachStateChangeListener(attachListener)
     val decor = activity.window?.decorView as? ViewGroup
@@ -162,10 +167,10 @@ internal class AndroidInsetsObserver(
     val insets = ViewCompat.getRootWindowInsets(observer)
       ?: ViewCompat.getRootWindowInsets(webView)
       ?: return
-    if (activeImeAnimations.isEmpty()) {
+    if (!isImeAnimating()) {
       syncHostImePadding(insets)
     }
-    report(insets, moving = activeImeAnimations.isNotEmpty(), force = force)
+    report(insets, moving = isImeAnimating(), force = force)
   }
 
   private fun syncHostImePadding(insets: WindowInsetsCompat): Int {
@@ -178,11 +183,16 @@ internal class AndroidInsetsObserver(
     container.getLocationOnScreen(containerLoc)
     val unpaddedBottom = (containerLoc[1] + container.height - baseHostPaddingBottom)
       .coerceAtLeast(containerLoc[1])
-    val desired = computeHostImePadding(
+    val rawDesired = computeHostImePadding(
       windowBottom = decorLoc[1] + decor.height,
       containerTop = containerLoc[1],
       containerBottom = unpaddedBottom,
       imeBottomPx = imeBottomPx,
+    )
+    val desired = resolveHostImePadding(
+      currentAppliedPx = appliedImePaddingPx,
+      desiredPx = rawDesired,
+      imeAnimating = isImeAnimating(),
     )
     val targetBottom = baseHostPaddingBottom + desired
     if (appliedImePaddingPx != desired || container.paddingBottom != targetBottom) {
@@ -199,14 +209,14 @@ internal class AndroidInsetsObserver(
 
   private fun handleHostInsets(insets: WindowInsetsCompat): WindowInsetsCompat {
     if (!attached) return insets
-    val desired = syncHostImePadding(insets)
+    val applied = syncHostImePadding(insets)
     val imeBottomPx = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
-    if (desired <= 0 && imeBottomPx <= 0) {
+    if (applied <= 0 && imeBottomPx <= 0) {
       return insets
     }
     // Strip IME insets after resizing the host container so Chromium M139+ does not
     // independently shrink/pan visualViewport on top of the CSS shell.
-    val insetted = if (desired > 0) insets.inset(0, 0, 0, desired) else insets
+    val insetted = if (applied > 0) insets.inset(0, 0, 0, applied) else insets
     return WindowInsetsCompat.Builder(insetted)
       .setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE)
       .build()
@@ -216,11 +226,30 @@ internal class AndroidInsetsObserver(
   private fun installHostAnimationFilter(container: ViewGroup) {
     container.setWindowInsetsAnimationCallback(
       object : WindowInsetsAnimation.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+        private fun isIme(animation: WindowInsetsAnimation): Boolean =
+          (animation.typeMask and WindowInsets.Type.ime()) != 0
+
+        override fun onPrepare(animation: WindowInsetsAnimation) {
+          if (isIme(animation)) {
+            hostImeAnimations.add(animation)
+          }
+        }
+
+        override fun onStart(
+          animation: WindowInsetsAnimation,
+          bounds: WindowInsetsAnimation.Bounds,
+        ): WindowInsetsAnimation.Bounds {
+          if (isIme(animation)) {
+            hostImeAnimations.add(animation)
+          }
+          return super.onStart(animation, bounds)
+        }
+
         override fun onProgress(
           insets: WindowInsets,
           runningAnimations: MutableList<WindowInsetsAnimation>,
         ): WindowInsets {
-          if (runningAnimations.none { (it.typeMask and WindowInsets.Type.ime()) != 0 }) {
+          if (runningAnimations.none { isIme(it) }) {
             return insets
           }
           val adjusted = if (appliedImePaddingPx > 0) {
@@ -231,6 +260,14 @@ internal class AndroidInsetsObserver(
           return WindowInsets.Builder(adjusted)
             .setInsets(WindowInsets.Type.ime(), android.graphics.Insets.NONE)
             .build()
+        }
+
+        override fun onEnd(animation: WindowInsetsAnimation) {
+          if (!isIme(animation)) return
+          hostImeAnimations.remove(animation)
+          if (!isImeAnimating()) {
+            reportNow(force = true)
+          }
         }
       },
     )
@@ -254,11 +291,21 @@ internal class AndroidInsetsObserver(
           }
         }
 
+        override fun onStart(
+          animation: WindowInsetsAnimation,
+          bounds: WindowInsetsAnimation.Bounds,
+        ): WindowInsetsAnimation.Bounds {
+          if (isIme(animation)) {
+            activeImeAnimations.add(animation)
+          }
+          return super.onStart(animation, bounds)
+        }
+
         override fun onProgress(
           insets: WindowInsets,
           runningAnimations: MutableList<WindowInsetsAnimation>,
         ): WindowInsets {
-          if (activeImeAnimations.isNotEmpty() && runningAnimations.any { isIme(it) }) {
+          if (isImeAnimating() && runningAnimations.any { isIme(it) }) {
             report(WindowInsetsCompat.toWindowInsetsCompat(insets, observer), moving = true, force = false)
           }
           return insets
@@ -267,7 +314,7 @@ internal class AndroidInsetsObserver(
         override fun onEnd(animation: WindowInsetsAnimation) {
           if (!isIme(animation)) return
           activeImeAnimations.remove(animation)
-          if (activeImeAnimations.isEmpty()) {
+          if (!isImeAnimating()) {
             reportNow(force = true)
           }
         }
@@ -416,6 +463,23 @@ internal class AndroidInsetsObserver(
       containerBottom: Int,
       imeBottomPx: Int,
     ): Int = computeBottomOverlap(windowBottom, containerTop, containerBottom, imeBottomPx)
+
+    /**
+     * Resolves the host container's bottom IME padding. During an API 30+ IME close animation
+     * Android dispatches the end-state insets (`ime = 0`) ahead of the closing frames; holding
+     * [currentAppliedPx] until `onEnd` prevents the WebView from snapping taller prematurely and
+     * making `--brulion-ime-bottom` jump from `0px` up to ~300dp mid-close.
+     */
+    @JvmStatic
+    internal fun resolveHostImePadding(
+      currentAppliedPx: Int,
+      desiredPx: Int,
+      imeAnimating: Boolean,
+    ): Int {
+      val current = currentAppliedPx.coerceAtLeast(0)
+      val target = desiredPx.coerceAtLeast(0)
+      return if (imeAnimating && target < current) current else target
+    }
 
     /**
      * Effective bottom edge (physical px) of the WebView taking into account pending host

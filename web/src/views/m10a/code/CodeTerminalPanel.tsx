@@ -30,6 +30,7 @@ import {
   codePtySearch,
   codePtySnapshot,
   codePtySpawn,
+  openExternalUrl,
   subscribeTerminalOutput,
   type PtyLinkDto,
   type PtyRowDto,
@@ -205,6 +206,22 @@ export function EnhancedCodeTerminalPanel({
 
   const tabSeqRef = useRef(0);
   const spawnedProjectRef = useRef<string>('');
+  const tabsRef = useRef<TermTab[]>([]);
+  tabsRef.current = tabs;
+
+  const closeAllOpenPtys = useCallback(() => {
+    for (const tb of tabsRef.current) {
+      if (tb.sessionId) {
+        void codePtyClose(tb.sessionId).catch(() => {});
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      closeAllOpenPtys();
+    };
+  }, [closeAllOpenPtys]);
 
   const spawnTab = useCallback(
     async (opts?: { name?: string; command?: string; openInSplit?: TerminalSplit }) => {
@@ -281,16 +298,17 @@ export function EnhancedCodeTerminalPanel({
     [activeProject, shellOverride, t],
   );
 
-  // Spawn initial PTY tab when project opens
+  // Spawn initial PTY tab when project opens (closing any prior project's PTYs first)
   useEffect(() => {
     if (!activeProject) return;
     if (spawnedProjectRef.current === activeProject.id) return;
+    closeAllOpenPtys();
     spawnedProjectRef.current = activeProject.id;
     setTabs([]);
     setSplit('none');
     setSplitTabId('');
     void spawnTab();
-  }, [activeProject, spawnTab]);
+  }, [activeProject, spawnTab, closeAllOpenPtys]);
 
   // Handle "Run script in terminal" requests from CodeScriptsModal
   useEffect(() => {
@@ -407,6 +425,9 @@ export function EnhancedCodeTerminalPanel({
 
   const handleRestartTab = async (tb: TermTab) => {
     if (!activeProject) return;
+    if (tb.sessionId) {
+      void codePtyClose(tb.sessionId).catch(() => {});
+    }
     setTabs((prev) =>
       prev.map((item) => (item.id === tb.id ? { ...item, state: 'starting', error: undefined } : item)),
     );
@@ -474,11 +495,16 @@ export function EnhancedCodeTerminalPanel({
       }
       if (k === 'v' && typeof navigator !== 'undefined' && navigator.clipboard?.readText) {
         e.preventDefault();
-        void navigator.clipboard.readText().then((txt) => {
-          if (txt && tb.sessionId) {
-            void codePtyInput({ sessionId: tb.sessionId, data: txt, isPaste: true });
-          }
-        });
+        void navigator.clipboard
+          .readText()
+          .then((txt) => {
+            if (txt && tb.sessionId) {
+              void codePtyInput({ sessionId: tb.sessionId, data: txt, isPaste: true }).catch(
+                () => {},
+              );
+            }
+          })
+          .catch(() => {});
         return;
       }
     }
@@ -494,17 +520,24 @@ export function EnhancedCodeTerminalPanel({
       meta: e.metaKey,
     };
     if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
-      void codePtyInput({ sessionId: tb.sessionId, data: e.key });
+      void codePtyInput({ sessionId: tb.sessionId, data: e.key }).catch(() => {});
     } else {
-      void codePtyInput({ sessionId: tb.sessionId, keyName: e.key, modifiers });
+      void codePtyInput({ sessionId: tb.sessionId, keyName: e.key, modifiers }).catch(() => {});
     }
   };
 
   const handleOpenLink = (link: PtyLinkDto) => {
     if (link.kind === 'file') {
       onOpenFile?.(link.target, link.line);
-    } else if (typeof window !== 'undefined') {
-      window.open(link.target, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    try {
+      const parsed = new URL(link.target);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        void openExternalUrl(parsed.toString()).catch(() => {});
+      }
+    } catch {
+      // Ignore malformed/unsupported terminal URLs
     }
   };
 
@@ -514,7 +547,11 @@ export function EnhancedCodeTerminalPanel({
       const cmd = termCommand.trim();
       if (!cmd) return;
       setTermCommand('');
-      await codePtyInput({ sessionId: focusedTab.sessionId, data: `${cmd}\r` });
+      try {
+        await codePtyInput({ sessionId: focusedTab.sessionId, data: `${cmd}\r` });
+      } catch {
+        setTermCommand(cmd);
+      }
       return;
     }
     await handleTerminalSubmit(e);

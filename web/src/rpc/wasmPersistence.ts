@@ -178,16 +178,45 @@ export function createIndexedDbStorage(
   key = DEFAULT_SNAPSHOT_KEY,
 ): SnapshotStorage {
   const fallback = createLocalStorage(key);
+  const tsKey = `${key}:savedAt`;
   let dbPromise: Promise<IDBDatabase> | null = null;
-  let useFallback = false;
+  let lastSavedAt = 0;
+
+  const nextSavedAt = (): number => {
+    const now = Date.now();
+    lastSavedAt = now > lastSavedAt ? now : lastSavedAt + 1;
+    return lastSavedAt;
+  };
+
+  const readFallbackSavedAt = (): number => {
+    const store = resolveBrowserLocalStorage();
+    if (!store) return 0;
+    try {
+      const raw = store.getItem(tsKey);
+      const parsed = raw ? Number(raw) : 0;
+      return Number.isFinite(parsed) ? parsed : 0;
+    } catch {
+      return 0;
+    }
+  };
+
+  const writeFallbackSavedAt = (ts: number | null): void => {
+    const store = resolveBrowserLocalStorage();
+    if (!store) return;
+    try {
+      if (ts === null) {
+        store.removeItem(tsKey);
+      } else {
+        store.setItem(tsKey, String(ts));
+      }
+    } catch {
+      // Ignore quota/security errors on metadata timestamp key.
+    }
+  };
 
   const getDatabase = async (): Promise<IDBDatabase | null> => {
-    if (useFallback) {
-      return null;
-    }
     const idb = resolveBrowserIndexedDb();
     if (!idb) {
-      useFallback = true;
       return null;
     }
     if (!dbPromise) {
@@ -206,38 +235,86 @@ export function createIndexedDbStorage(
       return await dbPromise;
     } catch {
       dbPromise = null;
-      useFallback = true;
       return null;
     }
   };
 
+  const readIdbRecord = async (
+    db: IDBDatabase,
+  ): Promise<{ value: string | null; savedAt: number }> => {
+    return await new Promise<{ value: string | null; savedAt: number }>((resolve, reject) => {
+      const tx = db.transaction(storeName, 'readonly');
+      const store = tx.objectStore(storeName);
+      const valueReq = store.get(key);
+      const tsReq = store.get(tsKey);
+      let value: string | null = null;
+      let savedAt = 0;
+      let settled = false;
+      let remaining = 2;
+
+      const fail = (err: unknown) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      };
+      const doneOne = () => {
+        remaining -= 1;
+        if (remaining === 0 && !settled) {
+          settled = true;
+          resolve({ value, savedAt });
+        }
+      };
+
+      valueReq.onsuccess = () => {
+        value = typeof valueReq.result === 'string' ? valueReq.result : null;
+        doneOne();
+      };
+      valueReq.onerror = () =>
+        fail(valueReq.error ?? new Error(`Failed to load snapshot from IndexedDB "${dbName}"`));
+
+      tsReq.onsuccess = () => {
+        const parsed = typeof tsReq.result === 'number' ? tsReq.result : Number(tsReq.result);
+        savedAt = Number.isFinite(parsed) ? parsed : 0;
+        doneOne();
+      };
+      tsReq.onerror = () => {
+        savedAt = 0;
+        doneOne();
+      };
+    });
+  };
+
   return {
     async load() {
+      let idbValue: string | null = null;
+      let idbSavedAt = 0;
       const db = await getDatabase();
-      if (!db) {
-        return fallback.load();
+      if (db) {
+        try {
+          const rec = await readIdbRecord(db);
+          idbValue = rec.value;
+          idbSavedAt = rec.savedAt;
+        } catch {
+          dbPromise = null;
+        }
       }
-      try {
-        return await new Promise<string | null>((resolve, reject) => {
-          const tx = db.transaction(storeName, 'readonly');
-          const req = tx.objectStore(storeName).get(key);
-          req.onsuccess = () => {
-            resolve(typeof req.result === 'string' ? req.result : null);
-          };
-          req.onerror = () =>
-            reject(req.error ?? new Error(`Failed to load snapshot from IndexedDB "${dbName}"`));
-        });
-      } catch {
-        dbPromise = null;
-        useFallback = true;
-        return fallback.load();
+
+      const fallbackValue = await fallback.load();
+      const fallbackSavedAt = readFallbackSavedAt();
+
+      if (idbValue !== null && fallbackValue !== null) {
+        return fallbackSavedAt > idbSavedAt ? fallbackValue : idbValue;
       }
+      return idbValue ?? fallbackValue;
     },
 
     async save(json: string) {
+      const savedAt = nextSavedAt();
       const db = await getDatabase();
       if (!db) {
-        return fallback.save(json);
+        await fallback.save(json);
+        writeFallbackSavedAt(savedAt);
+        return;
       }
       try {
         await new Promise<void>((resolve, reject) => {
@@ -247,35 +324,49 @@ export function createIndexedDbStorage(
             reject(tx.error ?? new Error(`Failed to save snapshot to IndexedDB "${dbName}"`));
           tx.onabort = () =>
             reject(tx.error ?? new Error(`Aborted saving snapshot to IndexedDB "${dbName}"`));
-          tx.objectStore(storeName).put(json, key);
+          const store = tx.objectStore(storeName);
+          store.put(json, key);
+          store.put(savedAt, tsKey);
         });
+        // IDB write succeeded; clear any older fallback snapshot so reload always picks the freshest copy.
+        try {
+          await fallback.clear();
+        } catch {
+          // Ignore secondary cleanup error.
+        }
+        writeFallbackSavedAt(null);
       } catch {
         dbPromise = null;
-        useFallback = true;
         await fallback.save(json);
+        writeFallbackSavedAt(savedAt);
       }
     },
 
     async clear() {
       const db = await getDatabase();
-      if (!db) {
-        return fallback.clear();
+      if (db) {
+        try {
+          await new Promise<void>((resolve, reject) => {
+            const tx = db.transaction(storeName, 'readwrite');
+            tx.oncomplete = () => resolve();
+            tx.onerror = () =>
+              reject(tx.error ?? new Error(`Failed to clear snapshot from IndexedDB "${dbName}"`));
+            tx.onabort = () =>
+              reject(tx.error ?? new Error(`Aborted clearing snapshot from IndexedDB "${dbName}"`));
+            const store = tx.objectStore(storeName);
+            store.delete(key);
+            store.delete(tsKey);
+          });
+        } catch {
+          dbPromise = null;
+        }
       }
       try {
-        await new Promise<void>((resolve, reject) => {
-          const tx = db.transaction(storeName, 'readwrite');
-          tx.oncomplete = () => resolve();
-          tx.onerror = () =>
-            reject(tx.error ?? new Error(`Failed to clear snapshot from IndexedDB "${dbName}"`));
-          tx.onabort = () =>
-            reject(tx.error ?? new Error(`Aborted clearing snapshot from IndexedDB "${dbName}"`));
-          tx.objectStore(storeName).delete(key);
-        });
-      } catch {
-        dbPromise = null;
-        useFallback = true;
         await fallback.clear();
+      } catch {
+        // Ignore secondary cleanup error.
       }
+      writeFallbackSavedAt(null);
     },
   };
 }
@@ -299,6 +390,15 @@ export async function persistSnapshotNow(
   await storage.save(snapshotJson);
 }
 
+const PERSIST_TRIGGER_RPC_METHODS = new Set<string>([
+  'spell.setConfig',
+  'spell.addWord',
+  'spell.ignoreWord',
+  'settings.set',
+  'theme.setAppearance',
+  'theme.resetLook',
+]);
+
 function shouldPersistEvent(eventJson: string): boolean {
   try {
     const parsed = JSON.parse(eventJson) as Partial<ShellEvent>;
@@ -319,7 +419,8 @@ function shouldPersistEvent(eventJson: string): boolean {
  *    the stored snapshot is missing or corrupt).
  * 2. Subscribes to `bridge.subscribe` and debounces `bridge.exportSnapshot()` -> `storage.save()`
  *    whenever a `vault.changed` (other than `reason: 'closed'`), `theme.changed`, or
- *    `settings.changed` event arrives.
+ *    `settings.changed` event arrives, as well as when settings-mutating RPCs (`spell.setConfig`,
+ *    etc.) complete without emitting a `ShellEvent`.
  * 3. Flushes pending debounced writes on `beforeunload`, `pagehide`, and `visibilitychange`
  *    (`hidden`) in browser environments, and exposes manual `flush()`, `clear()`, and `dispose()`.
  */
@@ -457,6 +558,30 @@ export async function attachWasmSnapshotPersistence(
     }
   });
 
+  const originalRpc = bridge.rpc;
+  let rpcWrapped = false;
+  const wrappedRpc: WasmBridge['rpc'] = (method, paramsJson) => {
+    const result = originalRpc.call(bridge, method, paramsJson);
+    if (!disposed && PERSIST_TRIGGER_RPC_METHODS.has(method)) {
+      if (result && typeof (result as Promise<string>).then === 'function') {
+        return (result as Promise<string>).then((value) => {
+          if (!disposed) {
+            scheduleSave();
+          }
+          return value;
+        });
+      }
+      scheduleSave();
+    }
+    return result;
+  };
+  try {
+    bridge.rpc = wrappedRpc;
+    rpcWrapped = true;
+  } catch {
+    // Bridge object may be non-writable or frozen in tests.
+  }
+
   const cleanupLifecycleListeners: Array<() => void> = [];
   if (flushOnPageHide) {
     const handleFlushEvent = () => {
@@ -495,6 +620,13 @@ export async function attachWasmSnapshotPersistence(
     dirty = false;
     cancelDebounceTimer();
     unsubscribeBridge();
+    if (rpcWrapped && bridge.rpc === wrappedRpc) {
+      try {
+        bridge.rpc = originalRpc;
+      } catch {
+        // Ignore non-writable restore errors.
+      }
+    }
     for (const cleanup of cleanupLifecycleListeners) {
       cleanup();
     }

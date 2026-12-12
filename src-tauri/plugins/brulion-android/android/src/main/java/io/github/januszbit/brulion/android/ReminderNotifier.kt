@@ -11,10 +11,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.AudioAttributes
 import android.media.AudioManager
-import android.media.RingtoneManager
-import android.net.Uri
 import android.os.Build
 import android.text.format.DateFormat
 import androidx.core.app.NotificationCompat
@@ -59,9 +56,10 @@ internal object ReminderNotifier {
         NotificationManager.IMPORTANCE_HIGH
       )
     reminders.description = context.getString(R.string.brulion_channel_reminders_description)
+    val reminderSound = ReminderSounds.soundUri(SoundKind.REMINDER, reminderCh.choice)
     reminders.setSound(
-      ReminderSounds.soundUri(SoundKind.REMINDER, reminderCh.choice),
-      ReminderSounds.audioAttributes(SoundKind.REMINDER)
+      reminderSound,
+      if (reminderSound != null) ReminderSounds.audioAttributes(SoundKind.REMINDER) else null
     )
     reminders.enableVibration(reminderCh.choice.vibrates)
     if (reminderCh.choice.vibrates) reminders.vibrationPattern = REMINDER_VIBRATION
@@ -75,9 +73,10 @@ internal object ReminderNotifier {
         NotificationManager.IMPORTANCE_HIGH
       )
     alarms.description = context.getString(R.string.brulion_channel_alarms_description)
+    val alarmSound = ReminderSounds.soundUri(SoundKind.ALARM, alarmCh.choice)
     alarms.setSound(
-      ReminderSounds.soundUri(SoundKind.ALARM, alarmCh.choice),
-      ReminderSounds.audioAttributes(SoundKind.ALARM)
+      alarmSound,
+      if (alarmSound != null) ReminderSounds.audioAttributes(SoundKind.ALARM) else null
     )
     alarms.enableVibration(alarmCh.choice.vibrates)
     if (alarmCh.choice.vibrates) alarms.vibrationPattern = ALARM_VIBRATION
@@ -145,9 +144,10 @@ internal object ReminderNotifier {
         details
       }
 
-    val channelId = ReminderSounds.channelId(context, if (ringing) SoundKind.ALARM else SoundKind.REMINDER)
+    val kind = if (ringing) SoundKind.ALARM else SoundKind.REMINDER
+    val soundChannel = SoundStore(context).channel(kind)
     val builder =
-      NotificationCompat.Builder(context, channelId)
+      NotificationCompat.Builder(context, soundChannel.id)
         .setSmallIcon(R.drawable.ic_stat_brulion)
         .setColor(ACCENT)
         .setContentTitle(title)
@@ -168,21 +168,20 @@ internal object ReminderNotifier {
 
     if (ringing) {
       val stopAt = RingTimeout.arm(context, reminder)
-      // Before Android 8 the sound and vibration come from the notification itself.
       builder
         .setOngoing(true)
         .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-        .setSound(alarmSound(), AudioManager.STREAM_ALARM)
-        .setVibrate(ALARM_VIBRATION)
         .setTimeoutAfter(RingTimeout.durationMs(reminder.ringMinutes) + RING_CAP_SLACK_MS)
       // Swiped away (allowed on Android 14+ while unlocked): like "OK", drops the ring timeout.
       dismiss?.let { builder.setDeleteIntent(it) }
       fullScreenIntent(context, reminder, stopAt)?.let { builder.setFullScreenIntent(it, true) }
     } else {
-      builder
-        .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-        .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_LIGHTS)
-        .setVibrate(REMINDER_VIBRATION)
+      builder.setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+    }
+
+    // Before Android 8 the sound and vibration come from the notification itself, honoring SoundStore.
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+      applyPreOreoSound(builder, kind, soundChannel.choice, ringing)
     }
 
     val notification = builder.build()
@@ -191,6 +190,30 @@ internal object ReminderNotifier {
       notification.flags = notification.flags or Notification.FLAG_INSISTENT
     }
     NotificationManagerCompat.from(context).notify(reminder.id, notification)
+  }
+
+  private fun applyPreOreoSound(
+    builder: NotificationCompat.Builder,
+    kind: SoundKind,
+    choice: SoundChoice,
+    ringing: Boolean
+  ) {
+    val sound = ReminderSounds.soundUri(kind, choice)
+    if (sound != null) {
+      if (ringing) {
+        builder.setSound(sound, AudioManager.STREAM_ALARM)
+      } else {
+        builder.setSound(sound)
+      }
+    } else {
+      builder.setSound(null)
+    }
+    if (choice.vibrates) {
+      builder.setVibrate(if (ringing) ALARM_VIBRATION else REMINDER_VIBRATION)
+    }
+    if (!ringing && choice.mode != SoundChoice.SILENT) {
+      builder.setDefaults(NotificationCompat.DEFAULT_LIGHTS)
+    }
   }
 
   /**
@@ -298,8 +321,4 @@ internal object ReminderNotifier {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
   }
-
-  private fun alarmSound(): Uri? =
-    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-      ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
 }

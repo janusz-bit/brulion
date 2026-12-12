@@ -24,33 +24,52 @@ import androidx.annotation.RequiresApi
 internal object AppLock {
   private const val TAG = "BrulionAppLock"
 
-  @Volatile var secure = false
+  @Volatile var configuredSecure = false
   @Volatile var hideRecents = false
+  @Volatile internal var pausedHidden = false
 
   private var cancel: CancellationSignal? = null
 
-  fun apply(activity: Activity?) {
+  internal fun effectiveSecure(): Boolean = configuredSecure || pausedHidden
+
+  internal fun onResumeState(): Boolean {
+    pausedHidden = false
+    return effectiveSecure()
+  }
+
+  internal fun onPauseState(): Boolean {
+    pausedHidden = hideRecents
+    return effectiveSecure()
+  }
+
+  private fun applyWindowFlags(activity: Activity?, shouldSecure: Boolean) {
     val window = activity?.window
     if (window == null) {
-      Log.w(TAG, "no activity for window security flags (secure: $secure)")
+      Log.w(TAG, "no activity for window security flags (secure: $shouldSecure)")
       return
     }
     val was = window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0
-    if (secure) {
+    if (shouldSecure) {
       window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     } else {
       window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-      activity.setRecentsScreenshotEnabled(!(hideRecents || secure))
+      activity.setRecentsScreenshotEnabled(!(hideRecents || shouldSecure))
     }
-    if (was != secure) Log.i(TAG, "FLAG_SECURE ${if (secure) "on" else "off"} (hideRecents: $hideRecents)")
+    if (was != shouldSecure) {
+      Log.i(TAG, "FLAG_SECURE ${if (shouldSecure) "on" else "off"} (configured: $configuredSecure, hideRecents: $hideRecents)")
+    }
+  }
+
+  fun apply(activity: Activity?) {
+    applyWindowFlags(activity, onResumeState())
   }
 
   fun paused(activity: Activity?) {
-    if (!hideRecents || secure) return
-    secure = true
-    apply(activity)
+    val shouldSecure = onPauseState()
+    if (!shouldSecure) return
+    applyWindowFlags(activity, true)
   }
 
   fun deviceSecure(context: Context): Boolean {
@@ -105,17 +124,17 @@ internal object AppLock {
         return
       }
     cancel?.cancel()
-    val signal = CancellationSignal()
-    cancel = signal
+    val activeSignal = CancellationSignal()
+    cancel = activeSignal
     val callback =
       object : BiometricPrompt.AuthenticationCallback() {
         override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
-          cancel = null
+          if (cancel === activeSignal) cancel = null
           done(true, null, null)
         }
 
         override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
-          cancel = null
+          if (cancel === activeSignal) cancel = null
           val code = when (errorCode) {
             BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED,
             BiometricPrompt.BIOMETRIC_ERROR_CANCELED,
@@ -133,10 +152,10 @@ internal object AppLock {
         }
       }
     try {
-      prompt.authenticate(signal, activity.mainExecutor, callback)
+      prompt.authenticate(activeSignal, activity.mainExecutor, callback)
     } catch (e: RuntimeException) {
       Log.w(TAG, "cannot show BiometricPrompt", e)
-      cancel = null
+      if (cancel === activeSignal) cancel = null
       done(false, "unavailable", e.message)
     }
   }

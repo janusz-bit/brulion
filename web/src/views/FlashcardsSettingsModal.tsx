@@ -47,20 +47,27 @@ export function FlashcardsSettingsModal({
 
   const fsrsSectionRef = useRef<HTMLElement | null>(null);
   const fitBtnRef = useRef<HTMLButtonElement | null>(null);
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (!open) return;
-    setSepSingle(settings?.singleLineSeparator ?? '::');
-    setSepBidi(settings?.singleLineReversedSeparator ?? ':::');
-    setSepMulti(settings?.multilineSeparator ?? '?');
-    setDeckTagsInput((settings?.tags ?? ['flashcards', 'fiszki']).join(', '));
-    setConfirmReset(false);
-    setFitError(null);
-    if (focusFsrs) {
-      queueMicrotask(() => {
-        fsrsSectionRef.current?.scrollIntoView?.({ block: 'start' });
-        fitBtnRef.current?.focus();
-      });
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (!wasOpenRef.current) {
+      wasOpenRef.current = true;
+      setSepSingle(settings?.singleLineSeparator ?? '::');
+      setSepBidi(settings?.singleLineReversedSeparator ?? ':::');
+      setSepMulti(settings?.multilineSeparator ?? '?');
+      setDeckTagsInput((settings?.tags ?? ['flashcards', 'fiszki']).join(', '));
+      setConfirmReset(false);
+      setFitError(null);
+      if (focusFsrs) {
+        queueMicrotask(() => {
+          fsrsSectionRef.current?.scrollIntoView?.({ block: 'start' });
+          fitBtnRef.current?.focus();
+        });
+      }
     }
   }, [open, focusFsrs, settings]);
 
@@ -156,6 +163,7 @@ export function FlashcardsSettingsModal({
               <input
                 type="checkbox"
                 className="b-switch"
+                aria-label={t('flashcardsTypeAnswer')}
                 data-testid="flashcards-setting-type-answer"
                 checked={Boolean(settings?.typeAnswer)}
                 onChange={(e) => void onSaveSettings({ typeAnswer: e.target.checked })}
@@ -170,6 +178,7 @@ export function FlashcardsSettingsModal({
               <input
                 type="checkbox"
                 className="b-switch"
+                aria-label={t('flashcardsSettingFoldersDecks')}
                 data-testid="flashcards-setting-folders-decks"
                 checked={settings?.foldersAsDecks ?? true}
                 onChange={(e) => void onSaveSettings({ foldersAsDecks: e.target.checked })}

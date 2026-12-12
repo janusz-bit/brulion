@@ -232,4 +232,56 @@ class AndroidInsetsObserverTest {
     )
     assertEquals(0, hostImePad)
   }
+
+  @Test
+  fun imeCloseAnimationHoldsHostPaddingUntilEndSoCssImeBottomNeverJumps() {
+    // Keyboard is open and settled with 883px host padding; Android dispatches end-state
+    // insets (imeBottomPx = 0) while the close animation is in progress.
+    val padDuringCloseDispatch = AndroidInsetsObserver.resolveHostImePadding(
+      currentAppliedPx = 883,
+      desiredPx = 0,
+      imeAnimating = true,
+    )
+    assertEquals(883, padDuringCloseDispatch)
+
+    // Mid-close animation frames (e.g. 820px -> 420px -> 80px) must keep imeBottomDp == 0px
+    // instead of jumping from 0px up to ~312dp.
+    for (frameImePx in listOf(820, 420, 80)) {
+      val effectiveBottom = AndroidInsetsObserver.computeEffectiveViewBottom(
+        windowBottom = 2400,
+        viewTop = 0,
+        rawViewBottom = 1517,
+        appliedHostImePaddingPx = padDuringCloseDispatch,
+      )
+      val frameSnapshot = AndroidInsetsObserver.computeSnapshot(
+        windowTop = 0,
+        windowBottom = 2400,
+        viewTop = 0,
+        viewBottom = effectiveBottom,
+        statusTopPx = 105,
+        navBottomPx = 63,
+        imeBottomPx = frameImePx,
+        imeVisible = true,
+        imeAnimating = true,
+        density = 2.625f,
+      )
+      assertEquals(0, frameSnapshot.imeBottomDp)
+    }
+
+    // Once onEnd clears the animation flag, host padding drops cleanly to 0.
+    val padAfterEnd = AndroidInsetsObserver.resolveHostImePadding(
+      currentAppliedPx = 883,
+      desiredPx = 0,
+      imeAnimating = false,
+    )
+    assertEquals(0, padAfterEnd)
+
+    // Opening animations still apply increasing padding immediately.
+    val padDuringOpen = AndroidInsetsObserver.resolveHostImePadding(
+      currentAppliedPx = 0,
+      desiredPx = 883,
+      imeAnimating = true,
+    )
+    assertEquals(883, padDuringOpen)
+  }
 }

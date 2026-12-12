@@ -30,10 +30,21 @@
 /* ==========================================================================
    Settings Search, Grouped Rounded Cards & Navigation Menu
    ========================================================================== */
+.shell-sheet-wrap--settings:not(.shell-sheet-wrap--mobile) .shell-sheet {
+  overflow-y: hidden;
+}
+
 .settings-layout:not(.settings-layout--mobile) {
   width: 100%;
   grid-template-columns: 288px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   max-width: 1040px;
+  flex: 1 1 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  padding-top: var(--brulion-space-6);
+  padding-bottom: 0;
 }
 
 .settings-layout.settings-layout--mobile {
@@ -49,10 +60,16 @@
   gap: var(--brulion-space-4);
 }
 
+.settings-layout:not(.settings-layout--mobile) .settings-nav {
+  min-height: 0;
+  overflow: hidden;
+}
+
 .settings-search-wrap {
   position: relative;
   display: flex;
   align-items: center;
+  flex-shrink: 0;
 }
 
 .settings-search-wrap__icon {
@@ -343,6 +360,23 @@
 
 .settings-content-pane {
   min-width: 0;
+}
+
+.settings-layout:not(.settings-layout--mobile) .settings-nav-groups-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: var(--brulion-space-6);
+  padding-right: 4px;
+}
+
+.settings-layout:not(.settings-layout--mobile) .settings-content-pane {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: 96px;
+  padding-right: 4px;
 }
 
 .settings-layout--mobile .settings-nav {
@@ -1452,20 +1486,32 @@
   padding: 10px 14px;
   border-bottom: 1px solid var(--brulion-border-subtle);
   background: var(--brulion-bg-sunken);
+  min-width: 0;
+  max-width: 100%;
 }
 .base-card__title-wrap {
   display: flex;
   align-items: center;
   gap: 8px;
   font-weight: 600;
+  min-width: 0;
 }
 .base-card__tabs {
   display: flex;
   gap: 4px;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.base-card__tabs::-webkit-scrollbar {
+  display: none;
 }
 .base-card__tab {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
+  white-space: nowrap;
   gap: 5px;
   padding: 4px 10px;
   border-radius: var(--brulion-radius-sm);
@@ -1761,18 +1807,25 @@
 }
 .web-viewer-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px 10px;
   margin-bottom: 12px;
+  max-width: 100%;
+  min-width: 0;
 }
 .web-viewer-bar__nav,
 .web-viewer-bar__actions {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
 }
 .web-viewer-bar__form {
-  flex: 1;
+  flex: 1 1 220px;
+  min-width: 0;
+  max-width: 100%;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1782,7 +1835,8 @@
   padding: 4px 8px;
 }
 .web-viewer-bar__input {
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
   background: transparent;
   border: none;
   color: var(--brulion-fg);

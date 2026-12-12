@@ -163,11 +163,24 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     setMobileThreadsOpen(false);
   });
 
+  useEffect(() => {
+    if (!compact || !mobileThreadsOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setMobileThreadsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [compact, mobileThreadsOpen]);
+
   // Wave 12B: ACP Coding Agents state
   const [acpAgents, setAcpAgents] = useState<AcpAgentInfoDto[]>([]);
   const [acpDiscovering, setAcpDiscovering] = useState(false);
   const [selectedAgentId, setSelectedAgentId] = useState('claude');
   const [acpWorkingDir, setAcpWorkingDir] = useState('');
+  const acpWorkingDirInitRef = useRef<string | null>(null);
   const [acpCustomCommand, setAcpCustomCommand] = useState('');
   const [acpSessionId, setAcpSessionId] = useState<string | null>(null);
   const [acpSessionAgentName, setAcpSessionAgentName] = useState('');
@@ -235,10 +248,11 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   }, [nativeTauri, loadAiConfig, loadAutomations]);
 
   useEffect(() => {
-    if (vaultPath && !acpWorkingDir) {
+    if (vaultPath && acpWorkingDirInitRef.current !== vaultPath) {
+      acpWorkingDirInitRef.current = vaultPath;
       setAcpWorkingDir(vaultPath);
     }
-  }, [vaultPath, acpWorkingDir]);
+  }, [vaultPath]);
 
   const syncAcpSession = useCallback(async (sessionId: string) => {
     try {
@@ -509,15 +523,31 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
 
   const handleSend = async (event: FormEvent) => {
     event.preventDefault();
-    if (!draft.trim()) return;
-    await sendAgentMessage({
-      threadId: activeThread?.id,
-      message: draft,
-      project: activeThread?.project ?? activeProjectFilter ?? t('agentsUnifiedSectionNotes'),
-      model: selectedModel ?? activeThread?.model ?? 'Claude Sonnet',
-      mode: activeThread?.mode ?? 'notes',
-    });
+    if (
+      !draft.trim() ||
+      activeThread?.state === 'working' ||
+      (activeThread && activeAiStream?.threadId === activeThread.id)
+    ) {
+      return;
+    }
+    const submittedText = draft;
     setDraft('');
+    try {
+      await sendAgentMessage({
+        threadId: activeThread?.id,
+        message: submittedText,
+        project: activeThread?.project ?? activeProjectFilter ?? t('agentsUnifiedSectionNotes'),
+        model: selectedModel ?? activeThread?.model ?? 'Claude Sonnet',
+        mode: activeThread?.mode ?? 'notes',
+      });
+    } catch (err) {
+      setDraft((cur) => (cur ? cur : submittedText));
+      pushToast({
+        id: `agents-send-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    }
   };
 
   const startNewThread = async () => {
@@ -818,6 +848,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const currentWorktreePath = codeWs.activeProject?.rootPath ?? '';
 
   const tailscalePeers = devicesState.tailscale.peers ?? [];
+  const storeDeviceIds = new Set(devices.map((d) => d.id));
   const sidebarDevices: SidebarDevice[] = [
     ...devices.map((dev) => ({
       id: dev.id,
@@ -829,19 +860,21 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           ? t('agentsUnifiedDeviceActivity', { running: dev.runningCount, waiting: dev.waitingCount })
           : '',
     })),
-    ...devicesState.devices.map((dev) => {
-      const peer = tailscalePeers.find(
-        (candidate) =>
-          candidate.hostName === dev.host || candidate.dnsName.replace(/\.$/, '') === dev.host,
-      );
-      return {
-        id: `acp-${dev.id}`,
-        name: dev.name,
-        icon: 'server' as SidebarDevice['icon'],
-        online: peer ? peer.online : false,
-        detail: dev.host,
-      };
-    }),
+    ...devicesState.devices
+      .filter((dev) => !storeDeviceIds.has(dev.id))
+      .map((dev) => {
+        const peer = tailscalePeers.find(
+          (candidate) =>
+            candidate.hostName === dev.host || candidate.dnsName.replace(/\.$/, '') === dev.host,
+        );
+        return {
+          id: dev.id,
+          name: dev.name,
+          icon: 'server' as SidebarDevice['icon'],
+          online: peer ? peer.online : false,
+          detail: dev.host,
+        };
+      }),
   ];
   const targetDevice = sidebarDevices.find((dev) => dev.id === targetDeviceId) ?? null;
 
@@ -1870,7 +1903,10 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                     }
                     if (e.key === 'Enter' && !e.shiftKey) {
                       e.preventDefault();
-                      if (activeAiStream?.threadId !== activeThread.id) {
+                      if (
+                        activeAiStream?.threadId !== activeThread.id &&
+                        activeThread.state !== 'working'
+                      ) {
                         void handleSend(e);
                       }
                     }

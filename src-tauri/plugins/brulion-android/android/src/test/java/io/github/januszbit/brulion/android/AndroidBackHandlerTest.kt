@@ -26,4 +26,40 @@ class AndroidBackHandlerTest {
     assertTrue(script.contains("try{"))
     assertTrue(script.contains("catch(e){return false;}"))
   }
+
+  @Test
+  fun passThroughRestoresDesiredEnabledOnResume() {
+    val state = AndroidBackHandler.State()
+    assertFalse(state.attach())
+    assertTrue(state.setEnabled(true))
+    assertTrue(state.desiredEnabled)
+    assertTrue(state.effectiveEnabled)
+
+    // System fallthrough disables callback temporarily without clobbering desiredEnabled.
+    assertFalse(state.beginPassThrough())
+    assertTrue(state.desiredEnabled)
+    assertFalse(state.effectiveEnabled)
+
+    // Returning from Android 12+ backgrounding (or posted post-dispatch sync) restores it.
+    assertTrue(state.restore())
+    assertTrue(state.effectiveEnabled)
+  }
+
+  @Test
+  fun restoreRespectsDisabledRequestAndDetach() {
+    val state = AndroidBackHandler.State()
+    state.attach()
+    state.setEnabled(true)
+    state.beginPassThrough()
+
+    // JS explicitly disabled the handler before resume: restore must keep it disabled.
+    assertFalse(state.setEnabled(false))
+    assertFalse(state.restore())
+
+    // Detached handler never re-enables on restore.
+    state.setEnabled(true)
+    state.detach()
+    assertFalse(state.restore())
+    assertFalse(state.effectiveEnabled)
+  }
 }

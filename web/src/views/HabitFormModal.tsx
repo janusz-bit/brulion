@@ -24,7 +24,7 @@ function toRpcSchedule(kind: UiScheduleKind): HabitScheduleKind {
 
 function getShortWeekdays(locale: string): string[] {
   // 2024-01-01 is a Monday.
-  const fmt = new Intl.DateTimeFormat(locale, { weekday: 'short' });
+  const fmt = new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone: 'UTC' });
   return Array.from({ length: 7 }, (_, i) => {
     const d = new Date(Date.UTC(2024, 0, 1 + i));
     return fmt.format(d);

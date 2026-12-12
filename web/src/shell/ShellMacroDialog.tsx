@@ -25,17 +25,37 @@ const TEMPLATE_VARS: Array<{ token: string; key: 'date' | 'time' | 'title' | 'ar
   { token: '{{selection}}', key: 'selection' },
 ];
 
+const DIACRITIC_MAP: Record<string, string> = {
+  ą: 'a',
+  ć: 'c',
+  ę: 'e',
+  ł: 'l',
+  ń: 'n',
+  ó: 'o',
+  ś: 's',
+  ź: 'z',
+  ż: 'z',
+  ä: 'a',
+  ö: 'o',
+  ü: 'u',
+  ß: 'ss',
+};
+
 function slugifyTrigger(name: string): string {
-  return name
+  const transliterated = name
     .trim()
     .toLowerCase()
+    .replace(/[ąćęłńóśźżäöüß]/g, (ch) => DIACRITIC_MAP[ch] ?? ch)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  return transliterated
     .replace(/[^a-z0-9_-]+/g, '-')
     .replace(/^-+|-+$/g, '');
 }
 
 function renderSamplePreview(template: string, pageTitle: string): string {
   const now = new Date();
-  const dateStr = now.toISOString().slice(0, 10);
+  const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   return template
     .replaceAll('{{date}}', dateStr)
@@ -209,6 +229,12 @@ export function ShellMacroDialog({
         setCreatingNew(false);
         pushToast({ id: `macro-save-${Date.now()}`, message: t('userMacroSaved'), tone: 'success' });
       }
+    } catch (err) {
+      pushToast({
+        id: `macro-save-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
     } finally {
       setSaving(false);
     }
@@ -216,13 +242,29 @@ export function ShellMacroDialog({
 
   const handleDelete = async () => {
     if (!selectedMacro || selectedMacro.builtIn) return;
-    const ok = await deleteUserMacro(selectedMacro.id);
-    if (ok) {
-      setConfirmDelete(false);
-      setSelectedId(null);
-      setCreatingNew(false);
-      setMobilePane('list');
+    try {
+      const ok = await deleteUserMacro(selectedMacro.id);
+      if (ok) {
+        setConfirmDelete(false);
+        setSelectedId(null);
+        setCreatingNew(false);
+        setMobilePane('list');
+      }
+    } catch (err) {
+      pushToast({
+        id: `macro-delete-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
     }
+  };
+
+  const requestCloseManage = () => {
+    if (isDirty && !confirmDiscard) {
+      setConfirmDiscard(true);
+      return;
+    }
+    closeMacroDialog();
   };
 
   const handleInsert = () => {
@@ -401,7 +443,7 @@ export function ShellMacroDialog({
   return (
     <Modal
       open
-      onClose={closeMacroDialog}
+      onClose={requestCloseManage}
       onEscape={() => {
         if (isDirty && !confirmDiscard) {
           setConfirmDiscard(true);
@@ -445,7 +487,7 @@ export function ShellMacroDialog({
             variant="icon"
             size="sm"
             aria-label={t('commonCancel')}
-            onClick={closeMacroDialog}
+            onClick={requestCloseManage}
           >
             <X size={16} />
           </Button>

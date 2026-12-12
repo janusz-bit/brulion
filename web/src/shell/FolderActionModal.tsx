@@ -145,16 +145,22 @@ export function FolderActionModal() {
     }
     setBusy(true);
     setError(null);
-    const created = await createFolder(
-      trimmed,
-      parentId === ROOT_FOLDER_ID ? undefined : parentId,
-    );
-    setBusy(false);
-    if (created) {
-      setFolderModal(null);
-    } else {
-      setError(lastDangerToastMessage() ?? t('folderModalCreateFailed'));
+    try {
+      const created = await createFolder(
+        trimmed,
+        parentId === ROOT_FOLDER_ID ? undefined : parentId,
+      );
+      if (created) {
+        setFolderModal(null);
+      } else {
+        setError(lastDangerToastMessage() ?? t('folderModalCreateFailed'));
+        nameInputRef.current?.focus();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('folderModalCreateFailed'));
       nameInputRef.current?.focus();
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -175,23 +181,27 @@ export function FolderActionModal() {
     if (chosenId === currentFolderId) return;
     setBusy(true);
     setError(null);
-    let destination = chosenId;
-    if (makeNew) {
-      const created = await createFolder(name.trim());
-      if (!created) {
-        setBusy(false);
-        setError(lastDangerToastMessage() ?? t('folderModalCreateFailed'));
-        nameInputRef.current?.focus();
-        return;
+    try {
+      let destination = chosenId;
+      if (makeNew) {
+        const created = await createFolder(name.trim());
+        if (!created) {
+          setError(lastDangerToastMessage() ?? t('folderModalCreateFailed'));
+          nameInputRef.current?.focus();
+          return;
+        }
+        destination = created.folderId;
       }
-      destination = created.folderId;
-    }
-    const moved = await movePage(movePageId, destination);
-    setBusy(false);
-    if (moved) {
-      setFolderModal(null);
-    } else {
-      setError(lastDangerToastMessage() ?? t('moveModalFailed'));
+      const moved = await movePage(movePageId, destination);
+      if (moved) {
+        setFolderModal(null);
+      } else {
+        setError(lastDangerToastMessage() ?? t('moveModalFailed'));
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('moveModalFailed'));
+    } finally {
+      setBusy(false);
     }
   };
 

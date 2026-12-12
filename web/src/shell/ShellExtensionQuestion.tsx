@@ -33,15 +33,15 @@ export function ShellExtensionQuestion() {
   if (!question) return null;
 
   const submitAsk = () => {
-    void answerExtensionQuestion({ text: askText });
+    void answerExtensionQuestion({ text: askText }).catch(() => {});
   };
 
   const submitChoice = (opt: string) => {
-    void answerExtensionQuestion({ choice: opt });
+    void answerExtensionQuestion({ choice: opt }).catch(() => {});
   };
 
   const submitForm = () => {
-    void answerExtensionQuestion({ formValues: formState });
+    void answerExtensionQuestion({ formValues: formState }).catch(() => {});
   };
 
   const stepNumber = (

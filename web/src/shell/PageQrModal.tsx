@@ -168,12 +168,14 @@ export function PageQrModal({ open, pageId, pageTitle, onClose }: PageQrModalPro
     setCameraState((prev) => (prev === 'unsupported' ? 'unsupported' : 'idle'));
   };
 
-  // Stop camera and re-blur secrets on close / tab switch / document hidden
+  // Stop camera and re-blur/clear secrets on close / tab switch / document hidden
   useEffect(() => {
     if (!open) {
       stopCamera();
       clearPageQr();
       setRevealed(false);
+      setCustomSecret('');
+      setPairingQr(null);
       setPartIdx(0);
       setMode('note');
       setSavedResult(null);
@@ -226,7 +228,9 @@ export function PageQrModal({ open, pageId, pageTitle, onClose }: PageQrModalPro
     void loadPageQr(pageId, {
       ...(scope === 'block' && editorBlocks.length > 0 ? { blockIndex } : {}),
       format,
-    }).finally(() => setLoadingNoteQr(false));
+    })
+      .catch(() => {})
+      .finally(() => setLoadingNoteQr(false));
   }, [open, mode, pageId, scope, blockIndex, format, editorBlocks.length, loadPageQr]);
 
   // Encode custom secret QR in Pairing / Key mode
@@ -242,11 +246,17 @@ export function PageQrModal({ open, pageId, pageTitle, onClose }: PageQrModalPro
       return;
     }
     let cancelled = false;
-    void encodeQrText(t('lifecycleQrPayloadCustom'), text).then((res) => {
-      if (!cancelled) {
-        setPairingQr(res);
-      }
-    });
+    void encodeQrText(t('lifecycleQrPayloadCustom'), text)
+      .then((res) => {
+        if (!cancelled) {
+          setPairingQr(res);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPairingQr(null);
+        }
+      });
     return () => {
       cancelled = true;
     };
@@ -339,6 +349,9 @@ export function PageQrModal({ open, pageId, pageTitle, onClose }: PageQrModalPro
     }, 250);
   };
 
+  const ingestDecodedTextRef = useRef(ingestDecodedText);
+  ingestDecodedTextRef.current = ingestDecodedText;
+
   const resetScan = () => {
     setScanBatchKey(null);
     setScanTotal(0);
@@ -382,7 +395,7 @@ export function PageQrModal({ open, pageId, pageTitle, onClose }: PageQrModalPro
             .detect(vid)
             .then((codes) => {
               const first = codes[0]?.rawValue;
-              if (first) ingestDecodedText(first);
+              if (first) ingestDecodedTextRef.current(first);
             })
             .catch(() => {});
         }, 350);

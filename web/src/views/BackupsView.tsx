@@ -343,6 +343,7 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
     deleteRevertTimerRef.current = timer;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.stopPropagation();
         setConfirmDeleteName(null);
       }
     };
@@ -368,8 +369,12 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
   };
 
   const applySchedulePatch = async (patch: Parameters<typeof saveBackupsConfig>[0]) => {
-    await saveBackupsConfig(patch);
-    flashScheduleSaved();
+    try {
+      await saveBackupsConfig(patch);
+      flashScheduleSaved();
+    } catch (err) {
+      pushToast({ id: `bk-cfg-err-${Date.now()}`, message: String(err), tone: 'danger' });
+    }
   };
 
   const handleTogglePath = (path: string) => {
@@ -384,6 +389,8 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
     try {
       await trashCleanupItems(selectedPaths);
       setSelectedPaths([]);
+    } catch (err) {
+      pushToast({ id: `cleanup-err-${Date.now()}`, message: String(err), tone: 'danger' });
     } finally {
       setBusy(false);
     }
@@ -393,19 +400,25 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
     setBusy(true);
     try {
       await createBackup();
+    } catch (err) {
+      pushToast({ id: `bk-create-err-${Date.now()}`, message: String(err), tone: 'danger' });
     } finally {
       setBusy(false);
     }
   };
 
   const handleRestoreFromFileClick = async () => {
-    const picked = await pickImportFile({
-      title: t('lifecycleBackupsRestoreFile'),
-      extensions: ['zip'],
-      filterName: 'Brulion Backup (.zip)',
-    });
-    if (picked) {
-      setRestoreTarget({ kind: 'file', filePath: picked });
+    try {
+      const picked = await pickImportFile({
+        title: t('lifecycleBackupsRestoreFile'),
+        extensions: ['zip'],
+        filterName: 'Brulion Backup (.zip)',
+      });
+      if (picked) {
+        setRestoreTarget({ kind: 'file', filePath: picked });
+      }
+    } catch (err) {
+      pushToast({ id: `bk-pick-err-${Date.now()}`, message: String(err), tone: 'danger' });
     }
   };
 
@@ -414,6 +427,8 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
     try {
       await deleteBackup(name);
       setConfirmDeleteName(null);
+    } catch (err) {
+      pushToast({ id: `bk-del-err-${Date.now()}`, message: String(err), tone: 'danger' });
     } finally {
       setBusy(false);
     }
@@ -442,13 +457,17 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
   };
 
   const handleBrowseFolder = async () => {
-    const picked = await pickVaultDirectory({
-      defaultPath: folderDraft.trim() || undefined,
-      title: t('settingsBackupsFolder'),
-    });
-    if (picked) {
-      setFolderDraft(picked);
-      void applySchedulePatch({ folder: picked });
+    try {
+      const picked = await pickVaultDirectory({
+        defaultPath: folderDraft.trim() || undefined,
+        title: t('settingsBackupsFolder'),
+      });
+      if (picked) {
+        setFolderDraft(picked);
+        void applySchedulePatch({ folder: picked });
+      }
+    } catch (err) {
+      pushToast({ id: `bk-folder-err-${Date.now()}`, message: String(err), tone: 'danger' });
     }
   };
 
@@ -600,6 +619,7 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
                   id="bk-auto-toggle"
                   type="checkbox"
                   role="switch"
+                  aria-label={t('lifecycleBackupsAutoLabel')}
                   className="b-switch"
                   data-testid="backups-auto-toggle"
                   checked={autoEnabled}
@@ -656,6 +676,7 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
                   id="bk-skip-toggle"
                   type="checkbox"
                   role="switch"
+                  aria-label={t('lifecycleBackupsSkipUnchangedLabel')}
                   className="b-switch"
                   data-testid="backups-skip-unchanged-toggle"
                   checked={skipIfUnchanged}
@@ -875,15 +896,25 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
                           >
                             {t('backupRestoreBtn')}
                           </Button>
-                          <Button
-                            variant="icon"
-                            size="sm"
-                            aria-label={revealLabel}
-                            title={revealLabel}
-                            icon={revealIcon}
-                            data-testid={`backup-reveal-${entry.name}`}
-                            onClick={() => void backupRevealFile(entry.name)}
-                          />
+                          {native ? (
+                            <Button
+                              variant="icon"
+                              size="sm"
+                              aria-label={revealLabel}
+                              title={revealLabel}
+                              icon={revealIcon}
+                              data-testid={`backup-reveal-${entry.name}`}
+                              onClick={() => {
+                                void backupRevealFile(entry.name).catch((err) => {
+                                  pushToast({
+                                    id: `bk-reveal-err-${Date.now()}`,
+                                    message: String(err),
+                                    tone: 'danger',
+                                  });
+                                });
+                              }}
+                            />
+                          ) : null}
                           <BackupDownloadZipButton name={entry.name} iconOnly />
                           <Button
                             variant="icon"
@@ -950,7 +981,7 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
                 disabled={busy || (!normalizeYaml && !linksToWiki && !wikiToMd)}
                 onClick={() => void handleFormatConvert(true)}
               >
-                Dry run
+                {t('backupDryRunLabel')}
               </Button>
               <Button
                 variant="primary"
@@ -985,7 +1016,11 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
                 variant="ghost"
                 size="sm"
                 icon={<RefreshCw size={14} />}
-                onClick={() => void loadTrash()}
+                onClick={() => {
+                  void loadTrash().catch((err) => {
+                    pushToast({ id: `trash-load-err-${Date.now()}`, message: String(err), tone: 'danger' });
+                  });
+                }}
               >
                 {t('retry')}
               </Button>
@@ -995,7 +1030,11 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
                 disabled={trashItems.length === 0}
                 icon={<Trash2 size={14} />}
                 data-testid="trash-empty-btn"
-                onClick={() => void emptyTrash()}
+                onClick={() => {
+                  void emptyTrash().catch((err) => {
+                    pushToast({ id: `trash-empty-err-${Date.now()}`, message: String(err), tone: 'danger' });
+                  });
+                }}
               >
                 {t('lifecycleTrashEmptyButton')}
               </Button>
@@ -1024,7 +1063,11 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
                       size="sm"
                       icon={<RotateCcw size={13} />}
                       data-testid={`trash-restore-${item.originalPath}`}
-                      onClick={() => void restoreTrashItem(item.trashPath)}
+                      onClick={() => {
+                        void restoreTrashItem(item.trashPath).catch((err) => {
+                          pushToast({ id: `trash-restore-err-${Date.now()}`, message: String(err), tone: 'danger' });
+                        });
+                      }}
                     >
                       {t('lifecycleTrashRestore')}
                     </Button>
@@ -1033,7 +1076,11 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
                       size="sm"
                       icon={<Trash2 size={13} />}
                       data-testid={`trash-delete-${item.originalPath}`}
-                      onClick={() => void deleteTrashPermanent(item.trashPath)}
+                      onClick={() => {
+                        void deleteTrashPermanent(item.trashPath).catch((err) => {
+                          pushToast({ id: `trash-del-err-${Date.now()}`, message: String(err), tone: 'danger' });
+                        });
+                      }}
                     >
                       {t('lifecycleTrashDeletePermanent')}
                     </Button>

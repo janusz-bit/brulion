@@ -1,16 +1,22 @@
 import { FileText } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
+  browserPdfInspect,
   isTauriRuntime,
   pdfInspect,
   resolveVaultAssetUrl,
   type AttachmentItem,
+  type PdfAnnotationDto,
   type PdfInspectResultDto,
+  type PdfOutlineEntryDto,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { PdfViewer } from '@/views/m10a/pdf/PdfViewer';
+
+const EMPTY_OUTLINE: PdfOutlineEntryDto[] = [];
+const EMPTY_ANNOTATIONS: PdfAnnotationDto[] = [];
 
 export function PdfTabView() {
   const { t } = useI18n();
@@ -37,6 +43,7 @@ export function PdfTabView() {
   const [zoom, setZoom] = useState<number | 'fit-width'>(100);
   const [copiedLink, setCopiedLink] = useState(false);
   const [pdfInfo, setPdfInfo] = useState<PdfInspectResultDto | null>(null);
+  const prevVaultPathRef = useRef<string | undefined>(vaultPath);
 
   useEffect(() => {
     if (activeTab?.target.filePath) {
@@ -50,29 +57,57 @@ export function PdfTabView() {
 
   useEffect(() => {
     if (!client) return;
-    void client.call('attachments.list', { kind: 'pdf' }).then((res) => {
-      setPdfs(res.items);
-      setSelectedPath((prev) => prev || res.items[0]?.path || '');
-    });
-  }, [client]);
-
-  useEffect(() => {
-    if (!selectedPath || !isTauriRuntime()) {
-      setPdfInfo(null);
-      return;
-    }
     let cancelled = false;
-    void pdfInspect(selectedPath)
-      .then((info) => {
-        if (!cancelled) setPdfInfo(info);
+    const vaultChanged = prevVaultPathRef.current !== vaultPath;
+    if (vaultChanged) {
+      prevVaultPathRef.current = vaultPath;
+      setPdfInfo(null);
+      setPageNumber(1);
+    }
+    void client
+      .call('attachments.list', { kind: 'pdf' })
+      .then((res) => {
+        if (cancelled) return;
+        setPdfs(res.items);
+        setSelectedPath((prev) => {
+          if (vaultChanged) {
+            return res.items[0]?.path || '';
+          }
+          if (prev && res.items.some((item) => item.path === prev)) {
+            return prev;
+          }
+          return prev || res.items[0]?.path || '';
+        });
       })
       .catch(() => {
-        if (!cancelled) setPdfInfo(null);
+        if (!cancelled) setPdfs([]);
       });
     return () => {
       cancelled = true;
     };
-  }, [selectedPath]);
+  }, [client, vaultPath]);
+
+  useEffect(() => {
+    if (!selectedPath) {
+      setPdfInfo(null);
+      return;
+    }
+    let cancelled = false;
+    if (isTauriRuntime()) {
+      void pdfInspect(selectedPath)
+        .then((info) => {
+          if (!cancelled) setPdfInfo(info);
+        })
+        .catch(() => {
+          if (!cancelled) setPdfInfo(null);
+        });
+    } else {
+      setPdfInfo(browserPdfInspect(selectedPath));
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedPath, vaultPath]);
 
   const activePdf = useMemo(
     () => pdfs.find((p) => p.path === selectedPath) ?? null,
@@ -83,13 +118,15 @@ export function PdfTabView() {
     if (!selectedPath) return;
     const link = `![[${selectedPath}#page=${pageNumber}]]`;
     if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      void navigator.clipboard.writeText(link);
+      void navigator.clipboard.writeText(link).catch(() => {});
     }
     setCopiedLink(true);
     window.setTimeout(() => setCopiedLink(false), 1600);
   };
 
   const pageCount = Math.max(1, activePdf?.pageCount ?? 1);
+  const outline = pdfInfo?.outline ?? EMPTY_OUTLINE;
+  const annotations = pdfInfo?.annotations ?? EMPTY_ANNOTATIONS;
 
   return (
     <div className="view-container view-container--wide pdf-tab-view" data-testid="pdf-view">
@@ -125,15 +162,20 @@ export function PdfTabView() {
             onPageChange={setPageNumber}
             zoom={zoom}
             onZoomChange={setZoom}
-            outline={pdfInfo?.outline ?? []}
-            annotations={pdfInfo?.annotations ?? []}
+            outline={outline}
+            annotations={annotations}
             excerpt={activePdf?.ocrSnippet}
             toolbar="full"
             onCopyDeepLink={handleCopyDeepLink}
             copiedLink={copiedLink}
             onAnnotationPersisted={() => {
-              if (isTauriRuntime() && selectedPath) {
-                void pdfInspect(selectedPath).then((info) => setPdfInfo(info));
+              if (!selectedPath) return;
+              if (isTauriRuntime()) {
+                void pdfInspect(selectedPath)
+                  .then((info) => setPdfInfo(info))
+                  .catch(() => {});
+              } else {
+                setPdfInfo(browserPdfInspect(selectedPath));
               }
             }}
             toolbarLeading={

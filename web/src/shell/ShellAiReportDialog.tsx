@@ -49,9 +49,13 @@ export function ShellAiReportDialog() {
       question: includePrompt ? target.promptText ?? '' : '',
       placeCode: target.placeCode ?? 'chat',
       modelOverride: includeMeta ? target.modelName ?? '' : 'redacted',
-    }).then((res) => {
-      if (!cancelled) setPreview(res);
-    });
+    })
+      .then((res) => {
+        if (!cancelled) setPreview(res);
+      })
+      .catch(() => {
+        if (!cancelled) setPreview(null);
+      });
     return () => {
       cancelled = true;
     };
@@ -69,25 +73,37 @@ export function ShellAiReportDialog() {
 
   const handleOpenGithub = async () => {
     if (!validateReason() || !preview) return;
-    await openExternalUrl(preview.githubUrl);
-    closeDialog();
+    try {
+      await openExternalUrl(preview.githubUrl);
+      closeDialog();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
   };
 
   const handleSendEmail = async () => {
     if (!validateReason() || !preview) return;
-    await openExternalUrl(preview.mailtoUrl);
-    closeDialog();
+    try {
+      await openExternalUrl(preview.mailtoUrl);
+      closeDialog();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
   };
 
   const handleCopyText = async () => {
     if (!validateReason() || !preview) return;
-    try {
-      await navigator.clipboard?.writeText(preview.body);
-    } catch {
-      // headless / test fallback
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+      setCopied(false);
+      return;
     }
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 2000);
+    try {
+      await navigator.clipboard.writeText(preview.body);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
   };
 
   if (!target) return null;

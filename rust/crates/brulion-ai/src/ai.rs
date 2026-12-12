@@ -897,7 +897,7 @@ pub fn http_request(
         if !settings.api_key.is_empty() {
             headers.push(("x-api-key".into(), settings.api_key.trim().into()));
         }
-        headers.push(("anthropic-version".into(), "2026-10-21".into()));
+        headers.push(("anthropic-version".into(), "2023-06-01".into()));
         if settings.browser {
             headers.push((
                 "anthropic-dangerous-direct-browser-access".into(),

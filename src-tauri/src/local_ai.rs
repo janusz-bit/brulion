@@ -101,7 +101,8 @@ fn part_file(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!("{name}.part"))
 }
 
-/// Checks whether a curated model's files are all present on disk (or marked downloaded).
+/// Checks whether a curated model's files are all completely downloaded on disk (with its
+/// completion marker present, non-empty verified files, and no lingering `.part` files).
 pub fn is_model_installed(dir: &Path, model: &LocalModel) -> bool {
     if model.own {
         let p = Path::new(&model.file.path);
@@ -109,16 +110,18 @@ pub fn is_model_installed(dir: &Path, model: &LocalModel) -> bool {
             && (model.projector.path.is_empty() || Path::new(&model.projector.path).is_file());
     }
     let files = model.files();
-    if files.is_empty() {
+    if files.is_empty() || !downloaded_marker(dir, &model.id).is_file() {
         return false;
     }
-    let all_present = files.iter().all(|f| {
+    files.iter().all(|f| {
+        if part_file(dir, &f.name).exists() {
+            return false;
+        }
         let p = dir.join(&f.name);
         fs::metadata(&p)
-            .map(|m| m.is_file() && (f.bytes <= 0 || m.len() as i64 == f.bytes))
+            .map(|m| m.is_file() && m.len() > 0 && (f.bytes <= 0 || m.len() as i64 == f.bytes))
             .unwrap_or(false)
-    });
-    all_present && (downloaded_marker(dir, &model.id).is_file() || all_present)
+    })
 }
 
 /// Counts bytes already downloaded (complete files + `.part` files) for a model.
@@ -224,16 +227,24 @@ pub struct LocalModelProgressDto {
 
 #[derive(Debug, Clone)]
 struct ActiveDownload {
+    generation: u64,
     cancel: Arc<AtomicBool>,
     progress: LocalModelProgressDto,
 }
 
 #[derive(Default)]
 pub struct ModelDownloadManager {
+    next_generation: AtomicU64,
     jobs: Mutex<HashMap<(ModelKind, String), ActiveDownload>>,
 }
 
 impl ModelDownloadManager {
+    fn next_gen(&self) -> u64 {
+        self.next_generation
+            .fetch_add(1, Ordering::Relaxed)
+            .saturating_add(1)
+    }
+
     pub fn snapshot(&self, kind: ModelKind, model_id: &str) -> Option<LocalModelProgressDto> {
         let guard = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
         guard
@@ -248,10 +259,17 @@ impl ModelDownloadManager {
             .is_some_and(|j| j.progress.status == "downloading" || j.progress.status == "verifying")
     }
 
+    pub fn is_current_generation(&self, kind: ModelKind, model_id: &str, generation: u64) -> bool {
+        let guard = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .get(&(kind, model_id.to_owned()))
+            .is_some_and(|j| j.generation == generation)
+    }
+
     pub fn pause(&self, kind: ModelKind, model_id: &str) -> bool {
         let mut guard = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(job) = guard.get_mut(&(kind, model_id.to_owned())) {
-            job.cancel.store(true, Ordering::Relaxed);
+            job.cancel.store(true, Ordering::Release);
             job.progress.status = "paused".to_owned();
             true
         } else {
@@ -259,19 +277,75 @@ impl ModelDownloadManager {
         }
     }
 
-    fn set_progress<R: Runtime>(&self, app: &AppHandle<R>, dto: LocalModelProgressDto) {
-        {
-            let mut guard = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(job) = guard.get_mut(&(dto.kind, dto.model_id.clone())) {
-                job.progress = dto.clone();
-            }
+    /// Cancels and detaches any tracked download job so a stale paused/in-flight task cannot
+    /// overwrite status or touch `.part` files after the model is deleted.
+    pub fn cancel_and_remove(&self, kind: ModelKind, model_id: &str) -> bool {
+        let mut guard = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(job) = guard.remove(&(kind, model_id.to_owned())) {
+            job.cancel.store(true, Ordering::Release);
+            true
+        } else {
+            false
         }
-        let _ = app.emit(LOCAL_MODEL_PROGRESS_EVENT, &dto);
     }
 
-    fn clear_job(&self, kind: ModelKind, model_id: &str) {
+    fn update_progress_if_current(&self, generation: u64, dto: &LocalModelProgressDto) -> bool {
         let mut guard = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
-        guard.remove(&(kind, model_id.to_owned()));
+        if let Some(job) = guard.get_mut(&(dto.kind, dto.model_id.clone()))
+            && job.generation == generation
+        {
+            job.progress = dto.clone();
+            return true;
+        }
+        false
+    }
+
+    fn set_progress<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        generation: u64,
+        dto: LocalModelProgressDto,
+    ) -> bool {
+        if self.update_progress_if_current(generation, &dto) {
+            let _ = app.emit(LOCAL_MODEL_PROGRESS_EVENT, &dto);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn clear_job(&self, kind: ModelKind, model_id: &str, generation: u64) {
+        let mut guard = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        let key = (kind, model_id.to_owned());
+        if guard.get(&key).is_some_and(|j| j.generation == generation) {
+            guard.remove(&key);
+        }
+    }
+
+    /// Registers a new download generation when no active download/verification is already running.
+    fn begin_job(
+        &self,
+        initial: LocalModelProgressDto,
+    ) -> Result<(u64, Arc<AtomicBool>), LocalModelProgressDto> {
+        let key = (initial.kind, initial.model_id.clone());
+        let mut guard = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = guard.get(&key)
+            && (existing.progress.status == "downloading"
+                || existing.progress.status == "verifying")
+        {
+            return Err(existing.progress.clone());
+        }
+        let generation = self.next_gen();
+        let cancel = Arc::new(AtomicBool::new(false));
+        guard.insert(
+            key,
+            ActiveDownload {
+                generation,
+                cancel: Arc::clone(&cancel),
+                progress: initial,
+            },
+        );
+        Ok((generation, cancel))
     }
 
     /// Starts (or resumes) an async HTTP Range download for `model` into `dir`.
@@ -299,8 +373,6 @@ impl ModelDownloadManager {
             });
         }
 
-        let key = (kind, model.id.clone());
-        let cancel = Arc::new(AtomicBool::new(false));
         let total_bytes = model.bytes().max(0) as u64;
         let initial_received = model_received_bytes(&dir, &model);
         let initial_pct = compute_percent(initial_received, total_bytes);
@@ -315,29 +387,28 @@ impl ModelDownloadManager {
             error: None,
         };
 
-        {
-            let mut guard = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(existing) = guard.get(&key)
-                && (existing.progress.status == "downloading"
-                    || existing.progress.status == "verifying")
-            {
-                return Ok(existing.progress.clone());
-            }
-            guard.insert(
-                key,
-                ActiveDownload {
-                    cancel: Arc::clone(&cancel),
-                    progress: initial.clone(),
-                },
-            );
-        }
+        let (generation, cancel) = match self.begin_job(initial.clone()) {
+            Ok(pair) => pair,
+            Err(existing) => return Ok(existing),
+        };
 
         let _ = app.emit(LOCAL_MODEL_PROGRESS_EVENT, &initial);
         let manager = Arc::clone(self);
         tauri::async_runtime::spawn(async move {
-            let outcome =
-                download_model_files(&manager, &app, kind, &dir, &model, &cancel, total_bytes)
-                    .await;
+            let outcome = download_model_files(
+                &manager,
+                &app,
+                kind,
+                &dir,
+                &model,
+                generation,
+                &cancel,
+                total_bytes,
+            )
+            .await;
+            if !manager.is_current_generation(kind, &model.id, generation) {
+                return;
+            }
             match outcome {
                 Ok(()) => {
                     let done = LocalModelProgressDto {
@@ -350,10 +421,10 @@ impl ModelDownloadManager {
                         file_name: None,
                         error: None,
                     };
-                    manager.set_progress(&app, done);
-                    manager.clear_job(kind, &model.id);
+                    manager.set_progress(&app, generation, done);
+                    manager.clear_job(kind, &model.id, generation);
                 }
-                Err(err) if err == "paused" => {
+                Err(err) if err == "paused" || err == "superseded" => {
                     let received = model_received_bytes(&dir, &model);
                     let paused = LocalModelProgressDto {
                         kind,
@@ -365,7 +436,7 @@ impl ModelDownloadManager {
                         file_name: None,
                         error: None,
                     };
-                    manager.set_progress(&app, paused);
+                    manager.set_progress(&app, generation, paused);
                 }
                 Err(err) => {
                     let received = model_received_bytes(&dir, &model);
@@ -379,7 +450,7 @@ impl ModelDownloadManager {
                         file_name: None,
                         error: Some(err),
                     };
-                    manager.set_progress(&app, failed);
+                    manager.set_progress(&app, generation, failed);
                 }
             }
         });
@@ -395,12 +466,14 @@ fn compute_percent(received: u64, total: u64) -> u8 {
     ((received.saturating_mul(100)) / total).min(100) as u8
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn download_model_files<R: Runtime>(
     manager: &ModelDownloadManager,
     app: &AppHandle<R>,
     kind: ModelKind,
     dir: &Path,
     model: &LocalModel,
+    generation: u64,
     cancel: &Arc<AtomicBool>,
     total_bytes: u64,
 ) -> Result<(), String> {
@@ -414,6 +487,11 @@ async fn download_model_files<R: Runtime>(
         .map_err(|e| format!("Cannot initialize HTTP client: {e}"))?;
 
     for file in model.files() {
+        if cancel.load(Ordering::Acquire)
+            || !manager.is_current_generation(kind, &model.id, generation)
+        {
+            return Err("paused".to_owned());
+        }
         download_single_file(
             &client,
             manager,
@@ -422,12 +500,17 @@ async fn download_model_files<R: Runtime>(
             dir,
             model,
             &file,
+            generation,
             cancel,
             total_bytes,
         )
         .await?;
     }
 
+    if cancel.load(Ordering::Acquire) || !manager.is_current_generation(kind, &model.id, generation)
+    {
+        return Err("superseded".to_owned());
+    }
     fs::write(downloaded_marker(dir, &model.id), b"ok\n")
         .map_err(|e| format!("Cannot write download marker for {}: {e}", model.id))?;
     Ok(())
@@ -442,13 +525,28 @@ async fn download_single_file<R: Runtime>(
     dir: &Path,
     model: &LocalModel,
     file: &LocalFile,
+    generation: u64,
     cancel: &Arc<AtomicBool>,
     total_bytes: u64,
 ) -> Result<(), String> {
+    let check_active = || -> Result<(), String> {
+        if !manager.is_current_generation(kind, &model.id, generation) {
+            return Err("superseded".to_owned());
+        }
+        if cancel.load(Ordering::Acquire) {
+            return Err("paused".to_owned());
+        }
+        Ok(())
+    };
+    check_active()?;
+
     let final_path = dir.join(&file.name);
-    if fs::metadata(&final_path)
-        .map(|m| m.is_file() && (file.bytes <= 0 || m.len() as i64 == file.bytes))
-        .unwrap_or(false)
+    if !part_file(dir, &file.name).exists()
+        && fs::metadata(&final_path)
+            .map(|m| {
+                m.is_file() && m.len() > 0 && (file.bytes <= 0 || m.len() as i64 == file.bytes)
+            })
+            .unwrap_or(false)
     {
         return Ok(());
     }
@@ -459,6 +557,7 @@ async fn download_single_file<R: Runtime>(
         .unwrap_or(0);
 
     if file.bytes > 0 && existing_len > file.bytes as u64 {
+        check_active()?;
         let _ = fs::remove_file(&part_path);
         existing_len = 0;
     }
@@ -475,6 +574,7 @@ async fn download_single_file<R: Runtime>(
             .send()
             .await
             .map_err(|e| format!("Download failed for {}: {e}", file.name))?;
+        check_active()?;
 
         let status = resp.status();
         let append = status == reqwest::StatusCode::PARTIAL_CONTENT && existing_len > 0;
@@ -503,9 +603,9 @@ async fn download_single_file<R: Runtime>(
             .await
             .map_err(|e| format!("Network error downloading {}: {e}", file.name))?
         {
-            if cancel.load(Ordering::Relaxed) {
+            if let Err(stop) = check_active() {
                 let _ = out.flush();
-                return Err("paused".to_owned());
+                return Err(stop);
             }
             out.write_all(&chunk)
                 .map_err(|e| format!("Disk write failed for {}: {e}", file.name))?;
@@ -514,6 +614,7 @@ async fn download_single_file<R: Runtime>(
                 let received = model_received_bytes(dir, model);
                 manager.set_progress(
                     app,
+                    generation,
                     LocalModelProgressDto {
                         kind,
                         model_id: model.id.clone(),
@@ -531,10 +632,12 @@ async fn download_single_file<R: Runtime>(
             .map_err(|e| format!("Disk flush failed for {}: {e}", file.name))?;
     }
 
+    check_active()?;
     if !file.sha256.is_empty() {
         let received = model_received_bytes(dir, model);
         manager.set_progress(
             app,
+            generation,
             LocalModelProgressDto {
                 kind,
                 model_id: model.id.clone(),
@@ -554,6 +657,7 @@ async fn download_single_file<R: Runtime>(
         .await
         .map_err(|e| format!("Verification task failed: {e}"))??;
 
+        check_active()?;
         if !actual.eq_ignore_ascii_case(&file.sha256) {
             let _ = fs::remove_file(&part_path);
             return Err(format!(
@@ -563,6 +667,7 @@ async fn download_single_file<R: Runtime>(
         }
     }
 
+    check_active()?;
     fs::rename(&part_path, &final_path).map_err(|e| {
         format!(
             "Cannot move verified file {} into place: {e}",
@@ -1406,7 +1511,7 @@ pub async fn ai_local_model_delete<R: Runtime>(
     let dir = models_dir_for(&app, ModelKind::Llm)?;
     let trimmed = model_id.trim();
     let runtime = app.state::<LocalLlamaRuntime>();
-    runtime.downloads.pause(ModelKind::Llm, trimmed);
+    runtime.downloads.cancel_and_remove(ModelKind::Llm, trimmed);
     if runtime.running_chat_model_id().as_deref() == Some(trimmed) {
         runtime.stop_chat_server();
     }
@@ -1562,5 +1667,95 @@ mod tests {
         delete_curated_model_files(&dir, &m2, &[m1, m2.clone()]).unwrap();
         assert!(!dir.join("shared.gguf").exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn is_model_installed_requires_marker_non_empty_files_and_no_part_files() {
+        let dir = temp_dir("installed-check");
+        let model = LocalModel {
+            id: "qwen-test".into(),
+            file: LocalFile {
+                name: "qwen.gguf".into(),
+                bytes: 5,
+                ..LocalFile::default()
+            },
+            ..LocalModel::default()
+        };
+
+        // File without completion marker must NOT be reported installed.
+        fs::write(dir.join("qwen.gguf"), b"12345").unwrap();
+        assert!(!is_model_installed(&dir, &model));
+
+        // Marker + complete file -> installed.
+        fs::write(downloaded_marker(&dir, "qwen-test"), b"ok\n").unwrap();
+        assert!(is_model_installed(&dir, &model));
+
+        // Lingering `.part` file -> NOT installed.
+        fs::write(part_file(&dir, "qwen.gguf"), b"partial").unwrap();
+        assert!(!is_model_installed(&dir, &model));
+        let _ = fs::remove_file(part_file(&dir, "qwen.gguf"));
+
+        // Zero-byte file with unknown expected size -> NOT installed.
+        let unknown_size = LocalModel {
+            id: "empty-test".into(),
+            file: LocalFile {
+                name: "empty.gguf".into(),
+                bytes: 0,
+                ..LocalFile::default()
+            },
+            ..LocalModel::default()
+        };
+        fs::write(dir.join("empty.gguf"), b"").unwrap();
+        fs::write(downloaded_marker(&dir, "empty-test"), b"ok\n").unwrap();
+        assert!(!is_model_installed(&dir, &unknown_size));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn download_manager_generation_prevents_stale_task_from_overwriting_resumed_download() {
+        let mgr = ModelDownloadManager::default();
+        let make_dto = |status: &str, pct: u8| LocalModelProgressDto {
+            kind: ModelKind::Llm,
+            model_id: "qwen-gen".to_owned(),
+            status: status.to_owned(),
+            received_bytes: u64::from(pct),
+            total_bytes: 100,
+            percent: pct,
+            file_name: Some("qwen.gguf".to_owned()),
+            error: None,
+        };
+
+        let (gen1, cancel1) = mgr.begin_job(make_dto("downloading", 10)).unwrap();
+        assert!(mgr.is_current_generation(ModelKind::Llm, "qwen-gen", gen1));
+
+        // Pause gen1 and immediately start gen2 (resumed download).
+        assert!(mgr.pause(ModelKind::Llm, "qwen-gen"));
+        assert!(cancel1.load(Ordering::Acquire));
+
+        let (gen2, cancel2) = mgr.begin_job(make_dto("downloading", 15)).unwrap();
+        assert!(gen2 > gen1);
+        assert!(!cancel2.load(Ordering::Acquire));
+        assert!(!mgr.is_current_generation(ModelKind::Llm, "qwen-gen", gen1));
+        assert!(mgr.is_current_generation(ModelKind::Llm, "qwen-gen", gen2));
+
+        // Stale gen1 finishing as "paused" or "error" must NOT overwrite gen2's "downloading".
+        assert!(!mgr.update_progress_if_current(gen1, &make_dto("paused", 10)));
+        assert!(!mgr.update_progress_if_current(gen1, &make_dto("error", 10)));
+        mgr.clear_job(ModelKind::Llm, "qwen-gen", gen1);
+        let snap = mgr.snapshot(ModelKind::Llm, "qwen-gen").unwrap();
+        assert_eq!(snap.status, "downloading");
+        assert_eq!(snap.percent, 15);
+
+        // Current gen2 updates cleanly, and cancel_and_remove invalidates gen2 too.
+        assert!(mgr.update_progress_if_current(gen2, &make_dto("verifying", 100)));
+        assert_eq!(
+            mgr.snapshot(ModelKind::Llm, "qwen-gen").unwrap().status,
+            "verifying"
+        );
+        assert!(mgr.cancel_and_remove(ModelKind::Llm, "qwen-gen"));
+        assert!(cancel2.load(Ordering::Acquire));
+        assert!(!mgr.is_current_generation(ModelKind::Llm, "qwen-gen", gen2));
+        assert!(mgr.snapshot(ModelKind::Llm, "qwen-gen").is_none());
     }
 }

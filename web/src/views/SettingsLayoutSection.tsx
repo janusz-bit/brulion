@@ -183,9 +183,15 @@ export function SettingsLayoutSection({
 
   // Build ordered rail entries (appending locked 'settings' at the end).
   const railEntries: ReorderItemEntry[] = [
-    ...uiLayout.railItems.map((item) => {
+    ...uiLayout.railItems.map((item, idx) => {
       const meta = labelAndIconFor(item.id);
-      return { id: item.id, label: meta.label, icon: meta.icon, visible: item.visible };
+      return {
+        id: item.id,
+        label: meta.label,
+        icon: meta.icon,
+        visible: item.visible,
+        disableMoveDown: idx === uiLayout.railItems.length - 1,
+      };
     }),
     {
       id: 'settings',
@@ -193,6 +199,7 @@ export function SettingsLayoutSection({
       icon: <Settings size={15} />,
       visible: true,
       locked: true,
+      disableMove: true,
     },
   ];
 
@@ -208,7 +215,8 @@ export function SettingsLayoutSection({
     ...ALL_BOTTOM_CANDIDATES.filter((id) => !uiLayout.bottomNavTabs.includes(id)),
   ];
   const bottomEntries: ReorderItemEntry[] = orderedBottomIds.map((id) => {
-    const active = uiLayout.bottomNavTabs.includes(id);
+    const activeIdx = uiLayout.bottomNavTabs.indexOf(id);
+    const active = activeIdx >= 0;
     const meta = labelAndIconFor(id);
     return {
       id,
@@ -216,6 +224,8 @@ export function SettingsLayoutSection({
       icon: meta.icon,
       visible: active,
       disableToggle: (!active && atBottomLimit) || (active && atBottomMin),
+      disableMove: !active,
+      disableMoveDown: active && activeIdx === uiLayout.bottomNavTabs.length - 1,
     };
   });
 
@@ -405,7 +415,6 @@ export function SettingsLayoutSection({
             items={moreEntries}
             ariaLabel={t('layoutSetMoreTitle')}
             testIdPrefix="settings-layout-more-item"
-            onMove={() => {}}
             onToggle={handleToggleMore}
           />
         </SettingsCard>

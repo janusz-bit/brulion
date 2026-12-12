@@ -63,8 +63,21 @@ export class BrulionApp {
 
   /** Starts (or brings to front) the app and connects to its WebView. */
   async launch() {
-    await this.adb.shell(`am start -W -n ${await this.launcherActivity()}`);
-    await this.connect();
+    const component = await this.launcherActivity();
+    await this.adb.shell(`am start -W -n ${component}`);
+    // After Back finishes MainActivity, tao calls exit(0); on API 34 emulators libEGL_emulation
+    // can spend ~1s in crash_dump64 before ActivityManager reaps the dying PID. If `am start`
+    // raced with that teardown and delivered into the dying process, retry once after it exits.
+    try {
+      await this.connect({ timeoutMs: 25_000 });
+    } catch (err) {
+      if ((await this.adb.pidOf()) === null) {
+        await this.adb.shell(`am start -W -n ${component}`);
+        await this.connect({ timeoutMs: 45_000 });
+      } else {
+        throw err;
+      }
+    }
   }
 
   async forceStop() {

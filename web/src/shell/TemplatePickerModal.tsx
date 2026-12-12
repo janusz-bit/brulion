@@ -23,8 +23,14 @@ export function TemplatePickerModal() {
   useEffect(() => {
     if (!open) return;
     setTitle('');
-    void loadTemplates();
-  }, [open, loadTemplates]);
+    void loadTemplates().catch((err) => {
+      pushToast({
+        id: `tpl-load-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    });
+  }, [open, loadTemplates, pushToast]);
 
   useEffect(() => {
     if (templates.length > 0 && !templates.some((tpl) => tpl.path === selectedPath)) {
@@ -40,6 +46,12 @@ export function TemplatePickerModal() {
     try {
       await createPageFromTemplate(selectedPath, trimmed);
       setTitle('');
+    } catch (err) {
+      pushToast({
+        id: `tpl-create-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
     } finally {
       setSubmitting(false);
     }
