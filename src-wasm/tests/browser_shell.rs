@@ -1027,9 +1027,25 @@ fn m3_m4_rpc_methods_work_end_to_end_and_catalog_names_each_method_once() {
 
     let periodic_before: PeriodicListResult = rpc(&mut shell, "periodic.list", json!({}));
     assert!(!periodic_before.current_weekly.path.is_empty());
+    // Opening a week's note makes nothing: its page is shown as what the week starts with, and
+    // its first change writes it.
     let periodic_open: PeriodicOpenResult =
         rpc(&mut shell, "periodic.open", json!({ "period": "weekly" }));
-    assert!(periodic_open.created);
+    assert!(!periodic_open.created);
+    assert_eq!(periodic_open.page_id, periodic_before.current_weekly.path);
+    let week_page: PageDetail = rpc(
+        &mut shell,
+        "page.read",
+        json!({ "pageId": periodic_open.page_id }),
+    );
+    assert_eq!(week_page.unwritten, Some(true));
+    let _: EditorStateResult = rpc(
+        &mut shell,
+        "editor.command",
+        json!({ "pageId": periodic_open.page_id, "command": { "type": "appendBlock", "text": "Przegląd: żółw" } }),
+    );
+    let periodic_after: PeriodicListResult = rpc(&mut shell, "periodic.list", json!({}));
+    assert!(periodic_after.current_weekly.exists);
 
     let tpl_saved: TemplateSaveFromPageResult = rpc(
         &mut shell,
