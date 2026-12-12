@@ -17,7 +17,7 @@ async function searchPalette(query: string) {
   act(() => useAppStore.getState().setPaletteOpen(true));
   const input = await screen.findByRole('textbox', { name: /polecenie|command/i });
   fireEvent.change(input, { target: { value: query } });
-  return screen.getByRole('listbox', { name: 'Command results' });
+  return screen.getByRole('listbox', { name: /paleta poleceń|command palette|command results/i });
 }
 
 describe('Command palette: commands restored from the pre-Rust app', () => {

@@ -104,9 +104,15 @@ function addLocalDays(iso: string, days: number): string {
   return `${y}-${mo}-${d}`;
 }
 
-function localTimePlusHour(): string {
-  const d = new Date(Date.now() + 60 * 60 * 1000);
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+/**
+ * The local date and time an hour from `nowMs`, both read from one moment: at 23:30 it is
+ * tomorrow's date at 00:30, never today's date with tomorrow's time.
+ */
+export function localDateTimePlusHour(nowMs: number = Date.now()): { date: string; time: string } {
+  const d = new Date(nowMs + 60 * 60 * 1000);
+  const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return { date, time };
 }
 
 /**
@@ -168,8 +174,14 @@ export function detectAutocompleteTrigger(text: string, caret: number): Autocomp
   if (dateMatch) {
     const glyph = dateMatch[1] ?? '📅';
     const query = dateMatch[2] ?? '';
-    // Do not keep popping up once a complete ISO date (and optional HH:MM) was already entered + trailing space
-    if (!/^\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?\s+/.test(query)) {
+    // Do not keep popping up once a complete ISO date (and optional HH:MM) was already entered
+    // + trailing space, nor once the value typed is complete (`📅 2026-12-20`,
+    // `⏰ 2026-12-20 16:00`): Enter then splits the block instead of rewriting the value.
+    const isReminderGlyph = glyph === '⏰' || glyph === '⏰!';
+    const complete = isReminderGlyph
+      ? /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}$/.test(query)
+      : /^\d{4}-\d{2}-\d{2}$/.test(query);
+    if (!complete && !/^\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?\s+/.test(query)) {
       return {
         kind: 'date',
         dateGlyph: glyph,
@@ -230,7 +242,11 @@ export interface BuildAutocompleteOptionsInput {
   blockRefs?: EditorBlockRefDto[];
   headings?: EditorHeadingRefDto[];
   parsedDateIso?: string | null;
+  /** The `HH:MM` the same `dates.parse` result gave (`jutro o 16` → `16:00`), if any. */
+  parsedDateTime?: string | null;
   userMacros?: UserMacroEntry[];
+  /** The clock "In 1 hour" reads (tests pin it). */
+  nowMs?: number;
 }
 
 export function buildAutocompleteOptions({
@@ -244,7 +260,9 @@ export function buildAutocompleteOptions({
   blockRefs = [],
   headings = [],
   parsedDateIso = null,
+  parsedDateTime = null,
   userMacros = [],
+  nowMs,
 }: BuildAutocompleteOptionsInput): AutocompleteOption[] {
   const query = trigger.query.trim();
 
@@ -408,7 +426,7 @@ export function buildAutocompleteOptions({
     const isReminder = glyph === '⏰' || glyph === '⏰!';
     const tomorrow = addLocalDays(todayDate, 1);
     const nextWeek = addLocalDays(todayDate, 7);
-    const inHourTime = localTimePlusHour();
+    const inHour = localDateTimePlusHour(nowMs);
 
     const rows: AutocompleteOption[] = [
       {
@@ -440,20 +458,30 @@ export function buildAutocompleteOptions({
       rows.push({
         id: 'date-in-hour',
         label: t('autocompleteDateInHour'),
-        badge: `${todayDate} ${inHourTime}`,
+        badge: `${inHour.date} ${inHour.time}`,
         glyph,
         kind: 'date',
-        insertText: `${glyph} ${todayDate} ${inHourTime} `,
+        insertText: `${glyph} ${inHour.date} ${inHour.time} `,
       });
     }
-    if (parsedDateIso && parsedDateIso !== todayDate && parsedDateIso !== tomorrow && parsedDateIso !== nextWeek) {
+    // A reminder keeps the time the phrase gave (`⏰ jutro o 16` → `⏰ 2026-12-13 16:00`).
+    const parsedValue =
+      parsedDateIso && isReminder && parsedDateTime
+        ? `${parsedDateIso} ${parsedDateTime}`
+        : parsedDateIso;
+    if (
+      parsedDateIso &&
+      parsedValue &&
+      (parsedValue !== parsedDateIso ||
+        (parsedDateIso !== todayDate && parsedDateIso !== tomorrow && parsedDateIso !== nextWeek))
+    ) {
       rows.unshift({
-        id: `date-parsed-${parsedDateIso}`,
-        label: query || parsedDateIso,
-        badge: parsedDateIso,
+        id: `date-parsed-${parsedValue}`,
+        label: query || parsedValue,
+        badge: parsedValue,
         glyph,
         kind: 'date',
-        insertText: `${glyph} ${parsedDateIso} `,
+        insertText: `${glyph} ${parsedValue} `,
       });
     }
     return query

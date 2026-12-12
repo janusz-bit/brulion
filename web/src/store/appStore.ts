@@ -3,6 +3,12 @@ import { create } from 'zustand';
 import type { ToastItem } from '@/components';
 import { translate } from '@/i18n';
 import { findVaultAttachment } from '@/shell/assetUrls';
+import {
+  canonicalExtensionId,
+  isDestinationEnabled,
+  isExtensionEnabled,
+  requiredExtensionForDestination,
+} from '@/shell/destinations';
 import { NON_NOTE_FILE_RE, resolvePageByWikilink, wikiLinkPagePart } from '@/shell/fuzzy';
 import {
   aiApplyProposedChange,
@@ -67,6 +73,7 @@ import {
   type UserMacroEntry,
   type MacrosSaveParams,
   type MacrosExpandResult,
+  type ExtensionAppOverlayDto,
   type ExtensionContributionDto,
   type ExtensionQuestionDto,
   type AppearanceParams,
@@ -356,6 +363,8 @@ export interface AppState {
   // Navigation & tabs
   activeDestination: DestinationKind;
   activePageId: string | null;
+  activeExtensionId: string | null;
+  activeExtensionViewId: string | null;
   splitPageId: string | null;
   splitPage: PageDetail | null;
   activeThreadId: string | null;
@@ -491,6 +500,8 @@ export interface AppState {
   upcomingReminder: UpcomingReminder | null;
   settings: AppSettingsSnapshot | null;
   extensions: ExtensionSummary[];
+  extensionOverlay: ExtensionAppOverlayDto | null;
+  bypassedViewReplacements: Record<string, boolean>;
   projects: CodeProjectSummary[];
   backupsInfo: BackupsListResult | null;
   ioFormats: IoFormatsResult | null;
@@ -765,6 +776,7 @@ export interface AppState {
   ) => Promise<string | null>;
   loadExtensions: () => Promise<void>;
   toggleExtension: (id: string, enabled: boolean) => Promise<void>;
+  bypassViewReplacement: (builtin: string) => void;
   runExtensionCommand: (extensionId: string, commandId: string) => Promise<void>;
   loadProjects: () => Promise<void>;
   loadBackups: () => Promise<void>;
@@ -1144,10 +1156,14 @@ function currentTargetFromState(state: AppState): NavigateTarget {
     pageId: state.activePageId ?? undefined,
     threadId: state.activeThreadId ?? undefined,
     tag: state.activeTag ?? undefined,
+    extensionId: state.activeExtensionId ?? undefined,
+    viewId: state.activeExtensionViewId ?? undefined,
   };
 }
 
 let navSeq = 0;
+let calendarLoadSeq = 0;
+let derivedRefreshSeq = 0;
 
 async function flushActiveEditorBeforeQuit(): Promise<void> {
   const promises: Promise<unknown>[] = [];
@@ -1423,7 +1439,12 @@ async function reloadVaultSecondaryData(
       : {}),
     ...(syncRes ? { syncStatus: syncRes } : {}),
     ...(conflictsRes ? { conflicts: conflictsRes.conflicts } : {}),
-    ...(extensionsRes ? { extensions: extensionsRes.extensions } : {}),
+    ...(extensionsRes
+      ? {
+          extensions: extensionsRes.extensions,
+          extensionOverlay: extensionsRes.overlay ?? null,
+        }
+      : {}),
     ...(backupsRes ? { backupsInfo: backupsRes } : {}),
     ...(attachmentsRes
       ? {
@@ -1540,7 +1561,12 @@ async function refreshLocalizedData(
           notificationsUnreadCount: notificationsRes.unreadCount,
         }
       : {}),
-    ...(extensionsRes ? { extensions: extensionsRes.extensions } : {}),
+    ...(extensionsRes
+      ? {
+          extensions: extensionsRes.extensions,
+          extensionOverlay: extensionsRes.overlay ?? null,
+        }
+      : {}),
     ...(extensionContributionsRes
       ? { extensionContributions: extensionContributionsRes.items }
       : {}),
@@ -1647,6 +1673,8 @@ const INITIAL_DATA_STATE = {
 
   activeDestination: 'journal' as DestinationKind,
   activePageId: null as string | null,
+  activeExtensionId: null as string | null,
+  activeExtensionViewId: null as string | null,
   splitPageId: null as string | null,
   splitPage: null as PageDetail | null,
   activeThreadId: null as string | null,
@@ -1777,6 +1805,8 @@ const INITIAL_DATA_STATE = {
   upcomingReminder: null as UpcomingReminder | null,
   settings: null as AppSettingsSnapshot | null,
   extensions: [] as ExtensionSummary[],
+  extensionOverlay: null as ExtensionAppOverlayDto | null,
+  bypassedViewReplacements: {} as Record<string, boolean>,
   projects: [] as CodeProjectSummary[],
   backupsInfo: null as BackupsListResult | null,
   ioFormats: null as IoFormatsResult | null,
@@ -2004,6 +2034,53 @@ export const useAppStore = create<AppState>((set, get) => ({
             }
             break;
           }
+          case 'extensions.changed': {
+            void Promise.all([
+              client.call('extensions.list', {}).catch(() => null),
+              client.call('commands.list', {}).catch(() => null),
+              client.call('layout.get', {}).catch(() => null),
+              client.call('extensions.contributions', {}).catch(() => null),
+            ]).then(([extRes, cmdsRes, layoutRes, contribRes]) => {
+              const prevState = get();
+              set((state) => ({
+                ...(extRes
+                  ? {
+                      extensions: extRes.extensions,
+                      extensionOverlay: extRes.overlay ?? null,
+                    }
+                  : {}),
+                ...(cmdsRes
+                  ? {
+                      commands: cmdsRes.commands,
+                      recentCommandIds: cmdsRes.recentIds,
+                    }
+                  : {}),
+                ...(layoutRes ? { uiLayout: layoutRes } : {}),
+                ...(contribRes ? { extensionContributions: contribRes.items } : {}),
+                bypassedViewReplacements: state.bypassedViewReplacements,
+              }));
+              if (extRes) {
+                const reqExt = requiredExtensionForDestination(
+                  prevState.activeDestination,
+                  prevState.platform,
+                );
+                if (reqExt && !isExtensionEnabled(extRes.extensions, reqExt)) {
+                  void get().navigate({ destination: 'journal' });
+                } else if (
+                  prevState.activeDestination === 'extension' &&
+                  prevState.activeExtensionId &&
+                  !isExtensionEnabled(extRes.extensions, prevState.activeExtensionId)
+                ) {
+                  void get().navigate({ destination: 'journal' });
+                }
+              }
+            });
+            break;
+          }
+          case 'settings.changed': {
+            set({ settings: event.settings });
+            break;
+          }
           case 'navigate': {
             lastNavigateEvent = {
               count: lastNavigateEvent.count + 1,
@@ -2137,6 +2214,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         lockRes,
         notificationsRes,
         spellConfigRes,
+        layoutRes,
       ] = await Promise.all([
         client.call('tree.list', {}),
         client.call('journal.list', {}),
@@ -2162,14 +2240,15 @@ export const useAppStore = create<AppState>((set, get) => ({
         client.call('projects.list', {}),
         client.call('backups.list', {}),
         client.call('io.formats', {}),
-        client.call('flashcards.due', {}),
-        client.call('habits.summary', {}),
+        client.call('flashcards.due', {}).catch(() => null),
+        client.call('habits.summary', {}).catch(() => null),
         client.call('canvas.read', { canvasId: 'canvas-main' }),
         client.call('conflicts.list', {}),
         client.call('attachments.list', { kind: 'all' }),
         client.call('lock.status', {}),
         client.call('notifications.list', {}),
         client.call('spell.getConfig', {}).catch(() => null),
+        client.call('layout.get', {}).catch(() => null),
       ]);
 
       let effectiveCalRes = calRes;
@@ -2284,15 +2363,18 @@ export const useAppStore = create<AppState>((set, get) => ({
         recentCommandIds: cmdRes.recentIds,
         settings: settingsRes,
         extensions: extensionsRes.extensions,
+        extensionOverlay: extensionsRes.overlay ?? null,
+        uiLayout: layoutRes ?? null,
+        ...(layoutRes?.sidebarHidden ? { sidebarOpen: false } : {}),
         projects: projectsRes.projects,
         backupsInfo: backupsRes,
         ioFormats: ioFormatsRes,
-        flashcards: flashcardsRes.cards,
-        flashcardsDecks: flashcardsRes.decks ?? [],
-        flashcardsDueCount: flashcardsRes.dueCount,
-        flashcardsReviewedToday: flashcardsRes.reviewedToday,
-        habits: habitsRes.habits,
-        habitsToday: habitsRes.today,
+        flashcards: flashcardsRes?.cards ?? [],
+        flashcardsDecks: flashcardsRes?.decks ?? [],
+        flashcardsDueCount: flashcardsRes?.dueCount ?? 0,
+        flashcardsReviewedToday: flashcardsRes?.reviewedToday ?? 0,
+        habits: habitsRes?.habits ?? [],
+        habitsToday: habitsRes?.today ?? effectiveCalRes.today,
         activeCanvas: canvasRes,
         conflicts: conflictsRes.conflicts,
         attachments: attachmentsRes.items,
@@ -2309,15 +2391,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       void Promise.all([
         client.call('periodic.list', {}).catch(() => null),
         client.call('templates.list', {}).catch(() => null),
-        client.call('layout.get', {}).catch(() => null),
         client.call('hotkeys.list', {}).catch(() => null),
-      ]).then(([periodicRes, templatesRes, layoutRes, hotkeysRes]) => {
+      ]).then(([periodicRes, templatesRes, hotkeysRes]) => {
         set((state) => ({
           periodicNotes: periodicRes ?? state.periodicNotes,
           templates: templatesRes ? templatesRes.templates : state.templates,
-          uiLayout: layoutRes ?? state.uiLayout,
           hotkeys: hotkeysRes ? hotkeysRes.bindings : state.hotkeys,
-          ...(layoutRes?.sidebarHidden ? { sidebarOpen: false } : {}),
         }));
       });
 
@@ -2434,13 +2513,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...taskListParams,
       filter: taskFilter,
     };
+    const shouldFetchGraph = activeDestination === 'graph' || get().inspectorTab === 'graph';
     const [tree, journal, tasksRes, tagsRes, graphRes, tabsRes, notificationsRes] =
       await Promise.all([
         client.call('tree.list', {}),
         client.call('journal.list', {}),
         client.call('tasks.list', effectiveTaskParams),
         client.call('tags.list', {}),
-        client.call('graph.data', {}),
+        shouldFetchGraph ? client.call('graph.data', {}) : Promise.resolve(null),
         client.call('tabs.state', {}),
         client.call('notifications.list', {}).catch(() => null),
       ]);
@@ -2480,7 +2560,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       taskAvailableTags: tasksRes.availableTags ?? state.taskAvailableTags,
       taskAvailablePages: tasksRes.availablePages ?? state.taskAvailablePages,
       tags: tagsRes.tags,
-      graph: graphRes,
+      ...(graphRes ? { graph: graphRes } : {}),
       tabs: tabsRes.tabs,
       activeTabId: tabsRes.activeTabId,
       ...(notificationsRes
@@ -2540,10 +2620,22 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  navigate: async (target, options = {}) => {
+  navigate: async (rawTarget, options = {}) => {
     const state = get();
     const { client } = state;
     if (!client) return;
+
+    // Central P0-1 gate: never allow history, stale tabs, or command navigation to enter a
+    // destination owned by a disabled built-in or user extension.
+    let target = rawTarget;
+    if (
+      (target.destination === 'extension' &&
+        target.extensionId &&
+        !isExtensionEnabled(state.extensions, target.extensionId)) ||
+      !isDestinationEnabled(target.destination, state.extensions, state.platform)
+    ) {
+      target = { destination: 'journal' };
+    }
 
     const myNavSeq = ++navSeq;
     const recordHistory = options.recordHistory !== false;
@@ -2551,7 +2643,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     const sameSpot =
       prev.destination === target.destination &&
       prev.pageId === target.pageId &&
-      prev.threadId === target.threadId;
+      prev.threadId === target.threadId &&
+      prev.extensionId === target.extensionId &&
+      prev.viewId === target.viewId;
 
     const nextBack =
       recordHistory && !sameSpot ? [...state.historyBack.slice(-19), prev] : state.historyBack;
@@ -2579,6 +2673,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       activeDestination: target.destination,
       activePageId: target.pageId ?? null,
+      activeExtensionId: target.extensionId ?? null,
+      activeExtensionViewId: target.viewId ?? null,
       activeThreadId: nextActiveThreadId,
       activeProjectFilter: nextProjectFilter,
       activeTag: target.tag ?? state.activeTag,
@@ -2701,15 +2797,26 @@ export const useAppStore = create<AppState>((set, get) => ({
     } else if (target.destination === 'tasks') {
       void get().loadSavedTaskQueries();
     } else if (target.destination === 'flashcards') {
-      void Promise.all([
-        get().loadFlashcards(),
-        get().loadFlashcardsStats(),
-        get().loadFlashcardsSettings(),
-      ]);
+      if (isExtensionEnabled(get().extensions, 'fiszki')) {
+        void Promise.all([
+          get().loadFlashcards(),
+          get().loadFlashcardsStats(),
+          get().loadFlashcardsSettings(),
+        ]);
+      }
     } else if (target.destination === 'habits') {
-      void get().loadHabits();
+      if (isExtensionEnabled(get().extensions, 'nawyki')) {
+        void get().loadHabits();
+      }
     } else if (target.destination === 'gym') {
-      void get().loadGymSummary();
+      if (isExtensionEnabled(get().extensions, 'silownia')) {
+        void get().loadGymSummary();
+      }
+    } else if (target.destination === 'graph') {
+      void client
+        .call('graph.data', {})
+        .then((graphRes) => set({ graph: graphRes }))
+        .catch(() => {});
     } else if (target.destination === 'canvas') {
       void get().loadCanvas(target.canvasId ?? 'canvas-main');
     } else if (target.destination === 'attachments') {
@@ -3092,17 +3199,28 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return;
     await client.call('page.delete', { pageId });
-    if (get().splitPageId === pageId) {
-      set({ splitPageId: null, splitPage: null });
-    }
+    set((state) => ({
+      ...(state.splitPageId === pageId ? { splitPageId: null, splitPage: null } : {}),
+      historyBack: state.historyBack.filter(
+        (entry) => !(entry.destination === 'page' && entry.pageId === pageId),
+      ),
+      historyForward: state.historyForward.filter(
+        (entry) => !(entry.destination === 'page' && entry.pageId === pageId),
+      ),
+    }));
     if (get().activePageId === pageId) {
-      await get().navigate({ destination: 'journal' });
+      const tabsState = await client.call('tabs.state', {});
+      set({ tabs: tabsState.tabs, activeTabId: tabsState.activeTabId });
+      const activeTab =
+        tabsState.tabs.find((tab) => tab.id === tabsState.activeTabId) ?? tabsState.tabs[0];
+      const nextTarget = activeTab?.target ?? { destination: 'journal' as const };
+      await get().navigate(nextTarget, { openTab: false, recordHistory: false });
     }
     await get().refreshCoreData();
   },
 
   runEditorCommand: async (pageId, command) => {
-    const { client } = get();
+    const { client, vaultPath: expectedVaultPath } = get();
     if (!client) return null;
     const res = await client.call('editor.command', { pageId, command });
     set((state) => ({
@@ -3128,7 +3246,56 @@ export const useAppStore = create<AppState>((set, get) => ({
         day.pageId === pageId ? { ...day, blocks: res.blocks } : day,
       ),
     }));
-    await get().refreshCoreData();
+    // Refresh derived indexes (tree, tasks, tags, outline/backlinks/stats) with a generation guard
+    // WITHOUT re-fetching `page.read` or `journal.list` so rapid typing/Enter never rolls back
+    // authoritative blocks returned by `editor.command` or races `ownCommandsRef`.
+    const mySeq = ++derivedRefreshSeq;
+    const { taskFilter, taskListParams, activeDestination, activePageId } = get();
+    const effectiveTaskParams: TasksListParams = {
+      ...taskListParams,
+      filter: taskFilter,
+    };
+    const [tree, tasksRes, tagsRes, pageExtras] = await Promise.all([
+      client.call('tree.list', {}).catch(() => null),
+      client.call('tasks.list', effectiveTaskParams).catch(() => null),
+      client.call('tags.list', {}).catch(() => null),
+      activeDestination === 'page' && activePageId === pageId
+        ? Promise.all([
+            client.call('page.backlinks', { pageId }).catch(() => null),
+            client.call('page.outline', { pageId }).catch(() => null),
+            client.call('page.richBlocks', { pageId }).catch(() => null),
+            client.call('stats.summary', { pageId }).catch(() => null),
+          ])
+        : Promise.resolve(null),
+    ]);
+    if (mySeq !== derivedRefreshSeq || get().vaultPath !== expectedVaultPath) {
+      return res;
+    }
+    set((state) => ({
+      ...(tree ? { tree } : {}),
+      ...(tasksRes
+        ? {
+            taskSections: tasksRes.sections,
+            taskCounts: tasksRes.counts,
+            taskAvailableTags: tasksRes.availableTags ?? state.taskAvailableTags,
+            taskAvailablePages: tasksRes.availablePages ?? state.taskAvailablePages,
+          }
+        : {}),
+      ...(tagsRes ? { tags: tagsRes.tags } : {}),
+      ...(pageExtras && state.activePageId === pageId
+        ? {
+            ...(pageExtras[0] ? { activePageBacklinks: pageExtras[0] } : {}),
+            ...(pageExtras[1] ? { activePageOutline: pageExtras[1].items } : {}),
+            ...(pageExtras[2] ? { activePageRichBlocks: pageExtras[2] } : {}),
+            ...(pageExtras[3]
+              ? {
+                  activePageStats: pageExtras[3].page ?? null,
+                  vaultStats: pageExtras[3].vault ?? state.vaultStats,
+                }
+              : {}),
+          }
+        : {}),
+    }));
     return res;
   },
 
@@ -3267,8 +3434,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   loadCalendar: async (start, end, view = 'month') => {
     const { client, vaultPath: expectedVaultPath } = get();
     if (!client) return;
+    const myCalSeq = ++calendarLoadSeq;
     const res = await client.call('calendar.range', { start, end, view });
-    if (get().vaultPath !== expectedVaultPath) return;
+    if (myCalSeq !== calendarLoadSeq || get().vaultPath !== expectedVaultPath) return;
     set({
       calendarItems: res.items,
       calendarToday: res.today,
@@ -3276,7 +3444,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
     if (isTauriRuntime()) {
       const ext = await caldavListEvents(start, end);
-      if (get().vaultPath !== expectedVaultPath) return;
+      if (myCalSeq !== calendarLoadSeq || get().vaultPath !== expectedVaultPath) return;
       set({
         externalCalendarEvents: ext.events,
         externalCalendarSummaries: ext.calendars,
@@ -4536,8 +4704,18 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (res.question) {
         set({ extensionQuestion: res.question });
       }
-      if (res.openDestination) {
-        await navigate({ destination: res.openDestination as never });
+      if (res.openPageId) {
+        await get().openPage(res.openPageId);
+      } else if (res.openDestination) {
+        if (res.openDestination.startsWith('extension:')) {
+          const rest = res.openDestination.slice('extension:'.length);
+          const lastColon = rest.lastIndexOf(':');
+          const extensionId = lastColon > 0 ? rest.slice(0, lastColon) : rest;
+          const viewId = lastColon > 0 ? rest.slice(lastColon + 1) : 'main';
+          await navigate({ destination: 'extension', extensionId, viewId });
+        } else {
+          await navigate({ destination: res.openDestination as never });
+        }
       }
       if (res.message && !res.question) {
         pushToast({
@@ -4561,44 +4739,85 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return;
     const res = await client.call('extensions.list', {});
-    set({ extensions: res.extensions });
+    set({ extensions: res.extensions, extensionOverlay: res.overlay ?? null });
+  },
+
+  bypassViewReplacement: (builtin) => {
+    set((state) => ({
+      bypassedViewReplacements: {
+        ...state.bypassedViewReplacements,
+        [builtin]: true,
+      },
+    }));
   },
 
   toggleExtension: async (id, enabled) => {
     const { client } = get();
     if (!client) return;
     const res = await client.call('extensions.toggle', { id, enabled });
+    const toggledCanonical = canonicalExtensionId(res.extension.id);
     set((state) => {
-      const nextExtensions = state.extensions.map((ext) => (ext.id === id ? res.extension : ext));
-      const canonical = (raw: string) => {
-        switch (raw.trim()) {
-          case 'ext-gym':
-          case 'gym':
-            return 'silownia';
-          case 'ext-habits':
-          case 'habits':
-            return 'nawyki';
-          case 'ext-flashcards':
-          case 'flashcards':
-            return 'fiszki';
-          case 'ext-assistant':
-          case 'assistant':
-            return 'asystent';
-          default:
-            return raw.trim();
-        }
-      };
-      const toggledCanonical = canonical(res.extension.id);
+      const nextExtensions = state.extensions.map((ext) =>
+        ext.id === id || canonicalExtensionId(ext.id) === toggledCanonical ? res.extension : ext,
+      );
       const shouldCloseQuestion =
         !res.extension.enabled &&
         state.extensionQuestion !== null &&
-        canonical(state.extensionQuestion.extensionId) === toggledCanonical;
+        canonicalExtensionId(state.extensionQuestion.extensionId) === toggledCanonical;
       return {
         extensions: nextExtensions,
         ...(shouldCloseQuestion ? { extensionQuestion: null } : {}),
       };
     });
-    await get().loadExtensionContributions();
+    const [extList, cmdsRes, layoutRes] = await Promise.all([
+      client.call('extensions.list', {}).catch(() => null),
+      client.call('commands.list', {}).catch(() => null),
+      client.call('layout.get', {}).catch(() => null),
+      get().loadExtensionContributions(),
+    ]);
+    set((state) => ({
+      ...(extList
+        ? {
+            extensions: extList.extensions,
+            extensionOverlay: extList.overlay ?? null,
+          }
+        : {}),
+      ...(cmdsRes
+        ? {
+            commands: cmdsRes.commands,
+            recentCommandIds: cmdsRes.recentIds,
+          }
+        : {}),
+      ...(layoutRes ? { uiLayout: layoutRes } : {}),
+      bypassedViewReplacements: enabled ? {} : state.bypassedViewReplacements,
+    }));
+    if (!res.extension.enabled) {
+      const filterEntry = (entry: NavigateTarget, exts: ExtensionSummary[], plat: PlatformKind) =>
+        !(
+          (entry.destination === 'extension' &&
+            entry.extensionId &&
+            canonicalExtensionId(entry.extensionId) === toggledCanonical) ||
+          !isDestinationEnabled(entry.destination, exts, plat)
+        );
+      set((state) => ({
+        historyBack: state.historyBack.filter((e) =>
+          filterEntry(e, state.extensions, state.platform),
+        ),
+        historyForward: state.historyForward.filter((e) =>
+          filterEntry(e, state.extensions, state.platform),
+        ),
+      }));
+      const current = get();
+      const reqExt = requiredExtensionForDestination(current.activeDestination, current.platform);
+      if (
+        (reqExt && canonicalExtensionId(reqExt) === toggledCanonical) ||
+        (current.activeDestination === 'extension' &&
+          current.activeExtensionId &&
+          canonicalExtensionId(current.activeExtensionId) === toggledCanonical)
+      ) {
+        await get().navigate({ destination: 'journal' });
+      }
+    }
   },
 
   runExtensionCommand: async (extensionId, commandId) => {
@@ -4709,15 +4928,19 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   loadFlashcards: async () => {
-    const { client } = get();
-    if (!client) return;
-    const res = await client.call('flashcards.due', {});
-    set({
-      flashcards: res.cards,
-      flashcardsDecks: res.decks ?? [],
-      flashcardsDueCount: res.dueCount,
-      flashcardsReviewedToday: res.reviewedToday,
-    });
+    const { client, extensions } = get();
+    if (!client || !isExtensionEnabled(extensions, 'fiszki')) return;
+    try {
+      const res = await client.call('flashcards.due', {});
+      set({
+        flashcards: res.cards,
+        flashcardsDecks: res.decks ?? [],
+        flashcardsDueCount: res.dueCount,
+        flashcardsReviewedToday: res.reviewedToday,
+      });
+    } catch {
+      // Extension may have been disabled mid-flight.
+    }
   },
 
   reviewFlashcard: async (cardId, rating) => {
@@ -4738,17 +4961,25 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   loadFlashcardsStats: async () => {
-    const { client } = get();
-    if (!client) return;
-    const stats = await client.call('flashcards.stats', {});
-    set({ flashcardsStats: stats });
+    const { client, extensions } = get();
+    if (!client || !isExtensionEnabled(extensions, 'fiszki')) return;
+    try {
+      const stats = await client.call('flashcards.stats', {});
+      set({ flashcardsStats: stats });
+    } catch {
+      // Extension disabled.
+    }
   },
 
   loadFlashcardsSettings: async () => {
-    const { client } = get();
-    if (!client) return;
-    const cfg = await client.call('flashcards.getSettings', {});
-    set({ flashcardsSettings: cfg });
+    const { client, extensions } = get();
+    if (!client || !isExtensionEnabled(extensions, 'fiszki')) return;
+    try {
+      const cfg = await client.call('flashcards.getSettings', {});
+      set({ flashcardsSettings: cfg });
+    } catch {
+      // Extension disabled.
+    }
   },
 
   saveFlashcardsSettings: async (patch) => {
@@ -4773,10 +5004,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   loadHabits: async () => {
-    const { client } = get();
-    if (!client) return;
-    const res = await client.call('habits.summary', {});
-    set({ habits: res.habits, habitsToday: res.today });
+    const { client, extensions } = get();
+    if (!client || !isExtensionEnabled(extensions, 'nawyki')) return;
+    try {
+      const res = await client.call('habits.summary', {});
+      set({ habits: res.habits, habitsToday: res.today });
+    } catch {
+      // Extension disabled.
+    }
   },
 
   toggleHabit: async (habitId, date) => {
@@ -4827,14 +5062,18 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   loadGymSummary: async (unit, weeks) => {
-    const { client, gymUnit } = get();
-    if (!client) return;
+    const { client, gymUnit, extensions } = get();
+    if (!client || !isExtensionEnabled(extensions, 'silownia')) return;
     const targetUnit = unit ?? gymUnit;
-    const res = await client.call('gym.summary', {
-      unit: targetUnit,
-      ...(weeks !== undefined ? { weeks } : {}),
-    });
-    set({ gymSummary: res, gymUnit: res.unit });
+    try {
+      const res = await client.call('gym.summary', {
+        unit: targetUnit,
+        ...(weeks !== undefined ? { weeks } : {}),
+      });
+      set({ gymSummary: res, gymUnit: res.unit });
+    } catch {
+      // Extension disabled.
+    }
   },
 
   setGymUnit: async (unit) => {
@@ -4918,6 +5157,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     const activeSurface = res.dark
       ? (res.darkSurface ?? get().darkSurface)
       : (res.lightSurface ?? get().lightSurface);
+    try {
+      if (params.uiFont === '') window.localStorage.removeItem('brulion.fontUi');
+      if (params.readingFont === '') window.localStorage.removeItem('brulion.fontReading');
+      if (params.monoFont === '') window.localStorage.removeItem('brulion.fontMono');
+    } catch {
+      // Ignore storage restriction errors.
+    }
     applyThemeCssVars(res.cssVars, {
       dark: res.dark,
       outlineStyle: res.outlineStyle,
@@ -4983,6 +5229,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (osDark !== null && osDark !== res.dark) {
         res = await client.call('theme.setAppearance', { themeMode: 'system', dark: osDark });
       }
+    }
+    try {
+      window.localStorage.removeItem('brulion.fontUi');
+      window.localStorage.removeItem('brulion.fontReading');
+      window.localStorage.removeItem('brulion.fontMono');
+      window.localStorage.removeItem('brulion.fontScale');
+    } catch {
+      // Ignore storage restriction errors.
     }
     applyThemeCssVars(res.cssVars, {
       dark: res.dark,

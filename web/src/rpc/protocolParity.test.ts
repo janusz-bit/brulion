@@ -1601,6 +1601,7 @@ const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
   agents: 'agents-view',
   projects: 'projects-view',
   extensions: 'extensions-view',
+  extension: 'extension-host-view',
   settings: 'settings-view',
   page: 'page-view',
   pdf: 'pdf-view',
@@ -1639,10 +1640,10 @@ describe('RPC protocol parity (216/216) & DestinationKind render contract', () =
     ).rejects.toThrow(/Unsupported RPC method/);
   });
 
-  it('renders every single DestinationKind (20/20) cleanly inside AppShell with zero console errors', async () => {
+  it('renders every single DestinationKind (21/21) cleanly inside AppShell with zero console errors', async () => {
     // `DESTINATION_TEST_IDS` is a `Record<DestinationKind, string>`: tsc demands every
     // destination of the generated union.
-    expect(Object.keys(DESTINATION_TEST_IDS)).toHaveLength(20);
+    expect(Object.keys(DESTINATION_TEST_IDS)).toHaveLength(21);
 
     Object.defineProperty(window, 'innerWidth', {
       writable: true,

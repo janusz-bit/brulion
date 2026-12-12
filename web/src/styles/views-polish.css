@@ -656,11 +656,9 @@
 }
 
 .graph-preview-pane__label {
-  font-size: var(--brulion-text-meta);
+  font-size: var(--brulion-text-label);
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--brulion-fg-faint);
+  color: var(--brulion-fg-muted);
 }
 
 .graph-preview-pane__links {
@@ -825,11 +823,9 @@
 }
 
 .task-detail-card__eyebrow {
-  font-size: var(--brulion-text-meta);
+  font-size: var(--brulion-text-label);
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--brulion-fg-faint);
+  color: var(--brulion-fg-muted);
 }
 
 .task-detail-card__text {

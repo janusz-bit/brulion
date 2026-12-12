@@ -1054,6 +1054,25 @@ export function BlockOutliner({
       }
       if (zoomBlockId === blockId) return;
       const prevBlock = blocks[idx - 1]!;
+      // The block right above in the file may be hidden under a collapsed sibling: text is never
+      // merged into a block nobody sees. An empty block then just goes away; a block with text
+      // stays as it is, and the caret moves to the end of the block seen above it.
+      const visibleIdx = visibleEntries.findIndex((e) => e.block.id === blockId);
+      const visiblePrev = visibleIdx > 0 ? visibleEntries[visibleIdx - 1]!.block : undefined;
+      if (visibleIdx >= 0 && visiblePrev?.id !== prevBlock.id) {
+        if (!visiblePrev) return;
+        if (currentText === '' && !target?.hasChildren) {
+          if (ephemeralEmptyBlockIdRef.current === blockId) {
+            ephemeralEmptyBlockIdRef.current = null;
+          }
+          await runEditorCommand(pageId, { type: 'deleteBlock', blockId });
+        } else if (!(await flushTextIfDirty(blockId, currentText))) {
+          return;
+        }
+        setFocusedBlockId(visiblePrev.id);
+        setPendingCaret({ blockId: visiblePrev.id, offset: visiblePrev.text.length });
+        return;
+      }
       const mergeOffset = prevBlock.text.length;
       if (ephemeralEmptyBlockIdRef.current === blockId) {
         ephemeralEmptyBlockIdRef.current = null;
@@ -1063,7 +1082,7 @@ export function BlockOutliner({
       setFocusedBlockId(prevBlock.id);
       setPendingCaret({ blockId: prevBlock.id, offset: mergeOffset });
     },
-    [blocks, flushTextIfDirty, pageId, runEditorCommand, zoomBlockId],
+    [blocks, flushTextIfDirty, pageId, runEditorCommand, visibleEntries, zoomBlockId],
   );
 
   const handleIndentBlock = useCallback(
@@ -2379,6 +2398,8 @@ export function BlockOutliner({
   };
 
   const handleAppendKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    // Keys of an IME composition belong to it (Enter confirms the composed word).
+    if (event.nativeEvent.isComposing) return;
     const mod = event.ctrlKey || event.metaKey;
 
     if (appendActiveTrigger && !appendDatePickerOpen) {

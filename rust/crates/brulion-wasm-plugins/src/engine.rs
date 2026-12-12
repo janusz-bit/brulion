@@ -213,6 +213,26 @@ impl Default for WasmEngine {
     }
 }
 
+/// Creates a fuel-metered `Send + Sync` [`WasmiEngine`] suitable for caching compiled modules
+/// across invocations on both native hosts and `wasm32`.
+pub fn new_wasmi_engine() -> WasmiEngine {
+    let mut cfg = Config::default();
+    cfg.consume_fuel(true);
+    WasmiEngine::new(&cfg)
+}
+
+/// Validates and compiles a `.wasm` binary into a `Send + Sync` reusable [`Module`].
+pub fn compile_module(
+    wasmi_engine: &WasmiEngine,
+    id: &str,
+    bytes: &[u8],
+) -> Result<Module, String> {
+    if bytes.len() < 8 || &bytes[..4] != b"\0asm" {
+        return Err(format!("{id}: invalid WebAssembly binary"));
+    }
+    Module::new(wasmi_engine, bytes).map_err(|e| format!("{id}: invalid WASM module: {e}"))
+}
+
 impl WasmEngine {
     pub fn new() -> Self {
         Self {
@@ -233,11 +253,18 @@ impl WasmEngine {
 
     /// Starts a fresh WASM plugin runtime over `host`.
     pub fn start(&self, host: Rc<RefCell<dyn Host>>, limits: WasmLimits) -> Result<(), String> {
+        self.start_with_engine(new_wasmi_engine(), host, limits)
+    }
+
+    /// Starts a WASM plugin runtime over `host` reusing a shared fuel-metered [`WasmiEngine`].
+    pub fn start_with_engine(
+        &self,
+        wasmi_engine: WasmiEngine,
+        host: Rc<RefCell<dyn Host>>,
+        limits: WasmLimits,
+    ) -> Result<(), String> {
         self.stop();
         self.limits.set(limits);
-        let mut cfg = Config::default();
-        cfg.consume_fuel(true);
-        let wasmi_engine = WasmiEngine::new(&cfg);
         let shared = Rc::new(EngineShared {
             host,
             data_cache: RefCell::new(HashMap::new()),
@@ -275,6 +302,24 @@ impl WasmEngine {
 
     /// Loads (or reloads) a WASM plugin into its own isolated store and reads its manifest.
     pub fn load(&self, plugin: &WasmPlugin) -> CallResult {
+        let module = {
+            let guard = self.runtime.borrow();
+            let Some(rt) = guard.as_ref() else {
+                return failed(Status::Error, NOT_STARTED);
+            };
+            if rt.running {
+                return failed(Status::Error, BUSY);
+            }
+            match compile_module(&rt.wasmi_engine, &plugin.id, &plugin.bytes) {
+                Ok(m) => m,
+                Err(e) => return failed(Status::Error, e),
+            }
+        };
+        self.load_compiled(plugin, module)
+    }
+
+    /// Loads (or reloads) a pre-compiled [`Module`] into its own isolated store and reads its manifest.
+    pub fn load_compiled(&self, plugin: &WasmPlugin, module: Module) -> CallResult {
         let mut guard = self.runtime.borrow_mut();
         let Some(rt) = guard.as_mut() else {
             return failed(Status::Error, NOT_STARTED);
@@ -283,23 +328,6 @@ impl WasmEngine {
             return failed(Status::Error, BUSY);
         }
         rt.drop_plugin(&plugin.id);
-
-        if plugin.bytes.len() < 8 || &plugin.bytes[..4] != b"\0asm" {
-            return failed(
-                Status::Error,
-                format!("{}: invalid WebAssembly binary", plugin.id),
-            );
-        }
-
-        let module = match Module::new(&rt.wasmi_engine, &plugin.bytes) {
-            Ok(m) => m,
-            Err(e) => {
-                return failed(
-                    Status::Error,
-                    format!("{}: invalid WASM module: {e}", plugin.id),
-                );
-            }
-        };
 
         let store_limits = StoreLimitsBuilder::new()
             .memory_size(rt.limits.memory_bytes)

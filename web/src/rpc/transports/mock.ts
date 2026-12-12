@@ -5861,7 +5861,22 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'commands.list': {
         const p = params as RpcParams<'commands.list'>;
-        const all = buildCommands();
+        const isExtOn = (id: string) => {
+          const found = extensions.find(
+            (e) =>
+              e.id === id ||
+              (id === 'nawyki' && e.id === 'ext-habits') ||
+              (id === 'fiszki' && e.id === 'ext-flashcards') ||
+              (id === 'silownia' && e.id === 'ext-gym'),
+          );
+          return found ? found.enabled : true;
+        };
+        const all = buildCommands().filter((cmd) => {
+          if (cmd.id === 'go-habits') return isExtOn('nawyki');
+          if (cmd.id === 'go-flashcards') return isExtOn('fiszki');
+          if (cmd.id === 'go-gym') return isExtOn('silownia');
+          return true;
+        });
         const q = normalizeForMatch((p.query ?? '').trim());
         const filtered =
           q.length === 0
@@ -6329,6 +6344,15 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             ...(mockExtSources.has(ext.id) ? { customized: true } : {}),
             commands: ext.commands.map((c) => ({ ...c })),
           })),
+          overlay: {
+            revision: 1,
+            destinations: [],
+            contributions: [],
+            themeVars: {},
+            inputRules: [],
+            tagStyles: [],
+            viewReplacements: [],
+          },
         });
       }
 
@@ -6343,6 +6367,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         if (!updated) {
           throw new Error(`Extension not found: ${p.id}`);
         }
+        emit({ type: 'extensions.changed', revision: Date.now() });
         return reply<'extensions.toggle'>({ extension: updated });
       }
 
@@ -9819,11 +9844,27 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       }
 
       case 'layout.get': {
+        const isExtOn = (id: string) => {
+          const found = extensions.find(
+            (e) =>
+              e.id === id ||
+              (id === 'nawyki' && e.id === 'ext-habits') ||
+              (id === 'fiszki' && e.id === 'ext-flashcards') ||
+              (id === 'silownia' && e.id === 'ext-gym'),
+          );
+          return found ? found.enabled : true;
+        };
+        const allowedId = (id: string) => {
+          if (id === 'habits') return isExtOn('nawyki');
+          if (id === 'flashcards') return isExtOn('fiszki');
+          if (id === 'gym') return isExtOn('silownia');
+          return true;
+        };
         return reply<'layout.get'>({
           ...mockLayout,
           sidebarSections: mockLayout.sidebarSections.map((s) => ({ ...s })),
-          railItems: mockLayout.railItems.map((r) => ({ ...r })),
-          bottomNavTabs: [...mockLayout.bottomNavTabs],
+          railItems: mockLayout.railItems.filter((r) => allowedId(r.id)).map((r) => ({ ...r })),
+          bottomNavTabs: mockLayout.bottomNavTabs.filter(allowedId),
           moreHidden: [...mockLayout.moreHidden],
           warnings: [...mockLayout.warnings],
           availableMoreIds: [...mockLayout.availableMoreIds],

@@ -107,6 +107,12 @@ mod wasm_api {
                 .map_err(|err| JsValue::from_str(&err))
         }
 
+        /// Monotonic revision counter covering filesystem writes and in-memory shell settings/state
+        /// changes, used by JS persistence to detect dirty state reliably.
+        pub fn persistence_revision(&self) -> f64 {
+            self.inner.persistence_revision() as f64
+        }
+
         /// Clear all event listeners and close the active in-memory vault.
         pub fn dispose(&mut self) {
             self.listeners.clear();
@@ -253,6 +259,18 @@ mod wasm_api {
                 Ok(js_sys::Uint8Array::from(bytes.as_slice()))
             });
 
+        let rev_shell = Rc::clone(&shared);
+        let rev_closure: Closure<dyn Fn() -> Result<f64, JsValue>> =
+            Closure::own_assert_unwind_safe(move || {
+                let guard = rev_shell
+                    .try_borrow()
+                    .map_err(|_| JsValue::from_str("brulion-wasm bridge is busy"))?;
+                let shell = guard
+                    .as_ref()
+                    .ok_or_else(|| JsValue::from_str("brulion-wasm bridge has been disposed"))?;
+                Ok(shell.persistence_revision())
+            });
+
         let dispose_shell = Rc::clone(&shared);
         let dispose_closure: Closure<dyn Fn()> = Closure::own_assert_unwind_safe(move || {
             if let Ok(mut guard) = dispose_shell.try_borrow_mut()
@@ -291,6 +309,11 @@ mod wasm_api {
             &bridge,
             &JsValue::from_str("readBackupBytes"),
             &read_backup_closure.into_js_value(),
+        )?;
+        js_sys::Reflect::set(
+            &bridge,
+            &JsValue::from_str("persistenceRevision"),
+            &rev_closure.into_js_value(),
         )?;
 
         let global = js_sys::global();

@@ -432,8 +432,8 @@ fn special_folder_wasm_plugin_note_executes_live_on_memfs_shell() {
     assert!(!wasm_ext.built_in);
     assert!(!wasm_ext.enabled);
     assert!(
-        wasm_ext.commands.iter().any(|c| c.id == "hello"),
-        "expected manifest command `hello` in {:?}",
+        wasm_ext.commands.is_empty(),
+        "unapproved/disabled WASM plugin must not be instantiated during extensions.list, got {:?}",
         wasm_ext.commands
     );
 
@@ -449,13 +449,52 @@ fn special_folder_wasm_plugin_note_executes_live_on_memfs_shell() {
     .unwrap();
     assert!(!blocked.ok);
 
-    // Enable the plugin and execute `hello` live inside wasmi on MemFs!
+    // Enabling without approving must still refuse execution until the plugin hash is approved.
     let _ = shell
         .handle_rpc(
             "extensions.toggle",
             json!({ "id": "wasm:Plugins/Hello.md", "enabled": true }),
         )
         .unwrap();
+    let unapproved: brulion_app_shell::ExtensionsRunCommandResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "extensions.runCommand",
+                json!({ "extensionId": "wasm:Plugins/Hello.md", "commandId": "hello" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        !unapproved.ok,
+        "unapproved WASM plugin must not execute before explicit approval"
+    );
+
+    // Approve the current plugin version and execute `hello` live inside wasmi on MemFs!
+    let approved: brulion_app_shell::ExtensionApproveVersionResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "extensions.approveVersion",
+                json!({ "id": "wasm:Plugins/Hello.md", "expectedHash": "" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(approved.outcome, "ok");
+
+    let exts_after_approval: ExtensionsListResult =
+        serde_json::from_value(shell.handle_rpc("extensions.list", json!({})).unwrap()).unwrap();
+    let approved_ext = exts_after_approval
+        .extensions
+        .iter()
+        .find(|e| e.id == "wasm:Plugins/Hello.md")
+        .expect("approved WASM plugin must remain listed");
+    assert!(
+        approved_ext.commands.iter().any(|c| c.id == "hello"),
+        "expected manifest command `hello` after approval in {:?}",
+        approved_ext.commands
+    );
+
     let ran: brulion_app_shell::ExtensionsRunCommandResult = serde_json::from_value(
         shell
             .handle_rpc(

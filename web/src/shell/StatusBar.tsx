@@ -4,6 +4,7 @@ import { BrulionIcon, Kbd, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { isTauriRuntime, isWasmRuntime } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { ExtensionSlot } from './ShellContributionItems';
 import { usePwaState } from './usePwaState';
 
 const FRONTMATTER_RE = /^---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/;
@@ -252,7 +253,6 @@ export function StatusBar() {
   const vimModeEnabled = useAppStore((s) => s.vimModeEnabled);
   const vimStatusText = useAppStore((s) => s.vimStatusText);
   const vimCommandBuffer = useAppStore((s) => s.vimCommandBuffer);
-  const activeThemePath = useAppStore((s) => s.activeThemePath);
   const triggerSync = useAppStore((s) => s.triggerSync);
   const openSettingsSection = useAppStore((s) => s.openSettingsSection);
   const setSyncDeletionGuardOpen = useAppStore((s) => s.setSyncDeletionGuardOpen);
@@ -425,7 +425,7 @@ export function StatusBar() {
             aria-label={t('conflictsOpenResolver')}
           >
             <BrulionIcon name="file-diff" size={13} />
-            <span className="voice-meta">{t('syncConflict', { count: conflicts.length })}</span>
+            <span>{t('syncConflict', { count: conflicts.length })}</span>
           </button>
         ) : null}
 
@@ -448,7 +448,7 @@ export function StatusBar() {
             onClick={() => void navigate({ destination: 'agents' })}
           >
             {runningAgents > 0 ? <Spinner size={11} /> : <BrulionIcon name="sparkles" size={13} />}
-            <span className="voice-meta">
+            <span>
               {waitingAgents > 0
                 ? t('statusAgentWaiting', { count: waitingAgents })
                 : t('statusAgentRunning', { count: runningAgents })}
@@ -458,6 +458,7 @@ export function StatusBar() {
       </div>
 
       <div className="shell-statusbar__group">
+        <ExtensionSlot slot="statusbar" />
         <button
           type="button"
           className={`shell-statusbar__item ${vimModeEnabled ? 'shell-statusbar__item--vim' : ''}`.trim()}
@@ -482,14 +483,10 @@ export function StatusBar() {
           title={t('themePagesTitle')}
           onClick={() => setThemePagesModalOpen(true)}
         >
-          <BrulionIcon
-            name="palette"
-            size={13}
-            style={activeThemePath ? { color: 'var(--brulion-accent)' } : undefined}
-          />
+          <BrulionIcon name="palette" size={13} />
         </button>
         {pageCounts ? (
-          <span className="voice-meta" data-testid="statusbar-word-count">
+          <span className="shell-statusbar__metric" data-testid="statusbar-word-count">
             {t('lifecycleStatsPagePill', {
               words: pageCounts.words,
               chars: pageCounts.chars,
@@ -507,9 +504,9 @@ export function StatusBar() {
           onClick={() => void openMaintenanceTab('stats')}
           aria-label={t('lifecycleMaintenanceTabStats')}
         >
-          <span className="voice-meta">{t('statusPagesCount', { count: totalPages })}</span>
+          <span className="shell-statusbar__metric">{t('statusPagesCount', { count: totalPages })}</span>
         </button>
-        <span className="voice-meta">{t('statusTasksCount', { count: openTasks })}</span>
+        <span className="shell-statusbar__metric">{t('statusTasksCount', { count: openTasks })}</span>
         <button
           type="button"
           className="shell-statusbar__item"

@@ -38,6 +38,7 @@ import {
   type AutocompleteOption,
 } from './EditorAutocomplete';
 import { InlineMarkdown } from './InlineMarkdown';
+import { isFlashcardDeckTags, textHasFlashcardTag } from './plainText';
 import { detectInlineRichBlock, InlineRichBlock } from './InlineRichBlock';
 import type { ParsedFootnoteItem } from './OfmBlocks';
 import {
@@ -60,6 +61,7 @@ const AUTO_CLOSE_PAIRS: Record<string, string> = {
   '"': '"',
   '`': '`',
 };
+const AUTO_CLOSE_CLOSERS = new Set(Object.values(AUTO_CLOSE_PAIRS));
 
 function isInsideInlineCodeOrMath(text: string, pos: number): boolean {
   const before = text.slice(0, pos);
@@ -430,6 +432,15 @@ export function BlockItem({
   const parseNaturalDate = useAppStore((s) => s.parseNaturalDate);
   const evaluateInputRule = useAppStore((s) => s.evaluateInputRule);
   const userMacros = useAppStore((s) => s.userMacros);
+  // `question::answer` is a card only in a flashcard deck note, or a block carrying a deck tag
+  // itself (docs/SYNTAX.md §15); elsewhere `key::value` stays text.
+  const pageIsFlashcardDeck = useAppStore(
+    (s) =>
+      !!s.activePage &&
+      (!activePageId || s.activePage.id === activePageId) &&
+      isFlashcardDeckTags(s.activePage.tags),
+  );
+  const flashcardDeck = pageIsFlashcardDeck || textHasFlashcardTag(block.text);
 
   const [draft, setDraft] = useState(block.text);
   const [caret, setCaret] = useState(block.text.length);
@@ -439,7 +450,14 @@ export function BlockItem({
   const [datePickerOpen, setDatePickerOpen] = useState(false);
   const [remoteBlockRefs, setRemoteBlockRefs] = useState<EditorBlockRefDto[]>([]);
   const [remoteHeadings, setRemoteHeadings] = useState<EditorHeadingRefDto[]>([]);
-  const [parsedDateIso, setParsedDateIso] = useState<string | null>(null);
+  // The last `dates.parse` answer, with the query it answered: a later query never shows an
+  // earlier query's date, and an answer arriving after a newer request is dropped.
+  const [parsedDate, setParsedDate] = useState<{
+    query: string;
+    isoDate: string;
+    time: string | null;
+  } | null>(null);
+  const parseSeqRef = useRef(0);
 
   useAndroidBackHandler(datePickerOpen, BACK_PRIORITY.POPOVER, () => setDatePickerOpen(false));
 
@@ -599,13 +617,20 @@ export function BlockItem({
       (activeTriggerKind === 'date' || activeTriggerKind === 'mention') &&
       activeTriggerQuery.trim().length >= 2
     ) {
-      void parseNaturalDate(activeTriggerQuery.trim()).then((res) => {
-        if (!cancelled) {
-          setParsedDateIso(res?.matched && res.isoDate ? res.isoDate : null);
-        }
+      const phrase = activeTriggerQuery.trim();
+      parseSeqRef.current += 1;
+      const seq = parseSeqRef.current;
+      void parseNaturalDate(phrase).then((res) => {
+        if (cancelled || seq !== parseSeqRef.current) return;
+        setParsedDate(
+          res?.matched && res.isoDate
+            ? { query: phrase, isoDate: res.isoDate, time: res.time ?? null }
+            : null,
+        );
       });
     } else {
-      setParsedDateIso((prev) => (prev === null ? prev : null));
+      parseSeqRef.current += 1;
+      setParsedDate((prev) => (prev === null ? prev : null));
     }
     return () => {
       cancelled = true;
@@ -626,6 +651,13 @@ export function BlockItem({
     return !pages.some((p) => p.title.toLowerCase() === title);
   }, [activeTrigger, pages]);
 
+  const currentParsedDate =
+    parsedDate && activeTrigger && parsedDate.query === activeTrigger.query.trim()
+      ? parsedDate
+      : null;
+  const parsedDateIso = currentParsedDate?.isoDate ?? null;
+  const parsedDateTime = currentParsedDate?.time ?? null;
+
   const autocompleteOptions = useMemo(() => {
     if (!activeTrigger) return [];
     return buildAutocompleteOptions({
@@ -639,6 +671,7 @@ export function BlockItem({
       blockRefs: remoteBlockRefs,
       headings: remoteHeadings,
       parsedDateIso,
+      parsedDateTime,
       userMacros,
     });
   }, [
@@ -652,6 +685,7 @@ export function BlockItem({
     remoteBlockRefs,
     remoteHeadings,
     parsedDateIso,
+    parsedDateTime,
     userMacros,
   ]);
 
@@ -851,6 +885,10 @@ export function BlockItem({
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    // An IME composition (Polish/German dead keys, CJK, Gboard's suggestions) owns its keys:
+    // Enter there confirms the composed text, it does not split the block. (`keyCode` 229 alone
+    // is no composition: Android WebView reports it for ordinary typing.)
+    if (event.nativeEvent.isComposing) return;
     const mod = event.ctrlKey || event.metaKey;
     const lower = event.key.toLowerCase();
 
@@ -978,6 +1016,25 @@ export function BlockItem({
       }
     }
 
+    // Typing the closing character that already stands at the caret steps over it instead of
+    // doubling it (`(x|)` + `)` → `(x)|`).
+    if (
+      !mod &&
+      !event.altKey &&
+      (!vimModeEnabled || vimMode === 'insert') &&
+      AUTO_CLOSE_CLOSERS.has(event.key)
+    ) {
+      const start = event.currentTarget.selectionStart ?? draft.length;
+      const end = event.currentTarget.selectionEnd ?? start;
+      if (start === end && draft[start] === event.key) {
+        event.preventDefault();
+        const next = start + 1;
+        setCaret(next);
+        event.currentTarget.setSelectionRange(next, next);
+        return;
+      }
+    }
+
     // Auto-closing pairs (`()`, `[]`, `""`, `` `` ``) outside inline code/math
     if (
       !mod &&
@@ -989,7 +1046,14 @@ export function BlockItem({
       const end = event.currentTarget.selectionEnd ?? start;
       const closeChar = AUTO_CLOSE_PAIRS[event.key]!;
       const nextChar = draft[end] ?? '';
-      if (!isInsideInlineCodeOrMath(draft, start) && (start < end || !/[A-Za-z0-9]/.test(nextChar))) {
+      const prevChar = draft[start - 1] ?? '';
+      // `12"` (inches) or `don"t`: a quote right after a letter or digit closes nothing.
+      const quoteAfterWord = event.key === '"' && start === end && /[\p{L}\p{N}]/u.test(prevChar);
+      if (
+        !isInsideInlineCodeOrMath(draft, start) &&
+        !quoteAfterWord &&
+        (start < end || !/[A-Za-z0-9]/.test(nextChar))
+      ) {
         event.preventDefault();
         skipBlurCommitRef.current = false;
         const inner = draft.slice(start, end);
@@ -1678,6 +1742,7 @@ export function BlockItem({
                 {displayText.length > 0 ? (
                   <InlineMarkdown
                     text={displayText}
+                    flashcardDeck={flashcardDeck}
                     inlineCalcs={pageInlineCalcs}
                     onOpenLink={onOpenLink}
                     onClickTag={onClickTag}

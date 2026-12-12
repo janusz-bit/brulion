@@ -158,7 +158,7 @@ export function TabStrip() {
             <ChevronLeft size={14} aria-hidden="true" />
           </button>
         ) : null}
-        <div className="shell-tabs__list" role="tablist" aria-label="Tabs" ref={listRef}>
+        <div className="shell-tabs__list" role="tablist" aria-label={t('tabsListAria')} ref={listRef}>
           {tabs.map((tab) => {
             const active = tab.id === activeTabId;
             const title = labelForTab(tab);

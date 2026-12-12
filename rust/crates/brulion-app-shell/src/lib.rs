@@ -30,6 +30,8 @@ pub mod docs_vault;
 mod editor;
 mod editor_extras;
 mod editor_views_m6b;
+mod ext_overlay;
+pub mod ext_registry;
 mod extensions_m9b;
 mod gym;
 pub mod io_bridge;
@@ -46,6 +48,7 @@ pub mod shell;
 mod spell_writing;
 mod study;
 pub mod theme;
+mod tracking_fs;
 mod unwritten;
 pub mod utf16;
 mod vault_ops;
@@ -57,6 +60,7 @@ pub use docs_vault::{
     DEFAULT_DOCS_BASE_DIR, DocsSyncOutcome, EmbeddedGuidePage, docs_notebook_folder_for,
     docs_vault_path, docs_welcome_page_for, embedded_guide_pages, is_docs_vault_path,
 };
+pub use extensions_m9b::{approval_fingerprint_bytes, source_fingerprint};
 pub use paper_pdf::{PaperPdfOptions, PaperPdfRenderer, render_paper_document_to_pdf};
 pub use protocol::*;
 pub use shell::{AppShell, ShellConfig};

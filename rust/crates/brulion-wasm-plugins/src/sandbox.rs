@@ -3,19 +3,21 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use brulion_extensions::appapi::{Contribution, InputRule, TagStyle, ViewReplacement};
 use brulion_extensions::builtin::{builtin_extension, builtin_for};
 use brulion_extensions::host::{BlockQuery, Host, HostError};
 use brulion_extensions::notebookhost::{NotebookHost, Options};
-use brulion_extensions::{CommandInfo, Variant, VariantMap, ViewInfo, vmap, vtext};
+use brulion_extensions::{CommandInfo, ThemeInfo, Variant, VariantMap, ViewInfo, vmap, vtext};
 use brulion_index::VaultIndex;
 use brulion_markdown::parse_note;
 use brulion_notebook::dialect_config;
 use brulion_vault::Vault;
 
-use crate::engine::{WasmEngine, WasmLimits, WasmPlugin};
+use crate::engine::{WasmEngine, WasmLimits, WasmPlugin, compile_module, new_wasmi_engine};
 use crate::page::{
     WasmPayloadSource, is_wasm_plugin_folder, read_wasm_plugin_page, wasm_plugin_hash,
 };
+use wasmi::{Engine as WasmiEngine, Module as WasmiModule};
 
 /// Loads `plugin` in a fresh [`WasmEngine`] over a dry-run [`NotebookHost`] and returns a
 /// diagnostic report (`ok`, `error`, `status`, `commands`, `views`, `hooks`, `macros`,
@@ -237,11 +239,17 @@ pub fn check_wasm_plugin_page(
     out
 }
 
-/// Summary of commands and views declared by a compiled `.wasm` plugin's manifest.
+/// Summary of commands, views, and `brulion.app.*` declarations declared by a compiled `.wasm`
+/// plugin during manifest loading.
 #[derive(Debug, Clone, Default)]
 pub struct WasmInspectSummary {
     pub commands: Vec<CommandInfo>,
     pub views: Vec<ViewInfo>,
+    pub contributions: Vec<Contribution>,
+    pub themes: Vec<ThemeInfo>,
+    pub input_rules: Vec<InputRule>,
+    pub tag_styles: Vec<TagStyle>,
+    pub view_replacements: Vec<ViewReplacement>,
 }
 
 struct ManifestProbeHost {
@@ -300,25 +308,47 @@ impl Host for ManifestProbeHost {
     fn log(&mut self, _extension: &str, _message: &str) {}
 }
 
-/// Quickly instantiates `bytes` against a read-only probe host to inspect its declared commands
-/// and views without opening a full `NotebookHost`.
+/// Quickly instantiates `bytes` against a read-only probe host to inspect its declared commands,
+/// views, and `brulion.app.*` declarations without opening a full `NotebookHost`.
 pub fn inspect_wasm_manifest(
     id: &str,
     bytes: &[u8],
+    language: &str,
+) -> Result<WasmInspectSummary, String> {
+    let wasmi_engine = new_wasmi_engine();
+    let module = compile_module(&wasmi_engine, id, bytes)?;
+    inspect_wasm_compiled(&wasmi_engine, id, id, &[], module, language)
+}
+
+/// Instantiates a pre-compiled [`WasmiModule`] against a read-only probe host with explicit
+/// `permissions` to inspect its commands, views, and declarative `brulion.app.*` registrations
+/// (`contribute`, `theme`, `inputRule`, `tagStyle`, `replaceView`).
+pub fn inspect_wasm_compiled(
+    wasmi_engine: &WasmiEngine,
+    id: &str,
+    name: &str,
+    permissions: &[String],
+    module: WasmiModule,
     language: &str,
 ) -> Result<WasmInspectSummary, String> {
     let host: Rc<RefCell<dyn Host>> = Rc::new(RefCell::new(ManifestProbeHost {
         language: language.to_string(),
     }));
     let engine = WasmEngine::new();
-    engine.start(host, WasmLimits::default())?;
-    let plugin = WasmPlugin::new(id, bytes.to_vec());
-    let loaded = engine.load(&plugin);
+    engine.start_with_engine(wasmi_engine.clone(), host, WasmLimits::default())?;
+    let mut plugin = WasmPlugin::new(id, Vec::new()).permissions(permissions.iter().cloned());
+    plugin.name = name.to_string();
+    let loaded = engine.load_compiled(&plugin, module);
     if !loaded.ok() {
         return Err(loaded.error);
     }
     Ok(WasmInspectSummary {
         commands: engine.commands(),
         views: engine.views(),
+        contributions: engine.contributions(""),
+        themes: engine.themes(),
+        input_rules: engine.input_rules(),
+        tag_styles: engine.tag_styles(),
+        view_replacements: engine.view_replacements(),
     })
 }

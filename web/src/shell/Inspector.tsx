@@ -9,6 +9,7 @@ import type {
   TaskItem,
   UiLanguage,
 } from '@/rpc';
+import { destinationOwnsPrimaryAction } from '@/shell/destinations';
 import { useAppStore, type InspectorTab } from '@/store/appStore';
 import { CommentsPanel } from './CommentsPanel';
 import { slugifyHeading } from './OfmBlocks';
@@ -574,14 +575,16 @@ export function Inspector() {
             >
               {t('addReminder')}
             </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              icon={<Plus size={14} />}
-              onClick={() => void navigate({ destination: 'tasks' })}
-            >
-              {t('addTaskAction')}
-            </Button>
+            {activeDestination !== 'tasks' ? (
+              <Button
+                variant={destinationOwnsPrimaryAction(activeDestination) ? 'secondary' : 'primary'}
+                size="sm"
+                icon={<Plus size={14} />}
+                onClick={() => void navigate({ destination: 'tasks' })}
+              >
+                {t('addTaskAction')}
+              </Button>
+            ) : null}
           </div>
         </>
       ) : null}

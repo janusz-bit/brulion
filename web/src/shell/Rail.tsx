@@ -1,46 +1,41 @@
 import { Database } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { BrulionIcon } from '@/components';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { BRULION_ICONS, BrulionIcon, type BrulionIconName } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { DestinationKind } from '@/rpc';
+import {
+  getPluginDestinations,
+  getVisibleRailGroups,
+  isExtensionEnabled,
+  type DestinationSpec,
+} from '@/shell/destinations';
 import { useAppStore } from '@/store/appStore';
-import { ShellContributionItems } from './ShellContributionItems';
+import { ExtensionSlot } from './ShellContributionItems';
 
 export interface RailProps {
   tablet?: boolean;
 }
 
-interface RailEntry {
-  id: DestinationKind;
-  labelKey:
-    | 'navJournal'
-    | 'navCalendar'
-    | 'navTasks'
-    | 'navFlashcards'
-    | 'navHabits'
-    | 'navGym'
-    | 'navCanvas'
-    | 'navBases'
-    | 'navAllPages'
-    | 'navTags'
-    | 'navGraph'
-    | 'navSearch'
-    | 'navAttachments'
-    | 'navAgents'
-    | 'navExtensions';
-  icon: ReactNode;
-  badgeKind?: 'danger' | 'agent';
-  badgeCount?: number;
+function renderDestinationIcon(icon: string, size = 19) {
+  if (icon === 'database') {
+    return <Database size={size} strokeWidth={1.85} aria-hidden="true" />;
+  }
+  const safeName: BrulionIconName = icon in BRULION_ICONS ? (icon as BrulionIconName) : 'puzzle';
+  return <BrulionIcon name={safeName} size={size} strokeWidth={1.85} />;
 }
 
 export function Rail({ tablet = false }: RailProps) {
   const { t } = useI18n();
   const activeDestination = useAppStore((s) => s.activeDestination);
+  const activeExtensionId = useAppStore((s) => s.activeExtensionId);
+  const activeExtensionViewId = useAppStore((s) => s.activeExtensionViewId);
+  const platform = useAppStore((s) => s.platform);
   const vaultName = useAppStore((s) => s.vaultName);
   const dark = useAppStore((s) => s.dark);
   const overdueTasks = useAppStore((s) => s.taskCounts.overdue);
   const flashcardsDueCount = useAppStore((s) => s.flashcardsDueCount);
   const extensions = useAppStore((s) => s.extensions);
+  const extensionOverlay = useAppStore((s) => s.extensionOverlay);
+  const restrictedMode = useAppStore((s) => s.restrictedMode);
   const waitingAgents = useAppStore((s) => s.waitingAgentsCount);
   const runningAgents = useAppStore((s) => s.runningAgentsCount);
   const navigate = useAppStore((s) => s.navigate);
@@ -52,73 +47,18 @@ export function Rail({ tablet = false }: RailProps) {
   const toggleDocsVault = useAppStore((s) => s.toggleDocsVault);
   const uiLayout = useAppStore((s) => s.uiLayout);
   const railExpands = uiLayout?.railExpands ?? true;
-  const flashcardsExt = extensions.find(
-    (ext) => ext.id === 'fiszki' || ext.id === 'ext-flashcards' || ext.id === 'flashcards',
-  );
-  const flashcardsEnabled = flashcardsExt ? flashcardsExt.enabled : true;
+  const flashcardsEnabled = isExtensionEnabled(extensions, 'fiszki');
 
   // Per DESIGN.md & docs/REDESIGN.md: expand on pointer hover ONLY, never on keyboard focus.
   const [hovered, setHovered] = useState(false);
   const [focusedItemId, setFocusedItemId] = useState<string | null>(null);
 
-  const primaryGroup: RailEntry[] = [
-    { id: 'journal', labelKey: 'navJournal', icon: <BrulionIcon name="book-open" size={19} strokeWidth={1.85} /> },
-    { id: 'calendar', labelKey: 'navCalendar', icon: <BrulionIcon name="calendar" size={19} strokeWidth={1.85} /> },
-    {
-      id: 'tasks',
-      labelKey: 'navTasks',
-      icon: <BrulionIcon name="list-todo" size={19} strokeWidth={1.85} />,
-      badgeKind: overdueTasks > 0 ? 'danger' : undefined,
-      badgeCount: overdueTasks,
-    },
-  ];
-
-  const productivityGroup: RailEntry[] = [
-    { id: 'habits', labelKey: 'navHabits', icon: <BrulionIcon name="flame" size={19} strokeWidth={1.85} /> },
-    {
-      id: 'flashcards',
-      labelKey: 'navFlashcards',
-      icon: <BrulionIcon name="layers" size={19} strokeWidth={1.85} />,
-      badgeKind: flashcardsEnabled && flashcardsDueCount > 0 ? 'danger' : undefined,
-      badgeCount: flashcardsEnabled ? flashcardsDueCount : 0,
-    },
-    { id: 'gym', labelKey: 'navGym', icon: <BrulionIcon name="dumbbell" size={19} strokeWidth={1.85} /> },
-    { id: 'canvas', labelKey: 'navCanvas', icon: <BrulionIcon name="layout-grid" size={19} strokeWidth={1.85} /> },
-    { id: 'bases', labelKey: 'navBases', icon: <Database size={19} strokeWidth={1.85} aria-hidden="true" /> },
-  ];
-
-  const libraryGroup: RailEntry[] = [
-    { id: 'allPages', labelKey: 'navAllPages', icon: <BrulionIcon name="files" size={19} strokeWidth={1.85} /> },
-    { id: 'tags', labelKey: 'navTags', icon: <BrulionIcon name="hash" size={19} strokeWidth={1.85} /> },
-    { id: 'graph', labelKey: 'navGraph', icon: <BrulionIcon name="network" size={19} strokeWidth={1.85} /> },
-    { id: 'attachments', labelKey: 'navAttachments', icon: <BrulionIcon name="paperclip" size={19} strokeWidth={1.85} /> },
-    { id: 'search', labelKey: 'navSearch', icon: <BrulionIcon name="search" size={19} strokeWidth={1.85} /> },
-  ];
-
-  const workspaceGroup: RailEntry[] = [
-    {
-      id: 'agents',
-      labelKey: 'navAgents',
-      icon: <BrulionIcon name="sparkles" size={19} strokeWidth={1.85} />,
-      badgeKind: waitingAgents > 0 || runningAgents > 0 ? 'agent' : undefined,
-      badgeCount: waitingAgents,
-    },
-    { id: 'extensions', labelKey: 'navExtensions', icon: <BrulionIcon name="puzzle" size={19} strokeWidth={1.85} /> },
-  ];
-
-  const hiddenRailDestinations = new Set<string>();
-  if (uiLayout?.railItems) {
-    for (const item of uiLayout.railItems) {
-      if (!item.visible) {
-        const destId = item.id === 'journals' ? 'journal' : item.id;
-        hiddenRailDestinations.add(destId);
-      }
-    }
-  }
-  const filterRailGroup = (group: RailEntry[]) =>
-    hiddenRailDestinations.size === 0
-      ? group
-      : group.filter((entry) => !hiddenRailDestinations.has(entry.id));
+  const visibleRailGroups = getVisibleRailGroups({ extensions, uiLayout, platform });
+  const pluginDestinations = getPluginDestinations({
+    overlay: extensionOverlay,
+    extensions,
+    restrictedMode,
+  });
 
   // Wave 13B: Agents and Code/Projects are one unified AI destination.
   const agentsActive = activeDestination === 'agents' || activeDestination === 'projects';
@@ -127,9 +67,17 @@ export function Rail({ tablet = false }: RailProps) {
   const folded = !tablet && agentsActive;
   const effectiveHovered = hovered && railExpands;
 
-  const renderEntry = (entry: RailEntry) => {
+  const badgeKindFor = (entry: DestinationSpec): 'danger' | 'agent' | undefined => {
+    if (entry.id === 'tasks' && overdueTasks > 0) return 'danger';
+    if (entry.id === 'flashcards' && flashcardsEnabled && flashcardsDueCount > 0) return 'danger';
+    if (entry.id === 'agents' && (waitingAgents > 0 || runningAgents > 0)) return 'agent';
+    return undefined;
+  };
+
+  const renderEntry = (entry: DestinationSpec) => {
     const active = entry.id === 'agents' ? agentsActive : activeDestination === entry.id;
     const label = t(entry.labelKey);
+    const badgeKind = badgeKindFor(entry);
     const showFocusTip = !tablet && !hovered && focusedItemId === entry.id;
 
     return (
@@ -145,10 +93,10 @@ export function Rail({ tablet = false }: RailProps) {
         onBlur={() => setFocusedItemId((prev) => (prev === entry.id ? null : prev))}
       >
         <span className="shell-rail__icon">
-          {entry.icon}
-          {entry.badgeKind ? (
+          {renderDestinationIcon(entry.icon, 19)}
+          {badgeKind ? (
             <span
-              className={`shell-rail__dot shell-rail__dot--${entry.badgeKind}`}
+              className={`shell-rail__dot shell-rail__dot--${badgeKind}`}
               aria-hidden="true"
             />
           ) : null}
@@ -216,14 +164,58 @@ export function Rail({ tablet = false }: RailProps) {
           data-testid="desktop-rail-nav"
           onScroll={measureNav}
         >
-          <div className="shell-rail__group">{filterRailGroup(primaryGroup).map(renderEntry)}</div>
-          <div className="shell-rail__divider" />
-          <div className="shell-rail__group">{filterRailGroup(productivityGroup).map(renderEntry)}</div>
-          <div className="shell-rail__divider" />
-          <div className="shell-rail__group">{filterRailGroup(libraryGroup).map(renderEntry)}</div>
-          <div className="shell-rail__divider" />
-          <div className="shell-rail__group">{filterRailGroup(workspaceGroup).map(renderEntry)}</div>
-          <ShellContributionItems slot="sidebar" collapsed={!effectiveHovered && !tablet} />
+          {visibleRailGroups.map((group, idx) => (
+            <Fragment key={group[0]?.id ?? idx}>
+              {idx > 0 ? <div className="shell-rail__divider" /> : null}
+              <div className="shell-rail__group">{group.map(renderEntry)}</div>
+            </Fragment>
+          ))}
+          {pluginDestinations.length > 0 ? (
+            <>
+              <div className="shell-rail__divider" />
+              <div className="shell-rail__group" data-testid="rail-plugin-destinations">
+                {pluginDestinations.map((dest) => {
+                  const key = `ext:${dest.extension}:${dest.viewId}`;
+                  const active =
+                    activeDestination === 'extension' &&
+                    activeExtensionId === dest.extension &&
+                    (activeExtensionViewId ?? 'main') === dest.viewId;
+                  const showFocusTip = !tablet && !hovered && focusedItemId === key;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      className={`shell-rail__item ${active ? 'shell-rail__item--active' : ''}`.trim()}
+                      data-destination="extension"
+                      data-extension-id={dest.extension}
+                      aria-label={dest.label}
+                      aria-current={active ? 'page' : undefined}
+                      onClick={() =>
+                        void navigate({
+                          destination: 'extension',
+                          extensionId: dest.extension,
+                          viewId: dest.viewId,
+                        })
+                      }
+                      onFocus={() => setFocusedItemId(key)}
+                      onBlur={() => setFocusedItemId((prev) => (prev === key ? null : prev))}
+                    >
+                      <span className="shell-rail__icon">
+                        {renderDestinationIcon(dest.icon, 19)}
+                      </span>
+                      <span className="shell-rail__label">{dest.label}</span>
+                      {showFocusTip ? (
+                        <span className="shell-rail__focus-tip" role="tooltip">
+                          {dest.label}
+                        </span>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          ) : null}
+          <ExtensionSlot slot="sidebar" collapsed={!effectiveHovered && !tablet} />
         </div>
 
         <div className="shell-rail__group shell-rail__footer">

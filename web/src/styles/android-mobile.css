@@ -17,7 +17,6 @@
     0
     calc(8px + max(env(safe-area-inset-left), var(--brulion-safe-left)));
   background: var(--brulion-bg);
-  border-bottom: 1px solid var(--brulion-border-subtle);
   gap: 2px;
 }
 
@@ -1806,28 +1805,25 @@
   font-size: var(--brulion-text-label);
 }
 
-/* Extensions: stack extension rows vertically & prevent segmented tab wrapping */
+/* Extensions: keep segmented tabs inside phone width without clipping */
 :root[data-mobile-shell='true'] .ext-top-tabs {
   max-width: 100%;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-:root[data-mobile-shell='true'] .ext-top-tabs::-webkit-scrollbar {
-  display: none;
+  overflow-x: visible;
 }
 
 :root[data-mobile-shell='true'] .ext-top-tabs .b-segmented {
-  display: inline-flex;
-  flex-wrap: nowrap;
-  width: max-content;
-  min-width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: 100%;
 }
 
 :root[data-mobile-shell='true'] .ext-top-tabs .b-segmented__item {
   white-space: nowrap;
-  flex-shrink: 0;
-  padding: 0 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  padding: 0 6px;
+  font-size: var(--brulion-text-label);
 }
 
 :root[data-mobile-shell='true'] .extension-row {

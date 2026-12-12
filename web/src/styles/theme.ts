@@ -97,25 +97,36 @@ export function applyThemeCssVars(
   if (typeof options.interfaceScale === 'number' && Number.isFinite(options.interfaceScale)) {
     const clamped = Math.min(125, Math.max(85, Math.round(options.interfaceScale)));
     root.dataset.interfaceScale = String(clamped);
-    root.style.fontSize = clamped === 100 ? '' : `${clamped}%`;
+    root.style.fontSize =
+      clamped === 100 ? '' : `calc(${clamped}% * var(--brulion-font-scale, 1))`;
   }
+  const readStoredFont = (storageKey: string): string => {
+    try {
+      return typeof window !== 'undefined' ? (window.localStorage.getItem(storageKey)?.trim() ?? '') : '';
+    } catch {
+      return '';
+    }
+  };
   if (options.uiFont !== undefined) {
-    if (options.uiFont.trim()) {
-      root.style.setProperty('--brulion-font-ui', options.uiFont.trim());
+    const nextFont = options.uiFont.trim() || readStoredFont('brulion.fontUi');
+    if (nextFont) {
+      root.style.setProperty('--brulion-font-ui', nextFont);
     } else {
       root.style.removeProperty('--brulion-font-ui');
     }
   }
   if (options.readingFont !== undefined) {
-    if (options.readingFont.trim()) {
-      root.style.setProperty('--brulion-font-reading', options.readingFont.trim());
+    const nextFont = options.readingFont.trim() || readStoredFont('brulion.fontReading');
+    if (nextFont) {
+      root.style.setProperty('--brulion-font-reading', nextFont);
     } else {
       root.style.removeProperty('--brulion-font-reading');
     }
   }
   if (options.monoFont !== undefined) {
-    if (options.monoFont.trim()) {
-      root.style.setProperty('--brulion-font-mono', options.monoFont.trim());
+    const nextFont = options.monoFont.trim() || readStoredFont('brulion.fontMono');
+    if (nextFont) {
+      root.style.setProperty('--brulion-font-mono', nextFont);
     } else {
       root.style.removeProperty('--brulion-font-mono');
     }

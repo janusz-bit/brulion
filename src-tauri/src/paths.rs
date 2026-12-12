@@ -1646,19 +1646,24 @@ pub fn load_vault_state(path: &Path) -> PersistedVaultState {
 static STATE_SAVE_SEQ: AtomicU64 = AtomicU64::new(0);
 static STATE_FILE_LOCK: Mutex<()> = Mutex::new(());
 
-const PRESERVED_SECTION_KEYS: [&str; 11] = [
-    "github",
-    "caldav",
-    "syncthing",
-    "schedules",
-    "webhooks",
-    "codeProjects",
-    "acpDevices",
-    "acpAgents",
-    "publishTargets",
-    "clipper",
-    "desktop",
+/// Top-level `shell-state.json` keys written by [`save_vault_state`] (the serialized fields of
+/// [`PersistedVaultState`]). Every other key in the file belongs to another section's writer and
+/// is left exactly as it is on disk.
+const VAULT_STATE_KEYS: [&str; 9] = [
+    "lastVault",
+    "recentVaults",
+    "settings",
+    "closeToTray",
+    "sync",
+    "ai",
+    "legacyQtImported",
+    "spell",
+    "extensionEnabled",
 ];
+
+/// Keychain keys of the secrets inside the `mcpServer` and `hookServer` sections.
+const MCP_SERVER_PASSWORD_KEY: &str = "mcp_server.password";
+const HOOK_SERVER_TOKEN_KEY: &str = "hook_server.token";
 
 fn write_json_atomic(path: &Path, payload: &str) -> Result<(), String> {
     let parent = path
@@ -1730,8 +1735,12 @@ fn read_state_object_map(path: &Path) -> serde_json::Map<String, serde_json::Val
     }
 }
 
-/// Atomically persists `state` to `path` via a temporary sibling file and rename, preserving any
-/// persisted integration configs (`github`, `caldav`, `syncthing`) already stored in `path`.
+/// Atomically persists `state` to `path` via a temporary sibling file and rename.
+///
+/// Only the keys in [`VAULT_STATE_KEYS`] are replaced (a field that is no longer serialized, such
+/// as a cleared `sync`, is removed); every other section already stored in `path` — integrations,
+/// automation, the MCP and Chat Hooks servers, Code mode, ACP, publishing, and any section added
+/// later — is kept as it is.
 pub fn save_vault_state(path: &Path, state: &PersistedVaultState) -> Result<(), String> {
     let _guard = STATE_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut persisted = state.clone();
@@ -1743,7 +1752,7 @@ pub fn save_vault_state(path: &Path, state: &PersistedVaultState) -> Result<(), 
     if let Some(ai) = persisted.ai.as_mut() {
         crate::keychain::offload_secret(path, "ai.api_key", &mut ai.api_key);
     }
-    let mut map = match serde_json::to_value(&persisted) {
+    let vault_map = match serde_json::to_value(&persisted) {
         Ok(serde_json::Value::Object(map)) => map,
         Ok(_) => serde_json::Map::new(),
         Err(e) => {
@@ -1754,12 +1763,11 @@ pub fn save_vault_state(path: &Path, state: &PersistedVaultState) -> Result<(), 
             ));
         }
     };
-    let existing = read_state_object_map(path);
-    for key in PRESERVED_SECTION_KEYS {
-        if let Some(val) = existing.get(key) {
-            map.insert(key.to_owned(), val.clone());
-        }
+    let mut map = read_state_object_map(path);
+    for key in VAULT_STATE_KEYS {
+        map.remove(key);
     }
+    map.extend(vault_map);
     let payload = serde_json::to_string_pretty(&serde_json::Value::Object(map)).map_err(|e| {
         err(
             "EINVAL",
@@ -1888,8 +1896,9 @@ pub fn save_integrations_state(
     write_json_atomic(path, &payload)
 }
 
-/// Loads persisted scheduled AI conversations and webhook rules from `shell-state.json`, returning
-/// defaults when missing or corrupt.
+/// Loads the persisted automation state (`schedules`, `webhooks`, `vaultRules`, `uriPolicy`,
+/// `mcpServer`, `hookServer`) from `shell-state.json`, returning defaults when missing or corrupt.
+/// The MCP server's password and the Chat Hooks server's token come back from the keychain.
 pub fn load_automation_state(path: &Path) -> PersistedAutomationState {
     let raw = match fs::read_to_string(path) {
         Ok(s) => s,
@@ -1904,6 +1913,16 @@ pub fn load_automation_state(path: &Path) -> PersistedAutomationState {
     match serde_json::from_str::<PersistedAutomationState>(&raw) {
         Ok(mut state) => {
             state.normalize();
+            crate::keychain::resolve_secret(
+                path,
+                MCP_SERVER_PASSWORD_KEY,
+                &mut state.mcp_server.password,
+            );
+            crate::keychain::resolve_secret(
+                path,
+                HOOK_SERVER_TOKEN_KEY,
+                &mut state.hook_server.token,
+            );
             state
         }
         Err(e) => {
@@ -1913,33 +1932,66 @@ pub fn load_automation_state(path: &Path) -> PersistedAutomationState {
     }
 }
 
-/// Atomically updates `schedules` and `webhooks` sections inside `shell-state.json` (`0600` on
-/// Unix) while preserving all [`PersistedVaultState`] and [`PersistedIntegrationsState`] fields.
-pub fn save_automation_state(
+fn automation_section<T: Serialize>(
+    path: &Path,
+    name: &str,
+    value: &T,
+) -> Result<serde_json::Value, String> {
+    serde_json::to_value(value).map_err(|e| {
+        err(
+            "EINVAL",
+            format!("cannot encode {name} config: {e}"),
+            &path.to_string_lossy(),
+        )
+    })
+}
+
+fn write_automation_sections(
     path: &Path,
     automation: &PersistedAutomationState,
+    with_servers: bool,
 ) -> Result<(), String> {
     let _guard = STATE_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut map = read_state_object_map(path);
     let mut normalized = automation.clone();
     normalized.normalize();
 
-    let schedules_val = serde_json::to_value(&normalized.schedules).map_err(|e| {
-        err(
-            "EINVAL",
-            format!("cannot encode schedules config: {e}"),
-            &path.to_string_lossy(),
-        )
-    })?;
-    let webhooks_val = serde_json::to_value(&normalized.webhooks).map_err(|e| {
-        err(
-            "EINVAL",
-            format!("cannot encode webhooks config: {e}"),
-            &path.to_string_lossy(),
-        )
-    })?;
-    map.insert("schedules".to_owned(), schedules_val);
-    map.insert("webhooks".to_owned(), webhooks_val);
+    map.insert(
+        "schedules".to_owned(),
+        automation_section(path, "schedules", &normalized.schedules)?,
+    );
+    map.insert(
+        "webhooks".to_owned(),
+        automation_section(path, "webhooks", &normalized.webhooks)?,
+    );
+    map.insert(
+        "vaultRules".to_owned(),
+        automation_section(path, "vaultRules", &normalized.vault_rules)?,
+    );
+    map.insert(
+        "uriPolicy".to_owned(),
+        automation_section(path, "uriPolicy", &normalized.uri_policy)?,
+    );
+    if with_servers {
+        crate::keychain::offload_secret(
+            path,
+            MCP_SERVER_PASSWORD_KEY,
+            &mut normalized.mcp_server.password,
+        );
+        crate::keychain::offload_secret(
+            path,
+            HOOK_SERVER_TOKEN_KEY,
+            &mut normalized.hook_server.token,
+        );
+        map.insert(
+            "mcpServer".to_owned(),
+            automation_section(path, "mcpServer", &normalized.mcp_server)?,
+        );
+        map.insert(
+            "hookServer".to_owned(),
+            automation_section(path, "hookServer", &normalized.hook_server)?,
+        );
+    }
 
     let payload = serde_json::to_string_pretty(&serde_json::Value::Object(map)).map_err(|e| {
         err(
@@ -1949,6 +2001,30 @@ pub fn save_automation_state(
         )
     })?;
     write_json_atomic(path, &payload)
+}
+
+/// Atomically updates all six automation sections inside `shell-state.json` (`0600` on Unix) —
+/// `schedules`, `webhooks`, `vaultRules`, `uriPolicy`, `mcpServer`, `hookServer` — while keeping
+/// every other section. `mcpServer.password` and `hookServer.token` go to the OS keychain when
+/// one is available and are stored as [`crate::keychain::KEYCHAIN_SENTINEL`].
+///
+/// A writer that holds a long-lived copy of the state and owns only the rules must use
+/// [`save_automation_rules_state`] instead, or it would write its old server configs back.
+pub fn save_automation_state(
+    path: &Path,
+    automation: &PersistedAutomationState,
+) -> Result<(), String> {
+    write_automation_sections(path, automation, true)
+}
+
+/// Atomically updates the rule sections of the automation state (`schedules`, `webhooks`,
+/// `vaultRules`, `uriPolicy`) inside `shell-state.json`, leaving `mcpServer` and `hookServer` —
+/// which the services supervisor writes — as they are on disk.
+pub fn save_automation_rules_state(
+    path: &Path,
+    automation: &PersistedAutomationState,
+) -> Result<(), String> {
+    write_automation_sections(path, automation, false)
 }
 
 /// Loads persisted Code Mode local projects from `shell-state.json`, returning defaults when
@@ -3474,5 +3550,221 @@ mod tests {
             load_vault_state(&path).last_vault.as_deref(),
             Some("/vault/after-acp")
         );
+    }
+
+    /// An automation state with something in each of its six sections, secrets included.
+    fn full_automation_state() -> PersistedAutomationState {
+        PersistedAutomationState {
+            schedules: vec![PersistedScheduleRule {
+                id: "s-poranek".into(),
+                name: "Poranny przegląd".into(),
+                prompt: "Podsumuj otwarte zadania".into(),
+                ..PersistedScheduleRule::default()
+            }],
+            webhooks: PersistedWebhookConfig {
+                listener_enabled: true,
+                listen_port: 8765,
+                hooks: vec![PersistedWebhookRule {
+                    id: "wh-dzwonek".into(),
+                    name: "Dzwonek".into(),
+                    token: brulion_webhook::new_token(),
+                    prompt: "Zapisz zdarzenie".into(),
+                    ..PersistedWebhookRule::default()
+                }],
+            },
+            vault_rules: vec![PersistedVaultRule {
+                id: "vr-zakupy".into(),
+                name: "Zażółć gęślą jaźń".into(),
+                trigger: VaultRuleTriggerKind::NoteCreated,
+                filter_folder: "Zakupy".into(),
+                filter_tag: "pilne".into(),
+                action: VaultRuleActionKind::AppendDaily,
+                action_payload: "Nowa notatka: ąćęłńóśźż".into(),
+                cooldown_seconds: 30,
+                run_count: 7,
+                ..PersistedVaultRule::default()
+            }],
+            uri_policy: "key".into(),
+            mcp_server: PersistedMcpServerConfig {
+                enabled: true,
+                port: 8790,
+                public_url: "https://mcp.example.com".into(),
+                read_only: true,
+                password: "hasło-mcp-ąćę-sekret".into(),
+            },
+            hook_server: PersistedHookServerConfig {
+                enabled: true,
+                address: "tailnet".into(),
+                port: 8801,
+                public_url: "https://hooks.example.com".into(),
+                token: "hook-token-zażółć-sekret".into(),
+            },
+        }
+    }
+
+    #[test]
+    fn persisted_automation_round_trips_all_six_sections_and_keeps_secrets_off_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = vault_state_path(dir.path());
+
+        let state = full_automation_state();
+        let mut expected = state.clone();
+        expected.normalize();
+        save_automation_state(&path, &state).unwrap();
+
+        let reloaded = load_automation_state(&path);
+        assert_eq!(reloaded, expected);
+        assert_eq!(reloaded.schedules[0].id, "s-poranek");
+        assert_eq!(reloaded.webhooks.hooks[0].id, "wh-dzwonek");
+        assert_eq!(reloaded.vault_rules.len(), 1);
+        assert_eq!(reloaded.vault_rules[0].name, "Zażółć gęślą jaźń");
+        assert_eq!(reloaded.vault_rules[0].run_count, 7);
+        assert_eq!(reloaded.uri_policy, "key");
+        assert!(reloaded.mcp_server.enabled);
+        assert_eq!(reloaded.mcp_server.port, 8790);
+        assert_eq!(reloaded.mcp_server.password, "hasło-mcp-ąćę-sekret");
+        assert!(reloaded.hook_server.enabled);
+        assert_eq!(reloaded.hook_server.address, "tailnet");
+        assert_eq!(reloaded.hook_server.token, "hook-token-zażółć-sekret");
+
+        // All six sections are on disk; the two secrets are only a keychain marker there.
+        let disk_raw = fs::read_to_string(&path).unwrap();
+        let disk_json: serde_json::Value = serde_json::from_str(&disk_raw).unwrap();
+        for key in [
+            "schedules",
+            "webhooks",
+            "vaultRules",
+            "uriPolicy",
+            "mcpServer",
+            "hookServer",
+        ] {
+            assert!(disk_json.get(key).is_some(), "{key} missing in {disk_raw}");
+        }
+        assert!(!disk_raw.contains("hasło-mcp-ąćę-sekret"));
+        assert!(!disk_raw.contains("hook-token-zażółć-sekret"));
+        assert_eq!(
+            disk_json["mcpServer"]["password"],
+            serde_json::json!(crate::keychain::KEYCHAIN_SENTINEL)
+        );
+        assert_eq!(
+            disk_json["hookServer"]["token"],
+            serde_json::json!(crate::keychain::KEYCHAIN_SENTINEL)
+        );
+
+        // A secret that was cleared is gone after the next save, not brought back.
+        let mut cleared = reloaded;
+        cleared.mcp_server.password.clear();
+        save_automation_state(&path, &cleared).unwrap();
+        let after = load_automation_state(&path);
+        assert_eq!(after.mcp_server.password, "");
+        assert_eq!(after.hook_server.token, "hook-token-zażółć-sekret");
+    }
+
+    #[test]
+    fn saving_vault_state_keeps_every_other_section_of_shell_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = vault_state_path(dir.path());
+
+        let vault = PersistedVaultState {
+            last_vault: Some("/vault/notes".into()),
+            sync: Some(PersistedSyncConfig::default()),
+            ..PersistedVaultState::default()
+        };
+        save_vault_state(&path, &vault).unwrap();
+
+        let automation = full_automation_state();
+        let mut expected = automation.clone();
+        expected.normalize();
+        save_automation_state(&path, &automation).unwrap();
+
+        // A section this build knows nothing about (written by a newer one).
+        let mut map = read_state_object_map(&path);
+        map.insert(
+            "sekcjaZPrzyszłości".into(),
+            serde_json::json!({ "wartość": "zażółć" }),
+        );
+        fs::write(&path, serde_json::to_string_pretty(&map).unwrap()).unwrap();
+
+        // The vault state is saved again — as on every opened notebook and changed setting.
+        let updated = PersistedVaultState {
+            last_vault: Some("/vault/after".into()),
+            sync: None,
+            ..vault
+        };
+        save_vault_state(&path, &updated).unwrap();
+
+        let reloaded = load_automation_state(&path);
+        assert_eq!(reloaded.vault_rules, expected.vault_rules);
+        assert_eq!(reloaded.uri_policy, "key");
+        assert_eq!(reloaded.mcp_server, expected.mcp_server);
+        assert_eq!(reloaded.hook_server, expected.hook_server);
+        assert_eq!(reloaded, expected);
+
+        let disk_json: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            disk_json["sekcjaZPrzyszłości"]["wartość"],
+            serde_json::json!("zażółć")
+        );
+        // The vault's own keys are replaced, a cleared one removed rather than left behind.
+        assert_eq!(disk_json["lastVault"], serde_json::json!("/vault/after"));
+        assert!(disk_json.get("sync").is_none(), "{disk_json}");
+        assert_eq!(
+            load_vault_state(&path).last_vault.as_deref(),
+            Some("/vault/after")
+        );
+    }
+
+    #[test]
+    fn vault_state_keys_name_every_serialized_field() {
+        let full = PersistedVaultState {
+            last_vault: Some("/vault/notes".into()),
+            recent_vaults: vec![RecentVault {
+                name: "Notes".into(),
+                path: "/vault/notes".into(),
+                last_opened: "2026-12-12".into(),
+                sync_label: None,
+                available: None,
+            }],
+            settings: Some(AppSettingsSnapshot::default()),
+            close_to_tray: Some(true),
+            sync: Some(PersistedSyncConfig::default()),
+            ai: Some(PersistedAiConfig::default()),
+            legacy_qt_imported: true,
+            spell: Some(PersistedSpellConfig::default()),
+            extension_enabled: BTreeMap::from([("silownia".to_owned(), false)]),
+        };
+        let serde_json::Value::Object(map) = serde_json::to_value(&full).unwrap() else {
+            panic!("vault state serializes to an object");
+        };
+        let mut written: Vec<&str> = map.keys().map(String::as_str).collect();
+        written.sort_unstable();
+        let mut owned = VAULT_STATE_KEYS.to_vec();
+        owned.sort_unstable();
+        // A field missing here would survive in the file after it was cleared.
+        assert_eq!(written, owned);
+    }
+
+    #[test]
+    fn saving_the_rules_leaves_the_server_sections_as_they_are_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = vault_state_path(dir.path());
+
+        // The automation engine loads its copy at start…
+        let mut engine = crate::automation::AutomationState::with_state_path(Some(path.clone()));
+        // …then the services supervisor stores the servers the user set up…
+        let mut services_copy = load_automation_state(&path);
+        services_copy.mcp_server = full_automation_state().mcp_server;
+        services_copy.hook_server = full_automation_state().hook_server;
+        save_automation_state(&path, &services_copy).unwrap();
+        // …and the engine saves a rule change from its own, older copy.
+        assert_eq!(engine.set_uri_policy("off").unwrap(), "off");
+
+        let reloaded = load_automation_state(&path);
+        assert_eq!(reloaded.uri_policy, "off");
+        assert!(reloaded.mcp_server.enabled, "{:?}", reloaded.mcp_server);
+        assert_eq!(reloaded.mcp_server.password, "hasło-mcp-ąćę-sekret");
+        assert!(reloaded.hook_server.enabled, "{:?}", reloaded.hook_server);
+        assert_eq!(reloaded.hook_server.token, "hook-token-zażółć-sekret");
     }
 }

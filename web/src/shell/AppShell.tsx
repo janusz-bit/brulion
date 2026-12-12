@@ -1,4 +1,4 @@
-import { ArrowLeft, BookOpen, Minimize2 } from 'lucide-react';
+import { ArrowLeft, BookOpen, Minimize2, PanelRight } from 'lucide-react';
 import { Suspense, useEffect, useState, type ReactNode } from 'react';
 import { Button, Spinner, ToastStack } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
@@ -14,6 +14,11 @@ import {
   subscribeSyncProgress,
   type HotkeyBindingDto,
 } from '@/rpc';
+import {
+  findViewReplacement,
+  isDestinationEnabled,
+} from '@/shell/destinations';
+import { hasBlockingOverlay, useOverlay } from '@/shell/overlayStack';
 import { useAppStore } from '@/store/appStore';
 import { applyStoredTypographyPreferences } from './ObsidianSettingsPanels';
 import { AllPagesView } from '@/views/AllPagesView';
@@ -73,6 +78,9 @@ const AttachmentsView = lazyWithPreload(() =>
 );
 const ExtensionsView = lazyWithPreload(() =>
   import('@/views/ExtensionsView').then((m) => ({ default: m.ExtensionsView })),
+);
+const ExtensionHostView = lazyWithPreload(() =>
+  import('@/views/ExtensionHostView').then((m) => ({ default: m.ExtensionHostView })),
 );
 const CanvasView = lazyWithPreload(() =>
   import('@/views/CanvasView').then((m) => ({ default: m.CanvasView })),
@@ -165,6 +173,7 @@ export function AppShell() {
   const focusMode = useAppStore((s) => s.focusMode);
   const runCommand = useAppStore((s) => s.runCommand);
   const [customHotkeys, setCustomHotkeys] = useState<HotkeyBindingDto[]>([]);
+  const [tabletInspectorOpen, setTabletInspectorOpen] = useState(false);
   const paletteOpen = useAppStore((s) => s.paletteOpen);
   const switcherOpen = useAppStore((s) => s.switcherOpen);
   const shortcutsOpen = useAppStore((s) => s.shortcutsOpen);
@@ -222,6 +231,13 @@ export function AppShell() {
   const isDocsVault = useAppStore((s) => s.isDocsVault);
   const toggleDocsVault = useAppStore((s) => s.toggleDocsVault);
   const uiLayout = useAppStore((s) => s.uiLayout);
+  const extensions = useAppStore((s) => s.extensions);
+  const extensionOverlay = useAppStore((s) => s.extensionOverlay);
+  const restrictedMode = useAppStore((s) => s.restrictedMode);
+  const activeExtensionId = useAppStore((s) => s.activeExtensionId);
+  const activeExtensionViewId = useAppStore((s) => s.activeExtensionViewId);
+  const bypassedViewReplacements = useAppStore((s) => s.bypassedViewReplacements);
+  const bypassViewReplacement = useAppStore((s) => s.bypassViewReplacement);
   const showTabBar = uiLayout?.tabBar ?? true;
 
   // Restore persisted typography preferences (readable line length, strict breaks, zoom, custom fonts)
@@ -374,9 +390,13 @@ export function AppShell() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (isLocked) return;
+      const liveState = useAppStore.getState();
+      if (liveState.lockStatus.locked) return;
 
       const mod = event.ctrlKey || event.metaKey;
+      if (event.defaultPrevented) return;
+      if (liveState.introOpen || liveState.startScreenOpen) return;
+
       const lower = event.key.toLowerCase();
       const target =
         event.target instanceof HTMLElement
@@ -384,15 +404,39 @@ export function AppShell() {
           : event.target instanceof Node
             ? event.target.parentElement
             : null;
+      const isTerminalHost = (node: HTMLElement | null) =>
+        Boolean(node && node.closest('.cide-term__screen, [data-keys-owner="terminal"]'));
       const isNodeEditable = (node: HTMLElement | null) =>
         Boolean(
           node &&
             (node.tagName === 'INPUT' ||
               node.tagName === 'TEXTAREA' ||
               node.tagName === 'SELECT' ||
-              node.isContentEditable),
+              node.isContentEditable ||
+              node.getAttribute('role') === 'textbox' ||
+              isTerminalHost(node)),
         );
+      if (isTerminalHost(target)) {
+        // Terminal owns every key chord (Ctrl+W, Ctrl+N, Ctrl+J, Ctrl+K, ?, Alt+arrows…).
+        return;
+      }
       const isEditable = isNodeEditable(target);
+
+      const normalizeChord = (raw: string): string =>
+        raw
+          .trim()
+          .replace(/\bMeta\b/gi, 'Ctrl')
+          .replace(/\bCmd\b/gi, 'Ctrl')
+          .replace(/\bMod\b/gi, 'Ctrl')
+          .toLowerCase();
+      const keyToken =
+        event.key === ' '
+          ? 'Space'
+          : event.key.length === 1
+            ? event.key.toUpperCase()
+            : event.key;
+      const isDefaultOverridden = (commandId: string): boolean =>
+        customHotkeys.some((b) => b.commandId === commandId);
 
       // Honor user custom hotkeys first (never hijack single-key typing in inputs unless Ctrl/Meta/Alt held)
       if (
@@ -404,10 +448,10 @@ export function AppShell() {
         if (mod) parts.push('Ctrl');
         if (event.altKey) parts.push('Alt');
         if (event.shiftKey) parts.push('Shift');
-        parts.push(event.key.length === 1 ? event.key.toUpperCase() : event.key);
+        parts.push(keyToken);
         const pressed = parts.join('+').toLowerCase();
         const match = customHotkeys.find(
-          (b) => b.keys !== '__unset__' && b.keys.toLowerCase() === pressed,
+          (b) => b.keys !== '__unset__' && normalizeChord(b.keys) === pressed,
         );
         if (match) {
           event.preventDefault();
@@ -416,12 +460,27 @@ export function AppShell() {
         }
       }
 
+      if (mod && event.shiftKey && lower === 'f') {
+        event.preventDefault();
+        void navigate({ destination: 'search' });
+        return;
+      }
+      if (
+        mod &&
+        event.shiftKey &&
+        lower === 'l' &&
+        isDestinationEnabled('agents', liveState.extensions, liveState.platform)
+      ) {
+        event.preventDefault();
+        void navigate({ destination: 'agents' });
+        return;
+      }
       if (mod && event.shiftKey && lower === 'h') {
         event.preventDefault();
         setGlobalReplaceOpen(!globalReplaceOpen);
         return;
       }
-      if (mod && event.shiftKey && lower === 'b') {
+      if (mod && event.shiftKey && lower === 'b' && !isDefaultOverridden('toggle-docs')) {
         event.preventDefault();
         void toggleDocsVault();
         return;
@@ -438,7 +497,11 @@ export function AppShell() {
       }
       if (mod && event.key === '\\') {
         event.preventDefault();
-        toggleInspector();
+        if (viewport.mode === 'tablet' && !viewport.usesPill) {
+          setTabletInspectorOpen((open) => !open);
+        } else {
+          toggleInspector();
+        }
         return;
       }
       if (mod && event.altKey && lower === 'c') {
@@ -457,7 +520,7 @@ export function AppShell() {
         toggleFocusMode();
         return;
       }
-      if (mod && !event.shiftKey && !event.altKey && lower === 'n') {
+      if (mod && !event.shiftKey && !event.altKey && lower === 'n' && !isDefaultOverridden('new-page')) {
         event.preventDefault();
         // The new page's title takes the focus, selected, so typing names the page right away.
         void createPage().then((created) => {
@@ -465,7 +528,7 @@ export function AppShell() {
         });
         return;
       }
-      if (mod && !event.altKey && !event.shiftKey && event.key === ',') {
+      if (mod && !event.altKey && !event.shiftKey && event.key === ',' && !isDefaultOverridden('go-settings')) {
         event.preventDefault();
         void navigate({ destination: 'settings' });
         return;
@@ -480,13 +543,13 @@ export function AppShell() {
         );
         return;
       }
-      if (mod && !event.altKey && !event.shiftKey && lower === 't') {
+      if (mod && !event.altKey && !event.shiftKey && lower === 't' && !isDefaultOverridden('new-tab')) {
         event.preventDefault();
         // New tab: the catalog's `new-tab` command (the list of all pages in a fresh tab).
         void runCommand('new-tab');
         return;
       }
-      if (mod && !event.shiftKey && !event.altKey && lower === 'j') {
+      if (mod && !event.shiftKey && !event.altKey && lower === 'j' && !isDefaultOverridden('go-journal')) {
         event.preventDefault();
         void navigate({ destination: 'journal' });
         return;
@@ -548,6 +611,7 @@ export function AppShell() {
       if (event.key === 'Escape' && focusMode) {
         if (event.defaultPrevented || isEditable) return;
         const hasOverlayOpen =
+          hasBlockingOverlay() ||
           paletteOpen ||
           switcherOpen ||
           shortcutsOpen ||
@@ -637,6 +701,8 @@ export function AppShell() {
     activeTabId,
     closeTab,
     selectTab,
+    viewport.mode,
+    viewport.usesPill,
   ]);
 
   useEffect(() => {
@@ -685,6 +751,35 @@ export function AppShell() {
     return scheduleIdlePreload();
   }, [ready]);
 
+  const isMobileChrome = viewport.usesPill;
+  const isDesktop = viewport.mode === 'desktop';
+  const isTablet = viewport.mode === 'tablet' && !isMobileChrome;
+  const showDesktopTree =
+    isDesktop &&
+    !focusMode &&
+    sidebarOpen &&
+    activeDestination !== 'settings' &&
+    activeDestination !== 'agents';
+  const showDesktopInspector =
+    isDesktop &&
+    !focusMode &&
+    inspectorOpen &&
+    activeDestination !== 'settings' &&
+    activeDestination !== 'agents';
+  const showTabletInspectorToggle =
+    ready &&
+    !error &&
+    isTablet &&
+    !focusMode &&
+    activeDestination !== 'settings' &&
+    activeDestination !== 'agents';
+  const showTabletInspectorSheet = showTabletInspectorToggle && tabletInspectorOpen;
+
+  useOverlay(showTabletInspectorSheet, {
+    blocking: true,
+    onEscape: () => setTabletInspectorOpen(false),
+  });
+
   if (error) {
     return (
       <div className="app-shell app-shell--error" data-testid="app-shell-error" role="alert">
@@ -707,21 +802,6 @@ export function AppShell() {
       </div>
     );
   }
-
-  const isMobileChrome = viewport.usesPill;
-  const isDesktop = viewport.mode === 'desktop';
-  const showDesktopTree =
-    isDesktop &&
-    !focusMode &&
-    sidebarOpen &&
-    activeDestination !== 'settings' &&
-    activeDestination !== 'agents';
-  const showDesktopInspector =
-    isDesktop &&
-    !focusMode &&
-    inspectorOpen &&
-    activeDestination !== 'settings' &&
-    activeDestination !== 'agents';
 
   const currentViewTitle = (() => {
     switch (activeDestination) {
@@ -761,6 +841,14 @@ export function AppShell() {
         return t('navProjects');
       case 'extensions':
         return t('navExtensions');
+      case 'extension': {
+        const dest = extensionOverlay?.destinations.find(
+          (d) =>
+            d.extension === activeExtensionId &&
+            d.viewId === (activeExtensionViewId ?? 'main'),
+        );
+        return dest?.label ?? activeExtensionId ?? t('navExtensions');
+      }
       case 'settings':
         return t('navSettings');
       case 'page':
@@ -788,6 +876,26 @@ export function AppShell() {
     ) : null;
 
   const renderActiveView = () => {
+    const viewReplacement = !bypassedViewReplacements[activeDestination]
+      ? findViewReplacement({
+          destination: activeDestination,
+          overlay: extensionOverlay,
+          extensions,
+          restrictedMode,
+        })
+      : null;
+    if (viewReplacement) {
+      return (
+        <ExtensionHostView
+          extensionId={viewReplacement.extension}
+          viewId={viewReplacement.view}
+          title={currentViewTitle}
+          replacedBuiltin={activeDestination}
+          onUseBuiltin={() => bypassViewReplacement(activeDestination)}
+        />
+      );
+    }
+
     switch (activeDestination) {
       case 'journal':
         return <JournalView compact={isMobileChrome} focusMode={focusMode} />;
@@ -827,6 +935,14 @@ export function AppShell() {
         return <ProjectsView />;
       case 'extensions':
         return <ExtensionsView />;
+      case 'extension':
+        return (
+          <ExtensionHostView
+            extensionId={activeExtensionId ?? ''}
+            viewId={activeExtensionViewId ?? 'main'}
+            title={currentViewTitle}
+          />
+        );
       case 'settings':
         return <SettingsView compact={isMobileChrome} />;
     }
@@ -920,6 +1036,49 @@ export function AppShell() {
         </div>
 
         {showDesktopInspector ? <Inspector /> : null}
+        {showTabletInspectorToggle && !showTabletInspectorSheet ? (
+          <button
+            type="button"
+            className="tablet-inspector-fab"
+            data-testid="tablet-inspector-toggle"
+            aria-label={t('openInspector')}
+            title={`${t('openInspector')} (Ctrl+\\)`}
+            onClick={() => setTabletInspectorOpen(true)}
+          >
+            <PanelRight size={17} aria-hidden="true" />
+          </button>
+        ) : null}
+        {showTabletInspectorSheet ? (
+          <div
+            className="mobile-drawer-scrim mobile-drawer-scrim--right"
+            role="presentation"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setTabletInspectorOpen(false);
+            }}
+          >
+            <div
+              className="mobile-inspector-drawer"
+              role="dialog"
+              aria-modal="true"
+              aria-label={t('inspectorTitle')}
+              data-testid="tablet-inspector-sheet"
+            >
+              <div className="mobile-inspector-drawer__head">
+                <span className="mobile-inspector-drawer__title">{t('inspectorTitle')}</span>
+                <Button
+                  variant="icon"
+                  data-testid="tablet-inspector-close"
+                  aria-label={t('closeInspector')}
+                  onClick={() => setTabletInspectorOpen(false)}
+                  icon={<Minimize2 size={16} />}
+                />
+              </div>
+              <div className="mobile-inspector-drawer__body">
+                <Inspector />
+              </div>
+            </div>
+          </div>
+        ) : null}
         <ChatSidePane compact={isMobileChrome} />
       </div>
 

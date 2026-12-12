@@ -995,9 +995,10 @@ pub fn toggle_task_item(
     index: &mut VaultIndex,
     sessions: &mut HashMap<String, PageEditorSession>,
     params: &TasksToggleParams,
-    today: Date,
-    language: UiLanguage,
+    ctx: &PlanningContext,
 ) -> Result<TaskMutationResult, RpcError> {
+    let today = ctx.now_local.date();
+    let language = ctx.language;
     let (path, line) = parse_task_id(&params.task_id)
         .ok_or_else(|| RpcError::not_found(format!("Task not found: {}", params.task_id)))?;
     let content = vault
@@ -1029,7 +1030,7 @@ pub fn toggle_task_item(
         }
     }
 
-    let all_tasks = collect_task_items(index, today, language, None);
+    let all_tasks = collect_task_items(index, today, language, Some((ctx.now_local, &ctx.tz)));
     let counts = compute_task_counts(&all_tasks);
 
     // Completing a recurring task inserts the next occurrence at `line`, pushing the completed
@@ -1142,6 +1143,7 @@ pub fn add_task_item(
 
     let existing = vault.read_text(&target_path).unwrap_or_default();
     let updated = append_block(&existing, &line);
+    let appended_line_num = updated.lines().count().saturating_sub(1);
     if !vault.write_text(&target_path, &updated, ChangeSource::User) {
         return Err(RpcError::io(vault.error_string().to_string()));
     }
@@ -1152,10 +1154,11 @@ pub fn add_task_item(
 
     let all_tasks = collect_task_items(index, today, ctx.language, Some((ctx.now_local, &ctx.tz)));
     let counts = compute_task_counts(&all_tasks);
+    let expected_id = format!("{target_path}#L{appended_line_num}");
     let added = all_tasks
         .iter()
-        .rev()
-        .find(|t| t.page_id == target_path)
+        .find(|t| t.id == expected_id)
+        .or_else(|| all_tasks.iter().rev().find(|t| t.page_id == target_path))
         .cloned()
         .ok_or_else(|| RpcError::internal("Newly added task was not indexed"))?;
 
@@ -1182,43 +1185,89 @@ pub fn build_calendar_range(
     }
 
     let raw_items = calendar_items(index, start_date, end_date);
-    let items: Vec<CalendarItem> = raw_items
-        .into_iter()
-        .enumerate()
-        .map(|(idx, item)| {
-            let done = item
-                .status
-                .map(|st| matches!(st, TaskStatus::Done | TaskStatus::Cancelled));
-            let kind = match item.kind {
-                CalendarKind::Journal => CalendarItemKind::Event,
-                CalendarKind::Reminder => {
-                    if item.alarm {
-                        CalendarItemKind::Alarm
-                    } else {
-                        CalendarItemKind::Reminder
-                    }
+    // Merge duplicate entries originating from the exact same `(path, line, date)` (for example a
+    // single task line carrying both a `📅` due date and a `⏰`/`🔔` reminder on the same day) so
+    // it renders once on the calendar while preserving its reminder time and alarm metadata.
+    let mut merged: Vec<CalendarItem> = Vec::with_capacity(raw_items.len());
+    let mut by_origin: HashMap<(String, usize, String), usize> = HashMap::new();
+    for (idx, item) in raw_items.into_iter().enumerate() {
+        let done = item
+            .status
+            .map(|st| matches!(st, TaskStatus::Done | TaskStatus::Cancelled));
+        let is_reminder = matches!(item.kind, CalendarKind::Reminder);
+        let is_alarm = is_reminder && item.alarm;
+        let kind = match item.kind {
+            CalendarKind::Journal => CalendarItemKind::Event,
+            CalendarKind::Reminder => {
+                if item.alarm {
+                    CalendarItemKind::Alarm
+                } else {
+                    CalendarItemKind::Reminder
                 }
-                CalendarKind::Due | CalendarKind::Scheduled | CalendarKind::Start => {
-                    if !done.unwrap_or(false) && item.date < today {
-                        CalendarItemKind::Overdue
-                    } else {
-                        CalendarItemKind::Task
-                    }
-                }
-                CalendarKind::Done => CalendarItemKind::Task,
-            };
-            let date_str = iso_date(item.date);
-            CalendarItem {
-                id: format!("cal-{date_str}-{idx}"),
-                date: date_str,
-                time: item.time.map(clock_time),
-                title: item.title.to_string(),
-                kind,
-                page_id: Some(item.path.to_string()),
-                done,
             }
-        })
-        .collect();
+            CalendarKind::Due | CalendarKind::Scheduled | CalendarKind::Start => {
+                if !done.unwrap_or(false) && item.date < today {
+                    CalendarItemKind::Overdue
+                } else {
+                    CalendarItemKind::Task
+                }
+            }
+            CalendarKind::Done => CalendarItemKind::Task,
+        };
+        let date_str = iso_date(item.date);
+        let time_opt = item.time.map(clock_time);
+        let has_source_line = item.kind != CalendarKind::Journal;
+        let origin_key = (item.path.to_string(), item.line, date_str.clone());
+        if has_source_line
+            && let Some(&existing_idx) = by_origin.get(&origin_key)
+            && !(merged[existing_idx].time.is_some()
+                && time_opt.is_some()
+                && merged[existing_idx].time != time_opt)
+        {
+            let existing = &mut merged[existing_idx];
+            if is_reminder {
+                existing.has_reminder = Some(true);
+                if is_alarm {
+                    existing.is_alarm = Some(true);
+                    existing.kind = CalendarItemKind::Alarm;
+                } else if existing.kind == CalendarItemKind::Task {
+                    existing.kind = CalendarItemKind::Reminder;
+                }
+                if existing.time.is_none() && time_opt.is_some() {
+                    existing.time = time_opt;
+                }
+            } else {
+                // Incoming is a Task/Overdue matching an earlier Reminder/Alarm on the same source
+                // line: preserve Alarm/Reminder urgency (only promote plain Task -> Overdue) while
+                // keeping done status and reminder time metadata.
+                existing.done = done.or(existing.done);
+                if kind == CalendarItemKind::Overdue && existing.kind == CalendarItemKind::Task {
+                    existing.kind = CalendarItemKind::Overdue;
+                }
+                if existing.time.is_none() && time_opt.is_some() {
+                    existing.time = time_opt;
+                }
+            }
+            continue;
+        }
+        let pos = merged.len();
+        if has_source_line {
+            by_origin.insert(origin_key, pos);
+        }
+        merged.push(CalendarItem {
+            id: format!("cal-{date_str}-{idx}"),
+            date: date_str,
+            time: time_opt,
+            title: item.title.to_string(),
+            kind,
+            page_id: Some(item.path.to_string()),
+            line: has_source_line.then_some(item.line + 1),
+            done,
+            has_reminder: is_reminder.then_some(true),
+            is_alarm: is_alarm.then_some(true),
+        });
+    }
+    let items = merged;
 
     Ok(CalendarRangeResult {
         start: params.start.clone(),

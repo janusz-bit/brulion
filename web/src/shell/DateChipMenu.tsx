@@ -1,8 +1,9 @@
 import { AlertCircle, Trash2 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Button, Chip } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
+import { useViewportClampedPopover } from './TaskStatusMenu';
 import { useViewport } from './useViewport';
 
 export type DateChipKind = 'due' | 'scheduled' | 'start' | 'reminder' | 'alarm';
@@ -35,8 +36,50 @@ function addLocalDays(iso: string, days: number): string {
   return `${y}-${mo}-${d}`;
 }
 
-const VALID_RECURRENCE_RE =
-  /^(?:every\s+(?:\d+\s+)?(?:day|days|week|weeks|month|months|year|years|weekday|weekdays|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|co\s+(?:\d+\s+)?(?:dzień|dni|tydzień|tygodnie|tygodni|miesiąc|miesiące|miesięcy|rok|lata|lat)|alle\s+(?:\d+\s+)?(?:tag|tage|woche|wochen|monat|monate|jahr|jahre)|daily|weekly|monthly|yearly|codziennie|co tydzień|co miesiąc|co rok|täglich|wöchentlich|monatlich|jährlich)$/i;
+// The head of a recurrence rule in English, Polish or German (docs/SYNTAX.md §7, §8); what follows
+// it — `on Monday, Friday`, `on the 15th`, `on the last`, `w poniedziałek`, `15.`, `ostatniego`,
+// `am Montag`, `when done`, `po wykonaniu`, `nach Erledigung` — is checked loosely (words, numbers,
+// commas, dots) and normalised by the core when the line is written.
+const EN_UNITS =
+  'day|days|weekday|weekdays|week|weeks|month|months|year|years|monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|wed|thu|fri|sat|sun';
+const PL_UNITS =
+  'dzień|dni|tydzień|tygodnie|tygodni|miesiąc|miesiące|miesięcy|rok|lata|lat|poniedziałek|wtorek|środę|środa|czwartek|piątek|sobotę|sobota|niedzielę|niedziela|dzień roboczy|dni robocze';
+const DE_UNITS =
+  'tag|tage|tagen|werktag|werktage|woche|wochen|monat|monate|monaten|jahr|jahre|jahren|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag';
+const RECURRENCE_HEAD_RE = new RegExp(
+  `^(?:every\\s+(?:other\\s+)?(?:\\d+\\s+)?(?:${EN_UNITS})` +
+    `|daily|weekly|monthly|yearly|annually|weekdays` +
+    `|co\\s+(?:\\d+\\s+)?(?:${PL_UNITS})|codziennie|w\\s+dni\\s+robocze|w\\s+każd[yąe]\\s+\\p{L}+` +
+    `|(?:jeden|jede|jedes|jeder|alle)\\s+(?:\\d+\\s+)?(?:${DE_UNITS})` +
+    `|täglich|wöchentlich|monatlich|jährlich|werktags|montags|dienstags|mittwochs|donnerstags|freitags|samstags|sonntags)` +
+    `(?![\\p{L}\\p{N}])`,
+  'iu',
+);
+const RECURRENCE_TAIL_RE = /^[\p{L}\p{N}\s.,;:'-]*$/u;
+
+/** Whether `rule` reads as a recurrence rule the core understands (§7). */
+export function isValidRecurrenceRule(rule: string): boolean {
+  const trimmed = rule.trim().replace(/\s+/g, ' ');
+  if (!trimmed) return true;
+  const head = RECURRENCE_HEAD_RE.exec(trimmed);
+  if (!head) return false;
+  return RECURRENCE_TAIL_RE.test(trimmed.slice(head[0].length));
+}
+
+/** A whole `YYYY-MM-DD` that names a real day (a date field mid-typing gives `0002-03-04`). */
+function isCompleteIsoDate(value: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!m) return false;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  if (y < 1000 || mo < 1 || mo > 12 || d < 1) return false;
+  return d <= new Date(y, mo, 0).getDate();
+}
+
+function isCompleteTime(value: string): boolean {
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+}
 
 const RECURRENCE_PRESETS: Array<{ id: 'daily' | 'weekly' | 'monthly' | 'yearly'; rule: string }> = [
   { id: 'daily', rule: 'every day' },
@@ -64,6 +107,14 @@ export function DateChipMenu({
   const [time, setTime] = useState(value.time || '');
   const [alarm, setAlarm] = useState(value.alarm || kind === 'alarm');
   const [recurrence, setRecurrence] = useState(value.recurrence || '');
+  // The rule is checked only once its own field was edited: a rule already in the note never
+  // stops the date or the time from being changed.
+  const [recurrenceEdited, setRecurrenceEdited] = useState(false);
+  const commitDraftsRef = useRef<() => void>(() => {});
+  const style = useViewportClampedPopover(dialogRef, anchor, open && !isMobile, {
+    width: 292,
+    height: 420,
+  });
 
   useAndroidBackHandler(open && isMobile, BACK_PRIORITY.MODAL, onClose);
 
@@ -73,12 +124,15 @@ export function DateChipMenu({
     setTime(value.time || '');
     setAlarm(value.alarm || kind === 'alarm');
     setRecurrence(value.recurrence || '');
+    setRecurrenceEdited(false);
   }, [open, value.date, value.time, value.alarm, value.recurrence, kind, todayIso]);
 
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: PointerEvent) => {
       if (dialogRef.current && !dialogRef.current.contains(event.target as Node)) {
+        // A click outside keeps what the fields hold, as Done does.
+        commitDraftsRef.current();
         onClose();
       }
     };
@@ -92,27 +146,59 @@ export function DateChipMenu({
   const nextWeekIso = useMemo(() => addLocalDays(todayIso, 7), [todayIso]);
 
   const recurrenceTrimmed = recurrence.trim();
-  const recurrenceInvalid =
-    recurrenceTrimmed.length > 0 && !VALID_RECURRENCE_RE.test(recurrenceTrimmed);
+  const recurrenceInvalid = recurrenceEdited && !isValidRecurrenceRule(recurrenceTrimmed);
 
   if (!open) return null;
 
   const isReminderKind = kind === 'reminder' || kind === 'alarm';
 
-  const commit = (patch: Partial<DateChipMenuValue>) => {
+  // The fields are drafts: a value is written when it is complete and the field is left (blur,
+  // Enter, Done), never per keystroke. A draft that is not a whole value yet keeps the value
+  // the note has.
+  const committedDate = value.date || todayIso;
+  const committedTime = value.time || '';
+  const committedRecurrence = value.recurrence || '';
+  const resolvedDate = (d: string) => (isCompleteIsoDate(d) ? d : committedDate);
+  const resolvedTime = (tm: string) =>
+    tm === '' ? (isReminderKind ? committedTime : '') : isCompleteTime(tm) ? tm : committedTime;
+  const resolvedRecurrence = (rule: string, edited: boolean) =>
+    !edited || isValidRecurrenceRule(rule) ? rule : committedRecurrence;
+
+  const commit = (patch: Partial<DateChipMenuValue>, recurrenceTouched = recurrenceEdited) => {
     const next: DateChipMenuValue = {
-      date: patch.date ?? date,
-      time: patch.time ?? time,
+      date: resolvedDate(patch.date ?? date),
+      time: resolvedTime(patch.time ?? time),
       alarm: patch.alarm ?? alarm,
-      recurrence: patch.recurrence ?? recurrence,
+      recurrence: resolvedRecurrence(patch.recurrence ?? recurrence, recurrenceTouched),
     };
-    setDate(next.date);
-    setTime(next.time);
+    if (patch.date !== undefined) setDate(patch.date);
+    if (patch.time !== undefined) setTime(patch.time);
+    if (patch.recurrence !== undefined) setRecurrence(patch.recurrence);
     setAlarm(next.alarm);
-    setRecurrence(next.recurrence);
-    const trimmedRec = next.recurrence.trim();
-    if (!trimmedRec || VALID_RECURRENCE_RE.test(trimmedRec)) {
-      onChange(next);
+    if (
+      next.date === committedDate &&
+      next.time === committedTime &&
+      next.alarm === (value.alarm || kind === 'alarm') &&
+      next.recurrence.trim() === committedRecurrence.trim()
+    ) {
+      return;
+    }
+    onChange(next);
+  };
+
+  /** Writes what the fields hold (on blur, Enter and Done); an unfinished date or time goes back. */
+  const commitDrafts = () => {
+    if (!isCompleteIsoDate(date)) setDate(committedDate);
+    if (time !== '' && !isCompleteTime(time)) setTime(committedTime);
+    commit({});
+  };
+
+  commitDraftsRef.current = commitDrafts;
+
+  const onFieldKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      commitDrafts();
     }
   };
 
@@ -166,14 +252,6 @@ export function DateChipMenu({
       onClose();
     }
   };
-
-  const style: CSSProperties | undefined =
-    !isMobile && anchor
-      ? {
-          left: Math.max(8, Math.min(anchor.x, (typeof window !== 'undefined' ? window.innerWidth : 1200) - 300)),
-          top: Math.max(8, Math.min(anchor.y, (typeof window !== 'undefined' ? window.innerHeight : 800) - 420)),
-        }
-      : undefined;
 
   const content = (
     <div
@@ -236,7 +314,9 @@ export function DateChipMenu({
             className="b-field"
             value={date}
             data-testid="date-chip-date"
-            onChange={(e) => commit({ date: e.target.value })}
+            onChange={(e) => setDate(e.target.value)}
+            onBlur={commitDrafts}
+            onKeyDown={onFieldKeyDown}
           />
         </label>
 
@@ -263,7 +343,9 @@ export function DateChipMenu({
             value={time}
             required={isReminderKind}
             data-testid="date-chip-time"
-            onChange={(e) => commit({ time: e.target.value })}
+            onChange={(e) => setTime(e.target.value)}
+            onBlur={commitDrafts}
+            onKeyDown={onFieldKeyDown}
           />
         </label>
       </div>
@@ -299,7 +381,10 @@ export function DateChipMenu({
                 kind={pressed ? 'tag' : 'neutral'}
                 ariaPressed={pressed}
                 data-testid={`date-chip-recur-${preset.id}`}
-                onClick={() => commit({ recurrence: pressed ? '' : preset.rule })}
+                onClick={() => {
+                  setRecurrenceEdited(false);
+                  commit({ recurrence: pressed ? '' : preset.rule }, false);
+                }}
               >
                 {presetLabel(preset.id)}
               </Chip>
@@ -313,7 +398,12 @@ export function DateChipMenu({
           placeholder={t('dateChipRecurPlaceholder')}
           aria-invalid={recurrenceInvalid || undefined}
           data-testid="date-chip-recur-input"
-          onChange={(e) => commit({ recurrence: e.target.value })}
+          onChange={(e) => {
+            setRecurrence(e.target.value);
+            setRecurrenceEdited(true);
+          }}
+          onBlur={commitDrafts}
+          onKeyDown={onFieldKeyDown}
         />
         {recurrenceInvalid ? (
           <div className="date-chip-menu__recur-error" role="alert" data-testid="date-chip-recur-error">
@@ -340,7 +430,15 @@ export function DateChipMenu({
           <span>{t('dateChipRemove')}</span>
         </button>
 
-        <Button variant="secondary" size="sm" data-testid="date-chip-done" onClick={onClose}>
+        <Button
+          variant="secondary"
+          size="sm"
+          data-testid="date-chip-done"
+          onClick={() => {
+            commitDrafts();
+            onClose();
+          }}
+        >
           {t('dateChipDone')}
         </Button>
       </div>

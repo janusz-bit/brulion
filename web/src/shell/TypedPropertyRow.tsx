@@ -323,6 +323,7 @@ export function TypedPropertyRow({
       return;
     }
     if (e.key === 'Escape') {
+      e.preventDefault();
       e.currentTarget.blur();
     }
   };
@@ -370,6 +371,7 @@ export function TypedPropertyRow({
             onKeyDown={(e) => {
               if (e.key === 'Enter') commitRenameKey();
               if (e.key === 'Escape') {
+                e.preventDefault();
                 setKeyDraft(property.key);
                 setRenamingKey(false);
               }
@@ -608,6 +610,7 @@ export function TypedPropertyRow({
                 onBlur={() => commitScalar(draft)}
                 onKeyDown={(e) => {
                   if (e.key === 'Escape') {
+                    e.preventDefault();
                     setDraft(property.value);
                     setError(null);
                     setEditingScalar(false);

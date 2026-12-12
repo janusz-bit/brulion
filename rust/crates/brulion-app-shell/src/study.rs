@@ -2884,6 +2884,10 @@ fn is_within_folder(path: &str, folder: &str) -> bool {
 struct HabitsStoreFile {
     #[serde(default)]
     habits: Vec<StoredHabit>,
+    /// Tombstones of deleted habits (canonical IDs and folded names) so Markdown-discovered habits
+    /// (`#nawyk` / `#habit` journal check-ins) never resurrect after deletion.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    deleted_ids: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -3127,6 +3131,15 @@ pub fn delete_habit(
 ) -> Result<HabitsDeleteResult, RpcError> {
     let mut store = load_merged_habits(fs, vault, index);
     let before = store.habits.len();
+    for h in &store.habits {
+        if h.id == params.habit_id {
+            store.deleted_ids.insert(h.id.clone());
+            let key = fold_key(&h.name);
+            if !key.is_empty() {
+                store.deleted_ids.insert(format!("name:{key}"));
+            }
+        }
+    }
     store.habits.retain(|h| h.id != params.habit_id);
     let deleted = store.habits.len() < before;
     if deleted {
@@ -3332,6 +3345,11 @@ fn load_merged_habits(fs: &dyn VaultFs, vault: &mut Vault, index: &VaultIndex) -
     let discovered = discover_markdown_habits(vault, index);
     for candidate in discovered {
         let candidate_key = fold_key(&candidate.name);
+        if store.deleted_ids.contains(&candidate.id)
+            || store.deleted_ids.contains(&format!("name:{candidate_key}"))
+        {
+            continue;
+        }
         let exists = store
             .habits
             .iter()

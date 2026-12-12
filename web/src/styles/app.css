@@ -498,12 +498,17 @@ textarea,
 .b-modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 80;
+  z-index: 90;
   display: flex;
   align-items: flex-start;
   justify-content: center;
   padding: 10vh var(--brulion-space-4) var(--brulion-space-4);
   background: var(--brulion-scrim-modal);
+}
+
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--brulion-accent);
 }
 
 .b-modal {
@@ -736,6 +741,60 @@ textarea,
   margin: 3px 8px;
   background: var(--brulion-border-subtle);
   flex-shrink: 0;
+}
+
+@media (max-height: 860px) {
+  .shell-rail:not(.shell-rail--tablet) {
+    gap: 2px;
+    padding: var(--brulion-space-3) var(--brulion-space-2) var(--brulion-space-2);
+  }
+
+  .shell-rail:not(.shell-rail--tablet) .shell-rail__nav {
+    gap: 2px;
+  }
+
+  .shell-rail:not(.shell-rail--tablet) .shell-rail__item {
+    height: 30px;
+  }
+
+  .shell-rail:not(.shell-rail--tablet) .shell-rail__divider {
+    margin: 2px 8px;
+  }
+}
+
+.tablet-inspector-fab {
+  position: fixed;
+  right: var(--brulion-space-4);
+  bottom: var(--brulion-space-4);
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-bg-elevated);
+  color: var(--brulion-fg);
+  border: 1px solid var(--brulion-border-subtle);
+  box-shadow: var(--brulion-shadow-float);
+  cursor: pointer;
+}
+
+.tablet-inspector-fab:hover {
+  background: var(--brulion-bg-hover);
+}
+
+.shell-statusbar__metric {
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-margin);
+  font-variant-numeric: tabular-nums;
+  color: var(--brulion-fg-muted);
+}
+
+.m9b-contrib-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .shell-rail__spacer {
@@ -2251,6 +2310,17 @@ textarea,
   overflow-x: auto;
   padding-bottom: 4px;
   margin-bottom: var(--brulion-space-4);
+}
+
+.filter-row--wrap {
+  flex-wrap: wrap;
+  overflow-x: visible;
+}
+
+.ext-restricted-toggle {
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
 }
 
 /* Tasks */
@@ -11226,8 +11296,6 @@ input[type='checkbox'].b-switch:focus-visible {
   margin: 0;
   font-size: var(--brulion-text-label);
   font-weight: 600;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
   color: var(--brulion-fg-muted);
 }
 

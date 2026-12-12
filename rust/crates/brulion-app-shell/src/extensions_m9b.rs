@@ -15,6 +15,7 @@ use brulion_index::VaultIndex;
 use brulion_markdown::macro_arguments;
 use brulion_util::paths;
 use brulion_vault::{Vault, VaultFs};
+use brulion_wasm_plugins::{WasmPayloadSource, is_wasm_plugin_page, read_wasm_plugin_page};
 use jiff::civil::{Date, Time};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as JsonValue, json};
@@ -92,15 +93,91 @@ fn builtin_title_for(id: &str, lang: UiLanguage) -> String {
 
 /// Deterministic 64-bit FNV-1a hex digest for approval version tracking (pure Rust, WASM-safe).
 pub fn source_fingerprint(source: &str) -> String {
+    approval_fingerprint_bytes(source, None)
+}
+
+/// Computes the approval digest for an extension source plus an optional companion `.wasm` binary.
+/// When `companion_wasm` is `None`, the digest is identical to [`source_fingerprint`].
+/// When a WASM plugin note references a companion `.wasm` file (`wasm:: foo.wasm`), hashing both
+/// prevents swapping the binary after approval without re-review.
+pub fn approval_fingerprint_bytes(source: &str, companion_wasm: Option<&[u8]>) -> String {
     let mut h1: u64 = 0xcbf2_9ce4_8422_2325;
     let mut h2: u64 = 0x8422_2325_cbf2_9ce4;
-    for (idx, b) in source.as_bytes().iter().enumerate() {
-        h1 ^= u64::from(*b);
-        h1 = h1.wrapping_mul(0x0000_0100_0000_01b3);
-        h2 ^= u64::from(*b).wrapping_add((idx as u64) & 0xff);
-        h2 = h2.wrapping_mul(0x0000_0100_0000_01b3);
+    let mut idx: u64 = 0;
+    let mut feed = |bytes: &[u8]| {
+        for &b in bytes {
+            h1 ^= u64::from(b);
+            h1 = h1.wrapping_mul(0x0000_0100_0000_01b3);
+            h2 ^= u64::from(b).wrapping_add(idx & 0xff);
+            h2 = h2.wrapping_mul(0x0000_0100_0000_01b3);
+            idx = idx.wrapping_add(1);
+        }
+    };
+    feed(source.as_bytes());
+    if let Some(wasm_bytes) = companion_wasm {
+        feed(b"\0brulion-companion-wasm\0");
+        feed(wasm_bytes);
     }
     format!("{h1:016x}{h2:016x}")
+}
+
+/// Reads companion `.wasm` bytes referenced by a WASM plugin note, if any.
+pub(crate) fn resolve_companion_wasm_bytes(
+    fs: &dyn VaultFs,
+    vault_root: &str,
+    rel_path: &str,
+    text: &str,
+    index: Option<&VaultIndex>,
+) -> Option<Vec<u8>> {
+    if !rel_path.to_ascii_lowercase().ends_with(".md") {
+        return None;
+    }
+    let parsed_owned;
+    let note = if let Some(existing) = index.and_then(|idx| idx.note(rel_path)) {
+        existing
+    } else {
+        parsed_owned = brulion_markdown::parse_note(
+            rel_path,
+            text,
+            &brulion_markdown::VaultConfig::default(),
+            &jiff::tz::TimeZone::UTC,
+        );
+        &parsed_owned
+    };
+    if !is_wasm_plugin_page(rel_path, note, text) {
+        return None;
+    }
+    let wp = read_wasm_plugin_page(rel_path, note, text);
+    match wp.payload {
+        WasmPayloadSource::CompanionFile(companion) => {
+            let full = format!("{}/{}", vault_root.trim_end_matches('/'), companion);
+            fs.read(&full, 16 * 1024 * 1024).ok().flatten()
+        }
+        _ => None,
+    }
+}
+
+/// Records an explicit approval snapshot on this device (used after local `extensions.saveSource`).
+pub(crate) fn record_device_approval(
+    fs: &dyn VaultFs,
+    vault_root: &str,
+    rel_path: &str,
+    id: &str,
+    source: &str,
+    now_ms: i64,
+) -> Result<(), RpcError> {
+    let digest = source_fingerprint(source);
+    let mut file = read_vault_json::<PersistedApprovalsFile>(fs, vault_root, EXT_APPROVALS_PATH)
+        .unwrap_or_default();
+    let snap = ApprovedSnapshot {
+        hash: digest,
+        source: source.to_owned(),
+        permissions: parse_declared_permissions(source),
+        approved_at_ms: now_ms,
+    };
+    file.approvals.insert(rel_path.to_owned(), snap.clone());
+    file.approvals.insert(id.to_owned(), snap);
+    write_vault_json(fs, vault_root, EXT_APPROVALS_PATH, &file)
 }
 
 fn normalize_macro_slug(raw: &str) -> String {
@@ -423,7 +500,12 @@ pub fn macros_expand(
             ext_id.to_owned()
         };
 
-        let is_enabled = is_extension_enabled(extension_enabled, ext_id, index);
+        let is_enabled = crate::ext_registry::is_extension_enabled_for_vault(
+            extension_enabled,
+            vault_root,
+            ext_id,
+            index,
+        );
         if !is_builtin && find_extension_note_path(index, ext_id).is_none() {
             return MacrosExpandResult {
                 ok: false,
@@ -620,15 +702,26 @@ fn read_extension_source_and_meta(
         return Some((builtin.id.to_owned(), override_rel, title, src, default_src));
     }
 
+    let stripped_id = id
+        .trim()
+        .strip_prefix("wasm:")
+        .or_else(|| id.trim().strip_prefix("page:"))
+        .or_else(|| id.trim().strip_prefix("file:"))
+        .unwrap_or_else(|| id.trim());
     let resolved_path = path_hint
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
-        .or_else(|| find_extension_note_path(index, id))?;
+        .or_else(|| find_extension_note_path(index, stripped_id))
+        .or_else(|| {
+            let root = vault_root?;
+            let full = format!("{}/{}", root.trim_end_matches('/'), stripped_id);
+            fs.metadata(&full).is_some().then(|| stripped_id.to_owned())
+        })?;
     let root = vault_root?;
     let full = format!("{}/{}", root.trim_end_matches('/'), resolved_path);
     let src = fs
-        .read(&full, 2 * 1024 * 1024)
+        .read(&full, 16 * 1024 * 1024)
         .ok()
         .flatten()
         .and_then(|b| String::from_utf8(b).ok())
@@ -741,23 +834,38 @@ fn compute_line_diff(old_src: &str, new_src: &str) -> (Vec<ExtensionDiffLineDto>
     (diff, added, removed)
 }
 
-fn is_extension_approved(
+pub(crate) fn is_extension_approved(
     fs: &dyn VaultFs,
     vault_root: &str,
     path: &str,
-    _index: Option<&VaultIndex>,
+    index: Option<&VaultIndex>,
 ) -> bool {
-    let full = format!("{}/{}", vault_root.trim_end_matches('/'), path);
-    let Some(bytes) = fs.read(&full, 2 * 1024 * 1024).ok().flatten() else {
+    let rel = path
+        .trim()
+        .strip_prefix("wasm:")
+        .or_else(|| path.trim().strip_prefix("page:"))
+        .or_else(|| path.trim().strip_prefix("file:"))
+        .unwrap_or_else(|| path.trim());
+    let full = format!("{}/{}", vault_root.trim_end_matches('/'), rel);
+    let Some(bytes) = fs.read(&full, 16 * 1024 * 1024).ok().flatten() else {
         return false;
     };
     let src = String::from_utf8_lossy(&bytes);
-    let current_hash = source_fingerprint(&src);
+    let companion_bytes = resolve_companion_wasm_bytes(fs, vault_root, rel, &src, index);
+    let current_hash = approval_fingerprint_bytes(&src, companion_bytes.as_deref());
     let file = read_vault_json::<PersistedApprovalsFile>(fs, vault_root, EXT_APPROVALS_PATH)
         .unwrap_or_default();
-    file.approvals
-        .get(path)
-        .is_some_and(|snap| snap.hash == current_hash)
+    let candidates = [
+        rel.to_string(),
+        format!("wasm:{rel}"),
+        format!("page:{rel}"),
+        format!("file:{rel}"),
+    ];
+    candidates.iter().any(|key| {
+        file.approvals
+            .get(key)
+            .is_some_and(|snap| snap.hash == current_hash)
+    })
 }
 
 pub fn extensions_approval_review(
@@ -783,7 +891,10 @@ pub fn extensions_approval_review(
         ));
     };
 
-    let current_hash = source_fingerprint(&current_src);
+    let companion_bytes = vault_root.and_then(|root| {
+        resolve_companion_wasm_bytes(fs, root, &resolved_path, &current_src, index)
+    });
+    let current_hash = approval_fingerprint_bytes(&current_src, companion_bytes.as_deref());
     let current_perms = parse_declared_permissions(&current_src);
     let approvals = vault_root
         .and_then(|root| read_vault_json::<PersistedApprovalsFile>(fs, root, EXT_APPROVALS_PATH))
@@ -859,7 +970,9 @@ pub fn extensions_approve_version(
         });
     };
 
-    let live_hash = source_fingerprint(&current_src);
+    let companion_bytes =
+        resolve_companion_wasm_bytes(fs, vault_root, &resolved_path, &current_src, index);
+    let live_hash = approval_fingerprint_bytes(&current_src, companion_bytes.as_deref());
     if !params.expected_hash.trim().is_empty() && params.expected_hash.trim() != live_hash {
         return Ok(ExtensionApproveVersionResult {
             outcome: "changed".into(),
@@ -899,13 +1012,7 @@ struct PersistedExtSettingsFile {
 }
 
 fn canonical_ext_id(raw: &str) -> &str {
-    match raw.trim() {
-        "ext-gym" | "gym" => "silownia",
-        "ext-habits" | "habits" => "nawyki",
-        "ext-flashcards" | "flashcards" => "fiszki",
-        "ext-assistant" | "assistant" => "asystent",
-        other => other,
-    }
+    crate::ext_registry::canonical_extension_id(raw)
 }
 
 fn is_extension_enabled(
@@ -913,51 +1020,7 @@ fn is_extension_enabled(
     raw_id: &str,
     index: Option<&VaultIndex>,
 ) -> bool {
-    let trimmed = raw_id.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    let cid = canonical_ext_id(trimmed);
-    let is_builtin = !builtin_extension(cid).id.is_empty();
-    if let Some(&enabled) = extension_enabled.get(cid) {
-        return enabled;
-    }
-    if cid != trimmed
-        && let Some(&enabled) = extension_enabled.get(trimmed)
-    {
-        return enabled;
-    }
-    if is_builtin {
-        return true;
-    }
-    if let Some(note_path) = trimmed
-        .strip_prefix("page:")
-        .or_else(|| trimmed.strip_prefix("wasm:"))
-    {
-        if let Some(&enabled) = extension_enabled.get(&format!("page:{note_path}")) {
-            return enabled;
-        }
-        if let Some(&enabled) = extension_enabled.get(&format!("wasm:{note_path}")) {
-            return enabled;
-        }
-        if let Some(&enabled) = extension_enabled.get(note_path) {
-            return enabled;
-        }
-        return false;
-    }
-    if let Some(note_path) = find_extension_note_path(index, trimmed) {
-        if let Some(&enabled) = extension_enabled.get(&format!("page:{note_path}")) {
-            return enabled;
-        }
-        if let Some(&enabled) = extension_enabled.get(&format!("wasm:{note_path}")) {
-            return enabled;
-        }
-        if let Some(&enabled) = extension_enabled.get(&note_path) {
-            return enabled;
-        }
-        return false;
-    }
-    false
+    crate::ext_registry::is_extension_enabled_for_vault(extension_enabled, None, raw_id, index)
 }
 
 fn extension_disabled_message(ext_id: &str, lang: UiLanguage) -> String {
@@ -1287,21 +1350,21 @@ pub fn extensions_reset_settings(
 
 pub fn extensions_contributions(
     extension_enabled: &HashMap<String, bool>,
+    vault_root: Option<&str>,
+    overlay_contributions: &[ExtensionContributionDto],
     params: &ExtensionContributionsParams,
     lang: UiLanguage,
     revision: u64,
 ) -> ExtensionContributionsResult {
-    let is_on = |id: &str| is_extension_enabled(extension_enabled, id, None);
+    let is_on = |id: &str| {
+        crate::ext_registry::is_extension_enabled_for_vault(extension_enabled, vault_root, id, None)
+    };
     let mut items = Vec::new();
     if is_on("silownia") {
-        let ext_title = if lang == UiLanguage::Pl {
-            "Siłownia"
-        } else {
-            "Gym"
-        };
+        let ext_title = crate::ext_registry::builtin_extension_title("silownia", lang);
         items.push(ExtensionContributionDto {
             extension: "silownia".into(),
-            extension_title: ext_title.into(),
+            extension_title: ext_title.clone(),
             id: "quick-log-set".into(),
             slot: "sidebar".into(),
             label: if lang == UiLanguage::Pl {
@@ -1313,11 +1376,15 @@ pub fn extensions_contributions(
             }
             .into(),
             icon: "dumbbell".into(),
-            title: ext_title.into(),
+            title: ext_title.clone(),
+            action_kind: Some("command".into()),
+            target: Some("quick-log-set".into()),
+            tone: None,
+            order: Some(10),
         });
         items.push(ExtensionContributionDto {
             extension: "silownia".into(),
-            extension_title: ext_title.into(),
+            extension_title: ext_title.clone(),
             id: "insert-workout-set".into(),
             slot: "mobileBar".into(),
             label: if lang == UiLanguage::Pl {
@@ -1327,18 +1394,18 @@ pub fn extensions_contributions(
             }
             .into(),
             icon: "dumbbell".into(),
-            title: ext_title.into(),
+            title: ext_title,
+            action_kind: Some("insert".into()),
+            target: None,
+            tone: None,
+            order: Some(10),
         });
     }
     if is_on("nawyki") {
-        let ext_title = if lang == UiLanguage::Pl {
-            "Nawyki"
-        } else {
-            "Habits"
-        };
+        let ext_title = crate::ext_registry::builtin_extension_title("nawyki", lang);
         items.push(ExtensionContributionDto {
             extension: "nawyki".into(),
-            extension_title: ext_title.into(),
+            extension_title: ext_title.clone(),
             id: "quick-checkin".into(),
             slot: "pageMenu".into(),
             label: if lang == UiLanguage::Pl {
@@ -1350,50 +1417,54 @@ pub fn extensions_contributions(
             }
             .into(),
             icon: "flame".into(),
-            title: ext_title.into(),
+            title: ext_title,
+            action_kind: Some("command".into()),
+            target: Some("quick-checkin".into()),
+            tone: None,
+            order: Some(20),
         });
     }
     if is_on("fiszki") {
-        let ext_title = if lang == UiLanguage::Pl {
-            "Fiszki"
-        } else {
-            "Flashcards"
-        };
+        let ext_title = crate::ext_registry::builtin_extension_title("fiszki", lang);
         items.push(ExtensionContributionDto {
             extension: "fiszki".into(),
-            extension_title: ext_title.into(),
+            extension_title: ext_title.clone(),
             id: "make-flashcard".into(),
             slot: "blockMenu".into(),
             label: if lang == UiLanguage::Pl {
                 "Utwórz fiszkę z bloku"
             } else if lang == UiLanguage::De {
-                "Karteikarte erstellen"
+                "Lernkarte erstellen"
             } else {
                 "Make flashcard"
             }
             .into(),
             icon: "layers".into(),
-            title: ext_title.into(),
+            title: ext_title.clone(),
+            action_kind: Some("command".into()),
+            target: Some("make-flashcard".into()),
+            tone: None,
+            order: Some(30),
         });
         items.push(ExtensionContributionDto {
             extension: "fiszki".into(),
-            extension_title: ext_title.into(),
+            extension_title: ext_title.clone(),
             id: "insert-cloze".into(),
             slot: "mobileBar".into(),
             label: "Cloze".into(),
             icon: "layers".into(),
-            title: ext_title.into(),
+            title: ext_title,
+            action_kind: Some("insert".into()),
+            target: None,
+            tone: None,
+            order: Some(30),
         });
     }
     if is_on("asystent") {
-        let ext_title = if lang == UiLanguage::Pl {
-            "Asystent"
-        } else {
-            "Assistant"
-        };
+        let ext_title = crate::ext_registry::builtin_extension_title("asystent", lang);
         items.push(ExtensionContributionDto {
             extension: "asystent".into(),
-            extension_title: ext_title.into(),
+            extension_title: ext_title.clone(),
             id: "summarize-page".into(),
             slot: "pageMenu".into(),
             label: if lang == UiLanguage::Pl {
@@ -1405,11 +1476,15 @@ pub fn extensions_contributions(
             }
             .into(),
             icon: "sparkles".into(),
-            title: ext_title.into(),
+            title: ext_title.clone(),
+            action_kind: Some("command".into()),
+            target: Some("summarize-page".into()),
+            tone: None,
+            order: Some(40),
         });
         items.push(ExtensionContributionDto {
             extension: "asystent".into(),
-            extension_title: ext_title.into(),
+            extension_title: ext_title.clone(),
             id: "ask-block".into(),
             slot: "blockMenu".into(),
             label: if lang == UiLanguage::Pl {
@@ -1421,9 +1496,16 @@ pub fn extensions_contributions(
             }
             .into(),
             icon: "sparkles".into(),
-            title: ext_title.into(),
+            title: ext_title,
+            action_kind: Some("command".into()),
+            target: Some("ask-block".into()),
+            tone: None,
+            order: Some(40),
         });
     }
+
+    // Append real declarative `brulion.app.contribute(...)` entries from enabled & approved plugins.
+    items.extend(overlay_contributions.iter().cloned());
 
     if let Some(slot_filter) = params
         .slot
@@ -1439,13 +1521,19 @@ pub fn extensions_contributions(
 
 pub fn extensions_activate_contribution(
     extension_enabled: &HashMap<String, bool>,
+    vault_root: Option<&str>,
     index: Option<&VaultIndex>,
     params: &ExtensionActivateContributionParams,
     next_serial: u64,
     lang: UiLanguage,
 ) -> ExtensionActivateContributionResult {
     let cid = canonical_ext_id(&params.extension);
-    if !is_extension_enabled(extension_enabled, &params.extension, index) {
+    if !crate::ext_registry::is_extension_enabled_for_vault(
+        extension_enabled,
+        vault_root,
+        &params.extension,
+        index,
+    ) {
         return ExtensionActivateContributionResult {
             ok: false,
             message: extension_disabled_message(&params.extension, lang),
@@ -1779,6 +1867,7 @@ fn ui_alert(title: &str, text: &str, tone: &str) -> JsonValue {
 
 pub fn extensions_sandbox_render_view(
     extension_enabled: &HashMap<String, bool>,
+    vault_root: Option<&str>,
     index: Option<&VaultIndex>,
     params: &ExtensionSandboxRenderViewParams,
     lang: UiLanguage,
@@ -1792,7 +1881,12 @@ pub fn extensions_sandbox_render_view(
         .filter(|s| !s.trim().is_empty())
         .unwrap_or("main")
         .to_owned();
-    if !is_extension_enabled(extension_enabled, &params.extension_id, index) {
+    if !crate::ext_registry::is_extension_enabled_for_vault(
+        extension_enabled,
+        vault_root,
+        &params.extension_id,
+        index,
+    ) {
         let title = if !builtin_extension(cid).id.is_empty() {
             builtin_title_for(cid, lang)
         } else if cid.is_empty() {
@@ -1836,6 +1930,7 @@ pub fn extensions_sandbox_render_view(
             "log_set" => {
                 question = extensions_activate_contribution(
                     extension_enabled,
+                    vault_root,
                     index,
                     &ExtensionActivateContributionParams {
                         extension: "silownia".into(),
@@ -1861,6 +1956,7 @@ pub fn extensions_sandbox_render_view(
             "quick_checkin" => {
                 question = extensions_activate_contribution(
                     extension_enabled,
+                    vault_root,
                     index,
                     &ExtensionActivateContributionParams {
                         extension: "nawyki".into(),
@@ -1886,6 +1982,7 @@ pub fn extensions_sandbox_render_view(
             "make_flashcard" => {
                 question = extensions_activate_contribution(
                     extension_enabled,
+                    vault_root,
                     index,
                     &ExtensionActivateContributionParams {
                         extension: "fiszki".into(),
@@ -2297,7 +2394,12 @@ pub fn extensions_sandbox_eval_console(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        && !is_extension_enabled(extension_enabled, target_id, index)
+        && !crate::ext_registry::is_extension_enabled_for_vault(
+            extension_enabled,
+            vault.map(|v| v.root_path()),
+            target_id,
+            index,
+        )
     {
         return ExtensionSandboxEvalConsoleResult {
             ok: false,
@@ -2723,6 +2825,7 @@ mod tests {
                 let res = extensions_sandbox_render_view(
                     &enabled,
                     None,
+                    None,
                     &ExtensionSandboxRenderViewParams {
                         extension_id: ext_id.into(),
                         view_id: None,
@@ -2757,6 +2860,7 @@ mod tests {
         let gym_pl = extensions_sandbox_render_view(
             &enabled,
             None,
+            None,
             &ExtensionSandboxRenderViewParams {
                 extension_id: "silownia".into(),
                 view_id: Some("main".into()),
@@ -2782,6 +2886,7 @@ mod tests {
         let habits_de = extensions_sandbox_render_view(
             &enabled,
             None,
+            None,
             &ExtensionSandboxRenderViewParams {
                 extension_id: "nawyki".into(),
                 view_id: None,
@@ -2802,6 +2907,7 @@ mod tests {
         let assistant_en = extensions_sandbox_render_view(
             &enabled,
             None,
+            None,
             &ExtensionSandboxRenderViewParams {
                 extension_id: "asystent".into(),
                 view_id: None,
@@ -2821,6 +2927,7 @@ mod tests {
 
         let flashcards_pl = extensions_sandbox_render_view(
             &enabled,
+            None,
             None,
             &ExtensionSandboxRenderViewParams {
                 extension_id: "fiszki".into(),
@@ -2850,6 +2957,8 @@ mod tests {
         // Contributions omit disabled extensions.
         let contribs = extensions_contributions(
             &enabled,
+            None,
+            &[],
             &ExtensionContributionsParams { slot: None },
             UiLanguage::Pl,
             1,
@@ -2872,6 +2981,7 @@ mod tests {
             let act = extensions_activate_contribution(
                 &enabled,
                 None,
+                None,
                 &ExtensionActivateContributionParams {
                     extension: ext.into(),
                     id: "quick-log-set".into(),
@@ -2891,6 +3001,7 @@ mod tests {
         for ext in ["silownia", "ext-gym", "page:Plugins/Custom.md"] {
             let view = extensions_sandbox_render_view(
                 &enabled,
+                None,
                 None,
                 &ExtensionSandboxRenderViewParams {
                     extension_id: ext.into(),
