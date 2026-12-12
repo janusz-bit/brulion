@@ -5284,6 +5284,6 @@ export const en: TranslationDict = {
   snapshotImportInvalid: "This file is not a Brulion snapshot (invalid JSON).",
   webviewRecoveredToast: "The view stopped working and was loaded again. What you were typing at that moment may be lost.",
   webviewRecoveredMemoryToast: "The view used too much memory and was loaded again. What you were typing at that moment may be lost.",
-  draftKeptBesideToast: "This block changed in the file while you were typing in it. What you typed is in the block right below.",
+  draftKeptBesideToast: "This block changed in the file while you were typing in it. What you typed is in a block of its own below it.",
   draftKeptAfterRemovalToast: "The block you were typing in is gone from the file. What you typed is kept as a new block.",
 };

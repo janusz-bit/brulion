@@ -180,7 +180,7 @@ describe('a block that changes while it is typed into', () => {
       expect(all[at + 1]).toBe(`${TYPED_TEXT} — moje`);
     });
     expect(toastTexts()).toEqual([
-      'Ten blok zmienił się w pliku, kiedy w nim pisano. To, co wpisano, jest w bloku tuż pod nim.',
+      'Ten blok zmienił się w pliku, kiedy w nim pisano. To, co wpisano, jest w osobnym bloku pod nim.',
     ]);
   });
 
