@@ -449,13 +449,39 @@ fn special_folder_wasm_plugin_note_executes_live_on_memfs_shell() {
     .unwrap();
     assert!(!blocked.ok);
 
-    // Enable the plugin and execute `hello` live inside wasmi on MemFs!
+    // Enabling without approving must still refuse execution until the plugin hash is approved.
     let _ = shell
         .handle_rpc(
             "extensions.toggle",
             json!({ "id": "wasm:Plugins/Hello.md", "enabled": true }),
         )
         .unwrap();
+    let unapproved: brulion_app_shell::ExtensionsRunCommandResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "extensions.runCommand",
+                json!({ "extensionId": "wasm:Plugins/Hello.md", "commandId": "hello" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        !unapproved.ok,
+        "unapproved WASM plugin must not execute before explicit approval"
+    );
+
+    // Approve the current plugin version and execute `hello` live inside wasmi on MemFs!
+    let approved: brulion_app_shell::ExtensionApproveVersionResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "extensions.approveVersion",
+                json!({ "id": "wasm:Plugins/Hello.md", "expectedHash": "" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(approved.outcome, "ok");
+
     let ran: brulion_app_shell::ExtensionsRunCommandResult = serde_json::from_value(
         shell
             .handle_rpc(

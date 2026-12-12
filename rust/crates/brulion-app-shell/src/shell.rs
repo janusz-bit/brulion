@@ -76,7 +76,15 @@ use crate::planning::{
     build_tasks_time_summary, delete_task_query, list_saved_task_queries, next_upcoming_reminder,
     save_task_query, toggle_task_item, update_task_item,
 };
+use crate::ext_overlay::ExtensionRuntimeState;
+use crate::ext_registry::{
+    canonical_extension_id, extension_disabled_error, filter_layout_for_extensions,
+    is_extension_enabled_for_vault, required_extension_for_command, required_extension_for_rpc,
+    set_extension_enabled_state,
+};
+use crate::extensions_m9b::is_extension_approved;
 use crate::protocol::{
+    ExtensionAppOverlayDto, ExtensionsListResult,
     AgentApprovalDecisionKind, AgentMessage, AgentMessageRole, AgentMode, AgentPlanStepStatus,
     AgentThread, AgentThreadState, AgentsDeleteParams, AgentsDeleteResult, AgentsForkParams,
     AgentsListResult, AgentsRecordTurnParams, AgentsRenameParams, AgentsSendParams,
@@ -155,6 +163,7 @@ use crate::theme::{
     build_theme_response, compute_css_variables_full, normalize_dark_surface,
     normalize_light_surface, theme_changed_event,
 };
+use crate::tracking_fs::TrackingFs;
 use crate::unwritten::{UnwrittenNotes, on_disk};
 use crate::utf16::utf16_to_byte_offset;
 use crate::vault_ops::{
@@ -277,6 +286,7 @@ struct OpenVault {
 /// (`brulion-wasm`). All file access goes through [`VaultFs`] and all wall-clock queries go
 /// through [`Clock`].
 pub struct AppShell {
+    fs_tracker: Arc<TrackingFs>,
     fs: Arc<dyn VaultFs>,
     clock: Arc<dyn Clock>,
     platform: PlatformKind,
@@ -297,6 +307,7 @@ pub struct AppShell {
     agent_threads: Vec<AgentThread>,
     linked_devices: Vec<LinkedDevice>,
     extension_enabled: HashMap<String, bool>,
+    ext_runtime: ExtensionRuntimeState,
     projects: Vec<CodeProjectSummary>,
     security: SecurityState,
     vim_session: VimSession,
@@ -308,6 +319,7 @@ pub struct AppShell {
     read_notification_ids: HashSet<String>,
     events: Vec<ShellEvent>,
     id_counter: u64,
+    state_revision: u64,
 }
 
 /// Where a ref that names a day and no place in it leads: today is the top of the journal, any
@@ -390,8 +402,12 @@ impl AppShell {
             config.spell_languages,
         );
 
+        let fs_tracker = Arc::new(TrackingFs::new(fs));
+        let tracked_fs: Arc<dyn VaultFs> = Arc::clone(&fs_tracker) as Arc<dyn VaultFs>;
+
         let mut shell = Self {
-            fs,
+            fs_tracker,
+            fs: tracked_fs,
             clock,
             platform: config.platform,
             time_zone: config.time_zone,
@@ -415,6 +431,7 @@ impl AppShell {
             agent_threads: Vec::new(),
             linked_devices: Vec::new(),
             extension_enabled: HashMap::new(),
+            ext_runtime: ExtensionRuntimeState::new(),
             projects: config.projects,
             security,
             vim_session: VimSession::new(),
@@ -426,6 +443,7 @@ impl AppShell {
             read_notification_ids: HashSet::new(),
             events: Vec::new(),
             id_counter: 1,
+            state_revision: 0,
         };
 
         shell.set_recent_vaults(config.recent_vaults);
@@ -714,9 +732,15 @@ impl AppShell {
     pub fn close_vault(&mut self) -> VaultCloseResult {
         if let Some(prev) = self.open.take() {
             let prev_path = prev.vault.root_path().to_string();
+            if !is_docs_vault_path(&self.docs_base_dir, &prev_path) {
+                self.previous_user_vault = None;
+            }
             self.sessions.clear();
             self.unwritten.clear();
             self.agent_threads.clear();
+            self.recent_command_ids.clear();
+            self.vim_session = VimSession::new();
+            self.ext_runtime.clear_vault_caches();
             self.runtime_notifications.clear();
             self.read_notification_ids.clear();
             let default_tab = default_journal_tab(self.settings.language);
@@ -735,6 +759,87 @@ impl AppShell {
         } else {
             VaultCloseResult { closed: false }
         }
+    }
+
+    /// Monotonic revision counter covering BOTH filesystem mutations (via [`TrackingFs`]) AND
+    /// in-memory shell settings/extension/spell overrides. Hosts (Browser WASM snapshot
+    /// persistence, etc.) use this to know reliably whether any state changed without maintaining
+    /// fragile RPC method allowlists.
+    pub fn persistence_revision(&self) -> u64 {
+        self.fs_tracker
+            .revision()
+            .saturating_add(self.state_revision)
+    }
+
+    /// Drain all absolute paths written, renamed, or deleted through this shell's [`VaultFs`]
+    /// since the previous call (used by native file watchers to ignore self-originated writes
+    /// structurally across every RPC method).
+    pub fn drain_written_paths(&self) -> Vec<String> {
+        self.fs_tracker.drain_written_paths()
+    }
+
+    /// Push or clear an external host extension overlay (for example declarative `brulion.app.*`
+    /// contributions collected by the desktop Luau VM thread) and emit reactive events.
+    pub fn set_host_extension_overlay(&mut self, overlay: Option<ExtensionAppOverlayDto>) {
+        let rev = self.ext_runtime.set_host_overlay(overlay);
+        self.emit(ShellEvent::ExtensionsChanged { revision: rev });
+        self.emit_theme_changed();
+    }
+
+    fn bump_state_revision(&mut self) {
+        self.state_revision = self.state_revision.wrapping_add(1);
+    }
+
+    fn current_extension_overlay(&mut self, dark: bool) -> ExtensionAppOverlayDto {
+        let fs = Arc::clone(&self.fs);
+        let root_owned = self.open.as_ref().map(|o| o.vault.root_path().to_string());
+        let lang = self.settings.language;
+        match self.open.as_mut() {
+            Some(open) => self.ext_runtime.collect_overlay(
+                fs.as_ref(),
+                root_owned.as_deref(),
+                Some(&mut open.vault),
+                Some(&open.index),
+                &self.extension_enabled,
+                lang,
+                dark,
+            ),
+            None => self.ext_runtime.collect_overlay(
+                fs.as_ref(),
+                None,
+                None,
+                None,
+                &self.extension_enabled,
+                lang,
+                dark,
+            ),
+        }
+    }
+
+    fn effective_theme_response(
+        &mut self,
+        query: Option<&ThemeGetCssVariablesParams>,
+    ) -> ThemeResponse {
+        let mut resp = build_theme_response(&self.settings, query, self.active_theme_layer.as_ref());
+        let overlay = self.current_extension_overlay(resp.dark);
+        for (k, v) in overlay.theme_vars {
+            resp.css_vars.insert(k, v);
+        }
+        resp
+    }
+
+    fn emit_theme_changed(&mut self) {
+        let mut event = theme_changed_event(&self.settings, self.active_theme_layer.as_ref());
+        let overlay = self.current_extension_overlay(self.settings.dark);
+        if let ShellEvent::ThemeChanged {
+            ref mut css_vars, ..
+        } = event
+        {
+            for (k, v) in overlay.theme_vars {
+                css_vars.insert(k, v);
+            }
+        }
+        self.emit(event);
     }
 
     /// Register a code project summary surfaced by `projects.list`.
@@ -842,11 +947,9 @@ impl AppShell {
         if self.active_theme_layer.is_none() {
             self.active_theme_path = None;
         }
-        self.emit(theme_changed_event(
-            &self.settings,
-            self.active_theme_layer.as_ref(),
-        ));
-        build_theme_response(&self.settings, None, self.active_theme_layer.as_ref())
+        self.bump_state_revision();
+        self.emit_theme_changed();
+        self.effective_theme_response(None)
     }
 
     /// Quick-captures `text` into today's journal (turning a future/today natural date into a
@@ -1260,6 +1363,12 @@ impl AppShell {
 
     /// Dispatch a JSON-RPC request given a pre-parsed `serde_json::Value` payload.
     pub fn handle_rpc(&mut self, method: &str, params: JsonValue) -> Result<JsonValue, RpcError> {
+        if let Some(ext_id) = required_extension_for_rpc(method) {
+            let vault_root = self.open.as_ref().map(|o| o.vault.root_path());
+            if !is_extension_enabled_for_vault(&self.extension_enabled, vault_root, ext_id, None) {
+                return Err(extension_disabled_error(ext_id, self.settings.language));
+            }
+        }
         match method {
             "app.bootstrap" => reply::<rpc_method::AppBootstrap>(method, self.bootstrap()),
             "theme.getCssVariables" => {
@@ -1267,11 +1376,7 @@ impl AppShell {
                     parse_optional_params::<rpc_method::ThemeGetCssVariables>(method, params)?;
                 reply::<rpc_method::ThemeGetCssVariables>(
                     method,
-                    build_theme_response(
-                        &self.settings,
-                        Some(&p),
-                        self.active_theme_layer.as_ref(),
-                    ),
+                    self.effective_theme_response(Some(&p)),
                 )
             }
             "theme.setAppearance" => {
@@ -1428,8 +1533,7 @@ impl AppShell {
             }
             "tasks.toggle" => {
                 let p: TasksToggleParams = parse_params::<rpc_method::TasksToggle>(method, params)?;
-                let today = self.clock.now_local().date();
-                let language = self.settings.language;
+                let ctx = self.planning_context();
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 let vault_path = open.vault.root_path().to_string();
                 let result = toggle_task_item(
@@ -1437,8 +1541,7 @@ impl AppShell {
                     &mut open.index,
                     &mut self.sessions,
                     &p,
-                    today,
-                    language,
+                    &ctx,
                 )?;
                 self.emit(ShellEvent::VaultChanged {
                     vault_path,
@@ -1548,6 +1651,7 @@ impl AppShell {
             "commands.list" => {
                 let p: CommandsListParams =
                     parse_optional_params::<rpc_method::CommandsList>(method, params)?;
+                let vault_root = self.open.as_ref().map(|o| o.vault.root_path());
                 reply::<rpc_method::CommandsList>(
                     method,
                     build_commands_list(
@@ -1555,6 +1659,9 @@ impl AppShell {
                         p.query.as_deref(),
                         &self.recent_command_ids,
                         self.is_in_docs_vault(),
+                        &self.extension_enabled,
+                        vault_root,
+                        self.platform,
                     ),
                 )
             }
@@ -1608,18 +1715,8 @@ impl AppShell {
                 reply::<rpc_method::SettingsSet>(method, self.settings_set(p))
             }
             "extensions.list" => {
-                let index = self.open.as_ref().map(|o| &o.index);
-                let vault = self.open.as_ref().map(|o| &o.vault);
-                let customized = list_customized_builtins(self.fs.as_ref(), vault);
-                reply::<rpc_method::ExtensionsList>(
-                    method,
-                    build_extensions_list(
-                        index,
-                        &self.extension_enabled,
-                        &customized,
-                        self.settings.language,
-                    ),
-                )
+                let res = self.extensions_list_result();
+                reply::<rpc_method::ExtensionsList>(method, res)
             }
             "extensions.toggle" => {
                 let p: ExtensionsToggleParams =
@@ -1654,6 +1751,9 @@ impl AppShell {
                 if let Some(open) = self.open.as_mut() {
                     sync_vault_events(&mut open.vault, &mut open.index);
                 }
+                let rev = self.ext_runtime.bump_revision();
+                self.emit(ShellEvent::ExtensionsChanged { revision: rev });
+                self.emit_theme_changed();
                 reply::<rpc_method::ExtensionsSaveSource>(method, res)
             }
             "extensions.restoreBuiltIn" => {
@@ -1661,11 +1761,14 @@ impl AppShell {
                     parse_params::<rpc_method::ExtensionsRestoreBuiltIn>(method, params)?;
                 let fs = Arc::clone(&self.fs);
                 let lang = self.settings.language;
-                let vault = self.open.as_ref().map(|o| &o.vault);
-                reply::<rpc_method::ExtensionsRestoreBuiltIn>(
-                    method,
-                    restore_builtin_extension(fs.as_ref(), vault, &p.id, lang)?,
-                )
+                let res = {
+                    let vault = self.open.as_ref().map(|o| &o.vault);
+                    restore_builtin_extension(fs.as_ref(), vault, &p.id, lang)?
+                };
+                let rev = self.ext_runtime.bump_revision();
+                self.emit(ShellEvent::ExtensionsChanged { revision: rev });
+                self.emit_theme_changed();
+                reply::<rpc_method::ExtensionsRestoreBuiltIn>(method, res)
             }
             "macros.list" => {
                 let root = self.open.as_ref().map(|o| o.vault.root_path().to_owned());
@@ -1762,17 +1865,18 @@ impl AppShell {
                     .ok_or_else(RpcError::vault_not_open)?;
                 let index = self.open.as_ref().map(|o| &o.index);
                 let now_ms = self.clock.now_utc_ms();
-                reply::<rpc_method::ExtensionsApproveVersion>(
-                    method,
-                    crate::extensions_m9b::extensions_approve_version(
-                        self.fs.as_ref(),
-                        &root,
-                        index,
-                        &p,
-                        self.settings.language,
-                        now_ms,
-                    )?,
-                )
+                let res = crate::extensions_m9b::extensions_approve_version(
+                    self.fs.as_ref(),
+                    &root,
+                    index,
+                    &p,
+                    self.settings.language,
+                    now_ms,
+                )?;
+                let rev = self.ext_runtime.bump_revision();
+                self.emit(ShellEvent::ExtensionsChanged { revision: rev });
+                self.emit_theme_changed();
+                reply::<rpc_method::ExtensionsApproveVersion>(method, res)
             }
             "extensions.getSettings" => {
                 let p: crate::protocol::ExtensionSettingsParams =
@@ -1827,13 +1931,21 @@ impl AppShell {
             "extensions.contributions" => {
                 let p: crate::protocol::ExtensionContributionsParams =
                     parse_params::<rpc_method::ExtensionsContributions>(method, params)?;
+                let overlay = self.current_extension_overlay(self.settings.dark);
+                let vault_root = self.open.as_ref().map(|o| o.vault.root_path());
+                let rev = self
+                    .ext_runtime
+                    .revision()
+                    .saturating_add(self.ext_question_serial);
                 reply::<rpc_method::ExtensionsContributions>(
                     method,
                     crate::extensions_m9b::extensions_contributions(
                         &self.extension_enabled,
+                        vault_root,
+                        &overlay.contributions,
                         &p,
                         self.settings.language,
-                        self.ext_question_serial.saturating_add(1),
+                        rev,
                     ),
                 )
             }
@@ -1841,17 +1953,8 @@ impl AppShell {
                 let p: crate::protocol::ExtensionActivateContributionParams =
                     parse_params::<rpc_method::ExtensionsActivateContribution>(method, params)?;
                 self.ext_question_serial = self.ext_question_serial.saturating_add(1);
-                let index = self.open.as_ref().map(|o| &o.index);
-                reply::<rpc_method::ExtensionsActivateContribution>(
-                    method,
-                    crate::extensions_m9b::extensions_activate_contribution(
-                        &self.extension_enabled,
-                        index,
-                        &p,
-                        self.ext_question_serial,
-                        self.settings.language,
-                    ),
-                )
+                let res = self.extensions_activate_contribution_impl(&p)?;
+                reply::<rpc_method::ExtensionsActivateContribution>(method, res)
             }
             "extensions.answerQuestion" => {
                 let p: crate::protocol::ExtensionAnswerQuestionParams =
@@ -1865,19 +1968,8 @@ impl AppShell {
                 let p: crate::protocol::ExtensionSandboxRenderViewParams =
                     parse_params::<rpc_method::ExtensionsSandboxRenderView>(method, params)?;
                 self.ext_question_serial = self.ext_question_serial.saturating_add(1);
-                let index = self.open.as_ref().map(|o| &o.index);
-                let date = self.clock.now_local().date();
-                reply::<rpc_method::ExtensionsSandboxRenderView>(
-                    method,
-                    crate::extensions_m9b::extensions_sandbox_render_view(
-                        &self.extension_enabled,
-                        index,
-                        &p,
-                        self.settings.language,
-                        date,
-                        self.ext_question_serial,
-                    ),
-                )
+                let res = self.extensions_render_view_impl(&p);
+                reply::<rpc_method::ExtensionsSandboxRenderView>(method, res)
             }
             "extensions.sandboxEvalConsole" => {
                 let p: crate::protocol::ExtensionSandboxEvalConsoleParams =
@@ -2982,15 +3074,16 @@ impl AppShell {
             "spell.addWord" => {
                 let p: SpellWordParams = parse_params::<rpc_method::SpellAddWord>(method, params)?;
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                reply::<rpc_method::SpellAddWord>(
-                    method,
-                    self.spell.add_word(&mut open.vault, &p.word)?,
-                )
+                let res = self.spell.add_word(&mut open.vault, &p.word)?;
+                self.bump_state_revision();
+                reply::<rpc_method::SpellAddWord>(method, res)
             }
             "spell.ignoreWord" => {
                 let p: SpellWordParams =
                     parse_params::<rpc_method::SpellIgnoreWord>(method, params)?;
-                reply::<rpc_method::SpellIgnoreWord>(method, self.spell.ignore_word(&p.word)?)
+                let res = self.spell.ignore_word(&p.word)?;
+                self.bump_state_revision();
+                reply::<rpc_method::SpellIgnoreWord>(method, res)
             }
             "spell.getConfig" => {
                 reply::<rpc_method::SpellGetConfig>(method, self.spell.config_snapshot())
@@ -2999,7 +3092,9 @@ impl AppShell {
                 let p: SpellSetConfigParams =
                     parse_optional_params::<rpc_method::SpellSetConfig>(method, params)?;
                 let vault = self.open.as_mut().map(|o| &mut o.vault);
-                reply::<rpc_method::SpellSetConfig>(method, self.spell.set_config(&p, vault)?)
+                let res = self.spell.set_config(&p, vault)?;
+                self.bump_state_revision();
+                reply::<rpc_method::SpellSetConfig>(method, res)
             }
             "writing.presets" => reply::<rpc_method::WritingPresets>(
                 method,
@@ -3185,15 +3280,35 @@ impl AppShell {
             }
             "tags.rename" => {
                 let p: TagsRenameParams = parse_params::<rpc_method::TagsRename>(method, params)?;
-                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                let (updated_pages, replacements) = crate::editor_views_m6b::rename_vault_tag(
-                    &mut open.vault,
-                    &mut open.index,
-                    &p.old_tag,
-                    &p.new_tag,
-                )?;
-                open.index.flush_search();
-                let tags = build_tags_list(&open.index).tags;
+                let (updated_pages, replacements, tags, vault_path) = {
+                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    let (updated_pages, replacements) = crate::editor_views_m6b::rename_vault_tag(
+                        &mut open.vault,
+                        &mut open.index,
+                        &p.old_tag,
+                        &p.new_tag,
+                    )?;
+                    sync_vault_events(&mut open.vault, &mut open.index);
+                    open.index.flush_search();
+                    for (path, session) in &mut self.sessions {
+                        if let Some(fresh) = open.vault.read_text(path) {
+                            session.sync_from_source(&fresh);
+                        }
+                    }
+                    let tags = build_tags_list(&open.index).tags;
+                    (
+                        updated_pages,
+                        replacements,
+                        tags,
+                        open.vault.root_path().to_string(),
+                    )
+                };
+                if updated_pages > 0 {
+                    self.emit(ShellEvent::VaultChanged {
+                        vault_path,
+                        reason: VaultChangeReason::Pages,
+                    });
+                }
                 reply::<rpc_method::TagsRename>(
                     method,
                     TagsRenameResult {
@@ -3269,18 +3384,42 @@ impl AppShell {
             "layout.get" => {
                 let fs = Arc::clone(&self.fs);
                 let vault = self.open.as_ref().map(|o| &o.vault);
-                reply::<rpc_method::LayoutGet>(method, get_ui_layout(fs.as_ref(), vault))
+                let vault_root = vault.map(|v| v.root_path());
+                let mut layout = get_ui_layout(fs.as_ref(), vault);
+                filter_layout_for_extensions(
+                    &mut layout,
+                    &self.extension_enabled,
+                    vault_root,
+                    self.platform,
+                );
+                reply::<rpc_method::LayoutGet>(method, layout)
             }
             "layout.set" => {
                 let p: UiLayoutPatch = parse_params::<rpc_method::LayoutSet>(method, params)?;
                 let fs = Arc::clone(&self.fs);
                 let vault = self.open.as_ref().map(|o| &o.vault);
-                reply::<rpc_method::LayoutSet>(method, set_ui_layout(fs.as_ref(), vault, &p)?)
+                let vault_root = vault.map(|v| v.root_path());
+                let mut layout = set_ui_layout(fs.as_ref(), vault, &p)?;
+                filter_layout_for_extensions(
+                    &mut layout,
+                    &self.extension_enabled,
+                    vault_root,
+                    self.platform,
+                );
+                reply::<rpc_method::LayoutSet>(method, layout)
             }
             "layout.reset" => {
                 let fs = Arc::clone(&self.fs);
                 let vault = self.open.as_ref().map(|o| &o.vault);
-                reply::<rpc_method::LayoutReset>(method, reset_ui_layout(fs.as_ref(), vault)?)
+                let vault_root = vault.map(|v| v.root_path());
+                let mut layout = reset_ui_layout(fs.as_ref(), vault)?;
+                filter_layout_for_extensions(
+                    &mut layout,
+                    &self.extension_enabled,
+                    vault_root,
+                    self.platform,
+                );
+                reply::<rpc_method::LayoutReset>(method, layout)
             }
             "media.modelsStatus" => {
                 let fs = Arc::clone(&self.fs);
@@ -3425,6 +3564,9 @@ impl AppShell {
         if !same_vault_refresh {
             self.sessions.clear();
             self.unwritten.clear();
+            self.recent_command_ids.clear();
+            self.vim_session = VimSession::new();
+            self.ext_runtime.clear_vault_caches();
             self.active_theme_path = None;
             self.active_theme_layer = None;
             self.runtime_notifications.clear();
@@ -3455,32 +3597,39 @@ impl AppShell {
             self.agent_threads = self.load_persisted_agent_threads(&root_path);
         }
         self.refresh_conflict_count();
+        let ext_rev = self.ext_runtime.bump_revision();
         self.emit(ShellEvent::VaultChanged {
             vault_path: root_path,
             reason,
         });
+        self.emit(ShellEvent::ExtensionsChanged { revision: ext_rev });
 
         Ok(self.vault_status())
     }
 
-    fn bootstrap(&self) -> BootstrapResult {
+    fn bootstrap(&mut self) -> BootstrapResult {
         let (vault_path, vault_name) = match &self.open {
             Some(open) => (open.vault.root_path().to_string(), open.name.clone()),
             None => (String::new(), String::new()),
         };
         let in_docs = self.is_in_docs_vault();
+        let mut theme_css_vars = compute_css_variables_full(
+            self.settings.dark,
+            self.settings.new_look,
+            &self.settings.light_surface,
+            &self.settings.dark_surface,
+            self.settings.accent,
+            &self.settings.custom_accent,
+            self.active_theme_layer.as_ref(),
+        );
+        let overlay = self.current_extension_overlay(self.settings.dark);
+        for (k, v) in overlay.theme_vars {
+            theme_css_vars.insert(k, v);
+        }
         BootstrapResult {
             platform: self.platform,
             language: self.settings.language,
-            theme_css_vars: compute_css_variables_full(
-                self.settings.dark,
-                self.settings.new_look,
-                &self.settings.light_surface,
-                &self.settings.dark_surface,
-                self.settings.accent,
-                &self.settings.custom_accent,
-                self.active_theme_layer.as_ref(),
-            ),
+            theme_css_vars,
             dark: self.settings.dark,
             new_look: self.settings.new_look,
             accent: self.settings.accent,
@@ -3613,11 +3762,9 @@ impl AppShell {
         if let Some(font) = params.mono_font.as_deref() {
             self.settings.mono_font = sanitize_font_name(font);
         }
-        self.emit(theme_changed_event(
-            &self.settings,
-            self.active_theme_layer.as_ref(),
-        ));
-        build_theme_response(&self.settings, None, self.active_theme_layer.as_ref())
+        self.bump_state_revision();
+        self.emit_theme_changed();
+        self.effective_theme_response(None)
     }
 
     fn reset_look(&mut self) -> crate::protocol::ThemeResponse {
@@ -3638,8 +3785,9 @@ impl AppShell {
         self.settings.mono_font = defaults.mono_font;
         self.active_theme_path = None;
         self.active_theme_layer = None;
-        self.emit(theme_changed_event(&self.settings, None));
-        build_theme_response(&self.settings, None, None)
+        self.bump_state_revision();
+        self.emit_theme_changed();
+        self.effective_theme_response(None)
     }
 
     fn themes_apply(&mut self, params: &ThemesApplyParams) -> Result<ThemesApplyResult, RpcError> {
@@ -3663,7 +3811,7 @@ impl AppShell {
             0
         };
 
-        let css_variables = compute_css_variables_full(
+        let mut css_variables = compute_css_variables_full(
             self.settings.dark,
             self.settings.new_look,
             &self.settings.light_surface,
@@ -3672,10 +3820,12 @@ impl AppShell {
             &self.settings.custom_accent,
             self.active_theme_layer.as_ref(),
         );
-        self.emit(theme_changed_event(
-            &self.settings,
-            self.active_theme_layer.as_ref(),
-        ));
+        let overlay = self.current_extension_overlay(self.settings.dark);
+        for (k, v) in overlay.theme_vars {
+            css_variables.insert(k, v);
+        }
+        self.bump_state_revision();
+        self.emit_theme_changed();
 
         Ok(ThemesApplyResult {
             active_theme_path: self.active_theme_path.clone(),
@@ -4344,10 +4494,21 @@ impl AppShell {
         self.security.lock_page(&norm);
         let vault_path = open.vault.root_path().to_string();
 
+        let active_removed_pos = self.tabs.iter().position(|tab| {
+            tab.id == self.active_tab_id
+                && tab.target.destination == DestinationKind::Page
+                && tab.target.page_id.as_deref() == Some(norm.as_str())
+        });
         self.tabs.retain(|tab| {
             !(tab.target.destination == DestinationKind::Page
                 && tab.target.page_id.as_deref() == Some(norm.as_str()))
         });
+        if let Some(pos) = active_removed_pos
+            && !self.tabs.is_empty()
+        {
+            let next_idx = pos.saturating_sub(1).min(self.tabs.len() - 1);
+            self.active_tab_id = self.tabs[next_idx].id.clone();
+        }
         self.ensure_valid_tabs();
         self.emit(ShellEvent::VaultChanged {
             vault_path,
@@ -4870,6 +5031,12 @@ impl AppShell {
 
     fn run_command(&mut self, params: &CommandsRunParams) -> Result<CommandRunResult, RpcError> {
         let id = params.command_id.trim();
+        if let Some(ext_id) = required_extension_for_command(id, self.platform) {
+            let vault_root = self.open.as_ref().map(|o| o.vault.root_path());
+            if !is_extension_enabled_for_vault(&self.extension_enabled, vault_root, ext_id, None) {
+                return Err(extension_disabled_error(ext_id, self.settings.language));
+            }
+        }
         self.recent_command_ids.retain(|existing| existing != id);
         self.recent_command_ids.insert(0, id.to_string());
         self.recent_command_ids.truncate(8);
@@ -5170,12 +5337,13 @@ impl AppShell {
             if self.tabs[pos].pinned.unwrap_or(false) {
                 return self.tabs_state();
             }
+            let was_active = self.active_tab_id == tab_id;
             self.tabs.remove(pos);
-            self.ensure_valid_tabs();
-            if self.active_tab_id == tab_id {
+            if was_active && !self.tabs.is_empty() {
                 let next_idx = pos.saturating_sub(1).min(self.tabs.len() - 1);
                 self.active_tab_id = self.tabs[next_idx].id.clone();
             }
+            self.ensure_valid_tabs();
         }
         self.tabs_state()
     }
@@ -6143,12 +6311,10 @@ impl AppShell {
             || self.settings.reading_font != prev_reading_font
             || self.settings.mono_font != prev_mono_font
         {
-            self.emit(theme_changed_event(
-                &self.settings,
-                self.active_theme_layer.as_ref(),
-            ));
+            self.emit_theme_changed();
         }
 
+        self.bump_state_revision();
         self.emit(ShellEvent::SettingsChanged {
             settings: Box::new(self.settings.clone()),
         });
@@ -6156,28 +6322,67 @@ impl AppShell {
         self.settings.clone()
     }
 
+    fn extensions_list_result(&mut self) -> ExtensionsListResult {
+        let fs = Arc::clone(&self.fs);
+        let customized = {
+            let vault = self.open.as_ref().map(|o| &o.vault);
+            list_customized_builtins(fs.as_ref(), vault)
+        };
+        let lang = self.settings.language;
+        let dark = self.settings.dark;
+        match self.open.as_mut() {
+            Some(open) => {
+                let root = open.vault.root_path().to_string();
+                build_extensions_list(
+                    fs.as_ref(),
+                    Some(&root),
+                    Some(&mut open.vault),
+                    Some(&open.index),
+                    &self.extension_enabled,
+                    &customized,
+                    &mut self.ext_runtime,
+                    lang,
+                    dark,
+                )
+            }
+            None => build_extensions_list(
+                fs.as_ref(),
+                None,
+                None,
+                None,
+                &self.extension_enabled,
+                &customized,
+                &mut self.ext_runtime,
+                lang,
+                dark,
+            ),
+        }
+    }
+
     fn extensions_toggle(
         &mut self,
         params: &ExtensionsToggleParams,
     ) -> Result<ExtensionsToggleResult, RpcError> {
-        let index = self.open.as_ref().map(|o| &o.index);
-        let vault = self.open.as_ref().map(|o| &o.vault);
-        let customized = list_customized_builtins(self.fs.as_ref(), vault);
-        let list = build_extensions_list(
-            index,
-            &self.extension_enabled,
-            &customized,
-            self.settings.language,
-        );
+        let list = self.extensions_list_result();
+        let wanted = canonical_extension_id(&params.id);
         let mut found = list
             .extensions
             .into_iter()
-            .find(|ext| ext.id == params.id)
+            .find(|ext| ext.id == params.id || ext.id == wanted)
             .ok_or_else(|| RpcError::not_found(format!("Extension not found: {}", params.id)))?;
 
-        self.extension_enabled
-            .insert(found.id.clone(), params.enabled);
+        let vault_root = self.open.as_ref().map(|o| o.vault.root_path().to_string());
+        set_extension_enabled_state(
+            &mut self.extension_enabled,
+            vault_root.as_deref(),
+            &found.id,
+            params.enabled,
+        );
         found.enabled = params.enabled;
+        self.bump_state_revision();
+        let rev = self.ext_runtime.bump_revision();
+        self.emit(ShellEvent::ExtensionsChanged { revision: rev });
+        self.emit_theme_changed();
 
         let toast_id = self.next_id("toast");
         let message = match (params.enabled, self.settings.language) {
@@ -6199,23 +6404,142 @@ impl AppShell {
         Ok(ExtensionsToggleResult { extension: found })
     }
 
+    fn extensions_activate_contribution_impl(
+        &mut self,
+        params: &crate::protocol::ExtensionActivateContributionParams,
+    ) -> Result<crate::protocol::ExtensionActivateContributionResult, RpcError> {
+        let overlay = self.current_extension_overlay(self.settings.dark);
+        if let Some(contrib) = overlay
+            .contributions
+            .iter()
+            .find(|c| c.extension == params.extension && c.id == params.id)
+            .cloned()
+        {
+            match contrib.action_kind.as_deref() {
+                Some("command") => {
+                    let cmd_id = contrib.target.as_deref().unwrap_or(&contrib.id);
+                    let run = self.extensions_run_command(&ExtensionsRunCommandParams {
+                        extension_id: contrib.extension.clone(),
+                        command_id: cmd_id.to_string(),
+                    })?;
+                    return Ok(crate::protocol::ExtensionActivateContributionResult {
+                        ok: run.ok,
+                        message: run.message,
+                        open_destination: None,
+                        open_page_id: None,
+                        insert_text: None,
+                        question: None,
+                    });
+                }
+                Some("view") => {
+                    let view_id = contrib.target.as_deref().unwrap_or("main");
+                    return Ok(crate::protocol::ExtensionActivateContributionResult {
+                        ok: true,
+                        message: contrib.label,
+                        open_destination: Some(format!("extension:{}:{}", contrib.extension, view_id)),
+                        open_page_id: None,
+                        insert_text: None,
+                        question: None,
+                    });
+                }
+                Some("page") => {
+                    return Ok(crate::protocol::ExtensionActivateContributionResult {
+                        ok: true,
+                        message: contrib.label,
+                        open_destination: None,
+                        open_page_id: contrib.target,
+                        insert_text: None,
+                        question: None,
+                    });
+                }
+                Some("insert") => {
+                    return Ok(crate::protocol::ExtensionActivateContributionResult {
+                        ok: true,
+                        message: contrib.label,
+                        open_destination: None,
+                        open_page_id: None,
+                        insert_text: contrib.target,
+                        question: None,
+                    });
+                }
+                _ => {}
+            }
+        }
+        let vault_root = self.open.as_ref().map(|o| o.vault.root_path());
+        let index = self.open.as_ref().map(|o| &o.index);
+        Ok(crate::extensions_m9b::extensions_activate_contribution(
+            &self.extension_enabled,
+            vault_root,
+            index,
+            params,
+            self.ext_question_serial,
+            self.settings.language,
+        ))
+    }
+
+    fn extensions_render_view_impl(
+        &mut self,
+        params: &crate::protocol::ExtensionSandboxRenderViewParams,
+    ) -> crate::protocol::ExtensionSandboxRenderViewResult {
+        // Run real compiled WASM plugins (`wasm:<rel_path>`) in `wasmi` identically on Desktop,
+        // Android, and Browser WASM!
+        if params.extension_id.trim().starts_with("wasm:") {
+            let fs = Arc::clone(&self.fs);
+            let clock = Arc::clone(&self.clock);
+            let time_zone = self.time_zone.clone();
+            let lang = self.settings.language;
+            let rendered = if let Some(open) = self.open.as_mut() {
+                let root = open.vault.root_path().to_string();
+                self.ext_runtime
+                    .render_wasm_view(
+                        fs,
+                        clock,
+                        time_zone,
+                        &root,
+                        &mut open.vault,
+                        &mut open.index,
+                        &self.extension_enabled,
+                        params,
+                        lang,
+                    )
+                    .map(|(res, mutated)| (res, mutated, root))
+            } else {
+                None
+            };
+            if let Some((res, mutated, vault_path)) = rendered {
+                if mutated {
+                    self.emit(ShellEvent::VaultChanged {
+                        vault_path,
+                        reason: VaultChangeReason::Pages,
+                    });
+                }
+                return res;
+            }
+        }
+        let vault_root = self.open.as_ref().map(|o| o.vault.root_path());
+        let index = self.open.as_ref().map(|o| &o.index);
+        let date = self.clock.now_local().date();
+        crate::extensions_m9b::extensions_sandbox_render_view(
+            &self.extension_enabled,
+            vault_root,
+            index,
+            params,
+            self.settings.language,
+            date,
+            self.ext_question_serial,
+        )
+    }
+
     fn extensions_run_command(
         &mut self,
         params: &ExtensionsRunCommandParams,
     ) -> Result<ExtensionsRunCommandResult, RpcError> {
-        let index = self.open.as_ref().map(|o| &o.index);
-        let vault = self.open.as_ref().map(|o| &o.vault);
-        let customized = list_customized_builtins(self.fs.as_ref(), vault);
-        let list = build_extensions_list(
-            index,
-            &self.extension_enabled,
-            &customized,
-            self.settings.language,
-        );
+        let list = self.extensions_list_result();
+        let wanted = canonical_extension_id(&params.extension_id);
         let ext = list
             .extensions
             .into_iter()
-            .find(|e| e.id == params.extension_id)
+            .find(|e| e.id == params.extension_id || e.id == wanted)
             .ok_or_else(|| {
                 RpcError::not_found(format!("Extension not found: {}", params.extension_id))
             })?;
@@ -6229,7 +6553,7 @@ impl AppShell {
             return Ok(ExtensionsRunCommandResult { ok: false, message });
         }
 
-        if let Some(rel_path) = params.extension_id.strip_prefix("wasm:") {
+        if let Some(rel_path) = ext.id.strip_prefix("wasm:") {
             return self.run_wasm_page_command(rel_path, &ext.name, &params.command_id);
         }
 
@@ -6278,20 +6602,37 @@ impl AppShell {
         let clock = Arc::clone(&self.clock);
         let time_zone = self.time_zone.clone();
 
-        let (vault_root, page_info, wasm_bytes) = {
+        let (vault_root, page_info, wasm_bytes, hash) = {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            let root = open.vault.root_path().to_string();
+            if !is_extension_approved(fs.as_ref(), &root, rel_path, Some(&open.index)) {
+                let message = match self.settings.language {
+                    UiLanguage::Pl => {
+                        format!("Wtyczka „{ext_name}” wymaga zatwierdzenia przed uruchomieniem.")
+                    }
+                    UiLanguage::De => {
+                        format!("Plugin „{ext_name}“ muss vor der Ausführung genehmigt werden.")
+                    }
+                    UiLanguage::En => {
+                        format!("Plugin \"{ext_name}\" requires approval before running.")
+                    }
+                };
+                return Ok(ExtensionsRunCommandResult { ok: false, message });
+            }
             let note = open.index.note(rel_path).ok_or_else(|| {
                 RpcError::not_found(format!("WASM plugin note not found: {rel_path}"))
             })?;
             let content_arc = open.index.content(rel_path);
             let content = content_arc.as_deref().unwrap_or("");
             let wp = read_wasm_plugin_page(rel_path, note, content);
-            let bytes = match &wp.payload {
-                WasmPayloadSource::Embedded { bytes, .. } => bytes.clone(),
+            let (bytes, hash) = match &wp.payload {
+                WasmPayloadSource::Embedded { bytes, .. } => (bytes.clone(), wp.hash.clone()),
                 WasmPayloadSource::CompanionFile(companion) => {
-                    open.vault.read_binary(companion).ok_or_else(|| {
+                    let b = open.vault.read_binary(companion).ok_or_else(|| {
                         RpcError::not_found(format!("Companion .wasm file not found: {companion}"))
-                    })?
+                    })?;
+                    let h = brulion_wasm_plugins::wasm_plugin_hash(&b, &wp.permissions);
+                    (b, h)
                 }
                 WasmPayloadSource::Missing => {
                     return Ok(ExtensionsRunCommandResult {
@@ -6304,7 +6645,20 @@ impl AppShell {
                     });
                 }
             };
-            (open.vault.root_path().to_string(), wp, bytes)
+            (root, wp, bytes, hash)
+        };
+
+        let compiled = match self
+            .ext_runtime
+            .compile_or_cached(&page_info.id, &hash, &wasm_bytes)
+        {
+            Ok(m) => m,
+            Err(err) => {
+                return Ok(ExtensionsRunCommandResult {
+                    ok: false,
+                    message: err,
+                });
+            }
         };
 
         let state_dir = vault_device_state_dir(&vault_root);
@@ -6337,13 +6691,17 @@ impl AppShell {
 
         let engine = WasmEngine::new();
         engine
-            .start(host.clone(), WasmLimits::default())
+            .start_with_engine(
+                self.ext_runtime.wasmi_engine().clone(),
+                host.clone(),
+                WasmLimits::default(),
+            )
             .map_err(|e| RpcError::internal(format!("WASM engine failed: {e}")))?;
 
         let mut plugin =
-            WasmPlugin::new(&page_info.id, wasm_bytes).permissions(page_info.permissions.clone());
+            WasmPlugin::new(&page_info.id, Vec::new()).permissions(page_info.permissions.clone());
         plugin.name = page_info.title.clone();
-        let loaded = engine.load(&plugin);
+        let loaded = engine.load_compiled(&plugin, compiled);
         if !loaded.ok() {
             return Ok(ExtensionsRunCommandResult {
                 ok: false,
@@ -7728,6 +8086,7 @@ impl AppShell {
             },
         );
         self.recent_vaults.truncate(10);
+        self.bump_state_revision();
     }
 
     fn retarget_tabs(&mut self, old_path: &str, new_path: &str, new_title: &str) {
@@ -7991,6 +8350,9 @@ fn destination_label(dest: DestinationKind, language: UiLanguage) -> String {
         (DestinationKind::WebViewer, UiLanguage::Pl) => "Przeglądarka WWW",
         (DestinationKind::WebViewer, UiLanguage::En) => "Web Viewer",
         (DestinationKind::WebViewer, UiLanguage::De) => "Web-Viewer",
+        (DestinationKind::Extension, UiLanguage::Pl) => "Rozszerzenie",
+        (DestinationKind::Extension, UiLanguage::En) => "Extension",
+        (DestinationKind::Extension, UiLanguage::De) => "Erweiterung",
     }
     .to_string()
 }
@@ -8006,4 +8368,6 @@ fn same_target(a: &NavigateTarget, b: &NavigateTarget) -> bool {
         && a.base_id == b.base_id
         && a.file_path == b.file_path
         && a.url == b.url
+        && a.extension_id == b.extension_id
+        && a.view_id == b.view_id
 }

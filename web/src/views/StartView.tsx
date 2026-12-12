@@ -34,6 +34,7 @@ import {
   type RecentVault,
 } from '@/rpc';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
+import { useOverlay } from '@/shell/overlayStack';
 import { useAppStore } from '@/store/appStore';
 import { GitHubOpenDialog } from './GitHubOpenDialog';
 
@@ -134,18 +135,10 @@ export function StartView() {
     handleClose();
   });
 
-  useEffect(() => {
-    if (!startScreenOpen || githubOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && canDismiss) {
-        event.preventDefault();
-        event.stopPropagation();
-        handleClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [startScreenOpen, githubOpen, canDismiss, handleClose]);
+  useOverlay(startScreenOpen && !githubOpen, {
+    blocking: true,
+    onEscape: canDismiss ? handleClose : undefined,
+  });
 
   if (!startScreenOpen) {
     return null;

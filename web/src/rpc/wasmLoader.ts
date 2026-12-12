@@ -54,6 +54,11 @@ export interface InitWebRuntimeOptions {
   initWasm?: WasmInitHook;
   /** Optional handler invoked if the WASM init hook fails before falling back to mock mode. */
   onWasmInitError?: (error: unknown) => void;
+  /**
+   * When `true` (production browser WASM deployments), refuse to silently fall back to the
+   * unsaved in-memory mock backend if WASM fails to initialize.
+   */
+  requireWasm?: boolean;
 }
 
 export interface WebRuntime {
@@ -155,6 +160,7 @@ export async function initWebRuntime(options?: InitWebRuntimeOptions): Promise<W
   }
 
   let bridge = getGlobalWasmBridge();
+  let wasmInitErr: unknown = null;
   if (!bridge) {
     const initHook = options?.initWasm ?? getGlobalWasmInitHook();
     if (initHook) {
@@ -165,6 +171,7 @@ export async function initWebRuntime(options?: InitWebRuntimeOptions): Promise<W
           setGlobalWasmBridge(bridge);
         }
       } catch (err) {
+        wasmInitErr = err;
         if (options?.onWasmInitError) {
           options.onWasmInitError(err);
         } else {
@@ -196,6 +203,16 @@ export async function initWebRuntime(options?: InitWebRuntimeOptions): Promise<W
 
   if (typeof __BRULION_TAURI_BUILD__ !== 'undefined' && __BRULION_TAURI_BUILD__) {
     throw new Error('Brulion Tauri runtime is unavailable');
+  }
+
+  if (options?.requireWasm) {
+    const detail =
+      wasmInitErr instanceof Error
+        ? wasmInitErr.message
+        : wasmInitErr
+          ? String(wasmInitErr)
+          : 'WebAssembly runtime failed to load';
+    throw new Error(`Brulion WebAssembly runtime unavailable: ${detail}`);
   }
 
   const { createMockTransport } = await import('./transports/mock');

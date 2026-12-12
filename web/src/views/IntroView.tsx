@@ -39,6 +39,7 @@ import {
   type UiLanguage,
 } from '@/rpc';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
+import { useOverlay } from '@/shell/overlayStack';
 import { useAppStore } from '@/store/appStore';
 
 type IntroStepId = 'language' | 'look' | 'permissions' | 'notes';
@@ -361,15 +362,14 @@ export function IntroView() {
     }
   });
 
+  useOverlay(introOpen, {
+    blocking: true,
+    onEscape: introRerun ? handleClose : undefined,
+  });
+
   useEffect(() => {
     if (!introOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && introRerun) {
-        event.preventDefault();
-        event.stopPropagation();
-        handleClose();
-        return;
-      }
       if (event.altKey && event.key === 'ArrowLeft') {
         event.preventDefault();
         goBack();
@@ -383,7 +383,7 @@ export function IntroView() {
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [introOpen, introRerun, handleClose, goBack, goNext]);
+  }, [introOpen, goBack, goNext]);
 
   if (!introOpen) {
     return null;

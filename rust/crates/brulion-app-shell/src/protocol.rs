@@ -237,6 +237,7 @@ pub enum DestinationKind {
     Agents,
     Projects,
     Extensions,
+    Extension,
     Settings,
     Page,
     Pdf,
@@ -269,6 +270,10 @@ pub struct NavigateTarget {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extension_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin_title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin_target: Option<Box<NavigateTarget>>,
@@ -288,6 +293,8 @@ impl NavigateTarget {
             base_id: None,
             file_path: None,
             url: None,
+            extension_id: None,
+            view_id: None,
             origin_title: None,
             origin_target: None,
         }
@@ -306,6 +313,8 @@ impl NavigateTarget {
             base_id: None,
             file_path: None,
             url: None,
+            extension_id: None,
+            view_id: None,
             origin_title: None,
             origin_target: None,
         }
@@ -1761,6 +1770,12 @@ pub struct CalendarItem {
     pub page_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub done: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_reminder: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_alarm: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2909,6 +2924,16 @@ pub struct ExtensionCommandRef {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
+pub struct ExtensionViewRef {
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
 pub struct ExtensionSummary {
     pub id: String,
     pub name: String,
@@ -2919,6 +2944,73 @@ pub struct ExtensionSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub customized: Option<bool>,
     pub commands: Vec<ExtensionCommandRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub views: Option<Vec<ExtensionViewRef>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionInputRuleDto {
+    pub extension: String,
+    pub r#match: String,
+    pub replace: String,
+    #[serde(default)]
+    pub word: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionTagStyleDto {
+    pub extension: String,
+    pub tag: String,
+    pub tint: String,
+    #[serde(default)]
+    pub fill: bool,
+    #[serde(default)]
+    pub bar: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionViewReplacementDto {
+    pub extension: String,
+    pub extension_title: String,
+    pub builtin: String,
+    pub view: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionDestinationDto {
+    pub extension: String,
+    pub extension_title: String,
+    pub view_id: String,
+    pub label: String,
+    #[serde(default)]
+    pub icon: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionAppOverlayDto {
+    pub revision: u64,
+    #[serde(default)]
+    pub contributions: Vec<ExtensionContributionDto>,
+    #[serde(default)]
+    pub theme_vars: BTreeMap<String, String>,
+    #[serde(default)]
+    pub input_rules: Vec<ExtensionInputRuleDto>,
+    #[serde(default)]
+    pub tag_styles: Vec<ExtensionTagStyleDto>,
+    #[serde(default)]
+    pub view_replacements: Vec<ExtensionViewReplacementDto>,
+    #[serde(default)]
+    pub destinations: Vec<ExtensionDestinationDto>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2926,6 +3018,8 @@ pub struct ExtensionSummary {
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionsListResult {
     pub extensions: Vec<ExtensionSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay: Option<ExtensionAppOverlayDto>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -6212,6 +6306,8 @@ pub enum ShellEvent {
     },
     #[serde(rename = "settings.changed", rename_all = "camelCase")]
     SettingsChanged { settings: Box<AppSettingsSnapshot> },
+    #[serde(rename = "extensions.changed", rename_all = "camelCase")]
+    ExtensionsChanged { revision: u64 },
     #[serde(rename = "sync.status", rename_all = "camelCase")]
     SyncStatus { status: SyncStatus },
     #[serde(rename = "reminder.upcoming", rename_all = "camelCase")]
@@ -7021,13 +7117,21 @@ pub struct ExtensionContributionDto {
     pub extension: String,
     pub extension_title: String,
     pub id: String,
-    /// `"sidebar" | "pageMenu" | "blockMenu" | "editor" | "mobileBar"`
+    /// Documented slots from `docs/EXTENSIONS.md`: `"sidebar" | "toolbar" | "statusbar" | "pageMenu" | "blockMenu" | "slash" | "tabMenu" | "folderMenu" | "bottomNav" | "keyboardToolbar" | "share"` (plus legacy `"mobileBar"` alias).
     pub slot: String,
     pub label: String,
     #[serde(default)]
     pub icon: String,
     #[serde(default)]
     pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<i32>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

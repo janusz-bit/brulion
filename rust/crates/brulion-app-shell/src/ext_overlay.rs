@@ -1,0 +1,1237 @@
+//! Cross-platform, `Send + Sync`-safe WebAssembly extension runtime cache, declarative
+//! `brulion.app.*` overlay aggregator, and shared `viewtree -> ExtNodeDto` serializer.
+//!
+//! Because `AppShell` must remain `Send + 'static` (`src-tauri` stores it behind a `Mutex`) while
+//! `WasmEngine` and `NotebookHost` hold `Rc<RefCell<_>>` (`!Send`), `AppShell` keeps only
+//! `Send + Sync` state here (`wasmi::Engine`, pre-compiled `wasmi::Module`s, cached manifest
+//! summaries, and optional host-pushed Luau overlays) and instantiates stack-local `WasmEngine`s
+//! on demand (< 1 ms from cached modules) identically on Desktop, Android, and Browser WASM.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use brulion_extensions::appapi::Contribution;
+use brulion_extensions::builtin::builtin_extension;
+use brulion_extensions::notebookhost::{NotebookHost, Options as HostOptions};
+use brulion_extensions::viewtree::{
+    self, CardPart, ChartKind, CheckState, Control, Line, LineContent, MenuItem, Target, TextSize,
+    check_state_name, day_state_name, tone_name,
+};
+use brulion_extensions::{Variant, VariantMap};
+use brulion_host::Clock;
+use brulion_index::VaultIndex;
+use brulion_notebook::build_index;
+use brulion_vault::{ChangeSource, Vault, VaultClock, VaultFs};
+use brulion_wasm_plugins::{
+    WasmEngine, WasmInspectSummary, WasmLimits, WasmPayloadSource, WasmPlugin, WasmiEngine,
+    WasmiModule, builtin_wasm_plugin, compile_module, inspect_wasm_compiled, is_wasm_plugin_page,
+    new_wasmi_engine, read_wasm_plugin_page, variant_to_json, wasm_plugin_hash,
+};
+use jiff::tz::TimeZone;
+use serde_json::{Value as JsonValue, json};
+
+use crate::ext_registry::{
+    builtin_extension_title, canonical_extension_id, is_extension_enabled_for_vault,
+};
+use crate::extensions_m9b::is_extension_approved;
+use crate::protocol::{
+    ExtensionAppOverlayDto, ExtensionCommandRef, ExtensionContributionDto,
+    ExtensionDestinationDto, ExtensionInputRuleDto, ExtensionSandboxRenderViewParams,
+    ExtensionSandboxRenderViewResult, ExtensionTagStyleDto, ExtensionViewRef,
+    ExtensionViewReplacementDto, UiLanguage,
+};
+use crate::theme::theme_layer_css_variables;
+use crate::vault_ops::sync_vault_events;
+
+/// Bridge `brulion_host::Clock` into `brulion_vault::VaultClock` for on-demand WASM host calls.
+struct OverlayVaultClock {
+    clock: Arc<dyn Clock>,
+    time_zone: TimeZone,
+}
+
+impl VaultClock for OverlayVaultClock {
+    fn now_ms(&self) -> i64 {
+        self.clock.now_utc_ms()
+    }
+
+    fn time_zone(&self) -> TimeZone {
+        self.time_zone.clone()
+    }
+}
+
+/// `Send + Sync` extension runtime cache owned directly by `AppShell`.
+pub struct ExtensionRuntimeState {
+    wasmi_engine: WasmiEngine,
+    module_cache: HashMap<(String, String), WasmiModule>,
+    inspect_cache: HashMap<(String, String, String), WasmInspectSummary>,
+    host_overlay: Option<ExtensionAppOverlayDto>,
+    revision: u64,
+}
+
+impl Default for ExtensionRuntimeState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ExtensionRuntimeState {
+    pub fn new() -> Self {
+        Self {
+            wasmi_engine: new_wasmi_engine(),
+            module_cache: HashMap::new(),
+            inspect_cache: HashMap::new(),
+            host_overlay: None,
+            revision: 1,
+        }
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn wasmi_engine(&self) -> &WasmiEngine {
+        &self.wasmi_engine
+    }
+
+    pub fn bump_revision(&mut self) -> u64 {
+        self.revision = self.revision.wrapping_add(1).max(1);
+        self.revision
+    }
+
+    pub fn clear_vault_caches(&mut self) {
+        self.inspect_cache.clear();
+        self.host_overlay = None;
+        self.bump_revision();
+    }
+
+    /// Merge/replace an external host overlay (e.g. Desktop Luau VM `brulion.app.*` declarations).
+    pub fn set_host_overlay(&mut self, overlay: Option<ExtensionAppOverlayDto>) -> u64 {
+        self.host_overlay = overlay;
+        self.bump_revision()
+    }
+
+    pub fn compile_or_cached(
+        &mut self,
+        id: &str,
+        hash: &str,
+        bytes: &[u8],
+    ) -> Result<WasmiModule, String> {
+        let key = (id.to_string(), hash.to_string());
+        if let Some(module) = self.module_cache.get(&key) {
+            return Ok(module.clone());
+        }
+        let module = compile_module(&self.wasmi_engine, id, bytes)?;
+        // Cap cache size so pathological vaults cannot grow memory unboundedly.
+        if self.module_cache.len() >= 64 {
+            self.module_cache.clear();
+        }
+        self.module_cache.insert(key, module.clone());
+        Ok(module)
+    }
+
+    pub fn inspect_wasm_cached(
+        &mut self,
+        id: &str,
+        name: &str,
+        hash: &str,
+        permissions: &[String],
+        bytes: &[u8],
+        lang: UiLanguage,
+    ) -> Result<WasmInspectSummary, String> {
+        let lang_code = lang_code_of(lang);
+        let perm_key = permissions.join(",");
+        let cache_key = (
+            id.to_string(),
+            format!("{hash}:{perm_key}"),
+            lang_code.to_string(),
+        );
+        if let Some(summary) = self.inspect_cache.get(&cache_key) {
+            return Ok(summary.clone());
+        }
+        let module = self.compile_or_cached(id, hash, bytes)?;
+        let summary = inspect_wasm_compiled(
+            &self.wasmi_engine,
+            id,
+            name,
+            permissions,
+            module,
+            lang_code,
+        )?;
+        if self.inspect_cache.len() >= 128 {
+            self.inspect_cache.clear();
+        }
+        self.inspect_cache.insert(cache_key, summary.clone());
+        Ok(summary)
+    }
+
+    /// Inspect commands & views for a built-in WASM plugin (cached by plugin ID + language).
+    pub fn inspect_builtin_wasm(
+        &mut self,
+        builtin_id: &str,
+        lang: UiLanguage,
+    ) -> Option<WasmInspectSummary> {
+        let wp = builtin_wasm_plugin(builtin_id)?;
+        let title = builtin_extension_title(builtin_id, lang);
+        let hash = format!("builtin:{builtin_id}:{}", wp.bytes.len());
+        self.inspect_wasm_cached(builtin_id, &title, &hash, &wp.permissions, &wp.bytes, lang)
+            .ok()
+    }
+
+    /// Collect the merged `ExtensionAppOverlayDto` from all enabled AND approved user WASM plugins
+    /// in the active vault, layered with any host (Desktop Luau) overlay.
+    #[allow(clippy::too_many_arguments)]
+    pub fn collect_overlay(
+        &mut self,
+        fs: &dyn VaultFs,
+        vault_root: Option<&str>,
+        vault: Option<&mut Vault>,
+        index: Option<&VaultIndex>,
+        enabled_map: &HashMap<String, bool>,
+        lang: UiLanguage,
+        dark: bool,
+    ) -> ExtensionAppOverlayDto {
+        let mut out = ExtensionAppOverlayDto {
+            revision: self.revision,
+            ..ExtensionAppOverlayDto::default()
+        };
+
+        if let (Some(root), Some(idx)) = (vault_root, index) {
+            let mut vault_ref = vault;
+            for path in idx.paths().iter() {
+                let rel = path.as_ref();
+                let Some(note) = idx.note(rel) else {
+                    continue;
+                };
+                let content_arc = idx.content(rel);
+                let content = content_arc.as_deref().unwrap_or("");
+                if !is_wasm_plugin_page(rel, note, content) {
+                    continue;
+                }
+                let ext_id = format!("wasm:{rel}");
+                if !is_extension_enabled_for_vault(enabled_map, Some(root), &ext_id, Some(idx)) {
+                    continue;
+                }
+                if !is_extension_approved(fs, root, rel, Some(idx)) {
+                    continue;
+                }
+                let wp = read_wasm_plugin_page(rel, note, content);
+                let (bytes, hash) = match &wp.payload {
+                    WasmPayloadSource::Embedded { bytes, .. } => {
+                        (bytes.clone(), wp.hash.clone())
+                    }
+                    WasmPayloadSource::CompanionFile(companion) => {
+                        let maybe = vault_ref
+                            .as_mut()
+                            .and_then(|v| v.read_binary(companion))
+                            .or_else(|| {
+                                let full = format!("{}/{}", root.trim_end_matches('/'), companion);
+                                fs.read(&full, 16 * 1024 * 1024).ok().flatten()
+                            });
+                        let Some(b) = maybe else { continue };
+                        let h = wasm_plugin_hash(&b, &wp.permissions);
+                        (b, h)
+                    }
+                    WasmPayloadSource::Missing => continue,
+                };
+                let Ok(summary) = self.inspect_wasm_cached(
+                    &ext_id,
+                    &wp.title,
+                    &hash,
+                    &wp.permissions,
+                    &bytes,
+                    lang,
+                ) else {
+                    continue;
+                };
+
+                for view in &summary.views {
+                    out.destinations.push(ExtensionDestinationDto {
+                        extension: ext_id.clone(),
+                        extension_title: wp.title.clone(),
+                        view_id: view.name.clone(),
+                        label: if view.label.is_empty() {
+                            wp.title.clone()
+                        } else {
+                            view.label.clone()
+                        },
+                        icon: if view.icon.is_empty() {
+                            "puzzle".to_string()
+                        } else {
+                            view.icon.clone()
+                        },
+                    });
+                }
+
+                for contrib in &summary.contributions {
+                    out.contributions
+                        .push(contribution_to_dto(&ext_id, &wp.title, contrib));
+                }
+
+                for theme_info in &summary.themes {
+                    for (k, v) in theme_layer_css_variables(&theme_info.layer, dark) {
+                        out.theme_vars.insert(k, v);
+                    }
+                }
+
+                for rule in &summary.input_rules {
+                    out.input_rules.push(ExtensionInputRuleDto {
+                        extension: ext_id.clone(),
+                        r#match: rule.match_text.clone(),
+                        replace: rule.replace.clone(),
+                        word: rule.word,
+                    });
+                }
+
+                for style in &summary.tag_styles {
+                    out.tag_styles.push(ExtensionTagStyleDto {
+                        extension: ext_id.clone(),
+                        tag: style.tag.clone(),
+                        tint: style.tint.clone(),
+                        fill: style.fill,
+                        bar: style.bar,
+                    });
+                }
+
+                for rep in &summary.view_replacements {
+                    out.view_replacements
+                        .retain(|existing| existing.builtin != rep.builtin);
+                    out.view_replacements.push(ExtensionViewReplacementDto {
+                        extension: ext_id.clone(),
+                        extension_title: wp.title.clone(),
+                        builtin: rep.builtin.clone(),
+                        view: rep.view.clone(),
+                    });
+                }
+            }
+        }
+
+        if let Some(host_ov) = &self.host_overlay {
+            for c in &host_ov.contributions {
+                if is_extension_enabled_for_vault(enabled_map, vault_root, &c.extension, index) {
+                    out.contributions.push(c.clone());
+                }
+            }
+            for (k, v) in &host_ov.theme_vars {
+                out.theme_vars.insert(k.clone(), v.clone());
+            }
+            for r in &host_ov.input_rules {
+                if is_extension_enabled_for_vault(enabled_map, vault_root, &r.extension, index) {
+                    out.input_rules.push(r.clone());
+                }
+            }
+            for s in &host_ov.tag_styles {
+                if is_extension_enabled_for_vault(enabled_map, vault_root, &s.extension, index) {
+                    out.tag_styles.push(s.clone());
+                }
+            }
+            for rep in &host_ov.view_replacements {
+                if is_extension_enabled_for_vault(enabled_map, vault_root, &rep.extension, index) {
+                    out.view_replacements
+                        .retain(|existing| existing.builtin != rep.builtin);
+                    out.view_replacements.push(rep.clone());
+                }
+            }
+            for d in &host_ov.destinations {
+                if is_extension_enabled_for_vault(enabled_map, vault_root, &d.extension, index) {
+                    out.destinations.push(d.clone());
+                }
+            }
+        }
+
+        out
+    }
+
+    /// Execute a real compiled WASM plugin's `view` (and optional `action`) over the open vault,
+    /// returning the rendered `ExtNodeDto` JSON tree + any vault writes performed.
+    ///
+    /// Works identically for built-in embedded WASM plugins (`silownia`, `nawyki`, `fiszki`,
+    /// `asystent`) AND approved+enabled user `wasm:<rel_path>` plugins on BOTH Desktop and Browser
+    /// WASM!
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_wasm_view(
+        &mut self,
+        fs: Arc<dyn VaultFs>,
+        clock: Arc<dyn Clock>,
+        time_zone: TimeZone,
+        vault_root: &str,
+        vault: &mut Vault,
+        index: &mut VaultIndex,
+        enabled_map: &HashMap<String, bool>,
+        params: &ExtensionSandboxRenderViewParams,
+        lang: UiLanguage,
+    ) -> Option<(ExtensionSandboxRenderViewResult, bool)> {
+        let raw_id = params.extension_id.trim();
+        let cid = canonical_extension_id(raw_id);
+        let lang_code = lang_code_of(lang);
+
+        // Resolve either a built-in WASM binary or an approved user `wasm:<path>` plugin note.
+        let (resolved_id, display_title, hash, permissions, wasm_bytes, bundled_data) =
+            if let Some(wp) = builtin_wasm_plugin(cid) {
+                if !is_extension_enabled_for_vault(enabled_map, Some(vault_root), cid, Some(index)) {
+                    return None;
+                }
+                let title = builtin_extension_title(cid, lang);
+                let data = if wp.data.is_empty() {
+                    builtin_extension(cid).data
+                } else {
+                    wp.data
+                };
+                let h = format!("builtin:{cid}:{}", wp.bytes.len());
+                let mut perms = wp.permissions;
+                if !perms.iter().any(|p| p == "app") {
+                    perms.push("app".to_string());
+                }
+                (cid.to_string(), title, h, perms, wp.bytes, data)
+            } else {
+                let rel_path = raw_id.strip_prefix("wasm:")?;
+                let full_id = format!("wasm:{rel_path}");
+                if !is_extension_enabled_for_vault(
+                    enabled_map,
+                    Some(vault_root),
+                    &full_id,
+                    Some(index),
+                ) {
+                    return None;
+                }
+                if !is_extension_approved(fs.as_ref(), vault_root, rel_path, Some(index)) {
+                    let msg = match lang {
+                        UiLanguage::Pl => {
+                            "Wtyczka wymaga zatwierdzenia przed uruchomieniem.".to_string()
+                        }
+                        UiLanguage::De => {
+                            "Plugin muss vor der Ausführung genehmigt werden.".to_string()
+                        }
+                        UiLanguage::En => "Plugin requires approval before running.".to_string(),
+                    };
+                    return Some((
+                        ExtensionSandboxRenderViewResult {
+                            ok: false,
+                            extension_id: full_id,
+                            view_id: params
+                                .view_id
+                                .clone()
+                                .unwrap_or_else(|| "main".to_string()),
+                            title: rel_path.to_string(),
+                            runtime: "wasm".to_string(),
+                            root: json!({
+                                "type": "alert",
+                                "title": rel_path,
+                                "text": msg,
+                                "tone": "warning"
+                            }),
+                            logs: Vec::new(),
+                            duration_ms: 0,
+                            message: Some(msg.clone()),
+                            error: Some(msg),
+                            question: None,
+                        },
+                        false,
+                    ));
+                }
+                let note = index.note(rel_path)?;
+                let content_arc = index.content(rel_path);
+                let content = content_arc.as_deref().unwrap_or("");
+                let wp = read_wasm_plugin_page(rel_path, note, content);
+                let (bytes, h) = match &wp.payload {
+                    WasmPayloadSource::Embedded { bytes, .. } => (bytes.clone(), wp.hash.clone()),
+                    WasmPayloadSource::CompanionFile(companion) => {
+                        let b = vault.read_binary(companion)?;
+                        let h = wasm_plugin_hash(&b, &wp.permissions);
+                        (b, h)
+                    }
+                    WasmPayloadSource::Missing => return None,
+                };
+                (
+                    full_id,
+                    wp.title,
+                    h,
+                    wp.permissions,
+                    bytes,
+                    BTreeMap::new(),
+                )
+            };
+
+        let module = match self.compile_or_cached(&resolved_id, &hash, &wasm_bytes) {
+            Ok(m) => m,
+            Err(err) => {
+                return Some((
+                    error_view_result(&resolved_id, params.view_id.as_deref(), &display_title, err),
+                    false,
+                ));
+            }
+        };
+
+        let now_local = clock.now_local();
+        let state_dir = format!("{}/.brulion/state", vault_root.trim_end_matches('/'));
+        let mut host_vault = Vault::new(
+            vault_root,
+            &state_dir,
+            Arc::clone(&fs),
+            Arc::new(OverlayVaultClock {
+                clock: Arc::clone(&clock),
+                time_zone,
+            }),
+        );
+        if let Err(err) = host_vault.open() {
+            return Some((
+                error_view_result(
+                    &resolved_id,
+                    params.view_id.as_deref(),
+                    &display_title,
+                    err.to_string(),
+                ),
+                false,
+            ));
+        }
+        let host_index = build_index(&mut host_vault);
+        let rc_vault = Rc::new(RefCell::new(host_vault));
+        let rc_index = Rc::new(RefCell::new(host_index));
+        let options = HostOptions {
+            now: Some(Rc::new(move || now_local)),
+            language: lang_code.to_string(),
+            ui_language: lang_code.to_string(),
+            dry_run: true,
+            update_index: true,
+            ..HostOptions::default()
+        };
+        let host = Rc::new(RefCell::new(NotebookHost::new(rc_vault, rc_index, options)));
+        let logs: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        {
+            let logs_ref = logs.clone();
+            host.borrow_mut().on_log = Some(Box::new(move |_, msg| {
+                logs_ref.borrow_mut().push(msg.to_string());
+            }));
+        }
+
+        let engine = WasmEngine::new();
+        if let Err(err) = engine.start_with_engine(
+            self.wasmi_engine.clone(),
+            host.clone(),
+            WasmLimits::default(),
+        ) {
+            return Some((
+                error_view_result(&resolved_id, params.view_id.as_deref(), &display_title, err),
+                false,
+            ));
+        }
+
+        let mut plugin = WasmPlugin::new(&resolved_id, Vec::new()).permissions(permissions);
+        plugin.name = display_title.clone();
+        plugin.data = bundled_data;
+        let loaded = engine.load_compiled(&plugin, module);
+        if !loaded.ok() {
+            return Some((
+                error_view_result(
+                    &resolved_id,
+                    params.view_id.as_deref(),
+                    &display_title,
+                    loaded.error,
+                ),
+                false,
+            ));
+        }
+
+        let declared_views = engine.views();
+        let requested_view = params
+            .view_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty() && *v != "main");
+        let chosen_view = requested_view
+            .and_then(|req| {
+                declared_views
+                    .iter()
+                    .find(|v| v.name == req)
+                    .map(|v| v.name.clone())
+            })
+            .or_else(|| declared_views.first().map(|v| v.name.clone()))
+            .unwrap_or_else(|| "main".to_string());
+
+        let mut payload_map = json_to_variant_map_opt(params.payload.as_ref());
+        let mut action_message = String::new();
+        let mut action_error: Option<String> = None;
+
+        if let Some(action_id) = params
+            .action
+            .as_deref()
+            .map(str::trim)
+            .filter(|a| !a.is_empty())
+        {
+            let act_res = engine.act(&resolved_id, &chosen_view, action_id, &payload_map);
+            if !act_res.ok() {
+                action_error = Some(if act_res.error.is_empty() {
+                    format!("Action '{action_id}' failed ({})", act_res.status.name())
+                } else {
+                    act_res.error
+                });
+            } else if let Variant::String(s) = &act_res.value
+                && !s.is_empty()
+            {
+                action_message = s.clone();
+            }
+            payload_map.clear();
+        }
+
+        let render_res = engine.render(&resolved_id, &chosen_view, &payload_map);
+
+        // Apply any vault mutations produced by the plugin atomically onto the active Vault.
+        let writes = host.borrow().dry_writes().to_vec();
+        let mut mutated = false;
+        for w in &writes {
+            if vault.write_text(&w.path, &w.after, ChangeSource::User) {
+                mutated = true;
+            }
+        }
+        if mutated {
+            sync_vault_events(vault, index);
+        }
+
+        let captured_logs = logs.borrow().clone();
+        if !render_res.ok() {
+            let err_text = if render_res.error.is_empty() {
+                format!("Render failed ({})", render_res.status.name())
+            } else {
+                render_res.error
+            };
+            return Some((
+                ExtensionSandboxRenderViewResult {
+                    ok: false,
+                    extension_id: resolved_id,
+                    view_id: chosen_view,
+                    title: display_title,
+                    runtime: "wasm".to_string(),
+                    root: json!({
+                        "type": "alert",
+                        "title": "Error",
+                        "text": err_text,
+                        "tone": "danger"
+                    }),
+                    logs: captured_logs,
+                    duration_ms: 1,
+                    message: Some(err_text.clone()),
+                    error: Some(err_text),
+                    question: None,
+                },
+                mutated,
+            ));
+        }
+
+        let root_json = match &render_res.value {
+            Variant::Map(map) => {
+                let lines = viewtree::parse_view(map);
+                if lines.is_empty() {
+                    variant_to_json(&render_res.value)
+                } else {
+                    view_lines_to_json(&lines)
+                }
+            }
+            other => json!({
+                "type": "text",
+                "text": other.to_qstring(),
+                "icon": "",
+                "tone": "",
+                "muted": false
+            }),
+        };
+
+        Some((
+            ExtensionSandboxRenderViewResult {
+                ok: action_error.is_none(),
+                extension_id: resolved_id,
+                view_id: chosen_view,
+                title: display_title,
+                runtime: "wasm".to_string(),
+                root: root_json,
+                logs: captured_logs,
+                duration_ms: 1,
+                message: (!action_message.is_empty()).then_some(action_message),
+                error: action_error,
+                question: None,
+            },
+            mutated,
+        ))
+    }
+}
+
+pub fn summary_commands_to_refs(summary: &WasmInspectSummary) -> Vec<ExtensionCommandRef> {
+    summary
+        .commands
+        .iter()
+        .map(|c| ExtensionCommandRef {
+            id: c.name.clone(),
+            title: if c.label.is_empty() {
+                c.name.clone()
+            } else {
+                c.label.clone()
+            },
+            description: None,
+        })
+        .collect()
+}
+
+pub fn summary_views_to_refs(summary: &WasmInspectSummary) -> Vec<ExtensionViewRef> {
+    summary
+        .views
+        .iter()
+        .map(|v| ExtensionViewRef {
+            id: v.name.clone(),
+            title: if v.label.is_empty() {
+                v.name.clone()
+            } else {
+                v.label.clone()
+            },
+            icon: (!v.icon.is_empty()).then(|| v.icon.clone()),
+        })
+        .collect()
+}
+
+fn lang_code_of(lang: UiLanguage) -> &'static str {
+    match lang {
+        UiLanguage::Pl => "pl",
+        UiLanguage::En => "en",
+        UiLanguage::De => "de",
+    }
+}
+
+fn contribution_to_dto(
+    ext_id: &str,
+    ext_title: &str,
+    c: &Contribution,
+) -> ExtensionContributionDto {
+    let (action_kind, target) = if !c.command.is_empty() {
+        (Some("command".to_string()), Some(c.command.clone()))
+    } else if !c.view.is_empty() {
+        (Some("view".to_string()), Some(c.view.clone()))
+    } else if !c.page.is_empty() {
+        (Some("page".to_string()), Some(c.page.clone()))
+    } else if !c.run.is_empty() {
+        (Some("run".to_string()), Some(c.run.clone()))
+    } else if !c.insert.is_empty() {
+        (Some("insert".to_string()), Some(c.insert.clone()))
+    } else {
+        (None, None)
+    };
+    ExtensionContributionDto {
+        extension: ext_id.to_string(),
+        extension_title: ext_title.to_string(),
+        id: c.id.clone(),
+        slot: c.slot.clone(),
+        label: c.label.clone(),
+        icon: if c.icon.is_empty() {
+            "puzzle".to_string()
+        } else {
+            c.icon.clone()
+        },
+        title: if c.tooltip.is_empty() {
+            c.label.clone()
+        } else {
+            c.tooltip.clone()
+        },
+        action_kind,
+        target,
+        tone: (!c.tone.is_empty()).then(|| c.tone.clone()),
+        order: Some(c.order.round() as i32),
+    }
+}
+
+fn error_view_result(
+    ext_id: &str,
+    view_id: Option<&str>,
+    title: &str,
+    err: String,
+) -> ExtensionSandboxRenderViewResult {
+    ExtensionSandboxRenderViewResult {
+        ok: false,
+        extension_id: ext_id.to_string(),
+        view_id: view_id.unwrap_or("main").to_string(),
+        title: title.to_string(),
+        runtime: "wasm".to_string(),
+        root: json!({
+            "type": "alert",
+            "title": title,
+            "text": err,
+            "tone": "danger"
+        }),
+        logs: Vec::new(),
+        duration_ms: 0,
+        message: Some(err.clone()),
+        error: Some(err),
+        question: None,
+    }
+}
+
+fn json_to_variant_map_opt(val: Option<&JsonValue>) -> VariantMap {
+    match val {
+        Some(v) => brulion_wasm_plugins::json_to_variant_map(v).unwrap_or_default(),
+        None => VariantMap::new(),
+    }
+}
+
+fn variant_map_json(map: &VariantMap) -> JsonValue {
+    let mut obj = serde_json::Map::with_capacity(map.len());
+    for (k, v) in map {
+        obj.insert(k.clone(), variant_to_json(v));
+    }
+    JsonValue::Object(obj)
+}
+
+// ---- Shared `viewtree::Line` -> `ExtNodeDto` JSON serializer -----------------------------------
+
+fn convert_menu_item_json(item: &MenuItem) -> JsonValue {
+    let target = match &item.target {
+        Target::Action(action) => json!({
+            "kind": "action",
+            "actionId": action.name,
+            "payload": variant_map_json(&action.args),
+        }),
+        Target::View(open) => json!({
+            "kind": "view",
+            "viewId": open.view,
+            "params": variant_map_json(&open.params),
+        }),
+        Target::Command(cmd) => json!({
+            "kind": "command",
+            "commandId": cmd.command,
+        }),
+        Target::Page(page) => json!({
+            "kind": "page",
+            "page": page.page,
+            "line": page.line,
+        }),
+        Target::Journal(journal) => json!({
+            "kind": "journal",
+            "date": journal.date,
+        }),
+    };
+    json!({
+        "label": item.label,
+        "icon": viewtree::menu_icon(item),
+        "target": target,
+    })
+}
+
+fn convert_control_json(control: &Control) -> JsonValue {
+    match control {
+        Control::Check(c) => json!({
+            "type": "checkbox",
+            "label": c.label,
+            "checked": c.state == CheckState::Done,
+            "state": check_state_name(c.state),
+            "actionId": c.action.name,
+            "payload": variant_map_json(&c.action.args),
+            "menu": c.menu.iter().map(convert_menu_item_json).collect::<Vec<_>>(),
+        }),
+        Control::Stepper(s) => json!({
+            "type": "stepper",
+            "value": s.value,
+            "step": s.step,
+            "unit": s.unit,
+            "actionId": s.action.name,
+            "payload": variant_map_json(&s.action.args),
+        }),
+        Control::Text(t) => json!({
+            "type": "text",
+            "text": t.text,
+            "icon": t.icon,
+            "tone": tone_name(t.tone),
+            "muted": t.muted,
+        }),
+        Control::Link(l) => json!({
+            "type": "link",
+            "label": if l.label.is_empty() { &l.target.page } else { &l.label },
+            "page": l.target.page,
+            "line": l.target.line,
+        }),
+        Control::Button(b) => json!({
+            "type": "button",
+            "label": b.label,
+            "actionId": b.action.name,
+            "payload": variant_map_json(&b.action.args),
+            "primary": b.look.primary,
+            "tone": tone_name(b.look.tone),
+            "icon": b.look.icon,
+            "hint": b.look.hint,
+            "key": b.look.key,
+        }),
+        Control::Open(o) => json!({
+            "type": "openView",
+            "label": o.label,
+            "viewId": o.target.view,
+            "params": variant_map_json(&o.target.params),
+            "primary": o.look.primary,
+            "tone": tone_name(o.look.tone),
+            "icon": o.look.icon,
+            "styled": o.styled,
+        }),
+        Control::Run(r) => json!({
+            "type": "runCommand",
+            "label": r.label,
+            "commandId": r.target.command,
+            "icon": r.icon,
+        }),
+        Control::MenuButton(m) => json!({
+            "type": "menu",
+            "label": m.label,
+            "items": m.items.iter().map(convert_menu_item_json).collect::<Vec<_>>(),
+        }),
+        Control::Input(i) => json!({
+            "type": "input",
+            "label": i.label,
+            "value": i.value,
+            "placeholder": i.placeholder,
+            "submit": i.submit,
+            "multiline": i.multiline,
+            "keep": i.keep,
+            "actionId": i.action.name,
+            "payload": variant_map_json(&i.action.args),
+        }),
+        Control::Select(s) => json!({
+            "type": "select",
+            "label": s.label,
+            "selected": s.selected,
+            "options": s.options.iter().map(|o| json!({
+                "label": o.label,
+                "value": variant_to_json(&o.value),
+            })).collect::<Vec<_>>(),
+            "actionId": s.action.name,
+            "payload": variant_map_json(&s.action.args),
+        }),
+        Control::Slider(s) => json!({
+            "type": "slider",
+            "label": s.label,
+            "value": s.value,
+            "min": s.min,
+            "max": s.max,
+            "step": s.step,
+            "unit": s.unit,
+            "actionId": s.action.name,
+            "payload": variant_map_json(&s.action.args),
+        }),
+        Control::DateField(d) => json!({
+            "type": "date",
+            "label": d.label,
+            "value": d.value,
+            "actionId": d.action.name,
+            "payload": variant_map_json(&d.action.args),
+        }),
+        Control::Toggle(t) => json!({
+            "type": "toggle",
+            "label": t.label,
+            "on": t.on,
+            "actionId": t.action.name,
+            "payload": variant_map_json(&t.action.args),
+        }),
+        Control::Progress(p) => json!({
+            "type": "progress",
+            "label": p.label,
+            "value": p.value,
+            "max": p.max,
+            "tone": tone_name(p.tone),
+        }),
+    }
+}
+
+fn convert_single_line_json(content: &LineContent) -> JsonValue {
+    match content {
+        LineContent::Heading(h) => json!({ "type": "heading", "text": h.text, "level": 2 }),
+        LineContent::Text(t) => json!({
+            "type": "text",
+            "text": t.text,
+            "icon": t.icon,
+            "tone": tone_name(t.tone),
+            "muted": t.muted,
+        }),
+        LineContent::Empty(e) => json!({
+            "type": "empty",
+            "title": e.title,
+            "text": e.text,
+            "icon": e.icon,
+        }),
+        LineContent::Markdown(m) => json!({
+            "type": "markdown",
+            "text": m.text,
+            "size": match m.size {
+                TextSize::Normal => "normal",
+                TextSize::Large => "large",
+                TextSize::Small => "small",
+            },
+            "center": m.center,
+            "muted": m.muted,
+        }),
+        LineContent::Stats(s) => json!({
+            "type": "stats",
+            "items": s.items.iter().map(|st| json!({
+                "label": st.label,
+                "value": st.value,
+                "tone": tone_name(st.tone),
+            })).collect::<Vec<_>>(),
+        }),
+        LineContent::Divider(_) => json!({ "type": "divider" }),
+        LineContent::Link(l) => json!({
+            "type": "link",
+            "label": if l.label.is_empty() { &l.target.page } else { &l.label },
+            "page": l.target.page,
+            "line": l.target.line,
+        }),
+        LineContent::Button(b) => json!({
+            "type": "button",
+            "label": b.label,
+            "actionId": b.action.name,
+            "payload": variant_map_json(&b.action.args),
+            "primary": b.look.primary,
+            "tone": tone_name(b.look.tone),
+            "icon": b.look.icon,
+            "hint": b.look.hint,
+            "key": b.look.key,
+        }),
+        LineContent::Open(o) => json!({
+            "type": "openView",
+            "label": o.label,
+            "viewId": o.target.view,
+            "params": variant_map_json(&o.target.params),
+            "primary": o.look.primary,
+            "tone": tone_name(o.look.tone),
+            "icon": o.look.icon,
+            "styled": o.styled,
+        }),
+        LineContent::Run(r) => json!({
+            "type": "runCommand",
+            "label": r.label,
+            "commandId": r.target.command,
+            "icon": r.icon,
+        }),
+        LineContent::MenuButton(m) => json!({
+            "type": "menu",
+            "label": m.label,
+            "items": m.items.iter().map(convert_menu_item_json).collect::<Vec<_>>(),
+        }),
+        LineContent::Row(r) => json!({
+            "type": "row",
+            "bare": r.bare,
+            "children": r.controls.iter().map(convert_control_json).collect::<Vec<_>>(),
+        }),
+        LineContent::Month(m) => json!({
+            "type": "month",
+            "month": m.month,
+            "label": m.label,
+            "days": m.days.iter().map(|d| json!({
+                "date": d.date,
+                "day": d.day,
+                "state": day_state_name(d.state),
+                "actionId": d.action.as_ref().map(|a| &a.name),
+                "payload": d.action.as_ref().map(|a| variant_map_json(&a.args)),
+                "menu": d.menu.iter().map(convert_menu_item_json).collect::<Vec<_>>(),
+            })).collect::<Vec<_>>(),
+        }),
+        LineContent::Chart(c) => json!({
+            "type": "chart",
+            "kind": match c.kind { ChartKind::Line => "line", ChartKind::Bar => "bar" },
+            "title": c.title,
+            "labels": c.labels,
+            "series": c.series.iter().map(|s| json!({
+                "name": s.name,
+                "values": s.values,
+            })).collect::<Vec<_>>(),
+        }),
+        LineContent::Pictures(p) => json!({
+            "type": "pictures",
+            "label": p.label,
+            "items": p.items.iter().map(|pic| json!({
+                "src": pic.src,
+                "alt": pic.alt,
+                "caption": pic.caption,
+                "web": pic.web,
+                "host": pic.host,
+            })).collect::<Vec<_>>(),
+        }),
+        LineContent::Header(h) => json!({
+            "type": "header",
+            "title": h.title,
+            "text": h.text,
+            "button": h.button.as_ref().map(convert_control_json),
+        }),
+        LineContent::Tabs(t) => json!({
+            "type": "tabs",
+            "label": t.label,
+            "selected": t.selected,
+            "items": t.items.iter().map(|item| json!({
+                "label": item.label,
+                "icon": item.icon,
+                "viewId": item.target.view,
+                "params": variant_map_json(&item.target.params),
+                "selected": item.selected,
+            })).collect::<Vec<_>>(),
+        }),
+        LineContent::Timer(t) => json!({
+            "type": "timer",
+            "stopLabel": t.stop,
+        }),
+        LineContent::Pager(p) => json!({
+            "type": "pager",
+            "title": p.title,
+            "previous": p.previous.as_ref().map(|s| json!({
+                "label": s.label,
+                "viewId": s.target.view,
+                "params": variant_map_json(&s.target.params),
+            })),
+            "next": p.next.as_ref().map(|s| json!({
+                "label": s.label,
+                "viewId": s.target.view,
+                "params": variant_map_json(&s.target.params),
+            })),
+            "reset": p.reset.as_ref().map(|s| json!({
+                "label": s.label,
+                "viewId": s.target.view,
+                "params": variant_map_json(&s.target.params),
+            })),
+        }),
+        LineContent::TableHead(_)
+        | LineContent::TableRow(_)
+        | LineContent::HeatmapHead(_)
+        | LineContent::HeatmapRow(_) => json!({ "type": "divider" }),
+    }
+}
+
+fn convert_lines_slice_json(lines: &[&LineContent]) -> Vec<JsonValue> {
+    let mut out = Vec::new();
+    let mut idx = 0;
+    while idx < lines.len() {
+        match lines[idx] {
+            LineContent::TableHead(head) => {
+                let mut rows = Vec::new();
+                idx += 1;
+                while idx < lines.len()
+                    && let LineContent::TableRow(row) = lines[idx]
+                {
+                    rows.push(row.cells.clone());
+                    idx += 1;
+                }
+                out.push(json!({
+                    "type": "table",
+                    "columns": head.cells,
+                    "rows": rows,
+                }));
+            }
+            LineContent::TableRow(row) => {
+                out.push(json!({
+                    "type": "table",
+                    "columns": Vec::<String>::new(),
+                    "rows": vec![row.cells.clone()],
+                }));
+                idx += 1;
+            }
+            LineContent::HeatmapHead(head) => {
+                let mut rows = Vec::new();
+                idx += 1;
+                while idx < lines.len()
+                    && let LineContent::HeatmapRow(row) = lines[idx]
+                {
+                    rows.push(json!({
+                        "label": row.label,
+                        "note": row.note,
+                        "cells": row.cells.iter().map(|c| json!({
+                            "level": c.level,
+                            "text": c.text,
+                        })).collect::<Vec<_>>(),
+                    }));
+                    idx += 1;
+                }
+                out.push(json!({
+                    "type": "heatmap",
+                    "label": head.label,
+                    "columns": head.columns,
+                    "rows": rows,
+                    "notes": head.notes,
+                }));
+            }
+            LineContent::HeatmapRow(row) => {
+                out.push(json!({
+                    "type": "heatmap",
+                    "label": "",
+                    "columns": Vec::<String>::new(),
+                    "rows": vec![json!({
+                        "label": row.label,
+                        "note": row.note,
+                        "cells": row.cells.iter().map(|c| json!({
+                            "level": c.level,
+                            "text": c.text,
+                        })).collect::<Vec<_>>(),
+                    })],
+                    "notes": row.notes,
+                }));
+                idx += 1;
+            }
+            other => {
+                out.push(convert_single_line_json(other));
+                idx += 1;
+            }
+        }
+    }
+    out
+}
+
+/// Convert a parsed `viewtree::Line` slice into a `stack` `ExtNodeDto` JSON value matching
+/// `web/src/shell/ExtensionViewRenderer.tsx`.
+pub fn view_lines_to_json(lines: &[Line]) -> JsonValue {
+    let mut children: Vec<JsonValue> = Vec::new();
+    let mut plain_run: Vec<&LineContent> = Vec::new();
+    let mut card_run: Vec<&LineContent> = Vec::new();
+
+    let flush_plain = |run: &mut Vec<&LineContent>, out: &mut Vec<JsonValue>| {
+        if !run.is_empty() {
+            out.extend(convert_lines_slice_json(run));
+            run.clear();
+        }
+    };
+    let flush_card = |run: &mut Vec<&LineContent>, out: &mut Vec<JsonValue>| {
+        if !run.is_empty() {
+            out.push(json!({
+                "type": "card",
+                "children": convert_lines_slice_json(run),
+            }));
+            run.clear();
+        }
+    };
+
+    for line in lines {
+        match line.card {
+            CardPart::None => {
+                flush_card(&mut card_run, &mut children);
+                plain_run.push(&line.content);
+            }
+            CardPart::Only => {
+                flush_plain(&mut plain_run, &mut children);
+                flush_card(&mut card_run, &mut children);
+                let content_ref = &line.content;
+                let inner = convert_lines_slice_json(std::slice::from_ref(&content_ref));
+                children.push(json!({
+                    "type": "card",
+                    "children": inner,
+                }));
+            }
+            CardPart::First => {
+                flush_plain(&mut plain_run, &mut children);
+                flush_card(&mut card_run, &mut children);
+                card_run.push(&line.content);
+            }
+            CardPart::Middle => {
+                flush_plain(&mut plain_run, &mut children);
+                card_run.push(&line.content);
+            }
+            CardPart::Last => {
+                flush_plain(&mut plain_run, &mut children);
+                card_run.push(&line.content);
+                flush_card(&mut card_run, &mut children);
+            }
+        }
+    }
+    flush_plain(&mut plain_run, &mut children);
+    flush_card(&mut card_run, &mut children);
+
+    json!({
+        "type": "stack",
+        "children": children,
+    })
+}

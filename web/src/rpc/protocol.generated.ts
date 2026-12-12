@@ -602,8 +602,11 @@ export interface BootstrapResult {
 export interface CalendarItem {
   date: string;
   done?: boolean;
+  hasReminder?: boolean;
   id: string;
+  isAlarm?: boolean;
   kind: CalendarItemKind;
+  line?: number;
   pageId?: string;
   time?: string;
   title: string;
@@ -920,6 +923,7 @@ export type DestinationKind =
   | 'agents'
   | 'projects'
   | 'extensions'
+  | 'extension'
   | 'settings'
   | 'page'
   | 'pdf'
@@ -1418,6 +1422,16 @@ export interface ExtensionAnswerQuestionResult {
   ok: boolean;
 }
 
+export interface ExtensionAppOverlayDto {
+  contributions: ExtensionContributionDto[];
+  destinations: ExtensionDestinationDto[];
+  inputRules: ExtensionInputRuleDto[];
+  revision: number;
+  tagStyles: ExtensionTagStyleDto[];
+  themeVars: Record<string, string>;
+  viewReplacements: ExtensionViewReplacementDto[];
+}
+
 export interface ExtensionApprovalReviewParams {
   id: string;
   path?: string;
@@ -1459,14 +1473,18 @@ export interface ExtensionCommandRef {
 }
 
 export interface ExtensionContributionDto {
+  actionKind?: string;
   extension: string;
   extensionTitle: string;
   icon: string;
   id: string;
   label: string;
-  /** `"sidebar" | "pageMenu" | "blockMenu" | "editor" | "mobileBar"` */
+  order?: number;
+  /** Documented slots from `docs/EXTENSIONS.md`: `"sidebar" | "toolbar" | "statusbar" | "pageMenu" | "blockMenu" | "slash" | "tabMenu" | "folderMenu" | "bottomNav" | "keyboardToolbar" | "share"` (plus legacy `"mobileBar"` alias). */
   slot: string;
+  target?: string;
   title: string;
+  tone?: string;
 }
 
 export interface ExtensionContributionsParams {
@@ -1476,6 +1494,14 @@ export interface ExtensionContributionsParams {
 export interface ExtensionContributionsResult {
   items: ExtensionContributionDto[];
   revision: number;
+}
+
+export interface ExtensionDestinationDto {
+  extension: string;
+  extensionTitle: string;
+  icon: string;
+  label: string;
+  viewId: string;
 }
 
 export interface ExtensionDiffLineDto {
@@ -1488,6 +1514,13 @@ export interface ExtensionDiffLineDto {
 
 export interface ExtensionIdParams {
   id: string;
+}
+
+export interface ExtensionInputRuleDto {
+  extension: string;
+  match: string;
+  replace: string;
+  word: boolean;
 }
 
 export interface ExtensionQuestionDto {
@@ -1613,10 +1646,33 @@ export interface ExtensionSummary {
   id: string;
   name: string;
   trusted: boolean;
+  views?: ExtensionViewRef[];
+}
+
+export interface ExtensionTagStyleDto {
+  bar: boolean;
+  extension: string;
+  fill: boolean;
+  tag: string;
+  tint: string;
+}
+
+export interface ExtensionViewRef {
+  icon?: string;
+  id: string;
+  title: string;
+}
+
+export interface ExtensionViewReplacementDto {
+  builtin: string;
+  extension: string;
+  extensionTitle: string;
+  view: string;
 }
 
 export interface ExtensionsListResult {
   extensions: ExtensionSummary[];
+  overlay?: ExtensionAppOverlayDto;
 }
 
 export interface ExtensionsRunCommandParams {
@@ -2509,6 +2565,7 @@ export interface NavigateTarget {
   canvasId?: string;
   date?: string;
   destination: DestinationKind;
+  extensionId?: string;
   filePath?: string;
   originTarget?: NavigateTarget;
   originTitle?: string;
@@ -2517,6 +2574,7 @@ export interface NavigateTarget {
   tag?: string;
   threadId?: string;
   url?: string;
+  viewId?: string;
 }
 
 /** The params of a method that takes none: any JSON object (or `null`) is accepted and ignored. */
@@ -3183,6 +3241,10 @@ export type ShellEvent =
   | {
       type: 'settings.changed';
       settings: AppSettingsSnapshot;
+    }
+  | {
+      type: 'extensions.changed';
+      revision: number;
     }
   | {
       type: 'sync.status';

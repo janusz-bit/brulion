@@ -279,6 +279,7 @@ impl SpellState {
             self.languages = default_languages_for_ui(ui_language);
         }
         self.dictionary.clear();
+        self.ignored.clear();
         if let Some(raw) = vault.read_text(DICTIONARY_REL_PATH) {
             let mut seen = HashSet::new();
             for line in raw.lines() {

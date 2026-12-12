@@ -1,5 +1,6 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, type ReactNode } from 'react';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
+import { useOverlay } from '@/shell/overlayStack';
 
 const FOCUSABLE_SELECTOR = [
   'a[href]',
@@ -37,14 +38,44 @@ export function Modal({
   onCloseRef.current = onClose;
   onEscapeRef.current = onEscape;
 
-  const handleEscapeOrBack = () => {
+  const handleEscapeOrBack = useCallback(() => {
     if (onEscapeRef.current && onEscapeRef.current() === true) {
       return;
     }
     onCloseRef.current();
-  };
+  }, []);
+
+  const handleTabTrap = useCallback((event: KeyboardEvent) => {
+    const currentDialog = dialogRef.current;
+    if (!currentDialog) return;
+    const focusables = Array.from(
+      currentDialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+    ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+    if (focusables.length === 0) {
+      event.preventDefault();
+      currentDialog.focus();
+      return;
+    }
+    const first = focusables[0]!;
+    const last = focusables[focusables.length - 1]!;
+    const current = document.activeElement as HTMLElement | null;
+    if (event.shiftKey) {
+      if (!current || current === first || !currentDialog.contains(current)) {
+        event.preventDefault();
+        last.focus();
+      }
+    } else if (!current || current === last || !currentDialog.contains(current)) {
+      event.preventDefault();
+      first.focus();
+    }
+  }, []);
 
   useAndroidBackHandler(open, BACK_PRIORITY.MODAL, handleEscapeOrBack);
+  useOverlay(open, {
+    blocking: true,
+    onEscape: handleEscapeOrBack,
+    onTab: handleTabTrap,
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -62,44 +93,7 @@ export function Modal({
       }
     }
 
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        if (onEscapeRef.current && onEscapeRef.current() === true) {
-          return;
-        }
-        onCloseRef.current();
-        return;
-      }
-      if (event.key === 'Tab') {
-        const currentDialog = dialogRef.current;
-        if (!currentDialog) return;
-        const focusables = Array.from(
-          currentDialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
-        ).filter((el) => el.offsetParent !== null || el === document.activeElement);
-        if (focusables.length === 0) {
-          event.preventDefault();
-          currentDialog.focus();
-          return;
-        }
-        const first = focusables[0]!;
-        const last = focusables[focusables.length - 1]!;
-        const current = document.activeElement as HTMLElement | null;
-        if (event.shiftKey) {
-          if (!current || current === first || !currentDialog.contains(current)) {
-            event.preventDefault();
-            last.focus();
-          }
-        } else if (!current || current === last || !currentDialog.contains(current)) {
-          event.preventDefault();
-          first.focus();
-        }
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
     return () => {
-      window.removeEventListener('keydown', onKeyDown, true);
       const prev = previouslyFocusedRef.current;
       previouslyFocusedRef.current = null;
       const currentActive = document.activeElement;

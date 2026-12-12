@@ -71,6 +71,9 @@ pub struct BrowserShell {
     clock: Arc<BrowserClock>,
     shell: AppShell,
     vault_path: String,
+    /// Last mounted non-documentation user vault path so closing a vault or closing Docs never
+    /// exports an empty snapshot that wipes IndexedDB storage.
+    last_user_vault_path: String,
 }
 
 impl BrowserShell {
@@ -132,12 +135,25 @@ impl BrowserShell {
             ..ShellConfig::default()
         };
         let shell = AppShell::new(Arc::new(fs.clone()), host_clock, config);
+        let last_user_vault_path = if is_docs_vault_path(DEFAULT_DOCS_BASE_DIR, &vault_path) {
+            String::new()
+        } else {
+            vault_path.clone()
+        };
         Self {
             fs,
             clock,
             shell,
             vault_path,
+            last_user_vault_path,
         }
+    }
+
+    /// Monotonic revision covering all filesystem writes AND in-memory settings/extension/spell
+    /// mutations performed through [`AppShell`]. Used by browser persistence to detect dirty state
+    /// reliably without relying on manual RPC method allowlists.
+    pub fn persistence_revision(&self) -> u64 {
+        self.shell.persistence_revision()
     }
 
     /// Active virtual vault root path inside `MemFs` (defaults to `/brulion-web`).
@@ -163,6 +179,7 @@ impl BrowserShell {
         params_json: &str,
     ) -> Result<String, RpcError> {
         self.fs.sync_clock_ns(clock_now_ns(&self.clock));
+        let was_in_docs = self.shell.is_in_docs_vault();
         let response = self.shell.handle_rpc_json(method, params_json)?;
         match method {
             "vault.open" | "vault.create" => {
@@ -171,10 +188,14 @@ impl BrowserShell {
                     && !status.path.is_empty()
                     && status.is_docs_vault != Some(true)
                 {
-                    self.vault_path = status.path;
+                    self.vault_path = status.path.clone();
+                    self.last_user_vault_path = status.path;
                 }
             }
             "vault.close" => {
+                if !was_in_docs && !self.vault_path.is_empty() {
+                    self.last_user_vault_path = self.vault_path.clone();
+                }
                 self.vault_path.clear();
             }
             "vault.delete" => {
@@ -183,9 +204,18 @@ impl BrowserShell {
                         && !res.status.path.is_empty()
                         && res.status.is_docs_vault != Some(true)
                     {
-                        self.vault_path = res.status.path;
+                        self.vault_path = res.status.path.clone();
+                        self.last_user_vault_path = res.status.path;
                     } else if !res.status.open {
                         self.vault_path.clear();
+                        if !self.last_user_vault_path.is_empty()
+                            && !self
+                                .fs
+                                .metadata(&self.last_user_vault_path)
+                                .is_some_and(|m| m.is_dir())
+                        {
+                            self.last_user_vault_path.clear();
+                        }
                     }
                 }
             }
@@ -195,7 +225,8 @@ impl BrowserShell {
                     && res.status.open
                     && !res.status.path.is_empty()
                 {
-                    self.vault_path = res.status.path;
+                    self.vault_path = res.status.path.clone();
+                    self.last_user_vault_path = res.status.path;
                 }
             }
             _ => {}
@@ -234,13 +265,35 @@ impl BrowserShell {
     /// into a JSON [`VaultSnapshot`] so the browser can persist them in IndexedDB, OPFS, or
     /// `localStorage`.
     pub fn export_snapshot_json(&self) -> Result<String, String> {
+        let recent_vaults = self.current_recent_vaults();
         let primary_path = if self.shell.is_in_docs_vault() {
             self.shell
                 .previous_user_vault()
                 .map(str::to_owned)
+                .or_else(|| {
+                    (!self.last_user_vault_path.is_empty())
+                        .then(|| self.last_user_vault_path.clone())
+                })
                 .unwrap_or_else(|| self.vault_path.clone())
-        } else {
+        } else if !self.vault_path.is_empty() {
             self.vault_path.clone()
+        } else if !self.last_user_vault_path.is_empty()
+            && self
+                .fs
+                .metadata(&self.last_user_vault_path)
+                .is_some_and(|m| m.is_dir())
+        {
+            self.last_user_vault_path.clone()
+        } else {
+            recent_vaults
+                .iter()
+                .find(|v| {
+                    !v.path.is_empty()
+                        && !is_docs_vault_path(DEFAULT_DOCS_BASE_DIR, &v.path)
+                        && self.fs.metadata(&v.path).is_some_and(|m| m.is_dir())
+                })
+                .map(|v| v.path.clone())
+                .unwrap_or_default()
         };
 
         let files = if primary_path.is_empty() {
@@ -249,7 +302,6 @@ impl BrowserShell {
             self.collect_vault_files(&primary_path)
         };
 
-        let recent_vaults = self.current_recent_vaults();
         let mut extra_vaults = BTreeMap::new();
         for entry in &recent_vaults {
             if entry.path.is_empty()
@@ -398,6 +450,7 @@ impl BrowserShell {
             .restore_extension_enabled(snapshot.extension_enabled);
 
         self.vault_path = target_root.clone();
+        self.last_user_vault_path = target_root.clone();
         self.shell
             .open_vault(&target_root)
             .map(|_| ())
@@ -962,6 +1015,50 @@ mod tests {
                 .find(|e| e.id == "silownia")
                 .unwrap()
                 .enabled
+        );
+    }
+
+    #[test]
+    fn persistence_revision_tracks_any_write_and_vault_close_never_wipes_snapshot() {
+        let dt = jiff::civil::date(2026, 12, 10).at(12, 0, 0, 0);
+        let clock = Arc::new(BrowserClock::fixed(
+            dt,
+            1_796_900_400_000,
+            jiff::tz::TimeZone::UTC,
+        ));
+        let mut shell = BrowserShell::new_demo_with_clock("pl", clock.clone());
+
+        // Creating a habit mutates `.brulion/habits.json` without emitting a `vault.changed` event;
+        // `persistence_revision()` MUST advance structurally so IndexedDB persists it!
+        let rev_before = shell.persistence_revision();
+        shell
+            .rpc_json(
+                "habits.create",
+                r#"{"name":"Czytanie","targetPerWeek":5}"#,
+            )
+            .unwrap();
+        let rev_after_habit = shell.persistence_revision();
+        assert!(
+            rev_after_habit > rev_before,
+            "habits.create must bump persistence_revision ({rev_before} -> {rev_after_habit})"
+        );
+
+        // Opening Docs and calling `vault.close` MUST NOT cause `export_snapshot_json()` to emit
+        // an empty file map and wipe the user's notebook!
+        shell
+            .rpc_json("vault.openDocs", r#"{"language":"pl"}"#)
+            .unwrap();
+        shell.rpc_json("vault.close", "{}").unwrap();
+        let snap_after_docs_close = shell.export_snapshot_json().unwrap();
+        let parsed: VaultSnapshot = serde_json::from_str(&snap_after_docs_close).unwrap();
+        assert_eq!(parsed.vault_path, "/brulion-web");
+        assert!(
+            !parsed.files.is_empty(),
+            "closing Docs vault must never produce an empty snapshot for the user notebook"
+        );
+        assert!(
+            parsed.files.contains_key(".brulion/habits.json"),
+            "habits store must remain preserved inside exported snapshot"
         );
     }
 }

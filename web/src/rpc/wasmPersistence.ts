@@ -411,7 +411,11 @@ function shouldPersistEvent(eventJson: string): boolean {
     if (parsed.type === 'vault.changed') {
       return parsed.reason !== 'closed';
     }
-    return parsed.type === 'theme.changed' || parsed.type === 'settings.changed';
+    return (
+      parsed.type === 'theme.changed' ||
+      parsed.type === 'settings.changed' ||
+      parsed.type === 'extensions.changed'
+    );
   } catch {
     return false;
   }
@@ -478,6 +482,16 @@ export async function attachWasmSnapshotPersistence(
   let dirty = false;
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   let inFlightSave: Promise<void> | null = null;
+  const readRevision = (): number | null => {
+    if (typeof bridge.persistenceRevision !== 'function') return null;
+    try {
+      const value = bridge.persistenceRevision();
+      return typeof value === 'number' && Number.isFinite(value) ? value : null;
+    } catch {
+      return null;
+    }
+  };
+  let lastSavedRevision: number | null = readRevision();
 
   const cancelDebounceTimer = () => {
     if (debounceTimer !== null) {
@@ -493,8 +507,12 @@ export async function attachWasmSnapshotPersistence(
         return;
       }
       try {
+        const revAtSnapshot = readRevision();
         const snapshotJson = bridge.exportSnapshot();
         await storage.save(snapshotJson);
+        if (revAtSnapshot !== null) {
+          lastSavedRevision = revAtSnapshot;
+        }
       } catch (err) {
         reportError('save', err);
         return;
@@ -566,18 +584,29 @@ export async function attachWasmSnapshotPersistence(
 
   const originalRpc = bridge.rpc;
   let rpcWrapped = false;
+  const checkAndScheduleAfterRpc = (method: string) => {
+    if (disposed || method === 'vault.close') return;
+    const rev = readRevision();
+    if (rev !== null && lastSavedRevision !== null) {
+      if (rev !== lastSavedRevision) {
+        scheduleSave();
+      }
+      return;
+    }
+    if (PERSIST_TRIGGER_RPC_METHODS.has(method)) {
+      scheduleSave();
+    }
+  };
   const wrappedRpc: WasmBridge['rpc'] = (method, paramsJson) => {
     const result = originalRpc.call(bridge, method, paramsJson);
-    if (!disposed && PERSIST_TRIGGER_RPC_METHODS.has(method)) {
+    if (!disposed) {
       if (result && typeof (result as Promise<string>).then === 'function') {
         return (result as Promise<string>).then((value) => {
-          if (!disposed) {
-            scheduleSave();
-          }
+          checkAndScheduleAfterRpc(method);
           return value;
         });
       }
-      scheduleSave();
+      checkAndScheduleAfterRpc(method);
     }
     return result;
   };

@@ -176,7 +176,10 @@ export function PropertiesModal({ open, onClose }: PropertiesModalProps) {
                       onChange={(e) => setRenameDraft(e.target.value)}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') void handleRename(prop.key);
-                        if (e.key === 'Escape') setRenamingKey(null);
+                        if (e.key === 'Escape') {
+                          e.preventDefault();
+                          setRenamingKey(null);
+                        }
                       }}
                     />
                     <Button variant="primary" size="sm" onClick={() => void handleRename(prop.key)}>

@@ -15,6 +15,8 @@ export interface WasmBridge {
   importSnapshot?(snapshotJson: string): void;
   /** Bytes of one backup archive from the in-memory vault, for a browser download. */
   readBackupBytes?(backupName: string): Uint8Array;
+  /** Monotonic revision covering filesystem writes and in-memory shell settings/state mutations. */
+  persistenceRevision?(): number;
 }
 
 /**
