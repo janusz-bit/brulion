@@ -913,7 +913,7 @@ impl AppBackend {
                 self.record_own_write(".trash", true);
                 self.record_own_write(".brulion", true);
             }
-            "periodic.open" | "templates.createPage" => {
+            "templates.createPage" => {
                 if let Some(path) = value.get("path").and_then(Value::as_str) {
                     self.record_own_write_with_ancestors(path);
                 }

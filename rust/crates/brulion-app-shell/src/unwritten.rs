@@ -1,10 +1,11 @@
-//! Journal days that have no file yet.
+//! Notes that have no file yet: journal days, and the weekly and monthly notes.
 //!
-//! A day has a page before it has a note: the journal shows today, "Go to day" and a link to a
-//! date open any day, and looking at one never makes its file. Such a day reads as what a new day
-//! starts with — the journal template filled in for that day, or nothing — and its file is written
-//! by the first change (`editor.command`, `page.write`, a property set), the same text
-//! `ensure_journal` starts a day with for a capture.
+//! Such a note has a page before it has a file: the journal shows today, "Go to day" and a link
+//! to a date open any day, the palette opens this week's note — and looking at one never makes
+//! its file. It reads as what a new note of its kind starts with — its template (the journal's,
+//! the week's, the month's) filled in for its day or period, or nothing — and its file is
+//! written by the first change (`editor.command`, `page.write`, a property set), the same text
+//! `ensure_journal` and `ensure_periodic_note` start a note with.
 
 use std::collections::HashMap;
 
@@ -12,24 +13,76 @@ use brulion_dates::{Now, UiLocale};
 use brulion_markdown::journal_date_from_path;
 use brulion_notebook::dialect_config;
 use brulion_notebook::journals::{journal_file_for, new_journal_text};
+use brulion_notebook::periodicnotes::{new_periodic_text, periodic_file_for};
+use brulion_periodic::{Period, date_from_path, template_path};
 use brulion_util::paths;
 use brulion_vault::Vault;
+use jiff::civil::Date;
 
 /// The text of a note, and whether it is only what the note will start with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NoteText {
     pub text: String,
-    /// No file holds `text` yet: it is a day's starting text, and the first change writes it.
+    /// No file holds `text` yet: it is the note's starting text, and the first change writes it.
     pub unwritten: bool,
 }
 
-/// What the days without a note start with, as each was first shown.
+/// A note that begins with its first change, by the path its file will have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// The journal's note of a day.
+    Day(Date),
+    /// The note of a week or a month, by a day of it.
+    Period(Period, Date),
+}
+
+impl Kind {
+    fn of(vault: &Vault, path: &str) -> Option<Self> {
+        if let Some(day) = journal_date_from_path(path, &dialect_config(vault.config())) {
+            return Some(Self::Day(day));
+        }
+        let settings = vault.config().periodic();
+        [Period::Week, Period::Month]
+            .into_iter()
+            .find_map(|period| {
+                Some(Self::Period(
+                    period,
+                    date_from_path(period, path, &settings)?,
+                ))
+            })
+    }
+
+    /// Where the note is — also under another name its folder accepts — or will be.
+    fn file(self, vault: &mut Vault) -> String {
+        match self {
+            Self::Day(day) => journal_file_for(vault, day),
+            Self::Period(period, day) => periodic_file_for(vault, period, day),
+        }
+    }
+
+    /// The notebook's template for a note of this kind ("" for none).
+    fn template(self, vault: &Vault) -> String {
+        match self {
+            Self::Day(_) => paths::normalize(&vault.config().journal_template),
+            Self::Period(period, _) => template_path(period, &vault.config().periodic()),
+        }
+    }
+
+    fn start_text(self, vault: &mut Vault, now: &Now, locale: UiLocale) -> String {
+        match self {
+            Self::Day(day) => new_journal_text(vault, day, now, locale),
+            Self::Period(period, day) => new_periodic_text(vault, period, day, now, locale),
+        }
+    }
+}
+
+/// What the notes without a file start with, as each was first shown.
 ///
-/// A day's starting text is kept until its note is written, so that a template with the time of
+/// A note's starting text is kept until the note is written, so that a template with the time of
 /// day in it does not change under a block being typed into; it is made anew when the template
 /// or the language changed.
 #[derive(Debug, Default)]
-pub struct UnwrittenDays {
+pub struct UnwrittenNotes {
     starts: HashMap<String, Start>,
 }
 
@@ -42,12 +95,12 @@ struct Start {
     text: String,
 }
 
-impl UnwrittenDays {
-    /// The text of the note at `path`: its file's, or — when `path` is where a journal day's note
-    /// will be and the day has none — what that day starts with. `None` for any other path
-    /// without a readable file: a page that does not exist, a day whose note is under another
-    /// name, a file that is there and cannot be read (never taken for an empty day: a write
-    /// would replace it).
+impl UnwrittenNotes {
+    /// The text of the note at `path`: its file's, or — when `path` is where a journal day's or
+    /// a week's or month's note will be and there is none — what that note starts with. `None`
+    /// for any other path without a readable file: a page that does not exist, a note that is
+    /// under another name, a file that is there and cannot be read (never taken for an empty
+    /// note: a write would replace it).
     pub fn read_or_start(
         &mut self,
         vault: &mut Vault,
@@ -69,8 +122,8 @@ impl UnwrittenDays {
         })
     }
 
-    /// What the day whose note will be at `path` starts with; `None` when `path` is not that
-    /// (see [`Self::read_or_start`]) or the note is there.
+    /// What the note that will be at `path` starts with; `None` when `path` is not that (see
+    /// [`Self::read_or_start`]) or the note is there.
     pub fn start_text(
         &mut self,
         vault: &mut Vault,
@@ -78,12 +131,12 @@ impl UnwrittenDays {
         now: &Now,
         locale: UiLocale,
     ) -> Option<String> {
-        let day = journal_date_from_path(path, &dialect_config(vault.config()))?;
-        if vault.exists(path) || on_disk(vault, path) || journal_file_for(vault, day) != path {
+        let kind = Kind::of(vault, path)?;
+        if vault.exists(path) || on_disk(vault, path) || kind.file(vault) != path {
             self.starts.remove(path);
             return None;
         }
-        let template_path = paths::normalize(&vault.config().journal_template);
+        let template_path = kind.template(vault);
         let template = if template_path.is_empty() {
             String::new()
         } else {
@@ -98,7 +151,7 @@ impl UnwrittenDays {
         let text = if template.is_empty() {
             String::new()
         } else {
-            new_journal_text(vault, day, now, locale)
+            kind.start_text(vault, now, locale)
         };
         self.starts.insert(
             path.to_owned(),
@@ -111,7 +164,7 @@ impl UnwrittenDays {
         Some(text)
     }
 
-    /// Forgets every day (another notebook is opened).
+    /// Forgets every note (another notebook is opened).
     pub fn clear(&mut self) {
         self.starts.clear();
     }

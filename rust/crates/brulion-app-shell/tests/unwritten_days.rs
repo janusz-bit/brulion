@@ -1,17 +1,19 @@
-//! Journal days that have no note yet (docs/guide "Journal": "A day's page is created with your
-//! first change. Just looking at it doesn't create anything", and the journal template is "the
-//! template of a new journal day: an empty day shows it as starting text").
+//! Journal days, weeks and months that have no note yet (docs/guide "Journal": "A day's page is
+//! created with your first change. Just looking at it doesn't create anything", the journal
+//! template is "the template of a new journal day: an empty day shows it as starting text", and
+//! a week's or month's note: "Like a day's page, the note is created with your first change —
+//! from its own template").
 //!
-//! A day can be shown before it is written: it reads as what it starts with, and nothing is
-//! written until the first change.
+//! Such a note can be shown before it is written: it reads as what it starts with, and nothing
+//! is written until the first change.
 
 use std::sync::Arc;
 
 use brulion_app_shell::{
     AppShell, EditorStateResult, EncryptionStatusResult, JournalDayPageResult, JournalListResult,
     PageBacklinksResult, PageDetail, PageFollowLinkResult, PageOutlineResult, PagePropertiesResult,
-    PageRichBlocksResult, PlatformKind, RpcError, ShellConfig, ShellEvent, StatsSummaryResult,
-    UiLanguage,
+    PageRichBlocksResult, PeriodicListResult, PeriodicOpenResult, PlatformKind, RpcError,
+    ShellConfig, ShellEvent, StatsSummaryResult, UiLanguage,
 };
 use brulion_host::testing::FixedClock;
 use brulion_vault::MemFs;
@@ -477,4 +479,86 @@ fn a_note_that_cannot_be_read_is_not_taken_for_an_empty_day() {
 
     assert!(fs.set_permissions(disk, true, true, false));
     assert_eq!(file(&fs, disk).as_deref(), Some("- Ważne: gęślą jaźń\n"));
+}
+
+/// Monday 2026-12-07 is the first day of ISO week 50. The notebook's weekly template is
+/// `templates/weekly.md` unless its settings say otherwise.
+#[test]
+fn a_week_and_a_month_without_a_note_open_without_making_one() {
+    let (mut shell, fs, _clock) = make_shell();
+    fs.write_file(
+        "/vault/templates/weekly.md",
+        "- Tydzień {{week}}: {{date}} – {{end}}\n- \n".as_bytes(),
+        None,
+    );
+    shell.open_vault("/vault").unwrap();
+    let _ = shell.drain_events();
+    let before = journal_files(&fs);
+
+    // This week's note: where it will be, and nothing made by asking or by looking.
+    let week: PeriodicOpenResult = call(&mut shell, "periodic.open", json!({ "period": "weekly" }));
+    assert_eq!(week.page_id, "journals/2026-W50.md");
+    assert!(!week.created);
+    let page: PageDetail = call(&mut shell, "page.read", json!({ "pageId": week.page_id }));
+    assert_eq!(page.unwritten, Some(true));
+    assert_eq!(page.content, "- Tydzień 50: 2026-12-07 – 2026-12-13\n- \n");
+    let _: PageBacklinksResult = call(
+        &mut shell,
+        "page.backlinks",
+        json!({ "pageId": week.page_id }),
+    );
+    let listed: PeriodicListResult = call(&mut shell, "periodic.list", json!({}));
+    assert!(!listed.current_weekly.exists);
+    assert_eq!(journal_files(&fs), before);
+    assert!(
+        shell.drain_events().is_empty(),
+        "opening a week's note is no change"
+    );
+
+    // Its first change writes it, from the week's template.
+    let bullet = page.blocks[1].id.clone();
+    let _: EditorStateResult = call(
+        &mut shell,
+        "editor.command",
+        json!({ "pageId": week.page_id, "command": { "type": "updateBlock", "blockId": bullet, "text": "Przegląd: żółw" } }),
+    );
+    assert_eq!(
+        file(&fs, "/vault/journals/2026-W50.md").as_deref(),
+        Some("- Tydzień 50: 2026-12-07 – 2026-12-13\n- Przegląd: żółw\n")
+    );
+    let listed: PeriodicListResult = call(&mut shell, "periodic.list", json!({}));
+    assert!(listed.current_weekly.exists);
+    let page: PageDetail = call(&mut shell, "page.read", json!({ "pageId": week.page_id }));
+    assert_eq!(page.unwritten, None);
+
+    // A month by a day of it, with no template: an empty page, written by its source.
+    let month: PeriodicOpenResult = call(
+        &mut shell,
+        "periodic.open",
+        json!({ "period": "monthly", "date": "2027-01-15" }),
+    );
+    assert_eq!(month.page_id, "journals/2027-01.md");
+    assert!(!month.created);
+    let page: PageDetail = call(&mut shell, "page.read", json!({ "pageId": month.page_id }));
+    assert_eq!(page.unwritten, Some(true));
+    assert_eq!(page.content, "");
+    assert_eq!(file(&fs, "/vault/journals/2027-01.md"), None);
+    let page: PageDetail = call(
+        &mut shell,
+        "page.write",
+        json!({ "pageId": month.page_id, "content": "- Styczeń: gęś\n" }),
+    );
+    assert_eq!(page.unwritten, None);
+    assert_eq!(
+        file(&fs, "/vault/journals/2027-01.md").as_deref(),
+        Some("- Styczeń: gęś\n")
+    );
+
+    // A week's name that is not where that week's note goes is no page.
+    let err = fails(
+        &mut shell,
+        "page.read",
+        json!({ "pageId": "journals/2026-W99.md" }),
+    );
+    assert_eq!(err.code, "not_found");
 }

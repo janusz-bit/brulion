@@ -3,7 +3,8 @@
 // the command palette or by a link, opened as a page before anything is written in it — is shown
 // and leaves no file (docs/guide "Journal": "A day's page is created with your first change. Just
 // looking at it doesn't create anything"), and a day without a note starts from the journal
-// template ("an empty day shows it as starting text").
+// template ("an empty day shows it as starting text"). A week's note is the same ("Like a day's
+// page, the note is created with your first change — from its own template").
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -223,4 +224,52 @@ test('a link to a day opens that day and makes no file', async () => {
   assert.equal(opened.route.view, 'page', JSON.stringify(opened.route));
   await seesDayPage(app, day);
   assert.deepEqual(await journalFiles(app), before);
+});
+
+/** The Monday of the week `iso` is in (weeks start on Monday unless the notebook says otherwise). */
+function mondayOf(iso) {
+  const date = new Date(`${iso}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
+  return date.toISOString().slice(0, 10);
+}
+
+test('this week\'s note opens from the palette without being made, and starts from its template', async () => {
+  const app = await session.app();
+  const monday = mondayOf(await todayOf(app));
+  await app.writeNote('templates/weekly.md', '- ## Tydzień od {{date}}\n  - \n');
+  await showJournal(app);
+  const before = await journalFiles(app);
+
+  await app.key('Ctrl+K');
+  await app.type('Ten tydzień');
+  const [command] = await until(
+    async () => {
+      const found = await app.find({ text: 'Ten tydzień', type: 'option' });
+      return found.length > 0 ? found : null;
+    },
+    'the palette offers this week\'s note',
+  );
+  await app.click({ handle: command.handle });
+
+  // The week's page, shown as what the week starts with: its template, filled in for the week.
+  const route = await until(async () => {
+    const shown = (await app.state()).currentRoute;
+    return shown.view === 'page' ? shown : null;
+  }, 'the week\'s page is shown');
+  const week = /^journals\/(\d{4}-W\d{2})\.md$/.exec(route.path)?.[1];
+  assert.ok(week, JSON.stringify(route));
+  await app.waitFor({ text: `Tydzień od ${monday}` });
+  await app.idle();
+  assert.deepEqual(await journalFiles(app), before);
+
+  // Written in, it is a file: the template and what was typed.
+  const [empty] = await app.find({ text: 'Pisz lub wpisz' });
+  assert.ok(empty, 'the template\'s empty block is there to type into');
+  await app.click({ handle: empty.handle });
+  await app.type('Przegląd: żółw');
+  await app.key('Escape');
+  await app.idle();
+  const file = path.join(await app.vault(), 'journals', `${week}.md`);
+  await until(() => fs.existsSync(file) && fs.readFileSync(file, 'utf8').includes('żółw'), 'the week\'s file holds the block');
+  assert.equal(fs.readFileSync(file, 'utf8'), `- ## Tydzień od ${monday}\n  - Przegląd: żółw\n`);
 });

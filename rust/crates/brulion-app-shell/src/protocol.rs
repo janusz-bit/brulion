@@ -4401,10 +4401,13 @@ pub struct PeriodicOpenParams {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PeriodicOpenResult {
+    /// The period's page: its note's path, or for a period without a note the path its first
+    /// change will write (`page.read` answers for it with what the note starts with).
     pub page_id: String,
     pub path: String,
     pub label: String,
     pub period: PeriodicKind,
+    /// Always `false`: opening a period's note makes no file.
     pub created: bool,
 }
 

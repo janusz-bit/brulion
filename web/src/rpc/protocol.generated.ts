@@ -2840,8 +2840,13 @@ export interface PeriodicOpenParams {
 }
 
 export interface PeriodicOpenResult {
+  /** Always `false`: opening a period's note makes no file. */
   created: boolean;
   label: string;
+  /**
+   * The period's page: its note's path, or for a period without a note the path its first
+   * change will write (`page.read` answers for it with what the note starts with).
+   */
   pageId: string;
   path: string;
   period: PeriodicKind;

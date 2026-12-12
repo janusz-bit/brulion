@@ -14,7 +14,7 @@ use brulion_markdown::templates::{TemplateVars, apply_template};
 use brulion_markdown::{TaskStatus, find_frontmatter, is_encrypted_note_path};
 use brulion_notebook::cleanup::unreferenced_files;
 use brulion_notebook::create_page;
-use brulion_notebook::periodicnotes::{ensure_periodic_note, periodic_file_for};
+use brulion_notebook::periodicnotes::periodic_file_for;
 use brulion_periodic::{Period, date_from_path, parse_period_phrase, period_label, period_start};
 use brulion_stats::{CountOptions, count_markdown, reading_minutes};
 use brulion_util::paths;
@@ -536,6 +536,9 @@ pub fn build_periodic_list(
     }
 }
 
+/// `periodic.open`: where the note of a week or a month is, or will be. Never writes: a period
+/// without a note opens as what it starts with — its template, or nothing — and its first
+/// change makes the file (`crate::unwritten`), as with a journal day.
 pub fn open_periodic_note(
     vault: &mut Vault,
     params: &PeriodicOpenParams,
@@ -567,29 +570,25 @@ pub fn open_periodic_note(
         None => ctx.now_local.date(),
     };
 
-    let ensured = ensure_periodic_note(
-        vault,
-        core_period,
-        target_date,
-        &now,
-        locale,
-        ChangeSource::User,
-    );
-    if ensured.path.is_empty() || !ensured.error.is_empty() {
-        return Err(RpcError::io(if ensured.error.is_empty() {
-            "Could not open or create periodic note".to_string()
-        } else {
-            ensured.error
-        }));
+    let path = periodic_file_for(vault, core_period, target_date);
+    if path.is_empty() {
+        return Err(RpcError::invalid_params(format!(
+            "No {} note holds {}",
+            match core_period {
+                Period::Week => "weekly",
+                Period::Month => "monthly",
+            },
+            iso_date(target_date)
+        )));
     }
 
     let label = period_label(core_period, target_date, locale);
     Ok(PeriodicOpenResult {
-        page_id: ensured.path.clone(),
-        path: ensured.path,
+        page_id: path.clone(),
+        path,
         label,
         period: params.period,
-        created: ensured.created,
+        created: false,
     })
 }
 

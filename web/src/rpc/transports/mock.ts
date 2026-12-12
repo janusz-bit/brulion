@@ -4293,12 +4293,18 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     return page;
   };
 
+  /** A week's (`journals/2026-W50.md`) or a month's (`journals/2026-12.md`) note, by its path. */
+  const PERIODIC_PATH = /^journals\/(\d{4})-(?:W(\d{2})|(\d{2}))\.md$/;
+
   /**
-   * A journal day that has no note yet, as the shell reads it: an empty page marked
-   * `unwritten`. Nothing is kept of it until its first change (`editor.command`, `page.write`).
+   * A journal day, or a week's or month's note, that has no note yet, as the shell reads it: an
+   * empty page marked `unwritten`. Nothing is kept of it until its first change
+   * (`editor.command`, `page.write`).
    */
   const unwrittenDay = (pageId: string): PageDetail | null => {
-    const date = /^journal-(\d{4}-\d{2}-\d{2})$/.exec(pageId)?.[1];
+    const date =
+      /^journal-(\d{4}-\d{2}-\d{2})$/.exec(pageId)?.[1] ??
+      (PERIODIC_PATH.test(pageId) ? pageId.slice('journals/'.length, -'.md'.length) : undefined);
     if (!date) return null;
     return {
       id: pageId,
@@ -4314,6 +4320,21 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       content: '',
       unwritten: true,
     };
+  };
+
+  /** A week's or month's note was written: the list of such notes knows it from now on. */
+  const notePeriodicWritten = (path: string) => {
+    const match = PERIODIC_PATH.exec(path);
+    if (!match || periodicEntries.some((entry) => entry.path === path)) return;
+    const [, year, week, month] = match;
+    periodicEntries.unshift({
+      period: week ? 'weekly' : 'monthly',
+      date: week ? (path === 'journals/2026-W50.md' ? '2026-12-07' : `${year}-01-01`) : `${year}-${month}-01`,
+      label: path.slice('journals/'.length, -'.md'.length),
+      path,
+      exists: true,
+      pageId: path,
+    });
   };
 
   /** The page, or — for what a page view asks before a day is written — that day, empty. */
@@ -4866,7 +4887,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       case 'page.write': {
         const p = params as RpcParams<'page.write'>;
         // A day without a note is written by this, its first change.
-        const { unwritten: _unwritten, ...page } = getPageOrUnwrittenDay(p.pageId);
+        const { unwritten: wasUnwritten, ...page } = getPageOrUnwrittenDay(p.pageId);
         const enc = encryptedNotes.get(page.id);
         if (enc) {
           if (!unlockedNotes.has(page.id)) {
@@ -4900,6 +4921,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           updatedAt: 'teraz',
         };
         pages.set(page.id, updated);
+        if (wasUnwritten) notePeriodicWritten(page.id);
         emit({
           type: 'vault.changed',
           vaultPath,
@@ -5616,6 +5638,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           // A day without a note stays one until something is written into it.
           return reply<'editor.command'>({ pageId: page.id, mode, blocks, source: content });
         }
+        if (wasUnwritten) notePeriodicWritten(page.id);
         pages.set(page.id, {
           ...page,
           mode,
@@ -7543,41 +7566,14 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             : settings.language === 'de'
               ? `Dezember 2026`
               : `Grudzień 2026`;
-        let created = false;
-        if (!pages.has(path)) {
-          created = true;
-          const content = `# ${label}\n\n- Cele i podsumowanie okresu`;
-          pages.set(path, {
-            id: path,
-            title: label,
-            folderId: 'folder-journals',
-            folderName: 'Dziennik',
-            mode: 'outline',
-            favorite: false,
-            updatedAt: 'teraz',
-            properties: [{ key: 'okres', value: p.period }],
-            tags: ['okresowe'],
-            blocks: recomputeBlockMeta(markdownToBlocks(path, content)),
-            content,
-          });
-          if (!periodicEntries.some((entry) => entry.path === path)) {
-            periodicEntries.unshift({
-              period: p.period,
-              date: dateKey,
-              label,
-              path,
-              exists: true,
-              pageId: path,
-            });
-          }
-          emit({ type: 'vault.changed', vaultPath, reason: 'journal' });
-        }
+        // Opening makes nothing: a period without a note is read as an unwritten page, and its
+        // first change writes it (as the shell does).
         return reply<'periodic.open'>({
           pageId: path,
           path,
           label,
           period: p.period,
-          created,
+          created: false,
         });
       }
 
