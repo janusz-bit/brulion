@@ -7,6 +7,20 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.46.0 — 12. Dezember 2026
+
+**Neu & Zurück aus 0.38**
+- **Einrichtungsassistent & Startbildschirm** — beim ersten Start führt ein 4-Schritte-Assistent durch Sprache, Design und Akzentfarbe, Erinnerungen/Berechtigungen sowie Notizmodus und Notizbuchordner; der Startbildschirm listet zuletzt geöffnete Notizbücher mit Live-Ordnerstatus, Suchen-/Entfernen-Aktionen samt Rückgängig sowie Schnellzugriffen für Nextcloud, GitHub und Import.
+- **Ältere Qt-Notizbücher & Nextcloud-Migration** — das Update vom früheren Qt-Brulion übernimmt die Nextcloud-Synchronisierung, stellt bestehende Bilder und PDFs sauber dar (einschließlich `#page=N`-Links), öffnet `.pdf`-, `.canvas`- und `.svg`/`.excalidraw`-Wiki-Links und importiert vorhandene `AI/*.md`-Gespräche.
+- **Geheimnisse bleiben außerhalb des Zwischenablageverlaufs** — Wiederherstellungsschlüssel, URI-Link-Schlüssel, Webhook-/Chat-Hook-Tokens und Kopplungscodes werden beim Kopieren als vertraulich markiert (`x-kde-passwordManagerHint` unter Linux, verdeckte Zwischenablage unter macOS, Ausschluss vom Verlauf unter Windows, ausgeblendete Vorschau unter Android).
+- **WebView-Wiederherstellung unter Linux** — endet der WebKitGTK-Seitenprozess, lädt Brulion die Ansicht automatisch neu (bis zu dreimal pro Minute) und zeigt einen Hinweis statt eines eingefrorenen Fensters.
+
+**Editor-, Journal- & Desktop-Korrekturen**
+- **Getippter Blocktext geht nicht verloren** — Eingaben in einem Block oder in der Zeile für neue Blöcke werden beim Ansichtswechsel per Kürzel (`Ctrl+,`, `Ctrl+J`, `Ctrl+W`, `Ctrl+Tab`), über das Tray-Menü oder Deep-Links gespeichert; ändert ein anderes Programm (Syncthing, Nextcloud, externer Editor) die Seite — oder sogar denselben Block — bleibt dein Text mit einem Hinweis direkt darunter erhalten.
+- **Tage, Wochen und Monate ohne leere Dateien** — das Öffnen eines Journaltags ohne Notiz (Zu Tag gehen, Kalender, Gestern / Morgen) sowie von Diese Woche / Dieser Monat zeigt die Vorlage an und schreibt die Datei erst bei der ersten Änderung.
+- **Zuverlässige Ereignisse, Suche & Navigation** — Desktop-Ereignisse werden einmalig abonniert (`brulion://`-Links laufen genau einmal ohne doppelte Seiten, Update-Prüfungen wiederholen sich nicht bei jeder Bearbeitung, Fernsteuerungsanfragen gehen nicht verloren); die Suche fokussiert sofort ihr Eingabefeld; Befehlsnavigation läuft einmal; der Erweiterungs-Quelltextdialog zeigt seinen Inhalt sofort; macOS überwacht symbolisch verknüpfte Notizbücher; und die Android-Zurück-Geste schließt das Teilen-Menü.
+- **Desktop-Fernsteuerung & echte E2E-Tests** — `brulion-cli app` (`find`, `click`, `type`, `key`, `wait`, `inspect`, `screenshot`) sowie `--size WxH` steuern das laufende Desktop-Fenster mit echten WebKitGTK-PNG-Screenshots unter Linux, abgesichert durch E2E-Tests der echten App auf Linux, macOS, Windows und einem Android-Emulator sowie generierte Rust-zu-TypeScript-RPC-Typen.
+
 ## 0.45.1 — 11. Dezember 2026
 
 **Zurück aus 0.38**

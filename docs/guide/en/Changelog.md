@@ -7,6 +7,20 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.46.0 — December 12, 2026
+
+**New & Back from 0.38**
+- **Initial setup wizard & Start screen** — first launch opens a 4-step setup wizard (language, look & accent, reminders/permissions, note mode and notebook folder), and the Start screen lists recent notebooks with live folder status, Locate / Remove actions with undo, and quick shortcuts to Nextcloud, GitHub and import.
+- **Legacy Qt notebooks & Nextcloud migration** — upgrading from pre-Rust Brulion preserves Nextcloud sync settings, renders existing vault images and PDFs cleanly (including `#page=N` links), opens `.pdf`, `.canvas` and `.svg`/`.excalidraw` wikilinks, and imports existing `AI/*.md` conversations.
+- **Secrets stay out of clipboard history** — recovery keys, URI link keys, webhook/chat-hook tokens and device pairing codes are copied with platform secret flags (`x-kde-passwordManagerHint` on Linux, concealed pasteboard on macOS, clipboard history exclusion on Windows, hidden preview on Android).
+- **Linux WebView crash recovery** — when WebKitGTK's page process terminates, Brulion automatically reloads the view (up to three times per minute) and notifies you with a toast instead of leaving a frozen window.
+
+**Editor, Journal & Desktop Fixes**
+- **Typed block text is never dropped** — edits in a block or the new-block row are flushed when leaving via shortcuts (`Ctrl+,`, `Ctrl+J`, `Ctrl+W`, `Ctrl+Tab`), tray actions or deep links; if another program (Syncthing, Nextcloud, external editor) modifies the page — or even the very block being edited — your typing is kept right below it with a notice.
+- **Unwritten days, weeks & months** — opening a journal day without a note (Go to day, Calendar, Yesterday / Tomorrow) or opening This week / This month previews its template and writes the file only on your first change.
+- **Reliable native events, Search & navigation** — desktop event subscriptions stay registered once for the life of the page (`brulion://` links run once without duplicating pages, update checks no longer repeat on every edit, remote control requests are never dropped); Search immediately focuses its field when opened; command navigation runs once; the extension source dialog shows its source immediately; macOS watches symlinked notebooks; and Android's system Back closes the share sheet.
+- **Desktop remote control & E2E verification** — `brulion-cli app` (`find`, `click`, `type`, `key`, `wait`, `inspect`, `screenshot`) and `--size WxH` drive the live desktop window with real WebKitGTK PNG screenshots on Linux, backed by automated E2E suites for real Desktop (Linux, macOS, Windows) and Android apps plus generated Rust-to-TypeScript RPC types.
+
 ## 0.45.1 — December 11, 2026
 
 **Back from 0.38**

@@ -1,0 +1,10 @@
+Nowości w 0.46.0:
+• Kreator startowy i ekran początkowy
+• Zgodność ze starszymi notatnikami Qt i Nextcloud
+• Wpisany tekst w bloku nie znika
+• Otwieranie dnia, tygodnia lub miesiąca bez pustych plików
+• Sekrety poza historią schowka
+• Odzyskiwanie okna na Linuksie i poprawki
+• Zdalne sterowanie i testy E2E
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.46.0
