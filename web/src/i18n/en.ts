@@ -5312,4 +5312,6 @@ export const en: TranslationDict = {
   propTypeTags: "Tags",
   propTypeAliases: "Aliases",
   backupDryRunLabel: "Dry run",
+  tabsListAria: "Open tabs",
+  extUseBuiltinView: "Built-in view",
 };

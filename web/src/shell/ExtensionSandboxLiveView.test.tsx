@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import {
@@ -559,28 +559,40 @@ describe('M11: WASM Sandbox Extension Live View rendering and actions', () => {
     expect(selectOptions).not.toContain('fiszki');
     expect(selectOptions).toContain('asystent');
 
-    // Flashcards due badge is suppressed in the desktop rail while Fiszki is disabled.
-    const flashcardsRailBtn = within(rail).getByRole('button', { name: 'Fiszki' });
-    expect(flashcardsRailBtn.querySelector('.rail__badge')).toBeNull();
+    // Disabled extensions disappear completely from the desktop rail (P0-1).
+    await waitFor(() => {
+      expect(within(rail).queryByRole('button', { name: 'Fiszki' })).toBeNull();
+      expect(within(rail).queryByRole('button', { name: 'Nawyki' })).toBeNull();
+      expect(within(rail).queryByRole('button', { name: 'Siłownia' })).toBeNull();
+    });
 
-    // Dedicated Habits, Flashcards, and Gym views display plugin-disabled states with Turn On buttons.
-    fireEvent.click(within(rail).getByRole('button', { name: 'Nawyki' }));
+    // If a stale tab or deep link lands on a disabled extension's view, it still shows a safe
+    // plugin-disabled card with a Turn On button that restores both the view and the rail entry.
+    await act(async () => {
+      useAppStore.setState({ activeDestination: 'habits' });
+    });
     expect(await screen.findByTestId('habits-plugin-disabled')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('habits-plugin-enable-btn'));
     await waitFor(() => {
       expect(screen.queryByTestId('habits-plugin-disabled')).toBeNull();
       expect(screen.getByTestId('habits-kpi-strip')).toBeInTheDocument();
+      expect(within(rail).getByRole('button', { name: 'Nawyki' })).toBeInTheDocument();
     });
 
-    fireEvent.click(flashcardsRailBtn);
+    await act(async () => {
+      useAppStore.setState({ activeDestination: 'flashcards' });
+    });
     expect(await screen.findByTestId('flashcards-plugin-disabled')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('flashcards-plugin-enable-btn'));
     await waitFor(() => {
       expect(screen.queryByTestId('flashcards-plugin-disabled')).toBeNull();
       expect(screen.getByTestId('flashcards-summary')).toBeInTheDocument();
+      expect(within(rail).getByRole('button', { name: 'Fiszki' })).toBeInTheDocument();
     });
 
-    fireEvent.click(within(rail).getByRole('button', { name: 'Siłownia' }));
+    await act(async () => {
+      useAppStore.setState({ activeDestination: 'gym' });
+    });
     expect(await screen.findByTestId('gym-plugin-disabled')).toBeInTheDocument();
   });
 });

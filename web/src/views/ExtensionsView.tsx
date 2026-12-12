@@ -139,6 +139,10 @@ export function ExtensionsView() {
     if (!isTauriRuntime()) {
       const mapped: ExtensionRuntimeDto[] = extensions.map((ext) => {
         const vmId = BUILTIN_VM_ID_ALIASES[ext.id] ?? ext.id;
+        const resolvedViews =
+          ext.views && ext.views.length > 0
+            ? ext.views.map((v) => ({ id: v.id, title: v.title }))
+            : [{ id: 'main', title: ext.name }];
         return {
           id: vmId,
           name: ext.name,
@@ -147,7 +151,7 @@ export function ExtensionsView() {
           enabled: ext.enabled,
           permissions: ['read'],
           commands: ext.commands.map((c) => ({ id: c.id, label: c.title, title: c.title })),
-          views: [{ id: 'main', title: ext.name }],
+          views: resolvedViews,
           errors: [],
         };
       });
@@ -889,7 +893,7 @@ export function ExtensionsView() {
 
       {sectionTab === 'installed' ? (
         <>
-          <div className="filter-row" role="group" aria-label={t('navExtensions')}>
+          <div className="filter-row filter-row--wrap" role="group" aria-label={t('navExtensions')}>
             <Chip kind="neutral" active={filter === 'all'} onClick={() => setFilter('all')}>
               {t('extensionsFilterAll')}
             </Chip>
@@ -901,8 +905,9 @@ export function ExtensionsView() {
             </Chip>
             <Button
               type="button"
-              variant={restrictedMode ? 'primary' : 'secondary'}
+              variant="secondary"
               size="sm"
+              className="ext-restricted-toggle"
               aria-pressed={restrictedMode}
               data-testid="extensions-restricted-mode-toggle"
               onClick={() => {
@@ -978,7 +983,7 @@ export function ExtensionsView() {
                           ) : null}
                           {vmAvailable && vmExt && vmViews.length > 0 ? (
                             <Button
-                              variant={!ext.trusted && !ext.builtIn ? 'secondary' : 'primary'}
+                              variant="secondary"
                               size="sm"
                               disabled={!ext.enabled}
                               icon={<BrulionIcon name="external-link" size={13} />}

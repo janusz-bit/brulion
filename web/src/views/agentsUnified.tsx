@@ -6,8 +6,18 @@
  * model chooser, the live plan checklist, the inline approval card with `1 / 2 / 3` key caps and
  * the compact usage / limits footer.
  */
+import { Database } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { BrulionIcon, Button, Chip, Kbd, Spinner, type BrulionIconName } from '@/components';
+import {
+  BRULION_ICONS,
+  BrulionIcon,
+  Button,
+  Chip,
+  Kbd,
+  Spinner,
+  type BrulionIconName,
+} from '@/components';
+import { getAgentsSwitcherDestinations, getPluginDestinations } from '@/shell/destinations';
 import { useI18n } from '@/i18n/useI18n';
 import type { TranslationKey } from '@/i18n';
 import type {
@@ -20,7 +30,6 @@ import type {
   AgentUsageModelDto,
   AgentUsageSummaryDto,
   AiConfigDto,
-  DestinationKind,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
@@ -109,29 +118,24 @@ function useDismissablePopover(
 /* Agents ▾ destination switcher                                                               */
 /* ------------------------------------------------------------------------------------------ */
 
-const SWITCHER_DESTINATIONS: Array<{ id: DestinationKind; labelKey: TranslationKey; icon: BrulionIconName }> = [
-  { id: 'journal', labelKey: 'navJournal', icon: 'book-open' },
-  { id: 'calendar', labelKey: 'navCalendar', icon: 'calendar' },
-  { id: 'tasks', labelKey: 'navTasks', icon: 'list-todo' },
-  { id: 'habits', labelKey: 'navHabits', icon: 'flame' },
-  { id: 'flashcards', labelKey: 'navFlashcards', icon: 'layers' },
-  { id: 'canvas', labelKey: 'navCanvas', icon: 'layout-grid' },
-  { id: 'allPages', labelKey: 'navAllPages', icon: 'files' },
-  { id: 'tags', labelKey: 'navTags', icon: 'hash' },
-  { id: 'graph', labelKey: 'navGraph', icon: 'network' },
-  { id: 'attachments', labelKey: 'navAttachments', icon: 'paperclip' },
-  { id: 'search', labelKey: 'navSearch', icon: 'search' },
-  { id: 'extensions', labelKey: 'navExtensions', icon: 'puzzle' },
-  { id: 'settings', labelKey: 'navSettings', icon: 'settings' },
-];
-
 export function AgentsDestinationSwitcher() {
   const { t } = useI18n();
   const navigate = useAppStore((s) => s.navigate);
+  const extensions = useAppStore((s) => s.extensions);
+  const extensionOverlay = useAppStore((s) => s.extensionOverlay);
+  const restrictedMode = useAppStore((s) => s.restrictedMode);
+  const platform = useAppStore((s) => s.platform);
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const close = useMemo(() => () => setOpen(false), []);
   useDismissablePopover(open, rootRef, close);
+
+  const destinations = getAgentsSwitcherDestinations({ extensions, platform });
+  const pluginDestinations = getPluginDestinations({
+    overlay: extensionOverlay,
+    extensions,
+    restrictedMode,
+  });
 
   return (
     <div className="agents-unified-switcher" ref={rootRef}>
@@ -157,20 +161,59 @@ export function AgentsDestinationSwitcher() {
         >
           <div className="agents-unified-switcher__menu-title">{t('agentsUnifiedSwitcherMenuTitle')}</div>
           <div className="agents-unified-switcher__card">
-            {SWITCHER_DESTINATIONS.map((item) => (
+            {destinations.map((item) => {
+              const iconNode =
+                item.icon === 'database' ? (
+                  <Database size={16} strokeWidth={1.85} aria-hidden="true" />
+                ) : (
+                  <BrulionIcon
+                    name={item.icon in BRULION_ICONS ? (item.icon as BrulionIconName) : 'puzzle'}
+                    size={16}
+                  />
+                );
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="menuitem"
+                  className="agents-unified-switcher__item"
+                  data-testid={`agents-destination-${item.id}`}
+                  onClick={() => {
+                    setOpen(false);
+                    void navigate({ destination: item.id });
+                  }}
+                >
+                  {iconNode}
+                  <span className="agents-unified-switcher__item-label">{t(item.labelKey)}</span>
+                  <BrulionIcon
+                    name="chevron-right"
+                    size={14}
+                    className="agents-unified-switcher__item-chevron"
+                  />
+                </button>
+              );
+            })}
+            {pluginDestinations.map((dest) => (
               <button
-                key={item.id}
+                key={`ext:${dest.extension}:${dest.viewId}`}
                 type="button"
                 role="menuitem"
                 className="agents-unified-switcher__item"
-                data-testid={`agents-destination-${item.id}`}
+                data-testid={`agents-destination-ext-${dest.extension}`}
                 onClick={() => {
                   setOpen(false);
-                  void navigate({ destination: item.id });
+                  void navigate({
+                    destination: 'extension',
+                    extensionId: dest.extension,
+                    viewId: dest.viewId,
+                  });
                 }}
               >
-                <BrulionIcon name={item.icon} size={16} />
-                <span className="agents-unified-switcher__item-label">{t(item.labelKey)}</span>
+                <BrulionIcon
+                  name={dest.icon in BRULION_ICONS ? (dest.icon as BrulionIconName) : 'puzzle'}
+                  size={16}
+                />
+                <span className="agents-unified-switcher__item-label">{dest.label}</span>
                 <BrulionIcon
                   name="chevron-right"
                   size={14}

@@ -196,9 +196,6 @@ export function SettingsAppearanceLook({
                 : ''
             }`.trim()}
           >
-            <div>
-              <div className="settings-field-title">{t('settingsTheme')}</div>
-            </div>
             <div className="sp-row__control">
               <SegmentedControl<ThemeMode>
                 role="radiogroup"

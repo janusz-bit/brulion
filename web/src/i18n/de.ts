@@ -5322,4 +5322,6 @@ export const de: TranslationDict = {
   propTypeTags: "Tags",
   propTypeAliases: "Aliase",
   backupDryRunLabel: "Probelauf",
+  tabsListAria: "Geöffnete Tabs",
+  extUseBuiltinView: "Integrierte Ansicht",
 };

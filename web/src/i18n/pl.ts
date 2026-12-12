@@ -5341,6 +5341,8 @@ export const pl = {
   propTypeTags: "Tagi",
   propTypeAliases: "Aliasy",
   backupDryRunLabel: "Próbny przebieg",
+  tabsListAria: "Otwarte karty",
+  extUseBuiltinView: "Widok wbudowany",
 } as const;
 
 export type TranslationKey = keyof typeof pl;

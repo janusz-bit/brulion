@@ -3,9 +3,37 @@ import { useState } from 'react';
 import { Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { ExtensionContributionDto } from '@/rpc';
+import { canonicalExtensionId } from '@/shell/destinations';
 import { useAppStore } from '@/store/appStore';
 
-export type ContributionSlot = 'sidebar' | 'pageMenu' | 'blockMenu' | 'mobileBar';
+/**
+ * All 11 documented UI contribution slots (`docs/EXTENSIONS.md` + `mobileBar` alias for
+ * `keyboardToolbar`) rendered through one unified `<ExtensionSlot>` component.
+ */
+export type ContributionSlot =
+  | 'sidebar'
+  | 'toolbar'
+  | 'statusbar'
+  | 'pageMenu'
+  | 'blockMenu'
+  | 'slash'
+  | 'tabMenu'
+  | 'folderMenu'
+  | 'bottomNav'
+  | 'keyboardToolbar'
+  | 'mobileBar'
+  | 'share';
+
+function matchesSlot(itemSlot: string, targetSlot: ContributionSlot): boolean {
+  if (itemSlot === targetSlot) return true;
+  if (
+    (targetSlot === 'mobileBar' && itemSlot === 'keyboardToolbar') ||
+    (targetSlot === 'keyboardToolbar' && itemSlot === 'mobileBar')
+  ) {
+    return true;
+  }
+  return false;
+}
 
 function slotIcon(name: string, size: number) {
   switch (name) {
@@ -22,61 +50,59 @@ function slotIcon(name: string, size: number) {
   }
 }
 
-function canonicalContributionExtensionId(raw: string): string {
-  switch (raw.trim()) {
-    case 'ext-gym':
-    case 'gym':
-      return 'silownia';
-    case 'ext-habits':
-    case 'habits':
-      return 'nawyki';
-    case 'ext-flashcards':
-    case 'flashcards':
-      return 'fiszki';
-    case 'ext-assistant':
-    case 'assistant':
-      return 'asystent';
-    default:
-      return raw.trim();
-  }
-}
-
-export function ShellContributionItems({
-  slot,
-  collapsed = false,
-  pagePath,
-  line,
-  onInsertText,
-  onAfterRun,
-}: {
+export interface ExtensionSlotProps {
   slot: ContributionSlot;
   collapsed?: boolean;
   pagePath?: string;
   line?: number;
   onInsertText?: (text: string) => void;
   onAfterRun?: () => void;
-}) {
+}
+
+export function ExtensionSlot({
+  slot,
+  collapsed = false,
+  pagePath,
+  line,
+  onInsertText,
+  onAfterRun,
+}: ExtensionSlotProps) {
   const { t } = useI18n();
   const allContributions = useAppStore((s) => s.extensionContributions);
   const extensions = useAppStore((s) => s.extensions);
+  const restrictedMode = useAppStore((s) => s.restrictedMode);
   const activateExtensionContribution = useAppStore((s) => s.activateExtensionContribution);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
 
   const disabledExtensions = new Set<string>();
+  const builtInIds = new Set<string>();
   for (const ext of extensions) {
-    if (!ext.enabled) {
-      disabledExtensions.add(canonicalContributionExtensionId(ext.id));
-    }
+    const cid = canonicalExtensionId(ext.id);
+    if (ext.builtIn) builtInIds.add(cid);
+    if (!ext.enabled) disabledExtensions.add(cid);
   }
 
-  const items = allContributions.filter(
-    (item) =>
-      item.slot === slot && !disabledExtensions.has(canonicalContributionExtensionId(item.extension)),
-  );
+  const items = allContributions
+    .filter((item) => {
+      if (!matchesSlot(item.slot, slot)) return false;
+      const cid = canonicalExtensionId(item.extension);
+      if (disabledExtensions.has(cid)) return false;
+      if (restrictedMode && !builtInIds.has(cid)) return false;
+      return true;
+    })
+    .sort((a, b) => (a.order ?? 100) - (b.order ?? 100));
+
   if (items.length === 0) return null;
 
-  const limit = slot === 'sidebar' ? 6 : slot === 'mobileBar' ? 12 : 5;
+  const limit =
+    slot === 'sidebar'
+      ? 6
+      : slot === 'mobileBar' || slot === 'keyboardToolbar'
+        ? 12
+        : slot === 'statusbar' || slot === 'toolbar'
+          ? 4
+          : 5;
   const visible = expanded ? items : items.slice(0, limit);
   const hasMore = !expanded && items.length > limit;
 
@@ -98,13 +124,13 @@ export function ShellContributionItems({
     }
   };
 
-  if (slot === 'mobileBar') {
+  if (slot === 'mobileBar' || slot === 'keyboardToolbar') {
     return (
       <>
         <span className="m9b-contrib-sep" aria-hidden="true" />
         <div
           style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-          data-testid="ext-contrib-mobileBar"
+          data-testid={`ext-contrib-${slot}`}
         >
           {visible.map((item) => {
             const key = `${item.extension}:${item.id}`;
@@ -120,7 +146,7 @@ export function ShellContributionItems({
                   name: item.extensionTitle,
                 })}
                 onClick={() => void runItem(item)}
-                data-testid={`ext-contrib-mobileBar-${item.id}`}
+                data-testid={`ext-contrib-${slot}-${item.id}`}
               >
                 {isBusy ? <Spinner size={14} /> : slotIcon(item.icon, 15)}
                 <span>{item.label}</span>
@@ -132,7 +158,46 @@ export function ShellContributionItems({
     );
   }
 
-  if (slot === 'pageMenu' || slot === 'blockMenu') {
+  if (slot === 'statusbar' || slot === 'toolbar') {
+    return (
+      <div
+        className={`m9b-contrib-inline m9b-contrib-inline--${slot}`}
+        data-testid={`ext-contrib-${slot}`}
+      >
+        {visible.map((item) => {
+          const key = `${item.extension}:${item.id}`;
+          const isBusy = busyKey === key;
+          return (
+            <button
+              key={key}
+              type="button"
+              className={slot === 'statusbar' ? 'shell-statusbar__item' : 'm9b-contrib-pill'}
+              aria-busy={isBusy}
+              title={item.title || item.label}
+              aria-label={t('extSlotItemAria', {
+                title: item.label,
+                name: item.extensionTitle,
+              })}
+              onClick={() => void runItem(item)}
+              data-testid={`ext-contrib-${slot}-${item.id}`}
+            >
+              {isBusy ? <Spinner size={12} /> : slotIcon(item.icon, 13)}
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
+
+  if (
+    slot === 'pageMenu' ||
+    slot === 'blockMenu' ||
+    slot === 'tabMenu' ||
+    slot === 'folderMenu' ||
+    slot === 'share' ||
+    slot === 'slash'
+  ) {
     return (
       <div data-testid={`ext-contrib-${slot}`}>
         <div className="m9b-contrib-divider" role="separator" />
@@ -171,9 +236,9 @@ export function ShellContributionItems({
     );
   }
 
-  // `sidebar` slot
+  // `sidebar` / `bottomNav` slot
   return (
-    <div className="m9b-contrib-section" data-testid="ext-contrib-sidebar">
+    <div className="m9b-contrib-section" data-testid={`ext-contrib-${slot}`}>
       {!collapsed ? (
         <div className="m9b-contrib-section__title">{t('extSlotSidebarTitle')}</div>
       ) : null}
@@ -189,7 +254,7 @@ export function ShellContributionItems({
             aria-label={t('extSlotItemAria', { title: item.label, name: item.extensionTitle })}
             aria-busy={isBusy}
             onClick={() => void runItem(item)}
-            data-testid={`ext-contrib-sidebar-${item.id}`}
+            data-testid={`ext-contrib-${slot}-${item.id}`}
           >
             {isBusy ? <Spinner size={16} /> : slotIcon(item.icon, 17)}
             {!collapsed ? <span className="m9b-contrib__title">{item.label}</span> : null}
@@ -201,7 +266,7 @@ export function ShellContributionItems({
           type="button"
           className="m9b-contrib"
           onClick={() => setExpanded(true)}
-          data-testid="ext-contrib-sidebar-more"
+          data-testid={`ext-contrib-${slot}-more`}
         >
           <MoreHorizontal size={16} />
           <span className="m9b-contrib__title">{t('extSlotMore')}</span>
@@ -210,3 +275,6 @@ export function ShellContributionItems({
     </div>
   );
 }
+
+/** Backwards-compatible alias for existing callers and tests. */
+export const ShellContributionItems = ExtensionSlot;

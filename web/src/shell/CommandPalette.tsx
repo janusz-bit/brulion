@@ -38,6 +38,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { BrulionIcon, Kbd, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { desktopOpenPageWindow, isDesktopTauri, type CommandEntry } from '@/rpc';
+import { getPluginDestinations, isExtensionEnabled } from '@/shell/destinations';
 import { useAppStore } from '@/store/appStore';
 import { foldText, fuzzyScore } from './fuzzy';
 
@@ -47,11 +48,12 @@ interface PaletteOption {
   description?: string;
   shortcut?: string;
   group: string;
-  kind: 'command' | 'page' | 'create-named' | 'extension-cmd' | 'lifecycle-action';
+  kind: 'command' | 'page' | 'create-named' | 'extension-cmd' | 'extension-view' | 'lifecycle-action';
   commandId?: string;
   argument?: string;
   pageId?: string;
   extensionId?: string;
+  extensionViewId?: string;
   extensionCommandId?: string;
   lifecycleAction?:
     | 'new-from-template'
@@ -126,9 +128,12 @@ export function CommandPalette() {
   const recentCommandIds = useAppStore((s) => s.recentCommandIds);
   const tree = useAppStore((s) => s.tree);
   const extensions = useAppStore((s) => s.extensions);
+  const extensionOverlay = useAppStore((s) => s.extensionOverlay);
+  const restrictedMode = useAppStore((s) => s.restrictedMode);
   const runCommand = useAppStore((s) => s.runCommand);
   const runExtensionCommand = useAppStore((s) => s.runExtensionCommand);
   const openPage = useAppStore((s) => s.openPage);
+  const navigate = useAppStore((s) => s.navigate);
   const openJournalDay = useAppStore((s) => s.openJournalDay);
   const setTemplatePickerOpen = useAppStore((s) => s.setTemplatePickerOpen);
   const openMaintenanceTab = useAppStore((s) => s.openMaintenanceTab);
@@ -173,6 +178,7 @@ export function CommandPalette() {
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -334,25 +340,29 @@ export function CommandPalette() {
         keywords: ['split', 'dual', 'pane', 'podziel', 'obok', 'side by side'],
         lifecycleAction: 'toggle-split',
       },
-      {
-        id: 'gym-open',
-        title: t('gymQuickPaletteTitle'),
-        description: t('gymQuickPaletteDesc'),
-        group: t('paletteGroupGoTo'),
-        keywords: [
-          'gym',
-          'silownia',
-          'siłownia',
-          'workout',
-          'trening',
-          'training',
-          'fitness',
-          'exercise',
-          'cwiczenia',
-          'dumbbell',
-        ],
-        lifecycleAction: 'open-gym',
-      },
+      ...(isExtensionEnabled(extensions, 'silownia')
+        ? [
+            {
+              id: 'gym-open',
+              title: t('gymQuickPaletteTitle'),
+              description: t('gymQuickPaletteDesc'),
+              group: t('paletteGroupGoTo'),
+              keywords: [
+                'gym',
+                'silownia',
+                'siłownia',
+                'workout',
+                'trening',
+                'training',
+                'fitness',
+                'exercise',
+                'cwiczenia',
+                'dumbbell',
+              ],
+              lifecycleAction: 'open-gym' as const,
+            },
+          ]
+        : []),
       {
         id: 'logs-open',
         title: t('paletteLogsOpen'),
@@ -710,6 +720,21 @@ export function CommandPalette() {
           lifecycleAction: act.lifecycleAction,
         });
       }
+      for (const dest of getPluginDestinations({
+        overlay: extensionOverlay,
+        extensions,
+        restrictedMode,
+      })) {
+        out.push({
+          id: `ext-view-${dest.extension}-${dest.viewId}`,
+          title: dest.label,
+          description: dest.extensionTitle,
+          group: t('paletteGroupGoTo'),
+          kind: 'extension-view',
+          extensionId: dest.extension,
+          extensionViewId: dest.viewId,
+        });
+      }
       return out;
     }
 
@@ -807,12 +832,36 @@ export function CommandPalette() {
       });
     }
 
+    for (const dest of getPluginDestinations({
+      overlay: extensionOverlay,
+      extensions,
+      restrictedMode,
+    })) {
+      const score = Math.max(
+        fuzzyScore(trimmed, dest.label),
+        fuzzyScore(trimmed, dest.extensionTitle),
+      );
+      if (score > 0) {
+        out.push({
+          id: `ext-view-${dest.extension}-${dest.viewId}`,
+          title: dest.label,
+          description: dest.extensionTitle,
+          group: t('paletteGroupGoTo'),
+          kind: 'extension-view',
+          extensionId: dest.extension,
+          extensionViewId: dest.viewId,
+        });
+      }
+    }
+
     return out;
   }, [
     commands,
     recentCommandIds,
     tree,
     extensions,
+    extensionOverlay,
+    restrictedMode,
     query,
     splitPageId,
     platform,
@@ -828,6 +877,14 @@ export function CommandPalette() {
   useEffect(() => {
     setSelectedIndex(0);
   }, [query]);
+
+  useEffect(() => {
+    if (!open) return;
+    const activeEl = listRef.current?.querySelector<HTMLElement>(
+      `[data-palette-index="${selectedIndex}"]`,
+    );
+    activeEl?.scrollIntoView?.({ block: 'nearest' });
+  }, [open, selectedIndex, items.length]);
 
   const safeRun = (work: Promise<unknown> | void) => {
     if (!work || typeof (work as Promise<unknown>).catch !== 'function') return;
@@ -1029,6 +1086,15 @@ export function CommandPalette() {
     }
     if (option.kind === 'page' && option.pageId) {
       safeRun(openPage(option.pageId));
+    } else if (option.kind === 'extension-view' && option.extensionId) {
+      setOpen(false);
+      safeRun(
+        navigate({
+          destination: 'extension',
+          extensionId: option.extensionId,
+          viewId: option.extensionViewId ?? 'main',
+        }),
+      );
     } else if (
       option.kind === 'extension-cmd' &&
       option.extensionId &&
@@ -1066,6 +1132,9 @@ export function CommandPalette() {
           className="palette-input"
           placeholder={t('palettePlaceholder')}
           aria-label={t('palettePlaceholder')}
+          aria-activedescendant={
+            items[selectedIndex] ? `palette-opt-${selectedIndex}` : undefined
+          }
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
@@ -1095,7 +1164,12 @@ export function CommandPalette() {
         </button>
       </div>
 
-      <div className="palette-list" role="listbox" aria-label="Command results">
+      <div
+        ref={listRef}
+        className="palette-list"
+        role="listbox"
+        aria-label={t('shortcutPalette')}
+      >
         {items.length === 0 ? (
           <div style={{ padding: '16px 12px', color: 'var(--brulion-fg-muted)' }}>
             {t('paletteEmpty')}
@@ -1110,6 +1184,8 @@ export function CommandPalette() {
                   return (
                     <button
                       key={option.id}
+                      id={`palette-opt-${index}`}
+                      data-palette-index={index}
                       type="button"
                       role="option"
                       aria-selected={active}
@@ -1124,10 +1200,10 @@ export function CommandPalette() {
                             <BrulionIcon
                               name="dumbbell"
                               size={16}
-                              style={{ color: 'var(--brulion-accent)', flexShrink: 0 }}
+                              style={{ color: 'var(--brulion-fg)', flexShrink: 0 }}
                             />
                           ) : option.lifecycleAction === 'new-from-template' ? (
-                            <FilePlus2 size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
+                            <FilePlus2 size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           ) : option.lifecycleAction === 'open-weekly' ? (
                             <CalendarRange size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           ) : option.lifecycleAction === 'open-monthly' ? (
@@ -1139,43 +1215,43 @@ export function CommandPalette() {
                           ) : option.lifecycleAction === 'open-stats' ? (
                             <BarChart3 size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           ) : option.lifecycleAction === 'open-applock' ? (
-                            <Shield size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
+                            <Shield size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           ) : option.lifecycleAction === 'lock-all-notes' ? (
                             <Lock size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           ) : option.lifecycleAction === 'toggle-vim' ? (
-                            <Terminal size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
+                            <Terminal size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           ) : option.lifecycleAction === 'open-themes' ? (
-                            <Palette size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
+                            <Palette size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           ) : option.lifecycleAction === 'open-drawing' ? (
-                            <PenTool size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
+                            <PenTool size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           ) : option.lifecycleAction === 'toggle-split' ? (
                             <Columns2 size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           ) : option.lifecycleAction === 'logs-open' ? (
                             <ScrollText size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           ) : option.lifecycleAction === 'capture-open' ? (
-                            <Plus size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
+                            <Plus size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           ) : option.lifecycleAction === 'tray-calendar-preview' ? (
                             <CalendarDays size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           ) : option.lifecycleAction === 'page-open-window' ? (
                             <AppWindow size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           ) : option.lifecycleAction === 'intro-open' ? (
-                            <Sparkles size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
+                            <Sparkles size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           ) : option.lifecycleAction === 'start-screen-open' ? (
                             <FolderOpen size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           ) : option.lifecycleAction === 'system-check-updates' ? (
                             <RefreshCw size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           ) : option.lifecycleAction === 'manage-macros' ? (
-                            <Braces size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
+                            <Braces size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           ) : option.lifecycleAction === 'scan-open' ? (
-                            <ScanLine size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
+                            <ScanLine size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           ) : (
                             <Archive size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           )
                         ) : option.kind === 'page' ? (
                           <FileText size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                         ) : option.kind === 'create-named' ? (
-                          <Plus size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
-                        ) : option.kind === 'extension-cmd' ? (
+                          <Plus size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                        ) : option.kind === 'extension-cmd' || option.kind === 'extension-view' ? (
                           <Puzzle size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                         ) : option.commandId === 'go-flashcards' ? (
                           <Layers size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />

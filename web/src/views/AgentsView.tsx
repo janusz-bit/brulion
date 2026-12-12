@@ -1211,7 +1211,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               count={noteThreads.length}
             >
               {noteThreads.length === 0 ? (
-                <p className="agents-unified-empty voice-meta">{t('agentsUnifiedNotesEmpty')}</p>
+                <p className="agents-unified-empty">{t('agentsUnifiedNotesEmpty')}</p>
               ) : (
                 noteThreads.map(renderThreadRow)
               )}
@@ -1300,7 +1300,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 </div>
               ) : projectThreads.length === 0 ? (
                 <p
-                  className="agents-unified-empty voice-meta"
+                  className="agents-unified-empty"
                   data-testid="agents-projects-empty"
                 >
                   {t('agentsUnifiedProjectsEmpty')}
@@ -1370,7 +1370,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 </div>
               ) : null}
               {sidebarDevices.length === 0 ? (
-                <p className="agents-unified-empty voice-meta">{t('agentsUnifiedDevicesEmpty')}</p>
+                <p className="agents-unified-empty">{t('agentsUnifiedDevicesEmpty')}</p>
               ) : (
                 sidebarDevices.map((dev) => {
                   const selected = dev.id === targetDeviceId;

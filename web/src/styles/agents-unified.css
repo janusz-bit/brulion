@@ -44,7 +44,6 @@
   gap: var(--brulion-space-2);
   padding: var(--brulion-space-3) var(--brulion-space-2) 0;
   overflow: hidden;
-  border-right: 1px solid var(--brulion-border-subtle);
 }
 
 .agents-unified-sidebar__header {
@@ -228,12 +227,10 @@
   border: none;
   border-radius: var(--brulion-radius-sm);
   background: transparent;
-  color: var(--brulion-fg-faint);
+  color: var(--brulion-fg-muted);
   font: inherit;
-  font-size: var(--brulion-text-meta);
+  font-size: var(--brulion-text-label);
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   cursor: pointer;
 }
 
@@ -361,8 +358,8 @@
 
 .agents-unified-thread__ago {
   flex-shrink: 0;
-  font-size: 11px;
-  color: var(--brulion-fg-faint);
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
 }
 
 .agents-unified-thread__meta {
@@ -378,8 +375,8 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  font-size: 11px;
-  color: var(--brulion-fg-faint);
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
 }
 
 /* Projects */
@@ -427,12 +424,13 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  font-size: 11px;
-  color: var(--brulion-fg-faint);
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
 }
 
 .agents-unified-meta-pill--dirty {
-  color: var(--brulion-reminder);
+  color: var(--brulion-fg);
+  font-weight: 600;
 }
 
 .agents-unified-project-row {
@@ -530,8 +528,8 @@
   align-items: center;
   gap: 5px;
   flex-shrink: 0;
-  font-size: 11.5px;
-  color: var(--brulion-fg-faint);
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
 }
 
 /* ---------------------------------------------------------------------------------------- */
@@ -586,8 +584,8 @@
 
 .agents-unified-usage__label,
 .agents-unified-usage__value {
-  font-size: 11px;
-  color: var(--brulion-fg-faint);
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
 }
 
 .agents-unified-usage__value {
@@ -726,10 +724,9 @@
   border-radius: var(--brulion-radius-full);
   background: var(--brulion-agent-bg);
   color: var(--brulion-agent);
-  font-size: 10.5px;
+  font-size: var(--brulion-text-label);
   font-weight: 600;
-  letter-spacing: 0.02em;
-  line-height: 1.6;
+  line-height: 1.5;
 }
 
 .agents-unified-model {
@@ -1159,8 +1156,8 @@
 }
 
 .agents-unified-approval__hint {
-  font-size: 11.5px;
-  color: var(--brulion-fg-faint);
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
 }
 
 .agents-tabs-bar .b-segmented__item {

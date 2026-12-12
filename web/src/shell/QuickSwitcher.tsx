@@ -73,6 +73,15 @@ export function QuickSwitcher() {
   };
 
   const totalItems = pages.length + (canCreate ? 1 : 0);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const activeEl = listRef.current?.querySelector<HTMLElement>(
+      `[data-switcher-index="${selectedIndex}"]`,
+    );
+    activeEl?.scrollIntoView?.({ block: 'nearest' });
+  }, [open, selectedIndex, totalItems]);
 
   return (
     <Modal
@@ -89,6 +98,9 @@ export function QuickSwitcher() {
           className="palette-input"
           placeholder={t('switcherPlaceholder')}
           aria-label={t('switcherPlaceholder')}
+          aria-activedescendant={
+            totalItems > 0 ? `switcher-opt-${selectedIndex}` : undefined
+          }
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
@@ -130,7 +142,12 @@ export function QuickSwitcher() {
         </button>
       </div>
 
-      <div className="palette-list" role="listbox" aria-label="Matching pages">
+      <div
+        ref={listRef}
+        className="palette-list"
+        role="listbox"
+        aria-label={t('shortcutSwitcher')}
+      >
         {pages.length === 0 && !canCreate ? (
           <div style={{ padding: '16px 12px', color: 'var(--brulion-fg-muted)' }}>
             {t('switcherEmpty')}
@@ -144,6 +161,8 @@ export function QuickSwitcher() {
                   return (
                     <button
                       key={page.id}
+                      id={`switcher-opt-${index}`}
+                      data-switcher-index={index}
                       type="button"
                       role="option"
                       aria-selected={active}

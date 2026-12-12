@@ -1,12 +1,27 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Database } from 'lucide-react';
-import { BrulionIcon, Button } from '@/components';
+import { BRULION_ICONS, BrulionIcon, Button, type BrulionIconName } from '@/components';
 import type { TranslationKey } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
 import type { DestinationKind } from '@/rpc';
+import {
+  getPluginDestinations,
+  isDestinationEnabled,
+  isExtensionEnabled,
+} from '@/shell/destinations';
+import { useOverlay } from '@/shell/overlayStack';
 import { useAppStore, type SettingsSectionId } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import { Inspector } from './Inspector';
+
+const DRAWER_FOCUSABLE = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(', ');
 
 const SETTINGS_SECTION_LABEL_KEY: Record<SettingsSectionId, TranslationKey> = {
   appearance: 'settingsSectionAppearance',
@@ -40,6 +55,9 @@ function getVaultInitial(name: string): string {
 export function MobileChrome({ title }: { title: string }) {
   const { t } = useI18n();
   const activeDestination = useAppStore((s) => s.activeDestination);
+  const activeExtensionId = useAppStore((s) => s.activeExtensionId);
+  const activeExtensionViewId = useAppStore((s) => s.activeExtensionViewId);
+  const platform = useAppStore((s) => s.platform);
   const activePageId = useAppStore((s) => s.activePageId);
   const activePage = useAppStore((s) => s.activePage);
   const historyBack = useAppStore((s) => s.historyBack);
@@ -49,6 +67,9 @@ export function MobileChrome({ title }: { title: string }) {
   const waitingAgents = useAppStore((s) => s.waitingAgentsCount);
   const flashcardsDueCount = useAppStore((s) => s.flashcardsDueCount);
   const extensions = useAppStore((s) => s.extensions);
+  const extensionOverlay = useAppStore((s) => s.extensionOverlay);
+  const restrictedMode = useAppStore((s) => s.restrictedMode);
+  const syncStatus = useAppStore((s) => s.syncStatus);
   const unreadNotifications = useAppStore((s) => s.notificationsUnreadCount);
   const notificationsOpen = useAppStore((s) => s.notificationsOpen);
   const mobileDrawerOpen = useAppStore((s) => s.mobileDrawerOpen);
@@ -122,7 +143,7 @@ export function MobileChrome({ title }: { title: string }) {
     allPillEntries.tasks!,
     allPillEntries.search!,
     allPillEntries.agents!,
-  ];
+  ].filter((entry) => isDestinationEnabled(entry.id, extensions, platform));
 
   const defaultBottomKey = uiLayout ? uiLayout.bottomNavTabs.join(',') : '';
   const isDefaultBottomNav =
@@ -135,7 +156,10 @@ export function MobileChrome({ title }: { title: string }) {
     uiLayout && !isDefaultBottomNav && uiLayout.bottomNavTabs.length > 0
       ? uiLayout.bottomNavTabs
           .map((id) => allPillEntries[id])
-          .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry))
+          .filter(
+            (entry): entry is NonNullable<typeof entry> =>
+              entry !== undefined && isDestinationEnabled(entry.id, extensions, platform),
+          )
       : [];
 
   const pillItems = customBottom.length > 0 ? customBottom : defaultPillItems;
@@ -166,28 +190,47 @@ export function MobileChrome({ title }: { title: string }) {
     }
   }, [mobileInspectorOpen]);
 
-  useEffect(() => {
-    if (!mobileDrawerOpen && !mobileInspectorOpen && !overflowOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      if (overflowOpen) {
-        setOverflowOpen(false);
-      } else if (mobileInspectorOpen) {
-        setMobileInspectorOpen(false);
-      } else if (mobileDrawerOpen) {
-        setMobileDrawerOpen(false);
+  const trapContainerTab = useCallback(
+    (container: HTMLElement | null) => (event: KeyboardEvent) => {
+      if (!container) return;
+      const focusables = Array.from(container.querySelectorAll<HTMLElement>(DRAWER_FOCUSABLE)).filter(
+        (el) => el.offsetParent !== null || el === document.activeElement,
+      );
+      if (focusables.length === 0) {
+        event.preventDefault();
+        container.focus();
+        return;
       }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [
-    mobileDrawerOpen,
-    mobileInspectorOpen,
-    overflowOpen,
-    setMobileDrawerOpen,
-    setMobileInspectorOpen,
-  ]);
+      const first = focusables[0]!;
+      const last = focusables[focusables.length - 1]!;
+      const current = document.activeElement as HTMLElement | null;
+      if (event.shiftKey) {
+        if (!current || current === first || !container.contains(current)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (!current || current === last || !container.contains(current)) {
+        event.preventDefault();
+        first.focus();
+      }
+    },
+    [],
+  );
+
+  useOverlay(mobileDrawerOpen, {
+    blocking: true,
+    onEscape: () => setMobileDrawerOpen(false),
+    onTab: trapContainerTab(drawerRef.current),
+  });
+  useOverlay(mobileInspectorOpen, {
+    blocking: true,
+    onEscape: () => setMobileInspectorOpen(false),
+    onTab: trapContainerTab(inspectorDrawerRef.current),
+  });
+  useOverlay(overflowOpen, {
+    blocking: false,
+    onEscape: () => setOverflowOpen(false),
+  });
 
   useEffect(() => {
     if (!overflowOpen) return;
@@ -223,12 +266,9 @@ export function MobileChrome({ title }: { title: string }) {
       trailingCount: entry.id === 'agents' && waitingAgents > 0 ? waitingAgents : undefined,
     }));
 
-  const flashcardsExt = extensions.find(
-    (ext) => ext.id === 'fiszki' || ext.id === 'ext-flashcards' || ext.id === 'flashcards',
-  );
-  const flashcardsEnabled = flashcardsExt ? flashcardsExt.enabled : true;
+  const flashcardsEnabled = isExtensionEnabled(extensions, 'fiszki');
 
-  // Grouped places not held by the pill — organized into clean rounded cards.
+  // Grouped places not held by the pill — filtered by enabled extensions.
   const baseDrawerPlaceGroups: Array<
     Array<{
       id: DestinationKind;
@@ -236,39 +276,67 @@ export function MobileChrome({ title }: { title: string }) {
       icon: React.ReactNode;
       trailingCount?: number;
     }>
-  > = [
+  > = (
     [
-      { id: 'calendar', label: t('navCalendar'), icon: <BrulionIcon name="calendar" size={20} /> },
-      { id: 'habits', label: t('navHabits'), icon: <BrulionIcon name="flame" size={20} /> },
-      {
-        id: 'flashcards',
-        label: t('navFlashcards'),
-        icon: <BrulionIcon name="layers" size={20} />,
-        trailingCount: flashcardsEnabled && flashcardsDueCount > 0 ? flashcardsDueCount : undefined,
-      },
-      { id: 'gym', label: t('navGym'), icon: <BrulionIcon name="dumbbell" size={20} /> },
-    ],
-    [
-      { id: 'allPages', label: t('navAllPages'), icon: <BrulionIcon name="files" size={20} /> },
-      { id: 'tags', label: t('navTags'), icon: <BrulionIcon name="tags" size={20} /> },
-      { id: 'graph', label: t('navGraph'), icon: <BrulionIcon name="waypoints" size={20} /> },
-      { id: 'canvas', label: t('navCanvas'), icon: <BrulionIcon name="layout-grid" size={20} /> },
-      { id: 'bases', label: t('navBases'), icon: <Database size={20} strokeWidth={1.85} aria-hidden="true" /> },
-    ],
-    [
-      {
-        id: 'attachments',
-        label: t('navAttachments'),
-        icon: <BrulionIcon name="paperclip" size={20} />,
-      },
-      { id: 'extensions', label: t('navExtensions'), icon: <BrulionIcon name="puzzle" size={20} /> },
-    ],
-  ];
+      [
+        { id: 'calendar', label: t('navCalendar'), icon: <BrulionIcon name="calendar" size={20} /> },
+        { id: 'habits', label: t('navHabits'), icon: <BrulionIcon name="flame" size={20} /> },
+        {
+          id: 'flashcards',
+          label: t('navFlashcards'),
+          icon: <BrulionIcon name="layers" size={20} />,
+          trailingCount: flashcardsEnabled && flashcardsDueCount > 0 ? flashcardsDueCount : undefined,
+        },
+        { id: 'gym', label: t('navGym'), icon: <BrulionIcon name="dumbbell" size={20} /> },
+      ],
+      [
+        { id: 'allPages', label: t('navAllPages'), icon: <BrulionIcon name="files" size={20} /> },
+        { id: 'tags', label: t('navTags'), icon: <BrulionIcon name="tags" size={20} /> },
+        { id: 'graph', label: t('navGraph'), icon: <BrulionIcon name="waypoints" size={20} /> },
+        { id: 'canvas', label: t('navCanvas'), icon: <BrulionIcon name="layout-grid" size={20} /> },
+        { id: 'bases', label: t('navBases'), icon: <Database size={20} strokeWidth={1.85} aria-hidden="true" /> },
+      ],
+      [
+        {
+          id: 'attachments',
+          label: t('navAttachments'),
+          icon: <BrulionIcon name="paperclip" size={20} />,
+        },
+        { id: 'extensions', label: t('navExtensions'), icon: <BrulionIcon name="puzzle" size={20} /> },
+      ],
+    ] as Array<
+      Array<{
+        id: DestinationKind;
+        label: string;
+        icon: React.ReactNode;
+        trailingCount?: number;
+      }>
+    >
+  )
+    .map((group) => group.filter((item) => isDestinationEnabled(item.id, extensions, platform)))
+    .filter((group) => group.length > 0);
+
+  const pluginDestinations = getPluginDestinations({
+    overlay: extensionOverlay,
+    extensions,
+    restrictedMode,
+  });
 
   const drawerPlaceGroups =
     removedDefaultPillPlaces.length > 0
       ? [removedDefaultPillPlaces, ...baseDrawerPlaceGroups]
       : baseDrawerPlaceGroups;
+
+  const drawerSyncLabel =
+    syncStatus.state === 'syncing'
+      ? t('syncSyncing')
+      : syncStatus.state === 'conflict'
+        ? t('syncConflict', { count: syncStatus.conflictCount })
+        : syncStatus.state === 'offline'
+          ? t('syncOffline')
+          : syncStatus.state === 'local'
+            ? t('syncLocal')
+            : t('syncSynced');
 
   const totalPagesCount =
     tree?.totalPages ?? tree?.folders.reduce((sum, f) => sum + f.pages.length, 0) ?? 0;
@@ -732,6 +800,48 @@ export function MobileChrome({ title }: { title: string }) {
                 </div>
               ))}
 
+              {pluginDestinations.length > 0 ? (
+                <div className="mobile-drawer__group" data-testid="mobile-drawer-plugin-destinations">
+                  {pluginDestinations.map((dest) => {
+                    const key = `ext:${dest.extension}:${dest.viewId}`;
+                    const active =
+                      activeDestination === 'extension' &&
+                      activeExtensionId === dest.extension &&
+                      (activeExtensionViewId ?? 'main') === dest.viewId;
+                    const safeIcon: BrulionIconName =
+                      dest.icon in BRULION_ICONS ? (dest.icon as BrulionIconName) : 'puzzle';
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        className={`mobile-drawer__place ${active ? 'mobile-drawer__place--active' : ''}`.trim()}
+                        data-destination="extension"
+                        data-extension-id={dest.extension}
+                        onClick={() =>
+                          void navigate({
+                            destination: 'extension',
+                            extensionId: dest.extension,
+                            viewId: dest.viewId,
+                          })
+                        }
+                      >
+                        <span className="mobile-drawer__place-icon">
+                          <BrulionIcon name={safeIcon} size={20} />
+                        </span>
+                        <span className="mobile-drawer__place-label">{dest.label}</span>
+                        <span className="mobile-drawer__place-trailing" aria-hidden="true">
+                          <BrulionIcon
+                            name="chevron-right"
+                            size={15}
+                            className="mobile-drawer__place-chevron"
+                          />
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+
               <div className="mobile-drawer__pages-section">
                 <div className="mobile-drawer__pages-head">
                   <button
@@ -846,7 +956,7 @@ export function MobileChrome({ title }: { title: string }) {
                 onClick={() => void openSettingsSection('sync')}
               >
                 <BrulionIcon name="hard-drive" size={19} />
-                <span>{t('syncSynced')}</span>
+                <span>{drawerSyncLabel}</span>
               </button>
               <button
                 type="button"

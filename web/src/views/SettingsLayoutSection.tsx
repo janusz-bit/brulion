@@ -22,6 +22,7 @@ import { Button } from '@/components';
 import type { TranslationKey } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
 import type { LayoutItemDto, UiLayoutPatch } from '@/rpc';
+import { getBottomNavCandidateIds } from '@/shell/destinations';
 import { useAppStore } from '@/store/appStore';
 import {
   InlineConfirm,
@@ -68,19 +69,6 @@ export function humanizeLayoutId(id: string): string {
   return words.length > 0 ? words.charAt(0).toUpperCase() + words.slice(1) : id;
 }
 
-const ALL_BOTTOM_CANDIDATES = [
-  'journals',
-  'calendar',
-  'tasks',
-  'search',
-  'allPages',
-  'habits',
-  'gym',
-  'flashcards',
-  'tags',
-  'graph',
-];
-
 function moveArrayItem<T>(list: T[], index: number, direction: 'up' | 'down'): T[] {
   const target = direction === 'up' ? index - 1 : index + 1;
   if (target < 0 || target >= list.length) return list;
@@ -99,6 +87,8 @@ export function SettingsLayoutSection({
 }) {
   const { t } = useI18n();
   const uiLayout = useAppStore((s) => s.uiLayout);
+  const extensions = useAppStore((s) => s.extensions);
+  const platform = useAppStore((s) => s.platform);
   const loadUiLayout = useAppStore((s) => s.loadUiLayout);
   const updateUiLayout = useAppStore((s) => s.updateUiLayout);
   const resetUiLayout = useAppStore((s) => s.resetUiLayout);
@@ -210,9 +200,10 @@ export function SettingsLayoutSection({
   });
 
   // Build ordered mobile bottom bar entries (active tabs first in order, then inactive).
+  const bottomCandidates = getBottomNavCandidateIds({ extensions, platform });
   const orderedBottomIds = [
-    ...uiLayout.bottomNavTabs,
-    ...ALL_BOTTOM_CANDIDATES.filter((id) => !uiLayout.bottomNavTabs.includes(id)),
+    ...uiLayout.bottomNavTabs.filter((id) => bottomCandidates.includes(id)),
+    ...bottomCandidates.filter((id) => !uiLayout.bottomNavTabs.includes(id)),
   ];
   const bottomEntries: ReorderItemEntry[] = orderedBottomIds.map((id) => {
     const activeIdx = uiLayout.bottomNavTabs.indexOf(id);
