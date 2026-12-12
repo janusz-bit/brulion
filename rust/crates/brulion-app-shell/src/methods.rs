@@ -86,6 +86,7 @@ rpc_methods! {
     "tree.list" => TreeList(NoParams) -> TreeListResult;
     "folder.create" => FolderCreate(FolderCreateParams) -> FolderCreateResult;
     "journal.list" => JournalList(JournalListParams) -> JournalListResult;
+    "journal.dayPage" => JournalDayPage(JournalDayPageParams) -> JournalDayPageResult;
     "page.read" => PageRead(PageIdParams) -> PageDetail;
     "page.write" => PageWrite(PageWriteParams) -> PageDetail;
     "page.create" => PageCreate(PageCreateParams) -> PageDetail;

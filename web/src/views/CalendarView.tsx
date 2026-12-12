@@ -88,8 +88,7 @@ export function CalendarView() {
   const caldavLastSyncError = useAppStore((s) => s.caldavLastSyncError);
   const syncCaldavNow = useAppStore((s) => s.syncCaldavNow);
   const openPage = useAppStore((s) => s.openPage);
-  const journalDays = useAppStore((s) => s.journalDays);
-  const navigate = useAppStore((s) => s.navigate);
+  const openJournalDay = useAppStore((s) => s.openJournalDay);
   const toggleTask = useAppStore((s) => s.toggleTask);
   const pushToast = useAppStore((s) => s.pushToast);
 
@@ -362,16 +361,13 @@ export function CalendarView() {
     }
   };
 
+  // The day as its page, also when it has no note yet: it is written by the first change
+  // there, not by opening it.
   const handleOpenJournalDay = useCallback(
     (dateIso: string) => {
-      const existing = journalDays.find((d) => d.date === dateIso);
-      if (existing) {
-        void openPage(existing.pageId);
-      } else {
-        void navigate({ destination: 'journal', date: dateIso });
-      }
+      void openJournalDay(dateIso);
     },
-    [journalDays, openPage, navigate],
+    [openJournalDay],
   );
 
   const handleTriggerCaldavSync = useCallback(async () => {

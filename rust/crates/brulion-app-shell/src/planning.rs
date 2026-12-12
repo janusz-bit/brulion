@@ -35,6 +35,7 @@ use crate::protocol::{
     TasksTimeSummaryParams, TasksTimeSummaryResult, TasksToggleParams, TasksUpdateParams,
     TodaySummary, UiLanguage, UpcomingReminder,
 };
+use crate::unwritten::UnwrittenDays;
 use crate::vault_ops::sync_vault_events;
 
 const SAVED_TASK_QUERIES_KEY: &str = "shell/tasks/saved_queries";
@@ -92,6 +93,7 @@ pub fn build_journal_list(
     vault: &mut Vault,
     index: &VaultIndex,
     sessions: &mut HashMap<String, PageEditorSession>,
+    unwritten: &mut UnwrittenDays,
     params: &JournalListParams,
     ctx: &PlanningContext,
 ) -> Result<JournalListResult, RpcError> {
@@ -140,9 +142,22 @@ pub fn build_journal_list(
     }
 
     // Always expose today's entry at the top of the unfiltered journal stream even before its first
-    // edit writes the daily note file to disk.
+    // edit writes the daily note file to disk: the day shows what it starts with (the journal
+    // template, or nothing), and that first edit writes it (`crate::unwritten`).
     if !has_today && before.is_none_or(|cutoff| today < cutoff) {
         let today_path = journal_file_for(vault, today);
+        let now = Now::new(ctx.now_local, ctx.tz.clone());
+        let blocks = match unwritten.start_text(vault, &today_path, &now, locale) {
+            Some(start) => {
+                let session = sessions
+                    .entry(today_path.clone())
+                    .or_insert_with(|| PageEditorSession::from_source(&start));
+                session.sync_from_source(&start);
+                session.to_editor_blocks(None, today, ctx.language)
+            }
+            // The note is there and the index has not listed it yet: shown once it has.
+            None => Vec::new(),
+        };
         days.insert(
             0,
             JournalDay {
@@ -151,7 +166,7 @@ pub fn build_journal_list(
                 heading: long_date(today, locale),
                 short_date: format_date_short(today, locale, Some(i32::from(today.year()))),
                 is_today: true,
-                blocks: Vec::new(),
+                blocks,
             },
         );
     }

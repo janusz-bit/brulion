@@ -1470,6 +1470,9 @@ export function PageView({
   const isReading = editorView === 'reading';
   const isEncryptedNote = Boolean(page.encrypted);
   const isLockedEncryptedNote = isEncryptedNote && !page.unlocked;
+  // A journal day without a note yet: its first change writes the file. Until then there is
+  // nothing to rename, to delete or to keep among the favourites.
+  const isUnwritten = page.unwritten === true;
   const isUnlockedEncryptedNote = isEncryptedNote && Boolean(page.unlocked);
   const activeRich = richBlocks?.pageId === page.id ? richBlocks : null;
   const pageStats = activePageStats?.pageId === page.id ? activePageStats : null;
@@ -1816,16 +1819,18 @@ export function PageView({
             </div>
 
             <div className="page-mobile-top-row__actions" ref={mobileActionsRef}>
-              <button
-                type="button"
-                className={`page-mobile-icon-btn ${page.favorite ? 'page-mobile-icon-btn--starred' : ''}`.trim()}
-                aria-pressed={page.favorite}
-                aria-label={page.favorite ? t('unfavoritePage') : t('favoritePage')}
-                title={page.favorite ? t('unfavoritePage') : t('favoritePage')}
-                onClick={() => void togglePageFavorite(page.id)}
-              >
-                <Star size={18} fill={page.favorite ? 'currentColor' : 'none'} />
-              </button>
+              {!isUnwritten ? (
+                <button
+                  type="button"
+                  className={`page-mobile-icon-btn ${page.favorite ? 'page-mobile-icon-btn--starred' : ''}`.trim()}
+                  aria-pressed={page.favorite}
+                  aria-label={page.favorite ? t('unfavoritePage') : t('favoritePage')}
+                  title={page.favorite ? t('unfavoritePage') : t('favoritePage')}
+                  onClick={() => void togglePageFavorite(page.id)}
+                >
+                  <Star size={18} fill={page.favorite ? 'currentColor' : 'none'} />
+                </button>
+              ) : null}
 
               <button
                 type="button"
@@ -2177,7 +2182,7 @@ export function PageView({
                     </>
                   ) : null}
 
-                  {!isReading ? (
+                  {!isReading && !isUnwritten ? (
                     <div className="page-mobile-menu__card">
                       <button
                         type="button"
@@ -2216,6 +2221,7 @@ export function PageView({
               className="page-title-input"
               aria-label={t('pageTitleAria')}
               value={titleDraft}
+              readOnly={isUnwritten}
               onChange={(e) => setTitleDraft(e.target.value)}
               onBlur={commitTitle}
               onKeyDown={(e) => {
@@ -2233,14 +2239,16 @@ export function PageView({
           )}
           {!compact ? (
             <div className="page-title-row__actions">
-              <Button
-                variant="icon"
-                aria-pressed={page.favorite}
-                aria-label={page.favorite ? t('unfavoritePage') : t('favoritePage')}
-                title={page.favorite ? t('unfavoritePage') : t('favoritePage')}
-                onClick={() => void togglePageFavorite(page.id)}
-                icon={<Star size={18} fill={page.favorite ? 'currentColor' : 'none'} />}
-              />
+              {!isUnwritten ? (
+                <Button
+                  variant="icon"
+                  aria-pressed={page.favorite}
+                  aria-label={page.favorite ? t('unfavoritePage') : t('favoritePage')}
+                  title={page.favorite ? t('unfavoritePage') : t('favoritePage')}
+                  onClick={() => void togglePageFavorite(page.id)}
+                  icon={<Star size={18} fill={page.favorite ? 'currentColor' : 'none'} />}
+                />
+              ) : null}
               {!(isLockedEncryptedNote && isReading) ? (
                 <div className="page-more" ref={desktopMoreRef}>
                   <Button
@@ -2371,7 +2379,7 @@ export function PageView({
                         </>
                       ) : null}
 
-                      {!isReading ? (
+                      {!isReading && !isUnwritten ? (
                         <>
                           {!isLockedEncryptedNote ? (
                             <div className="eo-menu__sep" role="separator" />

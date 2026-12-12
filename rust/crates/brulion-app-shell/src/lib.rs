@@ -46,6 +46,7 @@ pub mod shell;
 mod spell_writing;
 mod study;
 pub mod theme;
+mod unwritten;
 pub mod utf16;
 mod vault_ops;
 mod views;

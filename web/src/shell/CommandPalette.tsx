@@ -129,6 +129,7 @@ export function CommandPalette() {
   const runCommand = useAppStore((s) => s.runCommand);
   const runExtensionCommand = useAppStore((s) => s.runExtensionCommand);
   const openPage = useAppStore((s) => s.openPage);
+  const openJournalDay = useAppStore((s) => s.openJournalDay);
   const setTemplatePickerOpen = useAppStore((s) => s.setTemplatePickerOpen);
   const openMaintenanceTab = useAppStore((s) => s.openMaintenanceTab);
   const openPeriodicNote = useAppStore((s) => s.openPeriodicNote);
@@ -153,7 +154,6 @@ export function CommandPalette() {
   const checkForUpdates = useAppStore((s) => s.checkForUpdates);
   const openMacroManager = useAppStore((s) => s.openMacroManager);
   const openScanView = useAppStore((s) => s.openScanView);
-  const navigate = useAppStore((s) => s.navigate);
   const goBack = useAppStore((s) => s.goBack);
   const goForward = useAppStore((s) => s.goForward);
   const tabs = useAppStore((s) => s.tabs);
@@ -902,11 +902,12 @@ export function CommandPalette() {
         case 'scan-open':
           openScanView(activePageId ? { insertIntoPageId: activePageId } : undefined);
           break;
+        // The day as its page, also when it has no note yet (nothing is made by going there).
         case 'journal-yesterday':
-          void navigate({ destination: 'journal', date: isoDayFromToday(-1) });
+          void openJournalDay(isoDayFromToday(-1));
           break;
         case 'journal-tomorrow':
-          void navigate({ destination: 'journal', date: isoDayFromToday(1) });
+          void openJournalDay(isoDayFromToday(1));
           break;
         case 'nav-back':
           void goBack();

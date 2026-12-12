@@ -4293,6 +4293,38 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     return page;
   };
 
+  /**
+   * A journal day that has no note yet, as the shell reads it: an empty page marked
+   * `unwritten`. Nothing is kept of it until its first change (`editor.command`, `page.write`).
+   */
+  const unwrittenDay = (pageId: string): PageDetail | null => {
+    const date = /^journal-(\d{4}-\d{2}-\d{2})$/.exec(pageId)?.[1];
+    if (!date) return null;
+    return {
+      id: pageId,
+      title: date,
+      folderId: 'folder-journals',
+      folderName: 'Dziennik',
+      mode: 'outline',
+      favorite: false,
+      updatedAt: '',
+      properties: [],
+      tags: [],
+      blocks: [],
+      content: '',
+      unwritten: true,
+    };
+  };
+
+  /** The page, or — for what a page view asks before a day is written — that day, empty. */
+  const getPageOrUnwrittenDay = (pageId: string): PageDetail => {
+    const page = pages.get(pageId) ?? unwrittenDay(pageId);
+    if (!page) {
+      throw new Error(`Page not found: ${pageId}`);
+    }
+    return page;
+  };
+
   const call = async <M extends RpcMethodName>(
     method: M,
     params: RpcParams<M>,
@@ -4791,9 +4823,19 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         return reply<'journal.list'>(buildJournal());
       }
 
+      case 'journal.dayPage': {
+        const p = params as RpcParams<'journal.dayPage'>;
+        const date = p.date.trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+          throw new Error(`Not a date (YYYY-MM-DD): ${date}`);
+        }
+        const pageId = `journal-${date}`;
+        return reply<'journal.dayPage'>({ date, pageId, exists: pages.has(pageId) });
+      }
+
       case 'page.read': {
         const p = params as RpcParams<'page.read'>;
-        const page = getPageOrThrow(p.pageId);
+        const page = getPageOrUnwrittenDay(p.pageId);
         const enc = encryptedNotes.get(page.id);
         if (enc) {
           if (!unlockedNotes.has(page.id)) {
@@ -4823,7 +4865,8 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'page.write': {
         const p = params as RpcParams<'page.write'>;
-        const page = getPageOrThrow(p.pageId);
+        // A day without a note is written by this, its first change.
+        const { unwritten: _unwritten, ...page } = getPageOrUnwrittenDay(p.pageId);
         const enc = encryptedNotes.get(page.id);
         if (enc) {
           if (!unlockedNotes.has(page.id)) {
@@ -4997,7 +5040,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'page.backlinks': {
         const p = params as RpcParams<'page.backlinks'>;
-        const target = getPageOrThrow(p.pageId);
+        const target = getPageOrUnwrittenDay(p.pageId);
         const linked: BacklinkItem[] = [];
         const unlinked: BacklinkItem[] = [];
         const normTitle = normalizeForMatch(target.title);
@@ -5028,13 +5071,13 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'page.outline': {
         const p = params as RpcParams<'page.outline'>;
-        const page = getPageOrThrow(p.pageId);
+        const page = getPageOrUnwrittenDay(p.pageId);
         return reply<'page.outline'>({ items: extractHeadings(page) });
       }
 
       case 'page.richBlocks': {
         const p = params as RpcParams<'page.richBlocks'>;
-        const page = getPageOrThrow(p.pageId);
+        const page = getPageOrUnwrittenDay(p.pageId);
         return reply<'page.richBlocks'>(computeMockRichBlocks(page, pages, settings.dark));
       }
 
@@ -5082,11 +5125,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'editor.open': {
         const p = params as RpcParams<'editor.open'>;
-        const page = getPageOrThrow(p.pageId);
+        const { unwritten: _unwritten, ...page } = getPageOrUnwrittenDay(p.pageId);
         if (p.mode && p.mode !== page.mode) {
           pages.set(page.id, { ...page, mode: p.mode });
         }
-        const current = getPageOrThrow(p.pageId);
+        const current = getPageOrUnwrittenDay(p.pageId);
         return reply<'editor.open'>({
           pageId: current.id,
           mode: current.mode,
@@ -5097,7 +5140,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'editor.blocks': {
         const p = params as RpcParams<'editor.blocks'>;
-        const page = getPageOrThrow(p.pageId);
+        const page = getPageOrUnwrittenDay(p.pageId);
         return reply<'editor.blocks'>({
           pageId: page.id,
           mode: page.mode,
@@ -5108,7 +5151,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'editor.command': {
         const p = params as RpcParams<'editor.command'>;
-        const page = getPageOrThrow(p.pageId);
+        const { unwritten: wasUnwritten, ...page } = getPageOrUnwrittenDay(p.pageId);
         let blocks = cloneBlocks(page.blocks);
         let mode = page.mode;
         let content = page.content;
@@ -5549,6 +5592,10 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           }
         }
 
+        if (wasUnwritten && content === page.content && mode === page.mode) {
+          // A day without a note stays one until something is written into it.
+          return reply<'editor.command'>({ pageId: page.id, mode, blocks, source: content });
+        }
         pages.set(page.id, {
           ...page,
           mode,
@@ -6901,7 +6948,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'encryption.status': {
         const p = params as RpcParams<'encryption.status'>;
-        const page = getPageOrThrow(p.pageId);
+        const page = getPageOrUnwrittenDay(p.pageId);
         const enc = encryptedNotes.get(page.id);
         const isUnlocked = enc ? unlockedNotes.has(page.id) : false;
         const readableText = enc ? (isUnlocked ? enc.plaintext : '') : page.content;
@@ -7589,7 +7636,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const p = (params ?? {}) as RpcParams<'stats.summary'>;
         let pageStats: PageStatsDto | undefined;
         if (p.pageId) {
-          const target = getPageOrThrow(p.pageId);
+          const target = getPageOrUnwrittenDay(p.pageId);
           const counted = countMockMarkdownStats(target.content);
           let backlinks = 0;
           for (const other of pages.values()) {
