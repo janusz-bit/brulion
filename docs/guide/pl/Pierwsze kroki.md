@@ -19,7 +19,7 @@ Między notatnikami przełączasz się w oknie **Notatniki** — otworzysz je pr
 ## Pierwszy wpis
 1. Otwórz **Dziennik** (Ctrl+J) — to strona na dziś.
 2. Zacznij pisać. Każda linia, która zaczyna się od myślnika, to osobny blok.
-3. Zmiany zapisują się same; nie ma przycisku „Zapisz”.
+3. Zmiany zapisują się same; nie ma przycisku „Zapisz”. Gdy inne urządzenie albo program zmieni akurat ten blok, w którym piszesz, zostają oba: zmieniony blok i tuż pod nim to, co wpisano — a Brulion o tym powie.
 
 Strona dnia powstaje dopiero przy pierwszej zmianie — samo zaglądanie niczego nie tworzy.
 

@@ -4592,6 +4592,7 @@ impl AppShell {
                     mode: NoteMode::Document,
                     blocks: Vec::new(),
                     source: String::new(),
+                    draft_kept_as: None,
                 });
             };
             let dialect = dialect_config(self.require_vault()?.vault.config());
@@ -4618,6 +4619,7 @@ impl AppShell {
                 mode: effective_mode,
                 blocks,
                 source: content,
+                draft_kept_as: None,
             });
         }
 
@@ -4663,6 +4665,7 @@ impl AppShell {
             mode: effective_mode,
             blocks,
             source: content,
+            draft_kept_as: None,
         })
     }
 
@@ -4678,6 +4681,7 @@ impl AppShell {
                     mode: NoteMode::Document,
                     blocks: Vec::new(),
                     source: String::new(),
+                    draft_kept_as: None,
                 });
             };
             let dialect = dialect_config(self.require_vault()?.vault.config());
@@ -4693,6 +4697,7 @@ impl AppShell {
                 mode,
                 blocks,
                 source: content,
+                draft_kept_as: None,
             });
         }
 
@@ -4720,6 +4725,7 @@ impl AppShell {
             mode,
             blocks,
             source: content,
+            draft_kept_as: None,
         })
     }
 
@@ -4770,6 +4776,7 @@ impl AppShell {
                 page_id: norm,
                 mode: new_mode,
                 blocks,
+                draft_kept_as: outcome.draft_kept_as,
                 source: outcome.source,
             });
         }
@@ -4830,6 +4837,7 @@ impl AppShell {
             page_id: norm,
             mode: new_mode,
             blocks,
+            draft_kept_as: outcome.draft_kept_as,
             source: outcome.source,
         })
     }

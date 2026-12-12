@@ -735,3 +735,75 @@ fn a_change_from_outside_keeps_the_ids_of_untouched_blocks_and_their_edits_keep_
         "- Pierwszy punkt z dysku żółw\n- Drugi punkt — moje\n- Trzeci punkt\n- Czwarty z dysku\n"
     );
 }
+
+/// Another program changes the very block that is being typed into. The block is still that
+/// block (its editor stays open), and what was typed into it — sent with the text the typing
+/// began from — is not written over the change: both are kept, the typing in a block of its own
+/// right below, and the answer says which.
+#[test]
+fn typing_into_the_very_block_another_program_changed_is_kept_beside_it() {
+    let (mut shell, fs) = make_shell();
+    let open: EditorStateResult = serde_json::from_value(
+        shell
+            .handle_rpc("editor.open", json!({ "pageId": "Plan.md" }))
+            .unwrap(),
+    )
+    .unwrap();
+    let second = open.blocks[1].clone();
+    assert_eq!(second.text, "Drugi punkt");
+
+    fs.write_file(
+        "/vault/Plan.md",
+        "- Pierwszy punkt\n- Drugi punkt z dysku: żółw\n- Trzeci punkt\n".as_bytes(),
+        None,
+    );
+    shell.open_vault("/vault").unwrap();
+    let read: EditorStateResult = serde_json::from_value(
+        shell
+            .handle_rpc("editor.open", json!({ "pageId": "Plan.md" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(read.blocks[1].id, second.id);
+    assert_eq!(read.blocks[1].text, "Drugi punkt z dysku: żółw");
+    assert_eq!(read.draft_kept_as, None);
+
+    let state = run_editor_cmd(
+        &mut shell,
+        "Plan.md",
+        json!({
+            "type": "updateBlock",
+            "blockId": second.id,
+            "text": "Drugi punkt — moje",
+            "baseText": "Drugi punkt"
+        }),
+    );
+    assert_eq!(
+        String::from_utf8(fs.file("/vault/Plan.md").unwrap()).unwrap(),
+        "- Pierwszy punkt\n- Drugi punkt z dysku: żółw\n- Drugi punkt — moje\n- Trzeci punkt\n"
+    );
+    assert_eq!(state.blocks.len(), 4);
+    assert_eq!(state.blocks[1].id, second.id);
+    assert_eq!(
+        state.draft_kept_as.as_deref(),
+        Some(state.blocks[2].id.as_str())
+    );
+    assert_eq!(state.blocks[2].text, "Drugi punkt — moje");
+
+    // Typing on from what the block reads now is an ordinary edit of it.
+    let state = run_editor_cmd(
+        &mut shell,
+        "Plan.md",
+        json!({
+            "type": "updateBlock",
+            "blockId": second.id,
+            "text": "Drugi punkt z dysku: żółw i gęś",
+            "baseText": "Drugi punkt z dysku: żółw"
+        }),
+    );
+    assert_eq!(state.draft_kept_as, None);
+    assert_eq!(
+        String::from_utf8(fs.file("/vault/Plan.md").unwrap()).unwrap(),
+        "- Pierwszy punkt\n- Drugi punkt z dysku: żółw i gęś\n- Drugi punkt — moje\n- Trzeci punkt\n"
+    );
+}

@@ -804,8 +804,14 @@ app; these guards keep data from being lost:
   `RestoreCheckOptions::requireManifest`: a ZIP without Brulion's manifest (`NotABackup`), a file cut short
   (`Truncated`) and a damaged one are refused with a message of their own, before anything changes; one whose
   manifest names another notebook is `foreign` in the plan and the confirmation says so.
-* **Editor**: unsaved edits are merged three-way with external changes; an unresolved conflict
-  is saved as a conflict copy, never over the other version. Deleting moves to `.trash/`.
+* **Editor**: what is typed into a block is saved when the block is left — and when its editor
+  goes away without that: the view closed under the caret by a shortcut or from outside, the
+  block gone from the page. A change from outside (another program, a sync) is taken in around
+  the block being edited; when it is the very block that changed, neither text is written over
+  the other — the block stays as it was changed, what was typed becomes a block right below it
+  (`updateBlock`'s `baseText`) —, and when the block was removed, what was typed is kept as a new
+  block where it was. A toast says so in both cases (docs/TAURI.md "What is typed is never
+  dropped"). Deleting moves to `.trash/`.
 * **Browser**: IndexedDB write-back never starts before the initial load succeeded; private
   mode / blocked storage is reported before the user writes anything.
 * **The folders nobody syncs, under every name** (`paths::isIgnored`, `util/paths.h`): `.git`,

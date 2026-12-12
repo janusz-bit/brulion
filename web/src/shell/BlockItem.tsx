@@ -170,6 +170,18 @@ export interface BlockItemProps {
   onFocusBlock?: (blockId: string) => void;
   onBlurBlock?: (blockId: string) => void;
   onCommitText?: (blockId: string, text: string) => void | Promise<void>;
+  /**
+   * The text the block's draft was made from — the block's text when the typing began, or when
+   * the block last took a change with nothing typed over it — and `null` once the block is gone.
+   * Whoever saves the draft tells with it a block that changed under the typing from one that
+   * only took what was typed (`updateBlock`'s `baseText`).
+   */
+  onDraftBase?: (blockId: string, base: string | null) => void;
+  /**
+   * The block's editor is going away with text typed into it that was never handed over (no
+   * blur: the view was closed by a shortcut, the block left the page): `text`, made from `base`.
+   */
+  onDraftOrphaned?: (blockId: string, text: string, base: string) => void;
   onSplitBlock?: (blockId: string, offset: number, currentText: string) => void | Promise<void>;
   onMergePrevious?: (blockId: string, currentText: string) => void | Promise<void>;
   onIndentBlock?: (blockId: string, currentText: string) => void | Promise<void>;
@@ -335,6 +347,8 @@ export function BlockItem({
   onFocusBlock,
   onBlurBlock,
   onCommitText,
+  onDraftBase,
+  onDraftOrphaned,
   onSplitBlock,
   onMergePrevious,
   onIndentBlock,
@@ -420,9 +434,42 @@ export function BlockItem({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const skipBlurCommitRef = useRef(false);
 
+  // What is typed is never thrown away for a text that arrives from elsewhere.
+  //
+  // `baseRef` is the text the draft was made from. When the block's text changes and nothing was
+  // typed over the base — or the new text is the very text typed (it was saved) — the draft
+  // follows the block. Otherwise the block changed under the typing (another program, a sync):
+  // the draft stays as typed, and whoever saves it weighs it against the new text (`onDraftBase`,
+  // `updateBlock`'s `baseText`) instead of writing over either.
+  const baseRef = useRef(block.text);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const onDraftBaseRef = useRef(onDraftBase);
+  onDraftBaseRef.current = onDraftBase;
+  const onDraftOrphanedRef = useRef(onDraftOrphaned);
+  onDraftOrphanedRef.current = onDraftOrphaned;
+
   useEffect(() => {
-    setDraft(block.text);
-  }, [block.text]);
+    const typed = draftRef.current;
+    if (typed === baseRef.current || typed === block.text) {
+      baseRef.current = block.text;
+      onDraftBaseRef.current?.(block.id, block.text);
+      setDraft(block.text);
+    }
+  }, [block.id, block.text]);
+
+  // The editor goes away without a blur — the view is closed by a shortcut or from outside, the
+  // block leaves the page — with text typed into it: handed over, not dropped.
+  useEffect(() => {
+    const blockId = block.id;
+    return () => {
+      const typed = draftRef.current;
+      if (typed !== baseRef.current) {
+        onDraftOrphanedRef.current?.(blockId, typed, baseRef.current);
+      }
+      onDraftBaseRef.current?.(blockId, null);
+    };
+  }, [block.id]);
 
   const onCaretPositionChangeRef = useRef(onCaretPositionChange);
   onCaretPositionChangeRef.current = onCaretPositionChange;

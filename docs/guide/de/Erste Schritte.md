@@ -19,7 +19,7 @@ Du verwaltest deine Notizbücher im Dialog **Notizbücher** — öffne ihn über
 ## Dein erster Eintrag
 1. Öffne das **Journal** (Ctrl+J) — das ist die Seite für heute.
 2. Fang an zu tippen. Jede Zeile, die mit einem Bindestrich beginnt, ist ein eigener Block.
-3. Änderungen werden automatisch gespeichert; es gibt keine Schaltfläche „Speichern“.
+3. Änderungen werden automatisch gespeichert; es gibt keine Schaltfläche „Speichern“. Ändert ein anderes Gerät oder Programm genau den Block, in dem du gerade schreibst, bleibt beides erhalten: der geänderte Block und direkt darunter dein Text — und Brulion sagt es dir.
 
 Die Seite des Tages wird erst mit deiner ersten Änderung angelegt — bloßes Ansehen erstellt nichts.
 
