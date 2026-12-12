@@ -184,6 +184,32 @@ describe('a block that changes while it is typed into', () => {
     ]);
   });
 
+  it('does not take a step on the changed block: the typing is kept and edited on', async () => {
+    const { pageView, commands, fromOutside, texts } = await openPage();
+    typeInto(pageView, 'p-n2-5', 'Moje, pisane dalej');
+    await fromOutside({ type: 'updateBlock', blockId: 'p-n2-5', text: 'Zmienione gdzie indziej' });
+    await waitFor(() =>
+      expect(
+        useAppStore.getState().activePage?.blocks.find((b) => b.id === 'p-n2-5')?.text,
+      ).toBe('Zmienione gdzie indziej'),
+    );
+
+    // Tab would indent the block: the save before it finds the block changed.
+    commands.length = 0;
+    fireEvent.keyDown(blockInput(pageView, 'p-n2-5')!, { key: 'Tab' });
+    await waitFor(async () => expect(await texts()).toContain('Moje, pisane dalej'));
+    // The other program's block was not indented for it, and the block that holds the typing is
+    // the one edited now.
+    expect(commands.map((command) => command.type)).toEqual(['updateBlock']);
+    expect(pageView.querySelector('[data-block-id="p-n2-5"]')).toHaveAttribute('data-indent', '0');
+    await waitFor(() => {
+      const edited = pageView.querySelector<HTMLTextAreaElement>('textarea[data-block-input]');
+      expect(edited).toHaveValue('Moje, pisane dalej');
+      expect(edited?.dataset.blockInput).not.toBe('p-n2-5');
+    });
+    expect(toastTexts()).toHaveLength(1);
+  });
+
   it('follows a change that comes while nothing was typed, and then types over that', async () => {
     const { pageView, commands, fromOutside, texts } = await openPage();
     const row = pageView.querySelector<HTMLElement>(`[data-block-id="${TYPED}"]`)!;
