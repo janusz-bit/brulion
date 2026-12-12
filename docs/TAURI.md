@@ -289,7 +289,7 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `page.followLink` | The note a clicked `[[link]]` opens: the one it resolves to (path, relative path, base name, alias), otherwise a new empty page where the unresolved link points (`newPagesFolder`). A link to a day without a note opens that day and makes nothing — docs/SYNTAX.md §2 |
 | `page.backlinks` / `page.outline` / `page.richBlocks` | Incoming links, unlinked mentions, parsed Markdown headings, and live rich note blocks (calc, inline `{=}`, formula tables, Dataview queries, Mermaid SVG, charts, transclusions) |
 | `page.toggleFavorite` / `page.setProperty` / `page.deleteProperty` | Persistent favorites and YAML/Logseq page properties |
-| `editor.open` / `editor.blocks` / `editor.command` | Outliner & document editor sessions (`appendBlock`, `insertBlockAfter`, `updateBlock`, `splitBlock`, `mergeWithPrevious`, `deleteBlock`, `indentBlock`, `outdentBlock`, `moveBlock`, `toggleBlockTask`, `toggleBlockFold`, `setMode`, `replaceSource`, `undo`, `redo`) |
+| `editor.open` / `editor.blocks` / `editor.command` | Outliner & document editor sessions (`appendBlock`, `insertBlockAfter`, `updateBlock` — with `baseText` it never writes over a block changed meanwhile, see "What is typed is never dropped" —, `splitBlock`, `mergeWithPrevious`, `deleteBlock`, `indentBlock`, `outdentBlock`, `moveBlock`, `toggleBlockTask`, `toggleBlockFold`, `setMode`, `replaceSource`, `undo`, `redo`) |
 | `tasks.list` / `tasks.toggle` / `tasks.add` | Task listing/filtering, status toggling, and task capture into journals or pages |
 | `calendar.range` | Date-range items via `brulion-reminders::calendar_items` |
 | `search.query` | Full-text BM25+ / prefix / fuzzy search with Polish diacritic folding |
@@ -352,6 +352,31 @@ palette's yesterday and tomorrow, the calendar's "Open journal"); the page of an
 has no favourite star, no Delete and a title that cannot be edited — there is no file yet to
 keep, delete or rename. `resolve_open_ref` (the remote control's and the CLI's `open`) leads to
 the journal for today and to the day's page for any other day.
+
+### What is typed is never dropped
+
+A block's text is saved when the caret leaves it (`editor.command` `updateBlock`). Two things used
+to take typed text away without a word, and no longer do:
+
+* **The editor going away without a blur.** A shortcut to another view (Ctrl+, Ctrl+J, Ctrl+W,
+  Ctrl+Tab), a tray action, a notification or a link from outside closes the view with the caret
+  still in the block. The block's editor hands its text over when it is unmounted
+  (`BlockItem`'s `onDraftOrphaned`), and the outliner saves it into the block of the page it was
+  typed for; the "add a block" row's text is saved the same way (`BlockOutliner`).
+* **The block changing under the typing.** `PageEditorSession::sync_from_source` keeps the ids
+  of the blocks a change from outside left alone and of the ones it changed where they stand
+  (`kept_blocks`), so the block edited is still that block and its editor stays open. The editor
+  keeps what is typed when the block's text changes under it, and the save carries the text the
+  typing began from (`updateBlock`'s `baseText`). A block that reads neither that nor what was
+  typed was changed meanwhile: the shell leaves it as it is and puts what was typed into a new
+  block after its subtree — the same kind of block, a task an open one — and names it in the
+  result (`draftKeptAs`); the window says so in a toast and, unless the editor was being left,
+  goes on editing that block. A block removed under the typing (it has left the page, and no
+  command of the outliner was running): what was typed is added as a new block after the
+  nearest block before it that is still there, with a toast, and the typing goes on in it.
+
+Not covered: text typed since the last blur when the app's process ends (a crash, a kill) —
+docs/TAURI.md "When the page's process ends".
 
 ### The RPC contract
 
@@ -537,11 +562,16 @@ Each file starts the app with a new profile and notebook and stops it at its end
   in it; a day without a note starts from the journal template, written with its first change.
 - `undo.test.mjs` — Ctrl+Z and Ctrl+Shift+Z in a block, in the window and in the file.
 - `disk-changes.test.mjs` — a page's file changed by another program while one of its blocks is
-  typed into: the change shows, the block stays open with what was typed, and both are saved.
+  typed into: the change shows, the block stays open with what was typed, and both are saved;
+  when the very block typed into changed, both texts are kept (the block as it was changed, the
+  typing right below) and a toast says so; when it was removed, the typing is kept as a new
+  block and goes on there.
+- `typing-is-saved.test.mjs` — what is typed reaches the file when the view is closed with the
+  caret still in the block: by a shortcut (Ctrl+,), from outside (the remote control's
+  `navigate`, as a tray action does), and for the "Dodaj blok…" row.
 
   Their `todo` tests are gaps known and not fixed yet: a search hit opens its page at the top,
-  Ctrl+Z right after Escape does nothing, and typing into a block that another program changes at
-  the same time is lost.
+  and Ctrl+Z right after Escape does nothing.
 - `cli.test.mjs` (Linux, macOS; needs a built `brulion-cli`) — `brulion-cli app …` finds the
   running app by itself, clicks, types and presses keys into a note, turns the app's errors into
   its exit codes (3, 5, 7), refuses to touch anything with `--read-only`, and says

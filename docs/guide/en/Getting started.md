@@ -19,7 +19,7 @@ You manage your notebooks in the **Notebooks** switcher — open it from the not
 ## Your first entry
 1. Open the **Journal** (Ctrl+J) — that is today's page.
 2. Start typing. Every line that starts with a dash is a separate block.
-3. Changes are saved automatically; there is no “Save” button.
+3. Changes are saved automatically; there is no “Save” button. If another device or program changes the very block you are typing in, both stay: the changed block and, right below it, what you typed — and Brulion tells you so.
 
 The day's page is only created with your first change — just looking doesn't create anything.
 
