@@ -3575,6 +3575,10 @@ export const de: TranslationDict = {
   settingsSaving: 'Wird gespeichert…',
   settingsSaved: 'Gespeichert',
   settingsSaveFailed: 'Speichern fehlgeschlagen',
+  pageRenameFailed: 'Die Seite konnte nicht umbenannt werden: {error}',
+  pageSourceSaveFailed: 'Die Quelle konnte nicht gespeichert werden und bleibt mit deinen Änderungen geöffnet: {error}',
+  settingsCaldavBrowserNotice:
+    'Die CalDAV-Synchronisierung braucht die Desktop- oder Android-App: Ein Browser erreicht keinen Kalenderserver einer anderen Website. Deine Einstellungen bleiben gespeichert und gelten dort.',
   settingsTokenDuplicate: '„{name}“ steht schon in der Liste.',
   settingsTokenRemove: '{name} entfernen',
   settingsConfirmReset: 'Zurücksetzen',

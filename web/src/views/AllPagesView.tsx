@@ -130,6 +130,22 @@ export function AllPagesView() {
     return sorted;
   }, [rows, filter, query, sortBy, sortAsc]);
 
+  // The selection is only ever what can be seen: a filter or a search that hides a selected
+  // page takes it out of the selection, so a bulk delete never touches pages out of sight.
+  useEffect(() => {
+    setSelectedIds((prev) => {
+      if (prev.size === 0) return prev;
+      const visibleIds = new Set(filtered.map((p) => p.id));
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (visibleIds.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [filtered]);
+
   useEffect(() => {
     const onKey = (ev: globalThis.KeyboardEvent) => {
       const target = ev.target as HTMLElement | null;

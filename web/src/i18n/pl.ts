@@ -3597,6 +3597,10 @@ export const pl = {
   settingsSaving: 'Zapisywanie…',
   settingsSaved: 'Zapisano',
   settingsSaveFailed: 'Nie udało się zapisać',
+  pageRenameFailed: 'Nie udało się zmienić nazwy strony: {error}',
+  pageSourceSaveFailed: 'Nie udało się zapisać źródła, więc zostaje otwarte z Twoimi zmianami: {error}',
+  settingsCaldavBrowserNotice:
+    'Synchronizacja CalDAV wymaga aplikacji na komputer lub Androida: przeglądarka nie połączy się z serwerem kalendarza z innej witryny. Ustawienia zostają zapisane i działają tam.',
   settingsTokenDuplicate: '„{name}” jest już na liście.',
   settingsTokenRemove: 'Usuń {name}',
   settingsConfirmReset: 'Przywróć',

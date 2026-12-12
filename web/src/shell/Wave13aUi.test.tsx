@@ -177,7 +177,7 @@ describe('Wave 13A: Original Brulion SVG Icons, Borderless Nocny 2 & Editor/Jour
   });
 
   it('renders InlineMarkdown flashcards cleanly without raw :: and dims trailing ^block1 IDs', () => {
-    const { container, rerender } = render(<InlineMarkdown text="el perro::dog ^block1" />);
+    const { container, rerender } = render(<InlineMarkdown text="el perro::dog ^block1" flashcardDeck />);
 
     const card = screen.getByTestId('inline-flashcard');
     expect(card).toHaveAttribute('data-flashcard-kind', 'basic');
@@ -193,14 +193,14 @@ describe('Wave 13A: Original Brulion SVG Icons, Borderless Nocny 2 & Editor/Jour
     expect(container.textContent).not.toContain('^block1');
 
     // Bidirectional ::: renders double arrow without raw :::
-    rerender(<InlineMarkdown text="hola:::hello" />);
+    rerender(<InlineMarkdown text="hola:::hello" flashcardDeck />);
     const bidiCard = screen.getByTestId('inline-flashcard');
     expect(bidiCard).toHaveAttribute('data-flashcard-kind', 'bidirectional');
     expect(bidiCard.textContent).toContain('↔');
     expect(bidiCard.textContent).not.toContain('::');
 
     // Inline code containing :: is preserved verbatim and never misparsed as a flashcard
-    rerender(<InlineMarkdown text="Map tokens from `brulion-app-ui::palette` directly." />);
+    rerender(<InlineMarkdown text="Map tokens from `brulion-app-ui::palette` directly." flashcardDeck />);
     expect(screen.queryByTestId('inline-flashcard')).toBeNull();
     expect(container.querySelector('code.inline-code')?.textContent).toBe(
       'brulion-app-ui::palette',

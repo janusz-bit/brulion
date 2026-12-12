@@ -12,6 +12,8 @@ import {
   caldavGetConfig,
   caldavSaveConfig,
   caldavTestConnection,
+  isTauriRuntime,
+  isWasmRuntime,
   normalizeRpcError,
   type CalDavConfigDto,
   type CalDavSyncResult,
@@ -186,6 +188,9 @@ export function SettingsCalDavCard() {
   const setCaldavConfigStore = useAppStore((s) => s.setCaldavConfig);
   const syncCaldavNowStore = useAppStore((s) => s.syncCaldavNow);
   const pushToast = useAppStore((s) => s.pushToast);
+  // The browser build cannot reach a CalDAV server (another origin, no CORS for PROPFIND/REPORT):
+  // it says so instead of trying, and keeps the settings for the desktop and Android apps.
+  const browserOnly = isWasmRuntime() && !isTauriRuntime();
 
   const [accounts, setAccounts] = useState<EditableAccount[]>([]);
   const [openAccountId, setOpenAccountId] = useState<string | null>('a-primary');
@@ -298,7 +303,7 @@ export function SettingsCalDavCard() {
   };
 
   const handleTestDraft = async () => {
-    if (testing || !draft) return;
+    if (testing || !draft || browserOnly) return;
     setTesting(true);
     setTestResult(null);
     try {
@@ -328,7 +333,7 @@ export function SettingsCalDavCard() {
   };
 
   const handleTestAccountRow = async (acct: EditableAccount) => {
-    if (testingRowId) return;
+    if (testingRowId || browserOnly) return;
     setTestingRowId(acct.id);
     try {
       const res = await caldavTestConnection({
@@ -366,7 +371,7 @@ export function SettingsCalDavCard() {
   };
 
   const handleSyncNow = async () => {
-    if (syncing) return;
+    if (syncing || browserOnly) return;
     setSyncing(true);
     setSyncResult(null);
     try {
@@ -623,7 +628,7 @@ export function SettingsCalDavCard() {
           size="sm"
           data-testid="caldav-discover-btn"
           loading={testing}
-          disabled={saving || syncing}
+          disabled={saving || syncing || browserOnly}
           onClick={() => void handleTestDraft()}
         >
           {t('settingsCaldavDiscoverBtn')}
@@ -752,6 +757,16 @@ export function SettingsCalDavCard() {
         ) : null}
       </div>
 
+      {browserOnly ? (
+        <div
+          className="settings-field-desc caldav-browser-notice"
+          role="note"
+          data-testid="caldav-browser-notice"
+        >
+          {t('settingsCaldavBrowserNotice')}
+        </div>
+      ) : null}
+
       {configuredAccounts.length === 0 && !addingNew ? (
         draft ? (
           renderAccountEditor(draft)
@@ -833,7 +848,7 @@ export function SettingsCalDavCard() {
                             variant="ghost"
                             size="sm"
                             data-testid="caldav-account-test-btn"
-                            disabled={testingRowId !== null || syncing}
+                            disabled={testingRowId !== null || syncing || browserOnly}
                             onClick={() => void handleTestAccountRow(acct)}
                           >
                             {testingRowId === acct.id ? (
@@ -933,7 +948,7 @@ export function SettingsCalDavCard() {
           data-testid="caldav-sync-btn"
           icon={<RefreshCw size={14} />}
           loading={syncing}
-          disabled={saving || testing}
+          disabled={saving || testing || browserOnly}
           onClick={() => void handleSyncNow()}
         >
           {t('settingsCaldavSyncNowBtn')}

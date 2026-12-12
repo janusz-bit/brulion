@@ -3569,6 +3569,10 @@ export const en: TranslationDict = {
   settingsSaving: 'Saving…',
   settingsSaved: 'Saved',
   settingsSaveFailed: "Couldn't save",
+  pageRenameFailed: 'Could not rename the page: {error}',
+  pageSourceSaveFailed: 'Could not save the source, so it stays open with your edits: {error}',
+  settingsCaldavBrowserNotice:
+    'CalDAV sync needs the desktop or Android app: a browser cannot reach a calendar server on another site. Your settings are kept and used there.',
   settingsTokenDuplicate: '“{name}” is already on the list.',
   settingsTokenRemove: 'Remove {name}',
   settingsConfirmReset: 'Reset',

@@ -43,6 +43,12 @@ export interface InlineMarkdownProps {
    * source token has a result shows the result instead of the raw expression.
    */
   inlineCalcs?: InlineCalcResult[];
+  /**
+   * `true` when the text is a line of a flashcard deck note (docs/SYNTAX.md §15: the note has a
+   * flashcard tag such as `#flashcards` / `#fiszki`): only then is `question::answer` drawn as a
+   * card. Elsewhere `key::value` is plain text (a property, a Rust path, …).
+   */
+  flashcardDeck?: boolean;
 }
 
 /** The part of `RichInlineCalc` the inline renderer needs. */
@@ -217,7 +223,8 @@ function InlineMacroChip({ token }: { token: string }) {
 
   const args = parts.slice(1);
   const now = new Date();
-  const dateStr = now.toISOString().slice(0, 10);
+  // The macro's date is the local calendar day, never the UTC one (`toISOString`).
+  const dateStr = localIsoDate(now);
   const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   let expanded = macro.body
     .replaceAll('{{date}}', dateStr)
@@ -329,6 +336,8 @@ function extractTrailingBlockId(text: string): { body: string; blockId: string |
  * while safely skipping backtick inline code spans, wiki-links, math, and URLs.
  */
 function parseFlashcardLine(text: string): ParsedFlashcard | null {
+  // A property line (`Stolica:: Warszawa`, `id:: 64a1`) is never a card (§15).
+  if (/^\s*[\p{L}\p{N}_-]+::\s/u.test(text)) return null;
   let i = 0;
   while (i < text.length) {
     const ch = text[i]!;
@@ -353,6 +362,14 @@ function parseFlashcardLine(text: string): ParsedFlashcard | null {
         continue;
       }
     }
+    // Anki clozes `{{c1::żółw::zwierzę}}` and macros `{{embed …}}`: their `::` separates nothing.
+    if (text.startsWith('{{', i)) {
+      const end = text.indexOf('}}', i + 2);
+      if (end > i) {
+        i = end + 2;
+        continue;
+      }
+    }
     if (text.startsWith('http://', i) || text.startsWith('https://', i)) {
       let end = i;
       while (end < text.length && !/\s/.test(text[end]!)) {
@@ -362,6 +379,7 @@ function parseFlashcardLine(text: string): ParsedFlashcard | null {
       continue;
     }
     if (text.startsWith('::', i)) {
+      if (isCodePathSeparator(text, i)) return null;
       const bidirectional = text.startsWith(':::', i);
       const delimLen = bidirectional ? 3 : 2;
       const question = text.slice(0, i).trim();
@@ -374,6 +392,31 @@ function parseFlashcardLine(text: string): ParsedFlashcard | null {
     i += 1;
   }
   return null;
+}
+
+const CODE_NAMESPACES = new Set(['std', 'core', 'alloc', 'crate', 'self', 'super', 'boost']);
+
+/**
+ * Whether the `::` at `at` is a code path separator (`std::vector`, `a::b::c`, `Vec::new()`,
+ * `HashMap::<K, V>`) rather than a card's separator: no spaces around it, and a known namespace
+ * before it, another `::` in the same word, or a call / generic right after the name.
+ */
+function isCodePathSeparator(text: string, at: number): boolean {
+  if (text[at + 2] === ':') return false;
+  const before = text.slice(0, at);
+  const after = text.slice(at + 2);
+  const left = /([A-Za-z_][\w]*)$/.exec(before)?.[1];
+  const right = /^([A-Za-z_~<][\w]*)/.exec(after)?.[1];
+  if (!left || !right) return false;
+  if (CODE_NAMESPACES.has(left)) return true;
+  if (/^(?:[A-Za-z_][\w]*::)+[A-Za-z_]/.test(before.slice(before.lastIndexOf(' ') + 1))) return true;
+  const rest = after.slice(right.length);
+  return /^(?:::|\(|<)/.test(rest) || right.startsWith('<');
+}
+
+/** `YYYY-MM-DD` of a moment's local calendar day. */
+function localIsoDate(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
 interface InlineRenderCtx {
@@ -988,10 +1031,11 @@ export function InlineMarkdown({
   findOptions,
   activeFindLocalIndex,
   inlineCalcs,
+  flashcardDeck = false,
 }: InlineMarkdownProps) {
   const cleaned = stripCommentsOutsideCode(text);
   const { body, blockId } = extractTrailingBlockId(cleaned);
-  const flashcard = parseFlashcardLine(body);
+  const flashcard = flashcardDeck ? parseFlashcardLine(body) : null;
   const spellMap =
     spellMarks && spellMarks.length > 0
       ? new Map(spellMarks.map((m) => [m.word.toLowerCase(), m]))

@@ -63,6 +63,7 @@ import { BlockOutliner } from '@/shell/BlockOutliner';
 import { FindBar } from '@/shell/FindBar';
 import { foldText } from '@/shell/fuzzy';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
+import { isFlashcardDeckTags } from '@/shell/plainText';
 import {
   collectInlineRichKeys,
   detectInlineRichBlock,
@@ -501,6 +502,8 @@ export function PageView({
   });
 
   const [titleDraft, setTitleDraft] = useState(page?.title ?? '');
+  // The title being renamed to (Enter and the blur that follows it are one rename, not two).
+  const titleRenameInFlightRef = useRef<string | null>(null);
   const [sourceDraft, setSourceDraft] = useState(page?.content ?? '');
   const [sourceSelection, setSourceSelection] = useState<{ start: number; end: number } | null>(
     null,
@@ -1072,17 +1075,31 @@ export function PageView({
       setTitleDraft(page.title);
       return;
     }
-    if (trimmed !== page.title) {
-      const targetPageId = page.id;
-      const session = sourceSessionRef.current;
-      if (editorView === 'source' && (session.dirty || session.inFlightCount > 0)) {
-        void flushSourceSave({ markSaved: false })
-          .catch(() => undefined)
-          .then(() => renamePage(targetPageId, trimmed));
-      } else {
-        void renamePage(targetPageId, trimmed);
-      }
-    }
+    if (trimmed === page.title || titleRenameInFlightRef.current === trimmed) return;
+    titleRenameInFlightRef.current = trimmed;
+    const targetPageId = page.id;
+    const previousTitle = page.title;
+    const session = sourceSessionRef.current;
+    const flushFirst =
+      editorView === 'source' && (session.dirty || session.inFlightCount > 0)
+        ? flushSourceSave({ markSaved: false }).catch(() => undefined)
+        : Promise.resolve();
+    void flushFirst
+      .then(() => renamePage(targetPageId, trimmed))
+      .catch((err: unknown) => {
+        // The page keeps its name: the field shows it again, and why.
+        if (mountedRef.current) setTitleDraft(previousTitle);
+        pushToast({
+          id: `page-rename-failed-${Date.now()}`,
+          message: t('pageRenameFailed', {
+            error: err instanceof Error ? err.message : String(err),
+          }),
+          tone: 'danger',
+        });
+      })
+      .finally(() => {
+        if (titleRenameInFlightRef.current === trimmed) titleRenameInFlightRef.current = null;
+      });
   };
 
   const closeDesktopMore = () => setDesktopMoreOpen(false);
@@ -1139,8 +1156,25 @@ export function PageView({
     if (editorView === 'source' && (session.dirty || session.inFlightCount > 0)) {
       try {
         await flushSourceSave({ markSaved: false });
-      } catch {
-        // Proceed with mode transition if flush fails rather than leaving UI stuck.
+        // A save already under way that failed is swallowed by the queue: the edits are still
+        // unsaved then.
+        const after = sourceSessionRef.current;
+        if (after.pageId === targetPageId && after.dirty && after.inFlightCount === 0) {
+          throw new Error(t('settingsSaveFailed'));
+        }
+      } catch (err) {
+        // The edits are not saved: Source stays open with them (leaving would show the note
+        // without them), and the user is told.
+        if (mountedRef.current) {
+          pushToast({
+            id: `page-source-flush-failed-${Date.now()}`,
+            message: t('pageSourceSaveFailed', {
+              error: err instanceof Error ? err.message : String(err),
+            }),
+            tone: 'danger',
+          });
+        }
+        return;
       }
       if (!mountedRef.current || sourceSessionRef.current.pageId !== targetPageId) {
         return;
@@ -1420,6 +1454,8 @@ export function PageView({
     else if (tick.kind === 'agent') void navigate({ destination: 'agents', threadId: tick.targetId });
   };
 
+  // Only a flashcard deck note draws `question::answer` lines as cards (docs/SYNTAX.md §15).
+  const pageIsFlashcardDeck = isFlashcardDeckTags(page.tags);
   const cssClassesProp = findPropertyCaseInsensitive(page.properties, ['cssclasses', 'cssclass']);
   const noteCssClasses = (cssClassesProp?.value ?? '')
     .split(/[\s,]+/)
@@ -1664,6 +1700,7 @@ export function PageView({
   const renderReadingInline = (text: string) => (
     <InlineMarkdown
       text={text}
+      flashcardDeck={pageIsFlashcardDeck}
       onOpenLink={openLinkedTitle}
       onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
       onOpenImage={openImageInLightbox}
@@ -3643,6 +3680,7 @@ export function PageView({
                         >
                           <InlineMarkdown
                             text={quoteText}
+                            flashcardDeck={pageIsFlashcardDeck}
                             onOpenLink={openLinkedTitle}
                             onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
                             onOpenImage={openImageInLightbox}
@@ -3672,6 +3710,7 @@ export function PageView({
                           <span>
                             <InlineMarkdown
                               text={orderedMatch[2]!}
+                              flashcardDeck={pageIsFlashcardDeck}
                               onOpenLink={openLinkedTitle}
                               onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
                               onOpenImage={openImageInLightbox}
@@ -3716,6 +3755,7 @@ export function PageView({
                           >
                             <InlineMarkdown
                               text={trimmed}
+                              flashcardDeck={pageIsFlashcardDeck}
                               onOpenLink={openLinkedTitle}
                               onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
                               onOpenImage={openImageInLightbox}
@@ -3748,6 +3788,7 @@ export function PageView({
                       >
                         <InlineMarkdown
                           text={trimmed}
+                          flashcardDeck={pageIsFlashcardDeck}
                           onOpenLink={openLinkedTitle}
                           onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
                           onOpenImage={openImageInLightbox}

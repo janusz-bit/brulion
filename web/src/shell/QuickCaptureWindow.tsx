@@ -11,6 +11,11 @@ import {
   type VoiceNoteStripHandle,
 } from './VoiceNoteStrip';
 
+/** Today's local calendar day as `YYYY-MM-DD` (the journal's day, never the UTC one). */
+function localTodayIso(now: Date = new Date()): string {
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
 export type CaptureTarget = 'journal' | 'page' | 'task';
 
 const CAPTURE_TARGET_KEY = 'brulion.quickCapture.target.v1';
@@ -234,7 +239,7 @@ export function QuickCaptureBody({
         if (recorded) {
           const embed = await uploadVoiceAttachment(
             recorded,
-            `journal/${new Date().toISOString().slice(0, 10)}`,
+            `journal/${localTodayIso()}`,
           );
           if (embed) body = body ? `${body}\n${embed}` : embed;
         }
@@ -263,7 +268,7 @@ export function QuickCaptureBody({
           voiceEmbed =
             (await uploadVoiceAttachment(
               recorded,
-              `journal/${new Date().toISOString().slice(0, 10)}`,
+              `journal/${localTodayIso()}`,
             )) ?? '';
         }
         for (let i = 0; i < taskLines.length; i++) {
@@ -319,6 +324,7 @@ export function QuickCaptureBody({
   ]);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.nativeEvent.isComposing) return;
     const mod = event.ctrlKey || event.metaKey;
     if (mod && event.key === 'Enter') {
       event.preventDefault();
@@ -427,7 +433,7 @@ export function QuickCaptureBody({
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 textareaRef.current?.focus();
               }

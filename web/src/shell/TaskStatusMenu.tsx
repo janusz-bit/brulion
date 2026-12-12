@@ -1,8 +1,82 @@
 import { Check, GitBranch, Hourglass, X } from 'lucide-react';
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type RefObject,
+} from 'react';
 import { useI18n } from '@/i18n/useI18n';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import { useViewport } from './useViewport';
+
+const POPOVER_MARGIN = 8;
+
+/**
+ * Where a popover opened at `anchor` goes so that all of it stays in the window: its real size is
+ * measured once it is drawn (`fallback` until then, and where nothing is laid out), it opens
+ * below the anchor when it fits, above it when it fits there, else as low as the window allows;
+ * one taller than the window is capped to it and scrolls.
+ */
+export function useViewportClampedPopover(
+  ref: RefObject<HTMLElement | null>,
+  anchor: { x: number; y: number } | null,
+  enabled: boolean,
+  fallback: { width: number; height: number },
+): CSSProperties | undefined {
+  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
+  const [viewportSize, setViewportSize] = useState(() => ({
+    width: typeof window !== 'undefined' ? window.innerWidth : 1200,
+    height: typeof window !== 'undefined' ? window.innerHeight : 800,
+  }));
+
+  useLayoutEffect(() => {
+    if (!enabled) return;
+    const el = ref.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const width = rect.width || el.offsetWidth;
+    // `scrollHeight`: the full height even while capped by a `maxHeight` set from an earlier size.
+    const height = Math.max(rect.height || el.offsetHeight, el.scrollHeight || 0);
+    if (width <= 0 || height <= 0) return;
+    setSize((prev) =>
+      prev && Math.abs(prev.width - width) < 1 && Math.abs(prev.height - height) < 1
+        ? prev
+        : { width, height },
+    );
+  });
+
+  useEffect(() => {
+    if (!enabled) return;
+    const onResize = () =>
+      setViewportSize({ width: window.innerWidth, height: window.innerHeight });
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [enabled]);
+
+  if (!enabled || !anchor) return undefined;
+  const width = size?.width ?? fallback.width;
+  const height = size?.height ?? fallback.height;
+  const vw = viewportSize.width;
+  const vh = viewportSize.height;
+  const left = Math.max(POPOVER_MARGIN, Math.min(anchor.x, vw - width - POPOVER_MARGIN));
+  const room = vh - 2 * POPOVER_MARGIN;
+  if (height >= room) {
+    return { left, top: POPOVER_MARGIN, maxHeight: room, overflowY: 'auto' };
+  }
+  let top: number;
+  if (anchor.y + height + POPOVER_MARGIN <= vh) {
+    top = anchor.y;
+  } else if (anchor.y - height - POPOVER_MARGIN >= POPOVER_MARGIN) {
+    // Flipped above the anchor (the anchor sits just under what was clicked).
+    top = anchor.y - height - POPOVER_MARGIN;
+  } else {
+    top = vh - height - POPOVER_MARGIN;
+  }
+  return { left, top: Math.max(POPOVER_MARGIN, top) };
+}
 
 export type TaskStateValue =
   | 'todo'
@@ -98,6 +172,10 @@ export function TaskStatusMenu({
   const prioRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [focusStop, setFocusStop] = useState(0);
   const [prioIndex, setPrioIndex] = useState(0);
+  const style = useViewportClampedPopover(menuRef, anchor, open && !isMobile, {
+    width: 262,
+    height: 380,
+  });
 
   // Stops: 0..6 = states, 7 = priority row, 8 = dependencies
   const totalStops = STATE_ITEMS.length + 2;
@@ -200,14 +278,6 @@ export function TaskStatusMenu({
       prioRefs.current[nextPrio]?.focus();
     }
   };
-
-  const style: CSSProperties | undefined =
-    !isMobile && anchor
-      ? {
-          left: Math.max(8, Math.min(anchor.x, (typeof window !== 'undefined' ? window.innerWidth : 1200) - 270)),
-          top: Math.max(8, Math.min(anchor.y, (typeof window !== 'undefined' ? window.innerHeight : 800) - 380)),
-        }
-      : undefined;
 
   const content = (
     <div

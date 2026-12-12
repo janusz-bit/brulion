@@ -19,7 +19,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
@@ -27,6 +26,7 @@ import { Kbd } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import { ShellContributionItems } from './ShellContributionItems';
+import { useViewportClampedPopover } from './TaskStatusMenu';
 import { useViewport } from './useViewport';
 
 export type BlockMenuAction =
@@ -93,6 +93,10 @@ export function BlockMenu({
   const menuRef = useRef<HTMLDivElement | null>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [activeIndex, setActiveIndex] = useState(0);
+  const style = useViewportClampedPopover(menuRef, anchor, open && !isMobile, {
+    width: 282,
+    height: 680,
+  });
 
   useAndroidBackHandler(open && isMobile, BACK_PRIORITY.MODAL, onClose);
 
@@ -321,14 +325,6 @@ export function BlockMenu({
         { id: 'tools', label: t('blockMenuGroupTools') },
         { id: 'structure', label: t('blockMenuGroupStructure') },
       ];
-
-  const style: CSSProperties | undefined =
-    !isMobile && anchor
-      ? {
-          left: Math.max(8, Math.min(anchor.x, (typeof window !== 'undefined' ? window.innerWidth : 1200) - 290)),
-          top: Math.max(8, Math.min(anchor.y, (typeof window !== 'undefined' ? window.innerHeight : 800) - 360)),
-        }
-      : undefined;
 
   const content = (
     <div

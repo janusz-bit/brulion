@@ -17,6 +17,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
   type TouchEvent,
 } from 'react';
 import { Button, Chip, EmptyState, SegmentedControl, Spinner } from '@/components';
@@ -72,6 +73,35 @@ function nextWholeHourTime(): string {
  */
 export function isJournalCalendarItem(item: MergedCalendarItem): boolean {
   return item.kind === 'event' && !item.time && !item.hasTask && !item.hasReminder;
+}
+
+const ISO_DATE_IN_TEXT_RE = /\d{4}-\d{2}-\d{2}(?: \d{2}:\d{2})?/g;
+
+/**
+ * A cell's narrow pill wraps its text anywhere; a date in it (`2026-12-12`, `2026-12-12 09:00`)
+ * stays on one line instead of breaking after `2026-`.
+ */
+function keepDatesWhole(text: string): ReactNode {
+  const parts: ReactNode[] = [];
+  let last = 0;
+  for (const m of text.matchAll(ISO_DATE_IN_TEXT_RE)) {
+    const at = m.index ?? 0;
+    if (at > last) parts.push(text.slice(last, at));
+    parts.push(
+      <span
+        key={`d-${at}`}
+        className="calendar-pill__date"
+        data-testid="calendar-pill-date"
+        style={{ whiteSpace: 'nowrap', display: 'inline-block' }}
+      >
+        {m[0]}
+      </span>,
+    );
+    last = at + m[0].length;
+  }
+  if (parts.length === 0) return text;
+  if (last < text.length) parts.push(text.slice(last));
+  return parts;
 }
 
 export function CalendarView() {
@@ -169,7 +199,10 @@ export function CalendarView() {
       };
     }
     if (mode === 'day') {
-      return { start: selectedDate, end: selectedDate };
+      // The day view's neighbours too, so a swipe to the next day already has its items.
+      return selectedDate
+        ? { start: addDaysIso(selectedDate, -7), end: addDaysIso(selectedDate, 7) }
+        : { start: selectedDate, end: selectedDate };
     }
     const firstCell = weeks[0]?.days[0]?.date;
     const lastWeek = weeks[weeks.length - 1];
@@ -180,9 +213,31 @@ export function CalendarView() {
     };
   }, [mode, weekDays, selectedDate, weeks, cursor.year, cursor.month]);
 
+  // The one place the calendar is loaded: each change of the range shown asks once. Answers can
+  // land out of order (the store writes whatever arrives); when an older request finishes after
+  // the newest one already did, its range overwrote the shown one, so the shown range is asked
+  // for again.
+  const loadGenRef = useRef(0);
+  const doneGenRef = useRef(0);
+  const shownRangeRef = useRef({ start: '', end: '', mode });
   useEffect(() => {
     if (!vaultPath || !activeRange.start || !activeRange.end) return;
-    void loadCalendar(activeRange.start, activeRange.end, mode);
+    shownRangeRef.current = { start: activeRange.start, end: activeRange.end, mode };
+    const request = () => {
+      loadGenRef.current += 1;
+      const gen = loadGenRef.current;
+      const range = shownRangeRef.current;
+      void loadCalendar(range.start, range.end, range.mode)
+        .catch(() => undefined)
+        .then(() => {
+          if (gen === loadGenRef.current) {
+            doneGenRef.current = gen;
+          } else if (doneGenRef.current === loadGenRef.current) {
+            request();
+          }
+        });
+    };
+    request();
   }, [vaultPath, activeRange.start, activeRange.end, mode, loadCalendar]);
 
   // Keep activeEvent in sync when externalEvents refreshes (e.g. after RSVP).
@@ -226,13 +281,10 @@ export function CalendarView() {
       const next = new Date(cursor.year, cursor.month + delta, 1);
       const year = next.getFullYear();
       const month = next.getMonth();
+      // The range effect loads the new month.
       setCursor({ year, month });
-      const start = `${year}-${pad2(month + 1)}-01`;
-      const lastDay = new Date(year, month + 1, 0).getDate();
-      const end = `${year}-${pad2(month + 1)}-${pad2(lastDay)}`;
-      void loadCalendar(start, end, mode);
     },
-    [cursor.year, cursor.month, loadCalendar, mode],
+    [cursor.year, cursor.month],
   );
 
   const shiftDays = useCallback(
@@ -243,16 +295,8 @@ export function CalendarView() {
       if (parts) {
         setCursor({ year: parts.year, month: parts.month });
       }
-      if (mode === 'week') {
-        const nextWeek = buildWeekDays(nextIso);
-        void loadCalendar(nextWeek[0] ?? nextIso, nextWeek[6] ?? nextIso, 'week');
-      } else {
-        const start = addDaysIso(nextIso, -7);
-        const end = addDaysIso(nextIso, 7);
-        void loadCalendar(start, end, 'day');
-      }
     },
-    [selectedDate, today, setSelectedDate, mode, loadCalendar],
+    [selectedDate, today, setSelectedDate],
   );
 
   const shiftPeriod = useCallback(
@@ -275,18 +319,7 @@ export function CalendarView() {
       setCursor({ year: parts.year, month: parts.month });
     }
     setSelectedDate(targetToday);
-    if (mode === 'week') {
-      const w = buildWeekDays(targetToday);
-      void loadCalendar(w[0] ?? targetToday, w[6] ?? targetToday, 'week');
-    } else if (mode === 'day') {
-      void loadCalendar(addDaysIso(targetToday, -7), addDaysIso(targetToday, 7), 'day');
-    } else if (parts) {
-      const start = `${parts.year}-${pad2(parts.month + 1)}-01`;
-      const lastDay = new Date(parts.year, parts.month + 1, 0).getDate();
-      const end = `${parts.year}-${pad2(parts.month + 1)}-${pad2(lastDay)}`;
-      void loadCalendar(start, end, mode);
-    }
-  }, [today, setSelectedDate, mode, loadCalendar]);
+  }, [today, setSelectedDate]);
 
   const handleOpenAddFromHeader = useCallback(() => {
     setAddInitial({
@@ -715,7 +748,7 @@ export function CalendarView() {
                                 {pill.reminderBadge}
                               </span>
                             ) : null}
-                            {markdownToPreviewText(pill.title)}
+                            {keepDatesWhole(markdownToPreviewText(pill.title))}
                           </span>
                         </span>
                       ))}
