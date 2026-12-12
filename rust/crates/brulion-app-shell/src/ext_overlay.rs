@@ -318,7 +318,14 @@ impl ExtensionRuntimeState {
                 }
             }
             for rep in &host_ov.view_replacements {
-                if is_extension_enabled_for_vault(enabled_map, vault_root, &rep.extension, index) {
+                if !matches!(rep.builtin.as_str(), "settings" | "extensions")
+                    && is_extension_enabled_for_vault(
+                        enabled_map,
+                        vault_root,
+                        &rep.extension,
+                        index,
+                    )
+                {
                     out.view_replacements
                         .retain(|existing| existing.builtin != rep.builtin);
                     out.view_replacements.push(rep.clone());

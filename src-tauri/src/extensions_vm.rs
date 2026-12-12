@@ -1530,15 +1530,20 @@ struct ApprovalsFile {
 /// The digest an approval is kept by: `brulion-app-shell`'s `source_fingerprint` (two 64-bit
 /// FNV-1a passes over the file's text, as 32 hex digits). The two must stay the same function.
 fn source_fingerprint(source: &str) -> String {
-    let mut h1: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut h2: u64 = 0x8422_2325_cbf2_9ce4;
-    for (idx, b) in source.as_bytes().iter().enumerate() {
-        h1 ^= u64::from(*b);
-        h1 = h1.wrapping_mul(0x0000_0100_0000_01b3);
-        h2 ^= u64::from(*b).wrapping_add((idx as u64) & 0xff);
-        h2 = h2.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    format!("{h1:016x}{h2:016x}")
+    brulion_app_shell::source_fingerprint(source)
+}
+
+fn is_text_and_companion_approved(
+    approvals: &BTreeMap<String, String>,
+    id: &str,
+    path: &str,
+    text: &str,
+    companion_wasm: Option<&[u8]>,
+) -> bool {
+    let digest = brulion_app_shell::approval_fingerprint_bytes(text, companion_wasm);
+    [path, id]
+        .into_iter()
+        .any(|key| approvals.get(key).is_some_and(|hash| *hash == digest))
 }
 
 fn read_policy_file(vault_root: &str, rel: &str) -> Option<Vec<u8>> {
@@ -1612,13 +1617,7 @@ fn vault_code_enabled(enabled_map: &EnabledMap, vault_root: &str, id: &str, path
 
 /// The names `brulion-app-shell` also takes for the built-ins.
 fn canonical_ext_id(raw: &str) -> &str {
-    match raw {
-        "ext-gym" | "gym" => "silownia",
-        "ext-habits" | "habits" => "nawyki",
-        "ext-flashcards" | "flashcards" => "fiszki",
-        "ext-assistant" | "assistant" => "asystent",
-        other => other,
-    }
+    brulion_app_shell::ext_registry::canonical_extension_id(raw)
 }
 
 /// `brulion.require`'s gate: a module page runs only in the version approved on this device.
@@ -1994,6 +1993,39 @@ impl VmSession {
         is_text_approved(approvals, id, path, &text).then_some(text)
     }
 
+    /// Whether the code of a WASM plugin note (including any companion `.wasm` binary) may run.
+    fn wasm_note_code_state(
+        &self,
+        approvals: &BTreeMap<String, String>,
+        id: &str,
+        path: &str,
+        indexed: &str,
+        companion: Option<&str>,
+    ) -> RunState {
+        if !vault_code_enabled(&self.enabled_map, &self.vault_root, id, path) {
+            return RunState::Off;
+        }
+        let Some(bytes) = self.vault.borrow_mut().read_binary(path) else {
+            return RunState::Approval;
+        };
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        if indexed != text && indexed != strip_bom(&text) {
+            return RunState::Approval;
+        }
+        let companion_bytes = match companion {
+            Some(rel) => match self.vault.borrow_mut().read_binary(rel) {
+                Some(b) => Some(b),
+                None => return RunState::Approval,
+            },
+            None => None,
+        };
+        if is_text_and_companion_approved(approvals, id, path, &text, companion_bytes.as_deref()) {
+            RunState::Running
+        } else {
+            RunState::Approval
+        }
+    }
+
     /// Whether the code of the note at `path` may run: it is switched on, and the text the
     /// index holds — the one that would run — is the approved version.
     fn note_code_state(
@@ -2033,9 +2065,19 @@ impl VmSession {
                 let content_arc = idx.content(path);
                 let content = content_arc.as_deref().unwrap_or("");
                 if is_wasm_plugin_page(path, note, content) {
-                    let state =
-                        self.note_code_state(&approvals, &format!("wasm:{path}"), path, content);
-                    wasm_notes.push((read_wasm_plugin_page(path, note, content), state));
+                    let wp = read_wasm_plugin_page(path, note, content);
+                    let companion = match &wp.payload {
+                        WasmPayloadSource::CompanionFile(rel) => Some(rel.as_str()),
+                        _ => None,
+                    };
+                    let state = self.wasm_note_code_state(
+                        &approvals,
+                        &format!("wasm:{path}"),
+                        path,
+                        content,
+                        companion,
+                    );
+                    wasm_notes.push((wp, state));
                     continue;
                 }
                 if !is_property_extension_page(note) {
@@ -2281,13 +2323,16 @@ impl VmSession {
                 });
                 continue;
             }
+            let override_rel = format!("{EXT_OVERRIDE_DIR_REL}/{id}.luau");
             let edited = inputs
                 .overrides
                 .iter()
                 .find(|(builtin_id, _)| *builtin_id == id)
                 .map(|(_, source)| source.as_str())
                 .filter(|source| {
-                    !source.trim().is_empty() && Some(*source) != builtin.extension.embedded_source
+                    !source.trim().is_empty()
+                        && Some(*source) != builtin.extension.embedded_source
+                        && is_text_approved(&approvals, &id, &override_rel, source)
                 });
             let (code, key) = if let Some(wp) = wasm_shadows.remove(&id) {
                 if !wp.description.is_empty() {
@@ -5017,19 +5062,29 @@ mod tests {
     }
 
     #[test]
-    fn edited_builtin_source_runs_while_the_builtin_is_on() {
+    fn edited_builtin_source_runs_only_when_approved_and_builtin_is_on() {
         let dir = tempdir().expect("temp vault");
         let root = dir.path().to_string_lossy().into_owned();
         let edited = dir.path().join(EXT_OVERRIDE_DIR_REL).join("nawyki.luau");
+        let override_rel = format!("{EXT_OVERRIDE_DIR_REL}/nawyki.luau");
+        let custom_src = "brulion.view(\"edytowany\", function()\n  return brulion.ui.column({ brulion.ui.heading(\"Nawyki po mojemu\") })\nend)\n";
         fs::create_dir_all(edited.parent().expect("override dir")).expect("create override dir");
-        fs::write(
-            &edited,
-            "brulion.view(\"edytowany\", function()\n  return brulion.ui.column({ brulion.ui.heading(\"Nawyki po mojemu\") })\nend)\n",
-        )
-        .expect("write edited source");
+        fs::write(&edited, custom_src).expect("write edited source");
 
-        // What `extensions.saveSource` wrote is what runs.
+        // An unapproved `.brulion/extensions/nawyki.luau` (e.g. from sync/import) MUST NOT run:
+        // the VM falls back safely to the shipped built-in.
         let mut session = VmSession::open(&root, "pl").expect("open VM session");
+        let unapproved_list = session.list_dto();
+        let unapproved_habits = listed(&unapproved_list, "nawyki");
+        assert!(unapproved_habits.path.is_none());
+        assert!(
+            !unapproved_habits.views.iter().any(|v| v.id == "edytowany"),
+            "unapproved override file in .brulion/extensions/ must never execute"
+        );
+
+        // Once approved on this device (as `extensions.saveSource` records), the edited source runs.
+        approve(dir.path(), &override_rel);
+        session.sync_and_refresh();
         let list = session.list_dto();
         let habits = listed(&list, "nawyki");
         assert!(habits.builtin && habits.enabled);

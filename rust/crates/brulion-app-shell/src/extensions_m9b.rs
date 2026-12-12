@@ -15,6 +15,7 @@ use brulion_index::VaultIndex;
 use brulion_markdown::macro_arguments;
 use brulion_util::paths;
 use brulion_vault::{Vault, VaultFs};
+use brulion_wasm_plugins::{WasmPayloadSource, is_wasm_plugin_page, read_wasm_plugin_page};
 use jiff::civil::{Date, Time};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as JsonValue, json};
@@ -92,15 +93,91 @@ fn builtin_title_for(id: &str, lang: UiLanguage) -> String {
 
 /// Deterministic 64-bit FNV-1a hex digest for approval version tracking (pure Rust, WASM-safe).
 pub fn source_fingerprint(source: &str) -> String {
+    approval_fingerprint_bytes(source, None)
+}
+
+/// Computes the approval digest for an extension source plus an optional companion `.wasm` binary.
+/// When `companion_wasm` is `None`, the digest is identical to [`source_fingerprint`].
+/// When a WASM plugin note references a companion `.wasm` file (`wasm:: foo.wasm`), hashing both
+/// prevents swapping the binary after approval without re-review.
+pub fn approval_fingerprint_bytes(source: &str, companion_wasm: Option<&[u8]>) -> String {
     let mut h1: u64 = 0xcbf2_9ce4_8422_2325;
     let mut h2: u64 = 0x8422_2325_cbf2_9ce4;
-    for (idx, b) in source.as_bytes().iter().enumerate() {
-        h1 ^= u64::from(*b);
-        h1 = h1.wrapping_mul(0x0000_0100_0000_01b3);
-        h2 ^= u64::from(*b).wrapping_add((idx as u64) & 0xff);
-        h2 = h2.wrapping_mul(0x0000_0100_0000_01b3);
+    let mut idx: u64 = 0;
+    let mut feed = |bytes: &[u8]| {
+        for &b in bytes {
+            h1 ^= u64::from(b);
+            h1 = h1.wrapping_mul(0x0000_0100_0000_01b3);
+            h2 ^= u64::from(b).wrapping_add(idx & 0xff);
+            h2 = h2.wrapping_mul(0x0000_0100_0000_01b3);
+            idx = idx.wrapping_add(1);
+        }
+    };
+    feed(source.as_bytes());
+    if let Some(wasm_bytes) = companion_wasm {
+        feed(b"\0brulion-companion-wasm\0");
+        feed(wasm_bytes);
     }
     format!("{h1:016x}{h2:016x}")
+}
+
+/// Reads companion `.wasm` bytes referenced by a WASM plugin note, if any.
+pub(crate) fn resolve_companion_wasm_bytes(
+    fs: &dyn VaultFs,
+    vault_root: &str,
+    rel_path: &str,
+    text: &str,
+    index: Option<&VaultIndex>,
+) -> Option<Vec<u8>> {
+    if !rel_path.to_ascii_lowercase().ends_with(".md") {
+        return None;
+    }
+    let parsed_owned;
+    let note = if let Some(existing) = index.and_then(|idx| idx.note(rel_path)) {
+        existing
+    } else {
+        parsed_owned = brulion_markdown::parse_note(
+            rel_path,
+            text,
+            &brulion_markdown::VaultConfig::default(),
+            &jiff::tz::TimeZone::UTC,
+        );
+        &parsed_owned
+    };
+    if !is_wasm_plugin_page(rel_path, note, text) {
+        return None;
+    }
+    let wp = read_wasm_plugin_page(rel_path, note, text);
+    match wp.payload {
+        WasmPayloadSource::CompanionFile(companion) => {
+            let full = format!("{}/{}", vault_root.trim_end_matches('/'), companion);
+            fs.read(&full, 16 * 1024 * 1024).ok().flatten()
+        }
+        _ => None,
+    }
+}
+
+/// Records an explicit approval snapshot on this device (used after local `extensions.saveSource`).
+pub(crate) fn record_device_approval(
+    fs: &dyn VaultFs,
+    vault_root: &str,
+    rel_path: &str,
+    id: &str,
+    source: &str,
+    now_ms: i64,
+) -> Result<(), RpcError> {
+    let digest = source_fingerprint(source);
+    let mut file = read_vault_json::<PersistedApprovalsFile>(fs, vault_root, EXT_APPROVALS_PATH)
+        .unwrap_or_default();
+    let snap = ApprovedSnapshot {
+        hash: digest,
+        source: source.to_owned(),
+        permissions: parse_declared_permissions(source),
+        approved_at_ms: now_ms,
+    };
+    file.approvals.insert(rel_path.to_owned(), snap.clone());
+    file.approvals.insert(id.to_owned(), snap);
+    write_vault_json(fs, vault_root, EXT_APPROVALS_PATH, &file)
 }
 
 fn normalize_macro_slug(raw: &str) -> String {
@@ -761,7 +838,7 @@ pub(crate) fn is_extension_approved(
     fs: &dyn VaultFs,
     vault_root: &str,
     path: &str,
-    _index: Option<&VaultIndex>,
+    index: Option<&VaultIndex>,
 ) -> bool {
     let rel = path
         .trim()
@@ -774,7 +851,8 @@ pub(crate) fn is_extension_approved(
         return false;
     };
     let src = String::from_utf8_lossy(&bytes);
-    let current_hash = source_fingerprint(&src);
+    let companion_bytes = resolve_companion_wasm_bytes(fs, vault_root, rel, &src, index);
+    let current_hash = approval_fingerprint_bytes(&src, companion_bytes.as_deref());
     let file = read_vault_json::<PersistedApprovalsFile>(fs, vault_root, EXT_APPROVALS_PATH)
         .unwrap_or_default();
     let candidates = [
@@ -813,7 +891,10 @@ pub fn extensions_approval_review(
         ));
     };
 
-    let current_hash = source_fingerprint(&current_src);
+    let companion_bytes = vault_root.and_then(|root| {
+        resolve_companion_wasm_bytes(fs, root, &resolved_path, &current_src, index)
+    });
+    let current_hash = approval_fingerprint_bytes(&current_src, companion_bytes.as_deref());
     let current_perms = parse_declared_permissions(&current_src);
     let approvals = vault_root
         .and_then(|root| read_vault_json::<PersistedApprovalsFile>(fs, root, EXT_APPROVALS_PATH))
@@ -889,7 +970,9 @@ pub fn extensions_approve_version(
         });
     };
 
-    let live_hash = source_fingerprint(&current_src);
+    let companion_bytes =
+        resolve_companion_wasm_bytes(fs, vault_root, &resolved_path, &current_src, index);
+    let live_hash = approval_fingerprint_bytes(&current_src, companion_bytes.as_deref());
     if !params.expected_hash.trim().is_empty() && params.expected_hash.trim() != live_hash {
         return Ok(ExtensionApproveVersionResult {
             outcome: "changed".into(),

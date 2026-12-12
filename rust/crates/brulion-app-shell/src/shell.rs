@@ -57,7 +57,7 @@ use crate::ext_registry::{
     is_extension_enabled_for_vault, required_extension_for_command, required_extension_for_rpc,
     set_extension_enabled_state,
 };
-use crate::extensions_m9b::is_extension_approved;
+use crate::extensions_m9b::{is_extension_approved, record_device_approval};
 use crate::gym::{
     build_gym_summary, log_gym_set, log_gym_weight, start_gym_plan, toggle_gym_exercise,
 };
@@ -1749,6 +1749,13 @@ impl AppShell {
                     let vault = self.open.as_mut().map(|o| &mut o.vault);
                     save_extension_source(fs.as_ref(), vault, &p, lang)?
                 };
+                if res.built_in
+                    && let Some(rel) = res.file_path.as_deref()
+                    && let Some(root) = self.open.as_ref().map(|o| o.vault.root_path().to_owned())
+                {
+                    let now_ms = self.clock.now_utc_ms();
+                    record_device_approval(fs.as_ref(), &root, rel, &res.id, &res.source, now_ms)?;
+                }
                 if let Some(open) = self.open.as_mut() {
                     sync_vault_events(&mut open.vault, &mut open.index);
                 }

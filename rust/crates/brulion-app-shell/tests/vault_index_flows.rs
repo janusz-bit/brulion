@@ -432,8 +432,8 @@ fn special_folder_wasm_plugin_note_executes_live_on_memfs_shell() {
     assert!(!wasm_ext.built_in);
     assert!(!wasm_ext.enabled);
     assert!(
-        wasm_ext.commands.iter().any(|c| c.id == "hello"),
-        "expected manifest command `hello` in {:?}",
+        wasm_ext.commands.is_empty(),
+        "unapproved/disabled WASM plugin must not be instantiated during extensions.list, got {:?}",
         wasm_ext.commands
     );
 
@@ -481,6 +481,19 @@ fn special_folder_wasm_plugin_note_executes_live_on_memfs_shell() {
     )
     .unwrap();
     assert_eq!(approved.outcome, "ok");
+
+    let exts_after_approval: ExtensionsListResult =
+        serde_json::from_value(shell.handle_rpc("extensions.list", json!({})).unwrap()).unwrap();
+    let approved_ext = exts_after_approval
+        .extensions
+        .iter()
+        .find(|e| e.id == "wasm:Plugins/Hello.md")
+        .expect("approved WASM plugin must remain listed");
+    assert!(
+        approved_ext.commands.iter().any(|c| c.id == "hello"),
+        "expected manifest command `hello` after approval in {:?}",
+        approved_ext.commands
+    );
 
     let ran: brulion_app_shell::ExtensionsRunCommandResult = serde_json::from_value(
         shell

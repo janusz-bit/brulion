@@ -200,6 +200,10 @@ impl BrowserShell {
             }
             "vault.delete" => {
                 if let Ok(res) = serde_json::from_str::<VaultDeleteResult>(&response) {
+                    if !res.deleted_path.is_empty() && res.deleted_path == self.last_user_vault_path
+                    {
+                        self.last_user_vault_path.clear();
+                    }
                     if res.status.open
                         && !res.status.path.is_empty()
                         && res.status.is_docs_vault != Some(true)
@@ -208,14 +212,14 @@ impl BrowserShell {
                         self.last_user_vault_path = res.status.path;
                     } else if !res.status.open {
                         self.vault_path.clear();
-                        if !self.last_user_vault_path.is_empty()
-                            && !self
-                                .fs
-                                .metadata(&self.last_user_vault_path)
-                                .is_some_and(|m| m.is_dir())
-                        {
-                            self.last_user_vault_path.clear();
-                        }
+                    }
+                    if !self.last_user_vault_path.is_empty()
+                        && !self
+                            .fs
+                            .metadata(&self.last_user_vault_path)
+                            .is_some_and(|m| m.is_dir())
+                    {
+                        self.last_user_vault_path.clear();
                     }
                 }
             }
@@ -266,23 +270,30 @@ impl BrowserShell {
     /// `localStorage`.
     pub fn export_snapshot_json(&self) -> Result<String, String> {
         let recent_vaults = self.current_recent_vaults();
+        let is_existing_dir =
+            |p: &str| !p.is_empty() && self.fs.metadata(p).is_some_and(|m| m.is_dir());
         let primary_path = if self.shell.is_in_docs_vault() {
             self.shell
                 .previous_user_vault()
+                .filter(|p| is_existing_dir(p))
                 .map(str::to_owned)
                 .or_else(|| {
-                    (!self.last_user_vault_path.is_empty())
+                    is_existing_dir(&self.last_user_vault_path)
                         .then(|| self.last_user_vault_path.clone())
                 })
+                .or_else(|| {
+                    recent_vaults
+                        .iter()
+                        .find(|v| {
+                            !is_docs_vault_path(DEFAULT_DOCS_BASE_DIR, &v.path)
+                                && is_existing_dir(&v.path)
+                        })
+                        .map(|v| v.path.clone())
+                })
                 .unwrap_or_else(|| self.vault_path.clone())
-        } else if !self.vault_path.is_empty() {
+        } else if is_existing_dir(&self.vault_path) {
             self.vault_path.clone()
-        } else if !self.last_user_vault_path.is_empty()
-            && self
-                .fs
-                .metadata(&self.last_user_vault_path)
-                .is_some_and(|m| m.is_dir())
-        {
+        } else if is_existing_dir(&self.last_user_vault_path) {
             self.last_user_vault_path.clone()
         } else {
             recent_vaults

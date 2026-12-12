@@ -664,6 +664,9 @@ impl AppBackend {
             None
         };
 
+        // Clear any stray non-RPC TrackingFs paths before dispatch so only writes performed by
+        // this RPC receive a fresh own-write echo timestamp.
+        let _ = self.shell.drain_written_paths();
         let mut result = self.shell.handle_rpc(method, params);
         let events = self.drain_events();
         let mut watcher = WatcherTransition::default();

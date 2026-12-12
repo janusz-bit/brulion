@@ -754,41 +754,47 @@ pub fn build_extensions_list(
                 } else {
                     wp.description
                 };
-                let (bytes_opt, hash) = match &wp.payload {
-                    WasmPayloadSource::Embedded { bytes, .. } => {
-                        (Some(bytes.clone()), wp.hash.clone())
-                    }
-                    WasmPayloadSource::CompanionFile(companion) => {
-                        let maybe = vault
-                            .as_mut()
-                            .and_then(|v| v.read_binary(companion))
-                            .or_else(|| {
-                                let root = vault_root?;
-                                let full = format!("{}/{}", root.trim_end_matches('/'), companion);
-                                fs.read(&full, 16 * 1024 * 1024).ok().flatten()
-                            });
-                        match maybe {
-                            Some(b) => {
-                                let h = wasm_plugin_hash(&b, &wp.permissions);
-                                (Some(b), h)
-                            }
-                            None => (None, String::new()),
+                // Never instantiate unapproved or disabled user WASM bytecode during listing.
+                let summary = if enabled && trusted {
+                    let (bytes_opt, hash) = match &wp.payload {
+                        WasmPayloadSource::Embedded { bytes, .. } => {
+                            (Some(bytes.clone()), wp.hash.clone())
                         }
-                    }
-                    WasmPayloadSource::Missing => (None, String::new()),
+                        WasmPayloadSource::CompanionFile(companion) => {
+                            let maybe = vault
+                                .as_mut()
+                                .and_then(|v| v.read_binary(companion))
+                                .or_else(|| {
+                                    let root = vault_root?;
+                                    let full =
+                                        format!("{}/{}", root.trim_end_matches('/'), companion);
+                                    fs.read(&full, 16 * 1024 * 1024).ok().flatten()
+                                });
+                            match maybe {
+                                Some(b) => {
+                                    let h = wasm_plugin_hash(&b, &wp.permissions);
+                                    (Some(b), h)
+                                }
+                                None => (None, String::new()),
+                            }
+                        }
+                        WasmPayloadSource::Missing => (None, String::new()),
+                    };
+                    bytes_opt.and_then(|bytes| {
+                        ext_runtime
+                            .inspect_wasm_cached(
+                                &id,
+                                &wp.title,
+                                &hash,
+                                &wp.permissions,
+                                &bytes,
+                                language,
+                            )
+                            .ok()
+                    })
+                } else {
+                    None
                 };
-                let summary = bytes_opt.and_then(|bytes| {
-                    ext_runtime
-                        .inspect_wasm_cached(
-                            &id,
-                            &wp.title,
-                            &hash,
-                            &wp.permissions,
-                            &bytes,
-                            language,
-                        )
-                        .ok()
-                });
                 let commands = summary
                     .as_ref()
                     .map(summary_commands_to_refs)
@@ -813,7 +819,20 @@ pub fn build_extensions_list(
             let is_ext_tag = note
                 .tags
                 .iter()
-                .any(|t| t == "extension" || t == "rozszerzenie");
+                .any(|t| t == "extension" || t == "rozszerzenie")
+                || [&note.properties, &note.frontmatter].iter().any(|map| {
+                    map.iter().any(|(k, v)| {
+                        (k.eq_ignore_ascii_case("extension")
+                            || k.eq_ignore_ascii_case("rozszerzenie"))
+                            && {
+                                let raw = v.to_qstring();
+                                let trimmed = raw.trim();
+                                !trimmed.is_empty()
+                                    && !trimmed.eq_ignore_ascii_case("false")
+                                    && trimmed != "0"
+                            }
+                    })
+                });
             let has_luau = note
                 .blocks
                 .iter()
@@ -847,12 +866,85 @@ pub fn build_extensions_list(
         }
     }
 
+    // Surface standalone `.luau` files inside the notebook (skipping hidden folders like `.brulion/`).
+    if let Some(root) = vault_root {
+        let mut luau_files: Vec<String> = Vec::new();
+        collect_standalone_luau_files(fs, root, "", 0, &mut luau_files);
+        luau_files.sort();
+        for rel in luau_files {
+            let id = format!("file:{rel}");
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            let enabled = is_extension_enabled_for_vault(enabled_map, Some(root), &id, index);
+            let trusted = is_extension_approved(fs, root, &rel, index);
+            let file_name = rel.rsplit('/').next().unwrap_or(&rel);
+            let stem = file_name
+                .get(..file_name.len().saturating_sub(".luau".len()))
+                .unwrap_or(file_name);
+            extensions.push(ExtensionSummary {
+                id,
+                name: stem.to_owned(),
+                description: format!("Luau ({rel})"),
+                enabled,
+                built_in: false,
+                trusted,
+                customized: None,
+                commands: Vec::new(),
+                views: None,
+            });
+        }
+    }
+
     let overlay =
         ext_runtime.collect_overlay(fs, vault_root, vault, index, enabled_map, language, dark);
 
     ExtensionsListResult {
         extensions,
         overlay: Some(overlay),
+    }
+}
+
+fn collect_standalone_luau_files(
+    fs: &dyn VaultFs,
+    vault_root: &str,
+    rel_dir: &str,
+    depth: usize,
+    out: &mut Vec<String>,
+) {
+    if depth > 6 || out.len() >= 128 {
+        return;
+    }
+    let dir_path = if rel_dir.is_empty() {
+        vault_root.trim_end_matches('/').to_owned()
+    } else {
+        format!("{}/{}", vault_root.trim_end_matches('/'), rel_dir)
+    };
+    let Ok(mut entries) = fs.read_dir(&dir_path) else {
+        return;
+    };
+    entries.sort();
+    for name in entries {
+        if name.starts_with('.') || name == "node_modules" {
+            continue;
+        }
+        let child_rel = if rel_dir.is_empty() {
+            name.clone()
+        } else {
+            format!("{rel_dir}/{name}")
+        };
+        let child_full = format!("{dir_path}/{name}");
+        let Some(meta) = fs.metadata(&child_full) else {
+            continue;
+        };
+        if meta.is_dir() {
+            collect_standalone_luau_files(fs, vault_root, &child_rel, depth + 1, out);
+        } else if meta.is_file() && name.to_ascii_lowercase().ends_with(".luau") {
+            out.push(child_rel);
+            if out.len() >= 128 {
+                return;
+            }
+        }
     }
 }
 

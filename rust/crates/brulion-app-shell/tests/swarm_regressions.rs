@@ -444,3 +444,113 @@ fn tags_rename_emits_vault_changed_and_spell_ignored_clears_across_vaults() {
         serde_json::from_value(shell.handle_rpc("tasks.list", json!({})).unwrap()).unwrap();
     assert_eq!(tasks.counts.all, 0);
 }
+
+#[test]
+fn review_regressions_companion_wasm_approval_standalone_luau_and_multi_reminders() {
+    let fs = Arc::new(MemFs::new());
+    fs.mkdir_p("/vault/Plugins");
+    fs.mkdir_p("/vault/journals");
+    fs.write_file(
+        "/vault/Plugins/Companion.md",
+        b"---\ntags: [wasm-plugin]\n---\nwasm:: Plugins/companion.wasm\n",
+        None,
+    );
+    fs.write_file("/vault/Plugins/companion.wasm", b"\0asm\x01\0\0\0", None);
+    fs.write_file(
+        "/vault/Plugins/helper.luau",
+        b"-- helper script\nbrulion.command(\"ping\", function() return \"pong\" end)\n",
+        None,
+    );
+    fs.write_file(
+        "/vault/journals/2026-12-12.md",
+        b"- TODO Double check \xE2\x8F\xB0 2026-12-12 09:00 \xE2\x8F\xB0 2026-12-12 17:00\n",
+        None,
+    );
+
+    let mut shell = AppShell::new(
+        Arc::clone(&fs) as Arc<dyn brulion_vault::VaultFs>,
+        fixed_clock(),
+        ShellConfig {
+            platform: PlatformKind::Linux,
+            language: UiLanguage::Pl,
+            vault_path: Some("/vault".to_string()),
+            ..ShellConfig::default()
+        },
+    );
+
+    // 1. Standalone `.luau` file is listed by `extensions.list` and can be toggled cleanly.
+    let listed: ExtensionsListResult =
+        serde_json::from_value(shell.handle_rpc("extensions.list", json!({})).unwrap()).unwrap();
+    assert!(
+        listed
+            .extensions
+            .iter()
+            .any(|e| e.id == "file:Plugins/helper.luau" && !e.enabled && !e.trusted),
+        "standalone .luau file must appear in extensions.list as disabled and unapproved"
+    );
+    let toggled = shell
+        .handle_rpc(
+            "extensions.toggle",
+            json!({ "id": "file:Plugins/helper.luau", "enabled": true }),
+        )
+        .unwrap();
+    assert_eq!(toggled["extension"]["enabled"].as_bool(), Some(true));
+
+    // 2. Approving a companion-file WASM plugin binds BOTH the note AND the `.wasm` bytes.
+    let review = shell
+        .handle_rpc(
+            "extensions.approvalReview",
+            json!({ "id": "wasm:Plugins/Companion.md" }),
+        )
+        .unwrap();
+    let hash1 = review["hash"].as_str().unwrap().to_owned();
+    let approved = shell
+        .handle_rpc(
+            "extensions.approveVersion",
+            json!({ "id": "wasm:Plugins/Companion.md", "expectedHash": hash1 }),
+        )
+        .unwrap();
+    assert_eq!(approved["outcome"].as_str(), Some("ok"));
+
+    let listed_approved: ExtensionsListResult =
+        serde_json::from_value(shell.handle_rpc("extensions.list", json!({})).unwrap()).unwrap();
+    assert!(
+        listed_approved
+            .extensions
+            .iter()
+            .any(|e| e.id == "wasm:Plugins/Companion.md" && e.trusted),
+        "approved companion WASM plugin must report trusted=true"
+    );
+
+    // Mutate ONLY the companion `.wasm` binary (markdown note untouched) -> approval MUST break!
+    fs.write_file(
+        "/vault/Plugins/companion.wasm",
+        b"\0asm\x01\0\0\0\x00\x08\x04name\x01\x02",
+        None,
+    );
+    let listed_after_swap: ExtensionsListResult =
+        serde_json::from_value(shell.handle_rpc("extensions.list", json!({})).unwrap()).unwrap();
+    assert!(
+        listed_after_swap
+            .extensions
+            .iter()
+            .any(|e| e.id == "wasm:Plugins/Companion.md" && !e.trusted),
+        "swapping companion .wasm bytes MUST invalidate approval immediately"
+    );
+
+    // 3. Calendar preserves two distinct reminder times on the same task line.
+    let cal: CalendarRangeResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "calendar.range",
+                json!({ "start": "2026-12-12", "end": "2026-12-12" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    let times: Vec<&str> = cal.items.iter().filter_map(|i| i.time.as_deref()).collect();
+    assert!(
+        times.contains(&"09:00") && times.contains(&"17:00"),
+        "expected both 09:00 and 17:00 reminders to survive calendar dedup, got {times:?}"
+    );
+}

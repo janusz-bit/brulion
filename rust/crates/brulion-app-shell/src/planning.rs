@@ -1143,7 +1143,7 @@ pub fn add_task_item(
 
     let existing = vault.read_text(&target_path).unwrap_or_default();
     let updated = append_block(&existing, &line);
-    let appended_line_num = updated.lines().count();
+    let appended_line_num = updated.lines().count().saturating_sub(1);
     if !vault.write_text(&target_path, &updated, ChangeSource::User) {
         return Err(RpcError::io(vault.error_string().to_string()));
     }
@@ -1218,7 +1218,12 @@ pub fn build_calendar_range(
         let time_opt = item.time.map(clock_time);
         let has_source_line = item.kind != CalendarKind::Journal;
         let origin_key = (item.path.to_string(), item.line, date_str.clone());
-        if has_source_line && let Some(&existing_idx) = by_origin.get(&origin_key) {
+        if has_source_line
+            && let Some(&existing_idx) = by_origin.get(&origin_key)
+            && !(merged[existing_idx].time.is_some()
+                && time_opt.is_some()
+                && merged[existing_idx].time != time_opt)
+        {
             let existing = &mut merged[existing_idx];
             if is_reminder {
                 existing.has_reminder = Some(true);
