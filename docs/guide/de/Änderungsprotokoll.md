@@ -7,6 +7,17 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.46.1 — 12. Dezember 2026
+
+**Korrekturen an Editor, Ansichten & Oberfläche**
+- **Editor, Rückgängig & Rechtschreibprüfung** — verhindert den Verlust von Blockbearbeitungen nach `ArrowUp`/`ArrowDown` an Blockgrenzen, beseitigt falsche Konflikthinweise bei `Ctrl+Z` nach der Speichernormalisierung, behebt `Escape` → `Ctrl+Z` sowie den Sprung aus Suchergebnissen zur Zielzeile, korrigiert Fokusmodus (`F8` + `Escape`), angeheftete Tabs (`Ctrl+W`), eigene Tastenkürzel, Fokus-Wiederherstellung in Dialogen sowie das Speichern beim Schließen und fällt nicht mehr auf das englische Wörterbuch (`en_US`) zurück, wenn das Wörterbuch der Oberflächensprache fehlt.
+- **Linux-PDF-Vorschau, Einstellungen & Ansichten** — ersetzt das leere WebKitGTK-PDF-`<iframe>` in Anhängen und PDF-Tabs durch den Canvas-PDF-Renderer; trennt das Scrollen von Navigation und Inhalt in den Einstellungen; hält überfällige Aufgaben im Tag-Tab des Inspektors unter Überfällig; korrigiert Notiz-Composer, Audioaufnahme, Tabelleneditor, Folien (ignoriert `---`/`--` in Codeblöcken), Web-Ansicht, Lesemodus (keine doppelte `<h1>`), lokalisierte Statusleisten-Zähler, Tray-Kalender, mobile Bases-Tabs, Barrierefreiheit/Übersetzungen der Schalter und SVG-Bereinigung in KI-Chat-Karten.
+
+**Korrekturen für Android, Browser-WASM & Desktop-Backend**
+- **Android-Alarme & natives Plugin** — entkoppelt die 90-Tage-Erinnerungssynchronisierung vom Monatswechsel im Kalender, sodass geplante AlarmManager-Alarme nicht mehr gelöscht werden; enthält 24 Korrekturen im Kotlin-Plugin für Erinnerungstöne, App-Sperre (`FLAG_SECURE` und Biometrie), Android-15/16-Alarm- und IME-Abstände, Wiederherstellung der Zurück-Geste nach dem Fortsetzen, atomare Ordnerschreibvorgänge, Prüfung von Automatisierungs-Empfängern, Quick-Add-Aufräumen, paketweise Rechtschreibprüfung und Manifest-Zusammenführung.
+- **Browser-WASM & E2EE** — speichert Backups und Einstellungen dauerhaft in WASM-Snapshots, blockiert unverschlüsselte WebDAV-Uploads bei aktiver E2EE, repariert das WebCrypto-BRL1-Entschlüsselungsformular veröffentlichter Seiten, verbessert strukturierte RPC-Fehler und `vault.close`, nutzt lokale Daten in der PWA-Laufzeit und schützt vor fehlerhaftem `wasm-opt < 117`.
+- **Desktop-Backend (Rust & Tauri)** — ergänzt den Header `anthropic-version` in `brulion-ai`, härtet das Linux-PTY-Terminal (`TIOCSCTTY`, `SIGHUP`, vollständige Schreibvorgänge), korrigiert Fensterziehen, AppImage-Autostart, `brulion://capture`-Deduplizierung, robuste D-Bus-Erinnerungen, notizbuchbezogene Löschschutz-Speicher, Textextraktion aus PDF-1.5+-Objektströmen, Schutz gegen leere WAV-Dateien und Android-sichere Schlüsselbundpfade.
+
 ## 0.46.0 — 12. Dezember 2026
 
 **Neu & Zurück aus 0.38**

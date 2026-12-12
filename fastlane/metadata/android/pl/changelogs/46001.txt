@@ -1,0 +1,7 @@
+Nowości w 0.46.1:
+• Poprawki edytora, cofania i sprawdzania pisowni
+• Podgląd PDF na Linuksie, Ustawienia i poprawki widoków
+• Alarmy, przypomnienia i poprawki na Androidzie
+• Przeglądarkowy WASM, E2EE i backend desktopowy
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.46.1
