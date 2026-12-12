@@ -423,7 +423,7 @@ pub fn macros_expand(
             ext_id.to_owned()
         };
 
-        let is_enabled = extension_enabled.get(ext_id).copied().unwrap_or(is_builtin);
+        let is_enabled = is_extension_enabled(extension_enabled, ext_id, index);
         if !is_builtin && find_extension_note_path(index, ext_id).is_none() {
             return MacrosExpandResult {
                 ok: false,
@@ -908,6 +908,72 @@ fn canonical_ext_id(raw: &str) -> &str {
     }
 }
 
+fn is_extension_enabled(
+    extension_enabled: &HashMap<String, bool>,
+    raw_id: &str,
+    index: Option<&VaultIndex>,
+) -> bool {
+    let trimmed = raw_id.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let cid = canonical_ext_id(trimmed);
+    let is_builtin = !builtin_extension(cid).id.is_empty();
+    if let Some(&enabled) = extension_enabled.get(cid) {
+        return enabled;
+    }
+    if cid != trimmed
+        && let Some(&enabled) = extension_enabled.get(trimmed)
+    {
+        return enabled;
+    }
+    if is_builtin {
+        return true;
+    }
+    if let Some(note_path) = trimmed
+        .strip_prefix("page:")
+        .or_else(|| trimmed.strip_prefix("wasm:"))
+    {
+        if let Some(&enabled) = extension_enabled.get(&format!("page:{note_path}")) {
+            return enabled;
+        }
+        if let Some(&enabled) = extension_enabled.get(&format!("wasm:{note_path}")) {
+            return enabled;
+        }
+        if let Some(&enabled) = extension_enabled.get(note_path) {
+            return enabled;
+        }
+        return false;
+    }
+    if let Some(note_path) = find_extension_note_path(index, trimmed) {
+        if let Some(&enabled) = extension_enabled.get(&format!("page:{note_path}")) {
+            return enabled;
+        }
+        if let Some(&enabled) = extension_enabled.get(&format!("wasm:{note_path}")) {
+            return enabled;
+        }
+        if let Some(&enabled) = extension_enabled.get(&note_path) {
+            return enabled;
+        }
+        return false;
+    }
+    false
+}
+
+fn extension_disabled_message(ext_id: &str, lang: UiLanguage) -> String {
+    let cid = canonical_ext_id(ext_id.trim());
+    let title = if !builtin_extension(cid).id.is_empty() {
+        builtin_title_for(cid, lang)
+    } else {
+        cid.to_owned()
+    };
+    match lang {
+        UiLanguage::Pl => format!("Rozszerzenie {title} jest wyłączone."),
+        UiLanguage::De => format!("Erweiterung {title} ist deaktiviert."),
+        UiLanguage::En => format!("Extension {title} is disabled."),
+    }
+}
+
 fn declared_settings_schema(
     ext_id: &str,
     lang: UiLanguage,
@@ -1225,7 +1291,7 @@ pub fn extensions_contributions(
     lang: UiLanguage,
     revision: u64,
 ) -> ExtensionContributionsResult {
-    let is_on = |id: &str| extension_enabled.get(id).copied().unwrap_or(true);
+    let is_on = |id: &str| is_extension_enabled(extension_enabled, id, None);
     let mut items = Vec::new();
     if is_on("silownia") {
         let ext_title = if lang == UiLanguage::Pl {
@@ -1372,11 +1438,23 @@ pub fn extensions_contributions(
 }
 
 pub fn extensions_activate_contribution(
+    extension_enabled: &HashMap<String, bool>,
+    index: Option<&VaultIndex>,
     params: &ExtensionActivateContributionParams,
     next_serial: u64,
     lang: UiLanguage,
 ) -> ExtensionActivateContributionResult {
     let cid = canonical_ext_id(&params.extension);
+    if !is_extension_enabled(extension_enabled, &params.extension, index) {
+        return ExtensionActivateContributionResult {
+            ok: false,
+            message: extension_disabled_message(&params.extension, lang),
+            open_destination: None,
+            open_page_id: None,
+            insert_text: None,
+            question: None,
+        };
+    }
     match (cid, params.id.as_str()) {
         ("silownia", "quick-log-set") => ExtensionActivateContributionResult {
             ok: true,
@@ -1700,6 +1778,7 @@ fn ui_alert(title: &str, text: &str, tone: &str) -> JsonValue {
 }
 
 pub fn extensions_sandbox_render_view(
+    extension_enabled: &HashMap<String, bool>,
     index: Option<&VaultIndex>,
     params: &ExtensionSandboxRenderViewParams,
     lang: UiLanguage,
@@ -1713,6 +1792,29 @@ pub fn extensions_sandbox_render_view(
         .filter(|s| !s.trim().is_empty())
         .unwrap_or("main")
         .to_owned();
+    if !is_extension_enabled(extension_enabled, &params.extension_id, index) {
+        let title = if !builtin_extension(cid).id.is_empty() {
+            builtin_title_for(cid, lang)
+        } else if cid.is_empty() {
+            tr_sandbox(lang, "Rozszerzenie", "Extension", "Erweiterung").to_owned()
+        } else {
+            cid.to_owned()
+        };
+        let disabled_msg = extension_disabled_message(&params.extension_id, lang);
+        return ExtensionSandboxRenderViewResult {
+            ok: false,
+            extension_id: cid.to_owned(),
+            view_id,
+            title: title.clone(),
+            runtime: "wasm-sandbox".into(),
+            root: ui_stack(vec![ui_alert(&title, &disabled_msg, "warning")]),
+            logs: vec![format!("sandbox render blocked: {cid} is disabled")],
+            duration_ms: 0,
+            message: None,
+            error: Some(disabled_msg),
+            question: None,
+        };
+    }
     let note_count = index.map_or(0, |i| i.paths().len());
     let task_count = index.map_or(0, |i| i.tasks().len());
     let open_tasks = index.map_or(0, |i| {
@@ -1733,6 +1835,8 @@ pub fn extensions_sandbox_render_view(
         match act {
             "log_set" => {
                 question = extensions_activate_contribution(
+                    extension_enabled,
+                    index,
                     &ExtensionActivateContributionParams {
                         extension: "silownia".into(),
                         id: "quick-log-set".into(),
@@ -1756,6 +1860,8 @@ pub fn extensions_sandbox_render_view(
             }
             "quick_checkin" => {
                 question = extensions_activate_contribution(
+                    extension_enabled,
+                    index,
                     &ExtensionActivateContributionParams {
                         extension: "nawyki".into(),
                         id: "quick-checkin".into(),
@@ -1779,6 +1885,8 @@ pub fn extensions_sandbox_render_view(
             }
             "make_flashcard" => {
                 question = extensions_activate_contribution(
+                    extension_enabled,
+                    index,
                     &ExtensionActivateContributionParams {
                         extension: "fiszki".into(),
                         id: "make-flashcard".into(),
@@ -2179,10 +2287,28 @@ pub fn extensions_sandbox_eval_console(
     fs: &dyn VaultFs,
     vault: Option<&Vault>,
     index: Option<&VaultIndex>,
+    extension_enabled: &HashMap<String, bool>,
     params: &ExtensionSandboxEvalConsoleParams,
     lang: UiLanguage,
     date: Date,
 ) -> ExtensionSandboxEvalConsoleResult {
+    if let Some(target_id) = params
+        .extension_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        && !is_extension_enabled(extension_enabled, target_id, index)
+    {
+        return ExtensionSandboxEvalConsoleResult {
+            ok: false,
+            output: String::new(),
+            logs: Vec::new(),
+            duration_ms: 0,
+            mutated_paths: Vec::new(),
+            error: Some(extension_disabled_message(target_id, lang)),
+        };
+    }
+
     let code = params.code.trim();
     if code.is_empty() {
         return ExtensionSandboxEvalConsoleResult {
@@ -2220,6 +2346,7 @@ pub fn extensions_sandbox_eval_console(
                 inner.trim(),
                 &pages,
                 index,
+                extension_enabled,
                 fs,
                 vault.map(Vault::root_path),
                 lang,
@@ -2233,6 +2360,7 @@ pub fn extensions_sandbox_eval_console(
             expr,
             &pages,
             index,
+            extension_enabled,
             fs,
             vault.map(Vault::root_path),
             lang,
@@ -2254,10 +2382,12 @@ pub fn extensions_sandbox_eval_console(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn eval_sandbox_expr(
     expr: &str,
     pages: &[String],
     index: Option<&VaultIndex>,
+    extension_enabled: &HashMap<String, bool>,
     fs: &dyn VaultFs,
     vault_root: Option<&str>,
     lang: UiLanguage,
@@ -2311,6 +2441,7 @@ fn eval_sandbox_expr(
     if e == "brulion.extensions()" {
         let ids: Vec<String> = builtin_extensions()
             .iter()
+            .filter(|b| is_extension_enabled(extension_enabled, &b.extension.id, index))
             .map(|b| b.extension.id.clone())
             .collect();
         return serde_json::to_string_pretty(&ids).unwrap_or_else(|_| "[]".into());
@@ -2576,6 +2707,7 @@ mod tests {
     #[test]
     fn sandbox_render_view_emits_valid_ext_ui_nodes_for_all_builtins_and_unknown() {
         let date = Date::constant(2026, 12, 10);
+        let enabled = HashMap::from([("custom-plugin".to_string(), true)]);
         let ids = [
             "silownia",
             "ext-gym",
@@ -2589,6 +2721,7 @@ mod tests {
         for lang in langs {
             for ext_id in ids {
                 let res = extensions_sandbox_render_view(
+                    &enabled,
                     None,
                     &ExtensionSandboxRenderViewParams {
                         extension_id: ext_id.into(),
@@ -2618,9 +2751,11 @@ mod tests {
     #[test]
     fn sandbox_render_view_localizes_pl_de_en_and_dispatches_actions() {
         let date = Date::constant(2026, 12, 10);
+        let enabled = HashMap::new();
 
         // Polish localization with proper diacritics
         let gym_pl = extensions_sandbox_render_view(
+            &enabled,
             None,
             &ExtensionSandboxRenderViewParams {
                 extension_id: "silownia".into(),
@@ -2645,6 +2780,7 @@ mod tests {
 
         // German localization
         let habits_de = extensions_sandbox_render_view(
+            &enabled,
             None,
             &ExtensionSandboxRenderViewParams {
                 extension_id: "nawyki".into(),
@@ -2664,6 +2800,7 @@ mod tests {
 
         // Assistant & Flashcards in English
         let assistant_en = extensions_sandbox_render_view(
+            &enabled,
             None,
             &ExtensionSandboxRenderViewParams {
                 extension_id: "asystent".into(),
@@ -2683,6 +2820,7 @@ mod tests {
         assert_valid_ext_node_tree(&assistant_en.root, "asystent:en");
 
         let flashcards_pl = extensions_sandbox_render_view(
+            &enabled,
             None,
             &ExtensionSandboxRenderViewParams {
                 extension_id: "fiszki".into(),
@@ -2699,5 +2837,109 @@ mod tests {
         let flashcards_pl_json =
             serde_json::to_string(&flashcards_pl.root).expect("serialize root");
         assert!(flashcards_pl_json.contains("Dodaj fiszkę"));
+    }
+
+    #[test]
+    fn disabled_extensions_are_blocked_in_contributions_sandbox_view_and_console() {
+        let date = Date::constant(2026, 12, 10);
+        let fs = brulion_vault::MemFs::new();
+        let mut enabled = HashMap::new();
+        enabled.insert("silownia".to_string(), false);
+        enabled.insert("fiszki".to_string(), false);
+
+        // Contributions omit disabled extensions.
+        let contribs = extensions_contributions(
+            &enabled,
+            &ExtensionContributionsParams { slot: None },
+            UiLanguage::Pl,
+            1,
+        );
+        assert!(
+            !contribs.items.iter().any(|c| c.extension == "silownia"),
+            "silownia contributions must be hidden when disabled"
+        );
+        assert!(
+            !contribs.items.iter().any(|c| c.extension == "fiszki"),
+            "fiszki contributions must be hidden when disabled"
+        );
+        assert!(
+            contribs.items.iter().any(|c| c.extension == "nawyki"),
+            "enabled extensions keep their contributions"
+        );
+
+        // Activating a disabled contribution (canonical or alias) fails without a question.
+        for ext in ["silownia", "ext-gym"] {
+            let act = extensions_activate_contribution(
+                &enabled,
+                None,
+                &ExtensionActivateContributionParams {
+                    extension: ext.into(),
+                    id: "quick-log-set".into(),
+                    slot: "sidebar".into(),
+                    page_path: None,
+                    line: None,
+                },
+                10,
+                UiLanguage::Pl,
+            );
+            assert!(!act.ok, "{ext} contribution activation should be rejected");
+            assert!(act.question.is_none());
+            assert!(act.message.contains("wyłączone"));
+        }
+
+        // Sandbox live view rejects disabled built-ins and unenabled custom plugins.
+        for ext in ["silownia", "ext-gym", "page:Plugins/Custom.md"] {
+            let view = extensions_sandbox_render_view(
+                &enabled,
+                None,
+                &ExtensionSandboxRenderViewParams {
+                    extension_id: ext.into(),
+                    view_id: Some("main".into()),
+                    action: Some("log_set".into()),
+                    payload: None,
+                },
+                UiLanguage::Pl,
+                date,
+                11,
+            );
+            assert!(!view.ok, "live view for {ext} should be rejected");
+            assert!(view.error.is_some());
+            assert!(view.question.is_none());
+            assert_valid_ext_node_tree(&view.root, ext);
+        }
+
+        // Console rejects targeting a disabled extension and omits disabled ones from brulion.extensions().
+        let targeted = extensions_sandbox_eval_console(
+            &fs,
+            None,
+            None,
+            &enabled,
+            &ExtensionSandboxEvalConsoleParams {
+                code: "return brulion.today()".into(),
+                extension_id: Some("silownia".into()),
+            },
+            UiLanguage::En,
+            date,
+        );
+        assert!(!targeted.ok);
+        assert!(targeted.error.as_deref().unwrap_or("").contains("disabled"));
+
+        let listed = extensions_sandbox_eval_console(
+            &fs,
+            None,
+            None,
+            &enabled,
+            &ExtensionSandboxEvalConsoleParams {
+                code: "return brulion.extensions()".into(),
+                extension_id: None,
+            },
+            UiLanguage::En,
+            date,
+        );
+        assert!(listed.ok);
+        assert!(!listed.output.contains("silownia"));
+        assert!(!listed.output.contains("fiszki"));
+        assert!(listed.output.contains("nawyki"));
+        assert!(listed.output.contains("asystent"));
     }
 }

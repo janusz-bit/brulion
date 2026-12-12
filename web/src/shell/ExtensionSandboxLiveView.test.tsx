@@ -498,4 +498,89 @@ describe('M11: WASM Sandbox Extension Live View rendering and actions', () => {
       ).toBeInTheDocument();
     });
   });
+
+  it('hides contributions, removes disabled extensions from Live View/Console, and gates Habits, Flashcards, and Gym views', async () => {
+    const client = new BrulionClient(createWasmSandboxTransport());
+    render(<App client={client} />);
+
+    await screen.findByTestId('journal-view');
+    const rail = screen.getByTestId('desktop-rail');
+
+    // Gym sidebar contribution is visible while Siłownia is enabled.
+    await screen.findByTestId('ext-contrib-sidebar-quick-log-set');
+
+    fireEvent.click(within(rail).getByRole('button', { name: 'Rozszerzenia' }));
+    const view = await screen.findByTestId('extensions-view');
+
+    // Open Siłownia Live View first so we verify active Live View clears when disabled.
+    const gymRow = view.querySelector('[data-extension-id="ext-gym"]') as HTMLElement;
+    fireEvent.click(await within(gymRow).findByRole('button', { name: 'Otwórz widok na żywo' }));
+    const livePanelBefore = await within(view).findByTestId('extensions-live-panel');
+    await waitFor(() => {
+      expect(
+        within(livePanelBefore).getByRole('heading', { name: 'Dziennik treningowy' }),
+      ).toBeInTheDocument();
+    });
+
+    // Return to Installed tab and turn off Siłownia, Nawyki, and Fiszki.
+    fireEvent.click(within(view).getByRole('tab', { name: 'Zainstalowane' }));
+    for (const extName of ['Siłownia', 'Nawyki', 'Fiszki']) {
+      const sw = within(view).getByRole('switch', { name: `Przełącz rozszerzenie ${extName}` });
+      expect(sw).toHaveAttribute('aria-checked', 'true');
+      fireEvent.click(sw);
+      await waitFor(() => {
+        expect(sw).toHaveAttribute('aria-checked', 'false');
+      });
+    }
+
+    // Gym sidebar contribution disappears immediately when Siłownia is turned off.
+    await waitFor(() => {
+      expect(screen.queryByTestId('ext-contrib-sidebar-quick-log-set')).toBeNull();
+    });
+
+    // Live View omits disabled extensions and no longer renders Siłownia's view.
+    fireEvent.click(within(view).getByRole('tab', { name: 'Widok na żywo' }));
+    const livePanel = await within(view).findByTestId('extensions-live-panel');
+    await waitFor(() => {
+      expect(within(livePanel).queryByRole('button', { name: 'Siłownia' })).toBeNull();
+      expect(within(livePanel).queryByRole('button', { name: 'Nawyki' })).toBeNull();
+      expect(within(livePanel).queryByRole('button', { name: 'Fiszki' })).toBeNull();
+      expect(within(livePanel).getByRole('button', { name: 'Asystent' })).toBeInTheDocument();
+    });
+
+    // Luau Console target selector omits disabled extensions.
+    fireEvent.click(within(view).getByRole('tab', { name: 'Konsola Luau' }));
+    const consolePanel = await within(view).findByTestId('luau-console-panel');
+    const selectOptions = Array.from(
+      consolePanel.querySelectorAll<HTMLOptionElement>('select option'),
+    ).map((opt) => opt.value);
+    expect(selectOptions).not.toContain('silownia');
+    expect(selectOptions).not.toContain('nawyki');
+    expect(selectOptions).not.toContain('fiszki');
+    expect(selectOptions).toContain('asystent');
+
+    // Flashcards due badge is suppressed in the desktop rail while Fiszki is disabled.
+    const flashcardsRailBtn = within(rail).getByRole('button', { name: 'Fiszki' });
+    expect(flashcardsRailBtn.querySelector('.rail__badge')).toBeNull();
+
+    // Dedicated Habits, Flashcards, and Gym views display plugin-disabled states with Turn On buttons.
+    fireEvent.click(within(rail).getByRole('button', { name: 'Nawyki' }));
+    expect(await screen.findByTestId('habits-plugin-disabled')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('habits-plugin-enable-btn'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('habits-plugin-disabled')).toBeNull();
+      expect(screen.getByTestId('habits-kpi-strip')).toBeInTheDocument();
+    });
+
+    fireEvent.click(flashcardsRailBtn);
+    expect(await screen.findByTestId('flashcards-plugin-disabled')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('flashcards-plugin-enable-btn'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('flashcards-plugin-disabled')).toBeNull();
+      expect(screen.getByTestId('flashcards-summary')).toBeInTheDocument();
+    });
+
+    fireEvent.click(within(rail).getByRole('button', { name: 'Siłownia' }));
+    expect(await screen.findByTestId('gym-plugin-disabled')).toBeInTheDocument();
+  });
 });

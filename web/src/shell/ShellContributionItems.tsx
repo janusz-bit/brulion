@@ -22,6 +22,25 @@ function slotIcon(name: string, size: number) {
   }
 }
 
+function canonicalContributionExtensionId(raw: string): string {
+  switch (raw.trim()) {
+    case 'ext-gym':
+    case 'gym':
+      return 'silownia';
+    case 'ext-habits':
+    case 'habits':
+      return 'nawyki';
+    case 'ext-flashcards':
+    case 'flashcards':
+      return 'fiszki';
+    case 'ext-assistant':
+    case 'assistant':
+      return 'asystent';
+    default:
+      return raw.trim();
+  }
+}
+
 export function ShellContributionItems({
   slot,
   collapsed = false,
@@ -39,11 +58,22 @@ export function ShellContributionItems({
 }) {
   const { t } = useI18n();
   const allContributions = useAppStore((s) => s.extensionContributions);
+  const extensions = useAppStore((s) => s.extensions);
   const activateExtensionContribution = useAppStore((s) => s.activateExtensionContribution);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
 
-  const items = allContributions.filter((item) => item.slot === slot);
+  const disabledExtensions = new Set<string>();
+  for (const ext of extensions) {
+    if (!ext.enabled) {
+      disabledExtensions.add(canonicalContributionExtensionId(ext.id));
+    }
+  }
+
+  const items = allContributions.filter(
+    (item) =>
+      item.slot === slot && !disabledExtensions.has(canonicalContributionExtensionId(item.extension)),
+  );
   if (items.length === 0) return null;
 
   const limit = slot === 'sidebar' ? 6 : slot === 'mobileBar' ? 12 : 5;

@@ -187,7 +187,11 @@ export function ExtensionsView() {
   }, [vmList]);
 
   const liveCapableExtensions = useMemo(() => {
-    return (vmList?.extensions ?? []).filter((ext) => ext.views.length > 0);
+    return (vmList?.extensions ?? []).filter((ext) => ext.enabled && ext.views.length > 0);
+  }, [vmList]);
+
+  const consoleEnabledExtensions = useMemo(() => {
+    return (vmList?.extensions ?? []).filter((ext) => ext.enabled);
   }, [vmList]);
 
   const resolvePageIdByTitle = useCallback(
@@ -281,6 +285,7 @@ export function ExtensionsView() {
 
   const openExtensionLiveView = useCallback(
     (extensionId: string, viewId?: string) => {
+      if (vmById.get(extensionId)?.enabled === false) return;
       setActiveExtId(extensionId);
       if (viewId) {
         setActiveViewId(viewId);
@@ -288,13 +293,37 @@ export function ExtensionsView() {
       setSectionTab('live');
       void loadLiveView(extensionId, viewId);
     },
-    [loadLiveView],
+    [loadLiveView, vmById],
   );
+
+  // Drop active Live View state if its extension is turned off.
+  useEffect(() => {
+    if (!vmList) return;
+    if (activeExtId && !liveCapableExtensions.some((ext) => ext.id === activeExtId)) {
+      setActiveExtId('');
+      setActiveViewId('');
+      setLiveView(null);
+    }
+  }, [activeExtId, liveCapableExtensions, vmList]);
+
+  // Reset Console target to generic sandbox if the targeted extension is turned off.
+  useEffect(() => {
+    if (!vmList) return;
+    if (consoleTarget && !consoleEnabledExtensions.some((ext) => ext.id === consoleTarget)) {
+      setConsoleTarget('');
+    }
+  }, [consoleEnabledExtensions, consoleTarget, vmList]);
 
   // Auto-select first live-capable extension when user switches directly to Live View tab.
   useEffect(() => {
     if (sectionTab !== 'live' || !vmAvailable) return;
-    if (activeExtId && liveView?.extensionId === activeExtId) return;
+    if (
+      activeExtId &&
+      liveView?.extensionId === activeExtId &&
+      liveCapableExtensions.some((ext) => ext.id === activeExtId)
+    ) {
+      return;
+    }
     const initial =
       liveCapableExtensions.find((ext) => ext.id === activeExtId) ?? liveCapableExtensions[0];
     if (initial) {
@@ -1349,7 +1378,7 @@ export function ExtensionsView() {
                   onChange={(e) => setConsoleTarget(e.target.value)}
                 >
                   <option value="">{t('extensionsConsoleTargetSandbox')}</option>
-                  {(vmList?.extensions ?? []).map((ext) => (
+                  {consoleEnabledExtensions.map((ext) => (
                     <option key={ext.id} value={ext.id}>
                       {ext.name} ({ext.id})
                     </option>

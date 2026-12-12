@@ -319,6 +319,9 @@ impl AppBackend {
             }
             let _ = shell.drain_events();
         }
+        if !persisted.extension_enabled.is_empty() {
+            shell.restore_extension_enabled(persisted.extension_enabled.clone());
+        }
         let mut active_vault_path = read_open_vault_status(&mut shell).map(|status| {
             persisted.merge_recent(&status.recent_vaults);
             persisted.last_vault = Some(status.path.clone());
@@ -983,6 +986,10 @@ impl AppBackend {
             }
             "theme.setAppearance" | "theme.resetLook" => {
                 self.sync_and_persist_settings();
+            }
+            "extensions.toggle" => {
+                self.persisted.extension_enabled = self.shell.extension_enabled_snapshot();
+                self.persist_state();
             }
             "vault.setConfig"
             | "layout.set"
@@ -3985,6 +3992,7 @@ mod tests {
                 ai: None,
                 legacy_qt_imported: false,
                 spell: None,
+                extension_enabled: std::collections::BTreeMap::new(),
             },
         )
         .unwrap();
@@ -4261,6 +4269,7 @@ mod tests {
                 ai: None,
                 legacy_qt_imported: false,
                 spell: None,
+                extension_enabled: std::collections::BTreeMap::new(),
             },
         )
         .unwrap();
@@ -4351,6 +4360,7 @@ mod tests {
                 ai: None,
                 legacy_qt_imported: false,
                 spell: None,
+                extension_enabled: std::collections::BTreeMap::new(),
             },
         )
         .unwrap();
@@ -4418,6 +4428,45 @@ mod tests {
             )
             .unwrap();
             assert!(checked.marks.is_empty());
+        }
+    }
+
+    #[test]
+    fn extension_toggle_persists_across_backend_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let state_path = dir.path().join("shell-state.json");
+        let vault_dir = dir.path().join("vault");
+        std::fs::create_dir_all(&vault_dir).unwrap();
+
+        {
+            let mut backend =
+                AppBackend::with_paths(Some(state_path.clone()), Some(vault_dir.clone()), None);
+            let off: ExtensionsToggleResult = serde_json::from_value(
+                backend
+                    .dispatch(
+                        "extensions.toggle",
+                        json!({ "id": "silownia", "enabled": false }),
+                    )
+                    .unwrap(),
+            )
+            .unwrap();
+            assert!(!off.extension.enabled);
+        }
+
+        {
+            let mut restarted = AppBackend::with_paths(Some(state_path), Some(vault_dir), None);
+            let listed: ExtensionsListResult =
+                serde_json::from_value(restarted.dispatch("extensions.list", json!({})).unwrap())
+                    .unwrap();
+            let gym = listed
+                .extensions
+                .iter()
+                .find(|e| e.id == "silownia")
+                .expect("silownia present");
+            assert!(
+                !gym.enabled,
+                "disabled extension must remain disabled after restart"
+            );
         }
     }
 }

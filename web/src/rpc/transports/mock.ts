@@ -10355,6 +10355,29 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'extensions.contributions': {
         const p = params as RpcParams<'extensions.contributions'>;
+        const canonicalMockExt = (raw: string) => {
+          switch (raw.trim()) {
+            case 'ext-gym':
+            case 'gym':
+              return 'silownia';
+            case 'ext-habits':
+            case 'habits':
+              return 'nawyki';
+            case 'ext-flashcards':
+            case 'flashcards':
+              return 'fiszki';
+            case 'ext-assistant':
+            case 'assistant':
+              return 'asystent';
+            default:
+              return raw.trim();
+          }
+        };
+        const isMockEnabled = (extId: string) => {
+          const target = canonicalMockExt(extId);
+          const found = extensions.find((ext) => canonicalMockExt(ext.id) === target);
+          return found ? found.enabled : true;
+        };
         const all = [
           { extension: 'silownia', extensionTitle: 'Gym', id: 'quick-log-set', slot: 'sidebar' as const, label: 'Log workout set', icon: 'dumbbell', title: 'Gym' },
           { extension: 'silownia', extensionTitle: 'Gym', id: 'insert-workout-set', slot: 'mobileBar' as const, label: 'Set', icon: 'dumbbell', title: 'Gym' },
@@ -10362,13 +10385,42 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           { extension: 'fiszki', extensionTitle: 'Flashcards', id: 'make-flashcard', slot: 'blockMenu' as const, label: 'Make flashcard', icon: 'layers', title: 'Flashcards' },
           { extension: 'fiszki', extensionTitle: 'Flashcards', id: 'insert-cloze', slot: 'mobileBar' as const, label: 'Cloze', icon: 'layers', title: 'Flashcards' },
           { extension: 'asystent', extensionTitle: 'Assistant', id: 'summarize-page', slot: 'pageMenu' as const, label: 'Summarize page', icon: 'sparkles', title: 'Assistant' },
-        ];
+        ].filter((item) => isMockEnabled(item.extension));
         const items = p.slot ? all.filter((i) => i.slot === p.slot) : all;
         return reply<'extensions.contributions'>({ revision: mockQuestionSerial, items });
       }
 
       case 'extensions.activateContribution': {
         const p = params as RpcParams<'extensions.activateContribution'>;
+        const targetCanonical =
+          p.extension === 'ext-gym' || p.extension === 'gym'
+            ? 'silownia'
+            : p.extension === 'ext-habits' || p.extension === 'habits'
+              ? 'nawyki'
+              : p.extension === 'ext-flashcards' || p.extension === 'flashcards'
+                ? 'fiszki'
+                : p.extension === 'ext-assistant' || p.extension === 'assistant'
+                  ? 'asystent'
+                  : p.extension;
+        const foundExt = extensions.find((ext) => {
+          const cid =
+            ext.id === 'ext-gym'
+              ? 'silownia'
+              : ext.id === 'ext-habits'
+                ? 'nawyki'
+                : ext.id === 'ext-flashcards'
+                  ? 'fiszki'
+                  : ext.id === 'ext-assistant'
+                    ? 'asystent'
+                    : ext.id;
+          return cid === targetCanonical;
+        });
+        if (foundExt && !foundExt.enabled) {
+          return reply<'extensions.activateContribution'>({
+            ok: false,
+            message: `Extension ${foundExt.name} is disabled.`,
+          });
+        }
         mockQuestionSerial += 1;
         if (p.id === 'quick-log-set') {
           return reply<'extensions.activateContribution'>({
@@ -10444,6 +10496,46 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'extensions.sandboxRenderView': {
         const p = params as RpcParams<'extensions.sandboxRenderView'>;
+        const targetCanonical =
+          p.extensionId === 'ext-gym' || p.extensionId === 'gym'
+            ? 'silownia'
+            : p.extensionId === 'ext-habits' || p.extensionId === 'habits'
+              ? 'nawyki'
+              : p.extensionId === 'ext-flashcards' || p.extensionId === 'flashcards'
+                ? 'fiszki'
+                : p.extensionId === 'ext-assistant' || p.extensionId === 'assistant'
+                  ? 'asystent'
+                  : p.extensionId;
+        const foundExt = extensions.find((ext) => {
+          const cid =
+            ext.id === 'ext-gym'
+              ? 'silownia'
+              : ext.id === 'ext-habits'
+                ? 'nawyki'
+                : ext.id === 'ext-flashcards'
+                  ? 'fiszki'
+                  : ext.id === 'ext-assistant'
+                    ? 'asystent'
+                    : ext.id;
+          return cid === targetCanonical;
+        });
+        if (foundExt && !foundExt.enabled) {
+          const msg = `Extension ${foundExt.name} is disabled.`;
+          return reply<'extensions.sandboxRenderView'>({
+            ok: false,
+            extensionId: p.extensionId,
+            viewId: p.viewId ?? 'main',
+            title: foundExt.name,
+            runtime: 'wasm-sandbox',
+            root: {
+              type: 'stack',
+              children: [{ type: 'alert', title: foundExt.name, text: msg, tone: 'warning' }],
+            },
+            logs: [`sandbox render blocked: ${p.extensionId} is disabled`],
+            durationMs: 0,
+            error: msg,
+          });
+        }
         return reply<'extensions.sandboxRenderView'>({
           ok: true,
           extensionId: p.extensionId,
@@ -10466,6 +10558,41 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'extensions.sandboxEvalConsole': {
         const p = params as RpcParams<'extensions.sandboxEvalConsole'>;
+        if (p.extensionId) {
+          const targetCanonical =
+            p.extensionId === 'ext-gym' || p.extensionId === 'gym'
+              ? 'silownia'
+              : p.extensionId === 'ext-habits' || p.extensionId === 'habits'
+                ? 'nawyki'
+                : p.extensionId === 'ext-flashcards' || p.extensionId === 'flashcards'
+                  ? 'fiszki'
+                  : p.extensionId === 'ext-assistant' || p.extensionId === 'assistant'
+                    ? 'asystent'
+                    : p.extensionId;
+          const foundExt = extensions.find((ext) => {
+            const cid =
+              ext.id === 'ext-gym'
+                ? 'silownia'
+                : ext.id === 'ext-habits'
+                  ? 'nawyki'
+                  : ext.id === 'ext-flashcards'
+                    ? 'fiszki'
+                    : ext.id === 'ext-assistant'
+                      ? 'asystent'
+                      : ext.id;
+            return cid === targetCanonical;
+          });
+          if (foundExt && !foundExt.enabled) {
+            return reply<'extensions.sandboxEvalConsole'>({
+              ok: false,
+              output: '',
+              logs: [],
+              durationMs: 0,
+              mutatedPaths: [],
+              error: `Extension ${foundExt.name} is disabled.`,
+            });
+          }
+        }
         const code = (p.code ?? '').trim();
         const out = code.includes('#brulion.pages()')
           ? String(pages.size)

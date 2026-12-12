@@ -48,6 +48,7 @@ export function MobileChrome({ title }: { title: string }) {
   const tree = useAppStore((s) => s.tree);
   const waitingAgents = useAppStore((s) => s.waitingAgentsCount);
   const flashcardsDueCount = useAppStore((s) => s.flashcardsDueCount);
+  const extensions = useAppStore((s) => s.extensions);
   const unreadNotifications = useAppStore((s) => s.notificationsUnreadCount);
   const notificationsOpen = useAppStore((s) => s.notificationsOpen);
   const mobileDrawerOpen = useAppStore((s) => s.mobileDrawerOpen);
@@ -222,6 +223,11 @@ export function MobileChrome({ title }: { title: string }) {
       trailingCount: entry.id === 'agents' && waitingAgents > 0 ? waitingAgents : undefined,
     }));
 
+  const flashcardsExt = extensions.find(
+    (ext) => ext.id === 'fiszki' || ext.id === 'ext-flashcards' || ext.id === 'flashcards',
+  );
+  const flashcardsEnabled = flashcardsExt ? flashcardsExt.enabled : true;
+
   // Grouped places not held by the pill — organized into clean rounded cards.
   const baseDrawerPlaceGroups: Array<
     Array<{
@@ -238,7 +244,7 @@ export function MobileChrome({ title }: { title: string }) {
         id: 'flashcards',
         label: t('navFlashcards'),
         icon: <BrulionIcon name="layers" size={20} />,
-        trailingCount: flashcardsDueCount > 0 ? flashcardsDueCount : undefined,
+        trailingCount: flashcardsEnabled && flashcardsDueCount > 0 ? flashcardsDueCount : undefined,
       },
       { id: 'gym', label: t('navGym'), icon: <BrulionIcon name="dumbbell" size={20} /> },
     ],

@@ -40,6 +40,7 @@ export function Rail({ tablet = false }: RailProps) {
   const dark = useAppStore((s) => s.dark);
   const overdueTasks = useAppStore((s) => s.taskCounts.overdue);
   const flashcardsDueCount = useAppStore((s) => s.flashcardsDueCount);
+  const extensions = useAppStore((s) => s.extensions);
   const waitingAgents = useAppStore((s) => s.waitingAgentsCount);
   const runningAgents = useAppStore((s) => s.runningAgentsCount);
   const navigate = useAppStore((s) => s.navigate);
@@ -51,6 +52,10 @@ export function Rail({ tablet = false }: RailProps) {
   const toggleDocsVault = useAppStore((s) => s.toggleDocsVault);
   const uiLayout = useAppStore((s) => s.uiLayout);
   const railExpands = uiLayout?.railExpands ?? true;
+  const flashcardsExt = extensions.find(
+    (ext) => ext.id === 'fiszki' || ext.id === 'ext-flashcards' || ext.id === 'flashcards',
+  );
+  const flashcardsEnabled = flashcardsExt ? flashcardsExt.enabled : true;
 
   // Per DESIGN.md & docs/REDESIGN.md: expand on pointer hover ONLY, never on keyboard focus.
   const [hovered, setHovered] = useState(false);
@@ -74,8 +79,8 @@ export function Rail({ tablet = false }: RailProps) {
       id: 'flashcards',
       labelKey: 'navFlashcards',
       icon: <BrulionIcon name="layers" size={19} strokeWidth={1.85} />,
-      badgeKind: flashcardsDueCount > 0 ? 'danger' : undefined,
-      badgeCount: flashcardsDueCount,
+      badgeKind: flashcardsEnabled && flashcardsDueCount > 0 ? 'danger' : undefined,
+      badgeCount: flashcardsEnabled ? flashcardsDueCount : 0,
     },
     { id: 'gym', labelKey: 'navGym', icon: <BrulionIcon name="dumbbell" size={19} strokeWidth={1.85} /> },
     { id: 'canvas', labelKey: 'navCanvas', icon: <BrulionIcon name="layout-grid" size={19} strokeWidth={1.85} /> },
