@@ -1814,20 +1814,35 @@ pub fn semantic_search_blocking(
         })
         .collect();
 
-    let query_vec = match remote_query_vector {
-        Some(v) if v.len() == index.dimension() => v,
-        _ => embed_local_text(trimmed, &meta.idf),
+    let query_vec: Option<Vec<f32>> = match remote_query_vector {
+        Some(v) if v.len() == index.dimension() => Some(v),
+        Some(_) => None,
+        None if (meta.model_id.is_empty() || meta.model_id == LOCAL_EMBEDDING_MODEL_ID)
+            && index.dimension() == LOCAL_EMBEDDING_DIM =>
+        {
+            Some(embed_local_text(trimmed, &meta.idf))
+        }
+        None => None,
     };
 
     let semantic_limit = max_hits.saturating_mul(3).max(40);
     let use_calibrated = !index.calibration().is_empty() && index.calibration().applies_to(trimmed);
-    let raw_sem_hits = index.search(&query_vec, semantic_limit, use_calibrated);
+    let raw_sem_hits = match query_vec.as_deref() {
+        Some(qv) => index.search(qv, semantic_limit, use_calibrated),
+        None => Vec::new(),
+    };
     let sem_score_map: HashMap<String, f64> = raw_sem_hits
         .into_iter()
         .map(|h| (h.id, f64::from(h.score)))
         .collect();
 
-    let fused = hybrid_search(&lexical_scored, &index, &query_vec, false, semantic_limit);
+    let fused = hybrid_search(
+        &lexical_scored,
+        &index,
+        query_vec.as_deref().unwrap_or(&[]),
+        use_calibrated,
+        semantic_limit,
+    );
     let mut hits: Vec<SemanticHitDto> = Vec::with_capacity(max_hits);
 
     for hit in fused {
@@ -2225,7 +2240,7 @@ pub async fn semantic_model_delete<R: Runtime>(
         wanted
     };
     let runtime = app.state::<LocalLlamaRuntime>();
-    runtime.downloads.pause(ModelKind::Semantic, id);
+    runtime.downloads.cancel_and_remove(ModelKind::Semantic, id);
     if let Some(m) = semantic_model(id) {
         delete_curated_model_files(&dir, m, semantic_models())?;
     }
@@ -2611,5 +2626,35 @@ mod tests {
                 .expect("search marathon");
         assert!(!run_q.hits.is_empty());
         assert_eq!(run_q.hits[0].page_id, "pages/Maraton.md");
+    }
+
+    #[test]
+    fn semantic_search_skips_mismatched_local_vector_for_external_index() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().to_string_lossy().into_owned();
+        fs::create_dir_all(dir.path().join("pages")).expect("create pages");
+        fs::write(
+            dir.path().join("pages").join("Rust.md"),
+            "# Rust Async\n\nTokio tasks and structured concurrency.\n",
+        )
+        .expect("write note");
+
+        // Index with a non-256-dim external embedding model (e.g. 8-dim mock OpenAI vector).
+        let ext_vec = vec![0.5f32, 0.5, 0.5, 0.5, 0.0, 0.0, 0.0, 0.0];
+        let reindexed = semantic_reindex_blocking(
+            &root,
+            Some(("openai:text-embedding-3-small".to_owned(), vec![ext_vec])),
+        )
+        .expect("external reindex");
+        assert!(reindexed.ok);
+
+        // Querying with remote_query_vector = None must NOT pass a 256-dim TF-IDF vector;
+        // it cleanly skips semantic scoring and returns lexical matches with semantic_score == 0.
+        let res = semantic_search_blocking(&root, "Tokio concurrency", Some(5), None)
+            .expect("lexical fallback search");
+        assert_eq!(res.hits.len(), 1);
+        assert_eq!(res.hits[0].page_id, "pages/Rust.md");
+        assert_eq!(res.hits[0].semantic_score, 0.0);
+        assert!(res.hits[0].lexical_score > 0.0);
     }
 }

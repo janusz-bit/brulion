@@ -529,7 +529,22 @@ fn composer_unique_random_mentions_attachments_templates_format_tabs_and_backup_
     assert_eq!(att.size_bytes, 5);
     assert!(att.embed_markdown.contains("nagranie.webm"));
 
-    // Tab pinning
+    // Tab pinning & refusing to close pinned tabs
+    let second_tabs: TabsState = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "tabs.open",
+                json!({
+                    "target": { "destination": "page", "pageId": "Architektura.md" },
+                    "title": "Architektura"
+                }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    let second_tab_id = second_tabs.active_tab_id.clone();
+    assert_eq!(second_tabs.tabs.len(), 2);
+
     let tabs: TabsState = serde_json::from_value(
         shell
             .handle_rpc(
@@ -540,6 +555,40 @@ fn composer_unique_random_mentions_attachments_templates_format_tabs_and_backup_
     )
     .unwrap();
     assert_eq!(tabs.tabs[0].pinned, Some(true));
+
+    // Closing a pinned tab returns the tab list unchanged.
+    let after_close_pinned: TabsState = serde_json::from_value(
+        shell
+            .handle_rpc("tabs.close", json!({ "tabId": "tab-journal" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(after_close_pinned.tabs.len(), 2);
+    assert!(
+        after_close_pinned
+            .tabs
+            .iter()
+            .any(|t| t.id == "tab-journal" && t.pinned == Some(true))
+    );
+
+    // Unpinning allows closing the tab normally.
+    let _unpinned: TabsState = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "tabs.pin",
+                json!({ "tabId": "tab-journal", "pinned": false }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    let after_close_unpinned: TabsState = serde_json::from_value(
+        shell
+            .handle_rpc("tabs.close", json!({ "tabId": "tab-journal" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(after_close_unpinned.tabs.len(), 1);
+    assert_eq!(after_close_unpinned.tabs[0].id, second_tab_id);
 
     // Create backup + dry-run verify + restore
     let created_bk: BackupsCreateResult =

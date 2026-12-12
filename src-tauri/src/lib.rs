@@ -367,6 +367,10 @@ pub fn run() {
             scan_pdf::pdf_add_visual_annotation,
         ])
         .setup(|app| {
+            #[cfg(target_os = "android")]
+            if let Ok(data_dir) = app.path().app_data_dir() {
+                keychain::set_android_data_dir(data_dir);
+            }
             let state_path = app
                 .path()
                 .app_config_dir()
@@ -646,6 +650,7 @@ mod config_tests {
         let all = permissions(&json(include_str!("../capabilities/default.json")));
         for p in [
             "core:default",
+            "core:window:allow-start-dragging",
             "deep-link:default",
             "notification:default",
             "dialog:default",
@@ -959,6 +964,16 @@ mod config_tests {
             }
             for src in ["asset:", "http://asset.localhost", "data:", "blob:"] {
                 assert!(has("img-src", src), "{key} img-src {src}");
+            }
+            for src in [
+                "'self'",
+                "blob:",
+                "asset:",
+                "http://asset.localhost",
+                "https:",
+                "http:",
+            ] {
+                assert!(has("frame-src", src), "{key} frame-src {src}");
             }
             assert!(has("media-src", "asset:") && has("media-src", "http://asset.localhost"));
             assert!(

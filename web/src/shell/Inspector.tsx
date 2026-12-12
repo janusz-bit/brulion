@@ -2,7 +2,13 @@ import { AlarmClock, Bell, Link2, Plus } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Badge, Button, EmptyState, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { GraphDataResult, OutlineHeading, PageBacklinksResult, UiLanguage } from '@/rpc';
+import type {
+  GraphDataResult,
+  OutlineHeading,
+  PageBacklinksResult,
+  TaskItem,
+  UiLanguage,
+} from '@/rpc';
 import { useAppStore, type InspectorTab } from '@/store/appStore';
 import { CommentsPanel } from './CommentsPanel';
 import { slugifyHeading } from './OfmBlocks';
@@ -19,6 +25,19 @@ function formatLocalIsoDate(date: Date): string {
   const m = String(date.getMonth() + 1).padStart(2, '0');
   const d = String(date.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+function addIsoDays(iso: string, days: number): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!match) return iso;
+  const dt = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + days));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+}
+
+function extractTaskIsoDate(item: TaskItem): string | null {
+  const candidate = item.dueDate ?? item.scheduledDate ?? '';
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(candidate.trim());
+  return match ? match[1]! : null;
 }
 
 export function buildInspectorWeekDays(
@@ -77,6 +96,7 @@ function scrollToHeading(headingId: string, headingText: string) {
 
 const EMPTY_OUTLINE: OutlineHeading[] = [];
 const EMPTY_BACKLINKS: PageBacklinksResult = { linked: [], unlinked: [] };
+const EMPTY_GRAPH: GraphDataResult = { nodes: [], edges: [] };
 
 export function Inspector() {
   const { t, language } = useI18n();
@@ -129,14 +149,36 @@ export function Inspector() {
         if (!cancelled) setLocalGraph(res);
       })
       .catch(() => {
-        if (!cancelled) setLocalGraph(null);
+        if (!cancelled) setLocalGraph(EMPTY_GRAPH);
       });
     return () => {
       cancelled = true;
     };
   }, [inspectorTab, client, activePage?.id, localDepth, localIncoming, localOutgoing]);
 
-  const effectiveLocalGraph = localGraph && localGraph.nodes.length > 0 ? localGraph : graph;
+  const effectiveLocalGraph = activePage ? (localGraph ?? EMPTY_GRAPH) : graph;
+  const localGraphViewBox = useMemo(() => {
+    const nodes = effectiveLocalGraph.nodes;
+    if (nodes.length === 0) return '0 0 440 320';
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const n of nodes) {
+      if (n.x < minX) minX = n.x;
+      if (n.x > maxX) maxX = n.x;
+      if (n.y < minY) minY = n.y;
+      if (n.y > maxY) maxY = n.y;
+    }
+    const padX = 88;
+    const padTop = 36;
+    const padBottom = 48;
+    const x = Math.floor(minX - padX);
+    const y = Math.floor(minY - padTop);
+    const width = Math.max(260, Math.ceil(maxX - minX + padX * 2));
+    const height = Math.max(180, Math.ceil(maxY - minY + padTop + padBottom));
+    return `${x} ${y} ${width} ${height}`;
+  }, [effectiveLocalGraph.nodes]);
   const footnotes = richBlocks?.footnotes ?? [];
   const outgoing = backlinks.outgoing ?? [];
   const outgoingUnlinked = backlinks.outgoingUnlinked ?? [];
@@ -162,6 +204,7 @@ export function Inspector() {
   };
 
   const todayIso = todaySummary?.date ?? calendarToday ?? formatLocalIsoDate(new Date());
+  const tomorrowIso = useMemo(() => addIsoDays(todayIso, 1), [todayIso]);
   const weekDays = useMemo(() => buildInspectorWeekDays(todayIso, language), [todayIso, language]);
 
   const tabs: Array<{ value: InspectorTab; label: string }> = [
@@ -172,9 +215,45 @@ export function Inspector() {
     { value: 'graph', label: t('inspectorGraph') },
   ];
 
-  const overdueItems = taskSections.find((s) => s.key === 'overdue')?.items ?? [];
-  const todayItems = taskSections.find((s) => s.key === 'today')?.items ?? [];
-  const tomorrowItems = taskSections.find((s) => s.key === 'tomorrow')?.items ?? [];
+  const { overdueItems, todayItems, tomorrowItems } = useMemo(() => {
+    const overdueMap = new Map<string, TaskItem>();
+    const todayMap = new Map<string, TaskItem>();
+    const tomorrowMap = new Map<string, TaskItem>();
+
+    for (const section of taskSections) {
+      for (const item of section.items) {
+        const isoDate = extractTaskIsoDate(item);
+        const isOverdue =
+          !item.done &&
+          (section.key === 'overdue' ||
+            Boolean(item.overdue) ||
+            (isoDate !== null && isoDate < todayIso));
+        if (isOverdue) {
+          overdueMap.set(item.id, item);
+          continue;
+        }
+        if (isoDate !== null) {
+          if (isoDate === todayIso) {
+            todayMap.set(item.id, item);
+          } else if (isoDate === tomorrowIso) {
+            tomorrowMap.set(item.id, item);
+          }
+          continue;
+        }
+        if (section.key === 'today') {
+          todayMap.set(item.id, item);
+        } else if (section.key === 'tomorrow') {
+          tomorrowMap.set(item.id, item);
+        }
+      }
+    }
+
+    return {
+      overdueItems: Array.from(overdueMap.values()),
+      todayItems: Array.from(todayMap.values()),
+      tomorrowItems: Array.from(tomorrowMap.values()),
+    };
+  }, [taskSections, todayIso, tomorrowIso]);
 
   return (
     <aside className="shell-inspector" aria-label="Inspector" data-testid="inspector">
@@ -403,7 +482,7 @@ export function Inspector() {
           </div>
 
           {overdueItems.length > 0 ? (
-            <div className="inspector-section">
+            <div className="inspector-section" data-testid="inspector-day-overdue">
               <div
                 className="inspector-section__head"
                 style={{ color: 'var(--brulion-danger-text)' }}
@@ -427,7 +506,7 @@ export function Inspector() {
             </div>
           ) : null}
 
-          <div className="inspector-section">
+          <div className="inspector-section" data-testid="inspector-day-today">
             <div className="inspector-section__head">
               <span>{t('tasksSectionToday')}</span>
               <Badge>{todayItems.length}</Badge>
@@ -450,7 +529,7 @@ export function Inspector() {
           </div>
 
           {tomorrowItems.length > 0 ? (
-            <div className="inspector-section">
+            <div className="inspector-section" data-testid="inspector-day-tomorrow">
               <div className="inspector-section__head">
                 <span>{t('tasksSectionTomorrow')}</span>
                 <Badge>{tomorrowItems.length}</Badge>
@@ -551,7 +630,12 @@ export function Inspector() {
           {effectiveLocalGraph.nodes.length === 0 ? (
             <EmptyState message={t('localGraphEmpty')} />
           ) : (
-            <svg viewBox="0 0 440 320" style={{ width: '100%', height: 220 }}>
+            <svg
+              viewBox={localGraphViewBox}
+              preserveAspectRatio="xMidYMid meet"
+              data-testid="inspector-local-graph-svg"
+              style={{ width: '100%', height: 220 }}
+            >
               {effectiveLocalGraph.edges.map((edge) => {
                 const a = effectiveLocalGraph.nodes.find((n) => n.id === edge.source);
                 const b = effectiveLocalGraph.nodes.find((n) => n.id === edge.target);
@@ -586,8 +670,8 @@ export function Inspector() {
                       strokeWidth={2}
                     />
                     <text
-                      x={Math.min(350, Math.max(70, node.x))}
-                      y={Math.min(305, node.y + 18)}
+                      x={node.x}
+                      y={node.y + 18}
                       textAnchor="middle"
                       fill="var(--brulion-fg-muted)"
                       fontSize="11"

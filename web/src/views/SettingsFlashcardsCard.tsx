@@ -12,6 +12,14 @@ import {
   type SaveStatusState,
 } from './SettingsM7Primitives';
 
+function localTodayIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export function SettingsFlashcardsCard({
   highlighted = false,
 }: {
@@ -19,6 +27,7 @@ export function SettingsFlashcardsCard({
 }) {
   const { t } = useI18n();
   const client = useAppStore((s) => s.client);
+  const vaultPath = useAppStore((s) => s.vaultPath);
 
   const [cfg, setCfg] = useState<FlashcardsSettingsDto | null>(null);
   const [saveStatus, setSaveStatus] = useState<SaveStatusState>('idle');
@@ -28,6 +37,12 @@ export function SettingsFlashcardsCard({
   const [fitError, setFitError] = useState<string | null>(null);
   const [loggedReviews, setLoggedReviews] = useState<number>(0);
   const [minReviews, setMinReviews] = useState<number>(64);
+  const [newPerDayDraft, setNewPerDayDraft] = useState('20');
+  const [desiredRetentionDraft, setDesiredRetentionDraft] = useState('90');
+  const [baseEaseDraft, setBaseEaseDraft] = useState('250');
+  const [easyBonusDraft, setEasyBonusDraft] = useState('1.3');
+  const [lapsesPctDraft, setLapsesPctDraft] = useState('50');
+  const [maxNoteIntervalDraft, setMaxNoteIntervalDraft] = useState('36525');
   const lastPatchRef = useRef<FlashcardsSaveSettingsParams | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -44,11 +59,30 @@ export function SettingsFlashcardsCard({
         setLoggedReviews(stats.loggedReviews);
         setMinReviews(stats.minReviewsForFit);
       }
+      setFitResult(null);
+      setFitError(null);
     });
     return () => {
       active = false;
     };
-  }, [client]);
+  }, [client, vaultPath]);
+
+  useEffect(() => {
+    if (!cfg) return;
+    setNewPerDayDraft(String(cfg.newPerDay ?? 20));
+    setDesiredRetentionDraft(String(cfg.desiredRetention ?? 90));
+    setBaseEaseDraft(String(cfg.baseEase ?? 250));
+    setEasyBonusDraft((cfg.easyBonus ?? 1.3).toFixed(1));
+    setLapsesPctDraft(String(Math.round((cfg.lapsesIntervalChange ?? 0.5) * 100)));
+    setMaxNoteIntervalDraft(String(cfg.maxNoteInterval ?? 36525));
+  }, [
+    cfg?.newPerDay,
+    cfg?.desiredRetention,
+    cfg?.baseEase,
+    cfg?.easyBonus,
+    cfg?.lapsesIntervalChange,
+    cfg?.maxNoteInterval,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -90,6 +124,90 @@ export function SettingsFlashcardsCard({
   const noteTagsToIgnore = cfg.noteTagsToIgnore ?? [];
   const foldersToIgnore = cfg.foldersToIgnore ?? [];
   const clozePatterns = cfg.clozePatterns ?? [];
+
+  const commitNewPerDay = () => {
+    const raw = newPerDayDraft.trim();
+    const parsed = raw ? Number(raw) : Number.NaN;
+    if (!Number.isFinite(parsed)) {
+      setNewPerDayDraft(String(newPerDay));
+      return;
+    }
+    const clamped = Math.min(999, Math.max(0, Math.round(parsed)));
+    setNewPerDayDraft(String(clamped));
+    if (clamped !== newPerDay) {
+      void savePatch({ newPerDay: clamped });
+    }
+  };
+
+  const commitDesiredRetention = () => {
+    const raw = desiredRetentionDraft.trim();
+    const parsed = raw ? Number(raw) : Number.NaN;
+    if (!Number.isFinite(parsed)) {
+      setDesiredRetentionDraft(String(desiredRetention));
+      return;
+    }
+    const clamped = Math.min(97, Math.max(70, Math.round(parsed)));
+    setDesiredRetentionDraft(String(clamped));
+    if (clamped !== desiredRetention) {
+      void savePatch({ desiredRetention: clamped });
+    }
+  };
+
+  const commitBaseEase = () => {
+    const raw = baseEaseDraft.trim();
+    const parsed = raw ? Number(raw) : Number.NaN;
+    if (!Number.isFinite(parsed)) {
+      setBaseEaseDraft(String(baseEase));
+      return;
+    }
+    const clamped = Math.min(1000, Math.max(130, Math.round(parsed)));
+    setBaseEaseDraft(String(clamped));
+    if (clamped !== baseEase) {
+      void savePatch({ baseEase: clamped });
+    }
+  };
+
+  const commitEasyBonus = () => {
+    const raw = easyBonusDraft.trim();
+    const parsed = raw ? Number(raw) : Number.NaN;
+    if (!Number.isFinite(parsed)) {
+      setEasyBonusDraft(easyBonus.toFixed(1));
+      return;
+    }
+    const clamped = Math.min(5.0, Math.max(1.0, Math.round(parsed * 10) / 10));
+    setEasyBonusDraft(clamped.toFixed(1));
+    if (clamped !== easyBonus) {
+      void savePatch({ easyBonus: clamped });
+    }
+  };
+
+  const commitLapsesPct = () => {
+    const raw = lapsesPctDraft.trim();
+    const parsed = raw ? Number(raw) : Number.NaN;
+    if (!Number.isFinite(parsed)) {
+      setLapsesPctDraft(String(lapsesPct));
+      return;
+    }
+    const clampedPct = Math.min(100, Math.max(10, Math.round(parsed)));
+    setLapsesPctDraft(String(clampedPct));
+    if (clampedPct !== lapsesPct) {
+      void savePatch({ lapsesIntervalChange: clampedPct / 100 });
+    }
+  };
+
+  const commitMaxNoteInterval = () => {
+    const raw = maxNoteIntervalDraft.trim();
+    const parsed = raw ? Number(raw) : Number.NaN;
+    if (!Number.isFinite(parsed)) {
+      setMaxNoteIntervalDraft(String(maxNoteInterval));
+      return;
+    }
+    const clamped = Math.min(36525, Math.max(1, Math.round(parsed)));
+    setMaxNoteIntervalDraft(String(clamped));
+    if (clamped !== maxNoteInterval) {
+      void savePatch({ maxNoteInterval: clamped });
+    }
+  };
 
   const commitSeparators = (nextValues: {
     singleLineSeparator: string;
@@ -137,7 +255,7 @@ export function SettingsFlashcardsCard({
       ? t('fcSetFitFailed', { error: fitError })
       : fitResult?.fitted
         ? t('fcSetFitDone', {
-            date: new Date().toISOString().slice(0, 10),
+            date: localTodayIso(),
             count: fitResult.reviews,
           })
         : cfg.usingCustomWeights
@@ -196,10 +314,14 @@ export function SettingsFlashcardsCard({
                   max={999}
                   aria-label={t('fcSetNewPerDay')}
                   data-testid="settings-flashcards-newPerDay"
-                  value={newPerDay}
-                  onChange={(e) => {
-                    const n = Number(e.target.value);
-                    if (Number.isFinite(n)) void savePatch({ newPerDay: Math.min(999, Math.max(0, Math.round(n))) });
+                  value={newPerDayDraft}
+                  onChange={(e) => setNewPerDayDraft(e.target.value)}
+                  onBlur={commitNewPerDay}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitNewPerDay();
+                    }
                   }}
                 />
                 <Button
@@ -240,10 +362,14 @@ export function SettingsFlashcardsCard({
                   max={97}
                   aria-label={t('fcSetRetention')}
                   data-testid="settings-flashcards-desiredRetention"
-                  value={desiredRetention}
-                  onChange={(e) => {
-                    const n = Number(e.target.value);
-                    if (Number.isFinite(n)) void savePatch({ desiredRetention: Math.min(97, Math.max(70, Math.round(n))) });
+                  value={desiredRetentionDraft}
+                  onChange={(e) => setDesiredRetentionDraft(e.target.value)}
+                  onBlur={commitDesiredRetention}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitDesiredRetention();
+                    }
                   }}
                 />
                 <span className="settings-stepper__unit">%</span>
@@ -280,13 +406,6 @@ export function SettingsFlashcardsCard({
             checked={cfg.foldersAsDecks}
             testId="settings-flashcards-foldersAsDecks"
             onChange={(next) => void savePatch({ foldersAsDecks: next })}
-          />
-          <div className="sheet-divider" />
-          <SettingsSwitchRow
-            title={t('fcSetClozesInputs')}
-            checked={cfg.typeAnswer}
-            testId="settings-flashcards-clozesAsInputs"
-            onChange={(next) => void savePatch({ typeAnswer: next })}
           />
         </div>
       </details>
@@ -498,10 +617,14 @@ export function SettingsFlashcardsCard({
                   max={1000}
                   aria-label={t('fcSetBaseEase')}
                   data-testid="settings-flashcards-baseEase"
-                  value={baseEase}
-                  onChange={(e) => {
-                    const n = Number(e.target.value);
-                    if (Number.isFinite(n)) void savePatch({ baseEase: Math.min(1000, Math.max(130, Math.round(n))) });
+                  value={baseEaseDraft}
+                  onChange={(e) => setBaseEaseDraft(e.target.value)}
+                  onBlur={commitBaseEase}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitBaseEase();
+                    }
                   }}
                 />
                 <Button
@@ -542,10 +665,14 @@ export function SettingsFlashcardsCard({
                   step={0.1}
                   aria-label={t('fcSetEasyBonus')}
                   data-testid="settings-flashcards-easyBonus"
-                  value={easyBonus.toFixed(1)}
-                  onChange={(e) => {
-                    const n = Number(e.target.value);
-                    if (Number.isFinite(n)) void savePatch({ easyBonus: Math.min(5.0, Math.max(1.0, n)) });
+                  value={easyBonusDraft}
+                  onChange={(e) => setEasyBonusDraft(e.target.value)}
+                  onBlur={commitEasyBonus}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitEasyBonus();
+                    }
                   }}
                 />
                 <span className="settings-stepper__unit">×</span>
@@ -591,13 +718,14 @@ export function SettingsFlashcardsCard({
                   max={100}
                   aria-label={t('fcSetLapses')}
                   data-testid="settings-flashcards-lapsesIntervalChange"
-                  value={lapsesPct}
-                  onChange={(e) => {
-                    const n = Number(e.target.value);
-                    if (Number.isFinite(n))
-                      void savePatch({
-                        lapsesIntervalChange: Math.min(1.0, Math.max(0.1, Math.round(n) / 100)),
-                      });
+                  value={lapsesPctDraft}
+                  onChange={(e) => setLapsesPctDraft(e.target.value)}
+                  onBlur={commitLapsesPct}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitLapsesPct();
+                    }
                   }}
                 />
                 <span className="settings-stepper__unit">%</span>
@@ -629,13 +757,14 @@ export function SettingsFlashcardsCard({
                   max={36525}
                   aria-label={t('fcSetMaxInterval')}
                   data-testid="settings-flashcards-maxNoteInterval"
-                  value={maxNoteInterval}
-                  onChange={(e) => {
-                    const n = Number(e.target.value);
-                    if (Number.isFinite(n))
-                      void savePatch({
-                        maxNoteInterval: Math.min(36525, Math.max(1, Math.round(n))),
-                      });
+                  value={maxNoteIntervalDraft}
+                  onChange={(e) => setMaxNoteIntervalDraft(e.target.value)}
+                  onBlur={commitMaxNoteInterval}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitMaxNoteInterval();
+                    }
                   }}
                 />
                 <span className="settings-stepper__unit">{t('fcSetUnitDays')}</span>

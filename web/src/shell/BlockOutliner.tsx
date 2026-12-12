@@ -302,12 +302,16 @@ export function BlockOutliner({
   const ignoreSpellWord = useAppStore((s) => s.ignoreSpellWord);
   const openWritingDialog = useAppStore((s) => s.openWritingDialog);
   const userMacros = useAppStore((s) => s.userMacros);
+  const pendingJumpLine = useAppStore((s) => s.pendingJumpLine);
+  const clearPendingJumpLine = useAppStore((s) => s.clearPendingJumpLine);
 
   const [zoomBlockId, setZoomBlockId] = useState<string | null>(null);
   const [focusedBlockId, setFocusedBlockId] = useState<string | null>(null);
   const [pendingCaret, setPendingCaret] = useState<{ blockId: string; offset: number } | null>(
     null,
   );
+  const [draftSyncVersion, setDraftSyncVersion] = useState(0);
+  const [blockSyncVersions, setBlockSyncVersions] = useState<Record<string, number>>({});
 
   // Ephemeral trailing Logseq-style dynamic block composer
   const [appendActive, setAppendActive] = useState(false);
@@ -358,6 +362,14 @@ export function BlockOutliner({
   const bulkBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const skipAppendBlurCommitRef = useRef(false);
   const ephemeralEmptyBlockIdRef = useRef<string | null>(null);
+  const liveDraftsRef = useRef<Map<string, string>>(new Map());
+  const handleLiveDraftChange = useCallback((blockId: string, text: string | null) => {
+    if (text === null) {
+      liveDraftsRef.current.delete(blockId);
+    } else {
+      liveDraftsRef.current.set(blockId, text);
+    }
+  }, []);
   const pointerBandAnchorRef = useRef<number | null>(null);
   const pointerBandPointerIdRef = useRef<number | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
@@ -673,7 +685,18 @@ export function BlockOutliner({
         ...(base !== undefined ? { baseText: base } : {}),
       });
       const keptAs = res?.draftKeptAs;
-      if (!keptAs) return true;
+      if (!keptAs) {
+        const savedText = res?.blocks.find((b) => b.id === blockId)?.text ?? currentText;
+        draftBasesRef.current.set(blockId, savedText);
+        lastFlushedRef.current.set(blockId, savedText);
+        if (savedText !== currentText) {
+          setBlockSyncVersions((prev) => ({
+            ...prev,
+            [blockId]: (prev[blockId] ?? 0) + 1,
+          }));
+        }
+        return true;
+      }
       sayDraftKeptBeside();
       if (!leaving) {
         setFocusedBlockId(keptAs);
@@ -801,12 +824,12 @@ export function BlockOutliner({
         : null;
   });
   useEffect(() => {
-    return () => {
+    const flushPendingAppend = (event?: Event) => {
       const pending = appendPendingRef.current;
       appendPendingRef.current = null;
       if (!pending) return;
       const { text, indent, isTask, afterBlockId } = pending;
-      void runStoreEditorCommand(
+      const promise = runStoreEditorCommand(
         pageId,
         afterBlockId
           ? { type: 'insertBlockAfter', afterBlockId, text, indent, isTask }
@@ -814,8 +837,106 @@ export function BlockOutliner({
       ).catch(() => {
         // The page is gone: nothing to add the block to.
       });
+      if (event) {
+        const detail = (event as CustomEvent<{ promises?: Promise<unknown>[] }>).detail;
+        detail?.promises?.push(promise);
+      }
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('brulion:flush-active-edit', flushPendingAppend);
+    }
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('brulion:flush-active-edit', flushPendingAppend);
+      }
+      flushPendingAppend();
     };
   }, [pageId, runStoreEditorCommand]);
+
+  // Jump-to-line handoff (search matches, Android reminder activation, backlinks)
+  useEffect(() => {
+    if (!pendingJumpLine || pendingJumpLine.pageId !== pageId || blocks.length === 0) {
+      return;
+    }
+    const targetLine = pendingJumpLine.line;
+    let targetIdx = -1;
+    let hasLineNumbers = false;
+    for (let i = 0; i < blocks.length; i += 1) {
+      const blkLine = blocks[i]!.line;
+      if (typeof blkLine === 'number' && Number.isFinite(blkLine)) {
+        hasLineNumbers = true;
+        if (blkLine === targetLine) {
+          targetIdx = i;
+          break;
+        }
+        if (blkLine < targetLine) {
+          targetIdx = i;
+        }
+      }
+    }
+    if (targetIdx < 0) {
+      targetIdx = hasLineNumbers
+        ? 0
+        : Math.max(0, Math.min(blocks.length - 1, targetLine));
+    }
+    const targetBlock = blocks[targetIdx];
+    if (!targetBlock) {
+      clearPendingJumpLine();
+      return;
+    }
+
+    // Collect any collapsed ancestors that hide targetBlock
+    const collapsedAncestors: string[] = [];
+    let minIndent = targetBlock.indent;
+    for (let i = targetIdx - 1; i >= 0 && minIndent > 0; i -= 1) {
+      const candidate = blocks[i]!;
+      if (candidate.indent < minIndent) {
+        minIndent = candidate.indent;
+        if (candidate.collapsed) {
+          collapsedAncestors.push(candidate.id);
+        }
+      }
+    }
+
+    clearPendingJumpLine();
+    if (zoomBlockId && !visibleEntries.some((e) => e.block.id === targetBlock.id)) {
+      setZoomBlockId(null);
+    }
+
+    void (async () => {
+      for (const ancId of collapsedAncestors.reverse()) {
+        await runEditorCommand(pageId, { type: 'toggleBlockFold', blockId: ancId });
+      }
+      const visIdx = visibleEntries.findIndex((e) => e.block.id === targetBlock.id);
+      if (visIdx >= 0) {
+        setSelectionRange({ anchor: visIdx, focus: visIdx });
+      }
+      setJustMovedIds(new Set([targetBlock.id]));
+      window.setTimeout(() => {
+        setJustMovedIds((prev) => {
+          if (!prev.has(targetBlock.id)) return prev;
+          const next = new Set(prev);
+          next.delete(targetBlock.id);
+          return next;
+        });
+      }, 1500);
+      requestAnimationFrame(() => {
+        const root = blockListRef.current ?? document;
+        const rowEl = root.querySelector<HTMLElement>(
+          `[data-block-id="${targetBlock.id.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"]`,
+        );
+        rowEl?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+      });
+    })();
+  }, [
+    pendingJumpLine,
+    pageId,
+    blocks,
+    visibleEntries,
+    zoomBlockId,
+    clearPendingJumpLine,
+    runEditorCommand,
+  ]);
 
   const activateAppendRow = useCallback(
     (initialIndent?: number) => {
@@ -992,13 +1113,31 @@ export function BlockOutliner({
     async (blockId: string, currentText: string) => {
       if (!(await flushTextIfDirty(blockId, currentText))) return;
       await runEditorCommand(pageId, { type: 'undo' });
+      setDraftSyncVersion((v) => v + 1);
     },
     [flushTextIfDirty, pageId, runEditorCommand],
   );
 
   const handleRedo = useCallback(async () => {
     await runEditorCommand(pageId, { type: 'redo' });
+    setDraftSyncVersion((v) => v + 1);
   }, [pageId, runEditorCommand]);
+
+  const handleOutlinerUndo = useCallback(async () => {
+    await runEditorCommand(pageId, { type: 'undo' });
+    setDraftSyncVersion((v) => v + 1);
+  }, [pageId, runEditorCommand]);
+
+  const handleEscapeBlock = useCallback(
+    (blockId: string) => {
+      const visIdx = visibleEntries.findIndex((e) => e.block.id === blockId);
+      if (visIdx >= 0) {
+        setSelectionRange({ anchor: visIdx, focus: visIdx });
+        requestAnimationFrame(() => blockListRef.current?.focus());
+      }
+    },
+    [visibleEntries],
+  );
 
   const handleNavigateVertical = useCallback(
     async (blockId: string, direction: 'up' | 'down', currentText: string) => {
@@ -1092,12 +1231,21 @@ export function BlockOutliner({
           tone: 'neutral',
           actionLabel: t('bulkUndo'),
           onAction: () => {
-            void runEditorCommand(pageId, { type: 'undo' });
+            void handleOutlinerUndo();
           },
         });
       }
     },
-    [getSelectedRangeBlockIds, copySelectedMarkdown, runEditorCommand, pageId, clearSelection, pushToast, t],
+    [
+      getSelectedRangeBlockIds,
+      copySelectedMarkdown,
+      runEditorCommand,
+      pageId,
+      clearSelection,
+      pushToast,
+      t,
+      handleOutlinerUndo,
+    ],
   );
 
   const indentSelectedBlocks = useCallback(async () => {
@@ -1170,10 +1318,62 @@ export function BlockOutliner({
     requestAnimationFrame(() => blockListRef.current?.focus());
   }, [visibleEntries.length]);
 
+  // Handle Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y when a block is selected or no input is focused on the page
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      const mod = event.ctrlKey || event.metaKey;
+      if (!mod || event.altKey) return;
+      const key = event.key.toLowerCase();
+      const isUndo = key === 'z' && !event.shiftKey;
+      const isRedo = (key === 'z' && event.shiftKey) || (key === 'y' && !event.shiftKey);
+      if (!isUndo && !isRedo) return;
+
+      const active = document.activeElement as HTMLElement | null;
+      if (
+        active &&
+        (active.tagName === 'INPUT' ||
+          active.tagName === 'TEXTAREA' ||
+          active.tagName === 'SELECT' ||
+          active.isContentEditable)
+      ) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) {
+        return;
+      }
+      event.preventDefault();
+      if (isUndo) {
+        void handleOutlinerUndo();
+      } else {
+        void handleRedo();
+      }
+    };
+    window.addEventListener('keydown', onWindowKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onWindowKeyDown);
+    };
+  }, [handleOutlinerUndo, handleRedo]);
+
   const handleListKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!selectionRange || visibleEntries.length === 0) return;
     const mod = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
+
+    if (mod && !event.altKey && key === 'z' && !event.shiftKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      void handleOutlinerUndo();
+      return;
+    }
+
+    if (mod && !event.altKey && ((key === 'z' && event.shiftKey) || key === 'y')) {
+      event.preventDefault();
+      event.stopPropagation();
+      void handleRedo();
+      return;
+    }
 
     if (event.key === 'Escape') {
       event.preventDefault();
@@ -1807,11 +2007,13 @@ export function BlockOutliner({
       if (!spellPopoverState) return;
       const block = blocks.find((b) => b.id === spellPopoverState.blockId);
       if (!block) return;
+      const liveText = liveDraftsRef.current.get(block.id) ?? block.text;
       const { from, to } = spellPopoverState.mark;
-      const safeFrom = Math.max(0, Math.min(block.text.length, from));
-      const safeTo = Math.max(safeFrom, Math.min(block.text.length, to));
-      const nextText = `${block.text.slice(0, safeFrom)}${replacement}${block.text.slice(safeTo)}`;
+      const safeFrom = Math.max(0, Math.min(liveText.length, from));
+      const safeTo = Math.max(safeFrom, Math.min(liveText.length, to));
+      const nextText = `${liveText.slice(0, safeFrom)}${replacement}${liveText.slice(safeTo)}`;
       await runEditorCommand(pageId, { type: 'updateBlock', blockId: block.id, text: nextText });
+      setDraftSyncVersion((v) => v + 1);
       setLiveMessage(t('spellReplacedAnnounce', { word: replacement }));
       setFocusedBlockId(block.id);
       setPendingCaret({ blockId: block.id, offset: safeFrom + replacement.length });
@@ -1855,8 +2057,12 @@ export function BlockOutliner({
       event.preventDefault();
       event.stopPropagation();
 
+      const VIM_NL_SENTINEL = '\uE000';
+      const encodeBlockLine = (text: string) => text.replace(/\n/g, VIM_NL_SENTINEL);
+      const decodeBlockLine = (line: string) => line.replace(/\uE000/g, '\n');
+
       const joinedLines = visibleEntries.map((e, i) =>
-        i === visIdx ? draft.replace(/\n/g, ' ') : e.block.text.replace(/\n/g, ' '),
+        i === visIdx ? encodeBlockLine(draft) : encodeBlockLine(e.block.text),
       );
       const fullText = joinedLines.join('\n');
 
@@ -1872,6 +2078,8 @@ export function BlockOutliner({
       }).then(async (res) => {
         if (!res) return;
         const nextLines = res.text.split('\n');
+        let createdDestBlockId: string | null = null;
+
         // Persist edited block line if text mutated inside current block
         if (nextLines.length === joinedLines.length) {
           for (let i = 0; i < nextLines.length; i += 1) {
@@ -1881,11 +2089,84 @@ export function BlockOutliner({
                 await runEditorCommand(pageId, {
                   type: 'updateBlock',
                   blockId: targetBlk.id,
-                  text: nextLines[i]!,
+                  text: decodeBlockLine(nextLines[i]!),
                 });
               }
             }
           }
+          setDraftSyncVersion((v) => v + 1);
+        } else if (nextLines.length > joinedLines.length) {
+          // New lines inserted (e.g. `o`, `O`, `p`, `P`)
+          const insertedCount = nextLines.length - joinedLines.length;
+          let prefix = 0;
+          while (
+            prefix < joinedLines.length &&
+            nextLines[prefix] === joinedLines[prefix]
+          ) {
+            prefix += 1;
+          }
+          let suffix = 0;
+          while (
+            suffix < joinedLines.length - prefix &&
+            nextLines[nextLines.length - 1 - suffix] ===
+              joinedLines[joinedLines.length - 1 - suffix]
+          ) {
+            suffix += 1;
+          }
+          const insertAt = Math.min(prefix, joinedLines.length - suffix);
+          const newTexts = nextLines
+            .slice(insertAt, insertAt + insertedCount)
+            .map((line) => decodeBlockLine(line));
+          const baseIndent = visibleEntries[visIdx]?.block.indent ?? 0;
+
+          let afterId: string | null = insertAt > 0 ? (visibleEntries[insertAt - 1]?.block.id ?? null) : null;
+          let knownIds = new Set(blocks.map((b) => b.id));
+          const insertedIds: string[] = [];
+
+          for (let k = 0; k < newTexts.length; k += 1) {
+            const textToInsert = newTexts[k]!;
+            if (!afterId) {
+              const firstBlk = visibleEntries[0]?.block;
+              if (firstBlk) {
+                const splitRes = await runEditorCommand(pageId, {
+                  type: 'splitBlock',
+                  blockId: firstBlk.id,
+                  offset: 0,
+                });
+                if (textToInsert.length > 0) {
+                  await runEditorCommand(pageId, {
+                    type: 'updateBlock',
+                    blockId: firstBlk.id,
+                    text: textToInsert,
+                  });
+                }
+                if (splitRes?.blocks) {
+                  knownIds = new Set(splitRes.blocks.map((b) => b.id));
+                }
+                afterId = firstBlk.id;
+                insertedIds.push(firstBlk.id);
+              }
+            } else {
+              const insRes = await runEditorCommand(pageId, {
+                type: 'insertBlockAfter',
+                afterBlockId: afterId,
+                text: textToInsert,
+                indent: baseIndent,
+                isTask: false,
+              });
+              const created = insRes?.blocks.find((b) => !knownIds.has(b.id));
+              if (created) {
+                knownIds.add(created.id);
+                afterId = created.id;
+                insertedIds.push(created.id);
+              }
+            }
+          }
+
+          if (res.line >= insertAt && res.line < insertAt + insertedIds.length) {
+            createdDestBlockId = insertedIds[res.line - insertAt] ?? null;
+          }
+          setDraftSyncVersion((v) => v + 1);
         } else if (nextLines.length < joinedLines.length) {
           const deletedCount = joinedLines.length - nextLines.length;
           if (deletedCount === 1 && !vimVisualRange) {
@@ -1896,14 +2177,19 @@ export function BlockOutliner({
                 blockId: targetBlk.id,
                 text: '',
               });
+              setDraftSyncVersion((v) => v + 1);
               setFocusedBlockId(targetBlk.id);
               setPendingCaret({ blockId: targetBlk.id, offset: 0 });
               return;
             }
           } else {
-            // Multi-block deletion (e.g. `2dd` or Visual Line `V` + `d`)
-            const firstDel = Math.min(visIdx, visibleEntries.length - 1);
-            const lastDel = Math.min(visibleEntries.length - 1, firstDel + deletedCount - 1);
+            // Multi-block deletion (e.g. `2dd` or upward/downward Visual Line `V` + `d`)
+            const firstDel = vimVisualRange
+              ? Math.max(0, Math.min(vimVisualRange.start, vimVisualRange.end))
+              : Math.max(0, Math.min(res.line, visIdx, visibleEntries.length - 1));
+            const lastDel = vimVisualRange
+              ? Math.min(visibleEntries.length - 1, Math.max(vimVisualRange.start, vimVisualRange.end))
+              : Math.min(visibleEntries.length - 1, firstDel + deletedCount - 1);
             const firstBlk = visibleEntries[firstDel]?.block;
             const lastBlk = visibleEntries[lastDel]?.block;
             if (firstBlk && lastBlk) {
@@ -1912,12 +2198,13 @@ export function BlockOutliner({
                 firstBlockId: firstBlk.id,
                 lastBlockId: lastBlk.id,
               });
+              setDraftSyncVersion((v) => v + 1);
             }
           }
         }
 
-        const clampedLine = Math.max(0, Math.min(visibleEntries.length - 1, res.line));
-        const destBlock = visibleEntries[clampedLine]?.block;
+        const clampedLine = Math.max(0, Math.min(Math.max(0, nextLines.length - 1), res.line));
+        const destBlock = visibleEntries[Math.min(visibleEntries.length - 1, clampedLine)]?.block;
         onVimCursorChange?.({ line: clampedLine, column: res.column });
 
         if (
@@ -1937,9 +2224,10 @@ export function BlockOutliner({
           setVimVisualRange(null);
         }
 
-        if (destBlock) {
-          setFocusedBlockId(destBlock.id);
-          setPendingCaret({ blockId: destBlock.id, offset: res.column });
+        const destId = createdDestBlockId ?? destBlock?.id;
+        if (destId) {
+          setFocusedBlockId(destId);
+          setPendingCaret({ blockId: destId, offset: res.column });
         }
       });
 
@@ -1948,6 +2236,8 @@ export function BlockOutliner({
     [
       vimModeEnabled,
       vimMode,
+      vimVisualRange,
+      blocks,
       visibleEntries,
       feedVimKey,
       runEditorCommand,
@@ -2559,6 +2849,11 @@ export function BlockOutliner({
               inlineCalcs={inlineCalcs}
               onOpenPage={onOpenPage ?? ((id) => void openPage(id))}
               onOpenImage={onOpenImage}
+              draftSyncVersion={draftSyncVersion + (blockSyncVersions[block.id] ?? 0)}
+              canNavigateUp={visIdx > 0}
+              canMergePrevious={visIdx > 0 && zoomBlockId !== block.id}
+              onEscapeBlock={handleEscapeBlock}
+              onLiveDraftChange={handleLiveDraftChange}
               resolveAssetUrl={resolveAssetUrl}
               footnotes={footnotes}
               refLinks={refLinks}

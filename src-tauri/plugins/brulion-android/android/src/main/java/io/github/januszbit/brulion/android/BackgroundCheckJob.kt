@@ -14,6 +14,7 @@ class BackgroundCheckJob : JobService() {
   private val executor = Executors.newSingleThreadExecutor()
 
   override fun onStartJob(params: JobParameters): Boolean {
+    if (executor.isShutdown) return false
     val app = applicationContext
     executor.execute {
       try {
@@ -26,4 +27,9 @@ class BackgroundCheckJob : JobService() {
   }
 
   override fun onStopJob(params: JobParameters): Boolean = true
+
+  override fun onDestroy() {
+    executor.shutdownNow()
+    super.onDestroy()
+  }
 }

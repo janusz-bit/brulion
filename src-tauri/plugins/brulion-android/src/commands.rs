@@ -286,8 +286,17 @@ pub(crate) async fn pick_ringtone<R: Runtime>(
     app: AppHandle<R>,
     kind: String,
     current_uri: Option<String>,
+    reset: Option<bool>,
 ) -> Result<PickRingtoneResult, String> {
-    platform::pick_ringtone(&app, PickRingtoneArgs { kind, current_uri }).await
+    platform::pick_ringtone(
+        &app,
+        PickRingtoneArgs {
+            kind,
+            current_uri,
+            reset: reset.unwrap_or(false),
+        },
+    )
+    .await
 }
 
 #[command]

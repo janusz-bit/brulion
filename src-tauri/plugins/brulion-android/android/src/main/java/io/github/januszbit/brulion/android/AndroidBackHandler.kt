@@ -24,7 +24,49 @@ internal class AndroidBackHandler(
   private val activity: Activity,
   private val webView: WebView,
 ) {
-  private var attached = false
+  internal class State {
+    var attached: Boolean = false
+      private set
+    var desiredEnabled: Boolean = false
+      private set
+    var effectiveEnabled: Boolean = false
+      private set
+
+    fun attach(): Boolean {
+      attached = true
+      effectiveEnabled = desiredEnabled
+      return effectiveEnabled
+    }
+
+    fun setEnabled(enabled: Boolean): Boolean {
+      desiredEnabled = enabled
+      if (attached) {
+        effectiveEnabled = enabled
+      }
+      return effectiveEnabled
+    }
+
+    fun beginPassThrough(): Boolean {
+      effectiveEnabled = false
+      return effectiveEnabled
+    }
+
+    fun restore(): Boolean {
+      if (!attached) {
+        effectiveEnabled = false
+        return false
+      }
+      effectiveEnabled = desiredEnabled
+      return effectiveEnabled
+    }
+
+    fun detach() {
+      attached = false
+      effectiveEnabled = false
+    }
+  }
+
+  private val state = State()
   private var callback: OnBackPressedCallback? = null
 
   private val attachListener = object : View.OnAttachStateChangeListener {
@@ -36,10 +78,10 @@ internal class AndroidBackHandler(
   }
 
   fun attach() {
-    if (attached) return
+    if (state.attached) return
     val componentActivity = activity as? ComponentActivity ?: return
-    attached = true
-    val cb = object : OnBackPressedCallback(false) {
+    val initialEnabled = state.attach()
+    val cb = object : OnBackPressedCallback(initialEnabled) {
       override fun handleOnBackPressed() {
         dispatchToWebView(componentActivity, this)
       }
@@ -51,8 +93,9 @@ internal class AndroidBackHandler(
 
   fun setEnabled(enabled: Boolean) {
     val apply = Runnable {
-      if (!attached) return@Runnable
-      callback?.isEnabled = enabled
+      val effective = state.setEnabled(enabled)
+      if (!state.attached) return@Runnable
+      callback?.isEnabled = effective
     }
     if (Looper.myLooper() == Looper.getMainLooper()) {
       apply.run()
@@ -61,12 +104,32 @@ internal class AndroidBackHandler(
     }
   }
 
+  /**
+   * Restores the JS-requested callback state after returning from Android 12+ backgrounding
+   * caused by a fallthrough `onBackPressed()`.
+   */
+  fun onActivityResumed() {
+    restoreCallbackState()
+  }
+
   fun detach() {
-    if (!attached) return
-    attached = false
+    if (!state.attached) return
+    state.detach()
     webView.removeOnAttachStateChangeListener(attachListener)
     callback?.remove()
     callback = null
+  }
+
+  private fun restoreCallbackState() {
+    val apply = Runnable {
+      if (!state.attached) return@Runnable
+      callback?.isEnabled = state.restore()
+    }
+    if (Looper.myLooper() == Looper.getMainLooper()) {
+      apply.run()
+    } else {
+      activity.runOnUiThread(apply)
+    }
   }
 
   private fun dispatchToWebView(
@@ -89,8 +152,15 @@ internal class AndroidBackHandler(
     componentActivity: ComponentActivity,
     cb: OnBackPressedCallback,
   ) {
-    cb.isEnabled = false
+    cb.isEnabled = state.beginPassThrough()
     componentActivity.onBackPressedDispatcher.onBackPressed()
+    // Re-sync after the synchronous system back dispatch finishes (covers Android 12+ moveTaskToBack
+    // where the Activity stays alive instead of being destroyed).
+    webView.post {
+      if (state.attached && callback === cb) {
+        cb.isEnabled = state.restore()
+      }
+    }
   }
 
   companion object {

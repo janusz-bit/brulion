@@ -104,6 +104,17 @@ export function AcpTargetPicker({
             })),
           ]}
         />
+        {onPairNew ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            data-testid="acp-target-pair"
+            onClick={onPairNew}
+          >
+            {t('acpTargetPairNew')}
+          </Button>
+        ) : null}
       </div>
     );
   }
@@ -224,11 +235,18 @@ export function AcpSharePanel() {
 
   const refresh = useCallback(async () => {
     if (!supported) return;
-    const res = await acpShareStatus();
-    setStatus(res);
-    setPortInput(String(res.port || 8790));
-    setUseTailscale(res.useTailscale);
-    setTrustTailnet(res.trustTailnet);
+    try {
+      const res = await acpShareStatus();
+      setStatus(res);
+      setPortInput(String(res.port || 8790));
+      setUseTailscale(res.useTailscale);
+      setTrustTailnet(res.trustTailnet);
+    } catch (err) {
+      setStatus((prev) => ({
+        ...prev,
+        error: err instanceof Error ? err.message : String(err),
+      }));
+    }
   }, [supported]);
 
   useEffect(() => {
@@ -266,6 +284,11 @@ export function AcpSharePanel() {
           trustTailnet: useTailscale && trustTailnet,
         });
         setStatus(res);
+      } catch (err) {
+        setStatus((prev) => ({
+          ...prev,
+          error: err instanceof Error ? err.message : String(err),
+        }));
       } finally {
         setBusy(false);
       }
@@ -274,6 +297,11 @@ export function AcpSharePanel() {
       try {
         const res = await acpShareStop();
         setStatus(res);
+      } catch (err) {
+        setStatus((prev) => ({
+          ...prev,
+          error: err instanceof Error ? err.message : String(err),
+        }));
       } finally {
         setBusy(false);
       }
@@ -286,6 +314,11 @@ export function AcpSharePanel() {
       const res = await acpShareCreatePairingCode();
       setStatus(res);
       setNowMs(Date.now());
+    } catch (err) {
+      setStatus((prev) => ({
+        ...prev,
+        error: err instanceof Error ? err.message : String(err),
+      }));
     } finally {
       setBusy(false);
     }
@@ -293,7 +326,8 @@ export function AcpSharePanel() {
 
   const handleCopy = async (key: string, value: string) => {
     // The code and the link that carries it let a device in; the address does not.
-    await copyText(value, key === 'code' || key === 'uri');
+    const ok = await copyText(value, key === 'code' || key === 'uri');
+    if (!ok) return;
     setCopiedKey(key);
     window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 2000);
   };
@@ -303,14 +337,28 @@ export function AcpSharePanel() {
     const next = has
       ? currentScopes.filter((s) => s !== scope)
       : [...currentScopes, scope];
-    const res = await acpShareUpdateScopes(deviceId, next);
-    setStatus(res);
+    try {
+      const res = await acpShareUpdateScopes(deviceId, next);
+      setStatus(res);
+    } catch (err) {
+      setStatus((prev) => ({
+        ...prev,
+        error: err instanceof Error ? err.message : String(err),
+      }));
+    }
   };
 
   const handleRevoke = async (deviceId: string) => {
-    const res = await acpShareRevokeDevice(deviceId);
-    setStatus(res);
-    setRevokeId(null);
+    try {
+      const res = await acpShareRevokeDevice(deviceId);
+      setStatus(res);
+      setRevokeId(null);
+    } catch (err) {
+      setStatus((prev) => ({
+        ...prev,
+        error: err instanceof Error ? err.message : String(err),
+      }));
+    }
   };
 
   const effectiveAddress =

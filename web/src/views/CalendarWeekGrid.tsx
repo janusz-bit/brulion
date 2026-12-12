@@ -146,7 +146,9 @@ export function CalendarWeekGrid({
       const dayExternal = externalEvents.filter((ev) => ev.date === dayIso);
       const dayVault = items.filter((it) => it.date === dayIso);
 
-      const allDayExternal = dayExternal.filter((ev) => ev.allDay || !parseTimeToMinutes(ev.startTime));
+      const allDayExternal = dayExternal.filter(
+        (ev) => ev.allDay || parseTimeToMinutes(ev.startTime) === null,
+      );
       const allDayVault = dayVault.filter((it) => parseTimeToMinutes(it.reminderTime ?? it.time) === null);
 
       const timedInputs: Array<TimedBlockInput<TimedEntry>> = [];

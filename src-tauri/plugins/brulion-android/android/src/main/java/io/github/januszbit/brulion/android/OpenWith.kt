@@ -48,8 +48,21 @@ internal object OpenWith {
     val file = File(path)
     if (!file.isFile) return FAILED
     val authority = context.packageName + ".brulionprovider"
-    val roots = listOfNotNull(context.filesDir?.path, context.cacheDir?.path, sharedStorage())
-    val direct = if (insideRoots(file.canonicalPath, roots.map { File(it).canonicalPath })) uriOf(context, authority, file) else null
+    val roots = listOfNotNull(
+      context.filesDir?.path,
+      context.cacheDir?.path,
+      context.getExternalFilesDir(null)?.path,
+      context.externalCacheDir?.path,
+      sharedStorage()
+    )
+    val canonicalRoots = roots.mapNotNull {
+      try {
+        File(it).canonicalPath
+      } catch (_: Exception) {
+        null
+      }
+    }
+    val direct = if (insideRoots(file.canonicalPath, canonicalRoots)) uriOf(context, authority, file) else null
     if (direct != null) return start(context, direct, mime)
     val app = context.applicationContext
     val caller = WeakReference(context)

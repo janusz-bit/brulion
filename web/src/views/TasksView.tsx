@@ -193,7 +193,12 @@ export function TasksView() {
   } | null>(null);
   const [popoverDateInput, setPopoverDateInput] = useState('');
   const [popoverTimeInput, setPopoverTimeInput] = useState('09:00');
-  const [clockTick, setClockTick] = useState(0);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const clockAnchorRef = useRef<{
+    taskId: string;
+    baseSeconds: number;
+    startedAt: number;
+  } | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const touchStartRef = useRef<{ taskId: string; x: number; y: number; active: boolean } | null>(
@@ -247,16 +252,42 @@ export function TasksView() {
     [taskSections],
   );
 
-  const hasRunningClock = useMemo(
-    () => allDisplayedTasks.some((item) => item.clockRunning),
+  const runningClockTask = useMemo(
+    () => allDisplayedTasks.find((item) => item.clockRunning) ?? null,
     [allDisplayedTasks],
   );
+  const runningClockTaskId = runningClockTask?.id ?? null;
+  const runningClockBaseSeconds = runningClockTask?.clockedSeconds ?? 0;
 
   useEffect(() => {
-    if (!hasRunningClock) return;
-    const id = window.setInterval(() => setClockTick((n) => n + 1), 1000);
+    if (!runningClockTaskId) {
+      clockAnchorRef.current = null;
+      return;
+    }
+    const now = Date.now();
+    clockAnchorRef.current = {
+      taskId: runningClockTaskId,
+      baseSeconds: runningClockBaseSeconds,
+      startedAt: now,
+    };
+    setNowMs(now);
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(id);
-  }, [hasRunningClock]);
+  }, [runningClockTaskId, runningClockBaseSeconds]);
+
+  const getDisplayClockSeconds = useCallback(
+    (item: TaskItem): number => {
+      const base = item.clockedSeconds ?? 0;
+      if (!item.clockRunning) return base;
+      const anchor = clockAnchorRef.current;
+      if (!anchor || anchor.taskId !== item.id || anchor.baseSeconds !== base) {
+        return base;
+      }
+      const elapsedSec = Math.max(0, Math.floor((nowMs - anchor.startedAt) / 1000));
+      return base + elapsedSec;
+    },
+    [nowMs],
+  );
 
   const selectedTask = useMemo(
     () =>
@@ -336,16 +367,32 @@ export function TasksView() {
       });
     }
     if (groupBy !== 'date') {
+      const groupLabel =
+        groupBy === 'page'
+          ? t('tasksGroupPage')
+          : groupBy === 'priority'
+            ? t('tasksGroupPriority')
+            : groupBy === 'tag'
+              ? t('tasksGroupTag')
+              : t('tasksGroupDate');
       pills.push({
         key: `group-${groupBy}`,
-        label: `${t('tasksFilterGroupBy')}: ${groupBy}`,
+        label: `${t('tasksFilterGroupBy')}: ${groupLabel}`,
         onRemove: () => applyFilterPatch({ groupBy: 'date' }),
       });
     }
     if (sortBy !== 'due') {
+      const sortLabel =
+        sortBy === 'priority'
+          ? t('tasksSortPriority')
+          : sortBy === 'page'
+            ? t('tasksSortPage')
+            : sortBy === 'status'
+              ? t('tasksSortStatus')
+              : t('tasksSortDue');
       pills.push({
         key: `sort-${sortBy}`,
-        label: `${t('tasksFilterSortBy')}: ${sortBy}`,
+        label: `${t('tasksFilterSortBy')}: ${sortLabel}`,
         onRemove: () => applyFilterPatch({ sortBy: 'due' }),
       });
     }
@@ -575,6 +622,21 @@ export function TasksView() {
     { id: 'done', label: t('tasksFilterDone'), count: taskCounts.done },
   ];
 
+  const handleToggleTask = useCallback(
+    async (taskId: string) => {
+      try {
+        await toggleTask(taskId);
+      } catch (err) {
+        pushToast({
+          id: `task-toggle-err-${Date.now()}`,
+          message: normalizeRpcError(err).message,
+          tone: 'danger',
+        });
+      }
+    },
+    [toggleTask, pushToast],
+  );
+
   const handleAdd = async (event: FormEvent) => {
     event.preventDefault();
     if (!newTaskText.trim()) return;
@@ -583,16 +645,24 @@ export function TasksView() {
         ? `${getIsoDateOffset(1)} ${newTaskReminder}`
         : newTaskReminder
       : undefined;
-    await addTask(newTaskText, newTaskDue, reminderArg);
-    setNewTaskText('');
-    setNewTaskReminder(null);
-    setReminderPickerOpen(false);
+    try {
+      await addTask(newTaskText, newTaskDue, reminderArg);
+      setNewTaskText('');
+      setNewTaskReminder(null);
+      setReminderPickerOpen(false);
+    } catch (err) {
+      pushToast({
+        id: `task-add-err-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
+    }
   };
 
   const handleSwipeComplete = (item: TaskItem) => {
     triggerHapticTick();
     setSwipedTaskId(null);
-    void toggleTask(item.id);
+    void handleToggleTask(item.id);
   };
 
   const handleRowTouchStart = (taskId: string, event: TouchEvent<HTMLDivElement>) => {
@@ -667,17 +737,33 @@ export function TasksView() {
   const applyDetailDate = async (field: 'due' | 'scheduled', value: string) => {
     if (!selectedTask) return;
     setActivePopover(null);
-    await updateTask(
-      field === 'due'
-        ? { taskId: selectedTask.id, due: value }
-        : { taskId: selectedTask.id, scheduled: value },
-    );
+    try {
+      await updateTask(
+        field === 'due'
+          ? { taskId: selectedTask.id, due: value }
+          : { taskId: selectedTask.id, scheduled: value },
+      );
+    } catch (err) {
+      pushToast({
+        id: `task-date-err-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
+    }
   };
 
   const applyDetailReminder = async (value: string) => {
     if (!selectedTask) return;
     setActivePopover(null);
-    await updateTask({ taskId: selectedTask.id, reminder: value });
+    try {
+      await updateTask({ taskId: selectedTask.id, reminder: value });
+    } catch (err) {
+      pushToast({
+        id: `task-reminder-err-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
+    }
   };
 
   return (
@@ -896,14 +982,22 @@ export function TasksView() {
                   className="tasks-saved-queries__remove"
                   aria-label={`${t('commonDelete')}: ${sq.name}`}
                   data-testid={`tasks-saved-query-remove-${sq.id}`}
-                  onClick={() => {
-                    if (active) setActiveSavedQueryId(null);
-                    void deleteTaskQuery(sq.id);
-                    pushToast({
-                      id: `task-query-del-${Date.now()}`,
-                      message: t('tasksSavedQueryDeletedToast', { name: sq.name }),
-                      tone: 'neutral',
-                    });
+                  onClick={async () => {
+                    try {
+                      await deleteTaskQuery(sq.id);
+                      if (active) setActiveSavedQueryId(null);
+                      pushToast({
+                        id: `task-query-del-${Date.now()}`,
+                        message: t('tasksSavedQueryDeletedToast', { name: sq.name }),
+                        tone: 'neutral',
+                      });
+                    } catch (err) {
+                      pushToast({
+                        id: `task-query-del-err-${Date.now()}`,
+                        message: normalizeRpcError(err).message,
+                        tone: 'danger',
+                      });
+                    }
                   }}
                 >
                   <X size={12} />
@@ -1170,8 +1264,7 @@ export function TasksView() {
                             : isSwiped
                               ? SWIPE_OPEN_OFFSET
                               : 0;
-                        const displayClockSec =
-                          (item.clockedSeconds ?? 0) + (item.clockRunning ? clockTick : 0);
+                        const displayClockSec = getDisplayClockSeconds(item);
 
                         return (
                           <div
@@ -1239,7 +1332,7 @@ export function TasksView() {
                                 data-task-status={item.status ?? (item.done ? 'done' : 'todo')}
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  void toggleTask(item.id);
+                                  void handleToggleTask(item.id);
                                 }}
                                 onContextMenu={(e) => {
                                   e.preventDefault();
@@ -1628,10 +1721,7 @@ export function TasksView() {
                 <span className="task-detail-card__key">{t('tasksDetailTime')}</span>
                 <div className="tasks-header-actions">
                   <span className="voice-meta" data-testid="task-detail-time-total">
-                    {formatDurationShort(
-                      (selectedTask.clockedSeconds ?? 0) +
-                        (selectedTask.clockRunning ? clockTick : 0),
-                    )}
+                    {formatDurationShort(getDisplayClockSeconds(selectedTask))}
                   </span>
                   <Button
                     type="button"
@@ -1686,7 +1776,7 @@ export function TasksView() {
                 size="sm"
                 icon={<Check size={13} />}
                 data-testid="task-detail-toggle-btn"
-                onClick={() => void toggleTask(selectedTask.id)}
+                onClick={() => void handleToggleTask(selectedTask.id)}
               >
                 {selectedTask.done ? t('tasksActionToggleOpen') : t('tasksActionToggleDone')}
               </Button>
@@ -1729,11 +1819,29 @@ export function TasksView() {
         dependencyCount={0}
         onSelectStatus={(status) => {
           if (!statusMenuTask) return;
-          void updateTask({ taskId: statusMenuTask.id, status: MENU_STATE_TO_STATUS[status] });
+          void updateTask({
+            taskId: statusMenuTask.id,
+            status: MENU_STATE_TO_STATUS[status],
+          }).catch((err) => {
+            pushToast({
+              id: `task-status-err-${Date.now()}`,
+              message: normalizeRpcError(err).message,
+              tone: 'danger',
+            });
+          });
         }}
         onSelectPriority={(priority) => {
           if (!statusMenuTask) return;
-          void updateTask({ taskId: statusMenuTask.id, priority: MENU_TO_PRIORITY[priority] });
+          void updateTask({
+            taskId: statusMenuTask.id,
+            priority: MENU_TO_PRIORITY[priority],
+          }).catch((err) => {
+            pushToast({
+              id: `task-priority-err-${Date.now()}`,
+              message: normalizeRpcError(err).message,
+              tone: 'danger',
+            });
+          });
         }}
         onOpenDependencies={() => {
           // Dependencies are edited on the task's own block: open its page.

@@ -1,7 +1,8 @@
-import { Plus, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { Plus, Table2, Trash2, X } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
 import { Button, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
+import type { UiLanguage } from '@/rpc';
 
 export interface TableEditorModalProps {
   open: boolean;
@@ -9,16 +10,37 @@ export interface TableEditorModalProps {
   onClose: () => void;
 }
 
+function defaultColumnPrefix(language: UiLanguage): string {
+  if (language === 'pl') return 'Kolumna';
+  if (language === 'de') return 'Spalte';
+  return 'Column';
+}
+
 export function TableEditorModal({ open, onInsert, onClose }: TableEditorModalProps) {
-  const { t } = useI18n();
-  const [headers, setHeaders] = useState<string[]>(['Column 1', 'Column 2', 'Column 3']);
+  const { t, language } = useI18n();
+  const buildDefaultHeaders = useCallback(() => {
+    const prefix = defaultColumnPrefix(language);
+    return [`${prefix} 1`, `${prefix} 2`, `${prefix} 3`];
+  }, [language]);
+
+  const [headers, setHeaders] = useState<string[]>(() => buildDefaultHeaders());
   const [rows, setRows] = useState<string[][]>([
     ['', '', ''],
     ['', '', ''],
   ]);
 
+  useEffect(() => {
+    if (!open) return;
+    setHeaders(buildDefaultHeaders());
+    setRows([
+      ['', '', ''],
+      ['', '', ''],
+    ]);
+  }, [open, buildDefaultHeaders]);
+
   const addColumn = () => {
-    setHeaders((prev) => [...prev, `Column ${prev.length + 1}`]);
+    const prefix = defaultColumnPrefix(language);
+    setHeaders((prev) => [...prev, `${prefix} ${prev.length + 1}`]);
     setRows((prev) => prev.map((r) => [...r, '']));
   };
 
@@ -48,7 +70,20 @@ export function TableEditorModal({ open, onInsert, onClose }: TableEditorModalPr
 
   return (
     <Modal open={open} onClose={onClose} ariaLabel={t('tableEditorTitle')}>
-      <div className="obsidian-modal-stack" data-testid="table-editor-modal">
+      <div className="applock-modal obsidian-modal-stack" data-testid="table-editor-modal">
+        <div className="applock-modal__header">
+          <div className="applock-modal__heading">
+            <Table2 size={18} aria-hidden="true" />
+            <h2 className="applock-modal__title">{t('tableEditorTitle')}</h2>
+          </div>
+          <Button
+            variant="icon"
+            aria-label={t('close')}
+            icon={<X size={16} />}
+            onClick={onClose}
+          />
+        </div>
+
         <div className="obsidian-inline-row">
           <Button variant="secondary" size="sm" icon={<Plus size={13} />} onClick={addColumn}>
             {t('tableAddCol')}

@@ -13,6 +13,7 @@ import { Badge, Button, Chip, Kbd, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { FlashcardRating } from '@/rpc';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
+import { resolveNoteAssetUrl } from '@/shell/assetUrls';
 import { useAppStore } from '@/store/appStore';
 import { FlashcardsSettingsModal } from './FlashcardsSettingsModal';
 
@@ -130,6 +131,8 @@ export function FlashcardsView() {
   const stats = useAppStore((s) => s.flashcardsStats);
   const settings = useAppStore((s) => s.flashcardsSettings);
   const tree = useAppStore((s) => s.tree);
+  const vaultPath = useAppStore((s) => s.vaultPath);
+  const attachments = useAppStore((s) => s.attachments);
   const paletteOpen = useAppStore((s) => s.paletteOpen);
   const switcherOpen = useAppStore((s) => s.switcherOpen);
   const shortcutsOpen = useAppStore((s) => s.shortcutsOpen);
@@ -142,6 +145,12 @@ export function FlashcardsView() {
   const openPage = useAppStore((s) => s.openPage);
   const followLink = useAppStore((s) => s.followLink);
   const navigate = useAppStore((s) => s.navigate);
+  const pushToast = useAppStore((s) => s.pushToast);
+
+  const resolveCardAssetUrl = useCallback(
+    (target: string): string | null => resolveNoteAssetUrl(target, vaultPath, attachments),
+    [vaultPath, attachments],
+  );
 
   const [activeTab, setActiveTab] = useState<FlashcardsTab>('review');
   const [selectedDeck, setSelectedDeck] = useState<string>('all');
@@ -216,6 +225,9 @@ export function FlashcardsView() {
   useEffect(() => {
     setTypedAnswer('');
     setSubmittedTyped(null);
+  }, [activeCard?.id, typeAnswerEnabled, activeTab]);
+
+  useEffect(() => {
     if (typeAnswerEnabled && activeCard && activeTab === 'review' && !settingsOpen) {
       queueMicrotask(() => {
         typedInputRef.current?.focus();
@@ -283,18 +295,31 @@ export function FlashcardsView() {
       setSubmittingCardId(cardId);
       try {
         await reviewFlashcard(cardId, rating);
+        setFlippedCardId(null);
         setSubmittedTyped(null);
         setTypedAnswer('');
+      } catch (err) {
+        pushToast({
+          id: `flashcard-rate-err-${Date.now()}`,
+          message: err instanceof Error ? err.message : String(err),
+          tone: 'danger',
+        });
       } finally {
         setSubmittingCardId((prev) => (prev === cardId ? null : prev));
       }
     },
-    [activeCard, submittingCardId, reviewFlashcard],
+    [activeCard, submittingCardId, reviewFlashcard, pushToast],
   );
 
   const toggleTypeAnswer = useCallback(() => {
-    void saveFlashcardsSettings({ typeAnswer: !typeAnswerEnabled });
-  }, [saveFlashcardsSettings, typeAnswerEnabled]);
+    void saveFlashcardsSettings({ typeAnswer: !typeAnswerEnabled }).catch((err) => {
+      pushToast({
+        id: `flashcard-type-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    });
+  }, [saveFlashcardsSettings, typeAnswerEnabled, pushToast]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -591,7 +616,11 @@ export function FlashcardsView() {
                     className="flashcard-card__text voice-reading"
                     data-testid="flashcard-front"
                   >
-                    <InlineMarkdown text={activeCard.front} onOpenLink={openCardLink} />
+                    <InlineMarkdown
+                      text={activeCard.front}
+                      onOpenLink={openCardLink}
+                      resolveAssetUrl={resolveCardAssetUrl}
+                    />
                   </div>
                 </div>
 
@@ -727,7 +756,11 @@ export function FlashcardsView() {
                         {t('flashcardsAnswerLabel')}
                       </div>
                       <div className="flashcard-card__text voice-reading">
-                        <InlineMarkdown text={activeCard.back} onOpenLink={openCardLink} />
+                        <InlineMarkdown
+                          text={activeCard.back}
+                          onOpenLink={openCardLink}
+                          resolveAssetUrl={resolveCardAssetUrl}
+                        />
                       </div>
                     </div>
                   </div>

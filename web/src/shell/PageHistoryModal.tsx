@@ -37,6 +37,7 @@ export function PageHistoryModal({
   const readPageHistorySnapshot = useAppStore((s) => s.readPageHistorySnapshot);
   const restorePageHistorySnapshot = useAppStore((s) => s.restorePageHistorySnapshot);
   const clearActiveHistoryRead = useAppStore((s) => s.clearActiveHistoryRead);
+  const pushToast = useAppStore((s) => s.pushToast);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(false);
@@ -47,8 +48,14 @@ export function PageHistoryModal({
       setSelectedId(null);
       return;
     }
-    void loadPageHistory(pageId);
-  }, [open, pageId, loadPageHistory, clearActiveHistoryRead]);
+    void loadPageHistory(pageId).catch((err) => {
+      pushToast({
+        id: `history-load-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    });
+  }, [open, pageId, loadPageHistory, clearActiveHistoryRead, pushToast]);
 
   useEffect(() => {
     if (activeRead?.snapshotId) {
@@ -66,7 +73,13 @@ export function PageHistoryModal({
 
   const handleSelect = (snapshotId: string) => {
     setSelectedId(snapshotId);
-    void readPageHistorySnapshot(pageId, snapshotId);
+    void readPageHistorySnapshot(pageId, snapshotId).catch((err) => {
+      pushToast({
+        id: `history-read-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    });
   };
 
   const handleRestore = async () => {
@@ -75,6 +88,12 @@ export function PageHistoryModal({
     try {
       await restorePageHistorySnapshot(pageId, selectedId);
       onClose();
+    } catch (err) {
+      pushToast({
+        id: `history-restore-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
     } finally {
       setRestoring(false);
     }

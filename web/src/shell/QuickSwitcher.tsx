@@ -69,11 +69,10 @@ export function QuickSwitcher() {
   const handleCreateFromQuery = async () => {
     if (!trimmedQuery) return;
     setOpen(false);
-    const created = await createPage(trimmedQuery);
-    if (created) {
-      await openPage(created.id);
-    }
+    await createPage(trimmedQuery);
   };
+
+  const totalItems = pages.length + (canCreate ? 1 : 0);
 
   return (
     <Modal
@@ -95,14 +94,18 @@ export function QuickSwitcher() {
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') {
               e.preventDefault();
-              setSelectedIndex((prev) => (pages.length === 0 ? 0 : (prev + 1) % pages.length));
+              setSelectedIndex((prev) => (totalItems === 0 ? 0 : (prev + 1) % totalItems));
             } else if (e.key === 'ArrowUp') {
               e.preventDefault();
               setSelectedIndex((prev) =>
-                pages.length === 0 ? 0 : (prev - 1 + pages.length) % pages.length,
+                totalItems === 0 ? 0 : (prev - 1 + totalItems) % totalItems,
               );
             } else if (e.key === 'Enter') {
               e.preventDefault();
+              if (canCreate && selectedIndex === pages.length) {
+                void handleCreateFromQuery();
+                return;
+              }
               const chosen = pages[selectedIndex];
               if (chosen) {
                 void handleOpenChosen(chosen.id, {
@@ -170,8 +173,11 @@ export function QuickSwitcher() {
               <div className="palette-group-card">
                 <button
                   type="button"
-                  className="palette-row"
+                  role="option"
+                  aria-selected={selectedIndex === pages.length}
+                  className={`palette-row ${selectedIndex === pages.length ? 'palette-row--active' : ''}`.trim()}
                   data-testid="switcher-create-note-btn"
+                  onMouseEnter={() => setSelectedIndex(pages.length)}
                   onClick={() => void handleCreateFromQuery()}
                 >
                   <span className="palette-row__main">

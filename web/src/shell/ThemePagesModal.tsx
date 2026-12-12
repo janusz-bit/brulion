@@ -1,4 +1,4 @@
-import { AlertTriangle, Check, Palette, RotateCcw } from 'lucide-react';
+import { AlertTriangle, Check, Palette, RotateCcw, X } from 'lucide-react';
 import { Badge, Button, EmptyState, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { useAppStore } from '@/store/appStore';
@@ -36,17 +36,26 @@ export function ThemePagesModal() {
               <p className="theme-pages-modal__subtitle">{t('themePagesSubtitle')}</p>
             </div>
           </div>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            icon={<RotateCcw size={13} />}
-            disabled={!activeThemePath}
-            data-testid="theme-reset-btn"
-            onClick={() => void applyThemePage()}
-          >
-            {t('themePagesResetButton')}
-          </Button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--brulion-space-2)' }}>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              icon={<RotateCcw size={13} />}
+              disabled={!activeThemePath}
+              data-testid="theme-reset-btn"
+              onClick={() => void applyThemePage()}
+            >
+              {t('themePagesResetButton')}
+            </Button>
+            <Button
+              type="button"
+              variant="icon"
+              aria-label={t('close')}
+              icon={<X size={16} />}
+              onClick={() => setOpen(false)}
+            />
+          </div>
         </div>
 
         <div className="theme-pages-modal__body">

@@ -57,12 +57,14 @@ import { sendWebNotification } from './pwaRuntime';
 
 const KEY_SYNC_CFG = 'brulion:browser-sync-cfg';
 const KEY_SYNC_SECRET = 'brulion:browser-sync-secret';
+const KEY_SYNC_E2E_SECRET = 'brulion:browser-sync-e2e-secret';
 const KEY_AI_CFG = 'brulion:browser-ai-cfg';
 const KEY_AI_SECRET = 'brulion:browser-ai-secret';
 const KEY_GH_CFG = 'brulion:browser-gh-cfg';
 const KEY_GH_SECRET = 'brulion:browser-gh-secret';
 const KEY_CALDAV_CFG = 'brulion:browser-caldav-cfg';
 const KEY_CALDAV_SECRET = 'brulion:browser-caldav-secret';
+const KEY_CALDAV_EXTRA_SECRET_PREFIX = 'brulion:browser-caldav-extra-secret:';
 const KEY_RULES = 'brulion:browser-automation-rules';
 const KEY_PDF_ANNS = 'brulion:browser-pdf-annotations';
 
@@ -167,6 +169,39 @@ async function listAllPages(client: BrulionClient): Promise<TreePageRef[]> {
   return pages;
 }
 
+function sanitizePathSegment(seg: string): string {
+  return seg.replace(/[\\:*?"<>|]/g, '_').replace(/^\.+$/, '_').trim() || 'note';
+}
+
+function resolvePageRelativePath(page: TreePageRef): string {
+  const normalizedId = page.id.replace(/\\/g, '/').replace(/^\/+/, '');
+  if (normalizedId.toLowerCase().endsWith('.md')) {
+    const segs = normalizedId
+      .split('/')
+      .filter((s) => s.length > 0 && s !== '.' && s !== '..')
+      .map(sanitizePathSegment);
+    if (segs.length > 0) {
+      return segs.join('/');
+    }
+  }
+  const folderSegs = (page.folderName || '')
+    .replace(/\\/g, '/')
+    .split('/')
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0 && s !== '.' && s !== '..')
+    .map(sanitizePathSegment);
+  const fileName = `${sanitizePathSegment(page.title.replace(/[/\\]/g, '_'))}.md`;
+  return folderSegs.length > 0 ? `${folderSegs.join('/')}/${fileName}` : fileName;
+}
+
+function encodeRelativeUrlPath(relPath: string): string {
+  return relPath
+    .split('/')
+    .filter(Boolean)
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+}
+
 function extractPageMarkdown(detail: { content?: string; blocks?: Array<{ text: string }> }): string {
   if (typeof detail.content === 'string' && detail.content.length > 0) {
     return detail.content;
@@ -197,6 +232,7 @@ function buildWebdavUrl(cfg: {
 export function getBrowserSyncConfig(): SyncConfigDto {
   const stored = readJson<Partial<SyncConfigDto>>(KEY_SYNC_CFG, {});
   const secret = readSecret(KEY_SYNC_SECRET);
+  const e2eSecret = readSecret(KEY_SYNC_E2E_SECRET);
   return {
     provider:
       stored.provider === 'nextcloud' || stored.provider === 'webdav' || stored.provider === 'folder'
@@ -205,16 +241,17 @@ export function getBrowserSyncConfig(): SyncConfigDto {
     serverUrl: stored.serverUrl ?? '',
     remoteFolder: stored.remoteFolder ?? 'Brulion',
     username: stored.username ?? '',
-    hasPassword: Boolean(secret || stored.hasPassword),
+    hasPassword: Boolean(secret),
     localFolder: stored.localFolder ?? '',
     e2eEnabled: Boolean(stored.e2eEnabled),
-    hasE2ePassphrase: Boolean(stored.hasE2ePassphrase),
+    hasE2ePassphrase: Boolean(e2eSecret),
     syncIntervalMinutes: stored.syncIntervalMinutes ?? 0,
   };
 }
 
 export function saveBrowserSyncConfig(payload: SaveSyncConfigPayload): SyncConfigDto {
   writeSecret(KEY_SYNC_SECRET, payload.password, payload.clearPassword);
+  writeSecret(KEY_SYNC_E2E_SECRET, payload.e2ePassphrase, payload.clearE2ePassphrase);
   const next: SyncConfigDto = {
     provider: payload.provider,
     serverUrl: payload.serverUrl.trim(),
@@ -223,9 +260,7 @@ export function saveBrowserSyncConfig(payload: SaveSyncConfigPayload): SyncConfi
     hasPassword: Boolean(readSecret(KEY_SYNC_SECRET)),
     localFolder: payload.localFolder.trim(),
     e2eEnabled: Boolean(payload.e2eEnabled),
-    hasE2ePassphrase: payload.clearE2ePassphrase
-      ? false
-      : Boolean(payload.e2ePassphrase && payload.e2ePassphrase.length > 0),
+    hasE2ePassphrase: Boolean(readSecret(KEY_SYNC_E2E_SECRET)),
     syncIntervalMinutes: Math.max(0, Math.floor(payload.syncIntervalMinutes ?? 0)),
   };
   writeJson(KEY_SYNC_CFG, next);
@@ -276,7 +311,27 @@ export async function browserRunWebdavSync(
       merged: 0,
       conflicts: 0,
       message: 'Stored locally in browser IndexedDB',
-      encrypted: cfg.e2eEnabled,
+      encrypted: false,
+      needsConfirmation: false,
+      pendingDeletions: [],
+    };
+  }
+  if (cfg.e2eEnabled) {
+    const errorMsg =
+      'End-to-end encrypted (E2EE) WebDAV sync requires the native desktop or Android app. Browser sync refused to upload plaintext notes.';
+    return {
+      ok: false,
+      state: 'offline',
+      provider: cfg.provider === 'nextcloud' ? 'Nextcloud (Web)' : 'WebDAV (Web)',
+      lastSyncedAt: '—',
+      uploaded: 0,
+      downloaded: 0,
+      deleted: 0,
+      merged: 0,
+      conflicts: 0,
+      message: errorMsg,
+      error: errorMsg,
+      encrypted: false,
       needsConfirmation: false,
       pendingDeletions: [],
     };
@@ -293,7 +348,7 @@ export async function browserRunWebdavSync(
       merged: 0,
       conflicts: 0,
       message: 'Configure a WebDAV/Nextcloud server URL first.',
-      encrypted: cfg.e2eEnabled,
+      encrypted: false,
       needsConfirmation: false,
       pendingDeletions: [],
     };
@@ -326,13 +381,45 @@ export async function browserRunWebdavSync(
 
     if (client) {
       const pages = await listAllPages(client);
-      const localNames = new Set<string>();
-      for (const page of pages.slice(0, 100)) {
-        const fileName = `${page.title.replace(/[/\\]/g, '_')}.md`;
-        localNames.add(fileName);
+      const localPaths = new Set<string>();
+      const localBaseNames = new Set<string>();
+      const ensuredDirs = new Set<string>();
+
+      for (const page of pages) {
+        let relPath = resolvePageRelativePath(page);
+        // Prevent any duplicate collision even if two pages share folder + title
+        if (localPaths.has(relPath)) {
+          const stem = relPath.replace(/\.md$/i, '');
+          const suffix = sanitizePathSegment(page.id.replace(/[/\\]/g, '_'));
+          relPath = `${stem}_${suffix}.md`;
+        }
+        localPaths.add(relPath);
+        const leaf = relPath.split('/').pop() ?? relPath;
+        localBaseNames.add(leaf);
+
+        // Best-effort MKCOL for parent folders so nested WebDAV PUT succeeds
+        const parts = relPath.split('/');
+        if (parts.length > 1) {
+          let dirAcc = '';
+          for (let i = 0; i < parts.length - 1; i += 1) {
+            dirAcc = dirAcc ? `${dirAcc}/${parts[i]!}` : parts[i]!;
+            if (!ensuredDirs.has(dirAcc)) {
+              ensuredDirs.add(dirAcc);
+              try {
+                await fetch(`${baseUrl}/${encodeRelativeUrlPath(dirAcc)}`, {
+                  method: 'MKCOL',
+                  headers: authHeaders,
+                });
+              } catch {
+                // Ignore MKCOL errors (405 Method Not Allowed when dir already exists, etc.)
+              }
+            }
+          }
+        }
+
         const detail = await client.call('page.read', { pageId: page.id });
         const body = extractPageMarkdown(detail);
-        const putRes = await fetch(`${baseUrl}/${encodeURIComponent(fileName)}`, {
+        const putRes = await fetch(`${baseUrl}/${encodeRelativeUrlPath(relPath)}`, {
           method: 'PUT',
           headers: { ...authHeaders, 'Content-Type': 'text/markdown; charset=utf-8' },
           body,
@@ -342,7 +429,7 @@ export async function browserRunWebdavSync(
         }
       }
       for (const remoteName of remoteMdNames) {
-        if (localNames.has(remoteName)) continue;
+        if (localPaths.has(remoteName) || localBaseNames.has(remoteName)) continue;
         const getRes = await fetch(`${baseUrl}/${encodeURIComponent(remoteName)}`, {
           method: 'GET',
           headers: authHeaders,
@@ -368,11 +455,12 @@ export async function browserRunWebdavSync(
       merged: 0,
       conflicts: 0,
       message: `Synced via browser WebDAV (↑${uploaded} ↓${downloaded})`,
-      encrypted: cfg.e2eEnabled,
+      encrypted: false,
       needsConfirmation: false,
       pendingDeletions: [],
     };
   } catch (err) {
+    const errorMsg = formatCorsOrFetchError(err, 'WebDAV');
     return {
       ok: false,
       state: 'offline',
@@ -383,8 +471,9 @@ export async function browserRunWebdavSync(
       deleted: 0,
       merged: 0,
       conflicts: 0,
-      message: formatCorsOrFetchError(err, 'WebDAV'),
-      encrypted: cfg.e2eEnabled,
+      message: errorMsg,
+      error: errorMsg,
+      encrypted: false,
       needsConfirmation: false,
       pendingDeletions: [],
     };
@@ -407,7 +496,7 @@ export function getBrowserAiConfig(): AiConfigDto {
     provider,
     baseUrl: stored.baseUrl ?? '',
     model,
-    hasApiKey: Boolean(key || stored.hasApiKey),
+    hasApiKey: Boolean(key),
     systemPrompt: stored.systemPrompt ?? '',
     effectiveModel: provider === 'none' ? '' : model,
   };
@@ -597,7 +686,7 @@ export function getBrowserGithubConfig(): GitHubConfigDto {
     repo: stored.repo ?? '',
     branch: stored.branch ?? 'main',
     subdir: stored.subdir ?? '',
-    hasToken: Boolean(readSecret(KEY_GH_SECRET) || stored.hasToken),
+    hasToken: Boolean(readSecret(KEY_GH_SECRET)),
     autoPullOnOpen: Boolean(stored.autoPullOnOpen),
     commitAuthorName: stored.commitAuthorName ?? '',
     commitAuthorEmail: stored.commitAuthorEmail ?? '',
@@ -673,18 +762,24 @@ export async function browserTestGithubConnection(
 
 export function getBrowserCaldavConfig(): CalDavConfigDto {
   const stored = readJson<Partial<CalDavConfigDto>>(KEY_CALDAV_CFG, {});
+  const extraAccounts = Array.isArray(stored.extraAccounts)
+    ? stored.extraAccounts.map((acct) => ({
+        ...acct,
+        hasPassword: Boolean(readSecret(`${KEY_CALDAV_EXTRA_SECRET_PREFIX}${acct.id}`)),
+      }))
+    : [];
   return {
     enabled: Boolean(stored.enabled),
     serverUrl: stored.serverUrl ?? '',
     username: stored.username ?? '',
-    hasPassword: Boolean(readSecret(KEY_CALDAV_SECRET) || stored.hasPassword),
+    hasPassword: Boolean(readSecret(KEY_CALDAV_SECRET)),
     emailAddresses: Array.isArray(stored.emailAddresses) ? stored.emailAddresses : [],
     calendarUrl: stored.calendarUrl ?? '',
     taskListUrl: stored.taskListUrl ?? '',
     icsFeedUrls: Array.isArray(stored.icsFeedUrls) ? stored.icsFeedUrls : [],
     syncTasksBidirectional: Boolean(stored.syncTasksBidirectional),
     alarmsEnabled: stored.alarmsEnabled !== false,
-    extraAccounts: Array.isArray(stored.extraAccounts) ? stored.extraAccounts : [],
+    extraAccounts,
     lastSyncedAt: stored.lastSyncedAt ?? '',
   };
 }
@@ -692,6 +787,31 @@ export function getBrowserCaldavConfig(): CalDavConfigDto {
 export function saveBrowserCaldavConfig(payload: SaveCalDavConfigPayload): CalDavConfigDto {
   writeSecret(KEY_CALDAV_SECRET, payload.password, payload.clearPassword);
   const prev = getBrowserCaldavConfig();
+  const extraAccounts = (payload.extraAccounts ?? []).map((acct, idx) => {
+    const id = acct.id?.trim() || `acct-${idx + 1}`;
+    const secretKey = `${KEY_CALDAV_EXTRA_SECRET_PREFIX}${id}`;
+    writeSecret(secretKey, acct.password, acct.clearPassword);
+    return {
+      id,
+      label: acct.label.trim(),
+      enabled: acct.enabled !== false,
+      serverUrl: acct.serverUrl.trim(),
+      username: acct.username.trim(),
+      hasPassword: Boolean(readSecret(secretKey)),
+      emailAddresses: (acct.emailAddresses ?? []).map((e) => e.trim()).filter(Boolean),
+      calendarUrl: acct.calendarUrl.trim(),
+      calendarName: (acct.calendarName ?? '').trim(),
+      taskListUrl: acct.taskListUrl.trim(),
+      syncTasksBidirectional: Boolean(acct.syncTasksBidirectional),
+      alarmsEnabled: acct.alarmsEnabled !== false,
+    };
+  });
+  const nextIds = new Set(extraAccounts.map((a) => a.id));
+  for (const prevAcct of prev.extraAccounts) {
+    if (!nextIds.has(prevAcct.id)) {
+      writeSecret(`${KEY_CALDAV_EXTRA_SECRET_PREFIX}${prevAcct.id}`, undefined, true);
+    }
+  }
   const next: CalDavConfigDto = {
     enabled: Boolean(payload.enabled),
     serverUrl: payload.serverUrl.trim(),
@@ -703,22 +823,7 @@ export function saveBrowserCaldavConfig(payload: SaveCalDavConfigPayload): CalDa
     icsFeedUrls: payload.icsFeedUrls.map((u) => u.trim()).filter(Boolean),
     syncTasksBidirectional: Boolean(payload.syncTasksBidirectional),
     alarmsEnabled: payload.alarmsEnabled !== false,
-    extraAccounts: (payload.extraAccounts ?? []).map((acct, idx) => ({
-      id: acct.id?.trim() || `acct-${idx + 1}`,
-      label: acct.label.trim(),
-      enabled: acct.enabled !== false,
-      serverUrl: acct.serverUrl.trim(),
-      username: acct.username.trim(),
-      hasPassword: acct.clearPassword
-        ? false
-        : typeof acct.password === 'string' && acct.password.length > 0,
-      emailAddresses: (acct.emailAddresses ?? []).map((e) => e.trim()).filter(Boolean),
-      calendarUrl: acct.calendarUrl.trim(),
-      calendarName: (acct.calendarName ?? '').trim(),
-      taskListUrl: acct.taskListUrl.trim(),
-      syncTasksBidirectional: Boolean(acct.syncTasksBidirectional),
-      alarmsEnabled: acct.alarmsEnabled !== false,
-    })),
+    extraAccounts,
     lastSyncedAt: prev.lastSyncedAt,
   };
   writeJson(KEY_CALDAV_CFG, next);
@@ -813,6 +918,7 @@ export function browserListIoCapabilities(): IoCapabilitiesDto {
 export async function browserImportTextFiles(
   files: Array<{ name: string; content: string }>,
   client: BrulionClient | null = activeBrowserClient,
+  options?: { importerId?: string; targetFolder?: string; dryRun?: boolean },
 ): Promise<ImportRunResult> {
   if (!client) {
     throw new Error('No active browser vault available.');
@@ -820,21 +926,25 @@ export async function browserImportTextFiles(
   let importedPages = 0;
   const samplePaths: string[] = [];
   for (const file of files) {
+    const cleanName = file.name.split(/[/\\]/).pop() || file.name;
     const title =
-      file.name.replace(/\.(md|markdown|txt|csv|tsv)$/i, '') || `Import ${importedPages + 1}`;
-    const created = await client.call('page.create', { title });
-    await client.call('page.write', { pageId: created.id, content: file.content, title });
+      cleanName.replace(/\.(md|markdown|txt|csv|tsv)$/i, '').trim() || `Import ${importedPages + 1}`;
+    if (!options?.dryRun) {
+      const created = await client.call('page.create', { title });
+      await client.call('page.write', { pageId: created.id, content: file.content, title });
+    }
     importedPages += 1;
     if (samplePaths.length < 10) samplePaths.push(`${title}.md`);
   }
   return {
-    importerId: 'markdown',
+    importerId: options?.importerId || 'markdown',
+    ...(options?.dryRun !== undefined ? { dryRun: options.dryRun } : {}),
     importedPages,
     importedAssets: 0,
     skipped: 0,
     samplePaths,
     warnings: [],
-    targetFolder: '/',
+    targetFolder: options?.targetFolder || '/',
   };
 }
 
@@ -845,10 +955,33 @@ export async function browserRunImport(
   if (!client) {
     throw new Error('Browser import requires an active notebook.');
   }
-  return browserImportTextFiles(
-    [{ name: request.sourcePath.split('/').pop() || 'imported.md', content: '# Imported\n' }],
-    client,
-  );
+  if (Array.isArray(request.files) && request.files.length > 0) {
+    return browserImportTextFiles(request.files, client, {
+      importerId: request.importerId,
+      targetFolder: request.targetFolder,
+      dryRun: request.dryRun,
+    });
+  }
+  if (typeof request.content === 'string' && request.content.length > 0) {
+    const name = request.sourcePath.split(/[/\\]/).pop() || 'imported.md';
+    return browserImportTextFiles([{ name, content: request.content }], client, {
+      importerId: request.importerId,
+      targetFolder: request.targetFolder,
+      dryRun: request.dryRun,
+    });
+  }
+  return {
+    importerId: request.importerId || 'markdown',
+    ...(request.dryRun !== undefined ? { dryRun: request.dryRun } : {}),
+    importedPages: 0,
+    importedAssets: 0,
+    skipped: 1,
+    samplePaths: [],
+    warnings: [
+      'Direct filesystem path import is unavailable in the browser. Select local Markdown/CSV files via the file picker to import their contents.',
+    ],
+    targetFolder: request.targetFolder || '/',
+  };
 }
 
 /**
@@ -902,7 +1035,118 @@ function triggerBrowserDownload(filename: string, content: string, mime: string)
   a.href = url;
   a.download = filename;
   a.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => {
+    if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      URL.revokeObjectURL(url);
+    }
+  }, 1000);
+}
+
+interface ScopedPublishSelection {
+  selected: Array<{ page: TreePageRef; markdown: string }>;
+  excludedCount: number;
+}
+
+function pageMatchesTag(
+  tags: string[] | undefined,
+  markdown: string,
+  normalizedTag: string,
+): boolean {
+  if (Array.isArray(tags)) {
+    for (const t of tags) {
+      if (t.trim().replace(/^#/, '').toLowerCase() === normalizedTag) {
+        return true;
+      }
+    }
+  }
+  const re = /(?:^|[\s(])#([a-zA-Z0-9_\-/]+)/g;
+  let m: RegExpExecArray | null = re.exec(markdown);
+  while (m) {
+    if ((m[1] ?? '').toLowerCase() === normalizedTag) {
+      return true;
+    }
+    m = re.exec(markdown);
+  }
+  return false;
+}
+
+async function selectPagesForPublish(
+  client: BrulionClient,
+  request: { scope: PublishRequest['scope']; pageId?: string; tag?: string },
+): Promise<ScopedPublishSelection> {
+  const allPages = await listAllPages(client);
+  let candidates: TreePageRef[];
+  if (request.scope === 'page') {
+    const targetId = request.pageId?.trim();
+    candidates = targetId ? allPages.filter((p) => p.id === targetId) : [];
+  } else {
+    candidates = allPages;
+  }
+
+  const normalizedTag =
+    request.scope === 'tag' ? (request.tag ?? '').trim().replace(/^#/, '').toLowerCase() : '';
+  const selected: Array<{ page: TreePageRef; markdown: string }> = [];
+
+  for (const p of candidates) {
+    const detail = await client.call('page.read', { pageId: p.id });
+    const markdown = extractPageMarkdown(detail);
+    if (request.scope === 'tag') {
+      if (!normalizedTag || !pageMatchesTag(detail.tags, markdown, normalizedTag)) {
+        continue;
+      }
+    }
+    selected.push({ page: p, markdown });
+  }
+
+  return {
+    selected,
+    excludedCount: Math.max(0, allPages.length - selected.length),
+  };
+}
+
+function buildBrl1LockedHtml(title: string, sealed: string, passwordHint?: string): string {
+  const hintHtml = passwordHint?.trim()
+    ? `<p data-hint="true">${escapeHtml(passwordHint.trim())}</p>`
+    : '';
+  const unlockScript = `
+(function(){
+  var form = document.getElementById('brl1-unlock-form');
+  var input = document.getElementById('brl1-pass');
+  var status = document.getElementById('brl1-status');
+  var main = document.querySelector('main[data-brl1]');
+  if (!form || !input || !main) return;
+  form.addEventListener('submit', async function(ev) {
+    ev.preventDefault();
+    var pass = input.value;
+    if (!pass) return;
+    if (!window.crypto || !window.crypto.subtle) {
+      if (status) status.textContent = 'Web Crypto requires HTTPS or localhost to unlock this file.';
+      return;
+    }
+    if (status) status.textContent = 'Unlocking...';
+    try {
+      var b64 = main.getAttribute('data-brl1') || '';
+      var bin = atob(b64);
+      var bytes = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      var magic = new TextDecoder().decode(bytes.slice(0, 4));
+      if (magic !== 'BRL1') throw new Error('Invalid BRL1 envelope');
+      var salt = bytes.slice(4, 20);
+      var iv = bytes.slice(20, 32);
+      var cipher = bytes.slice(32);
+      var keyMat = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']);
+      var aesKey = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: salt, iterations: 600000, hash: 'SHA-256' }, keyMat, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+      var plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: iv }, aesKey, cipher);
+      var html = new TextDecoder().decode(plainBuf);
+      document.open();
+      document.write(html);
+      document.close();
+    } catch (err) {
+      if (status) status.textContent = 'Incorrect password or corrupt envelope.';
+    }
+  });
+})();`.trim();
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>${escapeHtml(title)} (Locked)</title><style>body{font-family:system-ui,-apple-system,sans-serif;max-width:460px;margin:10vh auto;padding:24px;line-height:1.5;color:CanvasText;background:Canvas}main{border:1px solid GrayText;border-radius:12px;padding:24px}form{display:flex;gap:8px;margin-top:16px}input{flex:1;padding:8px 10px;border:1px solid GrayText;border-radius:6px;font-size:14px}button{padding:8px 14px;border:none;border-radius:6px;background:Highlight;color:HighlightText;font-size:14px;cursor:pointer}#brl1-status{margin-top:12px;font-size:13px;font-weight:600}</style></head><body><main data-brl1="${sealed}"><h1>${escapeHtml(title)}</h1>${hintHtml}<p>Protected with Brulion BRL1 (PBKDF2-SHA256 + AES-256-GCM).</p><form id="brl1-unlock-form"><input id="brl1-pass" type="password" placeholder="Password" autocomplete="current-password" required><button type="submit">Unlock</button></form><p id="brl1-status" role="status"></p></main><script>${unlockScript}</script></body></html>`;
 }
 
 export async function browserRunExport(
@@ -910,7 +1154,12 @@ export async function browserRunExport(
   client: BrulionClient | null = activeBrowserClient,
 ): Promise<ExportRunResult> {
   if (!client) throw new Error('No active browser vault available.');
-  const pages = await listAllPages(client);
+  const allPages = await listAllPages(client);
+  const filterIds =
+    Array.isArray(request.pageIds) && request.pageIds.length > 0
+      ? new Set(request.pageIds)
+      : null;
+  const pages = filterIds ? allPages.filter((p) => filterIds.has(p.id)) : allPages;
   const exported: Array<{ title: string; markdown: string }> = [];
   for (const p of pages) {
     const detail = await client.call('page.read', { pageId: p.id });
@@ -944,19 +1193,24 @@ export async function browserRunExport(
 }
 
 export async function browserPublishPreview(
-  _request: PublishRequest,
+  request: PublishRequest,
   client: BrulionClient | null = activeBrowserClient,
 ): Promise<PublishPreviewResult> {
   if (!client) {
     return { pageCount: 0, assetCount: 0, totalBytes: 0, excludedCount: 0, samplePaths: [] };
   }
-  const pages = await listAllPages(client);
+  const { selected, excludedCount } = await selectPagesForPublish(client, request);
+  const enc = new TextEncoder();
+  const totalBytes = selected.reduce(
+    (sum, item) => sum + enc.encode(item.markdown).byteLength + 128,
+    0,
+  );
   return {
-    pageCount: pages.length,
+    pageCount: selected.length,
     assetCount: 0,
-    totalBytes: pages.length * 1024,
-    excludedCount: 0,
-    samplePaths: pages.slice(0, 10).map((p) => `${p.title}.html`),
+    totalBytes,
+    excludedCount,
+    samplePaths: selected.slice(0, 10).map((item) => `${item.page.title}.html`),
   };
 }
 
@@ -965,15 +1219,11 @@ export async function browserPublishStaticSite(
   client: BrulionClient | null = activeBrowserClient,
 ): Promise<PublishFolderResult> {
   if (!client) throw new Error('No active browser vault available.');
-  const pages = await listAllPages(client);
-  const sections: string[] = [];
-  for (const p of pages) {
-    const detail = await client.call('page.read', { pageId: p.id });
-    const md = extractPageMarkdown(detail);
-    sections.push(
-      `<section><h2>${escapeHtml(p.title)}</h2><pre>${escapeHtml(md)}</pre></section>`,
-    );
-  }
+  const { selected, excludedCount } = await selectPagesForPublish(client, request);
+  const sections = selected.map(
+    ({ page, markdown }) =>
+      `<section><h2>${escapeHtml(page.title)}</h2><pre>${escapeHtml(markdown)}</pre></section>`,
+  );
   const title = request.siteTitle || 'Brulion';
   const rawHtml = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title></head><body><h1>${escapeHtml(title)}</h1>${sections.join('\n')}</body></html>`;
 
@@ -981,21 +1231,18 @@ export async function browserPublishStaticSite(
   let outputHtml = rawHtml;
   if (isProtected) {
     const sealed = await sealBrl1Browser(rawHtml, request.password!.trim());
-    const hintHtml = request.passwordHint?.trim()
-      ? `<p data-hint="true">${escapeHtml(request.passwordHint.trim())}</p>`
-      : '';
-    outputHtml = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(title)} (Locked)</title></head><body><main data-brl1="${sealed}"><h1>${escapeHtml(title)}</h1>${hintHtml}<p>Protected with Brulion BRL1 (PBKDF2-SHA256 + AES-256-GCM).</p></main></body></html>`;
+    outputHtml = buildBrl1LockedHtml(title, sealed, request.passwordHint);
   }
 
   const fileName = `${title.replace(/\s+/g, '-').toLowerCase()}.html`;
   triggerBrowserDownload(fileName, outputHtml, 'text/html;charset=utf-8');
   return {
-    filesWritten: 1,
+    filesWritten: selected.length > 0 ? 1 : 0,
     totalBytes: new TextEncoder().encode(outputHtml).byteLength,
     protected: isProtected,
     outputPath: fileName,
     indexPath: fileName,
-    excludedCount: 0,
+    excludedCount,
   };
 }
 

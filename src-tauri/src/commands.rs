@@ -99,125 +99,9 @@ pub async fn rpc<R: Runtime>(
 
     // Dispatch reactive vault automation rules asynchronously without blocking the RPC response.
     if let Ok(ref res_val) = outcome.result {
-        let maybe_event = match method_for_reminders.as_str() {
-            "page.create" | "page.createUnique" => Some(crate::automation::VaultEventInput {
-                trigger: crate::paths::VaultRuleTriggerKind::NoteCreated,
-                page_path: res_val
-                    .pointer("/page/path")
-                    .or_else(|| res_val.get("path"))
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("")
-                    .to_owned(),
-                page_title: res_val
-                    .pointer("/page/title")
-                    .or_else(|| params_for_automation.get("title"))
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("")
-                    .to_owned(),
-                tag: String::new(),
-                text: params_for_automation
-                    .get("content")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("")
-                    .to_owned(),
-            }),
-            // A clicked link to a page that did not exist made it (empty, or a journal day).
-            "page.followLink"
-                if res_val.get("created").and_then(serde_json::Value::as_bool) == Some(true) =>
-            {
-                Some(crate::automation::VaultEventInput {
-                    trigger: crate::paths::VaultRuleTriggerKind::NoteCreated,
-                    page_path: res_val
-                        .get("pageId")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or("")
-                        .to_owned(),
-                    page_title: res_val
-                        .get("title")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or("")
-                        .to_owned(),
-                    tag: String::new(),
-                    text: String::new(),
-                })
-            }
-            "page.save" => {
-                let text = params_for_automation
-                    .get("content")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("");
-                let page_path = res_val
-                    .pointer("/page/path")
-                    .or_else(|| params_for_automation.get("pageId"))
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("")
-                    .to_owned();
-                let page_title = res_val
-                    .pointer("/page/title")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("")
-                    .to_owned();
-                let first_tag = text
-                    .split_whitespace()
-                    .find(|w| w.starts_with('#') && w.len() > 1)
-                    .map(|w| w.trim_start_matches('#').to_owned())
-                    .unwrap_or_default();
-                if !first_tag.is_empty() {
-                    let tag_ev = crate::automation::VaultEventInput {
-                        trigger: crate::paths::VaultRuleTriggerKind::TagAdded,
-                        page_path: page_path.clone(),
-                        page_title: page_title.clone(),
-                        tag: first_tag.clone(),
-                        text: text.to_owned(),
-                    };
-                    let app_tag = app.clone();
-                    tauri::async_runtime::spawn(async move {
-                        let _ =
-                            crate::automation::dispatch_vault_event_for_app(app_tag, tag_ev).await;
-                    });
-                }
-                Some(crate::automation::VaultEventInput {
-                    trigger: crate::paths::VaultRuleTriggerKind::NoteEdited,
-                    page_path,
-                    page_title,
-                    tag: first_tag,
-                    text: text.to_owned(),
-                })
-            }
-            "tasks.toggle"
-                if params_for_automation
-                    .get("done")
-                    .and_then(serde_json::Value::as_bool)
-                    == Some(true)
-                    || res_val
-                        .pointer("/task/done")
-                        .and_then(serde_json::Value::as_bool)
-                        == Some(true) =>
-            {
-                Some(crate::automation::VaultEventInput {
-                    trigger: crate::paths::VaultRuleTriggerKind::TaskCompleted,
-                    page_path: res_val
-                        .pointer("/task/pagePath")
-                        .or_else(|| params_for_automation.get("pageId"))
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or("")
-                        .to_owned(),
-                    page_title: res_val
-                        .pointer("/task/pageTitle")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or("")
-                        .to_owned(),
-                    tag: String::new(),
-                    text: res_val
-                        .pointer("/task/text")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or("")
-                        .to_owned(),
-                })
-            }
-            _ => None,
-        };
-        if let Some(ev) = maybe_event {
+        for ev in
+            extract_vault_automation_events(&method_for_reminders, &params_for_automation, res_val)
+        {
             let app_ev = app.clone();
             tauri::async_runtime::spawn(async move {
                 let _ = crate::automation::dispatch_vault_event_for_app(app_ev, ev).await;
@@ -225,6 +109,193 @@ pub async fn rpc<R: Runtime>(
         }
     }
     outcome.result
+}
+
+fn page_title_fallback_from_path(page_path: &str) -> String {
+    let base = page_path
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(page_path)
+        .trim();
+    base.strip_suffix(".md")
+        .or_else(|| base.strip_suffix(".MD"))
+        .unwrap_or(base)
+        .to_owned()
+}
+
+fn extract_first_tag(res_val: &serde_json::Value, text: &str) -> String {
+    if let Some(tags) = res_val.get("tags").and_then(serde_json::Value::as_array) {
+        for tag in tags {
+            if let Some(raw) = tag.as_str() {
+                let cleaned = raw.trim().trim_start_matches('#');
+                if !cleaned.is_empty() {
+                    return cleaned.to_owned();
+                }
+            }
+        }
+    }
+    text.split_whitespace()
+        .find_map(|w| {
+            if !w.starts_with('#') || w.starts_with("##") || w.len() <= 1 {
+                return None;
+            }
+            let candidate = w.trim_start_matches('#').trim_end_matches(|c: char| {
+                !c.is_alphanumeric() && c != '_' && c != '-' && c != '/'
+            });
+            if candidate
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_')
+            {
+                Some(candidate.to_owned())
+            } else {
+                None
+            }
+        })
+        .unwrap_or_default()
+}
+
+/// Maps a successful JSON-RPC response into zero or more reactive vault automation events.
+pub(crate) fn extract_vault_automation_events(
+    method: &str,
+    params: &serde_json::Value,
+    res_val: &serde_json::Value,
+) -> Vec<crate::automation::VaultEventInput> {
+    let mut events = Vec::new();
+    match method {
+        "page.create" | "page.createUnique" => {
+            let page_path = res_val
+                .get("id")
+                .or_else(|| res_val.get("path"))
+                .or_else(|| res_val.pointer("/page/path"))
+                .or_else(|| res_val.pointer("/page/id"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            let page_title = res_val
+                .get("title")
+                .or_else(|| res_val.pointer("/page/title"))
+                .or_else(|| params.get("title"))
+                .and_then(serde_json::Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| page_title_fallback_from_path(&page_path));
+            let text = res_val
+                .get("content")
+                .or_else(|| params.get("content"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            events.push(crate::automation::VaultEventInput {
+                trigger: crate::paths::VaultRuleTriggerKind::NoteCreated,
+                page_path,
+                page_title,
+                tag: String::new(),
+                text,
+            });
+        }
+        // A clicked link to a page that did not exist made it (empty, or a journal day).
+        "page.followLink"
+            if res_val.get("created").and_then(serde_json::Value::as_bool) == Some(true) =>
+        {
+            let page_path = res_val
+                .get("pageId")
+                .or_else(|| res_val.get("id"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            let page_title = res_val
+                .get("title")
+                .and_then(serde_json::Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| page_title_fallback_from_path(&page_path));
+            events.push(crate::automation::VaultEventInput {
+                trigger: crate::paths::VaultRuleTriggerKind::NoteCreated,
+                page_path,
+                page_title,
+                tag: String::new(),
+                text: String::new(),
+            });
+        }
+        "page.write" | "page.save" | "editor.command" => {
+            let text = res_val
+                .get("content")
+                .or_else(|| res_val.get("source"))
+                .or_else(|| params.get("content"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
+            let page_path = res_val
+                .get("id")
+                .or_else(|| res_val.get("pageId"))
+                .or_else(|| res_val.get("path"))
+                .or_else(|| res_val.pointer("/page/path"))
+                .or_else(|| res_val.pointer("/page/id"))
+                .or_else(|| params.get("pageId"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            let page_title = res_val
+                .get("title")
+                .or_else(|| res_val.pointer("/page/title"))
+                .or_else(|| params.get("title"))
+                .and_then(serde_json::Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| page_title_fallback_from_path(&page_path));
+            let first_tag = extract_first_tag(res_val, text);
+            if !first_tag.is_empty() {
+                events.push(crate::automation::VaultEventInput {
+                    trigger: crate::paths::VaultRuleTriggerKind::TagAdded,
+                    page_path: page_path.clone(),
+                    page_title: page_title.clone(),
+                    tag: first_tag.clone(),
+                    text: text.to_owned(),
+                });
+            }
+            events.push(crate::automation::VaultEventInput {
+                trigger: crate::paths::VaultRuleTriggerKind::NoteEdited,
+                page_path,
+                page_title,
+                tag: first_tag,
+                text: text.to_owned(),
+            });
+        }
+        "tasks.toggle"
+            if params.get("done").and_then(serde_json::Value::as_bool) == Some(true)
+                || res_val
+                    .pointer("/task/done")
+                    .and_then(serde_json::Value::as_bool)
+                    == Some(true) =>
+        {
+            events.push(crate::automation::VaultEventInput {
+                trigger: crate::paths::VaultRuleTriggerKind::TaskCompleted,
+                page_path: res_val
+                    .pointer("/task/pageId")
+                    .or_else(|| res_val.pointer("/task/pagePath"))
+                    .or_else(|| res_val.get("pageId"))
+                    .or_else(|| params.get("pageId"))
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                page_title: res_val
+                    .pointer("/task/pageTitle")
+                    .or_else(|| res_val.get("pageTitle"))
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                tag: String::new(),
+                text: res_val
+                    .pointer("/task/text")
+                    .or_else(|| res_val.get("text"))
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+            });
+        }
+        _ => {}
+    }
+    events
 }
 
 pub(crate) async fn apply_host_effects<R: Runtime>(app: &AppHandle<R>, watcher: WatcherTransition) {
@@ -294,4 +365,101 @@ pub async fn backup_reveal_file<R: Runtime>(
         .open_path(&target_str, None::<&str>)
         .map_err(|e| format!("Could not open backup file: {e}"))?;
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::paths::VaultRuleTriggerKind;
+
+    #[test]
+    fn extract_vault_automation_events_handles_flat_page_detail_and_editor_and_tasks() {
+        // page.create returns flat PageDetail (`id`, `title`, `content`)
+        let created = extract_vault_automation_events(
+            "page.create",
+            &json!({ "title": "Plan" }),
+            &json!({
+                "id": "Projects/Plan.md",
+                "title": "Plan",
+                "content": "# Plan\n- First item\n"
+            }),
+        );
+        assert_eq!(created.len(), 1);
+        assert_eq!(created[0].trigger, VaultRuleTriggerKind::NoteCreated);
+        assert_eq!(created[0].page_path, "Projects/Plan.md");
+        assert_eq!(created[0].page_title, "Plan");
+        assert!(created[0].text.contains("First item"));
+
+        // page.createUnique also produces NoteCreated with flat fields
+        let unique = extract_vault_automation_events(
+            "page.createUnique",
+            &json!({ "title": "Zettelkasten" }),
+            &json!({
+                "id": "202612121200 Zettelkasten.md",
+                "title": "Zettelkasten",
+                "content": ""
+            }),
+        );
+        assert_eq!(unique.len(), 1);
+        assert_eq!(unique[0].trigger, VaultRuleTriggerKind::NoteCreated);
+        assert_eq!(unique[0].page_path, "202612121200 Zettelkasten.md");
+
+        // page.write fires both TagAdded and NoteEdited using flat PageDetail fields
+        let written = extract_vault_automation_events(
+            "page.write",
+            &json!({ "pageId": "Notes/Idea.md", "content": "## Heading\nBody #rust/async\n" }),
+            &json!({
+                "id": "Notes/Idea.md",
+                "title": "Idea",
+                "content": "## Heading\nBody #rust/async\n",
+                "tags": ["rust/async"]
+            }),
+        );
+        assert_eq!(written.len(), 2);
+        assert_eq!(written[0].trigger, VaultRuleTriggerKind::TagAdded);
+        assert_eq!(written[0].tag, "rust/async");
+        assert_eq!(written[0].page_path, "Notes/Idea.md");
+        assert_eq!(written[0].page_title, "Idea");
+        assert_eq!(written[1].trigger, VaultRuleTriggerKind::NoteEdited);
+        assert_eq!(written[1].page_path, "Notes/Idea.md");
+
+        // editor.command returns EditorStateResult (`pageId`, `source`)
+        let edited = extract_vault_automation_events(
+            "editor.command",
+            &json!({ "pageId": "Journal/2026-12-12.md", "command": { "type": "appendBlock" } }),
+            &json!({
+                "pageId": "Journal/2026-12-12.md",
+                "source": "## Daily\n- Met team #work\n"
+            }),
+        );
+        assert_eq!(edited.len(), 2);
+        assert_eq!(edited[0].trigger, VaultRuleTriggerKind::TagAdded);
+        assert_eq!(edited[0].tag, "work");
+        assert_eq!(edited[0].page_path, "Journal/2026-12-12.md");
+        assert_eq!(edited[0].page_title, "2026-12-12");
+        assert_eq!(edited[1].trigger, VaultRuleTriggerKind::NoteEdited);
+        assert_eq!(edited[1].page_path, "Journal/2026-12-12.md");
+
+        // tasks.toggle reads `/task/pageId` when marking a task done
+        let toggled = extract_vault_automation_events(
+            "tasks.toggle",
+            &json!({ "taskId": "Projects/Plan.md:2", "done": true }),
+            &json!({
+                "task": {
+                    "id": "Projects/Plan.md:2",
+                    "done": true,
+                    "pageId": "Projects/Plan.md",
+                    "pageTitle": "Plan",
+                    "text": "Ship release"
+                }
+            }),
+        );
+        assert_eq!(toggled.len(), 1);
+        assert_eq!(toggled[0].trigger, VaultRuleTriggerKind::TaskCompleted);
+        assert_eq!(toggled[0].page_path, "Projects/Plan.md");
+        assert_eq!(toggled[0].page_title, "Plan");
+        assert_eq!(toggled[0].text, "Ship release");
+    }
 }

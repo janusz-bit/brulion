@@ -140,13 +140,13 @@ describe('Native Tauri UI integration (VaultSwitcherModal & SettingsView)', () =
     fireEvent.click(within(settings).getByRole('button', { name: 'Brulion' }));
 
     const toggle = await within(settings).findByTestId('settings-close-to-tray-toggle');
-    expect(toggle).toHaveTextContent('ON');
+    expect(toggle).toHaveTextContent('Wł.');
     expect(toggle).toHaveAttribute('aria-pressed', 'true');
 
     fireEvent.click(toggle);
 
     await waitFor(() => {
-      expect(toggle).toHaveTextContent('OFF');
+      expect(toggle).toHaveTextContent('Wył.');
       expect(toggle).toHaveAttribute('aria-pressed', 'false');
     });
     expect(window.localStorage.getItem(CLOSE_TO_TRAY_STORAGE_KEY)).toBe('false');
@@ -503,13 +503,13 @@ describe('Native Tauri UI integration (VaultSwitcherModal & SettingsView)', () =
     const e2eSection = await within(syncConfigCard).findByTestId('settings-sync-e2e');
     const e2eToggle = within(e2eSection).getByTestId('sync-e2e-toggle');
 
-    expect(e2eToggle).toHaveTextContent('OFF');
+    expect(e2eToggle).toHaveTextContent('Wył.');
     expect(e2eToggle).toHaveAttribute('aria-pressed', 'false');
     expect(within(e2eSection).queryByTestId('sync-e2e-passphrase-input')).not.toBeInTheDocument();
 
     // Enable E2E encryption, type passphrase, and save
     fireEvent.click(e2eToggle);
-    expect(e2eToggle).toHaveTextContent('ON');
+    expect(e2eToggle).toHaveTextContent('Wł.');
     expect(e2eToggle).toHaveAttribute('aria-pressed', 'true');
 
     const passphraseInput = within(e2eSection).getByTestId('sync-e2e-passphrase-input');

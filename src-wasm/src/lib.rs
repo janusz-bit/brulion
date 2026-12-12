@@ -62,8 +62,8 @@ mod wasm_api {
         pub fn rpc(&mut self, method: &str, params_json: &str) -> Result<String, JsValue> {
             let response = self
                 .inner
-                .rpc_json(method, params_json)
-                .map_err(|err| JsValue::from_str(&err))?;
+                .rpc_json_structured(method, params_json)
+                .map_err(rpc_error_to_js)?;
             let (events, callbacks) = self.take_pending_dispatch();
             dispatch_callbacks(events, callbacks);
             Ok(response)
@@ -126,6 +126,15 @@ mod wasm_api {
         }
     }
 
+    fn rpc_error_to_js(err: brulion_app_shell::RpcError) -> JsValue {
+        let json = serde_json::to_string(&err).unwrap_or_else(|_| err.to_string());
+        JsValue::from_str(&json)
+    }
+
+    fn bridge_error_js(code: &str, message: &str) -> JsValue {
+        rpc_error_to_js(brulion_app_shell::RpcError::new(code, message))
+    }
+
     fn dispatch_callbacks(events: Vec<String>, callbacks: Vec<Function>) {
         if events.is_empty() || callbacks.is_empty() {
             return;
@@ -159,16 +168,16 @@ mod wasm_api {
         let rpc_closure: Closure<dyn Fn(String, String) -> Result<String, JsValue>> =
             Closure::own_assert_unwind_safe(move |method: String, params_json: String| {
                 let (response, events, callbacks) = {
-                    let mut guard = rpc_shell
-                        .try_borrow_mut()
-                        .map_err(|_| JsValue::from_str("brulion-wasm bridge is busy"))?;
+                    let mut guard = rpc_shell.try_borrow_mut().map_err(|_| {
+                        bridge_error_js("bridge_busy", "brulion-wasm bridge is busy")
+                    })?;
                     let shell = guard.as_mut().ok_or_else(|| {
-                        JsValue::from_str("brulion-wasm bridge has been disposed")
+                        bridge_error_js("bridge_disposed", "brulion-wasm bridge has been disposed")
                     })?;
                     let response = shell
                         .inner
-                        .rpc_json(&method, &params_json)
-                        .map_err(|err| JsValue::from_str(&err))?;
+                        .rpc_json_structured(&method, &params_json)
+                        .map_err(rpc_error_to_js)?;
                     let (events, callbacks) = shell.take_pending_dispatch();
                     (response, events, callbacks)
                 };

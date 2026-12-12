@@ -142,13 +142,17 @@ class AgentService : Service() {
 
     private val handler by lazy { Handler(Looper.getMainLooper()) }
 
-    private var instance: AgentService? = null
-    private var started = false
-    private var timedOut = false
-    private var current: Work? = null
+    @Volatile private var instance: AgentService? = null
+    @Volatile private var started = false
+    @Volatile private var timedOut = false
+    @Volatile private var current: Work? = null
     private val stopLater = Runnable { instance?.apply() }
 
-    fun isRunning(): Boolean = instance != null || started
+    /**
+     * True while the foreground service is actively running or starting for current work.
+     * Returns false immediately once a stop has been requested (even while [stopLater] drains).
+     */
+    fun isRunning(): Boolean = (instance != null || started) && current != null
 
     fun update(
       context: Context,
@@ -159,21 +163,49 @@ class AgentService : Service() {
       progress: Int = -1,
       kind: String = "agent"
     ): Boolean {
+      var active = title.isNotEmpty()
+      updateAsync(context, title, text, stop, waiting, progress, kind) { running, error ->
+        active = running && error == null
+      }
+      return active
+    }
+
+    fun updateAsync(
+      context: Context,
+      title: String,
+      text: String,
+      stop: String,
+      waiting: Boolean,
+      progress: Int = -1,
+      kind: String = "agent",
+      onDone: (running: Boolean, error: Throwable?) -> Unit
+    ) {
       val app = context.applicationContext
       val work = if (title.isEmpty()) null else Work(title, text, stop, waiting, progress, kind)
-      handler.post {
+      val applyState = Runnable {
         handler.removeCallbacks(stopLater)
         val step = next(work != null, current != null, instance != null, started, timedOut)
         current = work
         if (work == null) timedOut = false
+        var error: Throwable? = null
         when (step) {
           Step.STOP_LATER -> handler.postDelayed(stopLater, STOP_DELAY_MS)
           Step.APPLY -> instance?.apply()
-          Step.START -> start(app)
+          Step.START -> {
+            error = start(app)
+            if (error != null) {
+              current = null
+            }
+          }
           Step.NOTHING -> Unit
         }
+        onDone(isRunning(), error)
       }
-      return work != null
+      if (Looper.myLooper() == Looper.getMainLooper()) {
+        applyState.run()
+      } else {
+        handler.post(applyState)
+      }
     }
 
     internal fun next(working: Boolean, wasWorking: Boolean, running: Boolean, starting: Boolean, timedOut: Boolean): Step =
@@ -199,14 +231,17 @@ class AgentService : Service() {
       instance?.stopNow()
     }
 
-    private fun start(context: Context) {
+    private fun start(context: Context): Throwable? {
       ensureChannel(context)
-      try {
+      return try {
         ContextCompat.startForegroundService(context, Intent(context, AgentService::class.java))
         started = true
         timedOut = false
+        null
       } catch (e: RuntimeException) {
+        started = false
         Log.w(TAG, "the agent foreground service could not be started", e)
+        e
       }
     }
 

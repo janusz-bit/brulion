@@ -186,12 +186,21 @@ export function CalendarEventDialog({ event, onClose }: CalendarEventDialogProps
     });
   }, []);
 
+  const hydratedEventIdRef = useRef<string | null>(null);
+
   useEffect(() => {
-    if (event) {
+    if (!event) {
+      hydratedEventIdRef.current = null;
+      return;
+    }
+    if (hydratedEventIdRef.current !== event.id) {
+      hydratedEventIdRef.current = event.id;
       hydrateFromEvent(event);
       requestAnimationFrame(() => closeBtnRef.current?.focus());
+    } else if (rsvpBusy === null) {
+      setRsvpStatus(event.myStatus);
     }
-  }, [event, hydrateFromEvent]);
+  }, [event, hydrateFromEvent, rsvpBusy]);
 
   useEffect(() => {
     if (viewMode === 'edit') {
@@ -403,17 +412,18 @@ export function CalendarEventDialog({ event, onClose }: CalendarEventDialogProps
       setFormError(t('calendarErrTitle'));
       return;
     }
-    const effectiveEndDate = endDate && endDate >= startDate ? endDate : startDate;
+    if (endDate && endDate < startDate) {
+      setFormError(t('calendarErrEnd'));
+      return;
+    }
+    const effectiveEndDate = endDate || startDate;
     if (!allDay) {
       const sMins = parseTimeToMinutes(startTime);
       const eMins = parseTimeToMinutes(endTime);
-      if (effectiveEndDate < startDate || (effectiveEndDate === startDate && sMins !== null && eMins !== null && eMins <= sMins)) {
+      if (effectiveEndDate === startDate && sMins !== null && eMins !== null && eMins <= sMins) {
         setFormError(t('calendarErrEnd'));
         return;
       }
-    } else if (endDate && endDate < startDate) {
-      setFormError(t('calendarErrEnd'));
-      return;
     }
 
     let parsedInvitees: string[] | undefined;

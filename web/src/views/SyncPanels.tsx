@@ -45,6 +45,7 @@ export function CredentialStorageBadge({
 }: CredentialStorageBadgeProps) {
   const { t } = useI18n();
   const [migrating, setMigrating] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
 
   const storageState: 'keychain' | 'keystore' | 'file' | 'none' = (() => {
     if (!hasSecret && !futureTense) return 'none';
@@ -105,10 +106,11 @@ export function CredentialStorageBadge({
         variant="icon"
         size="sm"
         aria-label={t('settingsSyncKeychainTooltip')}
+        aria-expanded={infoOpen}
         title={t('settingsSyncKeychainTooltip')}
         data-testid={testId === 'sync-keychain-badge' ? 'sync-keychain-info-btn' : undefined}
         icon={<Info size={13} />}
-        onClick={() => {}}
+        onClick={() => setInfoOpen((prev) => !prev)}
       />
       {storageState === 'file' && keychain.available && onMigrate ? (
         <Button
@@ -127,6 +129,11 @@ export function CredentialStorageBadge({
         >
           {t('settingsSyncKeychainMigrate')}
         </Button>
+      ) : null}
+      {infoOpen ? (
+        <span className="settings-field-desc" role="note" data-testid={`${testId}-info`}>
+          {t('settingsSyncKeychainTooltip')}
+        </span>
       ) : null}
       {showDescription ? <span className="settings-field-desc">{desc}</span> : null}
     </div>

@@ -181,6 +181,13 @@ export function AppShell() {
   const themePagesModalOpen = useAppStore((s) => s.themePagesModalOpen);
   const drawingBoardOpen = useAppStore((s) => s.drawingBoardOpen);
   const scanViewOpen = useAppStore((s) => s.scanViewOpen);
+  const folderModal = useAppStore((s) => s.folderModal);
+  const aiReportTarget = useAppStore((s) => s.aiReportTarget);
+  const macroDialog = useAppStore((s) => s.macroDialog);
+  const extensionApprovalTarget = useAppStore((s) => s.extensionApprovalTarget);
+  const extensionQuestion = useAppStore((s) => s.extensionQuestion);
+  const extensionSettingsTarget = useAppStore((s) => s.extensionSettingsTarget);
+  const mediaFullscreen = useAppStore((s) => Boolean(s.mediaPlayer?.fullscreenOpen));
   const introOpen = useAppStore((s) => s.introOpen);
   const startScreenOpen = useAppStore((s) => s.startScreenOpen);
   const logsOpen = useAppStore((s) => s.logsOpen);
@@ -371,16 +378,37 @@ export function AppShell() {
 
       const mod = event.ctrlKey || event.metaKey;
       const lower = event.key.toLowerCase();
+      const target =
+        event.target instanceof HTMLElement
+          ? event.target
+          : event.target instanceof Node
+            ? event.target.parentElement
+            : null;
+      const isNodeEditable = (node: HTMLElement | null) =>
+        Boolean(
+          node &&
+            (node.tagName === 'INPUT' ||
+              node.tagName === 'TEXTAREA' ||
+              node.tagName === 'SELECT' ||
+              node.isContentEditable),
+        );
+      const isEditable = isNodeEditable(target);
 
-      // Honor user custom hotkeys first
-      if (customHotkeys.length > 0 && !['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)) {
+      // Honor user custom hotkeys first (never hijack single-key typing in inputs unless Ctrl/Meta/Alt held)
+      if (
+        customHotkeys.length > 0 &&
+        !['Control', 'Shift', 'Alt', 'Meta'].includes(event.key) &&
+        (!isEditable || mod || event.altKey)
+      ) {
         const parts: string[] = [];
         if (mod) parts.push('Ctrl');
         if (event.altKey) parts.push('Alt');
         if (event.shiftKey) parts.push('Shift');
         parts.push(event.key.length === 1 ? event.key.toUpperCase() : event.key);
         const pressed = parts.join('+').toLowerCase();
-        const match = customHotkeys.find((b) => b.keys.toLowerCase() === pressed);
+        const match = customHotkeys.find(
+          (b) => b.keys !== '__unset__' && b.keys.toLowerCase() === pressed,
+        );
         if (match) {
           event.preventDefault();
           void runCommand(match.commandId);
@@ -398,12 +426,12 @@ export function AppShell() {
         void toggleDocsVault();
         return;
       }
-      if (mod && lower === 'k') {
+      if (mod && !event.shiftKey && !event.altKey && lower === 'k') {
         event.preventDefault();
         setPaletteOpen(!paletteOpen);
         return;
       }
-      if (mod && lower === 'o') {
+      if (mod && !event.shiftKey && !event.altKey && lower === 'o') {
         event.preventDefault();
         setSwitcherOpen(!switcherOpen);
         return;
@@ -429,7 +457,7 @@ export function AppShell() {
         toggleFocusMode();
         return;
       }
-      if (mod && !event.altKey && lower === 'n') {
+      if (mod && !event.shiftKey && !event.altKey && lower === 'n') {
         event.preventDefault();
         // The new page's title takes the focus, selected, so typing names the page right away.
         void createPage().then((created) => {
@@ -458,7 +486,7 @@ export function AppShell() {
         void runCommand('new-tab');
         return;
       }
-      if (mod && lower === 'j') {
+      if (mod && !event.shiftKey && !event.altKey && lower === 'j') {
         event.preventDefault();
         void navigate({ destination: 'journal' });
         return;
@@ -467,14 +495,7 @@ export function AppShell() {
       // Alt+arrows belong to the editor), Ctrl+W closes the tab, Ctrl+(Shift+)Tab cycles tabs,
       // F2 renames the open page.
       {
-        const el = event.target instanceof HTMLElement ? event.target : null;
-        const inText = Boolean(
-          el &&
-            (el.tagName === 'INPUT' ||
-              el.tagName === 'TEXTAREA' ||
-              el.tagName === 'SELECT' ||
-              el.isContentEditable),
-        );
+        const inText = isNodeEditable(target);
         if (event.altKey && !mod && !event.shiftKey && !inText) {
           if (event.key === 'ArrowLeft') {
             event.preventDefault();
@@ -488,8 +509,11 @@ export function AppShell() {
           }
         }
         if (mod && !event.altKey && !event.shiftKey && lower === 'w' && activeTabId) {
+          const activeTab = tabs.find((tab) => tab.id === activeTabId);
           event.preventDefault();
-          void closeTab(activeTabId);
+          if (!activeTab?.pinned) {
+            void closeTab(activeTabId);
+          }
           return;
         }
         if (mod && !event.altKey && event.key === 'Tab' && tabs.length > 1) {
@@ -510,14 +534,6 @@ export function AppShell() {
         setShortcutsOpen(!shortcutsOpen);
         return;
       }
-      const target = event.target instanceof HTMLElement ? event.target : null;
-      const isEditable = Boolean(
-        target &&
-          (target.tagName === 'INPUT' ||
-            target.tagName === 'TEXTAREA' ||
-            target.tagName === 'SELECT' ||
-            target.isContentEditable),
-      );
       if (
         !isEditable &&
         !event.ctrlKey &&
@@ -529,30 +545,41 @@ export function AppShell() {
         setShortcutsOpen(!shortcutsOpen);
         return;
       }
-      if (
-        event.key === 'Escape' &&
-        focusMode &&
-        !paletteOpen &&
-        !switcherOpen &&
-        !shortcutsOpen &&
-        !conflictModalOpen &&
-        !syncDeletionGuardOpen &&
-        !vaultSwitcherOpen &&
-        !globalReplaceOpen &&
-        !notificationsOpen &&
-        !maintenanceModalOpen &&
-        !templatePickerOpen &&
-        !appLockModalOpen &&
-        !themePagesModalOpen &&
-        !drawingBoardOpen &&
-        !introOpen &&
-        !startScreenOpen &&
-        !logsOpen &&
-        !quickCaptureOpen &&
-        !trayPreviewOpen
-      ) {
-        event.preventDefault();
-        setFocusMode(false);
+      if (event.key === 'Escape' && focusMode) {
+        if (event.defaultPrevented || isEditable) return;
+        const hasOverlayOpen =
+          paletteOpen ||
+          switcherOpen ||
+          shortcutsOpen ||
+          conflictModalOpen ||
+          syncDeletionGuardOpen ||
+          vaultSwitcherOpen ||
+          globalReplaceOpen ||
+          notificationsOpen ||
+          maintenanceModalOpen ||
+          templatePickerOpen ||
+          appLockModalOpen ||
+          themePagesModalOpen ||
+          drawingBoardOpen ||
+          scanViewOpen ||
+          Boolean(folderModal) ||
+          Boolean(aiReportTarget) ||
+          Boolean(macroDialog) ||
+          Boolean(extensionApprovalTarget) ||
+          Boolean(extensionQuestion) ||
+          Boolean(extensionSettingsTarget) ||
+          mediaFullscreen ||
+          dictationOpen ||
+          introOpen ||
+          startScreenOpen ||
+          logsOpen ||
+          quickCaptureOpen ||
+          trayPreviewOpen ||
+          Boolean(document.querySelector('[role="dialog"], [role="alertdialog"]'));
+        if (!hasOverlayOpen) {
+          event.preventDefault();
+          setFocusMode(false);
+        }
       }
     };
 
@@ -573,6 +600,14 @@ export function AppShell() {
     appLockModalOpen,
     themePagesModalOpen,
     drawingBoardOpen,
+    scanViewOpen,
+    folderModal,
+    aiReportTarget,
+    macroDialog,
+    extensionApprovalTarget,
+    extensionQuestion,
+    extensionSettingsTarget,
+    mediaFullscreen,
     introOpen,
     startScreenOpen,
     logsOpen,

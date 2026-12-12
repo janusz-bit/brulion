@@ -4,8 +4,13 @@ package io.github.januszbit.brulion.android
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+import java.util.Locale
 
 class ShareAndAutomationTest {
   @Test
@@ -29,6 +34,99 @@ class ShareAndAutomationTest {
     assertEquals("Call mom", Automation.taskTitle("- [ ] Call mom 📅 2026-10-14 ⏰ 18:00"))
     assertTrue(Automation.needsWindow("brulion://today"))
     assertFalse(Automation.needsWindow("brulion://capture?text=Hi&key=secret"))
+  }
+
+  @Test
+  fun automationVerifiesKeysAndPolicyBeforeBackgroundWrites() {
+    val dir = Files.createTempDirectory("brulion-auto-key-test").toFile()
+    try {
+      val secrets = File(dir, "secrets").apply { mkdirs() }
+      val validKey = "abcdefghijklmnopqrstuvwxyz234567"
+      File(secrets, "automation-keys.json").writeText("""{"vault-1":"$validKey","short-vault":"too-short"}""")
+
+      // Missing key is rejected even under default "ask" policy in background.
+      assertEquals(
+        Automation.KeyVerdict.KEY_REQUIRED,
+        Automation.verifyKey(dir, "vault-1", "brulion://capture?text=hello")
+      )
+      // Wrong key or short/unconfigured vault key is rejected.
+      assertEquals(
+        Automation.KeyVerdict.WRONG_KEY,
+        Automation.verifyKey(dir, "vault-1", "brulion://capture?text=hello&key=wrongkeywrongkeywrongkey12345678")
+      )
+      assertEquals(
+        Automation.KeyVerdict.WRONG_KEY,
+        Automation.verifyKey(dir, "short-vault", "brulion://capture?text=hello&key=too-short")
+      )
+      // Matching key (case-insensitive with surrounding whitespace) passes.
+      assertEquals(
+        Automation.KeyVerdict.VALID,
+        Automation.verifyKey(dir, "vault-1", "brulion://capture?text=hello&key=${validKey.uppercase(Locale.ROOT)}")
+      )
+      // Policy "off" rejects even with a valid key.
+      File(dir, "shell-state.json").writeText("""{"uriPolicy":"off"}""")
+      assertEquals(
+        Automation.KeyVerdict.LINKS_OFF,
+        Automation.verifyKey(dir, "vault-1", "brulion://capture?text=hello&key=$validKey")
+      )
+    } finally {
+      dir.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun automationQuickAddPreservesTaskTimeAndAlarmAndRefusesLossyParams() {
+    val now = YmdDateTime(YmdDate(2026, 12, 12), HmTime(10, 0))
+    val validKey = "abcdefghijklmnopqrstuvwxyz234567"
+
+    // Simple note capture works losslessly.
+    val note = Automation.toQuickAddAction("brulion://capture?text=Quick+idea&key=$validKey", "req-1", now)
+    assertNotNull(note)
+    assertEquals(WidgetAction.KIND_NOTE, note!!.kind)
+    assertEquals("Quick idea", note.text)
+
+    // Task with due + time + alarm passes time and alarm accurately instead of hardcoding "".
+    val timedTask = Automation.toQuickAddAction(
+      "brulion://task?text=Call+dentist&due=2026-12-15&time=14:30&alarm=true&key=$validKey",
+      "req-2",
+      now
+    )
+    assertNotNull(timedTask)
+    assertEquals(WidgetAction.KIND_TASK, timedTask!!.kind)
+    assertEquals("2026-12-15", timedTask.date)
+    assertEquals("14:30", timedTask.time)
+    assertTrue(timedTask.alarm)
+
+    // Task with full remind timestamp also maps cleanly.
+    val remindTask = Automation.toQuickAddAction(
+      "brulion://task?text=Standup&remind=2026-12-16%2009:15&alarm=true&key=$validKey",
+      "req-3",
+      now
+    )
+    assertNotNull(remindTask)
+    assertEquals("2026-12-16", remindTask!!.date)
+    assertEquals("09:15", remindTask.time)
+    assertTrue(remindTask.alarm)
+
+    // Any extra parameter that QuickAdd cannot represent returns null instead of being dropped.
+    val lossyUris = listOf(
+      "brulion://append?text=Hi&page=Work&key=$validKey",
+      "brulion://append?text=Hi&heading=Inbox&key=$validKey",
+      "brulion://append?text=Hi&file=notes/a.md&key=$validKey",
+      "brulion://append?text=Hi&path=notes/a.md&key=$validKey",
+      "brulion://task?text=Hi&priority=high&key=$validKey",
+      "brulion://task?text=Hi&every=daily&key=$validKey",
+      "brulion://task?text=Hi&scheduled=2026-12-15&key=$validKey",
+      "brulion://task?text=Hi&start=2026-12-15&key=$validKey",
+      "brulion://task?text=Hi&vault=other&key=$validKey",
+      "brulion://task?text=Hi&notebook=work&key=$validKey",
+      "brulion://task?text=Hi&alarm=true&key=$validKey", // alarm without time would be dropped
+      "brulion://task?text=Hi&remind=10m&key=$validKey", // relative remind needs full parser
+      "brulion://note?text=Hi&time=09:00&key=$validKey" // note ignores time
+    )
+    for (uri in lossyUris) {
+      assertNull("Expected null for lossy URI: $uri", Automation.toQuickAddAction(uri, "req-x", now))
+    }
   }
 
   @Test

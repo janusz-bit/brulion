@@ -27,7 +27,9 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import java.util.Date
 
 /**
@@ -101,7 +103,9 @@ class AlarmActivity : Activity() {
     val reminder = Reminder.fromIntent(intent) ?: return false
     this.reminder = reminder
     handled = false
-    setContentView(content(reminder))
+    val root = content(reminder)
+    setContentView(root)
+    ViewCompat.requestApplyInsets(root)
     handler.removeCallbacks(stopRinging)
     val stopAt = intent?.getLongExtra(Extras.STOP_AT, 0L) ?: 0L
     if (stopAt > 0L) {
@@ -126,7 +130,21 @@ class AlarmActivity : Activity() {
     val root = LinearLayout(this)
     root.orientation = LinearLayout.VERTICAL
     root.gravity = Gravity.CENTER_HORIZONTAL
-    root.setPadding(dp(32), dp(56), dp(32), dp(40))
+    val baseLeft = dp(32)
+    val baseTop = dp(56)
+    val baseRight = dp(32)
+    val baseBottom = dp(40)
+    root.setPadding(baseLeft, baseTop, baseRight, baseBottom)
+    ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+      val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+      v.setPadding(
+        baseLeft + bars.left,
+        baseTop + bars.top,
+        baseRight + bars.right,
+        baseBottom + bars.bottom
+      )
+      insets
+    }
     root.setBackgroundColor(color(R.color.brulion_ground))
 
     // 1. Amber "Alarm" capsule chip
@@ -273,6 +291,16 @@ class AlarmActivity : Activity() {
         object : KeyguardManager.KeyguardDismissCallback() {
           override fun onDismissSucceeded() {
             launchApp(reminder)
+          }
+
+          override fun onDismissCancelled() {
+            handled = false
+            finish()
+          }
+
+          override fun onDismissError() {
+            handled = false
+            finish()
           }
         }
       )

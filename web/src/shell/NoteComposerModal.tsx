@@ -1,5 +1,5 @@
-import { GitMerge, Scissors } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { GitMerge, Scissors, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { Button, Modal, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { useAppStore } from '@/store/appStore';
@@ -21,6 +21,7 @@ export function NoteComposerModal({
   const client = useAppStore((s) => s.client);
   const tree = useAppStore((s) => s.tree);
   const openPage = useAppStore((s) => s.openPage);
+  const refreshCoreData = useAppStore((s) => s.refreshCoreData);
 
   const [mode, setMode] = useState<'merge' | 'extract'>(initialSelection ? 'extract' : 'merge');
   const [targetPageId, setTargetPageId] = useState('');
@@ -30,6 +31,17 @@ export function NoteComposerModal({
   const [embedLink, setEmbedLink] = useState(false);
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setMode(initialSelection ? 'extract' : 'merge');
+    setTargetPageId('');
+    setDeleteSource(true);
+    setExtractTitle('');
+    setExtractText(initialSelection);
+    setEmbedLink(false);
+    setStatusMsg(null);
+  }, [open, sourcePageId, initialSelection]);
 
   const otherPages = useMemo(() => {
     const out: Array<{ id: string; title: string }> = [];
@@ -42,7 +54,7 @@ export function NoteComposerModal({
   }, [tree, sourcePageId]);
 
   const handleMerge = async () => {
-    if (!client || !targetPageId) return;
+    if (!client || !targetPageId || targetPageId === sourcePageId) return;
     setBusy(true);
     setStatusMsg(null);
     try {
@@ -51,6 +63,7 @@ export function NoteComposerModal({
         targetPageId,
         deleteSource,
       });
+      await refreshCoreData();
       await openPage(res.targetPage.id);
       onClose();
     } catch (err) {
@@ -71,6 +84,7 @@ export function NoteComposerModal({
         selection: extractText,
         embed: embedLink,
       });
+      await refreshCoreData();
       await openPage(res.createdPage.id);
       onClose();
     } catch (err) {
@@ -82,7 +96,21 @@ export function NoteComposerModal({
 
   return (
     <Modal open={open} onClose={onClose} ariaLabel={t('composerBtn')}>
-      <div className="obsidian-modal-stack" data-testid="note-composer-modal">
+      <div className="applock-modal obsidian-modal-stack" data-testid="note-composer-modal">
+        <div className="applock-modal__header">
+          <div className="applock-modal__heading">
+            <GitMerge size={18} aria-hidden="true" />
+            <h2 className="applock-modal__title">{t('composerBtn')}</h2>
+          </div>
+          <Button
+            variant="icon"
+            aria-label={t('close')}
+            icon={<X size={16} />}
+            disabled={busy}
+            onClick={onClose}
+          />
+        </div>
+
         <SegmentedControl<'merge' | 'extract'>
           ariaLabel={t('composerBtn')}
           value={mode}
@@ -119,7 +147,7 @@ export function NoteComposerModal({
               variant="primary"
               size="sm"
               loading={busy}
-              disabled={!targetPageId}
+              disabled={!targetPageId || targetPageId === sourcePageId}
               onClick={() => void handleMerge()}
             >
               {t('composerMergeTitle')}

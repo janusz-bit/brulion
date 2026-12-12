@@ -2389,15 +2389,13 @@
 :root[data-mobile-shell='true'] .b-modal--calendar-add {
   max-width: none;
   width: 100%;
-  max-height: 92dvh;
+  max-height: calc(92dvh - var(--brulion-ime-bottom, 0px));
   align-self: flex-end;
   border-radius: var(--brulion-radius-sheet) var(--brulion-radius-sheet) 0 0;
 }
 
 :root[data-mobile-shell='true'] .calendar-event-dialog__footer {
-  padding-bottom: calc(
-    var(--brulion-space-3) + var(--brulion-safe-bottom, 0px) + var(--brulion-ime-bottom, 0px)
-  );
+  padding-bottom: var(--brulion-space-3);
 }
 
 :root[data-mobile-shell='true'] .caldav-account__actions {

@@ -1,5 +1,5 @@
 import { ListFilter, ListTree, Minus, Plus, Search, Sparkles, Undo2, X } from 'lucide-react';
-import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BrulionIcon, Button, Chip, EmptyState, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
@@ -84,23 +84,53 @@ function renderHighlightedText(text: string, tokens?: HighlightTokenDto[]) {
   );
 }
 
-function buildHunkPatch(
+export function buildHunkPatch(
   filePath: string,
   header: string,
   lines: Array<{ kind: string; prefix: string; text: string }>,
   selectedIndices?: Set<number>,
+  reverse = false,
 ): string {
-  const body = lines
+  const outputLines = lines
     .map((ln, idx) => {
       if (!selectedIndices) return `${ln.prefix}${ln.text}`;
       if (selectedIndices.has(idx)) return `${ln.prefix}${ln.text}`;
+      if (reverse) {
+        // When unstaging (`git apply --cached --reverse`), unselected `+` lines already
+        // exist in the index and must stay as context; unselected `-` lines are absent from
+        // the index and must be omitted.
+        if (ln.kind === 'add') return ` ${ln.text}`;
+        if (ln.kind === 'del') return null;
+        return `${ln.prefix}${ln.text}`;
+      }
       if (ln.kind === 'add') return null;
       if (ln.kind === 'del') return ` ${ln.text}`;
       return `${ln.prefix}${ln.text}`;
     })
-    .filter((x): x is string => x !== null)
-    .join('\n');
-  return `diff --git a/${filePath} b/${filePath}\n--- a/${filePath}\n+++ b/${filePath}\n${header}\n${body}\n`;
+    .filter((x): x is string => x !== null);
+
+  let effectiveHeader = header;
+  if (selectedIndices) {
+    const m = /^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@(.*)$/.exec(header);
+    if (m) {
+      let oldCount = 0;
+      let newCount = 0;
+      for (const line of outputLines) {
+        if (line.startsWith('-')) {
+          oldCount += 1;
+        } else if (line.startsWith('+')) {
+          newCount += 1;
+        } else if (line.startsWith(' ')) {
+          oldCount += 1;
+          newCount += 1;
+        }
+      }
+      effectiveHeader = `@@ -${m[1]},${oldCount} +${m[2]},${newCount} @@${m[3] ?? ''}`;
+    }
+  }
+
+  const body = outputLines.join('\n');
+  return `diff --git a/${filePath} b/${filePath}\n--- a/${filePath}\n+++ b/${filePath}\n${effectiveHeader}\n${body}\n`;
 }
 
 export type CodeTabId = 'changes' | 'files' | 'history' | 'terminal';
@@ -363,7 +393,20 @@ export function useCodeWorkspace() {
     }
   }, []);
 
+  const fileSearchSeqRef = useRef(0);
+  const fileSearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (fileSearchTimerRef.current) {
+        clearTimeout(fileSearchTimerRef.current);
+        fileSearchTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const loadProjectFiles = useCallback(async (projectId: string, query: string) => {
+    const seq = ++fileSearchSeqRef.current;
     if (!projectId) {
       setFileList([]);
       setFileTotalCount(0);
@@ -372,12 +415,17 @@ export function useCodeWorkspace() {
     setFilesLoading(true);
     try {
       const res = await codeFilesList(projectId, { query, limit: 200 });
+      if (seq !== fileSearchSeqRef.current) return;
       setFileList(res.files);
       setFileTotalCount(res.totalCount);
     } catch (err) {
-      notify(formatError(err), 'danger');
+      if (seq === fileSearchSeqRef.current) {
+        notify(formatError(err), 'danger');
+      }
     } finally {
-      setFilesLoading(false);
+      if (seq === fileSearchSeqRef.current) {
+        setFilesLoading(false);
+      }
     }
   }, [notify]);
 
@@ -386,6 +434,10 @@ export function useCodeWorkspace() {
   }, [loadProjects]);
 
   useEffect(() => {
+    if (fileSearchTimerRef.current) {
+      clearTimeout(fileSearchTimerRef.current);
+      fileSearchTimerRef.current = null;
+    }
     setSelectedDiffTarget(null);
     setActiveDiff(null);
     setOpenedFile(null);
@@ -724,9 +776,16 @@ export function useCodeWorkspace() {
 
   const handleFileSearchChange = (value: string) => {
     setFileQuery(value);
-    if (activeProjectId) {
-      void loadProjectFiles(activeProjectId, value);
+    if (fileSearchTimerRef.current) {
+      clearTimeout(fileSearchTimerRef.current);
+      fileSearchTimerRef.current = null;
     }
+    if (!activeProjectId) return;
+    const targetProjectId = activeProjectId;
+    fileSearchTimerRef.current = setTimeout(() => {
+      fileSearchTimerRef.current = null;
+      void loadProjectFiles(targetProjectId, value);
+    }, 180);
   };
 
   const handleOpenFile = async (relativePath: string, line?: number) => {
@@ -1361,6 +1420,7 @@ export function CodeChangesPanel({ ws }: { ws: CodeWorkspace }) {
                           hunk.header,
                           hunk.lines,
                           pickedLines.indices,
+                          activeDiff.staged,
                         );
                         setPickedLines(null);
                         void handleStageHunkPatch(patch, activeDiff.staged, true);
@@ -1490,6 +1550,7 @@ export function CodeWorkspaceBody({
   const [cloneOpen, setCloneOpen] = useState(false);
   const [prOpen, setPrOpen] = useState(false);
   const [scriptsOpen, setScriptsOpen] = useState(false);
+  const fileSourcePreRef = useRef<HTMLPreElement | null>(null);
 
   const openFileInFilesTab = (path: string, line?: number) => {
     setActiveTab('files');
@@ -1508,6 +1569,18 @@ export function CodeWorkspaceBody({
     });
     return hits;
   }, [fileFindOpen, fileFindQuery, fileFindCase, openedFile]);
+
+  const activeFindLine =
+    fileFindMatches.length > 0 ? (fileFindMatches[fileFindIdx] ?? null) : null;
+
+  useEffect(() => {
+    const lineToFocus = targetLine ?? activeFindLine;
+    if (!lineToFocus || !openedFile) return;
+    const container = fileSourcePreRef.current;
+    if (!container) return;
+    const targetEl = container.querySelector<HTMLElement>('[data-target="true"]');
+    targetEl?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+  }, [openedFile, targetLine, activeFindLine]);
 
   const activeThreadsCount = threads.filter(
     (th) => th.section === 'active' || th.section === 'pinned',
@@ -2039,7 +2112,11 @@ export function CodeWorkspaceBody({
                             {t('codeModeFileTruncatedNotice')}
                           </div>
                         ) : null}
-                        <pre className="code-source-pre" data-testid="code-file-source">
+                        <pre
+                          ref={fileSourcePreRef}
+                          className="code-source-pre"
+                          data-testid="code-file-source"
+                        >
                           {openedFile.content.split('\n').map((line, idx) => {
                             const lineNum = idx + 1;
                             const hlLine =

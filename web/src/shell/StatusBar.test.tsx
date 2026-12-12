@@ -48,6 +48,7 @@ describe('StatusBar word & character counts', () => {
 
   it('uses activePageStats from the store when pageId matches activePage', () => {
     useAppStore.setState({
+      language: 'pl',
       activeDestination: 'page',
       activePageId: 'Notes/Guide.md',
       activePage: makePage(
@@ -59,11 +60,29 @@ describe('StatusBar word & character counts', () => {
 
     render(<StatusBar />);
 
-    expect(screen.getByTestId('statusbar-word-count')).toHaveTextContent('82w · 514c');
+    expect(screen.getByTestId('statusbar-word-count')).toHaveTextContent('82 słowa · 514 znaków');
+  });
+
+  it('localizes word and character labels for English and German', () => {
+    useAppStore.setState({
+      language: 'en',
+      activeDestination: 'page',
+      activePageId: 'Notes/Guide.md',
+      activePage: makePage('Notes/Guide.md', 'hello world'),
+      activePageStats: makeStats('Notes/Guide.md', 2, 11),
+    });
+
+    const { rerender } = render(<StatusBar />);
+    expect(screen.getByTestId('statusbar-word-count')).toHaveTextContent('2 words · 11 chars');
+
+    useAppStore.setState({ language: 'de' });
+    rerender(<StatusBar />);
+    expect(screen.getByTestId('statusbar-word-count')).toHaveTextContent('2 Wörter · 11 Zeichen');
   });
 
   it('ignores stale activePageStats for another page and falls back cleanly', () => {
     useAppStore.setState({
+      language: 'pl',
       activeDestination: 'page',
       activePageId: 'Notes/Empty.md',
       activePage: makePage('Notes/Empty.md', '---\ntitle: Untitled\n---\n'),
@@ -72,11 +91,12 @@ describe('StatusBar word & character counts', () => {
 
     render(<StatusBar />);
 
-    expect(screen.getByTestId('statusbar-word-count')).toHaveTextContent('0w · 0c');
+    expect(screen.getByTestId('statusbar-word-count')).toHaveTextContent('0 słów · 0 znaków');
   });
 
-  it('shows 0w · 0c on an empty page with only YAML frontmatter', () => {
+  it('shows 0 words / 0 chars on an empty page with only YAML frontmatter', () => {
     useAppStore.setState({
+      language: 'pl',
       activeDestination: 'page',
       activePageId: 'Notes/Untitled.md',
       activePage: makePage('Notes/Untitled.md', '---\ntitle: Untitled\n---\n'),
@@ -85,7 +105,7 @@ describe('StatusBar word & character counts', () => {
 
     render(<StatusBar />);
 
-    expect(screen.getByTestId('statusbar-word-count')).toHaveTextContent('0w · 0c');
+    expect(screen.getByTestId('statusbar-word-count')).toHaveTextContent('0 słów · 0 znaków');
   });
 
   it('counts Polish diacritics accurately and ignores frontmatter, markdown syntax, and code fences', () => {
@@ -102,6 +122,7 @@ describe('StatusBar word & character counts', () => {
     ].join('\n');
 
     useAppStore.setState({
+      language: 'pl',
       activeDestination: 'page',
       activePageId: 'Polski.md',
       activePage: makePage('Polski.md', content),
@@ -111,7 +132,7 @@ describe('StatusBar word & character counts', () => {
     render(<StatusBar />);
 
     // "Zażółć gęślą jaźń" -> 3 words, 17 characters
-    expect(screen.getByTestId('statusbar-word-count')).toHaveTextContent('3w · 17c');
+    expect(screen.getByTestId('statusbar-word-count')).toHaveTextContent('3 słowa · 17 znaków');
     expect(countFallbackMarkdownStats('- [ ] Zażółć **gęślą** [[Cel|jaźń]]')).toEqual({
       words: 3,
       chars: 17,
@@ -132,7 +153,7 @@ describe('StatusBar word & character counts', () => {
 
     render(<StatusBar />);
     expect(screen.getByTestId('statusbar-word-count')).toHaveTextContent(
-      `${loadedStats!.words}w · ${loadedStats!.characters}c`,
+      new RegExp(`^${loadedStats!.words} sł(?:owo|owa|ów) · ${loadedStats!.characters} znak`),
     );
 
     await useAppStore

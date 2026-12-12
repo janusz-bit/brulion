@@ -91,7 +91,7 @@ export function ShellExtensionApproval() {
     if (!review) return [];
     if (diffMode === 'whole' || !review.before) return review.diffLines;
     const changed = review.diffLines.filter((l) => l.kind !== 'context');
-    return changed.length > 0 ? review.diffLines : review.diffLines;
+    return changed.length > 0 ? changed : review.diffLines;
   }, [review, diffMode]);
 
   if (!target) return null;

@@ -13,6 +13,7 @@ export function CommentsPanel() {
   const deletePageComment = useAppStore((s) => s.deletePageComment);
   const pendingCommentQuote = useAppStore((s) => s.pendingCommentQuote);
   const setPendingCommentQuote = useAppStore((s) => s.setPendingCommentQuote);
+  const pushToast = useAppStore((s) => s.pushToast);
 
   const [authorDraft, setAuthorDraft] = useState('');
   const [quoteDraft, setQuoteDraft] = useState('');
@@ -22,6 +23,13 @@ export function CommentsPanel() {
   const [replyingToId, setReplyingToId] = useState<string | null>(null);
   const [replyBodyDraft, setReplyBodyDraft] = useState('');
   const [replySubmitting, setReplySubmitting] = useState(false);
+
+  useEffect(() => {
+    setBodyDraft('');
+    setQuoteDraft('');
+    setReplyingToId(null);
+    setReplyBodyDraft('');
+  }, [activePage?.id]);
 
   useEffect(() => {
     if (!pendingCommentQuote) return;
@@ -57,6 +65,12 @@ export function CommentsPanel() {
       });
       setBodyDraft('');
       setQuoteDraft('');
+    } catch (err) {
+      pushToast({
+        id: `comment-add-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
     } finally {
       setSubmitting(false);
     }
@@ -76,8 +90,38 @@ export function CommentsPanel() {
       });
       setReplyBodyDraft('');
       setReplyingToId(null);
+    } catch (err) {
+      pushToast({
+        id: `comment-reply-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
     } finally {
       setReplySubmitting(false);
+    }
+  };
+
+  const handleResolveComment = async (commentId: string, resolved: boolean) => {
+    try {
+      await resolvePageComment(activePage.id, commentId, resolved);
+    } catch (err) {
+      pushToast({
+        id: `comment-resolve-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    }
+  };
+
+  const handleDeleteComment = async (commentId: string) => {
+    try {
+      await deletePageComment(activePage.id, commentId);
+    } catch (err) {
+      pushToast({
+        id: `comment-delete-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
     }
   };
 
@@ -187,9 +231,7 @@ export function CommentsPanel() {
                       type="button"
                       className="comment-action-btn"
                       data-testid={`comment-resolve-${root.id}`}
-                      onClick={() =>
-                        void resolvePageComment(activePage.id, root.id, !root.resolved)
-                      }
+                      onClick={() => void handleResolveComment(root.id, !root.resolved)}
                     >
                       {root.resolved ? (
                         <RotateCcw size={12} aria-hidden="true" />
@@ -205,7 +247,7 @@ export function CommentsPanel() {
                       className="comment-action-btn comment-action-btn--danger"
                       data-testid={`comment-delete-${root.id}`}
                       aria-label={t('commentsDeleteAria')}
-                      onClick={() => void deletePageComment(activePage.id, root.id)}
+                      onClick={() => void handleDeleteComment(root.id)}
                     >
                       <Trash2 size={12} aria-hidden="true" />
                     </button>
@@ -230,7 +272,7 @@ export function CommentsPanel() {
                             className="comment-action-btn comment-action-btn--danger"
                             data-testid={`comment-delete-${reply.id}`}
                             aria-label={t('commentsDeleteAria')}
-                            onClick={() => void deletePageComment(activePage.id, reply.id)}
+                            onClick={() => void handleDeleteComment(reply.id)}
                           >
                             <Trash2 size={11} aria-hidden="true" />
                           </button>

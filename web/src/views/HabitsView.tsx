@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Chip, EmptyState, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { HabitEntry, HabitLogState } from '@/rpc';
+import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { useAppStore } from '@/store/appStore';
 import { HabitFormModal, type HabitFormPayload } from './HabitFormModal';
 
@@ -46,12 +47,12 @@ function formatNum(n: number): string {
 }
 
 function getShortWeekdays(locale: string): string[] {
-  const fmt = new Intl.DateTimeFormat(locale, { weekday: 'short' });
+  const fmt = new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone: 'UTC' });
   return Array.from({ length: 7 }, (_, i) => fmt.format(new Date(Date.UTC(2024, 0, 1 + i))));
 }
 
 function getNarrowWeekdays(locale: string): string[] {
-  const fmt = new Intl.DateTimeFormat(locale, { weekday: 'narrow' });
+  const fmt = new Intl.DateTimeFormat(locale, { weekday: 'narrow', timeZone: 'UTC' });
   return Array.from({ length: 7 }, (_, i) => fmt.format(new Date(Date.UTC(2024, 0, 1 + i))));
 }
 
@@ -82,6 +83,33 @@ export function HabitsView() {
   const [inlineNumericVal, setInlineNumericVal] = useState('');
   const [valuePopover, setValuePopover] = useState<ValuePopoverState | null>(null);
   const [popoverInput, setPopoverInput] = useState('');
+  const [popoverError, setPopoverError] = useState<string | null>(null);
+  const valuePopoverRef = useRef<HTMLDivElement | null>(null);
+
+  useAndroidBackHandler(Boolean(valuePopover), BACK_PRIORITY.POPOVER, () => {
+    setValuePopover(null);
+  });
+
+  useEffect(() => {
+    if (!valuePopover) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (valuePopoverRef.current && !valuePopoverRef.current.contains(event.target as Node)) {
+        setValuePopover(null);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setValuePopover(null);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [valuePopover]);
 
   const todayDate = useMemo(() => parseIsoDate(today), [today]);
   const [monthYear, setMonthYear] = useState(() => ({
@@ -355,6 +383,7 @@ export function HabitsView() {
   const openNumericPopover = (habit: HabitEntry, date: string) => {
     const current = habit.valuesByDate?.[date];
     setPopoverInput(current != null ? String(current) : String(habit.targetValue ?? 1));
+    setPopoverError(null);
     setValuePopover({ habit, date });
   };
 
@@ -362,7 +391,12 @@ export function HabitsView() {
     if (!valuePopover) return;
     const { habit, date } = valuePopover;
     const parsed = Number.parseFloat(popoverInput.replace(',', '.'));
-    const value = state === 'done' && Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+    if (state === 'done' && (!Number.isFinite(parsed) || parsed <= 0)) {
+      setPopoverError(t('habitFormGoalInvalid'));
+      return;
+    }
+    const value = state === 'done' ? parsed : undefined;
+    setPopoverError(null);
     setValuePopover(null);
     try {
       const res = await logHabit({ habitId: habit.id, date, state, value });
@@ -987,6 +1021,7 @@ export function HabitsView() {
 
       {valuePopover ? (
         <div
+          ref={valuePopoverRef}
           className="suite-popover habit-value-popover"
           data-testid="habit-value-popover"
           role="dialog"
@@ -1012,8 +1047,12 @@ export function HabitsView() {
               className="b-field voice-meta"
               data-testid="habit-value-input"
               value={popoverInput}
+              aria-invalid={popoverError ? 'true' : undefined}
               autoFocus
-              onChange={(e) => setPopoverInput(e.target.value)}
+              onChange={(e) => {
+                setPopoverInput(e.target.value);
+                if (popoverError) setPopoverError(null);
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   e.preventDefault();
@@ -1027,6 +1066,11 @@ export function HabitsView() {
               <span className="habit-row__schedule">{valuePopover.habit.unit}</span>
             ) : null}
           </div>
+          {popoverError ? (
+            <span className="suite-field-error" role="alert" data-testid="habit-value-error">
+              {popoverError}
+            </span>
+          ) : null}
           <div className="suite-inline-row">
             <Button
               type="button"

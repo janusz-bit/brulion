@@ -48,31 +48,32 @@ internal object AlarmScheduler {
     context: Context,
     incoming: List<Reminder>,
     now: Long = System.currentTimeMillis()
-  ): Result {
-    val store = ReminderStore(context)
-    val previous = store.load()
+  ): Result =
+    synchronized(lock) {
+      val store = ReminderStore(context)
+      val previous = store.load()
 
-    val latest = LinkedHashMap<Int, Reminder>()
-    for (reminder in incoming) {
-      latest[reminder.id] = reminder.copy(snoozed = false)
-    }
-    val fresh = latest.values.filter { it.at > now }
-    val freshIds = fresh.mapTo(HashSet()) { it.id }
-    val keptSnoozes = previous.filter { it.snoozed && it.at > now && it.id !in freshIds }
-    val next =
-      (fresh + keptSnoozes).sortedWith(compareBy<Reminder> { it.at }.thenBy { it.id }).take(MAX_ALARMS)
+      val latest = LinkedHashMap<Int, Reminder>()
+      for (reminder in incoming) {
+        latest[reminder.id] = reminder.copy(snoozed = false)
+      }
+      val fresh = latest.values.filter { it.at > now }
+      val freshIds = fresh.mapTo(HashSet()) { it.id }
+      val keptSnoozes = previous.filter { it.snoozed && it.at > now && it.id !in freshIds }
+      val next =
+        (fresh + keptSnoozes).sortedWith(compareBy<Reminder> { it.at }.thenBy { it.id }).take(MAX_ALARMS)
 
-    val nextIds = next.mapTo(HashSet()) { it.id }
-    for (reminder in previous) {
-      if (reminder.id !in nextIds) cancel(context, reminder.id)
+      val nextIds = next.mapTo(HashSet()) { it.id }
+      for (reminder in previous) {
+        if (reminder.id !in nextIds) cancel(context, reminder.id)
+      }
+      val exact = canScheduleExact(context)
+      for (reminder in next) {
+        arm(context, reminder, exact)
+      }
+      store.save(next, TimeZone.getDefault().id)
+      Result(next.size, exact)
     }
-    val exact = canScheduleExact(context)
-    for (reminder in next) {
-      arm(context, reminder, exact)
-    }
-    store.save(next, TimeZone.getDefault().id)
-    return Result(next.size, exact)
-  }
 
   /**
    * Re-arms the stored reminders (after a reboot, an app update, a clock or time-zone change,
@@ -81,33 +82,35 @@ internal object AlarmScheduler {
    * missed when they are at most [MISSED_WINDOW_MS] old, older ones are dropped.
    */
   fun rearmFromStore(context: Context, now: Long = System.currentTimeMillis()) {
-    val store = ReminderStore(context)
-    var items = store.load()
-    val zone = TimeZone.getDefault()
-    val storedZone = store.zone()
-    if (items.isEmpty()) {
-      if (storedZone != zone.id) store.save(items, zone.id)
-      return
-    }
-    if (storedZone != null && storedZone != zone.id) {
-      val from = TimeZone.getTimeZone(storedZone)
-      // Snoozes are "in 10 minutes", not a wall-clock time: they stay where they are.
-      items = items.map { if (it.snoozed) it else it.copy(at = WallClock.shift(it.at, from, zone)) }
-    }
-    val exact = canScheduleExact(context)
-    val future = ArrayList<Reminder>()
-    for (reminder in items) {
-      if (reminder.at > now) {
-        arm(context, reminder, exact)
-        future.add(reminder)
-      } else {
-        cancel(context, reminder.id)
-        if (now - reminder.at <= MISSED_WINDOW_MS) {
-          ReminderNotifier.show(context, reminder, missed = true)
+    synchronized(lock) {
+      val store = ReminderStore(context)
+      var items = store.load()
+      val zone = TimeZone.getDefault()
+      val storedZone = store.zone()
+      if (items.isEmpty()) {
+        if (storedZone != zone.id) store.save(items, zone.id)
+        return
+      }
+      if (storedZone != null && storedZone != zone.id) {
+        val from = TimeZone.getTimeZone(storedZone)
+        // Snoozes are "in 10 minutes", not a wall-clock time: they stay where they are.
+        items = items.map { if (it.snoozed) it else it.copy(at = WallClock.shift(it.at, from, zone)) }
+      }
+      val exact = canScheduleExact(context)
+      val future = ArrayList<Reminder>()
+      for (reminder in items) {
+        if (reminder.at > now) {
+          arm(context, reminder, exact)
+          future.add(reminder)
+        } else {
+          cancel(context, reminder.id)
+          if (now - reminder.at <= MISSED_WINDOW_MS) {
+            ReminderNotifier.show(context, reminder, missed = true)
+          }
         }
       }
+      store.save(future, zone.id)
     }
-    store.save(future, zone.id)
   }
 
   @SuppressLint("ScheduleExactAlarm", "MissingPermission")

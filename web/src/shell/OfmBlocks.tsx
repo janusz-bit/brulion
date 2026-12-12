@@ -21,6 +21,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 
 // ---- Obsidian Embed Dimensions (`![[img.png|300]]`, `|300x200`, `|Alt|300x200`) ----------------
 
@@ -468,6 +469,12 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
   );
   const [zoom, setZoom] = useState(1);
   const current = images[index];
+
+  useAndroidBackHandler(Boolean(current), BACK_PRIORITY.MODAL, () => {
+    onClose();
+    return true;
+  });
+
   if (!current) return null;
 
   const prev = () => {

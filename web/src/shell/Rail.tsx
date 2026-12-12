@@ -45,6 +45,7 @@ export function Rail({ tablet = false }: RailProps) {
   const navigate = useAppStore((s) => s.navigate);
   const setAppearance = useAppStore((s) => s.setAppearance);
   const triggerSync = useAppStore((s) => s.triggerSync);
+  const syncStatus = useAppStore((s) => s.syncStatus);
   const setVaultSwitcherOpen = useAppStore((s) => s.setVaultSwitcherOpen);
   const isDocsVault = useAppStore((s) => s.isDocsVault);
   const toggleDocsVault = useAppStore((s) => s.toggleDocsVault);
@@ -221,24 +222,38 @@ export function Rail({ tablet = false }: RailProps) {
         </div>
 
         <div className="shell-rail__group shell-rail__footer">
-          <button
-            type="button"
-            className="shell-rail__item"
-            aria-label={t('settingsSyncNow')}
-            onClick={() => void triggerSync()}
-            onFocus={() => setFocusedItemId('sync')}
-            onBlur={() => setFocusedItemId((prev) => (prev === 'sync' ? null : prev))}
-          >
-            <span className="shell-rail__icon">
-              <BrulionIcon name="refresh-cw" size={18} strokeWidth={1.85} />
-            </span>
-            <span className="shell-rail__label">{t('syncSynced')}</span>
-            {!tablet && !hovered && focusedItemId === 'sync' ? (
-              <span className="shell-rail__focus-tip" role="tooltip">
-                {t('syncSynced')}
-              </span>
-            ) : null}
-          </button>
+          {(() => {
+            const syncLabel =
+              syncStatus.state === 'syncing'
+                ? t('syncSyncing')
+                : syncStatus.state === 'conflict'
+                  ? t('syncConflict', { count: syncStatus.conflictCount })
+                  : syncStatus.state === 'offline'
+                    ? t('syncOffline')
+                    : syncStatus.state === 'local'
+                      ? t('syncLocal')
+                      : t('syncSynced');
+            return (
+              <button
+                type="button"
+                className="shell-rail__item"
+                aria-label={t('settingsSyncNow')}
+                onClick={() => void triggerSync()}
+                onFocus={() => setFocusedItemId('sync')}
+                onBlur={() => setFocusedItemId((prev) => (prev === 'sync' ? null : prev))}
+              >
+                <span className="shell-rail__icon">
+                  <BrulionIcon name="refresh-cw" size={18} strokeWidth={1.85} />
+                </span>
+                <span className="shell-rail__label">{syncLabel}</span>
+                {!tablet && !hovered && focusedItemId === 'sync' ? (
+                  <span className="shell-rail__focus-tip" role="tooltip">
+                    {syncLabel}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })()}
 
           <button
             type="button"

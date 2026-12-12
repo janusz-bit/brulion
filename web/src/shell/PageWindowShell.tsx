@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight, CornerDownLeft } from 'lucide-react';
-import { Fragment, useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Button, EmptyState, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { desktopReturnToMain, isTauriRuntime, type PageDetail } from '@/rpc';
@@ -44,24 +44,32 @@ export function PageWindowShell({ initialPageId }: PageWindowShellProps) {
   const [page, setPage] = useState<PageDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [missing, setMissing] = useState(false);
+  const pendingNavIdRef = useRef<string | null>(initialPageId);
 
   const currentPageId = history[historyIdx] ?? initialPageId;
 
   useEffect(() => {
     if (!ready || !client || !currentPageId) return;
     let cancelled = false;
+    pendingNavIdRef.current = currentPageId;
     setLoading(true);
     setMissing(false);
     void openPage(currentPageId)
       .then(async () => {
         const loaded = await client.call('page.read', { pageId: currentPageId });
         if (!cancelled) {
+          if (pendingNavIdRef.current === currentPageId) {
+            pendingNavIdRef.current = null;
+          }
           setPage(loaded);
           setLoading(false);
         }
       })
       .catch(() => {
         if (!cancelled) {
+          if (pendingNavIdRef.current === currentPageId) {
+            pendingNavIdRef.current = null;
+          }
           setPage(null);
           setMissing(true);
           setLoading(false);
@@ -88,12 +96,20 @@ export function PageWindowShell({ initialPageId }: PageWindowShellProps) {
   const canForward = historyIdx < history.length - 1;
 
   const goBack = useCallback(() => {
-    setHistoryIdx((i) => Math.max(0, i - 1));
-  }, []);
+    setHistoryIdx((i) => {
+      const next = Math.max(0, i - 1);
+      pendingNavIdRef.current = history[next] ?? null;
+      return next;
+    });
+  }, [history]);
 
   const goForward = useCallback(() => {
-    setHistoryIdx((i) => Math.min(history.length - 1, i + 1));
-  }, [history.length]);
+    setHistoryIdx((i) => {
+      const next = Math.min(history.length - 1, i + 1);
+      pendingNavIdRef.current = history[next] ?? null;
+      return next;
+    });
+  }, [history]);
 
   const handleReturnToMain = useCallback(async () => {
     const label = await getCurrentWindowLabel();
@@ -135,7 +151,14 @@ export function PageWindowShell({ initialPageId }: PageWindowShellProps) {
 
   // Keep history updated if user navigates to another page via wikilink inside PageView
   useEffect(() => {
-    if (!activePage?.id || activePage.id === currentPageId) return;
+    if (!activePage?.id) return;
+    if (pendingNavIdRef.current !== null) {
+      if (activePage.id === pendingNavIdRef.current) {
+        pendingNavIdRef.current = null;
+      }
+      return;
+    }
+    if (activePage.id === currentPageId) return;
     setHistory((prev) => [...prev.slice(0, historyIdx + 1), activePage.id]);
     setHistoryIdx((i) => i + 1);
   }, [activePage?.id, currentPageId, historyIdx]);

@@ -827,14 +827,16 @@ pub async fn ai_send_message<R: Runtime>(
 }
 
 /// Executes a single-turn user prompt against the configured real AI provider (`brulion-ai` +
-/// `reqwest`). Shared by scheduled AI conversations and webhook automations.
-pub(crate) async fn run_prompt_with_config(
+/// `reqwest`, resolving managed on-device `llama-server` when `Local` is configured). Shared by
+/// scheduled AI conversations, webhooks, and reactive vault rules.
+pub(crate) async fn run_prompt_with_config<R: Runtime>(
+    app: &AppHandle<R>,
     cfg: &PersistedAiConfig,
     prompt: &str,
     mode: Option<&str>,
 ) -> AiSendResultDto {
     let fallback_model = effective_model_for(cfg);
-    let settings = match build_ai_settings(cfg) {
+    let settings = match resolve_provider_settings(app, cfg).await {
         Ok(s) => s,
         Err(error) => {
             return AiSendResultDto {
@@ -1121,12 +1123,14 @@ pub struct AiStreamSendArgs {
     pub enable_tools: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiStreamEventDto {
     pub stream_id: String,
     /// `"delta" | "thinking" | "tool_call" | "tool_result" | "proposal" | "question" | "drawing" | "done" | "error"`
     pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ok: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1357,22 +1361,44 @@ struct ToolArtifacts {
     drawings: Vec<AgentDrawingPreview>,
 }
 
+/// Builds the `tool_result` stream event emitted when a vault tool invocation completes, so the
+/// UI transitions the step from `'running'` to `'done'` or `'failed'`.
+pub(crate) fn tool_result_stream_event(
+    stream_id: &str,
+    tool_name: &str,
+    result: &brulion_ai::ToolResult,
+    work_entry: Option<&str>,
+) -> AiStreamEventDto {
+    let summary = work_entry
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| truncate_chars(s, 180))
+        .unwrap_or_else(|| truncate_chars(result.content.trim(), 160));
+    AiStreamEventDto {
+        stream_id: stream_id.to_owned(),
+        kind: "tool_result".to_owned(),
+        ok: Some(!result.is_error),
+        tool_name: Some(tool_name.to_owned()),
+        tool_summary: (!summary.is_empty()).then_some(summary),
+        error: result
+            .is_error
+            .then(|| truncate_chars(result.content.trim(), 240)),
+        ..AiStreamEventDto::default()
+    }
+}
+
 fn execute_vault_tool<R: Runtime>(
     app: &AppHandle<R>,
     stream_id: &str,
     call: &brulion_ai::ToolCall,
     artifacts: &mut ToolArtifacts,
 ) -> brulion_ai::ToolResult {
-    let next_art_id =
-        |prefix: &str| format!("{prefix}-{}", AI_STREAM_SEQ.fetch_add(1, Ordering::Relaxed));
     let name = call.name.as_str();
     let _ = app.emit(
         AI_STREAM_EVENT,
         &AiStreamEventDto {
             stream_id: stream_id.to_owned(),
             kind: "tool_call".to_owned(),
-            text: None,
-            thinking: None,
             tool_name: Some(name.to_owned()),
             tool_summary: Some(match name {
                 "search_notes" => format!("Searching notes: {}", variant_str(&call.input, "query")),
@@ -1387,12 +1413,33 @@ fn execute_vault_tool<R: Runtime>(
                 }
                 other => format!("Running tool {other}"),
             }),
-            proposal: None,
-            question: None,
-            drawing: None,
-            error: None,
+            ..AiStreamEventDto::default()
         },
     );
+
+    let work_before = artifacts.work_entries.len();
+    let result = execute_vault_tool_body(app, stream_id, call, artifacts);
+    let work_entry = if artifacts.work_entries.len() > work_before {
+        artifacts.work_entries.last().map(String::as_str)
+    } else {
+        None
+    };
+    let _ = app.emit(
+        AI_STREAM_EVENT,
+        &tool_result_stream_event(stream_id, name, &result, work_entry),
+    );
+    result
+}
+
+fn execute_vault_tool_body<R: Runtime>(
+    app: &AppHandle<R>,
+    stream_id: &str,
+    call: &brulion_ai::ToolCall,
+    artifacts: &mut ToolArtifacts,
+) -> brulion_ai::ToolResult {
+    let next_art_id =
+        |prefix: &str| format!("{prefix}-{}", AI_STREAM_SEQ.fetch_add(1, Ordering::Relaxed));
+    let name = call.name.as_str();
 
     match name {
         "search_notes" => {
@@ -1577,14 +1624,10 @@ fn execute_vault_tool<R: Runtime>(
                 &AiStreamEventDto {
                     stream_id: stream_id.to_owned(),
                     kind: "proposal".to_owned(),
-                    text: None,
-                    thinking: None,
                     tool_name: Some("propose_note_edit".to_owned()),
                     tool_summary: Some(proposal.summary.clone()),
                     proposal: Some(proposal.clone()),
-                    question: None,
-                    drawing: None,
-                    error: None,
+                    ..AiStreamEventDto::default()
                 },
             );
             artifacts.proposed_changes.push(proposal);
@@ -1646,14 +1689,10 @@ fn execute_vault_tool<R: Runtime>(
                 &AiStreamEventDto {
                     stream_id: stream_id.to_owned(),
                     kind: "question".to_owned(),
-                    text: None,
-                    thinking: None,
                     tool_name: Some("ask_user_question".to_owned()),
                     tool_summary: Some(card.prompt.clone()),
-                    proposal: None,
                     question: Some(card.clone()),
-                    drawing: None,
-                    error: None,
+                    ..AiStreamEventDto::default()
                 },
             );
             artifacts.question = Some(card);
@@ -1693,14 +1732,10 @@ fn execute_vault_tool<R: Runtime>(
                 &AiStreamEventDto {
                     stream_id: stream_id.to_owned(),
                     kind: "drawing".to_owned(),
-                    text: None,
-                    thinking: None,
                     tool_name: Some("create_drawing_preview".to_owned()),
                     tool_summary: Some(drawing.title.clone()),
-                    proposal: None,
-                    question: None,
                     drawing: Some(drawing.clone()),
-                    error: None,
+                    ..AiStreamEventDto::default()
                 },
             );
             artifacts.drawings.push(drawing);
@@ -1807,14 +1842,8 @@ async fn execute_ai_http_stream<R: Runtime>(
                             &AiStreamEventDto {
                                 stream_id: stream_id.to_owned(),
                                 kind: "thinking".to_owned(),
-                                text: None,
                                 thinking: Some(delta),
-                                tool_name: None,
-                                tool_summary: None,
-                                proposal: None,
-                                question: None,
-                                drawing: None,
-                                error: None,
+                                ..AiStreamEventDto::default()
                             },
                         );
                     }
@@ -1827,13 +1856,7 @@ async fn execute_ai_http_stream<R: Runtime>(
                                 stream_id: stream_id.to_owned(),
                                 kind: "delta".to_owned(),
                                 text: Some(delta),
-                                thinking: None,
-                                tool_name: None,
-                                tool_summary: None,
-                                proposal: None,
-                                question: None,
-                                drawing: None,
-                                error: None,
+                                ..AiStreamEventDto::default()
                             },
                         );
                     }
@@ -1905,14 +1928,9 @@ pub async fn ai_send_message_stream<R: Runtime>(
                 &AiStreamEventDto {
                     stream_id: stream_id.clone(),
                     kind: "error".to_owned(),
-                    text: None,
-                    thinking: None,
-                    tool_name: None,
-                    tool_summary: None,
-                    proposal: None,
-                    question: None,
-                    drawing: None,
+                    ok: Some(false),
                     error: Some(error.clone()),
+                    ..AiStreamEventDto::default()
                 },
             );
             return Ok(AiStreamFinalResultDto {
@@ -2070,14 +2088,11 @@ pub async fn ai_send_message_stream<R: Runtime>(
         &AiStreamEventDto {
             stream_id: stream_id.clone(),
             kind: if ok { "done" } else { "error" }.to_owned(),
+            ok: Some(ok),
             text: Some(accumulated_text.clone()),
             thinking: (!accumulated_thinking.is_empty()).then_some(accumulated_thinking.clone()),
-            tool_name: None,
-            tool_summary: None,
-            proposal: None,
-            question: None,
-            drawing: None,
             error: final_error.clone(),
+            ..AiStreamEventDto::default()
         },
     );
 
@@ -2816,6 +2831,44 @@ mod tests {
             report
                 .mailto_url
                 .starts_with("mailto:security@brulion.app?")
+        );
+    }
+
+    #[test]
+    fn tool_result_stream_event_emits_ok_summary_and_error() {
+        let ok_res = brulion_ai::ToolResult {
+            id: "call_1".to_owned(),
+            content: r#"[{"pageId":"Plan.md"}]"#.to_owned(),
+            is_error: false,
+        };
+        let ok_ev = tool_result_stream_event(
+            "stream-1",
+            "search_notes",
+            &ok_res,
+            Some("search_notes(\"plan\") -> 1 hits"),
+        );
+        assert_eq!(ok_ev.kind, "tool_result");
+        assert_eq!(ok_ev.ok, Some(true));
+        assert_eq!(ok_ev.tool_name.as_deref(), Some("search_notes"));
+        assert_eq!(
+            ok_ev.tool_summary.as_deref(),
+            Some("search_notes(\"plan\") -> 1 hits")
+        );
+        assert!(ok_ev.error.is_none());
+
+        let err_res = brulion_ai::ToolResult {
+            id: "call_2".to_owned(),
+            content: "Note not found: missing.md".to_owned(),
+            is_error: true,
+        };
+        let err_ev = tool_result_stream_event("stream-1", "read_note", &err_res, None);
+        assert_eq!(err_ev.kind, "tool_result");
+        assert_eq!(err_ev.ok, Some(false));
+        assert_eq!(err_ev.tool_name.as_deref(), Some("read_note"));
+        assert_eq!(err_ev.error.as_deref(), Some("Note not found: missing.md"));
+        assert_eq!(
+            err_ev.tool_summary.as_deref(),
+            Some("Note not found: missing.md")
         );
     }
 }

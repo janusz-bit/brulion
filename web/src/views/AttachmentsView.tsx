@@ -15,6 +15,7 @@ import {
   isTauriRuntime,
   mediaInspect,
   mediaSaveTranscript,
+  normalizeRpcError,
   openExternalPath,
   pdfAddAnnotation,
   pdfInspect,
@@ -27,14 +28,19 @@ import {
   type AttachmentItem,
   type AttachmentKind,
   type MediaInspectResultDto,
+  type PdfAnnotationDto,
   type PdfInspectResultDto,
+  type PdfOutlineEntryDto,
   type SpeechSegmentDto,
 } from '@/rpc';
+import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { InlineConfirm } from './SettingsM7Primitives';
 import { PdfVisualPreview, PDF_ZOOM_LEVELS, type PdfZoomLevel } from './PdfVisualPreview';
 import { useAppStore } from '@/store/appStore';
 
 const VIDEO_EXT_RE = /\.(mp4|webm|mov|mkv|m4v|ogv)$/i;
+const EMPTY_PDF_OUTLINE: PdfOutlineEntryDto[] = [];
+const EMPTY_PDF_ANNOTATIONS: PdfAnnotationDto[] = [];
 
 function isVideoPath(path: string): boolean {
   return VIDEO_EXT_RE.test(path.trim());
@@ -255,29 +261,46 @@ export function AttachmentsView() {
     return out;
   }, [tree]);
 
+  const prevSelectedIdRef = useRef<string | null>(null);
   useEffect(() => {
-    setActivePdfPage(1);
-    setPdfZoom(100);
-    setPdfPreviewVisible(true);
-    setPdfInfo(null);
-    setAnnText('');
-    setAnnFeedback(null);
-    setMediaInfo(null);
-    setMediaFragment('');
-    setMediaCopiedNote(null);
-    setTranscriptBody('');
-    setTranscriptFeedback(null);
-    setWhisperState('idle');
-    setWhisperPercent(0);
-    setWhisperError(null);
-    setWhisperSegments([]);
-    setConfirmRetranscribe(false);
-    if (selectedItem) {
-      const defaultPage =
-        selectedItem.referencedBy[0]?.pageId ?? activePageId ?? availablePages[0]?.id ?? '';
-      setTranscriptPageId(defaultPage);
+    if (prevSelectedIdRef.current !== selectedId) {
+      prevSelectedIdRef.current = selectedId;
+      setActivePdfPage(1);
+      setPdfZoom(100);
+      setPdfPreviewVisible(true);
+      setPdfInfo(null);
+      setAnnText('');
+      setAnnFeedback(null);
+      setMediaInfo(null);
+      setMediaFragment('');
+      setMediaCopiedNote(null);
+      setTranscriptBody('');
+      setTranscriptFeedback(null);
+      setWhisperState('idle');
+      setWhisperPercent(0);
+      setWhisperError(null);
+      setWhisperSegments([]);
+      setConfirmRetranscribe(false);
+      if (selectedItem) {
+        const defaultPage =
+          selectedItem.referencedBy[0]?.pageId ?? activePageId ?? availablePages[0]?.id ?? '';
+        setTranscriptPageId(defaultPage);
+      }
     }
   }, [selectedId, selectedItem, activePageId, availablePages]);
+
+  useEffect(() => {
+    if (!selectedItem || transcriptPageId) return;
+    const defaultPage =
+      selectedItem.referencedBy[0]?.pageId ?? activePageId ?? availablePages[0]?.id ?? '';
+    if (defaultPage) {
+      setTranscriptPageId(defaultPage);
+    }
+  }, [selectedItem, transcriptPageId, activePageId, availablePages]);
+
+  useAndroidBackHandler(Boolean(selectedItem), BACK_PRIORITY.MODAL, () => {
+    setSelectedId(null);
+  });
 
   // Load real PDF outline & annotations via Tauri when a PDF attachment is selected
   useEffect(() => {
@@ -286,16 +309,23 @@ export function AttachmentsView() {
     }
     let cancelled = false;
     setPdfLoading(true);
-    void pdfInspect(selectedItem.path).then((res) => {
-      if (!cancelled) {
-        setPdfInfo(res);
-        setPdfLoading(false);
-      }
-    });
+    void pdfInspect(selectedItem.path)
+      .then((res) => {
+        if (!cancelled) {
+          setPdfInfo(res);
+          setPdfLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPdfInfo(null);
+          setPdfLoading(false);
+        }
+      });
     return () => {
       cancelled = true;
     };
-  }, [selectedItem, isNative]);
+  }, [selectedItem?.path, selectedItem?.kind, isNative]);
 
   // Load media metadata & paired transcript via Tauri when an audio/video attachment is selected
   useEffect(() => {
@@ -303,15 +333,17 @@ export function AttachmentsView() {
       return;
     }
     let cancelled = false;
-    void mediaInspect(selectedItem.path).then((res) => {
-      if (!cancelled && res) {
-        setMediaInfo(res);
-      }
-    });
+    void mediaInspect(selectedItem.path)
+      .then((res) => {
+        if (!cancelled && res) {
+          setMediaInfo(res);
+        }
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [selectedItem, selectedIsMedia, isNative]);
+  }, [selectedItem?.path, selectedIsMedia, isNative]);
 
   // Subscribe to live Whisper transcription progress
   useEffect(() => {
@@ -334,28 +366,33 @@ export function AttachmentsView() {
     setWhisperPercent(10);
     setWhisperError(null);
     setConfirmRetranscribe(false);
-    const res = await speechTranscribeFile({
-      path: selectedItem.path,
-      language: whisperLang,
-      modelId: settings?.whisperModel || 'whisper-small',
-      saveToNote: true,
-    });
-    if (res.ok) {
-      setWhisperSegments(res.segments);
-      setWhisperPercent(100);
-      setWhisperState('done');
-      if (isNative) {
-        const refreshed = await mediaInspect(selectedItem.path, mediaFragment || undefined);
-        if (refreshed) setMediaInfo(refreshed);
-      }
-    } else {
-      const msg = res.error ?? t('attachTranscribeNeedsModel');
-      if (msg.toLowerCase().includes('not downloaded') || msg.toLowerCase().includes('model')) {
-        setWhisperState('needs-model');
+    try {
+      const res = await speechTranscribeFile({
+        path: selectedItem.path,
+        language: whisperLang,
+        modelId: settings?.whisperModel || 'whisper-small',
+        saveToNote: true,
+      });
+      if (res.ok) {
+        setWhisperSegments(res.segments);
+        setWhisperPercent(100);
+        setWhisperState('done');
+        if (isNative) {
+          const refreshed = await mediaInspect(selectedItem.path, mediaFragment || undefined);
+          if (refreshed) setMediaInfo(refreshed);
+        }
       } else {
-        setWhisperState('failed');
+        const msg = res.error ?? t('attachTranscribeNeedsModel');
+        if (msg.toLowerCase().includes('not downloaded') || msg.toLowerCase().includes('model')) {
+          setWhisperState('needs-model');
+        } else {
+          setWhisperState('failed');
+        }
+        setWhisperError(msg);
       }
-      setWhisperError(msg);
+    } catch (err) {
+      setWhisperState('failed');
+      setWhisperError(normalizeRpcError(err).message);
     }
   };
 
@@ -428,81 +465,101 @@ export function AttachmentsView() {
     if (!selectedItem || selectedItem.kind !== 'pdf' || !annText.trim()) return;
     setAnnBusy(true);
     setAnnFeedback(null);
-    const res = await pdfAddAnnotation({
-      relativePath: selectedItem.path,
-      page: activePdfPage,
-      text: annText.trim(),
-      ...(annAuthor.trim() ? { author: annAuthor.trim() } : {}),
-    });
-    setAnnBusy(false);
-    if (res.ok) {
-      setAnnText('');
-      setAnnFeedback({
-        ok: true,
-        message: t('pdfAnnotationSaved', { count: res.annotationsCount }),
+    try {
+      const res = await pdfAddAnnotation({
+        relativePath: selectedItem.path,
+        page: activePdfPage,
+        text: annText.trim(),
+        ...(annAuthor.trim() ? { author: annAuthor.trim() } : {}),
       });
-      const refreshed = await pdfInspect(selectedItem.path);
-      if (refreshed) {
-        setPdfInfo(refreshed);
+      if (res.ok) {
+        setAnnText('');
+        setAnnFeedback({
+          ok: true,
+          message: t('pdfAnnotationSaved', { count: res.annotationsCount }),
+        });
+        const refreshed = await pdfInspect(selectedItem.path);
+        if (refreshed) {
+          setPdfInfo(refreshed);
+        }
+      } else {
+        setAnnFeedback({
+          ok: false,
+          message: res.error ?? t('attachmentsNativeOnlyNotice'),
+        });
       }
-    } else {
+    } catch (err) {
       setAnnFeedback({
         ok: false,
-        message: res.error ?? t('attachmentsNativeOnlyNotice'),
+        message: normalizeRpcError(err).message,
       });
+    } finally {
+      setAnnBusy(false);
     }
   };
 
   const handleCaptureMediaTimestamp = async () => {
     if (!selectedItem) return;
-    const rawCurrentTime = mediaRef.current?.currentTime ?? 0;
-    const computed = formatSecondsToFragment(rawCurrentTime);
-    const fragToInspect =
-      mediaFragment.trim().length > 0 && rawCurrentTime <= 0
-        ? mediaFragment.trim()
-        : computed.fragment;
-    setMediaFragment(fragToInspect);
+    try {
+      const rawCurrentTime = mediaRef.current?.currentTime ?? 0;
+      const computed = formatSecondsToFragment(rawCurrentTime);
+      const fragToInspect =
+        mediaFragment.trim().length > 0 && rawCurrentTime <= 0
+          ? mediaFragment.trim()
+          : computed.fragment;
+      setMediaFragment(fragToInspect);
 
-    if (isNative) {
-      const inspected = await mediaInspect(selectedItem.path, fragToInspect);
-      if (inspected) {
-        setMediaInfo(inspected);
-        await copyTextSafe(inspected.markdownSnippet);
-        setMediaCopiedNote(t('mediaSnippetCopied', { snippet: inspected.markdownSnippet }));
-        return;
+      if (isNative) {
+        const inspected = await mediaInspect(selectedItem.path, fragToInspect);
+        if (inspected) {
+          setMediaInfo(inspected);
+          await copyTextSafe(inspected.markdownSnippet);
+          setMediaCopiedNote(t('mediaSnippetCopied', { snippet: inspected.markdownSnippet }));
+          return;
+        }
       }
-    }
 
-    const fallbackSnippet = `![[${selectedItem.path}${fragToInspect}]]`;
-    setMediaInfo({
-      path: selectedItem.path,
-      kind: selectedIsVideo ? 'video' : 'audio',
-      startSeconds: computed.wholeSeconds,
-      formattedTime: computed.display,
-      markdownSnippet: fallbackSnippet,
-    });
-    await copyTextSafe(fallbackSnippet);
-    setMediaCopiedNote(t('mediaSnippetCopied', { snippet: fallbackSnippet }));
+      const fallbackSnippet = `![[${selectedItem.path}${fragToInspect}]]`;
+      setMediaInfo({
+        path: selectedItem.path,
+        kind: selectedIsVideo ? 'video' : 'audio',
+        startSeconds: computed.wholeSeconds,
+        formattedTime: computed.display,
+        markdownSnippet: fallbackSnippet,
+      });
+      await copyTextSafe(fallbackSnippet);
+      setMediaCopiedNote(t('mediaSnippetCopied', { snippet: fallbackSnippet }));
+    } catch {
+      // Ignore media timestamp capture errors cleanly
+    }
   };
 
   const handleInspectFragmentChange = async (nextFragment: string) => {
     setMediaFragment(nextFragment);
     if (!selectedItem || !isNative) return;
-    const inspected = await mediaInspect(selectedItem.path, nextFragment);
-    if (inspected) {
-      setMediaInfo(inspected);
+    try {
+      const inspected = await mediaInspect(selectedItem.path, nextFragment);
+      if (inspected) {
+        setMediaInfo(inspected);
+      }
+    } catch {
+      // Ignore transient inspect error
     }
   };
 
   const handleCopyMediaSnippet = async () => {
     if (!selectedItem) return;
-    const snippet =
-      mediaInfo?.markdownSnippet ??
-      (mediaFragment.trim()
-        ? `![[${selectedItem.path}#${mediaFragment.trim().replace(/^#/, '')}]]`
-        : `![[${selectedItem.path}]]`);
-    await copyTextSafe(snippet);
-    setMediaCopiedNote(t('mediaSnippetCopied', { snippet }));
+    try {
+      const snippet =
+        mediaInfo?.markdownSnippet ??
+        (mediaFragment.trim()
+          ? `![[${selectedItem.path}#${mediaFragment.trim().replace(/^#/, '')}]]`
+          : `![[${selectedItem.path}]]`);
+      await copyTextSafe(snippet);
+      setMediaCopiedNote(t('mediaSnippetCopied', { snippet }));
+    } catch {
+      // Ignore clipboard failure cleanly
+    }
   };
 
   const handleSaveTranscript = async (event: FormEvent) => {
@@ -510,31 +567,39 @@ export function AttachmentsView() {
     if (!selectedItem || !transcriptBody.trim() || !transcriptPageId.trim()) return;
     setTranscriptBusy(true);
     setTranscriptFeedback(null);
-    const liveSeconds = mediaRef.current?.currentTime ?? 0;
-    const timestampSeconds =
-      mediaInfo?.startSeconds ?? (liveSeconds > 0 ? Math.floor(liveSeconds) : undefined);
-    const res = await mediaSaveTranscript({
-      relativePath: selectedItem.path,
-      pageId: transcriptPageId.trim(),
-      transcriptText: transcriptBody.trim(),
-      ...(typeof timestampSeconds === 'number' ? { timestampSeconds } : {}),
-    });
-    setTranscriptBusy(false);
-    if (res.ok) {
-      setTranscriptBody('');
-      setTranscriptFeedback({
-        ok: true,
-        message: t('mediaTranscriptSaved', { page: res.pageId }),
+    try {
+      const liveSeconds = mediaRef.current?.currentTime ?? 0;
+      const timestampSeconds =
+        mediaInfo?.startSeconds ?? (liveSeconds > 0 ? Math.floor(liveSeconds) : undefined);
+      const res = await mediaSaveTranscript({
+        relativePath: selectedItem.path,
+        pageId: transcriptPageId.trim(),
+        transcriptText: transcriptBody.trim(),
+        ...(typeof timestampSeconds === 'number' ? { timestampSeconds } : {}),
       });
-      const refreshed = await mediaInspect(selectedItem.path, mediaFragment || undefined);
-      if (refreshed) {
-        setMediaInfo(refreshed);
+      if (res.ok) {
+        setTranscriptBody('');
+        setTranscriptFeedback({
+          ok: true,
+          message: t('mediaTranscriptSaved', { page: res.pageId }),
+        });
+        const refreshed = await mediaInspect(selectedItem.path, mediaFragment || undefined);
+        if (refreshed) {
+          setMediaInfo(refreshed);
+        }
+      } else {
+        setTranscriptFeedback({
+          ok: false,
+          message: res.error ?? t('attachmentsNativeOnlyNotice'),
+        });
       }
-    } else {
+    } catch (err) {
       setTranscriptFeedback({
         ok: false,
-        message: res.error ?? t('attachmentsNativeOnlyNotice'),
+        message: normalizeRpcError(err).message,
       });
+    } finally {
+      setTranscriptBusy(false);
     }
   };
 
@@ -543,43 +608,55 @@ export function AttachmentsView() {
     if (!webPicUrl.trim()) return;
     setWebPicBusy(true);
     setWebPicResult(null);
-    const res = await webpictureDownload({
-      url: webPicUrl.trim(),
-      ...(webPicName.trim() ? { targetName: webPicName.trim() } : {}),
-      ...(webPicPageId.trim() ? { insertIntoPageId: webPicPageId.trim() } : {}),
-    });
-    setWebPicBusy(false);
-    if (res.ok) {
-      setWebPicUrl('');
-      setWebPicName('');
-      setWebPicResult({
-        ok: true,
-        message: t('attachmentsWebPictureDone', { embed: res.markdownEmbed }),
-        embed: res.markdownEmbed,
+    try {
+      const res = await webpictureDownload({
+        url: webPicUrl.trim(),
+        ...(webPicName.trim() ? { targetName: webPicName.trim() } : {}),
+        ...(webPicPageId.trim() ? { insertIntoPageId: webPicPageId.trim() } : {}),
       });
-      await loadAttachments(activeKind, query);
-    } else {
+      if (res.ok) {
+        setWebPicUrl('');
+        setWebPicName('');
+        setWebPicResult({
+          ok: true,
+          message: t('attachmentsWebPictureDone', { embed: res.markdownEmbed }),
+          embed: res.markdownEmbed,
+        });
+        await loadAttachments(activeKind, query);
+      } else {
+        setWebPicResult({
+          ok: false,
+          message: res.error ?? t('attachmentsNativeOnlyNotice'),
+        });
+      }
+    } catch (err) {
       setWebPicResult({
         ok: false,
-        message: res.error ?? t('attachmentsNativeOnlyNotice'),
+        message: normalizeRpcError(err).message,
       });
+    } finally {
+      setWebPicBusy(false);
     }
   };
 
   const handlePickScanImages = async () => {
-    const picked = await pickScanImageFiles({
-      title: t('attachmentsDocScanTitle'),
-      extensions: ['jpg', 'jpeg'],
-      filterName: 'JPEG',
-    });
-    if (picked.length > 0) {
-      setScanPathsText((prev) => {
-        const existing = prev
-          .split('\n')
-          .map((line) => line.trim())
-          .filter(Boolean);
-        return [...existing, ...picked].join('\n');
+    try {
+      const picked = await pickScanImageFiles({
+        title: t('attachmentsDocScanTitle'),
+        extensions: ['jpg', 'jpeg'],
+        filterName: 'JPEG',
       });
+      if (picked.length > 0) {
+        setScanPathsText((prev) => {
+          const existing = prev
+            .split('\n')
+            .map((line) => line.trim())
+            .filter(Boolean);
+          return [...existing, ...picked].join('\n');
+        });
+      }
+    } catch {
+      // Ignore canceled picker errors
     }
   };
 
@@ -592,29 +669,37 @@ export function AttachmentsView() {
     if (paths.length === 0) return;
     setScanBusy(true);
     setScanResult(null);
-    const res = await docscanToPdf({
-      sourceImagePaths: paths,
-      ...(scanOutputName.trim() ? { outputName: scanOutputName.trim() } : {}),
-      ...(scanPageId.trim() ? { insertIntoPageId: scanPageId.trim() } : {}),
-    });
-    setScanBusy(false);
-    if (res.ok) {
-      setScanPathsText('');
-      setScanOutputName('');
-      setScanResult({
-        ok: true,
-        message: t('attachmentsDocScanDone', {
-          pages: res.pageCount,
-          embed: res.markdownEmbed,
-        }),
-        embed: res.markdownEmbed,
+    try {
+      const res = await docscanToPdf({
+        sourceImagePaths: paths,
+        ...(scanOutputName.trim() ? { outputName: scanOutputName.trim() } : {}),
+        ...(scanPageId.trim() ? { insertIntoPageId: scanPageId.trim() } : {}),
       });
-      await loadAttachments(activeKind, query);
-    } else {
+      if (res.ok) {
+        setScanPathsText('');
+        setScanOutputName('');
+        setScanResult({
+          ok: true,
+          message: t('attachmentsDocScanDone', {
+            pages: res.pageCount,
+            embed: res.markdownEmbed,
+          }),
+          embed: res.markdownEmbed,
+        });
+        await loadAttachments(activeKind, query);
+      } else {
+        setScanResult({
+          ok: false,
+          message: res.error ?? t('attachmentsNativeOnlyNotice'),
+        });
+      }
+    } catch (err) {
       setScanResult({
         ok: false,
-        message: res.error ?? t('attachmentsNativeOnlyNotice'),
+        message: normalizeRpcError(err).message,
       });
+    } finally {
+      setScanBusy(false);
     }
   };
 
@@ -1198,14 +1283,22 @@ export function AttachmentsView() {
                   {pdfPreviewVisible ? (
                     <PdfVisualPreview
                       fileName={selectedItem.name}
+                      filePath={selectedItem.path}
                       pdfSrc={selectedPdfUrl}
                       activePage={activePdfPage}
                       totalPages={pdfTotalPages}
                       zoom={pdfZoom}
-                      outline={pdfInfo?.outline ?? []}
-                      annotations={pdfInfo?.annotations ?? []}
+                      outline={pdfInfo?.outline ?? EMPTY_PDF_OUTLINE}
+                      annotations={pdfInfo?.annotations ?? EMPTY_PDF_ANNOTATIONS}
                       excerpt={selectedItem.ocrSnippet}
                       onJumpToPage={jumpToPdfPage}
+                      onAnnotationPersisted={() => {
+                        if (isNative && selectedItem) {
+                          void pdfInspect(selectedItem.path)
+                            .then((res) => setPdfInfo(res))
+                            .catch(() => {});
+                        }
+                      }}
                     />
                   ) : null}
 

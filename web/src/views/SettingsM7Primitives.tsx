@@ -90,6 +90,7 @@ export function SettingsSwitchRow({
           type="button"
           role="switch"
           aria-checked={checked}
+          aria-label={title}
           aria-labelledby={titleId}
           aria-describedby={description ? descId : undefined}
           disabled={disabled}
@@ -396,6 +397,9 @@ export interface ReorderItemEntry {
   visible: boolean;
   locked?: boolean;
   disableToggle?: boolean;
+  disableMove?: boolean;
+  disableMoveUp?: boolean;
+  disableMoveDown?: boolean;
 }
 
 export function ReorderList({
@@ -408,7 +412,7 @@ export function ReorderList({
   items: ReorderItemEntry[];
   ariaLabel: string;
   testIdPrefix: string;
-  onMove: (id: string, direction: 'up' | 'down') => void;
+  onMove?: (id: string, direction: 'up' | 'down') => void;
   onToggle?: (id: string, visible: boolean) => void;
 }) {
   const { t } = useI18n();
@@ -417,8 +421,11 @@ export function ReorderList({
   const downRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
 
   const handleMove = (index: number, direction: 'up' | 'down') => {
+    if (!onMove) return;
     const item = items[index];
-    if (!item) return;
+    if (!item || item.disableMove) return;
+    if (direction === 'up' && item.disableMoveUp) return;
+    if (direction === 'down' && item.disableMoveDown) return;
     const targetIdx = direction === 'up' ? index - 1 : index + 1;
     if (targetIdx < 0 || targetIdx >= items.length) return;
     onMove(item.id, direction);
@@ -450,16 +457,18 @@ export function ReorderList({
         {items.map((item, idx) => {
           const isFirst = idx === 0;
           const isLast = idx === items.length - 1;
+          const upDisabled = !onMove || isFirst || Boolean(item.disableMove || item.disableMoveUp);
+          const downDisabled = !onMove || isLast || Boolean(item.disableMove || item.disableMoveDown);
           return (
             <li
               key={item.id}
               className={`sp-reorder__item ${!item.visible ? 'sp-reorder__item--off' : ''}`.trim()}
               data-testid={`${testIdPrefix}-${item.id}`}
               onKeyDown={(e) => {
-                if (e.altKey && e.key === 'ArrowUp' && !isFirst) {
+                if (e.altKey && e.key === 'ArrowUp' && !upDisabled) {
                   e.preventDefault();
                   handleMove(idx, 'up');
-                } else if (e.altKey && e.key === 'ArrowDown' && !isLast) {
+                } else if (e.altKey && e.key === 'ArrowDown' && !downDisabled) {
                   e.preventDefault();
                   handleMove(idx, 'down');
                 }
@@ -472,36 +481,40 @@ export function ReorderList({
                 <span>{item.label}</span>
                 {item.locked ? <Chip kind="neutral">{t('settingsAlwaysShown')}</Chip> : null}
               </span>
-              <div className="sp-reorder__moves">
-                <Button
-                  ref={(el) => {
-                    if (el) upRefs.current.set(item.id, el);
-                    else upRefs.current.delete(item.id);
-                  }}
-                  type="button"
-                  variant="icon"
-                  size="sm"
-                  disabled={isFirst}
-                  icon={<ArrowUp size={14} />}
-                  aria-label={t('settingsMoveUp', { name: item.label })}
-                  data-testid={`${testIdPrefix}-${item.id}-up`}
-                  onClick={() => handleMove(idx, 'up')}
-                />
-                <Button
-                  ref={(el) => {
-                    if (el) downRefs.current.set(item.id, el);
-                    else downRefs.current.delete(item.id);
-                  }}
-                  type="button"
-                  variant="icon"
-                  size="sm"
-                  disabled={isLast}
-                  icon={<ArrowDown size={14} />}
-                  aria-label={t('settingsMoveDown', { name: item.label })}
-                  data-testid={`${testIdPrefix}-${item.id}-down`}
-                  onClick={() => handleMove(idx, 'down')}
-                />
-              </div>
+              {onMove ? (
+                <div className="sp-reorder__moves">
+                  <Button
+                    ref={(el) => {
+                      if (el) upRefs.current.set(item.id, el);
+                      else upRefs.current.delete(item.id);
+                    }}
+                    type="button"
+                    variant="icon"
+                    size="sm"
+                    disabled={upDisabled}
+                    icon={<ArrowUp size={14} />}
+                    aria-label={t('settingsMoveUp', { name: item.label })}
+                    data-testid={`${testIdPrefix}-${item.id}-up`}
+                    onClick={() => handleMove(idx, 'up')}
+                  />
+                  <Button
+                    ref={(el) => {
+                      if (el) downRefs.current.set(item.id, el);
+                      else downRefs.current.delete(item.id);
+                    }}
+                    type="button"
+                    variant="icon"
+                    size="sm"
+                    disabled={downDisabled}
+                    icon={<ArrowDown size={14} />}
+                    aria-label={t('settingsMoveDown', { name: item.label })}
+                    data-testid={`${testIdPrefix}-${item.id}-down`}
+                    onClick={() => handleMove(idx, 'down')}
+                  />
+                </div>
+              ) : (
+                <span aria-hidden="true" />
+              )}
               {onToggle && !item.locked ? (
                 <button
                   type="button"

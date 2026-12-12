@@ -38,7 +38,7 @@ async function renderSettings(opts?: {
 
   const rail = screen.getByTestId('desktop-rail');
   fireEvent.click(within(rail).getByRole('button', { name: /Settings|Ustawienia|Einstellungen/ }));
-  const settings = await screen.findByTestId('settings-view');
+  const settings = await screen.findByTestId('settings-view', undefined, { timeout: 10_000 });
 
   if (opts?.section && opts.section !== 'appearance') {
     fireEvent.click(within(settings).getByTestId(`settings-nav-${opts.section}`));

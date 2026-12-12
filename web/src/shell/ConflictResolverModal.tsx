@@ -42,13 +42,19 @@ export function ConflictResolverModal() {
 
   useEffect(() => {
     if (open) {
-      void loadConflicts();
+      void loadConflicts().catch((err) => {
+        pushToast({
+          id: `conflict-load-err-${Date.now()}`,
+          message: err instanceof Error ? err.message : String(err),
+          tone: 'danger',
+        });
+      });
     } else {
       setSelections({});
       setPendingAction(null);
       setFocusConflictIdx(null);
     }
-  }, [open, loadConflicts]);
+  }, [open, loadConflicts, pushToast]);
 
   const activeConflict = useMemo(() => {
     if (conflicts.length === 0) return null;
@@ -152,6 +158,12 @@ export function ConflictResolverModal() {
           tone: 'success',
         });
       }
+    } catch (err) {
+      pushToast({
+        id: `conflict-resolve-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
     } finally {
       setResolving(false);
     }

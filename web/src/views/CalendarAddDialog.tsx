@@ -193,20 +193,23 @@ export function CalendarAddDialog({ initial, onClose, onCreated }: CalendarAddDi
     }
 
     if (kind === 'event' && hasWritableCaldav) {
-      const effectiveEndDate = endDate && endDate >= startDate ? endDate : startDate;
+      if (endDate && endDate < startDate) {
+        setError(t('calendarErrEnd'));
+        return;
+      }
+      const effectiveEndDate = endDate || startDate;
       if (!allDay) {
         const sMins = parseTimeToMinutes(startTime);
         const eMins = parseTimeToMinutes(endTime);
         if (
-          effectiveEndDate < startDate ||
-          (effectiveEndDate === startDate && sMins !== null && eMins !== null && eMins <= sMins)
+          effectiveEndDate === startDate &&
+          sMins !== null &&
+          eMins !== null &&
+          eMins <= sMins
         ) {
           setError(t('calendarErrEnd'));
           return;
         }
-      } else if (endDate && endDate < startDate) {
-        setError(t('calendarErrEnd'));
-        return;
       }
 
       const inv = parseInvitees(inviteesText);

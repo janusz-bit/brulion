@@ -152,12 +152,16 @@ export function MobileKeyboardBar() {
   const openWritingDialog = useAppStore((s) => s.openWritingDialog);
   const openDrawingBoard = useAppStore((s) => s.openDrawingBoard);
   const runExtensionCommand = useAppStore((s) => s.runExtensionCommand);
+  const navigate = useAppStore((s) => s.navigate);
+  const dictationOpen = useAppStore((s) => s.dictationOpen);
+  const startDictation = useAppStore((s) => s.startDictation);
+  const stopDictation = useAppStore((s) => s.stopDictation);
   const [isMobile, setIsMobile] = useState<boolean>(getIsMobileViewport);
   const [editorFocused, setEditorFocused] = useState<boolean>(false);
   const [inTableCell, setInTableCell] = useState<boolean>(false);
   const [bulletActive, setBulletActive] = useState<boolean>(false);
   const [selectActive, setSelectActive] = useState<boolean>(false);
-  const [voiceRecording, setVoiceRecording] = useState<boolean>(false);
+  const voiceRecording = dictationOpen;
   const [otherTextareaFocused, setOtherTextareaFocused] = useState<boolean>(false);
   const [focusedFieldSeq, setFocusedFieldSeq] = useState<number>(0);
   const [nativeInsets, setNativeInsets] = useState<AndroidInsetsState | null>(readAndroidInsets);
@@ -168,6 +172,7 @@ export function MobileKeyboardBar() {
   const toolsRef = useRef<HTMLDivElement | null>(null);
   const activeEditorRef = useRef<EditableField | null>(null);
   const nextCellLongPressRef = useRef<number | null>(null);
+  const nextCellLongPressFiredRef = useRef<boolean>(false);
 
   useEffect(() => {
     const evaluateActiveElement = (candidate: EventTarget | null) => {
@@ -564,11 +569,8 @@ export function MobileKeyboardBar() {
   };
 
   const handleInsertImage = () => {
-    const field = getActiveField();
-    if (field) {
-      insertAtCaret(field, '![[image.png]]');
-    }
     window.dispatchEvent(new CustomEvent('brulion:mobile-insert-image'));
+    void navigate({ destination: 'attachments' });
   };
 
   const handleInsertDrawing = () => {
@@ -576,7 +578,11 @@ export function MobileKeyboardBar() {
   };
 
   const handleToggleVoice = () => {
-    setVoiceRecording((v) => !v);
+    if (dictationOpen) {
+      stopDictation();
+    } else {
+      startDictation('editor');
+    }
     window.dispatchEvent(new CustomEvent('brulion:mobile-toggle-voice'));
   };
 
@@ -664,8 +670,13 @@ export function MobileKeyboardBar() {
                 title={t('mobileKbNextCell')}
                 onMouseDown={keepFocus}
                 onPointerDown={() => {
+                  nextCellLongPressFiredRef.current = false;
+                  if (nextCellLongPressRef.current !== null) {
+                    window.clearTimeout(nextCellLongPressRef.current);
+                  }
                   nextCellLongPressRef.current = window.setTimeout(() => {
                     nextCellLongPressRef.current = null;
+                    nextCellLongPressFiredRef.current = true;
                     handleNextCell(true);
                   }, 450);
                 }}
@@ -675,7 +686,20 @@ export function MobileKeyboardBar() {
                     nextCellLongPressRef.current = null;
                   }
                 }}
-                onClick={() => handleNextCell(false)}
+                onPointerCancel={() => {
+                  if (nextCellLongPressRef.current !== null) {
+                    window.clearTimeout(nextCellLongPressRef.current);
+                    nextCellLongPressRef.current = null;
+                  }
+                  nextCellLongPressFiredRef.current = false;
+                }}
+                onClick={() => {
+                  if (nextCellLongPressFiredRef.current) {
+                    nextCellLongPressFiredRef.current = false;
+                    return;
+                  }
+                  handleNextCell(false);
+                }}
               >
                 <Table2 size={15} aria-hidden="true" />
                 <span>{t('mobileKbNextCell')}</span>

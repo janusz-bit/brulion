@@ -467,6 +467,11 @@ export async function sendWebNotification(opts: {
   }
 }
 
+/** Formats a Date as local wall-clock YYYY-MM-DD (never UTC toISOString). */
+export function formatLocalIsoDate(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
 /**
  * Browser reminder watcher (`wasmnotifiersink.cpp` parity).
  * Polls `calendar.range` when running outside Tauri with Web Notifications enabled,
@@ -487,7 +492,7 @@ export function startWebReminderWatcher(
     if (readNotificationPermission() !== 'granted') return;
     try {
       const now = new Date();
-      const todayIso = now.toISOString().slice(0, 10);
+      const todayIso = formatLocalIsoDate(now);
       const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
       const res = await client.call('calendar.range', { start: todayIso, end: todayIso });
       for (const item of res.items) {

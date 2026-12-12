@@ -39,6 +39,7 @@ import {
   codeRepoSearch,
   codeScriptsLoad,
   codeScriptsSave,
+  openExternalUrl,
   pickVaultDirectory,
   type CodeFileEntryDto,
   type CodeProjectDto,
@@ -49,10 +50,38 @@ import {
   type GitStashEntryDto,
   type GitWorktreeEntryDto,
 } from '@/rpc';
+import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { M10aInlineConfirm } from '@/views/m10a/shared/M10aPrimitives';
 
 export type OpenInTarget = 'vscode' | 'cursor' | 'zed' | 'intellij' | 'system';
 export type SnoozePreset = '1h' | '3h' | 'evening' | 'tomorrow' | 'monday';
+
+export function matchesGlobPattern(filePath: string, rawPattern: string): boolean {
+  const normalizedPath = filePath.replaceAll('\\', '/');
+  const patterns = rawPattern
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (patterns.length === 0) return true;
+  return patterns.some((pat) => {
+    const normPat = pat.replaceAll('\\', '/');
+    if (!normPat.includes('*') && !normPat.includes('?')) {
+      return normalizedPath.toLowerCase().includes(normPat.toLowerCase());
+    }
+    const escaped = normPat
+      .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+      .replace(/\*\*/g, '__DOUBLE_STAR__')
+      .replace(/\*/g, '[^/]*')
+      .replace(/\?/g, '[^/]')
+      .replace(/__DOUBLE_STAR__/g, '.*');
+    const anchored = normPat.includes('/') ? `^${escaped}$` : `(?:^|/)${escaped}$`;
+    try {
+      return new RegExp(anchored, 'i').test(normalizedPath);
+    } catch {
+      return normalizedPath.toLowerCase().includes(normPat.toLowerCase());
+    }
+  });
+}
 
 const IDE_OPTIONS: Array<{ id: OpenInTarget; label: string }> = [
   { id: 'vscode', label: 'VS Code' },
@@ -626,10 +655,10 @@ export function CodeSearchPanel({
         .then((res) => {
           if (cancelled) return;
           let filtered = res.matches;
-          const inc = includeGlob.trim().toLowerCase();
-          const exc = excludeGlob.trim().toLowerCase();
-          if (inc) filtered = filtered.filter((m) => m.path.toLowerCase().includes(inc.replace(/\*/g, '')));
-          if (exc) filtered = filtered.filter((m) => !m.path.toLowerCase().includes(exc.replace(/\*/g, '')));
+          const inc = includeGlob.trim();
+          const exc = excludeGlob.trim();
+          if (inc) filtered = filtered.filter((m) => matchesGlobPattern(m.path, inc));
+          if (exc) filtered = filtered.filter((m) => !matchesGlobPattern(m.path, exc));
           setMatches(filtered);
           setTruncated(res.truncated);
         })
@@ -1244,10 +1273,13 @@ export function CodePrDialog({
 
   const handleAiDraft = async () => {
     setAiBusy(true);
+    setFeedback('');
     try {
       const res = await codeGitPr({ projectId, action: 'draft_ai', baseBranch, headBranch });
       if (res.draftedTitle) setTitle(res.draftedTitle);
       if (res.draftedBody) setBody(res.draftedBody);
+    } catch (err) {
+      setFeedback(t('codeModePrFailed', { error: err instanceof Error ? err.message : '' }));
     } finally {
       setAiBusy(false);
     }
@@ -1284,6 +1316,7 @@ export function CodePrDialog({
         action: 'publish',
         title: publishName.trim() || projectName,
         visibility: publishPrivate ? 'private' : 'public',
+        ...({ host: publishHost } as Record<string, unknown>),
       });
       setFeedback(res.message || t('codeModePublishDone', { url: res.url ?? '' }));
     } catch (err) {
@@ -1435,7 +1468,16 @@ export function CodePrDialog({
                           size="sm"
                           icon={<ExternalLink size={13} />}
                           data-testid={`code-pr-open-browser-${idx}`}
-                          onClick={() => window.open(pr.url, '_blank', 'noopener,noreferrer')}
+                          onClick={() => {
+                            try {
+                              const parsed = new URL(pr.url);
+                              if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+                                void openExternalUrl(parsed.toString()).catch(() => {});
+                              }
+                            } catch {
+                              // Ignore malformed PR URL
+                            }
+                          }}
                         >
                           {t('codeModePrOpenInBrowser')}
                         </Button>
@@ -1753,6 +1795,30 @@ export function CodeThreadsDrawer({
 }) {
   const { t } = useI18n();
   const [snoozeOpenFor, setSnoozeOpenFor] = useState<string | null>(null);
+
+  useAndroidBackHandler(open, BACK_PRIORITY.MODAL, () => {
+    if (snoozeOpenFor) {
+      setSnoozeOpenFor(null);
+    } else {
+      onClose();
+    }
+  });
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        if (snoozeOpenFor) {
+          setSnoozeOpenFor(null);
+        } else {
+          onClose();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, snoozeOpenFor, onClose]);
 
   if (!open) return null;
 

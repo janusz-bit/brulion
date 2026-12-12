@@ -5,10 +5,10 @@ import {
   FileText,
   Hash,
 } from 'lucide-react';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Badge, Button, EmptyState, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { TagBlockPreviewDto, TagEntry } from '@/rpc';
+import type { TagBlockPreviewDto, TagEntry, TagsRenameResult } from '@/rpc';
 import { markdownToPreviewText } from '@/shell/plainText';
 import { useAppStore } from '@/store/appStore';
 
@@ -162,6 +162,7 @@ export function TagsView() {
 
   const [selectedTag, setSelectedTag] = useState<string | null>(activeTag ?? tags[0]?.name ?? null);
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(() => new Set());
+  const initializedRef = useRef(false);
   const [inlineRenamePath, setInlineRenamePath] = useState<string | null>(null);
   const [inlineRenameDraft, setInlineRenameDraft] = useState('');
   const [renameDialogTag, setRenameDialogTag] = useState<string | null>(null);
@@ -188,10 +189,11 @@ export function TagsView() {
   }, [tagTree]);
 
   useEffect(() => {
-    if (allParentPaths.length > 0 && expandedPaths.size === 0) {
+    if (!initializedRef.current && allParentPaths.length > 0) {
+      initializedRef.current = true;
       setExpandedPaths(new Set(allParentPaths));
     }
-  }, [allParentPaths, expandedPaths.size]);
+  }, [allParentPaths]);
 
   useEffect(() => {
     if (activeTag) {
@@ -289,7 +291,12 @@ export function TagsView() {
     if (!renameDialogTag || renameInvalid || renamingBusy) return;
     setRenamingBusy(true);
     try {
-      const res = await renameTag(renameDialogTag, cleanRenameTarget);
+      const renameTagWithNested = renameTag as (
+        oldTag: string,
+        newTag: string,
+        nested?: boolean,
+      ) => Promise<TagsRenameResult | null>;
+      const res = await renameTagWithNested(renameDialogTag, cleanRenameTarget, renameNested);
       if (res) {
         setSelectedTag(cleanRenameTarget);
         pushToast({
@@ -299,6 +306,12 @@ export function TagsView() {
         });
       }
       setRenameDialogTag(null);
+    } catch (err) {
+      pushToast({
+        id: `tags-rename-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
     } finally {
       setRenamingBusy(false);
     }

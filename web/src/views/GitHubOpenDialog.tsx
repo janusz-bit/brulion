@@ -87,6 +87,8 @@ export function GitHubOpenDialog({ open, onClose, onCloned }: GitHubOpenDialogPr
 
   useEffect(() => {
     if (!open) {
+      setToken('');
+      setShowToken(false);
       setTesting(false);
       setCloning(false);
       setCloneError(null);
@@ -160,16 +162,31 @@ export function GitHubOpenDialog({ open, onClose, onCloned }: GitHubOpenDialogPr
     try {
       const res = await githubTestConnection(buildConfigPayload());
       setTestResult(res);
+    } catch (err) {
+      setTestResult({
+        ok: false,
+        message: String(err),
+        defaultBranch: '',
+        headSha: '',
+      });
     } finally {
       setTesting(false);
     }
   };
 
   const handleBrowse = async () => {
-    const picked = await pickVaultDirectory({ title: t('settingsGithubOpenDestLabel') });
-    if (picked) {
-      setDestFolder(picked);
-      setTouched((prev) => ({ ...prev, destFolder: true }));
+    try {
+      const picked = await pickVaultDirectory({ title: t('settingsGithubOpenDestLabel') });
+      if (picked) {
+        setDestFolder(picked);
+        setTouched((prev) => ({ ...prev, destFolder: true }));
+      }
+    } catch (err) {
+      pushToast({
+        id: `github-browse-err-${Date.now()}`,
+        message: String(err),
+        tone: 'danger',
+      });
     }
   };
 

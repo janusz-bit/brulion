@@ -313,12 +313,16 @@ export function ScanView() {
   }, [closeScanView, stopCamera]);
 
   const requestClose = useCallback(() => {
+    if (confirmDiscard) {
+      setConfirmDiscard(false);
+      return;
+    }
     if (pages.length > 0 || draftPage) {
       setConfirmDiscard(true);
     } else {
       resetAndClose();
     }
-  }, [draftPage, pages.length, resetAndClose]);
+  }, [confirmDiscard, draftPage, pages.length, resetAndClose]);
 
   const runCornerDetect = useCallback(
     async (page: ScanPage) => {
@@ -445,9 +449,9 @@ export function ScanView() {
     [currentId, draftPage],
   );
 
-  // Debounced preview update when look, rotation, or adjustments change on active page
+  // Debounced preview update when look, rotation, quad corners, or adjustments change on active page
   const activeSignature = activePage
-    ? `${activePage.id}:${activePage.look}:${activePage.rotation}:${activePage.brightness}:${activePage.contrast}`
+    ? `${activePage.id}:${activePage.look}:${activePage.rotation}:${activePage.brightness}:${activePage.contrast}:${activePage.quad.tl.x.toFixed(4)},${activePage.quad.tl.y.toFixed(4)},${activePage.quad.tr.x.toFixed(4)},${activePage.quad.tr.y.toFixed(4)},${activePage.quad.br.x.toFixed(4)},${activePage.quad.br.y.toFixed(4)},${activePage.quad.bl.x.toFixed(4)},${activePage.quad.bl.y.toFixed(4)}`
     : '';
 
   useEffect(() => {
@@ -574,8 +578,13 @@ export function ScanView() {
         await loadAttachments();
         await refreshCoreData();
       } else {
-        // Browser fallback: download first processed JPEG cleanly
-        const safeName = (title.trim() || 'scan').replace(/[^a-zA-Z0-9._-]+/g, '-');
+        // Browser fallback: download first processed JPEG while preserving diacritics
+        const safeName =
+          (title.trim() || 'scan')
+            .replace(/[<>:"/\\|?*\p{Cc}]+/gu, '-')
+            .replace(/\s+/g, '-')
+            .replace(/-+/g, '-')
+            .replace(/^-|-$/g, '') || 'scan';
         const link = document.createElement('a');
         link.href = jpegDataUrls[0]!;
         link.download = `${safeName}.jpg`;
@@ -697,6 +706,12 @@ export function ScanView() {
         className="scan-view"
         data-testid="scan-view"
         onKeyDown={(e) => {
+          if (e.key === 'Escape' && confirmDiscard) {
+            e.preventDefault();
+            e.stopPropagation();
+            setConfirmDiscard(false);
+            return;
+          }
           if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
           if ((e.ctrlKey || e.metaKey) && (e.key === 'Enter' || e.key.toLowerCase() === 's')) {
             e.preventDefault();

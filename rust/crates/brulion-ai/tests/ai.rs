@@ -215,7 +215,7 @@ fn anthropic_requests() {
     assert_eq!(http.method, "POST");
     assert_eq!(http.url, "https://api.anthropic.com/v1/messages");
     assert_eq!(http.header("x-api-key"), "sk-ant-test");
-    assert_eq!(http.header("anthropic-version"), "2026-10-21");
+    assert_eq!(http.header("anthropic-version"), "2023-06-01");
     assert_eq!(http.header("content-type"), "application/json");
     assert_eq!(
         http.header("anthropic-beta"),

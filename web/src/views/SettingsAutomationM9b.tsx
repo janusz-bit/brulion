@@ -94,6 +94,7 @@ export function SecretPill({
   value,
   masked = true,
   revealable = true,
+  copyDisabled = false,
   copyLabel,
   ariaLabel,
   hiddenLabel,
@@ -106,6 +107,7 @@ export function SecretPill({
   value: string | null;
   masked?: boolean;
   revealable?: boolean;
+  copyDisabled?: boolean;
   copyLabel: string;
   ariaLabel: string;
   hiddenLabel?: string;
@@ -126,6 +128,7 @@ export function SecretPill({
   }, [revealed]);
 
   const handleCopy = () => {
+    if (copyDisabled) return;
     onCopy();
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1500);
@@ -165,7 +168,7 @@ export function SecretPill({
       <Button
         variant="ghost"
         size="sm"
-        disabled={!value || inactive}
+        disabled={!value || inactive || copyDisabled}
         onClick={handleCopy}
         data-testid={`${testId}-copy`}
       >
@@ -1562,10 +1565,14 @@ function ChatHooksCard({ nativeTauri }: { nativeTauri: boolean }) {
 
   const loadStatus = useCallback(async () => {
     if (!nativeTauri) return;
-    const s = await hookServerStatus();
-    setStatus(s);
-    setPortDraft(String(s.port));
-    setPublicUrlDraft(s.publicUrl);
+    try {
+      const s = await hookServerStatus();
+      setStatus(s);
+      setPortDraft(String(s.port));
+      setPublicUrlDraft(s.publicUrl);
+    } catch {
+      // Keep previous status when unavailable
+    }
   }, [nativeTauri]);
 
   useEffect(() => {
@@ -1615,17 +1622,33 @@ function ChatHooksCard({ nativeTauri }: { nativeTauri: boolean }) {
 
   const handleScopeChange = async (address: 'local' | 'tailnet') => {
     if (!nativeTauri) return;
-    const next = await hookServerConfigure({ address });
-    setStatus(next);
+    try {
+      const next = await hookServerConfigure({ address });
+      setStatus(next);
+    } catch (err) {
+      pushToast({
+        id: `m9b-hook-scope-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    }
   };
 
   const handleApplyConfig = async () => {
     if (!nativeTauri || portInvalid) return;
-    const next = await hookServerConfigure({
-      port: portNum,
-      publicUrl: publicUrlDraft.trim(),
-    });
-    setStatus(next);
+    try {
+      const next = await hookServerConfigure({
+        port: portNum,
+        publicUrl: publicUrlDraft.trim(),
+      });
+      setStatus(next);
+    } catch (err) {
+      pushToast({
+        id: `m9b-hook-cfg-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    }
   };
 
   const handleRestart = async () => {
@@ -1634,6 +1657,12 @@ function ChatHooksCard({ nativeTauri }: { nativeTauri: boolean }) {
     try {
       const next = await hookServerRestart();
       setStatus(next);
+    } catch (err) {
+      pushToast({
+        id: `m9b-hook-restart-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
     } finally {
       setBusy(false);
     }
@@ -1641,16 +1670,32 @@ function ChatHooksCard({ nativeTauri }: { nativeTauri: boolean }) {
 
   const handleRotateToken = async () => {
     if (!nativeTauri) return;
-    const next = await hookServerRotateToken();
-    setStatus(next);
-    if (next.revealedToken) setFreshToken(next.revealedToken);
-    setConfirmRotate(false);
+    try {
+      const next = await hookServerRotateToken();
+      setStatus(next);
+      if (next.revealedToken) setFreshToken(next.revealedToken);
+      setConfirmRotate(false);
+    } catch (err) {
+      pushToast({
+        id: `m9b-hook-rot-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    }
   };
 
   const handleClearLog = async () => {
     if (!nativeTauri) return;
-    const next = await hookServerClearLog();
-    setStatus(next);
+    try {
+      const next = await hookServerClearLog();
+      setStatus(next);
+    } catch (err) {
+      pushToast({
+        id: `m9b-hook-log-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    }
   };
 
   const currentState = status?.state ?? 'off';
@@ -1802,16 +1847,15 @@ function ChatHooksCard({ nativeTauri }: { nativeTauri: boolean }) {
               value={freshToken ?? status?.maskedToken ?? ''}
               masked
               revealable={Boolean(freshToken)}
+              copyDisabled={!freshToken}
               copyLabel={t('uriLinkKeyCopy')}
               ariaLabel={status?.tokenEnvVar ?? 'BRULION_APP_HOOK_TOKEN'}
               hiddenLabel={t('chatHooksTokenHidden')}
               showLabel={t('chatHooksTokenShow')}
               hideLabel={t('chatHooksTokenHide')}
               onCopy={() => {
-                const v = freshToken ?? status?.maskedToken ?? '';
-                if (v) {
-                  void copySecret(v).catch(() => {});
-                }
+                if (!freshToken) return;
+                void copySecret(freshToken).catch(() => {});
                 pushToast({ id: `m9b-hook-tok-${Date.now()}`, message: t('commonCopied'), tone: 'success' });
               }}
               testId="chat-hooks-token"

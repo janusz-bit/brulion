@@ -542,9 +542,29 @@ export function BrowserPwaSettingsCard({
                     icon={corsCopied ? <Check size={14} /> : <Copy size={14} />}
                     data-testid="pwa-cors-copy-btn"
                     onClick={() => {
-                      onCopyCorsHeaders(corsHeadersText);
-                      setCorsCopied(true);
-                      window.setTimeout(() => setCorsCopied(false), 2000);
+                      void (async () => {
+                        try {
+                          const cbRes = await (
+                            onCopyCorsHeaders as (
+                              headersText: string,
+                            ) => void | boolean | Promise<void | boolean>
+                          )(corsHeadersText);
+                          if (cbRes === false) {
+                            setCorsCopied(false);
+                            return;
+                          }
+                          if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+                            await navigator.clipboard.writeText(corsHeadersText);
+                            setCorsCopied(true);
+                            window.setTimeout(() => setCorsCopied(false), 2000);
+                          } else if (cbRes === true) {
+                            setCorsCopied(true);
+                            window.setTimeout(() => setCorsCopied(false), 2000);
+                          }
+                        } catch {
+                          setCorsCopied(false);
+                        }
+                      })();
                     }}
                   />
                 </div>

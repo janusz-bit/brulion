@@ -31,14 +31,6 @@ const SETTINGS_SECTION_LABEL_KEY: Record<SettingsSectionId, TranslationKey> = {
   android: 'settingsSectionAndroid',
 };
 
-const PILL_DESTINATIONS: ReadonlySet<DestinationKind> = new Set([
-  'journal',
-  'tasks',
-  'search',
-  'agents',
-  'projects',
-]);
-
 function getVaultInitial(name: string): string {
   const trimmed = name.trim();
   if (!trimmed) return 'B';
@@ -93,7 +85,65 @@ export function MobileChrome({ title }: { title: string }) {
   });
 
   const vaultInitial = getVaultInitial(vaultName);
-  const isRootPillTab = PILL_DESTINATIONS.has(activeDestination);
+
+  // Per docs/REDESIGN.md & v0.38.3 ShellBottomNav: default 4-destination capsule pill,
+  // customizable via Settings -> Layout (`uiLayout.bottomNavTabs`).
+  const allPillEntries: Record<
+    string,
+    {
+      id: DestinationKind;
+      label: string;
+      icon: React.ReactNode;
+      dot?: boolean;
+    }
+  > = {
+    journals: { id: 'journal', label: t('navJournal'), icon: <BrulionIcon name="book-open" size={19} /> },
+    journal: { id: 'journal', label: t('navJournal'), icon: <BrulionIcon name="book-open" size={19} /> },
+    calendar: { id: 'calendar', label: t('navCalendar'), icon: <BrulionIcon name="calendar" size={19} /> },
+    tasks: { id: 'tasks', label: t('navTasks'), icon: <BrulionIcon name="list-todo" size={19} /> },
+    search: { id: 'search', label: t('navSearch'), icon: <BrulionIcon name="search" size={19} /> },
+    allPages: { id: 'allPages', label: t('navAllPages'), icon: <BrulionIcon name="files" size={19} /> },
+    habits: { id: 'habits', label: t('navHabits'), icon: <BrulionIcon name="flame" size={19} /> },
+    gym: { id: 'gym', label: t('navGym'), icon: <BrulionIcon name="dumbbell" size={19} /> },
+    flashcards: { id: 'flashcards', label: t('navFlashcards'), icon: <BrulionIcon name="layers" size={19} /> },
+    tags: { id: 'tags', label: t('navTags'), icon: <BrulionIcon name="tags" size={19} /> },
+    graph: { id: 'graph', label: t('navGraph'), icon: <BrulionIcon name="waypoints" size={19} /> },
+    agents: {
+      id: 'agents',
+      label: t('navAgents'),
+      icon: <BrulionIcon name="sparkles" size={19} />,
+      dot: waitingAgents > 0,
+    },
+  };
+
+  const defaultPillItems = [
+    allPillEntries.journal!,
+    allPillEntries.tasks!,
+    allPillEntries.search!,
+    allPillEntries.agents!,
+  ];
+
+  const defaultBottomKey = uiLayout ? uiLayout.bottomNavTabs.join(',') : '';
+  const isDefaultBottomNav =
+    !uiLayout ||
+    defaultBottomKey === '' ||
+    defaultBottomKey === 'journals,calendar,tasks,search' ||
+    defaultBottomKey === 'journals,calendar,tasks,search,allPages';
+
+  const customBottom =
+    uiLayout && !isDefaultBottomNav && uiLayout.bottomNavTabs.length > 0
+      ? uiLayout.bottomNavTabs
+          .map((id) => allPillEntries[id])
+          .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry))
+      : [];
+
+  const pillItems = customBottom.length > 0 ? customBottom : defaultPillItems;
+  const activePillDestinationSet = new Set<DestinationKind>(pillItems.map((p) => p.id));
+  if (activePillDestinationSet.has('agents')) {
+    activePillDestinationSet.add('projects');
+  }
+
+  const isRootPillTab = activePillDestinationSet.has(activeDestination);
   const isSettingsScreen = activeDestination === 'settings';
   const isSettingsDetail = isSettingsScreen && settingsMobileSection !== null;
   const settingsDetailTitle = isSettingsDetail
@@ -158,61 +208,22 @@ export function MobileChrome({ title }: { title: string }) {
     setExpandedFolders((prev) => ({ ...prev, [folderId]: !prev[folderId] }));
   };
 
-  // Per docs/REDESIGN.md & v0.38.3 ShellBottomNav: default 4-destination capsule pill,
-  // customizable via Settings -> Layout (`uiLayout.bottomNavTabs`).
-  const allPillEntries: Record<
-    string,
-    {
-      id: DestinationKind;
-      label: string;
-      icon: React.ReactNode;
-      dot?: boolean;
-    }
-  > = {
-    journals: { id: 'journal', label: t('navJournal'), icon: <BrulionIcon name="book-open" size={19} /> },
-    journal: { id: 'journal', label: t('navJournal'), icon: <BrulionIcon name="book-open" size={19} /> },
-    calendar: { id: 'calendar', label: t('navCalendar'), icon: <BrulionIcon name="calendar" size={19} /> },
-    tasks: { id: 'tasks', label: t('navTasks'), icon: <BrulionIcon name="list-todo" size={19} /> },
-    search: { id: 'search', label: t('navSearch'), icon: <BrulionIcon name="search" size={19} /> },
-    allPages: { id: 'allPages', label: t('navAllPages'), icon: <BrulionIcon name="files" size={19} /> },
-    habits: { id: 'habits', label: t('navHabits'), icon: <BrulionIcon name="flame" size={19} /> },
-    gym: { id: 'gym', label: t('navGym'), icon: <BrulionIcon name="dumbbell" size={19} /> },
-    flashcards: { id: 'flashcards', label: t('navFlashcards'), icon: <BrulionIcon name="layers" size={19} /> },
-    tags: { id: 'tags', label: t('navTags'), icon: <BrulionIcon name="tags" size={19} /> },
-    graph: { id: 'graph', label: t('navGraph'), icon: <BrulionIcon name="waypoints" size={19} /> },
-    agents: {
-      id: 'agents',
-      label: t('navAgents'),
-      icon: <BrulionIcon name="sparkles" size={19} />,
-      dot: waitingAgents > 0,
-    },
-  };
-
-  const defaultPillItems = [
-    allPillEntries.journal!,
-    allPillEntries.tasks!,
-    allPillEntries.search!,
-    allPillEntries.agents!,
-  ];
-
-  const defaultBottomKey = uiLayout ? uiLayout.bottomNavTabs.join(',') : '';
-  const isDefaultBottomNav =
-    !uiLayout ||
-    defaultBottomKey === '' ||
-    defaultBottomKey === 'journals,calendar,tasks,search' ||
-    defaultBottomKey === 'journals,calendar,tasks,search,allPages';
-
-  const customBottom =
-    uiLayout && !isDefaultBottomNav && uiLayout.bottomNavTabs.length > 0
-      ? uiLayout.bottomNavTabs
-          .map((id) => allPillEntries[id])
-          .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry))
-      : [];
-
-  const pillItems = customBottom.length > 0 ? customBottom : defaultPillItems;
+  const removedDefaultPillPlaces: Array<{
+    id: DestinationKind;
+    label: string;
+    icon: React.ReactNode;
+    trailingCount?: number;
+  }> = defaultPillItems
+    .filter((entry) => !activePillDestinationSet.has(entry.id))
+    .map((entry) => ({
+      id: entry.id,
+      label: entry.label,
+      icon: entry.icon,
+      trailingCount: entry.id === 'agents' && waitingAgents > 0 ? waitingAgents : undefined,
+    }));
 
   // Grouped places not held by the pill — organized into clean rounded cards.
-  const drawerPlaceGroups: Array<
+  const baseDrawerPlaceGroups: Array<
     Array<{
       id: DestinationKind;
       label: string;
@@ -247,6 +258,11 @@ export function MobileChrome({ title }: { title: string }) {
       { id: 'extensions', label: t('navExtensions'), icon: <BrulionIcon name="puzzle" size={20} /> },
     ],
   ];
+
+  const drawerPlaceGroups =
+    removedDefaultPillPlaces.length > 0
+      ? [removedDefaultPillPlaces, ...baseDrawerPlaceGroups]
+      : baseDrawerPlaceGroups;
 
   const totalPagesCount =
     tree?.totalPages ?? tree?.folders.reduce((sum, f) => sum + f.pages.length, 0) ?? 0;
@@ -623,7 +639,10 @@ export function MobileChrome({ title }: { title: string }) {
                 className="mobile-drawer__vault-btn"
                 data-testid="mobile-vault-btn"
                 aria-label={t('vaultSwitcherOpenAria')}
-                onClick={() => setVaultSwitcherOpen(true)}
+                onClick={() => {
+                  setMobileDrawerOpen(false);
+                  setVaultSwitcherOpen(true);
+                }}
               >
                 <span
                   className="mobile-vault-avatar mobile-vault-avatar--drawer"
@@ -641,7 +660,10 @@ export function MobileChrome({ title }: { title: string }) {
               <Button
                 variant="icon"
                 aria-label={t('newPage')}
-                onClick={() => void createPage()}
+                onClick={() => {
+                  setMobileDrawerOpen(false);
+                  void createPage();
+                }}
                 icon={<BrulionIcon name="square-pen" size={19} />}
               />
             </div>
@@ -681,7 +703,10 @@ export function MobileChrome({ title }: { title: string }) {
                       type="button"
                       className={`mobile-drawer__place ${isDocsVault ? 'mobile-drawer__place--active' : ''}`.trim()}
                       data-testid="mobile-drawer-docs-btn"
-                      onClick={() => void toggleDocsVault()}
+                      onClick={() => {
+                        setMobileDrawerOpen(false);
+                        void toggleDocsVault();
+                      }}
                     >
                       <span className="mobile-drawer__place-icon">
                         <BrulionIcon name="circle-help" size={20} />
@@ -720,7 +745,10 @@ export function MobileChrome({ title }: { title: string }) {
                     type="button"
                     className="mobile-drawer__pages-add"
                     aria-label={t('newPage')}
-                    onClick={() => void createPage()}
+                    onClick={() => {
+                      setMobileDrawerOpen(false);
+                      void createPage();
+                    }}
                   >
                     <BrulionIcon name="plus" size={17} />
                   </button>

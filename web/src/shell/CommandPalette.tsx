@@ -829,6 +829,17 @@ export function CommandPalette() {
     setSelectedIndex(0);
   }, [query]);
 
+  const safeRun = (work: Promise<unknown> | void) => {
+    if (!work || typeof (work as Promise<unknown>).catch !== 'function') return;
+    void (work as Promise<unknown>).catch((err) => {
+      pushToast({
+        id: `palette-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    });
+  };
+
   const executeOption = (option: PaletteOption | undefined) => {
     if (!option) return;
     if (option.kind === 'lifecycle-action' && option.lifecycleAction) {
@@ -838,31 +849,31 @@ export function CommandPalette() {
           setTemplatePickerOpen(true);
           break;
         case 'open-weekly':
-          void openPeriodicNote('weekly');
+          safeRun(openPeriodicNote('weekly'));
           break;
         case 'open-monthly':
-          void openPeriodicNote('monthly');
+          safeRun(openPeriodicNote('monthly'));
           break;
         case 'open-backups':
-          void openMaintenanceTab('backups');
+          safeRun(openMaintenanceTab('backups'));
           break;
         case 'open-trash':
-          void openMaintenanceTab('trash');
+          safeRun(openMaintenanceTab('trash'));
           break;
         case 'open-cleanup':
-          void openMaintenanceTab('cleanup');
+          safeRun(openMaintenanceTab('cleanup'));
           break;
         case 'open-stats':
-          void openMaintenanceTab('stats');
+          safeRun(openMaintenanceTab('stats'));
           break;
         case 'open-applock':
           setAppLockModalOpen(true);
           break;
         case 'lock-all-notes':
-          void lockEncryptedNote();
+          safeRun(lockEncryptedNote());
           break;
         case 'toggle-vim':
-          void toggleVimMode();
+          safeRun(toggleVimMode());
           break;
         case 'open-themes':
           setThemePagesModalOpen(true);
@@ -871,7 +882,7 @@ export function CommandPalette() {
           openDrawingBoard(activePageId ? { insertIntoPageId: activePageId } : undefined);
           break;
         case 'open-gym':
-          void openGymShortcut();
+          safeRun(openGymShortcut());
           break;
         case 'logs-open':
           setLogsOpen(true);
@@ -884,7 +895,7 @@ export function CommandPalette() {
           break;
         case 'page-open-window':
           if (activePageId) {
-            void desktopOpenPageWindow(activePageId, activePage?.title);
+            safeRun(desktopOpenPageWindow(activePageId, activePage?.title));
           }
           break;
         case 'intro-open':
@@ -894,7 +905,7 @@ export function CommandPalette() {
           setStartScreenOpen(true, 'switch');
           break;
         case 'system-check-updates':
-          void checkForUpdates();
+          safeRun(checkForUpdates());
           break;
         case 'manage-macros':
           openMacroManager();
@@ -904,19 +915,19 @@ export function CommandPalette() {
           break;
         // The day as its page, also when it has no note yet (nothing is made by going there).
         case 'journal-yesterday':
-          void openJournalDay(isoDayFromToday(-1));
+          safeRun(openJournalDay(isoDayFromToday(-1)));
           break;
         case 'journal-tomorrow':
-          void openJournalDay(isoDayFromToday(1));
+          safeRun(openJournalDay(isoDayFromToday(1)));
           break;
         case 'nav-back':
-          void goBack();
+          safeRun(goBack());
           break;
         case 'nav-forward':
-          void goForward();
+          safeRun(goForward());
           break;
         case 'tab-close':
-          if (activeTabId) void closeTab(activeTabId);
+          if (activeTabId) safeRun(closeTab(activeTabId));
           break;
         case 'tab-next':
         case 'tab-prev': {
@@ -924,7 +935,7 @@ export function CommandPalette() {
           if (tabs.length > 1 && idx >= 0) {
             const step = option.lifecycleAction === 'tab-next' ? 1 : -1;
             const next = tabs[(idx + step + tabs.length) % tabs.length];
-            if (next) void selectTab(next.id);
+            if (next) safeRun(selectTab(next.id));
           }
           break;
         }
@@ -933,10 +944,12 @@ export function CommandPalette() {
           break;
         case 'page-toggle-mode':
           if (activePage) {
-            void runEditorCommand(activePage.id, {
-              type: 'setMode',
-              mode: activePage.mode === 'document' ? 'outline' : 'document',
-            });
+            safeRun(
+              runEditorCommand(activePage.id, {
+                type: 'setMode',
+                mode: activePage.mode === 'document' ? 'outline' : 'document',
+              }),
+            );
           }
           break;
         case 'page-source':
@@ -961,7 +974,7 @@ export function CommandPalette() {
           pageAction('qr');
           break;
         case 'page-favorite':
-          if (activePage) void togglePageFavorite(activePage.id);
+          if (activePage) safeRun(togglePageFavorite(activePage.id));
           break;
         case 'page-copy-link':
           if (activePage) {
@@ -979,7 +992,7 @@ export function CommandPalette() {
           }
           break;
         case 'page-trash':
-          if (activePage) void deletePage(activePage.id);
+          if (activePage) safeRun(deletePage(activePage.id));
           break;
         case 'toggle-inspector':
           toggleInspector();
@@ -988,16 +1001,16 @@ export function CommandPalette() {
           setShortcutsOpen(true);
           break;
         case 'theme-system':
-          void setAppearance({ themeMode: 'system' });
+          safeRun(setAppearance({ themeMode: 'system' }));
           break;
         case 'language-settings':
-          void openSettingsSection('language');
+          safeRun(openSettingsSection('language'));
           break;
         case 'sync-settings':
-          void openSettingsSection('sync');
+          safeRun(openSettingsSection('sync'));
           break;
         case 'about':
-          void openSettingsSection('about');
+          safeRun(openSettingsSection('about'));
           break;
         case 'toggle-split': {
           if (splitPageId) {
@@ -1006,7 +1019,7 @@ export function CommandPalette() {
             const pages = tree?.folders.flatMap((f) => f.pages) ?? [];
             const candidate = pages.find((p) => p.id !== activePageId) ?? pages[0];
             if (candidate) {
-              void openInSplitPane(candidate.id);
+              safeRun(openInSplitPane(candidate.id));
             }
           }
           break;
@@ -1015,16 +1028,16 @@ export function CommandPalette() {
       return;
     }
     if (option.kind === 'page' && option.pageId) {
-      void openPage(option.pageId);
+      safeRun(openPage(option.pageId));
     } else if (
       option.kind === 'extension-cmd' &&
       option.extensionId &&
       option.extensionCommandId
     ) {
       setOpen(false);
-      void runExtensionCommand(option.extensionId, option.extensionCommandId);
+      safeRun(runExtensionCommand(option.extensionId, option.extensionCommandId));
     } else if (option.commandId) {
-      void runCommand(option.commandId, option.argument);
+      safeRun(runCommand(option.commandId, option.argument));
     }
   };
 

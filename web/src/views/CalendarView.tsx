@@ -908,7 +908,7 @@ export function CalendarView() {
                     <span className="voice-meta calendar-agenda__date">
                       {row.item.date} {row.item.time ?? ''}
                     </span>
-                    <span>{row.item.title}</span>
+                    <span>{markdownToPreviewText(row.item.title)}</span>
                   </span>
                   <span className="calendar-entry__badges">
                     {row.item.hasTask && row.item.hasReminder ? (
@@ -931,7 +931,13 @@ export function CalendarView() {
                               : 'due'
                         }
                       >
-                        {row.item.kind}
+                        {row.item.kind === 'overdue'
+                          ? t('tasksSectionOverdue')
+                          : row.item.kind === 'reminder'
+                            ? t('calendarVaultKindReminder')
+                            : row.item.kind === 'task'
+                              ? t('calendarVaultKindTask')
+                              : t('calendarAddKindEvent')}
                       </Chip>
                     )}
                   </span>

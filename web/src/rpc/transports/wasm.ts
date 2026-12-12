@@ -1,4 +1,4 @@
-import type { RpcTransport } from '../client';
+import { normalizeRpcError, RpcCallError, type RpcTransport } from '../client';
 import type { RpcMethodName, RpcParams, RpcResult, ShellEvent } from '../protocol';
 
 /**
@@ -76,10 +76,14 @@ export function createWasmTransport(
     kind: 'wasm',
     async call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
       if (disposed) {
-        throw new Error('brulion-wasm transport has been disposed');
+        throw new RpcCallError('brulion-wasm transport has been disposed', 'transport_disposed');
       }
-      const raw = await activeBridge.rpc(method, JSON.stringify(params ?? {}));
-      return JSON.parse(raw) as RpcResult<M>;
+      try {
+        const raw = await activeBridge.rpc(method, JSON.stringify(params ?? {}));
+        return JSON.parse(raw) as RpcResult<M>;
+      } catch (err) {
+        throw normalizeRpcError(err);
+      }
     },
     subscribe(listener) {
       if (disposed) {

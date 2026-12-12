@@ -29,6 +29,7 @@ import type {
   VimFeedResult,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import type { DateChipKind } from './DateChipMenu';
 import {
   buildAutocompleteOptions,
@@ -263,6 +264,11 @@ export interface BlockItemProps {
   richBlocks?: PageRichBlocksResult | null;
   onOpenPage?: (pageId: string) => void;
   onOpenImage?: (src: string, alt: string) => void;
+  draftSyncVersion?: number;
+  canNavigateUp?: boolean;
+  canMergePrevious?: boolean;
+  onEscapeBlock?: (blockId: string) => void;
+  onLiveDraftChange?: (blockId: string, text: string | null) => void;
   resolveAssetUrl?: (target: string) => string | null;
   footnotes?: Map<string, ParsedFootnoteItem>;
   refLinks?: Map<string, string>;
@@ -407,6 +413,11 @@ export function BlockItem({
   richBlocks,
   onOpenPage,
   onOpenImage,
+  draftSyncVersion = 0,
+  canNavigateUp = true,
+  canMergePrevious = true,
+  onEscapeBlock,
+  onLiveDraftChange,
   resolveAssetUrl,
   footnotes,
   refLinks,
@@ -430,6 +441,8 @@ export function BlockItem({
   const [remoteHeadings, setRemoteHeadings] = useState<EditorHeadingRefDto[]>([]);
   const [parsedDateIso, setParsedDateIso] = useState<string | null>(null);
 
+  useAndroidBackHandler(datePickerOpen, BACK_PRIORITY.POPOVER, () => setDatePickerOpen(false));
+
   const editorWrapRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const skipBlurCommitRef = useRef(false);
@@ -442,21 +455,68 @@ export function BlockItem({
   // the draft stays as typed, and whoever saves it weighs it against the new text (`onDraftBase`,
   // `updateBlock`'s `baseText`) instead of writing over either.
   const baseRef = useRef(block.text);
+  const blockTextRef = useRef(block.text);
+  blockTextRef.current = block.text;
   const draftRef = useRef(draft);
   draftRef.current = draft;
+  const lastSyncVersionRef = useRef(draftSyncVersion);
+  const lastCommittedRef = useRef<string | null>(null);
+  const onCommitTextRef = useRef(onCommitText);
+  onCommitTextRef.current = onCommitText;
   const onDraftBaseRef = useRef(onDraftBase);
   onDraftBaseRef.current = onDraftBase;
   const onDraftOrphanedRef = useRef(onDraftOrphaned);
   onDraftOrphanedRef.current = onDraftOrphaned;
+  const onLiveDraftChangeRef = useRef(onLiveDraftChange);
+  onLiveDraftChangeRef.current = onLiveDraftChange;
 
   useEffect(() => {
+    const forceSync = lastSyncVersionRef.current !== draftSyncVersion;
+    lastSyncVersionRef.current = draftSyncVersion;
     const typed = draftRef.current;
-    if (typed === baseRef.current || typed === block.text) {
+    const wasOwnCommit =
+      lastCommittedRef.current !== null && typed === lastCommittedRef.current;
+    if (forceSync || typed === baseRef.current || typed === block.text || wasOwnCommit) {
+      lastCommittedRef.current = null;
       baseRef.current = block.text;
       onDraftBaseRef.current?.(block.id, block.text);
       setDraft(block.text);
+      if (forceSync) {
+        setCaret(block.text.length);
+      }
     }
-  }, [block.id, block.text]);
+  }, [block.id, block.text, draftSyncVersion]);
+
+  useEffect(() => {
+    if (isFocused) {
+      onLiveDraftChangeRef.current?.(block.id, draft);
+    } else {
+      onLiveDraftChangeRef.current?.(block.id, null);
+    }
+  }, [block.id, draft, isFocused]);
+
+  // Flush dirty drafts synchronously when Tauri requests a clean shutdown.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleFlushOnQuit = (event: Event) => {
+      const typed = draftRef.current;
+      if (typed !== blockTextRef.current || typed !== baseRef.current) {
+        baseRef.current = typed;
+        const commitResult = onCommitTextRef.current?.(block.id, typed) as unknown;
+        if (
+          commitResult &&
+          typeof (commitResult as PromiseLike<unknown>).then === 'function'
+        ) {
+          const detail = (event as CustomEvent<{ promises?: Promise<unknown>[] }>).detail;
+          detail?.promises?.push(Promise.resolve(commitResult));
+        }
+      }
+    };
+    window.addEventListener('brulion:flush-active-edit', handleFlushOnQuit);
+    return () => {
+      window.removeEventListener('brulion:flush-active-edit', handleFlushOnQuit);
+    };
+  }, [block.id]);
 
   // The editor goes away without a blur — the view is closed by a shortcut or from outside, the
   // block leaves the page — with text typed into it: handed over, not dropped.
@@ -468,6 +528,7 @@ export function BlockItem({
         onDraftOrphanedRef.current?.(blockId, typed, baseRef.current);
       }
       onDraftBaseRef.current?.(blockId, null);
+      onLiveDraftChangeRef.current?.(blockId, null);
     };
   }, [block.id]);
 
@@ -759,6 +820,8 @@ export function BlockItem({
   };
 
   const handleDraftChange = (val: string, el: HTMLTextAreaElement) => {
+    skipBlurCommitRef.current = false;
+    lastCommittedRef.current = null;
     const cursor = el.selectionStart ?? val.length;
     setDraft(val);
     syncTextareaSelection(el);
@@ -790,6 +853,13 @@ export function BlockItem({
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     const mod = event.ctrlKey || event.metaKey;
     const lower = event.key.toLowerCase();
+
+    if (datePickerOpen && event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      setDatePickerOpen(false);
+      return;
+    }
 
     // Autocomplete navigation takes priority while popover is open
     if (activeTrigger && !datePickerOpen) {
@@ -921,6 +991,7 @@ export function BlockItem({
       const nextChar = draft[end] ?? '';
       if (!isInsideInlineCodeOrMath(draft, start) && (start < end || !/[A-Za-z0-9]/.test(nextChar))) {
         event.preventDefault();
+        skipBlurCommitRef.current = false;
         const inner = draft.slice(start, end);
         const nextText = `${draft.slice(0, start)}${event.key}${inner}${closeChar}${draft.slice(end)}`;
         const nextStart = start + 1;
@@ -937,18 +1008,16 @@ export function BlockItem({
       }
     }
 
-    // Undo / Redo
+    // Undo / Redo (textarea stays mounted; never leave skipBlurCommitRef stuck true)
     if (mod && lower === 'z' && !event.shiftKey) {
       event.preventDefault();
       event.stopPropagation();
-      skipBlurCommitRef.current = true;
       void onUndo?.(block.id, draft);
       return;
     }
     if ((mod && lower === 'z' && event.shiftKey) || (mod && lower === 'y')) {
       event.preventDefault();
       event.stopPropagation();
-      skipBlurCommitRef.current = true;
       void onRedo?.(block.id);
       return;
     }
@@ -995,7 +1064,11 @@ export function BlockItem({
       event.stopPropagation();
       const offset = event.currentTarget.selectionStart ?? draft.length;
       skipBlurCommitRef.current = true;
-      void onSplitBlock?.(block.id, offset, draft);
+      void Promise.resolve(onSplitBlock?.(block.id, offset, draft)).finally(() => {
+        if (textareaRef.current && document.activeElement === textareaRef.current) {
+          skipBlurCommitRef.current = false;
+        }
+      });
       return;
     }
 
@@ -1006,8 +1079,14 @@ export function BlockItem({
       if (start === 0 && end === 0) {
         event.preventDefault();
         event.stopPropagation();
-        skipBlurCommitRef.current = true;
-        void onMergePrevious?.(block.id, draft);
+        if (canMergePrevious) {
+          skipBlurCommitRef.current = true;
+        }
+        void Promise.resolve(onMergePrevious?.(block.id, draft)).finally(() => {
+          if (textareaRef.current && document.activeElement === textareaRef.current) {
+            skipBlurCommitRef.current = false;
+          }
+        });
         return;
       }
     }
@@ -1040,8 +1119,15 @@ export function BlockItem({
       const beforeCursor = draft.slice(0, pos);
       if (!beforeCursor.includes('\n')) {
         event.preventDefault();
+        if (!canNavigateUp) {
+          return;
+        }
         skipBlurCommitRef.current = true;
-        void onNavigateVertical?.(block.id, 'up', draft);
+        void Promise.resolve(onNavigateVertical?.(block.id, 'up', draft)).finally(() => {
+          if (textareaRef.current && document.activeElement === textareaRef.current) {
+            skipBlurCommitRef.current = false;
+          }
+        });
         return;
       }
     }
@@ -1052,14 +1138,20 @@ export function BlockItem({
       if (!afterCursor.includes('\n')) {
         event.preventDefault();
         skipBlurCommitRef.current = true;
-        void onNavigateVertical?.(block.id, 'down', draft);
+        void Promise.resolve(onNavigateVertical?.(block.id, 'down', draft)).finally(() => {
+          if (textareaRef.current && document.activeElement === textareaRef.current) {
+            skipBlurCommitRef.current = false;
+          }
+        });
         return;
       }
     }
 
     if (event.key === 'Escape') {
       event.preventDefault();
+      event.stopPropagation();
       event.currentTarget.blur();
+      onEscapeBlock?.(block.id);
     }
   };
 
@@ -1070,7 +1162,8 @@ export function BlockItem({
     }
     if (skipBlurCommitRef.current) {
       skipBlurCommitRef.current = false;
-    } else if (draft !== block.text) {
+    } else if (draft !== block.text || draft !== baseRef.current) {
+      lastCommittedRef.current = draft;
       void onCommitText?.(block.id, draft);
     }
     onBlurBlock?.(block.id);

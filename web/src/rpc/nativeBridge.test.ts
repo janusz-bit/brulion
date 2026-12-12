@@ -1094,7 +1094,7 @@ describe('appStore native bridge lifecycle', () => {
     );
   });
 
-  it('wires Android activation navigation and reminder syncing on bootstrap, refreshCoreData, and loadCalendar', async () => {
+  it('wires Android activation navigation (with jump line) and reminder syncing on bootstrap and refreshCoreData without clobbering on loadCalendar', async () => {
     let takeCount = 0;
     const harness = installMockTauri((cmd) => {
       if (cmd === `plugin:${ANDROID_PLUGIN_NAME}|take_activation`) {
@@ -1113,33 +1113,35 @@ describe('appStore native bridge lifecycle', () => {
 
     expect(useAppStore.getState().activeDestination).toBe('page');
     expect(useAppStore.getState().activePageId).toBe('page-tauri');
+    expect(useAppStore.getState().pendingJumpLine).toEqual({ pageId: 'page-tauri', line: 3 });
 
     const scheduleCallsAfterBoot = harness.invoke.mock.calls.filter(
       ([cmd]) => cmd === `plugin:${ANDROID_PLUGIN_NAME}|schedule_reminders`,
     ).length;
     expect(scheduleCallsAfterBoot).toBeGreaterThanOrEqual(1);
 
-    // Live activation navigates to another page
+    // Live activation navigates to another page and updates pendingJumpLine
     harness.emitPluginEvent(ANDROID_PLUGIN_NAME, ANDROID_ACTIVATION_EVENT, {
       path: 'page-nocny2',
       line: 1,
     });
     await flushMicrotasks();
     expect(useAppStore.getState().activePageId).toBe('page-nocny2');
+    expect(useAppStore.getState().pendingJumpLine).toEqual({ pageId: 'page-nocny2', line: 1 });
 
-    // refreshCoreData re-syncs reminders
+    // refreshCoreData re-syncs reminders from today..+90 days
     await useAppStore.getState().refreshCoreData();
     const scheduleCallsAfterRefresh = harness.invoke.mock.calls.filter(
       ([cmd]) => cmd === `plugin:${ANDROID_PLUGIN_NAME}|schedule_reminders`,
     ).length;
     expect(scheduleCallsAfterRefresh).toBeGreaterThan(scheduleCallsAfterBoot);
 
-    // loadCalendar re-syncs reminders
+    // Browsing an arbitrary calendar month must NOT overwrite Android reminders
     await useAppStore.getState().loadCalendar('2026-12-01', '2026-12-31', 'month');
     const scheduleCallsAfterCalendar = harness.invoke.mock.calls.filter(
       ([cmd]) => cmd === `plugin:${ANDROID_PLUGIN_NAME}|schedule_reminders`,
     ).length;
-    expect(scheduleCallsAfterCalendar).toBeGreaterThan(scheduleCallsAfterRefresh);
+    expect(scheduleCallsAfterCalendar).toBe(scheduleCallsAfterRefresh);
   });
 
   it('routes appStore.triggerSync() to sync_run_now when remote provider is configured and to sync.trigger when local', async () => {

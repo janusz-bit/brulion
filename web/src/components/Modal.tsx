@@ -32,51 +32,66 @@ export function Modal({
 }: ModalProps) {
   const previouslyFocusedRef = useRef<HTMLElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  const onEscapeRef = useRef(onEscape);
+  onCloseRef.current = onClose;
+  onEscapeRef.current = onEscape;
 
   const handleEscapeOrBack = () => {
-    if (onEscape && onEscape() === true) {
+    if (onEscapeRef.current && onEscapeRef.current() === true) {
       return;
     }
-    onClose();
+    onCloseRef.current();
   };
 
   useAndroidBackHandler(open, BACK_PRIORITY.MODAL, handleEscapeOrBack);
 
   useEffect(() => {
     if (!open) return;
+    const dialog = dialogRef.current;
     const active = document.activeElement;
-    previouslyFocusedRef.current = active instanceof HTMLElement ? active : null;
+    previouslyFocusedRef.current =
+      active instanceof HTMLElement && (!dialog || !dialog.contains(active)) ? active : null;
+
+    if (dialog && (!active || !dialog.contains(active))) {
+      const autoFocusTarget = dialog.querySelector<HTMLElement>('[autofocus]');
+      if (autoFocusTarget && typeof autoFocusTarget.focus === 'function') {
+        autoFocusTarget.focus();
+      } else {
+        dialog.focus();
+      }
+    }
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
-        if (onEscape && onEscape() === true) {
+        if (onEscapeRef.current && onEscapeRef.current() === true) {
           return;
         }
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (event.key === 'Tab') {
-        const dialog = dialogRef.current;
-        if (!dialog) return;
+        const currentDialog = dialogRef.current;
+        if (!currentDialog) return;
         const focusables = Array.from(
-          dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+          currentDialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
         ).filter((el) => el.offsetParent !== null || el === document.activeElement);
         if (focusables.length === 0) {
           event.preventDefault();
-          dialog.focus();
+          currentDialog.focus();
           return;
         }
         const first = focusables[0]!;
         const last = focusables[focusables.length - 1]!;
         const current = document.activeElement as HTMLElement | null;
         if (event.shiftKey) {
-          if (!current || current === first || !dialog.contains(current)) {
+          if (!current || current === first || !currentDialog.contains(current)) {
             event.preventDefault();
             last.focus();
           }
-        } else if (!current || current === last || !dialog.contains(current)) {
+        } else if (!current || current === last || !currentDialog.contains(current)) {
           event.preventDefault();
           first.focus();
         }
@@ -87,15 +102,18 @@ export function Modal({
       window.removeEventListener('keydown', onKeyDown, true);
       const prev = previouslyFocusedRef.current;
       previouslyFocusedRef.current = null;
+      const currentActive = document.activeElement;
       if (
         prev &&
         prev.isConnected &&
-        (document.activeElement === null || document.activeElement === document.body)
+        (currentActive === null ||
+          currentActive === document.body ||
+          (dialog && dialog.contains(currentActive)))
       ) {
         prev.focus();
       }
     };
-  }, [open, onClose, onEscape]);
+  }, [open]);
 
   if (!open) {
     return null;

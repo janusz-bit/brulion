@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use brulion_app_shell::{
-    AppSettingsSnapshot, AppShell, DEFAULT_DOCS_BASE_DIR, PlatformKind, RecentVault, ShellConfig,
-    VaultDeleteResult, VaultDocsResult, VaultStatus, is_docs_vault_path,
+    AppSettingsSnapshot, AppShell, DEFAULT_DOCS_BASE_DIR, PlatformKind, RecentVault, RpcError,
+    ShellConfig, VaultDeleteResult, VaultDocsResult, VaultStatus, is_docs_vault_path,
 };
 use brulion_host::Clock;
 use brulion_vault::{MemFs, VaultFs};
@@ -43,6 +43,10 @@ pub struct VaultSnapshot {
     /// preserved across browser reloads.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extra_vaults: BTreeMap<String, BTreeMap<String, SnapshotEntry>>,
+    /// Persisted backup archives from [`DEFAULT_BACKUPS_FOLDER`] so browser WASM backups survive
+    /// page reload.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub backups: BTreeMap<String, SnapshotEntry>,
     /// Persisted recent user notebooks list (display names, paths, last-opened timestamps).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recent_vaults: Vec<RecentVault>,
@@ -149,13 +153,14 @@ impl BrowserShell {
     }
 
     /// Dispatch a JSON-RPC request (`method`, raw JSON `params_json`) through [`AppShell`] and
-    /// return the serialized JSON result.
-    pub fn rpc_json(&mut self, method: &str, params_json: &str) -> Result<String, String> {
+    /// return the serialized JSON result, preserving structured [`RpcError`] (`code` + `message`).
+    pub fn rpc_json_structured(
+        &mut self,
+        method: &str,
+        params_json: &str,
+    ) -> Result<String, RpcError> {
         self.fs.sync_clock_ns(clock_now_ns(&self.clock));
-        let response = self
-            .shell
-            .handle_rpc_json(method, params_json)
-            .map_err(|err| err.to_string())?;
+        let response = self.shell.handle_rpc_json(method, params_json)?;
         match method {
             "vault.open" | "vault.create" => {
                 if let Ok(status) = serde_json::from_str::<VaultStatus>(&response)
@@ -165,6 +170,9 @@ impl BrowserShell {
                 {
                     self.vault_path = status.path;
                 }
+            }
+            "vault.close" => {
+                self.vault_path.clear();
             }
             "vault.delete" => {
                 if let Ok(res) = serde_json::from_str::<VaultDeleteResult>(&response) {
@@ -192,6 +200,13 @@ impl BrowserShell {
         Ok(response)
     }
 
+    /// Dispatch a JSON-RPC request (`method`, raw JSON `params_json`) through [`AppShell`] and
+    /// return the serialized JSON result (or a structured JSON `{"code","message"}` error string).
+    pub fn rpc_json(&mut self, method: &str, params_json: &str) -> Result<String, String> {
+        self.rpc_json_structured(method, params_json)
+            .map_err(|err| serde_json::to_string(&err).unwrap_or_else(|_| err.to_string()))
+    }
+
     /// Drain all queued [`brulion_app_shell::ShellEvent`]s emitted since the previous drain and
     /// serialize each one to a JSON string matching `web/src/rpc/protocol.ts`.
     pub fn drain_events_json(&mut self) -> Vec<String> {
@@ -211,9 +226,10 @@ impl BrowserShell {
             .ok_or_else(|| format!("Backup file not found: '{backup_name}'"))
     }
 
-    /// Serialize every user notebook inside `MemFs` (the active user vault plus any additional
-    /// recent user notebooks, excluding built-in offline docs) into a JSON [`VaultSnapshot`] so
-    /// the browser can persist all notebooks in IndexedDB, OPFS, or `localStorage`.
+    /// Serialize every user notebook inside `MemFs` (the active user vault, any additional recent
+    /// user notebooks excluding built-in offline docs, and backups under [`DEFAULT_BACKUPS_FOLDER`])
+    /// into a JSON [`VaultSnapshot`] so the browser can persist them in IndexedDB, OPFS, or
+    /// `localStorage`.
     pub fn export_snapshot_json(&self) -> Result<String, String> {
         let primary_path = if self.shell.is_in_docs_vault() {
             self.shell
@@ -243,12 +259,14 @@ impl BrowserShell {
                 extra_vaults.insert(entry.path.clone(), self.collect_vault_files(&entry.path));
             }
         }
+        let backups = self.collect_vault_files(DEFAULT_BACKUPS_FOLDER);
 
         let snapshot = VaultSnapshot {
             version: SNAPSHOT_VERSION,
             vault_path: primary_path,
             files,
             extra_vaults,
+            backups,
             recent_vaults,
             settings: Some(self.shell.settings_snapshot()),
             spell_enabled: self.shell.spell_explicit_enabled(),
@@ -279,8 +297,8 @@ impl BrowserShell {
     }
 
     /// Restore a JSON [`VaultSnapshot`] produced by [`Self::export_snapshot_json`] into `MemFs`,
-    /// replacing the target vault directory (and any persisted extra notebooks) and rebuilding
-    /// the live `VaultIndex`.
+    /// replacing the target vault directory (and any persisted extra notebooks and backups) and
+    /// rebuilding the live `VaultIndex`.
     ///
     /// Validation and base64 decoding happen upfront so malformed input leaves the existing vault
     /// untouched.
@@ -298,6 +316,7 @@ impl BrowserShell {
         let target_root = normalize_vault_root(&snapshot.vault_path, &self.vault_path)?;
 
         let decoded_files = decode_snapshot_files(snapshot.files)?;
+        let decoded_backups = decode_snapshot_files(snapshot.backups)?;
         let mut decoded_extra: Vec<(String, DecodedFiles)> =
             Vec::with_capacity(snapshot.extra_vaults.len());
         for (extra_root_raw, extra_entries) in snapshot.extra_vaults {
@@ -343,9 +362,28 @@ impl BrowserShell {
             }
         }
 
-        if !snapshot.recent_vaults.is_empty() {
-            self.shell.set_recent_vaults(snapshot.recent_vaults);
+        if !self.fs.remove_dir_all(DEFAULT_BACKUPS_FOLDER) {
+            return Err(format!(
+                "Failed to clear existing backups directory: {DEFAULT_BACKUPS_FOLDER}"
+            ));
         }
+        if !decoded_backups.is_empty() {
+            if !self.fs.mkdir_p(DEFAULT_BACKUPS_FOLDER) {
+                return Err(format!(
+                    "Failed to recreate backups directory: {DEFAULT_BACKUPS_FOLDER}"
+                ));
+            }
+            for (rel, bytes) in decoded_backups {
+                let full = join_abs(DEFAULT_BACKUPS_FOLDER, &rel);
+                if !self.fs.write_file(&full, &bytes, None) {
+                    return Err(format!("Failed to write restored backup file: {full}"));
+                }
+            }
+        }
+
+        // Always replace `recent_vaults` (including when empty) so stale vaults from a previous
+        // session do not linger after importing a clean snapshot.
+        self.shell.set_recent_vaults(snapshot.recent_vaults);
 
         if let Some(settings) = snapshot.settings {
             self.shell.restore_settings_snapshot(settings);
@@ -722,5 +760,118 @@ mod tests {
             serde_json::from_str(&reloaded.rpc_json("spell.getConfig", "{}").unwrap()).unwrap();
         assert!(restored_cfg.enabled);
         assert!(!restored_cfg.available);
+    }
+
+    #[test]
+    fn snapshot_persists_backups_across_reload() {
+        let dt = jiff::civil::date(2026, 12, 10).at(12, 0, 0, 0);
+        let clock = Arc::new(BrowserClock::fixed(
+            dt,
+            1_796_900_400_000,
+            jiff::tz::TimeZone::UTC,
+        ));
+        let mut shell = BrowserShell::new_demo_with_clock("pl", clock.clone());
+
+        let created: brulion_app_shell::BackupsCreateResult =
+            serde_json::from_str(&shell.rpc_json("backups.create", "{}").unwrap()).unwrap();
+        let backup = created.backup.expect("expected created backup");
+        assert!(backup.complete);
+        let original_bytes = shell.read_backup_bytes(&backup.name).unwrap();
+        assert!(original_bytes.starts_with(b"PK"));
+
+        let snapshot_json = shell.export_snapshot_json().unwrap();
+        let parsed: VaultSnapshot = serde_json::from_str(&snapshot_json).unwrap();
+        assert!(
+            parsed.backups.contains_key(&backup.name),
+            "snapshot must include backup archive from DEFAULT_BACKUPS_FOLDER"
+        );
+
+        let mut reloaded = BrowserShell::new_demo_with_clock("pl", clock);
+        reloaded.import_snapshot_json(&snapshot_json).unwrap();
+
+        let listed: brulion_app_shell::BackupsListResult =
+            serde_json::from_str(&reloaded.rpc_json("backups.list", "{}").unwrap()).unwrap();
+        assert_eq!(listed.backups.len(), 1);
+        assert_eq!(listed.backups[0].name, backup.name);
+        assert_eq!(
+            reloaded.read_backup_bytes(&backup.name).unwrap(),
+            original_bytes
+        );
+    }
+
+    #[test]
+    fn vault_close_clears_vault_path_and_rpc_error_preserves_structured_json() {
+        let dt = jiff::civil::date(2026, 12, 10).at(12, 0, 0, 0);
+        let clock = Arc::new(BrowserClock::fixed(
+            dt,
+            1_796_900_400_000,
+            jiff::tz::TimeZone::UTC,
+        ));
+        let mut shell = BrowserShell::new_demo_with_clock("pl", clock);
+        assert_eq!(shell.vault_path(), "/brulion-web");
+
+        shell.rpc_json("vault.close", "{}").unwrap();
+        assert_eq!(shell.vault_path(), "");
+
+        let err_json = shell.rpc_json("nonexistent.method", "{}").unwrap_err();
+        let err: brulion_app_shell::RpcError = serde_json::from_str(&err_json)
+            .expect("rpc_json error must be structured JSON { code, message }");
+        assert_eq!(err.code, "unknown_method");
+        assert!(err.message.contains("nonexistent.method"));
+
+        let closed_err_json = shell.rpc_json("pages.list", "{}").unwrap_err();
+        let closed_err: brulion_app_shell::RpcError = serde_json::from_str(&closed_err_json)
+            .expect("vault_not_open error must be structured JSON");
+        assert!(!closed_err.code.is_empty());
+        assert!(!closed_err.message.is_empty());
+    }
+
+    #[test]
+    fn import_snapshot_with_empty_recent_vaults_clears_stale_entries() {
+        let dt = jiff::civil::date(2026, 12, 10).at(12, 0, 0, 0);
+        let clock = Arc::new(BrowserClock::fixed(
+            dt,
+            1_796_900_400_000,
+            jiff::tz::TimeZone::UTC,
+        ));
+        let mut shell = BrowserShell::new_demo_with_clock("pl", clock);
+
+        // Create a second notebook so `recent_vaults` has 2 entries.
+        shell
+            .rpc_json(
+                "vault.create",
+                r#"{"path":"/brulion-second","name":"Second"}"#,
+            )
+            .unwrap();
+        let before: brulion_app_shell::VaultStatus =
+            serde_json::from_str(&shell.rpc_json("vault.status", "{}").unwrap()).unwrap();
+        assert!(
+            before
+                .recent_vaults
+                .iter()
+                .any(|v| v.path == "/brulion-second"),
+            "precondition: /brulion-second should be in recent_vaults"
+        );
+
+        // Importing a snapshot whose `recentVaults` is empty must wipe `/brulion-second`!
+        let clean_snapshot = r##"{
+            "version": 1,
+            "vaultPath": "/brulion-web",
+            "files": {
+                "Fresh.md": { "encoding": "utf8", "data": "# Fresh" }
+            },
+            "recentVaults": []
+        }"##;
+        shell.import_snapshot_json(clean_snapshot).unwrap();
+
+        let after: brulion_app_shell::VaultStatus =
+            serde_json::from_str(&shell.rpc_json("vault.status", "{}").unwrap()).unwrap();
+        assert!(
+            !after
+                .recent_vaults
+                .iter()
+                .any(|v| v.path == "/brulion-second"),
+            "stale /brulion-second must be cleared when importing empty recentVaults"
+        );
     }
 }

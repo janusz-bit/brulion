@@ -2,12 +2,17 @@ import { Bell, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { BrulionIcon, Button, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { MarginTick } from '@/rpc';
+import { normalizeRpcError, type MarginTick } from '@/rpc';
 import { resolveNoteAssetUrl } from '@/shell/assetUrls';
 import { BlockOutliner } from '@/shell/BlockOutliner';
 import { markdownToPreviewText } from '@/shell/plainText';
 import { useAppStore } from '@/store/appStore';
 import { useJournalRichBlocks } from './journalRichBlocks';
+
+function localTodayIso(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
 
 function shiftIsoDate(baseIso: string, daysDelta: number): string {
   const d = new Date(`${baseIso}T12:00:00Z`);
@@ -16,18 +21,22 @@ function shiftIsoDate(baseIso: string, daysDelta: number): string {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
 }
 
-function shiftIsoMonths(baseIso: string, monthsDelta: number): string {
-  const d = new Date(`${baseIso}T12:00:00Z`);
-  if (!Number.isFinite(d.getTime())) return baseIso;
-  d.setUTCMonth(d.getUTCMonth() + monthsDelta);
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+export function shiftIsoMonths(baseIso: string, monthsDelta: number): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(baseIso);
+  if (!m) return baseIso;
+  const year = Number(m[1]);
+  const monthIdx = Number(m[2]) - 1 + monthsDelta;
+  const day = Number(m[3]);
+  const targetStart = new Date(Date.UTC(year, monthIdx, 1));
+  const targetYear = targetStart.getUTCFullYear();
+  const targetMonth = targetStart.getUTCMonth();
+  const lastDay = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
+  const clampedDay = Math.min(day, lastDay);
+  return `${targetYear}-${String(targetMonth + 1).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
 }
 
-function shiftIsoYears(baseIso: string, yearsDelta: number): string {
-  const d = new Date(`${baseIso}T12:00:00Z`);
-  if (!Number.isFinite(d.getTime())) return baseIso;
-  d.setUTCFullYear(d.getUTCFullYear() + yearsDelta);
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+export function shiftIsoYears(baseIso: string, yearsDelta: number): string {
+  return shiftIsoMonths(baseIso, yearsDelta * 12);
 }
 
 export interface JournalViewProps {
@@ -62,6 +71,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
   const totalDaysWithNotes = useAppStore((s) => s.totalDaysWithNotes);
   const journalDayContext = useAppStore((s) => s.journalDayContext);
   const attachments = useAppStore((s) => s.attachments);
+  const pushToast = useAppStore((s) => s.pushToast);
   const [lightboxImage, setLightboxImage] = useState<{ src: string; alt: string } | null>(null);
   const resolveAssetUrl = (target: string): string | null =>
     resolveNoteAssetUrl(target, vaultPath, attachments);
@@ -103,7 +113,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
     const onKey = (ev: globalThis.KeyboardEvent) => {
       if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === 'g') {
         ev.preventDefault();
-        setJumpDate(todayIso ?? new Date().toISOString().slice(0, 10));
+        setJumpDate(todayIso ?? localTodayIso());
         setJumpText('');
         setJumpPreview({ iso: null, error: false });
         setJumpOpen(true);
@@ -120,22 +130,26 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
       return;
     }
     let cancelled = false;
-    void parseNaturalDate(trimmed).then((res) => {
-      if (cancelled) return;
-      if (res?.matched && res.isoDate) {
-        setJumpPreview({ iso: res.isoDate, error: false });
-        setJumpDate(res.isoDate);
-      } else {
-        setJumpPreview({ iso: null, error: true });
-      }
-    });
+    void parseNaturalDate(trimmed)
+      .then((res) => {
+        if (cancelled) return;
+        if (res?.matched && res.isoDate) {
+          setJumpPreview({ iso: res.isoDate, error: false });
+          setJumpDate(res.isoDate);
+        } else {
+          setJumpPreview({ iso: null, error: true });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setJumpPreview({ iso: null, error: true });
+      });
     return () => {
       cancelled = true;
     };
   }, [jumpText, parseNaturalDate]);
 
   const openJumpDialog = () => {
-    setJumpDate(todayIso ?? new Date().toISOString().slice(0, 10));
+    setJumpDate(todayIso ?? localTodayIso());
     setJumpText('');
     setJumpPreview({ iso: null, error: false });
     setJumpOpen(true);
@@ -255,8 +269,18 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
                     className="b-btn b-btn--ghost b-btn--sm"
                     data-testid={`journal-missed-done-${item.id}`}
                     onClick={() => {
-                      void toggleTask(item.id);
-                      setDismissedMissedIds((prev) => new Set(prev).add(item.id));
+                      void (async () => {
+                        try {
+                          await toggleTask(item.id);
+                          setDismissedMissedIds((prev) => new Set(prev).add(item.id));
+                        } catch (err) {
+                          pushToast({
+                            id: `journal-missed-done-err-${Date.now()}`,
+                            message: normalizeRpcError(err).message,
+                            tone: 'danger',
+                          });
+                        }
+                      })();
                     }}
                   >
                     {t('journalMissedDone')}
@@ -423,7 +447,11 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
               autoFocus
               data-testid="journal-jump-date-input"
               value={jumpDate}
-              onChange={(e) => setJumpDate(e.target.value)}
+              onChange={(e) => {
+                setJumpDate(e.target.value);
+                setJumpText('');
+                setJumpPreview({ iso: null, error: false });
+              }}
             />
           </label>
 

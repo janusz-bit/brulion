@@ -97,6 +97,12 @@ export function CalendarDayView({
     [dayItems],
   );
 
+  const [expandedOverflow, setExpandedOverflow] = useState(false);
+
+  useEffect(() => {
+    setExpandedOverflow(false);
+  }, [date]);
+
   const timedLayout = useMemo(() => {
     const inputs: Array<TimedBlockInput<TimedEntry>> = [];
     for (const ev of dayExternal) {
@@ -123,8 +129,9 @@ export function CalendarDayView({
         data: { source: 'vault', item },
       });
     }
-    return layoutTimedBlocks(inputs, isMobileShell ? 2 : 4);
-  }, [dayExternal, dayItems, isMobileShell]);
+    const maxLanes = expandedOverflow ? Number.POSITIVE_INFINITY : isMobileShell ? 2 : 4;
+    return layoutTimedBlocks(inputs, maxLanes);
+  }, [dayExternal, dayItems, isMobileShell, expandedOverflow]);
 
   useEffect(() => {
     const el = timelineRef.current;
@@ -500,6 +507,23 @@ export function CalendarDayView({
                 </button>
               );
             })}
+
+            {timedLayout.overflow.map((ov) => (
+              <button
+                key={ov.id}
+                type="button"
+                className="calendar-event calendar-event--more voice-meta"
+                data-testid="calendar-day-overflow-chip"
+                style={{
+                  top: `calc(var(--cal-hour) * ${ov.startMinutes / 60})`,
+                  height: '24px',
+                  right: '4px',
+                }}
+                onClick={() => setExpandedOverflow(true)}
+              >
+                {t('calendarMore', { count: ov.count })}
+              </button>
+            ))}
           </div>
         </div>
       </div>

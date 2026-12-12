@@ -1377,6 +1377,7 @@ fn execute_webhook_for_app<R: Runtime>(
 
     let ai_reply = if ai_cfg.provider != AiProviderKind::None && !hook.prompt.trim().is_empty() {
         Some(rt_handle.block_on(run_prompt_with_config(
+            app,
             &ai_cfg,
             formatted_message,
             Some("notes"),
@@ -2030,7 +2031,7 @@ pub async fn schedule_run_now<R: Runtime>(
         });
     };
 
-    let ai_result = run_prompt_with_config(&ai_cfg, &rule.prompt, Some("notes")).await;
+    let ai_result = run_prompt_with_config(&app, &ai_cfg, &rule.prompt, Some("notes")).await;
     if !ai_result.ok {
         let err_msg = ai_result
             .error
@@ -2302,7 +2303,7 @@ pub async fn webhook_test_trigger<R: Runtime>(
         match read_body(payload.as_bytes(), content_type_str.as_bytes()) {
             Ok(parsed_body) => {
                 let formatted = webhook_message(&hook.prompt, &parsed_body, false);
-                Some(run_prompt_with_config(&ai_cfg, &formatted, Some("notes")).await)
+                Some(run_prompt_with_config(&app, &ai_cfg, &formatted, Some("notes")).await)
             }
             Err(_) => None,
         }
@@ -2752,7 +2753,7 @@ pub async fn dispatch_vault_event_for_app<R: Runtime>(
                     backend.ai_config()
                 };
                 let prompt = expand_vault_rule_template(&rule.action_payload, &event, &now);
-                let ai_res = run_prompt_with_config(&ai_cfg, &prompt, Some("notes")).await;
+                let ai_res = run_prompt_with_config(&app, &ai_cfg, &prompt, Some("notes")).await;
                 if ai_res.ok {
                     let target_mode = if rule.action_target.is_empty() {
                         AutomationTargetMode::Journal

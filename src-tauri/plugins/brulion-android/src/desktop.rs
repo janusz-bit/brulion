@@ -228,13 +228,13 @@ pub(crate) async fn saf_sync_folder<R: Runtime>(
 
 pub(crate) async fn pick_ringtone<R: Runtime>(
     _app: &AppHandle<R>,
-    _args: PickRingtoneArgs,
+    args: PickRingtoneArgs,
 ) -> Result<PickRingtoneResult, String> {
     Ok(PickRingtoneResult {
         mode: "default".into(),
         uri: String::new(),
         title: String::new(),
-        cancelled: true,
+        cancelled: !args.reset,
     })
 }
 

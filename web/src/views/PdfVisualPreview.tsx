@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { BrulionIcon } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { isTauriRuntime, type PdfAnnotationDto, type PdfOutlineEntryDto } from '@/rpc';
@@ -64,6 +64,9 @@ export function PdfVisualPreview({
 }: PdfVisualPreviewProps) {
   const { t } = useI18n();
   const [localZoom, setLocalZoom] = useState<number | 'fit-width'>(zoom);
+  useEffect(() => {
+    setLocalZoom(zoom);
+  }, [zoom]);
   const safeTotal = Math.max(1, totalPages);
   const page = Math.min(Math.max(1, activePage), safeTotal);
   const activeChapter = findActiveOutlineEntry(outline, page);
@@ -73,7 +76,7 @@ export function PdfVisualPreview({
 
   const canUseCanvas = Boolean(filePath && isTauriRuntime() && typeof document !== 'undefined');
   const mode = pdfSrc || canUseCanvas ? 'native' : 'fallback';
-  const renderer = canUseCanvas && !pdfSrc ? 'canvas' : 'iframe';
+  const renderer = canUseCanvas ? 'canvas' : 'iframe';
 
   return (
     <section

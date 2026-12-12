@@ -38,6 +38,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -470,10 +471,14 @@ export function PageView({
   const spellLanguages = useAppStore((s) => s.spellLanguages);
   const setSpellConfig = useAppStore((s) => s.setSpellConfig);
   const loadSpellConfig = useAppStore((s) => s.loadSpellConfig);
+  const pushToast = useAppStore((s) => s.pushToast);
 
   const sourceTextareaRef = useRef<HTMLTextAreaElement>(null);
   const sourceHighlightRef = useRef<HTMLPreElement>(null);
   const readingBodyRef = useRef<HTMLDivElement>(null);
+  const spellNoDictRef = useRef<HTMLDivElement>(null);
+  const iconCoverPickerRef = useRef<HTMLDivElement>(null);
+  const splitPickerRef = useRef<HTMLDivElement>(null);
   const mountedRef = useRef(true);
   const savePageContentRef = useRef(savePageContent);
   savePageContentRef.current = savePageContent;
@@ -652,6 +657,9 @@ export function PageView({
   useAndroidBackHandler(splitPickerOpen, BACK_PRIORITY.POPOVER, () => {
     setSplitPickerOpen(false);
   });
+  useAndroidBackHandler(spellNoDictOpen, BACK_PRIORITY.POPOVER, () => {
+    setSpellNoDictOpen(false);
+  });
 
   // Wave 8 encryption UI state
   const [encModalMode, setEncModalMode] = useState<NoteEncryptionModalMode | null>(null);
@@ -775,6 +783,7 @@ export function PageView({
     setTemplateNameDraft('');
     setSplitPickerOpen(false);
     setIconCoverPickerOpen(false);
+    setSpellNoDictOpen(false);
     setCustomIconDraft('');
     setMobilePropsExpanded(false);
     setMobileActionsOpen(false);
@@ -845,6 +854,70 @@ export function PageView({
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [desktopMoreOpen]);
+
+  useEffect(() => {
+    if (!spellNoDictOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (spellNoDictRef.current && !spellNoDictRef.current.contains(event.target as Node)) {
+        setSpellNoDictOpen(false);
+      }
+    };
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setSpellNoDictOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [spellNoDictOpen]);
+
+  useEffect(() => {
+    if (!iconCoverPickerOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Element | null;
+      if (target?.closest?.('[data-testid="page-icon-cover-btn"]')) return;
+      if (iconCoverPickerRef.current && !iconCoverPickerRef.current.contains(event.target as Node)) {
+        setIconCoverPickerOpen(false);
+      }
+    };
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIconCoverPickerOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [iconCoverPickerOpen]);
+
+  useEffect(() => {
+    if (!splitPickerOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Element | null;
+      if (target?.closest?.('[data-testid="page-split-btn"]')) return;
+      if (splitPickerRef.current && !splitPickerRef.current.contains(event.target as Node)) {
+        setSplitPickerOpen(false);
+      }
+    };
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setSplitPickerOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [splitPickerOpen]);
 
   useEffect(() => {
     if (!readingSelection) return;
@@ -927,8 +1000,11 @@ export function PageView({
       if (action === 'history') setHistoryOpen(true);
       else if (action === 'export') setExportOpen(true);
       else if (action === 'qr') setQrOpen(true);
-      else if (action === 'add-property') setAddingProp(true);
-      else if (action === 'find') setFindBarOpen(true);
+      else if (action === 'add-property') {
+        setAddingProp(true);
+        setMobilePropsExpanded(true);
+        setDesktopPropsOpen(true);
+      } else if (action === 'find') setFindBarOpen(true);
     };
     window.addEventListener('brulion:toggle-source-mode', onToggleSource);
     window.addEventListener('brulion:toggle-reading-mode', onToggleReading);
@@ -958,6 +1034,11 @@ export function PageView({
     input.focus();
     input.select();
   }, [isSplitPane, pageIdForTitleFocus, editorView, titleFocusTick]);
+
+  const blocksWithoutTitle = useMemo(
+    () => (page ? withoutTitleHeading(page.blocks, page.title) : []),
+    [page?.blocks, page?.title],
+  );
 
   if (!page) {
     return null;
@@ -1082,10 +1163,18 @@ export function PageView({
         : sourceDraft;
     const trimmedTitle = titleDraft.trim();
     const titleArg = trimmedTitle && trimmedTitle !== page.title ? trimmedTitle : undefined;
-    await persistSourceContent(targetPageId, content, {
-      title: titleArg,
-      markSaved: true,
-    });
+    try {
+      await persistSourceContent(targetPageId, content, {
+        title: titleArg,
+        markSaved: true,
+      });
+    } catch (err) {
+      pushToast({
+        id: `page-save-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    }
   };
 
   const handleDeletePage = () => {
@@ -1101,17 +1190,25 @@ export function PageView({
     const key = (editingPropKey ?? propKeyDraft).trim();
     const value = propValueDraft.trim();
     if (!key) return;
-    await setPageProperty(
-      page.id,
-      key,
-      value,
-      propTypeDraft && propTypeDraft !== 'text' ? propTypeDraft : undefined,
-    );
-    setAddingProp(false);
-    setEditingPropKey(null);
-    setPropKeyDraft('');
-    setPropValueDraft('');
-    setPropTypeDraft('text');
+    try {
+      await setPageProperty(
+        page.id,
+        key,
+        value,
+        propTypeDraft && propTypeDraft !== 'text' ? propTypeDraft : undefined,
+      );
+      setAddingProp(false);
+      setEditingPropKey(null);
+      setPropKeyDraft('');
+      setPropValueDraft('');
+      setPropTypeDraft('text');
+    } catch (err) {
+      pushToast({
+        id: `page-prop-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    }
   };
 
   const activeSearchQuery = findBarOpen ? findQuery : vimSearchPattern;
@@ -1121,18 +1218,25 @@ export function PageView({
     wholeWord: findBarOpen ? findWholeWord : false,
   };
 
+  const outlineMatchMeta: Array<{
+    blockIndex: number;
+    fromInBlock: number;
+    toInBlock: number;
+  }> = [];
+
   const inFileMatches = (() => {
     if (!activeSearchQuery) return [];
     if (editorView === 'outline') {
       const list: Array<{ start: number; end: number }> = [];
       let base = 0;
-      for (const blk of page.blocks) {
+      blocksWithoutTitle.forEach((blk, blockIndex) => {
         const ms = findMatchesInText(blk.text, activeSearchQuery, activeSearchOptions);
         for (const m of ms) {
           list.push({ start: base + m.from, end: base + m.to });
+          outlineMatchMeta.push({ blockIndex, fromInBlock: m.from, toInBlock: m.to });
         }
         base += blk.text.length + 1;
-      }
+      });
       return list;
     }
     return findMatchesInText(sourceDraft, activeSearchQuery, activeSearchOptions).map((m) => ({
@@ -1152,17 +1256,74 @@ export function PageView({
   const handleReplaceOneInFile = async () => {
     const sourceMatches = findMatchesInText(sourceDraft, findQuery, activeSearchOptions);
     if (sourceMatches.length === 0) return;
-    const match = sourceMatches[findMatchIdx % sourceMatches.length];
-    if (!match) return;
-    const next = sourceDraft.slice(0, match.from) + replaceQuery + sourceDraft.slice(match.to);
-    await applyAndSaveSource(next);
+    let targetFrom: number | null = null;
+    let targetTo: number | null = null;
+
+    if (editorView === 'outline' && activeMatchIndex >= 0 && outlineMatchMeta[activeMatchIndex]) {
+      const meta = outlineMatchMeta[activeMatchIndex]!;
+      let cursor = 0;
+      const fmMatch = /^---\r?\n[\s\S]*?\r?\n---\r?\n?/.exec(sourceDraft);
+      if (fmMatch) cursor = fmMatch[0].length;
+      if (blocksWithoutTitle.length < page.blocks.length && page.blocks[0]) {
+        const titleIdx = sourceDraft.indexOf(page.blocks[0].text, cursor);
+        if (titleIdx >= 0) cursor = titleIdx + page.blocks[0].text.length;
+      }
+      let foundBlockOffset = -1;
+      for (let i = 0; i <= meta.blockIndex; i += 1) {
+        const blkText = blocksWithoutTitle[i]?.text ?? '';
+        if (!blkText) continue;
+        const pos = sourceDraft.indexOf(blkText, cursor);
+        if (pos < 0) {
+          foundBlockOffset = -1;
+          break;
+        }
+        foundBlockOffset = pos;
+        cursor = pos + blkText.length;
+      }
+      if (foundBlockOffset >= 0) {
+        targetFrom = foundBlockOffset + meta.fromInBlock;
+        targetTo = foundBlockOffset + meta.toInBlock;
+      }
+    }
+
+    if (targetFrom === null || targetTo === null) {
+      const normalizedIdx =
+        activeMatchIndex >= 0
+          ? activeMatchIndex % sourceMatches.length
+          : ((findMatchIdx % sourceMatches.length) + sourceMatches.length) % sourceMatches.length;
+      const match = sourceMatches[normalizedIdx];
+      if (!match) return;
+      targetFrom = match.from;
+      targetTo = match.to;
+    }
+
+    const next = sourceDraft.slice(0, targetFrom) + replaceQuery + sourceDraft.slice(targetTo);
+    try {
+      await applyAndSaveSource(next);
+    } catch (err) {
+      pushToast({
+        id: `page-replace-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    }
   };
 
   const handleReplaceAllInFile = async () => {
     const re = buildFindRegex(findQuery, activeSearchOptions);
     if (!re) return;
-    const next = sourceDraft.replace(re, replaceQuery);
-    await applyAndSaveSource(next);
+    const next = activeSearchOptions.regex
+      ? sourceDraft.replace(re, replaceQuery)
+      : sourceDraft.replace(re, () => replaceQuery);
+    try {
+      await applyAndSaveSource(next);
+    } catch (err) {
+      pushToast({
+        id: `page-replace-all-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    }
   };
 
   const handleVimSubmitEx = async (rawCmd: string) => {
@@ -1480,7 +1641,7 @@ export function PageView({
     !isLockedEncryptedNote && activePageEncryption?.pageId === page.id
       ? activePageEncryption.inlineSpans
       : [];
-  const readingBlocks = isReading ? groupReadingBlocks(page.blocks) : [];
+  const readingBlocks = isReading ? groupReadingBlocks(blocksWithoutTitle) : [];
   const readingRich = detectReadingRichBlocks(readingBlocks, activeRich);
   // Editable Bases stay in the evaluated section below the text; everything else shows in place.
   const readingRichKeys = new Set<string>();
@@ -1506,6 +1667,7 @@ export function PageView({
       onOpenLink={openLinkedTitle}
       onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
       onOpenImage={openImageInLightbox}
+      resolveAssetUrl={resolveVaultAssetUrl}
       onClickFootnote={scrollToFootnote}
       footnotes={noteFootnotes.defMap}
       refLinks={noteRefLinks}
@@ -1703,10 +1865,18 @@ export function PageView({
     event.preventDefault();
     const trimmed = templateNameDraft.trim();
     if (!trimmed) return;
-    const ok = await saveTemplateFromPage(page.id, trimmed);
-    if (ok) {
-      setSavingTemplate(false);
-      setTemplateNameDraft('');
+    try {
+      const ok = await saveTemplateFromPage(page.id, trimmed);
+      if (ok) {
+        setSavingTemplate(false);
+        setTemplateNameDraft('');
+      }
+    } catch (err) {
+      pushToast({
+        id: `page-tpl-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
     }
   };
 
@@ -1880,7 +2050,7 @@ export function PageView({
                       <div className="page-mobile-menu__card">
                         <div className="page-mobile-menu__mode">
                           <SegmentedControl
-                            ariaLabel="Editor mode"
+                            ariaLabel={t('pageEditorModeAria')}
                             value={noteModeView}
                             onChange={(nextMode) => {
                               void handleModeChoice(nextMode);
@@ -2435,7 +2605,7 @@ export function PageView({
               {!isLockedEncryptedNote ? (
                 <>
                   <SegmentedControl
-                    ariaLabel="Editor mode"
+                    ariaLabel={t('pageEditorModeAria')}
                     value={noteModeView}
                     onChange={(nextMode) => void handleModeChoice(nextMode)}
                     options={[
@@ -2478,7 +2648,7 @@ export function PageView({
                         }}
                         icon={<Search size={15} />}
                       />
-                      <div className="page-toolbar__spell">
+                      <div className="page-toolbar__spell" ref={spellNoDictRef}>
                         <button
                           type="button"
                           className={`page-spell-btn${spellLanguages.length === 0 ? ' page-spell-btn--unavailable' : ''}`}
@@ -2655,13 +2825,23 @@ export function PageView({
                           setPageProperty(page.id, k, val, kind === 'text' ? undefined : kind)
                         }
                         onRenameKey={async (oldKey, newKey, val, kind) => {
-                          await deletePageProperty(page.id, oldKey);
-                          await setPageProperty(
-                            page.id,
-                            newKey,
-                            val,
-                            kind === 'text' ? undefined : kind,
-                          );
+                          try {
+                            await setPageProperty(
+                              page.id,
+                              newKey,
+                              val,
+                              kind === 'text' ? undefined : kind,
+                            );
+                            if (newKey !== oldKey) {
+                              await deletePageProperty(page.id, oldKey);
+                            }
+                          } catch (err) {
+                            pushToast({
+                              id: `page-prop-rename-err-${Date.now()}`,
+                              message: err instanceof Error ? err.message : String(err),
+                              tone: 'danger',
+                            });
+                          }
                         }}
                         onDelete={(k) => deletePageProperty(page.id, k)}
                         onOpenLink={openLinkedTitle}
@@ -2701,14 +2881,14 @@ export function PageView({
                     value={propTypeDraft}
                     onChange={(e) => setPropTypeDraft(e.target.value)}
                   >
-                    <option value="text">text</option>
-                    <option value="number">number</option>
-                    <option value="checkbox">checkbox</option>
-                    <option value="date">date</option>
-                    <option value="datetime">datetime</option>
-                    <option value="list">list</option>
-                    <option value="tags">tags</option>
-                    <option value="aliases">aliases</option>
+                    <option value="text">{t('propTypeText')}</option>
+                    <option value="number">{t('propTypeNumber')}</option>
+                    <option value="checkbox">{t('propTypeCheckbox')}</option>
+                    <option value="date">{t('propTypeDate')}</option>
+                    <option value="datetime">{t('propTypeDatetime')}</option>
+                    <option value="list">{t('propTypeList')}</option>
+                    <option value="tags">{t('propTypeTags')}</option>
+                    <option value="aliases">{t('propTypeAliases')}</option>
                   </select>
                   {propTypeDraft === 'checkbox' ? (
                     <input
@@ -2783,7 +2963,11 @@ export function PageView({
         ) : null}
 
         {iconCoverPickerOpen && !isLockedEncryptedNote ? (
-          <div className="page-visual-picker" data-testid="page-icon-cover-popover">
+          <div
+            ref={iconCoverPickerRef}
+            className="page-visual-picker"
+            data-testid="page-icon-cover-popover"
+          >
             <div className="page-visual-picker__section">
               <div className="page-visual-picker__head">
                 <span className="page-visual-picker__label">{t('pageIconLabel')}</span>
@@ -2978,7 +3162,11 @@ export function PageView({
         ) : null}
 
         {splitPickerOpen && !isSplitPane ? (
-          <div className="split-view-picker" data-testid="split-view-picker">
+          <div
+            ref={splitPickerRef}
+            className="split-view-picker"
+            data-testid="split-view-picker"
+          >
             <div className="split-view-picker__head">
               <span>{t('splitViewPickerTitle')}</span>
               {splitPageId ? (
@@ -3075,7 +3263,15 @@ export function PageView({
                 size="sm"
                 icon={<Lock size={13} />}
                 data-testid="page-lock-note-btn"
-                onClick={() => void lockEncryptedNote(page.id)}
+                onClick={() => {
+                  void lockEncryptedNote(page.id).catch((err) => {
+                    pushToast({
+                      id: `page-lock-err-${Date.now()}`,
+                      message: err instanceof Error ? err.message : String(err),
+                      tone: 'danger',
+                    });
+                  });
+                }}
               >
                 {t('encLockNoteButton')}
               </Button>
@@ -3196,7 +3392,7 @@ export function PageView({
           <BlockOutliner
             pageId={page.id}
             pageTitle={page.title}
-            blocks={withoutTitleHeading(page.blocks, page.title)}
+            blocks={blocksWithoutTitle}
             documentMode={page.mode === 'document'}
             enableCanvasSpacer
             focusFirstTrigger={focusFirstBlockTick}

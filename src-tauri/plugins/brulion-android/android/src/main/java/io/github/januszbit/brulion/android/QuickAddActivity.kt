@@ -211,6 +211,7 @@ class QuickAddActivity : Activity() {
     close.minHeight = dp(48)
     close.setOnClickListener {
       getSharedPreferences(DRAFT_PREFS, Context.MODE_PRIVATE).edit().remove(KEY_DRAFT).apply()
+      input.setText("")
       finish()
     }
     addButton = Button(this, null, android.R.attr.borderlessButtonStyle)

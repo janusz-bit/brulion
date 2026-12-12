@@ -6,9 +6,13 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.util.Log
+import org.json.JSONException
 import org.json.JSONObject
+import java.io.File
+import java.io.IOException
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
 
@@ -27,18 +31,37 @@ internal object Automation {
   const val EXTRA_RESULT_PACKAGE = "result_package"
   const val EXTRA_QUIET = "quiet"
 
+  private const val MIN_KEY_LENGTH = 16
+  private const val MAX_STATE_FILE_BYTES = 1024L * 1024L
+  private const val SHELL_STATE_FILE = "shell-state.json"
+  private const val AUTOMATION_KEYS_PATH = "secrets/automation-keys.json"
+
   private val PARAMETERS = setOf(
     "page", "file", "path", "heading", "block", "line", "date", "daily", "title", "name", "folder",
     "template", "text", "content", "mode", "open", "create", "due", "scheduled", "start", "remind",
-    "alarm", "every", "priority", "parse", "query", "q", "view", "section", "tab", "tag",
+    "time", "alarm", "every", "priority", "parse", "query", "q", "view", "section", "tab", "tag",
     "extension", "command", "args", "url", "address", "code", "vault", "notebook", "key", "id",
     "x-source", "x-success", "x-error", "x-cancel"
   )
 
+  private val QUICK_ADD_UNSUPPORTED_PARAMS = setOf(
+    "page", "heading", "file", "path",
+    "priority", "every", "scheduled", "start",
+    "vault", "notebook",
+    "mode", "date", "daily", "title", "name", "folder", "template", "block", "line", "parse"
+  )
+
   const val MAX_URI_CHARS = 100_000
 
+  enum class KeyVerdict(val error: String) {
+    VALID(""),
+    LINKS_OFF("links_off"),
+    KEY_REQUIRED("key_required"),
+    WRONG_KEY("wrong_key")
+  }
+
   fun isBrulionUri(text: String?): Boolean {
-    val t = text?.trim()?.lowercase() ?: return false
+    val t = text?.trim()?.lowercase(Locale.ROOT) ?: return false
     return t.startsWith("brulion:") || t.startsWith("web+brulion:")
   }
 
@@ -60,7 +83,7 @@ internal object Automation {
     val given = LinkedHashMap<String, String>()
     if (extras != null) {
       for (key in safely { extras.keySet() } ?: emptySet()) {
-        val name = key.lowercase()
+        val name = key.lowercase(Locale.ROOT)
         if (name !in PARAMETERS) continue
         val value = extraString(extras, key) ?: continue
         given[name] = value
@@ -80,7 +103,7 @@ internal object Automation {
     if (question >= 0) {
       for (pair in base.substring(question + 1).split('&')) {
         if (pair.isEmpty()) continue
-        val name = decode(pair.substringBefore('=')).trim().lowercase()
+        val name = decode(pair.substringBefore('=')).trim().lowercase(Locale.ROOT)
         if (name in params || (name == "notebook" && "vault" in params) || (name == "vault" && "notebook" in params)) continue
         kept.add(pair)
       }
@@ -104,15 +127,15 @@ internal object Automation {
     val rest = uri.substringAfter(':').trimStart('/')
     val path = rest.substringBefore('?')
     val parts = path.split('/').filter { it.isNotEmpty() }
-    val first = parts.firstOrNull()?.lowercase() ?: return ""
-    return if (first == "x-callback-url") parts.getOrNull(1)?.lowercase() ?: "" else first
+    val first = parts.firstOrNull()?.lowercase(Locale.ROOT) ?: return ""
+    return if (first == "x-callback-url") parts.getOrNull(1)?.lowercase(Locale.ROOT) ?: "" else first
   }
 
   fun paramOf(uri: String, name: String): String? {
     val question = uri.indexOf('?')
     if (question < 0) return null
     for (pair in uri.substring(question + 1).split('&')) {
-      val key = decode(pair.substringBefore('=')).trim().lowercase()
+      val key = decode(pair.substringBefore('=')).trim().lowercase(Locale.ROOT)
       if (key == name) return decode(pair.substringAfter('=', ""))
     }
     return null
@@ -134,6 +157,149 @@ internal object Automation {
       (action == "capture" && text.isNullOrBlank())
     val runs = action == "run" || action == "command"
     return opens || runs || paramOf(uri, "key").isNullOrBlank()
+  }
+
+  /**
+   * Constant-time, case-insensitive comparison of a supplied automation key against the stored
+   * notebook key (mirrors `brulion_automation::policy::key_matches`).
+   */
+  fun keyMatches(rawGiven: String?, rawStored: String?): Boolean {
+    val given = rawGiven?.trim()?.lowercase(Locale.ROOT).orEmpty()
+    val stored = rawStored?.trim()?.lowercase(Locale.ROOT).orEmpty()
+    if (given.isEmpty() || stored.length < MIN_KEY_LENGTH) return false
+    var diff = if (given.length != stored.length) 1 else 0
+    for (i in stored.indices) {
+      val g = if (i < given.length) given[i].code else 0xffff
+      diff = diff or (stored[i].code xor g)
+    }
+    return diff == 0
+  }
+
+  private fun readJsonObject(file: File): JSONObject? {
+    if (!file.isFile || file.length() > MAX_STATE_FILE_BYTES) return null
+    return try {
+      JSONObject(file.readText(Charsets.UTF_8))
+    } catch (_: IOException) {
+      null
+    } catch (_: JSONException) {
+      null
+    } catch (_: SecurityException) {
+      null
+    }
+  }
+
+  fun readUriPolicy(appDataDir: File?): String {
+    if (appDataDir == null) return "ask"
+    val obj = readJsonObject(File(appDataDir, SHELL_STATE_FILE)) ?: return "ask"
+    return when (obj.optString("uriPolicy", "ask").trim().lowercase(Locale.ROOT)) {
+      "key" -> "key"
+      "off" -> "off"
+      else -> "ask"
+    }
+  }
+
+  fun readStoredKey(appDataDir: File?, vaultId: String): String {
+    if (appDataDir == null || vaultId.isBlank()) return ""
+    val obj = readJsonObject(File(appDataDir, AUTOMATION_KEYS_PATH)) ?: return ""
+    val key = obj.optString(vaultId, "").trim()
+    return if (key.length >= MIN_KEY_LENGTH) key else ""
+  }
+
+  fun verifyKey(appDataDir: File?, vaultId: String, uri: String): KeyVerdict {
+    if (readUriPolicy(appDataDir) == "off") return KeyVerdict.LINKS_OFF
+    val given = paramOf(uri, "key")?.trim().orEmpty()
+    if (given.isEmpty()) return KeyVerdict.KEY_REQUIRED
+    val stored = readStoredKey(appDataDir, vaultId)
+    return if (keyMatches(given, stored)) KeyVerdict.VALID else KeyVerdict.WRONG_KEY
+  }
+
+  /**
+   * Maps a background `capture`/`append`/`task`/`note` URI into a [WidgetAction] only when
+   * [QuickAdd] can apply every supplied parameter losslessly. Returns `null` whenever extra
+   * targeting/scheduling parameters (e.g. `page`, `heading`, `file`, `path`, `priority`, `every`,
+   * `scheduled`, `start`, `vault`, `notebook`, relative `remind`, or `alarm=true` without a time)
+   * would otherwise be discarded.
+   */
+  fun toQuickAddAction(uri: String, requestId: String, now: YmdDateTime): WidgetAction? {
+    val action = actionOf(uri)
+    if (action !in setOf("capture", "append", "task", "note")) return null
+    val text = (paramOf(uri, "text") ?: paramOf(uri, "content")).orEmpty()
+    if (text.isBlank()) return null
+    if (QUICK_ADD_UNSUPPORTED_PARAMS.any { !paramOf(uri, it).isNullOrBlank() }) return null
+
+    val dueRaw = paramOf(uri, "due")?.trim().orEmpty()
+    val timeRaw = paramOf(uri, "time")?.trim().orEmpty()
+    val remindRaw = paramOf(uri, "remind")?.trim().orEmpty()
+    val alarmRaw = paramOf(uri, "alarm")?.trim().orEmpty()
+
+    if (action != "task") {
+      if (dueRaw.isNotEmpty() || timeRaw.isNotEmpty() || remindRaw.isNotEmpty() || alarmRaw.isNotEmpty()) {
+        return null
+      }
+      return WidgetAction(
+        id = requestId,
+        kind = WidgetAction.KIND_NOTE,
+        text = text,
+        date = "",
+        time = "",
+        alarm = false,
+        added = now.toString()
+      )
+    }
+
+    val alarm = when (alarmRaw.lowercase(Locale.ROOT)) {
+      "" -> false
+      "true", "1", "yes" -> true
+      "false", "0", "no" -> false
+      else -> return null
+    }
+    val dueDate = if (dueRaw.isEmpty()) null else JournalAppend.parseDate(dueRaw) ?: return null
+    if (remindRaw.isNotEmpty() && timeRaw.isNotEmpty()) return null
+
+    val resolvedDate: YmdDate
+    val resolvedTime: HmTime?
+    when {
+      remindRaw.isNotEmpty() -> {
+        val full = parseReminderDateTime(remindRaw)
+        if (full != null) {
+          if (dueDate != null && dueDate != full.first) return null
+          resolvedDate = full.first
+          resolvedTime = full.second
+        } else {
+          val onlyTime = JournalAppend.parseTime(remindRaw) ?: return null
+          resolvedDate = dueDate ?: now.date
+          resolvedTime = onlyTime
+        }
+      }
+      timeRaw.isNotEmpty() -> {
+        val onlyTime = JournalAppend.parseTime(timeRaw) ?: return null
+        resolvedDate = dueDate ?: now.date
+        resolvedTime = onlyTime
+      }
+      else -> {
+        resolvedDate = dueDate ?: now.date
+        resolvedTime = null
+      }
+    }
+
+    if (alarm && resolvedTime == null) return null
+
+    return WidgetAction(
+      id = requestId,
+      kind = WidgetAction.KIND_TASK,
+      text = text,
+      date = resolvedDate.toString(),
+      time = resolvedTime?.let { JournalAppend.hhmm(it) } ?: "",
+      alarm = alarm,
+      added = now.toString()
+    )
+  }
+
+  private fun parseReminderDateTime(raw: String): Pair<YmdDate, HmTime>? {
+    if (raw.length != 16 || (raw[10] != ' ' && raw[10] != 'T')) return null
+    val date = JournalAppend.parseDate(raw.substring(0, 10)) ?: return null
+    val time = JournalAppend.parseTime(raw.substring(11, 16)) ?: return null
+    return date to time
   }
 
   fun requestId(intent: Intent?, uri: String): String =

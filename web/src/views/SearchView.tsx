@@ -19,6 +19,7 @@ import { useI18n } from '@/i18n/useI18n';
 import {
   DEFAULT_SEMANTIC_STATUS,
   isTauriRuntime,
+  normalizeRpcError,
   semanticReindex,
   semanticSearch,
   semanticStatus,
@@ -183,14 +184,48 @@ export function SearchView() {
     setExtraLinesByPage({});
   }, [query]);
 
+  const addFilterAnchorRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!addFilterOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (
+        addFilterAnchorRef.current &&
+        !addFilterAnchorRef.current.contains(event.target as Node)
+      ) {
+        setAddFilterOpen(false);
+        setAddFilterKind(null);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setAddFilterOpen(false);
+        setAddFilterKind(null);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [addFilterOpen]);
+
   useEffect(() => {
     if (!isNative) return;
     let cancelled = false;
-    void semanticStatus().then((status) => {
-      if (!cancelled) {
-        setSemStatus(status);
-      }
-    });
+    void semanticStatus()
+      .then((status) => {
+        if (!cancelled) {
+          setSemStatus(status);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSemStatus(DEFAULT_SEMANTIC_STATUS);
+        }
+      });
     return () => {
       cancelled = true;
     };
@@ -212,23 +247,30 @@ export function SearchView() {
     let cancelled = false;
     setHybridLoading(true);
     setHybridError(null);
-    void semanticSearch(trimmed, 20).then((res) => {
-      if (cancelled) return;
-      setHybridLoading(false);
-      if (res.error) {
-        setHybridError(res.error);
-        setHybridHits([]);
-      } else {
-        setHybridHits(res.hits);
-        if (res.indexedChunks > 0) {
-          setSemStatus((prev) => ({
-            ...prev,
-            available: true,
-            indexedChunks: res.indexedChunks,
-          }));
+    void semanticSearch(trimmed, 20)
+      .then((res) => {
+        if (cancelled) return;
+        setHybridLoading(false);
+        if (res.error) {
+          setHybridError(res.error);
+          setHybridHits([]);
+        } else {
+          setHybridHits(res.hits);
+          if (res.indexedChunks > 0) {
+            setSemStatus((prev) => ({
+              ...prev,
+              available: true,
+              indexedChunks: res.indexedChunks,
+            }));
+          }
         }
-      }
-    });
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setHybridLoading(false);
+        setHybridHits([]);
+        setHybridError(normalizeRpcError(err).message);
+      });
     return () => {
       cancelled = true;
     };
@@ -312,30 +354,38 @@ export function SearchView() {
     if (!isNative || reindexing) return;
     setReindexing(true);
     setReindexMessage(null);
-    const res = await semanticReindex();
-    setReindexing(false);
-    if (res.ok) {
-      setReindexMessage({
-        ok: true,
-        text: t('searchSemanticReindexedDone', {
-          notes: res.indexedNotes,
-          chunks: res.indexedChunks,
-          ms: res.elapsedMs,
-        }),
-      });
-      const updatedStatus = await semanticStatus();
-      setSemStatus(updatedStatus);
-      if (mode === 'hybrid' && query.trim().length > 0) {
-        const refreshed = await semanticSearch(query.trim(), 20);
-        if (!refreshed.error) {
-          setHybridHits(refreshed.hits);
+    try {
+      const res = await semanticReindex();
+      if (res.ok) {
+        setReindexMessage({
+          ok: true,
+          text: t('searchSemanticReindexedDone', {
+            notes: res.indexedNotes,
+            chunks: res.indexedChunks,
+            ms: res.elapsedMs,
+          }),
+        });
+        const updatedStatus = await semanticStatus();
+        setSemStatus(updatedStatus);
+        if (mode === 'hybrid' && query.trim().length > 0) {
+          const refreshed = await semanticSearch(query.trim(), 20);
+          if (!refreshed.error) {
+            setHybridHits(refreshed.hits);
+          }
         }
+      } else {
+        setReindexMessage({
+          ok: false,
+          text: res.error ?? t('attachmentsNativeOnlyNotice'),
+        });
       }
-    } else {
+    } catch (err) {
       setReindexMessage({
         ok: false,
-        text: res.error ?? t('attachmentsNativeOnlyNotice'),
+        text: normalizeRpcError(err).message,
       });
+    } finally {
+      setReindexing(false);
     }
   };
 
@@ -499,7 +549,7 @@ export function SearchView() {
           </span>
         ))}
 
-        <div className="sq-popover-anchor">
+        <div ref={addFilterAnchorRef} className="sq-popover-anchor">
           <button
             type="button"
             className="rbv-quiet-pill sq-add"
@@ -571,6 +621,7 @@ export function SearchView() {
                         type="button"
                         role="switch"
                         aria-checked={addFilterNegate}
+                        aria-label={t('searchBuilderExclude')}
                         className={`b-switch${addFilterNegate ? ' b-switch--on' : ''}`}
                         data-testid="search-filter-negate-switch"
                         onClick={() => setAddFilterNegate((v) => !v)}
@@ -1019,7 +1070,9 @@ export function SearchView() {
                 <button
                   type="button"
                   className="search-result"
-                  onClick={() => void openPage(res.pageId)}
+                  onClick={() =>
+                    void openPage(res.pageId, res.line !== undefined ? { line: res.line } : undefined)
+                  }
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     {res.kind === 'journal' ? (

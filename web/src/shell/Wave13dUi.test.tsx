@@ -161,6 +161,19 @@ describe('Wave 13D: Visual PDF preview, Gym quick access & lazy shell chunks', (
           ],
         };
       }
+      if (cmd === 'pdf_render_page') {
+        return {
+          page: Number(args.page ?? 1),
+          totalPages: 12,
+          width: 640,
+          height: 905,
+          pngDataUrl: '',
+          text: '',
+          textSpans: [],
+          outline: [],
+          annotations: [],
+        };
+      }
       return undefined;
     });
 
@@ -170,13 +183,10 @@ describe('Wave 13D: Visual PDF preview, Gym quick access & lazy shell chunks', (
 
     const preview = within(drawer).getByTestId('pdf-visual-preview');
     expect(preview).toHaveAttribute('data-mode', 'native');
-    const expectedSrcBase = `asset://localhost/${encodeURIComponent(
-      '/home/jan/Brulion/assets/brulion-nocny2-spec.pdf',
-    )}`;
-    expect(within(preview).getByTestId('pdf-visual-preview-frame')).toHaveAttribute(
-      'src',
-      `${expectedSrcBase}#page=1&zoom=100`,
-    );
+    expect(preview).toHaveAttribute('data-renderer', 'canvas');
+    expect(preview).toHaveAttribute('data-page', '1');
+    expect(preview).toHaveAttribute('data-zoom', '100');
+    expect(within(preview).getByTestId('pdf-scroll')).toBeInTheDocument();
     expect(within(drawer).getByTestId('pdf-open-external')).toBeInTheDocument();
 
     const inspector = await within(drawer).findByTestId('pdf-inspector-panel');
@@ -185,10 +195,7 @@ describe('Wave 13D: Visual PDF preview, Gym quick access & lazy shell chunks', (
     // Outline heading jump
     fireEvent.click(within(outlineList).getByRole('button', { name: /Paleta Nocny 2/ }));
     expect(within(drawer).getByTestId('pdf-page-indicator')).toHaveTextContent('Strona 5 z 12');
-    expect(within(drawer).getByTestId('pdf-visual-preview-frame')).toHaveAttribute(
-      'src',
-      `${expectedSrcBase}#page=5&zoom=100`,
-    );
+    expect(within(drawer).getByTestId('pdf-visual-preview')).toHaveAttribute('data-page', '5');
     expect(within(drawer).getByTestId('pdf-preview-active-chapter')).toHaveTextContent(
       'Paleta Nocny 2',
     );
@@ -203,12 +210,9 @@ describe('Wave 13D: Visual PDF preview, Gym quick access & lazy shell chunks', (
       'Wprowadzenie',
     );
 
-    // Zoom flows into the iframe fragment
+    // Zoom flows into the canvas preview
     fireEvent.click(within(drawer).getByTestId('pdf-zoom-150'));
-    expect(within(drawer).getByTestId('pdf-visual-preview-frame')).toHaveAttribute(
-      'src',
-      `${expectedSrcBase}#page=3&zoom=150`,
-    );
+    expect(within(drawer).getByTestId('pdf-visual-preview')).toHaveAttribute('data-zoom', '150');
 
     // Chapter ticks on the progress rail jump straight to outline pages
     fireEvent.click(within(drawer).getByRole('button', { name: /Przejdź do: Paleta Nocny 2/ }));

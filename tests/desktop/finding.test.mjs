@@ -56,9 +56,7 @@ test('Search takes the keys, finds text inside a block and opens its page', asyn
   await app.waitFor({ text: 'Na stawie pływa szara gęś i dwie kaczki', exact: true });
 });
 
-test('a search hit far down a page opens the page at that block', {
-  todo: 'SearchView opens a result with openPage(pageId): the page at its top, the hit\'s `line` unused (docs/UI.md "Navigation", search)',
-}, async () => {
+test('a search hit far down a page opens the page at that block', async () => {
   const app = await session.app();
   const lines = Array.from({ length: 150 }, (_, i) => `- Wiersz ${i + 1}`);
   lines[139] = '- Tutaj leży zakopany skarb';

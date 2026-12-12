@@ -206,15 +206,24 @@ internal object TreeFolder {
       val localFiles = LinkedHashMap<String, File>()
       collectLocal(localRoot, "", localFiles)
 
+      val pulledPaths = HashSet<String>()
+      var firstError: String? = null
       if (pull) {
         for ((rel, entry) in remoteFiles) {
           val local = localFiles[rel]
           if (local == null || entry.mtime > local.lastModified() + 2000L) {
-            val bytes = read(context, treeUri, rel, MAX_SYNC_FILE_BYTES) ?: continue
+            val bytes = read(context, treeUri, rel, MAX_SYNC_FILE_BYTES)
+            if (bytes == null) {
+              if (firstError == null) {
+                firstError = TreeFolderPaths.parseError(lastErrorText.get()) ?: "cannot read $rel"
+              }
+              continue
+            }
             val target = JournalAppend.resolveInside(localRoot, rel) ?: continue
             target.parentFile?.mkdirs()
-            target.writeBytes(bytes)
+            TreeFolderPaths.writeAtomic(target, bytes)
             if (entry.mtime > 0L) target.setLastModified(entry.mtime)
+            pulledPaths.add(rel)
             toLocal++
           }
         }
@@ -223,14 +232,19 @@ internal object TreeFolder {
         for ((rel, file) in localFiles) {
           if (file.length() > MAX_SYNC_FILE_BYTES) continue
           val remote = remoteFiles[rel]
-          if (remote == null || file.lastModified() > remote.mtime + 2000L) {
+          if (TreeFolderPaths.shouldPush(rel, pulledPaths, file.lastModified(), remote?.mtime)) {
             ensureTreeDirs(context, treeUri, rel)
             val resultJson = write(context, treeUri, rel, file.readBytes())
-            if (!JSONObject(resultJson).has("error")) toTree++
+            val pushError = TreeFolderPaths.parseError(resultJson)
+            if (pushError != null) {
+              if (firstError == null) firstError = "$rel: $pushError"
+            } else {
+              toTree++
+            }
           }
         }
       }
-      SyncOutcome(toLocal, toTree, 0, syncedAt)
+      SyncOutcome(toLocal, toTree, 0, syncedAt, firstError)
     } catch (e: Exception) {
       Log.w(TAG, "SAF sync failed", e)
       SyncOutcome(toLocal, toTree, 0, syncedAt, e.message ?: e.toString())
@@ -487,5 +501,49 @@ internal object TreeFolderPaths {
       out.write(buffer, 0, read)
     }
     return out.toByteArray()
+  }
+
+  /**
+   * Atomically writes [bytes] to [target] via a sibling `.brulion-tmp-*.tmp` file in the same
+   * directory, falling back to direct write if the filesystem rejects overwrite renames.
+   */
+  fun writeAtomic(target: File, bytes: ByteArray) {
+    val parent = target.parentFile ?: target.absoluteFile.parentFile
+    if (parent != null && !parent.exists()) parent.mkdirs()
+    val temp = File(parent, ".brulion-tmp-${java.util.UUID.randomUUID()}.tmp")
+    try {
+      java.io.FileOutputStream(temp).use { out ->
+        out.write(bytes)
+        try {
+          out.fd.sync()
+        } catch (_: java.io.SyncFailedException) {
+          // Some FUSE/virtual filesystems do not support fsync.
+        }
+      }
+      if (!temp.renameTo(target)) {
+        target.writeBytes(bytes)
+      }
+    } finally {
+      if (temp.exists()) temp.delete()
+    }
+  }
+
+  fun parseError(resultJson: String?): String? {
+    if (resultJson.isNullOrBlank()) return null
+    return try {
+      val obj = JSONObject(resultJson)
+      if (!obj.has("error")) return null
+      val code = obj.optString("error", "").trim()
+      if (code.isEmpty()) return null
+      val message = obj.optString("message", "").trim()
+      if (message.isNotEmpty() && message != code) "$code: $message" else code
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  fun shouldPush(rel: String, pulledPaths: Set<String>, localMtime: Long, remoteMtime: Long?): Boolean {
+    if (rel in pulledPaths) return false
+    return remoteMtime == null || localMtime > remoteMtime + 2000L
   }
 }

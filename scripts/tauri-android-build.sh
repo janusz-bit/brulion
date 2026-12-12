@@ -748,7 +748,8 @@ run_package() {
   stage_jnilibs
   configure_signing
 
-  # Apply Play / Beside manifest overlays.
+  # Apply Play / Beside manifest overlays into AGP's real `src/release/AndroidManifest.xml` sourceSet.
+  rm -f "$GEN/app/src/main/AndroidManifest.beside.xml"
   if [[ ${BRULION_ANDROID_PLAY:-0} == 1 && -f android/play/AndroidManifest.xml ]]; then
     info "Applying Google Play manifest overlay (android/play/AndroidManifest.xml)"
     mkdir -p "$GEN/app/src/release"
@@ -773,8 +774,57 @@ if "applicationIdSuffix" not in src:
     )
     gradle_path.write_text(src, encoding="utf-8")
 PY
-    mkdir -p "$GEN/app/src/main"
-    cp android/beside/AndroidManifest.xml "$GEN/app/src/main/AndroidManifest.beside.xml"
+    mkdir -p "$GEN/app/src/release"
+    if [[ -f $GEN/app/src/release/AndroidManifest.xml ]]; then
+      python3 - "$GEN/app/src/release/AndroidManifest.xml" android/beside/AndroidManifest.xml <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+ANDROID_NS = "http://schemas.android.com/apk/res/android"
+TOOLS_NS = "http://schemas.android.com/tools"
+ET.register_namespace("android", ANDROID_NS)
+ET.register_namespace("tools", TOOLS_NS)
+
+base_path, overlay_path = Path(sys.argv[1]), Path(sys.argv[2])
+base_tree = ET.parse(base_path)
+base_root = base_tree.getroot()
+overlay_root = ET.parse(overlay_path).getroot()
+
+TOOLS_LIST_ATTRS = {
+    f"{{{TOOLS_NS}}}replace",
+    f"{{{TOOLS_NS}}}remove",
+    f"{{{TOOLS_NS}}}ignore",
+}
+
+def merge_attrs(dst, src):
+    for key, val in src.attrib.items():
+        if key in TOOLS_LIST_ATTRS and key in dst.attrib:
+            parts = [p.strip() for p in dst.attrib[key].split(",") if p.strip()]
+            for item in (p.strip() for p in val.split(",") if p.strip()):
+                if item not in parts:
+                    parts.append(item)
+            dst.attrib[key] = ",".join(parts)
+        else:
+            dst.attrib[key] = val
+
+for child in overlay_root:
+    if child.tag == "application":
+        base_app = base_root.find("application")
+        if base_app is None:
+            base_root.append(child)
+        else:
+            merge_attrs(base_app, child)
+            for grand in child:
+                base_app.append(grand)
+    else:
+        base_root.append(child)
+
+base_tree.write(base_path, encoding="utf-8", xml_declaration=True)
+PY
+    else
+      cp android/beside/AndroidManifest.xml "$GEN/app/src/release/AndroidManifest.xml"
+    fi
   fi
 
   # Remove any legacy `org.gradle.workers.max=1` throttle left in an existing local gen/android:

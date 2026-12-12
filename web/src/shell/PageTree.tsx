@@ -158,6 +158,7 @@ function TreeContextMenu({
 export function PageTree() {
   const { t } = useI18n();
   const client = useAppStore((s) => s.client);
+  const vaultPath = useAppStore((s) => s.vaultPath);
   const vaultName = useAppStore((s) => s.vaultName);
   const tree = useAppStore((s) => s.tree);
   const activeDestination = useAppStore((s) => s.activeDestination);
@@ -319,7 +320,7 @@ export function PageTree() {
     return () => {
       cancelled = true;
     };
-  }, [client, vaultName]);
+  }, [client, vaultPath]);
 
   const persistBookmarks = async (next: BookmarkItemDto[]) => {
     setBookmarks(next);
@@ -673,43 +674,59 @@ export function PageTree() {
                 </button>
               </div>
             </div>
-            {sortedFolders.map((folder) => {
-              const isCollapsed = Boolean(collapsedFolders[folder.id]);
-              const displayName = localizeFolder(folder);
-              const segments = displayName.split('/').filter(Boolean);
-              const nestDepth = Math.max(0, segments.length - 1);
-              const leafLabel = segments.length > 1 ? segments[segments.length - 1] : displayName;
-              return (
-                <div key={folder.id} style={{ paddingLeft: nestDepth * 10 }}>
-                  <button
-                    type="button"
-                    className="shell-tree__folder-head"
-                    aria-expanded={!isCollapsed}
-                    title={displayName}
-                    onClick={() => toggleFolder(folder.id)}
-                    onContextMenu={(event) => openFolderMenu(event, folder)}
-                  >
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                      {isCollapsed ? (
-                        <BrulionIcon name="chevron-right-bold" size={13} />
-                      ) : (
-                        <BrulionIcon name="chevron-down" size={14} />
-                      )}
-                      {isCollapsed ? (
-                        <BrulionIcon name="folder" size={14} strokeWidth={1.85} />
-                      ) : (
-                        <BrulionIcon name="folder-open" size={14} strokeWidth={1.85} />
-                      )}
-                      <span>{leafLabel}</span>
-                    </span>
-                    <span className="voice-meta">{folder.pageCount}</span>
-                  </button>
-                  {!isCollapsed ? (
-                    <div style={{ paddingLeft: 10 }}>{folder.pages.map(renderPageRow)}</div>
-                  ) : null}
-                </div>
-              );
-            })}
+            {(() => {
+              const collapsedPaths = new Set<string>();
+              for (const f of sortedFolders) {
+                if (collapsedFolders[f.id]) {
+                  const normalized = f.name.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+                  if (normalized) collapsedPaths.add(normalized);
+                }
+              }
+              return sortedFolders.map((folder) => {
+                const normalizedPath = folder.name.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+                const rawSegments = normalizedPath.split('/').filter(Boolean);
+                for (let i = 1; i < rawSegments.length; i += 1) {
+                  if (collapsedPaths.has(rawSegments.slice(0, i).join('/'))) {
+                    return null;
+                  }
+                }
+                const isCollapsed = Boolean(collapsedFolders[folder.id]);
+                const displayName = localizeFolder(folder);
+                const segments = displayName.split('/').filter(Boolean);
+                const nestDepth = Math.max(0, segments.length - 1);
+                const leafLabel = segments.length > 1 ? segments[segments.length - 1] : displayName;
+                return (
+                  <div key={folder.id} style={{ paddingLeft: nestDepth * 10 }}>
+                    <button
+                      type="button"
+                      className="shell-tree__folder-head"
+                      aria-expanded={!isCollapsed}
+                      title={displayName}
+                      onClick={() => toggleFolder(folder.id)}
+                      onContextMenu={(event) => openFolderMenu(event, folder)}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        {isCollapsed ? (
+                          <BrulionIcon name="chevron-right-bold" size={13} />
+                        ) : (
+                          <BrulionIcon name="chevron-down" size={14} />
+                        )}
+                        {isCollapsed ? (
+                          <BrulionIcon name="folder" size={14} strokeWidth={1.85} />
+                        ) : (
+                          <BrulionIcon name="folder-open" size={14} strokeWidth={1.85} />
+                        )}
+                        <span>{leafLabel}</span>
+                      </span>
+                      <span className="voice-meta">{folder.pageCount}</span>
+                    </button>
+                    {!isCollapsed ? (
+                      <div style={{ paddingLeft: 10 }}>{folder.pages.map(renderPageRow)}</div>
+                    ) : null}
+                  </div>
+                );
+              });
+            })()}
           </div>
         ) : null}
       </div>

@@ -42,6 +42,7 @@ export function applyStoredTypographyPreferences(): void {
 export function ObsidianSettingsPanels() {
   const { t } = useI18n();
   const client = useAppStore((s) => s.client);
+  const vaultPath = useAppStore((s) => s.vaultPath);
   const activeDestination = useAppStore((s) => s.activeDestination);
   const activePageId = useAppStore((s) => s.activePageId);
   const sidebarOpen = useAppStore((s) => s.sidebarOpen);
@@ -123,7 +124,7 @@ export function ObsidianSettingsPanels() {
 
   useEffect(() => {
     void refreshAll();
-  }, [refreshAll]);
+  }, [refreshAll, vaultPath]);
 
   const toggleReadable = () => {
     const next = !readableLineLength;
@@ -415,7 +416,12 @@ export function ObsidianSettingsPanels() {
               onChange={(e) => setNewSnippetCss(e.target.value)}
             />
             <div className="obsidian-settings-actions">
-              <Button variant="primary" size="sm" onClick={() => void handleSaveSnippet()}>
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={!newSnippetName.trim()}
+                onClick={() => void handleSaveSnippet()}
+              >
                 {t('save')}
               </Button>
               <Button variant="ghost" size="sm" onClick={() => setCreatingSnippet(false)}>

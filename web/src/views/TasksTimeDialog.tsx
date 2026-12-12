@@ -25,14 +25,22 @@ export function TasksTimeDialog({
   const [group, setGroup] = useState<TasksTimeGroup>('day');
   const [summary, setSummary] = useState<TasksTimeSummaryResult | null>(null);
   const [loading, setLoading] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
     let active = true;
     setLoading(true);
+    setFetchError(null);
     void onFetchSummary(range, group)
       .then((res) => {
         if (active) setSummary(res);
+      })
+      .catch((err) => {
+        if (active) {
+          setSummary(null);
+          setFetchError(err instanceof Error ? err.message : String(err));
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -100,6 +108,10 @@ export function TasksTimeDialog({
             <div className="shell-lazy-fallback">
               <Spinner size={18} label={t('loading')} />
             </div>
+          ) : fetchError ? (
+            <p className="suite-form__error" role="alert">
+              {fetchError}
+            </p>
           ) : !summary || summary.rows.length === 0 ? (
             <p className="suite-form__hint" data-testid="tasks-time-empty">
               {t('tasksTimeEmpty')}

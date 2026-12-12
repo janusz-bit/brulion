@@ -52,9 +52,7 @@ test('Ctrl+Z in a block takes back the last edit there, Ctrl+Shift+Z brings it a
   assert.ok(await app.exists({ text: 'drugi blok: źdźbło z dopiskiem', exact: true }));
 });
 
-test('Ctrl+Z right after leaving the block takes back its edit', {
-  todo: 'Escape only blurs the block (BlockItem handleKeyDown): no block is selected, and nothing on the page handles Ctrl+Z then — docs/UI.md "Block editor" promises Esc selects the block and Ctrl+Z undoes there',
-}, async () => {
+test('Ctrl+Z right after leaving the block takes back its edit', async () => {
   const app = await session.app();
   const file = await app.writeNote('Cofanie po wyjściu.md', ORIGINAL);
   await app.control.call('open', { ref: 'Cofanie po wyjściu' });

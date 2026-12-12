@@ -11,7 +11,9 @@ class ReminderReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     if (intent.action != Actions.FIRE) return
     val reminder = Reminder.fromIntent(intent) ?: return
-    ReminderStore(context).removeFired(reminder.id, System.currentTimeMillis())
+    synchronized(AlarmScheduler.lock) {
+      ReminderStore(context).removeFired(reminder.id, System.currentTimeMillis())
+    }
     ReminderNotifier.show(context, reminder)
   }
 }
@@ -68,8 +70,10 @@ internal object ReminderActions {
   fun snooze(context: Context, reminder: Reminder, now: Long = System.currentTimeMillis()) {
     ReminderNotifier.cancel(context, reminder.id)
     val next = reminder.copy(at = now + SNOOZE_MS, snoozed = true)
-    ReminderStore(context).upsert(next)
-    AlarmScheduler.arm(context, next, AlarmScheduler.canScheduleExact(context))
+    synchronized(AlarmScheduler.lock) {
+      ReminderStore(context).upsert(next)
+      AlarmScheduler.arm(context, next, AlarmScheduler.canScheduleExact(context))
+    }
   }
 
   fun dismiss(context: Context, id: Int) {

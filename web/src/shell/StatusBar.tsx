@@ -490,7 +490,14 @@ export function StatusBar() {
         </button>
         {pageCounts ? (
           <span className="voice-meta" data-testid="statusbar-word-count">
-            {pageCounts.words}w · {pageCounts.chars}c
+            {t('lifecycleStatsPagePill', {
+              words: pageCounts.words,
+              chars: pageCounts.chars,
+              minutes: 0,
+            })
+              .split(' · ')
+              .slice(0, 2)
+              .join(' · ')}
           </span>
         ) : null}
         <button

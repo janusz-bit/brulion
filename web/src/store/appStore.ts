@@ -60,6 +60,7 @@ import {
   type AgentThread,
   type AiChatMessageInput,
   type AiConfigDto,
+  type AiStreamFinalResultDto,
   type AiWritingArgs,
   type AiWritingResultDto,
   type SpeechSegmentDto,
@@ -540,6 +541,7 @@ export interface AppState {
   pendingCommentQuote: string | null;
   pendingAgentPrompt: string | null;
   pendingInlineEncrypt: { pageId: string; text: string } | null;
+  pendingJumpLine: { pageId: string; line: number } | null;
 
   // Actions
   bootstrap: (client?: BrulionClient) => Promise<void>;
@@ -564,8 +566,9 @@ export interface AppState {
   refreshCoreData: () => Promise<void>;
   openPage: (
     pageId: string,
-    origin?: { title: string; target: NavigateTarget; fromLink?: boolean },
+    options?: { title?: string; target?: NavigateTarget; fromLink?: boolean; line?: number },
   ) => Promise<void>;
+  clearPendingJumpLine: () => void;
   /**
    * Opens a day of the journal (`YYYY-MM-DD`) as its page, whether the day has a note or not: a
    * day without one opens as what it starts with — the journal template, or nothing — and its
@@ -1110,6 +1113,18 @@ function currentIsoDate(now: Date = new Date()): string {
   return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
 }
 
+function addIsoDays(isoDate: string, days: number): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  if (!match) {
+    const d = new Date();
+    d.setDate(d.getDate() + days);
+    return currentIsoDate(d);
+  }
+  const d = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  d.setDate(d.getDate() + days);
+  return currentIsoDate(d);
+}
+
 function monthRangeForIsoDate(isoDate: string): { start: string; end: string } | null {
   const match = /^(\d{4})-(\d{2})-\d{2}$/.exec(isoDate.trim());
   if (!match) return null;
@@ -1132,17 +1147,42 @@ function currentTargetFromState(state: AppState): NavigateTarget {
   };
 }
 
-function syncAndroidRemindersBestEffort(
+let navSeq = 0;
+
+async function flushActiveEditorBeforeQuit(): Promise<void> {
+  const promises: Promise<unknown>[] = [];
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    try {
+      window.dispatchEvent(
+        new CustomEvent('brulion:flush-active-edit', {
+          detail: { promises },
+        }),
+      );
+    } catch {
+      // Ignore event dispatch errors during shutdown.
+    }
+  }
+  if (promises.length > 0) {
+    await Promise.race([
+      Promise.allSettled(promises),
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, 500);
+      }),
+    ]);
+  }
+}
+
+async function syncAndroidRemindersBestEffort(
   platform: PlatformKind,
   items: CalendarItem[],
   settings?: AppSettingsSnapshot | null,
-): void {
+): Promise<void> {
   if (!isAndroidTauri(platform)) {
     return;
   }
   try {
     if (settings && !settings.remindersEnabled) {
-      void scheduleAndroidReminders([]).catch(() => {});
+      await scheduleAndroidReminders([]).catch(() => {});
       return;
     }
     const reminders = buildAndroidRemindersFromCalendar(
@@ -1150,7 +1190,33 @@ function syncAndroidRemindersBestEffort(
       Date.now(),
       settings?.alarmRingMinutes,
     );
-    void scheduleAndroidReminders(reminders).catch(() => {});
+    await scheduleAndroidReminders(reminders).catch(() => {});
+  } catch {
+    // Best-effort native reminder sync; never crash UI flows.
+  }
+}
+
+async function syncAndroidRemindersFromBackend(
+  client: BrulionClient | null,
+  platform: PlatformKind,
+  settings?: AppSettingsSnapshot | null,
+): Promise<void> {
+  if (!isAndroidTauri(platform) || !client) {
+    return;
+  }
+  if (settings && !settings.remindersEnabled) {
+    await scheduleAndroidReminders([]).catch(() => {});
+    return;
+  }
+  try {
+    const todayIso = currentIsoDate();
+    const endIso = addIsoDays(todayIso, 90);
+    const res = await client.call('calendar.range', {
+      start: todayIso,
+      end: endIso,
+      view: 'month',
+    });
+    await syncAndroidRemindersBestEffort(platform, res.items, settings);
   } catch {
     // Best-effort native reminder sync; never crash UI flows.
   }
@@ -1210,6 +1276,7 @@ function createVaultScopedResetState() {
     activePageEncryption: null as EncryptionStatusResult | null,
     activePageStats: null as PageStatsDto | null,
     activePageComments: null as CommentListResult | null,
+    pendingJumpLine: null as { pageId: string; line: number } | null,
     splitPageId: null as string | null,
     splitPage: null as PageDetail | null,
     activeThreadId: null as string | null,
@@ -1751,6 +1818,7 @@ const INITIAL_DATA_STATE = {
   pendingCommentQuote: null as string | null,
   pendingAgentPrompt: null as string | null,
   pendingInlineEncrypt: null as { pageId: string; text: string } | null,
+  pendingJumpLine: null as { pageId: string; line: number } | null,
   activeAiStream: null as ActiveAiStreamState | null,
   chatSidePaneOpen: false,
   aiReportTarget: null as AiReportTarget | null,
@@ -1912,14 +1980,17 @@ export const useAppStore = create<AppState>((set, get) => ({
               waitingAgentsCount: event.waitingCount,
               runningAgentsCount: event.runningCount,
             });
-            void client.call('agents.list', {}).then((list) => {
-              set({
-                agentThreads: list.threads,
-                agentDevices: list.devices,
-                waitingAgentsCount: list.waitingCount,
-                runningAgentsCount: list.runningCount,
-              });
-            });
+            void client
+              .call('agents.list', {})
+              .then((list) => {
+                set({
+                  agentThreads: list.threads,
+                  agentDevices: list.devices,
+                  waitingAgentsCount: list.waitingCount,
+                  runningAgentsCount: list.runningCount,
+                });
+              })
+              .catch(() => {});
             break;
           }
           case 'vault.changed': {
@@ -1988,7 +2059,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         if (isDesktopTauri(boot.platform)) {
           emptyCleanups.push(
             subscribeQuitRequested(async () => {
-              await Promise.resolve();
+              await flushActiveEditorBeforeQuit();
             }),
           );
         }
@@ -2067,7 +2138,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         client.call('tasks.list', { filter: 'all' }),
         client.call('tabs.state', {}),
         client.call('sync.status', {}),
-        client.call('agents.list', {}),
+        client.call('agents.list', {}).catch(() => ({
+          threads: [],
+          devices: [],
+          waitingCount: 0,
+          runningCount: 0,
+        })),
         client.call('tags.list', {}),
         client.call('graph.data', {}),
         client.call('calendar.range', {
@@ -2112,7 +2188,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (isDesktopTauri(boot.platform)) {
         nativeCleanups.push(
           subscribeQuitRequested(async () => {
-            await Promise.resolve();
+            await flushActiveEditorBeforeQuit();
           }),
         );
       }
@@ -2120,7 +2196,15 @@ export const useAppStore = create<AppState>((set, get) => ({
         nativeCleanups.push(
           subscribeAndroidActivation((activation) => {
             if (activation.path && get().vaultPath) {
-              void get().openPage(activation.path).catch(() => {});
+              const line =
+                typeof activation.line === 'number' &&
+                Number.isFinite(activation.line) &&
+                activation.line >= 0
+                  ? activation.line
+                  : undefined;
+              void get()
+                .openPage(activation.path, line !== undefined ? { line } : undefined)
+                .catch(() => {});
             }
           }),
         );
@@ -2292,11 +2376,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
 
       if (isAndroidTauri(boot.platform)) {
-        syncAndroidRemindersBestEffort(boot.platform, effectiveCalRes.items, get().settings);
+        void syncAndroidRemindersFromBackend(client, boot.platform, get().settings);
         void takeAndroidActivation()
           .then((activation) => {
             if (activation?.path && get().vaultPath) {
-              void get().openPage(activation.path).catch(() => {});
+              const line =
+                typeof activation.line === 'number' &&
+                Number.isFinite(activation.line) &&
+                activation.line >= 0
+                  ? activation.line
+                  : undefined;
+              void get()
+                .openPage(activation.path, line !== undefined ? { line } : undefined)
+                .catch(() => {});
             }
           })
           .catch(() => {});
@@ -2439,7 +2531,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
     }
     if (isAndroidTauri(get().platform)) {
-      syncAndroidRemindersBestEffort(get().platform, get().calendarItems, get().settings);
+      await syncAndroidRemindersFromBackend(client, get().platform, get().settings);
     }
   },
 
@@ -2448,6 +2540,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = state;
     if (!client) return;
 
+    const myNavSeq = ++navSeq;
     const recordHistory = options.recordHistory !== false;
     const prev = currentTargetFromState(state);
     const sameSpot =
@@ -2513,27 +2606,61 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     let tabTitle: string | undefined;
     if (target.destination === 'page' && target.pageId) {
-      const [page, backlinks, outline, richBlocks, statsRes, encStatus, commentsRes] =
-        await Promise.all([
-          client.call('page.read', { pageId: target.pageId }),
-          client.call('page.backlinks', { pageId: target.pageId }),
-          client.call('page.outline', { pageId: target.pageId }),
-          client.call('page.richBlocks', { pageId: target.pageId }).catch(() => null),
-          client.call('stats.summary', { pageId: target.pageId }).catch(() => null),
-          client.call('encryption.status', { pageId: target.pageId }).catch(() => null),
-          client.call('comments.list', { pageId: target.pageId }).catch(() => null),
-        ]);
-      tabTitle = page.title;
-      set({
-        activePage: page,
-        activePageBacklinks: backlinks,
-        activePageOutline: outline.items,
-        activePageRichBlocks: richBlocks,
-        activePageStats: statsRes?.page ?? null,
-        vaultStats: statsRes?.vault ?? get().vaultStats,
-        activePageEncryption: encStatus,
-        activePageComments: commentsRes,
-      });
+      try {
+        const [page, backlinks, outline, richBlocks, statsRes, encStatus, commentsRes] =
+          await Promise.all([
+            client.call('page.read', { pageId: target.pageId }),
+            client.call('page.backlinks', { pageId: target.pageId }).catch(() => ({
+              linked: [],
+              unlinked: [],
+              outgoing: [],
+              outgoingUnlinked: [],
+            })),
+            client.call('page.outline', { pageId: target.pageId }).catch(() => ({ items: [] })),
+            client.call('page.richBlocks', { pageId: target.pageId }).catch(() => null),
+            client.call('stats.summary', { pageId: target.pageId }).catch(() => null),
+            client.call('encryption.status', { pageId: target.pageId }).catch(() => null),
+            client.call('comments.list', { pageId: target.pageId }).catch(() => null),
+          ]);
+        if (navSeq !== myNavSeq) {
+          return;
+        }
+        tabTitle = page.title;
+        set({
+          activePage: page,
+          activePageBacklinks: backlinks,
+          activePageOutline: outline.items,
+          activePageRichBlocks: richBlocks,
+          activePageStats: statsRes?.page ?? null,
+          vaultStats: statsRes?.vault ?? get().vaultStats,
+          activePageEncryption: encStatus,
+          activePageComments: commentsRes,
+        });
+      } catch (err) {
+        if (navSeq !== myNavSeq) {
+          return;
+        }
+        set({
+          activePage: null,
+          activePageBacklinks: {
+            linked: [],
+            unlinked: [],
+            outgoing: [],
+            outgoingUnlinked: [],
+          },
+          activePageOutline: [],
+          activePageRichBlocks: null,
+          activePageStats: null,
+          activePageEncryption: null,
+          activePageComments: null,
+        });
+        get().pushToast({
+          id: `page-read-err-${Date.now()}`,
+          message: normalizeRpcError(err).message,
+          tone: 'danger',
+        });
+        return;
+      }
     } else if (target.destination !== 'page') {
       set({
         activePageRichBlocks: null,
@@ -2541,6 +2668,10 @@ export const useAppStore = create<AppState>((set, get) => ({
         activePageEncryption: null,
         activePageComments: null,
       });
+    }
+
+    if (navSeq !== myNavSeq) {
+      return;
     }
 
     if (target.destination === 'journal') {
@@ -2594,6 +2725,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         activate: true,
         replace: options.newTab !== true,
       });
+      if (navSeq !== myNavSeq) {
+        return;
+      }
       set({ tabs: tabsState.tabs, activeTabId: tabsState.activeTabId });
     }
   },
@@ -2643,23 +2777,30 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  openPage: async (pageId, origin) => {
-    const arrivedFromPage = origin?.fromLink
-      ? {
-          id: origin.target.pageId ?? origin.target.destination,
-          title: origin.title,
-        }
-      : null;
+  openPage: async (pageId, options) => {
+    const arrivedFromPage =
+      options?.fromLink && options.title && options.target
+        ? {
+            id: options.target.pageId ?? options.target.destination,
+            title: options.title,
+          }
+        : null;
     await get().navigate(
       {
         destination: 'page',
         pageId,
-        originTitle: origin?.title,
-        originTarget: origin?.target,
+        originTitle: options?.title,
+        originTarget: options?.target,
       },
       { arrivedFromPage },
     );
+    if (typeof options?.line === 'number' && Number.isFinite(options.line) && options.line >= 0) {
+      const resolvedPageId = get().activePage?.id || pageId;
+      set({ pendingJumpLine: { pageId: resolvedPageId, line: Math.floor(options.line) } });
+    }
   },
+
+  clearPendingJumpLine: () => set({ pendingJumpLine: null }),
 
   openJournalDay: async (date, origin) => {
     const { client } = get();
@@ -3119,7 +3260,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   loadCalendar: async (start, end, view = 'month') => {
-    const { client, platform, vaultPath: expectedVaultPath } = get();
+    const { client, vaultPath: expectedVaultPath } = get();
     if (!client) return;
     const res = await client.call('calendar.range', { start, end, view });
     if (get().vaultPath !== expectedVaultPath) return;
@@ -3128,7 +3269,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       calendarToday: res.today,
       calendarRange: { start, end, view },
     });
-    syncAndroidRemindersBestEffort(platform, res.items, get().settings);
     if (isTauriRuntime()) {
       const ext = await caldavListEvents(start, end);
       if (get().vaultPath !== expectedVaultPath) return;
@@ -3152,17 +3292,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   loadCaldavConfig: async () => {
-    if (!isTauriRuntime()) {
-      set({
-        caldavConfig: {
-          ...DEFAULT_CALDAV_CONFIG,
-          emailAddresses: [],
-          icsFeedUrls: [],
-          extraAccounts: [],
-        },
-      });
-      return;
-    }
     const cfg = await caldavGetConfig();
     set({ caldavConfig: cfg });
   },
@@ -3408,93 +3537,91 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client, language } = get();
     if (!client) return;
 
-    if (isTauriRuntime()) {
-      const cfg = await getSyncConfig();
-      if (cfg.provider !== 'local') {
+    const cfg = await getSyncConfig();
+    if (cfg.provider !== 'local') {
+      set((state) => ({
+        syncStatus: { ...state.syncStatus, state: 'syncing' },
+      }));
+      try {
+        const res = await runNativeSync();
         set((state) => ({
-          syncStatus: { ...state.syncStatus, state: 'syncing' },
+          syncStatus: {
+            state: res.state,
+            provider: res.provider,
+            lastSyncedAt: res.lastSyncedAt,
+            conflictCount: res.conflicts,
+          },
+          syncRecoveryKey: res.recoveryKey ?? state.syncRecoveryKey,
+          syncProgress: null,
+          syncPendingDeletions: res.needsConfirmation ? (res.pendingDeletions ?? []) : [],
+          syncDeletionGuardOpen: res.needsConfirmation ? true : state.syncDeletionGuardOpen,
         }));
-        try {
-          const res = await runNativeSync();
-          set((state) => ({
-            syncStatus: {
-              state: res.state,
-              provider: res.provider,
-              lastSyncedAt: res.lastSyncedAt,
-              conflictCount: res.conflicts,
-            },
-            syncRecoveryKey: res.recoveryKey ?? state.syncRecoveryKey,
-            syncProgress: null,
-            syncPendingDeletions: res.needsConfirmation ? (res.pendingDeletions ?? []) : [],
-            syncDeletionGuardOpen: res.needsConfirmation ? true : state.syncDeletionGuardOpen,
-          }));
 
-          if (res.needsConfirmation) {
-            get().pushToast({
-              id: `sync-guard-${Date.now()}`,
-              message: translate(language, 'settingsSyncGuardBanner', {
-                count: (res.pendingDeletions ?? []).length,
-              }),
-              tone: 'warning',
-            });
-          } else if (!res.ok) {
-            get().pushToast({
-              id: `sync-${Date.now()}`,
-              message: translate(language, 'syncToastFailed', {
-                message: res.message || 'Unknown error',
-              }),
-              tone: 'danger',
-            });
-          } else if (res.conflicts > 0) {
-            get().pushToast({
-              id: `sync-${Date.now()}`,
-              message: translate(language, 'syncToastConflict', {
-                count: res.conflicts,
-                uploaded: res.uploaded,
-                downloaded: res.downloaded,
-                merged: res.merged,
-              }),
-              tone: 'warning',
-            });
-          } else if (res.uploaded + res.downloaded + res.deleted + res.merged === 0) {
-            get().pushToast({
-              id: `sync-${Date.now()}`,
-              message: translate(language, 'syncToastUpToDate'),
-              tone: 'success',
-            });
-          } else {
-            get().pushToast({
-              id: `sync-${Date.now()}`,
-              message: translate(language, 'syncToastCompleted', {
-                uploaded: res.uploaded,
-                downloaded: res.downloaded,
-                merged: res.merged,
-                deleted: res.deleted,
-              }),
-              tone: 'success',
-            });
-          }
-
-          await Promise.all([
-            get().refreshCoreData(),
-            get().loadConflicts(),
-            get().loadSyncHistory(),
-          ]);
-        } catch (err) {
-          set((state) => ({
-            syncStatus: { ...state.syncStatus, state: 'offline' },
-            syncProgress: null,
-          }));
+        if (res.needsConfirmation) {
           get().pushToast({
-            id: `sync-error-${Date.now()}`,
+            id: `sync-guard-${Date.now()}`,
+            message: translate(language, 'settingsSyncGuardBanner', {
+              count: (res.pendingDeletions ?? []).length,
+            }),
+            tone: 'warning',
+          });
+        } else if (!res.ok) {
+          get().pushToast({
+            id: `sync-${Date.now()}`,
             message: translate(language, 'syncToastFailed', {
-              message: normalizeRpcError(err).message,
+              message: res.message || 'Unknown error',
             }),
             tone: 'danger',
           });
+        } else if (res.conflicts > 0) {
+          get().pushToast({
+            id: `sync-${Date.now()}`,
+            message: translate(language, 'syncToastConflict', {
+              count: res.conflicts,
+              uploaded: res.uploaded,
+              downloaded: res.downloaded,
+              merged: res.merged,
+            }),
+            tone: 'warning',
+          });
+        } else if (res.uploaded + res.downloaded + res.deleted + res.merged === 0) {
+          get().pushToast({
+            id: `sync-${Date.now()}`,
+            message: translate(language, 'syncToastUpToDate'),
+            tone: 'success',
+          });
+        } else {
+          get().pushToast({
+            id: `sync-${Date.now()}`,
+            message: translate(language, 'syncToastCompleted', {
+              uploaded: res.uploaded,
+              downloaded: res.downloaded,
+              merged: res.merged,
+              deleted: res.deleted,
+            }),
+            tone: 'success',
+          });
         }
-        return;
+
+        await Promise.all([
+          get().refreshCoreData(),
+          get().loadConflicts(),
+          get().loadSyncHistory(),
+        ]);
+      } catch (err) {
+        set((state) => ({
+          syncStatus: { ...state.syncStatus, state: 'offline' },
+          syncProgress: null,
+        }));
+        get().pushToast({
+          id: `sync-error-${Date.now()}`,
+          message: translate(language, 'syncToastFailed', {
+            message: normalizeRpcError(err).message,
+          }),
+          tone: 'danger',
+        });
       }
+      return;
     }
 
     const status = await client.call('sync.trigger', {});
@@ -3603,10 +3730,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   setActiveProjectFilter: (project) => set({ activeProjectFilter: project }),
 
   loadAiConfig: async () => {
-    if (!isTauriRuntime()) {
-      set({ aiConfig: DEFAULT_AI_CONFIG });
-      return;
-    }
     const cfg = await getAiConfig();
     set({ aiConfig: cfg });
   },
@@ -3665,7 +3788,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) return;
 
     const trimmedMessage = params.message?.trim() ?? '';
-    if (isTauriRuntime() && trimmedMessage.length > 0 && !params.approvalDecision) {
+    if (trimmedMessage.length > 0 && !params.approvalDecision) {
       const aiCfg = await getAiConfig();
       set({ aiConfig: aiCfg });
       if (aiCfg.provider !== 'none') {
@@ -3865,7 +3988,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           });
         });
 
-        let res;
+        let res: AiStreamFinalResultDto;
         try {
           res = await aiSendMessageStream({
             streamId,
@@ -3874,6 +3997,20 @@ export const useAppStore = create<AppState>((set, get) => ({
             mode: targetMode,
             enableTools: true,
           });
+        } catch (err) {
+          res = {
+            ok: false,
+            streamId,
+            text: '',
+            thinking: '',
+            model: activeModelLabel,
+            inputTokens: 0,
+            outputTokens: 0,
+            workLog: activeModelLabel,
+            proposedChanges: [],
+            drawings: [],
+            error: normalizeRpcError(err).message,
+          };
         } finally {
           unsubStream();
         }
@@ -3998,14 +4135,23 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     const res = await client.call('agents.send', params);
-    const list = await client.call('agents.list', {});
-    set({
-      activeThreadId: res.thread.id,
-      agentThreads: list.threads,
-      agentDevices: list.devices,
-      waitingAgentsCount: list.waitingCount,
-      runningAgentsCount: list.runningCount,
-    });
+    const list = await client.call('agents.list', {}).catch(() => null);
+    if (list) {
+      set({
+        activeThreadId: res.thread.id,
+        agentThreads: list.threads,
+        agentDevices: list.devices,
+        waitingAgentsCount: list.waitingCount,
+        runningAgentsCount: list.runningCount,
+      });
+    } else {
+      set((state) => ({
+        activeThreadId: res.thread.id,
+        agentThreads: state.agentThreads.some((th) => th.id === res.thread.id)
+          ? state.agentThreads.map((th) => (th.id === res.thread.id ? res.thread : th))
+          : [res.thread, ...state.agentThreads],
+      }));
+    }
   },
 
   cancelActiveAiStream: async () => {
@@ -4515,12 +4661,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   loadIoCapabilities: async () => {
-    if (!isTauriRuntime()) {
-      set({ ioCapabilities: null });
-      return;
-    }
     const caps = await ioListCapabilities();
-    set({ ioCapabilities: caps });
+    set({
+      ioCapabilities:
+        caps.importers.length > 0 || caps.exporters.length > 0 ? caps : null,
+    });
   },
 
   previewExportPlan: async (params) => {
@@ -4987,7 +5132,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       patch.remindersEnabled !== undefined ||
       patch.alarmRingMinutes !== undefined
     ) {
-      syncAndroidRemindersBestEffort(get().platform, get().calendarItems, next);
+      void syncAndroidRemindersFromBackend(client, get().platform, next);
     }
   },
 

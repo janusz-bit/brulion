@@ -121,9 +121,16 @@ export function RemotePublishPanel({
 
   const reloadTargets = async () => {
     if (!nativeTauri) return;
-    const list = await publishListTargets();
-    setTargets(list);
-    onTargetsUpdated?.(list);
+    try {
+      const list = await publishListTargets();
+      setTargets(list);
+      onTargetsUpdated?.(list);
+    } catch (err) {
+      setTestResult({
+        ok: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
   };
 
   useEffect(() => {
@@ -286,11 +293,21 @@ export function RemotePublishPanel({
 
   const handleRemove = async (target: PublishTargetDto) => {
     setOpenMenuId(null);
-    await publishDeleteTarget(target.id);
-    if (selectedTargetId === target.id) {
-      onSelectTargetId(null);
+    try {
+      await publishDeleteTarget(target.id);
+      if (selectedTargetId === target.id) {
+        onSelectTargetId(null);
+      }
+      if (editingId === target.id) {
+        setEditingId(null);
+      }
+      await reloadTargets();
+    } catch (err) {
+      setTestResult({
+        ok: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
     }
-    await reloadTargets();
   };
 
   const copyUrl = async (id: string, url: string) => {
@@ -314,6 +331,7 @@ export function RemotePublishPanel({
           testIdPrefix="io-publish-target-kind"
           value={targetKind}
           onChange={(next) => {
+            setEditingId(null);
             onTargetKindChange(next);
             setTestResult(null);
             if (next === 'local') {
@@ -730,7 +748,10 @@ export function RemotePublishPanel({
               {targets.map((target) => {
                 const isRunning = publishingTargetId === target.id;
                 const isSelected = selectedTargetId === target.id;
-                const publishedUrl = target.lastShareUrl || target.lastUrl || '';
+                const rawPublishedUrl = target.lastShareUrl || target.lastUrl || '';
+                const publishedUrl = isValidHttpsUrl(rawPublishedUrl)
+                  ? rawPublishedUrl.trim()
+                  : '';
                 const statusBadge = isRunning ? (
                   <Badge kind="info">
                     <Spinner size={11} /> {t('settingsIoPublishStatusRunning')}
@@ -784,7 +805,7 @@ export function RemotePublishPanel({
                           className="io-url-badge"
                           data-testid={`io-publish-url-badge-${target.id}`}
                           onClick={(e) => {
-                            if (desktopNative && publishedUrl.startsWith('http')) {
+                            if (nativeTauri) {
                               e.preventDefault();
                               void openExternalUrl(publishedUrl);
                             }
@@ -811,7 +832,16 @@ export function RemotePublishPanel({
                       size="sm"
                       loading={isRunning}
                       data-testid={`io-publish-target-publish-${target.id}`}
-                      onClick={() => void onPublishSavedTarget(target).then(() => reloadTargets())}
+                      onClick={() => {
+                        void onPublishSavedTarget(target)
+                          .then(() => reloadTargets())
+                          .catch((err) => {
+                            setTestResult({
+                              ok: false,
+                              message: err instanceof Error ? err.message : String(err),
+                            });
+                          });
+                      }}
                     >
                       {t('settingsIoPublishTargetPublishBtn')}
                     </Button>

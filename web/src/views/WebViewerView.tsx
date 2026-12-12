@@ -1,34 +1,60 @@
 import { ArrowLeft, ArrowRight, BookmarkPlus, ExternalLink, Globe, RotateCw } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
+import { normalizeRpcError, openExternalUrl } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 
-function normalizeUrl(raw: string): string {
+export function normalizeWebViewerUrl(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return '';
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  return `https://${trimmed}`;
+  const hasExplicitScheme =
+    /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) && !/^[a-zA-Z0-9.-]+:\d+(?:\/|$)/.test(trimmed);
+  const candidate = hasExplicitScheme ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return '';
+    }
+    return parsed.toString();
+  } catch {
+    return '';
+  }
+}
+
+function escapeYamlDoubleQuoted(value: string): string {
+  return value
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/\r?\n/g, ' ');
 }
 
 export function WebViewerView() {
   const { t } = useI18n();
   const client = useAppStore((s) => s.client);
   const openPage = useAppStore((s) => s.openPage);
+  const pushToast = useAppStore((s) => s.pushToast);
   const tabs = useAppStore((s) => s.tabs);
   const activeTabId = useAppStore((s) => s.activeTabId);
 
-  const initialUrl = tabs.find((tb) => tb.id === activeTabId)?.target.url ?? '';
+  const rawInitialUrl = tabs.find((tb) => tb.id === activeTabId)?.target.url ?? '';
+  const initialUrl = normalizeWebViewerUrl(rawInitialUrl);
   const [inputUrl, setInputUrl] = useState(initialUrl);
   const [history, setHistory] = useState<string[]>(initialUrl ? [initialUrl] : []);
   const [historyIdx, setHistoryIdx] = useState(initialUrl ? 0 : -1);
   const [reloadKey, setReloadKey] = useState(0);
   const [saving, setSaving] = useState(false);
 
+  useEffect(() => {
+    setInputUrl(initialUrl);
+    setHistory(initialUrl ? [initialUrl] : []);
+    setHistoryIdx(initialUrl ? 0 : -1);
+  }, [initialUrl]);
+
   const currentUrl = historyIdx >= 0 ? (history[historyIdx] ?? '') : '';
 
   const navigateUrl = (raw: string) => {
-    const next = normalizeUrl(raw);
+    const next = normalizeWebViewerUrl(raw);
     if (!next) return;
     const trimmedHist = history.slice(0, historyIdx + 1);
     trimmedHist.push(next);
@@ -48,11 +74,18 @@ export function WebViewerView() {
         // fallback host title
       }
       const created = await client.call('page.create', { title: `Clip — ${host}` });
+      const escapedSource = escapeYamlDoubleQuoted(currentUrl);
       await client.call('page.write', {
         pageId: created.id,
-        content: `---\nsource: "${currentUrl}"\ntags:\n  - web-clipping\n---\n# ${host}\n\nSource: [${currentUrl}](${currentUrl})\n`,
+        content: `---\nsource: "${escapedSource}"\ntags:\n  - web-clipping\n---\n# ${host}\n\nSource: [${currentUrl}](${currentUrl})\n`,
       });
       await openPage(created.id);
+    } catch (err) {
+      pushToast({
+        id: `web-viewer-save-err-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
     } finally {
       setSaving(false);
     }
@@ -125,15 +158,16 @@ export function WebViewerView() {
             {t('webViewerSaveVault')}
           </Button>
           {currentUrl ? (
-            <a
-              href={currentUrl}
-              target="_blank"
-              rel="noopener noreferrer"
+            <Button
+              type="button"
+              variant="icon"
+              size="sm"
               className="web-viewer-bar__ext"
+              aria-label={t('webViewerOpenExternal')}
               title={t('webViewerOpenExternal')}
-            >
-              <ExternalLink size={14} />
-            </a>
+              icon={<ExternalLink size={14} />}
+              onClick={() => void openExternalUrl(currentUrl)}
+            />
           ) : null}
         </div>
       </header>

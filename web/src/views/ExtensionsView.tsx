@@ -163,10 +163,16 @@ export function ExtensionsView() {
     try {
       const res = await extVmList(language);
       setVmList(res);
+    } catch (err) {
+      pushToast({
+        id: `ext-vm-list-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
     } finally {
       setVmLoading(false);
     }
-  }, [extensions, language, vaultPath]);
+  }, [extensions, language, pushToast, vaultPath]);
 
   useEffect(() => {
     void refreshVmList();
@@ -237,6 +243,12 @@ export function ExtensionsView() {
           if (res.question) {
             openExtensionQuestion(res.question);
           }
+        } catch (err) {
+          pushToast({
+            id: `ext-sb-view-err-${Date.now()}`,
+            message: err instanceof Error ? err.message : String(err),
+            tone: 'danger',
+          });
         } finally {
           setLiveBusy(false);
         }
@@ -254,11 +266,17 @@ export function ExtensionsView() {
         setActiveExtId(res.extensionId);
         setActiveViewId(res.viewId);
         setLiveView(res);
+      } catch (err) {
+        pushToast({
+          id: `ext-vm-view-err-${Date.now()}`,
+          message: err instanceof Error ? err.message : String(err),
+          tone: 'danger',
+        });
       } finally {
         setLiveBusy(false);
       }
     },
-    [client, dark, language, openExtensionQuestion],
+    [client, dark, language, openExtensionQuestion, pushToast],
   );
 
   const openExtensionLiveView = useCallback(
@@ -303,13 +321,21 @@ export function ExtensionsView() {
           setExerciseMuscles(res.muscles);
         }
       })
+      .catch((err) => {
+        if (cancelled) return;
+        pushToast({
+          id: `ext-ex-search-err-${Date.now()}`,
+          message: err instanceof Error ? err.message : String(err),
+          tone: 'danger',
+        });
+      })
       .finally(() => {
         if (!cancelled) setExerciseLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [exerciseMuscle, exerciseQuery, exercisesOpen, language]);
+  }, [exerciseMuscle, exerciseQuery, exercisesOpen, language, pushToast]);
 
   const handleLiveAction = useCallback(
     async (
@@ -350,6 +376,12 @@ export function ExtensionsView() {
           } else if (res.message) {
             pushToast({ id: `ext-sb-${Date.now()}`, message: res.message, tone: 'success' });
           }
+        } catch (err) {
+          pushToast({
+            id: `ext-sb-act-err-${Date.now()}`,
+            message: err instanceof Error ? err.message : String(err),
+            tone: 'danger',
+          });
         } finally {
           setLiveBusy(false);
         }
@@ -403,6 +435,12 @@ export function ExtensionsView() {
             tone: 'success',
           });
         }
+      } catch (err) {
+        pushToast({
+          id: `ext-vm-act-err-${Date.now()}`,
+          message: err instanceof Error ? err.message : String(err),
+          tone: 'danger',
+        });
       } finally {
         setLiveBusy(false);
       }
@@ -421,34 +459,45 @@ export function ExtensionsView() {
 
   const handleRunVmCommand = useCallback(
     async (extensionId: string, commandId: string, fallbackTitle?: string) => {
-      if (!isTauriRuntime() || !vmById.has(extensionId)) {
-        await runExtensionCommand(extensionId, commandId);
-        return;
-      }
-      const res = await extVmRunCommand({ extensionId, commandId });
-      if (res.mutatedPaths.length > 0) {
-        void refreshCoreData();
-      }
-      if (!res.ok && res.error) {
+      const resolvedVmId = vmById.has(extensionId)
+        ? extensionId
+        : (BUILTIN_VM_ID_ALIASES[extensionId] ?? extensionId);
+      try {
+        if (!isTauriRuntime() || !vmById.has(resolvedVmId)) {
+          await runExtensionCommand(extensionId, commandId);
+          return;
+        }
+        const res = await extVmRunCommand({ extensionId: resolvedVmId, commandId });
+        if (res.mutatedPaths.length > 0) {
+          void refreshCoreData();
+        }
+        if (!res.ok && res.error) {
+          pushToast({
+            id: `ext-cmd-err-${Date.now()}`,
+            message: res.error,
+            tone: 'danger',
+          });
+        } else {
+          const message =
+            res.toast ||
+            (res.output && res.output !== 'nil'
+              ? res.output
+              : t('extensionsLiveCommandOk', { name: fallbackTitle || commandId }));
+          pushToast({
+            id: `ext-cmd-ok-${Date.now()}`,
+            message,
+            tone: 'success',
+          });
+        }
+        if (sectionTab === 'live' && activeExtId === resolvedVmId) {
+          void loadLiveView(resolvedVmId, activeViewId || undefined);
+        }
+      } catch (err) {
         pushToast({
-          id: `ext-cmd-err-${Date.now()}`,
-          message: res.error,
+          id: `ext-cmd-fail-${Date.now()}`,
+          message: err instanceof Error ? err.message : String(err),
           tone: 'danger',
         });
-      } else {
-        const message =
-          res.toast ||
-          (res.output && res.output !== 'nil'
-            ? res.output
-            : t('extensionsLiveCommandOk', { name: fallbackTitle || commandId }));
-        pushToast({
-          id: `ext-cmd-ok-${Date.now()}`,
-          message,
-          tone: 'success',
-        });
-      }
-      if (sectionTab === 'live' && activeExtId === extensionId) {
-        void loadLiveView(extensionId, activeViewId || undefined);
       }
     },
     [
@@ -494,6 +543,12 @@ export function ExtensionsView() {
         if (activeExtId === 'silownia') {
           void loadLiveView('silownia', activeViewId || 'today');
         }
+      } catch (err) {
+        pushToast({
+          id: `ext-ex-act-err-${Date.now()}`,
+          message: err instanceof Error ? err.message : String(err),
+          tone: 'danger',
+        });
       } finally {
         setLiveBusy(false);
       }
@@ -531,6 +586,12 @@ export function ExtensionsView() {
           },
           ...prev,
         ]);
+      } catch (err) {
+        pushToast({
+          id: `ext-console-err-${Date.now()}`,
+          message: err instanceof Error ? err.message : String(err),
+          tone: 'danger',
+        });
       } finally {
         setConsoleBusy(false);
       }
@@ -551,10 +612,16 @@ export function ExtensionsView() {
       if (result.mutatedPaths.length > 0) {
         void refreshCoreData();
       }
+    } catch (err) {
+      pushToast({
+        id: `ext-console-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
     } finally {
       setConsoleBusy(false);
     }
-  }, [client, consoleBusy, consoleCode, consoleTarget, refreshCoreData]);
+  }, [client, consoleBusy, consoleCode, consoleTarget, pushToast, refreshCoreData]);
 
   const handleConsoleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
@@ -751,7 +818,15 @@ export function ExtensionsView() {
               size="sm"
               data-testid="gym-quick-enable-btn"
               icon={<BrulionIcon name="plus" size={13} />}
-              onClick={() => void toggleExtension(gymExtension.id, true)}
+              onClick={() => {
+                void toggleExtension(gymExtension.id, true).catch((err) => {
+                  pushToast({
+                    id: `ext-toggle-err-${Date.now()}`,
+                    message: err instanceof Error ? err.message : String(err),
+                    tone: 'danger',
+                  });
+                });
+              }}
             >
               {t('gymQuickEnableBtn')}
             </Button>
@@ -806,7 +881,7 @@ export function ExtensionsView() {
                 setConfirmUntrustedId(null);
               }}
             >
-              {t('restrictedModeLabel')}: {restrictedMode ? 'ON' : 'OFF'}
+              {t('restrictedModeLabel')}: {restrictedMode ? t('settingsToggleOn') : t('settingsToggleOff')}
             </Button>
           </div>
 
@@ -907,7 +982,13 @@ export function ExtensionsView() {
                                 }
                                 setConfirmUntrustedId(null);
                               }
-                              void toggleExtension(ext.id, !ext.enabled);
+                              void toggleExtension(ext.id, !ext.enabled).catch((err) => {
+                                pushToast({
+                                  id: `ext-toggle-err-${Date.now()}`,
+                                  message: err instanceof Error ? err.message : String(err),
+                                  tone: 'danger',
+                                });
+                              });
                             }}
                           >
                             <span className="b-switch__track" aria-hidden="true">

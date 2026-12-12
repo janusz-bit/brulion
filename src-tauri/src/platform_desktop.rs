@@ -295,11 +295,26 @@ fn apply_linux_autostart_in(
     Ok(())
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn resolve_linux_autostart_exe(
+    appimage_env: Option<std::ffi::OsString>,
+    current_exe: std::io::Result<PathBuf>,
+) -> Result<PathBuf, String> {
+    if let Some(appimage) = appimage_env
+        && !appimage.is_empty()
+        && !appimage.to_string_lossy().trim().is_empty()
+    {
+        return Ok(PathBuf::from(appimage));
+    }
+    current_exe.map_err(|e| format!("cannot locate binary: {e}"))
+}
+
 /// Applies the OS autostart registration (`startAtLogin`) on desktop platforms.
 pub fn apply_os_autostart(enabled: bool) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
-        let exe = std::env::current_exe().map_err(|e| format!("cannot locate binary: {e}"))?;
+        let exe =
+            resolve_linux_autostart_exe(std::env::var_os("APPIMAGE"), std::env::current_exe())?;
         let config_dir = std::env::var_os("XDG_CONFIG_HOME")
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
@@ -429,7 +444,15 @@ pub fn handle_incoming_urls<R: Runtime>(app: &AppHandle<R>, urls: &[String]) -> 
         if action.kind == "capture" {
             #[cfg(desktop)]
             {
-                let _ = open_quick_capture_window(app, action.text.as_deref());
+                let initial_text = action.text.as_deref().or(action.content.as_deref());
+                if open_quick_capture_window(app, initial_text).is_ok() {
+                    // `open_quick_capture_window` already delivered the capture request to the
+                    // standalone `quick-capture` window (via query string on creation or targeted
+                    // window emit when already open). Skip broadcasting to `main` so we never open
+                    // a second Quick Capture modal or emit the deep link twice.
+                    continue;
+                }
+                reveal_main_window(app);
             }
             #[cfg(not(desktop))]
             {
@@ -523,7 +546,7 @@ pub fn open_quick_capture_window<R: Runtime>(
         let _ = win.show();
         let _ = win.set_focus();
         if let Some(text) = initial_text.filter(|t| !t.trim().is_empty()) {
-            let _ = app.emit(
+            let _ = win.emit(
                 DEEP_LINK_EVENT,
                 DeepLinkAction {
                     raw_url: format!("brulion://capture?text={}", url_encode_query_value(text)),
@@ -562,7 +585,8 @@ pub fn open_quick_capture_window<R: Runtime>(
     .min_inner_size(380.0, 300.0)
     .center()
     .always_on_top(true)
-    .resizable(true);
+    .resizable(true)
+    .disable_drag_drop_handler();
     let win = builder
         .build()
         .map_err(|e| format!("cannot open Quick Capture window: {e}"))?;
@@ -593,7 +617,8 @@ pub fn open_tray_calendar_window<R: Runtime>(app: &AppHandle<R>) -> Result<(), S
     .center()
     .always_on_top(true)
     .skip_taskbar(true)
-    .resizable(true);
+    .resizable(true)
+    .disable_drag_drop_handler();
     let win = builder
         .build()
         .map_err(|e| format!("cannot open Tray Calendar window: {e}"))?;
@@ -817,7 +842,8 @@ pub fn desktop_open_page_window<R: Runtime>(
         .inner_size(920.0, 720.0)
         .min_inner_size(420.0, 420.0)
         .center()
-        .resizable(true);
+        .resizable(true)
+        .disable_drag_drop_handler();
         let win = builder
             .build()
             .map_err(|e| format!("cannot open note window: {e}"))?;
@@ -1101,6 +1127,30 @@ mod tests {
         let plist = macos_launch_agent_plist(exe);
         assert!(plist.contains("<string>/usr/bin/brulion</string>"));
         assert!(plist.contains("<string>--hidden</string>"));
+    }
+
+    #[test]
+    fn resolve_linux_autostart_exe_prefers_appimage_env() {
+        let ephemeral = PathBuf::from("/tmp/.mount_BrulionXYZ/usr/bin/brulion");
+        let resolved = resolve_linux_autostart_exe(
+            Some(std::ffi::OsString::from(
+                "/home/user/Applications/Brulion.AppImage",
+            )),
+            Ok(ephemeral.clone()),
+        )
+        .unwrap();
+        assert_eq!(
+            resolved,
+            PathBuf::from("/home/user/Applications/Brulion.AppImage")
+        );
+
+        let fallback =
+            resolve_linux_autostart_exe(Some(std::ffi::OsString::from("")), Ok(ephemeral.clone()))
+                .unwrap();
+        assert_eq!(fallback, ephemeral);
+
+        let none_fallback = resolve_linux_autostart_exe(None, Ok(ephemeral.clone())).unwrap();
+        assert_eq!(none_fallback, ephemeral);
     }
 
     #[test]

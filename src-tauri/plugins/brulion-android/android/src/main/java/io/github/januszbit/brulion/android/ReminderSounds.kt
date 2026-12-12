@@ -19,6 +19,7 @@ import android.os.VibratorManager
 import android.util.Log
 import org.json.JSONException
 import org.json.JSONObject
+import java.util.Locale
 
 internal enum class SoundKind(val code: Int, val key: String, val baseChannel: String) {
   REMINDER(0, "reminder", ReminderNotifier.CHANNEL_REMINDERS),
@@ -67,12 +68,23 @@ internal data class SoundChoice(val mode: String = DEFAULT, val uri: String = ""
       }
     }
 
-    fun fromPicker(picked: String?, defaultUri: String, title: String): SoundChoice =
+    fun fromPicker(picked: String?, defaultUri: String?, title: String): SoundChoice =
       when {
         picked == null -> SoundChoice(SILENT)
-        picked.isEmpty() || picked == defaultUri -> SoundChoice()
+        picked.isEmpty() || (!defaultUri.isNullOrEmpty() && picked == defaultUri) -> SoundChoice()
         else -> SoundChoice(CUSTOM, picked, title.trim())
       }
+
+    fun fromCurrentUri(raw: String?, stored: SoundChoice): SoundChoice {
+      val trimmed = raw?.trim().orEmpty()
+      if (trimmed.isEmpty()) return stored
+      return when (trimmed.lowercase(Locale.ROOT)) {
+        SILENT -> SoundChoice(SILENT)
+        VIBRATE -> SoundChoice(VIBRATE)
+        DEFAULT -> SoundChoice()
+        else -> SoundChoice(CUSTOM, trimmed, "")
+      }
+    }
   }
 }
 
@@ -137,26 +149,37 @@ internal object ReminderSounds {
       store.channel(kind).id
     }
 
+  fun reset(context: Context, kind: SoundKind): String = applyOne(context, kind, SoundChoice())
+
   fun audioAttributes(kind: SoundKind): AudioAttributes =
     AudioAttributes.Builder()
       .setUsage(if (kind == SoundKind.ALARM) AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_NOTIFICATION_EVENT)
       .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
       .build()
 
-  fun defaultUri(kind: SoundKind): Uri =
+  internal fun <T> resolveDefault(kind: SoundKind, lookup: (Int) -> T?): T? =
     if (kind == SoundKind.ALARM) {
-      RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-        ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+      lookup(RingtoneManager.TYPE_ALARM) ?: lookup(RingtoneManager.TYPE_RINGTONE)
     } else {
-      RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+      lookup(RingtoneManager.TYPE_NOTIFICATION)
+    }
+
+  fun defaultUri(kind: SoundKind): Uri? = resolveDefault(kind) { RingtoneManager.getDefaultUri(it) }
+
+  internal fun <T> resolveSound(
+    kind: SoundKind,
+    choice: SoundChoice,
+    parseCustom: (String) -> T?,
+    lookupDefault: (Int) -> T?
+  ): T? =
+    when (choice.mode) {
+      SoundChoice.CUSTOM -> choice.uri.trim().takeIf { it.isNotEmpty() }?.let(parseCustom)
+      SoundChoice.DEFAULT -> resolveDefault(kind, lookupDefault)
+      else -> null
     }
 
   fun soundUri(kind: SoundKind, choice: SoundChoice): Uri? =
-    when (choice.mode) {
-      SoundChoice.CUSTOM -> Uri.parse(choice.uri)
-      SoundChoice.DEFAULT -> defaultUri(kind)
-      else -> null
-    }
+    resolveSound(kind, choice, { Uri.parse(it) }, { RingtoneManager.getDefaultUri(it) })
 
   fun preview(context: Context, kind: SoundKind, choice: SoundChoice): Boolean {
     if (choice.mode == SoundChoice.SILENT) return false
@@ -170,7 +193,8 @@ internal object ReminderSounds {
         return@post
       }
       try {
-        val ringtone = RingtoneManager.getRingtone(app, soundUri(kind, choice)) ?: return@post
+        val uri = soundUri(kind, choice) ?: return@post
+        val ringtone = RingtoneManager.getRingtone(app, uri) ?: return@post
         ringtone.audioAttributes = audioAttributes(kind)
         ringtone.play()
         playing = ringtone
@@ -218,13 +242,15 @@ internal object ReminderSounds {
       context.getString(
         if (kind == SoundKind.ALARM) R.string.brulion_pick_alarm_sound else R.string.brulion_pick_reminder_sound
       )
-    return Intent(RingtoneManager.ACTION_RINGTONE_PICKER)
-      .putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, type)
-      .putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, title)
-      .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
-      .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true)
-      .putExtra(RingtoneManager.EXTRA_RINGTONE_DEFAULT_URI, defaultUri(kind))
-      .putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, soundUri(kind, current))
+    val intent =
+      Intent(RingtoneManager.ACTION_RINGTONE_PICKER)
+        .putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, type)
+        .putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, title)
+        .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+        .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true)
+        .putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, soundUri(kind, current))
+    defaultUri(kind)?.let { intent.putExtra(RingtoneManager.EXTRA_RINGTONE_DEFAULT_URI, it) }
+    return intent
   }
 
   fun picked(context: Context, kind: SoundKind, data: Intent?): SoundChoice {
@@ -236,7 +262,7 @@ internal object ReminderSounds {
         else -> legacyPickedUri(data)
       }
     val title = uri?.let { ringtoneTitle(context, it) } ?: ""
-    return SoundChoice.fromPicker(uri?.toString(), defaultUri(kind).toString(), title)
+    return SoundChoice.fromPicker(uri?.toString(), defaultUri(kind)?.toString(), title)
   }
 
   @Suppress("DEPRECATION")

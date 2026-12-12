@@ -116,14 +116,14 @@ describe('Wave 13C: Settings Search & Pills, Graph Cockpit, Calendar/Tasks/Searc
       );
     });
 
-    // Clean borderless sheet toggle defaults to ON (true) and writes localStorage + data attribute
+    // Clean borderless sheet toggle defaults to On (true) and writes localStorage + data attribute
     const borderlessToggle = within(settings).getByTestId('settings-borderless-sheet-toggle');
-    expect(borderlessToggle).toHaveTextContent('ON');
+    expect(borderlessToggle).toHaveTextContent('On');
     expect(borderlessToggle).toHaveAttribute('aria-pressed', 'true');
     expect(document.documentElement.dataset.borderlessSheet).toBe('true');
 
     fireEvent.click(borderlessToggle);
-    expect(borderlessToggle).toHaveTextContent('OFF');
+    expect(borderlessToggle).toHaveTextContent('Off');
     expect(borderlessToggle).toHaveAttribute('aria-pressed', 'false');
     expect(window.localStorage.getItem(BORDERLESS_SHEET_STORAGE_KEY)).toBe('false');
     expect(document.documentElement.dataset.borderlessSheet).toBe('false');

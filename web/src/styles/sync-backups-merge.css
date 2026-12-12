@@ -1165,9 +1165,13 @@
     max-height: 40vh;
   }
   .git-commit__diff {
+    display: none;
     position: absolute;
     inset: 0;
     z-index: 2;
+  }
+  .git-commit[data-mobile-diff-open='true'] .git-commit__diff {
+    display: block;
   }
   .git-commit__file {
     min-height: 44px;
