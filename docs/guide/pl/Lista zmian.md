@@ -7,6 +7,17 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.46.1 — 12 grudnia 2026
+
+**Poprawki edytora, widoków i interfejsu**
+- **Edytor, cofanie i sprawdzanie pisowni** — naprawiono utratę edycji po `ArrowUp`/`ArrowDown` na granicy bloku, wyeliminowano fałszywy komunikat konfliktu przy `Ctrl+Z` po normalizacji zapisu, naprawiono sekwencję `Escape` → `Ctrl+Z` i skok z wyników wyszukiwania do docelowego wiersza, poprawiono tryb skupienia (`F8` + `Escape`), przypięte karty (`Ctrl+W`), własne skróty klawiszowe, przywracanie fokusu w modalach i zapis niezapisanych zmian przy zamykaniu aplikacji oraz wyłączono automatyczne podkładanie angielskiego słownika `en_US`, gdy słownik języka interfejsu jest niedostępny.
+- **Podgląd PDF na Linuksie, Ustawienia i poprawki widoków** — zastąpiono pusty `<iframe>` PDF w WebKitGTK rendererem canvas w Załącznikach i kartach PDF; rozdzielono przewijanie nawigacji i treści w Ustawieniach; naprawiono sekcję „Zaległe” w zakładce Dzień Inspektora; poprawiono Kompozytor notatek, Nagrywanie audio, Edytor tabeli, Slajdy (ignorujące `---`/`--` w blokach kodu), Przeglądarkę WWW, tryb Czytania (bez podwójnego `<h1>`), zlokalizowane liczniki na pasku stanu, synchronizację daty w kalendarzu zasobnika, Bazy na telefonie, dostępność i etykiety przełączników oraz sanitizację SVG w kartach czatu AI.
+
+**Poprawki Androida, przeglądarkowego WASM i backendu desktopowego**
+- **Alarmy i natywny plugin Androida** — oddzielono 90-dniową synchronizację przypomnień Androida od kursora miesiąca w Kalendarzu, dzięki czemu przeglądanie miesięcy nie kasuje zaplanowanych alarmów AlarmManager; wprowadzono 24 poprawki w pluginie Kotlin obejmujące dźwięki przypomnień, blokadę aplikacji (`FLAG_SECURE` i biometrię), marginesy alarmów i IME na Androidzie 15/16, przywracanie gestu Wstecz po wznowieniu, atomowe zapisy folderów, weryfikację odbiornika automatyzacji, czyszczenie szkicu Quick Add, porcjowane sprawdzanie pisowni oraz scalanie manifestu Androida.
+- **Przeglądarkowy WASM i E2EE** — dodano utrwalanie kopii zapasowych i ustawień w migawkach WASM, zablokowano nieszyfrowaną wysyłkę WebDAV przy włączonym E2EE, naprawiono formularz odszyfrowywania WebCrypto BRL1 na opublikowanych stronach, ustrukturyzowano błędy RPC i czyszczenie `vault.close`, przełączono daty w runtime PWA na czas lokalny oraz zabezpieczono budowanie przed `wasm-opt < 117`.
+- **Backend desktopowy Rust i Tauri** — dodano nagłówek `anthropic-version` w `brulion-ai`, utwardzono terminal PTY na Linuksie (`TIOCSCTTY`, `SIGHUP`, pełny zapis), poprawiono przeciąganie okna, autostart AppImage, deduplikację `brulion://capture`, odporność przypomnień D-Bus, izolację ochrony usunięć na notatnik, odczyt strumieni PDF 1.5+ ObjStm, strażnika pustego pliku WAV oraz bezpieczne ścieżki pęku kluczy.
+
 ## 0.46.0 — 12 grudnia 2026
 
 **Nowe i powrót z 0.38**

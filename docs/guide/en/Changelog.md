@@ -7,6 +7,17 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.46.1 — December 12, 2026
+
+**Editor, Views & UI Fixes**
+- **Editor, undo & spell checking** — fixed losing block edits after `ArrowUp`/`ArrowDown` at block boundaries, eliminated false external-conflict notices when undoing (`Ctrl+Z`) after save normalization, fixed `Escape` → `Ctrl+Z` and jumping from Search results to target lines, fixed Focus Mode (`F8` + `Escape`), pinned tabs (`Ctrl+W`), custom keyboard shortcuts, modal focus restoration and close-time edit flushing, and stopped falling back to an English (`en_US`) dictionary when the UI language's dictionary is missing.
+- **Linux PDF preview, Settings & view polish** — replaced the blank WebKitGTK PDF `<iframe>` with the canvas PDF viewer across Attachments and PDF tabs; gave Settings independent navigation and content scrolling so lower sections stay visible; kept overdue tasks under Overdue in the Inspector's Day tab; fixed Note Composer, Audio Recorder, Table Editor, Slides (ignoring `---`/`--` inside code blocks), Web Viewer, Reading mode (no duplicate `<h1>`), localized StatusBar counters, Tray Calendar date sync, mobile Bases horizontal tabs, toggle accessibility/i18n labels, and SVG sanitization in AI chat cards.
+
+**Android, Browser WASM & Desktop Backend Fixes**
+- **Android alarms & native plugin** — decoupled 90-day Android reminder sync from the Calendar month cursor so browsing months never clears scheduled AlarmManager alarms; fixed 24 issues in the Kotlin plugin covering reminder sounds, App Lock (`FLAG_SECURE` and biometrics), Android 15/16 alarm and IME insets, Back gesture restoration after resume, atomic folder writes, Automation receiver verification, Quick Add draft cleanup, batched spell checking and Android manifest merging.
+- **Browser WASM & E2EE** — persisted browser backups and settings in WASM snapshots, blocked unencrypted WebDAV uploads when E2EE is enabled, fixed the WebCrypto BRL1 decryption form in published pages, improved structured RPC errors and `vault.close` cleanup, used local dates in PWA runtime, and guarded against broken `wasm-opt < 117`.
+- **Desktop Rust & Tauri backend** — added the `anthropic-version` header in `brulion-ai`, hardened Linux PTY terminals (`TIOCSCTTY`, `SIGHUP`, full writes), fixed window dragging, AppImage autostart, `brulion://capture` deduplication, resilient D-Bus reminders, per-notebook deletion guards, PDF 1.5+ object stream text extraction, empty WAV guards and Android-safe keychain paths.
+
 ## 0.46.0 — December 12, 2026
 
 **New & Back from 0.38**
