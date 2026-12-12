@@ -681,3 +681,57 @@ zażółć
 
     let _ = std::fs::remove_dir_all(&dict_dir);
 }
+
+/// Another program (an editor, Syncthing) changes a page while it is open: the desktop shell
+/// refreshes the notebook (`open_vault` again, as its folder watcher does). The blocks the change
+/// left alone keep their ids — the block being typed into stays the same block, with what was
+/// typed — and an edit of one of them after the refresh keeps the change from outside.
+#[test]
+fn a_change_from_outside_keeps_the_ids_of_untouched_blocks_and_their_edits_keep_it() {
+    let (mut shell, fs) = make_shell();
+    let open: EditorStateResult = serde_json::from_value(
+        shell
+            .handle_rpc("editor.open", json!({ "pageId": "Plan.md" }))
+            .unwrap(),
+    )
+    .unwrap();
+    let second_id = open.blocks[1].id.clone();
+    let third_id = open.blocks[2].id.clone();
+
+    fs.write_file(
+        "/vault/Plan.md",
+        b"- Pierwszy punkt z dysku \xc5\xbc\xc3\xb3\xc5\x82w\n- Drugi punkt\n- Trzeci punkt\n- Czwarty z dysku\n",
+        None,
+    );
+    shell.open_vault("/vault").unwrap();
+
+    let read: EditorStateResult = serde_json::from_value(
+        shell
+            .handle_rpc("editor.open", json!({ "pageId": "Plan.md" }))
+            .unwrap(),
+    )
+    .unwrap();
+    let texts: Vec<&str> = read.blocks.iter().map(|b| b.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        [
+            "Pierwszy punkt z dysku żółw",
+            "Drugi punkt",
+            "Trzeci punkt",
+            "Czwarty z dysku"
+        ]
+    );
+    assert_eq!(read.blocks[1].id, second_id);
+    assert_eq!(read.blocks[2].id, third_id);
+
+    // What was typed into the second block meanwhile is saved into it, beside the change.
+    run_editor_cmd(
+        &mut shell,
+        "Plan.md",
+        json!({ "type": "updateBlock", "blockId": second_id, "text": "Drugi punkt — moje" }),
+    );
+    assert_eq!(
+        String::from_utf8(fs.file("/vault/Plan.md").unwrap()).unwrap(),
+        "- Pierwszy punkt z dysku żółw\n- Drugi punkt — moje\n- Trzeci punkt\n- Czwarty z dysku\n"
+    );
+}

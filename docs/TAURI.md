@@ -492,6 +492,24 @@ Each file starts the app with a new profile and notebook and stops it at its end
   160 blocks down scrolled to before it is clicked, a long `waitFor` not holding up other
   requests, a screenshot that is a real picture of the window (Linux), a setting changed, `quit`
   ending the process.
+- `tasks.test.mjs` — a task ticked in the journal and in the Tasks view writes `[x]` and the done
+  date into its line and nothing else, a CRLF file stays CRLF, unticking gives the file back byte
+  for byte.
+- `wiki-links.test.mjs` — `[[a link]]` typed into a block is a link that makes and opens an empty
+  page, whose side panel lists the block; a rename in the page's title renames the file and
+  rewrites the links elsewhere (aliases, headings and every other byte kept).
+- `finding.test.mjs` — the quick switcher finds `Żółw` by `zolw`; Search, shown from the rail,
+  takes the keys at once and opens the page of a block's hit.
+- `dates.test.mjs` — the app runs 14 hours from UTC (`TZ`, Linux and macOS): a reminder is on its
+  day of the calendar and is the side panel's next alarm at the wall-clock time written.
+- `journal-days.test.mjs` — a day gone to and written in gets its own file and no other day one.
+- `undo.test.mjs` — Ctrl+Z and Ctrl+Shift+Z in a block, in the window and in the file.
+- `disk-changes.test.mjs` — a page's file changed by another program while one of its blocks is
+  typed into: the change shows, the block stays open with what was typed, and both are saved.
+
+  Their `todo` tests are gaps known and not fixed yet: a day only looked at gets an empty file, a
+  search hit opens its page at the top, Ctrl+Z right after Escape does nothing, and typing into a
+  block that another program changes at the same time is lost.
 - `cli.test.mjs` (Linux, macOS; needs a built `brulion-cli`) — `brulion-cli app …` finds the
   running app by itself, clicks, types and presses keys into a note, turns the app's errors into
   its exit codes (3, 5, 7), refuses to touch anything with `--read-only`, and says
@@ -530,7 +548,7 @@ profile, starting and stopping the app, `find` / `click` / `type` / `key` / `wai
 npm --prefix web run build
 (cd src-tauri && cargo build --locked --bin brulion --features tauri/custom-protocol)
 (cd rust && cargo build --locked -p brulion-cli)    # optional: the command-line tests
-scripts/desktop-test.sh                             # all four files, about a minute
+scripts/desktop-test.sh                             # every file, about two and a half minutes
 scripts/desktop-test.sh -- --test-name-pattern 'journal'
 scripts/desktop-test.sh --tcp                       # through the e2e port (a build with `,e2e`)
 ```

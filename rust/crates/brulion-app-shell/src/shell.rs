@@ -3351,8 +3351,12 @@ impl AppShell {
             .is_some_and(|prev| same_root_path(prev.vault.root_path(), &root_path));
         let mono_now = self.mono_now();
 
-        self.sessions.clear();
+        // A refresh of the same notebook (files changed by another program) keeps the pages'
+        // editor sessions: each is brought up to its file when next used (`sync_from_source`),
+        // so the blocks the change left alone keep their ids — the block being typed into stays
+        // open with what was typed — and their folds and undo history stay.
         if !same_vault_refresh {
+            self.sessions.clear();
             self.active_theme_path = None;
             self.active_theme_layer = None;
             self.runtime_notifications.clear();

@@ -29,6 +29,12 @@ export function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** A deadline for a race: unlike `sleep`, its timer alone does not keep the test process alive
+ * (a file's tests would otherwise end only when the last such timer has run out). */
+function deadline(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms).unref());
+}
+
 /** Calls `check` until it gives something truthy; that value. Fails with `what` after `ms`. */
 export async function until(check, what, ms = 15_000) {
   const deadline = Date.now() + ms;
@@ -69,7 +75,9 @@ function removeFolder(folder) {
  * `BRULION_E2E_REAL_PROFILE=1`) to say that this is wanted.
  */
 export class Profile {
-  constructor() {
+  /** `env`: more of the app's environment (e.g. `TZ`), on top of what the profile sets. */
+  constructor({ env = {} } = {}) {
+    this.extraEnv = env;
     this.base = fs.mkdtempSync(path.join(os.tmpdir(), 'brl-'));
     if (isWindows) {
       if (!process.env.CI && process.env.BRULION_E2E_REAL_PROFILE !== '1') {
@@ -126,7 +134,7 @@ export class Profile {
     if (usesPort) {
       env.BRULION_E2E_CONTROL = this.portFile;
     }
-    return env;
+    return Object.assign(env, this.extraEnv);
   }
 
   get socket() {
@@ -257,6 +265,32 @@ export class App {
     return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
   }
 
+  /**
+   * Writes a note into the notebook as another program would (`relative` with `/`) and waits
+   * until the page tree shows it; its full path.
+   */
+  async writeNote(relative, text) {
+    const file = path.join(await this.vault(), ...relative.split('/'));
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+    await this.waitFor({ text: path.posix.basename(relative, '.md'), exact: true }, 20_000);
+    return file;
+  }
+
+  /** The handle of the first shown item named `objectName`, for `find`'s `within`. */
+  async handleOf(objectName) {
+    const [item] = await this.find({ objectName });
+    if (!item) {
+      throw new Error(`no item named ${objectName}`);
+    }
+    return item.handle;
+  }
+
+  /** Today as the app counts it (`YYYY-MM-DD`): the date of its journal file. */
+  async today() {
+    return path.basename(await this.journalFile(), '.md');
+  }
+
   /** Today's journal file: the only one a new notebook has. */
   async journalFile() {
     const folder = path.join(await this.vault(), 'journals');
@@ -308,10 +342,10 @@ export class App {
       } catch {
         // Already going, or not answering: it is ended below.
       }
-      const left = await Promise.race([gone.then(() => true), sleep(10_000).then(() => false)]);
+      const left = await Promise.race([gone.then(() => true), deadline(10_000).then(() => false)]);
       if (!left) {
         this.child.kill();
-        await Promise.race([gone, sleep(5_000)]);
+        await Promise.race([gone, deadline(5_000)]);
         if (this.running) {
           this.child.kill('SIGKILL');
         }
@@ -332,13 +366,13 @@ export class App {
  * then starts nothing, and the test runner does not wait for one `before` of a file before it
  * runs the next.)
  */
-export function useApp({ after, afterEach }, { setup = false } = {}) {
+export function useApp({ after, afterEach }, { setup = false, env = {} } = {}) {
   let profile;
   let app;
   let starting;
   const start = () => {
     starting ??= (async () => {
-      profile = new Profile();
+      profile = new Profile({ env });
       app = await App.start(profile);
       if (setup) {
         await app.finishSetup();
