@@ -7,6 +7,20 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.46.0 — 12 grudnia 2026
+
+**Nowe i powrót z 0.38**
+- **Kreator startowy i ekran początkowy** — pierwsze uruchomienie prowadzi przez 4 kroki konfiguracji (język, wygląd i kolor akcentu, przypomnienia i uprawnienia, tryb notatek i folder notatnika), a ekran startowy pokazuje ostatnie notatniki ze statusem folderów, akcjami Wskaż / Usuń z cofaniem oraz skrótami do Nextcloud, GitHuba i importu.
+- **Zgodność ze starszymi notatnikami Qt i Nextcloud** — aktualizacja z przed-rustowego Brulionu zachowuje konfigurację synchronizacji Nextcloud, poprawnie wyświetla istniejące obrazki i pliki PDF (w tym linki `#page=N`), otwiera linki do `.pdf`, `.canvas` i rysunków `.svg`/`.excalidraw` oraz wczytuje dawne rozmowy `AI/*.md`.
+- **Sekrety poza historią schowka** — klucze odzyskiwania, klucze linków URI, tokeny webhooków i kody parowania kopiują się jako dane poufne (`x-kde-passwordManagerHint` na Linuksie, ukryty schowek na macOS, wykluczenie z historii na Windows, brak podglądu na Androidzie).
+- **Odzyskiwanie okna WebView na Linuksie** — po zakończeniu procesu strony WebKitGTK aplikacja sama przeładowuje widok (do trzech razy na minutę) i wyświetla powiadomienie zamiast zamrożonego okna.
+
+**Poprawki edytora, dziennika i aplikacji**
+- **Wpisany tekst w bloku nie znika** — tekst wpisywany w bloku i w wierszu nowego bloku zapisuje się przy zmianie widoku skrótami (`Ctrl+,`, `Ctrl+J`, `Ctrl+W`, `Ctrl+Tab`), z zasobnika lub przez link; gdy inny program (Syncthing, Nextcloud, zewnętrzny edytor) zmieni stronę — a nawet edytowany właśnie blok — Twój tekst zostaje zachowany tuż pod nim wraz z powiadomieniem.
+- **Dni, tygodnie i miesiące bez pustych plików** — otwarcie dnia dziennika bez notatki (Przejdź do dnia, Kalendarz, Wczoraj / Jutro) albo otwarcie Ten tydzień / Ten miesiąc pokazuje szablon i tworzy plik dopiero przy pierwszej zmianie.
+- **Niezawodne zdarzenia, Szukaj i nawigacja** — subskrypcja zdarzeń desktopowych działa raz przez cały czas życia okna (linki `brulion://` uruchamiają się raz bez dublowania stron, sprawdzanie aktualizacji nie powtarza się po każdej edycji, żądania zdalnego sterowania nie giną); Szukaj od razu przyjmuje wpisywanie; polecenia nawigują raz; okno źródła rozszerzenia od razu pokazuje kod; macOS śledzi notatniki przez dowiązania symboliczne; a gest Wstecz na Androidzie zamyka arkusz udostępniania.
+- **Zdalne sterowanie i testy E2E** — `brulion-cli app` (`find`, `click`, `type`, `key`, `wait`, `inspect`, `screenshot`) oraz `--size WxH` obsługują żywe okno desktopowe wraz z prawdziwymi zrzutami PNG WebKitGTK na Linuksie, wsparte automatycznymi testami E2E prawdziwej aplikacji na Linuksie, macOS, Windows i emulatorze Androida oraz generowaniem typów RPC z Rusta do TypeScriptu.
+
 ## 0.45.1 — 11 grudnia 2026
 
 **Powrót z 0.38**

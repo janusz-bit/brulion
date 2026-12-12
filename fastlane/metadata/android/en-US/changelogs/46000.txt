@@ -1,0 +1,10 @@
+What's new in 0.46.0:
+• Initial setup wizard & Start screen
+• Legacy Qt notebooks & Nextcloud migration
+• What you type is never dropped
+• Opening a day, week or month creates no empty files
+• Secrets stay out of clipboard history
+• Linux window recovery & desktop fixes
+• Desktop remote control & real E2E tests
+
+Full release notes: https://github.com/janusz-bit/brulion/releases/tag/v0.46.0
