@@ -9,12 +9,25 @@
 //! `NotebookHost` are `!Send`, a single lazily spawned worker thread owns the active `VmSession`
 //! and serves requests over `std::sync::mpsc`, keeping Tauri's async executor non-blocking on
 //! both desktop and Android.
+//!
+//! Which code runs: a built-in runs unless it is switched off. Code that comes from the notebook
+//! — a WASM plugin note (`wasm:<path>`), a Luau extension page (`page:<path>`), a `.luau` file
+//! (`file:<path>`), a page that replaces a built-in, a page another one `require`s — is never
+//! loaded, not even its top level, unless it is switched on (off by default) and the version on
+//! disk is the one approved on this device (`.brulion/ext-approvals.json`, written by
+//! `extensions.approveVersion`). What is switched off or loses its approval is unloaded, and
+//! every call into it is refused. The ids are those of `extensions.list`, whose switches arrive
+//! with each request. `.brulion/` is the notebook's device-local folder: the approvals and a
+//! built-in's edited source (`.brulion/extensions/<id>.luau`) are trusted as the device's own.
 
 #![forbid(unsafe_code)]
 
 use std::cell::RefCell;
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
+use std::fs;
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -23,9 +36,9 @@ use std::time::Instant;
 
 use brulion_app_shell::{ShellEvent, VaultChangeReason};
 use brulion_extensions::builtin::{builtin_extension, builtin_extensions, builtin_for};
-use brulion_extensions::notebookhost::{NotebookHost, Options as HostOptions};
+use brulion_extensions::notebookhost::{ModuleAllowedFn, NotebookHost, Options as HostOptions};
 use brulion_extensions::pageextension::{
-    extension_code, extension_id, is_extension_page, read_page_extension,
+    PageExtension, extension_code, extension_id, is_extension_page, read_page_extension,
 };
 use brulion_extensions::viewtree::{
     self, CardPart, ChartKind, CheckState, Control, Line, LineContent, MenuItem, Target, TextSize,
@@ -109,7 +122,12 @@ pub struct ExtensionRuntimeDto {
     pub name: String,
     pub description: String,
     pub builtin: bool,
+    /// Whether its code is loaded and may be called: switched on and — for code from the
+    /// notebook — approved on this device.
     pub enabled: bool,
+    /// "running" | "off" (switched off) | "approval" (waits for approval) | "blocked".
+    #[serde(default)]
+    pub state: String,
     pub permissions: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
@@ -1382,8 +1400,34 @@ impl CallCapture {
 // Vault-scoped sandboxed Luau VM Session (runs on worker thread or unit tests)
 // ---------------------------------------------------------------------------
 
+/// Whether an extension's code may run on this device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RunState {
+    /// Switched on and — for code that comes from the notebook — approved: loaded in the VM.
+    Running,
+    /// Switched off on this device: nothing of it is loaded.
+    Off,
+    /// Switched on, but this version of its code has no approval on this device.
+    Approval,
+    /// Switched on and approved, yet it cannot run (its errors say why).
+    Blocked,
+}
+
+impl RunState {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Off => "off",
+            Self::Approval => "approval",
+            Self::Blocked => "blocked",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 struct LoadedExtensionMeta {
+    /// The id `extensions.list` gives it: a built-in's own ("silownia"), `wasm:<path>`,
+    /// `page:<path>` or `file:<path>`.
     id: String,
     name: String,
     description: String,
@@ -1391,6 +1435,52 @@ struct LoadedExtensionMeta {
     permissions: Vec<String>,
     path: Option<String>,
     errors: Vec<String>,
+    /// The id a macro (`{{ext:licznik-slow/…}}`) names it by: the title's slug, "" for none.
+    alias: String,
+    state: RunState,
+    /// A page that replaces a built-in runs under the built-in's id.
+    runs_as: Option<String>,
+}
+
+/// Code ready to be loaded into one of the two engines.
+enum ExtCode {
+    Luau(Box<Extension>),
+    /// `companion`: the vault file that holds the binary, read when the plugin is loaded.
+    Wasm {
+        plugin: Box<WasmPlugin>,
+        companion: Option<String>,
+    },
+    /// A built-in as shipped: its compiled WASM plugin when this build has one, else its Luau.
+    Builtin(Box<Extension>),
+}
+
+/// One extension found in the notebook or built in, with what may be loaded of it.
+struct Candidate {
+    meta: LoadedExtensionMeta,
+    /// `None`: nothing of it runs (switched off, not approved, nothing runnable).
+    code: Option<ExtCode>,
+    /// What the loaded code is known by: the same key means the same code, kept as it is.
+    key: String,
+}
+
+/// An extension loaded in one of the engines.
+#[derive(Debug, Clone)]
+struct LoadedRecord {
+    key: String,
+    permissions: Vec<String>,
+    error: Option<String>,
+}
+
+/// Everything outside the indexed notes that decides which code is loaded: when neither this
+/// nor the notes nor the switches change, the loaded extensions stay as they are.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct LoadInputs {
+    /// `.brulion/ext-approvals.json`, as it is on disk.
+    approvals: Vec<u8>,
+    /// The built-ins' edited sources (`.brulion/extensions/<id>.luau`), by built-in id.
+    overrides: Vec<(String, String)>,
+    /// Path, size and modification time of the notebook's `.luau` and `.wasm` files.
+    code_files: Vec<(String, i64, i64)>,
 }
 
 struct VmSession {
@@ -1403,6 +1493,155 @@ struct VmSession {
     capture: Rc<RefCell<CallCapture>>,
     meta: Vec<LoadedExtensionMeta>,
     last_view_params: ViewParamsCache,
+    /// The switches of `extensions.list` (id → on), as the last request gave them.
+    enabled_map: EnabledMap,
+    /// What is loaded in the engines, by id.
+    loaded: HashMap<String, LoadedRecord>,
+    /// The inputs the loaded set was made from (`None`: nothing loaded yet).
+    inputs: Option<LoadInputs>,
+}
+
+// ---------------------------------------------------------------------------
+// Which code may run: the switches and the approvals of this device
+// ---------------------------------------------------------------------------
+
+/// The approvals of this device, kept in the notebook's own folder by `brulion-app-shell`
+/// (`extensions.approveVersion`): `{ "approvals": { "<path or id>": { "hash": … } } }`.
+const EXT_APPROVALS_REL: &str = ".brulion/ext-approvals.json";
+
+/// Where `extensions.saveSource` keeps a built-in's edited source: `<id>.luau` in it.
+const EXT_OVERRIDE_DIR_REL: &str = ".brulion/extensions";
+
+/// The most an approvals file or an edited source may take (as `brulion-app-shell` reads them).
+const MAX_POLICY_FILE_BYTES: u64 = 2 * 1024 * 1024;
+
+#[derive(Debug, Default, Deserialize)]
+struct ApprovalEntry {
+    #[serde(default)]
+    hash: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct ApprovalsFile {
+    #[serde(default)]
+    approvals: BTreeMap<String, ApprovalEntry>,
+}
+
+/// The digest an approval is kept by: `brulion-app-shell`'s `source_fingerprint` (two 64-bit
+/// FNV-1a passes over the file's text, as 32 hex digits). The two must stay the same function.
+fn source_fingerprint(source: &str) -> String {
+    let mut h1: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut h2: u64 = 0x8422_2325_cbf2_9ce4;
+    for (idx, b) in source.as_bytes().iter().enumerate() {
+        h1 ^= u64::from(*b);
+        h1 = h1.wrapping_mul(0x0000_0100_0000_01b3);
+        h2 ^= u64::from(*b).wrapping_add((idx as u64) & 0xff);
+        h2 = h2.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{h1:016x}{h2:016x}")
+}
+
+fn read_policy_file(vault_root: &str, rel: &str) -> Option<Vec<u8>> {
+    let full = Path::new(vault_root).join(rel);
+    let meta = fs::metadata(&full).ok()?;
+    if !meta.is_file() || meta.len() > MAX_POLICY_FILE_BYTES {
+        return None;
+    }
+    fs::read(&full).ok()
+}
+
+/// The approved digests by path or id; a missing or broken file approves nothing.
+fn parse_approvals(raw: &[u8]) -> BTreeMap<String, String> {
+    serde_json::from_slice::<ApprovalsFile>(raw)
+        .map(|file| {
+            file.approvals
+                .into_iter()
+                .filter(|(_, entry)| !entry.hash.is_empty())
+                .map(|(key, entry)| (key, entry.hash))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Whether `text` — the whole file at `path`, as `brulion-app-shell` reads it — is the version
+/// approved on this device.
+fn is_text_approved(
+    approvals: &BTreeMap<String, String>,
+    id: &str,
+    path: &str,
+    text: &str,
+) -> bool {
+    let digest = source_fingerprint(text);
+    [path, id]
+        .into_iter()
+        .any(|key| approvals.get(key).is_some_and(|hash| *hash == digest))
+}
+
+fn strip_bom(text: &str) -> &str {
+    text.strip_prefix('\u{feff}').unwrap_or(text)
+}
+
+/// A built-in is on unless it was switched off.
+fn builtin_enabled(enabled_map: &EnabledMap, id: &str) -> bool {
+    enabled_map.get(id).copied().unwrap_or(true)
+}
+
+/// Code from the notebook is off unless it was switched on: by its id, or — as
+/// `brulion-app-shell` looks it up — by its path under another kind's prefix or alone.
+fn vault_code_enabled(enabled_map: &EnabledMap, id: &str, path: &str) -> bool {
+    if let Some(on) = enabled_map.get(id) {
+        return *on;
+    }
+    for prefix in ["page:", "wasm:", "file:"] {
+        if let Some(on) = enabled_map.get(&format!("{prefix}{path}")) {
+            return *on;
+        }
+    }
+    enabled_map.get(path).copied().unwrap_or(false)
+}
+
+/// The names `brulion-app-shell` also takes for the built-ins.
+fn canonical_ext_id(raw: &str) -> &str {
+    match raw {
+        "ext-gym" | "gym" => "silownia",
+        "ext-habits" | "habits" => "nawyki",
+        "ext-flashcards" | "flashcards" => "fiszki",
+        "ext-assistant" | "assistant" => "asystent",
+        other => other,
+    }
+}
+
+/// `brulion.require`'s gate: a module page runs only in the version approved on this device.
+fn module_gate(vault_root: String) -> ModuleAllowedFn {
+    Rc::new(move |path: &str, _code_hash: &str| {
+        let approvals = read_policy_file(&vault_root, EXT_APPROVALS_REL)
+            .map(|raw| parse_approvals(&raw))
+            .unwrap_or_default();
+        let approved = fs::read(Path::new(&vault_root).join(path)).is_ok_and(|bytes| {
+            is_text_approved(&approvals, path, path, &String::from_utf8_lossy(&bytes))
+        });
+        if approved {
+            String::new()
+        } else {
+            "waits for approval on this device".to_owned()
+        }
+    })
+}
+
+/// The size and modification time of a plugin's companion `.wasm` file ("" when it has none):
+/// part of what its loaded code is known by.
+fn companion_stamp(inputs: &LoadInputs, companion: Option<&str>) -> String {
+    companion
+        .and_then(|rel| inputs.code_files.iter().find(|(path, _, _)| path == rel))
+        .map(|(_, size, mtime)| format!("{size}@{mtime}"))
+        .unwrap_or_default()
+}
+
+/// Why an extension may not be called.
+struct Denied {
+    /// "off" | "approval" | "blocked" | "unknown" | "error".
+    state: &'static str,
+    message: String,
 }
 
 fn is_property_extension_page(note: &brulion_index::ParsedNote) -> bool {
@@ -1475,9 +1714,11 @@ fn parse_luau_file_description(source: &str) -> String {
     String::new()
 }
 
-fn index_vault_files(vault: &mut Vault, index: &mut VaultIndex) {
+/// Brings the index up to the files on disk; `true` when a note was added, changed or removed.
+fn index_vault_files(vault: &mut Vault, index: &mut VaultIndex) -> bool {
     let all_files = vault.files();
     let mut active_paths: HashSet<String> = HashSet::with_capacity(all_files.len());
+    let mut changed = false;
     index.begin_batch(Links::AtEnd);
     for stat in &all_files {
         if stat.is_dir
@@ -1494,9 +1735,11 @@ fn index_vault_files(vault: &mut Vault, index: &mut VaultIndex) {
                 .is_some_and(|existing| existing.as_ref() == text.as_str());
             if !unchanged {
                 index.update(&stat.path, &text);
+                changed = true;
             }
         } else if !index.contains(&stat.path) {
             index.update(&stat.path, "");
+            changed = true;
         }
     }
     let existing_paths: Vec<String> = index
@@ -1507,13 +1750,22 @@ fn index_vault_files(vault: &mut Vault, index: &mut VaultIndex) {
     for path in existing_paths {
         if !active_paths.contains(&path) {
             index.remove(&path);
+            changed = true;
         }
     }
     index.end_batch(Links::AtEnd);
+    changed
 }
 
 impl VmSession {
+    /// A session with every switch at its default: the built-ins on, the notebook's own
+    /// extensions off.
+    #[cfg(test)]
     fn open(vault_root: &str, locale: &str) -> Result<Self, String> {
+        Self::open_with(vault_root, locale, EnabledMap::new())
+    }
+
+    fn open_with(vault_root: &str, locale: &str, enabled_map: EnabledMap) -> Result<Self, String> {
         let root_path = validate_root(vault_root)?;
         let root_norm = normalize_root_str(&root_path.to_string_lossy());
         let lang = normalize_locale(Some(locale));
@@ -1543,6 +1795,7 @@ impl VmSession {
                 update_index: true,
                 max_blocks: 20_000,
                 dry_run: false,
+                module_allowed: Some(module_gate(root_norm.clone())),
                 ..HostOptions::default()
             },
         );
@@ -1619,185 +1872,231 @@ impl VmSession {
             capture,
             meta: Vec::new(),
             last_view_params: HashMap::new(),
+            enabled_map,
+            loaded: HashMap::new(),
+            inputs: None,
         };
-        session.load_all_extensions();
-        Ok(session)
-    }
-
-    fn sync_from_disk(&mut self) {
-        let mut vault = self.vault.borrow_mut();
-        if vault.open().is_ok() {
-            let mut index = self.index.borrow_mut();
-            index_vault_files(&mut vault, &mut index);
-            let _ = vault.take_events();
-        }
-    }
-
-    fn load_all_extensions(&mut self) {
-        self.meta.clear();
-        self.capture.borrow_mut().reset_call();
-
         // Hidden sandboxed environment for the Interactive Luau Console.
         let console_ext = Extension::new(CONSOLE_EXT_ID, "")
             .permissions(["write"])
             .named("console");
-        let _ = self.engine.load(&console_ext);
+        let _ = session.engine.load(&console_ext);
+        session.refresh_extensions(true);
+        Ok(session)
+    }
 
-        // Scan special-folder WASM plugin notes (`Plugins/` / `Wtyczki/` / `Erweiterungen/`)
-        // and vault Luau extension pages so built-in overrides (shadow pages) are detected.
-        let mut wasm_pages: Vec<brulion_wasm_plugins::WasmPluginPage> = Vec::new();
-        let mut wasm_builtin_overrides: HashMap<String, brulion_wasm_plugins::WasmPluginPage> =
-            HashMap::new();
-        let mut page_extensions: Vec<brulion_extensions::pageextension::PageExtension> = Vec::new();
-        let mut builtin_overrides: HashMap<
-            String,
-            brulion_extensions::pageextension::PageExtension,
-        > = HashMap::new();
+    /// Reads the notebook's files again; `true` when a note was added, changed or removed.
+    fn sync_from_disk(&mut self) -> bool {
+        let mut vault = self.vault.borrow_mut();
+        if vault.open().is_ok() {
+            let mut index = self.index.borrow_mut();
+            let changed = index_vault_files(&mut vault, &mut index);
+            let _ = vault.take_events();
+            changed
+        } else {
+            false
+        }
+    }
+
+    /// Follows the files on disk, then loads and unloads what changed with them.
+    #[cfg(test)]
+    fn sync_and_refresh(&mut self) {
+        self.follow(None);
+    }
+
+    /// Takes the switches of this request; an extension switched off is unloaded right away.
+    #[cfg(test)]
+    fn set_enabled_map(&mut self, enabled_map: &EnabledMap) {
+        self.follow(Some(enabled_map));
+    }
+
+    /// Brings the session up to this request: the files on disk and, when the request has
+    /// them, the switches — then loads and unloads, once, what changed with either.
+    fn follow(&mut self, enabled_map: Option<&EnabledMap>) {
+        let mut changed = self.sync_from_disk();
+        if let Some(map) = enabled_map
+            && self.enabled_map != *map
+        {
+            self.enabled_map = map.clone();
+            changed = true;
+        }
+        self.refresh_extensions(changed);
+    }
+
+    /// What decides the loaded set besides the notes and the switches, as it is on disk now.
+    fn read_load_inputs(&self) -> LoadInputs {
+        let approvals = read_policy_file(&self.vault_root, EXT_APPROVALS_REL).unwrap_or_default();
+        let mut overrides = Vec::new();
+        for builtin in builtin_extensions() {
+            let id = builtin.extension.id;
+            let rel = format!("{EXT_OVERRIDE_DIR_REL}/{id}.luau");
+            if let Some(source) = read_policy_file(&self.vault_root, &rel)
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+            {
+                overrides.push((id, source));
+            }
+        }
+        let mut code_files: Vec<(String, i64, i64)> = self
+            .vault
+            .borrow()
+            .files()
+            .into_iter()
+            .filter(|f| {
+                let lower = f.path.to_ascii_lowercase();
+                !f.is_dir
+                    && !vault_paths::is_ignored(&f.path)
+                    && !vault_paths::is_conflict_copy(&f.path)
+                    && (lower.ends_with(".luau") || lower.ends_with(".wasm"))
+            })
+            .map(|f| (f.path, f.size, f.mtime))
+            .collect();
+        code_files.sort();
+        LoadInputs {
+            approvals,
+            overrides,
+            code_files,
+        }
+    }
+
+    /// Loads what may run now and unloads what may not: after the notes changed
+    /// (`notes_changed`), or the approvals, a built-in's edited source or a code file did.
+    /// Nothing is touched when none of them changed, and an extension whose code and state
+    /// stayed the same keeps running as it is.
+    fn refresh_extensions(&mut self, notes_changed: bool) {
+        let inputs = self.read_load_inputs();
+        if !notes_changed && self.inputs.as_ref() == Some(&inputs) {
+            return;
+        }
+        let candidates = self.discover(&inputs);
+        self.apply_candidates(candidates);
+        self.inputs = Some(inputs);
+    }
+
+    /// The whole file at `path` when it is the version approved on this device.
+    fn approved_text(
+        &self,
+        approvals: &BTreeMap<String, String>,
+        id: &str,
+        path: &str,
+    ) -> Option<String> {
+        let bytes = self.vault.borrow_mut().read_binary(path)?;
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        is_text_approved(approvals, id, path, &text).then_some(text)
+    }
+
+    /// Whether the code of the note at `path` may run: it is switched on, and the text the
+    /// index holds — the one that would run — is the approved version.
+    fn note_code_state(
+        &self,
+        approvals: &BTreeMap<String, String>,
+        id: &str,
+        path: &str,
+        indexed: &str,
+    ) -> RunState {
+        if !vault_code_enabled(&self.enabled_map, id, path) {
+            return RunState::Off;
+        }
+        match self.approved_text(approvals, id, path) {
+            Some(text) if indexed == text || indexed == strip_bom(&text) => RunState::Running,
+            _ => RunState::Approval,
+        }
+    }
+
+    /// Finds every extension — built in, or in the notebook — and decides what of it may be
+    /// loaded. Runs no extension code: a page is only parsed.
+    fn discover(&self, inputs: &LoadInputs) -> Vec<Candidate> {
+        let approvals = parse_approvals(&inputs.approvals);
+
+        // Special-folder WASM plugin notes (`Plugins/` / `Wtyczki/` / `Erweiterungen/`) and
+        // Luau extension pages, each with its state on this device.
+        let mut wasm_notes: Vec<(brulion_wasm_plugins::WasmPluginPage, RunState)> = Vec::new();
+        let mut pages: Vec<(PageExtension, RunState)> = Vec::new();
         {
             let idx = self.index.borrow();
-            let paths = idx.paths();
-            for shared in paths.iter() {
-                let path = shared.as_ref();
+            let mut paths: Vec<_> = idx.paths().iter().cloned().collect();
+            paths.sort();
+            for shared in &paths {
+                let path: &str = shared.as_ref();
                 let Some(note) = idx.note(path) else {
                     continue;
                 };
-                let content = idx
-                    .content(path)
-                    .map(|c| c.as_ref().to_owned())
-                    .unwrap_or_default();
-                if is_wasm_plugin_page(path, note, &content) {
-                    let wp = read_wasm_plugin_page(path, note, &content);
-                    let overrides = if !wp.overrides.is_empty() {
-                        builtin_for(&wp.overrides)
-                    } else {
-                        builtin_for(&wp.id)
-                    };
-                    if !overrides.is_empty() {
-                        wasm_builtin_overrides.insert(overrides, wp);
-                    } else {
-                        wasm_pages.push(wp);
-                    }
+                let content_arc = idx.content(path);
+                let content = content_arc.as_deref().unwrap_or("");
+                if is_wasm_plugin_page(path, note, content) {
+                    let state =
+                        self.note_code_state(&approvals, &format!("wasm:{path}"), path, content);
+                    wasm_notes.push((read_wasm_plugin_page(path, note, content), state));
                     continue;
                 }
                 if !is_property_extension_page(note) {
                     continue;
                 }
-                let code_info = extension_code(&content);
-                if !is_extension_page(note) && code_info.blocks == 0 {
+                if !is_extension_page(note) && extension_code(content).blocks == 0 {
                     continue;
                 }
-                let page_ext = read_page_extension(path, note, &content);
-                let overrides = if !page_ext.overrides.is_empty() {
-                    builtin_for(&page_ext.overrides)
-                } else {
-                    builtin_for(&page_ext.id)
-                };
-                if !overrides.is_empty() && page_ext.blocks > 0 {
-                    builtin_overrides.insert(overrides, page_ext);
-                } else {
-                    page_extensions.push(page_ext);
-                }
+                let state =
+                    self.note_code_state(&approvals, &format!("page:{path}"), path, content);
+                pages.push((read_page_extension(path, note, content), state));
             }
         }
 
-        let mut loaded_ids: HashSet<String> = HashSet::new();
+        // A page that replaces a built-in (`overrides::`, or the built-in's own name) takes its
+        // place only when the page itself may run and the built-in is on: one page per built-in,
+        // a WASM note before a Luau page, the first by path.
+        let mut wasm_shadows: HashMap<String, brulion_wasm_plugins::WasmPluginPage> =
+            HashMap::new();
+        let mut luau_shadows: HashMap<String, PageExtension> = HashMap::new();
+        let mut user: Vec<Candidate> = Vec::new();
 
-        // 1. Load all 4 built-in plugins (silownia, asystent, nawyki, fiszki):
-        //    prefer WASM built-in plugins (or special-folder WASM shadow notes), falling back
-        //    to Luau if overridden by a Luau page or when no compiled `.wasm` binary is embedded.
-        for builtin in builtin_extensions() {
-            let id = builtin.extension.id.clone();
-            loaded_ids.insert(id.clone());
-            let name = builtin_name(&id, builtin.title_pl, builtin.title_en, &self.locale);
-            let mut description = builtin_description(&id, &self.locale);
-            let mut errors = Vec::new();
-            let mut path = None;
-            let permissions: Vec<String>;
-
-            let load_result = if let Some(wp) = wasm_builtin_overrides.remove(&id) {
-                if !wp.description.is_empty() {
-                    description = wp.description.clone();
-                }
-                path = Some(wp.path.clone());
-                permissions = wp.permissions.clone();
-                errors.extend(wp.problems.clone());
-                let bytes = match &wp.payload {
-                    WasmPayloadSource::Embedded { bytes, .. } => Some(bytes.clone()),
-                    WasmPayloadSource::CompanionFile(rel) => {
-                        self.vault.borrow_mut().read_binary(rel)
+        for (wp, own_state) in wasm_notes {
+            let id = format!("wasm:{}", wp.path);
+            let target = if wp.overrides.is_empty() {
+                builtin_for(&wp.id)
+            } else {
+                builtin_for(&wp.overrides)
+            };
+            let mut errors = wp.problems.clone();
+            let mut state = own_state;
+            let mut runs_as = None;
+            let mut code = None;
+            let mut key = String::new();
+            if !target.is_empty() {
+                if state == RunState::Running {
+                    if !builtin_enabled(&self.enabled_map, &target) {
+                        state = RunState::Blocked;
+                        errors.push(format!(
+                            "The built-in extension \"{target}\" it replaces is switched off."
+                        ));
+                    } else if let Entry::Vacant(slot) = wasm_shadows.entry(target.clone()) {
+                        runs_as = Some(target.clone());
+                        slot.insert(wp.clone());
+                    } else {
+                        state = RunState::Blocked;
+                        errors.push(format!(
+                            "Another page already replaces the built-in extension \"{target}\"."
+                        ));
                     }
-                    WasmPayloadSource::Missing => None,
+                }
+            } else if state == RunState::Running {
+                let (bytes, companion) = match &wp.payload {
+                    WasmPayloadSource::Embedded { bytes, .. } => (Some(bytes.clone()), None),
+                    WasmPayloadSource::CompanionFile(rel) => (Some(Vec::new()), Some(rel.clone())),
+                    WasmPayloadSource::Missing => (None, None),
                 };
                 if let Some(bytes) = bytes {
-                    let mut plugin = WasmPlugin::new(id.clone(), bytes)
-                        .named(name.clone())
-                        .permissions(permissions.clone());
-                    plugin.data = builtin.extension.data.clone();
-                    self.wasm_engine.load(&plugin)
-                } else {
-                    CallResult {
-                        status: Status::Error,
-                        value: Variant::Null,
-                        error: format!("{name}: missing WASM binary payload"),
-                        call: 0,
-                    }
-                }
-            } else if let Some(override_page) = builtin_overrides.remove(&id) {
-                let mut ext = override_page.extension();
-                ext.id = id.clone();
-                ext.data = builtin.extension.data.clone();
-                if !override_page.description.is_empty() {
-                    description = override_page.description.clone();
-                }
-                path = Some(override_page.path.clone());
-                permissions = ext.permissions.clone();
-                errors.extend(override_page.problems.clone());
-                self.engine.load(&ext)
-            } else if let Some(mut wasm_builtin) = builtin_wasm_plugin(&id) {
-                wasm_builtin.name = name.clone();
-                permissions = wasm_builtin.permissions.clone();
-                self.wasm_engine.load(&wasm_builtin)
-            } else {
-                permissions = builtin.extension.permissions.clone();
-                self.engine.load(&builtin.extension)
-            };
-
-            if !load_result.ok() && !load_result.error.is_empty() {
-                errors.push(load_result.error);
-            }
-            self.meta.push(LoadedExtensionMeta {
-                id,
-                name,
-                description,
-                builtin: true,
-                permissions,
-                path,
-                errors,
-            });
-        }
-
-        // 1b. Load user WASM plugin notes from the special folder (`Plugins/` / `Wtyczki/`).
-        for wp in wasm_pages {
-            let mut id = wp.id.clone();
-            if loaded_ids.contains(&id) {
-                id = format!("wasm-{id}");
-            }
-            if !loaded_ids.insert(id.clone()) {
-                continue;
-            }
-            let mut errors = wp.problems.clone();
-            let bytes = match &wp.payload {
-                WasmPayloadSource::Embedded { bytes, .. } => Some(bytes.clone()),
-                WasmPayloadSource::CompanionFile(rel) => self.vault.borrow_mut().read_binary(rel),
-                WasmPayloadSource::Missing => None,
-            };
-            if let Some(bytes) = bytes {
-                let plugin = WasmPlugin::new(id.clone(), bytes)
-                    .named(wp.title.clone())
-                    .permissions(wp.permissions.clone());
-                let r = self.wasm_engine.load(&plugin);
-                if !r.ok() && !r.error.is_empty() {
-                    errors.push(r.error);
+                    key = format!(
+                        "wasm:{}:{}",
+                        wp.hash,
+                        companion_stamp(inputs, companion.as_deref())
+                    );
+                    code = Some(ExtCode::Wasm {
+                        plugin: Box::new(
+                            WasmPlugin::new(id.clone(), bytes)
+                                .named(wp.title.clone())
+                                .permissions(wp.permissions.clone()),
+                        ),
+                        companion,
+                    });
                 }
             }
             let description = if wp.description.is_empty() {
@@ -1809,34 +2108,62 @@ impl VmSession {
             } else {
                 wp.description
             };
-            self.meta.push(LoadedExtensionMeta {
-                id,
-                name: wp.title,
-                description,
-                builtin: false,
-                permissions: wp.permissions,
-                path: Some(wp.path),
-                errors,
+            user.push(Candidate {
+                meta: LoadedExtensionMeta {
+                    id,
+                    name: wp.title,
+                    description,
+                    builtin: false,
+                    permissions: wp.permissions,
+                    path: Some(wp.path),
+                    errors,
+                    alias: wp.id,
+                    state,
+                    runs_as,
+                },
+                code,
+                key,
             });
         }
 
-        // 2. Load vault Markdown extension pages (`tags: [extension]` / `extension::`).
-        for page in page_extensions {
-            let mut id = page.id.clone();
-            if loaded_ids.contains(&id) {
-                id = format!("page-{id}");
-            }
-            if !loaded_ids.insert(id.clone()) {
-                continue;
-            }
+        for (page, own_state) in pages {
+            let id = format!("page:{}", page.path);
+            let target = if page.blocks == 0 {
+                String::new()
+            } else if page.overrides.is_empty() {
+                builtin_for(&page.id)
+            } else {
+                builtin_for(&page.overrides)
+            };
             let mut errors = page.problems.clone();
-            let mut ext = page.extension();
-            ext.id = id.clone();
-            if page.blocks > 0 {
-                let r = self.engine.load(&ext);
-                if !r.ok() && !r.error.is_empty() {
-                    errors.push(r.error);
+            let mut state = own_state;
+            let mut runs_as = None;
+            let mut code = None;
+            let mut key = String::new();
+            if !target.is_empty() {
+                if state == RunState::Running {
+                    if !builtin_enabled(&self.enabled_map, &target) {
+                        state = RunState::Blocked;
+                        errors.push(format!(
+                            "The built-in extension \"{target}\" it replaces is switched off."
+                        ));
+                    } else if wasm_shadows.contains_key(&target)
+                        || luau_shadows.contains_key(&target)
+                    {
+                        state = RunState::Blocked;
+                        errors.push(format!(
+                            "Another page already replaces the built-in extension \"{target}\"."
+                        ));
+                    } else {
+                        runs_as = Some(target.clone());
+                        luau_shadows.insert(target, page.clone());
+                    }
                 }
+            } else if state == RunState::Running && page.blocks > 0 {
+                let mut ext = page.extension();
+                ext.id = id.clone();
+                key = format!("page:{}", page.hash);
+                code = Some(ExtCode::Luau(Box::new(ext)));
             }
             let description = if page.description.is_empty() {
                 match self.locale.as_str() {
@@ -1847,69 +2174,321 @@ impl VmSession {
             } else {
                 page.description
             };
-            self.meta.push(LoadedExtensionMeta {
-                id,
-                name: page.title,
-                description,
-                builtin: false,
-                permissions: page.permissions,
-                path: Some(page.path),
-                errors,
+            user.push(Candidate {
+                meta: LoadedExtensionMeta {
+                    id,
+                    name: page.title,
+                    description,
+                    builtin: false,
+                    permissions: page.permissions,
+                    path: Some(page.path),
+                    errors,
+                    alias: page.id,
+                    state,
+                    runs_as,
+                },
+                code,
+                key,
             });
         }
 
-        // 3. Load standalone user `.luau` files stored in the vault.
-        let luau_files: Vec<String> = {
-            let vault = self.vault.borrow();
-            vault
-                .files()
-                .into_iter()
-                .filter(|f| {
-                    !f.is_dir
-                        && !vault_paths::is_ignored(&f.path)
-                        && !vault_paths::is_conflict_copy(&f.path)
-                        && f.path.to_ascii_lowercase().ends_with(".luau")
-                })
-                .map(|f| f.path)
-                .collect()
-        };
-        for path in luau_files {
-            let source = self.vault.borrow_mut().read_text(&path).unwrap_or_default();
-            let file_name = path.rsplit('/').next().unwrap_or(&path);
-            let stem = file_name
-                .strip_suffix(".luau")
-                .or_else(|| file_name.strip_suffix(".LUAU"))
-                .unwrap_or(file_name);
-            let mut id = extension_id(stem);
-            if loaded_ids.contains(&id) {
-                id = format!("file-{id}");
-            }
-            if !loaded_ids.insert(id.clone()) {
+        // Standalone `.luau` files of the notebook.
+        for (path, _, _) in &inputs.code_files {
+            if !path.to_ascii_lowercase().ends_with(".luau") {
                 continue;
             }
-            let permissions = parse_luau_file_permissions(&source);
-            let desc = parse_luau_file_description(&source);
-            let ext = Extension::new(id.clone(), source)
-                .permissions(permissions.clone())
-                .named(stem.to_owned());
-            let mut errors = Vec::new();
-            let r = self.engine.load(&ext);
-            if !r.ok() && !r.error.is_empty() {
-                errors.push(r.error);
+            let id = format!("file:{path}");
+            let file_name = path.rsplit('/').next().unwrap_or(path);
+            let stem = file_name
+                .get(..file_name.len().saturating_sub(".luau".len()))
+                .unwrap_or(file_name);
+            let mut state = RunState::Off;
+            let mut code = None;
+            let mut key = String::new();
+            let mut permissions = Vec::new();
+            let mut description = format!("Luau script ({path})");
+            if vault_code_enabled(&self.enabled_map, &id, path) {
+                state = RunState::Approval;
+                if let Some(text) = self.approved_text(&approvals, &id, path) {
+                    let source = strip_bom(&text).to_owned();
+                    state = RunState::Running;
+                    permissions = parse_luau_file_permissions(&source);
+                    let desc = parse_luau_file_description(&source);
+                    if !desc.is_empty() {
+                        description = desc;
+                    }
+                    key = format!("file:{}", source_fingerprint(&source));
+                    code = Some(ExtCode::Luau(Box::new(
+                        Extension::new(id.clone(), source)
+                            .permissions(permissions.clone())
+                            .named(stem.to_owned()),
+                    )));
+                }
             }
-            self.meta.push(LoadedExtensionMeta {
-                id,
-                name: stem.to_owned(),
-                description: if desc.is_empty() {
-                    format!("Luau script ({path})")
-                } else {
-                    desc
+            user.push(Candidate {
+                meta: LoadedExtensionMeta {
+                    id,
+                    name: stem.to_owned(),
+                    description,
+                    builtin: false,
+                    permissions,
+                    path: Some(path.clone()),
+                    errors: Vec::new(),
+                    alias: extension_id(stem),
+                    state,
+                    runs_as: None,
                 },
-                builtin: false,
-                permissions,
-                path: Some(path),
-                errors,
+                code,
+                key,
             });
+        }
+
+        // The 4 built-ins (silownia, asystent, nawyki, fiszki), each from the first of: the
+        // page that replaces it, its source edited on this device, its compiled WASM plugin,
+        // its Luau source.
+        let mut out: Vec<Candidate> = Vec::new();
+        for builtin in builtin_extensions() {
+            let id = builtin.extension.id.clone();
+            let name = builtin_name(&id, builtin.title_pl, builtin.title_en, &self.locale);
+            let mut meta = LoadedExtensionMeta {
+                id: id.clone(),
+                name: name.clone(),
+                description: builtin_description(&id, &self.locale),
+                builtin: true,
+                permissions: builtin.extension.permissions.clone(),
+                path: None,
+                errors: Vec::new(),
+                alias: String::new(),
+                state: RunState::Running,
+                runs_as: None,
+            };
+            if !builtin_enabled(&self.enabled_map, &id) {
+                meta.state = RunState::Off;
+                out.push(Candidate {
+                    meta,
+                    code: None,
+                    key: String::new(),
+                });
+                continue;
+            }
+            let edited = inputs
+                .overrides
+                .iter()
+                .find(|(builtin_id, _)| *builtin_id == id)
+                .map(|(_, source)| source.as_str())
+                .filter(|source| {
+                    !source.trim().is_empty() && Some(*source) != builtin.extension.embedded_source
+                });
+            let (code, key) = if let Some(wp) = wasm_shadows.remove(&id) {
+                if !wp.description.is_empty() {
+                    meta.description = wp.description.clone();
+                }
+                meta.path = Some(wp.path.clone());
+                meta.permissions = wp.permissions.clone();
+                meta.errors.extend(wp.problems.clone());
+                let (bytes, companion) = match &wp.payload {
+                    WasmPayloadSource::Embedded { bytes, .. } => (Some(bytes.clone()), None),
+                    WasmPayloadSource::CompanionFile(rel) => (Some(Vec::new()), Some(rel.clone())),
+                    WasmPayloadSource::Missing => (None, None),
+                };
+                match bytes {
+                    Some(bytes) => {
+                        let mut plugin = WasmPlugin::new(id.clone(), bytes)
+                            .named(name.clone())
+                            .permissions(wp.permissions.clone());
+                        plugin.data = builtin.extension.data.clone();
+                        let key = format!(
+                            "shadow-wasm:{}:{}:{}",
+                            wp.path,
+                            wp.hash,
+                            companion_stamp(inputs, companion.as_deref())
+                        );
+                        (
+                            Some(ExtCode::Wasm {
+                                plugin: Box::new(plugin),
+                                companion,
+                            }),
+                            key,
+                        )
+                    }
+                    None => {
+                        meta.errors
+                            .push(format!("{name}: missing WASM binary payload"));
+                        (None, String::new())
+                    }
+                }
+            } else if let Some(page) = luau_shadows.remove(&id) {
+                let mut ext = page.extension();
+                ext.id = id.clone();
+                ext.data = builtin.extension.data.clone();
+                if !page.description.is_empty() {
+                    meta.description = page.description.clone();
+                }
+                meta.path = Some(page.path.clone());
+                meta.permissions = ext.permissions.clone();
+                meta.errors.extend(page.problems.clone());
+                let key = format!("shadow-luau:{}:{}", page.path, page.hash);
+                (Some(ExtCode::Luau(Box::new(ext))), key)
+            } else if let Some(source) = edited {
+                meta.path = Some(format!("{EXT_OVERRIDE_DIR_REL}/{id}.luau"));
+                let ext = Extension {
+                    id: id.clone(),
+                    source: source.to_owned(),
+                    permissions: builtin.extension.permissions.clone(),
+                    data: builtin.extension.data.clone(),
+                    name: name.clone(),
+                    ..Extension::default()
+                };
+                let key = format!("edited:{}", source_fingerprint(source));
+                (Some(ExtCode::Luau(Box::new(ext))), key)
+            } else {
+                (
+                    Some(ExtCode::Builtin(Box::new(builtin.extension))),
+                    "builtin".to_owned(),
+                )
+            };
+            out.push(Candidate { meta, code, key });
+        }
+        out.extend(user);
+        out
+    }
+
+    /// Drops `id` from the engines and forgets what was kept for it.
+    fn unload_extension(&mut self, id: &str) {
+        self.loaded.remove(id);
+        self.wasm_engine.unload(id);
+        self.engine.unload(id);
+        self.last_view_params.retain(|(ext, _), _| ext != id);
+    }
+
+    /// Runs `code`'s top level in its engine.
+    fn load_code(&mut self, name: &str, code: ExtCode, key: String) -> LoadedRecord {
+        let (result, permissions) = match code {
+            ExtCode::Luau(ext) => (self.engine.load(&ext), ext.permissions),
+            ExtCode::Wasm {
+                mut plugin,
+                companion,
+            } => {
+                if let Some(rel) = companion {
+                    match self.vault.borrow_mut().read_binary(&rel) {
+                        Some(bytes) => plugin.bytes = bytes,
+                        None => {
+                            return LoadedRecord {
+                                key,
+                                permissions: plugin.permissions,
+                                error: Some(format!("{name}: missing WASM binary payload")),
+                            };
+                        }
+                    }
+                }
+                (self.wasm_engine.load(&plugin), plugin.permissions)
+            }
+            ExtCode::Builtin(ext) => match builtin_wasm_plugin(&ext.id) {
+                Some(mut plugin) => {
+                    plugin.name = name.to_owned();
+                    (self.wasm_engine.load(&plugin), plugin.permissions)
+                }
+                None => (self.engine.load(&ext), ext.permissions),
+            },
+        };
+        LoadedRecord {
+            key,
+            permissions,
+            error: (!result.ok() && !result.error.is_empty()).then_some(result.error),
+        }
+    }
+
+    /// Makes the engines hold exactly the candidates' code: what is no longer wanted, or
+    /// wanted in another version, is unloaded first; what is already loaded in the wanted
+    /// version stays untouched.
+    fn apply_candidates(&mut self, candidates: Vec<Candidate>) {
+        self.capture.borrow_mut().reset_call();
+
+        let stale: Vec<String> = self
+            .loaded
+            .iter()
+            .filter(|(id, record)| {
+                !candidates
+                    .iter()
+                    .any(|c| c.code.is_some() && c.meta.id == **id && c.key == record.key)
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in stale {
+            self.unload_extension(&id);
+        }
+
+        let mut metas = Vec::with_capacity(candidates.len());
+        for Candidate {
+            mut meta,
+            code,
+            key,
+        } in candidates
+        {
+            if let Some(code) = code {
+                if !self.loaded.contains_key(&meta.id) {
+                    let record = self.load_code(&meta.name, code, key);
+                    self.loaded.insert(meta.id.clone(), record);
+                }
+                if let Some(record) = self.loaded.get(&meta.id) {
+                    meta.permissions.clone_from(&record.permissions);
+                    meta.errors.extend(record.error.clone());
+                }
+            }
+            metas.push(meta);
+        }
+        self.meta = metas;
+    }
+
+    /// The id to call `raw_id` by in the engines — or why it may not be called: it is switched
+    /// off, waits for approval, or is not there. Takes an id of the list, a macro's short id
+    /// and the built-ins' other names.
+    fn runnable_id(&self, raw_id: &str) -> Result<String, Denied> {
+        let wanted = canonical_ext_id(raw_id.trim());
+        let found = self.meta.iter().find(|m| m.id == wanted).or_else(|| {
+            self.meta
+                .iter()
+                .filter(|m| !m.alias.is_empty() && m.alias == wanted)
+                .min_by_key(|m| m.state != RunState::Running)
+        });
+        let Some(meta) = found else {
+            return Err(Denied {
+                state: "unknown",
+                message: format!("Extension \"{wanted}\" is not installed in this notebook."),
+            });
+        };
+        match meta.state {
+            RunState::Running => {
+                let run_id = meta.runs_as.clone().unwrap_or_else(|| meta.id.clone());
+                if self.loaded.contains_key(&run_id) {
+                    Ok(run_id)
+                } else {
+                    Err(Denied {
+                        state: "error",
+                        message: format!("Extension \"{}\" has no code to run.", meta.name),
+                    })
+                }
+            }
+            RunState::Off => Err(Denied {
+                state: "off",
+                message: format!(
+                    "Extension \"{}\" is switched off on this device.",
+                    meta.name
+                ),
+            }),
+            RunState::Approval => Err(Denied {
+                state: "approval",
+                message: format!(
+                    "Extension \"{}\" requires approval on this device before it can run.",
+                    meta.name
+                ),
+            }),
+            RunState::Blocked => Err(Denied {
+                state: "blocked",
+                message: meta.errors.last().cloned().unwrap_or_else(|| {
+                    format!("Extension \"{}\" cannot run on this device.", meta.name)
+                }),
+            }),
         }
     }
 
@@ -1927,7 +2506,7 @@ impl VmSession {
         out
     }
 
-    fn list_dto(&self, enabled_map: &EnabledMap) -> ExtVmListDto {
+    fn list_dto(&self) -> ExtVmListDto {
         let all_commands = self.all_commands();
         let all_views = self.all_views();
 
@@ -1959,27 +2538,26 @@ impl VmSession {
                     })
                     .collect();
 
-                let enabled = enabled_map
-                    .get(&m.id)
-                    .or_else(|| {
-                        m.path
-                            .as_ref()
-                            .and_then(|p| enabled_map.get(&format!("page:{p}")))
-                    })
-                    .copied()
-                    .unwrap_or(true);
+                let mut errors = m.errors.clone();
+                if m.state == RunState::Approval {
+                    errors.push(format!(
+                        "Extension \"{}\" requires approval on this device before it can run.",
+                        m.name
+                    ));
+                }
 
                 ExtensionRuntimeDto {
                     id: m.id.clone(),
                     name: m.name.clone(),
                     description: m.description.clone(),
                     builtin: m.builtin,
-                    enabled,
+                    enabled: m.state == RunState::Running,
+                    state: m.state.name().to_owned(),
                     permissions: m.permissions.clone(),
                     path: m.path.clone(),
                     commands,
                     views,
-                    errors: m.errors.clone(),
+                    errors,
                 }
             })
             .collect();
@@ -2001,7 +2579,27 @@ impl VmSession {
         let started = Instant::now();
         self.capture.borrow_mut().reset_call();
 
-        let ext_id = extension_id.trim();
+        let run_id = match self.runnable_id(extension_id) {
+            Ok(id) => id,
+            Err(denied) => {
+                let shown = extension_id.trim();
+                return ExtViewResultDto {
+                    extension_id: shown.to_owned(),
+                    view_id: requested_view.unwrap_or_default().to_owned(),
+                    title: shown.to_owned(),
+                    root: ExtNodeDto::Alert {
+                        title: shown.to_owned(),
+                        text: denied.message.clone(),
+                        tone: "warning".to_owned(),
+                    },
+                    logs: Vec::new(),
+                    elapsed_ms: elapsed_ms_since(started),
+                    timer: None,
+                    error: Some(denied.message),
+                };
+            }
+        };
+        let ext_id = run_id.as_str();
         let all_views = self.all_views();
         let Some(view_id) = resolve_view_id(ext_id, requested_view, &all_views) else {
             return ExtViewResultDto {
@@ -2097,7 +2695,21 @@ impl VmSession {
     ) -> ExtActionResultDto {
         self.capture.borrow_mut().reset_call();
 
-        let ext_id = extension_id.trim();
+        let run_id = match self.runnable_id(extension_id) {
+            Ok(id) => id,
+            Err(denied) => {
+                return ExtActionResultDto {
+                    ok: false,
+                    view: self.render_view(extension_id, requested_view, None),
+                    toast: None,
+                    toast_tone: None,
+                    mutated_paths: Vec::new(),
+                    open_page: None,
+                    error: Some(denied.message),
+                };
+            }
+        };
+        let ext_id = run_id.as_str();
         let all_views = self.all_views();
         let Some(view_id) = resolve_view_id(ext_id, requested_view, &all_views) else {
             let view = self.render_view(ext_id, requested_view, None);
@@ -2173,7 +2785,22 @@ impl VmSession {
         let started = Instant::now();
         self.capture.borrow_mut().reset_call();
 
-        let ext_id = extension_id.trim();
+        let run_id = match self.runnable_id(extension_id) {
+            Ok(id) => id,
+            Err(denied) => {
+                return ExtCommandResultDto {
+                    ok: false,
+                    output: String::new(),
+                    value: JsonValue::Null,
+                    logs: Vec::new(),
+                    toast: None,
+                    mutated_paths: Vec::new(),
+                    elapsed_ms: elapsed_ms_since(started),
+                    error: Some(denied.message),
+                };
+            }
+        };
+        let ext_id = run_id.as_str();
         let cmd_id = command_id.trim();
 
         let mut arg_map = VariantMap::new();
@@ -2233,23 +2860,38 @@ impl VmSession {
         let started = Instant::now();
         self.capture.borrow_mut().reset_call();
 
-        let target = extension_id
+        // The console's own environment needs no extension; one named by the caller must be
+        // switched on, approved and written in Luau.
+        let requested = extension_id
             .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(CONSOLE_EXT_ID);
-
-        if !self.engine.is_loaded(target) {
-            return ExtConsoleResultDto {
-                ok: false,
-                status: Status::NotFound.name().to_owned(),
-                output: String::new(),
-                value: JsonValue::Null,
-                logs: Vec::new(),
-                elapsed_ms: elapsed_ms_since(started),
-                mutated_paths: Vec::new(),
-                error: Some(format!("Extension \"{target}\" is not loaded in the VM.")),
-            };
+            .filter(|s| !s.is_empty() && *s != CONSOLE_EXT_ID);
+        let resolved = match requested {
+            None => Ok(CONSOLE_EXT_ID.to_owned()),
+            Some(raw) => self.runnable_id(raw).map_err(|denied| denied.message),
         }
+        .and_then(|id| {
+            if self.engine.is_loaded(&id) {
+                Ok(id)
+            } else {
+                Err(format!("Extension \"{id}\" is not loaded in the Luau VM."))
+            }
+        });
+        let target = match resolved {
+            Ok(id) => id,
+            Err(message) => {
+                return ExtConsoleResultDto {
+                    ok: false,
+                    status: Status::NotFound.name().to_owned(),
+                    output: String::new(),
+                    value: JsonValue::Null,
+                    logs: Vec::new(),
+                    elapsed_ms: elapsed_ms_since(started),
+                    mutated_paths: Vec::new(),
+                    error: Some(message),
+                };
+            }
+        };
+        let target = target.as_str();
 
         self.engine.set_limits(CONSOLE_VM_LIMITS);
         let mut result = self.engine.evaluate(target, code, "console");
@@ -2389,18 +3031,20 @@ impl VmSession {
         arguments: &str,
         page_path: Option<&str>,
     ) -> ExtMacroEvalResultDto {
-        self.sync_from_disk();
-        let ext_id = extension_id.trim();
+        let run_id = match self.runnable_id(extension_id) {
+            Ok(id) => id,
+            Err(denied) => {
+                return ExtMacroEvalResultDto {
+                    ok: false,
+                    text: String::new(),
+                    state: denied.state.to_owned(),
+                    error: Some(denied.message),
+                };
+            }
+        };
+        let ext_id = run_id.as_str();
         let name = macro_name.trim();
         let is_wasm = self.wasm_engine.is_loaded(ext_id);
-        if !is_wasm && !self.engine.is_loaded(ext_id) {
-            return ExtMacroEvalResultDto {
-                ok: false,
-                text: String::new(),
-                state: "unknown".to_owned(),
-                error: Some(format!("Extension '{ext_id}' is not loaded in the VM.")),
-            };
-        }
         let parsed_args: Vec<Variant> = brulion_markdown::macro_arguments(arguments)
             .into_iter()
             .map(Variant::String)
@@ -2584,6 +3228,7 @@ enum WorkerCommand {
     RenderView {
         vault_root: String,
         locale: String,
+        enabled_map: EnabledMap,
         extension_id: String,
         view_id: Option<String>,
         params: Option<JsonValue>,
@@ -2592,6 +3237,7 @@ enum WorkerCommand {
     DispatchAction {
         vault_root: String,
         locale: String,
+        enabled_map: EnabledMap,
         extension_id: String,
         view_id: Option<String>,
         action_id: String,
@@ -2602,6 +3248,7 @@ enum WorkerCommand {
     RunCommand {
         vault_root: String,
         locale: String,
+        enabled_map: EnabledMap,
         extension_id: String,
         command_id: String,
         args: Option<JsonValue>,
@@ -2609,7 +3256,11 @@ enum WorkerCommand {
     },
     EvalConsole {
         vault_root: String,
-        locale: String,
+        /// `None`: whatever language the session already runs in.
+        locale: Option<String>,
+        /// `None`: the switches the session already has (the built-ins on and the notebook's
+        /// own extensions off when it is new).
+        enabled_map: Option<EnabledMap>,
         code: String,
         extension_id: Option<String>,
         reply: mpsc::Sender<Result<ExtConsoleResultDto, String>>,
@@ -2617,6 +3268,7 @@ enum WorkerCommand {
     EvalMacro {
         vault_root: String,
         locale: String,
+        enabled_map: EnabledMap,
         extension_id: String,
         macro_name: String,
         arguments: String,
@@ -2626,6 +3278,7 @@ enum WorkerCommand {
     AnswerQuestion {
         vault_root: String,
         locale: String,
+        enabled_map: EnabledMap,
         call_id: i64,
         is_wasm: bool,
         cancelled: bool,
@@ -2634,22 +3287,40 @@ enum WorkerCommand {
     },
 }
 
+/// The session of `vault_root`, following the files on disk and the switches of this request:
+/// a new one only for another notebook or language; otherwise the one that is there, where only
+/// the extensions whose code or state changed are loaded or unloaded.
 fn ensure_session<'a>(
     slot: &'a mut Option<VmSession>,
     vault_root: &str,
-    locale: &str,
-    force_reload: bool,
+    locale: Option<&str>,
+    enabled_map: Option<&EnabledMap>,
 ) -> Result<&'a mut VmSession, String> {
     let norm_root = normalize_root_str(vault_root);
-    let norm_locale = normalize_locale(Some(locale));
-    let needs_open = force_reload
-        || slot
-            .as_ref()
-            .is_none_or(|s| s.vault_root != norm_root || s.locale != norm_locale);
-    if needs_open {
-        *slot = Some(VmSession::open(&norm_root, &norm_locale)?);
-    } else if let Some(existing) = slot.as_mut() {
-        existing.sync_from_disk();
+    let norm_locale = match (locale, slot.as_ref()) {
+        (Some(wanted), _) => normalize_locale(Some(wanted)),
+        (None, Some(existing)) => existing.locale.clone(),
+        (None, None) => normalize_locale(None),
+    };
+    let reusable = slot
+        .as_ref()
+        .is_some_and(|s| s.vault_root == norm_root && s.locale == norm_locale);
+    if reusable {
+        if let Some(existing) = slot.as_mut() {
+            existing.follow(enabled_map);
+        }
+    } else {
+        // The switches outlive a change of language; another notebook starts from its own.
+        let map = enabled_map
+            .cloned()
+            .or_else(|| {
+                slot.as_ref()
+                    .filter(|s| s.vault_root == norm_root)
+                    .map(|s| s.enabled_map.clone())
+            })
+            .unwrap_or_default();
+        *slot = None;
+        *slot = Some(VmSession::open_with(&norm_root, &norm_locale, map)?);
     }
     slot.as_mut()
         .ok_or_else(|| "Luau VM session unavailable".to_owned())
@@ -2661,12 +3332,13 @@ fn list_without_vault(locale: &str, enabled_map: &EnabledMap) -> ExtVmListDto {
         .into_iter()
         .map(|b| {
             let id = b.extension.id;
-            let enabled = enabled_map.get(&id).copied().unwrap_or(true);
+            let enabled = builtin_enabled(enabled_map, &id);
             ExtensionRuntimeDto {
                 name: builtin_name(&id, b.title_pl, b.title_en, &lang),
                 description: builtin_description(&id, &lang),
                 builtin: true,
                 enabled,
+                state: if enabled { "running" } else { "off" }.to_owned(),
                 permissions: b.extension.permissions,
                 path: None,
                 commands: Vec::new(),
@@ -2696,8 +3368,10 @@ fn vm_worker_loop(rx: mpsc::Receiver<WorkerCommand>) {
                 reply,
             } => {
                 let res = match vault_root {
-                    Some(root) => ensure_session(&mut session, &root, &locale, true)
-                        .map(|s| s.list_dto(&enabled_map)),
+                    Some(root) => {
+                        ensure_session(&mut session, &root, Some(&locale), Some(&enabled_map))
+                            .map(|s| s.list_dto())
+                    }
                     None => {
                         session = None;
                         Ok(list_without_vault(&locale, &enabled_map))
@@ -2708,18 +3382,21 @@ fn vm_worker_loop(rx: mpsc::Receiver<WorkerCommand>) {
             WorkerCommand::RenderView {
                 vault_root,
                 locale,
+                enabled_map,
                 extension_id,
                 view_id,
                 params,
                 reply,
             } => {
-                let res = ensure_session(&mut session, &vault_root, &locale, false)
-                    .map(|s| s.render_view(&extension_id, view_id.as_deref(), params.as_ref()));
+                let res =
+                    ensure_session(&mut session, &vault_root, Some(&locale), Some(&enabled_map))
+                        .map(|s| s.render_view(&extension_id, view_id.as_deref(), params.as_ref()));
                 let _ = reply.send(res);
             }
             WorkerCommand::DispatchAction {
                 vault_root,
                 locale,
+                enabled_map,
                 extension_id,
                 view_id,
                 action_id,
@@ -2727,66 +3404,92 @@ fn vm_worker_loop(rx: mpsc::Receiver<WorkerCommand>) {
                 form_state,
                 reply,
             } => {
-                let res = ensure_session(&mut session, &vault_root, &locale, false).map(|s| {
-                    s.dispatch_action(
-                        &extension_id,
-                        view_id.as_deref(),
-                        &action_id,
-                        payload.as_ref(),
-                        form_state.as_ref(),
-                    )
-                });
+                let res =
+                    ensure_session(&mut session, &vault_root, Some(&locale), Some(&enabled_map))
+                        .map(|s| {
+                            s.dispatch_action(
+                                &extension_id,
+                                view_id.as_deref(),
+                                &action_id,
+                                payload.as_ref(),
+                                form_state.as_ref(),
+                            )
+                        });
                 let _ = reply.send(res);
             }
             WorkerCommand::RunCommand {
                 vault_root,
                 locale,
+                enabled_map,
                 extension_id,
                 command_id,
                 args,
                 reply,
             } => {
-                let res = ensure_session(&mut session, &vault_root, &locale, false)
-                    .map(|s| s.run_command(&extension_id, &command_id, args.as_ref()));
+                let res =
+                    ensure_session(&mut session, &vault_root, Some(&locale), Some(&enabled_map))
+                        .map(|s| s.run_command(&extension_id, &command_id, args.as_ref()));
                 let _ = reply.send(res);
             }
             WorkerCommand::EvalConsole {
                 vault_root,
                 locale,
+                enabled_map,
                 code,
                 extension_id,
                 reply,
             } => {
-                let res = ensure_session(&mut session, &vault_root, &locale, false)
-                    .map(|s| s.eval_console(&code, extension_id.as_deref()));
+                let res = ensure_session(
+                    &mut session,
+                    &vault_root,
+                    locale.as_deref(),
+                    enabled_map.as_ref(),
+                )
+                .map(|s| s.eval_console(&code, extension_id.as_deref()));
                 let _ = reply.send(res);
             }
             WorkerCommand::EvalMacro {
                 vault_root,
                 locale,
+                enabled_map,
                 extension_id,
                 macro_name,
                 arguments,
                 page_path,
                 reply,
             } => {
-                let res = ensure_session(&mut session, &vault_root, &locale, false).map(|s| {
-                    s.eval_macro(&extension_id, &macro_name, &arguments, page_path.as_deref())
-                });
+                let res =
+                    ensure_session(&mut session, &vault_root, Some(&locale), Some(&enabled_map))
+                        .map(|s| {
+                            s.eval_macro(
+                                &extension_id,
+                                &macro_name,
+                                &arguments,
+                                page_path.as_deref(),
+                            )
+                        });
                 let _ = reply.send(res);
             }
             WorkerCommand::AnswerQuestion {
                 vault_root,
                 locale,
+                enabled_map,
                 call_id,
                 is_wasm,
                 cancelled,
                 answer,
                 reply,
             } => {
-                let res = ensure_session(&mut session, &vault_root, &locale, false).map(|s| {
-                    s.answer_suspended_question(call_id, is_wasm, cancelled, answer.as_ref())
-                });
+                let res =
+                    ensure_session(&mut session, &vault_root, Some(&locale), Some(&enabled_map))
+                        .map(|s| {
+                            s.answer_suspended_question(
+                                call_id,
+                                is_wasm,
+                                cancelled,
+                                answer.as_ref(),
+                            )
+                        });
                 let _ = reply.send(res);
             }
         }
@@ -3223,6 +3926,24 @@ struct BackendContextSnapshot {
     enabled_map: EnabledMap,
 }
 
+/// The switches of every extension `extensions.list` knows, by its id there (a built-in's own,
+/// `wasm:<path>`, `page:<path>`): the ids this VM lists its extensions by, too.
+fn enabled_map_of(backend: &mut AppBackend) -> EnabledMap {
+    let mut enabled_map = HashMap::new();
+    if let Ok(val) = backend.dispatch("extensions.list", JsonValue::Null)
+        && let Some(items) = val.get("extensions").and_then(JsonValue::as_array)
+    {
+        for item in items {
+            if let Some(id) = item.get("id").and_then(JsonValue::as_str)
+                && let Some(enabled) = item.get("enabled").and_then(JsonValue::as_bool)
+            {
+                enabled_map.insert(id.to_owned(), enabled);
+            }
+        }
+    }
+    enabled_map
+}
+
 fn read_backend_context<R: Runtime>(
     app: &AppHandle<R>,
     requested_locale: Option<&str>,
@@ -3245,18 +3966,7 @@ fn read_backend_context<R: Runtime>(
         normalize_locale(detected.as_deref())
     };
 
-    let mut enabled_map = HashMap::new();
-    if let Ok(val) = backend.dispatch("extensions.list", JsonValue::Null)
-        && let Some(items) = val.get("extensions").and_then(JsonValue::as_array)
-    {
-        for item in items {
-            if let Some(id) = item.get("id").and_then(JsonValue::as_str)
-                && let Some(enabled) = item.get("enabled").and_then(JsonValue::as_bool)
-            {
-                enabled_map.insert(id.to_owned(), enabled);
-            }
-        }
-    }
+    let enabled_map = enabled_map_of(&mut backend);
 
     BackendContextSnapshot {
         vault_root,
@@ -3356,6 +4066,7 @@ pub async fn ext_vm_render_view<R: Runtime>(
         runtime.send(WorkerCommand::RenderView {
             vault_root,
             locale: ctx.locale,
+            enabled_map: ctx.enabled_map,
             extension_id,
             view_id,
             params,
@@ -3391,6 +4102,7 @@ pub async fn ext_vm_dispatch_action<R: Runtime>(
         runtime.send(WorkerCommand::DispatchAction {
             vault_root: vault_root.clone(),
             locale: ctx.locale,
+            enabled_map: ctx.enabled_map,
             extension_id,
             view_id,
             action_id,
@@ -3430,6 +4142,7 @@ pub async fn ext_vm_run_command<R: Runtime>(
         runtime.send(WorkerCommand::RunCommand {
             vault_root: vault_root.clone(),
             locale: ctx.locale,
+            enabled_map: ctx.enabled_map,
             extension_id,
             command_id,
             args,
@@ -3468,9 +4181,12 @@ impl ExtensionsVmRuntime {
             };
         };
         let (tx, rx) = mpsc::channel();
+        // The remote control names no language and has no switches at hand: the session keeps
+        // its own (a new one runs the built-ins only).
         if let Err(e) = self.send(WorkerCommand::EvalConsole {
             vault_root: root.to_owned(),
-            locale: "en".to_owned(),
+            locale: None,
+            enabled_map: None,
             code: code.to_owned(),
             extension_id: extension_id.map(str::to_owned),
             reply: tx,
@@ -3530,7 +4246,8 @@ pub async fn ext_vm_eval_console<R: Runtime>(
         let (tx, rx) = mpsc::channel();
         runtime.send(WorkerCommand::EvalConsole {
             vault_root: vault_root.clone(),
-            locale: ctx.locale,
+            locale: Some(ctx.locale),
+            enabled_map: Some(ctx.enabled_map),
             code,
             extension_id,
             reply: tx,
@@ -3567,6 +4284,7 @@ pub async fn ext_vm_eval_macro<R: Runtime>(
         runtime.send(WorkerCommand::EvalMacro {
             vault_root,
             locale: ctx.locale,
+            enabled_map: ctx.enabled_map,
             extension_id,
             macro_name,
             arguments: arguments.unwrap_or_default(),
@@ -3600,6 +4318,7 @@ pub async fn ext_vm_answer_question<R: Runtime>(
         runtime.send(WorkerCommand::AnswerQuestion {
             vault_root: vault_root.clone(),
             locale: ctx.locale,
+            enabled_map: ctx.enabled_map,
             call_id,
             is_wasm: is_wasm.unwrap_or(false),
             cancelled: cancelled.unwrap_or(false),
@@ -3647,8 +4366,67 @@ pub async fn ext_vm_exercises_search(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
+    use serde_json::json;
     use tempfile::tempdir;
+
+    /// Records the approval `extensions.approveVersion` writes for the file as it is now.
+    fn approve(root: &Path, rel: &str) {
+        let text = fs::read_to_string(root.join(rel)).expect("read file to approve");
+        let file = root.join(EXT_APPROVALS_REL);
+        let mut doc: JsonValue = fs::read(&file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_else(|| json!({ "approvals": {} }));
+        doc["approvals"][rel] = json!({
+            "hash": source_fingerprint(&text),
+            "source": text,
+            "permissions": [],
+            "approvedAtMs": 0,
+        });
+        fs::create_dir_all(file.parent().expect("approvals folder")).expect("create .brulion");
+        fs::write(
+            &file,
+            serde_json::to_vec_pretty(&doc).expect("encode approvals"),
+        )
+        .expect("write approvals");
+    }
+
+    fn switches(entries: &[(&str, bool)]) -> EnabledMap {
+        entries
+            .iter()
+            .map(|(id, on)| ((*id).to_owned(), *on))
+            .collect()
+    }
+
+    fn listed<'a>(list: &'a ExtVmListDto, id: &str) -> &'a ExtensionRuntimeDto {
+        list.extensions
+            .iter()
+            .find(|e| e.id == id)
+            .unwrap_or_else(|| panic!("{id} is not listed: {:?}", list.extensions))
+    }
+
+    fn is_loaded(session: &VmSession, id: &str) -> bool {
+        session.engine.is_loaded(id) || session.wasm_engine.is_loaded(id)
+    }
+
+    fn hello_wasm_note() -> String {
+        let wasm_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../rust/crates/brulion-wasm-plugins/tests/fixtures/example_hello.wasm");
+        let wasm_bytes = fs::read(&wasm_path).expect("example_hello.wasm fixture");
+        brulion_wasm_plugins::pack_wasm_plugin_note(
+            &wasm_bytes,
+            &brulion_wasm_plugins::PackPluginOptions {
+                title: "Hello".into(),
+                description: "Special-folder WASM note".into(),
+                permissions: vec!["write".into()],
+                overrides: String::new(),
+                gzip: true,
+                companion_file: None,
+                ui_lang: "en".into(),
+            },
+        )
+        .expect("pack wasm plugin note")
+    }
 
     fn find_button_by_action<'a>(node: &'a ExtNodeDto, target: &str) -> Option<&'a JsonValue> {
         match node {
@@ -3681,10 +4459,15 @@ mod tests {
             "---\ntags: [extension]\ndescription: Custom test view\n---\n\n```luau\nbrulion.view(\"hello\", function()\n  return brulion.ui.column({\n    brulion.ui.heading(\"Hello Custom\"),\n    brulion.ui.text(\"From vault page\"),\n  })\nend)\n```\n",
         )
         .expect("write user extension page");
+        approve(dir.path(), "Custom Hello.md");
 
-        let mut session =
-            VmSession::open(&dir.path().to_string_lossy(), "pl").expect("open VM session");
-        let list = session.list_dto(&HashMap::new());
+        let mut session = VmSession::open_with(
+            &dir.path().to_string_lossy(),
+            "pl",
+            switches(&[("page:Custom Hello.md", true)]),
+        )
+        .expect("open VM session");
+        let list = session.list_dto();
         assert!(list.available);
         assert!(list.active_vault_path.is_some());
         assert!(
@@ -3720,16 +4503,16 @@ mod tests {
             "silownia should expose catalog view"
         );
 
-        let custom = list
-            .extensions
-            .iter()
-            .find(|e| e.id == "custom-hello")
-            .expect("vault extension page loaded");
+        let custom = listed(&list, "page:Custom Hello.md");
         assert!(!custom.builtin);
+        assert!(custom.enabled);
         assert!(custom.errors.is_empty(), "{:?}", custom.errors);
-        let rendered = session.render_view("custom-hello", Some("hello"), None);
-        assert!(rendered.error.is_none(), "{:?}", rendered.error);
-        assert_eq!(rendered.title, "Hello Custom");
+        // By its id in the list, and by the short id a macro names it by.
+        for id in ["page:Custom Hello.md", "custom-hello"] {
+            let rendered = session.render_view(id, Some("hello"), None);
+            assert!(rendered.error.is_none(), "{id}: {:?}", rendered.error);
+            assert_eq!(rendered.title, "Hello Custom");
+        }
     }
 
     #[test]
@@ -3853,42 +4636,29 @@ mod tests {
         let dir = tempdir().expect("temp vault");
         fs::write(dir.path().join("Alpha.md"), "# Alpha\nHello\n").expect("write note");
 
-        let wasm_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../rust/crates/brulion-wasm-plugins/tests/fixtures/example_hello.wasm");
-        let wasm_bytes = fs::read(&wasm_path).expect("example_hello.wasm fixture");
-        let note_md = brulion_wasm_plugins::pack_wasm_plugin_note(
-            &wasm_bytes,
-            &brulion_wasm_plugins::PackPluginOptions {
-                title: "Hello".into(),
-                description: "Special-folder WASM note".into(),
-                permissions: vec!["write".into()],
-                overrides: String::new(),
-                gzip: true,
-                companion_file: None,
-                ui_lang: "en".into(),
-            },
-        )
-        .expect("pack wasm plugin note");
+        let note_md = hello_wasm_note();
 
         fs::create_dir_all(dir.path().join("Plugins")).expect("create Plugins dir");
         fs::write(dir.path().join("Plugins/Hello.md"), note_md).expect("write wasm note");
+        approve(dir.path(), "Plugins/Hello.md");
 
-        let mut session =
-            VmSession::open(&dir.path().to_string_lossy(), "en").expect("open VM session");
-        let list = session.list_dto(&HashMap::new());
+        let mut session = VmSession::open_with(
+            &dir.path().to_string_lossy(),
+            "en",
+            switches(&[("wasm:Plugins/Hello.md", true)]),
+        )
+        .expect("open VM session");
+        let list = session.list_dto();
         assert!(list.vm_version.contains("wasmi"));
 
-        let hello_ext = list
-            .extensions
-            .iter()
-            .find(|e| e.id == "hello")
-            .expect("special-folder WASM plugin `hello` should be listed");
+        let hello_ext = listed(&list, "wasm:Plugins/Hello.md");
         assert!(!hello_ext.builtin);
+        assert!(hello_ext.enabled);
         assert!(hello_ext.errors.is_empty(), "{:?}", hello_ext.errors);
         assert!(hello_ext.commands.iter().any(|c| c.id == "hello"));
         assert!(hello_ext.views.iter().any(|v| v.id == "summary"));
 
-        let cmd = session.run_command("hello", "hello", None);
+        let cmd = session.run_command("wasm:Plugins/Hello.md", "hello", None);
         assert!(cmd.ok, "{:?}", cmd.error);
         assert!(
             cmd.output.contains("Hello from WASM!"),
@@ -3896,18 +4666,526 @@ mod tests {
             cmd.output
         );
 
-        let view = session.render_view("hello", Some("summary"), None);
+        let view = session.render_view("wasm:Plugins/Hello.md", Some("summary"), None);
         assert!(view.error.is_none(), "{:?}", view.error);
         let inc_payload = find_button_by_action(&view.root, "increment")
             .expect("summary view should have increment button")
             .clone();
         let act = session.dispatch_action(
-            "hello",
+            "wasm:Plugins/Hello.md",
             Some("summary"),
             "increment",
             Some(&inc_payload),
             None,
         );
         assert!(act.ok, "{:?}", act.error);
+    }
+
+    const PAGE: &str = "Licznik słów.md";
+    const PAGE_ID: &str = "page:Licznik słów.md";
+    const WASM_ID: &str = "wasm:Plugins/Hello.md";
+    const FILE: &str = "skrypty/narzędzie.luau";
+    const FILE_ID: &str = "file:skrypty/narzędzie.luau";
+
+    fn page_source(marker: &str) -> String {
+        format!(
+            "---\ntags: [extension]\n---\n\n```luau\nprint(\"{marker}\")\nbrulion.view(\"main\", function()\n  return brulion.ui.column({{ brulion.ui.heading(\"Licznik słów\") }})\nend)\n```\n"
+        )
+    }
+
+    /// A notebook with one extension of each kind that is not built in.
+    fn vault_with_user_code() -> tempfile::TempDir {
+        let dir = tempdir().expect("temp vault");
+        fs::write(dir.path().join(PAGE), page_source("TOP-LEVEL-RAN strona")).expect("page");
+        fs::create_dir_all(dir.path().join("Plugins")).expect("create Plugins dir");
+        fs::write(dir.path().join("Plugins/Hello.md"), hello_wasm_note()).expect("wasm note");
+        fs::create_dir_all(dir.path().join("skrypty")).expect("create skrypty dir");
+        fs::write(
+            dir.path().join(FILE),
+            "print(\"TOP-LEVEL-RAN plik\")\nbrulion.command(\"powitaj\", function() return \"cześć\" end)\n",
+        )
+        .expect("luau file");
+        dir
+    }
+
+    fn logged(session: &VmSession, marker: &str) -> bool {
+        session
+            .capture
+            .borrow()
+            .logs
+            .iter()
+            .any(|line| line.contains(marker))
+    }
+
+    /// Every way into an extension's code, each refused with `reason` in its error.
+    fn assert_every_call_refused(session: &mut VmSession, id: &str, reason: &str) {
+        let view = session.render_view(id, None, None);
+        let err = view.error.unwrap_or_default();
+        assert!(err.contains(reason), "render_view({id}): {err}");
+        assert!(
+            matches!(view.root, ExtNodeDto::Alert { .. }),
+            "{:?}",
+            view.root
+        );
+
+        let cmd = session.run_command(id, "hello", None);
+        assert!(!cmd.ok);
+        let err = cmd.error.unwrap_or_default();
+        assert!(err.contains(reason), "run_command({id}): {err}");
+
+        let act = session.dispatch_action(id, None, "increment", None, None);
+        assert!(!act.ok);
+        let err = act.error.unwrap_or_default();
+        assert!(err.contains(reason), "dispatch_action({id}): {err}");
+        assert!(act.mutated_paths.is_empty());
+
+        let eval = session.eval_console("return 1", Some(id));
+        assert!(!eval.ok);
+        let err = eval.error.unwrap_or_default();
+        assert!(err.contains(reason), "eval_console({id}): {err}");
+
+        let mac = session.eval_macro(id, "count", "", None);
+        assert!(!mac.ok);
+        let err = mac.error.unwrap_or_default();
+        assert!(err.contains(reason), "eval_macro({id}): {err}");
+    }
+
+    #[test]
+    fn notebook_code_that_is_switched_off_or_not_approved_is_listed_but_never_run() {
+        let dir = vault_with_user_code();
+        let root = dir.path().to_string_lossy().into_owned();
+
+        // 1. Nothing switched on (the default for code from the notebook): listed, not run.
+        let mut session = VmSession::open(&root, "pl").expect("open VM session");
+        let list = session.list_dto();
+        for id in [PAGE_ID, WASM_ID, FILE_ID] {
+            let ext = listed(&list, id);
+            assert!(!ext.builtin);
+            assert!(!ext.enabled, "{id} must be off by default");
+            assert_eq!(ext.state, "off");
+            assert!(ext.commands.is_empty() && ext.views.is_empty(), "{ext:?}");
+            assert!(!is_loaded(&session, id), "{id} must not be loaded");
+            assert_eq!(list.extensions.iter().filter(|e| e.id == id).count(), 1);
+        }
+        assert_eq!(listed(&list, PAGE_ID).path.as_deref(), Some(PAGE));
+        assert!(
+            !logged(&session, "TOP-LEVEL-RAN"),
+            "no top level may have run"
+        );
+        for id in [
+            PAGE_ID,
+            WASM_ID,
+            FILE_ID,
+            "licznik-slow",
+            "hello",
+            "narzedzie",
+        ] {
+            assert_every_call_refused(&mut session, id, "switched off");
+        }
+        // The four built-ins run as before.
+        for id in ["silownia", "nawyki", "fiszki", "asystent"] {
+            assert!(listed(&list, id).enabled, "{id}");
+            assert!(is_loaded(&session, id), "{id}");
+        }
+
+        // 2. Switched on, but no approval on this device: still not run.
+        session.set_enabled_map(&switches(&[
+            (PAGE_ID, true),
+            (WASM_ID, true),
+            (FILE_ID, true),
+        ]));
+        let list = session.list_dto();
+        for id in [PAGE_ID, WASM_ID, FILE_ID] {
+            let ext = listed(&list, id);
+            assert!(!ext.enabled, "{id} must not count as running");
+            assert_eq!(ext.state, "approval");
+            assert!(
+                ext.errors.iter().any(|e| e.contains("requires approval")),
+                "{:?}",
+                ext.errors
+            );
+            assert!(!is_loaded(&session, id), "{id} must not be loaded");
+        }
+        assert!(!logged(&session, "TOP-LEVEL-RAN"));
+        for id in [PAGE_ID, WASM_ID, FILE_ID, "licznik-slow", "hello"] {
+            assert_every_call_refused(&mut session, id, "requires approval");
+        }
+
+        // An approvals file that cannot be read approves nothing.
+        fs::create_dir_all(dir.path().join(".brulion")).expect("create .brulion");
+        fs::write(dir.path().join(EXT_APPROVALS_REL), "{ not json").expect("broken approvals");
+        session.sync_and_refresh();
+        assert!(!is_loaded(&session, PAGE_ID) && !is_loaded(&session, WASM_ID));
+        fs::remove_file(dir.path().join(EXT_APPROVALS_REL)).expect("remove broken approvals");
+
+        // 3. Approved: now, and only now, the code runs.
+        for rel in [PAGE, "Plugins/Hello.md", FILE] {
+            approve(dir.path(), rel);
+        }
+        session.sync_and_refresh();
+        assert!(logged(&session, "TOP-LEVEL-RAN strona"));
+        assert!(logged(&session, "TOP-LEVEL-RAN plik"));
+        let list = session.list_dto();
+        for id in [PAGE_ID, WASM_ID, FILE_ID] {
+            let ext = listed(&list, id);
+            assert!(ext.enabled, "{id}: {ext:?}");
+            assert_eq!(ext.state, "running");
+            assert!(ext.errors.is_empty(), "{:?}", ext.errors);
+            assert!(is_loaded(&session, id));
+        }
+        assert!(
+            listed(&list, WASM_ID)
+                .commands
+                .iter()
+                .any(|c| c.id == "hello")
+        );
+        assert!(listed(&list, PAGE_ID).views.iter().any(|v| v.id == "main"));
+        let view = session.render_view(PAGE_ID, Some("main"), None);
+        assert!(view.error.is_none(), "{:?}", view.error);
+        assert_eq!(view.extension_id, PAGE_ID);
+        let cmd = session.run_command("hello", "hello", None);
+        assert!(cmd.ok, "{:?}", cmd.error);
+        let cmd = session.run_command(FILE_ID, "powitaj", None);
+        assert!(cmd.ok, "{:?}", cmd.error);
+        assert_eq!(cmd.output, "cześć");
+
+        // 4. The page changes (a sync brings another version): the approval no longer covers
+        //    it, so the old code is unloaded and the new one never starts.
+        fs::write(
+            dir.path().join(PAGE),
+            page_source("TOP-LEVEL-RAN podmieniona"),
+        )
+        .expect("page");
+        session.sync_and_refresh();
+        assert!(!is_loaded(&session, PAGE_ID));
+        assert!(!logged(&session, "TOP-LEVEL-RAN podmieniona"));
+        assert_eq!(listed(&session.list_dto(), PAGE_ID).state, "approval");
+        assert_every_call_refused(&mut session, PAGE_ID, "requires approval");
+        assert!(is_loaded(&session, WASM_ID), "the others stay as they were");
+
+        // 5. Switched off again: unloaded at once.
+        session.set_enabled_map(&switches(&[
+            (PAGE_ID, true),
+            (WASM_ID, false),
+            (FILE_ID, true),
+        ]));
+        assert!(!is_loaded(&session, WASM_ID));
+        assert_every_call_refused(&mut session, WASM_ID, "switched off");
+        assert!(is_loaded(&session, FILE_ID));
+    }
+
+    #[test]
+    fn switched_off_builtin_is_unloaded_and_refuses_every_call() {
+        let dir = tempdir().expect("temp vault");
+        let root = dir.path().to_string_lossy().into_owned();
+        let mut session = VmSession::open_with(&root, "en", switches(&[("silownia", false)]))
+            .expect("open VM session");
+
+        let list = session.list_dto();
+        let gym = listed(&list, "silownia");
+        assert!(gym.builtin);
+        assert!(!gym.enabled);
+        assert_eq!(gym.state, "off");
+        assert!(gym.views.is_empty() && gym.commands.is_empty());
+        assert!(!is_loaded(&session, "silownia"));
+        for id in ["silownia", "gym", "ext-gym"] {
+            assert_every_call_refused(&mut session, id, "switched off");
+        }
+        let view = session.render_view("silownia", Some("today"), None);
+        assert!(view.error.is_some());
+        // The others are not touched by it.
+        assert!(listed(&list, "nawyki").enabled);
+        assert!(is_loaded(&session, "nawyki"));
+
+        // On: it loads and renders.
+        session.set_enabled_map(&EnabledMap::new());
+        assert!(is_loaded(&session, "silownia"));
+        let view = session.render_view("silownia", Some("today"), None);
+        assert!(view.error.is_none(), "{:?}", view.error);
+
+        // Off again while the session lives: unloaded, not kept running.
+        session.set_enabled_map(&switches(&[("silownia", false)]));
+        assert!(!is_loaded(&session, "silownia"));
+        assert_every_call_refused(&mut session, "silownia", "switched off");
+        assert!(!listed(&session.list_dto(), "silownia").enabled);
+    }
+
+    #[test]
+    fn ids_are_those_of_extensions_list_and_its_switches_reach_wasm_plugins() {
+        let dir = tempdir().expect("temp dir");
+        let vault_dir = dir.path().join("vault");
+        fs::create_dir_all(vault_dir.join("Plugins")).expect("create vault");
+        fs::write(vault_dir.join(PAGE), page_source("strona")).expect("page");
+        fs::write(vault_dir.join("Plugins/Hello.md"), hello_wasm_note()).expect("wasm note");
+
+        // The app's own shell: its list, its switches, its approvals.
+        let mut backend = AppBackend::with_paths(
+            Some(dir.path().join("config").join("shell-state.json")),
+            Some(vault_dir),
+            None,
+        );
+        let root = backend
+            .active_vault_path()
+            .expect("the vault is open")
+            .to_owned();
+        let shell_ids = |backend: &mut AppBackend| -> Vec<String> {
+            enabled_map_of(backend).into_keys().collect()
+        };
+        let ids = shell_ids(&mut backend);
+        assert!(ids.iter().any(|id| id == PAGE_ID), "{ids:?}");
+        assert!(ids.iter().any(|id| id == WASM_ID), "{ids:?}");
+
+        let mut session = VmSession::open_with(&root, "en", enabled_map_of(&mut backend))
+            .expect("open VM session");
+        let list = session.list_dto();
+        // Every extension the shell lists is in the VM's list under the same id, once; the VM
+        // adds none under an id of its own making.
+        for id in &ids {
+            assert_eq!(
+                list.extensions.iter().filter(|e| e.id == *id).count(),
+                1,
+                "{id} in {:?}",
+                list.extensions.iter().map(|e| &e.id).collect::<Vec<_>>()
+            );
+        }
+        for ext in &list.extensions {
+            assert!(
+                ids.contains(&ext.id),
+                "{} is unknown to extensions.list",
+                ext.id
+            );
+        }
+        assert!(!listed(&list, WASM_ID).enabled);
+        assert!(!is_loaded(&session, WASM_ID));
+
+        // Switched on and approved through the shell: the VM takes both as they are.
+        backend
+            .dispatch(
+                "extensions.toggle",
+                json!({ "id": WASM_ID, "enabled": true }),
+            )
+            .expect("toggle on");
+        let review = backend
+            .dispatch(
+                "extensions.approvalReview",
+                json!({ "id": WASM_ID, "path": "Plugins/Hello.md" }),
+            )
+            .expect("review");
+        assert_eq!(review["approved"], json!(false));
+        let approved = backend
+            .dispatch(
+                "extensions.approveVersion",
+                json!({
+                    "id": WASM_ID,
+                    "path": "Plugins/Hello.md",
+                    "expectedHash": review["hash"],
+                }),
+            )
+            .expect("approve");
+        assert_eq!(approved["outcome"], json!("ok"));
+
+        session.set_enabled_map(&enabled_map_of(&mut backend));
+        session.sync_and_refresh();
+        assert!(is_loaded(&session, WASM_ID));
+        assert!(listed(&session.list_dto(), WASM_ID).enabled);
+        let cmd = session.run_command(WASM_ID, "hello", None);
+        assert!(cmd.ok, "{:?}", cmd.error);
+        // The page beside it was neither switched on nor approved.
+        assert!(!is_loaded(&session, PAGE_ID));
+
+        // Switched off through the shell: unloaded.
+        backend
+            .dispatch(
+                "extensions.toggle",
+                json!({ "id": WASM_ID, "enabled": false }),
+            )
+            .expect("toggle off");
+        session.set_enabled_map(&enabled_map_of(&mut backend));
+        assert!(!is_loaded(&session, WASM_ID));
+        let cmd = session.run_command(WASM_ID, "hello", None);
+        assert!(cmd.error.unwrap_or_default().contains("switched off"));
+    }
+
+    #[test]
+    fn edited_builtin_source_runs_while_the_builtin_is_on() {
+        let dir = tempdir().expect("temp vault");
+        let root = dir.path().to_string_lossy().into_owned();
+        let edited = dir.path().join(EXT_OVERRIDE_DIR_REL).join("nawyki.luau");
+        fs::create_dir_all(edited.parent().expect("override dir")).expect("create override dir");
+        fs::write(
+            &edited,
+            "brulion.view(\"edytowany\", function()\n  return brulion.ui.column({ brulion.ui.heading(\"Nawyki po mojemu\") })\nend)\n",
+        )
+        .expect("write edited source");
+
+        // What `extensions.saveSource` wrote is what runs.
+        let mut session = VmSession::open(&root, "pl").expect("open VM session");
+        let list = session.list_dto();
+        let habits = listed(&list, "nawyki");
+        assert!(habits.builtin && habits.enabled);
+        assert!(habits.errors.is_empty(), "{:?}", habits.errors);
+        assert_eq!(
+            habits.path.as_deref(),
+            Some(".brulion/extensions/nawyki.luau")
+        );
+        assert_eq!(
+            habits
+                .views
+                .iter()
+                .map(|v| v.id.as_str())
+                .collect::<Vec<_>>(),
+            ["edytowany"]
+        );
+        let view = session.render_view("nawyki", Some("edytowany"), None);
+        assert!(view.error.is_none(), "{:?}", view.error);
+        assert_eq!(view.title, "Nawyki po mojemu");
+
+        // Switched off, the edited source is not run either.
+        session.set_enabled_map(&switches(&[("nawyki", false)]));
+        assert!(!is_loaded(&session, "nawyki"));
+        assert_every_call_refused(&mut session, "nawyki", "switched off");
+        session.set_enabled_map(&EnabledMap::new());
+        assert!(is_loaded(&session, "nawyki"));
+
+        // "Restore" removes the file: the built-in as shipped is back.
+        fs::remove_file(&edited).expect("remove edited source");
+        session.sync_and_refresh();
+        let list = session.list_dto();
+        let habits = listed(&list, "nawyki");
+        assert!(habits.path.is_none());
+        assert!(!habits.views.is_empty());
+        assert!(!habits.views.iter().any(|v| v.id == "edytowany"));
+    }
+
+    #[test]
+    fn page_replacing_a_builtin_does_so_only_when_switched_on_and_approved() {
+        let dir = tempdir().expect("temp vault");
+        let root = dir.path().to_string_lossy().into_owned();
+        let rel = "Moje nawyki.md";
+        let id = "page:Moje nawyki.md";
+        fs::write(
+            dir.path().join(rel),
+            "---\ntags: [extension]\noverrides: nawyki\n---\n\n```luau\nbrulion.view(\"cień\", function()\n  return brulion.ui.column({ brulion.ui.heading(\"Podmienione nawyki\") })\nend)\n```\n",
+        )
+        .expect("write shadow page");
+
+        // Found in the notebook, it changes nothing by itself.
+        let mut session = VmSession::open(&root, "pl").expect("open VM session");
+        let list = session.list_dto();
+        assert_eq!(listed(&list, id).state, "off");
+        assert!(!listed(&list, "nawyki").views.iter().any(|v| v.id == "cień"));
+        assert!(listed(&list, "nawyki").path.is_none());
+
+        session.set_enabled_map(&switches(&[(id, true)]));
+        assert_eq!(listed(&session.list_dto(), id).state, "approval");
+        assert!(
+            !listed(&session.list_dto(), "nawyki")
+                .views
+                .iter()
+                .any(|v| v.id == "cień")
+        );
+
+        // Switched on and approved: the built-in runs the page's code, under its own id.
+        approve(dir.path(), rel);
+        session.sync_and_refresh();
+        let list = session.list_dto();
+        assert_eq!(listed(&list, id).state, "running");
+        assert_eq!(listed(&list, "nawyki").path.as_deref(), Some(rel));
+        assert!(listed(&list, "nawyki").views.iter().any(|v| v.id == "cień"));
+        assert!(
+            !is_loaded(&session, id),
+            "the page's code runs as the built-in only"
+        );
+        for target in ["nawyki", id] {
+            let view = session.render_view(target, Some("cień"), None);
+            assert!(view.error.is_none(), "{target}: {:?}", view.error);
+            assert_eq!(view.title, "Podmienione nawyki");
+        }
+
+        // With the built-in switched off the page does not run in its place.
+        session.set_enabled_map(&switches(&[(id, true), ("nawyki", false)]));
+        assert!(!is_loaded(&session, "nawyki"));
+        assert_every_call_refused(&mut session, "nawyki", "switched off");
+        assert_eq!(listed(&session.list_dto(), id).state, "blocked");
+    }
+
+    #[test]
+    fn session_keeps_loaded_extensions_until_their_code_or_switch_changes() {
+        let dir = tempdir().expect("temp vault");
+        let root = dir.path().to_string_lossy().into_owned();
+        let counter = |greeting: &str| {
+            format!(
+                "---\ntags: [extension]\n---\n\n```luau\nlocal renders = 0\nbrulion.view(\"main\", function()\n  renders = renders + 1\n  return brulion.ui.column({{ brulion.ui.heading(\"{greeting} \" .. renders) }})\nend)\n```\n"
+            )
+        };
+        fs::write(dir.path().join(PAGE), counter("Render")).expect("page");
+        approve(dir.path(), PAGE);
+        let on = switches(&[(PAGE_ID, true)]);
+
+        let mut slot: Option<VmSession> = None;
+        let title =
+            |slot: &mut Option<VmSession>, locale: Option<&str>, map: Option<&EnabledMap>| {
+                let session = ensure_session(slot, &root, locale, map).expect("session");
+                let _ = session.list_dto();
+                session.render_view(PAGE_ID, Some("main"), None).title
+            };
+
+        // Each request — a list, a render — finds the session as the last one left it: the
+        // page's own counter goes on instead of starting over with freshly loaded code.
+        assert_eq!(title(&mut slot, Some("pl"), Some(&on)), "Render 1");
+        assert_eq!(title(&mut slot, Some("pl"), Some(&on)), "Render 2");
+        // Another note changes: nothing of the extension did.
+        fs::write(dir.path().join("Zakupy.md"), "- mleko\n- żółty ser\n").expect("note");
+        assert_eq!(title(&mut slot, Some("pl"), Some(&on)), "Render 3");
+        // The remote control's call names neither a language nor the switches.
+        assert_eq!(title(&mut slot, None, None), "Render 4");
+
+        // Its code changes and is approved: loaded anew.
+        fs::write(dir.path().join(PAGE), counter("Nowy")).expect("page");
+        approve(dir.path(), PAGE);
+        assert_eq!(title(&mut slot, Some("pl"), Some(&on)), "Nowy 1");
+        assert_eq!(title(&mut slot, Some("pl"), Some(&on)), "Nowy 2");
+
+        // Switched off: unloaded with the very request that says so.
+        let off = switches(&[(PAGE_ID, false)]);
+        let session = ensure_session(&mut slot, &root, Some("pl"), Some(&off)).expect("session");
+        assert!(!is_loaded(session, PAGE_ID));
+        // A new language makes a new session; the switches go with it.
+        let session = ensure_session(&mut slot, &root, Some("en"), None).expect("session");
+        assert_eq!(session.locale, "en");
+        assert!(!is_loaded(session, PAGE_ID));
+        assert_eq!(listed(&session.list_dto(), PAGE_ID).state, "off");
+    }
+
+    #[test]
+    fn required_module_page_runs_only_in_its_approved_version() {
+        let dir = tempdir().expect("temp vault");
+        let root = dir.path().to_string_lossy().into_owned();
+        fs::write(
+            dir.path().join("Biblioteka.md"),
+            "---\ntags: [extension]\n---\n\n```luau\nreturn { nazwa = \"biblioteka\" }\n```\n",
+        )
+        .expect("module page");
+        fs::write(
+            dir.path().join(PAGE),
+            "---\ntags: [extension]\n---\n\n```luau\nbrulion.view(\"main\", function()\n  local ok, lib = pcall(brulion.require, \"Biblioteka\")\n  local text = ok and lib.nazwa or (\"ERR \" .. tostring(lib))\n  return brulion.ui.column({ brulion.ui.heading(text) })\nend)\n```\n",
+        )
+        .expect("page");
+        approve(dir.path(), PAGE);
+
+        let mut session = VmSession::open_with(&root, "pl", switches(&[(PAGE_ID, true)]))
+            .expect("open VM session");
+        // An approved extension cannot pull in code that nobody approved.
+        let view = session.render_view(PAGE_ID, Some("main"), None);
+        assert!(view.error.is_none(), "{:?}", view.error);
+        assert!(
+            view.title.contains("waits for approval"),
+            "unexpected: {}",
+            view.title
+        );
+
+        approve(dir.path(), "Biblioteka.md");
+        let view = session.render_view(PAGE_ID, Some("main"), None);
+        assert_eq!(view.title, "biblioteka");
     }
 }

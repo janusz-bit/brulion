@@ -57,7 +57,7 @@ use crate::paths::{
     MAX_VAULT_RULES, MIN_WEBHOOK_INTERVAL_SECONDS, PersistedAiConfig, PersistedAutomationState,
     PersistedScheduleRule, PersistedVaultRule, PersistedWebhookRule, ScheduleCadenceKind,
     VaultRuleActionKind, VaultRuleTriggerKind, load_automation_state, normalize_root_str,
-    save_automation_state, validate_root,
+    save_automation_rules_state, validate_root,
 };
 use crate::rpc::SHELL_EVENT;
 
@@ -740,7 +740,7 @@ impl AutomationState {
 
     pub fn persist(&self) -> Result<(), String> {
         if let Some(path) = self.state_path.as_deref() {
-            save_automation_state(path, &self.persisted)?;
+            save_automation_rules_state(path, &self.persisted)?;
         }
         Ok(())
     }
