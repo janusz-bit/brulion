@@ -61,14 +61,13 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
   const days = useAppStore((s) => s.journalDays);
   const totalDaysWithNotes = useAppStore((s) => s.totalDaysWithNotes);
   const journalDayContext = useAppStore((s) => s.journalDayContext);
-  const tree = useAppStore((s) => s.tree);
   const attachments = useAppStore((s) => s.attachments);
   const [lightboxImage, setLightboxImage] = useState<{ src: string; alt: string } | null>(null);
   const resolveAssetUrl = (target: string): string | null =>
     resolveNoteAssetUrl(target, vaultPath, attachments);
   const openPage = useAppStore((s) => s.openPage);
+  const openJournalDay = useAppStore((s) => s.openJournalDay);
   const followLink = useAppStore((s) => s.followLink);
-  const createPage = useAppStore((s) => s.createPage);
   const navigate = useAppStore((s) => s.navigate);
   const toggleTask = useAppStore((s) => s.toggleTask);
   const loadJournalDayContext = useAppStore((s) => s.loadJournalDayContext);
@@ -142,28 +141,17 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
     setJumpOpen(true);
   };
 
+  // The day opens as its page whether it has a note or not: the shell knows where a day's note
+  // is (the journal's own file names, a note under another accepted name), and a day without
+  // one is written by the first change there, never by going to it.
   const handleConfirmJump = async (targetIsoOverride?: string) => {
     const target = (targetIsoOverride ?? jumpPreview.iso ?? jumpDate).trim();
     if (!target || !/^\d{4}-\d{2}-\d{2}$/.test(target)) return;
     setJumpOpen(false);
-    const existing = days.find((d) => d.date === target);
-    if (existing) {
-      await openPage(existing.pageId, {
-        title: t('navJournal'),
-        target: { destination: 'journal' },
-      });
-      return;
-    }
-    const allPages = tree?.folders.flatMap((f) => f.pages) ?? [];
-    const byPath = allPages.find((p) => p.id.includes(target) || p.title.includes(target));
-    if (byPath) {
-      await openPage(byPath.id, {
-        title: t('navJournal'),
-        target: { destination: 'journal' },
-      });
-      return;
-    }
-    await createPage(target, 'folder-journals');
+    await openJournalDay(target, {
+      title: t('navJournal'),
+      target: { destination: 'journal' },
+    });
   };
 
   const openLinkedTitle = (title: string, originHeading: string, originPageId: string) => {

@@ -1104,20 +1104,15 @@ fn page_follow_link_opens_the_linked_note_or_creates_an_empty_one() {
             .any(|p| p.id == "Projekty/Kuchnia.md")
     );
 
-    // A date opens that day's journal page.
+    // A date opens that day's journal page and makes nothing: a day's note is written by the
+    // first change there, not by looking at the day (tests/unwritten_days.rs).
     let _ = shell.drain_events();
     let day: PageFollowLinkResult =
         serde_json::from_value(follow(&mut shell, "2026-12-24").unwrap()).unwrap();
     assert_eq!(day.page_id, "journals/2026-12-24.md");
-    assert!(day.created);
-    assert!(fs.file("/vault/journals/2026-12-24.md").is_some());
-    assert!(shell.drain_events().iter().any(|e| matches!(
-        e,
-        ShellEvent::VaultChanged {
-            reason: VaultChangeReason::Journal,
-            ..
-        }
-    )));
+    assert!(!day.created);
+    assert!(fs.file("/vault/journals/2026-12-24.md").is_none());
+    assert!(shell.drain_events().is_empty());
 
     // A missing attachment never becomes a page; a same-page heading names no page.
     let before = fs.files_below("/vault").len();

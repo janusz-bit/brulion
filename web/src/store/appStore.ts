@@ -567,6 +567,15 @@ export interface AppState {
     origin?: { title: string; target: NavigateTarget; fromLink?: boolean },
   ) => Promise<void>;
   /**
+   * Opens a day of the journal (`YYYY-MM-DD`) as its page, whether the day has a note or not: a
+   * day without one opens as what it starts with — the journal template, or nothing — and its
+   * file is written by the first change there (`journal.dayPage`). Opening a day makes nothing.
+   */
+  openJournalDay: (
+    date: string,
+    origin?: { title: string; target: NavigateTarget; fromLink?: boolean },
+  ) => Promise<void>;
+  /**
    * Opens the note a clicked `[[target]]` names: the page it resolves to, otherwise a new empty
    * page made for it (`page.followLink`, docs/SYNTAX.md §2). `fromPageId` is the note the link is
    * written in (relative links, aliases). Same-page `[[#Heading]]` links and attachments do
@@ -2650,6 +2659,21 @@ export const useAppStore = create<AppState>((set, get) => ({
       },
       { arrivedFromPage },
     );
+  },
+
+  openJournalDay: async (date, origin) => {
+    const { client } = get();
+    if (!client) return;
+    try {
+      const day = await client.call('journal.dayPage', { date });
+      await get().openPage(day.pageId, origin);
+    } catch (err) {
+      get().pushToast({
+        id: `journal-day-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
+    }
   },
 
   followLink: async (target, options) => {

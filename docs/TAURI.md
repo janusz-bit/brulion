@@ -1,7 +1,7 @@
 # Brulion Tauri v2 Shell & IPC Contract
 
 `src-tauri/` is Brulion's standalone Tauri v2 desktop (Linux, Windows, macOS) and Android shell.
-It delegates the full 215-method typed JSON-RPC and `ShellEvent` contract directly to the shared
+It delegates the full 216-method typed JSON-RPC and `ShellEvent` contract directly to the shared
 pure-Rust `brulion-app-shell` crate (`../rust/crates/brulion-app-shell`), layering native desktop
 and Android host capabilities beside it (OS filesystem `StdFs`, system clock, persisted
 `recentVaults` / `lastVault`, recursive filesystem watching, asset-protocol scoping, desktop tray,
@@ -271,7 +271,7 @@ and the `brulion-android` plugin).
 
 ## Typed RPC Methods (`invoke('rpc', { method, params })`)
 
-All 215 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
+All 216 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
 `brulion-wasm`. Every text position exchanged over this JSON-RPC contract (offsets, cursors,
 columns, and ranges) is measured in **UTF-16 code units** (JavaScript string indices) of the string
 the web frontend holds; `brulion-app-shell` converts to and from internal UTF-8 byte offsets at the
@@ -283,9 +283,10 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `theme.getCssVariables` / `theme.setAppearance` | Active `--brulion-*` CSS custom properties from `brulion-app-ui`; mutating emits `theme.changed` |
 | `vault.open` / `vault.create` / `vault.close` / `vault.delete` / `vault.openDocs` / `vault.status` | Open/create/close/delete/inspect user vaults (list-only or permanent folder removal) persisted in `<config_dir>/shell-state.json`, and open/toggle the embedded offline Brulion Documentation notebook (`en`/`pl`/`de`) without polluting recent vaults |
 | `tree.list` | Folders, pages, task/overdue counts, favorites, recent pages |
-| `journal.list` | Daily journal notes + today's state strip (overdue count, next alarm/reminder) |
-| `page.read` / `page.write` / `page.create` / `page.rename` / `page.delete` | Note CRUD with link-preserving rename and trash |
-| `page.followLink` | The note a clicked `[[link]]` opens: the one it resolves to (path, relative path, base name, alias), otherwise a new empty page where the unresolved link points (`newPagesFolder`; a date: that day's journal page) — docs/SYNTAX.md §2 |
+| `journal.list` | Daily journal notes + today's state strip (overdue count, next alarm/reminder); today is listed before it has a note, as what it starts with |
+| `journal.dayPage` | `{ date }` → `{ date, pageId, exists }`: where a day's note is (also under another name the journal folder accepts) or will be. Never writes — see "Days without a note" below |
+| `page.read` / `page.write` / `page.create` / `page.rename` / `page.delete` | Note CRUD with link-preserving rename and trash; `page.read` of a journal day without a note answers with what the day starts with, marked `unwritten` |
+| `page.followLink` | The note a clicked `[[link]]` opens: the one it resolves to (path, relative path, base name, alias), otherwise a new empty page where the unresolved link points (`newPagesFolder`). A link to a day without a note opens that day and makes nothing — docs/SYNTAX.md §2 |
 | `page.backlinks` / `page.outline` / `page.richBlocks` | Incoming links, unlinked mentions, parsed Markdown headings, and live rich note blocks (calc, inline `{=}`, formula tables, Dataview queries, Mermaid SVG, charts, transclusions) |
 | `page.toggleFavorite` / `page.setProperty` / `page.deleteProperty` | Persistent favorites and YAML/Logseq page properties |
 | `editor.open` / `editor.blocks` / `editor.command` | Outliner & document editor sessions (`appendBlock`, `insertBlockAfter`, `updateBlock`, `splitBlock`, `mergeWithPrevious`, `deleteBlock`, `indentBlock`, `outdentBlock`, `moveBlock`, `toggleBlockTask`, `toggleBlockFold`, `setMode`, `replaceSource`, `undo`, `redo`) |
@@ -323,6 +324,34 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `comments.list` / `comments.add` / `comments.resolve` / `comments.delete` | Threaded per-note comments persisted in `.brulion/comments/` via `brulion-comments::CommentStore` |
 | `themes.list` / `themes.apply` | Custom `theme::` / `#theme` vault theme page discovery and live allowlisted `--brulion-*` CSS token override application via `brulion-extensions::themepage` |
 | `drawing.list` / `drawing.read` / `drawing.save` / `drawing.importExcalidraw` | Persistent interactive SVG drawings saved under `assets/` with lossless Excalidraw scene metadata and Obsidian `*.excalidraw.md` import via `brulion-drawing` |
+
+### Days without a note
+
+A journal day has a page before it has a file: the journal lists today, "Go to day" opens any
+date, a link names a day. Looking at a day never makes its file
+(`rust/crates/brulion-app-shell/src/unwritten.rs`):
+
+* **Its page is where the note will be** — `journal.dayPage` gives it for a date (the journal's
+  own folder and file-name format; a note under another accepted name, such as Logseq's
+  `2026_10_14.md`, is that day's page, and no second one is opened beside it).
+* **It reads as what it starts with** — the journal template filled in for that day, or nothing.
+  `page.read` (the result says `unwritten: true`), `page.backlinks`, `page.outline`,
+  `page.richBlocks`, `editor.open`, `editor.blocks`, `stats.summary` and `encryption.status`
+  answer for it; `journal.list` shows today that way. The text is filled in once and kept until
+  the note is written — a template with the time in it does not change under a block being typed
+  into — and made anew when the template or the app's language changed.
+* **The first change writes the file**: `editor.command` that changes the text, `page.write`, a
+  property set. That is the template with the change, as `quick capture` starts a day
+  (`ensure_journal`).
+* A page that is no journal day and has no file is `not_found`, as before; so is a day's file
+  that is there and cannot be read (it is never taken for an empty day: a write would replace
+  it).
+
+In the window a day is opened by its date through the store's `openJournalDay` ("Go to day", the
+palette's yesterday and tomorrow, the calendar's "Open journal"); the page of an unwritten day
+has no favourite star, no Delete and a title that cannot be edited — there is no file yet to
+keep, delete or rename. `resolve_open_ref` (the remote control's and the CLI's `open`) leads to
+the journal for today and to the day's page for any other day.
 
 ### The RPC contract
 
@@ -502,14 +531,17 @@ Each file starts the app with a new profile and notebook and stops it at its end
   takes the keys at once and opens the page of a block's hit.
 - `dates.test.mjs` — the app runs 14 hours from UTC (`TZ`, Linux and macOS): a reminder is on its
   day of the calendar and is the side panel's next alarm at the wall-clock time written.
-- `journal-days.test.mjs` — a day gone to and written in gets its own file and no other day one.
+- `journal-days.test.mjs` — a day gone to and written in gets its own file and no other day one;
+  a day only looked at ("Przejdź do dnia", the palette's tomorrow, a link to a date, the remote
+  control's `open`) is shown and leaves no file; today opens as a page before anything is written
+  in it; a day without a note starts from the journal template, written with its first change.
 - `undo.test.mjs` — Ctrl+Z and Ctrl+Shift+Z in a block, in the window and in the file.
 - `disk-changes.test.mjs` — a page's file changed by another program while one of its blocks is
   typed into: the change shows, the block stays open with what was typed, and both are saved.
 
-  Their `todo` tests are gaps known and not fixed yet: a day only looked at gets an empty file, a
-  search hit opens its page at the top, Ctrl+Z right after Escape does nothing, and typing into a
-  block that another program changes at the same time is lost.
+  Their `todo` tests are gaps known and not fixed yet: a search hit opens its page at the top,
+  Ctrl+Z right after Escape does nothing, and typing into a block that another program changes at
+  the same time is lost.
 - `cli.test.mjs` (Linux, macOS; needs a built `brulion-cli`) — `brulion-cli app …` finds the
   running app by itself, clicks, types and presses keys into a note, turns the app's errors into
   its exit codes (3, 5, 7), refuses to touch anything with `--read-only`, and says

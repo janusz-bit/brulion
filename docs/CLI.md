@@ -1666,7 +1666,9 @@ brulion-cli app wait --idle                      # nothing moving, nothing loadi
   input queued. Its timeout (exit 3) says what it saw last: `details: {route, idle}`.
 * `app open` with remote control on: the app resolves the ref in the notebook it shows, as this
   command line resolves refs (paths, names as `[[links]]` read them, aliases, `today`, dates,
-  `^id`), and answers with the route it opened (`not_found` when nothing matches).
+  `^id`), and answers with the route it opened (`not_found` when nothing matches). `today` is the
+  journal; any other day — a date, "wczoraj", "jutro" — is that day's page, also when the day
+  has no note yet: opening it makes no file, its first change does.
 * `--dry-run` prints the request it would send (`{method, params}`), `--read-only` refuses the
   commands that can change notes (click, type, key, command, capture, quit …) and a screenshot
   path (it could replace a picture of the notebook; without one the screenshot goes to the

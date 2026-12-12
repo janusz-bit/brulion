@@ -761,6 +761,27 @@ pub struct JournalListResult {
     pub today_summary: TodaySummary,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct JournalDayPageParams {
+    /// The day, `YYYY-MM-DD`.
+    pub date: String,
+}
+
+/// Where a day's note is, or will be once the day is written in (`journal.dayPage`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct JournalDayPageResult {
+    pub date: String,
+    /// The day's page: its note's path (also under another name the journal folder accepts), or
+    /// for a day without a note the path its first change will write.
+    pub page_id: String,
+    /// The day has a note.
+    pub exists: bool,
+}
+
 // ---- Pages & Properties -------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -794,6 +815,10 @@ pub struct PageDetail {
     pub unlocked: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encryption_hint: Option<String>,
+    /// `true` for a journal day that has no note yet: `content` and `blocks` are what the day
+    /// starts with (the journal template, or nothing), and the first change writes its file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unwritten: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

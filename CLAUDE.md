@@ -9,7 +9,7 @@ Read before changing code:
 
 * `docs/SYNTAX.md` — the Markdown dialect (single source of truth for parsing/rendering).
 * `docs/TAURI.md` — the Tauri v2 desktop and Android shell (`src-tauri/`), native commands, the
-  `brulion-android` Kotlin plugin, and the 215-method typed JSON-RPC & `ShellEvent` contract served
+  `brulion-android` Kotlin plugin, and the 216-method typed JSON-RPC & `ShellEvent` contract served
   by `brulion-app-shell` (its TypeScript generated from the Rust types).
 * `docs/WASM.md` — the standalone browser WebAssembly shell (`src-wasm/`, `brulion-wasm`),
   `window.__BRULION_WASM__`, and IndexedDB snapshot persistence.
@@ -49,7 +49,7 @@ Read before changing code:
   * `rust/crates/brulion-*` — UI-free core crates (Markdown, dates, calc, vault, index, search,
     sync, reminders, encryption, drawing, canvas, Luau extensions, import/export, publishing,
     Web Clipper, MCP/ACP), application-layer crates (`brulion-app-*`), `brulion-app-shell` (the
-    shared 215-method typed JSON-RPC & `ShellEvent` engine), and `brulion-cli` (standalone CLI
+    shared 216-method typed JSON-RPC & `ShellEvent` engine), and `brulion-cli` (standalone CLI
     binary `brulion-cli-rs`, installed as `brulion-cli` in Nix and releases).
   * `rust/crates/atrament-*` — superseded GPU UI crates kept in their separate `rust/atrament`
     workspace as a record (`docs/DECISIONS.md`).

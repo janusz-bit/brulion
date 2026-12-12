@@ -104,8 +104,8 @@ fn new_seeded_shell() -> (AppShell, MemFs, Arc<FixedClock>) {
 }
 
 #[test]
-fn rpc_method_catalog_has_all_215_methods() {
-    assert_eq!(RPC_METHODS.len(), 215);
+fn rpc_method_catalog_has_all_216_methods() {
+    assert_eq!(RPC_METHODS.len(), 216);
     let unique: std::collections::BTreeSet<&str> = RPC_METHODS.iter().copied().collect();
     assert_eq!(unique.len(), RPC_METHODS.len(), "a method is listed twice");
     assert!(RPC_METHODS.contains(&"folder.create"));

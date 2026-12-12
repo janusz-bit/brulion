@@ -45,8 +45,8 @@ mod tests {
     }
 
     #[test]
-    fn rpc_methods_catalog_reexports_all_215_methods() {
-        assert_eq!(RPC_METHODS.len(), 215);
+    fn rpc_methods_catalog_reexports_all_216_methods() {
+        assert_eq!(RPC_METHODS.len(), 216);
         assert!(RPC_METHODS.contains(&"folder.create"));
         assert!(RPC_METHODS.contains(&"page.move"));
         assert!(RPC_METHODS.contains(&"page.followLink"));

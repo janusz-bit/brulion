@@ -102,36 +102,36 @@ use crate::protocol::{
     GymStartPlanParams, GymSummaryParams, GymToggleExerciseParams, HabitsCreateParams,
     HabitsDeleteParams, HabitsLogParams, HabitsToggleParams, HabitsUpdateParams,
     HistorySnapshotParams, HotkeysSetParams, IoAnalyzeCsvParams, IoExportPageParams,
-    IoExportPlanParams, IoImportFilesParams, JournalDayContextParams, JournalListParams,
-    LinkedDevice, LockActivityParams, LockConfigureParams, LockLockResult, LockStatus,
-    LockUnlockParams, LockUnlockResult, MAX_ALARM_RING_MINUTES, MAX_SNOOZE_MINUTES,
-    MIN_ALARM_RING_MINUTES, MIN_SNOOZE_MINUTES, MediaModelActionParams, NavigateTarget, NoteMode,
-    NotificationItem, NotificationKind, NotificationsListResult, NotificationsMarkAllReadResult,
-    PageCreateParams, PageCreateUniqueParams, PageDeletePropertyParams, PageDeleteResult,
-    PageDetail, PageExtractParams, PageExtractResult, PageFollowLinkParams, PageFollowLinkResult,
-    PageIdParams, PageLinkMentionParams, PageMergeParams, PageMergeResult, PageMoveParams,
-    PageOutlineResult, PagePropertiesResult, PageQrParams, PageQrResult, PageRandomParams,
-    PageRenameParams, PageRichBlocksResult, PageSaveAttachmentParams, PageSetPropertyParams,
-    PageToggleFavoriteResult, PageWriteParams, PagesBulkActionKind, PagesBulkActionParams,
-    PagesBulkActionResult, PagesListMetaParams, PeriodicListParams, PeriodicOpenParams,
-    PeriodicOpenResult, PlatformKind, ProjectsListResult, PropertiesManageParams, QrEncodeParams,
-    QrReceiveParams, QuickCaptureResult, RecentVault, ReplaceApplyParams, ReplacePreviewParams,
-    ResolvedOpenRef, RpcError, SearchDeleteParams, SearchQueryParams, SearchSaveParams,
-    SettingsSetParams, ShellEvent, SnippetsDeleteParams, SnippetsSaveParams, SnippetsToggleParams,
-    SpellCheckParams, SpellSetConfigParams, SpellWordParams, StatsSummaryParams,
-    StatsSummaryResult, SyncStateKind, SyncStatus, TabIdParams, TabItem, TableExportCsvParams,
-    TableMutateParams, TableMutateResult, TabsOpenParams, TabsPinParams, TabsState,
-    TagsBlocksParams, TagsRenameParams, TagsRenameResult, TasksAddParams, TasksDeleteQueryParams,
-    TasksListParams, TasksSaveQueryParams, TasksTimeSummaryParams, TasksToggleParams,
-    TasksUpdateParams, TemplateCreatePageParams, TemplateCreatePageResult,
-    TemplateSaveFromPageParams, TemplateSaveFromPageResult, TemplatesInsertParams,
-    ThemeGetCssVariablesParams, ThemeMode, ThemeResponse, ThemesApplyParams, ThemesApplyResult,
-    ToastTone, TrashDeleteResult, TrashEmptyResult, TrashPathParams, TrashRestoreResult, UiDensity,
-    UiLanguage, UiLayoutPatch, UpcomingReminder, VaultChangeReason, VaultCloseResult,
-    VaultConfigPatch, VaultCreateParams, VaultDeleteParams, VaultDeleteResult, VaultDocsResult,
-    VaultOpenDocsParams, VaultOpenParams, VaultStatus, VimFeedParams, VimResetParams,
-    WidgetsApplyInboxParams, WidgetsSnapshotParams, WorkspacesSaveParams, WritingDiffParams,
-    normalize_background_check_minutes,
+    IoExportPlanParams, IoImportFilesParams, JournalDayContextParams, JournalDayPageParams,
+    JournalDayPageResult, JournalListParams, LinkedDevice, LockActivityParams, LockConfigureParams,
+    LockLockResult, LockStatus, LockUnlockParams, LockUnlockResult, MAX_ALARM_RING_MINUTES,
+    MAX_SNOOZE_MINUTES, MIN_ALARM_RING_MINUTES, MIN_SNOOZE_MINUTES, MediaModelActionParams,
+    NavigateTarget, NoteMode, NotificationItem, NotificationKind, NotificationsListResult,
+    NotificationsMarkAllReadResult, PageCreateParams, PageCreateUniqueParams,
+    PageDeletePropertyParams, PageDeleteResult, PageDetail, PageExtractParams, PageExtractResult,
+    PageFollowLinkParams, PageFollowLinkResult, PageIdParams, PageLinkMentionParams,
+    PageMergeParams, PageMergeResult, PageMoveParams, PageOutlineResult, PagePropertiesResult,
+    PageQrParams, PageQrResult, PageRandomParams, PageRenameParams, PageRichBlocksResult,
+    PageSaveAttachmentParams, PageSetPropertyParams, PageToggleFavoriteResult, PageWriteParams,
+    PagesBulkActionKind, PagesBulkActionParams, PagesBulkActionResult, PagesListMetaParams,
+    PeriodicListParams, PeriodicOpenParams, PeriodicOpenResult, PlatformKind, ProjectsListResult,
+    PropertiesManageParams, QrEncodeParams, QrReceiveParams, QuickCaptureResult, RecentVault,
+    ReplaceApplyParams, ReplacePreviewParams, ResolvedOpenRef, RpcError, SearchDeleteParams,
+    SearchQueryParams, SearchSaveParams, SettingsSetParams, ShellEvent, SnippetsDeleteParams,
+    SnippetsSaveParams, SnippetsToggleParams, SpellCheckParams, SpellSetConfigParams,
+    SpellWordParams, StatsSummaryParams, StatsSummaryResult, SyncStateKind, SyncStatus,
+    TabIdParams, TabItem, TableExportCsvParams, TableMutateParams, TableMutateResult,
+    TabsOpenParams, TabsPinParams, TabsState, TagsBlocksParams, TagsRenameParams, TagsRenameResult,
+    TasksAddParams, TasksDeleteQueryParams, TasksListParams, TasksSaveQueryParams,
+    TasksTimeSummaryParams, TasksToggleParams, TasksUpdateParams, TemplateCreatePageParams,
+    TemplateCreatePageResult, TemplateSaveFromPageParams, TemplateSaveFromPageResult,
+    TemplatesInsertParams, ThemeGetCssVariablesParams, ThemeMode, ThemeResponse, ThemesApplyParams,
+    ThemesApplyResult, ToastTone, TrashDeleteResult, TrashEmptyResult, TrashPathParams,
+    TrashRestoreResult, UiDensity, UiLanguage, UiLayoutPatch, UpcomingReminder, VaultChangeReason,
+    VaultCloseResult, VaultConfigPatch, VaultCreateParams, VaultDeleteParams, VaultDeleteResult,
+    VaultDocsResult, VaultOpenDocsParams, VaultOpenParams, VaultStatus, VimFeedParams,
+    VimResetParams, WidgetsApplyInboxParams, WidgetsSnapshotParams, WorkspacesSaveParams,
+    WritingDiffParams, normalize_background_check_minutes,
 };
 use crate::rich_blocks::{RichBlocksContext, compute_page_rich_blocks};
 use crate::security::{
@@ -155,6 +155,7 @@ use crate::theme::{
     build_theme_response, compute_css_variables_full, normalize_dark_surface,
     normalize_light_surface, theme_changed_event,
 };
+use crate::unwritten::{UnwrittenDays, on_disk};
 use crate::utf16::utf16_to_byte_offset;
 use crate::vault_ops::{
     ViewContext, build_backlinks, build_locked_encrypted_page_detail, build_page_detail,
@@ -287,6 +288,8 @@ pub struct AppShell {
     open: Option<OpenVault>,
     recent_vaults: Vec<RecentVault>,
     sessions: HashMap<String, PageEditorSession>,
+    /// What the journal days without a note start with (`crate::unwritten`).
+    unwritten: UnwrittenDays,
     tabs: Vec<TabItem>,
     active_tab_id: String,
     recent_command_ids: Vec<String>,
@@ -305,6 +308,36 @@ pub struct AppShell {
     read_notification_ids: HashSet<String>,
     events: Vec<ShellEvent>,
     id_counter: u64,
+}
+
+/// Where a ref that names a day and no place in it leads: today is the top of the journal, any
+/// other day is shown as its page — what the day starts with when it has no note yet
+/// (`crate::unwritten`).
+fn day_without_place(
+    index: &VaultIndex,
+    path: String,
+    date_iso: String,
+    is_today: bool,
+) -> ResolvedOpenRef {
+    let (view, title) = if is_today {
+        ("journal", date_iso.clone())
+    } else {
+        let title = index
+            .note(&path)
+            .map(|n| n.title.clone())
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| paths::page_title(&path).to_string());
+        ("page", title)
+    };
+    ResolvedOpenRef {
+        view: view.to_string(),
+        path,
+        title,
+        date: Some(date_iso),
+        line: None,
+        block_id: None,
+        heading: None,
+    }
 }
 
 impl fmt::Debug for AppShell {
@@ -369,6 +402,7 @@ impl AppShell {
             open: None,
             recent_vaults: Vec::new(),
             sessions: HashMap::new(),
+            unwritten: UnwrittenDays::default(),
             tabs: vec![default_tab],
             active_tab_id,
             recent_command_ids: Vec::new(),
@@ -681,6 +715,7 @@ impl AppShell {
         if let Some(prev) = self.open.take() {
             let prev_path = prev.vault.root_path().to_string();
             self.sessions.clear();
+            self.unwritten.clear();
             self.agent_threads.clear();
             self.runtime_notifications.clear();
             self.read_notification_ids.clear();
@@ -990,15 +1025,12 @@ impl AppShell {
                     heading: explicit_heading,
                 });
             }
-            return Ok(ResolvedOpenRef {
-                view: "journal".to_string(),
-                path: jpath,
-                title: date_iso.clone(),
-                date: Some(date_iso),
-                line: None,
-                block_id: None,
-                heading: None,
-            });
+            return Ok(day_without_place(
+                &open.index,
+                jpath,
+                date_iso,
+                day == today,
+            ));
         }
 
         // 2. Existing page via VaultIndex link resolution (exact path, with/without `.md`,
@@ -1058,15 +1090,12 @@ impl AppShell {
                         heading: explicit_heading,
                     });
                 }
-                return Ok(ResolvedOpenRef {
-                    view: "journal".to_string(),
-                    path: jpath,
-                    title: date_iso.clone(),
-                    date: Some(date_iso),
-                    line: None,
-                    block_id: None,
-                    heading: None,
-                });
+                return Ok(day_without_place(
+                    &open.index,
+                    jpath,
+                    date_iso,
+                    day == today,
+                ));
             }
         }
 
@@ -1275,8 +1304,20 @@ impl AppShell {
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::JournalList>(
                     method,
-                    build_journal_list(&mut open.vault, &open.index, &mut self.sessions, &p, &ctx)?,
+                    build_journal_list(
+                        &mut open.vault,
+                        &open.index,
+                        &mut self.sessions,
+                        &mut self.unwritten,
+                        &p,
+                        &ctx,
+                    )?,
                 )
+            }
+            "journal.dayPage" => {
+                let p: JournalDayPageParams =
+                    parse_params::<rpc_method::JournalDayPage>(method, params)?;
+                reply::<rpc_method::JournalDayPage>(method, self.journal_day_page(&p)?)
             }
             "page.read" => {
                 let p: PageIdParams = parse_params::<rpc_method::PageRead>(method, params)?;
@@ -3357,6 +3398,7 @@ impl AppShell {
         // open with what was typed — and their folds and undo history stay.
         if !same_vault_refresh {
             self.sessions.clear();
+            self.unwritten.clear();
             self.active_theme_path = None;
             self.active_theme_layer = None;
             self.runtime_notifications.clear();
@@ -3616,6 +3658,30 @@ impl AppShell {
         })
     }
 
+    /// `journal.dayPage`: where the note of a day is, or will be. Never writes: a day without a
+    /// note opens as what it starts with (`page.read`), and its first change makes the file.
+    fn journal_day_page(
+        &mut self,
+        params: &JournalDayPageParams,
+    ) -> Result<JournalDayPageResult, RpcError> {
+        let raw = params.date.trim();
+        let day = parse_iso_date(raw)
+            .ok_or_else(|| RpcError::invalid_params(format!("Not a date (YYYY-MM-DD): {raw}")))?;
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        let page_id = journal_file_for(&mut open.vault, day);
+        if page_id.is_empty() {
+            return Err(RpcError::invalid_params(format!(
+                "No journal page for {raw}"
+            )));
+        }
+        let exists = open.vault.exists(&page_id) || on_disk(&open.vault, &page_id);
+        Ok(JournalDayPageResult {
+            date: iso_date(day),
+            page_id,
+            exists,
+        })
+    }
+
     fn page_read(&mut self, raw_page_id: &str) -> Result<PageDetail, RpcError> {
         let norm = normalize_page_id(raw_page_id)?;
         let ctx = self.view_context();
@@ -3653,25 +3719,29 @@ impl AppShell {
             ));
         }
 
+        // A journal day without a note reads as what it starts with (`crate::unwritten`).
+        let (now, locale) = self.now_and_locale();
         let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-        let content = open
-            .vault
-            .read_text(&norm)
+        let note = self
+            .unwritten
+            .read_or_start(&mut open.vault, &norm, &now, locale)
             .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?;
         let session = self
             .sessions
             .entry(norm.clone())
-            .or_insert_with(|| PageEditorSession::from_source(&content));
-        session.sync_from_source(&content);
-        Ok(build_page_detail(
+            .or_insert_with(|| PageEditorSession::from_source(&note.text));
+        session.sync_from_source(&note.text);
+        let mut detail = build_page_detail(
             &mut open.vault,
             &open.index,
             session,
             &norm,
-            &content,
+            &note.text,
             &open.favorites,
             &ctx,
-        ))
+        );
+        detail.unwritten = note.unwritten.then_some(true);
+        Ok(detail)
     }
 
     fn page_write(&mut self, params: &PageWriteParams) -> Result<PageDetail, RpcError> {
@@ -3754,11 +3824,18 @@ impl AppShell {
             return Ok(detail);
         }
 
+        let (now, locale) = self.now_and_locale();
         let (vault_path, is_journal, detail, retarget) = {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
             let dialect = dialect_config(open.vault.config());
             let is_journal = journal_date_from_path(&norm, &dialect).is_some();
-            if !open.vault.exists(&norm) && !is_journal {
+            // A journal day without a note is written by this, its first change.
+            if !open.vault.exists(&norm)
+                && self
+                    .unwritten
+                    .read_or_start(&mut open.vault, &norm, &now, locale)
+                    .is_none()
+            {
                 return Err(RpcError::not_found(format!("Page not found: {norm}")));
             }
             open.vault.set_history_reason("edit");
@@ -3910,8 +3987,9 @@ impl AppShell {
     /// `page.followLink`: the note a clicked `[[target]]` opens (docs/SYNTAX.md §2) — the one
     /// the link resolves to (vault path, path relative to `from_page_id`, base name, alias),
     /// otherwise a new empty page where an unresolved link points: in `newPagesFolder`
-    /// ("Projekty/Dom" keeps its folders), a date that day's journal page (from the journal
-    /// template, as any new day). A missing attachment (`[[scan.pdf]]`) is never made a page.
+    /// ("Projekty/Dom" keeps its folders). A link to a day without a note opens that day and
+    /// makes nothing: the day's note is written by the first change there, as any new day's
+    /// (`crate::unwritten`). A missing attachment (`[[scan.pdf]]`) is never made a page.
     fn page_follow_link(
         &mut self,
         params: &PageFollowLinkParams,
@@ -3931,12 +4009,6 @@ impl AppShell {
         };
         let in_docs = self.is_in_docs_vault();
         let default_mode = self.settings.default_note_mode;
-        let now = Now::new(self.clock.now_local(), self.time_zone.clone());
-        let locale = match self.settings.language {
-            UiLanguage::Pl => UiLocale::Polish,
-            UiLanguage::En => UiLocale::English,
-            UiLanguage::De => UiLocale::German,
-        };
         let note_title = |index: &VaultIndex, path: &str| {
             index
                 .note(path)
@@ -3981,43 +4053,50 @@ impl AppShell {
         }
 
         let dialect = dialect_config(open.vault.config());
-        let (path, created, reason) = if let Some(day) = journal_date_from_path(&wanted, &dialect) {
-            let ensured = ensure_journal(&mut open.vault, day, &now, locale, ChangeSource::User);
-            if ensured.path.is_empty() {
-                return Err(RpcError::io(if ensured.error.is_empty() {
-                    format!("Cannot create the journal page for {}", iso_date(day))
-                } else {
-                    ensured.error
-                }));
-            }
-            (ensured.path, ensured.created, VaultChangeReason::Journal)
-        } else {
-            // The path is final (folders spelled as the vault spells them): created from the root.
-            let made = create_page(
-                &mut open.vault,
-                paths::strip_markdown_extension(&wanted),
-                Some(""),
-                Some(default_mode.into()),
-                "",
-                ChangeSource::User,
-            );
-            if made.path.is_empty() {
+        if let Some(day) = journal_date_from_path(&wanted, &dialect) {
+            // A day: where its note is (also under another name the journal folder accepts) or
+            // will be. Looking at a day makes no file.
+            let path = journal_file_for(&mut open.vault, day);
+            if path.is_empty() {
                 return Err(RpcError::invalid_params(format!(
-                    "Cannot create page '{target}': {}",
-                    if made.problem.detail.is_empty() {
-                        made.problem.name
-                    } else {
-                        made.problem.detail
-                    }
+                    "No journal page for {}",
+                    iso_date(day)
                 )));
             }
-            (made.path, !made.existing, VaultChangeReason::Pages)
-        };
+            return Ok(PageFollowLinkResult {
+                title: note_title(&open.index, &path),
+                page_id: path,
+                created: false,
+            });
+        }
+        // The path is final (folders spelled as the vault spells them): created from the root.
+        let made = create_page(
+            &mut open.vault,
+            paths::strip_markdown_extension(&wanted),
+            Some(""),
+            Some(default_mode.into()),
+            "",
+            ChangeSource::User,
+        );
+        if made.path.is_empty() {
+            return Err(RpcError::invalid_params(format!(
+                "Cannot create page '{target}': {}",
+                if made.problem.detail.is_empty() {
+                    made.problem.name
+                } else {
+                    made.problem.detail
+                }
+            )));
+        }
+        let (path, created) = (made.path, !made.existing);
         sync_vault_events(&mut open.vault, &mut open.index);
         let title = note_title(&open.index, &path);
         let vault_path = open.vault.root_path().to_string();
         if created {
-            self.emit(ShellEvent::VaultChanged { vault_path, reason });
+            self.emit(ShellEvent::VaultChanged {
+                vault_path,
+                reason: VaultChangeReason::Pages,
+            });
         }
         Ok(PageFollowLinkResult {
             page_id: path,
@@ -4260,8 +4339,15 @@ impl AppShell {
     ) -> Result<crate::protocol::PageBacklinksResult, RpcError> {
         let norm = normalize_page_id(raw_page_id)?;
         let ctx = self.view_context();
+        let (now, locale) = self.now_and_locale();
         let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-        if !open.vault.exists(&norm) {
+        // A journal day without a note has its links too: what already names it.
+        if !open.vault.exists(&norm)
+            && self
+                .unwritten
+                .start_text(&mut open.vault, &norm, &now, locale)
+                .is_none()
+        {
             return Err(RpcError::not_found(format!("Page not found: {norm}")));
         }
         Ok(build_backlinks(
@@ -4288,11 +4374,13 @@ impl AppShell {
                 items: session.outline_headings(),
             });
         }
+        let (now, locale) = self.now_and_locale();
         let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-        let content = open
-            .vault
-            .read_text(&norm)
-            .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?;
+        let content = self
+            .unwritten
+            .read_or_start(&mut open.vault, &norm, &now, locale)
+            .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?
+            .text;
         let session = self
             .sessions
             .entry(norm)
@@ -4329,11 +4417,13 @@ impl AppShell {
                 &ctx,
             ));
         }
+        let (now, locale) = self.now_and_locale();
         let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-        let content = open
-            .vault
-            .read_text(&norm)
-            .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?;
+        let content = self
+            .unwritten
+            .read_or_start(&mut open.vault, &norm, &now, locale)
+            .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?
+            .text;
         Ok(compute_page_rich_blocks(
             &mut open.vault,
             &open.index,
@@ -4404,11 +4494,14 @@ impl AppShell {
             return Ok(PagePropertiesResult { properties });
         }
 
+        // A journal day without a note: the property is its first change.
+        let (now, locale) = self.now_and_locale();
         let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-        let content = open
-            .vault
-            .read_text(&norm)
-            .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?;
+        let content = self
+            .unwritten
+            .read_or_start(&mut open.vault, &norm, &now, locale)
+            .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?
+            .text;
         let (updated, properties) = set_property_in_content(
             &content,
             &params.key,
@@ -4461,11 +4554,14 @@ impl AppShell {
             return Ok(PagePropertiesResult { properties });
         }
 
+        // A journal day without a note: the property is its first change.
+        let (now, locale) = self.now_and_locale();
         let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-        let content = open
-            .vault
-            .read_text(&norm)
-            .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?;
+        let content = self
+            .unwritten
+            .read_or_start(&mut open.vault, &norm, &now, locale)
+            .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?
+            .text;
         let (updated, properties) = delete_property_in_content(&content, &params.key)?;
         if updated != content {
             if !open.vault.write_text(&norm, &updated, ChangeSource::User) {
@@ -4525,15 +4621,17 @@ impl AppShell {
             });
         }
 
+        let (now, locale) = self.now_and_locale();
         let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
         let dialect = dialect_config(open.vault.config());
         let is_journal = journal_date_from_path(&norm, &dialect).is_some();
 
-        let mut content = match open.vault.read_text(&norm) {
-            Some(text) => text,
-            None if is_journal => String::new(),
-            None => return Err(RpcError::not_found(format!("Page not found: {norm}"))),
-        };
+        // A journal day without a note opens as what it starts with (`crate::unwritten`).
+        let mut content = self
+            .unwritten
+            .read_or_start(&mut open.vault, &norm, &now, locale)
+            .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?
+            .text;
 
         let current_mode: NoteMode = resolve_note_mode(&content, is_journal, &dialect)
             .mode
@@ -4598,11 +4696,13 @@ impl AppShell {
             });
         }
 
+        let (now, locale) = self.now_and_locale();
         let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-        let content = open
-            .vault
-            .read_text(&norm)
-            .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?;
+        let content = self
+            .unwritten
+            .read_or_start(&mut open.vault, &norm, &now, locale)
+            .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?
+            .text;
         let dialect = dialect_config(open.vault.config());
         let is_journal = journal_date_from_path(&norm, &dialect).is_some();
         let mode: NoteMode = resolve_note_mode(&content, is_journal, &dialect)
@@ -4674,15 +4774,18 @@ impl AppShell {
             });
         }
 
+        let (now, locale) = self.now_and_locale();
         let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
         let dialect = dialect_config(open.vault.config());
         let is_journal = journal_date_from_path(&norm, &dialect).is_some();
 
-        let existing = match open.vault.read_text(&norm) {
-            Some(text) => text,
-            None if is_journal => String::new(),
-            None => return Err(RpcError::not_found(format!("Page not found: {norm}"))),
-        };
+        // A journal day without a note is edited from what it starts with, and the first
+        // change writes its file (`crate::unwritten`).
+        let existing = self
+            .unwritten
+            .read_or_start(&mut open.vault, &norm, &now, locale)
+            .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?
+            .text;
 
         let current_mode: NoteMode = resolve_note_mode(&existing, is_journal, &dialect)
             .mode
@@ -6515,13 +6618,15 @@ impl AppShell {
             self.drop_encrypted_sessions();
         }
 
-        let exists = self
-            .open
-            .as_mut()
-            .ok_or_else(RpcError::vault_not_open)?
-            .vault
-            .exists(&norm);
-        if !exists {
+        // A journal day without a note answers too: nothing in it is encrypted yet.
+        let (now, locale) = self.now_and_locale();
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        if !open.vault.exists(&norm)
+            && self
+                .unwritten
+                .start_text(&mut open.vault, &norm, &now, locale)
+                .is_none()
+        {
             return Err(RpcError::not_found(format!("Page not found: {norm}")));
         }
 
@@ -6558,13 +6663,12 @@ impl AppShell {
             });
         }
 
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
         let content = self
-            .open
-            .as_mut()
-            .ok_or_else(RpcError::vault_not_open)?
-            .vault
-            .read_text(&norm)
-            .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?;
+            .unwritten
+            .read_or_start(&mut open.vault, &norm, &now, locale)
+            .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?
+            .text;
         let inline_spans = self
             .security
             .collect_inline_spans(&norm, &content, mono_now);
@@ -7059,6 +7163,14 @@ impl AppShell {
                 if is_encrypted_note_path(&norm) {
                     self.resolve_unlocked_encrypted_note(&norm)?
                         .map(|(plain, _)| plain)
+                } else if let Some(open) = self.open.as_mut() {
+                    // A journal day without a note is counted as what it starts with.
+                    let (now, locale) = (
+                        Now::new(self.clock.now_local(), self.time_zone.clone()),
+                        self.settings.language.to_dates_locale(),
+                    );
+                    self.unwritten
+                        .start_text(&mut open.vault, &norm, &now, locale)
                 } else {
                     None
                 }
@@ -7513,6 +7625,14 @@ impl AppShell {
             tz: self.time_zone.clone(),
             language: self.settings.language,
         }
+    }
+
+    /// The moment and the language a day's starting text is filled in for (`crate::unwritten`).
+    fn now_and_locale(&self) -> (Now, UiLocale) {
+        (
+            Now::new(self.clock.now_local(), self.time_zone.clone()),
+            self.settings.language.to_dates_locale(),
+        )
     }
 
     fn view_context(&self) -> ViewContext {

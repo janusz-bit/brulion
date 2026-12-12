@@ -128,6 +128,13 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
       expect(res.todaySummary.date).toBeTruthy();
     },
   },
+  'journal.dayPage': {
+    params: { date: '2026-12-01' },
+    validate: (res) => {
+      // A day without a note: where its note will be, and that it is not there yet.
+      expect(res).toEqual({ date: '2026-12-01', pageId: 'journal-2026-12-01', exists: false });
+    },
+  },
   'page.read': {
     params: { pageId: 'page-nocny2' },
     validate: (res) => {
@@ -1600,17 +1607,17 @@ const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
   webViewer: 'web-viewer-view',
 };
 
-describe('RPC protocol parity (215/215) & DestinationKind render contract', () => {
+describe('RPC protocol parity (216/216) & DestinationKind render contract', () => {
   // `RpcMethods` and `RPC_METHOD_NAMES` are generated from Rust's typed method table
   // (protocol.generated.ts), and the matrix's mapped type makes tsc demand an entry per method.
   it('covers every RPC method of the generated table', () => {
     const matrixMethods = Object.keys(RPC_CONTRACT_MATRIX).sort();
 
-    expect(RPC_METHOD_NAMES).toHaveLength(215);
+    expect(RPC_METHOD_NAMES).toHaveLength(216);
     expect(matrixMethods).toEqual([...RPC_METHOD_NAMES].sort());
   });
 
-  it('handles every single one of the 215 RPC methods in createMockTransport() with well-shaped results', async () => {
+  it('handles every single one of the 216 RPC methods in createMockTransport() with well-shaped results', async () => {
     const methods = Object.keys(RPC_CONTRACT_MATRIX) as RpcMethodName[];
 
     for (const method of methods) {

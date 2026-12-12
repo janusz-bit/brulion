@@ -369,7 +369,8 @@ pub fn build_tree(
     }
 }
 
-/// Build a full [`PageDetail`] snapshot for an existing vault page.
+/// Build a full [`PageDetail`] snapshot for a vault page: `content` is its file's text, or what a
+/// journal day without a note starts with (the caller then marks it `unwritten`).
 pub fn build_page_detail(
     vault: &mut Vault,
     index: &VaultIndex,
@@ -415,6 +416,7 @@ pub fn build_page_detail(
         encrypted: None,
         unlocked: None,
         encryption_hint: None,
+        unwritten: None,
     }
 }
 
@@ -446,6 +448,7 @@ pub fn build_locked_encrypted_page_detail(
         encrypted: Some(true),
         unlocked: Some(false),
         encryption_hint: (!clean_hint.is_empty()).then(|| clean_hint.to_string()),
+        unwritten: None,
     }
 }
 
@@ -496,6 +499,7 @@ pub fn build_unlocked_encrypted_page_detail(
         encrypted: Some(true),
         unlocked: Some(true),
         encryption_hint: (!clean_hint.is_empty()).then(|| clean_hint.to_string()),
+        unwritten: None,
     }
 }
 

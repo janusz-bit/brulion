@@ -2262,6 +2262,23 @@ export interface JournalDayContextResult {
   yearAgo: JournalYearAgoItem[];
 }
 
+export interface JournalDayPageParams {
+  /** The day, `YYYY-MM-DD`. */
+  date: string;
+}
+
+/** Where a day's note is, or will be once the day is written in (`journal.dayPage`). */
+export interface JournalDayPageResult {
+  date: string;
+  /** The day has a note. */
+  exists: boolean;
+  /**
+   * The day's page: its note's path (also under another name the journal folder accepts), or
+   * for a day without a note the path its first change will write.
+   */
+  pageId: string;
+}
+
 export interface JournalDayPlanItem {
   alarm: boolean;
   done: boolean;
@@ -2567,6 +2584,11 @@ export interface PageDetail {
   tags: string[];
   title: string;
   unlocked?: boolean;
+  /**
+   * `true` for a journal day that has no note yet: `content` and `blocks` are what the day
+   * starts with (the journal template, or nothing), and the first change writes its file.
+   */
+  unwritten?: boolean;
   updatedAt: string;
 }
 
@@ -4131,6 +4153,7 @@ export interface RpcMethods {
   'io.formats': { params: NoParams; result: IoFormatsResult };
   'io.importFiles': { params: IoImportFilesParams; result: IoImportFilesResult };
   'journal.dayContext': { params: JournalDayContextParams; result: JournalDayContextResult };
+  'journal.dayPage': { params: JournalDayPageParams; result: JournalDayPageResult };
   'journal.list': { params: JournalListParams; result: JournalListResult };
   'layout.get': { params: NoParams; result: UiLayoutSnapshot };
   'layout.reset': { params: NoParams; result: UiLayoutSnapshot };
@@ -4350,6 +4373,7 @@ export const RPC_METHOD_NAMES = [
   'io.formats',
   'io.importFiles',
   'journal.dayContext',
+  'journal.dayPage',
   'journal.list',
   'layout.get',
   'layout.reset',
