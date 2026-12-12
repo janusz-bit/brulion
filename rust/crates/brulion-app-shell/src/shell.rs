@@ -3,7 +3,7 @@
 //! `brulion-extensions`, and `brulion-app-ui` behind a single typed JSON-RPC & event contract.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -793,6 +793,27 @@ impl AppShell {
         languages: Option<Vec<String>>,
     ) {
         self.spell.restore_preferences(enabled, languages);
+    }
+
+    /// Persisted per-extension enabled/disabled overrides (for browser WASM snapshots and native
+    /// host adapters).
+    pub fn extension_enabled_snapshot(&self) -> BTreeMap<String, bool> {
+        self.extension_enabled
+            .iter()
+            .map(|(k, v)| (k.clone(), *v))
+            .collect()
+    }
+
+    /// Restore persisted per-extension enabled/disabled overrides (e.g. from a browser WASM
+    /// snapshot or native `shell-state.json`).
+    pub fn restore_extension_enabled(&mut self, map: BTreeMap<String, bool>) {
+        self.extension_enabled.clear();
+        for (id, enabled) in map {
+            let trimmed = id.trim();
+            if !trimmed.is_empty() {
+                self.extension_enabled.insert(trimmed.to_owned(), enabled);
+            }
+        }
     }
 
     /// Borrow the active vault's live [`VaultIndex`] (if a vault is open).
@@ -1820,9 +1841,12 @@ impl AppShell {
                 let p: crate::protocol::ExtensionActivateContributionParams =
                     parse_params::<rpc_method::ExtensionsActivateContribution>(method, params)?;
                 self.ext_question_serial = self.ext_question_serial.saturating_add(1);
+                let index = self.open.as_ref().map(|o| &o.index);
                 reply::<rpc_method::ExtensionsActivateContribution>(
                     method,
                     crate::extensions_m9b::extensions_activate_contribution(
+                        &self.extension_enabled,
+                        index,
                         &p,
                         self.ext_question_serial,
                         self.settings.language,
@@ -1846,6 +1870,7 @@ impl AppShell {
                 reply::<rpc_method::ExtensionsSandboxRenderView>(
                     method,
                     crate::extensions_m9b::extensions_sandbox_render_view(
+                        &self.extension_enabled,
                         index,
                         &p,
                         self.settings.language,
@@ -1866,6 +1891,7 @@ impl AppShell {
                         self.fs.as_ref(),
                         vault,
                         index,
+                        &self.extension_enabled,
                         &p,
                         self.settings.language,
                         date,

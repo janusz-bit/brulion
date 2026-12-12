@@ -2177,6 +2177,8 @@ export const pl = {
   gymTabCatalog: 'Katalog',
   gymPluginDisabled: 'Wtyczka Siłownia jest wyłączona.',
   gymPluginEnable: 'Włącz',
+  habitsPluginDisabled: 'Wtyczka Nawyki jest wyłączona.',
+  flashcardsPluginDisabled: 'Wtyczka Fiszki jest wyłączona.',
   gymRestAria: 'Timer przerwy',
   gymRestPresetSeconds: '{count} s',
   gymRestAdd30: '+30 s',

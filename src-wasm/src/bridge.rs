@@ -59,6 +59,9 @@ pub struct VaultSnapshot {
     /// Persisted explicit spelling languages (`None` = UI default).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spell_languages: Option<Vec<String>>,
+    /// Persisted per-extension enabled/disabled overrides (built-ins and custom vault plugins).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extension_enabled: BTreeMap<String, bool>,
 }
 
 /// Stateful browser shell wrapping [`AppShell`] over an in-memory [`MemFs`] and [`BrowserClock`].
@@ -271,6 +274,7 @@ impl BrowserShell {
             settings: Some(self.shell.settings_snapshot()),
             spell_enabled: self.shell.spell_explicit_enabled(),
             spell_languages: self.shell.spell_explicit_languages(),
+            extension_enabled: self.shell.extension_enabled_snapshot(),
         };
         serde_json::to_string(&snapshot)
             .map_err(|err| format!("Failed to serialize vault snapshot: {err}"))
@@ -390,6 +394,8 @@ impl BrowserShell {
         }
         self.shell
             .restore_spell_preferences(snapshot.spell_enabled, snapshot.spell_languages);
+        self.shell
+            .restore_extension_enabled(snapshot.extension_enabled);
 
         self.vault_path = target_root.clone();
         self.shell
@@ -872,6 +878,90 @@ mod tests {
                 .iter()
                 .any(|v| v.path == "/brulion-second"),
             "stale /brulion-second must be cleared when importing empty recentVaults"
+        );
+    }
+
+    #[test]
+    fn snapshot_preserves_disabled_extensions_across_reload() {
+        let dt = jiff::civil::date(2026, 12, 10).at(12, 0, 0, 0);
+        let clock = Arc::new(BrowserClock::fixed(
+            dt,
+            1_796_900_400_000,
+            jiff::tz::TimeZone::UTC,
+        ));
+        let mut shell = BrowserShell::new_demo_with_clock("pl", clock.clone());
+
+        // Disable silownia and fiszki in session 1.
+        shell
+            .rpc_json("extensions.toggle", r#"{"id":"silownia","enabled":false}"#)
+            .unwrap();
+        shell
+            .rpc_json("extensions.toggle", r#"{"id":"fiszki","enabled":false}"#)
+            .unwrap();
+
+        let snapshot_json = shell.export_snapshot_json().unwrap();
+        let parsed: VaultSnapshot = serde_json::from_str(&snapshot_json).unwrap();
+        assert_eq!(parsed.extension_enabled.get("silownia"), Some(&false));
+        assert_eq!(parsed.extension_enabled.get("fiszki"), Some(&false));
+
+        // Restore into a brand new BrowserShell (simulating page reload).
+        let mut reloaded = BrowserShell::new_empty("pl", clock);
+        reloaded.import_snapshot_json(&snapshot_json).unwrap();
+
+        let list: brulion_app_shell::ExtensionsListResult =
+            serde_json::from_str(&reloaded.rpc_json("extensions.list", "{}").unwrap()).unwrap();
+        let by_id = |id: &str| {
+            list.extensions
+                .iter()
+                .find(|e| e.id == id)
+                .expect("built-in extension present")
+                .enabled
+        };
+        assert!(
+            !by_id("silownia"),
+            "silownia must remain disabled after reload"
+        );
+        assert!(!by_id("fiszki"), "fiszki must remain disabled after reload");
+        assert!(by_id("nawyki"), "nawyki must stay enabled after reload");
+        assert!(by_id("asystent"), "asystent must stay enabled after reload");
+
+        // Contributions and sandbox Live View also respect restored disabled state.
+        let contribs: brulion_app_shell::ExtensionContributionsResult =
+            serde_json::from_str(&reloaded.rpc_json("extensions.contributions", "{}").unwrap())
+                .unwrap();
+        assert!(!contribs.items.iter().any(|c| c.extension == "silownia"));
+        assert!(!contribs.items.iter().any(|c| c.extension == "fiszki"));
+
+        let view: brulion_app_shell::ExtensionSandboxRenderViewResult = serde_json::from_str(
+            &reloaded
+                .rpc_json(
+                    "extensions.sandboxRenderView",
+                    r#"{"extensionId":"silownia"}"#,
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(!view.ok);
+        assert!(view.error.is_some());
+
+        // Legacy v1 snapshot without extensionEnabled resets overrides cleanly to built-in defaults.
+        let legacy_snapshot = r##"{
+            "version": 1,
+            "vaultPath": "/brulion-web",
+            "files": {
+                "Fresh.md": { "encoding": "utf8", "data": "# Fresh" }
+            }
+        }"##;
+        reloaded.import_snapshot_json(legacy_snapshot).unwrap();
+        let after_legacy: brulion_app_shell::ExtensionsListResult =
+            serde_json::from_str(&reloaded.rpc_json("extensions.list", "{}").unwrap()).unwrap();
+        assert!(
+            after_legacy
+                .extensions
+                .iter()
+                .find(|e| e.id == "silownia")
+                .unwrap()
+                .enabled
         );
     }
 }

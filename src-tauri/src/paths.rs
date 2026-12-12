@@ -7,6 +7,7 @@
 
 #![forbid(unsafe_code)]
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::{self, Metadata, OpenOptions};
 use std::io::{self, Write};
@@ -1522,6 +1523,10 @@ pub struct PersistedVaultState {
     pub legacy_qt_imported: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spell: Option<PersistedSpellConfig>,
+    /// Persisted per-extension enabled/disabled overrides (`silownia`, `nawyki`, `fiszki`,
+    /// `asystent`, or `page:<path>` / `wasm:<path>`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extension_enabled: BTreeMap<String, bool>,
 }
 
 impl PersistedVaultState {
@@ -2829,6 +2834,7 @@ mod tests {
             ai: None,
             legacy_qt_imported: false,
             spell: None,
+            extension_enabled: BTreeMap::new(),
         };
         state.normalize();
         save_vault_state(&path, &state).unwrap();
@@ -2914,6 +2920,7 @@ mod tests {
             }),
             legacy_qt_imported: false,
             spell: None,
+            extension_enabled: BTreeMap::new(),
         };
         save_vault_state(&path, &state).unwrap();
 
@@ -3086,6 +3093,7 @@ mod tests {
             ai: None,
             legacy_qt_imported: false,
             spell: None,
+            extension_enabled: BTreeMap::new(),
         };
         save_vault_state(&path, &base_vault).unwrap();
 
@@ -3205,6 +3213,7 @@ mod tests {
             ai: None,
             legacy_qt_imported: false,
             spell: None,
+            extension_enabled: BTreeMap::new(),
         };
         save_vault_state(&path, &base_vault).unwrap();
 
@@ -3327,6 +3336,7 @@ mod tests {
             ai: None,
             legacy_qt_imported: false,
             spell: None,
+            extension_enabled: BTreeMap::new(),
         };
         save_vault_state(&path, &base_vault).unwrap();
 
@@ -3388,6 +3398,7 @@ mod tests {
             ai: None,
             legacy_qt_imported: false,
             spell: None,
+            extension_enabled: BTreeMap::new(),
         };
         save_vault_state(&path, &base_vault).unwrap();
 

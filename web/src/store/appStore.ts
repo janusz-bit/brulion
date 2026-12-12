@@ -1482,6 +1482,7 @@ async function refreshLocalizedData(
     syncRes,
     notificationsRes,
     extensionsRes,
+    extensionContributionsRes,
     ioFormatsRes,
     treeRes,
     journalRes,
@@ -1499,6 +1500,7 @@ async function refreshLocalizedData(
     client.call('sync.status', {}).catch(() => null),
     client.call('notifications.list', {}).catch(() => null),
     client.call('extensions.list', {}).catch(() => null),
+    client.call('extensions.contributions', {}).catch(() => null),
     client.call('io.formats', {}).catch(() => null),
     hasVault ? client.call('tree.list', {}).catch(() => null) : Promise.resolve(null),
     hasVault ? client.call('journal.list', {}).catch(() => null) : Promise.resolve(null),
@@ -1539,6 +1541,9 @@ async function refreshLocalizedData(
         }
       : {}),
     ...(extensionsRes ? { extensions: extensionsRes.extensions } : {}),
+    ...(extensionContributionsRes
+      ? { extensionContributions: extensionContributionsRes.items }
+      : {}),
     ...(ioFormatsRes ? { ioFormats: ioFormatsRes } : {}),
     ...(treeRes ? { tree: treeRes } : {}),
     ...(journalRes
@@ -4563,9 +4568,37 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return;
     const res = await client.call('extensions.toggle', { id, enabled });
-    set((state) => ({
-      extensions: state.extensions.map((ext) => (ext.id === id ? res.extension : ext)),
-    }));
+    set((state) => {
+      const nextExtensions = state.extensions.map((ext) => (ext.id === id ? res.extension : ext));
+      const canonical = (raw: string) => {
+        switch (raw.trim()) {
+          case 'ext-gym':
+          case 'gym':
+            return 'silownia';
+          case 'ext-habits':
+          case 'habits':
+            return 'nawyki';
+          case 'ext-flashcards':
+          case 'flashcards':
+            return 'fiszki';
+          case 'ext-assistant':
+          case 'assistant':
+            return 'asystent';
+          default:
+            return raw.trim();
+        }
+      };
+      const toggledCanonical = canonical(res.extension.id);
+      const shouldCloseQuestion =
+        !res.extension.enabled &&
+        state.extensionQuestion !== null &&
+        canonical(state.extensionQuestion.extensionId) === toggledCanonical;
+      return {
+        extensions: nextExtensions,
+        ...(shouldCloseQuestion ? { extensionQuestion: null } : {}),
+      };
+    });
+    await get().loadExtensionContributions();
   },
 
   runExtensionCommand: async (extensionId, commandId) => {

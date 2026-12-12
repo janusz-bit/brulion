@@ -90,6 +90,27 @@ function createFakeWasmBridge(options?: {
         content: `# ${title}`,
       });
     }
+    if (method === 'extensions.toggle') {
+      const id = typeof params.id === 'string' ? params.id : 'silownia';
+      const enabled = Boolean(params.enabled);
+      emit({
+        type: 'toast',
+        id: 'toast-ext-toggle',
+        message: `${enabled ? 'Enabled' : 'Disabled'} ${id}`,
+        tone: 'neutral',
+      });
+      return JSON.stringify({
+        extension: {
+          id,
+          name: id,
+          description: '',
+          enabled,
+          builtIn: true,
+          trusted: true,
+          commands: [],
+        },
+      });
+    }
     throw new Error(`Unsupported fake RPC method: ${method}`);
   });
 
@@ -539,6 +560,41 @@ describe('attachWasmSnapshotPersistence', () => {
     expect(fake.exportSpy).toHaveBeenCalledTimes(2);
     expect(saveSpy).toHaveBeenCalledTimes(2);
     expect(await storage.load()).toBe(englishSnapshot);
+
+    persistence.dispose();
+  });
+
+  it('persists snapshots when extensions.toggle RPC completes even without vault.changed events', async () => {
+    vi.useFakeTimers();
+    const fake = createFakeWasmBridge();
+    const storage = createMemoryStorage();
+    const saveSpy = vi.spyOn(storage, 'save');
+
+    const persistence = await attachWasmSnapshotPersistence(fake.bridge, storage, {
+      debounceMs: 120,
+    });
+
+    const disabledSnapshot = JSON.stringify({
+      version: 1,
+      vaultPath: '/brulion-web',
+      files: {},
+      extensionEnabled: { silownia: false, fiszki: false },
+    });
+    fake.setSnapshot(disabledSnapshot);
+
+    // Calling extensions.toggle emits only a toast (not vault.changed/settings.changed),
+    // yet must still schedule debounced snapshot persistence.
+    await fake.bridge.rpc(
+      'extensions.toggle',
+      JSON.stringify({ id: 'silownia', enabled: false }),
+    );
+    await vi.advanceTimersByTimeAsync(80);
+    expect(saveSpy).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(40);
+    expect(fake.exportSpy).toHaveBeenCalledTimes(1);
+    expect(saveSpy).toHaveBeenCalledTimes(1);
+    expect(await storage.load()).toBe(disabledSnapshot);
 
     persistence.dispose();
   });

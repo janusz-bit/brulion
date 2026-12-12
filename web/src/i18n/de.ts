@@ -2152,6 +2152,8 @@ export const de: TranslationDict = {
   gymTabCatalog: 'Katalog',
   gymPluginDisabled: 'Das Trainings-Plugin ist deaktiviert.',
   gymPluginEnable: 'Aktivieren',
+  habitsPluginDisabled: 'Das Gewohnheiten-Plugin ist deaktiviert.',
+  flashcardsPluginDisabled: 'Das Lernkarten-Plugin ist deaktiviert.',
   gymRestAria: 'Pausentimer',
   gymRestPresetSeconds: '{count} s',
   gymRestAdd30: '+30 s',

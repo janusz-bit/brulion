@@ -397,6 +397,12 @@ const PERSIST_TRIGGER_RPC_METHODS = new Set<string>([
   'settings.set',
   'theme.setAppearance',
   'theme.resetLook',
+  'extensions.toggle',
+  'extensions.saveSource',
+  'extensions.restoreBuiltIn',
+  'extensions.approveVersion',
+  'extensions.setSetting',
+  'extensions.resetSettings',
 ]);
 
 function shouldPersistEvent(eventJson: string): boolean {

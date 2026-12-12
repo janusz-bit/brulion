@@ -2150,6 +2150,8 @@ export const en: TranslationDict = {
   gymTabCatalog: 'Catalog',
   gymPluginDisabled: 'The Gym plugin is turned off.',
   gymPluginEnable: 'Turn on',
+  habitsPluginDisabled: 'The Habits plugin is turned off.',
+  flashcardsPluginDisabled: 'The Flashcards plugin is turned off.',
   gymRestAria: 'Rest timer',
   gymRestPresetSeconds: '{count} s',
   gymRestAdd30: '+30 s',

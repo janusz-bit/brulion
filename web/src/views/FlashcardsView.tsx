@@ -9,7 +9,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Badge, Button, Chip, Kbd, SegmentedControl } from '@/components';
+import { Badge, Button, Chip, EmptyState, Kbd, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { FlashcardRating } from '@/rpc';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
@@ -130,6 +130,8 @@ export function FlashcardsView() {
   const reviewedToday = useAppStore((s) => s.flashcardsReviewedToday);
   const stats = useAppStore((s) => s.flashcardsStats);
   const settings = useAppStore((s) => s.flashcardsSettings);
+  const extensions = useAppStore((s) => s.extensions);
+  const toggleExtension = useAppStore((s) => s.toggleExtension);
   const tree = useAppStore((s) => s.tree);
   const vaultPath = useAppStore((s) => s.vaultPath);
   const attachments = useAppStore((s) => s.attachments);
@@ -146,6 +148,19 @@ export function FlashcardsView() {
   const followLink = useAppStore((s) => s.followLink);
   const navigate = useAppStore((s) => s.navigate);
   const pushToast = useAppStore((s) => s.pushToast);
+
+  const flashcardsExtension = useMemo(
+    () =>
+      extensions.find(
+        (ext) =>
+          ext.id === 'fiszki' ||
+          ext.id === 'ext-flashcards' ||
+          ext.id === 'flashcards' ||
+          /^(fiszki|flashcards|lernkarten|karteikarten)$/i.test(ext.name.trim()),
+      ) ?? null,
+    [extensions],
+  );
+  const pluginDisabled = flashcardsExtension !== null && !flashcardsExtension.enabled;
 
   const resolveCardAssetUrl = useCallback(
     (target: string): string | null => resolveNoteAssetUrl(target, vaultPath, attachments),
@@ -165,15 +180,17 @@ export function FlashcardsView() {
   const firstRateBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
+    if (pluginDisabled) return;
     void loadFlashcardsSettings();
     void loadFlashcardsStats();
-  }, [loadFlashcardsSettings, loadFlashcardsStats]);
+  }, [pluginDisabled, loadFlashcardsSettings, loadFlashcardsStats]);
 
   useEffect(() => {
+    if (pluginDisabled) return;
     if (activeTab === 'stats') {
       void loadFlashcardsStats();
     }
-  }, [activeTab, loadFlashcardsStats]);
+  }, [pluginDisabled, activeTab, loadFlashcardsStats]);
 
   const typeAnswerEnabled = Boolean(settings?.typeAnswer);
 
@@ -324,6 +341,7 @@ export function FlashcardsView() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (
+        pluginDisabled ||
         settingsOpen ||
         paletteOpen ||
         switcherOpen ||
@@ -390,6 +408,7 @@ export function FlashcardsView() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    pluginDisabled,
     activeCard,
     activeTab,
     flipped,
@@ -458,6 +477,33 @@ export function FlashcardsView() {
   const fsrsCanFit = fsrsLogged >= fsrsNeeded;
   const fsrsCustom = settings?.usingCustomWeights ?? stats?.usingCustomWeights ?? false;
   const fsrsProgressPct = Math.min(100, Math.round((fsrsLogged / Math.max(1, fsrsNeeded)) * 100));
+
+  if (pluginDisabled && flashcardsExtension) {
+    return (
+      <div className="view-container" data-testid="flashcards-view">
+        <div className="habits-empty-wrap" data-testid="flashcards-plugin-disabled">
+          <EmptyState message={t('flashcardsPluginDisabled')} />
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            data-testid="flashcards-plugin-enable-btn"
+            onClick={() => {
+              void toggleExtension(flashcardsExtension.id, true).catch((err) => {
+                pushToast({
+                  id: `flashcards-plugin-enable-err-${Date.now()}`,
+                  message: err instanceof Error ? err.message : String(err),
+                  tone: 'danger',
+                });
+              });
+            }}
+          >
+            {t('gymPluginEnable')}
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="view-container" data-testid="flashcards-view">

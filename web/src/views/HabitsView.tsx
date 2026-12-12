@@ -66,6 +66,8 @@ export function HabitsView() {
   const locale = language === 'pl' ? 'pl-PL' : language === 'de' ? 'de-DE' : 'en-US';
   const habits = useAppStore((s) => s.habits);
   const today = useAppStore((s) => s.habitsToday);
+  const extensions = useAppStore((s) => s.extensions);
+  const toggleExtension = useAppStore((s) => s.toggleExtension);
   const toggleHabit = useAppStore((s) => s.toggleHabit);
   const createHabit = useAppStore((s) => s.createHabit);
   const updateHabit = useAppStore((s) => s.updateHabit);
@@ -75,6 +77,19 @@ export function HabitsView() {
   const paletteOpen = useAppStore((s) => s.paletteOpen);
   const switcherOpen = useAppStore((s) => s.switcherOpen);
   const shortcutsOpen = useAppStore((s) => s.shortcutsOpen);
+
+  const habitsExtension = useMemo(
+    () =>
+      extensions.find(
+        (ext) =>
+          ext.id === 'nawyki' ||
+          ext.id === 'ext-habits' ||
+          ext.id === 'habits' ||
+          /^(nawyki|habits|gewohnheiten)$/i.test(ext.name.trim()),
+      ) ?? null,
+    [extensions],
+  );
+  const pluginDisabled = habitsExtension !== null && !habitsExtension.enabled;
 
   const [mode, setMode] = useState<HabitsMode>('14d');
   const [formOpen, setFormOpen] = useState(false);
@@ -190,6 +205,7 @@ export function HabitsView() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (
+        pluginDisabled ||
         formOpen ||
         valuePopover ||
         paletteOpen ||
@@ -231,7 +247,7 @@ export function HabitsView() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [formOpen, valuePopover, paletteOpen, switcherOpen, shortcutsOpen, mode, shiftMonth]);
+  }, [pluginDisabled, formOpen, valuePopover, paletteOpen, switcherOpen, shortcutsOpen, mode, shiftMonth]);
 
   const stats = useMemo(() => {
     const doneToday = habits.filter((h) => h.completedToday).length;
@@ -444,6 +460,33 @@ export function HabitsView() {
       return { iso, isFuture: iso > today };
     });
   }, [todayDate, today]);
+
+  if (pluginDisabled && habitsExtension) {
+    return (
+      <div className="view-container view-container--wide" data-testid="habits-view">
+        <div className="habits-empty-wrap" data-testid="habits-plugin-disabled">
+          <EmptyState message={t('habitsPluginDisabled')} />
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            data-testid="habits-plugin-enable-btn"
+            onClick={() => {
+              void toggleExtension(habitsExtension.id, true).catch((err) => {
+                pushToast({
+                  id: `habits-plugin-enable-err-${Date.now()}`,
+                  message: err instanceof Error ? err.message : String(err),
+                  tone: 'danger',
+                });
+              });
+            }}
+          >
+            {t('gymPluginEnable')}
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="view-container view-container--wide" data-testid="habits-view">

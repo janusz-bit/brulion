@@ -1593,3 +1593,125 @@ test('deep audit regressions: editor skipBlurCommit + normalized Ctrl+Z, Focus M
   errors.assertClean();
 });
 
+test('disabling extensions hides contributions, Live View, Console targets, and domain views and persists across page reload', async ({
+  page,
+}, testInfo) => {
+  const isMobile = testInfo.project.name === 'mobile';
+  const errors = attachErrorCollectors(page);
+
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+
+  const extensionsDest = {
+    id: 'extensions',
+    label: 'Rozszerzenia',
+    viewTestId: 'extensions-view',
+    mobileVia: 'drawer',
+  };
+  const gymDest = {
+    id: 'gym',
+    label: 'Siłownia',
+    viewTestId: 'gym-view',
+    mobileVia: 'drawer',
+  };
+  const habitsDest = CORE_DESTINATIONS.find((d) => d.id === 'habits');
+  const flashcardsDest = CORE_DESTINATIONS.find((d) => d.id === 'flashcards');
+
+  if (!isMobile) {
+    // Gym sidebar contribution starts visible before Siłownia is disabled.
+    await expect(page.getByTestId('ext-contrib-sidebar-quick-log-set')).toBeVisible();
+  }
+
+  // Navigate to Extensions and disable Siłownia, Nawyki, and Fiszki.
+  await navigateViaChrome(page, isMobile, extensionsDest);
+  const extView = page.getByTestId('extensions-view');
+  for (const name of ['Siłownia', 'Nawyki', 'Fiszki']) {
+    const sw = extView.getByRole('switch', { name: `Przełącz rozszerzenie ${name}` });
+    await scrollCenter(sw);
+    await expect(sw).toHaveAttribute('aria-checked', 'true');
+    await sw.click();
+    await expect(sw).toHaveAttribute('aria-checked', 'false');
+  }
+
+  if (!isMobile) {
+    // Sidebar contribution disappears immediately without reload.
+    await expect(page.getByTestId('ext-contrib-sidebar-quick-log-set')).toHaveCount(0);
+  }
+
+  // Live View omits disabled extensions and shows only enabled Asystent AI.
+  const liveTab = extView.getByRole('tab', { name: 'Widok na żywo', exact: true });
+  await scrollCenter(liveTab);
+  await liveTab.click();
+  const livePanel = extView.getByTestId('extensions-live-panel');
+  await expect(livePanel).toBeVisible();
+  await expect(livePanel.getByRole('button', { name: 'Siłownia', exact: true })).toHaveCount(0);
+  await expect(livePanel.getByRole('button', { name: 'Nawyki', exact: true })).toHaveCount(0);
+  await expect(livePanel.getByRole('button', { name: 'Fiszki', exact: true })).toHaveCount(0);
+  await expect(livePanel.getByRole('button', { name: /Asystent/ })).toBeVisible();
+
+  // Luau Console omits disabled extensions from target selector.
+  const consoleTab = extView.getByRole('tab', { name: 'Konsola Luau', exact: true });
+  await scrollCenter(consoleTab);
+  await consoleTab.click();
+  const consoleSelectValues = await extView
+    .getByTestId('luau-console-panel')
+    .locator('select option')
+    .evaluateAll((opts) => opts.map((o) => o.value));
+  expect(consoleSelectValues).not.toContain('silownia');
+  expect(consoleSelectValues).not.toContain('nawyki');
+  expect(consoleSelectValues).not.toContain('fiszki');
+  expect(consoleSelectValues).toContain('asystent');
+
+  // Dedicated views display plugin-disabled states.
+  await navigateViaChrome(page, isMobile, gymDest);
+  await expect(page.getByTestId('gym-plugin-disabled')).toBeVisible();
+
+  await navigateViaChrome(page, isMobile, habitsDest);
+  await expect(page.getByTestId('habits-plugin-disabled')).toBeVisible();
+
+  await navigateViaChrome(page, isMobile, flashcardsDest);
+  await expect(page.getByTestId('flashcards-plugin-disabled')).toBeVisible();
+
+  // Wait for debounced IndexedDB snapshot save to capture extensionEnabled overrides.
+  await expect
+    .poll(async () => {
+      const raw = await readPersistedSnapshot(page);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed.extensionEnabled ?? null;
+    })
+    .toMatchObject({
+      silownia: false,
+      nawyki: false,
+      fiszki: false,
+    });
+
+  // Reload the entire browser page and confirm disabled extensions stay disabled!
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+
+  if (!isMobile) {
+    await expect(page.getByTestId('ext-contrib-sidebar-quick-log-set')).toHaveCount(0);
+  }
+
+  await navigateViaChrome(page, isMobile, extensionsDest);
+  const reloadedExtView = page.getByTestId('extensions-view');
+  for (const name of ['Siłownia', 'Nawyki', 'Fiszki']) {
+    const sw = reloadedExtView.getByRole('switch', { name: `Przełącz rozszerzenie ${name}` });
+    await scrollCenter(sw);
+    await expect(sw).toHaveAttribute('aria-checked', 'false');
+  }
+  const asystentSwitch = reloadedExtView.getByRole('switch', { name: /Przełącz rozszerzenie Asystent/ });
+  await expect(asystentSwitch).toHaveAttribute('aria-checked', 'true');
+
+  // Re-enabling Nawyki from its disabled view restores the active Habits view cleanly.
+  await navigateViaChrome(page, isMobile, habitsDest);
+  await expect(page.getByTestId('habits-plugin-disabled')).toBeVisible();
+  await page.getByTestId('habits-plugin-enable-btn').click();
+  await expect(page.getByTestId('habits-plugin-disabled')).toHaveCount(0);
+  await expect(page.getByTestId('habits-kpi-strip')).toBeVisible();
+
+  errors.assertClean();
+});
+
+
