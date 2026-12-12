@@ -51,6 +51,13 @@ use crate::editor_extras::{
     load_theme_page_layer, parse_date_phrase, read_drawing_scene, resolve_page_comment,
     save_drawing_scene,
 };
+use crate::ext_overlay::ExtensionRuntimeState;
+use crate::ext_registry::{
+    canonical_extension_id, extension_disabled_error, filter_layout_for_extensions,
+    is_extension_enabled_for_vault, required_extension_for_command, required_extension_for_rpc,
+    set_extension_enabled_state,
+};
+use crate::extensions_m9b::is_extension_approved;
 use crate::gym::{
     build_gym_summary, log_gym_set, log_gym_weight, start_gym_plan, toggle_gym_exercise,
 };
@@ -76,15 +83,7 @@ use crate::planning::{
     build_tasks_time_summary, delete_task_query, list_saved_task_queries, next_upcoming_reminder,
     save_task_query, toggle_task_item, update_task_item,
 };
-use crate::ext_overlay::ExtensionRuntimeState;
-use crate::ext_registry::{
-    canonical_extension_id, extension_disabled_error, filter_layout_for_extensions,
-    is_extension_enabled_for_vault, required_extension_for_command, required_extension_for_rpc,
-    set_extension_enabled_state,
-};
-use crate::extensions_m9b::is_extension_approved;
 use crate::protocol::{
-    ExtensionAppOverlayDto, ExtensionsListResult,
     AgentApprovalDecisionKind, AgentMessage, AgentMessageRole, AgentMode, AgentPlanStepStatus,
     AgentThread, AgentThreadState, AgentsDeleteParams, AgentsDeleteResult, AgentsForkParams,
     AgentsListResult, AgentsRecordTurnParams, AgentsRenameParams, AgentsSendParams,
@@ -102,44 +101,45 @@ use crate::protocol::{
     EncryptionDecryptInlineResult, EncryptionDecryptNoteParams, EncryptionEncryptInlineParams,
     EncryptionEncryptInlineResult, EncryptionEncryptNoteParams, EncryptionLockNoteParams,
     EncryptionLockNoteResult, EncryptionNoteTransformResult, EncryptionStatusResult,
-    EncryptionUnlockNoteParams, EncryptionUnlockNoteResult, ExtensionIdParams,
-    ExtensionSaveSourceParams, ExtensionsRunCommandParams, ExtensionsRunCommandResult,
-    ExtensionsToggleParams, ExtensionsToggleResult, FlashcardReviewParams, FlashcardsFitParams,
-    FlashcardsSaveSettingsParams, FolderCreateParams, FolderCreateResult, FormatConvertParams,
-    GraphDataParams, GraphSaveConfigParams, GymLogSetParams, GymLogWeightParams,
-    GymStartPlanParams, GymSummaryParams, GymToggleExerciseParams, HabitsCreateParams,
-    HabitsDeleteParams, HabitsLogParams, HabitsToggleParams, HabitsUpdateParams,
-    HistorySnapshotParams, HotkeysSetParams, IoAnalyzeCsvParams, IoExportPageParams,
-    IoExportPlanParams, IoImportFilesParams, JournalDayContextParams, JournalDayPageParams,
-    JournalDayPageResult, JournalListParams, LinkedDevice, LockActivityParams, LockConfigureParams,
-    LockLockResult, LockStatus, LockUnlockParams, LockUnlockResult, MAX_ALARM_RING_MINUTES,
-    MAX_SNOOZE_MINUTES, MIN_ALARM_RING_MINUTES, MIN_SNOOZE_MINUTES, MediaModelActionParams,
-    NavigateTarget, NoteMode, NotificationItem, NotificationKind, NotificationsListResult,
-    NotificationsMarkAllReadResult, PageCreateParams, PageCreateUniqueParams,
-    PageDeletePropertyParams, PageDeleteResult, PageDetail, PageExtractParams, PageExtractResult,
-    PageFollowLinkParams, PageFollowLinkResult, PageIdParams, PageLinkMentionParams,
-    PageMergeParams, PageMergeResult, PageMoveParams, PageOutlineResult, PagePropertiesResult,
-    PageQrParams, PageQrResult, PageRandomParams, PageRenameParams, PageRichBlocksResult,
-    PageSaveAttachmentParams, PageSetPropertyParams, PageToggleFavoriteResult, PageWriteParams,
-    PagesBulkActionKind, PagesBulkActionParams, PagesBulkActionResult, PagesListMetaParams,
-    PeriodicListParams, PeriodicOpenParams, PeriodicOpenResult, PlatformKind, ProjectsListResult,
-    PropertiesManageParams, QrEncodeParams, QrReceiveParams, QuickCaptureResult, RecentVault,
-    ReplaceApplyParams, ReplacePreviewParams, ResolvedOpenRef, RpcError, SearchDeleteParams,
-    SearchQueryParams, SearchSaveParams, SettingsSetParams, ShellEvent, SnippetsDeleteParams,
-    SnippetsSaveParams, SnippetsToggleParams, SpellCheckParams, SpellSetConfigParams,
-    SpellWordParams, StatsSummaryParams, StatsSummaryResult, SyncStateKind, SyncStatus,
-    TabIdParams, TabItem, TableExportCsvParams, TableMutateParams, TableMutateResult,
-    TabsOpenParams, TabsPinParams, TabsState, TagsBlocksParams, TagsRenameParams, TagsRenameResult,
-    TasksAddParams, TasksDeleteQueryParams, TasksListParams, TasksSaveQueryParams,
-    TasksTimeSummaryParams, TasksToggleParams, TasksUpdateParams, TemplateCreatePageParams,
-    TemplateCreatePageResult, TemplateSaveFromPageParams, TemplateSaveFromPageResult,
-    TemplatesInsertParams, ThemeGetCssVariablesParams, ThemeMode, ThemeResponse, ThemesApplyParams,
-    ThemesApplyResult, ToastTone, TrashDeleteResult, TrashEmptyResult, TrashPathParams,
-    TrashRestoreResult, UiDensity, UiLanguage, UiLayoutPatch, UpcomingReminder, VaultChangeReason,
-    VaultCloseResult, VaultConfigPatch, VaultCreateParams, VaultDeleteParams, VaultDeleteResult,
-    VaultDocsResult, VaultOpenDocsParams, VaultOpenParams, VaultStatus, VimFeedParams,
-    VimResetParams, WidgetsApplyInboxParams, WidgetsSnapshotParams, WorkspacesSaveParams,
-    WritingDiffParams, normalize_background_check_minutes,
+    EncryptionUnlockNoteParams, EncryptionUnlockNoteResult, ExtensionAppOverlayDto,
+    ExtensionIdParams, ExtensionSaveSourceParams, ExtensionsListResult, ExtensionsRunCommandParams,
+    ExtensionsRunCommandResult, ExtensionsToggleParams, ExtensionsToggleResult,
+    FlashcardReviewParams, FlashcardsFitParams, FlashcardsSaveSettingsParams, FolderCreateParams,
+    FolderCreateResult, FormatConvertParams, GraphDataParams, GraphSaveConfigParams,
+    GymLogSetParams, GymLogWeightParams, GymStartPlanParams, GymSummaryParams,
+    GymToggleExerciseParams, HabitsCreateParams, HabitsDeleteParams, HabitsLogParams,
+    HabitsToggleParams, HabitsUpdateParams, HistorySnapshotParams, HotkeysSetParams,
+    IoAnalyzeCsvParams, IoExportPageParams, IoExportPlanParams, IoImportFilesParams,
+    JournalDayContextParams, JournalDayPageParams, JournalDayPageResult, JournalListParams,
+    LinkedDevice, LockActivityParams, LockConfigureParams, LockLockResult, LockStatus,
+    LockUnlockParams, LockUnlockResult, MAX_ALARM_RING_MINUTES, MAX_SNOOZE_MINUTES,
+    MIN_ALARM_RING_MINUTES, MIN_SNOOZE_MINUTES, MediaModelActionParams, NavigateTarget, NoteMode,
+    NotificationItem, NotificationKind, NotificationsListResult, NotificationsMarkAllReadResult,
+    PageCreateParams, PageCreateUniqueParams, PageDeletePropertyParams, PageDeleteResult,
+    PageDetail, PageExtractParams, PageExtractResult, PageFollowLinkParams, PageFollowLinkResult,
+    PageIdParams, PageLinkMentionParams, PageMergeParams, PageMergeResult, PageMoveParams,
+    PageOutlineResult, PagePropertiesResult, PageQrParams, PageQrResult, PageRandomParams,
+    PageRenameParams, PageRichBlocksResult, PageSaveAttachmentParams, PageSetPropertyParams,
+    PageToggleFavoriteResult, PageWriteParams, PagesBulkActionKind, PagesBulkActionParams,
+    PagesBulkActionResult, PagesListMetaParams, PeriodicListParams, PeriodicOpenParams,
+    PeriodicOpenResult, PlatformKind, ProjectsListResult, PropertiesManageParams, QrEncodeParams,
+    QrReceiveParams, QuickCaptureResult, RecentVault, ReplaceApplyParams, ReplacePreviewParams,
+    ResolvedOpenRef, RpcError, SearchDeleteParams, SearchQueryParams, SearchSaveParams,
+    SettingsSetParams, ShellEvent, SnippetsDeleteParams, SnippetsSaveParams, SnippetsToggleParams,
+    SpellCheckParams, SpellSetConfigParams, SpellWordParams, StatsSummaryParams,
+    StatsSummaryResult, SyncStateKind, SyncStatus, TabIdParams, TabItem, TableExportCsvParams,
+    TableMutateParams, TableMutateResult, TabsOpenParams, TabsPinParams, TabsState,
+    TagsBlocksParams, TagsRenameParams, TagsRenameResult, TasksAddParams, TasksDeleteQueryParams,
+    TasksListParams, TasksSaveQueryParams, TasksTimeSummaryParams, TasksToggleParams,
+    TasksUpdateParams, TemplateCreatePageParams, TemplateCreatePageResult,
+    TemplateSaveFromPageParams, TemplateSaveFromPageResult, TemplatesInsertParams,
+    ThemeGetCssVariablesParams, ThemeMode, ThemeResponse, ThemesApplyParams, ThemesApplyResult,
+    ToastTone, TrashDeleteResult, TrashEmptyResult, TrashPathParams, TrashRestoreResult, UiDensity,
+    UiLanguage, UiLayoutPatch, UpcomingReminder, VaultChangeReason, VaultCloseResult,
+    VaultConfigPatch, VaultCreateParams, VaultDeleteParams, VaultDeleteResult, VaultDocsResult,
+    VaultOpenDocsParams, VaultOpenParams, VaultStatus, VimFeedParams, VimResetParams,
+    WidgetsApplyInboxParams, WidgetsSnapshotParams, WorkspacesSaveParams, WritingDiffParams,
+    normalize_background_check_minutes,
 };
 use crate::rich_blocks::{RichBlocksContext, compute_page_rich_blocks};
 use crate::security::{
@@ -820,7 +820,8 @@ impl AppShell {
         &mut self,
         query: Option<&ThemeGetCssVariablesParams>,
     ) -> ThemeResponse {
-        let mut resp = build_theme_response(&self.settings, query, self.active_theme_layer.as_ref());
+        let mut resp =
+            build_theme_response(&self.settings, query, self.active_theme_layer.as_ref());
         let overlay = self.current_extension_overlay(resp.dark);
         for (k, v) in overlay.theme_vars {
             resp.css_vars.insert(k, v);
@@ -6436,7 +6437,10 @@ impl AppShell {
                     return Ok(crate::protocol::ExtensionActivateContributionResult {
                         ok: true,
                         message: contrib.label,
-                        open_destination: Some(format!("extension:{}:{}", contrib.extension, view_id)),
+                        open_destination: Some(format!(
+                            "extension:{}:{}",
+                            contrib.extension, view_id
+                        )),
                         open_page_id: None,
                         insert_text: None,
                         question: None,

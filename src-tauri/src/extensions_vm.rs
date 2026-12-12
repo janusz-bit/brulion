@@ -1583,21 +1583,31 @@ fn strip_bom(text: &str) -> &str {
 
 /// A built-in is on unless it was switched off.
 fn builtin_enabled(enabled_map: &EnabledMap, id: &str) -> bool {
-    enabled_map.get(id).copied().unwrap_or(true)
+    brulion_app_shell::ext_registry::is_extension_enabled_for_vault(enabled_map, None, id, None)
 }
 
-/// Code from the notebook is off unless it was switched on: by its id, or — as
-/// `brulion-app-shell` looks it up — by its path under another kind's prefix or alone.
-fn vault_code_enabled(enabled_map: &EnabledMap, id: &str, path: &str) -> bool {
-    if let Some(on) = enabled_map.get(id) {
-        return *on;
-    }
-    for prefix in ["page:", "wasm:", "file:"] {
-        if let Some(on) = enabled_map.get(&format!("{prefix}{path}")) {
+/// Code from the notebook is off unless it was switched on for this notebook: by its
+/// vault-scoped id (`<vault_root>::<id>`), bare id, or path under another kind's prefix.
+fn vault_code_enabled(enabled_map: &EnabledMap, vault_root: &str, id: &str, path: &str) -> bool {
+    let candidates = [
+        id.to_owned(),
+        format!("page:{path}"),
+        format!("wasm:{path}"),
+        format!("file:{path}"),
+        path.to_owned(),
+    ];
+    for key in &candidates {
+        let scoped = format!("{vault_root}::{key}");
+        if let Some(on) = enabled_map.get(&scoped) {
             return *on;
         }
     }
-    enabled_map.get(path).copied().unwrap_or(false)
+    for key in &candidates {
+        if let Some(on) = enabled_map.get(key) {
+            return *on;
+        }
+    }
+    false
 }
 
 /// The names `brulion-app-shell` also takes for the built-ins.
@@ -1993,7 +2003,7 @@ impl VmSession {
         path: &str,
         indexed: &str,
     ) -> RunState {
-        if !vault_code_enabled(&self.enabled_map, id, path) {
+        if !vault_code_enabled(&self.enabled_map, &self.vault_root, id, path) {
             return RunState::Off;
         }
         match self.approved_text(approvals, id, path) {
@@ -2207,7 +2217,7 @@ impl VmSession {
             let mut key = String::new();
             let mut permissions = Vec::new();
             let mut description = format!("Luau script ({path})");
-            if vault_code_enabled(&self.enabled_map, &id, path) {
+            if vault_code_enabled(&self.enabled_map, &self.vault_root, &id, path) {
                 state = RunState::Approval;
                 if let Some(text) = self.approved_text(&approvals, &id, path) {
                     let source = strip_bom(&text).to_owned();

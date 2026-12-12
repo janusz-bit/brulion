@@ -645,8 +645,9 @@ pub fn build_commands_list(
     let all: Vec<CommandEntry> = all
         .into_iter()
         .filter(|cmd| {
-            required_extension_for_command(&cmd.id, platform)
-                .is_none_or(|ext_id| is_extension_enabled_for_vault(enabled_map, vault_root, ext_id, None))
+            required_extension_for_command(&cmd.id, platform).is_none_or(|ext_id| {
+                is_extension_enabled_for_vault(enabled_map, vault_root, ext_id, None)
+            })
         })
         .collect();
 
@@ -739,9 +740,10 @@ pub fn build_extensions_list(
                 if !seen.insert(id.clone()) {
                     continue;
                 }
-                let enabled = is_extension_enabled_for_vault(enabled_map, vault_root, &id, Some(idx));
-                let trusted = vault_root
-                    .is_some_and(|root| is_extension_approved(fs, root, rel, Some(idx)));
+                let enabled =
+                    is_extension_enabled_for_vault(enabled_map, vault_root, &id, Some(idx));
+                let trusted =
+                    vault_root.is_some_and(|root| is_extension_approved(fs, root, rel, Some(idx)));
                 let description = if wp.description.is_empty() {
                     tr_lang(
                         language,
@@ -777,7 +779,14 @@ pub fn build_extensions_list(
                 };
                 let summary = bytes_opt.and_then(|bytes| {
                     ext_runtime
-                        .inspect_wasm_cached(&id, &wp.title, &hash, &wp.permissions, &bytes, language)
+                        .inspect_wasm_cached(
+                            &id,
+                            &wp.title,
+                            &hash,
+                            &wp.permissions,
+                            &bytes,
+                            language,
+                        )
                         .ok()
                 });
                 let commands = summary
@@ -838,15 +847,8 @@ pub fn build_extensions_list(
         }
     }
 
-    let overlay = ext_runtime.collect_overlay(
-        fs,
-        vault_root,
-        vault,
-        index,
-        enabled_map,
-        language,
-        dark,
-    );
+    let overlay =
+        ext_runtime.collect_overlay(fs, vault_root, vault, index, enabled_map, language, dark);
 
     ExtensionsListResult {
         extensions,

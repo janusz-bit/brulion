@@ -31,7 +31,6 @@ pub use engine::{
     DEFAULT_CALL_FUEL, DEFAULT_MACRO_FUEL, WasmEngine, WasmLimits, WasmPlugin, compile_module,
     new_wasmi_engine,
 };
-pub use wasmi::{Engine as WasmiEngine, Module as WasmiModule};
 pub use page::{
     MAX_WASM_BYTES, PLUGIN_TAGS, PackPluginOptions, SPECIAL_FOLDERS, WASM_MAGIC, WasmBlockEncoding,
     WasmPayloadSource, WasmPluginPage, default_plugin_folder, is_wasm_plugin_folder,
@@ -42,3 +41,4 @@ pub use sandbox::{
     WasmInspectSummary, check_wasm_plugin, check_wasm_plugin_page, inspect_wasm_compiled,
     inspect_wasm_manifest,
 };
+pub use wasmi::{Engine as WasmiEngine, Module as WasmiModule};

@@ -1593,7 +1593,7 @@ test('deep audit regressions: editor skipBlurCommit + normalized Ctrl+Z, Focus M
   errors.assertClean();
 });
 
-test('disabling extensions hides contributions, Live View, Console targets, and domain views and persists across page reload', async ({
+test('disabling extensions removes them from every navigation menu, blocks RPCs, and persists across page reload', async ({
   page,
 }, testInfo) => {
   const isMobile = testInfo.project.name === 'mobile';
@@ -1608,18 +1608,31 @@ test('disabling extensions hides contributions, Live View, Console targets, and 
     viewTestId: 'extensions-view',
     mobileVia: 'drawer',
   };
-  const gymDest = {
-    id: 'gym',
-    label: 'Siłownia',
-    viewTestId: 'gym-view',
-    mobileVia: 'drawer',
-  };
   const habitsDest = CORE_DESTINATIONS.find((d) => d.id === 'habits');
-  const flashcardsDest = CORE_DESTINATIONS.find((d) => d.id === 'flashcards');
+
+  const openMobileDrawer = async () => {
+    const appbar = page.getByTestId('mobile-appbar');
+    const directMenuBtn = appbar.getByRole('button', { name: 'Otwórz menu nawigacji' });
+    if ((await directMenuBtn.count()) > 0) {
+      await directMenuBtn.click();
+    } else {
+      await appbar.getByTestId('mobile-overflow-btn').click();
+      await page
+        .getByTestId('mobile-overflow-menu')
+        .getByRole('menuitem', { name: 'Otwórz menu nawigacji' })
+        .click();
+    }
+    const drawer = page.getByTestId('mobile-drawer');
+    await expect(drawer).toBeVisible();
+    return drawer;
+  };
 
   if (!isMobile) {
-    // Gym sidebar contribution starts visible before Siłownia is disabled.
+    // Gym sidebar contribution and menu entries start visible before disabling.
     await expect(page.getByTestId('ext-contrib-sidebar-quick-log-set')).toBeVisible();
+    await expect(page.locator('[data-testid="desktop-rail"] [data-destination="gym"]')).toBeVisible();
+    await expect(page.locator('[data-testid="desktop-rail"] [data-destination="habits"]')).toBeVisible();
+    await expect(page.locator('[data-testid="desktop-rail"] [data-destination="flashcards"]')).toBeVisible();
   }
 
   // Navigate to Extensions and disable Siłownia, Nawyki, and Fiszki.
@@ -1634,8 +1647,18 @@ test('disabling extensions hides contributions, Live View, Console targets, and 
   }
 
   if (!isMobile) {
-    // Sidebar contribution disappears immediately without reload.
+    // Sidebar contribution AND navigation rail entries disappear immediately without reload!
     await expect(page.getByTestId('ext-contrib-sidebar-quick-log-set')).toHaveCount(0);
+    await expect(page.locator('[data-testid="desktop-rail"] [data-destination="gym"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="desktop-rail"] [data-destination="habits"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="desktop-rail"] [data-destination="flashcards"]')).toHaveCount(0);
+  } else {
+    const drawer = await openMobileDrawer();
+    await expect(drawer.locator('[data-destination="gym"]')).toHaveCount(0);
+    await expect(drawer.locator('[data-destination="habits"]')).toHaveCount(0);
+    await expect(drawer.locator('[data-destination="flashcards"]')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(drawer).toHaveCount(0);
   }
 
   // Live View omits disabled extensions and shows only enabled Asystent AI.
@@ -1662,15 +1685,16 @@ test('disabling extensions hides contributions, Live View, Console targets, and 
   expect(consoleSelectValues).not.toContain('fiszki');
   expect(consoleSelectValues).toContain('asystent');
 
-  // Dedicated views display plugin-disabled states.
-  await navigateViaChrome(page, isMobile, gymDest);
-  await expect(page.getByTestId('gym-plugin-disabled')).toBeVisible();
-
-  await navigateViaChrome(page, isMobile, habitsDest);
-  await expect(page.getByTestId('habits-plugin-disabled')).toBeVisible();
-
-  await navigateViaChrome(page, isMobile, flashcardsDest);
-  await expect(page.getByTestId('flashcards-plugin-disabled')).toBeVisible();
+  // Rust RPC layer refuses disabled domain RPCs structurally.
+  const gatedError = await page.evaluate(() => {
+    try {
+      window.__BRULION_WASM__.rpc('habits.summary', '{}');
+      return null;
+    } catch (err) {
+      return String(err);
+    }
+  });
+  expect(gatedError).toMatch(/extension_disabled|disabled|wyłącz/i);
 
   // Wait for debounced IndexedDB snapshot save to capture extensionEnabled overrides.
   await expect
@@ -1686,12 +1710,22 @@ test('disabling extensions hides contributions, Live View, Console targets, and 
       fiszki: false,
     });
 
-  // Reload the entire browser page and confirm disabled extensions stay disabled!
+  // Reload the entire browser page and confirm disabled extensions STAY hidden from frame 1!
   await page.reload({ waitUntil: 'domcontentloaded' });
   await waitForWasmAppBoot(page);
 
   if (!isMobile) {
     await expect(page.getByTestId('ext-contrib-sidebar-quick-log-set')).toHaveCount(0);
+    await expect(page.locator('[data-testid="desktop-rail"] [data-destination="gym"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="desktop-rail"] [data-destination="habits"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="desktop-rail"] [data-destination="flashcards"]')).toHaveCount(0);
+  } else {
+    const drawer = await openMobileDrawer();
+    await expect(drawer.locator('[data-destination="gym"]')).toHaveCount(0);
+    await expect(drawer.locator('[data-destination="habits"]')).toHaveCount(0);
+    await expect(drawer.locator('[data-destination="flashcards"]')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(drawer).toHaveCount(0);
   }
 
   await navigateViaChrome(page, isMobile, extensionsDest);
@@ -1704,12 +1738,57 @@ test('disabling extensions hides contributions, Live View, Console targets, and 
   const asystentSwitch = reloadedExtView.getByRole('switch', { name: /Przełącz rozszerzenie Asystent/ });
   await expect(asystentSwitch).toHaveAttribute('aria-checked', 'true');
 
-  // Re-enabling Nawyki from its disabled view restores the active Habits view cleanly.
+  // Re-enabling Nawyki immediately brings it back into menus and restores the Habits view cleanly.
+  const nawykiSwitch = reloadedExtView.getByRole('switch', { name: 'Przełącz rozszerzenie Nawyki' });
+  await scrollCenter(nawykiSwitch);
+  await nawykiSwitch.click();
+  await expect(nawykiSwitch).toHaveAttribute('aria-checked', 'true');
+
   await navigateViaChrome(page, isMobile, habitsDest);
-  await expect(page.getByTestId('habits-plugin-disabled')).toBeVisible();
-  await page.getByTestId('habits-plugin-enable-btn').click();
   await expect(page.getByTestId('habits-plugin-disabled')).toHaveCount(0);
   await expect(page.getByTestId('habits-kpi-strip')).toBeVisible();
+
+  errors.assertClean();
+});
+
+test('structural WASM persistence saves habit mutations across reload and opening Docs never wipes the user vault', async ({
+  page,
+}, testInfo) => {
+  const isMobile = testInfo.project.name === 'mobile';
+  const errors = attachErrorCollectors(page);
+
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+
+  // Create a habit via RPC (not in any hardcoded persistence allowlist — relies on TrackingFs revision!).
+  const createdName = 'Swarm Structural Persistence Habit';
+  await page.evaluate((name) => {
+    window.__BRULION_WASM__.rpc('habits.create', JSON.stringify({ name }));
+  }, createdName);
+
+  // Confirm the debounced IndexedDB snapshot captures `.brulion/habits.json`.
+  await expect
+    .poll(async () => {
+      const raw = await readPersistedSnapshot(page);
+      return raw && raw.includes(createdName);
+    })
+    .toBe(true);
+
+  // Open the built-in Docs vault, then return to user vault — snapshot MUST preserve user notebook!
+  await page.evaluate(() => {
+    window.__BRULION_WASM__.rpc('vault.openDocs', '{}');
+  });
+  await page.evaluate(() => {
+    window.__BRULION_WASM__.rpc('vault.close', '{}');
+  });
+
+  // Reload entire page and verify the habit persisted in the user notebook!
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+
+  const habitsDest = CORE_DESTINATIONS.find((d) => d.id === 'habits');
+  await navigateViaChrome(page, isMobile, habitsDest);
+  await expect(page.getByTestId('habits-view')).toContainText(createdName);
 
   errors.assertClean();
 });

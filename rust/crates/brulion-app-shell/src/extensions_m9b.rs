@@ -783,9 +783,11 @@ pub(crate) fn is_extension_approved(
         format!("page:{rel}"),
         format!("file:{rel}"),
     ];
-    candidates
-        .iter()
-        .any(|key| file.approvals.get(key).is_some_and(|snap| snap.hash == current_hash))
+    candidates.iter().any(|key| {
+        file.approvals
+            .get(key)
+            .is_some_and(|snap| snap.hash == current_hash)
+    })
 }
 
 pub fn extensions_approval_review(
@@ -1272,12 +1274,7 @@ pub fn extensions_contributions(
     revision: u64,
 ) -> ExtensionContributionsResult {
     let is_on = |id: &str| {
-        crate::ext_registry::is_extension_enabled_for_vault(
-            extension_enabled,
-            vault_root,
-            id,
-            None,
-        )
+        crate::ext_registry::is_extension_enabled_for_vault(extension_enabled, vault_root, id, None)
     };
     let mut items = Vec::new();
     if is_on("silownia") {

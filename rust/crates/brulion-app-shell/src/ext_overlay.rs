@@ -37,10 +37,9 @@ use crate::ext_registry::{
 };
 use crate::extensions_m9b::is_extension_approved;
 use crate::protocol::{
-    ExtensionAppOverlayDto, ExtensionCommandRef, ExtensionContributionDto,
-    ExtensionDestinationDto, ExtensionInputRuleDto, ExtensionSandboxRenderViewParams,
-    ExtensionSandboxRenderViewResult, ExtensionTagStyleDto, ExtensionViewRef,
-    ExtensionViewReplacementDto, UiLanguage,
+    ExtensionAppOverlayDto, ExtensionCommandRef, ExtensionContributionDto, ExtensionDestinationDto,
+    ExtensionInputRuleDto, ExtensionSandboxRenderViewParams, ExtensionSandboxRenderViewResult,
+    ExtensionTagStyleDto, ExtensionViewRef, ExtensionViewReplacementDto, UiLanguage,
 };
 use crate::theme::theme_layer_css_variables;
 use crate::vault_ops::sync_vault_events;
@@ -151,14 +150,8 @@ impl ExtensionRuntimeState {
             return Ok(summary.clone());
         }
         let module = self.compile_or_cached(id, hash, bytes)?;
-        let summary = inspect_wasm_compiled(
-            &self.wasmi_engine,
-            id,
-            name,
-            permissions,
-            module,
-            lang_code,
-        )?;
+        let summary =
+            inspect_wasm_compiled(&self.wasmi_engine, id, name, permissions, module, lang_code)?;
         if self.inspect_cache.len() >= 128 {
             self.inspect_cache.clear();
         }
@@ -218,9 +211,7 @@ impl ExtensionRuntimeState {
                 }
                 let wp = read_wasm_plugin_page(rel, note, content);
                 let (bytes, hash) = match &wp.payload {
-                    WasmPayloadSource::Embedded { bytes, .. } => {
-                        (bytes.clone(), wp.hash.clone())
-                    }
+                    WasmPayloadSource::Embedded { bytes, .. } => (bytes.clone(), wp.hash.clone()),
                     WasmPayloadSource::CompanionFile(companion) => {
                         let maybe = vault_ref
                             .as_mut()
@@ -369,7 +360,8 @@ impl ExtensionRuntimeState {
         // Resolve either a built-in WASM binary or an approved user `wasm:<path>` plugin note.
         let (resolved_id, display_title, hash, permissions, wasm_bytes, bundled_data) =
             if let Some(wp) = builtin_wasm_plugin(cid) {
-                if !is_extension_enabled_for_vault(enabled_map, Some(vault_root), cid, Some(index)) {
+                if !is_extension_enabled_for_vault(enabled_map, Some(vault_root), cid, Some(index))
+                {
                     return None;
                 }
                 let title = builtin_extension_title(cid, lang);
@@ -409,10 +401,7 @@ impl ExtensionRuntimeState {
                         ExtensionSandboxRenderViewResult {
                             ok: false,
                             extension_id: full_id,
-                            view_id: params
-                                .view_id
-                                .clone()
-                                .unwrap_or_else(|| "main".to_string()),
+                            view_id: params.view_id.clone().unwrap_or_else(|| "main".to_string()),
                             title: rel_path.to_string(),
                             runtime: "wasm".to_string(),
                             root: json!({
@@ -443,14 +432,7 @@ impl ExtensionRuntimeState {
                     }
                     WasmPayloadSource::Missing => return None,
                 };
-                (
-                    full_id,
-                    wp.title,
-                    h,
-                    wp.permissions,
-                    bytes,
-                    BTreeMap::new(),
-                )
+                (full_id, wp.title, h, wp.permissions, bytes, BTreeMap::new())
             };
 
         let module = match self.compile_or_cached(&resolved_id, &hash, &wasm_bytes) {

@@ -195,7 +195,10 @@ pub fn required_extension_for_rpc(method: &str) -> Option<&'static str> {
 }
 
 /// Returns the built-in extension ID required for a Command Palette command ID, if any.
-pub fn required_extension_for_command(command_id: &str, platform: PlatformKind) -> Option<&'static str> {
+pub fn required_extension_for_command(
+    command_id: &str,
+    platform: PlatformKind,
+) -> Option<&'static str> {
     if command_id == "go-agents" && platform == PlatformKind::Web {
         return Some("asystent");
     }
@@ -208,7 +211,10 @@ pub fn required_extension_for_command(command_id: &str, platform: PlatformKind) 
 }
 
 /// Returns the built-in extension ID required for a `UiLayoutSnapshot` item ID, if any.
-pub fn required_extension_for_layout_id(layout_id: &str, platform: PlatformKind) -> Option<&'static str> {
+pub fn required_extension_for_layout_id(
+    layout_id: &str,
+    platform: PlatformKind,
+) -> Option<&'static str> {
     if layout_id == "agents" && platform == PlatformKind::Web {
         return Some("asystent");
     }
@@ -276,11 +282,13 @@ pub fn filter_layout_for_extensions(
     platform: PlatformKind,
 ) {
     layout.rail_items.retain(|item| {
-        required_extension_for_layout_id(&item.id, platform)
-            .is_none_or(|ext_id| is_extension_enabled_for_vault(enabled_map, vault_root, ext_id, None))
+        required_extension_for_layout_id(&item.id, platform).is_none_or(|ext_id| {
+            is_extension_enabled_for_vault(enabled_map, vault_root, ext_id, None)
+        })
     });
     layout.bottom_nav_tabs.retain(|id| {
-        required_extension_for_layout_id(id, platform)
-            .is_none_or(|ext_id| is_extension_enabled_for_vault(enabled_map, vault_root, ext_id, None))
+        required_extension_for_layout_id(id, platform).is_none_or(|ext_id| {
+            is_extension_enabled_for_vault(enabled_map, vault_root, ext_id, None)
+        })
     });
 }

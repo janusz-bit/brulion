@@ -14,10 +14,10 @@ use brulion_notebook::dialect_config;
 use brulion_vault::Vault;
 
 use crate::engine::{WasmEngine, WasmLimits, WasmPlugin, compile_module, new_wasmi_engine};
-use wasmi::{Engine as WasmiEngine, Module as WasmiModule};
 use crate::page::{
     WasmPayloadSource, is_wasm_plugin_folder, read_wasm_plugin_page, wasm_plugin_hash,
 };
+use wasmi::{Engine as WasmiEngine, Module as WasmiModule};
 
 /// Loads `plugin` in a fresh [`WasmEngine`] over a dry-run [`NotebookHost`] and returns a
 /// diagnostic report (`ok`, `error`, `status`, `commands`, `views`, `hooks`, `macros`,

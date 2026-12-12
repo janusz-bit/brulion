@@ -681,6 +681,8 @@ impl AppBackend {
             {
                 watcher.start = Some(root);
             }
+        } else {
+            let _ = self.shell.drain_written_paths();
         }
 
         DispatchOutcome {
@@ -1018,6 +1020,22 @@ impl AppBackend {
                 }
             }
             _ => {}
+        }
+
+        // Structural own-write echo suppression (P1-14): every filesystem path touched by
+        // `AppShell` during this RPC is drained from `TrackingFs` and registered automatically so
+        // no manual per-RPC allowlist can ever drift behind new mutating methods.
+        let written_paths = self.shell.drain_written_paths();
+        if let Some(root) = self.active_vault_path.clone() {
+            let root_path = std::path::Path::new(&root);
+            for written in written_paths {
+                if let Ok(rel) = std::path::Path::new(&written).strip_prefix(root_path) {
+                    let rel_str = rel.to_string_lossy().replace('\\', "/");
+                    if !rel_str.is_empty() {
+                        self.record_own_write_with_ancestors(&rel_str);
+                    }
+                }
+            }
         }
     }
 
@@ -3261,6 +3279,17 @@ mod tests {
             .is_ok()
         );
 
+        // `silownia` was toggled off at step 44 — `gym.*` MUST be refused until re-enabled.
+        assert!(call(&mut backend, "gym.summary", json!({})).result.is_err());
+        assert!(
+            call(
+                &mut backend,
+                "extensions.toggle",
+                json!({ "id": "silownia", "enabled": true }),
+            )
+            .result
+            .is_ok()
+        );
         assert!(call(&mut backend, "gym.summary", json!({})).result.is_ok());
         let logged_set = call(
             &mut backend,
@@ -4468,5 +4497,35 @@ mod tests {
                 "disabled extension must remain disabled after restart"
             );
         }
+    }
+
+    #[test]
+    fn structural_tracking_fs_suppresses_own_write_echo_for_unlisted_mutating_rpc() {
+        let dir = tempfile::tempdir().unwrap();
+        let state_path = dir.path().join("shell-state.json");
+        let vault_dir = dir.path().join("vault");
+        std::fs::create_dir_all(&vault_dir).unwrap();
+
+        let mut backend = AppBackend::with_paths(Some(state_path), Some(vault_dir.clone()), None);
+        let root = backend.active_vault_path().unwrap().to_owned();
+        let _ = backend.drain_events();
+
+        // `habits.create` is NOT in any static match arm for `record_own_write`, yet writes
+        // `.brulion/habits.json` via `TrackingFs`. Its watcher echo MUST be suppressed.
+        let _ = backend
+            .dispatch("habits.create", json!({ "name": "Meditation" }))
+            .unwrap();
+        let _ = backend.drain_events();
+
+        let echo = vec![FsEventDto {
+            kind: crate::watch::FsEventType::Modify,
+            path: ".brulion/habits.json".into(),
+            old_path: None,
+        }];
+        backend.on_watcher_events(&root, &echo, false);
+        assert!(
+            backend.drain_events().is_empty(),
+            "own write via TrackingFs must suppress its filesystem watcher echo without a manual RPC allowlist"
+        );
     }
 }

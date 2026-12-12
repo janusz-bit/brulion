@@ -222,7 +222,11 @@ pub fn new_wasmi_engine() -> WasmiEngine {
 }
 
 /// Validates and compiles a `.wasm` binary into a `Send + Sync` reusable [`Module`].
-pub fn compile_module(wasmi_engine: &WasmiEngine, id: &str, bytes: &[u8]) -> Result<Module, String> {
+pub fn compile_module(
+    wasmi_engine: &WasmiEngine,
+    id: &str,
+    bytes: &[u8],
+) -> Result<Module, String> {
     if bytes.len() < 8 || &bytes[..4] != b"\0asm" {
         return Err(format!("{id}: invalid WebAssembly binary"));
     }

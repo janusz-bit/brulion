@@ -1032,10 +1032,7 @@ mod tests {
         // `persistence_revision()` MUST advance structurally so IndexedDB persists it!
         let rev_before = shell.persistence_revision();
         shell
-            .rpc_json(
-                "habits.create",
-                r#"{"name":"Czytanie","targetPerWeek":5}"#,
-            )
+            .rpc_json("habits.create", r#"{"name":"Czytanie","targetPerWeek":5}"#)
             .unwrap();
         let rev_after_habit = shell.persistence_revision();
         assert!(

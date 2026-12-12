@@ -431,7 +431,10 @@ fn tags_rename_emits_vault_changed_and_spell_ignored_clears_across_vaults() {
         .handle_rpc("spell.ignoreWord", json!({ "word": "xyzzyplugh" }))
         .unwrap();
     let rev2 = shell.persistence_revision();
-    assert!(rev2 > rev1, "spell.ignoreWord must bump persistence_revision");
+    assert!(
+        rev2 > rev1,
+        "spell.ignoreWord must bump persistence_revision"
+    );
 
     shell
         .handle_rpc("vault.open", json!({ "path": "/vault-2" }))

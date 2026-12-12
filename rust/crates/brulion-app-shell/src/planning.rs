@@ -1218,9 +1218,7 @@ pub fn build_calendar_range(
         let time_opt = item.time.map(clock_time);
         let has_source_line = item.kind != CalendarKind::Journal;
         let origin_key = (item.path.to_string(), item.line, date_str.clone());
-        if has_source_line
-            && let Some(&existing_idx) = by_origin.get(&origin_key)
-        {
+        if has_source_line && let Some(&existing_idx) = by_origin.get(&origin_key) {
             let existing = &mut merged[existing_idx];
             if is_reminder {
                 existing.has_reminder = Some(true);
