@@ -36,9 +36,11 @@ function handleWindowKeyDown(event: KeyboardEvent): void {
   if (event.key === 'Escape') {
     if (event.defaultPrevented) return;
     if (top.onEscape) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      top.onEscape();
+      const handled = top.onEscape();
+      if (handled !== false) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
     }
     return;
   }
@@ -50,12 +52,15 @@ function handleWindowKeyDown(event: KeyboardEvent): void {
 
 function ensureListenerInstalled(): void {
   if (listenerInstalled || typeof window === 'undefined') return;
-  // Register on `window` in bubble phase so inner inputs/controls (which run in target/bubble on
-  // descendants) can consume `Escape` via `event.preventDefault()`, while still receiving events
-  // dispatched directly onto `window` or `document` in tests.
+  // Register on `window` in bubble phase at module import time — BEFORE any view or AppShell
+  // registers its own `window` keydown listeners — so inner DOM controls inside modals can still
+  // consume Escape via `event.preventDefault()`, while Escape from a modal never leaks to views
+  // (like AllPagesView) behind it.
   window.addEventListener('keydown', handleWindowKeyDown);
   listenerInstalled = true;
 }
+
+ensureListenerInstalled();
 
 /** Push an overlay entry onto the stack and return a cleanup function that removes it. */
 export function pushOverlay(entry: OverlayEntry): () => void {
@@ -114,8 +119,13 @@ export function useOverlay(
     return pushOverlay({
       id,
       blocking,
-      onEscape: onEscapeRef.current ? () => onEscapeRef.current?.() : undefined,
-      onTab: onTabRef.current ? (event) => onTabRef.current?.(event) : undefined,
+      onEscape: () => {
+        if (!onEscapeRef.current) return false;
+        return onEscapeRef.current();
+      },
+      onTab: (event) => {
+        onTabRef.current?.(event);
+      },
     });
   }, [open, id, blocking]);
 

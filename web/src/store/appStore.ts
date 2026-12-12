@@ -5,6 +5,7 @@ import { translate } from '@/i18n';
 import { findVaultAttachment } from '@/shell/assetUrls';
 import {
   canonicalExtensionId,
+  isDestinationEnabled,
   isExtensionEnabled,
   requiredExtensionForDestination,
 } from '@/shell/destinations';
@@ -2619,10 +2620,22 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  navigate: async (target, options = {}) => {
+  navigate: async (rawTarget, options = {}) => {
     const state = get();
     const { client } = state;
     if (!client) return;
+
+    // Central P0-1 gate: never allow history, stale tabs, or command navigation to enter a
+    // destination owned by a disabled built-in or user extension.
+    let target = rawTarget;
+    if (
+      (target.destination === 'extension' &&
+        target.extensionId &&
+        !isExtensionEnabled(state.extensions, target.extensionId)) ||
+      !isDestinationEnabled(target.destination, state.extensions, state.platform)
+    ) {
+      target = { destination: 'journal' };
+    }
 
     const myNavSeq = ++navSeq;
     const recordHistory = options.recordHistory !== false;
@@ -4779,6 +4792,21 @@ export const useAppStore = create<AppState>((set, get) => ({
       bypassedViewReplacements: enabled ? {} : state.bypassedViewReplacements,
     }));
     if (!res.extension.enabled) {
+      const filterEntry = (entry: NavigateTarget, exts: ExtensionSummary[], plat: PlatformKind) =>
+        !(
+          (entry.destination === 'extension' &&
+            entry.extensionId &&
+            canonicalExtensionId(entry.extensionId) === toggledCanonical) ||
+          !isDestinationEnabled(entry.destination, exts, plat)
+        );
+      set((state) => ({
+        historyBack: state.historyBack.filter((e) =>
+          filterEntry(e, state.extensions, state.platform),
+        ),
+        historyForward: state.historyForward.filter((e) =>
+          filterEntry(e, state.extensions, state.platform),
+        ),
+      }));
       const current = get();
       const reqExt = requiredExtensionForDestination(current.activeDestination, current.platform);
       if (
@@ -5129,6 +5157,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     const activeSurface = res.dark
       ? (res.darkSurface ?? get().darkSurface)
       : (res.lightSurface ?? get().lightSurface);
+    try {
+      if (params.uiFont === '') window.localStorage.removeItem('brulion.fontUi');
+      if (params.readingFont === '') window.localStorage.removeItem('brulion.fontReading');
+      if (params.monoFont === '') window.localStorage.removeItem('brulion.fontMono');
+    } catch {
+      // Ignore storage restriction errors.
+    }
     applyThemeCssVars(res.cssVars, {
       dark: res.dark,
       outlineStyle: res.outlineStyle,
@@ -5194,6 +5229,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (osDark !== null && osDark !== res.dark) {
         res = await client.call('theme.setAppearance', { themeMode: 'system', dark: osDark });
       }
+    }
+    try {
+      window.localStorage.removeItem('brulion.fontUi');
+      window.localStorage.removeItem('brulion.fontReading');
+      window.localStorage.removeItem('brulion.fontMono');
+      window.localStorage.removeItem('brulion.fontScale');
+    } catch {
+      // Ignore storage restriction errors.
     }
     applyThemeCssVars(res.cssVars, {
       dark: res.dark,

@@ -786,7 +786,9 @@ export function AgentsUsageFooter({ limits, usage, onOpenDetails }: AgentsUsageF
         );
       })}
       {idle ? (
-        <div className="agents-unified-usage__idle voice-meta">
+        <div
+          className={`agents-unified-usage__idle ${usage.totalTokens > 0 ? 'voice-meta' : ''}`.trim()}
+        >
           {usage.totalTokens > 0
             ? t('agentsUnifiedUsageTokens', {
                 tokens: formatCompactTokens(usage.totalTokens),

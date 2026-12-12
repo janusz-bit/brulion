@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { BrulionIcon, Button, EmptyState, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
@@ -43,16 +43,14 @@ export function ExtensionHostView({
   const [result, setResult] = useState<ExtViewResultDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    setCurrentViewId(viewId);
-  }, [extensionId, viewId]);
+  const renderSeqRef = useRef(0);
 
   const useNativeLuauVm = isTauriRuntime() && !extensionId.startsWith('wasm:');
 
   const renderView = useCallback(
     async (targetViewId: string, params?: Record<string, unknown>) => {
       if (!extensionId) return;
+      const mySeq = ++renderSeqRef.current;
       setBusy(true);
       try {
         if (useNativeLuauVm) {
@@ -63,6 +61,7 @@ export function ExtensionHostView({
             theme: dark ? 'dark' : 'light',
             params,
           });
+          if (mySeq !== renderSeqRef.current) return;
           setResult(res);
           setCurrentViewId(res.viewId || targetViewId);
         } else if (client) {
@@ -71,6 +70,7 @@ export function ExtensionHostView({
             viewId: targetViewId,
             ...(params ? { payload: params } : {}),
           });
+          if (mySeq !== renderSeqRef.current) return;
           setResult({
             extensionId: res.extensionId,
             viewId: res.viewId,
@@ -83,23 +83,30 @@ export function ExtensionHostView({
           setCurrentViewId(res.viewId || targetViewId);
         }
       } catch (err) {
+        if (mySeq !== renderSeqRef.current) return;
         pushToast({
           id: `ext-host-err-${Date.now()}`,
           message: err instanceof Error ? err.message : String(err),
           tone: 'danger',
         });
       } finally {
-        setLoading(false);
-        setBusy(false);
+        if (mySeq === renderSeqRef.current) {
+          setLoading(false);
+          setBusy(false);
+        }
       }
     },
     [client, dark, extensionId, language, pushToast, useNativeLuauVm],
   );
 
+  // Single authoritative effect on prop changes: clear stale result immediately, reset viewId,
+  // and fetch the target screen without racing `openView(nextViewId, params)` calls.
   useEffect(() => {
+    setResult(null);
+    setCurrentViewId(viewId);
     setLoading(true);
-    void renderView(currentViewId);
-  }, [extensionId, currentViewId, renderView]);
+    void renderView(viewId);
+  }, [extensionId, viewId, renderView]);
 
   const handleAction = useCallback(
     async (
@@ -108,6 +115,7 @@ export function ExtensionHostView({
       formState?: Record<string, unknown>,
     ) => {
       if (!extensionId) return;
+      const mySeq = ++renderSeqRef.current;
       setBusy(true);
       try {
         const mergedPayload = { ...formState, ...payload };
@@ -119,6 +127,7 @@ export function ExtensionHostView({
             payload,
             formState,
           });
+          if (mySeq !== renderSeqRef.current) return;
           setResult(res.view);
           setCurrentViewId(res.view.viewId || currentViewId);
           if (res.mutatedPaths.length > 0) {
@@ -138,6 +147,7 @@ export function ExtensionHostView({
             action: actionId,
             payload: mergedPayload,
           });
+          if (mySeq !== renderSeqRef.current) return;
           setResult({
             extensionId: res.extensionId,
             viewId: res.viewId,
@@ -156,13 +166,16 @@ export function ExtensionHostView({
           }
         }
       } catch (err) {
+        if (mySeq !== renderSeqRef.current) return;
         pushToast({
           id: `ext-act-err-${Date.now()}`,
           message: err instanceof Error ? err.message : String(err),
           tone: 'danger',
         });
       } finally {
-        setBusy(false);
+        if (mySeq === renderSeqRef.current) {
+          setBusy(false);
+        }
       }
     },
     [client, currentViewId, extensionId, pushToast, refreshCoreData, useNativeLuauVm],

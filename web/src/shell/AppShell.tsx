@@ -405,11 +405,7 @@ export function AppShell() {
             ? event.target.parentElement
             : null;
       const isTerminalHost = (node: HTMLElement | null) =>
-        Boolean(
-          node &&
-            (node.getAttribute('role') === 'textbox' ||
-              node.closest('.cide-term__screen, [data-keys-owner="terminal"]')),
-        );
+        Boolean(node && node.closest('.cide-term__screen, [data-keys-owner="terminal"]'));
       const isNodeEditable = (node: HTMLElement | null) =>
         Boolean(
           node &&
@@ -417,6 +413,7 @@ export function AppShell() {
               node.tagName === 'TEXTAREA' ||
               node.tagName === 'SELECT' ||
               node.isContentEditable ||
+              node.getAttribute('role') === 'textbox' ||
               isTerminalHost(node)),
         );
       if (isTerminalHost(target)) {
@@ -472,7 +469,7 @@ export function AppShell() {
         mod &&
         event.shiftKey &&
         lower === 'l' &&
-        isDestinationEnabled('agents', extensions, platform)
+        isDestinationEnabled('agents', liveState.extensions, liveState.platform)
       ) {
         event.preventDefault();
         void navigate({ destination: 'agents' });

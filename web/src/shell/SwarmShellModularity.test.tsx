@@ -368,4 +368,23 @@ describe('Swarm Shell, Extension Modularity, Overlay Stack & Nocny 2 Regressions
     });
     persistence.dispose();
   });
+
+  it('Review regressions: navigate() blocks disabled destinations and Ctrl+Shift+L reads live extensions state', async () => {
+    const disabled = mockBuiltins({ nawyki: false, asystent: false });
+    useAppStore.setState({
+      extensions: disabled,
+      platform: 'web',
+      activeDestination: 'journal',
+    });
+
+    await useAppStore.getState().navigate({ destination: 'habits' });
+    expect(useAppStore.getState().activeDestination).toBe('journal');
+
+    await useAppStore.getState().navigate({ destination: 'agents' });
+    expect(useAppStore.getState().activeDestination).toBe('journal');
+
+    render(<AppShell />);
+    fireEvent.keyDown(window, { key: 'L', ctrlKey: true, shiftKey: true });
+    expect(useAppStore.getState().activeDestination).toBe('journal');
+  });
 });

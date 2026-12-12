@@ -191,7 +191,8 @@ export function MobileChrome({ title }: { title: string }) {
   }, [mobileInspectorOpen]);
 
   const trapContainerTab = useCallback(
-    (container: HTMLElement | null) => (event: KeyboardEvent) => {
+    (containerRef: { current: HTMLElement | null }) => (event: KeyboardEvent) => {
+      const container = containerRef.current;
       if (!container) return;
       const focusables = Array.from(container.querySelectorAll<HTMLElement>(DRAWER_FOCUSABLE)).filter(
         (el) => el.offsetParent !== null || el === document.activeElement,
@@ -220,12 +221,12 @@ export function MobileChrome({ title }: { title: string }) {
   useOverlay(mobileDrawerOpen, {
     blocking: true,
     onEscape: () => setMobileDrawerOpen(false),
-    onTab: trapContainerTab(drawerRef.current),
+    onTab: trapContainerTab(drawerRef),
   });
   useOverlay(mobileInspectorOpen, {
     blocking: true,
     onEscape: () => setMobileInspectorOpen(false),
-    onTab: trapContainerTab(inspectorDrawerRef.current),
+    onTab: trapContainerTab(inspectorDrawerRef),
   });
   useOverlay(overflowOpen, {
     blocking: false,

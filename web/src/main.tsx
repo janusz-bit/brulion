@@ -65,7 +65,12 @@ void initWebRuntime({ requireWasm })
     retry.type = 'button';
     retry.style.cssText =
       'padding:8px 14px;border-radius:8px;border:0;background:var(--brulion-accent-solid);color:var(--brulion-accent-on);cursor:pointer;font-weight:500;';
-    retry.textContent = 'Reload';
+    const browserLang = (navigator.language || 'en').toLowerCase();
+    retry.textContent = browserLang.startsWith('pl')
+      ? 'Odśwież'
+      : browserLang.startsWith('de')
+        ? 'Neu laden'
+        : 'Reload';
     retry.addEventListener('click', () => window.location.reload());
     card.append(heading, body, retry);
     rootEl.replaceChildren(card);
