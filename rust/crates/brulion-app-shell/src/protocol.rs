@@ -1179,6 +1179,12 @@ pub enum EditorCommand {
     UpdateBlock {
         block_id: String,
         text: String,
+        /// The block's text as the editor showed it when the typing began. A block that reads
+        /// otherwise by now — changed by another program, a sync, another window — is not
+        /// written over: it stays as it is, `text` goes into a new block right below it, and the
+        /// result names that block (`draftKeptAs`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base_text: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
     ToggleBlockFold {
@@ -1327,6 +1333,10 @@ pub struct EditorStateResult {
     pub mode: NoteMode,
     pub blocks: Vec<EditorBlock>,
     pub source: String,
+    /// After an `updateBlock` whose block had changed under the typing (`baseText`): the id of
+    /// the new block that holds what was typed, right below the block left as it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_kept_as: Option<String>,
 }
 
 // ---- Tasks --------------------------------------------------------------------------------------

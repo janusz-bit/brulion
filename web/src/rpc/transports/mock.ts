@@ -5155,6 +5155,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         let blocks = cloneBlocks(page.blocks);
         let mode = page.mode;
         let content = page.content;
+        let draftKeptAs: string | undefined;
         const cmd = p.command;
 
         if (cmd.type === 'undo') {
@@ -5209,8 +5210,27 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               break;
             }
             case 'updateBlock': {
-              const target = blocks.find((b) => b.id === cmd.blockId);
-              if (target && target.text !== cmd.text) {
+              const index = blocks.findIndex((b) => b.id === cmd.blockId);
+              const target = blocks[index];
+              if (
+                target &&
+                cmd.baseText !== undefined &&
+                target.text !== cmd.baseText &&
+                target.text !== cmd.text
+              ) {
+                // The block changed under the typing (it no longer reads `baseText`): it stays
+                // as it is, and what was typed becomes a block of its own below its subtree.
+                pushUndoSnapshot(page);
+                draftKeptAs = nextId('blk');
+                blocks.splice(findSubtreeEnd(blocks, index) + 1, 0, {
+                  id: draftKeptAs,
+                  indent: target.indent,
+                  text: cmd.text,
+                  isTask: Boolean(target.isTask),
+                  done: false,
+                });
+                mutated = true;
+              } else if (target && target.text !== cmd.text) {
                 pushUndoSnapshot(page);
                 blocks = blocks.map((b) =>
                   b.id === cmd.blockId ? { ...b, text: cmd.text } : b,
@@ -5608,7 +5628,13 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           vaultPath,
           reason: page.folderId === 'folder-journals' ? 'journal' : 'pages',
         });
-        return reply<'editor.command'>({ pageId: page.id, mode, blocks, source: content });
+        return reply<'editor.command'>({
+          pageId: page.id,
+          mode,
+          blocks,
+          source: content,
+          ...(draftKeptAs ? { draftKeptAs } : {}),
+        });
       }
 
       case 'tasks.list': {

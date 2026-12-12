@@ -5313,6 +5313,8 @@ export const pl = {
   snapshotImportInvalid: "Ten plik nie jest migawką Brulionu (nieprawidłowy JSON).",
   webviewRecoveredToast: "Widok przestał działać i został wczytany ponownie. To, co było właśnie wpisywane, mogło przepaść.",
   webviewRecoveredMemoryToast: "Widok zajął za dużo pamięci i został wczytany ponownie. To, co było właśnie wpisywane, mogło przepaść.",
+  draftKeptBesideToast: "Ten blok zmienił się w pliku, kiedy w nim pisano. To, co wpisano, jest w bloku tuż pod nim.",
+  draftKeptAfterRemovalToast: "Blok, w którym pisano, zniknął z pliku. To, co wpisano, zostało jako nowy blok.",
 } as const;
 
 export type TranslationKey = keyof typeof pl;

@@ -5294,4 +5294,6 @@ export const de: TranslationDict = {
   snapshotImportInvalid: "Diese Datei ist kein Brulion-Snapshot (ungültiges JSON).",
   webviewRecoveredToast: "Die Ansicht funktionierte nicht mehr und wurde neu geladen. Was gerade eingegeben wurde, ist möglicherweise verloren.",
   webviewRecoveredMemoryToast: "Die Ansicht belegte zu viel Speicher und wurde neu geladen. Was gerade eingegeben wurde, ist möglicherweise verloren.",
+  draftKeptBesideToast: "Dieser Block wurde in der Datei geändert, während du darin geschrieben hast. Dein Text steht im Block direkt darunter.",
+  draftKeptAfterRemovalToast: "Der Block, in dem du geschrieben hast, ist aus der Datei verschwunden. Dein Text bleibt als neuer Block erhalten.",
 };

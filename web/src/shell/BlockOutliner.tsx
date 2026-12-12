@@ -263,7 +263,25 @@ export function BlockOutliner({
   const calendarToday = useAppStore((s) => s.calendarToday);
   const activeDestination = useAppStore((s) => s.activeDestination);
   const inspectorOpen = useAppStore((s) => s.inspectorOpen);
-  const runEditorCommand = useAppStore((s) => s.runEditorCommand);
+  const runStoreEditorCommand = useAppStore((s) => s.runEditorCommand);
+  // The commands of this outliner in flight. A block that leaves the page while one runs was
+  // taken away by it — a delete, a merge, an undo — and not by another program
+  // (`handleDraftOrphaned`).
+  const ownCommandsRef = useRef(0);
+  const runEditorCommand = useCallback<typeof runStoreEditorCommand>(
+    async (commandPageId, command) => {
+      ownCommandsRef.current += 1;
+      try {
+        return await runStoreEditorCommand(commandPageId, command);
+      } finally {
+        // Past the render that shows the command's result (and the clean-ups of that render).
+        window.setTimeout(() => {
+          ownCommandsRef.current -= 1;
+        }, 0);
+      }
+    },
+    [runStoreEditorCommand],
+  );
   const runExtensionCommand = useAppStore((s) => s.runExtensionCommand);
   const vimModeEnabled = useAppStore((s) => s.vimModeEnabled);
   const vimMode = useAppStore((s) => s.vimMode);
@@ -602,22 +620,151 @@ export function BlockOutliner({
     }
   }, [focusFirstTrigger, visibleEntries, minAppendIndent]);
 
+  // What is typed into a block is saved, and never over a text that came from elsewhere.
+  //
+  // `draftBasesRef`: for each block, the text its draft was made from (`BlockItem`'s
+  // `onDraftBase`). It goes with the draft to the shell (`updateBlock`'s `baseText`): a block
+  // that reads otherwise by then was changed under the typing, and the shell keeps both — the
+  // block as it is, what was typed as a new block right below (`draftKeptAs`).
+  // `lastFlushedRef`: the text last handed to the shell for each block, so that an editor going
+  // away right after a save does not save the same text again (`handleDraftOrphaned`).
+  const draftBasesRef = useRef(new Map<string, string>());
+  const lastFlushedRef = useRef(new Map<string, string>());
+  const handleDraftBase = useCallback((blockId: string, base: string | null) => {
+    if (base === null) {
+      draftBasesRef.current.delete(blockId);
+      lastFlushedRef.current.delete(blockId);
+    } else {
+      draftBasesRef.current.set(blockId, base);
+    }
+  }, []);
+
+  const sayDraftKeptBeside = useCallback(() => {
+    pushToast({
+      id: 'draft-kept-beside',
+      message: t('draftKeptBesideToast'),
+      tone: 'warning',
+      durationMs: 0,
+    });
+  }, [pushToast, t]);
+
+  /**
+   * Saves `currentText` into the block when it differs from the block's text. `false` when the
+   * block had changed under the typing: the text is then in a new block below it (said in a
+   * toast, and — unless the editor is being left — that block is the one edited now), and the
+   * caller's own step on the block is not taken.
+   */
   const flushTextIfDirty = useCallback(
-    async (blockId: string, currentText?: string) => {
-      if (currentText === undefined) return;
+    async (blockId: string, currentText?: string, leaving = false): Promise<boolean> => {
+      if (currentText === undefined) return true;
       const existing = blocks.find((b) => b.id === blockId);
-      if (existing && existing.text !== currentText) {
-        if (ephemeralEmptyBlockIdRef.current === blockId && currentText.trim().length > 0) {
-          ephemeralEmptyBlockIdRef.current = null;
-        }
-        await runEditorCommand(pageId, { type: 'updateBlock', blockId, text: currentText });
+      if (!existing || existing.text === currentText) return true;
+      if (ephemeralEmptyBlockIdRef.current === blockId && currentText.trim().length > 0) {
+        ephemeralEmptyBlockIdRef.current = null;
       }
+      const base = draftBasesRef.current.get(blockId);
+      // The block will read `currentText` once this lands: what is typed next is made from it.
+      draftBasesRef.current.set(blockId, currentText);
+      lastFlushedRef.current.set(blockId, currentText);
+      const res = await runEditorCommand(pageId, {
+        type: 'updateBlock',
+        blockId,
+        text: currentText,
+        ...(base !== undefined ? { baseText: base } : {}),
+      });
+      const keptAs = res?.draftKeptAs;
+      if (!keptAs) return true;
+      sayDraftKeptBeside();
+      if (!leaving) {
+        setFocusedBlockId(keptAs);
+        setPendingCaret({ blockId: keptAs, offset: currentText.length });
+      }
+      return false;
     },
-    [blocks, pageId, runEditorCommand],
+    [blocks, pageId, runEditorCommand, sayDraftKeptBeside],
   );
+
+  // What the outliner shows now, for the clean-ups of block editors that are going away
+  // (`handleDraftOrphaned`): set while rendering, so they see the render that dropped them.
+  const shownRef = useRef({ pageId, blocks });
+  shownRef.current = { pageId, blocks };
+
+  /**
+   * A block's editor went away holding text that was never handed over (`BlockItem`'s
+   * `onDraftOrphaned`): there was no blur.
+   *
+   * * The view was closed, or shows another page now — a shortcut to another view, a tab, a
+   *   link from outside: the text is saved into its block, as a blur would have saved it.
+   * * The block left this page. Taken away by a command of this outliner, its text went with
+   *   it. Taken away by another program, what was typed is kept as a new block where the block
+   *   was, and a toast says so.
+   */
+  const handleDraftOrphaned = useCallback(
+    (blockId: string, text: string, itemBase: string) => {
+      if (lastFlushedRef.current.get(blockId) === text) return;
+      const index = blocks.findIndex((b) => b.id === blockId);
+      const block = blocks[index];
+      if (!block || block.text === text) return;
+      const base = draftBasesRef.current.get(blockId) ?? itemBase;
+      const shown = shownRef.current;
+      const leftThePage = shown.pageId === pageId && !shown.blocks.some((b) => b.id === blockId);
+      if (!leftThePage) {
+        void runStoreEditorCommand(pageId, { type: 'updateBlock', blockId, text, baseText: base })
+          .then((res) => {
+            if (res?.draftKeptAs) sayDraftKeptBeside();
+          })
+          .catch(() => {
+            // The block is gone as well: there is nothing to save into.
+          });
+        return;
+      }
+      if (ownCommandsRef.current > 0 || text.trim().length === 0) return;
+      const stillThere = new Set(shown.blocks.map((b) => b.id));
+      let anchor: string | null = null;
+      for (let i = index - 1; i >= 0 && anchor === null; i -= 1) {
+        const before = blocks[i];
+        if (before && stillThere.has(before.id)) anchor = before.id;
+      }
+      const isTask = block.isTask ?? false;
+      void runEditorCommand(
+        pageId,
+        anchor
+          ? { type: 'insertBlockAfter', afterBlockId: anchor, text, indent: block.indent, isTask }
+          : { type: 'appendBlock', text, indent: 0, isTask },
+      )
+        .then((res) => {
+          pushToast({
+            id: 'draft-kept-after-removal',
+            message: t('draftKeptAfterRemovalToast'),
+            tone: 'warning',
+            durationMs: 0,
+          });
+          // The typing goes on in the block that holds it now.
+          const created = res?.blocks.find((b) => !stillThere.has(b.id));
+          if (created && shownRef.current.pageId === pageId) {
+            setFocusedBlockId(created.id);
+            setPendingCaret({ blockId: created.id, offset: text.length });
+          }
+        })
+        .catch(() => {
+          // The block before it went too while this ran: the next change shows what is left.
+        });
+    },
+    [blocks, pageId, pushToast, runEditorCommand, runStoreEditorCommand, sayDraftKeptBeside, t],
+  );
+
+  // The "add a block" row's text as last shown, saved when the view goes away under it or shows
+  // another page (there is no blur then, and what was typed there would be dropped).
+  const appendPendingRef = useRef<{
+    text: string;
+    indent: number;
+    isTask: boolean;
+    afterBlockId: string | null;
+  } | null>(null);
 
   const commitAppendDraft = useCallback(
     async (text: string, indent: number, isTask: boolean) => {
+      appendPendingRef.current = null;
       const trimmed = text.trim();
       if (!trimmed) return false;
       const clampedIndent = Math.max(minAppendIndent, Math.min(maxAppendIndent, indent));
@@ -641,6 +788,34 @@ export function BlockOutliner({
     },
     [lastVisibleEntry, maxAppendIndent, minAppendIndent, pageId, runEditorCommand, zoomBlockId],
   );
+
+  useEffect(() => {
+    appendPendingRef.current =
+      appendActive && appendDraft.trim().length > 0
+        ? {
+            text: appendDraft.trim(),
+            indent: Math.max(minAppendIndent, Math.min(maxAppendIndent, appendIndent)),
+            isTask: appendIsTask,
+            afterBlockId: zoomBlockId && lastVisibleEntry ? lastVisibleEntry.block.id : null,
+          }
+        : null;
+  });
+  useEffect(() => {
+    return () => {
+      const pending = appendPendingRef.current;
+      appendPendingRef.current = null;
+      if (!pending) return;
+      const { text, indent, isTask, afterBlockId } = pending;
+      void runStoreEditorCommand(
+        pageId,
+        afterBlockId
+          ? { type: 'insertBlockAfter', afterBlockId, text, indent, isTask }
+          : { type: 'appendBlock', text, indent, isTask },
+      ).catch(() => {
+        // The page is gone: nothing to add the block to.
+      });
+    };
+  }, [pageId, runStoreEditorCommand]);
 
   const activateAppendRow = useCallback(
     (initialIndent?: number) => {
@@ -699,7 +874,7 @@ export function BlockOutliner({
 
   const handleCommitText = useCallback(
     async (blockId: string, text: string) => {
-      await flushTextIfDirty(blockId, text);
+      await flushTextIfDirty(blockId, text, true);
     },
     [flushTextIfDirty],
   );
@@ -709,14 +884,14 @@ export function BlockOutliner({
       const target = blocks.find((b) => b.id === blockId);
       if (target && currentText.trim() === '') {
         if (target.isTask) {
-          await flushTextIfDirty(blockId, currentText);
+          if (!(await flushTextIfDirty(blockId, currentText))) return;
           await runEditorCommand(pageId, { type: 'toggleBlockTask', blockId });
           setFocusedBlockId(blockId);
           setPendingCaret({ blockId, offset: 0 });
           return;
         }
         if (target.indent > minAppendIndent) {
-          await flushTextIfDirty(blockId, currentText);
+          if (!(await flushTextIfDirty(blockId, currentText))) return;
           await runEditorCommand(pageId, { type: 'outdentBlock', blockId });
           setFocusedBlockId(blockId);
           setPendingCaret({ blockId, offset: 0 });
@@ -725,7 +900,7 @@ export function BlockOutliner({
       }
 
       const prevIds = new Set(blocks.map((b) => b.id));
-      await flushTextIfDirty(blockId, currentText);
+      if (!(await flushTextIfDirty(blockId, currentText))) return;
       const res = await runEditorCommand(pageId, { type: 'splitBlock', blockId, offset });
       const created = res?.blocks.find((b) => !prevIds.has(b.id));
       if (created) {
@@ -762,7 +937,7 @@ export function BlockOutliner({
       if (ephemeralEmptyBlockIdRef.current === blockId) {
         ephemeralEmptyBlockIdRef.current = null;
       }
-      await flushTextIfDirty(blockId, currentText);
+      if (!(await flushTextIfDirty(blockId, currentText))) return;
       await runEditorCommand(pageId, { type: 'mergeWithPrevious', blockId });
       setFocusedBlockId(prevBlock.id);
       setPendingCaret({ blockId: prevBlock.id, offset: mergeOffset });
@@ -772,7 +947,7 @@ export function BlockOutliner({
 
   const handleIndentBlock = useCallback(
     async (blockId: string, currentText: string) => {
-      await flushTextIfDirty(blockId, currentText);
+      if (!(await flushTextIfDirty(blockId, currentText))) return;
       await runEditorCommand(pageId, { type: 'indentBlock', blockId });
       setFocusedBlockId(blockId);
     },
@@ -781,7 +956,7 @@ export function BlockOutliner({
 
   const handleOutdentBlock = useCallback(
     async (blockId: string, currentText: string) => {
-      await flushTextIfDirty(blockId, currentText);
+      if (!(await flushTextIfDirty(blockId, currentText))) return;
       await runEditorCommand(pageId, { type: 'outdentBlock', blockId });
       setFocusedBlockId(blockId);
     },
@@ -790,7 +965,7 @@ export function BlockOutliner({
 
   const handleMoveBlock = useCallback(
     async (blockId: string, direction: 'up' | 'down', currentText: string) => {
-      await flushTextIfDirty(blockId, currentText);
+      if (!(await flushTextIfDirty(blockId, currentText))) return;
       await runEditorCommand(pageId, { type: 'moveBlock', blockId, direction });
       setFocusedBlockId(blockId);
     },
@@ -799,7 +974,7 @@ export function BlockOutliner({
 
   const handleToggleTask = useCallback(
     async (blockId: string, currentText?: string) => {
-      await flushTextIfDirty(blockId, currentText);
+      if (!(await flushTextIfDirty(blockId, currentText))) return;
       await runEditorCommand(pageId, { type: 'toggleBlockTask', blockId });
     },
     [flushTextIfDirty, pageId, runEditorCommand],
@@ -807,7 +982,7 @@ export function BlockOutliner({
 
   const handleToggleFold = useCallback(
     async (blockId: string, currentText?: string) => {
-      await flushTextIfDirty(blockId, currentText);
+      if (!(await flushTextIfDirty(blockId, currentText))) return;
       await runEditorCommand(pageId, { type: 'toggleBlockFold', blockId });
     },
     [flushTextIfDirty, pageId, runEditorCommand],
@@ -815,7 +990,7 @@ export function BlockOutliner({
 
   const handleUndo = useCallback(
     async (blockId: string, currentText: string) => {
-      await flushTextIfDirty(blockId, currentText);
+      if (!(await flushTextIfDirty(blockId, currentText))) return;
       await runEditorCommand(pageId, { type: 'undo' });
     },
     [flushTextIfDirty, pageId, runEditorCommand],
@@ -831,7 +1006,7 @@ export function BlockOutliner({
       if (visIdx < 0) return;
       const nextIdx = direction === 'up' ? visIdx - 1 : visIdx + 1;
       const target = visibleEntries[nextIdx];
-      await flushTextIfDirty(blockId, currentText);
+      if (!(await flushTextIfDirty(blockId, currentText))) return;
       if (!target) {
         if (direction === 'down') {
           activateAppendRow(minAppendIndent);
@@ -2298,6 +2473,8 @@ export function BlockOutliner({
               onFocusBlock={handleFocusRealBlock}
               onBlurBlock={handleBlurBlock}
               onCommitText={handleCommitText}
+              onDraftBase={handleDraftBase}
+              onDraftOrphaned={handleDraftOrphaned}
               onSplitBlock={handleSplitBlock}
               onMergePrevious={handleMergePrevious}
               onIndentBlock={handleIndentBlock}

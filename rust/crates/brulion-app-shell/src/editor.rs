@@ -44,6 +44,9 @@ pub struct CommandOutcome {
     pub source_changed: bool,
     /// Updated full Markdown source.
     pub source: String,
+    /// `updateBlock` found its block changed under the typing: the id of the new block that
+    /// holds what was typed (`EditorStateResult::draft_kept_as`).
+    pub draft_kept_as: Option<String>,
 }
 
 impl PageEditorSession {
@@ -63,7 +66,10 @@ impl PageEditorSession {
     /// Synchronize the session if `source` changed outside this session (e.g. via `page.write`,
     /// `tasks.toggle`, property edits, or another program writing the file). Preserves UIDs and
     /// undo history when unchanged; otherwise the blocks the change left alone keep their UIDs
-    /// (`blk-<uid>` ids), so a block being edited, its fold and its place stay what they were.
+    /// (`blk-<uid>` ids), and so do the blocks it changed where they stand ([`kept_blocks`]): a
+    /// block being edited stays the same block, with its fold and its place, whether the change
+    /// touched it or not — what was typed into it is then weighed against its new text
+    /// (`updateBlock`'s `baseText`) instead of going away with the block.
     pub fn sync_from_source(&mut self, source: &str) {
         if self.last_synced_source == source {
             return;
@@ -71,7 +77,7 @@ impl PageEditorSession {
         let before = block_sources(&self.doc);
         let uids: Vec<u64> = (0..self.doc.count()).map(|i| self.doc.at(i).uid).collect();
         self.doc.reread(source);
-        let kept: Vec<(usize, u64)> = match_blocks(&before, &block_sources(&self.doc))
+        let kept: Vec<(usize, u64)> = kept_blocks(&before, &block_sources(&self.doc))
             .into_iter()
             .map(|(old, new)| (new, uids[old]))
             .collect();
@@ -175,20 +181,52 @@ impl PageEditorSession {
                 let changed = self.record_delta(&before);
                 Ok(self.finish_outcome(changed))
             }
-            EditorCommand::UpdateBlock { block_id, text } => {
+            EditorCommand::UpdateBlock {
+                block_id,
+                text,
+                base_text,
+            } => {
                 let idx = self
                     .resolve_block_index(block_id)
                     .ok_or_else(|| RpcError::not_found(format!("Block not found: {block_id}")))?;
                 let before = self.doc.version();
-                let new_body = {
+                // The block's text as an editor shows it (after a task's marker), and the marker.
+                let (marker, shown) = {
                     let existing = &self.doc.at(idx).body;
-                    if let Some(m) = match_task_marker(existing, 0)
-                        && match_task_marker(text, 0).is_none()
-                    {
-                        format!("{}{text}", &existing[..m.content_start])
-                    } else {
-                        text.clone()
+                    match match_task_marker(existing, 0) {
+                        Some(m) => (
+                            existing[..m.content_start].to_string(),
+                            existing[m.content_start..].to_string(),
+                        ),
+                        None => (String::new(), existing.clone()),
                     }
+                };
+                // The typing began from `base_text`; the block reads otherwise by now, and not
+                // what was typed either: it was changed meanwhile (another program, a sync,
+                // another window). Neither text is written over the other — the block stays as
+                // it is and what was typed becomes a block of its own, after the block's
+                // subtree: the same kind of block, a task an open one.
+                if let Some(base) = base_text
+                    && shown != *base
+                    && shown != *text
+                {
+                    let entry = self.doc.at(idx);
+                    let (depth, list_item) = (entry.depth, entry.kind == BlockKind::ListItem);
+                    let body = format_new_block_body(text, !marker.is_empty());
+                    let placed = self.doc.insert_after(Some(idx), &body, depth, list_item);
+                    let kept_as = placed
+                        .focus
+                        .filter(|&i| i < self.doc.count())
+                        .map(|i| format!("blk-{}", self.doc.at(i).uid));
+                    let changed = self.record_delta(&before);
+                    let mut outcome = self.finish_outcome(changed);
+                    outcome.draft_kept_as = kept_as;
+                    return Ok(outcome);
+                }
+                let new_body = if !marker.is_empty() && match_task_marker(text, 0).is_none() {
+                    format!("{marker}{text}")
+                } else {
+                    text.clone()
                 };
                 self.doc.set_body(idx, &new_body);
                 let changed = self.record_delta(&before);
@@ -205,6 +243,7 @@ impl PageEditorSession {
                 Ok(CommandOutcome {
                     source_changed: false,
                     source: self.last_synced_source.clone(),
+                    draft_kept_as: None,
                 })
             }
             EditorCommand::ToggleBlockTask { block_id } => {
@@ -260,6 +299,7 @@ impl PageEditorSession {
                     return Ok(CommandOutcome {
                         source_changed: false,
                         source: self.last_synced_source.clone(),
+                        draft_kept_as: None,
                     });
                 }
                 let before = self.doc.version();
@@ -349,6 +389,7 @@ impl PageEditorSession {
                     Ok(CommandOutcome {
                         source_changed: false,
                         source: self.last_synced_source.clone(),
+                        draft_kept_as: None,
                     })
                 }
             }
@@ -383,6 +424,7 @@ impl PageEditorSession {
                     Ok(CommandOutcome {
                         source_changed: false,
                         source: self.last_synced_source.clone(),
+                        draft_kept_as: None,
                     })
                 }
             }
@@ -630,6 +672,7 @@ impl PageEditorSession {
                 Ok(CommandOutcome {
                     source_changed: false,
                     source: self.last_synced_source.clone(),
+                    draft_kept_as: None,
                 })
             }
             EditorCommand::Redo => {
@@ -644,6 +687,7 @@ impl PageEditorSession {
                 Ok(CommandOutcome {
                     source_changed: false,
                     source: self.last_synced_source.clone(),
+                    draft_kept_as: None,
                 })
             }
         }
@@ -945,6 +989,7 @@ impl PageEditorSession {
         CommandOutcome {
             source_changed: changed,
             source,
+            draft_kept_as: None,
         }
     }
 
@@ -990,6 +1035,38 @@ fn task_status_label(status: TaskStatus, marker: &str) -> &'static str {
             TaskStatus::Deferred => "waiting",
         },
     }
+}
+
+/// Which blocks of a document re-read from a changed source are the blocks it had before, as
+/// index pairs (old, new): the unchanged ones ([`match_blocks`]), and — between them — the
+/// changed ones where they stand, the first with the first, while both sides have a block of the
+/// same kind there. So a block whose text another program changed is still that block (its
+/// editor stays open, its fold stays); a block the change removed has no pair, and one it added
+/// is new.
+fn kept_blocks(before: &[String], after: &[String]) -> Vec<(usize, usize)> {
+    // `block_sources` starts each block with its kind.
+    let kind = |source: &str| source.split('|').next().unwrap_or("").to_owned();
+    let unchanged = match_blocks(before, after);
+    let mut pairs = Vec::with_capacity(before.len().min(after.len()));
+    let (mut old, mut new) = (0, 0);
+    let ends = unchanged
+        .iter()
+        .copied()
+        .map(Some)
+        .chain(std::iter::once(None));
+    for anchor in ends {
+        let (old_end, new_end) = anchor.unwrap_or((before.len(), after.len()));
+        while old < old_end && new < new_end && kind(&before[old]) == kind(&after[new]) {
+            pairs.push((old, new));
+            old += 1;
+            new += 1;
+        }
+        if let Some(pair) = anchor {
+            pairs.push(pair);
+            (old, new) = (pair.0 + 1, pair.1 + 1);
+        }
+    }
+    pairs
 }
 
 fn format_new_block_body(text: &str, is_task: bool) -> String {
@@ -1052,11 +1129,14 @@ mod tests {
         );
         let after = ids(&session);
         assert_eq!(after.len(), 5);
-        // The blocks the change left alone are the same blocks; the changed and new ones are not.
+        // The blocks the change left alone are the same blocks, and so is the one it changed
+        // where it stood; the ones it added are new.
         assert_eq!(after[2], before[1]);
         assert_eq!(after[3], before[2]);
+        assert_eq!(after[0].0, "pierwszy blok z dysku");
+        assert_eq!(after[0].1, before[0].1);
         let old: HashSet<&String> = before.iter().map(|(_, id)| id).collect();
-        for (text, id) in [&after[0], &after[1], &after[4]] {
+        for (text, id) in [&after[1], &after[4]] {
             assert!(!old.contains(id), "{text} kept an old id");
         }
         // The same text again changes nothing.
@@ -1064,6 +1144,163 @@ mod tests {
             "- pierwszy blok z dysku\n- nowy z dysku\n- drugi blok\n  - dziecko\n- ostatni\n",
         );
         assert_eq!(ids(&session), after);
+    }
+
+    #[test]
+    fn a_block_changed_where_it_stands_is_the_same_block_and_a_removed_one_is_gone() {
+        let today = Date::new(2026, 12, 9).expect("valid date");
+        let ids = |s: &PageEditorSession| -> Vec<(String, String)> {
+            s.to_editor_blocks(None, today, UiLanguage::Pl)
+                .into_iter()
+                .map(|b| (b.text, b.id))
+                .collect()
+        };
+        let source = "# Tytuł\n\n- pierwszy\n- drugi\n  - dziecko\n- trzeci\n";
+
+        // Every line changed: block for block they are the blocks that were there.
+        let mut session = PageEditorSession::from_source(source);
+        let before = ids(&session);
+        session.sync_from_source(
+            "# Tytuł zmieniony\n\n- pierwszy: żółw\n- drugi z dysku\n  - dziecko z dysku\n- trzeci z dysku\n",
+        );
+        let after = ids(&session);
+        assert_eq!(
+            after.iter().map(|(_, id)| id).collect::<Vec<_>>(),
+            before.iter().map(|(_, id)| id).collect::<Vec<_>>()
+        );
+        assert_eq!(after[2].0, "drugi z dysku");
+
+        // A block changed and another put right after it: the changed one is the old block, the
+        // added one is new, the ones after are themselves.
+        let mut session = PageEditorSession::from_source(source);
+        let before = ids(&session);
+        session.sync_from_source(
+            "# Tytuł\n\n- pierwszy\n- drugi z dysku\n- wstawiony\n  - dziecko\n- trzeci\n",
+        );
+        let after = ids(&session);
+        assert_eq!(after[2], ("drugi z dysku".to_string(), before[2].1.clone()));
+        assert!(!before.iter().any(|(_, id)| *id == after[3].1), "wstawiony");
+        assert_eq!(after[5], before[4]);
+
+        // A block removed: it has no heir among the ones that stay, which are themselves.
+        let mut session = PageEditorSession::from_source(source);
+        let before = ids(&session);
+        session.sync_from_source("# Tytuł\n\n- pierwszy\n- trzeci\n");
+        let after = ids(&session);
+        assert_eq!(
+            after,
+            vec![before[0].clone(), before[1].clone(), before[4].clone()]
+        );
+
+        // A list item is not taken for the heading that replaced it.
+        let mut session = PageEditorSession::from_source("- punkt\n- drugi\n");
+        let before = ids(&session);
+        session.sync_from_source("## Nagłówek\n\n- drugi\n");
+        let after = ids(&session);
+        assert_eq!(after[1], before[1]);
+        assert_ne!(after[0].1, before[0].1);
+    }
+
+    #[test]
+    fn typing_into_a_block_that_changed_meanwhile_is_kept_beside_it() {
+        let today = Date::new(2026, 12, 9).expect("valid date");
+        let mut session = PageEditorSession::from_source(
+            "- pierwszy\n- [ ] drugi 📅 2026-12-10\n  - dziecko\n- trzeci\n",
+        );
+        let blocks = session.to_editor_blocks(None, today, UiLanguage::Pl);
+        let second = blocks[1].clone();
+        assert_eq!(second.text, "drugi 📅 2026-12-10");
+
+        // Another program ticks the task while its text is being typed into.
+        session.sync_from_source(
+            "- pierwszy\n- [x] drugi 📅 2026-12-10 ✅ 2026-12-09\n  - dziecko\n- trzeci\n",
+        );
+        let update = |text: &str, base: Option<&str>| EditorCommand::UpdateBlock {
+            block_id: second.id.clone(),
+            text: text.to_string(),
+            base_text: base.map(str::to_string),
+        };
+        let outcome = session
+            .apply_command(
+                &update("drugi — moje żółte 📅 2026-12-10", Some(&second.text)),
+                NoteMode::Outline,
+                today,
+            )
+            .unwrap();
+        // Both are there: the block as the other program left it, with its child, and below
+        // them what was typed, a task of its own, not done.
+        assert_eq!(
+            outcome.source,
+            "- pierwszy\n- [x] drugi 📅 2026-12-10 ✅ 2026-12-09\n  - dziecko\n- [ ] drugi — moje żółte 📅 2026-12-10\n- trzeci\n"
+        );
+        assert!(outcome.source_changed);
+        let after = session.to_editor_blocks(None, today, UiLanguage::Pl);
+        assert_eq!(outcome.draft_kept_as.as_deref(), Some(after[3].id.as_str()));
+        assert_eq!(after[1].id, second.id);
+
+        // One undo takes the kept block away again; the other program's change stays.
+        let undone = session
+            .apply_command(&EditorCommand::Undo, NoteMode::Outline, today)
+            .unwrap();
+        assert_eq!(
+            undone.source,
+            "- pierwszy\n- [x] drugi 📅 2026-12-10 ✅ 2026-12-09\n  - dziecko\n- trzeci\n"
+        );
+
+        // The block as the typing began, or already what was typed: an ordinary update.
+        let shown = "drugi 📅 2026-12-10 ✅ 2026-12-09";
+        let plain = session
+            .apply_command(
+                &update("drugi poprawiony", Some(shown)),
+                NoteMode::Outline,
+                today,
+            )
+            .unwrap();
+        assert_eq!(plain.draft_kept_as, None);
+        assert!(plain.source.contains("- [x] drugi poprawiony\n"));
+        let again = session
+            .apply_command(
+                &update("drugi poprawiony", Some("coś zupełnie innego")),
+                NoteMode::Outline,
+                today,
+            )
+            .unwrap();
+        assert_eq!(again.draft_kept_as, None);
+        assert!(!again.source_changed);
+
+        // Without the text the typing began from the update is what it always was.
+        let forced = session
+            .apply_command(&update("drugi nadpisany", None), NoteMode::Outline, today)
+            .unwrap();
+        assert_eq!(forced.draft_kept_as, None);
+        assert!(forced.source.contains("- [x] drugi nadpisany\n"));
+    }
+
+    #[test]
+    fn typing_kept_beside_a_changed_paragraph_of_a_document_is_a_paragraph() {
+        let today = Date::new(2026, 12, 9).expect("valid date");
+        let mut session =
+            PageEditorSession::from_source("# Tytuł\n\nPierwszy akapit.\n\nDrugi akapit.\n");
+        let blocks = session.to_editor_blocks(None, today, UiLanguage::Pl);
+        let first = blocks[1].clone();
+        assert_eq!(first.text, "Pierwszy akapit.");
+        session.sync_from_source("# Tytuł\n\nPierwszy akapit z dysku.\n\nDrugi akapit.\n");
+        let outcome = session
+            .apply_command(
+                &EditorCommand::UpdateBlock {
+                    block_id: first.id.clone(),
+                    text: "Pierwszy akapit — moje.".to_string(),
+                    base_text: Some(first.text.clone()),
+                },
+                NoteMode::Document,
+                today,
+            )
+            .unwrap();
+        assert_eq!(
+            outcome.source,
+            "# Tytuł\n\nPierwszy akapit z dysku.\n\nPierwszy akapit — moje.\n\nDrugi akapit.\n"
+        );
+        assert!(outcome.draft_kept_as.is_some());
     }
 
     #[test]

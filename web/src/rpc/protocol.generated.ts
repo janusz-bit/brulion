@@ -1127,6 +1127,13 @@ export type EditorCommand =
     }
   | {
       type: 'updateBlock';
+      /**
+       * The block's text as the editor showed it when the typing began. A block that reads
+       * otherwise by now — changed by another program, a sync, another window — is not
+       * written over: it stays as it is, `text` goes into a new block right below it, and the
+       * result names that block (`draftKeptAs`).
+       */
+      baseText?: string;
       blockId: string;
       text: string;
     }
@@ -1290,6 +1297,11 @@ export interface EditorOpenParams {
 
 export interface EditorStateResult {
   blocks: EditorBlock[];
+  /**
+   * After an `updateBlock` whose block had changed under the typing (`baseText`): the id of
+   * the new block that holds what was typed, right below the block left as it was.
+   */
+  draftKeptAs?: string;
   mode: NoteMode;
   pageId: string;
   source: string;
