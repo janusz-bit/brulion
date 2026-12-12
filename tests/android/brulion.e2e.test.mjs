@@ -260,6 +260,12 @@ e2e('system Back closes an open sheet, then leaves the app from the root screen'
     message: 'Back on the root screen to leave the app',
   });
   await app.screenshot('after-back-from-root', { device: true });
+  // Tauri's Android event loop exits after MainActivity finishes; wait briefly for teardown to
+  // complete so the next test's launch does not race with a dying PID on API 34 emulators.
+  await waitUntil(async () => (await adb.pidOf()) === null, {
+    timeoutMs: 5_000,
+    message: 'the exiting process to finish tearing down',
+  }).catch(() => {});
 });
 
 e2e('a reminder typed into a block schedules a native alarm', async () => {
