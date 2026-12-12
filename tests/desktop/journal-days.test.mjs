@@ -95,12 +95,12 @@ test('a day only looked at is shown and leaves no file', async () => {
 
   await goToDay(app, 'last-week');
   await seesDayPage(app, lastWeek);
+  await app.idle();
+  assert.deepEqual(await journalFiles(app), before);
   // An empty day to start writing in; with no file yet there is nothing to keep among the
   // favourites.
   assert.equal(await app.exists({ objectName: 'outliner-append-trigger' }), true);
   assert.equal(await app.exists({ text: 'Dodaj do ulubionych', exact: true, type: 'button' }), false);
-  await app.idle();
-  assert.deepEqual(await journalFiles(app), before);
 
   // Looked at from the side panel's tabs too, and left: still nothing.
   for (const tab of ['Konspekt', 'Linki']) {
