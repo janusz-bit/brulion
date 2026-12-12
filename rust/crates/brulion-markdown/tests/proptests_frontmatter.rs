@@ -219,14 +219,21 @@ fn edit_value() -> impl Strategy<Value = Value> {
     ]
 }
 
-/// A comment line followed by an indented one: the parser skips the comment and reads the
-/// indented line into the entry before it, which the entry's lines do not reach (in the C++ too:
-/// `title:` / `# c` / `  x` keeps reading `x` after the key is set to null).
-fn comment_before_indented(doc: &str) -> bool {
+/// A comment line followed by a line that goes on with an entry — an indented one, or a `- `
+/// item at column 0 (a block sequence value): the parser skips the comment and reads that line
+/// into the entry before it, which the entry's lines do not reach (in the C++ too: `title:` /
+/// `# c` / `  x` keeps reading `x` after the key is set to null). `title:` / `# c` / `- x` reads
+/// the item the same way here.
+fn comment_before_continuation(doc: &str) -> bool {
+    let item = |text: &str| {
+        let t = text.trim_end();
+        t == "-" || t.starts_with("- ")
+    };
     let lines = split_lines(doc);
-    lines
-        .windows(2)
-        .any(|w| w[0].text.trim_start().starts_with('#') && w[1].text.starts_with([' ', '\t']))
+    lines.windows(2).any(|w| {
+        w[0].text.trim_start().starts_with('#')
+            && (w[1].text.starts_with([' ', '\t']) || item(w[1].text))
+    })
 }
 
 /// Byte offset where line `i` starts (the document's length past the last line).
@@ -288,7 +295,7 @@ proptest! {
         // The value reads back from a document of well-formed entries.
         let parsed = parse_frontmatter(&out);
         let well_formed = find_frontmatter(&doc).is_none()
-            || (!doc.contains(['\'', '"', '[', '{', '|']) && !comment_before_indented(&doc));
+            || (!doc.contains(['\'', '"', '[', '{', '|']) && !comment_before_continuation(&doc));
         if well_formed && let Some(got) = parsed.data.get(&key) {
             let want = match &value {
                 Value::StringList(l) => Value::List(l.iter().map(|s| Value::String(s.clone())).collect()),
