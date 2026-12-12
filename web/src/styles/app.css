@@ -746,7 +746,7 @@ input[type='radio'] {
 @media (max-height: 860px) {
   .shell-rail:not(.shell-rail--tablet) {
     gap: 2px;
-    padding: 4px var(--brulion-space-2);
+    padding: var(--brulion-space-3) var(--brulion-space-2) var(--brulion-space-2);
   }
 
   .shell-rail:not(.shell-rail--tablet) .shell-rail__nav {
