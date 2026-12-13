@@ -446,6 +446,55 @@ impl CodeModeRuntime {
     pub fn state_arc(&self) -> Arc<Mutex<CodeModeState>> {
         Arc::clone(&self.inner)
     }
+
+    /// Returns registered local projects mapped to `brulion-acp::HostProject` entries with unique
+    /// valid slugs (`project_slug`), suitable for `brulion-cli acp serve --projects`.
+    pub fn host_projects(&self) -> Vec<brulion_acp::HostProject> {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut used_ids: Vec<String> = Vec::new();
+        let mut out = Vec::new();
+        for p in &guard.persisted.code_projects {
+            let trimmed_root = p.root_path.trim();
+            if trimmed_root.is_empty() || !Path::new(trimmed_root).is_absolute() {
+                continue;
+            }
+            let base = brulion_acp::project_slug(&p.name);
+            let mut slug = base.clone();
+            let mut suffix = 2usize;
+            while used_ids.contains(&slug) {
+                slug = format!("{base}-{suffix}");
+                suffix += 1;
+            }
+            used_ids.push(slug.clone());
+            out.push(brulion_acp::HostProject {
+                id: slug,
+                name: p.name.clone(),
+                path: trimmed_root.to_owned(),
+                worktrees_root: String::new(),
+            });
+        }
+        out
+    }
+
+    /// Resolves a host project slug OR local project ID OR project name to `(project_name, root_path)`.
+    pub fn find_project_by_slug_or_id(&self, query: &str) -> Option<(String, String)> {
+        let q = query.trim();
+        if q.is_empty() {
+            return None;
+        }
+        for hp in self.host_projects() {
+            if hp.id == q || hp.name.eq_ignore_ascii_case(q) {
+                return Some((hp.name, hp.path));
+            }
+        }
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .persisted
+            .code_projects
+            .iter()
+            .find(|p| p.id == q || p.name.eq_ignore_ascii_case(q))
+            .map(|p| (p.name.clone(), p.root_path.clone()))
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1931,11 +1980,13 @@ pub async fn code_projects_add<R: Runtime>(
     name: Option<String>,
 ) -> Result<CodeProjectDto, String> {
     let state_arc = app.state::<CodeModeRuntime>().state_arc();
+    let app_for_export = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let record = {
             let mut guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
             guard.add_project(&root_path, name.as_deref())?
         };
+        crate::acp_agents::export_shared_projects_file(&app_for_export);
         Ok::<_, String>(probe_project_dto(&record))
     })
     .await
@@ -1948,9 +1999,15 @@ pub async fn code_projects_remove<R: Runtime>(
     project_id: String,
 ) -> Result<CodeOkDto, String> {
     let state_arc = app.state::<CodeModeRuntime>().state_arc();
+    let app_for_export = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
-        let ok = guard.remove_project(&project_id)?;
+        let ok = {
+            let mut guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+            guard.remove_project(&project_id)?
+        };
+        if ok {
+            crate::acp_agents::export_shared_projects_file(&app_for_export);
+        }
         Ok::<_, String>(CodeOkDto { ok })
     })
     .await

@@ -39,6 +39,7 @@ pub mod media_semantic;
 pub mod paths;
 pub mod platform_desktop;
 pub mod reminders;
+pub mod remote_threads;
 pub mod rpc;
 pub mod scan_pdf;
 pub mod secret_clipboard;
@@ -314,6 +315,16 @@ pub fn run() {
             acp_agents::acp_share_create_pairing_code,
             acp_agents::acp_share_revoke_device,
             acp_agents::acp_share_update_scopes,
+            remote_threads::acp_remote_overview,
+            remote_threads::acp_remote_thread_read,
+            remote_threads::acp_remote_thread_send,
+            remote_threads::acp_remote_thread_start,
+            remote_threads::acp_remote_thread_stop,
+            remote_threads::acp_remote_thread_answer,
+            remote_threads::acp_remote_thread_option,
+            remote_threads::acp_remote_thread_resume,
+            remote_threads::acp_remote_project_branches,
+            remote_threads::acp_remote_project_changes,
             media_semantic::pdf_inspect,
             media_semantic::pdf_add_annotation,
             media_semantic::media_inspect,
@@ -806,6 +817,16 @@ mod config_tests {
             "acp_share_create_pairing_code",
             "acp_share_revoke_device",
             "acp_share_update_scopes",
+            "acp_remote_overview",
+            "acp_remote_thread_read",
+            "acp_remote_thread_send",
+            "acp_remote_thread_start",
+            "acp_remote_thread_stop",
+            "acp_remote_thread_answer",
+            "acp_remote_thread_option",
+            "acp_remote_thread_resume",
+            "acp_remote_project_branches",
+            "acp_remote_project_changes",
             "semantic_models_status",
             "semantic_model_download",
             "semantic_model_pause",

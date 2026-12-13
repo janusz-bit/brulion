@@ -9,7 +9,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -41,10 +41,44 @@ const MAX_TOOL_ROUNDS: usize = 8;
 /// Monotonic sequence counter for stream & tool artifact identifiers.
 static AI_STREAM_SEQ: AtomicU64 = AtomicU64::new(1);
 
-/// Managed state tracking active SSE AI streams for cancellation.
+/// Generates a unique stream identifier for built-in AI streaming turns.
+pub fn next_stream_id() -> String {
+    format!("stream-{}", AI_STREAM_SEQ.fetch_add(1, Ordering::Relaxed))
+}
+
+/// One live tool call executed during a built-in AI stream.
+#[derive(Debug, Clone, Default)]
+pub struct LiveAiToolSnapshot {
+    pub title: String,
+    pub status: String,
+    pub kind: String,
+}
+
+/// Snapshot of one currently-streaming built-in AI chat turn for remote `chatLive` mirroring.
+#[derive(Debug, Clone, Default)]
+pub struct LiveAiStreamSnapshot {
+    pub stream_id: String,
+    pub thread_id: String,
+    pub model: String,
+    pub status: String,
+    pub partial_text: String,
+    pub thoughts: String,
+    pub tools: Vec<LiveAiToolSnapshot>,
+}
+
+/// Per-thread queued follow-up messages for built-in AI threads (mirroring ACP queue/hold).
+#[derive(Debug, Clone, Default)]
+pub struct AiThreadQueueState {
+    pub queued: VecDeque<String>,
+    pub held: bool,
+}
+
+/// Managed state tracking active SSE AI streams for cancellation and live remote mirroring.
 #[derive(Default)]
 pub struct AiStreamRuntime {
     cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    live: Mutex<HashMap<String, LiveAiStreamSnapshot>>,
+    queues: Mutex<HashMap<String, AiThreadQueueState>>,
 }
 
 impl AiStreamRuntime {
@@ -53,6 +87,147 @@ impl AiStreamRuntime {
         let mut guard = self.cancels.lock().unwrap_or_else(|e| e.into_inner());
         guard.insert(stream_id.to_owned(), Arc::clone(&flag));
         flag
+    }
+
+    pub fn set_live_meta(&self, stream_id: &str, thread_id: &str, model: &str) {
+        let mut guard = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = guard
+            .entry(stream_id.to_owned())
+            .or_insert_with(|| LiveAiStreamSnapshot {
+                stream_id: stream_id.to_owned(),
+                status: "Working…".to_owned(),
+                ..LiveAiStreamSnapshot::default()
+            });
+        if !thread_id.is_empty() {
+            entry.thread_id = thread_id.to_owned();
+        }
+        if !model.is_empty() {
+            entry.model = model.to_owned();
+        }
+        crate::acp_agents::bump_chat_live_revision();
+    }
+
+    pub fn append_live_delta(&self, stream_id: &str, text_delta: &str, thinking_delta: &str) {
+        let mut guard = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = guard.get_mut(stream_id) {
+            if !text_delta.is_empty() {
+                entry.partial_text.push_str(text_delta);
+            }
+            if !thinking_delta.is_empty() {
+                entry.thoughts.push_str(thinking_delta);
+            }
+            crate::acp_agents::bump_chat_live_revision();
+        }
+    }
+
+    pub fn set_live_status(&self, stream_id: &str, status: &str) {
+        let mut guard = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = guard.get_mut(stream_id) {
+            entry.status = status.to_owned();
+            crate::acp_agents::bump_chat_live_revision();
+        }
+    }
+
+    pub fn push_live_tool(&self, stream_id: &str, title: &str, kind: &str) {
+        let mut guard = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = guard.get_mut(stream_id) {
+            entry.status = title.to_owned();
+            if entry.tools.len() < 100 {
+                entry.tools.push(LiveAiToolSnapshot {
+                    title: title.to_owned(),
+                    status: "in_progress".to_owned(),
+                    kind: kind.to_owned(),
+                });
+            }
+            crate::acp_agents::bump_chat_live_revision();
+        }
+    }
+
+    pub fn finish_last_live_tool(&self, stream_id: &str, failed: bool) {
+        let mut guard = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = guard.get_mut(stream_id) {
+            if let Some(last) = entry.tools.last_mut() {
+                last.status = if failed {
+                    "failed".to_owned()
+                } else {
+                    "completed".to_owned()
+                };
+            }
+            entry.status = "Working…".to_owned();
+            crate::acp_agents::bump_chat_live_revision();
+        }
+    }
+
+    pub fn live_snapshots(&self) -> Vec<LiveAiStreamSnapshot> {
+        self.live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .cloned()
+            .collect()
+    }
+
+    pub fn is_thread_running(&self, thread_id: &str) -> bool {
+        let trimmed = thread_id.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        self.live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .any(|s| s.thread_id == trimmed)
+    }
+
+    pub fn enqueue_thread_prompt(&self, thread_id: &str, prompt: String) -> Result<(), String> {
+        let mut guard = self.queues.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = guard.entry(thread_id.to_owned()).or_default();
+        if entry.queued.len() >= 20 {
+            return Err("Too many queued messages".to_owned());
+        }
+        entry.queued.push_back(prompt);
+        drop(guard);
+        crate::acp_agents::bump_chat_live_revision();
+        Ok(())
+    }
+
+    pub fn hold_thread_queue(&self, thread_id: &str) {
+        let mut guard = self.queues.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = guard.get_mut(thread_id)
+            && !entry.queued.is_empty()
+        {
+            entry.held = true;
+            drop(guard);
+            crate::acp_agents::bump_chat_live_revision();
+        }
+    }
+
+    pub fn pop_next_queued(&self, thread_id: &str, force_unhold: bool) -> Option<String> {
+        let mut guard = self.queues.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = guard.get_mut(thread_id)?;
+        if force_unhold {
+            entry.held = false;
+        }
+        if entry.held {
+            return None;
+        }
+        let next = entry.queued.pop_front();
+        if entry.queued.is_empty() {
+            guard.remove(thread_id);
+        }
+        drop(guard);
+        if next.is_some() || force_unhold {
+            crate::acp_agents::bump_chat_live_revision();
+        }
+        next
+    }
+
+    pub fn thread_queue_snapshot(&self, thread_id: &str) -> (Vec<String>, bool) {
+        let guard = self.queues.lock().unwrap_or_else(|e| e.into_inner());
+        match guard.get(thread_id) {
+            Some(entry) => (entry.queued.iter().cloned().collect(), entry.held),
+            None => (Vec::new(), false),
+        }
     }
 
     pub fn cancel(&self, stream_id: &str) -> bool {
@@ -65,9 +240,40 @@ impl AiStreamRuntime {
         }
     }
 
+    pub fn cancel_by_thread(&self, thread_id: &str) -> bool {
+        let stream_ids: Vec<String> = self
+            .live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .filter(|s| !s.thread_id.is_empty() && s.thread_id == thread_id)
+            .map(|s| s.stream_id.clone())
+            .collect();
+        let mut stopped = false;
+        for sid in stream_ids {
+            if self.cancel(&sid) {
+                stopped = true;
+            }
+        }
+        if stopped {
+            self.hold_thread_queue(thread_id);
+            crate::acp_agents::bump_chat_live_revision();
+        }
+        stopped
+    }
+
     pub fn finish(&self, stream_id: &str) {
-        let mut guard = self.cancels.lock().unwrap_or_else(|e| e.into_inner());
-        guard.remove(stream_id);
+        {
+            let mut guard = self.cancels.lock().unwrap_or_else(|e| e.into_inner());
+            guard.remove(stream_id);
+        }
+        let removed_live = {
+            let mut guard = self.live.lock().unwrap_or_else(|e| e.into_inner());
+            guard.remove(stream_id).is_some()
+        };
+        if removed_live {
+            crate::acp_agents::bump_chat_live_revision();
+        }
     }
 
     #[cfg(test)]
@@ -1196,6 +1402,8 @@ pub struct AiStreamSendArgs {
     #[serde(default)]
     pub stream_id: String,
     #[serde(default)]
+    pub thread_id: Option<String>,
+    #[serde(default)]
     pub messages: Vec<AiChatMessageInput>,
     #[serde(default)]
     pub active_page_id: Option<String>,
@@ -1777,31 +1985,43 @@ fn execute_vault_tool<R: Runtime>(
     artifacts: &mut ToolArtifacts,
 ) -> brulion_ai::ToolResult {
     let name = call.name.as_str();
+    let summary = match name {
+        "search_notes" => format!("Searching notes: {}", variant_str(&call.input, "query")),
+        "read_note" => format!("Reading {}", variant_str(&call.input, "pageId")),
+        "list_notes" => "Listing notebook pages".to_owned(),
+        "propose_note_edit" => {
+            format!("Preparing edit for {}", variant_str(&call.input, "pageId"))
+        }
+        "ask_user_question" => "Asking clarifying question".to_owned(),
+        "create_drawing_preview" => {
+            format!("Rendering drawing: {}", variant_str(&call.input, "title"))
+        }
+        other => format!("Running tool {other}"),
+    };
+    let tool_kind = match name {
+        "search_notes" | "read_note" | "list_notes" => "read",
+        "propose_note_edit" => "edit",
+        _ => "execute",
+    };
+    if let Some(rt) = app.try_state::<AiStreamRuntime>() {
+        rt.push_live_tool(stream_id, &summary, tool_kind);
+    }
     let _ = app.emit(
         AI_STREAM_EVENT,
         &AiStreamEventDto {
             stream_id: stream_id.to_owned(),
             kind: "tool_call".to_owned(),
             tool_name: Some(name.to_owned()),
-            tool_summary: Some(match name {
-                "search_notes" => format!("Searching notes: {}", variant_str(&call.input, "query")),
-                "read_note" => format!("Reading {}", variant_str(&call.input, "pageId")),
-                "list_notes" => "Listing notebook pages".to_owned(),
-                "propose_note_edit" => {
-                    format!("Preparing edit for {}", variant_str(&call.input, "pageId"))
-                }
-                "ask_user_question" => "Asking clarifying question".to_owned(),
-                "create_drawing_preview" => {
-                    format!("Rendering drawing: {}", variant_str(&call.input, "title"))
-                }
-                other => format!("Running tool {other}"),
-            }),
+            tool_summary: Some(summary),
             ..AiStreamEventDto::default()
         },
     );
 
     let work_before = artifacts.work_entries.len();
     let result = execute_vault_tool_body(app, stream_id, call, artifacts);
+    if let Some(rt) = app.try_state::<AiStreamRuntime>() {
+        rt.finish_last_live_tool(stream_id, result.is_error);
+    }
     let work_entry = if artifacts.work_entries.len() > work_before {
         artifacts.work_entries.last().map(String::as_str)
     } else {
@@ -2220,6 +2440,9 @@ async fn execute_ai_http_stream<R: Runtime>(
                     if partial.thoughts.len() > prev_thoughts_len {
                         let delta = partial.thoughts[prev_thoughts_len..].to_owned();
                         prev_thoughts_len = partial.thoughts.len();
+                        if let Some(rt) = app.try_state::<AiStreamRuntime>() {
+                            rt.append_live_delta(stream_id, "", &delta);
+                        }
                         let _ = app.emit(
                             AI_STREAM_EVENT,
                             &AiStreamEventDto {
@@ -2233,6 +2456,9 @@ async fn execute_ai_http_stream<R: Runtime>(
                     if partial.text.len() > prev_text_len {
                         let delta = partial.text[prev_text_len..].to_owned();
                         prev_text_len = partial.text.len();
+                        if let Some(rt) = app.try_state::<AiStreamRuntime>() {
+                            rt.append_live_delta(stream_id, &delta, "");
+                        }
                         let _ = app.emit(
                             AI_STREAM_EVENT,
                             &AiStreamEventDto {
@@ -2287,6 +2513,21 @@ pub async fn ai_send_message_stream<R: Runtime>(
 
     let streams = app.state::<AiStreamRuntime>();
     let (_cancel_guard, cancel) = StreamCancelGuard::register(&streams, &stream_id);
+    if let Some(tid) = args
+        .thread_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        streams.set_live_meta(
+            &stream_id,
+            tid,
+            model_override
+                .as_deref()
+                .or(args.model_override.as_deref())
+                .unwrap_or(""),
+        );
+    }
 
     let app_for_ctx = app.clone();
     let active_page_id = args.active_page_id.clone();

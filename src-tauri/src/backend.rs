@@ -720,6 +720,7 @@ impl AppBackend {
             log::warn!("cannot refresh vault after external change ({active}): {e}");
             return;
         }
+        crate::acp_agents::bump_chat_live_revision();
         for ev in self.shell.drain_events() {
             let ev = match ev {
                 ShellEvent::VaultChanged { vault_path, .. } => ShellEvent::VaultChanged {
@@ -922,6 +923,11 @@ impl AppBackend {
             "trash.deletePermanent" | "trash.empty" => {
                 self.record_own_write(".trash", true);
                 self.record_own_write(".brulion", true);
+            }
+            "agents.send" | "agents.recordTurn" | "agents.fork" | "agents.rename"
+            | "agents.delete" => {
+                self.record_own_write(".brulion", true);
+                crate::acp_agents::bump_chat_live_revision();
             }
             "history.restore" => {
                 if let Some(id) = value.get("id").and_then(Value::as_str) {
@@ -1138,10 +1144,20 @@ impl AppBackend {
                     .enumerate()
                     .find(|(idx, echo)| {
                         if echo.is_prefix {
-                            clean == echo.path
-                                || clean
-                                    .strip_prefix(echo.path.as_str())
-                                    .is_some_and(|rest| rest.starts_with('/'))
+                            // Never let a blanket `.brulion` prefix echo swallow externally synced
+                            // `.brulion/chats/*.json` files from another device; Brulion's own
+                            // chat writes are already tracked per-file via `TrackingFs`.
+                            if echo.path == ".brulion"
+                                && (clean == ".brulion/chats"
+                                    || clean.starts_with(".brulion/chats/"))
+                            {
+                                false
+                            } else {
+                                clean == echo.path
+                                    || clean
+                                        .strip_prefix(echo.path.as_str())
+                                        .is_some_and(|rest| rest.starts_with('/'))
+                            }
                         } else {
                             !matched_exact_indices.contains(idx) && clean == echo.path
                         }
@@ -4546,6 +4562,68 @@ mod tests {
         assert!(
             backend.drain_events().is_empty(),
             "own write via TrackingFs must suppress its filesystem watcher echo without a manual RPC allowlist"
+        );
+    }
+
+    #[test]
+    fn external_synced_chat_is_not_swallowed_by_own_write_brulion_prefix_echo() {
+        let dir = tempfile::tempdir().unwrap();
+        let state_path = dir.path().join("shell-state.json");
+        let vault_dir = dir.path().join("vault");
+        std::fs::create_dir_all(&vault_dir).unwrap();
+
+        let mut backend = AppBackend::with_paths(Some(state_path), Some(vault_dir.clone()), None);
+        let root = backend.active_vault_path().unwrap().to_owned();
+        let _ = backend.drain_events();
+
+        // Trigger a local write that registers the blanket `.brulion` prefix echo alongside the
+        // exact chat file written via `TrackingFs`.
+        let _ = backend
+            .dispatch(
+                "agents.send",
+                json!({ "text": "Lokalna wiadomość", "mode": "notes" }),
+            )
+            .unwrap();
+        let _ = backend.drain_events();
+
+        // Immediately write a synced thread from another device inside `.brulion/chats/`.
+        let chats_dir = vault_dir.join(".brulion").join("chats");
+        std::fs::create_dir_all(&chats_dir).unwrap();
+        std::fs::write(
+            chats_dir.join("synced-phone.json"),
+            r#"{
+              "id": "synced-phone",
+              "title": "Wątek z telefonu",
+              "project": "Notatki",
+              "model": "Claude Sonnet",
+              "mode": "notes",
+              "state": "idle",
+              "updatedAgo": "12:34",
+              "changedFilesCount": 0,
+              "updatedAtMs": 1700000000000,
+              "messages": [
+                { "id": "m1", "role": "user", "text": "Cześć z telefonu", "timestamp": "12:34" }
+              ]
+            }"#,
+        )
+        .unwrap();
+
+        let external = vec![FsEventDto {
+            kind: crate::watch::FsEventType::Create,
+            path: ".brulion/chats/synced-phone.json".into(),
+            old_path: None,
+        }];
+        backend.on_watcher_events(&root, &external, false);
+        assert!(
+            !backend.drain_events().is_empty(),
+            "externally synced .brulion/chats/*.json must trigger a vault reload even right after a local write"
+        );
+
+        let listed = backend.dispatch("agents.list", json!({})).unwrap();
+        let threads = listed["threads"].as_array().unwrap();
+        assert!(
+            threads.iter().any(|t| t["id"] == "synced-phone"),
+            "reloaded agents.list must include synced-phone, got: {threads:?}"
         );
     }
 }

@@ -17,11 +17,12 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::env;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::UdpSocket;
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 #[cfg(unix)]
@@ -98,6 +99,20 @@ const LIMITS_HTTP_TIMEOUT_MS: i32 = 12_000;
 
 /// Global monotonic counter for session, turn, permission, and drop IDs.
 static ID_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Global monotonic revision counter bumped whenever any live chat/ACP thread state changes,
+/// waking long-polling `GET /acp/v1/chats?since=...` clients immediately.
+static CHAT_LIVE_REVISION: AtomicU64 = AtomicU64::new(1);
+
+/// Returns the current live-chat revision counter.
+pub fn chat_live_revision() -> u64 {
+    CHAT_LIVE_REVISION.load(Ordering::SeqCst)
+}
+
+/// Increments and returns the live-chat revision counter.
+pub fn bump_chat_live_revision() -> u64 {
+    CHAT_LIVE_REVISION.fetch_add(1, Ordering::SeqCst) + 1
+}
 
 type SessionRegistry = Arc<Mutex<HashMap<String, Arc<AcpSessionHandle>>>>;
 type StartupReply = mpsc::Sender<Result<(), String>>;
@@ -1000,6 +1015,14 @@ impl SecretDropManager {
 // Live ACP Session Runtime (dedicated OS worker thread per session)
 // ---------------------------------------------------------------------------
 
+#[cfg_attr(
+    not(any(
+        all(unix, not(any(target_os = "android", target_os = "ios"))),
+        test,
+        feature = "e2e"
+    )),
+    allow(dead_code)
+)]
 enum SessionMsg {
     StdoutBytes(Vec<u8>),
     StdoutEof(String),
@@ -1008,6 +1031,22 @@ enum SessionMsg {
         turn_id: String,
         prompt: String,
         mode: Option<String>,
+        reply: mpsc::Sender<Result<(), String>>,
+    },
+    QueuePrompt {
+        prompt: String,
+        reply: mpsc::Sender<Result<(), String>>,
+    },
+    SteerPrompt {
+        prompt: String,
+        reply: mpsc::Sender<Result<(), String>>,
+    },
+    ResumeQueue {
+        reply: mpsc::Sender<Result<bool, String>>,
+    },
+    SetOption {
+        option_id: String,
+        value: String,
         reply: mpsc::Sender<Result<(), String>>,
     },
     PermissionResponse {
@@ -1024,12 +1063,50 @@ enum SessionMsg {
     },
 }
 
+/// Snapshot of one live desktop ACP session exposed to `remote_threads` for `chatLive` / `chatRead`.
+#[cfg_attr(
+    not(any(
+        all(unix, not(any(target_os = "android", target_os = "ios"))),
+        test,
+        feature = "e2e"
+    )),
+    allow(dead_code)
+)]
+#[derive(Debug, Clone)]
+pub(crate) struct AcpLiveSessionSnapshot {
+    pub session_id: String,
+    pub agent_id: String,
+    pub agent_name: String,
+    pub working_dir: String,
+    pub project: String,
+    pub branch: String,
+    pub status: String,
+    pub messages: Vec<AcpMessageDto>,
+    pub pending_approvals: Vec<AcpApprovalRequestDto>,
+    pub session_info: Option<AcpSessionInfoDto>,
+    pub activity: Option<AcpActivityDto>,
+    pub error: Option<String>,
+    pub ended_at_ms: Option<i64>,
+    pub queued_prompts: Vec<String>,
+    pub queue_held: bool,
+}
+
+#[cfg_attr(
+    not(any(
+        all(unix, not(any(target_os = "android", target_os = "ios"))),
+        test,
+        feature = "e2e"
+    )),
+    allow(dead_code)
+)]
 #[derive(Debug, Clone)]
 struct AcpSessionSnapshot {
     session_id: String,
     agent_id: String,
     agent_name: String,
     working_dir: String,
+    project: String,
+    branch: String,
     status: String,
     acp_session_id: String,
     capabilities: AcpCapabilitiesDto,
@@ -1040,6 +1117,9 @@ struct AcpSessionSnapshot {
     activity: Option<AcpActivityDto>,
     last_stderr: Option<String>,
     error: Option<String>,
+    ended_at_ms: Option<i64>,
+    queued_prompts: VecDeque<String>,
+    queue_held: bool,
 }
 
 impl AcpSessionSnapshot {
@@ -1086,6 +1166,34 @@ impl AcpSessionSnapshot {
             status: self.status.clone(),
         }
     }
+
+    #[cfg_attr(
+        not(any(
+            all(unix, not(any(target_os = "android", target_os = "ios"))),
+            test,
+            feature = "e2e"
+        )),
+        allow(dead_code)
+    )]
+    fn to_live_snapshot(&self) -> AcpLiveSessionSnapshot {
+        AcpLiveSessionSnapshot {
+            session_id: self.session_id.clone(),
+            agent_id: self.agent_id.clone(),
+            agent_name: self.agent_name.clone(),
+            working_dir: self.working_dir.clone(),
+            project: self.project.clone(),
+            branch: self.branch.clone(),
+            status: self.status.clone(),
+            messages: self.messages.clone(),
+            pending_approvals: self.pending_approvals.clone(),
+            session_info: self.session_info.clone(),
+            activity: self.activity.clone(),
+            error: self.error.clone(),
+            ended_at_ms: self.ended_at_ms,
+            queued_prompts: self.queued_prompts.iter().cloned().collect(),
+            queue_held: self.queue_held,
+        }
+    }
 }
 
 /// Remote HTTPS stream relay (`POST /acp/v1/streams/<id>/send` + long-poll `GET .../receive` +
@@ -1099,7 +1207,7 @@ struct RemoteAcpStreamTransport {
     client: tauri_plugin_http::reqwest::Client,
 }
 
-fn build_no_redirect_http_client(
+pub(crate) fn build_no_redirect_http_client(
     connect_secs: u64,
     total_secs: u64,
 ) -> Result<tauri_plugin_http::reqwest::Client, String> {
@@ -1474,6 +1582,7 @@ fn emit_and_buffer_event<R: Runtime>(
         let mut guard = snapshot.lock().unwrap_or_else(|e| e.into_inner());
         guard.push_event(event.clone());
     }
+    bump_chat_live_revision();
     if let Err(err) = app.emit(ACP_EVENT, &event) {
         log::warn!("Failed to emit {ACP_EVENT}: {err}");
     }
@@ -1782,6 +1891,7 @@ fn handle_client_events<R: Runtime>(
                         });
                     }
                     guard.status = "ready".to_owned();
+                    guard.ended_at_ms = Some(current_utc_ms());
                 }
                 tracker.reset();
                 let event = AcpEventDto {
@@ -1801,6 +1911,20 @@ fn handle_client_events<R: Runtime>(
                     timestamp_ms: current_utc_ms(),
                 };
                 emit_and_buffer_event(&ctx.app, &ctx.snapshot, event);
+                // If messages were queued while this turn ran and queue is not held, start the next.
+                let next_queued = {
+                    let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+                    if !guard.queue_held {
+                        guard.queued_prompts.pop_front()
+                    } else {
+                        None
+                    }
+                };
+                if let Some(next_prompt) = next_queued {
+                    let next_turn = next_id("turn");
+                    let _ =
+                        dispatch_prompt_turn(ctx, client, tracker, next_turn, next_prompt, None);
+                }
             }
             ClientEvent::Failed { failure, .. } => {
                 let stderr_hint = ctx.snapshot.lock().ok().and_then(|g| g.last_stderr.clone());
@@ -1810,7 +1934,11 @@ fn handle_client_events<R: Runtime>(
                     let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
                     guard.status = "error".to_owned();
                     guard.error = Some(detail.clone());
+                    guard.ended_at_ms = Some(current_utc_ms());
                     guard.pending_approvals.clear();
+                    if !guard.queued_prompts.is_empty() {
+                        guard.queue_held = true;
+                    }
                 }
                 if let Some(reply) = ctx.startup_tx.take() {
                     let _ = reply.send(Err(detail.clone()));
@@ -1936,6 +2064,55 @@ fn handle_client_events<R: Runtime>(
     }
 }
 
+fn dispatch_prompt_turn<R: Runtime>(
+    ctx: &mut SessionThreadCtx<R>,
+    client: &mut Client,
+    tracker: &mut TurnTracker,
+    turn_id: String,
+    prompt: String,
+    mode: Option<String>,
+) -> Result<(), String> {
+    let mut config = BTreeMap::new();
+    if let Some(m) = mode.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
+        config.insert("mode".to_owned(), QtValue::from(m));
+    }
+    let block = Block::text_block(&prompt);
+    let input = TurnInput {
+        cwd: ctx.working_dir.clone(),
+        mcp_servers: ctx.mcp_servers.clone(),
+        first_prompt: vec![block.clone()],
+        prompt: vec![block],
+        config,
+        turn_id: turn_id.clone(),
+        ..TurnInput::default()
+    };
+    if client.prompt(&ctx.session_id, input) {
+        tracker.turn_id = Some(turn_id.clone());
+        tracker.assistant_msg_id = Some(next_id("acp_msg"));
+        tracker.prev_text.clear();
+        {
+            let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+            guard.status = "working".to_owned();
+            guard.error = None;
+            guard.ended_at_ms = None;
+            guard.push_message(AcpMessageDto {
+                id: next_id("acp_msg"),
+                role: "user".to_owned(),
+                text: prompt,
+                thoughts: None,
+                status: Some("done".to_owned()),
+                turn_id: Some(turn_id.clone()),
+                timestamp_ms: current_utc_ms(),
+            });
+        }
+        let event = make_status_event(&ctx.session_id, "working", None, Some(turn_id));
+        emit_and_buffer_event(&ctx.app, &ctx.snapshot, event);
+        Ok(())
+    } else {
+        Err("A turn is already in progress in this ACP session".to_owned())
+    }
+}
+
 fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
     let writer = Arc::clone(&ctx.stdin_writer);
     let remote_for_sink = ctx.remote_transport.clone();
@@ -2002,46 +2179,138 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                 mode,
                 reply,
             }) => {
-                let mut config = BTreeMap::new();
-                if let Some(m) = mode.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
-                    config.insert("mode".to_owned(), QtValue::from(m));
+                let res = dispatch_prompt_turn(
+                    &mut ctx,
+                    &mut client,
+                    &mut tracker,
+                    turn_id,
+                    prompt,
+                    mode,
+                );
+                if res.is_ok() {
+                    handle_client_events(&mut ctx, &mut client, &mut tracker);
                 }
-                let block = Block::text_block(&prompt);
-                let input = TurnInput {
-                    cwd: ctx.working_dir.clone(),
-                    mcp_servers: ctx.mcp_servers.clone(),
-                    first_prompt: vec![block.clone()],
-                    prompt: vec![block],
-                    config,
-                    turn_id: turn_id.clone(),
-                    ..TurnInput::default()
-                };
-                if client.prompt(&ctx.session_id, input) {
-                    tracker.turn_id = Some(turn_id.clone());
-                    tracker.assistant_msg_id = Some(next_id("acp_msg"));
-                    tracker.prev_text.clear();
+                let _ = reply.send(res);
+            }
+            Ok(SessionMsg::QueuePrompt { prompt, reply }) => {
+                if !client.running(&ctx.session_id) {
+                    let turn_id = next_id("turn");
+                    let res = dispatch_prompt_turn(
+                        &mut ctx,
+                        &mut client,
+                        &mut tracker,
+                        turn_id,
+                        prompt,
+                        None,
+                    );
+                    if res.is_ok() {
+                        handle_client_events(&mut ctx, &mut client, &mut tracker);
+                    }
+                    let _ = reply.send(res);
+                } else {
                     {
                         let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
-                        guard.status = "working".to_owned();
-                        guard.error = None;
-                        guard.push_message(AcpMessageDto {
-                            id: next_id("acp_msg"),
-                            role: "user".to_owned(),
-                            text: prompt,
-                            thoughts: None,
-                            status: Some("done".to_owned()),
-                            turn_id: Some(turn_id.clone()),
-                            timestamp_ms: current_utc_ms(),
-                        });
+                        if guard.queued_prompts.len() >= 20 {
+                            let _ = reply.send(Err("Too many queued messages".to_owned()));
+                            continue;
+                        }
+                        guard.queued_prompts.push_back(prompt);
                     }
-                    let event = make_status_event(&ctx.session_id, "working", None, Some(turn_id));
-                    emit_and_buffer_event(&ctx.app, &ctx.snapshot, event);
+                    bump_chat_live_revision();
+                    let _ = reply.send(Ok(()));
+                }
+            }
+            Ok(SessionMsg::SteerPrompt { prompt, reply }) => {
+                if client.running(&ctx.session_id) {
+                    client.cancel(&ctx.session_id);
+                    tracker.reset();
+                    {
+                        let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.pending_approvals.clear();
+                        guard.queue_held = false;
+                    }
                     handle_client_events(&mut ctx, &mut client, &mut tracker);
+                }
+                let turn_id = next_id("turn");
+                let res = if !client.running(&ctx.session_id) {
+                    let r = dispatch_prompt_turn(
+                        &mut ctx,
+                        &mut client,
+                        &mut tracker,
+                        turn_id,
+                        prompt,
+                        None,
+                    );
+                    if r.is_ok() {
+                        handle_client_events(&mut ctx, &mut client, &mut tracker);
+                    }
+                    r
+                } else {
+                    let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.queued_prompts.push_front(prompt);
+                    guard.queue_held = false;
+                    bump_chat_live_revision();
+                    Ok(())
+                };
+                let _ = reply.send(res);
+            }
+            Ok(SessionMsg::ResumeQueue { reply }) => {
+                let next = {
+                    let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.queue_held = false;
+                    if !client.running(&ctx.session_id) {
+                        guard.queued_prompts.pop_front()
+                    } else {
+                        None
+                    }
+                };
+                bump_chat_live_revision();
+                if let Some(prompt) = next {
+                    let turn_id = next_id("turn");
+                    let res = dispatch_prompt_turn(
+                        &mut ctx,
+                        &mut client,
+                        &mut tracker,
+                        turn_id,
+                        prompt,
+                        None,
+                    );
+                    if res.is_ok() {
+                        handle_client_events(&mut ctx, &mut client, &mut tracker);
+                        let _ = reply.send(Ok(true));
+                    } else {
+                        let _ = reply.send(res.map(|()| false));
+                    }
+                } else {
+                    let _ = reply.send(Ok(false));
+                }
+            }
+            Ok(SessionMsg::SetOption {
+                option_id,
+                value,
+                reply,
+            }) => {
+                let is_bool = {
+                    let guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+                    guard
+                        .session_info
+                        .as_ref()
+                        .and_then(|info| info.options.iter().find(|o| o.id == option_id))
+                        .is_some_and(|o| o.boolean)
+                };
+                let qt_val = if is_bool {
+                    QtValue::Bool(value.eq_ignore_ascii_case("true"))
+                } else {
+                    QtValue::from(value.as_str())
+                };
+                if client.set_option(&ctx.session_id, &option_id, qt_val) {
+                    handle_client_events(&mut ctx, &mut client, &mut tracker);
+                    bump_chat_live_revision();
                     let _ = reply.send(Ok(()));
                 } else {
-                    let _ = reply.send(Err(
-                        "A turn is already in progress in this ACP session".to_owned()
-                    ));
+                    let _ = reply.send(Err(format!(
+                        "ACP session rejected option '{option_id}' = '{value}'"
+                    )));
                 }
             }
             Ok(SessionMsg::PermissionResponse {
@@ -2098,7 +2367,11 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                     if guard.status == "working" || guard.status == "waiting_approval" {
                         guard.status = "ready".to_owned();
                     }
+                    guard.ended_at_ms = Some(current_utc_ms());
                     guard.pending_approvals.clear();
+                    if !guard.queued_prompts.is_empty() {
+                        guard.queue_held = true;
+                    }
                 }
                 handle_client_events(&mut ctx, &mut client, &mut tracker);
                 let event = make_status_event(
@@ -2221,6 +2494,9 @@ struct AcpShareHostState {
     use_tailscale: bool,
     trust_tailnet: bool,
     child: Option<Child>,
+    share_grant_token: Option<String>,
+    own_token: Option<String>,
+    projects_file: Option<PathBuf>,
     pairing_code: Option<String>,
     pairing_expires_at_ms: Option<i64>,
     paired_clients: Vec<AcpShareClientDto>,
@@ -2235,6 +2511,9 @@ impl Default for AcpShareHostState {
             use_tailscale: false,
             trust_tailnet: true,
             child: None,
+            share_grant_token: None,
+            own_token: None,
+            projects_file: None,
             pairing_code: None,
             pairing_expires_at_ms: None,
             paired_clients: Vec::new(),
@@ -2319,6 +2598,398 @@ impl AcpAgentsRuntime {
             .and_then(Path::parent)
             .map(|p| p.join("acp-remote.json"))
             .unwrap_or_else(|| env::temp_dir().join("brulion-acp-remote.json"))
+    }
+
+    pub(crate) fn share_projects_path(&self) -> PathBuf {
+        self.state_path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(|p| p.join("agent-share").join("projects.json"))
+            .unwrap_or_else(|| env::temp_dir().join("brulion-acp-projects.json"))
+    }
+
+    pub(crate) fn paired_devices_raw(&self) -> Vec<PersistedAcpDevice> {
+        self.load_persisted_state().acp_devices
+    }
+}
+
+#[cfg_attr(
+    not(any(
+        all(unix, not(any(target_os = "android", target_os = "ios"))),
+        test,
+        feature = "e2e"
+    )),
+    allow(dead_code)
+)]
+impl AcpAgentsRuntime {
+    pub(crate) fn discover_installed_agents(&self) -> Vec<AcpAgentInfoDto> {
+        let home = current_home_dir();
+        let dirs = standard_search_dirs(&home);
+        let persisted = self.load_persisted_state();
+        discover_agents_in_dirs(&dirs, &persisted.acp_agents)
+            .into_iter()
+            .filter(|a| a.installed)
+            .collect()
+    }
+
+    pub(crate) fn all_sessions_live(&self) -> Vec<AcpLiveSessionSnapshot> {
+        let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        sessions
+            .values()
+            .map(|handle| {
+                handle
+                    .snapshot
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .to_live_snapshot()
+            })
+            .collect()
+    }
+
+    pub(crate) fn session_send_with_mode(
+        &self,
+        session_id: &str,
+        prompt: String,
+        mode: &str,
+    ) -> Result<(), String> {
+        let handle = {
+            let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            sessions
+                .get(session_id.trim())
+                .cloned()
+                .ok_or_else(|| format!("Unknown ACP session '{session_id}'"))?
+        };
+        let (reply_tx, reply_rx) = mpsc::channel();
+        let msg = match mode.trim() {
+            "queue" => SessionMsg::QueuePrompt {
+                prompt,
+                reply: reply_tx,
+            },
+            "steer" => SessionMsg::SteerPrompt {
+                prompt,
+                reply: reply_tx,
+            },
+            _ => SessionMsg::Prompt {
+                turn_id: next_id("turn"),
+                prompt,
+                mode: None,
+                reply: reply_tx,
+            },
+        };
+        handle.send_msg(msg)?;
+        reply_rx
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "Timed out waiting for ACP session prompt".to_owned())?
+    }
+
+    pub(crate) fn session_cancel(&self, session_id: &str) -> Result<bool, String> {
+        let handle = {
+            let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            sessions.get(session_id.trim()).cloned()
+        };
+        let Some(handle) = handle else {
+            return Ok(false);
+        };
+        let (reply_tx, reply_rx) = mpsc::channel();
+        handle.send_msg(SessionMsg::Cancel { reply: reply_tx })?;
+        reply_rx
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "Timed out waiting for ACP cancel".to_owned())??;
+        Ok(true)
+    }
+
+    pub(crate) fn session_answer_by_option(
+        &self,
+        session_id: &str,
+        option_label_or_id: &str,
+    ) -> Result<bool, String> {
+        let handle = {
+            let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            sessions.get(session_id.trim()).cloned()
+        };
+        let Some(handle) = handle else {
+            return Ok(false);
+        };
+        let trimmed = option_label_or_id.trim();
+        let matched = {
+            let guard = handle.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+            guard.pending_approvals.first().map(|approval| {
+                let opt = approval
+                    .options
+                    .iter()
+                    .find(|o| {
+                        o.id == trimmed || o.name == trimmed || o.name.eq_ignore_ascii_case(trimmed)
+                    })
+                    .or_else(|| {
+                        if trimmed.eq_ignore_ascii_case("allow")
+                            || trimmed.eq_ignore_ascii_case("approve")
+                        {
+                            approval
+                                .options
+                                .iter()
+                                .find(|o| o.kind.starts_with("allow"))
+                        } else if trimmed.eq_ignore_ascii_case("reject")
+                            || trimmed.eq_ignore_ascii_case("deny")
+                        {
+                            approval
+                                .options
+                                .iter()
+                                .find(|o| o.kind.starts_with("reject"))
+                        } else {
+                            None
+                        }
+                    });
+                let approved = opt
+                    .map(|o| !o.kind.starts_with("reject"))
+                    .unwrap_or_else(|| !trimmed.eq_ignore_ascii_case("reject"));
+                (
+                    approval.request_id.clone(),
+                    approved,
+                    opt.map(|o| o.id.clone()),
+                )
+            })
+        };
+        let Some((request_id, approved, option_id)) = matched else {
+            return Ok(false);
+        };
+        let (reply_tx, reply_rx) = mpsc::channel();
+        handle.send_msg(SessionMsg::PermissionResponse {
+            request_id,
+            approved,
+            option_id,
+            reply: reply_tx,
+        })?;
+        reply_rx
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "Timed out waiting for ACP permission response".to_owned())??;
+        Ok(true)
+    }
+
+    pub(crate) fn session_set_option(
+        &self,
+        session_id: &str,
+        option_id: &str,
+        value: String,
+    ) -> Result<(), String> {
+        let handle = {
+            let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            sessions
+                .get(session_id.trim())
+                .cloned()
+                .ok_or_else(|| format!("Unknown ACP session '{session_id}'"))?
+        };
+        let (reply_tx, reply_rx) = mpsc::channel();
+        handle.send_msg(SessionMsg::SetOption {
+            option_id: option_id.trim().to_owned(),
+            value,
+            reply: reply_tx,
+        })?;
+        reply_rx
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "Timed out waiting for ACP option update".to_owned())?
+    }
+
+    pub(crate) fn session_resume_queue(&self, session_id: &str) -> Result<bool, String> {
+        let handle = {
+            let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            sessions.get(session_id.trim()).cloned()
+        };
+        let Some(handle) = handle else {
+            return Ok(false);
+        };
+        let (reply_tx, reply_rx) = mpsc::channel();
+        handle.send_msg(SessionMsg::ResumeQueue { reply: reply_tx })?;
+        reply_rx
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "Timed out waiting for ACP queue resume".to_owned())?
+    }
+
+    pub(crate) fn start_local_session_for_remote<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        agent_id: &str,
+        working_dir: String,
+        project: String,
+        branch: String,
+    ) -> Result<String, String> {
+        let home = current_home_dir();
+        let dirs = standard_search_dirs(&home);
+        let persisted = self.load_persisted_state();
+        let discovered = discover_agents_in_dirs(&dirs, &persisted.acp_agents);
+        let trimmed_agent = agent_id.trim();
+        let chosen = if trimmed_agent.is_empty() {
+            discovered.iter().find(|a| a.installed)
+        } else {
+            discovered
+                .iter()
+                .find(|a| a.id == trimmed_agent && a.installed)
+        }
+        .ok_or_else(|| {
+            if trimmed_agent.is_empty() {
+                "No installed ACP agent available on this computer".to_owned()
+            } else {
+                format!("ACP agent '{trimmed_agent}' is not installed on this computer")
+            }
+        })?;
+
+        let resolved_cwd = if working_dir.trim().is_empty() {
+            read_active_vault_path(app)
+                .or_else(|| {
+                    env::current_dir()
+                        .ok()
+                        .map(|p| p.to_string_lossy().into_owned())
+                })
+                .unwrap_or_else(|| ".".to_owned())
+        } else {
+            working_dir.trim().to_owned()
+        };
+        if !Path::new(&resolved_cwd).is_dir() {
+            return Err(format!("Working directory does not exist: {resolved_cwd}"));
+        }
+
+        let active_vault = read_active_vault_path(app);
+        let local_mcp_servers =
+            build_local_mcp_servers(find_brulion_cli().as_deref(), active_vault.as_deref());
+        let program = chosen
+            .resolved_path
+            .clone()
+            .unwrap_or_else(|| chosen.command.clone());
+        let args = chosen.args.clone();
+
+        let mut child = Command::new(&program)
+            .args(&args)
+            .current_dir(&resolved_cwd)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("Failed to spawn ACP agent '{program}': {e}"))?;
+
+        let child_stdin = child.stdin.take();
+        let child_stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "Failed to capture ACP agent stdout".to_owned())?;
+        let child_stderr = child.stderr.take();
+
+        let (tx, rx) = mpsc::channel::<SessionMsg>();
+        let tx_stdout = tx.clone();
+        thread::spawn(move || {
+            let mut reader = child_stdout;
+            let mut buf = [0u8; 8192];
+            loop {
+                match reader.read(&mut buf) {
+                    Ok(0) => {
+                        let _ = tx_stdout.send(SessionMsg::StdoutEof(
+                            "ACP agent closed its standard output".to_owned(),
+                        ));
+                        break;
+                    }
+                    Ok(n) => {
+                        if tx_stdout
+                            .send(SessionMsg::StdoutBytes(buf[..n].to_vec()))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        let _ = tx_stdout
+                            .send(SessionMsg::StdoutEof(format!("ACP stdout read error: {e}")));
+                        break;
+                    }
+                }
+            }
+        });
+        if let Some(stderr) = child_stderr {
+            let tx_stderr = tx.clone();
+            thread::spawn(move || {
+                let reader = BufReader::new(stderr);
+                for line in reader.lines().map_while(Result::ok) {
+                    if tx_stderr.send(SessionMsg::StderrLine(line)).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+
+        let session_id = next_id("acp");
+        let snapshot = Arc::new(Mutex::new(AcpSessionSnapshot {
+            session_id: session_id.clone(),
+            agent_id: chosen.id.clone(),
+            agent_name: chosen.name.clone(),
+            working_dir: resolved_cwd.clone(),
+            project,
+            branch,
+            status: "starting".to_owned(),
+            acp_session_id: String::new(),
+            capabilities: AcpCapabilitiesDto {
+                agent_name: chosen.name.clone(),
+                agent_version: String::new(),
+                images: false,
+                embedded_context: false,
+                resumes: false,
+                protocol_version: PROTOCOL_VERSION,
+            },
+            messages: Vec::new(),
+            pending_approvals: Vec::new(),
+            events: Vec::new(),
+            session_info: None,
+            activity: None,
+            last_stderr: None,
+            error: None,
+            ended_at_ms: None,
+            queued_prompts: VecDeque::new(),
+            queue_held: false,
+        }));
+        let child_arc = Arc::new(Mutex::new(Some(child)));
+        let stdin_writer = Arc::new(Mutex::new(child_stdin));
+        let (startup_tx, startup_rx) = mpsc::channel::<Result<(), String>>();
+        let handle = Arc::new(AcpSessionHandle {
+            snapshot: Arc::clone(&snapshot),
+            tx: Mutex::new(tx),
+            child: Arc::clone(&child_arc),
+            remote_transport: None,
+        });
+        {
+            let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            sessions.insert(session_id.clone(), Arc::clone(&handle));
+        }
+
+        let ctx = SessionThreadCtx {
+            app: app.clone(),
+            sessions: Arc::clone(&self.sessions),
+            session_id: session_id.clone(),
+            agent_id: chosen.id.clone(),
+            working_dir: resolved_cwd,
+            mcp_servers: local_mcp_servers,
+            snapshot,
+            rx,
+            stdin_writer,
+            child: child_arc,
+            remote_transport: None,
+            startup_tx: Some(startup_tx),
+        };
+        thread::spawn(move || run_session_thread(ctx));
+
+        match startup_rx.recv_timeout(STARTUP_HANDSHAKE_TIMEOUT) {
+            Ok(Ok(())) | Err(mpsc::RecvTimeoutError::Timeout) => {
+                bump_chat_live_revision();
+                Ok(session_id)
+            }
+            Ok(Err(err_msg)) => {
+                handle.kill_child();
+                let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+                sessions.remove(&session_id);
+                Err(format!("ACP handshake failed: {err_msg}"))
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                handle.kill_child();
+                let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+                sessions.remove(&session_id);
+                Err("ACP session worker exited during handshake".to_owned())
+            }
+        }
     }
 
     fn active_session_summary(&self) -> Option<AcpActiveSessionSummaryDto> {
@@ -3798,6 +4469,20 @@ pub async fn acp_session_start<R: Runtime>(
         };
 
         let session_id = next_id("acp");
+        let matched_project = app_for_work
+            .try_state::<crate::code_mode::CodeModeRuntime>()
+            .map(|cm| {
+                cm.host_projects()
+                    .into_iter()
+                    .find(|p| {
+                        resolved_cwd == p.path
+                            || resolved_cwd
+                                .starts_with(&format!("{}/", p.path.trim_end_matches('/')))
+                    })
+                    .map(|p| p.id)
+                    .unwrap_or_default()
+            })
+            .unwrap_or_default();
         let snapshot = Arc::new(Mutex::new(AcpSessionSnapshot {
             session_id: session_id.clone(),
             agent_id: if trimmed_agent.is_empty() {
@@ -3807,6 +4492,8 @@ pub async fn acp_session_start<R: Runtime>(
             },
             agent_name: agent_name.clone(),
             working_dir: resolved_cwd.clone(),
+            project: matched_project,
+            branch: String::new(),
             status: "starting".to_owned(),
             acp_session_id: String::new(),
             capabilities: AcpCapabilitiesDto {
@@ -3824,6 +4511,9 @@ pub async fn acp_session_start<R: Runtime>(
             activity: None,
             last_stderr: None,
             error: None,
+            ended_at_ms: None,
+            queued_prompts: VecDeque::new(),
+            queue_held: false,
         }));
 
         let (startup_tx, startup_rx) = mpsc::channel::<Result<(), String>>();
@@ -4442,6 +5132,17 @@ fn find_brulion_cli() -> Option<PathBuf> {
         && let Some(parent) = exe.parent()
     {
         dirs.push(parent.to_path_buf());
+        // Dev build convenience: src-tauri/target/{debug,release} -> ../../rust/target/{debug,release}
+        if let Some(profile) = parent.file_name().and_then(|n| n.to_str())
+            && let Some(repo_root) = parent
+                .parent()
+                .and_then(Path::parent)
+                .and_then(Path::parent)
+        {
+            dirs.push(repo_root.join("rust").join("target").join(profile));
+            dirs.push(repo_root.join("rust").join("target").join("release"));
+            dirs.push(repo_root.join("rust").join("target").join("debug"));
+        }
     }
     if let Some(path_var) = env::var_os("PATH") {
         dirs.extend(env::split_paths(&path_var));
@@ -4738,10 +5439,34 @@ fn normalize_share_scopes(scopes: &[String]) -> Vec<String> {
     out
 }
 
+#[cfg(test)]
 fn build_acp_share_serve_args(
     port: u16,
     state_file: &Path,
     vault_root: Option<&str>,
+    use_tailscale: bool,
+    trust_tailnet: bool,
+    agents: &[String],
+) -> Vec<String> {
+    build_acp_share_serve_args_full(
+        port,
+        state_file,
+        vault_root,
+        None,
+        None,
+        use_tailscale,
+        trust_tailnet,
+        agents,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_acp_share_serve_args_full(
+    port: u16,
+    state_file: &Path,
+    vault_root: Option<&str>,
+    projects_file: Option<&Path>,
+    lan_public_url: Option<&str>,
     use_tailscale: bool,
     trust_tailnet: bool,
     agents: &[String],
@@ -4758,8 +5483,18 @@ fn build_acp_share_serve_args(
         args.push("--vault".to_owned());
         args.push(root.to_owned());
     }
+    if let Some(pf) = projects_file {
+        args.push("--projects".to_owned());
+        args.push(pf.to_string_lossy().into_owned());
+    }
     if use_tailscale {
         args.push("--tailscale".to_owned());
+    } else if let Some(pub_url) = lan_public_url.map(str::trim).filter(|s| !s.is_empty()) {
+        args.push("--listen".to_owned());
+        args.push("0.0.0.0".to_owned());
+        args.push("--public-url".to_owned());
+        args.push(pub_url.to_owned());
+        args.push("--allow-http".to_owned());
     }
     if !trust_tailnet {
         args.push("--no-tailnet-trust".to_owned());
@@ -4772,6 +5507,34 @@ fn build_acp_share_serve_args(
         }
     }
     args
+}
+
+/// Writes the current Code mode projects to `<app_data>/agent-share/projects.json` for
+/// `brulion-cli acp serve --projects`. Returns `Some(path)` on success.
+pub(crate) fn export_shared_projects_file<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
+    let acp = app.try_state::<AcpAgentsRuntime>()?;
+    let projects = app
+        .try_state::<crate::code_mode::CodeModeRuntime>()
+        .map(|cm| cm.host_projects())
+        .unwrap_or_default();
+    let path = acp.share_projects_path();
+    let bytes = brulion_acp::host_projects_json(&projects);
+    if write_private_file_atomic(&path, &bytes).is_ok() {
+        Some(path)
+    } else {
+        None
+    }
+}
+
+fn generate_hex_token_256() -> String {
+    let mut bytes = [0u8; 32];
+    brulion_crypto::system_random(&mut bytes);
+    let mut out = String::with_capacity(64);
+    for b in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
 }
 
 fn build_acp_share_grant_args(
@@ -4805,12 +5568,27 @@ fn select_share_agents(discovered: &[AcpAgentInfoDto]) -> Vec<String> {
     selected
 }
 
+fn detect_lan_ipv4() -> Option<String> {
+    let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
+    sock.connect("1.1.1.1:80").ok()?;
+    let addr = sock.local_addr().ok()?;
+    let ip = addr.ip();
+    if ip.is_ipv4() && !ip.is_loopback() && !ip.is_unspecified() {
+        Some(ip.to_string())
+    } else {
+        None
+    }
+}
+
 fn detect_local_host_url(port: u16) -> String {
-    let host = env::var("HOSTNAME")
-        .or_else(|_| env::var("COMPUTERNAME"))
-        .ok()
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
+    let host = detect_lan_ipv4()
+        .or_else(|| {
+            env::var("HOSTNAME")
+                .or_else(|_| env::var("COMPUTERNAME"))
+                .ok()
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+        })
         .unwrap_or_else(|| "127.0.0.1".to_owned());
     format!("http://{host}:{port}")
 }
@@ -4833,6 +5611,12 @@ fn build_share_status<R: Runtime>(app: &AppHandle<R>) -> AcpShareStatusDto {
         }
         host.running = false;
         host.child = None;
+        host.own_token = None;
+        if let Some(old_token) = host.share_grant_token.take()
+            && let Some(ipc) = app.try_state::<crate::ipc_server::IpcRuntime>()
+        {
+            ipc.revoke_share_grant(&old_token);
+        }
         if !exit.success() {
             let detail = truncate_str(stderr_msg.trim(), 240);
             host.error = Some(if detail.is_empty() {
@@ -4934,6 +5718,11 @@ pub async fn acp_share_start<R: Runtime>(
         let discovered = discover_agents_in_dirs(&dirs, &persisted.acp_agents);
         let share_agents = select_share_agents(&discovered);
 
+        let projects_file = export_shared_projects_file(&app_for_work);
+        let share_grant = app_for_work
+            .try_state::<crate::ipc_server::IpcRuntime>()
+            .and_then(|ipc| ipc.issue_share_grant("acp-serve"));
+
         let started_ok = {
             let mut host = runtime.share_host.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(p) = port {
@@ -4947,6 +5736,14 @@ pub async fn acp_share_start<R: Runtime>(
             }
             host.error = None;
             host.running = false;
+            host.own_token = None;
+            host.projects_file = projects_file.clone();
+
+            if let Some(old_token) = host.share_grant_token.take()
+                && let Some(ipc) = app_for_work.try_state::<crate::ipc_server::IpcRuntime>()
+            {
+                ipc.revoke_share_grant(&old_token);
+            }
 
             if let Some(mut old) = host.child.take() {
                 let _ = old.kill();
@@ -4954,25 +5751,35 @@ pub async fn acp_share_start<R: Runtime>(
             }
 
             if let Some(cli) = cli_path {
-                if share_agents.is_empty() {
+                if share_agents.is_empty() && share_grant.is_none() {
                     host.error = Some(
-                        "No installed ACP coding agent found (install antigravity, claude-agent-acp, codex-acp, gemini, or opencode)".to_owned(),
+                        "No installed ACP coding agent found and desktop share bridge is unavailable"
+                            .to_owned(),
                     );
                     false
                 } else {
-                    let serve_args = build_acp_share_serve_args(
+                    let lan_url = detect_local_host_url(host.port);
+                    let serve_args = build_acp_share_serve_args_full(
                         host.port,
                         &state_file,
                         vault_root.as_deref(),
+                        projects_file.as_deref(),
+                        Some(&lan_url),
                         host.use_tailscale,
                         host.trust_tailnet,
                         &share_agents,
                     );
+                    let own_token = generate_hex_token_256();
                     let mut cmd = Command::new(&cli);
                     cmd.args(&serve_args)
+                        .env(brulion_acp::OWN_APP_TOKEN_VARIABLE, &own_token)
                         .stdin(Stdio::null())
                         .stdout(Stdio::null())
                         .stderr(Stdio::piped());
+                    if let Some((ref sock_path, ref grant_token)) = share_grant {
+                        cmd.env("BRULION_APP_SOCKET", sock_path)
+                            .env("BRULION_APP_SHARE_TOKEN", grant_token);
+                    }
                     match cmd.spawn() {
                         Ok(mut child) => {
                             // Briefly verify the child did not fail immediately (bad flag/port/etc.).
@@ -4994,11 +5801,20 @@ pub async fn acp_share_start<R: Runtime>(
                                         )
                                     });
                                     host.running = false;
+                                    if let Some((_, ref grant_token)) = share_grant
+                                        && let Some(ipc) =
+                                            app_for_work.try_state::<crate::ipc_server::IpcRuntime>()
+                                    {
+                                        ipc.revoke_share_grant(grant_token);
+                                    }
                                     false
                                 }
                                 Ok(None) => {
                                     host.child = Some(child);
                                     host.running = true;
+                                    host.own_token = Some(own_token);
+                                    host.share_grant_token =
+                                        share_grant.as_ref().map(|(_, tok)| tok.clone());
                                     true
                                 }
                                 Err(e) => {
@@ -5008,6 +5824,12 @@ pub async fn acp_share_start<R: Runtime>(
                                         "Failed checking brulion-cli acp serve process: {e}"
                                     ));
                                     host.running = false;
+                                    if let Some((_, ref grant_token)) = share_grant
+                                        && let Some(ipc) =
+                                            app_for_work.try_state::<crate::ipc_server::IpcRuntime>()
+                                    {
+                                        ipc.revoke_share_grant(grant_token);
+                                    }
                                     false
                                 }
                             }
@@ -5015,6 +5837,12 @@ pub async fn acp_share_start<R: Runtime>(
                         Err(e) => {
                             host.running = false;
                             host.error = Some(format!("Cannot spawn brulion-cli acp serve: {e}"));
+                            if let Some((_, ref grant_token)) = share_grant
+                                && let Some(ipc) =
+                                    app_for_work.try_state::<crate::ipc_server::IpcRuntime>()
+                            {
+                                ipc.revoke_share_grant(grant_token);
+                            }
                             false
                         }
                     }
@@ -5024,6 +5852,11 @@ pub async fn acp_share_start<R: Runtime>(
                 host.error = Some(
                     "brulion-cli binary was not found on PATH or next to the application".to_owned(),
                 );
+                if let Some((_, ref grant_token)) = share_grant
+                    && let Some(ipc) = app_for_work.try_state::<crate::ipc_server::IpcRuntime>()
+                {
+                    ipc.revoke_share_grant(grant_token);
+                }
                 false
             }
         };
@@ -5089,11 +5922,17 @@ pub async fn acp_share_stop<R: Runtime>(app: AppHandle<R>) -> Result<AcpShareSta
         let prev_status = build_share_status(&app_for_work);
         {
             let mut host = runtime.share_host.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(old_token) = host.share_grant_token.take()
+                && let Some(ipc) = app_for_work.try_state::<crate::ipc_server::IpcRuntime>()
+            {
+                ipc.revoke_share_grant(&old_token);
+            }
             if let Some(mut child) = host.child.take() {
                 let _ = child.kill();
                 let _ = child.wait();
             }
             host.running = false;
+            host.own_token = None;
             host.pairing_code = None;
             host.pairing_expires_at_ms = None;
             host.error = None;
@@ -5789,6 +6628,8 @@ mod tests {
             agent_id: "antigravity".to_owned(),
             agent_name: "Antigravity".to_owned(),
             working_dir: "/tmp".to_owned(),
+            project: String::new(),
+            branch: String::new(),
             status: "error".to_owned(),
             acp_session_id: String::new(),
             capabilities: AcpCapabilitiesDto::default(),
@@ -5799,6 +6640,9 @@ mod tests {
             activity: None,
             last_stderr: None,
             error: Some("boom".to_owned()),
+            ended_at_ms: None,
+            queued_prompts: VecDeque::new(),
+            queue_held: false,
         }));
         runtime.sessions.lock().unwrap().insert(
             "acp_err".to_owned(),

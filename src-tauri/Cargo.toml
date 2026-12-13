@@ -73,6 +73,7 @@ brulion-appupdate = { path = "../rust/crates/brulion-appupdate" }
 brulion-attachments = { path = "../rust/crates/brulion-attachments" }
 brulion-automation = { path = "../rust/crates/brulion-automation" }
 brulion-caldav = { path = "../rust/crates/brulion-caldav", features = ["std-fs"] }
+brulion-chat = { path = "../rust/crates/brulion-chat" }
 brulion-clipper = { path = "../rust/crates/brulion-clipper" }
 brulion-cloudimport = { path = "../rust/crates/brulion-cloudimport" }
 brulion-codeai = { path = "../rust/crates/brulion-codeai" }
