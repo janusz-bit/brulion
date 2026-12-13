@@ -11430,6 +11430,33 @@ input[type='checkbox'].b-switch:focus-visible {
   color: var(--brulion-fg-muted);
 }
 
+.task-token {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin: 0 2px;
+  padding: 0 6px 0 5px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-chip-neutral-bg);
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-ui);
+  font-size: 0.82em;
+  font-weight: 500;
+  line-height: 1.5;
+  vertical-align: baseline;
+  white-space: nowrap;
+}
+
+.task-token--mark {
+  padding: 0 3px;
+}
+
+.task-token[data-token='⏰'],
+.task-token[data-token='⏰!'] {
+  background: var(--brulion-chip-reminder-bg);
+  color: var(--brulion-chip-reminder-fg);
+}
+
 .search-discovery-row__main {
   display: inline-flex;
   align-items: center;

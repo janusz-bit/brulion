@@ -28,6 +28,7 @@ import {
   type SemanticHitDto,
   type SemanticStatusDto,
 } from '@/rpc';
+import { renderTaskTokens } from '@/shell/taskTokens';
 import { useViewport } from '@/shell/useViewport';
 import { useAppStore } from '@/store/appStore';
 
@@ -242,7 +243,7 @@ function formatFilterToken(key: BuilderFilterKind, value: string, negated: boole
 }
 
 export function SearchView() {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const client = useAppStore((s) => s.client);
   const vaultPath = useAppStore((s) => s.vaultPath);
   const query = useAppStore((s) => s.searchQuery);
@@ -1216,7 +1217,7 @@ export function SearchView() {
                   </div>
                   {renderSnippetBreadcrumb(ancestors)}
                   <div className="voice-reading" style={{ fontSize: 15, color: 'var(--brulion-fg-muted)' }}>
-                    {highlightText(body, queryTerms)}
+                    {renderTaskTokens(body, language, (part) => highlightText(part, queryTerms))}
                   </div>
                   <div className="search-semantic-scores">
                     <Badge kind="accent">
@@ -1272,7 +1273,8 @@ export function SearchView() {
                     className="voice-reading"
                     style={{ fontSize: 15, color: 'var(--brulion-fg-muted)' }}
                   >
-                    {highlightText(body, res.matchedTerms)}
+                    {/* A task's tokens drawn as the chips draw them, never the raw emoji. */}
+                    {renderTaskTokens(body, language, (part) => highlightText(part, res.matchedTerms))}
                   </div>
                   {res.tags.length > 0 ? (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>
@@ -1317,7 +1319,9 @@ export function SearchView() {
                               className="search-extra-match-row"
                               onClick={() => void openPage(res.pageId)}
                             >
-                              {highlightText(line.text, res.matchedTerms)}
+                              {renderTaskTokens(line.text, language, (part) =>
+                                highlightText(part, res.matchedTerms),
+                              )}
                             </button>
                           ))
                         )}
