@@ -1737,6 +1737,11 @@ sum                   → 139
   `5 km` again): plain numbers up to 10 significant digits; **quantities with a unit at most
   2 decimals** (`3,11 mi`, `3,33 h`; magnitudes below 1 keep two significant digits:
   `0,0042 km`); money exactly 2 decimals when not whole (`12,50 zł`, `17 zł`).
+* Halves: `round(x[, n])` and the cents of money round half away from zero on the number's
+  decimal digits (its 15 significant ones), not on the binary value behind them — so
+  `20,70 zł * 5%` (1,035 zł) shows `1,04 zł`, `-1,035 zł` shows `-1,04 zł`, and
+  `round(0,75 * 0,3; 2)` is `0,23` as the `0,225` shown rounds. A quantity with a unit is still
+  cut on its binary value (`2,005 kg` shows `2 kg`); `round(…; 2)` rounds it as written.
 
 ### Inline calculations
 Inline code starting with `=`: `` `= cena * 2` `` renders as the result — in any block text,

@@ -145,6 +145,106 @@ fn format_money_values() {
 }
 
 #[test]
+fn half_a_grosz_rounds_as_written() {
+    // 20,70 zł · 5 % is 1,035 zł; the double is a hair below it (1.03499999999999992): the
+    // grosz must not go, and what is shown agrees with round().
+    let pln = currency("PLN", "zł", false);
+    let usd = currency("USD", "$", true);
+    let eur = currency("EUR", "€", false);
+    assert_eq!(format_money(1.035, &pln, PL, GROUPED), "1,04 zł");
+    assert_eq!(format_money(1.005, &pln, PL, GROUPED), "1,01 zł");
+    assert_eq!(format_money(8.325, &pln, PL, GROUPED), "8,33 zł");
+    assert_eq!(format_money(10.075, &pln, PL, GROUPED), "10,08 zł");
+    assert_eq!(format_money(1.0349, &pln, PL, GROUPED), "1,03 zł");
+    // A product one unit in the last place below its decimal value: 0.22499999999999998.
+    assert_eq!(format_money(0.75 * 0.3, &pln, PL, GROUPED), "0,23 zł");
+    // Away from zero, as round() rounds a negative half.
+    assert_eq!(format_money(-1.035, &pln, PL, GROUPED), "-1,04 zł");
+    assert_eq!(format_money(-0.125, &usd, EN, GROUPED), "-$0.13");
+    // The same in every number format.
+    assert_eq!(format_money(1.035, &usd, EN, GROUPED), "$1.04");
+    assert_eq!(format_money(1.035, &eur, DE, GROUPED), "1,04 €");
+    assert_eq!(
+        format_money(12345.675, &pln, PL, GROUPED),
+        nb("12_345,68 zł")
+    );
+    assert_eq!(format_money(12345.675, &usd, EN, GROUPED), "$12,345.68");
+    assert_eq!(
+        format_money(12345.675, &eur, DE, GROUPED),
+        nb("12_345,68 €")
+    );
+    // A whole amount, or whole cents, a hair off in binary stays as written: 110.00000000000001,
+    // 434.99999999999994, 0.30000000000000004, 0.19999999999999998.
+    assert_eq!(format_money(100.0 * 1.1, &pln, PL, GROUPED), "110 zł");
+    assert_eq!(format_money(4.35 * 100.0, &pln, PL, GROUPED), "435 zł");
+    assert_eq!(format_money(0.1 + 0.2, &pln, PL, GROUPED), "0,30 zł");
+    assert_eq!(format_money(0.3 - 0.1, &pln, PL, GROUPED), "0,20 zł");
+
+    let values = |source: &str, locale| -> Vec<String> {
+        evaluate_calc(source, &mut Scope::default(), locale)
+            .into_iter()
+            .map(|line| line.value)
+            .collect()
+    };
+    assert_eq!(
+        values(
+            "20,70 zł * 5%\n4,30 zł + 5%\n5% z 2,90 zł\n42,30 zł * 5%\n0,75 zł * 0,3\n\
+             -20,70 zł * 5%\nround(20,70 zł * 5%; 2)\n100 zł + 10%\n4,35 zł * 100",
+            PL
+        ),
+        [
+            "1,04 zł",
+            "4,52 zł",
+            "0,15 zł",
+            "2,12 zł",
+            "0,23 zł",
+            "-1,04 zł",
+            "1,04 zł",
+            "110 zł",
+            "435 zł"
+        ]
+    );
+    assert_eq!(
+        values("$20.70 * 5%\n$0.75 * 0.3\n-$0.125", EN),
+        ["$1.04", "$0.23", "-$0.13"]
+    );
+    assert_eq!(
+        values("20,70 € * 5%\n0,75 € * 0,3", DE),
+        ["1,04 €", "0,23 €"]
+    );
+}
+
+#[test]
+fn round_rounds_the_number_shown() {
+    // 0,75 · 0,3 is 0.22499999999999998 and shows as 0,225; 1,15 · 3 is 3.4499999999999997 and
+    // shows as 3,45: round() rounds what is shown, in every language's words.
+    let values = |source: &str, locale| -> Vec<String> {
+        evaluate_calc(source, &mut Scope::default(), locale)
+            .into_iter()
+            .map(|line| line.value)
+            .collect()
+    };
+    assert_eq!(
+        values(
+            "0,75 * 0,3\nround(0,75 * 0,3; 2)\nround(-0,75 * 0,3; 2)\n1,15 * 3\n\
+             zaokr(1,15 * 3; 1)\nround(0,75 zł * 0,3; 2)",
+            PL
+        ),
+        ["0,225", "0,23", "-0,23", "3,45", "3,5", "0,23 zł"]
+    );
+    assert_eq!(values("round(0.75 * 0.3, 2)", EN), ["0.23"]);
+    assert_eq!(values("runden(0,75 * 0,3; 2)", DE), ["0,23"]);
+    // A sum a hair above its decimal value: round() gives that value itself, at any place.
+    let lines = evaluate_calc(
+        "round(0,1 + 0,2; 2)\nround(0,1 + 0,2; 15)\nround(4,35 * 100; 2)",
+        &mut Scope::default(),
+        PL,
+    );
+    let numbers: Vec<Option<f64>> = lines.iter().map(|line| line.numeric).collect();
+    assert_eq!(numbers, [Some(0.3), Some(0.3), Some(435.0)]);
+}
+
+#[test]
 fn parse_rows() {
     let rows: &[(&str, String, f64)] = &[
         ("int", "12".into(), 12.0),
