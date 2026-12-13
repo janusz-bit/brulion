@@ -2833,6 +2833,14 @@ export const useAppStore = create<AppState>((set, get) => ({
         nextInspectorTab = 'day';
       } else if (target.destination === 'page') {
         nextInspectorTab = target.originTitle ? 'links' : 'outline';
+      } else if (
+        state.inspectorTab === 'outline' ||
+        state.inspectorTab === 'links' ||
+        state.inspectorTab === 'comments'
+      ) {
+        // A view without a page — Tasks, Calendar, Search — has no outline, links or comments
+        // to show: the day's plan stands there instead of "Open a page…".
+        nextInspectorTab = 'day';
       }
     }
 

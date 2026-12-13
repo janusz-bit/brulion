@@ -1458,6 +1458,26 @@ input[type='radio'] {
   background: var(--brulion-bg-elevated2);
 }
 
+/* "+N more" under a list of the Day tab: a quiet row that opens the Tasks view. */
+.inspector-more-btn {
+  align-self: flex-start;
+  padding: 2px 8px;
+  border-radius: var(--brulion-radius-sm);
+  font-size: var(--brulion-text-label);
+  font-weight: 500;
+  color: var(--brulion-fg-muted);
+}
+
+.inspector-more-btn:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.inspector-more-btn:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: 1px;
+}
+
 /* Status Bar (Layer 0, 26px) */
 .shell-statusbar {
   height: var(--brulion-statusbar-height);
