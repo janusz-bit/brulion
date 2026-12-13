@@ -17,6 +17,7 @@ use brulion_dates::{Date, DateSpec, Now, UiLocale, Weekday, iso_date, parse_iso_
 use brulion_index::VaultIndex;
 use brulion_markdown::journal_date_from_path;
 use brulion_markdown::types::{NoteMode, VaultPath};
+use brulion_notebook::pages::destination_folder;
 use brulion_notebook::{
     CaptureKind, Edit, Notebook, WriteOptions, WriteResult, WriteStatus, block_from_text,
     build_capture_line, dialect_config, journal_file_for, new_journal_text, new_page_path,
@@ -877,7 +878,8 @@ fn plan_new(
     if title.is_empty() {
         return failed(out, "missing_title", "title");
     }
-    let folder_value = trimmed(&request.value(&["folder"])).to_owned();
+    // A folder the address makes is named as a new folder is (docs/SYNTAX.md §1 "Folders").
+    let folder_value = destination_folder(vault, trimmed(&request.value(&["folder"])));
     // (An empty `folder=` is the notebook's root, as the C++'s non-null empty string.)
     let folder = request.has(&["folder"]).then_some(folder_value.as_str());
     let planned = planned_page(vault, &title, folder);

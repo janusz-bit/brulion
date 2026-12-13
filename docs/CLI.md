@@ -233,7 +233,7 @@ Never compute a hash yourself.
 | `page append <ref> <text>` | `[--under "## Heading" \| ^id] [--stdin]` | a block at the end, of a section, or as a block's last child | yes |
 | `page write <ref>` | `--expect-hash H (--content T \| --stdin)` | replace the whole text (H from `page read`) | destructive |
 | `page rename <ref> <title>` | | rename in its folder; links, tags and the ```query filters naming it follow (`{links, tags, queries, notes}`, `rewritten`: the notes changed). A note that is not UTF-8 is left as it is — its links are not rewritten —, named in `notUtf8` and in the warning `not_utf8` (so for every move and rename below) | destructive |
-| `page move <ref> <folder>` | `. = root` | move; links, tags and query filters follow | destructive |
+| `page move <ref> <folder>` | `. = root` | move; links, tags and query filters follow. A folder that is not there yet is made, named as `folder create` names it (here and for `folder move`, `--folder` of `page create`, `import`, `clip save`, `extension write`) | destructive |
 | `page delete <ref>` | | to `.trash/` | destructive |
 | `file delete <path>` | | any file of the notebook, an attachment too, to `.trash/` | destructive |
 | `folder list [<folder>]` | | folders with page / attachment counts and special roles | |

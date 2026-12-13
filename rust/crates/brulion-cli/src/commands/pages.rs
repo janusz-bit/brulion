@@ -244,7 +244,10 @@ fn destination_folder(call: &mut Call<'_>, arg: &str) -> Option<String> {
     if raw == "." || raw == "/" {
         return Some(String::new());
     }
-    call.vault_path(raw)
+    let path = call.vault_path(raw)?;
+    // A folder the command makes is named as `folder create` names it (docs/SYNTAX.md §1).
+    let vault = call.nb()?.vault();
+    Some(brulion_notebook::pages::destination_folder(vault, &path))
 }
 
 /// Move `from` into the folder argument `arg`.

@@ -437,6 +437,48 @@ fn rename_keeps_targets() {
 }
 
 #[test]
+fn destination_folders() {
+    // (name, the folder as typed, as it will be made)
+    let rows = [
+        ("there already", "Projekty", "Projekty"),
+        ("new and clean", "Nowy/Głęboki", "Nowy/Głęboki"),
+        (
+            "new: sanitised per segment",
+            "Ważne: 2026?/a*b",
+            "Ważne 2026/a b",
+        ),
+        (
+            "new in a folder spelled in another case",
+            "projekty/Pod: folder?",
+            "projekty/Pod folder",
+        ),
+        (
+            "a name that is there stays, whatever it holds",
+            "Stare: 2025?/Nowy: x?",
+            "Stare: 2025?/Nowy x",
+        ),
+        (
+            "a hidden name stays for the caller to refuse",
+            ".ukryty/a?",
+            ".ukryty/a",
+        ),
+        ("the root", "", ""),
+        ("slashes and dots", "/./Projekty//Nowy?/", "Projekty/Nowy"),
+        (
+            "nothing left of a name",
+            "Projekty/???",
+            "Projekty/Untitled",
+        ),
+    ];
+    for (name, typed, made) in rows {
+        let mut env = Env::open(&[("Projekty/Dom.md", "x"), ("Stare: 2025?/Notatka.md", "y")]);
+        assert_eq!(destination_folder(env.vault(), typed), made, "{name}");
+        // (Nothing is made by asking.)
+        assert!(!env.fixture.exists_behind("Nowy"), "{name}");
+    }
+}
+
+#[test]
 fn rename_leaves_notes_that_are_not_utf8() {
     // "Zażółć gęślą jaźń [[Dom]] #Dom" as old Notepad saved it on Polish Windows (windows-1250).
     let cp1250: &[u8] = b"Za\xbf\xf3\xb3\xe6 g\xea\x9cl\xb9 ja\x9f\xf1 [[Dom]] #Dom\r\n";

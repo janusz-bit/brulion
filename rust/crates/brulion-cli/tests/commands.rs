@@ -1041,6 +1041,141 @@ fn folders_and_settings() {
     assert!(!exists(&dir, "Archiwum"));
 }
 
+/// A folder a command makes is named as `folder create` names one (docs/SYNTAX.md §1: `a:b?` →
+/// `a b`, per segment), wherever the folder is typed.
+#[test]
+fn folders_made_by_a_move_or_a_new_page_are_sanitised() {
+    let mut sandbox = Sandbox::new("folder-names");
+    let dir = sandbox.vault(&[("Dom.md", "dom\n"), ("Projekty/Plan.md", "- [[Dom]]\n")]);
+    let dry = sandbox.run(
+        &dir,
+        &[
+            "--allow-destructive",
+            "--dry-run",
+            "page",
+            "move",
+            "Dom",
+            "Ważne: 2026?/a*b",
+        ],
+    );
+    assert_eq!(
+        dry.text("path"),
+        "Ważne 2026/a b/Dom.md",
+        "{}",
+        dry.describe()
+    );
+    let r = sandbox.run(
+        &dir,
+        &[
+            "--allow-destructive",
+            "page",
+            "move",
+            "Dom",
+            "Ważne: 2026?/a*b",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.text("path"), "Ważne 2026/a b/Dom.md");
+    assert!(exists(&dir, "Ważne 2026/a b/Dom.md"));
+    assert_eq!(read_text(&dir, "Projekty/Plan.md"), "- [[Dom]]\n");
+    // In a folder that is there (spelled in another letter case): only the new part is named.
+    let r = sandbox.run(
+        &dir,
+        &[
+            "page",
+            "create",
+            "Nowa",
+            "--folder",
+            "projekty/Pod: folder?",
+        ],
+    );
+    assert_eq!(
+        r.text("path"),
+        "Projekty/Pod folder/Nowa.md",
+        "{}",
+        r.describe()
+    );
+    let r = sandbox.run(
+        &dir,
+        &[
+            "uri",
+            "run",
+            "brulion://new?title=Z%20linku&folder=Teczka%3A%20a%3Fb&text=x",
+        ],
+    );
+    assert_eq!(r.text("path"), "Teczka a b/Z linku.md", "{}", r.describe());
+    let r = sandbox.run(
+        &dir,
+        &[
+            "clip",
+            "save",
+            "--url",
+            "https://example.com/a",
+            "--title",
+            "Klip",
+            "--html",
+            "<p>żółw</p>",
+            "--no-pictures",
+            "--folder",
+            "Czytelnia: 2026?",
+        ],
+    );
+    assert_eq!(r.text("path"), "Czytelnia 2026/Klip.md", "{}", r.describe());
+    let r = sandbox.run(
+        &dir,
+        &[
+            "extension",
+            "write",
+            "Moje",
+            "--folder",
+            "Ext: a?",
+            "--code",
+            "return 1",
+        ],
+    );
+    assert_eq!(r.text("path"), "Ext a/Moje.md", "{}", r.describe());
+    let source = sandbox.root.join("źródło");
+    write_file(&source.join("Notatka.md"), "notatka\n".as_bytes());
+    let source = source.to_string_lossy().into_owned();
+    let r = sandbox.run(
+        &dir,
+        &[
+            "import",
+            &source,
+            "--from",
+            "markdown",
+            "--folder",
+            "Import: stary?",
+        ],
+    );
+    assert_eq!(r.text("folder"), "Import stary", "{}", r.describe());
+    assert!(exists(&dir, "Import stary/Notatka.md"), "{}", r.describe());
+    let r = sandbox.run(
+        &dir,
+        &["--allow-destructive", "folder", "move", "Projekty", "x<y>z"],
+    );
+    assert_eq!(r.text("path"), "x y z/Projekty", "{}", r.describe());
+    // A hidden name is still refused, never renamed into a visible one.
+    let r = sandbox.run(
+        &dir,
+        &["--allow-destructive", "page", "move", "Nowa", ".ukryty"],
+    );
+    assert_eq!(r.error_code(), "hidden_name", "{}", r.describe());
+    // No folder was made as it was typed.
+    for typed in [
+        "Ważne: 2026?",
+        "Projekty/Pod: folder?",
+        "Teczka: a?b",
+        "Czytelnia: 2026?",
+        "Ext: a?",
+        "Import: stary?",
+        "x<y>z",
+        ".ukryty",
+    ] {
+        assert!(!exists(&dir, typed), "{typed}");
+    }
+}
+
 /// A rename rewrites the links of the notes that are UTF-8; a note that is not keeps every byte
 /// and is named in the result (docs/CLI.md "Writing safely").
 #[test]

@@ -513,6 +513,30 @@ pub fn spelled_folders(vault: &Vault, path: &str) -> VaultPath {
     paths::join(&folder, paths::basename(path))
 }
 
+/// A folder something is created in or moved into, typed by the user (a command's argument, a
+/// `brulion://` address), as it will be made: every segment of a folder that is not there yet
+/// sanitised like a page title (docs/SYNTAX.md §1 "Folders": `a:b?` → `a b`), as
+/// [`create_folder`] names a new folder. Folders that exist stay as given — a notebook can hold
+/// names this would change —, and so does a new segment with a hidden name (a leading '.'): the
+/// callers refuse it, it is never renamed into a visible one. Never for a folder a setting names:
+/// that one is made as the setting spells it.
+pub fn destination_folder(vault: &mut Vault, folder: &str) -> VaultPath {
+    let mut out = String::new();
+    for segment in paths::normalize(folder)
+        .split('/')
+        .filter(|s| !s.is_empty())
+    {
+        let given = paths::join(&out, segment);
+        let spelled = vault.existing_case(&given);
+        out = if vault.stat(&spelled).is_some() || segment.starts_with('.') {
+            given
+        } else {
+            paths::join(&out, &paths::sanitize_file_name(segment))
+        };
+    }
+    out
+}
+
 /// A folder name typed in a rename that the vault would hide, else "" (see [`renamed_path`]).
 pub fn hidden_typed_segment(new_name: &str, is_dir: bool, slash_moves: bool) -> String {
     let unified = new_name.replace('\\', "/");

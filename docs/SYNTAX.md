@@ -37,7 +37,11 @@ cache (docs/ARCHITECTURE.md); `tst_markdown_model`'s golden digest fails until y
   a new page with that name opens the existing one, a rename to it is refused, an imported page
   gets ` 2`, and new files go into the folder as it is spelled.
 * **Folders** are created with their names sanitised like page titles (`a:b?` → `a b`, per
-  segment) and as the vault spells existing ones (`projekty/Nowy` goes into `Projekty/`); a name
+  segment) and as the vault spells existing ones (`projekty/Nowy` goes into `Projekty/`) —
+  "New folder", and a folder typed where something is moved or created (brulion-cli's
+  `page move`, `folder move`, `--folder`; `brulion://new?folder=`); a folder that is there is
+  used as it is named, and one a setting names (`newPagesFolder` …) is made as the setting spells
+  it; a name
   the vault would hide — a leading `.` or one of the ignored folders below (`logseq`,
   `node_modules`, …), also once sanitised (`logseq?`) — is refused ("A folder named “…” would be
   hidden"). Nothing is ever moved into an ignored folder.
