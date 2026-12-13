@@ -1039,6 +1039,75 @@ fn names_a_street(m: &Caps<'_>, ctx: &Ctx<'_>) -> bool {
     after_street_word(ctx, start(m)) || before_street_word(ctx, end(m))
 }
 
+/// The word right after `pos` on its line of the folded text ("" when none follows the blanks
+/// there).
+fn word_after(text: &str, pos: usize) -> &str {
+    let word = text[pos..].trim_start_matches([' ', '\t', '\u{a0}']);
+    let len: usize = word
+        .chars()
+        .take_while(|&c| is_letter(c))
+        .map(char::len_utf8)
+        .sum();
+    &word[..len]
+}
+
+/// "koniec roku szkolnego", "do końca roku podatkowego", "koniec tygodnia roboczego": the period
+/// is another one than the calendar's — a school, a tax or a working one —, so it does not end on
+/// the day the phrase would give. ("Kalendarzowego" and any other word leave it a date.)
+fn other_period_follows(ctx: &Ctx<'_>, end: usize) -> bool {
+    matches!(
+        word_after(ctx.text(), end),
+        "szkolnego"
+            | "akademickiego"
+            | "podatkowego"
+            | "obrotowego"
+            | "budzetowego"
+            | "rozliczeniowego"
+            | "sprawozdawczego"
+            | "finansowego"
+            | "fiskalnego"
+            | "liturgicznego"
+            | "roboczego"
+    )
+}
+
+/// "wersja 2.11", "rozdział 3.10", "chapter 3.10", "Kapitel 3.10", "pkt. 3.10": the number of a
+/// version, a chapter or a point right after its word, not a day and a month.
+fn after_numbering_word(ctx: &Ctx<'_>, start: usize) -> bool {
+    matches!(
+        word_before_dotted(ctx.text(), start).0,
+        "wersja"
+            | "wersji"
+            | "wersje"
+            | "version"
+            | "ver"
+            | "v"
+            | "rozdzial"
+            | "rozdzialu"
+            | "rozdziale"
+            | "rozdz"
+            | "chapter"
+            | "kapitel"
+            | "punkt"
+            | "punktu"
+            | "punkcie"
+            | "pkt"
+            | "sekcja"
+            | "sekcji"
+            | "sekcje"
+            | "section"
+            | "abschnitt"
+    )
+}
+
+/// Whether a "day.month" match numbers a version, a chapter or a point: the two numbers alone
+/// (a date's preposition — "wersję do 15.11" — or a year makes it a date) after such a word.
+fn numbers_a_thing(m: &Caps<'_>, ctx: &Ctx<'_>) -> bool {
+    !has(m, 4)
+        && m.get(1).is_some_and(|day| day.start() == start(m))
+        && after_numbering_word(ctx, start(m))
+}
+
 // =============================================================================================
 // Token builders (group numbers refer to the matchers' patterns)
 // =============================================================================================
@@ -1106,6 +1175,9 @@ fn german_next(word: &str) -> bool {
 }
 
 fn build_period_end(m: &Caps<'_>, ctx: &Ctx<'_>) -> Option<TokenValue> {
+    if other_period_follows(ctx, end(m)) {
+        return None;
+    }
     let which = cap(m, 1);
     let next = matches!(which, "przyszlego" | "nastepnego" | "next") || german_next(which);
     Some(date_token(
@@ -1172,7 +1244,7 @@ fn build_iso_date(m: &Caps<'_>, _: &Ctx<'_>) -> Option<TokenValue> {
 }
 
 fn build_day_month_numeric(m: &Caps<'_>, ctx: &Ctx<'_>) -> Option<TokenValue> {
-    if !numeric_date_ok(m, ctx) {
+    if !numeric_date_ok(m, ctx) || numbers_a_thing(m, ctx) {
         return None;
     }
     let (a, b) = (cap(m, 1), cap(m, 3));

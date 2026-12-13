@@ -141,8 +141,9 @@ fn capture_line() {
 }
 
 /// A day and a month in a street's name are no date: the line stays a note with the address as
-/// typed (it used to lose the name and gain a due date months away). A date typed next to the
-/// address still makes the task.
+/// typed (it used to lose the name and gain a due date months away). Neither are the end of a
+/// school year and the number of a version or a chapter. A date typed next to them still makes
+/// the task.
 #[test]
 fn names_are_no_dates() {
     // (locale, input, block, kind)
@@ -187,6 +188,48 @@ fn names_are_no_dates() {
             UiLocale::Polish,
             "Urodziny Żanety 3 maja",
             "- [ ] Urodziny Żanety 📅 2027-05-03",
+            "due",
+        ),
+        (
+            UiLocale::Polish,
+            "Koniec roku szkolnego",
+            "- Koniec roku szkolnego",
+            "note",
+        ),
+        (
+            UiLocale::Polish,
+            "Akademia na koniec roku szkolnego",
+            "- Akademia na koniec roku szkolnego",
+            "note",
+        ),
+        (
+            UiLocale::Polish,
+            "Bug w wersji 2.11",
+            "- Bug w wersji 2.11",
+            "note",
+        ),
+        (
+            UiLocale::English,
+            "Read chapter 3.10",
+            "- Read chapter 3.10",
+            "note",
+        ),
+        (
+            UiLocale::German,
+            "Lies Kapitel 3.10",
+            "- Lies Kapitel 3.10",
+            "note",
+        ),
+        (
+            UiLocale::Polish,
+            "Oddać raport do końca roku",
+            "- [ ] Oddać raport 📅 2026-12-31",
+            "due",
+        ),
+        (
+            UiLocale::Polish,
+            "Wydać nową wersję do 15.11",
+            "- [ ] Wydać nową wersję 📅 2026-11-15",
             "due",
         ),
     ];

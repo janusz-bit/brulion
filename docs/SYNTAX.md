@@ -1674,7 +1674,11 @@ the dot is part of the phrase, so the time after it still belongs to that day. A
 month in a street's name are no date: `ul. 3 Maja 12`, `na placu 1 Maja`, `rondo 11 Listopada`
 (right after a word for a street or a square; `al.`, `pl.` and `os.` with their dot), German
 `Straße des 17. Juni`, English `12 May Street` (the street's word capitalised) — with a date's
-preposition or a year it is a date again (`plac od 1 maja zamknięty`). With the
+preposition or a year it is a date again (`plac od 1 maja zamknięty`). Likewise `koniec roku
+szkolnego` (a school, academic, tax, financial or working period: not the calendar's) and the
+number of a version, a chapter or a point right after its word (`wersji 2.11`, `rozdział 3.10`,
+`chapter 3.10`, `Kapitel 3.10`, `pkt. 3.10`) are no dates; `wersję do 15.11` and
+`wersja 15.10.2026` are. With the
 German UI German and English ones (not Polish: German's "Do", "am", "um" would collide with
 Polish "do 18" and English "6 am"): `heute`, `morgen`, `übermorgen`, `am Freitag`,
 `nächsten Montag` (next week's, as "next Monday"), `kommenden Freitag`, `letzten Dienstag`,

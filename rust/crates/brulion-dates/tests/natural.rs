@@ -1074,6 +1074,57 @@ fn street_names_are_no_dates() {
         |s| when_at(s, &now(), Weekday::Monday, UiLocale::English),
     );
 }
+/// "Koniec roku szkolnego" is not 31 December, and the number after "wersji", "chapter" or
+/// "Kapitel" is no day and month: such a line is a note, not a task with a date. The calendar's
+/// periods and plain numeric dates are read as before.
+#[test]
+fn other_years_and_numbered_things_are_no_dates() {
+    check_rows(
+        &[
+            ("Koniec roku szkolnego", "null"),
+            ("Akademia na koniec roku szkolnego", "null"),
+            ("do końca roku podatkowego", "null"),
+            ("do końca miesiąca rozliczeniowego", "null"),
+            ("koniec tygodnia roboczego", "null"),
+            ("koniec roku", "2026-12-31"),
+            ("do końca roku oddać raport", "2026-12-31"),
+            ("koniec roku kalendarzowego", "2026-12-31"),
+            ("koniec roku, szkolnego balu nie będzie", "2026-12-31"),
+            ("Bug w wersji 2.11", "null"),
+            ("ver. 2.11 gotowa", "null"),
+            ("pkt 3.10 regulaminu", "null"),
+            ("Przeczytać rozdział 3.10", "null"),
+            ("Spotkanie 2.11", "2026-11-02"),
+            // A date's preposition or a year: a date again.
+            ("Wydać nową wersję do 15.11", "2026-11-15"),
+            ("wersja 15.10.2026", "2026-10-15"),
+            ("wersja z 15.10", "2026-10-15"),
+        ],
+        when,
+    );
+    check_rows(
+        &[
+            ("Read chapter 3.10", "null"),
+            ("Release notes for version 2.11", "null"),
+            ("end of the school year", "null"),
+            ("Section 3.10 review tomorrow", "2026-10-15"),
+            ("end of the year", "2026-12-31"),
+            ("Meeting 2.11", "2026-11-02"),
+        ],
+        |s| when_at(s, &now(), Weekday::Monday, UiLocale::English),
+    );
+    check_rows(
+        &[
+            ("Lies Kapitel 3.10", "null"),
+            ("Version 2.11 testen", "null"),
+            ("Punkt 3.10 der Tagesordnung", "null"),
+            ("Ende des Schuljahres", "null"),
+            ("Abgabe bis Ende des Jahres", "2026-12-31"),
+            ("Treffen 2.11", "2026-11-02"),
+        ],
+        when_de,
+    );
+}
 #[test]
 fn hour_with_daypart() {
     check_rows3(
