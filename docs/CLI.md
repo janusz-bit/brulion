@@ -153,6 +153,9 @@ command.
 * Paths are relative to the notebook, NFC, with `/`.
 * Dates are local wall-clock `YYYY-MM-DD` and `YYYY-MM-DD HH:mm` — never UTC.
 * `line` fields are 0-based (as in the JSON export); `#L<n>` in refs is 1-based, as editors count.
+  Two built-in plugins give the extension API's `line`, counted from 1 (docs/EXTENSIONS.md),
+  unchanged: the cards of `card list|due|show` and what `card review` answers (go by the card's
+  `ref`), and the entries of `gym weights`. `gym weigh`'s `line` is the text of the line it wrote.
 * Writes return `{path, changed, created, hashBefore, hashAfter}` (+ `dryRun`, `diff`).
 * Tasks, blocks and query items have the keys of the app's query results and of the JSON export
   "brulion-export v1": `{path, title, folder, line, depth, text, raw, blockId?, task: {status,
