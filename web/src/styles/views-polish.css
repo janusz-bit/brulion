@@ -1176,15 +1176,32 @@
   font-family: var(--brulion-font-reading);
 }
 .ofm-math--display {
-  display: flex;
-  justify-content: center;
-  align-items: center;
+  display: block;
+  max-width: 100%;
   margin: 14px 0;
   padding: 10px 14px;
   border-radius: var(--brulion-radius-md);
   background: var(--brulion-bg-sunken);
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  text-align: center;
   font-size: 1.12em;
+  line-height: 1.5;
+}
+@media (max-width: 600px) {
+  .ofm-math--display {
+    padding: 8px 10px;
+    font-size: 0.94em;
+  }
+}
+.ofm-math__inner {
+  display: inline-block;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.ofm-math__inner > * {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 .math-frac {
   display: inline-flex;

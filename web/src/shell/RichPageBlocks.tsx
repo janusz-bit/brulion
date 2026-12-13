@@ -161,20 +161,53 @@ function convertSvgNode(node: Node, key: string): ReactNode {
   return createElement(tag, props, ...children);
 }
 
-export function SafeSvg({ svg, label }: { svg: string; label?: string }) {
-  const tree = useMemo<ReactNode>(() => {
-    if (typeof DOMParser === 'undefined') return null;
+function extractSvgNaturalWidth(root: Element): number | null {
+  const widthAttr = root.getAttribute('width');
+  if (widthAttr && !widthAttr.trim().endsWith('%')) {
+    const parsed = Number.parseFloat(widthAttr);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  const viewBox = root.getAttribute('viewBox') ?? root.getAttribute('viewbox');
+  if (viewBox) {
+    const parts = viewBox.trim().split(/[\s,]+/).map(Number);
+    if (parts.length === 4 && Number.isFinite(parts[2]) && parts[2]! > 0) {
+      return parts[2]!;
+    }
+  }
+  return null;
+}
+
+export function SafeSvg({
+  svg,
+  label,
+  className,
+}: {
+  svg: string;
+  label?: string;
+  className?: string;
+}) {
+  const { tree, naturalWidth } = useMemo<{ tree: ReactNode; naturalWidth: number | null }>(() => {
+    if (typeof DOMParser === 'undefined') return { tree: null, naturalWidth: null };
     const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
     const root = doc.documentElement;
     if (!root || root.localName.toLowerCase() !== 'svg') {
-      return null;
+      return { tree: null, naturalWidth: null };
     }
-    return convertSvgNode(root, 'svg-root');
+    return {
+      tree: convertSvgNode(root, 'svg-root'),
+      naturalWidth: extractSvgNaturalWidth(root),
+    };
   }, [svg]);
 
   if (!tree) return null;
+  const frameClass = className ? `rich-svg-frame ${className}` : 'rich-svg-frame';
   return (
-    <div className="rich-svg-frame" role="img" aria-label={label}>
+    <div
+      className={frameClass}
+      data-wide={naturalWidth !== null && naturalWidth > 420 ? 'true' : undefined}
+      role="img"
+      aria-label={label}
+    >
       {tree}
     </div>
   );
@@ -417,9 +450,11 @@ export function DiagramBlockCard({
         <div className="rich-diagram-viewport">
           <div
             className="rich-diagram-canvas"
-            style={{ transform: `scale(${zoom})`, transformOrigin: 'top left' }}
+            style={
+              zoom !== 1 ? { transform: `scale(${zoom})`, transformOrigin: 'top left' } : undefined
+            }
           >
-            <SafeSvg svg={block.svg} label={t('richDiagramTitle')} />
+            <SafeSvg svg={block.svg} label={t('richDiagramTitle')} className="rich-diagram-svg" />
           </div>
         </div>
       ) : (

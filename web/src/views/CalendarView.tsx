@@ -587,10 +587,7 @@ export function CalendarView() {
           >
             {t('calendarToday')}
           </Button>
-        </div>
-
-        <div className="calendar-header__tools">
-          {caldavConfigured ? (
+          {isMobileShell && caldavConfigured ? (
             <button
               type="button"
               className={`calendar-sync ${caldavLastSyncError ? 'calendar-sync--error' : ''}`.trim()}
@@ -614,15 +611,52 @@ export function CalendarView() {
               ) : (
                 <RefreshCw size={14} aria-hidden="true" />
               )}
-              {!isMobileShell ? (
-                <span className="voice-meta calendar-sync__text">
-                  {caldavSyncing
-                    ? ''
-                    : caldavLastSyncError
-                      ? t('calendarSyncFailed')
-                      : caldavConfig.lastSyncedAt || t('calendarNeverSynced')}
-                </span>
-              ) : null}
+            </button>
+          ) : null}
+          {isMobileShell ? (
+            <Button
+              variant="icon"
+              aria-label={t('calendarAdd')}
+              data-testid="calendar-add-btn"
+              className="calendar-header__add-btn"
+              icon={<Plus size={17} />}
+              onClick={handleOpenAddFromHeader}
+            />
+          ) : null}
+        </div>
+
+        <div className="calendar-header__tools">
+          {!isMobileShell && caldavConfigured ? (
+            <button
+              type="button"
+              className={`calendar-sync ${caldavLastSyncError ? 'calendar-sync--error' : ''}`.trim()}
+              data-testid="calendar-sync-indicator"
+              aria-label={t('calendarSyncNow')}
+              aria-busy={caldavSyncing}
+              title={
+                caldavLastSyncError ||
+                (caldavConfig.lastSyncedAt
+                  ? `${t('calendarSyncNow')} (${caldavConfig.lastSyncedAt})`
+                  : t('calendarNeverSynced'))
+              }
+              onClick={() => void handleTriggerCaldavSync()}
+            >
+              {caldavSyncing ? (
+                <Spinner size={14} />
+              ) : caldavLastSyncError ? (
+                <AlertCircle size={14} aria-hidden="true" />
+              ) : !caldavConfig.lastSyncedAt ? (
+                <CloudOff size={14} aria-hidden="true" />
+              ) : (
+                <RefreshCw size={14} aria-hidden="true" />
+              )}
+              <span className="voice-meta calendar-sync__text">
+                {caldavSyncing
+                  ? ''
+                  : caldavLastSyncError
+                    ? t('calendarSyncFailed')
+                    : caldavConfig.lastSyncedAt || t('calendarNeverSynced')}
+              </span>
             </button>
           ) : null}
 
@@ -641,25 +675,18 @@ export function CalendarView() {
             />
           </div>
 
-          {isMobileShell ? (
-            <Button
-              variant="icon"
-              aria-label={t('calendarAdd')}
-              data-testid="calendar-add-btn"
-              icon={<Plus size={17} />}
-              onClick={handleOpenAddFromHeader}
-            />
-          ) : (
+          {!isMobileShell ? (
             <Button
               variant="secondary"
               size="sm"
               data-testid="calendar-add-btn"
+              className="calendar-header__add-btn"
               icon={<Plus size={15} />}
               onClick={handleOpenAddFromHeader}
             >
               {t('calendarAdd')}
             </Button>
-          )}
+          ) : null}
         </div>
       </div>
 

@@ -708,10 +708,11 @@ export function InlineRichBlock({
             className="rbv-quiet-pill irb__edit"
             data-testid={`inline-rich-edit-${block.id}`}
             aria-label={t('richInlineEditSource')}
+            title={t('richInlineEditSource')}
             onClick={() => onEditSource()}
           >
-            <Pencil size={11} aria-hidden="true" />
-            <span>{t('richInlineEditSource')}</span>
+            <Pencil size={12} aria-hidden="true" />
+            <span className="irb__edit-label">{t('richInlineEditSource')}</span>
           </button>
         </div>
       </div>

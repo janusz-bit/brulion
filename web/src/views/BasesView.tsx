@@ -952,21 +952,21 @@ export function BaseBlockRenderer({
               </select>
             </div>
           ) : null}
-
-          <button
-            type="button"
-            className="b-btn b-btn--primary b-btn--sm bv-power-bar__new-btn"
-            data-testid="base-new-row-btn"
-            aria-expanded={addingRow}
-            onClick={() => {
-              setAddingRow((prev) => !prev);
-              setNewRowTitle('');
-            }}
-          >
-            <Plus size={13} aria-hidden="true" />
-            <span>{t('baseNewRowBtn')}</span>
-          </button>
         </div>
+
+        <button
+          type="button"
+          className="b-btn b-btn--primary b-btn--sm bv-power-bar__new-btn"
+          data-testid="base-new-row-btn"
+          aria-expanded={addingRow}
+          onClick={() => {
+            setAddingRow((prev) => !prev);
+            setNewRowTitle('');
+          }}
+        >
+          <Plus size={13} aria-hidden="true" />
+          <span>{t('baseNewRowBtn')}</span>
+        </button>
       </div>
 
       {addingRow ? (

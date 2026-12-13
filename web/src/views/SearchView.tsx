@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Replace,
   Search,
+  SlidersHorizontal,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -258,7 +259,9 @@ export function SearchView() {
   const pushToast = useAppStore((s) => s.pushToast);
   const openPage = useAppStore((s) => s.openPage);
   const setGlobalReplaceOpen = useAppStore((s) => s.setGlobalReplaceOpen);
-  const { usesPill: compact } = useViewport();
+  const { usesPill: compact, width: viewportWidth } = useViewport();
+  const isMobileViewport = viewportWidth < 600;
+  const [mobileOptionsOpen, setMobileOptionsOpen] = useState(false);
 
   const [addFilterOpen, setAddFilterOpen] = useState(false);
   const [addFilterKind, setAddFilterKind] = useState<BuilderFilterKind | null>(null);
@@ -581,6 +584,12 @@ export function SearchView() {
     ? hybridHits.length
     : results.reduce((sum, res) => sum + 1 + Math.max(0, res.extraMatches), 0);
   const queryTerms = useMemo(() => extractHighlightTerms(query), [query]);
+  const activeOptionsCount =
+    (caseSensitive ? 1 : 0) +
+    (regexMode ? 1 : 0) +
+    (showExplain ? 1 : 0) +
+    (sortOrder !== 'relevance' ? 1 : 0);
+  const showSecondaryChrome = !isMobileViewport || mobileOptionsOpen;
 
   return (
     <div className="view-container" data-testid="search-view">
@@ -877,8 +886,34 @@ export function SearchView() {
             {t('searchBuilderClear')}
           </button>
         ) : null}
+
+        {isMobileViewport ? (
+          <button
+            type="button"
+            className={`rbv-quiet-pill sq-mobile-options-toggle${
+              mobileOptionsOpen || activeOptionsCount > 0 ? ' sq-mobile-options-toggle--active' : ''
+            }`}
+            data-testid="search-mobile-options-toggle"
+            aria-expanded={mobileOptionsOpen}
+            aria-controls="search-secondary-controls"
+            onClick={() => setMobileOptionsOpen((prev) => !prev)}
+          >
+            <SlidersHorizontal size={11} aria-hidden="true" />
+            <span>
+              {t('tasksFiltersToggle')}
+              {activeOptionsCount > 0 ? ` (${activeOptionsCount})` : ''}
+            </span>
+            {mobileOptionsOpen ? (
+              <ChevronUp size={12} aria-hidden="true" />
+            ) : (
+              <ChevronDown size={12} aria-hidden="true" />
+            )}
+          </button>
+        ) : null}
       </div>
 
+      {showSecondaryChrome ? (
+        <div id="search-secondary-controls" className="search-secondary-controls">
       {/* Saved Searches strip */}
       <div
         className="sq-saved"
@@ -1047,6 +1082,8 @@ export function SearchView() {
           ))}
         </div>
       </div>
+        </div>
+      ) : null}
 
       {showExplain && searchExplain ? (
         <div className="base-card__notice" data-testid="search-explain-banner">

@@ -2733,6 +2733,7 @@
   flex: 1 1 180px;
   min-width: 150px;
   max-width: 320px;
+  margin-right: auto;
 }
 
 .bv-power-bar__search-icon {
@@ -2923,4 +2924,248 @@
   min-width: 160px;
   height: 30px;
   font-size: var(--brulion-text-body);
+}
+
+/* 8. Wave 4 — Mobile Polish (Bases, Calendar, Canvas, Graph @ <= 600px) */
+
+@media (max-width: 600px) {
+  /* Bases: compact header, tidy 2-row card header, symmetrical 2-row power bar */
+  .bases-view .view-subtitle {
+    display: none;
+  }
+
+  :root[data-mobile-shell='true'] .bases-view .view-title {
+    display: none;
+  }
+
+  .bases-view .view-header,
+  :root[data-mobile-shell='true'] .shell-sheet .bases-view .view-header {
+    margin-bottom: var(--brulion-space-2);
+    padding: 0;
+    gap: var(--brulion-space-2);
+  }
+
+  :root[data-mobile-shell='true'] .bases-view .view-header > div:first-child {
+    display: none;
+  }
+
+  .bases-view .bases-toolbar {
+    width: 100%;
+    gap: 6px;
+  }
+
+  .bases-view .bases-toolbar .bases-select {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .bases-view .base-card {
+    margin: 6px 0;
+  }
+
+  .base-card .base-card__header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px 8px;
+    padding: 8px 10px;
+  }
+
+  .base-card .base-card__title-wrap {
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
+  }
+
+  .base-card .base-card__title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .base-card .base-card__header .bv-tools {
+    grid-column: 2;
+    grid-row: 1;
+    margin-left: 0;
+    gap: 4px;
+  }
+
+  :root[data-mobile-shell='true'] .base-card .base-card__header .rbv-icon-btn {
+    width: 32px;
+    height: 32px;
+  }
+
+  .base-card .base-card__tabs {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .base-card .bv-power-bar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--brulion-space-2);
+    padding: var(--brulion-space-2);
+  }
+
+  .base-card .bv-power-bar__search {
+    grid-column: 1;
+    grid-row: 1;
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: none;
+    width: 100%;
+    margin-right: 0;
+  }
+
+  .base-card .bv-power-bar__search-input {
+    height: 32px;
+  }
+
+  .base-card .bv-power-bar__new-btn {
+    grid-column: 2;
+    grid-row: 1;
+    height: 32px;
+    padding: 0 10px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .base-card .bv-power-bar__controls {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--brulion-space-2);
+    width: 100%;
+  }
+
+  .base-card .bv-power-bar__controls:has(> :only-child) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .base-card .bv-power-bar__control {
+    width: 100%;
+    min-width: 0;
+    height: 32px;
+  }
+
+  .base-card .bv-power-bar__select {
+    flex: 1 1 0;
+    min-width: 0;
+    width: 100%;
+  }
+
+  /* Calendar: inline '+' button in nav row, zero orphan row before mode switch */
+  .view-container[data-testid='calendar-view'] .calendar-header,
+  :root[data-mobile-shell='true'] .view-container[data-testid='calendar-view'] .calendar-header {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--brulion-space-2);
+    margin-bottom: var(--brulion-space-3);
+  }
+
+  .view-container[data-testid='calendar-view'] .calendar-header__nav,
+  :root[data-mobile-shell='true'] .view-container[data-testid='calendar-view'] .calendar-header__nav {
+    flex: 1 1 100%;
+    width: 100%;
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+
+  .view-container[data-testid='calendar-view'] .calendar-header__title,
+  :root[data-mobile-shell='true'] .view-container[data-testid='calendar-view'] .calendar-header__title {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: var(--brulion-text-title);
+  }
+
+  .view-container[data-testid='calendar-view'] .calendar-header__add-btn,
+  :root[data-mobile-shell='true'] .view-container[data-testid='calendar-view'] .calendar-header__add-btn {
+    flex-shrink: 0;
+    margin-left: 2px;
+  }
+
+  .view-container[data-testid='calendar-view'] .calendar-header__tools,
+  :root[data-mobile-shell='true'] .view-container[data-testid='calendar-view'] .calendar-header__tools {
+    flex: 1 0 100%;
+    width: 100%;
+    flex-wrap: nowrap;
+    gap: var(--brulion-space-2);
+  }
+
+  .view-container[data-testid='calendar-view'] .calendar-mode-switch,
+  :root[data-mobile-shell='true'] .view-container[data-testid='calendar-view'] .calendar-mode-switch {
+    order: 0;
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  /* Canvas: hide subtitle, tighten toolbar, keep board cleanly above floating bottom pill */
+  .canvas-view .view-subtitle {
+    display: none;
+  }
+
+  .canvas-view .view-header,
+  :root[data-mobile-shell='true'] .shell-sheet .canvas-view .view-header {
+    margin-bottom: var(--brulion-space-2);
+    gap: var(--brulion-space-2);
+  }
+
+  .canvas-view .canvas-toolbar {
+    padding: 5px 8px;
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+
+  .canvas-view .canvas-toolbar__group {
+    gap: 4px;
+  }
+
+  .canvas-view,
+  :root[data-mobile-shell='true'] .shell-sheet .view-container.canvas-view {
+    padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(96px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)));
+    box-sizing: border-box;
+  }
+
+  .canvas-view .canvas-board,
+  :root[data-mobile-shell='true'] .shell-sheet .canvas-view .canvas-board {
+    flex: 1 1 0;
+    min-height: 320px;
+  }
+
+  /* Graph: hide subtitle and expand graph viewport cleanly to eliminate bottom void */
+  .graph-view .view-subtitle,
+  .view-container[data-testid='graph-view'] .view-subtitle {
+    display: none;
+  }
+
+  .graph-view .view-header,
+  :root[data-mobile-shell='true'] .shell-sheet .graph-view .view-header {
+    margin-bottom: var(--brulion-space-2);
+    gap: var(--brulion-space-2);
+  }
+
+  .graph-view .graph-canvas-wrap,
+  :root[data-mobile-shell='true'] .shell-sheet .graph-view .graph-canvas-wrap {
+    display: flex;
+    flex-direction: column;
+    min-height: 440px;
+    height: max(440px, calc(100dvh - 230px));
+  }
+
+  .graph-view .graph-cockpit-body--with-preview .graph-canvas-wrap,
+  :root[data-mobile-shell='true'] .shell-sheet .graph-view .graph-cockpit-body--with-preview .graph-canvas-wrap {
+    height: 440px;
+  }
+
+  .graph-view .graph-canvas--cockpit,
+  :root[data-mobile-shell='true'] .shell-sheet .graph-view .graph-canvas--cockpit {
+    flex: 1 1 auto;
+    height: 100%;
+    min-height: 400px;
+  }
 }

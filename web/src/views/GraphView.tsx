@@ -92,15 +92,15 @@ export function computeRelaxedGraphLayout(
   const idIndex = new Map<string, number>();
   ids.forEach((id, idx) => idIndex.set(id, idx));
   const iterations = Math.min(85, Math.max(28, Math.floor(4200 / Math.max(1, count))));
-  const idealEdgeLen = count <= 10 ? 94 : count <= 24 ? 76 : 58;
-  const repelK = count <= 12 ? 2600 : count <= 30 ? 1900 : 1200;
+  const idealEdgeLen = count <= 10 ? 106 : count <= 24 ? 82 : 62;
+  const repelK = count <= 12 ? 3400 : count <= 30 ? 2300 : 1400;
 
   for (let iter = 0; iter < iterations; iter += 1) {
     const progress = iter / iterations;
     const maxStep = 14 * (1 - progress * 0.78);
     const forces = Array.from({ length: count }, () => ({ x: 0, y: 0 }));
 
-    // Pairwise repulsion (with extra horizontal cushion when labels share vertical band)
+    // Pairwise repulsion (with extra horizontal/vertical cushion so labels never touch neighboring circles)
     for (let i = 0; i < count; i += 1) {
       const a = coords.get(ids[i]!)!;
       const fa = forces[i]!;
@@ -114,10 +114,11 @@ export function computeRelaxedGraphLayout(
         const rep = repelK / distSq;
         let rx = (dx / dist) * rep;
         let ry = (dy / dist) * rep;
-        if (Math.abs(dy) < 26 && Math.abs(dx) < 78) {
-          const push = ((78 - Math.abs(dx)) / 78) * 1.4;
-          rx += (dx >= 0 ? 1 : -1) * push;
-          ry += (dy >= 0 ? 1 : -1) * 0.45;
+        if (Math.abs(dy) < 42 && Math.abs(dx) < 96) {
+          const pushX = ((96 - Math.abs(dx)) / 96) * 1.9;
+          const pushY = ((42 - Math.abs(dy)) / 42) * 1.25;
+          rx += (dx >= 0 ? 1 : -1) * pushX;
+          ry += (dy >= 0 ? 1 : -1) * pushY;
         }
         fa.x += rx;
         fa.y += ry;
@@ -176,8 +177,8 @@ export function computeRelaxedGraphLayout(
     if (pos.y > maxY) maxY = pos.y;
   }
 
-  const padX = 62;
-  const padTop = 32;
+  const padX = 56;
+  const padTop = 28;
   const padBottom = 38;
   const availW = VIEWBOX_W - padX * 2;
   const availH = VIEWBOX_H - padTop - padBottom;
@@ -811,7 +812,7 @@ export function GraphView() {
   const canvasTransform = `translate(${VIEWBOX_CX + pan.x} ${VIEWBOX_CY + pan.y}) scale(${zoom}) translate(${-VIEWBOX_CX} ${-VIEWBOX_CY})`;
 
   return (
-    <div className="view-container view-container--wide" data-testid="graph-view">
+    <div className="view-container view-container--wide graph-view" data-testid="graph-view">
       <div className="view-header">
         <div>
           <h1 className="view-title">{t('navGraph')}</h1>

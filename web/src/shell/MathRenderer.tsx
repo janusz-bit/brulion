@@ -739,7 +739,9 @@ export function MathRenderer({ tex, display = false }: MathRendererProps) {
         role="math"
         aria-label={trimmed}
       >
-        {renderMathNodes(trimmed, 'mdisp', 0, true)}
+        <span className="ofm-math__inner" data-testid="ofm-math-inner">
+          {renderMathNodes(trimmed, 'mdisp', 0, true)}
+        </span>
       </div>
     );
   }

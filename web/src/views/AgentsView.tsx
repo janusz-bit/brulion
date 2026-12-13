@@ -1792,19 +1792,33 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           <>
         {compact ? (
           <header className="agents-mobile-bar" data-testid="agents-mobile-bar">
-            <button
-              type="button"
-              className="agents-mobile-bar__thread-btn"
-              data-testid="agents-mobile-threads-btn"
-              aria-label={t('agentsMobileThreadsTitle')}
-              onClick={() => setMobileThreadsOpen(true)}
-            >
-              <BrulionIcon name="panel-left" size={16} />
-              <span className="agents-mobile-bar__thread-title">
-                {activeThread?.title ?? t('agentsMobileThreadsBtn')}
-              </span>
-              <BrulionIcon name="chevron-down" size={14} className="agents-mobile-bar__chev" />
-            </button>
+            <div className="agents-mobile-bar__top">
+              <button
+                type="button"
+                className="agents-mobile-bar__thread-btn"
+                data-testid="agents-mobile-threads-btn"
+                aria-label={t('agentsMobileThreadsTitle')}
+                onClick={() => setMobileThreadsOpen(true)}
+              >
+                <BrulionIcon name="panel-left" size={16} />
+                <span className="agents-mobile-bar__thread-title">
+                  {activeThread?.title ?? t('agentsMobileThreadsBtn')}
+                </span>
+                <BrulionIcon name="chevron-down" size={14} className="agents-mobile-bar__chev" />
+              </button>
+              <button
+                type="button"
+                className="agents-unified-chip-btn agents-mobile-projects-pill"
+                data-testid="agents-mobile-projects-btn"
+                onClick={() => {
+                  setScope('projects');
+                  setMainView('code');
+                }}
+              >
+                <BrulionIcon name="code" size={13} />
+                <span>{t('agentsUnifiedSectionProjects')}</span>
+              </button>
+            </div>
 
             <div className="agents-mobile-bar__actions">
               <AgentsModelPicker
@@ -1924,20 +1938,6 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               { value: 'security', label: t('agentsTabSecretDevices'), icon: <BrulionIcon name="key-round" size={13} /> },
             ]}
           />
-          {compact ? (
-            <button
-              type="button"
-              className="agents-unified-chip-btn agents-mobile-projects-pill"
-              data-testid="agents-mobile-projects-btn"
-              onClick={() => {
-                setScope('projects');
-                setMainView('code');
-              }}
-            >
-              <BrulionIcon name="code" size={13} />
-              <span>{t('agentsUnifiedSectionProjects')}</span>
-            </button>
-          ) : null}
           {acpSessionId && acpSessionStatus !== 'stopped' ? (
             <Chip kind="agent" icon={<BrulionIcon name="terminal" size={12} />}>
               <span className="voice-meta">
@@ -2351,7 +2351,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         ) : null}
 
         {activeTab === 'acp' ? (
-          <div className="acp-panel-scroll" data-testid="acp-agents-panel">
+          <div className="acp-panel-scroll agents-acp-panel" data-testid="acp-agents-panel">
             {!nativeTauri ? (
               <div className="acp-notice" data-testid="acp-desktop-only-notice">
                 {t('acpDesktopOnlyNotice')}
@@ -2873,7 +2873,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         ) : null}
 
         {activeTab === 'usage' ? (
-          <div className="acp-panel-scroll" data-testid="acp-usage-limits-panel">
+          <div className="acp-panel-scroll agents-acp-panel" data-testid="acp-usage-limits-panel">
             {!nativeTauri ? (
               <div className="acp-notice">{t('acpDesktopOnlyNotice')}</div>
             ) : null}
@@ -3070,7 +3070,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         ) : null}
 
         {activeTab === 'security' ? (
-          <div className="acp-panel-scroll" data-testid="acp-secret-devices-panel">
+          <div className="acp-panel-scroll agents-acp-panel" data-testid="acp-secret-devices-panel">
             {!nativeTauri ? (
               <div className="acp-notice">{t('acpDesktopOnlyNotice')}</div>
             ) : null}

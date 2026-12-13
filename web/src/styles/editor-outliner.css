@@ -281,7 +281,7 @@
 }
 
 :root[data-mobile-shell='true'] .block-body--has-rich {
-  padding-right: 46px;
+  padding-right: 0;
 }
 
 .block-actions-btn {
@@ -1834,13 +1834,65 @@
 }
 
 :root[data-mobile-shell='true'] .block-actions-btn {
+  display: none;
+  position: absolute;
+  right: 0;
+  top: 2px;
   width: 44px;
   height: 44px;
   opacity: 0;
 }
 
-:root[data-mobile-shell='true'] .block-row[data-focused='true'] .block-actions-btn {
+:root[data-mobile-shell='true'] .block-row[data-focused='true'] .block-actions-btn,
+:root[data-mobile-shell='true'] .block-actions-btn[aria-expanded='true'] {
+  display: inline-flex;
   opacity: 1;
+}
+
+:root[data-mobile-shell='true'] .block-body--has-rich .block-actions-btn,
+:root[data-mobile-shell='true'] .block-row:has(.irb) .block-actions-btn {
+  display: none;
+}
+
+:root[data-mobile-shell='true'] .block-row[data-focused='true'] .block-body:not(.block-body--has-rich) {
+  padding-right: 44px;
+}
+
+:root[data-mobile-shell='true'] .block-append-row {
+  scroll-margin-bottom: calc(
+    116px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom))
+  );
+}
+
+@media (max-width: 600px) {
+  .block-body--has-rich {
+    padding-right: 0;
+  }
+
+  .block-actions-btn {
+    display: none;
+    position: absolute;
+    right: 0;
+    top: 2px;
+    width: 44px;
+    height: 44px;
+    opacity: 0;
+  }
+
+  .block-row[data-focused='true'] .block-actions-btn,
+  .block-actions-btn[aria-expanded='true'] {
+    display: inline-flex;
+    opacity: 1;
+  }
+
+  .block-body--has-rich .block-actions-btn,
+  .block-row:has(.irb) .block-actions-btn {
+    display: none;
+  }
+
+  .block-row[data-focused='true'] .block-body:not(.block-body--has-rich) {
+    padding-right: 44px;
+  }
 }
 
 :root[data-mobile-shell='true'] .block-drop-line {
