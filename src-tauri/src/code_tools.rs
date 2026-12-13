@@ -1562,16 +1562,14 @@ pub fn repo_search_blocking(
             };
 
             if let Some((byte_start, byte_end)) = found {
-                let safe_start = byte_start.min(line.len());
-                let safe_end = byte_end.min(line.len()).max(safe_start);
-                let col_chars = line[..safe_start].chars().count();
-                let len_chars = line[safe_start..safe_end].chars().count().max(1);
+                let (text, column, length) =
+                    search_match_snippet_and_utf16_span(line, byte_start, byte_end);
                 matches.push(CodeSearchMatchDto {
                     path: rel.clone(),
                     line: idx + 1,
-                    column: col_chars + 1,
-                    length: len_chars,
-                    text: line.chars().take(240).collect(),
+                    column,
+                    length,
+                    text,
                 });
                 if matches.len() >= cap {
                     truncated = true;
@@ -1591,6 +1589,46 @@ pub fn repo_search_blocking(
         truncated,
         matches,
     })
+}
+
+/// Computes a bounded preview snippet (`<= 240` Unicode scalar values) together with 1-based
+/// UTF-16 `column` and UTF-16 `length` matching JS `String.prototype.slice(column - 1, column - 1 + length)`.
+fn search_match_snippet_and_utf16_span(
+    line: &str,
+    byte_start: usize,
+    byte_end: usize,
+) -> (String, usize, usize) {
+    const MAX_SNIPPET_CHARS: usize = 240;
+    const WINDOW_THRESHOLD_CHARS: usize = 200;
+    const WINDOW_LEAD_CHARS: usize = 80;
+
+    let safe_start = byte_start.min(line.len());
+    let safe_end = byte_end.min(line.len()).max(safe_start);
+    let match_start_char = line[..safe_start].chars().count();
+
+    let (text, col_utf16) = if match_start_char < WINDOW_THRESHOLD_CHARS {
+        let snippet: String = line.chars().take(MAX_SNIPPET_CHARS).collect();
+        let col_utf16 = line[..safe_start].encode_utf16().count();
+        (snippet, col_utf16)
+    } else {
+        let window_start_char = match_start_char.saturating_sub(WINDOW_LEAD_CHARS);
+        let win_start_byte = line
+            .char_indices()
+            .nth(window_start_char)
+            .map_or(0, |(b, _)| b);
+        let mut snippet = String::from("…");
+        snippet.extend(line[win_start_byte..].chars().take(MAX_SNIPPET_CHARS - 1));
+        let col_utf16 = 1 + line[win_start_byte..safe_start].encode_utf16().count();
+        (snippet, col_utf16)
+    };
+
+    let text_utf16_len = text.encode_utf16().count();
+    let raw_len_utf16 = line[safe_start..safe_end].encode_utf16().count().max(1);
+    let length = raw_len_utf16
+        .min(text_utf16_len.saturating_sub(col_utf16))
+        .max(1);
+
+    (text, col_utf16 + 1, length)
 }
 
 pub fn file_highlight_blocking(
@@ -2862,6 +2900,71 @@ mod tests {
 
         // Invalid regex returns a clean error.
         assert!(repo_search_blocking(dir.path(), "[unclosed", false, true, 50).is_err());
+    }
+
+    #[test]
+    fn repo_search_reports_exact_utf16_columns_for_turkish_i_emoji_and_long_lines() {
+        fn utf16_slice(s: &str, col_1based: usize, len: usize) -> String {
+            let units: Vec<u16> = s.encode_utf16().collect();
+            let start = col_1based.saturating_sub(1);
+            String::from_utf16(&units[start..start + len]).expect("valid utf-16 slice")
+        }
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        fs::write(
+            dir.path().join("turkish.txt"),
+            "Miasto: İstanbul (znak İ).\n",
+        )
+        .expect("write turkish");
+        fs::write(dir.path().join("emoji.txt"), "🚀 zażółć gęślą jaźń\n").expect("write emoji");
+        let long_line = format!("{}🚀 NeedleWord trailing context\n", "x".repeat(260));
+        fs::write(dir.path().join("long.txt"), &long_line).expect("write long");
+
+        // Turkish `İ` (U+0130) case-insensitive search: column 9, length 1 -> highlights "İ", not "s".
+        let tr = repo_search_blocking(dir.path(), "İ", false, false, 50).expect("search İ");
+        assert_eq!(tr.total_matches, 1);
+        let m_tr = &tr.matches[0];
+        assert_eq!(m_tr.path, "turkish.txt");
+        assert_eq!(m_tr.column, 9);
+        assert_eq!(m_tr.length, 1);
+        assert_eq!(utf16_slice(&m_tr.text, m_tr.column, m_tr.length), "İ");
+
+        // Non-BMP emoji before match: "🚀" is 2 UTF-16 code units + " " is 1 -> column 4, length 6.
+        let em = repo_search_blocking(dir.path(), "zażółć", false, false, 50)
+            .expect("search after emoji");
+        assert_eq!(em.total_matches, 1);
+        let m_em = &em.matches[0];
+        assert_eq!(m_em.path, "emoji.txt");
+        assert_eq!(m_em.column, 4);
+        assert_eq!(m_em.length, 6);
+        assert_eq!(utf16_slice(&m_em.text, m_em.column, m_em.length), "zażółć");
+
+        // Searching the non-BMP emoji itself reports length 2 (surrogate pair).
+        let rocket = repo_search_blocking(dir.path(), "🚀", true, false, 50).expect("search emoji");
+        let m_rocket = rocket
+            .matches
+            .iter()
+            .find(|m| m.path == "emoji.txt")
+            .expect("emoji.txt match");
+        assert_eq!(m_rocket.column, 1);
+        assert_eq!(m_rocket.length, 2);
+        assert_eq!(
+            utf16_slice(&m_rocket.text, m_rocket.column, m_rocket.length),
+            "🚀"
+        );
+
+        // Long line where match occurs past char 240: snippet windows around match with matching UTF-16 column/length.
+        let long_res = repo_search_blocking(dir.path(), "needleword", false, false, 50)
+            .expect("search long line");
+        assert_eq!(long_res.total_matches, 1);
+        let m_long = &long_res.matches[0];
+        assert_eq!(m_long.path, "long.txt");
+        assert!(m_long.text.starts_with('…'));
+        assert!(m_long.text.chars().count() <= 240);
+        assert_eq!(
+            utf16_slice(&m_long.text, m_long.column, m_long.length),
+            "NeedleWord"
+        );
     }
 
     #[test]

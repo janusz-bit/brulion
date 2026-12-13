@@ -1,14 +1,23 @@
-import { FilePlus2, FileText, Search, X } from 'lucide-react';
+import { Database, FilePlus2, FileText, LayoutGrid, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Kbd, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { useAppStore } from '@/store/appStore';
 import { fuzzyScore } from './fuzzy';
 
+interface SwitcherItem {
+  id: string;
+  title: string;
+  folderName: string;
+  updatedAt: string;
+  kind: 'page' | 'base' | 'canvas';
+}
+
 export function QuickSwitcher() {
   const { t } = useI18n();
   const open = useAppStore((s) => s.switcherOpen);
   const setOpen = useAppStore((s) => s.setSwitcherOpen);
+  const client = useAppStore((s) => s.client);
   const tree = useAppStore((s) => s.tree);
   const openPage = useAppStore((s) => s.openPage);
   const createPage = useAppStore((s) => s.createPage);
@@ -17,6 +26,7 @@ export function QuickSwitcher() {
 
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [extraItems, setExtraItems] = useState<SwitcherItem[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -24,28 +34,92 @@ export function QuickSwitcher() {
     setQuery('');
     setSelectedIndex(0);
     const rafId = requestAnimationFrame(() => inputRef.current?.focus());
-    return () => cancelAnimationFrame(rafId);
-  }, [open]);
+    let cancelled = false;
+    if (client) {
+      void Promise.all([
+        client.call('bases.list', {}).catch(() => ({ bases: [] })),
+        client.call('canvas.list', {}).catch(() => ({ canvases: [] })),
+      ]).then(([basesRes, canvasRes]) => {
+        if (cancelled) return;
+        const next: SwitcherItem[] = [];
+        for (const base of basesRes?.bases ?? []) {
+          if (!base?.path) continue;
+          next.push({
+            id: base.path,
+            title: base.name || base.path.replace(/\.base$/i, ''),
+            folderName: base.path,
+            updatedAt: '.base',
+            kind: 'base',
+          });
+        }
+        for (const canvas of canvasRes?.canvases ?? []) {
+          if (!canvas?.id) continue;
+          const canvasLabelPath = canvas.id.toLowerCase().endsWith('.canvas')
+            ? canvas.id
+            : `${canvas.title || canvas.id}.canvas`;
+          next.push({
+            id: canvas.id,
+            title: canvas.title || canvas.id.replace(/\.canvas$/i, ''),
+            folderName: canvasLabelPath,
+            updatedAt: '.canvas',
+            kind: 'canvas',
+          });
+        }
+        setExtraItems(next);
+      });
+    } else {
+      setExtraItems([]);
+    }
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+    };
+  }, [open, client]);
 
-  const pages = useMemo(() => {
-    const all = tree?.folders.flatMap((folder) => folder.pages) ?? [];
+  const pages = useMemo<SwitcherItem[]>(() => {
+    const pageItems: SwitcherItem[] = (tree?.folders.flatMap((folder) => folder.pages) ?? []).map(
+      (page) => ({
+        id: page.id,
+        title: page.title,
+        folderName: page.folderName,
+        updatedAt: page.updatedAt,
+        kind: 'page',
+      }),
+    );
+    const seen = new Set(pageItems.map((item) => item.id.toLowerCase()));
+    const all: SwitcherItem[] = [...pageItems];
+    for (const item of extraItems) {
+      if (!seen.has(item.id.toLowerCase())) {
+        seen.add(item.id.toLowerCase());
+        all.push(item);
+      }
+    }
     const trimmed = query.trim();
     if (!trimmed) return all;
     return all
       .map((page) => ({
         page,
-        score: Math.max(fuzzyScore(trimmed, page.title), fuzzyScore(trimmed, page.folderName)),
+        score: Math.max(
+          fuzzyScore(trimmed, page.title),
+          fuzzyScore(trimmed, page.folderName),
+          fuzzyScore(trimmed, page.id),
+        ),
       }))
       .filter((entry) => entry.score > 0)
       .sort((a, b) => b.score - a.score)
       .map((entry) => entry.page);
-  }, [tree, query]);
+  }, [tree, extraItems, query]);
 
   const trimmedQuery = query.trim();
-  const hasExactMatch = useMemo(
-    () => pages.some((p) => p.title.toLowerCase() === trimmedQuery.toLowerCase()),
-    [pages, trimmedQuery],
-  );
+  const hasExactMatch = useMemo(() => {
+    const q = trimmedQuery.toLowerCase();
+    return pages.some(
+      (p) =>
+        p.title.toLowerCase() === q ||
+        p.id.toLowerCase() === q ||
+        p.folderName.toLowerCase() === q,
+    );
+  }, [pages, trimmedQuery]);
   const canCreate = trimmedQuery.length > 0 && !hasExactMatch;
 
   useEffect(() => {
@@ -53,16 +127,27 @@ export function QuickSwitcher() {
   }, [query]);
 
   const handleOpenChosen = async (
-    pageId: string,
+    item: SwitcherItem,
     opts?: { newTab?: boolean; split?: boolean },
   ) => {
     setOpen(false);
+    if (item.kind === 'canvas') {
+      await navigate(
+        { destination: 'canvas', canvasId: item.id },
+        opts?.newTab ? { openTab: true, newTab: true } : undefined,
+      );
+      return;
+    }
+    if (item.kind === 'base') {
+      await openPage(item.id);
+      return;
+    }
     if (opts?.split) {
-      await openInSplitPane(pageId);
+      await openInSplitPane(item.id);
     } else if (opts?.newTab) {
-      await navigate({ destination: 'page', pageId }, { openTab: true, newTab: true });
+      await navigate({ destination: 'page', pageId: item.id }, { openTab: true, newTab: true });
     } else {
-      await openPage(pageId);
+      await openPage(item.id);
     }
   };
 
@@ -120,7 +205,7 @@ export function QuickSwitcher() {
               }
               const chosen = pages[selectedIndex];
               if (chosen) {
-                void handleOpenChosen(chosen.id, {
+                void handleOpenChosen(chosen, {
                   split: (e.ctrlKey || e.metaKey) && e.altKey,
                   newTab: (e.ctrlKey || e.metaKey) && !e.altKey,
                 });
@@ -169,14 +254,20 @@ export function QuickSwitcher() {
                       className={`palette-row ${active ? 'palette-row--active' : ''}`.trim()}
                       onMouseEnter={() => setSelectedIndex(index)}
                       onClick={(e) =>
-                        void handleOpenChosen(page.id, {
+                        void handleOpenChosen(page, {
                           split: (e.ctrlKey || e.metaKey) && e.altKey,
                           newTab: (e.ctrlKey || e.metaKey) && !e.altKey,
                         })
                       }
                     >
                       <span className="palette-row__main">
-                        <FileText size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                        {page.kind === 'base' ? (
+                          <Database size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
+                        ) : page.kind === 'canvas' ? (
+                          <LayoutGrid size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
+                        ) : (
+                          <FileText size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                        )}
                         <span className="palette-row__text">
                           <span className="palette-row__title">{page.title}</span>
                           <span className="palette-row__desc">{page.folderName}</span>

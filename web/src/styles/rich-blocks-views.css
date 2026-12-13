@@ -2146,3 +2146,569 @@
 :root[data-mobile-shell='true'] .ap-row__folder {
   grid-column: 2;
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   Wave 2 — Visual & Obsidian/Logseq Parity Upgrades
+   (Canvas, Bases, Transclusions, Rich Inline Cards, Graph, Calendar)
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* 1. CanvasView — Elevated Cards, Smooth Colored Beziers, Pill Labels & File Previews */
+
+.canvas-toolbar {
+  padding: 6px 10px;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.canvas-toolbar__group {
+  gap: 6px;
+}
+
+.canvas-board {
+  min-height: 520px;
+}
+
+.canvas-edges-svg {
+  z-index: 2;
+}
+
+.canvas-edge-group {
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.canvas-edge-hit {
+  pointer-events: stroke;
+}
+
+.canvas-edge-line {
+  transition: stroke-width var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.canvas-edge-arrow {
+  pointer-events: none;
+}
+
+.canvas-edge-labels-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+}
+
+.canvas-edge-label-pill {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  max-width: 220px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--brulion-bg-pane) 94%, transparent);
+  border: 1px solid var(--canvas-edge-color, var(--brulion-border-control));
+  color: var(--brulion-fg);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: var(--brulion-shadow-float);
+  cursor: pointer;
+  transition:
+    transform var(--brulion-duration-fast) var(--brulion-ease-enter),
+    border-color var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.canvas-edge-label-pill:hover,
+.canvas-edge-label-pill--hovered,
+.canvas-edge-label-pill--selected {
+  z-index: 8;
+  transform: translate(-50%, -50%) scale(1.03);
+  border-color: var(--brulion-accent);
+}
+
+.canvas-node {
+  z-index: 3;
+  border: 1.5px solid var(--brulion-border-strong);
+  box-shadow: 0 4px 16px var(--brulion-shadow);
+  transition:
+    border-color var(--brulion-duration-fast) var(--brulion-ease-enter),
+    box-shadow var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.canvas-node[data-has-color='true'] {
+  background: color-mix(in srgb, var(--canvas-color) 10%, var(--brulion-bg-elevated));
+  border: 1.5px solid color-mix(in srgb, var(--canvas-color) 65%, transparent);
+}
+
+.canvas-node[data-has-color='true'] .canvas-node__bar {
+  background: var(--canvas-color);
+  height: 3px;
+}
+
+.canvas-node--selected {
+  z-index: 5;
+  border-color: var(--brulion-focus-ring);
+  box-shadow:
+    0 0 0 2px var(--brulion-focus-ring),
+    var(--brulion-shadow-float);
+}
+
+.canvas-node--group {
+  z-index: 1;
+  overflow: visible;
+  border-style: solid;
+  border-width: 1.5px;
+  border-color: color-mix(
+    in srgb,
+    var(--canvas-color, var(--brulion-border-control)) 60%,
+    transparent
+  );
+  background: color-mix(
+    in srgb,
+    var(--canvas-color, var(--brulion-border-control)) 9%,
+    var(--brulion-bg-sunken)
+  );
+  box-shadow: none;
+  opacity: 1;
+}
+
+.canvas-node--group.canvas-node--selected {
+  z-index: 1;
+  border-color: var(--brulion-focus-ring);
+}
+
+.canvas-group-pill {
+  position: absolute;
+  top: -13px;
+  left: 12px;
+  display: inline-flex;
+  align-items: center;
+  max-width: calc(100% - 24px);
+  padding: 3px 10px;
+  border-radius: 6px;
+  background: var(--canvas-color, var(--brulion-border-control));
+  color: var(--brulion-fg-inverse);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 2px 8px var(--brulion-shadow);
+}
+
+.canvas-group-pill__input {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  width: 180px;
+  outline: none;
+}
+
+.canvas-node--file .canvas-node__body {
+  padding: 10px 12px;
+  gap: 6px;
+  overflow: hidden;
+}
+
+.canvas-file-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.canvas-file-preview__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 0 0 6px;
+  border: 0;
+  border-bottom: 1px solid var(--brulion-border);
+  background: transparent;
+  color: var(--brulion-fg);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-body);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.canvas-file-preview__head:hover .canvas-file-preview__title {
+  color: var(--brulion-link);
+}
+
+.canvas-file-preview__icon {
+  color: var(--canvas-color, var(--brulion-link));
+  flex-shrink: 0;
+}
+
+.canvas-file-preview__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canvas-file-preview__open {
+  color: var(--brulion-fg-muted);
+  font-size: var(--brulion-text-label);
+  flex-shrink: 0;
+}
+
+.canvas-file-preview__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.canvas-file-preview__prop {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: var(--brulion-radius-xs);
+  background: var(--brulion-bg-sunken);
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-meta);
+}
+
+.canvas-file-preview__prop-k {
+  color: var(--brulion-fg-faint);
+}
+
+.canvas-file-preview__tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-tag-bg);
+  color: var(--brulion-tag-fg);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-meta);
+  font-weight: 500;
+}
+
+.canvas-file-preview__body {
+  font-size: var(--brulion-text-margin);
+  line-height: 1.45;
+  color: var(--brulion-fg-muted);
+  overflow: hidden;
+}
+
+.canvas-md-task--done {
+  color: var(--brulion-fg-faint);
+  text-decoration: line-through;
+}
+
+.canvas-md-task__box {
+  color: var(--brulion-accent);
+  font-style: normal;
+}
+
+.canvas-md-quote {
+  border-left: 2px solid var(--brulion-border-control);
+  padding-left: 8px;
+  color: var(--brulion-fg-muted);
+  font-style: italic;
+}
+
+/* JSON Canvas standard palette swatch dots (1..6) */
+.canvas-color-dot--accent {
+  background: var(--brulion-danger);
+}
+
+.canvas-color-dot--warning {
+  background: var(--brulion-accent);
+}
+
+.canvas-color-dot--yellow {
+  background: var(--brulion-warning-text);
+}
+
+.canvas-color-dot--success {
+  background: var(--brulion-success);
+}
+
+.canvas-color-dot--link {
+  background: var(--brulion-syntax-type);
+}
+
+.canvas-color-dot--agent {
+  background: var(--brulion-agent);
+}
+
+/* 2. BasesView — Numeric Column Alignment & Tabular Summary Footer */
+
+.base-table__col--num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.base-table__col--num .base-table__sort,
+.base-table__col--num .base-table__cell-btn {
+  text-align: right;
+  justify-content: flex-end;
+}
+
+.base-table__summary {
+  padding: 8px 12px;
+  border-top: 1px solid var(--brulion-border);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.base-table__summary-pill {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.base-table__summary-label {
+  font-size: var(--brulion-text-meta);
+  font-weight: 500;
+  color: var(--brulion-fg-faint);
+}
+
+.base-table__summary-value {
+  font-size: var(--brulion-text-label);
+  font-weight: 600;
+  color: var(--brulion-fg);
+}
+
+.bv-cal__item {
+  white-space: nowrap;
+  word-break: normal;
+  overflow-wrap: normal;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 3. Transclusions & Single-Header Inline Rich Cards */
+
+.irb--transclusion {
+  background: var(--brulion-bg-sunken);
+  border: 1px solid var(--brulion-border);
+  border-left: 3px solid var(--brulion-accent);
+  border-radius: var(--brulion-radius-sm);
+}
+
+.irb--transclusion .irb__head {
+  padding: 6px 8px 4px 12px;
+  min-height: 28px;
+}
+
+.irb__transclusion-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.irb__kind-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--brulion-accent);
+  flex-shrink: 0;
+}
+
+.irb--transclusion .irb__title {
+  color: var(--brulion-fg);
+  font-size: var(--brulion-text-body);
+  font-weight: 600;
+}
+
+.irb--transclusion .irb__title:hover {
+  color: var(--brulion-link);
+}
+
+.irb__open-btn {
+  font-size: var(--brulion-text-body);
+  line-height: 1;
+}
+
+.irb--transclusion .irb__body {
+  padding: 2px 12px 10px 12px;
+}
+
+.rich-card--embedded {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.rich-diagram-embedded-bar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 6px;
+}
+
+.rich-transclusion--embed {
+  padding: 8px 12px 10px;
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-bg-sunken);
+  border: 1px solid var(--brulion-border);
+  border-left: 3px solid var(--brulion-accent);
+}
+
+.rich-transclusion__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.rich-transclusion__title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--brulion-accent);
+}
+
+.rich-transclusion__title {
+  color: var(--brulion-fg);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-body);
+  font-weight: 600;
+}
+
+.rich-transclusion__open {
+  font-size: var(--brulion-text-body);
+}
+
+.rich-transclusion__snippet {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-family: var(--brulion-font-reading);
+  font-size: var(--brulion-text-body);
+  line-height: 1.55;
+  color: var(--brulion-fg);
+}
+
+.rich-transclusion__h {
+  margin: 4px 0 2px;
+  font-family: var(--brulion-font-ui);
+  font-weight: 700;
+  color: var(--brulion-fg);
+  line-height: 1.3;
+}
+
+.rich-transclusion__h--h1 {
+  font-size: 1.08em;
+}
+
+.rich-transclusion__h--h2 {
+  font-size: 1.02em;
+}
+
+.rich-transclusion__h--h3,
+.rich-transclusion__h--h4 {
+  font-size: 0.95em;
+  color: var(--brulion-fg-muted);
+}
+
+.rich-transclusion__p {
+  margin: 0;
+  color: var(--brulion-fg);
+}
+
+.rich-transclusion__list,
+.rich-transclusion__olist {
+  margin: 2px 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rich-transclusion__li {
+  color: var(--brulion-fg);
+}
+
+.rich-transclusion__li--task {
+  list-style: none;
+  margin-left: -16px;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.rich-transclusion__li--done {
+  color: var(--brulion-fg-muted);
+  text-decoration: line-through;
+}
+
+.rich-transclusion__check {
+  color: var(--brulion-accent);
+  display: inline-flex;
+  padding-top: 3px;
+  flex-shrink: 0;
+}
+
+.rich-transclusion__quote {
+  margin: 2px 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--brulion-border-control);
+  color: var(--brulion-fg-muted);
+}
+
+.rich-transclusion__hr {
+  border: 0;
+  border-top: 1px solid var(--brulion-border);
+  margin: 4px 0;
+}
+
+/* 4. GraphView — Crisp Label Halos */
+
+.graph-node-label {
+  paint-order: stroke;
+  stroke: var(--brulion-bg-canvas);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* 5. CalendarView — Prevent Mid-Word Breaking in Month Cells */
+
+.calendar-cell {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.calendar-pill {
+  display: block;
+  max-width: 100%;
+  padding: 2px 6px;
+  font-size: var(--brulion-text-label);
+  line-height: 1.35;
+  white-space: nowrap;
+  word-break: normal;
+  overflow-wrap: normal;
+  hyphens: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  -webkit-line-clamp: unset;
+  -webkit-box-orient: initial;
+}
+
+.calendar-pill__inner {
+  display: inline;
+  white-space: nowrap;
+}

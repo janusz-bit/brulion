@@ -772,9 +772,11 @@ export function CodeSearchPanel({
               <span className="m10a-count">{fileMatches.length}</span>
             </div>
             {fileMatches.map((m, mIdx) => {
-              const before = m.text.slice(0, m.column);
-              const hit = m.text.slice(m.column, m.column + Math.max(1, m.length));
-              const after = m.text.slice(m.column + Math.max(1, m.length));
+              const start = Math.max(0, m.column - 1);
+              const len = Math.max(1, m.length);
+              const before = m.text.slice(0, start);
+              const hit = m.text.slice(start, start + len);
+              const after = m.text.slice(start + len);
               return (
                 <button
                   key={`${m.line}-${m.column}-${mIdx}`}

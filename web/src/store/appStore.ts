@@ -522,6 +522,7 @@ export interface AppState {
   gymSummary: GymSummaryResult | null;
   gymUnit: GymUnit;
   activeCanvas: CanvasDocument | null;
+  activeBasePath: string | null;
   conflicts: ConflictEntry[];
   attachments: AttachmentItem[];
   attachmentsTotalBytes: number;
@@ -819,6 +820,7 @@ export interface AppState {
   logGymWeight: (params: GymLogWeightParams) => Promise<GymMutationResult | null>;
   loadCanvas: (canvasId?: string) => Promise<void>;
   saveCanvas: (canvas: CanvasDocument) => Promise<CanvasDocument | null>;
+  setActiveBasePath: (path: string | null) => void;
   loadConflicts: () => Promise<void>;
   resolveConflict: (
     conflictId: string,
@@ -1157,6 +1159,28 @@ function monthRangeForIsoDate(isoDate: string): { start: string; end: string } |
   };
 }
 
+function stripPageTargetFragment(raw: string): string {
+  const withoutAlias = raw.split('|')[0] ?? raw;
+  return ((withoutAlias.split('#')[0] ?? '').split('^')[0] ?? '').trim();
+}
+
+function resolveSpecialFileRoute(
+  rawPath: string,
+  attachments: AttachmentItem[],
+): NavigateTarget | null {
+  const clean = stripPageTargetFragment(rawPath);
+  if (!clean) return null;
+  if (/\.base$/i.test(clean)) {
+    const hit = findVaultAttachment(clean, attachments);
+    return { destination: 'bases', baseId: hit ? hit.path : clean };
+  }
+  if (/\.canvas$/i.test(clean)) {
+    const hit = findVaultAttachment(clean, attachments);
+    return { destination: 'canvas', canvasId: hit ? hit.path : clean };
+  }
+  return null;
+}
+
 function currentTargetFromState(state: AppState): NavigateTarget {
   return {
     destination: state.activeDestination,
@@ -1165,12 +1189,19 @@ function currentTargetFromState(state: AppState): NavigateTarget {
     tag: state.activeTag ?? undefined,
     extensionId: state.activeExtensionId ?? undefined,
     viewId: state.activeExtensionViewId ?? undefined,
+    ...(state.activeDestination === 'bases' && state.activeBasePath
+      ? { baseId: state.activeBasePath }
+      : {}),
+    ...(state.activeDestination === 'canvas' && state.activeCanvas?.id
+      ? { canvasId: state.activeCanvas.id }
+      : {}),
   };
 }
 
 let navSeq = 0;
 let calendarLoadSeq = 0;
 let derivedRefreshSeq = 0;
+let canvasLoadSeq = 0;
 
 async function flushActiveEditorBeforeQuit(): Promise<void> {
   const promises: Promise<unknown>[] = [];
@@ -1446,6 +1477,7 @@ function createVaultScopedResetState() {
     habits: [] as HabitEntry[],
     gymSummary: null as GymSummaryResult | null,
     activeCanvas: null as CanvasDocument | null,
+    activeBasePath: null as string | null,
     conflicts: [] as ConflictEntry[],
     attachments: [] as AttachmentItem[],
     attachmentsTotalBytes: 0,
@@ -1921,6 +1953,7 @@ const INITIAL_DATA_STATE = {
   gymSummary: null as GymSummaryResult | null,
   gymUnit: 'kg' as GymUnit,
   activeCanvas: null as CanvasDocument | null,
+  activeBasePath: null as string | null,
   conflicts: [] as ConflictEntry[],
   attachments: [] as AttachmentItem[],
   attachmentsTotalBytes: 0,
@@ -2723,9 +2756,22 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = state;
     if (!client) return;
 
+    // Central file-type routing: `.base` and `.canvas` files open in BasesView / CanvasView,
+    // never as raw YAML/JSON inside PageView.
+    let target = rawTarget;
+    if (target.destination === 'page' && target.pageId) {
+      const special = resolveSpecialFileRoute(target.pageId, state.attachments);
+      if (special) {
+        target = {
+          ...special,
+          ...(target.originTitle ? { originTitle: target.originTitle } : {}),
+          ...(target.originTarget ? { originTarget: target.originTarget } : {}),
+        };
+      }
+    }
+
     // Central P0-1 gate: never allow history, stale tabs, or command navigation to enter a
     // destination owned by a disabled built-in or user extension.
-    let target = rawTarget;
     if (
       (target.destination === 'extension' &&
         target.extensionId &&
@@ -2743,7 +2789,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       prev.pageId === target.pageId &&
       prev.threadId === target.threadId &&
       prev.extensionId === target.extensionId &&
-      prev.viewId === target.viewId;
+      prev.viewId === target.viewId &&
+      prev.baseId === target.baseId &&
+      prev.canvasId === target.canvasId;
 
     const nextBack =
       recordHistory && !sameSpot ? [...state.historyBack.slice(-19), prev] : state.historyBack;
@@ -2773,6 +2821,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       activePageId: target.pageId ?? null,
       activeExtensionId: target.extensionId ?? null,
       activeExtensionViewId: target.viewId ?? null,
+      activeBasePath:
+        target.destination === 'bases' && target.baseId
+          ? target.baseId
+          : state.activeBasePath,
       activeThreadId: nextActiveThreadId,
       activeProjectFilter: nextProjectFilter,
       activeTag: target.tag ?? state.activeTag,
@@ -2915,7 +2967,14 @@ export const useAppStore = create<AppState>((set, get) => ({
         .call('graph.data', {})
         .then((graphRes) => set({ graph: graphRes }))
         .catch(() => {});
+    } else if (target.destination === 'bases') {
+      if (target.baseId) {
+        tabTitle = target.baseId.split('/').pop() || target.baseId;
+      }
     } else if (target.destination === 'canvas') {
+      if (target.canvasId) {
+        tabTitle = target.canvasId.split('/').pop() || target.canvasId;
+      }
       void get().loadCanvas(target.canvasId ?? 'canvas-main');
     } else if (target.destination === 'attachments') {
       void get().loadAttachments();
@@ -2995,6 +3054,18 @@ export const useAppStore = create<AppState>((set, get) => ({
             title: options.title,
           }
         : null;
+    const special = resolveSpecialFileRoute(pageId, get().attachments);
+    if (special) {
+      await get().navigate(
+        {
+          ...special,
+          originTitle: options?.title,
+          originTarget: options?.target,
+        },
+        { arrivedFromPage },
+      );
+      return;
+    }
     await get().navigate(
       {
         destination: 'page',
@@ -3093,8 +3164,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
 
+    if (/\.base$/i.test(pagePart)) {
+      const hit = await resolveOrRefreshAttachment(pagePart);
+      const baseId = hit ? hit.path : pagePart;
+      await get().navigate({ destination: 'bases', baseId });
+      return;
+    }
+
     if (/\.canvas$/i.test(pagePart)) {
-      const hit = findVaultAttachment(pagePart, get().attachments);
+      const hit = await resolveOrRefreshAttachment(pagePart);
       const canvasId = hit ? hit.path : pagePart;
       await get().navigate({ destination: 'canvas', canvasId });
       return;
@@ -5432,8 +5510,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   loadCanvas: async (canvasId = 'canvas-main') => {
     const { client } = get();
     if (!client) return;
+    const mySeq = ++canvasLoadSeq;
     const doc = await client.call('canvas.read', { canvasId });
-    set({ activeCanvas: doc });
+    if (mySeq === canvasLoadSeq) {
+      set({ activeCanvas: doc });
+    }
   },
 
   saveCanvas: async (canvas) => {
@@ -5443,6 +5524,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ activeCanvas: saved });
     return saved;
   },
+
+  setActiveBasePath: (path) => set({ activeBasePath: path }),
 
   loadConflicts: async () => {
     const { client } = get();

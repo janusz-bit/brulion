@@ -4019,4 +4019,70 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn ipc_open_passes_through_base_and_canvas_files_to_frontend() {
+        use tauri::Listener;
+
+        let mut stage = Stage::new(Box::new(|_| None));
+        let vault_dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            vault_dir.path().join("Projekty.base"),
+            "views:\n  - type: table\n    name: Projekty\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(vault_dir.path().join("canvases")).unwrap();
+        std::fs::write(
+            vault_dir.path().join("canvases").join("Mapa.canvas"),
+            r#"{"nodes":[],"edges":[]}"#,
+        )
+        .unwrap();
+
+        {
+            let state = stage.handle.state::<Mutex<AppBackend>>();
+            let mut backend = state.lock().unwrap();
+            backend
+                .dispatch(
+                    "vault.open",
+                    serde_json::json!({ "path": vault_dir.path().to_string_lossy() }),
+                )
+                .expect("open temp vault");
+        }
+
+        let actions: Arc<Mutex<Vec<serde_json::Value>>> = Arc::new(Mutex::new(Vec::new()));
+        let captured = Arc::clone(&actions);
+        stage._app.listen_any(IPC_ACTION_EVENT, move |event| {
+            let payload: serde_json::Value = serde_json::from_str(event.payload()).unwrap();
+            captured.lock().unwrap().push(payload);
+        });
+
+        // Open `.base` directly by filename.
+        let open_base = stage.call("open", serde_json::json!({ "ref": "Projekty.base" }));
+        assert!(
+            open_base.ok,
+            "open Projekty.base failed: {}",
+            open_base.message
+        );
+        assert_eq!(open_base.result["path"], "Projekty.base");
+        assert_eq!(open_base.result["route"]["path"], "Projekty.base");
+
+        // Open `.canvas` located inside `canvases/` by basename.
+        let open_canvas = stage.call("open", serde_json::json!({ "ref": "Mapa.canvas" }));
+        assert!(
+            open_canvas.ok,
+            "open Mapa.canvas failed: {}",
+            open_canvas.message
+        );
+        assert_eq!(open_canvas.result["path"], "canvases/Mapa.canvas");
+        assert_eq!(open_canvas.result["route"]["path"], "canvases/Mapa.canvas");
+
+        let emitted = actions.lock().unwrap();
+        assert_eq!(emitted.len(), 2);
+        assert_eq!(emitted[0]["action"], "open");
+        assert_eq!(emitted[0]["path"], "Projekty.base");
+        assert_eq!(emitted[0]["target"]["pageId"], "Projekty.base");
+        assert_eq!(emitted[1]["action"], "open");
+        assert_eq!(emitted[1]["path"], "canvases/Mapa.canvas");
+        assert_eq!(emitted[1]["target"]["pageId"], "canvases/Mapa.canvas");
+    }
 }

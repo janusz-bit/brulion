@@ -2061,3 +2061,75 @@
   margin-left: -22px;
   font-variant-numeric: tabular-nums;
 }
+
+/* ------------------------------------------------------------------------------------------ */
+/* Footnote definitions in Document / Outline & Reading modes                                  */
+/* ------------------------------------------------------------------------------------------ */
+
+.block-row:has(.b-footnote-def) {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--brulion-border);
+}
+
+.block-row:has(.b-footnote-def) + .block-row:has(.b-footnote-def) {
+  margin-top: 2px;
+  padding-top: 2px;
+  border-top: 0;
+}
+
+.b-footnote-def {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  font-size: var(--brulion-text-margin);
+  line-height: 1.55;
+  color: var(--brulion-fg-muted);
+}
+
+.b-footnote-def--reading {
+  width: auto;
+}
+
+.b-footnote-def__badge {
+  flex-shrink: 0;
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-meta);
+  font-weight: 600;
+  color: var(--brulion-accent-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.b-footnote-def__body {
+  flex: 1;
+  min-width: 0;
+  color: var(--brulion-fg-muted);
+}
+
+.b-footnote-def__back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-left: 4px;
+  padding: 1px 6px;
+  border: 0;
+  border-radius: var(--brulion-radius-xs);
+  background: transparent;
+  color: var(--brulion-link);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
+  line-height: 1.2;
+  cursor: pointer;
+  transition:
+    background var(--brulion-duration-fast) var(--brulion-ease-enter),
+    color var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.b-footnote-def__back:hover,
+.b-footnote-def__back:focus-visible {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-link-hover);
+  outline: none;
+}

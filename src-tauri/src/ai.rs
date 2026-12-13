@@ -3406,4 +3406,110 @@ mod tests {
         let local_over = apply_model_override(&local_cfg, Some("qwen3-8b"));
         assert_eq!(effective_model_for(&local_over), "qwen3-8b");
     }
+
+    #[test]
+    fn ai_stream_send_args_deserializes_model_override_and_ollama_tools_roundtrip() {
+        // Verify camelCase `modelOverride` + `enableTools` deserialization.
+        let args: AiStreamSendArgs = serde_json::from_value(json!({
+            "streamId": "stream-ollama-1",
+            "messages": [{ "role": "user", "text": "Znajdź notatki o projekcie" }],
+            "modelOverride": "lfm3:1.7b-bf16",
+            "enableTools": true
+        }))
+        .expect("deserialize AiStreamSendArgs with modelOverride");
+        assert_eq!(args.stream_id, "stream-ollama-1");
+        assert_eq!(args.model_override.as_deref(), Some("lfm3:1.7b-bf16"));
+        assert!(args.enable_tools);
+        assert_eq!(args.messages.len(), 1);
+
+        // Verify `alias = "model"` works when only `model` is sent.
+        let alias_args: AiStreamSendArgs = serde_json::from_value(json!({
+            "streamId": "stream-ollama-2",
+            "messages": [{ "role": "user", "text": "Hej" }],
+            "model": "lfm3:1.7b-bf16",
+            "enableTools": true
+        }))
+        .expect("deserialize AiStreamSendArgs with model alias");
+        assert_eq!(alias_args.model_override.as_deref(), Some("lfm3:1.7b-bf16"));
+
+        // Verify Ollama OpenAI-compatible streaming request attaches all vault tools.
+        let base_cfg = PersistedAiConfig {
+            provider: AiProviderKind::Openai,
+            base_url: "http://127.0.0.1:11434/v1".to_owned(),
+            model: "default-model".to_owned(),
+            api_key: String::new(),
+            system_prompt: String::new(),
+            ..PersistedAiConfig::default()
+        };
+        let effective_cfg = apply_model_override(&base_cfg, args.model_override.as_deref());
+        let settings = build_ai_settings(&effective_cfg).expect("ollama settings");
+        let base_send = AiSendArgs {
+            messages: args.messages.clone(),
+            active_page_id: args.active_page_id.clone(),
+            mode: args.mode.clone(),
+            model_override: args.model_override.clone(),
+        };
+        let mut req = build_chat_request(&effective_cfg, &base_send, None).expect("chat request");
+        req.thoughts = true;
+        if args.enable_tools {
+            req.tools = vault_tools();
+        }
+        let call = brulion_ai::http_request(&settings, &req, true).expect("streaming http_request");
+        assert_eq!(call.url, "http://127.0.0.1:11434/v1/chat/completions");
+        let body: Value = serde_json::from_slice(&call.body).expect("json body");
+        assert_eq!(body["model"], "lfm3:1.7b-bf16");
+        assert_eq!(body["stream"], true);
+        let tools_arr = body["tools"]
+            .as_array()
+            .expect("tools attached to Ollama request");
+        assert_eq!(tools_arr.len(), vault_tools().len());
+        let tool_names: Vec<&str> = tools_arr
+            .iter()
+            .filter_map(|t| t["function"]["name"].as_str())
+            .collect();
+        assert!(tool_names.contains(&"search_notes"));
+        assert!(tool_names.contains(&"read_note"));
+        assert!(tool_names.contains(&"list_notes"));
+        assert!(tool_names.contains(&"propose_note_edit"));
+
+        // Verify Ollama SSE streaming `delta.tool_calls` (single chunk, no `index`, complete
+        // arguments) parses reliably and round-trips into the follow-up tool-result request.
+        let ollama_sse = concat!(
+            "data: {\"model\":\"lfm3:1.7b-bf16\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"call_ollama_1\",\"type\":\"function\",\"function\":{\"name\":\"search_notes\",\"arguments\":\"{\\\"query\\\":\\\"projekt\\\"}\"}}]}}]}\n\n",
+            "data: {\"model\":\"lfm3:1.7b-bf16\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+            "data: [DONE]\n\n"
+        );
+        let reply = brulion_ai::read_stream(
+            &settings,
+            &brulion_ai::Response::new(200, ollama_sse.as_bytes().to_vec()),
+        );
+        assert!(reply.ok, "{}", reply.error);
+        assert_eq!(reply.model, "lfm3:1.7b-bf16");
+        assert_eq!(reply.tool_calls.len(), 1);
+        assert_eq!(reply.tool_calls[0].id, "call_ollama_1");
+        assert_eq!(reply.tool_calls[0].name, "search_notes");
+        assert_eq!(variant_str(&reply.tool_calls[0].input, "query"), "projekt");
+
+        // Follow-up turn serializes assistant `tool_calls` + `role: "tool"` result cleanly.
+        req.messages.push(brulion_ai::Message {
+            role: "assistant".to_owned(),
+            content: reply.text.clone(),
+            raw: reply.raw.clone(),
+            ..brulion_ai::Message::default()
+        });
+        req.messages.push(brulion_ai::Message {
+            role: "user".to_owned(),
+            results: vec![brulion_ai::ToolResult {
+                id: reply.tool_calls[0].id.clone(),
+                content: r#"[{"pageId":"Plan.md","title":"Plan"}]"#.to_owned(),
+                is_error: false,
+            }],
+            ..brulion_ai::Message::default()
+        });
+        let round2 = brulion_ai::http_request(&settings, &req, true).expect("round 2 request");
+        let round2_body: Value = serde_json::from_slice(&round2.body).expect("round 2 json");
+        let msgs = round2_body["messages"].as_array().expect("messages");
+        assert_eq!(msgs.last().unwrap()["role"], "tool");
+        assert_eq!(msgs.last().unwrap()["tool_call_id"], "call_ollama_1");
+    }
 }

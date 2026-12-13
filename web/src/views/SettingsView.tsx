@@ -2596,10 +2596,6 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
           id: 'io',
           label: t('settingsSectionIo'),
           icon: <ArrowLeftRight size={navIconSize} strokeWidth={1.8} />,
-          statusPill:
-            nativeImporters.length > 0
-              ? `${nativeImporters.length}/${nativeExporters.length}`
-              : undefined,
         },
         {
           id: 'publish',
@@ -5816,7 +5812,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
 
             {effectiveSection === 'io' ? (
               <>
-                {!nativeTauri ? (
+                {!hasParity ? (
               <div className="io-web-notice" data-testid="io-web-only-notice">
                 <div className="settings-field-desc">{t('settingsIoWebOnlyNotice')}</div>
               </div>

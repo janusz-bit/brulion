@@ -712,10 +712,11 @@ export function CalendarView() {
                           : entry.hasReminder
                             ? 'calendar-pill--alarm'
                             : '';
+                      const previewTitle = markdownToPreviewText(entry.title);
                       return {
                         id: entry.id,
-                        title: entry.title,
-                        tooltip: entry.time ? `${entry.title} · ${entry.time}` : entry.title,
+                        title: previewTitle,
+                        tooltip: entry.time ? `${previewTitle} · ${entry.time}` : previewTitle,
                         className: `calendar-pill ${pillModifier}`.trim(),
                         reminderBadge: isTaskWithReminder ? entry.reminderTime ?? entry.time : undefined,
                         testId: isTaskWithReminder ? 'calendar-merged-pill' : undefined,
@@ -790,7 +791,7 @@ export function CalendarView() {
                                 {pill.reminderBadge}
                               </span>
                             ) : null}
-                            {keepDatesWhole(markdownToPreviewText(pill.title))}
+                            {keepDatesWhole(pill.title)}
                           </span>
                         </span>
                       ))}

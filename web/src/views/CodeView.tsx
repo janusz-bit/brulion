@@ -1314,6 +1314,16 @@ export function CodeChangesPanel({ ws }: { ws: CodeWorkspace }) {
                     ]}
                   />
                 </div>
+                {activeDiff.truncated ? (
+                  <div
+                    className="code-diff-truncated-banner"
+                    role="status"
+                    data-testid="code-diff-truncated-banner"
+                  >
+                    <BrulionIcon name="circle-alert" size={14} aria-hidden="true" />
+                    <span>{t('codeModeDiffTruncated')}</span>
+                  </div>
+                ) : null}
                 {activeDiff.isBinary ? (
                   <EmptyState message={t('codeModeDiffBinary')} />
                 ) : activeDiff.hunks.length === 0 ? (

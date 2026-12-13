@@ -108,6 +108,17 @@ fn mark_changed(h: &mut Hunk) {
 
 /// The first file of a unified diff; hunks whose counts do not add up are dropped.
 pub fn parse_patch(data: &[u8]) -> FilePatch {
+    parse_patch_inner(data, false)
+}
+
+/// Like [`parse_patch`], for bounded diff previews truncated at EOF: preserves the final hunk's
+/// valid lines collected before the byte cap instead of dropping the entire hunk when its header
+/// counts exceed the truncated tail.
+pub fn parse_patch_preview(data: &[u8]) -> FilePatch {
+    parse_patch_inner(data, true)
+}
+
+fn parse_patch_inner(data: &[u8], allow_truncated_tail: bool) -> FilePatch {
     let mut patch = FilePatch::default();
     let mut lines: Vec<&[u8]> = data.split(|&b| b == b'\n').collect();
     if data.is_empty() || data.ends_with(b"\n") {
@@ -173,6 +184,11 @@ pub fn parse_patch(data: &[u8]) -> FilePatch {
             i += 1;
         }
         if !fits || old_left > 0 || new_left > 0 {
+            if allow_truncated_tail && fits && i == lines.len() && !h.lines.is_empty() {
+                mark_changed(&mut h);
+                patch.hunks.push(h);
+                break;
+            }
             continue; // (counts that do not add up: a truncated or garbled hunk)
         }
         mark_changed(&mut h);

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  aiSendMessageStream,
   ANDROID_ACTIVATION_EVENT,
   ANDROID_PLUGIN_NAME,
   BrulionClient,
@@ -2438,6 +2439,7 @@ describe('appStore native bridge lifecycle', () => {
         isBinary: false,
         hunks: [],
         rawDiff: '',
+        truncated: false,
       });
       expect(await codeGitDiscard('proj_1', ['README.md'])).toEqual({ ok: false });
       expect(await codeGitCheckpoint('proj_1', { action: 'list' })).toEqual({
@@ -3474,6 +3476,109 @@ describe('appStore native bridge lifecycle', () => {
         { channel: 'alarms' },
         undefined,
       );
+    });
+  });
+
+  describe('Wave 2 Worker B: AI streaming payload & codeGitDiff truncation', () => {
+    it('sends ONLY modelOverride (never duplicate model key) to ai_send_message_stream', async () => {
+      const harness = installMockTauri((cmd, args) => {
+        if (cmd === 'ai_send_message_stream') {
+          const payload = (args as { args: Record<string, unknown> }).args;
+          expect(payload).not.toHaveProperty('model');
+          expect(payload.modelOverride).toBe('lfm3:1.7b-bf16');
+          return {
+            ok: true,
+            streamId: 'stream-1',
+            text: 'Streamed response',
+            thinking: '',
+            model: 'lfm3:1.7b-bf16',
+            inputTokens: 12,
+            outputTokens: 8,
+            workLog: 'lfm3:1.7b-bf16',
+            proposedChanges: [],
+            drawings: [],
+          };
+        }
+        throw new Error(`Unexpected command ${cmd}`);
+      });
+
+      const res = await aiSendMessageStream({
+        streamId: 'stream-1',
+        messages: [{ role: 'user', text: 'Hello' }],
+        activePageId: 'page-1',
+        mode: 'notes',
+        model: 'lfm3:1.7b-bf16',
+        enableTools: true,
+      });
+
+      expect(res.ok).toBe(true);
+      expect(res.text).toBe('Streamed response');
+      expect(harness.invoke).toHaveBeenCalledTimes(1);
+    });
+
+    it('surfaces unexpected ai_send_message_stream errors instead of silently falling back to ai_send_message', async () => {
+      const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const harness = installMockTauri((cmd) => {
+        if (cmd === 'ai_send_message_stream') {
+          throw new Error('duplicate field `model_override`');
+        }
+        if (cmd === 'ai_send_message') {
+          return { ok: true, text: 'Should not be called', model: 'fallback', inputTokens: 1, outputTokens: 1 };
+        }
+        return undefined;
+      });
+
+      const res = await aiSendMessageStream({
+        streamId: 'stream-err',
+        messages: [{ role: 'user', text: 'Test' }],
+        model: 'mimo-v2.6:latest',
+      });
+
+      expect(res.ok).toBe(false);
+      expect(res.error).toContain('duplicate field');
+      expect(errSpy).toHaveBeenCalled();
+      expect(harness.invoke).not.toHaveBeenCalledWith('ai_send_message', expect.anything(), undefined);
+      errSpy.mockRestore();
+    });
+
+    it('falls back to ai_send_message when ai_send_message_stream command is unavailable', async () => {
+      const harness = installMockTauri((cmd) => {
+        if (cmd === 'ai_send_message_stream') {
+          throw new Error('Command ai_send_message_stream not found');
+        }
+        if (cmd === 'ai_send_message') {
+          return { ok: true, text: 'Plain reply', model: 'ollama', inputTokens: 5, outputTokens: 5 };
+        }
+        return undefined;
+      });
+
+      const res = await aiSendMessageStream({
+        streamId: 'stream-fallback-test',
+        messages: [{ role: 'user', text: 'Hi' }],
+      });
+
+      expect(res.ok).toBe(true);
+      expect(res.text).toBe('Plain reply');
+      expect(harness.invoke).toHaveBeenCalledWith('ai_send_message', expect.anything(), undefined);
+    });
+
+    it('normalizes truncated flag in codeGitDiff', async () => {
+      installMockTauri((cmd) => {
+        if (cmd === 'code_git_diff') {
+          return {
+            filePath: 'big.txt',
+            staged: false,
+            isBinary: false,
+            hunks: [],
+            rawDiff: '',
+            truncated: true,
+          };
+        }
+        return undefined;
+      });
+
+      const diff = await codeGitDiff('proj-1', 'big.txt', false);
+      expect(diff.truncated).toBe(true);
     });
   });
 });

@@ -3899,6 +3899,7 @@ export interface GitDiffDto {
   isBinary: boolean;
   hunks: DiffHunkDto[];
   rawDiff: string;
+  truncated?: boolean;
 }
 
 export interface GitCommitResultDto {
@@ -4146,7 +4147,7 @@ export async function codeGitDiff(
   staged: boolean,
 ): Promise<GitDiffDto> {
   if (!isTauriRuntime()) {
-    return { filePath, staged, isBinary: false, hunks: [], rawDiff: '' };
+    return { filePath, staged, isBinary: false, hunks: [], rawDiff: '', truncated: false };
   }
   const res = await invoke<Partial<GitDiffDto>>('code_git_diff', { projectId, filePath, staged });
   return {
@@ -4155,6 +4156,7 @@ export async function codeGitDiff(
     isBinary: Boolean(res?.isBinary),
     hunks: Array.isArray(res?.hunks) ? res.hunks.map(normalizeDiffHunk) : [],
     rawDiff: typeof res?.rawDiff === 'string' ? res.rawDiff : '',
+    truncated: Boolean(res?.truncated),
   };
 }
 
@@ -7949,7 +7951,6 @@ export async function aiSendMessageStream(
           messages: args.messages,
           activePageId: args.activePageId ?? null,
           mode: args.mode ?? null,
-          model: args.model ?? null,
           modelOverride: args.model ?? null,
           enableTools: args.enableTools ?? true,
         },
@@ -7971,7 +7972,28 @@ export async function aiSendMessageStream(
         ...(typeof res.error === 'string' ? { error: res.error } : {}),
       };
     }
-  } catch {
+  } catch (err) {
+    const message = extractAiErrorMessage(err);
+    const isCommandUnavailable =
+      /command .* not found|unknown command|unhandled command|not implemented|not available/i.test(
+        message,
+      );
+    if (!isCommandUnavailable) {
+      console.error('[brulion] ai_send_message_stream failed:', err);
+      return {
+        ok: false,
+        streamId: fallbackStreamId,
+        text: '',
+        thinking: '',
+        model: '',
+        inputTokens: 0,
+        outputTokens: 0,
+        workLog: '',
+        proposedChanges: [],
+        drawings: [],
+        error: message,
+      };
+    }
     // Fall back to non-streaming ai_send_message if streaming command is not mocked/available
   }
   const plain = await sendNativeAiMessage({

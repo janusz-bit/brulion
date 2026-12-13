@@ -159,10 +159,41 @@ export function BaseBlockRenderer({
     (col: RichBaseBlock['columns'][number]): string => {
       const id = col.id.toLowerCase();
       const label = col.label.trim();
-      if (id === 'file.name' || label === 'Name') return t('basesColName');
-      if (id === 'file.folder' || label === 'Folder') return t('basesColFolder');
-      if (id === 'file.tags' || label === 'Tags') return t('basesColTags');
-      return col.label;
+      const lowerLabel = label.toLowerCase();
+      // Honor explicit custom displayName from the .base file before applying localized defaults.
+      if (id === 'file.name') {
+        if (!label || lowerLabel === 'name' || lowerLabel === 'file.name') {
+          return t('basesColName');
+        }
+        return label;
+      }
+      if (id === 'file.folder') {
+        if (!label || lowerLabel === 'folder' || lowerLabel === 'file.folder') {
+          return t('basesColFolder');
+        }
+        return label;
+      }
+      if (id === 'file.tags') {
+        if (!label || lowerLabel === 'tags' || lowerLabel === 'file.tags') {
+          return t('basesColTags');
+        }
+        return label;
+      }
+      if (
+        id === 'file.path' ||
+        id === 'file.mtime' ||
+        id === 'file.ctime' ||
+        id === 'file.size' ||
+        id === 'file.ext' ||
+        id === 'file.basename'
+      ) {
+        return label || col.id;
+      }
+      if (!label) return col.id;
+      if (label === 'Name') return t('basesColName');
+      if (label === 'Folder') return t('basesColFolder');
+      if (label === 'Tags') return t('basesColTags');
+      return label;
     },
     [t],
   );
@@ -716,7 +747,7 @@ export function BaseBlockRenderer({
                             if (!cell || cell.empty) return null;
                             return (
                               <span key={col.id} className="base-board__pill">
-                                {col.label}: {cell.text}
+                                {localizeColumnLabel(col)}: {cell.text}
                               </span>
                             );
                           })}
@@ -841,7 +872,7 @@ export function BaseBlockRenderer({
                   if (!cell || cell.empty) return null;
                   return (
                     <div key={col.id} className="base-gallery__prop">
-                      <span className="voice-meta">{col.label}</span>
+                      <span className="voice-meta">{localizeColumnLabel(col)}</span>
                       <span>{cell.text}</span>
                     </div>
                   );
@@ -1005,25 +1036,28 @@ export function BaseBlockRenderer({
             <table className="base-table">
               <thead>
                 <tr>
-                  {visibleColumns.map(({ col, origIdx }) => (
-                    <th key={col.id}>
-                      <button
-                        type="button"
-                        className="base-table__sort"
-                        onClick={() => {
-                          if (sortCol === origIdx) {
-                            setSortDesc((d) => !d);
-                          } else {
-                            setSortCol(origIdx);
-                            setSortDesc(false);
-                          }
-                        }}
-                      >
-                        <span>{localizeColumnLabel(col)}</span>
-                        {sortCol === origIdx ? <span>{sortDesc ? ' ↓' : ' ↑'}</span> : null}
-                      </button>
-                    </th>
-                  ))}
+                  {visibleColumns.map(({ col, origIdx }) => {
+                    const isNum = col.typeName === 'number';
+                    return (
+                      <th key={col.id} className={isNum ? 'base-table__col--num' : undefined}>
+                        <button
+                          type="button"
+                          className="base-table__sort"
+                          onClick={() => {
+                            if (sortCol === origIdx) {
+                              setSortDesc((d) => !d);
+                            } else {
+                              setSortCol(origIdx);
+                              setSortDesc(false);
+                            }
+                          }}
+                        >
+                          <span>{localizeColumnLabel(col)}</span>
+                          {sortCol === origIdx ? <span>{sortDesc ? ' ↓' : ' ↑'}</span> : null}
+                        </button>
+                      </th>
+                    );
+                  })}
                 </tr>
               </thead>
               <tbody>
@@ -1037,8 +1071,10 @@ export function BaseBlockRenderer({
                         editingCell?.rowIdx === rIdx && editingCell?.colIdx === origIdx;
                       const isCheckbox = col.typeName === 'checkbox';
                       const isDate = col.typeName === 'date';
+                      const isNum = col.typeName === 'number';
                       const colLabel = localizeColumnLabel(col);
                       const tdClass = [
+                        isNum ? 'base-table__col--num' : '',
                         savingKey === cellStateKey ? 'bv-cell--saving' : '',
                         cellErrorKey === cellStateKey ? 'bv-cell--error' : '',
                       ]
@@ -1136,16 +1172,27 @@ export function BaseBlockRenderer({
               {hasSummaries ? (
                 <tfoot>
                   <tr>
-                    {visibleColumns.map(({ col }) => (
-                      <td key={col.id} className="base-table__summary">
-                        {col.summaryText ? (
-                          <span>
-                            {col.summaryLabel ? `${col.summaryLabel}: ` : ''}
-                            {col.summaryText}
-                          </span>
-                        ) : null}
-                      </td>
-                    ))}
+                    {visibleColumns.map(({ col }) => {
+                      const isNum = col.typeName === 'number';
+                      return (
+                        <td
+                          key={col.id}
+                          data-testid={`base-summary-${col.id}`}
+                          className={`base-table__summary${isNum ? ' base-table__col--num' : ''}`}
+                        >
+                          {col.summaryText ? (
+                            <span className="base-table__summary-pill">
+                              {col.summaryLabel ? (
+                                <span className="base-table__summary-label">
+                                  {col.summaryLabel}:
+                                </span>
+                              ) : null}
+                              <span className="base-table__summary-value">{col.summaryText}</span>
+                            </span>
+                          ) : null}
+                        </td>
+                      );
+                    })}
                   </tr>
                 </tfoot>
               ) : null}
@@ -1178,6 +1225,8 @@ export function BasesView() {
   const createPage = useAppStore((s) => s.createPage);
   const setPageProperty = useAppStore((s) => s.setPageProperty);
   const pushToast = useAppStore((s) => s.pushToast);
+  const activeBasePath = useAppStore((s) => s.activeBasePath);
+  const setActiveBasePath = useAppStore((s) => s.setActiveBasePath);
 
   const [bases, setBases] = useState<BaseFileSummaryDto[]>([]);
   const [activePath, setActivePath] = useState<string | undefined>(undefined);
@@ -1206,7 +1255,17 @@ export function BasesView() {
       try {
         const listRes = await client.call('bases.list', {});
         setBases(listRes.bases);
-        const chosen = targetPath ?? listRes.bases[0]?.path;
+        const normalizedTarget = targetPath?.replace(/\\/g, '/').replace(/^\/+/, '');
+        const matched = normalizedTarget
+          ? listRes.bases.find((b) => {
+              const p = b.path.replace(/\\/g, '/').replace(/^\/+/, '');
+              return (
+                p.toLowerCase() === normalizedTarget.toLowerCase() ||
+                p.toLowerCase().endsWith(`/${normalizedTarget.toLowerCase()}`)
+              );
+            })?.path
+          : undefined;
+        const chosen = matched ?? normalizedTarget ?? listRes.bases[0]?.path;
         setActivePath(chosen);
         const evalRes = await client.call('bases.evaluate', {
           ...(chosen ? { path: chosen } : {}),
@@ -1223,8 +1282,8 @@ export function BasesView() {
   );
 
   useEffect(() => {
-    void loadListAndEval();
-  }, [loadListAndEval]);
+    void loadListAndEval(activeBasePath ?? undefined);
+  }, [loadListAndEval, activeBasePath]);
 
   const handleSelectView = async (idx: number) => {
     setViewIndex(idx);
@@ -1323,7 +1382,11 @@ export function BasesView() {
             className="bases-select"
             aria-label={t('basesSelectAria')}
             value={activePath ?? ''}
-            onChange={(e) => void loadListAndEval(e.target.value || undefined, 0)}
+            onChange={(e) => {
+              const next = e.target.value || undefined;
+              setActiveBasePath(next ?? null);
+              void loadListAndEval(next, 0);
+            }}
           >
             {bases.length === 0 ? <option value="">{t('basesAllNotesDefault')}</option> : null}
             {bases.map((b) => (

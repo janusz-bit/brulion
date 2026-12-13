@@ -1753,7 +1753,19 @@ export function PageView({
       document.getElementById(`fn-${id}`) ??
       document.getElementById(`ofm-fnref-${id}`) ??
       document.querySelector<HTMLElement>(`[data-footnote-id="${escapedId}"]`);
-    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+  };
+
+  const scrollBackToFootnoteRef = (id: string) => {
+    const escapedId =
+      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(id)
+        : id.replace(/["\\]/g, '\\$&');
+    const el =
+      document.querySelector<HTMLElement>(`[data-footnote-ref="${escapedId}"]`) ??
+      document.getElementById(`ofm-fnref-${id}`) ??
+      document.querySelector<HTMLElement>(`[data-footnote-id="${escapedId}"]`);
+    el?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
   };
 
   const renderReadingInline = (text: string) => (
@@ -1898,6 +1910,8 @@ export function PageView({
                 item={detected.transclusion.item}
                 index={detected.transclusion.index}
                 onOpenPage={openPageWithOrigin}
+                onOpenLink={openLinkedTitle}
+                onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
               />,
             )
           : null;
@@ -3875,17 +3889,29 @@ export function PageView({
                   <ol className="reading-footnotes__list">
                     {noteFootnotes.definitions.map((fn) => (
                       <li key={fn.id} id={`ofm-fn-${fn.id}`} className="reading-footnotes__item">
-                        <span className="reading-footnotes__body">
-                          <InlineMarkdown
-                            text={fn.text}
-                            onOpenLink={openLinkedTitle}
-                            onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
-                            onOpenImage={openImageInLightbox}
-                            resolveAssetUrl={resolveVaultAssetUrl}
-                            refLinks={noteRefLinks}
-                          findQuery={activeSearchQuery}
-                          findOptions={activeSearchOptions}
-                          />
+                        <span className="b-footnote-def b-footnote-def--reading">
+                          <span className="reading-footnotes__body b-footnote-def__body">
+                            <InlineMarkdown
+                              text={fn.text}
+                              onOpenLink={openLinkedTitle}
+                              onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
+                              onOpenImage={openImageInLightbox}
+                              resolveAssetUrl={resolveVaultAssetUrl}
+                              refLinks={noteRefLinks}
+                              findQuery={activeSearchQuery}
+                              findOptions={activeSearchOptions}
+                            />
+                          </span>
+                          <button
+                            type="button"
+                            className="b-footnote-def__back"
+                            data-testid={`reading-footnote-back-${fn.id}`}
+                            aria-label={`↩ ${fn.id}`}
+                            title={`↩ ${fn.id}`}
+                            onClick={() => scrollBackToFootnoteRef(fn.id)}
+                          >
+                            ↩
+                          </button>
                         </span>
                       </li>
                     ))}

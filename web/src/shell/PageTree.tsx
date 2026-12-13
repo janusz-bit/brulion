@@ -667,7 +667,8 @@ export function PageTree() {
                   type="button"
                   className="shell-tree__mini-btn"
                   data-testid="pagetree-collapse-all-btn"
-                  aria-label={allCollapsed ? 'Expand all' : 'Collapse all'}
+                  title={allCollapsed ? t('tagsTreeExpandAll') : t('tagsTreeCollapseAll')}
+                  aria-label={allCollapsed ? t('tagsTreeExpandAll') : t('tagsTreeCollapseAll')}
                   onClick={toggleAllFolders}
                 >
                   {allCollapsed ? <ChevronsUpDown size={12} /> : <ChevronsDownUp size={12} />}

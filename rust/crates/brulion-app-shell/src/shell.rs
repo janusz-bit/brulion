@@ -1162,7 +1162,8 @@ impl AppShell {
         }
 
         // 2. Existing page via VaultIndex link resolution (exact path, with/without `.md`,
-        //    basename, path suffix, frontmatter aliases) or exact case-insensitive note title.
+        //    basename, path suffix, frontmatter aliases), exact case-insensitive note title, or
+        //    direct vault `.base` / `.canvas` file lookup.
         let found_path = open
             .index
             .resolve_link(page_name, "")
@@ -1176,13 +1177,48 @@ impl AppShell {
                     }
                 });
                 matched
+            })
+            .or_else(|| {
+                let raw_file = page_name.split('#').next().unwrap_or(page_name).trim();
+                let norm = paths::normalize(raw_file);
+                let norm_lower = norm.to_ascii_lowercase();
+                if !(norm_lower.ends_with(".base") || norm_lower.ends_with(".canvas")) {
+                    return None;
+                }
+                let files = open.vault.files();
+                if let Some(exact) = files
+                    .iter()
+                    .find(|f| paths::normalize(&f.path).to_ascii_lowercase() == norm_lower)
+                {
+                    return Some(exact.path.clone());
+                }
+                let suffix = format!("/{norm_lower}");
+                files
+                    .iter()
+                    .find(|f| {
+                        let p_lower = paths::normalize(&f.path).to_ascii_lowercase();
+                        p_lower.ends_with(&suffix)
+                            || (!norm_lower.contains('/')
+                                && paths::basename(&f.path).to_ascii_lowercase() == norm_lower)
+                    })
+                    .map(|f| f.path.clone())
             });
         if let Some(path) = found_path {
+            let path_lower = path.to_ascii_lowercase();
             let title = open
                 .index
                 .note(&path)
                 .map(|n| n.title.clone())
-                .unwrap_or_else(|| paths::page_title(&path).to_string());
+                .unwrap_or_else(|| {
+                    let base = paths::basename(&path);
+                    if path_lower.ends_with(".base") && base.len() > 5 {
+                        base[..base.len() - 5].to_string()
+                    } else if path_lower.ends_with(".canvas") && base.len() > 7 {
+                        base[..base.len() - 7].to_string()
+                    } else {
+                        paths::page_title(&path).to_string()
+                    }
+                });
             let journal_day = journal_date_from_path(&path, &dialect);
             let (final_line, final_block) = resolve_place_for(&path, &mut open.vault);
             return Ok(ResolvedOpenRef {

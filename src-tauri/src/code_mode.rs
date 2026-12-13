@@ -34,8 +34,8 @@ use brulion_codefiles::{
 use brulion_gitcli::{
     Change, EntryKind, FilePatch, StatusEntry, branch_format, change_letter, change_name,
     change_of, change_of_raw_status, is_safe_relative_path, is_valid_branch_name, log_format,
-    looks_binary, parse_branches, parse_log, parse_patch, parse_stashes, parse_status,
-    parse_worktrees, stash_format, subject_of,
+    looks_binary, parse_branches, parse_log, parse_patch, parse_patch_preview, parse_stashes,
+    parse_status, parse_worktrees, stash_format, subject_of,
 };
 use brulion_term::{Terminal, logical_line};
 use brulion_webhook::new_token;
@@ -222,6 +222,8 @@ pub struct GitDiffDto {
     pub file_path: String,
     pub staged: bool,
     pub is_binary: bool,
+    #[serde(default)]
+    pub truncated: bool,
     pub hunks: Vec<DiffHunkDto>,
     pub raw_diff: String,
 }
@@ -552,12 +554,25 @@ struct BoundedCommandOutput {
     exit_code: i32,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
+    stdout_truncated: bool,
     truncated: bool,
     timed_out: bool,
+    killed_by_sigpipe: bool,
     duration_ms: u64,
 }
 
-fn read_bounded<R: Read>(mut reader: R, cap: usize) -> (Vec<u8>, bool) {
+#[cfg(unix)]
+fn status_is_sigpipe(status: &std::process::ExitStatus) -> bool {
+    use std::os::unix::process::ExitStatusExt;
+    status.signal() == Some(13) || status.code() == Some(141)
+}
+
+#[cfg(not(unix))]
+fn status_is_sigpipe(status: &std::process::ExitStatus) -> bool {
+    status.code() == Some(141)
+}
+
+fn read_bounded<R: Read>(mut reader: R, cap: usize, close_on_cap: bool) -> (Vec<u8>, bool) {
     let mut out = Vec::new();
     let mut truncated = false;
     let mut chunk = [0u8; 4096];
@@ -570,9 +585,15 @@ fn read_bounded<R: Read>(mut reader: R, cap: usize) -> (Vec<u8>, bool) {
                     out.extend_from_slice(&chunk[..take]);
                     if take < n {
                         truncated = true;
+                        if close_on_cap {
+                            break;
+                        }
                     }
                 } else {
                     truncated = true;
+                    if close_on_cap {
+                        break;
+                    }
                 }
             }
             Err(_) => break,
@@ -582,9 +603,18 @@ fn read_bounded<R: Read>(mut reader: R, cap: usize) -> (Vec<u8>, bool) {
 }
 
 fn run_bounded_command(
+    cmd: Command,
+    timeout: Duration,
+    output_cap: usize,
+) -> Result<BoundedCommandOutput, String> {
+    run_bounded_command_with_cap_policy(cmd, timeout, output_cap, false)
+}
+
+fn run_bounded_command_with_cap_policy(
     mut cmd: Command,
     timeout: Duration,
     output_cap: usize,
+    close_stdout_on_cap: bool,
 ) -> Result<BoundedCommandOutput, String> {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -595,13 +625,19 @@ fn run_bounded_command(
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
 
-    let out_thread = stdout_pipe.map(|pipe| thread::spawn(move || read_bounded(pipe, output_cap)));
-    let err_thread = stderr_pipe.map(|pipe| thread::spawn(move || read_bounded(pipe, output_cap)));
+    let out_thread = stdout_pipe
+        .map(|pipe| thread::spawn(move || read_bounded(pipe, output_cap, close_stdout_on_cap)));
+    let err_thread =
+        stderr_pipe.map(|pipe| thread::spawn(move || read_bounded(pipe, output_cap, false)));
 
     let mut timed_out = false;
+    let mut killed_by_sigpipe = false;
     let exit_code = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break status.code().unwrap_or(-1),
+            Ok(Some(status)) => {
+                killed_by_sigpipe = status_is_sigpipe(&status);
+                break status.code().unwrap_or(-1);
+            }
             Ok(None) => {
                 if started.elapsed() >= timeout {
                     timed_out = true;
@@ -631,8 +667,10 @@ fn run_bounded_command(
         exit_code,
         stdout,
         stderr,
+        stdout_truncated: out_trunc,
         truncated: out_trunc || err_trunc || timed_out,
         timed_out,
+        killed_by_sigpipe,
         duration_ms,
     })
 }
@@ -643,6 +681,16 @@ fn run_git_raw(
     read_only: bool,
     output_cap: usize,
 ) -> Result<BoundedCommandOutput, String> {
+    run_git_raw_with_cap_policy(root, args, read_only, output_cap, false)
+}
+
+fn run_git_raw_with_cap_policy(
+    root: &Path,
+    args: &[&str],
+    read_only: bool,
+    output_cap: usize,
+    close_stdout_on_cap: bool,
+) -> Result<BoundedCommandOutput, String> {
     let mut cmd = Command::new("git");
     cmd.args(args)
         .current_dir(root)
@@ -651,8 +699,21 @@ fn run_git_raw(
     if read_only {
         cmd.env("GIT_OPTIONAL_LOCKS", "0");
     }
-    run_bounded_command(cmd, GIT_COMMAND_TIMEOUT, output_cap)
+    run_bounded_command_with_cap_policy(cmd, GIT_COMMAND_TIMEOUT, output_cap, close_stdout_on_cap)
         .map_err(|e| format!("git failed: {e}"))
+}
+
+fn is_broken_pipe_after_truncation(out: &BoundedCommandOutput) -> bool {
+    if !out.stdout_truncated || out.stdout.is_empty() {
+        return false;
+    }
+    if out.killed_by_sigpipe || out.exit_code == 141 || out.timed_out {
+        return true;
+    }
+    let stderr_lower = String::from_utf8_lossy(&out.stderr).to_ascii_lowercase();
+    stderr_lower.contains("broken pipe")
+        || stderr_lower.contains("epipe")
+        || stderr_lower.contains("write failure on standard output")
 }
 
 fn git_error_message(args: &[&str], output: &BoundedCommandOutput) -> String {
@@ -915,7 +976,62 @@ fn read_bounded_file(path: &Path, max_bytes: usize) -> Result<(Vec<u8>, bool), S
     Ok((buf, truncated))
 }
 
-fn synthesize_untracked_diff(file_path: &str, bytes: &[u8]) -> Vec<u8> {
+/// Trims an incomplete trailing UTF-8 byte sequence (at most 3 bytes) when a buffer was cut at
+/// an arbitrary byte offset.
+fn trim_incomplete_utf8_tail(bytes: &mut Vec<u8>) {
+    if bytes.is_empty() {
+        return;
+    }
+    let len = bytes.len();
+    let mut start = len - 1;
+    while start > 0 && len - start < 4 && (bytes[start] & 0xC0) == 0x80 {
+        start -= 1;
+    }
+    if let Err(err) = std::str::from_utf8(&bytes[start..])
+        && err.error_len().is_none()
+    {
+        bytes.truncate(start);
+    }
+}
+
+/// Truncates a capped unified diff cleanly on a `\n` line boundary (preserving at least one body
+/// line when the first diff line itself exceeds the byte cap).
+fn truncate_diff_at_line_boundary(bytes: &mut Vec<u8>) {
+    if let Some(last_nl) = bytes.iter().rposition(|&b| b == b'\n') {
+        let prefix = &bytes[..=last_nl];
+        let has_hunk_body = prefix
+            .windows(4)
+            .position(|w| w == b"\n@@ ")
+            .and_then(|hunk_pos| {
+                let after_marker = hunk_pos + 1;
+                prefix[after_marker..]
+                    .iter()
+                    .position(|&b| b == b'\n')
+                    .map(|header_end| after_marker + header_end + 1)
+            })
+            .is_some_and(|body_start| body_start < prefix.len());
+        if has_hunk_body {
+            bytes.truncate(last_nl + 1);
+            return;
+        }
+    }
+    trim_incomplete_utf8_tail(bytes);
+    if !bytes.ends_with(b"\n") {
+        bytes.push(b'\n');
+    }
+}
+
+/// Truncates a capped untracked text file cleanly on a `\n` line boundary (or UTF-8 char boundary
+/// if the file is a single long line with no newline).
+fn truncate_text_at_line_boundary(bytes: &mut Vec<u8>) {
+    if let Some(last_nl) = bytes.iter().rposition(|&b| b == b'\n') {
+        bytes.truncate(last_nl + 1);
+    } else {
+        trim_incomplete_utf8_tail(bytes);
+    }
+}
+
+fn synthesize_untracked_diff(file_path: &str, bytes: &[u8], truncated: bool) -> Vec<u8> {
     if bytes.is_empty() {
         return format!(
             "diff --git a/{file_path} b/{file_path}\nnew file mode 100644\n--- /dev/null\n+++ b/{file_path}\n"
@@ -937,7 +1053,7 @@ fn synthesize_untracked_diff(file_path: &str, bytes: &[u8]) -> Vec<u8> {
         out.extend_from_slice(line);
         out.push(b'\n');
     }
-    if !ends_with_lf {
+    if !ends_with_lf && !truncated {
         out.extend_from_slice(b"\\ No newline at end of file\n");
     }
     out
@@ -1036,11 +1152,13 @@ pub fn compute_git_diff(
     args.push("--");
     args.push(&clean);
 
-    let out = run_git_raw(canonical_root, &args, true, MAX_DIFF_PREVIEW_BYTES)?;
-    if out.exit_code != 0 {
+    let out =
+        run_git_raw_with_cap_policy(canonical_root, &args, true, MAX_DIFF_PREVIEW_BYTES, true)?;
+    if out.exit_code != 0 && !is_broken_pipe_after_truncation(&out) {
         return Err(git_error_message(&args, &out));
     }
 
+    let mut diff_truncated = out.stdout_truncated;
     let raw_bytes = if out.stdout.is_empty() && !staged {
         // Check if this is an untracked regular file inside the project root.
         let is_untracked = run_git_raw(
@@ -1060,17 +1178,23 @@ pub fn compute_git_diff(
         if is_untracked {
             let (_, target) = resolve_contained_file_path(canonical_root, &clean)?;
             if target.is_file() {
-                let (content_bytes, _) = read_bounded_file(&target, MAX_DIFF_PREVIEW_BYTES)?;
+                let (mut content_bytes, file_truncated) =
+                    read_bounded_file(&target, MAX_DIFF_PREVIEW_BYTES)?;
+                diff_truncated = file_truncated;
                 if looks_binary(&content_bytes) {
                     return Ok(GitDiffDto {
                         file_path: clean,
                         staged,
                         is_binary: true,
+                        truncated: file_truncated,
                         hunks: Vec::new(),
                         raw_diff: "Binary file (untracked)".to_owned(),
                     });
                 }
-                synthesize_untracked_diff(&clean, &content_bytes)
+                if file_truncated {
+                    truncate_text_at_line_boundary(&mut content_bytes);
+                }
+                synthesize_untracked_diff(&clean, &content_bytes, file_truncated)
             } else {
                 Vec::new()
             }
@@ -1078,10 +1202,18 @@ pub fn compute_git_diff(
             Vec::new()
         }
     } else {
-        out.stdout
+        let mut bytes = out.stdout;
+        if diff_truncated {
+            truncate_diff_at_line_boundary(&mut bytes);
+        }
+        bytes
     };
 
-    let patch = parse_patch(&raw_bytes);
+    let patch = if diff_truncated {
+        parse_patch_preview(&raw_bytes)
+    } else {
+        parse_patch(&raw_bytes)
+    };
     let hunks = patch_to_hunk_dtos(&patch);
     let raw_diff = String::from_utf8_lossy(&raw_bytes).into_owned();
 
@@ -1089,6 +1221,7 @@ pub fn compute_git_diff(
         file_path: clean,
         staged,
         is_binary: patch.binary,
+        truncated: diff_truncated,
         hunks,
         raw_diff,
     })
@@ -2205,6 +2338,103 @@ mod tests {
         // Removing project from registry never deletes files on disk.
         assert!(state.remove_project(&added.id).unwrap());
         assert!(root.join("README.md").exists());
+    }
+
+    #[test]
+    fn compute_git_diff_handles_large_modified_and_untracked_files_with_truncation_flag() {
+        if !git_available() {
+            return;
+        }
+        let repo_dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(repo_dir.path()).unwrap();
+
+        run_git_ok(&root, &["init"]);
+        run_git_ok(&root, &["config", "user.name", "Brulion Test"]);
+        run_git_ok(&root, &["config", "user.email", "test@brulion.local"]);
+        run_git_ok(&root, &["config", "commit.gpgsign", "false"]);
+
+        // Seed a small file and a >350 KiB tracked file with Polish UTF-8 characters.
+        fs::write(root.join("small.txt"), "hello\nworld\n").unwrap();
+        let mut original_big = String::with_capacity(380 * 1024);
+        for i in 0..6_000 {
+            original_big.push_str(&format!(
+                "linia-{i:05}: zażółć gęślą jaźń — oryginalna treść pliku\n"
+            ));
+        }
+        assert!(original_big.len() > 350 * 1024);
+        fs::write(root.join("big.txt"), &original_big).unwrap();
+        run_git_ok(&root, &["add", "--", "small.txt", "big.txt"]);
+        run_git_ok(&root, &["commit", "-m", "Seed small and large files"]);
+
+        // Small diff must not be flagged as truncated.
+        fs::write(root.join("small.txt"), "hello\nbrulion\n").unwrap();
+        let small_diff = compute_git_diff(&root, "small.txt", false).unwrap();
+        assert!(!small_diff.truncated);
+        assert!(!small_diff.is_binary);
+        assert_eq!(small_diff.hunks.len(), 1);
+
+        // Modify the >350 KiB tracked file into one huge hunk exceeding MAX_DIFF_PREVIEW_BYTES.
+        let mut modified_big = String::with_capacity(380 * 1024);
+        for i in 0..6_000 {
+            modified_big.push_str(&format!(
+                "linia-{i:05}: zmieniona zażółć gęślą jaźń — zaktualizowany wiersz\n"
+            ));
+        }
+        fs::write(root.join("big.txt"), &modified_big).unwrap();
+
+        let big_diff = compute_git_diff(&root, "big.txt", false).unwrap();
+        assert!(
+            big_diff.truncated,
+            "diff exceeding MAX_DIFF_PREVIEW_BYTES must set truncated = true"
+        );
+        assert!(!big_diff.is_binary);
+        assert!(
+            !big_diff.hunks.is_empty(),
+            "large truncated diff must still produce non-empty hunks"
+        );
+        assert!(
+            !big_diff.hunks[0].lines.is_empty(),
+            "truncated hunk must preserve valid diff lines up to the cap"
+        );
+        assert!(
+            big_diff.raw_diff.ends_with('\n'),
+            "truncated diff should end cleanly on a line boundary"
+        );
+        assert!(big_diff.raw_diff.len() <= MAX_DIFF_PREVIEW_BYTES);
+
+        // Also check staged diff on the >350 KiB file.
+        run_git_ok(&root, &["add", "--", "big.txt"]);
+        let staged_big = compute_git_diff(&root, "big.txt", true).unwrap();
+        assert!(staged_big.truncated);
+        assert!(!staged_big.hunks.is_empty());
+
+        // Untracked >350 KiB file must also succeed with non-empty hunks and truncated = true.
+        fs::write(root.join("untracked_big.txt"), &modified_big).unwrap();
+        let untracked_big = compute_git_diff(&root, "untracked_big.txt", false).unwrap();
+        assert!(
+            untracked_big.truncated,
+            "untracked file > MAX_DIFF_PREVIEW_BYTES must set truncated = true"
+        );
+        assert!(!untracked_big.is_binary);
+        assert_eq!(untracked_big.hunks.len(), 1);
+        assert!(!untracked_big.hunks[0].lines.is_empty());
+        assert!(
+            untracked_big.hunks[0]
+                .lines
+                .iter()
+                .all(|l| l.kind == "add" && !l.text.contains('\u{FFFD}'))
+        );
+
+        // Small untracked file has truncated = false.
+        fs::write(root.join("untracked_small.txt"), "one\ntwo\n").unwrap();
+        let untracked_small = compute_git_diff(&root, "untracked_small.txt", false).unwrap();
+        assert!(!untracked_small.truncated);
+        assert_eq!(untracked_small.hunks.len(), 1);
+        assert_eq!(untracked_small.hunks[0].lines.len(), 2);
+
+        // Verify JSON serialization uses camelCase `"truncated"`.
+        let serialized = serde_json::to_value(&big_diff).unwrap();
+        assert_eq!(serialized["truncated"], serde_json::json!(true));
     }
 
     #[test]

@@ -134,52 +134,113 @@ export function ExtensionsView() {
   const sandboxAvailable = Boolean(!isNative && client);
   const vmAvailable = Boolean((isNative && vmList?.available) || sandboxAvailable);
 
+  const mountedRef = useRef(true);
+  const vmReqSeqRef = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // Stable fingerprint of extension list & enable/trust flags so native `extVmList` does not
+  // enter an infinite reload loop when `ext_vm_list` emits an overlay refresh event that yields
+  // an identical `extensions` snapshot with a new array reference.
+  const extensionsSignature = useMemo(
+    () =>
+      extensions
+        .map((ext) => `${ext.id}:${ext.enabled ? 1 : 0}:${ext.trusted ? 1 : 0}`)
+        .join('|'),
+    [extensions],
+  );
+
+  const buildSandboxVmList = useCallback((): ExtVmListDto => {
+    const mapped: ExtensionRuntimeDto[] = extensions.map((ext) => {
+      const vmId = BUILTIN_VM_ID_ALIASES[ext.id] ?? ext.id;
+      const resolvedViews =
+        ext.views && ext.views.length > 0
+          ? ext.views.map((v) => ({ id: v.id, title: v.title }))
+          : [{ id: 'main', title: ext.name }];
+      return {
+        id: vmId,
+        name: ext.name,
+        description: ext.description,
+        builtin: ext.builtIn,
+        enabled: ext.enabled,
+        permissions: ['read'],
+        commands: ext.commands.map((c) => ({ id: c.id, label: c.title, title: c.title })),
+        views: resolvedViews,
+        errors: [],
+      };
+    });
+    return {
+      available: true,
+      vmVersion: 'WASM Sandbox',
+      extensions: mapped,
+      activeVaultPath: vaultPath,
+    };
+  }, [extensions, vaultPath]);
+
   const refreshVmList = useCallback(async () => {
     if (!isTauriRuntime()) {
-      const mapped: ExtensionRuntimeDto[] = extensions.map((ext) => {
-        const vmId = BUILTIN_VM_ID_ALIASES[ext.id] ?? ext.id;
-        const resolvedViews =
-          ext.views && ext.views.length > 0
-            ? ext.views.map((v) => ({ id: v.id, title: v.title }))
-            : [{ id: 'main', title: ext.name }];
-        return {
-          id: vmId,
-          name: ext.name,
-          description: ext.description,
-          builtin: ext.builtIn,
-          enabled: ext.enabled,
-          permissions: ['read'],
-          commands: ext.commands.map((c) => ({ id: c.id, label: c.title, title: c.title })),
-          views: resolvedViews,
-          errors: [],
-        };
-      });
-      setVmList({
-        available: true,
-        vmVersion: 'WASM Sandbox',
-        extensions: mapped,
-        activeVaultPath: vaultPath,
-      });
+      setVmList(buildSandboxVmList());
+      setVmLoading(false);
       return;
     }
+    const reqId = ++vmReqSeqRef.current;
     setVmLoading(true);
     try {
       const res = await extVmList(language);
-      setVmList(res);
+      if (mountedRef.current && reqId === vmReqSeqRef.current) {
+        setVmList(res);
+      }
     } catch (err) {
-      pushToast({
-        id: `ext-vm-list-err-${Date.now()}`,
-        message: err instanceof Error ? err.message : String(err),
-        tone: 'danger',
-      });
+      if (mountedRef.current && reqId === vmReqSeqRef.current) {
+        pushToast({
+          id: `ext-vm-list-err-${Date.now()}`,
+          message: err instanceof Error ? err.message : String(err),
+          tone: 'danger',
+        });
+      }
     } finally {
-      setVmLoading(false);
+      if (mountedRef.current && reqId === vmReqSeqRef.current) {
+        setVmLoading(false);
+      }
     }
-  }, [extensions, language, pushToast, vaultPath]);
+  }, [buildSandboxVmList, language, pushToast]);
 
   useEffect(() => {
-    void refreshVmList();
-  }, [refreshVmList, vaultPath]);
+    if (!isTauriRuntime()) {
+      setVmList(buildSandboxVmList());
+      setVmLoading(false);
+    }
+  }, [buildSandboxVmList]);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    const reqId = ++vmReqSeqRef.current;
+    setVmLoading(true);
+    void extVmList(language)
+      .then((res) => {
+        if (mountedRef.current && reqId === vmReqSeqRef.current) {
+          setVmList(res);
+        }
+      })
+      .catch((err) => {
+        if (mountedRef.current && reqId === vmReqSeqRef.current) {
+          pushToast({
+            id: `ext-vm-list-err-${Date.now()}`,
+            message: err instanceof Error ? err.message : String(err),
+            tone: 'danger',
+          });
+        }
+      })
+      .finally(() => {
+        if (mountedRef.current && reqId === vmReqSeqRef.current) {
+          setVmLoading(false);
+        }
+      });
+  }, [extensionsSignature, language, pushToast, vaultPath]);
 
   const vmById = useMemo(() => {
     const map = new Map<string, ExtensionRuntimeDto>();
@@ -766,6 +827,7 @@ export function ExtensionsView() {
               variant="ghost"
               size="sm"
               loading={vmLoading}
+              data-testid="ext-vm-reload-btn"
               icon={<BrulionIcon name="refresh-cw" size={13} />}
               onClick={() => void refreshVmList()}
             >
@@ -1264,6 +1326,7 @@ export function ExtensionsView() {
                                 <Button
                                   variant="ghost"
                                   size="sm"
+                                  aria-expanded={isExpanded}
                                   icon={
                                     isExpanded ? (
                                       <BrulionIcon name="chevron-up" size={13} />
@@ -1333,6 +1396,8 @@ export function ExtensionsView() {
                         <button
                           type="button"
                           className="ext-live-logs__toggle"
+                          aria-expanded={logsExpanded}
+                          title={logsExpanded ? t('collapseBlock') : t('expandBlock')}
                           onClick={() => setLogsExpanded((prev) => !prev)}
                         >
                           {logsExpanded ? (

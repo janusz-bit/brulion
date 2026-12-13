@@ -504,7 +504,8 @@ export const pl = {
   settingsAiTestOk: 'Połączenie działa',
   settingsAiTestFailed: 'Błąd połączenia',
   settingsAiSavedToast: 'Zapisano konfigurację AI ({provider})',
-  settingsAiWebOnlyNotice: 'Bezpośrednie połączenia z Anthropic, OpenAI, OpenRouter i Ollamą działają w aplikacji desktopowej i na Androidzie. Wersja przeglądarkowa używa lokalnego trybu demonstracyjnego.',
+  settingsAiWebOnlyNotice:
+    'Bezpośrednie połączenia z dostawcami AI działają w aplikacji desktopowej, na Androidzie i w wersji Browser WASM. Lokalne modele GGUF offline oraz serwery MCP wymagają aplikacji na komputer lub Androida.',
   settingsBackupsDesc: 'Automatyczne migawki całego brulionu przed większymi zmianami',
   settingsBackupsFolder: 'Folder kopii',
   settingsBackupsKeep: 'Przechowuj do {count} kopii',
@@ -777,7 +778,7 @@ export const pl = {
 
   // Wave 7B: Real Import, Export & Static Site Publishing
   settingsIoWebOnlyNotice:
-    'Natywny import z dysku, eksport plików i publikacja strony statycznej działają w aplikacji desktopowej i na Androidzie. W wersji webowej dostępny jest podgląd formatów i plan eksportu.',
+    'Wersja Browser WASM obsługuje import plików, pobieranie eksportów i publikację statycznego HTML. Bezpośredni dostęp do folderów na dysku oraz import z chmury wymagają aplikacji na komputer lub Androida.',
   settingsIoImportCardTitle: 'Importuj notatki z dysku',
   settingsIoImportCardDesc:
     'Wybierz jeden z 19 natywnych importerów (Obsidian, Logseq, Notion, Evernote, Keep, Apple Notes, CSV, ICS i inne) i zaimportuj pliki bez nadpisywania istniejących notatek.',
@@ -808,7 +809,7 @@ export const pl = {
   settingsIoPublishCardDesc:
     'Zbuduj gotową stronę HTML ze swoich notatek. Pliki zaszyfrowane (.mdenc) oraz notatki oznaczone publish: false nigdy nie są publikowane.',
   settingsIoPublishWebOnlyNotice:
-    'Publikacja strony statycznej do folderu lokalnego jest dostępna w natywnej aplikacji Tauri (desktop i Android).',
+    'Wersja Browser WASM generuje statyczną stronę HTML do pobrania. Publikacja bezpośrednio do folderu lokalnego lub zdalnego serwera wymaga aplikacji na komputer lub Androida.',
   settingsIoPublishScopeLabel: 'Zakres publikacji',
   settingsIoPublishScopeVault: 'Cały brulion',
   settingsIoPublishScopePage: 'Aktywna strona',
@@ -1182,7 +1183,7 @@ export const pl = {
   extensionsTabConsole: 'Konsola Luau',
   extensionsVmBadge: 'VM: {version}',
   extensionsVmDesktopOnlyNotice:
-    'Wykonywanie rozszerzeń Luau na żywo i konsola działają w natywnej aplikacji Tauri (Desktop / Android). W przeglądarce dostępna jest lista rozszerzeń.',
+    'Rozszerzenia działają tutaj w piaskownicy WASM przeglądarki. Natywna maszyna Luau i dostęp do plików są dostępne w aplikacji na komputer i Androida.',
   extensionsVmReloadBtn: 'Przeładuj VM',
   extensionsVmOpenLiveViewBtn: 'Otwórz widok na żywo',
   extensionsVmViewsCount: 'Widoki: {count}',
@@ -1268,6 +1269,7 @@ export const pl = {
   codeModeCommitSuccessToast: 'Utworzono commit {sha}',
   codeModeDiscardSuccessToast: 'Odrzucono lokalne zmiany w {path}',
   codeModeDiffEmpty: 'Brak różnic do wyświetlenia dla tego pliku.',
+  codeModeDiffTruncated: 'Różnice przycięto do 256 KB — wyświetlono początkowy fragment.',
   codeModeDiffBinary: 'Plik binarny — podgląd tekstowy diff niedostępny.',
   codeModeDiffSelectFile: 'Wybierz plik z listy po lewej, aby zobaczyć różnice (diff).',
   codeModeDiffStagedBadge: 'Przygotowane (staged)',
@@ -1331,6 +1333,7 @@ export const pl = {
   acpNoActiveSessionHint:
     'Wybierz zainstalowanego agenta powyżej i kliknij „Uruchom sesję”, aby rozpocząć pracę na żywo.',
   acpApprovalCardTitle: 'Agent prosi o zgodę',
+  acpApprovalRawJson: 'Surowy JSON',
   acpApprovalApproveBtn: 'Zezwól',
   acpApprovalRejectBtn: 'Odrzuć',
   acpSessionStartedToast: 'Uruchomiono sesję ACP ({agent})',
@@ -1683,10 +1686,10 @@ export const pl = {
   settingsAboutShortcutsBtn: 'Pokaż skróty klawiszowe',
   settingsIntegrationsDesc: 'Połącz GitHub / GitLab / Codeberg, CalDAV i Syncthing',
   settingsIntegrationsWebNotice:
-    'Integracje GitHub, CalDAV i Syncthing są dostępne w natywnej aplikacji desktopowej i Android.',
+    'Konfiguracja WebDAV, GitHub/GitLab/Forgejo oraz CalDAV działa w Browser WASM (przy włączonym CORS). Lokalny Syncthing i Web Clipper wymagają aplikacji na komputer lub Androida.',
   settingsAutomationDesc: 'Harmonogramy rozmów AI i lokalne webhooki HTTP',
   settingsAutomationWebNotice:
-    'Harmonogramy AI i lokalne webhooki wymagają natywnej aplikacji desktopowej lub Android.',
+    'Reguły automatyzacji notatnika działają także w Browser WASM. Harmonogramy AI w tle i lokalne webhooki HTTP wymagają aplikacji na komputer lub Androida.',
   settingsExtensionsDesc: 'Włączaj wbudowane moduły i skrypty notatnika',
   settingsExtensionsOpenFull: 'Otwórz widok rozszerzeń',
   settingsAndroidDesc:
@@ -4706,6 +4709,9 @@ export const pl = {
   extReviewLineAdded: 'dodano',
   extReviewLineRemoved: 'usunięto',
   extReviewRun: 'Uruchom tę wersję',
+  extReviewWasmSummary: '[Osadzony plik binarny WASM: {size} ({lines} wierszy) — zweryfikowano SHA-256]',
+  extReviewWasmShowRaw: 'Pokaż surowe dane binarne',
+  extReviewWasmHideRaw: 'Ukryj surowe dane binarne',
   extReviewLoading: 'Wczytywanie kodu…',
   extReviewFailed: 'Nie udało się uruchomić rozszerzenia: {message}',
 

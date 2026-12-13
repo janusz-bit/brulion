@@ -38,8 +38,9 @@ use brulion_index::query::{
 };
 use brulion_index::run_query as run_index_query;
 use brulion_markdown::{
-    BlockKind, LinkKind, ParsedNote, TaskStatus, find_heading, find_inline_expressions,
-    parse_footnotes, parse_note, strip_inline_markup,
+    BlockKind, LinkKind, ParsedNote, TaskStatus, block_id_at_end, find_heading,
+    find_inline_expressions, heading_matches, match_property_line, parse_footnotes, parse_note,
+    standalone_block_id,
 };
 use brulion_notebook::dialect_config;
 use brulion_text::split_lines;
@@ -59,7 +60,9 @@ use crate::protocol::{
 };
 use crate::theme::compute_css_variables;
 
-const MAX_EXCERPT_CHARS: usize = 360;
+const MAX_BLOCK_EXCERPT_CHARS: usize = 360;
+const MAX_TRANSCLUSION_LINES: usize = 16;
+const MAX_TRANSCLUSION_CHARS: usize = 1_600;
 
 /// Theme, locale, and wall-clock context needed to evaluate a page's rich blocks.
 #[derive(Debug, Clone)]
@@ -1472,14 +1475,99 @@ fn evaluate_charts(
 
 // ---- Block references `((block-id))` & Page transclusions `![[Page]]` ---------------------------
 
-fn truncate_excerpt(text: &str) -> String {
-    let compact = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut chars = compact.chars();
-    let taken: String = chars.by_ref().take(MAX_EXCERPT_CHARS).collect();
+fn truncate_chars_with_ellipsis(text: &str, max_chars: usize) -> String {
+    let mut chars = text.chars();
+    let taken: String = chars.by_ref().take(max_chars).collect();
     if chars.next().is_some() {
-        format!("{taken}…")
+        format!("{}…", taken.trim_end())
     } else {
         taken
+    }
+}
+
+/// Cleans one raw Markdown source line for a transclusion snippet:
+/// - preserves leading indentation and inline Markdown (`**bold**`, `*italic*`, `` `code` ``,
+///   `[[links]]`, `#tags`, checkboxes, headings)
+/// - skips blank lines, standalone `^block-id` lines, and `id:: ...` property lines
+/// - strips trailing ` ^block-id` markers outside code blocks
+fn clean_excerpt_line(line: &str, strip_ids: bool) -> Option<String> {
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    let trimmed_end = line.trim_end();
+    let trimmed = trimmed_end.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if !strip_ids {
+        return Some(trimmed_end.to_owned());
+    }
+    if let Some(prop) = match_property_line(trimmed)
+        && prop.key.eq_ignore_ascii_case("id")
+    {
+        return None;
+    }
+    if !standalone_block_id(trimmed_end).is_empty() {
+        return None;
+    }
+    let cleaned = if let Some(at) = block_id_at_end(trimmed_end) {
+        let mut owned = trimmed_end.to_owned();
+        owned.replace_range(at.from..at.to, "");
+        owned.trim_end().to_owned()
+    } else {
+        trimmed_end.to_owned()
+    };
+    if cleaned.trim().is_empty() {
+        None
+    } else {
+        Some(cleaned)
+    }
+}
+
+fn parse_atx_heading_line(line: &str) -> Option<(usize, &str)> {
+    let trimmed = line.trim_start();
+    let hashes = trimmed.bytes().take_while(|&b| b == b'#').count();
+    if !(1..=6).contains(&hashes) {
+        return None;
+    }
+    let rest = &trimmed[hashes..];
+    if !rest.is_empty() && !rest.starts_with([' ', '\t']) {
+        return None;
+    }
+    let title = rest.trim().trim_end_matches('#').trim();
+    (!title.is_empty()).then_some((hashes, title))
+}
+
+fn push_structured_excerpt_line(
+    lines: &mut Vec<String>,
+    char_count: &mut usize,
+    cleaned: String,
+) -> bool {
+    if lines.len() >= MAX_TRANSCLUSION_LINES {
+        return false;
+    }
+    let line_chars = cleaned.chars().count();
+    let sep = usize::from(!lines.is_empty());
+    if *char_count + sep + line_chars > MAX_TRANSCLUSION_CHARS {
+        let remaining = MAX_TRANSCLUSION_CHARS.saturating_sub(*char_count + sep);
+        if (lines.is_empty() && remaining > 0) || remaining >= 24 {
+            let cut: String = cleaned.chars().take(remaining).collect();
+            let trimmed = cut.trim_end();
+            if !trimmed.is_empty() {
+                lines.push(trimmed.to_owned());
+            }
+        }
+        return false;
+    }
+    *char_count += sep + line_chars;
+    lines.push(cleaned);
+    true
+}
+
+fn finish_structured_excerpt(lines: Vec<String>, truncated: bool) -> String {
+    let joined = lines.join("\n");
+    if truncated && !joined.is_empty() {
+        format!("{}…", joined.trim_end())
+    } else {
+        joined
     }
 }
 
@@ -1487,58 +1575,134 @@ fn block_excerpt(note: &ParsedNote, block_idx: usize) -> String {
     let Some(block) = note.blocks.get(block_idx) else {
         return String::new();
     };
+    let strip_ids = block.kind != BlockKind::Code;
     let candidate = block.text.as_str().trim();
-    let raw = if candidate.is_empty() {
-        block.raw.as_str().trim()
+    let source = if candidate.is_empty() {
+        block.raw.as_str()
     } else {
         candidate
     };
-    truncate_excerpt(&strip_inline_markup(raw))
+    let mut cleaned_lines = Vec::new();
+    for raw_line in source.split('\n') {
+        if let Some(cleaned) = clean_excerpt_line(raw_line, strip_ids) {
+            cleaned_lines.push(cleaned.trim().to_owned());
+        }
+    }
+    truncate_chars_with_ellipsis(&cleaned_lines.join("\n"), MAX_BLOCK_EXCERPT_CHARS)
 }
 
 fn note_excerpt(note: &ParsedNote, heading: &str) -> String {
-    let start_line = if heading.is_empty() {
-        0
+    let (start_line, end_line_exclusive) = if heading.is_empty() {
+        (0usize, usize::MAX)
     } else if let Some(h_idx) = find_heading(&note.headings, heading) {
-        note.headings[h_idx].line
+        let target = &note.headings[h_idx];
+        let end = note.headings[h_idx + 1..]
+            .iter()
+            .find(|h| h.level <= target.level)
+            .map_or(usize::MAX, |h| h.line);
+        (target.line, end)
     } else {
-        0
+        (0usize, usize::MAX)
     };
 
-    let mut parts = Vec::new();
-    for block in &note.blocks {
+    let mut lines = Vec::new();
+    let mut char_count = 0usize;
+    let mut truncated = false;
+
+    'blocks: for block in &note.blocks {
         if block.kind == BlockKind::Frontmatter || block.line < start_line {
             continue;
         }
-        let cleaned = strip_inline_markup(block.text.as_str()).trim().to_owned();
-        if !cleaned.is_empty() {
-            parts.push(cleaned);
-            if parts.len() >= 4 {
-                break;
+        if block.line >= end_line_exclusive {
+            break;
+        }
+        let raw = block.raw.as_str();
+        let source = if raw.trim().is_empty() {
+            block.text.as_str()
+        } else {
+            raw
+        };
+        let strip_ids = block.kind != BlockKind::Code;
+        for raw_line in source.split('\n') {
+            let Some(cleaned) = clean_excerpt_line(raw_line, strip_ids) else {
+                continue;
+            };
+            if !push_structured_excerpt_line(&mut lines, &mut char_count, cleaned) {
+                truncated = true;
+                break 'blocks;
             }
         }
     }
-    truncate_excerpt(&parts.join(" · "))
+
+    finish_structured_excerpt(lines, truncated)
 }
 
-fn raw_text_excerpt(content: &str) -> String {
-    let lines = split_lines(content);
-    let body_start = frontmatter_end_line(&lines);
-    let mut parts = Vec::new();
-    for line in lines.iter().skip(body_start) {
-        let cleaned = strip_inline_markup(line.text)
-            .trim()
-            .trim_start_matches(['-', '*', '#', ' '])
-            .trim()
-            .to_owned();
-        if !cleaned.is_empty() {
-            parts.push(cleaned);
-            if parts.len() >= 4 {
-                break;
+fn raw_text_excerpt(content: &str, heading: &str) -> String {
+    let all_lines = split_lines(content);
+    let body_start = frontmatter_end_line(&all_lines);
+    let body_lines = &all_lines[body_start..];
+
+    let (slice_start, slice_end) = if heading.is_empty() {
+        (0usize, body_lines.len())
+    } else {
+        let mut fence: Option<FenceOpen> = None;
+        let mut start_and_level: Option<(usize, usize)> = None;
+        let mut end_idx = body_lines.len();
+        for (idx, line) in body_lines.iter().enumerate() {
+            if let Some(ref open) = fence {
+                if is_fence_close(line.text, open) {
+                    fence = None;
+                }
+                continue;
+            }
+            if let Some(open) = parse_fence_open(line.text) {
+                fence = Some(open);
+                continue;
+            }
+            if let Some((level, title)) = parse_atx_heading_line(line.text) {
+                if let Some((_, target_level)) = start_and_level {
+                    if level <= target_level {
+                        end_idx = idx;
+                        break;
+                    }
+                } else if heading_matches(heading, title) {
+                    start_and_level = Some((idx, level));
+                }
             }
         }
+        match start_and_level {
+            Some((start_idx, _)) => (start_idx, end_idx),
+            None => (0usize, body_lines.len()),
+        }
+    };
+
+    let mut lines = Vec::new();
+    let mut char_count = 0usize;
+    let mut truncated = false;
+    let mut fence: Option<FenceOpen> = None;
+
+    for line in &body_lines[slice_start..slice_end] {
+        let in_code = if let Some(ref open) = fence {
+            if is_fence_close(line.text, open) {
+                fence = None;
+            }
+            true
+        } else if let Some(open) = parse_fence_open(line.text) {
+            fence = Some(open);
+            true
+        } else {
+            false
+        };
+        let Some(cleaned) = clean_excerpt_line(line.text, !in_code) else {
+            continue;
+        };
+        if !push_structured_excerpt_line(&mut lines, &mut char_count, cleaned) {
+            truncated = true;
+            break;
+        }
     }
-    truncate_excerpt(&parts.join(" · "))
+
+    finish_structured_excerpt(lines, truncated)
 }
 
 fn resolve_transclusions(
@@ -1670,7 +1834,7 @@ fn resolve_transclusions(
                             Some(note) => note_excerpt(note, &link.heading),
                             None => vault
                                 .read_text(&target_path)
-                                .map(|raw| raw_text_excerpt(&raw))
+                                .map(|raw| raw_text_excerpt(&raw, &link.heading))
                                 .unwrap_or_default(),
                         };
                         out.push(RichTransclusion {

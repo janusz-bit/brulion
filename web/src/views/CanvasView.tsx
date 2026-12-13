@@ -43,6 +43,7 @@ import type {
   CanvasEdge,
   CanvasNode,
   CanvasSummaryDto,
+  PageDetail,
   UiLanguage,
 } from '@/rpc';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
@@ -59,11 +60,15 @@ const NODE_COLORS = [
   { code: 'default', label: 'default', visual: 'default' },
   { code: '1', label: 'accent', visual: 'accent' },
   { code: '2', label: 'warning', visual: 'warning' },
+  { code: '3', label: 'yellow', visual: 'yellow' },
   { code: '4', label: 'success', visual: 'success' },
   { code: '5', label: 'link', visual: 'link' },
   { code: '6', label: 'agent', visual: 'agent' },
 ] as const;
 
+export type CanvasSide = 'top' | 'right' | 'bottom' | 'left';
+
+const CUSTOM_HEX_COLOR_RE = new RegExp('^#[0-9a-f]{3,8}$', 'i');
 const MIN_ZOOM = 0.35;
 const MAX_ZOOM = 2.4;
 const GRID_STEP = 16;
@@ -79,19 +84,27 @@ function pluralSuffix(language: UiLanguage, count: number): 'One' | 'Few' | 'Man
 function nodeColorClass(color?: string): string {
   switch (color) {
     case '1':
+    case 'red':
+    case 'danger':
     case 'accent':
       return 'accent';
     case '2':
+    case 'orange':
     case 'warning':
-    case '3':
       return 'warning';
+    case '3':
+    case 'yellow':
+      return 'yellow';
     case '4':
+    case 'green':
     case 'success':
       return 'success';
     case '5':
+    case 'cyan':
     case 'link':
       return 'link';
     case '6':
+    case 'purple':
     case 'agent':
       return 'agent';
     default:
@@ -99,7 +112,84 @@ function nodeColorClass(color?: string): string {
   }
 }
 
-function edgeAnchor(node: CanvasNode, side?: string): { x: number; y: number } {
+/**
+ * Resolves a JSON Canvas color code (`1`..`6`, semantic token name, or custom `#hex`)
+ * to a theme-aware CSS color value.
+ */
+export function resolveCanvasColor(color?: string): string | null {
+  const raw = color?.trim();
+  if (!raw || raw === 'default') return null;
+  if (CUSTOM_HEX_COLOR_RE.test(raw)) return raw;
+  switch (raw.toLowerCase()) {
+    case '1':
+    case 'red':
+    case 'danger':
+      return 'var(--brulion-danger)';
+    case '2':
+    case 'orange':
+    case 'accent':
+      return 'var(--brulion-accent)';
+    case '3':
+    case 'yellow':
+    case 'warning':
+      return 'var(--brulion-warning-text)';
+    case '4':
+    case 'green':
+    case 'success':
+      return 'var(--brulion-success)';
+    case '5':
+    case 'cyan':
+    case 'link':
+      return 'var(--brulion-syntax-type)';
+    case '6':
+    case 'purple':
+    case 'agent':
+      return 'var(--brulion-agent)';
+    default:
+      return null;
+  }
+}
+
+export function resolveCanvasEdgeColor(color?: string): string {
+  return resolveCanvasColor(color) ?? 'var(--brulion-fg-muted)';
+}
+
+function isCanvasSide(side?: string): side is CanvasSide {
+  return side === 'top' || side === 'right' || side === 'bottom' || side === 'left';
+}
+
+function sideNormal(side: CanvasSide): { x: number; y: number } {
+  switch (side) {
+    case 'top':
+      return { x: 0, y: -1 };
+    case 'bottom':
+      return { x: 0, y: 1 };
+    case 'left':
+      return { x: -1, y: 0 };
+    case 'right':
+      return { x: 1, y: 0 };
+  }
+}
+
+export function pickAutoSides(
+  from: CanvasNode,
+  to: CanvasNode,
+  fromSide?: string,
+  toSide?: string,
+): { fromSide: CanvasSide; toSide: CanvasSide } {
+  const dx = to.x + to.width / 2 - (from.x + from.width / 2);
+  const dy = to.y + to.height / 2 - (from.y + from.height / 2);
+  const autoFrom: CanvasSide =
+    Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? 'right' : 'left') : dy >= 0 ? 'bottom' : 'top';
+  const autoTo: CanvasSide =
+    Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? 'left' : 'right') : dy >= 0 ? 'top' : 'bottom';
+  return {
+    fromSide: isCanvasSide(fromSide) ? fromSide : autoFrom,
+    toSide: isCanvasSide(toSide) ? toSide : autoTo,
+  };
+}
+
+function edgeAnchor(node: CanvasNode, side: CanvasSide): { x: number; y: number } {
   switch (side) {
     case 'top':
       return { x: node.x + node.width / 2, y: node.y };
@@ -109,9 +199,157 @@ function edgeAnchor(node: CanvasNode, side?: string): { x: number; y: number } {
       return { x: node.x, y: node.y + node.height / 2 };
     case 'right':
       return { x: node.x + node.width, y: node.y + node.height / 2 };
-    default:
-      return { x: node.x + node.width / 2, y: node.y + node.height / 2 };
   }
+}
+
+function buildArrowheadPoints(tipX: number, tipY: number, dirX: number, dirY: number): string {
+  const len = Math.hypot(dirX, dirY) || 1;
+  const ux = dirX / len;
+  const uy = dirY / len;
+  const arrowLen = 11;
+  const halfWidth = 4.8;
+  const notch = 8;
+  const p1x = tipX - ux * arrowLen - uy * halfWidth;
+  const p1y = tipY - uy * arrowLen + ux * halfWidth;
+  const p2x = tipX - ux * notch;
+  const p2y = tipY - uy * notch;
+  const p3x = tipX - ux * arrowLen + uy * halfWidth;
+  const p3y = tipY - uy * arrowLen - ux * halfWidth;
+  const f = (n: number) => Number(n.toFixed(2));
+  return `${f(tipX)},${f(tipY)} ${f(p1x)},${f(p1y)} ${f(p2x)},${f(p2y)} ${f(p3x)},${f(p3y)}`;
+}
+
+export interface ComputedCanvasEdge {
+  pathD: string;
+  midX: number;
+  midY: number;
+  toArrowPoints: string | null;
+  fromArrowPoints: string | null;
+  fromSide: CanvasSide;
+  toSide: CanvasSide;
+}
+
+export function computeEdgeBezier(
+  from: CanvasNode,
+  to: CanvasNode,
+  edge: Pick<CanvasEdge, 'fromSide' | 'toSide' | 'fromEnd' | 'toEnd'>,
+  offsetX = 0,
+  offsetY = 0,
+): ComputedCanvasEdge {
+  const sides = pickAutoSides(from, to, edge.fromSide, edge.toSide);
+  const rawA = edgeAnchor(from, sides.fromSide);
+  const rawB = edgeAnchor(to, sides.toSide);
+  const a = { x: rawA.x - offsetX, y: rawA.y - offsetY };
+  const b = { x: rawB.x - offsetX, y: rawB.y - offsetY };
+  const n1 = sideNormal(sides.fromSide);
+  const n2 = sideNormal(sides.toSide);
+  const dist = Math.hypot(b.x - a.x, b.y - a.y);
+  const handle = Math.min(180, Math.max(44, dist * 0.38));
+
+  const c1 = { x: a.x + n1.x * handle, y: a.y + n1.y * handle };
+  const c2 = { x: b.x + n2.x * handle, y: b.y + n2.y * handle };
+
+  const midX = 0.125 * a.x + 0.375 * c1.x + 0.375 * c2.x + 0.125 * b.x;
+  const midY = 0.125 * a.y + 0.375 * c1.y + 0.375 * c2.y + 0.125 * b.y;
+
+  const hasToArrow = edge.toEnd !== 'none';
+  const hasFromArrow = edge.fromEnd === 'arrow';
+
+  let toTx = b.x - c2.x;
+  let toTy = b.y - c2.y;
+  if (Math.hypot(toTx, toTy) < 0.01) {
+    toTx = b.x - a.x;
+    toTy = b.y - a.y;
+  }
+  const toLen = Math.hypot(toTx, toTy) || 1;
+  const toUx = toTx / toLen;
+  const toUy = toTy / toLen;
+
+  let fromTx = a.x - c1.x;
+  let fromTy = a.y - c1.y;
+  if (Math.hypot(fromTx, fromTy) < 0.01) {
+    fromTx = a.x - b.x;
+    fromTy = a.y - b.y;
+  }
+  const fromLen = Math.hypot(fromTx, fromTy) || 1;
+  const fromUx = fromTx / fromLen;
+  const fromUy = fromTy / fromLen;
+
+  const pathStart = hasFromArrow ? { x: a.x - fromUx * 6, y: a.y - fromUy * 6 } : a;
+  const pathEnd = hasToArrow ? { x: b.x - toUx * 6, y: b.y - toUy * 6 } : b;
+
+  const f = (n: number) => Number(n.toFixed(2));
+  const pathD = `M ${f(pathStart.x)} ${f(pathStart.y)} C ${f(c1.x)} ${f(c1.y)}, ${f(c2.x)} ${f(c2.y)}, ${f(pathEnd.x)} ${f(pathEnd.y)}`;
+
+  return {
+    pathD,
+    midX: f(midX),
+    midY: f(midY),
+    toArrowPoints: hasToArrow ? buildArrowheadPoints(b.x, b.y, toUx, toUy) : null,
+    fromArrowPoints: hasFromArrow ? buildArrowheadPoints(a.x, a.y, fromUx, fromUy) : null,
+    fromSide: sides.fromSide,
+    toSide: sides.toSide,
+  };
+}
+
+const SKIP_PREVIEW_PROPS = new Set([
+  'icon',
+  'ikona',
+  'cover',
+  'okladka',
+  'okładka',
+  'cssclasses',
+  'cssclass',
+  'aliases',
+  'tags',
+]);
+
+function extractFilePreviewLines(page: PageDetail): string[] {
+  const titleLower = page.title.trim().toLowerCase();
+  if (page.blocks.length > 0) {
+    const out: string[] = [];
+    for (let i = 0; i < page.blocks.length; i += 1) {
+      const blk = page.blocks[i]!;
+      const raw = blk.text.replace(/\r\n?/g, '\n').trim();
+      if (!raw) continue;
+      if (i === 0) {
+        const h1 = /^#\s+(.+?)\s*#*\s*$/.exec(raw);
+        if (h1 && h1[1]!.trim().toLowerCase() === titleLower) continue;
+      }
+      if (raw.startsWith('```')) continue;
+      const prefix = blk.isTask
+        ? blk.done
+          ? '- [x] '
+          : '- [ ] '
+        : blk.indent > 0
+          ? `${'  '.repeat(Math.min(3, blk.indent))}- `
+          : blk.kind === 'listItem'
+            ? '- '
+            : '';
+      out.push(`${prefix}${raw.split('\n')[0] ?? ''}`);
+      if (out.length >= 8) break;
+    }
+    if (out.length > 0) return out;
+  }
+
+  let body = page.content.replace(/\r\n?/g, '\n');
+  if (body.startsWith('---\n')) {
+    const close = body.indexOf('\n---', 4);
+    if (close >= 0) {
+      body = body.slice(close + 4);
+    }
+  }
+  const lines = body
+    .split('\n')
+    .map((l) => l.trimEnd())
+    .filter((l) => l.trim().length > 0 && !l.trim().startsWith('```'));
+  if (lines[0]) {
+    const h1 = /^#\s+(.+?)\s*#*\s*$/.exec(lines[0].trim());
+    if (h1 && h1[1]!.trim().toLowerCase() === titleLower) {
+      lines.shift();
+    }
+  }
+  return lines.slice(0, 8);
 }
 
 function renderCanvasCardMarkdown(
@@ -123,27 +361,57 @@ function renderCanvasCardMarkdown(
     const headingMatch = line.match(/^(#{1,4})\s+(.*)$/);
     if (headingMatch) {
       const level = headingMatch[1]!.length;
-      const fontSize = level === 1 ? '1.1em' : level === 2 ? '1.02em' : '0.96em';
+      const fontSize = level === 1 ? '1.08em' : level === 2 ? '1em' : '0.94em';
       return (
         <div
           key={`cl-${idx}`}
-          style={{ fontWeight: 700, fontSize, marginBottom: 4, lineHeight: 1.3 }}
+          className="canvas-md-heading"
+          style={{ fontWeight: 700, fontSize, marginBottom: 3, lineHeight: 1.3 }}
         >
           <InlineMarkdown text={headingMatch[2]!} onOpenLink={onOpenWikiLink} />
         </div>
       );
     }
-    const bulletMatch = line.match(/^(\s*)[-*]\s+(.*)$/);
-    if (bulletMatch) {
+    const taskMatch = line.match(/^(\s*)[-*+]\s+\[([ xX/-])\]\s+(.*)$/);
+    if (taskMatch) {
+      const indent = Math.min(3, Math.floor((taskMatch[1]?.length ?? 0) / 2));
+      const done = taskMatch[2] === 'x' || taskMatch[2] === 'X';
       return (
-        <div key={`cl-${idx}`} style={{ paddingLeft: 12, textIndent: -10, lineHeight: 1.45 }}>
+        <div
+          key={`cl-${idx}`}
+          className={`canvas-md-task${done ? ' canvas-md-task--done' : ''}`}
+          style={{ paddingLeft: 14 + indent * 10, textIndent: -14, lineHeight: 1.45 }}
+        >
+          <span className="canvas-md-task__box" aria-hidden="true">
+            {done ? '☑' : '☐'}
+          </span>{' '}
+          <InlineMarkdown text={taskMatch[3]!} onOpenLink={onOpenWikiLink} />
+        </div>
+      );
+    }
+    const bulletMatch = line.match(/^(\s*)[-*+]\s+(.*)$/);
+    if (bulletMatch) {
+      const indent = Math.min(3, Math.floor((bulletMatch[1]?.length ?? 0) / 2));
+      return (
+        <div
+          key={`cl-${idx}`}
+          style={{ paddingLeft: 12 + indent * 10, textIndent: -10, lineHeight: 1.45 }}
+        >
           {'• '}
           <InlineMarkdown text={bulletMatch[2]!} onOpenLink={onOpenWikiLink} />
         </div>
       );
     }
+    const quoteMatch = line.match(/^>\s?(.*)$/);
+    if (quoteMatch) {
+      return (
+        <div key={`cl-${idx}`} className="canvas-md-quote">
+          <InlineMarkdown text={quoteMatch[1]!} onOpenLink={onOpenWikiLink} />
+        </div>
+      );
+    }
     if (!line.trim()) {
-      return <div key={`cl-${idx}`} style={{ height: 6 }} />;
+      return <div key={`cl-${idx}`} style={{ height: 5 }} />;
     }
     return (
       <div key={`cl-${idx}`} style={{ lineHeight: 1.45 }}>
@@ -204,6 +472,9 @@ export function CanvasView() {
   } | null>(null);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [exportSelectionOnly, setExportSelectionOnly] = useState(false);
+  const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
+  const [filePreviews, setFilePreviews] = useState<Record<string, PageDetail | 'missing'>>({});
+  const fetchedFileIdsRef = useRef<Set<string>>(new Set());
 
   const boardRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<
@@ -367,6 +638,73 @@ export function CanvasView() {
     return map;
   }, [allPages]);
 
+  const resolveFileNodePageId = useCallback(
+    (node: CanvasNode): string | null => {
+      if (node.pageId) {
+        if (pageTitleMap.has(node.pageId)) return node.pageId;
+        const norm = node.pageId.trim().toLowerCase();
+        const base = norm.replace(/^.*\//, '').replace(/\.md$/i, '');
+        const matched = allPages.find(
+          (p) =>
+            p.id.toLowerCase() === norm ||
+            p.id.toLowerCase().endsWith(`/${norm}`) ||
+            p.title.trim().toLowerCase() === base,
+        );
+        return matched?.id ?? node.pageId;
+      }
+      if (node.kind !== 'file') return null;
+      const target = node.text.replace(/\.md$/i, '').trim().toLowerCase();
+      if (!target) return null;
+      const byTitle = allPages.find(
+        (p) =>
+          p.id.toLowerCase() === node.text.trim().toLowerCase() ||
+          p.title.trim().toLowerCase() === target,
+      );
+      return byTitle?.id ?? null;
+    },
+    [allPages, pageTitleMap],
+  );
+
+  const fileNodePageIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const node of draft.nodes) {
+      if (node.kind === 'file' || node.pageId) {
+        const pid = resolveFileNodePageId(node);
+        if (pid) ids.add(pid);
+      }
+    }
+    return Array.from(ids).sort();
+  }, [draft.nodes, resolveFileNodePageId]);
+
+  const fileNodePageIdsKey = fileNodePageIds.join('\u0000');
+
+  useEffect(() => {
+    if (!client || fileNodePageIds.length === 0) return;
+    let cancelled = false;
+    for (const pageId of fileNodePageIds) {
+      if (fetchedFileIdsRef.current.has(pageId)) continue;
+      fetchedFileIdsRef.current.add(pageId);
+      void client
+        .call('page.read', { pageId })
+        .then((detail) => {
+          if (cancelled) return;
+          if (detail && typeof detail.id === 'string') {
+            setFilePreviews((prev) => ({ ...prev, [pageId]: detail }));
+          } else {
+            setFilePreviews((prev) => ({ ...prev, [pageId]: 'missing' }));
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setFilePreviews((prev) => ({ ...prev, [pageId]: 'missing' }));
+          }
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [client, fileNodePageIdsKey, fileNodePageIds]);
+
   const selectedNodeId = selectedNodeIds.length === 1 ? selectedNodeIds[0]! : null;
   const selectedNode = useMemo(
     () => (selectedNodeId ? draft.nodes.find((n) => n.id === selectedNodeId) ?? null : null),
@@ -487,12 +825,18 @@ export function CanvasView() {
       setConnectFromId(null);
       return;
     }
+    const fromNode = draft.nodes.find((n) => n.id === connectFromId);
+    const toNode = draft.nodes.find((n) => n.id === targetId);
+    const sides =
+      fromNode && toNode
+        ? pickAutoSides(fromNode, toNode)
+        : ({ fromSide: 'right', toSide: 'left' } as const);
     const newEdge: CanvasEdge = {
       id: `ce-${Date.now()}`,
       fromNode: connectFromId,
       toNode: targetId,
-      fromSide: 'right',
-      toSide: 'left',
+      fromSide: sides.fromSide,
+      toSide: sides.toSide,
       toEnd: 'arrow',
     };
     pushDraft((prev) => ({ ...prev, edges: [...prev.edges, newEdge] }));
@@ -752,9 +1096,21 @@ export function CanvasView() {
         const f = exportNodes.find((n) => n.id === e.fromNode);
         const to = exportNodes.find((n) => n.id === e.toNode);
         if (!f || !to) return '';
-        const a = edgeAnchor(f, e.fromSide);
-        const b = edgeAnchor(to, e.toSide);
-        return `<line x1="${a.x - minX}" y1="${a.y - minY}" x2="${b.x - minX}" y2="${b.y - minY}" stroke="${strokeColor}" stroke-width="2" />`;
+        const geom = computeEdgeBezier(f, to, e, minX, minY);
+        const rawColor = resolveCanvasEdgeColor(e.color);
+        const edgeStroke = rawColor.startsWith('var(')
+          ? resolveTokenColorForSvg(rawColor)
+          : rawColor;
+        const parts = [
+          `<path d="${geom.pathD}" fill="none" stroke="${edgeStroke}" stroke-width="2" stroke-linecap="round" />`,
+        ];
+        if (geom.toArrowPoints) {
+          parts.push(`<polygon points="${geom.toArrowPoints}" fill="${edgeStroke}" />`);
+        }
+        if (geom.fromArrowPoints) {
+          parts.push(`<polygon points="${geom.fromArrowPoints}" fill="${edgeStroke}" />`);
+        }
+        return parts.join('\n');
       })
       .join('\n');
     const nodeSvg = exportNodes
@@ -1120,10 +1476,31 @@ export function CanvasView() {
     return map;
   }, [draft.nodes]);
 
-  // Render groups behind regular cards
-  const orderedNodes = useMemo(
-    () => [...draft.nodes].sort((a, b) => Number(a.kind !== 'group') - Number(b.kind !== 'group')),
+  // Split group frames (rendered behind edges) and foreground cards (rendered above edges)
+  const groupNodes = useMemo(
+    () => draft.nodes.filter((n) => n.kind === 'group'),
     [draft.nodes],
+  );
+  const cardNodes = useMemo(
+    () => draft.nodes.filter((n) => n.kind !== 'group'),
+    [draft.nodes],
+  );
+
+  const computedEdges = useMemo(
+    () =>
+      draft.edges
+        .map((edge) => {
+          const from = nodeMap.get(edge.fromNode);
+          const to = nodeMap.get(edge.toNode);
+          if (!from || !to) return null;
+          return {
+            edge,
+            geom: computeEdgeBezier(from, to, edge),
+            color: resolveCanvasEdgeColor(edge.color),
+          };
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null),
+    [draft.edges, nodeMap],
   );
 
   const resolvedCanvasTitle =
@@ -1302,6 +1679,27 @@ export function CanvasView() {
                   value={selectedEdge.label ?? ''}
                   onChange={(e) => handleUpdateEdge(selectedEdge.id, { label: e.target.value })}
                 />
+                <div className="drawing-swatches" role="group" aria-label={t('canvasCardColorAria')}>
+                  {NODE_COLORS.map((swatch) => {
+                    const active = nodeColorClass(selectedEdge.color) === swatch.visual;
+                    return (
+                      <button
+                        key={swatch.code}
+                        type="button"
+                        className={`canvas-color-dot canvas-color-dot--${swatch.visual} ${
+                          active ? 'canvas-color-dot--active' : ''
+                        }`.trim()}
+                        aria-label={swatch.label}
+                        aria-pressed={active}
+                        onClick={() =>
+                          handleUpdateEdge(selectedEdge.id, {
+                            color: swatch.code === 'default' ? undefined : swatch.code,
+                          })
+                        }
+                      />
+                    );
+                  })}
+                </div>
                 <Button
                   variant="danger"
                   size="sm"
@@ -1616,101 +2014,32 @@ export function CanvasView() {
                 transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
               }}
             >
-              <svg className="canvas-edges-svg" aria-hidden="true">
-                <defs>
-                  <marker
-                    id="canvas-arrowhead"
-                    markerWidth="8"
-                    markerHeight="8"
-                    refX="7"
-                    refY="4"
-                    orient="auto"
-                  >
-                    <path d="M 0 1 L 7 4 L 0 7 z" className="canvas-edge-arrow" />
-                  </marker>
-                </defs>
-
-                {draft.edges.map((edge) => {
-                  const from = nodeMap.get(edge.fromNode);
-                  const to = nodeMap.get(edge.toNode);
-                  if (!from || !to) return null;
-                  const a = edgeAnchor(from, edge.fromSide);
-                  const b = edgeAnchor(to, edge.toSide);
-                  const midX = (a.x + b.x) / 2;
-                  const midY = (a.y + b.y) / 2;
-                  const isSel = edge.id === selectedEdgeId;
-                  return (
-                    <g
-                      key={edge.id}
-                      data-edge-id={edge.id}
-                      className={`canvas-edge-group ${isSel ? 'canvas-edge-group--selected' : ''}`.trim()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedEdgeId(edge.id);
-                        setSelectedNodeIds([]);
-                      }}
-                    >
-                      <line
-                        x1={a.x}
-                        y1={a.y}
-                        x2={b.x}
-                        y2={b.y}
-                        className="canvas-edge-line"
-                        markerEnd={edge.toEnd === 'none' ? undefined : 'url(#canvas-arrowhead)'}
-                      />
-                      {edge.label ? (
-                        <text
-                          x={midX}
-                          y={midY - 6}
-                          textAnchor="middle"
-                          className="canvas-edge-label"
-                        >
-                          {edge.label}
-                        </text>
-                      ) : null}
-                    </g>
-                  );
-                })}
-              </svg>
-
-              {selectionBounds ? (
-                <div
-                  className="cvs-selbox"
-                  data-testid="canvas-selection-box"
-                  style={{
-                    left: selectionBounds.x,
-                    top: selectionBounds.y,
-                    width: selectionBounds.width,
-                    height: selectionBounds.height,
-                  }}
-                />
-              ) : null}
-
-              {orderedNodes.map((node) => {
+              {/* Layer 1: Group frames behind edges and cards */}
+              {groupNodes.map((node) => {
                 const selected = selectedNodeIds.includes(node.id);
                 const multiSelected = selected && selectedNodeIds.length >= 2;
                 const editing = node.id === editingNodeId;
-                const isGroup = node.kind === 'group';
-                const isLink = node.kind === 'link' || Boolean(node.url);
                 const visualColor = nodeColorClass(node.color);
-                const linkedTitle = node.pageId
-                  ? (pageTitleMap.get(node.pageId) ?? t('canvasOpenLinkedPage'))
-                  : null;
+                const resolvedColor = resolveCanvasColor(node.color);
+                const groupTitle = node.label ?? node.text;
                 return (
                   <div
                     key={node.id}
                     data-testid={`canvas-node-${node.id}`}
                     data-selected={selected ? 'true' : 'false'}
                     data-multi={multiSelected ? 'true' : undefined}
-                    className={`canvas-node canvas-node--${visualColor} ${
-                      isGroup ? 'canvas-node--group' : ''
-                    } ${selected ? 'canvas-node--selected' : ''}`.trim()}
+                    data-has-color={resolvedColor ? 'true' : undefined}
+                    className={`canvas-node canvas-node--${visualColor} canvas-node--group ${
+                      selected ? 'canvas-node--selected' : ''
+                    }`.trim()}
                     style={{
                       left: node.x,
                       top: node.y,
                       width: node.width,
-                      minHeight: node.height,
-                      height: isGroup ? node.height : undefined,
+                      height: node.height,
+                      ...(resolvedColor
+                        ? ({ '--canvas-color': resolvedColor } as React.CSSProperties)
+                        : undefined),
                     }}
                     onPointerDown={(e) => handleNodePointerDown(e, node)}
                     onClick={(e) => {
@@ -1740,6 +2069,198 @@ export function CanvasView() {
                       setEditingNodeId(node.id);
                     }}
                   >
+                    <div
+                      className="canvas-group-pill"
+                      data-testid={`canvas-group-pill-${node.id}`}
+                      title={t('canvasEditHint')}
+                    >
+                      {editing ? (
+                        <input
+                          type="text"
+                          className="canvas-group-pill__input"
+                          aria-label={t('editBlockAria')}
+                          autoFocus
+                          value={groupTitle}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => handleUpdateNodeText(node.id, e.target.value)}
+                          onBlur={commitTextEditHistory}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape' || e.key === 'Enter') {
+                              e.preventDefault();
+                              commitTextEditHistory();
+                            }
+                          }}
+                        />
+                      ) : (
+                        <span>{groupTitle || t('canvasGroupDefaultLabel')}</span>
+                      )}
+                    </div>
+                    <div
+                      className="canvas-node__resize"
+                      title={t('canvasResizeHint')}
+                      onPointerDown={(e) => handleResizePointerDown(e, node)}
+                    />
+                  </div>
+                );
+              })}
+
+              {/* Layer 2: Smooth cubic Bezier edges above groups, cleanly docking at card borders */}
+              <svg className="canvas-edges-svg" aria-hidden="true">
+                {computedEdges.map(({ edge, geom, color }) => {
+                  const isSel = edge.id === selectedEdgeId;
+                  const isHovered = edge.id === hoveredEdgeId;
+                  const activeStroke = isSel ? 'var(--brulion-accent)' : color;
+                  return (
+                    <g
+                      key={edge.id}
+                      data-edge-id={edge.id}
+                      data-testid={`canvas-edge-${edge.id}`}
+                      data-edge-color={edge.color ?? 'default'}
+                      className={`canvas-edge-group ${
+                        isSel ? 'canvas-edge-group--selected' : ''
+                      } ${isHovered ? 'canvas-edge-group--hovered' : ''}`.trim()}
+                      onMouseEnter={() => setHoveredEdgeId(edge.id)}
+                      onMouseLeave={() => setHoveredEdgeId((prev) => (prev === edge.id ? null : prev))}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedEdgeId(edge.id);
+                        setSelectedNodeIds([]);
+                      }}
+                    >
+                      <path
+                        d={geom.pathD}
+                        fill="none"
+                        stroke="transparent"
+                        strokeWidth={14}
+                        className="canvas-edge-hit"
+                      />
+                      <path
+                        d={geom.pathD}
+                        fill="none"
+                        stroke={activeStroke}
+                        strokeWidth={isSel ? 2.8 : isHovered ? 2.5 : 2}
+                        strokeLinecap="round"
+                        className="canvas-edge-line"
+                      />
+                      {geom.toArrowPoints ? (
+                        <polygon
+                          points={geom.toArrowPoints}
+                          fill={activeStroke}
+                          className="canvas-edge-arrow"
+                          data-testid={`canvas-edge-arrow-${edge.id}`}
+                        />
+                      ) : null}
+                      {geom.fromArrowPoints ? (
+                        <polygon
+                          points={geom.fromArrowPoints}
+                          fill={activeStroke}
+                          className="canvas-edge-arrow"
+                        />
+                      ) : null}
+                    </g>
+                  );
+                })}
+              </svg>
+
+              {selectionBounds ? (
+                <div
+                  className="cvs-selbox"
+                  data-testid="canvas-selection-box"
+                  style={{
+                    left: selectionBounds.x,
+                    top: selectionBounds.y,
+                    width: selectionBounds.width,
+                    height: selectionBounds.height,
+                  }}
+                />
+              ) : null}
+
+              {/* Layer 3: Elevated text, file (live Markdown preview), and web link cards */}
+              {cardNodes.map((node) => {
+                const selected = selectedNodeIds.includes(node.id);
+                const multiSelected = selected && selectedNodeIds.length >= 2;
+                const editing = node.id === editingNodeId;
+                const isLink = node.kind === 'link' || Boolean(node.url);
+                const resolvedPageId = resolveFileNodePageId(node);
+                const isFileNode =
+                  node.kind === 'file' || (Boolean(resolvedPageId) && !node.text.trim());
+                const visualColor = nodeColorClass(node.color);
+                const resolvedColor = resolveCanvasColor(node.color);
+                const previewEntry = resolvedPageId ? filePreviews[resolvedPageId] : undefined;
+                const livePreview =
+                  previewEntry && previewEntry !== 'missing' ? previewEntry : null;
+                const linkedTitle = resolvedPageId
+                  ? (livePreview?.title ??
+                    pageTitleMap.get(resolvedPageId) ??
+                    (node.text.trim() ? node.text.replace(/\.md$/i, '') : t('canvasOpenLinkedPage')))
+                  : null;
+                const previewProps = livePreview
+                  ? livePreview.properties
+                      .filter(
+                        (p) =>
+                          p.value.trim().length > 0 &&
+                          !SKIP_PREVIEW_PROPS.has(p.key.trim().toLowerCase()),
+                      )
+                      .slice(0, 2)
+                  : [];
+                const previewTags = livePreview ? livePreview.tags.slice(0, 3) : [];
+                const previewLines = livePreview ? extractFilePreviewLines(livePreview) : [];
+                return (
+                  <div
+                    key={node.id}
+                    data-testid={`canvas-node-${node.id}`}
+                    data-selected={selected ? 'true' : 'false'}
+                    data-multi={multiSelected ? 'true' : undefined}
+                    data-has-color={resolvedColor ? 'true' : undefined}
+                    className={`canvas-node canvas-node--${visualColor} ${
+                      isFileNode ? 'canvas-node--file' : ''
+                    } ${selected ? 'canvas-node--selected' : ''}`.trim()}
+                    style={{
+                      left: node.x,
+                      top: node.y,
+                      width: node.width,
+                      minHeight: node.height,
+                      ...(isFileNode ? { maxHeight: Math.max(node.height, 260) } : undefined),
+                      ...(resolvedColor
+                        ? ({ '--canvas-color': resolvedColor } as React.CSSProperties)
+                        : undefined),
+                    }}
+                    onPointerDown={(e) => handleNodePointerDown(e, node)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (pointerSelectionHandledRef.current) {
+                        pointerSelectionHandledRef.current = false;
+                        return;
+                      }
+                      if (connectFromId && connectFromId !== node.id) {
+                        handleConnectNode(node.id);
+                      } else if (e.shiftKey || e.ctrlKey || e.metaKey) {
+                        setSelectedNodeIds((prev) =>
+                          prev.includes(node.id)
+                            ? prev.filter((id) => id !== node.id)
+                            : [...prev, node.id],
+                        );
+                        setSelectedEdgeId(null);
+                      } else {
+                        setSelectedNodeIds([node.id]);
+                        setSelectedEdgeId(null);
+                      }
+                    }}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      if (isFileNode && resolvedPageId) {
+                        void openPage(resolvedPageId, {
+                          title: draft.title,
+                          target: { destination: 'canvas', canvasId: draft.id },
+                        });
+                        return;
+                      }
+                      textEditSnapshotRef.current = draft;
+                      setSelectedNodeIds([node.id]);
+                      setEditingNodeId(node.id);
+                    }}
+                  >
                     <div className="canvas-node__bar" aria-hidden="true" />
                     <div className="canvas-node__body">
                       {editing ? (
@@ -1760,36 +2281,88 @@ export function CanvasView() {
                             }
                           }}
                         />
-                      ) : (
-                        <div className="canvas-node__text voice-reading" title={t('canvasEditHint')}>
-                          {isGroup
-                            ? (node.label ?? node.text)
-                            : renderCanvasCardMarkdown(node.text, (target) => {
+                      ) : isFileNode && livePreview && resolvedPageId && linkedTitle ? (
+                        <div
+                          className="canvas-file-preview"
+                          data-testid={`canvas-file-preview-${node.id}`}
+                        >
+                          <button
+                            type="button"
+                            className="canvas-file-preview__head"
+                            aria-label={`${t('canvasOpenLinkedPage')}: ${linkedTitle}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void openPage(resolvedPageId, {
+                                title: draft.title,
+                                target: { destination: 'canvas', canvasId: draft.id },
+                              });
+                            }}
+                          >
+                            <FileText size={13} aria-hidden="true" className="canvas-file-preview__icon" />
+                            <span className="canvas-file-preview__title">
+                              {linkedTitle}
+                              {node.subpath ? ` ${node.subpath}` : ''}
+                            </span>
+                            <span className="canvas-file-preview__open" aria-hidden="true">
+                              ↗
+                            </span>
+                          </button>
+                          {previewProps.length > 0 || previewTags.length > 0 ? (
+                            <div className="canvas-file-preview__meta">
+                              {previewProps.map((prop) => (
+                                <span key={prop.key} className="canvas-file-preview__prop">
+                                  <span className="canvas-file-preview__prop-k">{prop.key}:</span>{' '}
+                                  {prop.value}
+                                </span>
+                              ))}
+                              {previewTags.map((tag) => (
+                                <span key={tag} className="canvas-file-preview__tag">
+                                  #{tag}
+                                </span>
+                              ))}
+                            </div>
+                          ) : null}
+                          {previewLines.length > 0 ? (
+                            <div className="canvas-file-preview__body voice-reading">
+                              {renderCanvasCardMarkdown(previewLines.join('\n'), (target) => {
                                 void followLink(target);
                               })}
+                            </div>
+                          ) : null}
                         </div>
-                      )}
+                      ) : (
+                        <>
+                          {node.text && !(isFileNode && resolvedPageId && linkedTitle) ? (
+                            <div className="canvas-node__text voice-reading" title={t('canvasEditHint')}>
+                              {renderCanvasCardMarkdown(node.text, (target) => {
+                                void followLink(target);
+                              })}
+                            </div>
+                          ) : null}
 
-                      {node.pageId && linkedTitle ? (
-                        <button
-                          type="button"
-                          className="canvas-node__link"
-                          aria-label={`${t('canvasOpenLinkedPage')}: ${linkedTitle}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void openPage(node.pageId!, {
-                              title: draft.title,
-                              target: { destination: 'canvas', canvasId: draft.id },
-                            });
-                          }}
-                        >
-                          <FileText size={12} aria-hidden="true" />
-                          <span>
-                            {linkedTitle}
-                            {node.subpath ? ` ${node.subpath}` : ''}
-                          </span>
-                        </button>
-                      ) : null}
+                          {resolvedPageId && linkedTitle ? (
+                            <button
+                              type="button"
+                              className="canvas-node__link"
+                              aria-label={`${t('canvasOpenLinkedPage')}: ${linkedTitle}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void openPage(resolvedPageId, {
+                                  title: draft.title,
+                                  target: { destination: 'canvas', canvasId: draft.id },
+                                });
+                              }}
+                            >
+                              <FileText size={12} aria-hidden="true" />
+                              <span>
+                                {linkedTitle}
+                                {node.subpath ? ` ${node.subpath}` : ''}
+                              </span>
+                              <span aria-hidden="true">↗</span>
+                            </button>
+                          ) : null}
+                        </>
+                      )}
 
                       {isLink && node.url ? (
                         <button
@@ -1813,6 +2386,45 @@ export function CanvasView() {
                   </div>
                 );
               })}
+
+              {/* Layer 4: High-contrast floating pill edge labels above edges and cards */}
+              <div className="canvas-edge-labels-layer">
+                {computedEdges.map(({ edge, geom, color }) => {
+                  if (!edge.label || !edge.label.trim()) return null;
+                  const isSel = edge.id === selectedEdgeId;
+                  const isHovered = edge.id === hoveredEdgeId;
+                  const pillBorderColor = isSel ? 'var(--brulion-accent)' : color;
+                  return (
+                    <button
+                      key={`lbl-${edge.id}`}
+                      type="button"
+                      data-testid={`canvas-edge-label-${edge.id}`}
+                      className={`canvas-edge-label-pill ${
+                        isSel ? 'canvas-edge-label-pill--selected' : ''
+                      } ${isHovered ? 'canvas-edge-label-pill--hovered' : ''}`.trim()}
+                      style={
+                        {
+                          left: geom.midX,
+                          top: geom.midY,
+                          '--canvas-edge-color': pillBorderColor,
+                        } as React.CSSProperties
+                      }
+                      onMouseEnter={() => setHoveredEdgeId(edge.id)}
+                      onMouseLeave={() =>
+                        setHoveredEdgeId((prev) => (prev === edge.id ? null : prev))
+                      }
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedEdgeId(edge.id);
+                        setSelectedNodeIds([]);
+                      }}
+                    >
+                      {edge.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {marquee ? (

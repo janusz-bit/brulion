@@ -10,6 +10,7 @@ import {
   FileText,
   GitBranch,
   Info,
+  Link2,
   Pencil,
   Sigma,
   Table2,
@@ -500,7 +501,11 @@ export function InlineRichBlock({
       case 'chart':
         return <BarChart3 size={13} aria-hidden="true" />;
       case 'transclusion':
-        return <FileText size={13} aria-hidden="true" />;
+        return detected.transclusion?.item.kind === 'block' ? (
+          <Link2 size={13} aria-hidden="true" />
+        ) : (
+          <FileText size={13} aria-hidden="true" />
+        );
     }
   };
 
@@ -587,11 +592,18 @@ export function InlineRichBlock({
         ? hasCustomCalloutTitle
           ? detected.calloutTitle
           : undefined
-        : detected.kind === 'base'
-          ? detected.baseBlock?.title || detected.lang
-          : detected.kind === 'transclusion'
-            ? detected.transclusion?.item.targetTitle || detected.transclusionTarget
-            : undefined;
+        : detected.kind === 'chart'
+          ? detected.chartBlock?.title
+          : detected.kind === 'base'
+            ? detected.baseBlock?.title || detected.lang
+            : detected.kind === 'transclusion'
+              ? detected.transclusion?.item.targetTitle || detected.transclusionTarget
+              : undefined;
+
+  const isTransclusion = detected.kind === 'transclusion';
+  const transclusionPageId = detected.transclusion?.item.found
+    ? detected.transclusion.item.targetPageId
+    : undefined;
 
   const cardClasses = [
     'irb',
@@ -634,28 +646,51 @@ export function InlineRichBlock({
           </button>
         ) : null}
 
-        <span className="irb__kind">
-          {renderKindIcon()}
-          <span>{kindLabel()}</span>
-        </span>
+        {isTransclusion ? (
+          <span className="irb__transclusion-head">
+            <span className="irb__kind-icon">{renderKindIcon()}</span>
+            {titleText ? (
+              transclusionPageId && onOpenPage ? (
+                <button
+                  type="button"
+                  className="inline-link irb__title"
+                  onClick={() => onOpenPage(transclusionPageId)}
+                >
+                  {titleText}
+                </button>
+              ) : (
+                <span className="irb__title">{titleText}</span>
+              )
+            ) : (
+              <span className="irb__kind">{kindLabel()}</span>
+            )}
+          </span>
+        ) : (
+          <>
+            <span className="irb__kind">
+              {renderKindIcon()}
+              <span>{detected.kind === 'chart' && titleText ? titleText : kindLabel()}</span>
+            </span>
 
-        {titleText ? (
-          detected.kind === 'transclusion' &&
-          detected.transclusion?.item.targetPageId &&
-          onOpenPage ? (
-            <button
-              type="button"
-              className="inline-link irb__title"
-              onClick={() => onOpenPage(detected.transclusion!.item.targetPageId!)}
-            >
-              {titleText}
-            </button>
-          ) : (
-            <span className="irb__title">{titleText}</span>
-          )
-        ) : null}
+            {titleText && detected.kind !== 'chart' ? (
+              <span className="irb__title">{titleText}</span>
+            ) : null}
+          </>
+        )}
 
         <div className="irb__actions">
+          {isTransclusion && transclusionPageId && onOpenPage ? (
+            <button
+              type="button"
+              className="rbv-icon-btn irb__open-btn"
+              data-testid={`inline-rich-open-${block.id}`}
+              aria-label={`${t('canvasOpenLinkedPage')}: ${titleText ?? ''}`}
+              title={t('canvasOpenLinkedPage')}
+              onClick={() => onOpenPage(transclusionPageId)}
+            >
+              ↗
+            </button>
+          ) : null}
           {canCopy ? (
             <button
               type="button"
@@ -700,7 +735,7 @@ export function InlineRichBlock({
           </div>
         ) : detected.kind === 'calc' ? (
           detected.calcBlock ? (
-            <CalcBlockCard block={detected.calcBlock} />
+            <CalcBlockCard block={detected.calcBlock} embedded />
           ) : (
             <pre className="ofm-code__pre">
               <code>{detected.body}</code>
@@ -783,7 +818,7 @@ export function InlineRichBlock({
           </div>
         ) : detected.kind === 'diagram' ? (
           detected.diagramBlock ? (
-            <DiagramBlockCard block={detected.diagramBlock} />
+            <DiagramBlockCard block={detected.diagramBlock} embedded />
           ) : (
             <div className="rich-error-banner" role="alert" data-testid={`inline-rich-error-${block.id}`}>
               <AlertTriangle size={14} aria-hidden="true" />
@@ -792,7 +827,7 @@ export function InlineRichBlock({
           )
         ) : detected.kind === 'chart' ? (
           detected.chartBlock ? (
-            <ChartBlockCard block={detected.chartBlock} />
+            <ChartBlockCard block={detected.chartBlock} embedded />
           ) : (
             <div className="rich-error-banner" role="alert" data-testid={`inline-rich-error-${block.id}`}>
               <AlertTriangle size={14} aria-hidden="true" />
@@ -819,6 +854,9 @@ export function InlineRichBlock({
               item={detected.transclusion.item}
               index={detected.transclusion.index}
               onOpenPage={onOpenPage}
+              onOpenLink={onOpenLink}
+              onClickTag={onClickTag}
+              embedded
             />
           ) : (
             <div className="rbv-empty">{detected.transclusionTarget}</div>
