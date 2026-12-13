@@ -568,6 +568,12 @@ export interface AppState {
   pendingAgentPrompt: string | null;
   pendingInlineEncrypt: { pageId: string; text: string } | null;
   pendingJumpLine: { pageId: string; line: number } | null;
+  /**
+   * The last rename of a page: its id before and after (a page's id is its path). A view showing
+   * the page under its old id keeps what the user does in it — the caret, a block being typed —
+   * when the id it is handed next is this one's `to`.
+   */
+  lastPageRename: { from: string; to: string } | null;
 
   // Actions
   bootstrap: (client?: BrulionClient) => Promise<void>;
@@ -2002,6 +2008,7 @@ const INITIAL_DATA_STATE = {
   pendingAgentPrompt: null as string | null,
   pendingInlineEncrypt: null as { pageId: string; text: string } | null,
   pendingJumpLine: null as { pageId: string; line: number } | null,
+  lastPageRename: null as { from: string; to: string } | null,
   activeAiStream: null as ActiveAiStreamState | null,
   chatSidePaneOpen: false,
   aiReportTarget: null as AiReportTarget | null,
@@ -3325,6 +3332,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) return;
     const updated = await client.call('page.rename', { pageId, title });
     set((state) => ({
+      // In the same update as the page's new id, so the views that show it see both at once.
+      lastPageRename:
+        updated.id !== pageId ? { from: pageId, to: updated.id } : state.lastPageRename,
       activePage:
         state.activePage && state.activePage.id === pageId ? updated : state.activePage,
       activePageId: state.activePageId === pageId ? updated.id : state.activePageId,
