@@ -274,7 +274,11 @@ naming the same file; only its target changes (`|alias`, `#Heading`, `#^id`, `!`
   rename and move dialogs.
 Links that were unresolved stay so. Each rewritten note is written once (one history step).
 Attachments inside a moved folder are covered too (`![[Projekty/plan.png]]`,
-`![](Projekty/plan.png)`).
+`![](Projekty/plan.png)`). A note that is not UTF-8 (a file an old editor saved as windows-1250, a
+broken byte) is never rewritten — its text is read with U+FFFD for every byte of a broken
+character, and writing that back would lose them: the move happens, every other note follows, and
+that note keeps every byte, links as written (`Relocation::not_utf8`; the previews do not count
+it).
 
 **Pictures:** an attachment whose extension is `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`,
 `.bmp`, `.avif` or `.ico` (any case; `paths::pictureExtensions()`, the one list the editor, the

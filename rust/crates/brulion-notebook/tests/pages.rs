@@ -437,6 +437,103 @@ fn rename_keeps_targets() {
 }
 
 #[test]
+fn rename_leaves_notes_that_are_not_utf8() {
+    // "Zażółć gęślą jaźń [[Dom]] #Dom" as old Notepad saved it on Polish Windows (windows-1250).
+    let cp1250: &[u8] = b"Za\xbf\xf3\xb3\xe6 g\xea\x9cl\xb9 ja\x9f\xf1 [[Dom]] #Dom\r\n";
+    // UTF-8 with one broken byte.
+    let broken: &[u8] = b"\xc5\xbc\xc3\xb3\xc5\x82w \xff [[Dom]]\n";
+    let mut env = Env::open_bytes(&[
+        ("Dom.md", "dom\n".as_bytes()),
+        ("Stara.md", cp1250),
+        ("Zepsuta.md", broken),
+        ("Dobra.md", "- [[Dom]] zażółć\n".as_bytes()),
+        // Notes that are UTF-8 follow the rename as ever, byte for byte around their links: one
+        // with a BOM and CRLF…
+        (
+            "Łąka.md",
+            "\u{FEFF}- [[Dom]] gęślą\r\n- jaźń #Dom\r\n".as_bytes(),
+        ),
+        // …and one whose U+FFFD is its own character, not a byte that did not decode.
+        ("Znak.md", "- znak \u{FFFD} [[Dom]]\n".as_bytes()),
+    ]);
+    let impact = relocation_impact(
+        &mut env.fixture.vault,
+        Some(&env.index),
+        "Dom.md",
+        "Chata.md",
+    );
+    assert!(impact.ok);
+    // The preview counts what the move writes: the three notes that are UTF-8.
+    assert_eq!(impact.notes, 3);
+    assert_eq!(impact.links, 3);
+    assert_eq!(impact.tags, 1);
+    let planned: Vec<&str> = impact.rewrites.iter().map(|r| r.path.as_str()).collect();
+    assert_eq!(planned, ["Dobra.md", "Znak.md", "Łąka.md"]);
+    assert_eq!(impact.not_utf8, ["Stara.md", "Zepsuta.md"]);
+    let moved = rename_page(
+        &mut env.fixture.vault,
+        Some(&env.index),
+        "Dom.md",
+        "Chata",
+        false,
+        USER,
+        None,
+    );
+    assert_eq!(moved.path, "Chata.md");
+    assert!(moved.problem.is_ok());
+    assert_eq!(moved.rewritten, ["Dobra.md", "Znak.md", "Łąka.md"]);
+    assert_eq!(moved.not_utf8, ["Stara.md", "Zepsuta.md"]);
+    // Not a byte of them changed.
+    assert_eq!(env.fixture.read_raw("Stara.md"), cp1250);
+    assert_eq!(env.fixture.read_raw("Zepsuta.md"), broken);
+    // Every other note names the page by its new name, its other bytes as they were.
+    assert_eq!(env.fixture.read_str("Dobra.md"), "- [[Chata]] zażółć\n");
+    assert_eq!(
+        env.fixture.read_raw("Łąka.md"),
+        "\u{FEFF}- [[Chata]] gęślą\r\n- jaźń #Chata\r\n".as_bytes()
+    );
+    assert_eq!(
+        env.fixture.read_raw("Znak.md"),
+        "- znak \u{FFFD} [[Chata]]\n".as_bytes()
+    );
+}
+
+#[test]
+fn a_moved_note_that_is_not_utf8_keeps_its_bytes() {
+    // The moved note's own links are rewritten too ("moved page's relative links" above): not
+    // when it is windows-1250 ("zażółć [[B]]").
+    let cp1250: &[u8] = b"za\xbf\xf3\xb3\xe6 [[B]]\r\n";
+    let mut env = Env::open_bytes(&[
+        ("Projekty/B.md", "x".as_bytes()),
+        ("Xy/B.md", "x".as_bytes()),
+        ("Projekty/A.md", cp1250),
+    ]);
+    let impact = relocation_impact(
+        &mut env.fixture.vault,
+        Some(&env.index),
+        "Projekty/A.md",
+        "Archiwum/A.md",
+    );
+    assert!(impact.ok);
+    assert_eq!((impact.notes, impact.links), (0, 0));
+    assert!(impact.rewrites.is_empty());
+    assert_eq!(impact.not_utf8, ["Archiwum/A.md"]);
+    let moved = move_path(
+        &mut env.fixture.vault,
+        Some(&env.index),
+        "Projekty/A.md",
+        "Archiwum",
+        USER,
+        None,
+    );
+    assert_eq!(moved.path, "Archiwum/A.md");
+    assert!(moved.rewritten.is_empty());
+    assert_eq!(moved.not_utf8, ["Archiwum/A.md"]);
+    assert_eq!(env.fixture.read_raw("Archiwum/A.md"), cp1250);
+    assert!(!env.fixture.exists_behind("Projekty/A.md"));
+}
+
+#[test]
 fn move_problems() {
     // (name, path, folder, expected, problem)
     let rows: Vec<(&str, &str, &str, &str, &str)> = vec![

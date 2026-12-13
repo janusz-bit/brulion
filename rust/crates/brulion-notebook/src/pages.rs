@@ -90,6 +90,20 @@ fn is_within(inner: &str, outer: &str) -> bool {
                 .is_some_and(|rest| rest.starts_with('/')))
 }
 
+/// Does the file at `path` hold UTF-8, so that writing `text` — its decoded content, edited —
+/// keeps every byte the edit does not touch? The vault reads every byte of a broken character as
+/// one U+FFFD: a text without one was decoded without loss; with one, the bytes say whether the
+/// character is the note's own. A file that cannot be read does not hold it (nothing is written
+/// over what could not be checked).
+pub fn holds_utf8(vault: &mut Vault, path: &str, text: &str) -> bool {
+    if !text.contains('\u{FFFD}') {
+        return true;
+    }
+    vault
+        .read_binary(path)
+        .is_some_and(|bytes| std::str::from_utf8(&bytes).is_ok())
+}
+
 /// A folder name the vault would hide: a leading '.' or an ignored folder (logseq, .git, …).
 fn hidden_name(segment: &str) -> bool {
     segment.starts_with('.') || paths::is_ignored(segment)
@@ -715,6 +729,9 @@ pub struct RelocationImpact {
     pub specials: Vec<String>,
     /// The notes rewritten, with their texts (with an index).
     pub rewrites: Vec<PlannedRewrite>,
+    /// Notes whose links or tags name a moved file but that stay as they are, because they are
+    /// not UTF-8 (where they are after the move; counted nowhere above).
+    pub not_utf8: Vec<VaultPath>,
 }
 
 /// [`relocation_impact`] in two parts, for a caller that plans a few notes at a time
@@ -771,6 +788,29 @@ pub fn add_relocation_plan(impact: &mut RelocationImpact, plan: &RelocationPlan)
         .collect();
 }
 
+/// … without the planned notes that are not UTF-8: [`relocate`] leaves them as they are (their
+/// decoded text written back would lose every byte of a broken character), so they leave the
+/// counts and the rewrites [`add_relocation_plan`] added and are listed in `not_utf8`.
+pub fn leave_notes_not_utf8(
+    vault: &mut Vault,
+    impact: &mut RelocationImpact,
+    plan: &RelocationPlan,
+) {
+    for f in plan.files() {
+        if holds_utf8(vault, &f.path, &f.before) {
+            continue;
+        }
+        // (As `RelocationPlan::links`, `tags` and `queries` count a note.)
+        let links = (f.links + f.queries).saturating_sub(f.query_tags);
+        impact.links = impact.links.saturating_sub(links);
+        impact.tags = impact.tags.saturating_sub(f.tags + f.query_tags);
+        impact.queries = impact.queries.saturating_sub(f.queries);
+        impact.notes = impact.notes.saturating_sub(1);
+        impact.rewrites.retain(|r| r.path != f.path);
+        impact.not_utf8.push(f.new_path.clone());
+    }
+}
+
 /// What `relocate(from, to)` would do. `index` must hold every note (the CLI builds it whole, the
 /// app finishes indexing first).
 pub fn relocation_impact(
@@ -784,7 +824,9 @@ pub fn relocation_impact(
         && out.ok
         && !out.same
     {
-        add_relocation_plan(&mut out, &index.plan_relocation(&moves));
+        let plan = index.plan_relocation(&moves);
+        add_relocation_plan(&mut out, &plan);
+        leave_notes_not_utf8(vault, &mut out, &plan);
     }
     out
 }
@@ -811,6 +853,10 @@ pub struct Relocation {
     pub moving: bool,
     /// Notes whose links or tags were rewritten (their new paths).
     pub rewritten: Vec<VaultPath>,
+    /// Notes left as they are although their links or tags name a moved file (their new paths):
+    /// they are not UTF-8, and their decoded text written back would lose every byte of a broken
+    /// character.
+    pub not_utf8: Vec<VaultPath>,
     /// Settings that followed the move.
     pub rebased: Vec<RebasedSetting>,
     /// The settings could not be saved (`Vault::error_string`).
@@ -870,6 +916,13 @@ pub fn relocate(
         };
         let rewritten = plan.rewrite(&f.path, &content);
         if rewritten == content {
+            continue;
+        }
+        // A note that is not UTF-8 is never rewritten (docs/CLI.md "Writing safely"): its text
+        // was read with a U+FFFD for every byte of a broken character, and those would be
+        // written. It keeps its bytes and is reported; every other note still follows the move.
+        if !holds_utf8(vault, &f.new_path, &content) {
+            out.not_utf8.push(f.new_path.clone());
             continue;
         }
         let written = match write.as_mut() {

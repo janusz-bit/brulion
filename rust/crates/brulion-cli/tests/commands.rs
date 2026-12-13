@@ -1041,6 +1041,70 @@ fn folders_and_settings() {
     assert!(!exists(&dir, "Archiwum"));
 }
 
+/// A rename rewrites the links of the notes that are UTF-8; a note that is not keeps every byte
+/// and is named in the result (docs/CLI.md "Writing safely").
+#[test]
+fn a_rename_leaves_notes_that_are_not_utf8() {
+    let mut sandbox = Sandbox::new("rename-not-utf8");
+    let dir = sandbox.vault(&[
+        ("Dom.md", "dom\n"),
+        ("Dobra.md", "\u{FEFF}- [[Dom]] zażółć\r\n- gęślą #Dom\r\n"),
+        ("Inna.md", "- nic\n"),
+    ]);
+    // "Zażółć gęślą jaźń [[Dom]] #Dom" as old Notepad saved it on Polish Windows (windows-1250).
+    let cp1250: &[u8] = b"Za\xbf\xf3\xb3\xe6 g\xea\x9cl\xb9 ja\x9f\xf1 [[Dom]] #Dom\r\n";
+    write_file(&Path::new(&dir).join("Stara.md"), cp1250);
+    let names = |list: Vec<Value>| -> Vec<String> { list.iter().map(Value::to_qstring).collect() };
+    let dry = sandbox.run(
+        &dir,
+        &[
+            "--dry-run",
+            "--allow-destructive",
+            "page",
+            "rename",
+            "Dom",
+            "Chata",
+        ],
+    );
+    assert_eq!(dry.code, 0, "{}", dry.describe());
+    assert_eq!(dry.int("notes"), 1, "{}", dry.describe());
+    let changes = dry.array("changes");
+    assert_eq!(changes.len(), 1, "{}", dry.describe());
+    assert_eq!(changes[0].get("path").to_qstring(), "Dobra.md");
+    assert_eq!(names(dry.array("notUtf8")), ["Stara.md"]);
+    assert!(dry.warned("not_utf8"), "{}", dry.describe());
+    let r = sandbox.run(
+        &dir,
+        &["--allow-destructive", "page", "rename", "Dom", "Chata"],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.text("path"), "Chata.md");
+    assert_eq!(names(r.array("rewritten")), ["Dobra.md"]);
+    assert_eq!(names(r.array("notUtf8")), ["Stara.md"]);
+    assert_eq!((r.int("notes"), r.int("links"), r.int("tags")), (1, 1, 1));
+    assert!(r.warned("not_utf8"), "{}", r.describe());
+    // Not a byte of the windows-1250 note changed; the UTF-8 one follows, its BOM and CRLF kept.
+    assert_eq!(read(&dir, "Stara.md"), cp1250);
+    assert_eq!(
+        read(&dir, "Dobra.md"),
+        "\u{FEFF}- [[Chata]] zażółć\r\n- gęślą #Chata\r\n".as_bytes()
+    );
+    // A rename that leaves no note out says nothing of the kind.
+    let r = sandbox.run(
+        &dir,
+        &[
+            "--allow-destructive",
+            "page",
+            "rename",
+            "Inna",
+            "Jeszcze inna",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(r.array("notUtf8").is_empty(), "{}", r.describe());
+    assert!(!r.warned("not_utf8"), "{}", r.describe());
+}
+
 #[test]
 fn the_index_commands() {
     let mut sandbox = Sandbox::new("index");

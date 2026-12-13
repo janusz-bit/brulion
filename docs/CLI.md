@@ -89,7 +89,7 @@ clamp(cores − 1, 1, 4)).
 | `--no-history` | no version history, no device state |
 | `--format json\|text` | output; JSON by default. On a terminal the control characters a note's text or a file's name may carry (escape sequences, a lone carriage return) are shown as symbols (`␛`, `␍`); a pipe or a file gets every byte unchanged |
 | `--compact` | JSON on one line |
-| `--dry-run` | compute changes, write nothing; the result has a unified `diff` (a daily note that does not exist yet: with its template). `page create`: the new page's text; `page rename`/`move`, `folder rename`/`move`: `changes` — `{path, newPath, diff}` of every note whose links or tags would be rewritten; `page`/`file`/`folder delete`: the `files` that would go to the trash (a page: its text as a diff) |
+| `--dry-run` | compute changes, write nothing; the result has a unified `diff` (a daily note that does not exist yet: with its template). `page create`: the new page's text; `page rename`/`move`, `folder rename`/`move`: `changes` — `{path, newPath, diff}` of every note whose links or tags would be rewritten (and `notUtf8`, as the run gives it); `page`/`file`/`folder delete`: the `files` that would go to the trash (a page: its text as a diff) |
 | `--diff` | also give the diff of written changes |
 | `--read-only` | refuse every command that writes (exit 7); the device's index cache (device state, not the notebook) may still be updated |
 | `--allow-destructive` | allow the destructive commands (see the table) |
@@ -228,7 +228,7 @@ Never compute a hash yourself.
 | `page create <title>` | `[--folder F] [--mode outline\|document] [--content T \| --stdin]` | a new page; a name differing only in letter case is that page (`existing`) | yes |
 | `page append <ref> <text>` | `[--under "## Heading" \| ^id] [--stdin]` | a block at the end, of a section, or as a block's last child | yes |
 | `page write <ref>` | `--expect-hash H (--content T \| --stdin)` | replace the whole text (H from `page read`) | destructive |
-| `page rename <ref> <title>` | | rename in its folder; links, tags and the ```query filters naming it follow (`{links, tags, queries, notes}`) | destructive |
+| `page rename <ref> <title>` | | rename in its folder; links, tags and the ```query filters naming it follow (`{links, tags, queries, notes}`, `rewritten`: the notes changed). A note that is not UTF-8 is left as it is — its links are not rewritten —, named in `notUtf8` and in the warning `not_utf8` (so for every move and rename below) | destructive |
 | `page move <ref> <folder>` | `. = root` | move; links, tags and query filters follow | destructive |
 | `page delete <ref>` | | to `.trash/` | destructive |
 | `file delete <path>` | | any file of the notebook, an attachment too, to `.trash/` | destructive |
@@ -593,7 +593,9 @@ The command line is meant to run next to the app, Syncthing and Nextcloud:
   process that died is taken over); parallel `brulion-cli` calls queue.
 * **Atomic, byte-preserving.** Files are replaced atomically; line endings (CRLF), a BOM and every
   line the edit does not touch keep their bytes. A file that is not UTF-8 is refused rather than
-  rewritten.
+  rewritten (`unsupported_encoding`, exit 4); a rename or a move, which rewrites the links of
+  other notes, is not refused for such a note: it leaves the note as it is, byte for byte, and
+  names it in `notUtf8` with the warning `not_utf8`.
 * **History.** The text a write replaces is kept in the device's version history with the reason
   `cli` — `history restore` brings it back, and the app on the same computer shows it as
   "Replaced from the command line (agent)" and can restore it. An agent on another device (the Pi

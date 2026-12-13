@@ -99,9 +99,15 @@ fn relocation_json(
         o.insert("dryRun", true);
         o.insert("changes", changes);
         o.insert("diff", diff);
+        if !impact.not_utf8.is_empty() {
+            o.insert("notUtf8", strings(&impact.not_utf8));
+        }
         return o;
     };
     o.insert("rewritten", strings(&moved.rewritten));
+    if !moved.not_utf8.is_empty() {
+        o.insert("notUtf8", strings(&moved.not_utf8));
+    }
     let mut rebased = Vec::new();
     for r in &moved.rebased {
         let mut setting = Object::new();
@@ -114,6 +120,25 @@ fn relocation_json(
         o.insert("configError", moved.config_error.as_str());
     }
     o
+}
+
+/// The warning of a relocation that leaves notes as they are: `paths` name a moved file but are
+/// not UTF-8, so rewriting their links would lose bytes (docs/CLI.md "Writing safely").
+fn warn_not_utf8(call: &mut Call<'_>, paths: &[String]) {
+    if paths.is_empty() {
+        return;
+    }
+    let mut details = Object::new();
+    details.insert("paths", strings(paths));
+    call.warn(
+        "not_utf8",
+        &tr!(
+            "brulion::cli",
+            "Not UTF-8, so left as they are (their links and tags are not rewritten): %1",
+            paths.join(", ")
+        ),
+        details,
+    );
 }
 
 /// Move or rename `from` to `to` (a relocation the core plans), dry-run aware.
@@ -131,6 +156,7 @@ fn relocate(call: &mut Call<'_>, from: &str, to: &str, run: &Run) -> CommandResu
         return CommandResult::failure(problem_error(&impact.problem));
     }
     if dry {
+        warn_not_utf8(call, &impact.not_utf8);
         return call.ok(relocation_json(from, &impact, None), "");
     }
     let moved = match run {
@@ -170,6 +196,7 @@ fn relocate(call: &mut Call<'_>, from: &str, to: &str, run: &Run) -> CommandResu
             Object::new(),
         );
     }
+    warn_not_utf8(call, &moved.not_utf8);
     call.ok(relocation_json(from, &impact, Some(&moved)), "")
 }
 
