@@ -437,6 +437,69 @@ fn rename_keeps_targets() {
 }
 
 #[test]
+fn rename_onto_a_letter_case_twin_is_refused() {
+    // Twins a sync from storage that tells letter case apart can leave: two files, two pages.
+    let files = [
+        ("Dom.md", "DUŻY\n"),
+        ("dom.md", "mały\n"),
+        ("Lista.md", "- [[Dom]] [[dom]]\n"),
+        ("Zdjęcia/Plan.PNG", "png"),
+        ("Zdjęcia/plan.png", "png"),
+    ];
+    // (name, the item, its new name, the problem)
+    let rows = [
+        ("page", "Dom.md", "dom", "pageExists:dom"),
+        (
+            "attachment",
+            "Zdjęcia/Plan.PNG",
+            "plan.png",
+            "fileExists:plan.png",
+        ),
+    ];
+    for (name, path, new_name, expected) in rows {
+        let mut env = Env::open(&files);
+        let to = renamed_path(path, new_name, false, false);
+        // The preview refuses what the rename refuses, and nothing is touched.
+        let impact = relocation_impact(&mut env.fixture.vault, Some(&env.index), path, &to);
+        assert!(!impact.ok, "{name}");
+        assert_eq!(problem_string(&impact.problem), expected, "{name}");
+        let moved = rename_page(
+            &mut env.fixture.vault,
+            Some(&env.index),
+            path,
+            new_name,
+            false,
+            USER,
+            None,
+        );
+        assert_eq!(moved.path, "", "{name}");
+        assert_eq!(problem_string(&moved.problem), expected, "{name}");
+        for (file, content) in files {
+            assert_eq!(
+                env.fixture.read_raw(file),
+                content.as_bytes(),
+                "{name}: {file}"
+            );
+        }
+    }
+    // A rename that changes only the letter case of one page still works.
+    let mut env = Env::open(&[("Dom.md", "dom\n"), ("Lista.md", "- [[Dom]]\n")]);
+    let moved = rename_page(
+        &mut env.fixture.vault,
+        Some(&env.index),
+        "Dom.md",
+        "DOM",
+        false,
+        USER,
+        None,
+    );
+    assert_eq!(moved.path, "DOM.md");
+    assert!(moved.problem.is_ok());
+    assert_eq!(env.fixture.read_raw("DOM.md"), "dom\n".as_bytes());
+    assert!(!env.fixture.exists_behind("Dom.md"));
+}
+
+#[test]
 fn long_names_fit_a_file_system() {
     // File systems take 255 bytes a name: Polish and Cyrillic letters are two bytes, CJK ones
     // three, an emoji four — 180 of them (what the sanitiser lets through) do not fit.

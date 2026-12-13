@@ -689,7 +689,20 @@ pub fn relocation_problem(
         parent = paths::dirname(&parent).to_owned();
     }
     if eq_ignore_case(from, to) {
-        return PathProblem::default(); // only the letter case changes
+        // Only the letter case changes — unless that spelling is another file already (twins
+        // "Dom.md" and "dom.md", which storage that tells letter case apart can hold): the
+        // rename would hit it, and the vault refuses.
+        if to != from && vault.exists(to) {
+            let name = paths::basename(to);
+            if source.is_dir {
+                return problem(PathProblemKind::FolderExists, name, "");
+            }
+            if paths::is_markdown(from) {
+                return problem(PathProblemKind::PageExists, paths::page_title(name), "");
+            }
+            return problem(PathProblemKind::FileExists, name, "");
+        }
+        return PathProblem::default();
     }
     // The name taken, also in another letter case ("dom" next to "Dom": one file on
     // case-insensitive storage, and links do not tell them apart).
