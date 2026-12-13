@@ -1670,7 +1670,11 @@ tokens: `dziś`, `jutro`, `pojutrze`, `w piątek`, `w przyszły poniedziałek`, 
 `za 3 godziny`, `za tydzień`, `15 października`, `15.10`, `15.10.2026 18:30`, `o 9`,
 `jutro o 7:30`, `today`, `tomorrow`, `next friday`, `in 2 hours`, `Oct 15 6pm`. An abbreviated
 weekday or month may carry its dot — `w pon. o 9`, `15 paź. o 10`, `Fri. at 5pm`, `am Do. um 9` —:
-the dot is part of the phrase, so the time after it still belongs to that day. With the
+the dot is part of the phrase, so the time after it still belongs to that day. A day and a
+month in a street's name are no date: `ul. 3 Maja 12`, `na placu 1 Maja`, `rondo 11 Listopada`
+(right after a word for a street or a square; `al.`, `pl.` and `os.` with their dot), German
+`Straße des 17. Juni`, English `12 May Street` (the street's word capitalised) — with a date's
+preposition or a year it is a date again (`plac od 1 maja zamknięty`). With the
 German UI German and English ones (not Polish: German's "Do", "am", "um" would collide with
 Polish "do 18" and English "6 am"): `heute`, `morgen`, `übermorgen`, `am Freitag`,
 `nächsten Montag` (next week's, as "next Monday"), `kommenden Freitag`, `letzten Dienstag`,

@@ -1012,6 +1012,68 @@ fn sie_and_maja() {
     assert_eq!(when("Pamiętaj o 5 maja"), "2027-05-05");
     assert_eq!(when("urodziny 3 maja"), "2027-05-03");
 }
+/// "ul. 3 Maja", "plac 1 Maja", "rondo 11 Listopada", "Straße des 17. Juni", "12 May Street": a
+/// day and a month in a street's name are no date (a capture would lose a part of the address
+/// and gain a due date months away). A real date next to such words stays one.
+#[test]
+fn street_names_are_no_dates() {
+    check_rows(
+        &[
+            ("Odebrać paczkę z ul. 3 Maja 12", "null"),
+            ("Spotkanie na placu 1 Maja", "null"),
+            ("Dojechać na Rondo 11 Listopada", "null"),
+            ("ulica 11 Listopada 5", "null"),
+            ("ul 3-go Maja 7", "null"),
+            ("os. 1 Maja, klatka B", "null"),
+            ("Przesiadka: pl. 3 Maja", "null"),
+            // The rest of the line is read as before.
+            ("al. 3 Maja 5, jutro o 9", "2026-10-15 09:00"),
+            ("ul. 3 Maja 12 w piątek o 18", "2026-10-16 18:00"),
+            // Dates: no street word before the day,
+            ("Urodziny Ani 3 maja", "2027-05-03"),
+            ("Zażółć gęślą jaźń 11 listopada", "2026-11-11"),
+            ("3 Maja", "2027-05-03"),
+            // a date's preposition or a year,
+            ("Plac od 1 maja zamknięty", "2027-05-01"),
+            ("Remont ulicy 3 maja 2027", "2027-05-03"),
+            // the end of a sentence, and words that only look like the abbreviations.
+            ("Zamknięta ulica. 3 maja otwarcie", "2027-05-03"),
+            ("Mecz PL 3 maja", "2027-05-03"),
+            ("Call Al 3 May", "2027-05-03"),
+        ],
+        when,
+    );
+    assert_eq!(
+        strip("ul. 3 Maja 12 w piątek o 18"),
+        "ul. 3 Maja 12",
+        "the address stays whole"
+    );
+    // German: the name's article stands between the street's word and the day.
+    check_rows(
+        &[
+            ("Treffen Straße des 17. Juni 135", "null"),
+            ("Demo am Platz des 18. März", "null"),
+            ("Str. des 17. Juni, Ecke Bachstraße", "null"),
+            ("Feier des 3. Oktober", "2027-10-03"),
+            ("Straße bis 17. Juni gesperrt", "2027-06-17"),
+        ],
+        when_de,
+    );
+    // English: a house number and a street named after a month, the street's word capitalised.
+    check_rows(
+        &[
+            ("Pick up the parcel from 12 May Street", "null"),
+            ("Send flowers to 5 August Avenue", "null"),
+            ("Viewing at 3 March Road, flat 2", "null"),
+            ("Odebrać paczkę z ul. 3 Maja 12", "null"),
+            ("Meet at 12 May Street at 5pm", "2026-10-14 17:00"),
+            ("5 May road trip", "2027-05-05"),
+            ("17 March St Patrick's parade", "2027-03-17"),
+            ("Party on 4 July", "2027-07-04"),
+        ],
+        |s| when_at(s, &now(), Weekday::Monday, UiLocale::English),
+    );
+}
 #[test]
 fn hour_with_daypart() {
     check_rows3(

@@ -965,6 +965,80 @@ fn month_word_collides(m: &Caps<'_>, ctx: &Ctx<'_>) -> bool {
     preceded_by_hour_preposition(ctx, start(m)) && followed_by_word(ctx, end(m))
 }
 
+/// The word before `pos` on its line of the folded text, where it starts, and whether a "."
+/// closes it ("ul. 3 Maja": "ul", dotted).
+fn word_before_dotted(text: &str, pos: usize) -> (&str, usize, bool) {
+    let head = text[..pos].trim_end_matches([' ', '\t', '\u{a0}']);
+    let (head, dotted) = match head.strip_suffix('.') {
+        Some(word) => (word, true),
+        None => (head, false),
+    };
+    let from = head
+        .char_indices()
+        .rev()
+        .take_while(|&(_, c)| is_letter(c))
+        .last()
+        .map_or(head.len(), |(i, _)| i);
+    (&head[from..], from, dotted)
+}
+
+/// A day and a month right after a word for a street or a square are its name, not a date (taken
+/// out, the address would lose it): "ul. 3 Maja 12", "na placu 1 Maja", "rondo 11 Listopada";
+/// in German the name's article stands between ("Straße des 17. Juni"). The short abbreviations
+/// count only with their dot ("al.", "pl.", "os.": "Al", "PL" and "OS" are words too), a whole
+/// word only without one (there the sentence ends: "Zamknięta ulica. 3 maja otwarcie").
+fn after_street_word(ctx: &Ctx<'_>, start: usize) -> bool {
+    let (word, at, dotted) = word_before_dotted(ctx.text(), start);
+    match word {
+        "ul" => true,
+        "al" | "pl" | "os" => dotted,
+        "ulica" | "ulicy" | "ulice" | "aleja" | "alei" | "aleje" | "plac" | "placu" | "placem"
+        | "osiedle" | "osiedlu" | "osiedla" | "rondo" | "rondzie" | "ronda" | "rondem" => !dotted,
+        "des" if !dotted => {
+            let (street, _, abbreviated) = word_before_dotted(ctx.text(), at);
+            match street {
+                "str" => true,
+                "straße" | "strasse" | "platz" | "allee" => !abbreviated,
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
+/// "12 May Street", "3 March Road": a house number and a street named after a month. The
+/// street's word follows the month and is written with a capital (the "road" of "5 May road
+/// trip" is not).
+fn before_street_word(ctx: &Ctx<'_>, end: usize) -> bool {
+    let rest = &ctx.text()[end..];
+    let word = rest.trim_start_matches([' ', '\t', '\u{a0}']);
+    if word.len() == rest.len() {
+        return false;
+    }
+    let from = end + (rest.len() - word.len());
+    let len: usize = word
+        .chars()
+        .take_while(|&c| is_letter(c))
+        .map(char::len_utf8)
+        .sum();
+    matches!(
+        &word[..len],
+        "street" | "road" | "avenue" | "lane" | "boulevard" | "rd" | "ave" | "blvd"
+    ) && ctx
+        .original_slice(from, from + len)
+        .starts_with(char::is_uppercase)
+}
+
+/// Whether a "day + month name" match is the name of a street: a day and a month with nothing
+/// before the day in the phrase (a date's preposition — "plac od 1 maja zamknięty" — makes it a
+/// date) and no year after the month.
+fn names_a_street(m: &Caps<'_>, ctx: &Ctx<'_>) -> bool {
+    if has(m, 3) || m.get(1).is_none_or(|day| day.start() != start(m)) {
+        return false;
+    }
+    after_street_word(ctx, start(m)) || before_street_word(ctx, end(m))
+}
+
 // =============================================================================================
 // Token builders (group numbers refer to the matchers' patterns)
 // =============================================================================================
@@ -1136,7 +1210,7 @@ fn build_dash_date(m: &Caps<'_>, ctx: &Ctx<'_>) -> Option<TokenValue> {
 
 fn build_day_month_name(m: &Caps<'_>, ctx: &Ctx<'_>) -> Option<TokenValue> {
     let word = lookup_month(cap(m, 2), crate::vocabulary::ALL_LANGS)?;
-    if month_word_collides(m, ctx) {
+    if month_word_collides(m, ctx) || names_a_street(m, ctx) {
         return None;
     }
     let mut token = day_month_token(m, 3, i64::from(word.month), int(cap(m, 1)), ctx)?;

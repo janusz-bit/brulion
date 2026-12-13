@@ -140,6 +140,63 @@ fn capture_line() {
     }
 }
 
+/// A day and a month in a street's name are no date: the line stays a note with the address as
+/// typed (it used to lose the name and gain a due date months away). A date typed next to the
+/// address still makes the task.
+#[test]
+fn names_are_no_dates() {
+    // (locale, input, block, kind)
+    let rows = [
+        (
+            UiLocale::Polish,
+            "Odebrać paczkę z ul. 3 Maja 12",
+            "- Odebrać paczkę z ul. 3 Maja 12",
+            "note",
+        ),
+        (
+            UiLocale::Polish,
+            "Spotkanie na placu 1 Maja",
+            "- Spotkanie na placu 1 Maja",
+            "note",
+        ),
+        (
+            UiLocale::Polish,
+            "Dojechać na Rondo 11 Listopada",
+            "- Dojechać na Rondo 11 Listopada",
+            "note",
+        ),
+        (
+            UiLocale::English,
+            "Pick up the parcel from 12 May Street",
+            "- Pick up the parcel from 12 May Street",
+            "note",
+        ),
+        (
+            UiLocale::German,
+            "Treffen Straße des 17. Juni 135",
+            "- Treffen Straße des 17. Juni 135",
+            "note",
+        ),
+        (
+            UiLocale::Polish,
+            "Odebrać paczkę z ul. 3 Maja 12 w piątek o 18",
+            "- [ ] Odebrać paczkę z ul. 3 Maja 12 ⏰ 2026-10-16 18:00",
+            "reminder",
+        ),
+        (
+            UiLocale::Polish,
+            "Urodziny Żanety 3 maja",
+            "- [ ] Urodziny Żanety 📅 2027-05-03",
+            "due",
+        ),
+    ];
+    for (locale, input, block, kind) in rows {
+        let line = build_capture_line(input, Some(&now()), Weekday::Monday, locale);
+        assert_eq!(line.block, block, "{input}");
+        assert_eq!(capture_kind_name(line.kind), kind, "{input}");
+    }
+}
+
 #[test]
 fn when_and_text() {
     let line = build("Kupić mleko jutro o 18");
