@@ -1577,4 +1577,332 @@
     padding: 14px 12px calc(104px + env(safe-area-inset-bottom, 0px));
     padding-bottom: calc(104px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)));
   }
+
+  .remote-thread-banner {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 10px 12px;
+  }
+
+  .remote-new-thread {
+    padding: 14px 12px calc(104px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .remote-new-thread__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ---------------------------------------------------------------------------------------- */
+/* Cross-device remote threads & remote projects                                             */
+/* ---------------------------------------------------------------------------------------- */
+
+.agents-device-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.agents-remote-device-threads {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 10px;
+  margin-left: 8px;
+  border-left: 1px solid var(--brulion-border-subtle);
+}
+
+.agents-remote-thread-row {
+  width: 100%;
+  border: none;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+}
+
+.agents-remote-project-row__host {
+  margin-left: auto;
+  flex-shrink: 0;
+  color: var(--brulion-fg-faint);
+}
+
+.remote-thread-canvas {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.remote-thread-banner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--brulion-border-subtle);
+  background: var(--brulion-bg-elevated);
+}
+
+.remote-thread-banner__main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.remote-thread-banner__top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.remote-thread-banner__title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--brulion-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.remote-thread-banner__status {
+  color: var(--brulion-fg-muted);
+}
+
+.remote-thread-banner__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.remote-changes-panel {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--brulion-border-subtle);
+  background: var(--brulion-bg-pane);
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.remote-changes-panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+
+.remote-changes-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.remote-changes-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  font-family: var(--brulion-font-mono);
+}
+
+.remote-changes-item__path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.remote-plan-list,
+.remote-tools-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-elevated);
+  border: 1px solid var(--brulion-border-subtle);
+}
+
+.remote-plan-step,
+.remote-tool-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.remote-tool-row__status {
+  margin-left: auto;
+  color: var(--brulion-fg-faint);
+}
+
+.remote-approval-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--brulion-radius-lg);
+  border: 1px solid var(--brulion-accent);
+  background: var(--brulion-bg-elevated);
+}
+
+.remote-approval-card__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.remote-approval-card__details,
+.remote-diff-pre {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-bg-pane);
+  font-family: var(--brulion-font-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-x: auto;
+  max-height: 220px;
+}
+
+.remote-approval-card__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.remote-queued-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--brulion-border-subtle);
+  background: var(--brulion-bg-elevated);
+}
+
+.remote-queued-strip__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.remote-queued-list {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.remote-options-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 6px 16px;
+  border-top: 1px solid var(--brulion-border-subtle);
+  background: var(--brulion-bg-pane);
+}
+
+.remote-option-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.remote-option-select {
+  min-height: 28px;
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
+.remote-composer-foot {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.remote-composer-foot .agents-composer__chips {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.remote-composer-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+@media (max-width: 640px) {
+  .remote-composer-foot {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .remote-composer-actions {
+    margin-left: 0;
+    justify-content: flex-end;
+  }
+
+  .remote-new-thread__grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.remote-new-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px;
+  max-width: 720px;
+  width: 100%;
+  margin: 0 auto;
+  overflow-y: auto;
+}
+
+.remote-new-thread__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.remote-new-thread__head h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.remote-new-thread__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.remote-new-thread__textarea {
+  border: 1px solid var(--brulion-border);
+  border-radius: var(--brulion-radius-md);
+  padding: 10px 12px;
+  min-height: 110px;
+}
+
+.remote-new-thread__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
 }

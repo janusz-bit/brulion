@@ -7609,6 +7609,7 @@ export const DEFAULT_LOCAL_LLM_STATUS: LocalLlmStatusDto = {
 
 export interface AiStreamSendArgs {
   streamId?: string;
+  threadId?: string;
   messages: AiChatMessageInput[];
   activePageId?: string;
   mode?: string;
@@ -7956,6 +7957,7 @@ export async function aiSendMessageStream(
       {
         args: {
           streamId: args.streamId ?? '',
+          threadId: args.threadId ?? null,
           messages: args.messages,
           activePageId: args.activePageId ?? null,
           mode: args.mode ?? null,
@@ -8156,6 +8158,346 @@ export async function acpShareUpdateScopes(
     scopes,
   });
   return normalizeAcpShareStatus(res);
+}
+
+// ---------------------------------------------------------------------------
+// Cross-Device Remote Threads & Projects (`remote_threads.rs`)
+// ---------------------------------------------------------------------------
+
+export interface RemoteThreadSummaryDto {
+  path: string;
+  name: string;
+  partner: string;
+  partnerName: string;
+  state: 'running' | 'queued' | 'asking' | 'failed' | 'idle' | string;
+  status: string;
+  question: string;
+  failure: string;
+  project: string;
+  worktree: string;
+  branch: string;
+  messages: number;
+  waiting: number;
+  held: boolean;
+  ended: string;
+  changed: number;
+}
+
+export interface RemoteThreadQuestionDto {
+  text: string;
+  details: string;
+  options: string[];
+  plan: string;
+  file: string;
+  oldText: string;
+  newText: string;
+}
+
+export interface RemoteThreadToolDto {
+  title: string;
+  status: string;
+  kind: string;
+}
+
+export interface RemoteThreadStepDto {
+  content: string;
+  status: string;
+}
+
+export interface RemoteThreadOptionChoiceDto {
+  value: string;
+  name: string;
+  group: string;
+}
+
+export interface RemoteThreadOptionDto {
+  id: string;
+  name: string;
+  description: string;
+  boolean: boolean;
+  current: string;
+  currentName: string;
+  choices: RemoteThreadOptionChoiceDto[];
+}
+
+export interface RemoteThreadDetailDto {
+  path: string;
+  state: string;
+  status: string;
+  partial: string;
+  partialCut: boolean;
+  thoughts: string;
+  failure: string;
+  tools: RemoteThreadToolDto[];
+  plan: RemoteThreadStepDto[];
+  question?: RemoteThreadQuestionDto;
+  waiting: string[];
+  held: boolean;
+  options: RemoteThreadOptionDto[];
+  messages: number;
+}
+
+export interface RemoteChatPartnerDto {
+  id: string;
+  name: string;
+  running: number;
+}
+
+export interface RemoteProjectDto {
+  id: string;
+  name: string;
+  path: string;
+}
+
+export interface RemoteHostStateDto {
+  deviceId: string;
+  name: string;
+  host: string;
+  url: string;
+  online: boolean;
+  appAvailable: boolean;
+  features: string[];
+  revision: number;
+  chats: RemoteThreadSummaryDto[];
+  detail?: RemoteThreadDetailDto;
+  agents: RemoteChatPartnerDto[];
+  projects: RemoteProjectDto[];
+  error?: string;
+}
+
+export interface RemoteOverviewDto {
+  devices: RemoteHostStateDto[];
+}
+
+export interface RemoteThreadMessageDto {
+  id: string;
+  role: 'user' | 'assistant' | string;
+  text: string;
+  timestamp: string;
+}
+
+export interface RemoteThreadSnapshotDto {
+  deviceId: string;
+  path: string;
+  revision: number;
+  chat?: RemoteThreadSummaryDto;
+  detail?: RemoteThreadDetailDto;
+  messages: RemoteThreadMessageDto[];
+  pageLoaded: boolean;
+  error?: string;
+}
+
+export interface RemoteActionResultDto {
+  ok: boolean;
+  path: string;
+  flag?: boolean;
+  message?: string;
+}
+
+export interface RemoteStartResultDto {
+  ok: boolean;
+  path: string;
+  worktree?: string;
+  branch?: string;
+  message?: string;
+}
+
+export interface RemoteBranchDto {
+  name: string;
+  remote: boolean;
+  current: boolean;
+  isDefault: boolean;
+}
+
+export interface RemoteBranchesResultDto {
+  ok: boolean;
+  branches: RemoteBranchDto[];
+  error?: string;
+}
+
+export interface RemoteFileChangeDto {
+  path: string;
+  oldPath?: string;
+  change: string;
+  additions: number;
+  deletions: number;
+  binary: boolean;
+}
+
+export interface RemoteProjectChangesDto {
+  ok: boolean;
+  changes: RemoteFileChangeDto[];
+  truncated: boolean;
+  error?: string;
+}
+
+export const DEFAULT_REMOTE_OVERVIEW: RemoteOverviewDto = { devices: [] };
+
+export async function acpRemoteOverview(options?: {
+  watchDeviceId?: string;
+  watchPath?: string;
+}): Promise<RemoteOverviewDto> {
+  if (!isTauriRuntime()) return { devices: [] };
+  try {
+    const res = await invoke<Partial<RemoteOverviewDto>>('acp_remote_overview', {
+      ...(options?.watchDeviceId ? { watchDeviceId: options.watchDeviceId } : {}),
+      ...(options?.watchPath ? { watchPath: options.watchPath } : {}),
+    });
+    return {
+      devices: Array.isArray(res?.devices) ? res.devices : [],
+    };
+  } catch {
+    return { devices: [] };
+  }
+}
+
+export async function acpRemoteThreadRead(args: {
+  deviceId: string;
+  path: string;
+  since?: number;
+  waitSecs?: number;
+  includePage?: boolean;
+}): Promise<RemoteThreadSnapshotDto> {
+  if (!isTauriRuntime()) {
+    return {
+      deviceId: args.deviceId,
+      path: args.path,
+      revision: 0,
+      messages: [],
+      pageLoaded: false,
+      error: 'Remote threads require the desktop or Android app.',
+    };
+  }
+  const res = await invoke<Partial<RemoteThreadSnapshotDto>>('acp_remote_thread_read', {
+    deviceId: args.deviceId,
+    path: args.path,
+    ...(typeof args.since === 'number' ? { since: args.since } : {}),
+    ...(typeof args.waitSecs === 'number' ? { waitSecs: args.waitSecs } : {}),
+    ...(typeof args.includePage === 'boolean' ? { includePage: args.includePage } : {}),
+  });
+  return {
+    deviceId: res?.deviceId ?? args.deviceId,
+    path: res?.path ?? args.path,
+    revision: typeof res?.revision === 'number' ? res.revision : 0,
+    ...(res?.chat ? { chat: res.chat } : {}),
+    ...(res?.detail ? { detail: res.detail } : {}),
+    messages: Array.isArray(res?.messages) ? res.messages : [],
+    pageLoaded: Boolean(res?.pageLoaded),
+    ...(typeof res?.error === 'string' ? { error: res.error } : {}),
+  };
+}
+
+export async function acpRemoteThreadSend(args: {
+  deviceId: string;
+  path: string;
+  text: string;
+  mode?: '' | 'queue' | 'steer';
+}): Promise<RemoteActionResultDto> {
+  if (!isTauriRuntime()) {
+    throw new Error('Remote threads require the desktop or Android app.');
+  }
+  return invoke<RemoteActionResultDto>('acp_remote_thread_send', {
+    deviceId: args.deviceId,
+    path: args.path,
+    text: args.text,
+    ...(args.mode ? { mode: args.mode } : {}),
+  });
+}
+
+export async function acpRemoteThreadStart(args: {
+  deviceId: string;
+  text: string;
+  project?: string;
+  partner?: string;
+  worktree?: string;
+  branch?: string;
+  createWorktree?: boolean;
+}): Promise<RemoteStartResultDto> {
+  if (!isTauriRuntime()) {
+    throw new Error('Remote threads require the desktop or Android app.');
+  }
+  return invoke<RemoteStartResultDto>('acp_remote_thread_start', {
+    deviceId: args.deviceId,
+    text: args.text,
+    ...(args.project ? { project: args.project } : {}),
+    ...(args.partner ? { partner: args.partner } : {}),
+    ...(args.worktree ? { worktree: args.worktree } : {}),
+    ...(args.branch ? { branch: args.branch } : {}),
+    ...(typeof args.createWorktree === 'boolean' ? { createWorktree: args.createWorktree } : {}),
+  });
+}
+
+export async function acpRemoteThreadStop(
+  deviceId: string,
+  path: string,
+): Promise<RemoteActionResultDto> {
+  if (!isTauriRuntime()) {
+    return { ok: false, path };
+  }
+  return invoke<RemoteActionResultDto>('acp_remote_thread_stop', { deviceId, path });
+}
+
+export async function acpRemoteThreadAnswer(
+  deviceId: string,
+  path: string,
+  option: string,
+): Promise<RemoteActionResultDto> {
+  if (!isTauriRuntime()) {
+    return { ok: false, path };
+  }
+  return invoke<RemoteActionResultDto>('acp_remote_thread_answer', { deviceId, path, option });
+}
+
+export async function acpRemoteThreadOption(
+  deviceId: string,
+  path: string,
+  option: string,
+  value: string,
+): Promise<RemoteActionResultDto> {
+  if (!isTauriRuntime()) {
+    return { ok: false, path };
+  }
+  return invoke<RemoteActionResultDto>('acp_remote_thread_option', {
+    deviceId,
+    path,
+    option,
+    value,
+  });
+}
+
+export async function acpRemoteThreadResume(
+  deviceId: string,
+  path: string,
+): Promise<RemoteActionResultDto> {
+  if (!isTauriRuntime()) {
+    return { ok: false, path };
+  }
+  return invoke<RemoteActionResultDto>('acp_remote_thread_resume', { deviceId, path });
+}
+
+export async function acpRemoteProjectBranches(
+  deviceId: string,
+  project: string,
+): Promise<RemoteBranchesResultDto> {
+  if (!isTauriRuntime()) {
+    return { ok: false, branches: [] };
+  }
+  return invoke<RemoteBranchesResultDto>('acp_remote_project_branches', { deviceId, project });
+}
+
+export async function acpRemoteProjectChanges(
+  deviceId: string,
+  project: string,
+  worktree?: string,
+): Promise<RemoteProjectChangesDto> {
+  if (!isTauriRuntime()) {
+    return { ok: false, changes: [], truncated: false };
+  }
+  return invoke<RemoteProjectChangesDto>('acp_remote_project_changes', {
+    deviceId,
+    project,
+    ...(worktree ? { worktree } : {}),
+  });
 }
 
 export async function semanticModelsStatus(): Promise<SemanticModelsStatusDto> {

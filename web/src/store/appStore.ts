@@ -2677,7 +2677,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       filter: taskFilter,
     };
     const shouldFetchGraph = activeDestination === 'graph' || get().inspectorTab === 'graph';
-    const [tree, journal, tasksRes, tagsRes, graphRes, tabsRes, notificationsRes] =
+    const [tree, journal, tasksRes, tagsRes, graphRes, tabsRes, notificationsRes, agentsRes] =
       await Promise.all([
         client.call('tree.list', {}),
         client.call('journal.list', {}),
@@ -2686,6 +2686,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         shouldFetchGraph ? client.call('graph.data', {}) : Promise.resolve(null),
         client.call('tabs.state', {}),
         client.call('notifications.list', {}).catch(() => null),
+        client.call('agents.list', {}).catch(() => null),
       ]);
     if (get().vaultPath !== expectedVaultPath) return;
 
@@ -2740,6 +2741,29 @@ export const useAppStore = create<AppState>((set, get) => ({
           }
         : {}),
       ...(dayCtxRes ? { journalDayContext: dayCtxRes } : {}),
+      ...(agentsRes
+        ? (() => {
+            const streamingId = state.activeAiStream?.threadId ?? null;
+            const streamingThread = streamingId
+              ? state.agentThreads.find((th) => th.id === streamingId) ?? null
+              : null;
+            const nextThreads = streamingThread
+              ? [
+                  streamingThread,
+                  ...agentsRes.threads.filter((th) => th.id !== streamingThread.id),
+                ]
+              : agentsRes.threads;
+            return {
+              agentThreads: nextThreads,
+              agentDevices: agentsRes.devices,
+              waitingAgentsCount: agentsRes.waitingCount,
+              runningAgentsCount: Math.max(
+                agentsRes.runningCount,
+                streamingThread ? 1 : 0,
+              ),
+            };
+          })()
+        : {}),
     }));
     if (activeDestination === 'page' && activePageId) {
       try {
@@ -4571,6 +4595,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         try {
           res = await aiSendMessageStream({
             streamId,
+            threadId: targetThreadId,
             messages: threadHistory,
             activePageId,
             mode: targetMode,
