@@ -22,6 +22,7 @@ mod meta;
 mod pages;
 mod publish;
 pub mod serve;
+mod serve_runtime;
 mod tasks;
 mod tools;
 mod uri;

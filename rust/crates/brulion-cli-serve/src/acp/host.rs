@@ -1709,6 +1709,7 @@ struct TunnelGrant {
 
 enum ChatCallKind {
     Live { poll_serial: u64 },
+    Page { path: String },
     Start,
     Path { path: String },
     Flag { path: String, flag: String },
@@ -2077,7 +2078,9 @@ impl AcpHost {
 
     /// Validates options, initializes stores/tunnel/app link, and binds to `bound_port`.
     pub fn start(&mut self, bound_port: u16) -> Result<(), String> {
-        if self.options.agents.is_empty() {
+        let has_app_link =
+            !self.options.app_socket.is_empty() && !self.options.app_token.is_empty();
+        if self.options.agents.is_empty() && !has_app_link {
             return Err(tr!(
                 "brulion::cli",
                 "No agent: give one with --agent (or --agents)"
@@ -4696,52 +4699,86 @@ impl AcpHost {
             .relay(&asker, target, &parts.join("/"), &body, reply);
     }
 
-    fn chat_page(&self, request: &Request) -> Response {
+    fn handle_chat_page(&mut self, request: &Request, reply: Reply) {
         let path = query_value(request, "path").unwrap_or_default();
         if !is_remote_chat_path(&path) || is_encrypted_note_path(&path) {
-            return api_error(
-                400,
-                "bad_path",
-                "A conversation's page in the notebook's AI folder is needed",
+            self.send_reply(
+                reply,
+                api_error(
+                    400,
+                    "bad_path",
+                    "A conversation's page in the notebook's AI folder is needed",
+                ),
             );
+            return;
         }
         let vault_path = self.notebook_path(&path);
         if vault_path.is_empty() {
-            return api_error(
-                400,
-                "bad_path",
-                "A conversation's page in the notebook's AI folder is needed",
+            self.send_reply(
+                reply,
+                api_error(
+                    400,
+                    "bad_path",
+                    "A conversation's page in the notebook's AI folder is needed",
+                ),
             );
+            return;
         }
         let full = dir_file_path(&self.root, &vault_path);
-        if let Some(size) = self.fs.borrow().file_size(&full)
-            && size > MAX_REMOTE_PAGE_BYTES as u64
-        {
-            return api_error(
-                413,
-                "too_large",
-                &format!("The page is larger than {MAX_REMOTE_PAGE_BYTES} bytes"),
+        let file_size = self.fs.borrow().file_size(&full);
+        if file_size.is_some_and(|size| size > MAX_REMOTE_PAGE_BYTES as u64) {
+            self.send_reply(
+                reply,
+                api_error(
+                    413,
+                    "too_large",
+                    &format!("The page is larger than {MAX_REMOTE_PAGE_BYTES} bytes"),
+                ),
             );
+            return;
         }
         let current = self.notebook.read(&vault_path);
-        if !current.exists {
-            return api_error(
+        if current.exists {
+            if current.byte_len > MAX_REMOTE_PAGE_BYTES {
+                self.send_reply(
+                    reply,
+                    api_error(
+                        413,
+                        "too_large",
+                        &format!("The page is larger than {MAX_REMOTE_PAGE_BYTES} bytes"),
+                    ),
+                );
+                return;
+            }
+            let mut o = Object::new();
+            o.insert("path", vault_path.as_str());
+            o.insert("text", current.text.as_str());
+            self.send_reply(reply, Response::json(200, &o));
+            return;
+        }
+        // Fallback: ask the running desktop app over IPC (`chatRead`) for threads persisted in
+        // `.brulion/chats/*.json` or active in-memory ACP sessions.
+        if self.app_linked() {
+            let mut params = Object::new();
+            params.insert("path", vault_path.as_str());
+            let timeout = self.chat_timeout_ms();
+            self.relay_app(
+                "chatRead",
+                &params,
+                timeout,
+                reply,
+                ChatCallKind::Page { path: vault_path },
+            );
+            return;
+        }
+        self.send_reply(
+            reply,
+            api_error(
                 404,
                 "not_found",
                 &format!("No such conversation here: {vault_path}"),
-            );
-        }
-        if current.byte_len > MAX_REMOTE_PAGE_BYTES {
-            return api_error(
-                413,
-                "too_large",
-                &format!("The page is larger than {MAX_REMOTE_PAGE_BYTES} bytes"),
-            );
-        }
-        let mut o = Object::new();
-        o.insert("path", vault_path.as_str());
-        o.insert("text", current.text.as_str());
-        Response::json(200, &o)
+            ),
+        );
     }
 
     fn chat_timeout_ms(&self) -> u64 {
@@ -4787,6 +4824,29 @@ impl AcpHost {
                 Some(chats) => Response::json(200, &chats.to_json()),
                 None => api_error(502, "bad_answer", "The app's answer holds no revision"),
             },
+            ChatCallKind::Page { path } => {
+                if let Some(text) = result.value("text").as_str() {
+                    if text.len() > MAX_REMOTE_PAGE_BYTES {
+                        api_error(
+                            413,
+                            "too_large",
+                            &format!("The page is larger than {MAX_REMOTE_PAGE_BYTES} bytes"),
+                        )
+                    } else {
+                        let resolved = result.value("path").as_str().unwrap_or(&path);
+                        let mut o = Object::new();
+                        o.insert("path", resolved);
+                        o.insert("text", text);
+                        Response::json(200, &o)
+                    }
+                } else {
+                    api_error(
+                        404,
+                        "not_found",
+                        &format!("No such conversation here: {path}"),
+                    )
+                }
+            }
             ChatCallKind::Start => {
                 let p = result.value("path").to_qstring();
                 if is_remote_chat_path(&p) {
@@ -4849,8 +4909,7 @@ impl AcpHost {
             return;
         }
         if parts.len() == 2 && parts[1] == "page" {
-            let resp = self.chat_page(request);
-            self.send_reply(reply, resp);
+            self.handle_chat_page(request, reply);
             return;
         }
         if parts.len() == 1 {
@@ -4962,11 +5021,15 @@ impl AcpHost {
                     return;
                 }
             };
+            let proj_label = params.value("project").to_qstring();
+            let scope_label = if proj_label.is_empty() {
+                "Notes"
+            } else {
+                proj_label.as_str()
+            };
             self.say(&format!(
                 "{} ({}) starts a thread of {} in the app",
-                device.name,
-                device.id,
-                params.value("project").to_qstring()
+                device.name, device.id, scope_label
             ));
             let timeout = self.chat_timeout_ms();
             self.relay_app("chatStart", &params, timeout, reply, ChatCallKind::Start);
@@ -7813,26 +7876,32 @@ fn chat_send_params(path: &str, body: &Object) -> Result<Object, Response> {
 }
 
 fn chat_start_params(body: &Object) -> Result<Object, Response> {
-    let project = body.value("project").to_qstring().trim().to_owned();
+    let project_val = body.value("project");
+    if !project_val.is_undefined() && !project_val.is_null() && !project_val.is_string() {
+        return Err(api_error(400, "bad_request", "project is a string"));
+    }
+    let project = project_val.to_qstring().trim().to_owned();
     let text = body.value("text");
     let Some(text_str) = text.as_str() else {
         return Err(api_error(
             400,
             "bad_request",
-            "The project and the first message (text) are needed",
+            "The first message (text) is needed",
         ));
     };
-    if project.is_empty() || text_str.trim().is_empty() {
+    let pictures = remote_pictures_from_json(body.value("pictures"))
+        .map_err(|why| api_error(400, "bad_pictures", &why))?;
+    if text_str.trim().is_empty() && pictures.is_empty() {
         return Err(api_error(
             400,
             "bad_request",
-            "The project and the first message (text) are needed",
+            "The first message (text) is needed",
         ));
     }
-    let pictures = remote_pictures_from_json(body.value("pictures"))
-        .map_err(|why| api_error(400, "bad_pictures", &why))?;
     let mut params = Object::new();
-    params.insert("project", project.as_str());
+    if !project.is_empty() {
+        params.insert("project", project.as_str());
+    }
     params.insert("text", text_str);
     for key in ["partner", "worktree", "branch"] {
         let v = body.value(key);

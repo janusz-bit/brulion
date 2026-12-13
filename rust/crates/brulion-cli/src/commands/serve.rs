@@ -50,6 +50,10 @@ use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 
+use crate::commands::serve_runtime::{
+    AppSocketBridge, ProcEvent, StdAgentSpawner, StdCommandSpawner, StdGitBackend,
+    drain_proc_events, probe_tailscale,
+};
 use crate::context::{Call, Context, parse_fixed_now};
 use crate::mcp::{McpDispatcher, McpPolicy, Outcome, find_tool};
 use crate::registry::{Command, tool_name};
@@ -1169,22 +1173,47 @@ pub(crate) fn serve_acp_host(
                 streams,
             );
         }
-        return fail_run(
-            ctx,
-            command,
-            CliError::new(
-                EXIT_UNAVAILABLE,
-                "no_tailscale",
-                tr!(
-                    "brulion::cli",
-                    "Tailscale is not usable here: %1",
-                    "tailscaled is not running"
-                ),
-            ),
-            streams,
-        );
-    }
-    if !args.value("tailnetUser").to_qstring().trim().is_empty() {
+        match probe_tailscale() {
+            Ok(ts) => {
+                let dns = ts.dns_name.trim().trim_end_matches('.').to_owned();
+                if !dns.is_empty() && options.public_host.is_empty() {
+                    options.public_host = dns;
+                }
+                if tailnet && !listen_given {
+                    if let Some(ipv4) = ts.ipv4() {
+                        options.address = HostAddress::parse(&ipv4.to_string());
+                    } else {
+                        return fail_run(
+                            ctx,
+                            command,
+                            CliError::new(
+                                EXIT_UNAVAILABLE,
+                                "no_tailscale",
+                                tr!(
+                                    "brulion::cli",
+                                    "Tailscale is not usable here: %1",
+                                    "no Tailscale IPv4 address"
+                                ),
+                            ),
+                            streams,
+                        );
+                    }
+                }
+            }
+            Err(why) => {
+                return fail_run(
+                    ctx,
+                    command,
+                    CliError::new(
+                        EXIT_UNAVAILABLE,
+                        "no_tailscale",
+                        tr!("brulion::cli", "Tailscale is not usable here: %1", &why),
+                    ),
+                    streams,
+                );
+            }
+        }
+    } else if !args.value("tailnetUser").to_qstring().trim().is_empty() {
         return fail_run(
             ctx,
             command,
@@ -1200,7 +1229,8 @@ pub(crate) fn serve_acp_host(
         );
     }
 
-    if options.agents.is_empty() {
+    let has_app_link = !options.app_socket.is_empty() && !options.app_token.is_empty();
+    if options.agents.is_empty() && !has_app_link {
         return fail_run(
             ctx,
             command,
@@ -1346,17 +1376,22 @@ pub(crate) fn serve_acp_host(
 
     let agents_for_envelope = options.agents.clone();
     let tools_enabled = options.tools;
-    let app_chats_enabled = !options.app_socket.is_empty();
+    let app_socket_path = options.app_socket.clone();
+    let app_chats_enabled = !app_socket_path.is_empty();
     let sync_enabled = sync_hook.is_some();
     let projects_file = options.projects_file.clone();
     let vault_root = ctx.vault_root().to_owned();
 
+    let (proc_tx, proc_rx) = std::sync::mpsc::channel::<ProcEvent>();
     let log_buf: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
     let log_sink_buf = Rc::clone(&log_buf);
     let mut host = AcpHost::new(vault_root.as_str(), options, std_fs(), clock);
     host.set_log(Box::new(move |line| {
         log_sink_buf.borrow_mut().push(line.to_owned());
     }));
+    host.set_agent_spawner(Box::new(StdAgentSpawner::new(proc_tx.clone())));
+    host.set_command_spawner(Box::new(StdCommandSpawner::new(proc_tx)));
+    host.set_git(Box::new(StdGitBackend));
     host.set_sync(sync_hook);
 
     if let Err(err) = host.start(bound_port) {
@@ -1427,13 +1462,23 @@ pub(crate) fn serve_acp_host(
         None => None,
     };
 
-    run_acp_tcp_loop(listener, &mut host, stop.as_ref(), &log_buf, streams.stderr);
+    run_acp_tcp_loop(
+        listener,
+        &mut host,
+        app_socket_path,
+        &proc_rx,
+        stop.as_ref(),
+        &log_buf,
+        streams.stderr,
+    );
     0
 }
 
 fn run_acp_tcp_loop(
     listener: TcpListener,
     host: &mut AcpHost,
+    app_socket_path: String,
+    proc_rx: &std::sync::mpsc::Receiver<ProcEvent>,
     stop: Option<&Arc<AtomicBool>>,
     log_buf: &Rc<RefCell<Vec<String>>>,
     stderr: &mut dyn Write,
@@ -1442,12 +1487,20 @@ fn run_acp_tcp_loop(
     let mut conns: HashMap<ConnId, TcpStream> = HashMap::new();
     let mut next_conn: ConnId = 1;
     let mut buf = [0u8; 16384];
+    let mut app_bridge = AppSocketBridge::new(app_socket_path);
 
     loop {
         if stop.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
             break;
         }
         let mut did_work = false;
+
+        if app_bridge.pump(host) {
+            did_work = true;
+        }
+        if drain_proc_events(proc_rx, host) {
+            did_work = true;
+        }
 
         loop {
             match listener.accept() {
@@ -1500,6 +1553,9 @@ fn run_acp_tcp_loop(
         }
 
         host.poll();
+        if app_bridge.pump(host) {
+            did_work = true;
+        }
 
         for action in host.take_actions() {
             match action {

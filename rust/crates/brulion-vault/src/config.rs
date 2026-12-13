@@ -56,6 +56,8 @@ pub const VAULT_CONFIG_PATH: &str = ".brulion/config.json";
 pub const VAULT_DICTIONARY_PATH: &str = ".brulion/dictionary.txt";
 /// ".brulion/comments" — the folder of a shared notebook's comments, one file each.
 pub const COMMENTS_FOLDER: &str = ".brulion/comments";
+/// ".brulion/chats" — persisted AI chat threads, one JSON file per thread, synced across devices.
+pub const CHATS_FOLDER: &str = ".brulion/chats";
 
 /// The files of the settings folder a notebook tracks and syncs: its settings and its dictionary.
 pub const NOTEBOOK_SETTINGS_FILES: [&str; 2] = [VAULT_CONFIG_PATH, VAULT_DICTIONARY_PATH];
@@ -74,6 +76,18 @@ pub fn is_comment_path(path: &str) -> bool {
         && path.starts_with(prefix)
         && path.ends_with(".md")
         && !path[prefix.len()..].contains('/')
+}
+
+/// The persisted AI chats folder or a `.json` thread file right in it (dotfiles / temp files excluded).
+pub fn is_chat_thread_path(path: &str) -> bool {
+    if path == CHATS_FOLDER {
+        return true;
+    }
+    let prefix = ".brulion/chats/";
+    let Some(name) = path.strip_prefix(prefix) else {
+        return false;
+    };
+    name.len() > 5 && !name.starts_with('.') && name.ends_with(".json") && !name.contains('/')
 }
 
 /// `QVariantMap`: what [`flashcards_settings`] gives and [`apply_flashcards_config`] takes —

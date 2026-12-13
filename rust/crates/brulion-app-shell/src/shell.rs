@@ -3734,7 +3734,10 @@ impl AppShell {
         });
         self.security
             .on_vault_mounted(self.fs.as_ref(), &root_path, mono_now, same_vault_refresh);
-        if !same_vault_refresh {
+        if same_vault_refresh {
+            let disk_threads = self.load_persisted_agent_threads(&root_path);
+            self.merge_refreshed_agent_threads(disk_threads);
+        } else {
             self.agent_threads = self.load_persisted_agent_threads(&root_path);
         }
         self.refresh_conflict_count();
@@ -5723,6 +5726,40 @@ impl AppShell {
                 .then_with(|| a.id.cmp(&b.id))
         });
         loaded
+    }
+
+    fn merge_refreshed_agent_threads(&mut self, disk_threads: Vec<AgentThread>) {
+        let mut by_id: HashMap<String, AgentThread> = disk_threads
+            .into_iter()
+            .map(|t| (t.id.clone(), t))
+            .collect();
+        let mut merged: Vec<AgentThread> = Vec::with_capacity(by_id.len() + 2);
+
+        for existing in &self.agent_threads {
+            let active_in_memory = matches!(
+                existing.state,
+                AgentThreadState::Working | AgentThreadState::Waiting
+            );
+            if let Some(disk) = by_id.remove(&existing.id) {
+                if active_in_memory
+                    && (existing.updated_at_ms >= disk.updated_at_ms
+                        || existing.messages.len() >= disk.messages.len())
+                {
+                    merged.push(existing.clone());
+                } else {
+                    merged.push(disk);
+                }
+            } else if active_in_memory {
+                merged.push(existing.clone());
+            }
+        }
+        merged.extend(by_id.into_values());
+        merged.sort_by(|a, b| {
+            b.updated_at_ms
+                .cmp(&a.updated_at_ms)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        self.agent_threads = merged;
     }
 
     fn persist_agent_thread(&self, thread: &AgentThread) {
