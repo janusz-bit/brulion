@@ -908,19 +908,21 @@
   color: var(--brulion-fg-muted);
 }
 
+/* A task's state in words of the UI's language, in sentence case (DESIGN.md "The Sentence Case
+   Rule", "The State Label Rule": Label size, ink muted or stronger, never mono capitals). */
 .task-state-badge {
   display: inline-flex;
   align-items: center;
-  padding: 1px 6px;
+  padding: 1px 8px;
   margin-right: 6px;
   border: none;
   border-radius: var(--brulion-radius-full);
   background: var(--brulion-chip-neutral-bg);
   color: var(--brulion-fg-muted);
-  font-family: var(--brulion-font-mono);
-  font-size: var(--brulion-text-meta);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
   font-weight: 500;
-  line-height: 1.4;
+  line-height: 1.5;
   vertical-align: middle;
   cursor: pointer;
 }
@@ -930,11 +932,12 @@
   color: var(--brulion-accent-text);
 }
 
+/* A task's priority: an arrow in ink, never red or amber (docs/REDESIGN.md "Tasks"). */
 .task-priority {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 1px 6px;
+  padding: 3px 5px;
   margin-right: 6px;
   border: none;
   border-radius: var(--brulion-radius-full);
@@ -990,6 +993,27 @@
   cursor: pointer;
   border: none;
   font: inherit;
+}
+
+/* The chips of a block's dates, rule and done date: Inter inside the note's Literata, a step
+   under its size, their icons drawn — never the note's own emoji (DESIGN.md "Chips and tags",
+   "Shapes"). */
+.b-chip.block-chip {
+  gap: 4px;
+  padding: 1px 8px 1px 6px;
+  font-family: var(--brulion-font-ui);
+  font-size: 0.82em;
+  font-weight: 500;
+  line-height: 1.5;
+  vertical-align: baseline;
+}
+
+.b-chip.block-chip > svg {
+  flex-shrink: 0;
+}
+
+.b-chip.block-chip .voice-meta {
+  font-size: 0.94em;
 }
 
 .b-chip--interactive:hover {
@@ -1226,6 +1250,13 @@
   font-size: var(--brulion-text-label);
   font-weight: 500;
   color: var(--brulion-fg-muted);
+}
+
+.date-chip-menu__head-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
 .date-chip-menu__head-value {

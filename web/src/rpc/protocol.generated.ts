@@ -1092,9 +1092,11 @@ export interface DrawingSummaryDto {
 export interface EditorBlock {
   blockId?: string;
   blocked?: boolean;
+  cancelledLabel?: string;
   collapsed?: boolean;
   dependsOn?: string[];
   done?: boolean;
+  doneLabel?: string;
   due?: string;
   dueIso?: string;
   hasChildren?: boolean;
@@ -1109,6 +1111,7 @@ export interface EditorBlock {
   overdue?: boolean;
   priority?: string;
   recurrence?: string;
+  recurrenceLabel?: string;
   reminder?: string;
   reminderAlarm?: boolean;
   reminderIso?: string;
@@ -2342,6 +2345,10 @@ export interface IoMemoryFileDto {
   path: string;
 }
 
+export interface JournalCaptureParams {
+  text: string;
+}
+
 export interface JournalDay {
   blocks: EditorBlock[];
   date: string;
@@ -2991,6 +2998,16 @@ export interface QrReceiveResult {
   pageId: string;
   path: string;
   title: string;
+}
+
+export interface QuickCaptureResult {
+  date: string;
+  kind: string;
+  line: number;
+  path: string;
+  text: string;
+  time: string;
+  when: string;
 }
 
 export interface RecentVault {
@@ -4274,6 +4291,7 @@ export interface RpcMethods {
   'io.exportPlan': { params: IoExportPlanParams; result: IoExportPlanResult };
   'io.formats': { params: NoParams; result: IoFormatsResult };
   'io.importFiles': { params: IoImportFilesParams; result: IoImportFilesResult };
+  'journal.capture': { params: JournalCaptureParams; result: QuickCaptureResult };
   'journal.dayContext': { params: JournalDayContextParams; result: JournalDayContextResult };
   'journal.dayPage': { params: JournalDayPageParams; result: JournalDayPageResult };
   'journal.list': { params: JournalListParams; result: JournalListResult };
@@ -4495,6 +4513,7 @@ export const RPC_METHOD_NAMES = [
   'io.exportPlan',
   'io.formats',
   'io.importFiles',
+  'journal.capture',
   'journal.dayContext',
   'journal.dayPage',
   'journal.list',

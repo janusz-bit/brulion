@@ -110,9 +110,9 @@ use crate::protocol::{
     GymToggleExerciseParams, HabitsCreateParams, HabitsDeleteParams, HabitsLogParams,
     HabitsToggleParams, HabitsUpdateParams, HistorySnapshotParams, HotkeysSetParams,
     IoAnalyzeCsvParams, IoExportPageParams, IoExportPlanParams, IoImportFilesParams,
-    JournalDayContextParams, JournalDayPageParams, JournalDayPageResult, JournalListParams,
-    LinkedDevice, LockActivityParams, LockConfigureParams, LockLockResult, LockStatus,
-    LockUnlockParams, LockUnlockResult, MAX_ALARM_RING_MINUTES, MAX_SNOOZE_MINUTES,
+    JournalCaptureParams, JournalDayContextParams, JournalDayPageParams, JournalDayPageResult,
+    JournalListParams, LinkedDevice, LockActivityParams, LockConfigureParams, LockLockResult,
+    LockStatus, LockUnlockParams, LockUnlockResult, MAX_ALARM_RING_MINUTES, MAX_SNOOZE_MINUTES,
     MIN_ALARM_RING_MINUTES, MIN_SNOOZE_MINUTES, MediaModelActionParams, NavigateTarget, NoteMode,
     NotificationItem, NotificationKind, NotificationsListResult, NotificationsMarkAllReadResult,
     PageCreateParams, PageCreateUniqueParams, PageDeletePropertyParams, PageDeleteResult,
@@ -3242,6 +3242,14 @@ impl AppShell {
                         sep,
                     )?,
                 )
+            }
+            "journal.capture" => {
+                // What the quick capture window, the tray and the palette take down: a date
+                // phrase in the line makes it a task with a reminder or a due date.
+                let p: JournalCaptureParams =
+                    parse_params::<rpc_method::JournalCapture>(method, params)?;
+                let result = self.quick_capture(&p.text)?;
+                reply::<rpc_method::JournalCapture>(method, result)
             }
             "journal.dayContext" => {
                 let p: JournalDayContextParams =

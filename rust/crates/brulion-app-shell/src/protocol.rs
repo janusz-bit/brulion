@@ -702,6 +702,15 @@ pub struct EditorBlock {
     pub start_iso: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recurrence: Option<String>,
+    // The chips' words, in the UI's language: the rule of `recurrence` ("co tydzień w
+    // poniedziałek") and the task's done and cancelled dates as the other chips say dates
+    // ("wczoraj", "pt 4 gru").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recurrence_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancelled_label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reminder_iso: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -6455,6 +6464,14 @@ pub struct TableExportCsvResult {
     pub csv: String,
     pub rows: usize,
     pub cols: usize,
+}
+
+// `journal.capture`: the line quick capture takes down into today's journal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct JournalCaptureParams {
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

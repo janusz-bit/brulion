@@ -189,6 +189,7 @@ import {
   type PeriodicKind,
   type PeriodicListResult,
   type PlatformKind,
+  type QuickCaptureResult,
   type RecentVault,
   type ReplaceApplyResult,
   type ReplacePreviewResult,
@@ -640,6 +641,12 @@ export interface AppState {
   deletePage: (pageId: string) => Promise<void>;
   runEditorCommand: (pageId: string, command: EditorCommand) => Promise<EditorStateResult | null>;
   captureToToday: (text: string) => Promise<void>;
+  /**
+   * Quick capture: `text` goes to today's journal as the shell reads it — a date phrase in it
+   * ("jutro o 18", "w piątek") makes the line a task with a reminder or a due date. Answers with
+   * what the line became, `null` without a notebook or a text.
+   */
+  quickCapture: (text: string) => Promise<QuickCaptureResult | null>;
   loadTasks: (filter?: TaskFilter, query?: string, extra?: Partial<TasksListParams>) => Promise<void>;
   toggleTask: (taskId: string) => Promise<void>;
   updateTask: (params: TasksUpdateParams) => Promise<TaskItem | null>;
@@ -3633,6 +3640,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       command: { type: 'appendBlock', text: trimmed },
     });
     await get().refreshCoreData();
+  },
+
+  quickCapture: async (text) => {
+    const { client } = get();
+    const trimmed = text.trim();
+    if (!client || trimmed.length === 0) return null;
+    const captured = await client.call('journal.capture', { text: trimmed });
+    await get().refreshCoreData();
+    return captured;
   },
 
   loadTasks: async (filter, query, extra) => {

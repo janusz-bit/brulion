@@ -273,6 +273,7 @@ rpc_methods! {
     "table.mutate" => TableMutate(TableMutateParams) -> TableMutateResult;
     "table.exportCsv" => TableExportCsv(TableExportCsvParams) -> TableExportCsvResult;
     "journal.dayContext" => JournalDayContext(JournalDayContextParams) -> JournalDayContextResult;
+    "journal.capture" => JournalCapture(JournalCaptureParams) -> QuickCaptureResult;
     "pages.listMeta" => PagesListMeta(PagesListMetaParams) -> PagesListMetaResult;
     "pages.bulkAction" => PagesBulkAction(PagesBulkActionParams) -> PagesBulkActionResult;
     "tags.rename" => TagsRename(TagsRenameParams) -> TagsRenameResult;

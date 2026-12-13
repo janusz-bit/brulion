@@ -51,6 +51,18 @@ function saveStoredDraft(text: string): void {
   }
 }
 
+/** "pon., 14 gru, 18:00": the day and the time a captured line was given, in the UI's language. */
+function formatCapturedWhen(date: string, time: string, language: string): string {
+  const [year, month, day] = date.split('-').map(Number);
+  if (!year || !month || !day) return time ? `${date} ${time}` : date;
+  // A local date: a reminder's day is wall-clock time and never goes through UTC.
+  const label = new Intl.DateTimeFormat(
+    language === 'pl' ? 'pl-PL' : language === 'de' ? 'de-DE' : 'en-GB',
+    { weekday: 'short', day: 'numeric', month: 'short' },
+  ).format(new Date(year, month - 1, day));
+  return time ? `${label}, ${time}` : label;
+}
+
 function isMacOs(): boolean {
   return typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent);
 }
@@ -80,7 +92,7 @@ export function QuickCaptureBody({
 }: QuickCaptureBodyProps) {
   const { t, language } = useI18n();
   const client = useAppStore((s) => s.client);
-  const captureToToday = useAppStore((s) => s.captureToToday);
+  const quickCapture = useAppStore((s) => s.quickCapture);
   const createPage = useAppStore((s) => s.createPage);
   const savePageContent = useAppStore((s) => s.savePageContent);
   const addTask = useAppStore((s) => s.addTask);
@@ -234,6 +246,8 @@ export function QuickCaptureBody({
     setSaveError(null);
     try {
       let createdPageId: string | null = null;
+      // What a line of the journal became when a date was written into it (docs/SYNTAX.md §8).
+      let understood: string | null = null;
       if (target === 'journal') {
         let body = trimmed;
         if (recorded) {
@@ -243,7 +257,13 @@ export function QuickCaptureBody({
           );
           if (embed) body = body ? `${body}\n${embed}` : embed;
         }
-        await captureToToday(body);
+        const captured = await quickCapture(body);
+        if (captured && (captured.kind === 'reminder' || captured.kind === 'due')) {
+          understood = t(
+            captured.kind === 'reminder' ? 'captureSavedReminderToast' : 'captureSavedDueToast',
+            { when: formatCapturedWhen(captured.date, captured.time, language) },
+          );
+        }
       } else if (target === 'page') {
         const page = await createPage(resolvedPageTitle);
         if (page) {
@@ -286,7 +306,9 @@ export function QuickCaptureBody({
 
       pushToast({
         id: `capture-saved-${Date.now()}`,
-        message: t('captureSavedToast', { destination: destinationLabel.replace(/^→\s*/, '') }),
+        message:
+          understood ??
+          t('captureSavedToast', { destination: destinationLabel.replace(/^→\s*/, '') }),
         tone: 'success',
         actionLabel: t('captureSavedOpen'),
         onAction: () => {
@@ -307,10 +329,11 @@ export function QuickCaptureBody({
     }
   }, [
     addTask,
-    captureToToday,
+    quickCapture,
     createPage,
     destinationLabel,
     finishClose,
+    language,
     navigate,
     openPage,
     pushToast,
@@ -463,24 +486,30 @@ export function QuickCaptureBody({
           >
             {t('captureHintTag')}
           </button>
-          <button
-            type="button"
-            className="capture__hint-sample"
-            aria-label={t('captureHintInsertAria', { sample: t('captureHintDate') })}
-            data-testid="capture-hint-date"
-            onClick={() => insertHintToken(t('captureHintDate'))}
-          >
-            {t('captureHintDate')}
-          </button>
-          <button
-            type="button"
-            className="capture__hint-sample"
-            aria-label={t('captureHintInsertAria', { sample: t('captureHintTime') })}
-            data-testid="capture-hint-time"
-            onClick={() => insertHintToken(t('captureHintTime'))}
-          >
-            {t('captureHintTime')}
-          </button>
+          {/* A date in the words of the text makes the line a task: only today's journal reads
+              them (a new page keeps its text, a task of the list gets today). */}
+          {target === 'journal' ? (
+            <>
+              <button
+                type="button"
+                className="capture__hint-sample"
+                aria-label={t('captureHintInsertAria', { sample: t('captureHintDate') })}
+                data-testid="capture-hint-date"
+                onClick={() => insertHintToken(t('captureHintDate'))}
+              >
+                {t('captureHintDate')}
+              </button>
+              <button
+                type="button"
+                className="capture__hint-sample"
+                aria-label={t('captureHintInsertAria', { sample: t('captureHintTime') })}
+                data-testid="capture-hint-time"
+                onClick={() => insertHintToken(t('captureHintTime'))}
+              >
+                {t('captureHintTime')}
+              </button>
+            </>
+          ) : null}
         </div>
 
         <VoiceNoteStrip
