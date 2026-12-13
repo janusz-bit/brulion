@@ -482,6 +482,28 @@
   gap: 6px;
 }
 
+.task-date-popover__fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.task-date-popover__toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--brulion-fg);
+  cursor: pointer;
+}
+
+.task-date-popover__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .b-modal--tasks-query,
 .b-modal--tasks-time {
   width: min(640px, 94vw);

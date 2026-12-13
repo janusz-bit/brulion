@@ -1848,22 +1848,30 @@ export function buildAndroidRemindersFromCalendar(
       : undefined;
 
   for (const item of items) {
-    if ((item.kind !== 'reminder' && item.kind !== 'alarm') || item.done || !item.time) {
+    const isReminder =
+      item.kind === 'reminder' || item.kind === 'alarm' || Boolean(item.hasReminder);
+    if (!isReminder || item.done || !item.time) {
       continue;
     }
     const at = parseLocalDateTimeMs(item.date, item.time);
     if (at === null || at <= nowMs) {
       continue;
     }
+    const isAlarm = item.kind === 'alarm' || Boolean(item.isAlarm);
+    const stableKey = `${item.pageId ?? ''}|${item.date}|${item.time}|${item.title}`;
+    const lineZeroBased =
+      typeof item.line === 'number' && Number.isFinite(item.line) && item.line > 0
+        ? Math.floor(item.line) - 1
+        : 0;
     result.push({
-      id: hashStringToInt32(item.id),
+      id: hashStringToInt32(stableKey),
       title: item.title,
       body: '',
       at,
-      alarm: item.kind === 'alarm',
+      alarm: isAlarm,
       path: item.pageId ?? '',
-      line: 0,
-      ...(item.kind === 'alarm' && clampedRing !== undefined ? { ringMinutes: clampedRing } : {}),
+      line: lineZeroBased,
+      ...(isAlarm && clampedRing !== undefined ? { ringMinutes: clampedRing } : {}),
     });
   }
 

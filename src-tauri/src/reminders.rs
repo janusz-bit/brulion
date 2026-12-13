@@ -50,7 +50,7 @@ use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 #[cfg(not(target_os = "android"))]
 use tauri::Emitter;
-use tauri::{AppHandle, Manager, Runtime, State};
+use tauri::{AppHandle, Manager, Runtime};
 
 use crate::backend::AppBackend;
 #[cfg(not(target_os = "android"))]
@@ -2087,14 +2087,13 @@ fn android_preview_sound_result(
 /// Returns live reminder scheduler status, platform notification capabilities, upcoming reminders,
 /// and missed reminders.
 #[tauri::command]
-pub async fn reminders_status<R: Runtime>(
-    app: AppHandle<R>,
-    runtime: State<'_, ReminderRuntime>,
-) -> Result<RemindersStatusDto, String> {
-    #[cfg(target_os = "android")]
-    let _ = runtime;
+pub async fn reminders_status<R: Runtime>(app: AppHandle<R>) -> Result<RemindersStatusDto, String> {
+    crate::startup::wait_ready(&app).await?;
     #[cfg(not(target_os = "android"))]
-    if let Some(tx) = runtime.tx.clone() {
+    if let Some(tx) = app
+        .try_state::<ReminderRuntime>()
+        .and_then(|rt| rt.tx.clone())
+    {
         let (reply_tx, reply_rx) = mpsc::channel();
         if tx.send(RuntimeMsg::Status(reply_tx)).is_ok()
             && let Ok(dto) = tauri::async_runtime::spawn_blocking(move || {
@@ -2106,7 +2105,9 @@ pub async fn reminders_status<R: Runtime>(
             return Ok(dto);
         }
     }
-    let state = app.state::<Mutex<AppBackend>>();
+    let state = app
+        .try_state::<Mutex<AppBackend>>()
+        .ok_or_else(|| "Backend state is not initialized".to_owned())?;
     let backend = state.lock().unwrap_or_else(|e| e.into_inner());
     Ok(fallback_status_from_backend(&backend))
 }
@@ -2116,16 +2117,17 @@ pub async fn reminders_status<R: Runtime>(
 #[tauri::command]
 pub async fn reminders_preview_sound<R: Runtime>(
     app: AppHandle<R>,
-    runtime: State<'_, ReminderRuntime>,
     kind: String,
     sound: Option<ReminderSoundChoiceDto>,
 ) -> Result<ReminderPreviewResultDto, String> {
+    crate::startup::wait_ready(&app).await?;
     let parsed_kind = parse_sound_kind(&kind)?;
     #[cfg(target_os = "android")]
     {
-        let _ = runtime;
         let settings = {
-            let state = app.state::<Mutex<AppBackend>>();
+            let state = app
+                .try_state::<Mutex<AppBackend>>()
+                .ok_or_else(|| "Backend state is not initialized".to_owned())?;
             let backend = state.lock().unwrap_or_else(|e| e.into_inner());
             backend.settings_snapshot()
         };
@@ -2142,7 +2144,10 @@ pub async fn reminders_preview_sound<R: Runtime>(
     #[cfg(not(target_os = "android"))]
     {
         let choice = sound.map(SoundChoice::from);
-        if let Some(tx) = runtime.tx.clone() {
+        if let Some(tx) = app
+            .try_state::<ReminderRuntime>()
+            .and_then(|rt| rt.tx.clone())
+        {
             let (reply_tx, reply_rx) = mpsc::channel();
             if tx
                 .send(RuntimeMsg::PreviewSound {
@@ -2161,7 +2166,9 @@ pub async fn reminders_preview_sound<R: Runtime>(
             }
         }
         let language = {
-            let state = app.state::<Mutex<AppBackend>>();
+            let state = app
+                .try_state::<Mutex<AppBackend>>()
+                .ok_or_else(|| "Backend state is not initialized".to_owned())?;
             let backend = state.lock().unwrap_or_else(|e| e.into_inner());
             backend.settings_snapshot().language
         };
@@ -2177,14 +2184,15 @@ pub async fn reminders_preview_sound<R: Runtime>(
 #[tauri::command]
 pub async fn reminders_send_test<R: Runtime>(
     app: AppHandle<R>,
-    runtime: State<'_, ReminderRuntime>,
     alarm: Option<bool>,
 ) -> Result<ReminderTestResultDto, String> {
+    crate::startup::wait_ready(&app).await?;
     let is_alarm = alarm.unwrap_or(false);
-    #[cfg(target_os = "android")]
-    let _ = runtime;
     #[cfg(not(target_os = "android"))]
-    if let Some(tx) = runtime.tx.clone() {
+    if let Some(tx) = app
+        .try_state::<ReminderRuntime>()
+        .and_then(|rt| rt.tx.clone())
+    {
         let (reply_tx, reply_rx) = mpsc::channel();
         if tx
             .send(RuntimeMsg::SendTest {
@@ -2202,7 +2210,9 @@ pub async fn reminders_send_test<R: Runtime>(
         }
     }
     let settings = {
-        let state = app.state::<Mutex<AppBackend>>();
+        let state = app
+            .try_state::<Mutex<AppBackend>>()
+            .ok_or_else(|| "Backend state is not initialized".to_owned())?;
         let backend = state.lock().unwrap_or_else(|e| e.into_inner());
         backend.settings_snapshot()
     };
@@ -2210,7 +2220,9 @@ pub async fn reminders_send_test<R: Runtime>(
     #[cfg(target_os = "android")]
     {
         let (tz, upcoming_list) = {
-            let state = app.state::<Mutex<AppBackend>>();
+            let state = app
+                .try_state::<Mutex<AppBackend>>()
+                .ok_or_else(|| "Backend state is not initialized".to_owned())?;
             let backend = state.lock().unwrap_or_else(|e| e.into_inner());
             let tz = backend.time_zone().clone();
             let now_z = system_now_zoned(&tz);
@@ -2289,13 +2301,16 @@ pub async fn reminders_send_test<R: Runtime>(
 #[tauri::command]
 pub async fn reminders_dismiss_missed<R: Runtime>(
     app: AppHandle<R>,
-    runtime: State<'_, ReminderRuntime>,
     id: Option<String>,
 ) -> Result<RemindersStatusDto, String> {
+    crate::startup::wait_ready(&app).await?;
     #[cfg(target_os = "android")]
-    let _ = (runtime, id);
+    let _ = id;
     #[cfg(not(target_os = "android"))]
-    if let Some(tx) = runtime.tx.clone() {
+    if let Some(tx) = app
+        .try_state::<ReminderRuntime>()
+        .and_then(|rt| rt.tx.clone())
+    {
         let (reply_tx, reply_rx) = mpsc::channel();
         if tx
             .send(RuntimeMsg::DismissMissed {
@@ -2312,7 +2327,9 @@ pub async fn reminders_dismiss_missed<R: Runtime>(
             return Ok(dto);
         }
     }
-    let state = app.state::<Mutex<AppBackend>>();
+    let state = app
+        .try_state::<Mutex<AppBackend>>()
+        .ok_or_else(|| "Backend state is not initialized".to_owned())?;
     let backend = state.lock().unwrap_or_else(|e| e.into_inner());
     Ok(fallback_status_from_backend(&backend))
 }

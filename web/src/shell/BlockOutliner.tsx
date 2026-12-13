@@ -3292,7 +3292,10 @@ export function BlockOutliner({
                 : dateChipMenuState?.kind === 'start'
                   ? activeDateChipBlock?.startIso ?? todayDate
                   : activeDateChipBlock?.reminderIso ?? todayDate,
-          time: activeDateChipBlock?.reminderTime ?? '',
+          time:
+            dateChipMenuState?.kind === 'reminder' || dateChipMenuState?.kind === 'alarm'
+              ? activeDateChipBlock?.reminderTime ?? ''
+              : '',
           alarm: Boolean(activeDateChipBlock?.reminderAlarm),
           recurrence: activeDateChipBlock?.recurrence ?? '',
         }}

@@ -279,7 +279,7 @@ export function CalendarDayView({
                         type="button"
                         className="calendar-day-view__check-btn"
                         aria-label={t('calendarMarkTaskDone')}
-                        onClick={() => onToggleTask(entry.id)}
+                        onClick={() => onToggleTask(entry.taskId ?? entry.id)}
                       >
                         {entry.done ? (
                           <CheckSquare

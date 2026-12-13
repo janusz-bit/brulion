@@ -758,6 +758,23 @@ pub struct RemindersSnoozeResult {
     pub snoozed: bool,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RemindersDismissMissedParams {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub ids: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RemindersDismissMissedResult {
+    pub dismissed: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -1466,6 +1483,12 @@ pub struct TaskItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reminder_label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reminder_date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reminder_time: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reminder_alarm: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recurrence_label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub priority: Option<TaskPriority>,
@@ -1805,6 +1828,8 @@ pub struct CalendarItem {
     pub has_reminder: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_alarm: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -6537,6 +6562,10 @@ pub struct JournalMissedReminderItem {
     pub alarm: bool,
     pub page_id: String,
     pub page_title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

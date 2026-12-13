@@ -26,6 +26,10 @@ pub async fn rpc<R: Runtime>(
     method: String,
     params: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, RpcError> {
+    crate::startup::wait_ready(&app)
+        .await
+        .map_err(RpcError::internal)?;
+
     let app_for_work = app.clone();
     let params = params.unwrap_or(serde_json::Value::Null);
 
@@ -38,7 +42,9 @@ pub async fn rpc<R: Runtime>(
             == Some(true)
     {
         let active = {
-            let state = app.state::<Mutex<AppBackend>>();
+            let state = app
+                .try_state::<Mutex<AppBackend>>()
+                .ok_or_else(|| RpcError::internal("Backend state is not initialized"))?;
             let backend = state.lock().unwrap_or_else(|e| e.into_inner());
             backend.active_vault_path().map(str::to_owned)
         };
@@ -53,7 +59,13 @@ pub async fn rpc<R: Runtime>(
     let method_for_reminders = method.clone();
     let params_for_automation = params.clone();
     let outcome = tauri::async_runtime::spawn_blocking(move || {
-        let state = app_for_work.state::<Mutex<AppBackend>>();
+        let Some(state) = app_for_work.try_state::<Mutex<AppBackend>>() else {
+            return crate::backend::DispatchOutcome {
+                result: Err(RpcError::internal("Backend state is not initialized")),
+                events: Vec::new(),
+                watcher: WatcherTransition::default(),
+            };
+        };
         let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
         backend.dispatch_with_effects(&method, params)
     })
@@ -322,8 +334,12 @@ pub async fn backup_reveal_file<R: Runtime>(
 ) -> Result<bool, String> {
     use tauri_plugin_opener::OpenerExt;
 
+    crate::startup::wait_ready(&app).await?;
+
     let folder: String = {
-        let state = app.state::<Mutex<AppBackend>>();
+        let state = app
+            .try_state::<Mutex<AppBackend>>()
+            .ok_or_else(|| "Backend state is not initialized".to_owned())?;
         let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
         let val = backend
             .dispatch("backups.list", serde_json::json!({}))

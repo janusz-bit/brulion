@@ -974,7 +974,15 @@ export function CalendarView() {
           activeEventId={activeEvent?.id ?? null}
           onOpenPage={(pageId) => void openPage(pageId)}
           onOpenJournalDay={handleOpenJournalDay}
-          onToggleTask={(taskId) => void toggleTask(taskId)}
+          onToggleTask={(taskId) => {
+            void toggleTask(taskId).catch((err) => {
+              pushToast({
+                id: `calendar-toggle-task-err-${Date.now()}`,
+                message: normalizeRpcError(err).message,
+                tone: 'danger',
+              });
+            });
+          }}
           onSelectEvent={setActiveEvent}
           onCreateAtSlot={(dateIso, startTime, allDay) =>
             setAddInitial({

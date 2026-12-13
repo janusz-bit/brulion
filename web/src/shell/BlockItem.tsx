@@ -321,8 +321,8 @@ const ALL_RENDERED_TASK_METADATA: RenderedTaskMetadata = {
 };
 
 const REMINDER_TOKEN_RE =
-  /⏰\uFE0F?!?[ \t]*(?:\d{4}-\d{2}-\d{2}(?:[ \t]+\d{1,2}:\d{2})?|\d{1,2}:\d{2})/gu;
-const PRIORITY_TOKEN_RE = /(?:[⏫🔼🔽⏬]\uFE0F?|\[#[A-Ca-c]\])/gu;
+  /⏰\uFE0F?!?[ \t]*(?:\d{4}-\d{2}-\d{2}(?:[ \tT]+\d{1,2}:\d{2})?|\d{1,2}:\d{2})/gu;
+const PRIORITY_TOKEN_RE = /(?:[🔺⏫🔼🔽⏬]\uFE0F?|\[#[A-Ca-c]\])/gu;
 const DONE_TOKEN_RE = /✅\uFE0F?[ \t]*\d{4}-\d{2}-\d{2}/gu;
 const CANCELLED_TOKEN_RE = /❌\uFE0F?[ \t]*\d{4}-\d{2}-\d{2}/gu;
 
@@ -509,7 +509,10 @@ function scrollToFootnoteCitation(fnId: string) {
 }
 
 function dateTokenRe(emoji: string): RegExp {
-  return new RegExp(`${emoji}\\uFE0F?[ \\t]*\\d{4}-\\d{2}-\\d{2}`, 'gu');
+  return new RegExp(
+    `${emoji}\\uFE0F?[ \\t]*\\d{4}-\\d{2}-\\d{2}(?:[ \\tT]+\\d{1,2}:\\d{2})?`,
+    'gu',
+  );
 }
 
 /**

@@ -1848,7 +1848,10 @@ fn summarize_sync_report(
 /// Returns the persisted sync configuration (with secrets redacted to boolean flags).
 #[tauri::command]
 pub async fn sync_get_config<R: Runtime>(app: AppHandle<R>) -> Result<SyncConfigDto, String> {
-    let state = app.state::<Mutex<AppBackend>>();
+    crate::startup::wait_ready(&app).await?;
+    let state = app
+        .try_state::<Mutex<AppBackend>>()
+        .ok_or_else(|| "Backend state is not initialized".to_owned())?;
     let backend = state.lock().unwrap_or_else(|e| e.into_inner());
     Ok(SyncConfigDto::from(&backend.sync_config()))
 }

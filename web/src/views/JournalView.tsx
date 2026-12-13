@@ -1,4 +1,4 @@
-import { Bell, X } from 'lucide-react';
+import { AlarmClock, Bell, Check, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { BrulionIcon, Button, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
@@ -63,6 +63,27 @@ function isYesterdayIso(dayDate: string, todayDate: string | undefined): boolean
   return Math.round((todayMs - dayMs) / 86_400_000) === 1;
 }
 
+function formatMissedSnoozeDuration(minutes: number, language: 'en' | 'pl' | 'de'): string {
+  const clamped = Math.max(1, Math.min(120, Math.round(Number.isFinite(minutes) ? minutes : 10)));
+  if (clamped % 60 === 0) {
+    const hours = clamped / 60;
+    if (language === 'pl') return `${hours} godz.`;
+    if (language === 'de') return `${hours} Std.`;
+    return `${hours} h`;
+  }
+  if (language === 'de') return `${clamped} Min.`;
+  return `${clamped} min`;
+}
+
+function resolveMissedReminderLine(item: { id: string; line?: number }): number {
+  if (typeof item.line === 'number' && Number.isFinite(item.line) && item.line >= 0) {
+    return Math.floor(item.line);
+  }
+  const match = /:L(\d+)(?::|$)/.exec(item.id);
+  if (match) return Number(match[1]);
+  return 0;
+}
+
 export function JournalView({ compact = false, focusMode = false }: JournalViewProps) {
   const { t } = useI18n();
   const vaultPath = useAppStore((s) => s.vaultPath);
@@ -81,6 +102,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
   const navigate = useAppStore((s) => s.navigate);
   const toggleTask = useAppStore((s) => s.toggleTask);
   const snoozeReminder = useAppStore((s) => s.snoozeReminder);
+  const dismissMissedReminders = useAppStore((s) => s.dismissMissedReminders);
   const snoozeMinutes = useAppStore((s) => s.settings?.snoozeMinutes ?? 10);
   const loadJournalDayContext = useAppStore((s) => s.loadJournalDayContext);
   const parseNaturalDate = useAppStore((s) => s.parseNaturalDate);
@@ -201,6 +223,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
   const visibleMissed = (journalDayContext?.missedReminders ?? []).filter(
     (m) => !dismissedMissedIds.has(m.id),
   );
+  const snoozeDurationLabel = formatMissedSnoozeDuration(snoozeMinutes, language);
   const daysWithNotesLabel =
     totalDaysWithNotes === 1
       ? t('daysWithNotesOne')
@@ -231,7 +254,11 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
           data-testid="journal-missed-banner"
         >
           <div className="jv-missed__row">
-            <Bell size={15} aria-hidden="true" />
+            {visibleMissed.some((m) => m.alarm) ? (
+              <AlarmClock size={15} aria-hidden="true" />
+            ) : (
+              <Bell size={15} aria-hidden="true" />
+            )}
             <span className="jv-missed__text">
               {visibleMissed.length === 1
                 ? t('journalMissedOne')
@@ -251,65 +278,117 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
               className="rbv-icon-btn"
               data-testid="journal-missed-dismiss"
               aria-label={t('journalMissedDismiss')}
-              onClick={() => setMissedBannerDismissed(true)}
+              onClick={() => {
+                const ids = visibleMissed.map((m) => m.id);
+                setMissedBannerDismissed(true);
+                setDismissedMissedIds((prev) => {
+                  const next = new Set(prev);
+                  for (const id of ids) next.add(id);
+                  return next;
+                });
+                void dismissMissedReminders({ ids });
+              }}
             >
               <X size={14} aria-hidden="true" />
             </button>
           </div>
           {missedReviewOpen ? (
             <div className="jv-missed__list" data-testid="journal-missed-list">
-              {visibleMissed.map((item) => (
-                <div
-                  key={item.id}
-                  className="jv-missed__item"
-                  data-testid={`journal-missed-item-${item.id}`}
-                >
-                  <span className="jv-missed__time">{item.when}</span>
-                  <span className="jv-missed__item-title">{markdownToPreviewText(item.text)}</span>
-                  <button
-                    type="button"
-                    className="b-btn b-btn--ghost b-btn--sm"
-                    data-testid={`journal-missed-done-${item.id}`}
-                    onClick={() => {
-                      void (async () => {
-                        try {
-                          await toggleTask(item.id);
-                          setDismissedMissedIds((prev) => new Set(prev).add(item.id));
-                        } catch (err) {
-                          pushToast({
-                            id: `journal-missed-done-err-${Date.now()}`,
-                            message: normalizeRpcError(err).message,
-                            tone: 'danger',
+              {visibleMissed.map((item) => {
+                const itemLine = resolveMissedReminderLine(item);
+                return (
+                  <div
+                    key={item.id}
+                    className="jv-missed__item"
+                    data-testid={`journal-missed-item-${item.id}`}
+                  >
+                    <div className="jv-missed__item-main">
+                      {item.alarm ? (
+                        <AlarmClock size={14} className="jv-missed__icon" aria-hidden="true" />
+                      ) : (
+                        <Bell size={14} className="jv-missed__icon" aria-hidden="true" />
+                      )}
+                      <span className="jv-missed__time">{item.when}</span>
+                      <button
+                        type="button"
+                        className="jv-missed__item-title"
+                        data-testid={`journal-missed-open-${item.id}`}
+                        title={item.pageTitle}
+                        onClick={() => {
+                          void openPage(item.pageId, {
+                            title: t('navJournal'),
+                            target: { destination: 'journal' },
+                            line: itemLine,
                           });
-                        }
-                      })();
-                    }}
-                  >
-                    {t('journalMissedDone')}
-                  </button>
-                  <button
-                    type="button"
-                    className="b-btn b-btn--ghost b-btn--sm"
-                    data-testid={`journal-missed-snooze-${item.id}`}
-                    onClick={() => {
-                      const rawLine = (item as { line?: number }).line;
-                      const parsedLine =
-                        typeof rawLine === 'number' && Number.isFinite(rawLine)
-                          ? rawLine
-                          : (() => {
-                              const m = /:(\d+)$/.exec(item.id);
-                              return m ? Number(m[1]) : 1;
+                        }}
+                      >
+                        {markdownToPreviewText(item.text)}
+                      </button>
+                    </div>
+                    <div className="jv-missed__actions">
+                      {item.taskId ? (
+                        <button
+                          type="button"
+                          className="b-btn b-btn--ghost b-btn--sm jv-missed__action-btn jv-missed__action-btn--primary"
+                          data-testid={`journal-missed-done-${item.id}`}
+                          onClick={() => {
+                            const targetTaskId = item.taskId;
+                            if (!targetTaskId) return;
+                            void (async () => {
+                              try {
+                                await toggleTask(targetTaskId, true);
+                                setDismissedMissedIds((prev) => new Set(prev).add(item.id));
+                              } catch (err) {
+                                pushToast({
+                                  id: `journal-missed-done-err-${Date.now()}`,
+                                  message: normalizeRpcError(err).message,
+                                  tone: 'danger',
+                                });
+                              }
                             })();
-                      setDismissedMissedIds((prev) => new Set(prev).add(item.id));
-                      void snoozeReminder(item.pageId, parsedLine, snoozeMinutes).catch(() => {
-                        // Keep UI dismissed even if backend does not support reminders.snooze yet.
-                      });
-                    }}
-                  >
-                    {t('journalMissedSnooze')}
-                  </button>
-                </div>
-              ))}
+                          }}
+                        >
+                          <Check size={13} aria-hidden="true" />
+                          <span>{t('journalMissedDone')}</span>
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="b-btn b-btn--ghost b-btn--sm jv-missed__action-btn"
+                        data-testid={`journal-missed-snooze-${item.id}`}
+                        onClick={() => {
+                          void (async () => {
+                            const ok = await snoozeReminder(item.pageId, itemLine, snoozeMinutes);
+                            if (ok) {
+                              setDismissedMissedIds((prev) => new Set(prev).add(item.id));
+                            } else {
+                              pushToast({
+                                id: `journal-missed-snooze-err-${Date.now()}`,
+                                message: t('journalMissedSnoozeFailed'),
+                                tone: 'danger',
+                              });
+                            }
+                          })();
+                        }}
+                      >
+                        {t('journalMissedSnooze', { duration: snoozeDurationLabel })}
+                      </button>
+                      <button
+                        type="button"
+                        className="rbv-icon-btn jv-missed__item-dismiss"
+                        data-testid={`journal-missed-dismiss-${item.id}`}
+                        aria-label={t('journalMissedDismiss')}
+                        onClick={() => {
+                          setDismissedMissedIds((prev) => new Set(prev).add(item.id));
+                          void dismissMissedReminders({ id: item.id });
+                        }}
+                      >
+                        <X size={13} aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           ) : null}
         </div>

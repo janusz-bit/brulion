@@ -687,7 +687,10 @@ fn read_active_page_context(backend: &mut AppBackend, page_id: &str) -> Option<A
 /// Returns the persisted AI configuration (with API key redacted to `hasApiKey`).
 #[tauri::command]
 pub async fn ai_get_config<R: Runtime>(app: AppHandle<R>) -> Result<AiConfigDto, String> {
-    let state = app.state::<Mutex<AppBackend>>();
+    crate::startup::wait_ready(&app).await?;
+    let state = app
+        .try_state::<Mutex<AppBackend>>()
+        .ok_or_else(|| "Backend state is not initialized".to_owned())?;
     let backend = state.lock().unwrap_or_else(|e| e.into_inner());
     Ok(AiConfigDto::from(&backend.ai_config()))
 }
