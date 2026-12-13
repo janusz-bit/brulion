@@ -1232,6 +1232,60 @@ fn the_index_commands() {
     assert!(!r.result("gui").get("running").to_bool());
 }
 
+/// `in:journals` / `in:pages` filter the hits after the search: the notes of the other kind that
+/// rank above must not use the list up.
+#[test]
+fn search_filters_do_not_lose_hits_behind_other_notes() {
+    let mut sandbox = Sandbox::new("search-filters");
+    // Thirty pages that rank above the daily notes for "żółw" (the word is their title).
+    let mut files: Vec<(String, String)> = (1..=30)
+        .map(|i| {
+            (
+                format!("Strony/Żółw {i:02}.md"),
+                format!("żółw żółw żółw strona {i}\n"),
+            )
+        })
+        .collect();
+    for day in 1..=5 {
+        files.push((
+            format!("journals/2026-10-{day:02}.md"),
+            "- długi wpis o zakupach, pracy i domu, na końcu żółw\n".to_owned(),
+        ));
+    }
+    let borrowed: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let dir = sandbox.vault(&borrowed);
+    let r = sandbox.run(&dir, &["search", "in:journals zolw", "--limit", "5"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    let hits = r.array("hits");
+    assert_eq!(hits.len(), 5, "{}", r.describe());
+    for hit in &hits {
+        assert!(
+            hit.get("path").to_qstring().starts_with("journals/"),
+            "{}",
+            r.describe()
+        );
+    }
+    // The Polish filter, and a list shorter than the hits.
+    let r = sandbox.run(&dir, &["search", "w:dziennik żółw", "--limit", "3"]);
+    assert_eq!(r.array("hits").len(), 3, "{}", r.describe());
+    // Pages only: every page, no daily note.
+    let r = sandbox.run(&dir, &["search", "in:pages żółw", "--limit", "40"]);
+    let hits = r.array("hits");
+    assert_eq!(hits.len(), 30, "{}", r.describe());
+    assert!(
+        hits.iter()
+            .all(|hit| hit.get("path").to_qstring().starts_with("Strony/")),
+        "{}",
+        r.describe()
+    );
+    // Without a filter the list is the best hits of both kinds, as ever.
+    let r = sandbox.run(&dir, &["search", "żółw", "--limit", "40"]);
+    assert_eq!(r.array("hits").len(), 35, "{}", r.describe());
+}
+
 #[test]
 fn more_commands() {
     let mut sandbox = Sandbox::new("more");

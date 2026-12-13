@@ -458,10 +458,11 @@ pub(super) fn search(call: &mut Call<'_>) -> CommandResult {
         return call.failed();
     };
     if filters.scopes & (SCOPE_PAGES | SCOPE_JOURNALS) != 0 {
-        // (Asked for more when only some notes may come.)
+        // Only some notes may come (in:journals, in:pages): the filter drops hits of the best
+        // `want`, so more are asked for until the list is full or every hit was looked at.
         let some =
             filters.scopes & (SCOPE_PAGES | SCOPE_JOURNALS) != (SCOPE_PAGES | SCOPE_JOURNALS);
-        let want = if some {
+        let mut want = if some {
             std::cmp::min(1000, limit * 4)
         } else {
             limit
@@ -472,36 +473,46 @@ pub(super) fn search(call: &mut Call<'_>) -> CommandResult {
             meaning.insert("used", false);
             meaning.insert("reason", "semantic_unavailable");
             semantic_warning = true;
+            want = want.max(100);
         }
-        let found = index.search(&text, if semantic { want.max(100) } else { want });
         let dialect = dialect_config(vault.config());
-        let mut listed = 0;
-        for hit in &found {
-            let journal = index
-                .note(&hit.path)
-                .is_some_and(|n| n.journal_date.is_some());
-            let scope = if journal { SCOPE_JOURNALS } else { SCOPE_PAGES };
-            if filters.scopes & scope == 0 {
-                continue;
+        loop {
+            let found = index.search(&text, want);
+            hits.clear();
+            out.clear();
+            let mut listed = 0;
+            for hit in &found {
+                let journal = index
+                    .note(&hit.path)
+                    .is_some_and(|n| n.journal_date.is_some());
+                let scope = if journal { SCOPE_JOURNALS } else { SCOPE_PAGES };
+                if filters.scopes & scope == 0 {
+                    continue;
+                }
+                if listed >= limit {
+                    break;
+                }
+                listed += 1;
+                let mut o = search_hit_json(hit, &dialect);
+                if let Some(line) = hit.line {
+                    let content = note_text(vault, index, &hit.path);
+                    o.insert("ref", line_ref(&hit.path, &content, int(line)));
+                }
+                if semantic {
+                    o.insert("byMeaning", false);
+                }
+                hits.push(Value::Object(o));
+                out.push_str(&hit.path);
+                if let Some(line) = hit.line {
+                    out.push_str(&format!(":{}", line + 1));
+                }
+                out.push_str(&format!("  {}\n", simplified(&hit.excerpt)));
             }
-            if listed >= limit {
+            // (Fewer than asked for: the index has no more.)
+            if !some || listed >= limit || found.len() < want {
                 break;
             }
-            listed += 1;
-            let mut o = search_hit_json(hit, &dialect);
-            if let Some(line) = hit.line {
-                let content = note_text(vault, index, &hit.path);
-                o.insert("ref", line_ref(&hit.path, &content, int(line)));
-            }
-            if semantic {
-                o.insert("byMeaning", false);
-            }
-            hits.push(Value::Object(o));
-            out.push_str(&hit.path);
-            if let Some(line) = hit.line {
-                out.push_str(&format!(":{}", line + 1));
-            }
-            out.push_str(&format!("  {}\n", simplified(&hit.excerpt)));
+            want = want.saturating_mul(4);
         }
     }
     let mut result = Object::new();
