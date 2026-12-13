@@ -100,8 +100,14 @@ impl PathClaims {
         // Thousands of "Untitled" notes stay linear.
         let mut free = path.to_owned();
         if self.is_taken(path) {
-            let ext = paths::extension(path);
-            let stem_len = path.len() - ext.len();
+            // Where the extension starts as it is written: the last dot of the file name, none
+            // for a hidden name (the rule of `paths::extension`, whose lower-cased answer can be
+            // longer or shorter in bytes than the letters written: "İ" → "i̇", "ẞ" → "ß").
+            let base = paths::basename(path);
+            let stem_len = match base.rfind('.') {
+                Some(dot) if dot > 0 => path.len() - base.len() + dot,
+                _ => path.len(),
+            };
             let stem = &path[..stem_len];
             let suffix_ext = &path[stem_len..]; // the extension as written
             let key = path_key(path);

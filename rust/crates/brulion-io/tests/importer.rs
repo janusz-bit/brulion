@@ -437,6 +437,25 @@ fn claims_are_unique_and_linear() {
 }
 
 #[test]
+fn claims_keep_an_extension_whose_lower_case_has_another_length() {
+    // "İ" lower-cases to "i̇" (three bytes for two), "ẞ" to "ß" (two for three): the number goes
+    // before the extension as it is written, never into a letter (a taken "ż.İ" used to panic).
+    let mut claims = PathClaims::new(None);
+    assert_eq!(claims.claim("assets/ż.İ"), "assets/ż.İ");
+    assert_eq!(claims.claim("assets/ż.İ"), "assets/ż 2.İ");
+    assert_eq!(claims.claim("assets/ż.İ"), "assets/ż 3.İ");
+    assert_eq!(claims.claim("Dosya.İndirme"), "Dosya.İndirme");
+    assert_eq!(claims.claim("Dosya.İndirme"), "Dosya 2.İndirme");
+    assert_eq!(claims.claim("Maße.GROẞ"), "Maße.GROẞ");
+    assert_eq!(claims.claim("Maße.GROẞ"), "Maße 2.GROẞ");
+    // A folder's dot is no extension, a hidden name has none.
+    assert_eq!(claims.claim("a.b/plik"), "a.b/plik");
+    assert_eq!(claims.claim("a.b/plik"), "a.b/plik 2");
+    assert_eq!(claims.claim("Żółw/.ukryty"), "Żółw/.ukryty");
+    assert_eq!(claims.claim("Żółw/.ukryty"), "Żółw/.ukryty 2");
+}
+
+#[test]
 fn page_segments() {
     let rows = [
         ("plain", "Zażółć gęślą jaźń", "Zażółć gęślą jaźń"),
