@@ -867,7 +867,8 @@ fn period_end(word: &str, next: bool, ctx: &Ctx<'_>) -> Option<Date> {
     }
 }
 
-/// Hour + optional minutes + optional am/pm (empty = absent). None when out of range.
+/// Hour + optional minutes + optional am/pm (empty = absent). None when out of range; "24" and
+/// "24:00" are the midnight that ends the day.
 fn time_spec(hour: &str, minute: &str, meridiem: &str) -> Option<TimeSpec> {
     let h: i64 = hour.parse().ok()?;
     let min = if minute.is_empty() { 0 } else { int(minute) };
@@ -888,10 +889,26 @@ fn time_spec(hour: &str, minute: &str, meridiem: &str) -> Option<TimeSpec> {
         } else {
             Meridiem::Pm
         });
+    } else if h == 24 && min == 0 {
+        // "o 24:00", "jutro 24:00", "24 Uhr": the midnight that ends the day, as "o północy"
+        // (with a named day `night_after` moves it to the day after).
+        spec.hour = Some(0);
+        spec.midnight = true;
     } else if h > 23 {
         return None;
     }
     Some(spec)
+}
+
+/// How weak an hour is that stands without minutes or a unit: "o 9" needs a time-ish context;
+/// "o 24" — more often an amount ("wzrosło o 24") — is midnight only as the whole phrase or next
+/// to a day ("jutro o 24").
+fn hour_weakness(bare: bool, spec: &TimeSpec) -> Weakness {
+    match (bare, spec.midnight) {
+        (false, _) => Weakness::None,
+        (true, true) => Weakness::Alone,
+        (true, false) => Weakness::Hour,
+    }
 }
 
 // =============================================================================================
@@ -1302,7 +1319,7 @@ fn build_ordinal_day(m: &Caps<'_>, ctx: &Ctx<'_>) -> Option<TokenValue> {
     optional_date_token(next_month_day(day, ctx), Weakness::Ordinal)
 }
 
-fn build_at_hour(m: &Caps<'_>, _: &Ctx<'_>) -> Option<TokenValue> {
+fn build_at_hour(m: &Caps<'_>, ctx: &Ctx<'_>) -> Option<TokenValue> {
     // "9h30": minutes after the "h" (never together with "9:30h15").
     let suffix = cap(m, 6);
     let h_minutes = if suffix.len() == 3 && suffix.starts_with('h') {
@@ -1318,11 +1335,12 @@ fn build_at_hour(m: &Caps<'_>, _: &Ctx<'_>) -> Option<TokenValue> {
         if has(m, 4) { cap(m, 4) } else { h_minutes },
         cap(m, 5),
     )?;
+    // "podwyżka o 24.00 zł": an amount, as it was before 24:00 was read as midnight.
+    if spec.midnight && followed_by_quantity(ctx, end(m)) {
+        return None;
+    }
     let bare = !has(m, 2) && !has(m, 4) && !has(m, 5) && !has(m, 6);
-    Some(time_token(
-        spec,
-        if bare { Weakness::Hour } else { Weakness::None },
-    ))
+    Some(time_token(spec, hour_weakness(bare, &spec)))
 }
 
 fn build_hour_daypart(m: &Caps<'_>, _: &Ctx<'_>) -> Option<TokenValue> {
@@ -1332,7 +1350,10 @@ fn build_hour_daypart(m: &Caps<'_>, _: &Ctx<'_>) -> Option<TokenValue> {
     }
     let mut spec = time_spec(cap(m, 2), cap(m, 4), "")?;
     let part = dayparts().get(&cap_key(m, 5))?.spec.daypart?;
-    if matches!(part, Daypart::Morning | Daypart::Forenoon) && spec.hour.unwrap_or(0) > 12 {
+    // "13 rano" and "24 rano" are no times.
+    if matches!(part, Daypart::Morning | Daypart::Forenoon)
+        && (spec.midnight || spec.hour.unwrap_or(0) > 12)
+    {
         return None;
     }
     spec.daypart = Some(part);
@@ -1358,10 +1379,7 @@ fn build_daypart(m: &Caps<'_>, ctx: &Ctx<'_>) -> Option<TokenValue> {
 fn build_german_hour(m: &Caps<'_>, _: &Ctx<'_>) -> Option<TokenValue> {
     let spec = time_spec(cap(m, 2), cap(m, 3), "")?;
     let bare = !has(m, 3) && !has(m, 4);
-    Some(time_token(
-        spec,
-        if bare { Weakness::Hour } else { Weakness::None },
-    ))
+    Some(time_token(spec, hour_weakness(bare, &spec)))
 }
 
 /// German "halb 8" = 7:30 ("um halb 8"): 1 = the preposition, 2 = hour.

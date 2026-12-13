@@ -1668,7 +1668,8 @@ token menu.
 The date picker / slash commands accept Polish and English phrases and insert canonical
 tokens: `dziś`, `jutro`, `pojutrze`, `w piątek`, `w przyszły poniedziałek`, `za 2 dni`,
 `za 3 godziny`, `za tydzień`, `15 października`, `15.10`, `15.10.2026 18:30`, `o 9`,
-`jutro o 7:30`, `today`, `tomorrow`, `next friday`, `in 2 hours`, `Oct 15 6pm`. An abbreviated
+`jutro o 7:30`, `today`, `tomorrow`, `next friday`, `in 2 hours`, `Oct 15 6pm`. `24:00`
+(`jutro o 24:00`, `24 Uhr`) is the midnight that ends the day, as `o północy` is. An abbreviated
 weekday or month may carry its dot — `w pon. o 9`, `15 paź. o 10`, `Fri. at 5pm`, `am Do. um 9` —:
 the dot is part of the phrase, so the time after it still belongs to that day. A day and a
 month in a street's name are no date: `ul. 3 Maja 12`, `na placu 1 Maja`, `rondo 11 Listopada`

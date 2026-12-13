@@ -1192,6 +1192,47 @@ fn following_night() {
         when,
     );
 }
+/// "24:00" is the midnight that ends the day, as "o północy" is: with a named day the day after
+/// it. A bare "o 24" is one only as the whole phrase or next to a day — in a sentence it is an
+/// amount, as "o 25" is.
+#[test]
+fn twenty_four_is_the_midnight_that_ends_the_day() {
+    check_rows(
+        &[
+            ("o 24:00", "2026-10-15 00:00"),
+            ("24:00", "2026-10-15 00:00"),
+            ("dziś o 24:00", "2026-10-15 00:00"),
+            ("jutro o 24:00", "2026-10-16 00:00"),
+            ("w piątek 24:00", "2026-10-17 00:00"),
+            ("jutro o północy", "2026-10-16 00:00"),
+            ("godz. 24", "2026-10-15 00:00"),
+            ("o 24", "2026-10-15 00:00"),
+            ("jutro o 24", "2026-10-16 00:00"),
+            ("tomorrow at 24:00", "2026-10-16 00:00"),
+            ("o 24:30", "null"),
+            ("o 25:00", "null"),
+            ("24:01", "null"),
+            // (No midnight in the morning: "rano" alone is read, as before.)
+            ("24 rano", "2026-10-15 08:00"),
+            ("Cena wzrosła o 24.", "null"),
+            ("Przesunąć o 24 i sprawdzić", "null"),
+            ("Podwyżka o 24.00 zł", "null"),
+        ],
+        when,
+    );
+    assert_eq!(strip("Oddać raport jutro o 24:00"), "Oddać raport");
+    assert_eq!(matched("Oddać raport jutro o 24:00"), "jutro o 24:00");
+    check_rows(
+        &[
+            ("24 Uhr", "2026-10-15 00:00"),
+            ("heute um 24 Uhr", "2026-10-15 00:00"),
+            ("morgen um 24:00", "2026-10-16 00:00"),
+            ("Der Preis stieg um 24.", "null"),
+        ],
+        when_de,
+    );
+}
+
 #[test]
 fn end_of_supported_range() {
     let last_day = at(9999, 12, 31, 10, 0, 0);
