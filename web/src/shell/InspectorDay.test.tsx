@@ -77,8 +77,8 @@ describe("the inspector's Day tab", () => {
 
   it('opens a task where it is written, at its line', async () => {
     await showDay([task(7)]);
-    const openPage = vi.spyOn(useAppStore.getState(), 'openPage').mockResolvedValue(undefined);
-    useAppStore.setState({ openPage });
+    const openPage = vi.fn(async () => undefined);
+    useAppStore.setState({ openPage: openPage as never });
 
     cleanup();
     render(<Inspector />);
@@ -94,12 +94,14 @@ describe('the inspector off a page', () => {
       await useAppStore.getState().bootstrap(new BrulionClient(createMockTransport()));
       const pageId = useAppStore.getState().tree!.folders.flatMap((f) => f.pages)[0]!.id;
       await useAppStore.getState().openPage(pageId);
-      expect(useAppStore.getState().inspectorTab).toBe('outline');
-
-      await act(async () => {
-        await useAppStore.getState().navigate({ destination });
-      });
-      expect(useAppStore.getState().inspectorTab).toBe('day');
+      // The tab a page leaves behind (the start's own navigation may still be on its way).
+      for (const tab of ['outline', 'links', 'comments'] as const) {
+        act(() => useAppStore.getState().setInspectorTab(tab));
+        await act(async () => {
+          await useAppStore.getState().navigate({ destination });
+        });
+        expect(useAppStore.getState().inspectorTab).toBe('day');
+      }
     },
   );
 

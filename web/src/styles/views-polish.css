@@ -3336,9 +3336,38 @@
   height: 6px;
 }
 
+/* "+3 more": a count the user acts on, so at Label size in ink muted (DESIGN.md "The State
+   Label Rule"), its word in the interface's font and never broken under its number. */
 .calendar-cell__more {
-  font-size: var(--brulion-text-meta);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
+  font-variant-numeric: tabular-nums;
   color: var(--brulion-fg-muted);
+  white-space: nowrap;
+}
+
+/* Month cells under 72 px wide — a 1200-px window with both side panels open, a split pane —
+   cannot hold a title: they show a dot per entry, as the phone's cells do, never titles cut to
+   a few letters ("Zale…", "2026-12-"; DESIGN.md "Calendar pills", docs/REDESIGN.md "Calendar").
+   The titles are in the selected day's panel under the grid. The grid is 32 px of week numbers
+   and seven cells with 4-px gaps: 7 × 72 + 32 + 7 × 4 = 564. */
+.calendar-grid {
+  container-type: inline-size;
+  container-name: calendar-grid;
+}
+
+@container calendar-grid (max-width: 563px) {
+  .calendar-grid .calendar-cell .calendar-pill,
+  .calendar-grid .calendar-cell__more {
+    display: none;
+  }
+
+  /* Under the day's number, where the pills would start. */
+  .calendar-grid .calendar-cell__dots {
+    display: inline-flex;
+    justify-content: flex-start;
+    padding-left: 2px;
+  }
 }
 
 .calendar-external-row {

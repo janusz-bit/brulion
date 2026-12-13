@@ -9,17 +9,21 @@ import {
   CalendarRange,
   Columns2,
   Command,
+  Database,
+  Dices,
   FilePlus2,
   FileText,
-  Flame,
+  Fingerprint,
+  Focus,
+  FolderInput,
   FolderOpen,
+  FolderPlus,
   GitCompare,
+  Globe,
   Keyboard,
-  Layers,
-  LayoutDashboard,
+  ListTree,
   Lock,
   Palette,
-  Paperclip,
   PenTool,
   Plus,
   Puzzle,
@@ -30,17 +34,40 @@ import {
   Search,
   Shield,
   Sparkles,
+  SunMoon,
   Terminal,
   Trash2,
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BrulionIcon, Kbd, Modal } from '@/components';
+import { BrulionIcon, Kbd, Modal, type BrulionIconName } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { desktopOpenPageWindow, isDesktopTauri, type CommandEntry } from '@/rpc';
 import { getPluginDestinations, isExtensionEnabled } from '@/shell/destinations';
 import { useAppStore } from '@/store/appStore';
 import { foldText, fuzzyScore } from './fuzzy';
+
+/**
+ * A command that goes to a place of the rail carries that place's icon (`shell/destinations.ts`),
+ * so the palette's "Go to" list reads as the rail does — not a column of the generic ⌘ mark.
+ */
+const COMMAND_RAIL_ICONS: Record<string, BrulionIconName> = {
+  'go-journal': 'book-open',
+  'go-calendar': 'calendar',
+  'go-tasks': 'list-todo',
+  'go-habits': 'flame',
+  'go-flashcards': 'layers',
+  'go-gym': 'dumbbell',
+  'go-canvas': 'layout-grid',
+  'go-all-pages': 'files',
+  'go-tags': 'hash',
+  'go-graph': 'network',
+  'go-attachments': 'paperclip',
+  'go-search': 'search',
+  'go-agents': 'sparkles',
+  'go-settings': 'settings',
+  'sync-now': 'refresh-cw',
+};
 
 interface PaletteOption {
   id: string;
@@ -1253,18 +1280,40 @@ export function CommandPalette() {
                           <Plus size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                         ) : option.kind === 'extension-cmd' || option.kind === 'extension-view' ? (
                           <Puzzle size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
-                        ) : option.commandId === 'go-flashcards' ? (
-                          <Layers size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
-                        ) : option.commandId === 'go-habits' ? (
-                          <Flame size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
-                        ) : option.commandId === 'go-canvas' ? (
-                          <LayoutDashboard size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                        ) : option.commandId && COMMAND_RAIL_ICONS[option.commandId] ? (
+                          <BrulionIcon
+                            name={COMMAND_RAIL_ICONS[option.commandId]!}
+                            size={16}
+                            style={{ color: 'var(--brulion-fg)', flexShrink: 0 }}
+                          />
+                        ) : option.commandId === 'go-bases' ? (
+                          <Database size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                        ) : option.commandId === 'go-web-viewer' ? (
+                          <Globe size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                        ) : option.commandId === 'new-page' ? (
+                          <FilePlus2 size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                        ) : option.commandId === 'new-folder' ? (
+                          <FolderPlus size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                        ) : option.commandId === 'new-tab' ? (
+                          <Plus size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                        ) : option.commandId === 'move-page' ? (
+                          <FolderInput size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                        ) : option.commandId === 'unique-note' ? (
+                          <Fingerprint size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                        ) : option.commandId === 'random-note' ? (
+                          <Dices size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                        ) : option.commandId === 'toggle-theme' ? (
+                          <SunMoon size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                        ) : option.commandId === 'toggle-outline-style' ? (
+                          <ListTree size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                        ) : option.commandId === 'toggle-focus' ? (
+                          <Focus size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                        ) : option.commandId === 'backup-now' ? (
+                          <Archive size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                         ) : option.commandId === 'resolve-conflicts' ? (
                           <GitCompare size={16} style={{ color: 'var(--brulion-danger-text)', flexShrink: 0 }} />
                         ) : option.commandId === 'show-shortcuts' ? (
                           <Keyboard size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
-                        ) : option.commandId === 'go-attachments' ? (
-                          <Paperclip size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                         ) : option.commandId === 'switch-vault' ? (
                           <FolderOpen size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                         ) : option.commandId === 'open-docs' ? (

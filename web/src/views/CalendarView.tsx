@@ -823,7 +823,7 @@ export function CalendarView() {
                         </span>
                       ))}
                       {combinedPills.length > 2 ? (
-                        <span className="calendar-cell__more voice-meta">
+                        <span className="calendar-cell__more">
                           {t('calendarMore', { count: combinedPills.length - 2 })}
                         </span>
                       ) : null}

@@ -1095,14 +1095,19 @@ export function SearchView() {
         <div className="search-semantic-strip" data-testid="search-semantic-strip">
           <div className="search-semantic-strip__meta">
             <span data-testid="search-semantic-status-badge">
-              <Badge kind={semStatus.indexedChunks > 0 ? 'accent' : 'neutral'}>
-                {semStatus.indexedChunks > 0
-                  ? t('searchSemanticChunksBadge', {
-                      chunks: semStatus.indexedChunks,
-                      notes: semStatus.indexedNotes,
-                    })
-                  : t('searchSemanticEmptyIndex')}
-              </Badge>
+              {semStatus.indexedChunks > 0 ? (
+                <Badge kind="accent">
+                  {t('searchSemanticChunksBadge', {
+                    chunks: semStatus.indexedChunks,
+                    notes: semStatus.indexedNotes,
+                  })}
+                </Badge>
+              ) : (
+                // A sentence, not a count: the interface's font, not a badge's mono.
+                <span className="search-semantic-strip__empty">
+                  {t('searchSemanticEmptyIndex')}
+                </span>
+              )}
             </span>
             {semStatus.lastIndexedAt ? (
               <span className="voice-meta">{semStatus.lastIndexedAt}</span>
@@ -1173,6 +1178,7 @@ export function SearchView() {
                   <Chip
                     key={tag.name}
                     kind="tag"
+                    title={`#${tag.name}`}
                     onClick={() => handleQueryChange(`#${tag.name}`)}
                   >
                     #{tag.name} <span className="voice-meta">{tag.count}</span>

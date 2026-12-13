@@ -62,6 +62,33 @@ select {
   color: inherit;
 }
 
+/* A drop-down list looks the same on every platform: the toolkit's own arrow goes (WebKitGTK
+   draws a black triangle in a raised frame, Chromium a thin chevron) and a small caret in ink
+   muted stands in its place, with room kept for it. Each list keeps its class's size, fill and
+   frame. `!important`: the classes set `background` and `padding` as shorthands, which would
+   take the caret and its room away again. */
+select:not([multiple]) {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--brulion-fg-muted) 50%),
+    linear-gradient(135deg, var(--brulion-fg-muted) 50%, transparent 50%) !important;
+  background-repeat: no-repeat !important;
+  background-size:
+    5px 5px,
+    5px 5px !important;
+  background-position:
+    right 12px top 50%,
+    right 7px top 50% !important;
+  padding-right: 24px !important;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+select:not([multiple]):disabled {
+  cursor: not-allowed;
+}
+
 input,
 textarea,
 [contenteditable='true'] {
@@ -2424,6 +2451,12 @@ input[type='radio'] {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+}
+
+/* A row's chips are one size: a tag is a button, and a button's chip took the row's 14 px. */
+.task-row__chips .b-chip {
+  font-size: var(--brulion-text-label);
+  font-weight: 500;
 }
 
 /* Calendar */
@@ -5885,6 +5918,14 @@ input[type='checkbox'].b-switch:focus-visible {
   flex-direction: column;
   gap: var(--brulion-space-3);
   margin-bottom: var(--brulion-space-5);
+}
+
+/* The kinds' chips of a filter strip stand apart, and go on to a next line on a narrow view. */
+.filter-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 
 .attachments-search-wrap {
@@ -10513,6 +10554,11 @@ input[type='checkbox'].b-switch:focus-visible {
   margin-top: 4px;
 }
 
+.search-semantic-strip__empty {
+  font-size: var(--brulion-text-margin);
+  color: var(--brulion-fg-muted);
+}
+
 .search-semantic-status-note {
   margin: 0 0 var(--brulion-space-3);
   padding: var(--brulion-space-2) var(--brulion-space-3);
@@ -11374,6 +11420,28 @@ input[type='checkbox'].b-switch:focus-visible {
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+
+/* A title that wraps does not squeeze its icon. */
+.search-discovery-row__main > svg {
+  flex-shrink: 0;
+}
+
+.search-discovery-row__main > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+/* A long tag stays inside the view: it is cut at its end, whole in its tooltip. */
+.search-discovery-tags > * {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.search-discovery-tags .b-chip > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .search-discovery-tags {
