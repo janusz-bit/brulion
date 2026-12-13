@@ -146,8 +146,12 @@ pub fn page_title(path: &str) -> &str {
 
 /// The folders that are never notes: the app's own, the trash, what git, Obsidian, Logseq,
 /// Syncthing and npm keep in a notebook's folder.
-const IGNORED_DIRS: [&str; 9] = [
+const IGNORED_DIRS: [&str; 10] = [
     ".brulion",
+    // The app's own backups (`brulion-app-shell`'s default folder is inside the notebook): an
+    // archive of the notebook is no file of the notebook — tracked, every backup would hold the
+    // backups before it, and they would be listed as attachments and synced.
+    ".brulion-backups",
     ".trash",
     ".git",
     ".obsidian",
@@ -283,8 +287,8 @@ pub fn is_temp_file(name: &str) -> bool {
 }
 
 /// Paths that must never be indexed, read as notes or written by anything that takes a path from
-/// outside: .brulion/, .trash/, .git/, .obsidian/, logseq/, .stfolder, .stversions/,
-/// node_modules/, .github/, and temp files ([`is_temp_file`]). A hidden name counts under every
+/// outside: .brulion/, .brulion-backups/, .trash/, .git/, .obsidian/, logseq/, .stfolder,
+/// .stversions/, node_modules/, .github/, and temp files ([`is_temp_file`]). A hidden name counts under every
 /// name storage has for it — any letter case, dots and spaces at its end, an NTFS stream,
 /// Windows' short name, ignorable code points inside it. Visible names keep their case:
 /// "Import/Logseq/…" is a folder of notes.

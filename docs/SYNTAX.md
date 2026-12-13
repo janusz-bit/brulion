@@ -55,7 +55,9 @@ cache (docs/ARCHITECTURE.md); `tst_markdown_model`'s golden digest fails until y
 * Device-local state (sync bookkeeping, merge bases, history snapshots, caches) is **never**
   stored inside the vault — it lives in the app data directory on the device (`QStandardPaths::AppDataLocation`). This keeps Syncthing /
   Nextcloud from syncing machine-specific data.
-* Ignored when indexing: `.brulion/`, `.trash/`, `.git/`, `.obsidian/`, `logseq/`,
+* Ignored when indexing: `.brulion/`, `.brulion-backups/` (the app's own backup archives: no
+  files of the notebook, so a backup never holds the backups before it and they are neither
+  listed as attachments nor synced), `.trash/`, `.git/`, `.obsidian/`, `logseq/`,
   `.stfolder`, `.stversions/`, `node_modules/`, temp files (`~syncthing~*.tmp`,
   `.syncthing.*.tmp`, `.~lock.*#`, `*.part`). Syncthing conflict copies
   (`Name.sync-conflict-20261014-101010-ABCDEF.md`) are **not** indexed as pages but are
