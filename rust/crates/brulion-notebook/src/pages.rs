@@ -109,13 +109,33 @@ fn hidden_name(segment: &str) -> bool {
     segment.starts_with('.') || paths::is_ignored(segment)
 }
 
+/// File systems take 255 bytes a name (ext4, F2FS, exFAT): a page's or folder's name keeps room
+/// for ".md", the " 2" of a taken name and a sync conflict's marker (as the importers'
+/// `page_segment`).
+const MAX_NAME_BYTES: usize = 200;
+
+/// One segment of a typed name as a page's or folder's name: `paths::sanitize_file_name`, then at
+/// most [`MAX_NAME_BYTES`] of UTF-8, cut at a whole character. The sanitiser limits UTF-16 units
+/// (180): that many Polish or Cyrillic letters are 360 bytes, CJK ones 540 — "File name too long".
+fn segment_name(segment: &str) -> String {
+    let name = paths::sanitize_file_name(segment);
+    if name.len() <= MAX_NAME_BYTES {
+        return name;
+    }
+    let mut end = MAX_NAME_BYTES;
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    name[..end].trim_end().to_owned()
+}
+
 /// The segments of a typed name sanitised like file names; blank ones dropped.
 fn sanitized_segments<'a>(segments: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     segments
         .into_iter()
         .map(trimmed)
         .filter(|s| !s.is_empty())
-        .map(paths::sanitize_file_name)
+        .map(segment_name)
         .collect()
 }
 
@@ -355,7 +375,7 @@ pub fn planned_folder(vault: &mut Vault, raw_path: &str) -> CreatedFolder {
         }
         // Hidden as typed (".notatki": the leading dot would be dropped) or once sanitised
         // ("logseq?" becomes "logseq").
-        let clean = paths::sanitize_file_name(&segment);
+        let clean = segment_name(&segment);
         if hidden_name(&segment) || hidden_name(&clean) {
             let shown = if hidden_name(&segment) {
                 &segment
@@ -531,7 +551,7 @@ pub fn destination_folder(vault: &mut Vault, folder: &str) -> VaultPath {
         out = if vault.stat(&spelled).is_some() || segment.starts_with('.') {
             given
         } else {
-            paths::join(&out, &paths::sanitize_file_name(segment))
+            paths::join(&out, &segment_name(segment))
         };
     }
     out

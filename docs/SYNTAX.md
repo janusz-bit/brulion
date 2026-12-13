@@ -36,6 +36,10 @@ cache (docs/ARCHITECTURE.md); `tst_markdown_model`'s golden digest fails until y
   macOS) they are one file, and links do not tell them apart. Brulion never creates such a twin:
   a new page with that name opens the existing one, a rename to it is refused, an imported page
   gets ` 2`, and new files go into the folder as it is spelled.
+* **Length**: a page or folder Brulion names (a new page, a rename, a new folder) gets at most
+  180 characters and 200 bytes of UTF-8 — a longer title is cut at a whole character: file
+  systems take 255 bytes a name, and the rest is room for `.md`, the ` 2` of a taken name and a
+  sync conflict's marker (180 Polish or Cyrillic letters would be 360 bytes, CJK ones 540).
 * **Folders** are created with their names sanitised like page titles (`a:b?` → `a b`, per
   segment) and as the vault spells existing ones (`projekty/Nowy` goes into `Projekty/`) —
   "New folder", and a folder typed where something is moved or created (brulion-cli's

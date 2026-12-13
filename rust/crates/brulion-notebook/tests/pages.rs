@@ -437,6 +437,59 @@ fn rename_keeps_targets() {
 }
 
 #[test]
+fn long_names_fit_a_file_system() {
+    // File systems take 255 bytes a name: Polish and Cyrillic letters are two bytes, CJK ones
+    // three, an emoji four — 180 of them (what the sanitiser lets through) do not fit.
+    let rows = [
+        ("ż", "ż".repeat(100)),
+        ("я", "я".repeat(100)),
+        ("漢", "漢".repeat(66)),
+        ("😀", "😀".repeat(50)),
+    ];
+    for (letter, name) in rows {
+        let title = letter.repeat(180);
+        let mut env = Env::open(&[("Dom.md", "dom\n")]);
+        // (Room for ".md", the " 2" of a taken name and a sync conflict's marker.)
+        assert!(format!("{name} 99.md").len() <= 255, "{letter}");
+        // The same name wherever a page or a folder is named.
+        let path = format!("{name}.md");
+        assert_eq!(new_page_path(&env.fixture.vault, &title), path, "{letter}");
+        assert_eq!(
+            renamed_path("Dom.md", &title, false, false),
+            path,
+            "{letter}"
+        );
+        assert_eq!(planned_folder(env.vault(), &title).path, name, "{letter}");
+        assert_eq!(destination_folder(env.vault(), &title), name, "{letter}");
+        let page = create_page(env.vault(), &title, Some(""), None, "x\n", USER);
+        assert_eq!(page.path, path, "{letter}");
+        assert!(env.fixture.exists_behind(&path), "{letter}");
+    }
+    // Mixed text is cut at a whole letter and trimmed; each segment of a path on its own.
+    let long = "zażółć gęślą jaźń ".repeat(15);
+    let mut env = Env::open(&[]);
+    let page = create_page(
+        env.vault(),
+        &format!("Projekty/{long}"),
+        Some(""),
+        None,
+        "",
+        USER,
+    );
+    let name = paths::page_title(&page.path);
+    assert!(page.path.starts_with("Projekty/"), "{}", page.path);
+    assert!(
+        name.len() <= 200 && name.len() > 190 && long.starts_with(name) && !name.ends_with(' '),
+        "{name}"
+    );
+    // Names that fit stay as they were: 180 UTF-16 units at most, as ever.
+    let page = create_page(env.vault(), &"a".repeat(200), Some(""), None, "", USER);
+    assert_eq!(page.path, format!("{}.md", "a".repeat(180)));
+    let page = create_page(env.vault(), &"ż".repeat(100), Some(""), None, "", USER);
+    assert_eq!(page.path, format!("{}.md", "ż".repeat(100)));
+}
+
+#[test]
 fn destination_folders() {
     // (name, the folder as typed, as it will be made)
     let rows = [

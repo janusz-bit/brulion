@@ -1041,6 +1041,30 @@ fn folders_and_settings() {
     assert!(!exists(&dir, "Archiwum"));
 }
 
+/// A long title of letters beyond ASCII still names a file: 255 bytes a name is what ext4, F2FS
+/// and exFAT take, and 130 Polish letters are 260.
+#[test]
+fn long_titles_fit_a_file_name() {
+    let mut sandbox = Sandbox::new("long-names");
+    let dir = sandbox.vault(&[("A.md", "a\n")]);
+    for (letter, kept) in [("ż", 100), ("漢", 66)] {
+        let title = letter.repeat(130);
+        let r = sandbox.run(&dir, &["page", "create", &title, "--content", "x"]);
+        assert_eq!(r.code, 0, "{letter}: {}", r.describe());
+        let path = format!("{}.md", letter.repeat(kept));
+        assert_eq!(r.text("path"), path, "{}", r.describe());
+        assert!(exists(&dir, &path), "{letter}");
+    }
+    let cyrillic = "я".repeat(180);
+    let r = sandbox.run(
+        &dir,
+        &["--allow-destructive", "page", "rename", "A", &cyrillic],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.text("path"), format!("{}.md", "я".repeat(100)));
+    assert!(!exists(&dir, "A.md"));
+}
+
 /// A folder a command makes is named as `folder create` names one (docs/SYNTAX.md §1: `a:b?` →
 /// `a b`, per segment), wherever the folder is typed.
 #[test]
