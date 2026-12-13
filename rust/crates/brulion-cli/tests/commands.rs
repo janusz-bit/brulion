@@ -1105,6 +1105,70 @@ fn a_rename_leaves_notes_that_are_not_utf8() {
     assert!(!r.warned("not_utf8"), "{}", r.describe());
 }
 
+/// A link out of the notebook — to a file, or a folder the app does not follow — is not read
+/// (docs/CLI.md "The notebook"); a notebook that is itself reached through a link is.
+#[cfg(unix)]
+#[test]
+fn links_out_of_the_notebook_are_not_read() {
+    use std::os::unix::fs::symlink;
+
+    let mut sandbox = Sandbox::new("links-out");
+    let dir = sandbox.vault(&[("Dom.md", "dom\n")]);
+    let notebook = Path::new(&dir);
+    let outside = sandbox.root.join("poza");
+    let secret = "zażółć gęślą jaźń\n";
+    write_file(&outside.join("sekret.md"), secret.as_bytes());
+    symlink(outside.join("sekret.md"), notebook.join("link.md")).expect("a link to a file");
+    symlink(&outside, notebook.join("teczka")).expect("a link to a folder");
+    // Today's daily note (NOW is 2026-10-14) as a link out too.
+    std::fs::create_dir_all(notebook.join("journals")).expect("the journal folder");
+    symlink(
+        outside.join("sekret.md"),
+        notebook.join("journals/2026-10-14.md"),
+    )
+    .expect("a linked day");
+    let r = sandbox.run(&dir, &["page", "list"]);
+    assert_eq!(r.int("total"), 1, "{}", r.describe());
+    for reference in ["link.md", "link", "teczka/sekret.md", "teczka/sekret"] {
+        let r = sandbox.run(&dir, &["page", "read", reference]);
+        assert_eq!(r.code, 3, "{reference}: {}", r.describe());
+        assert!(!r.out.contains("zażółć"), "{reference}: {}", r.describe());
+    }
+    // A day whose note is not the notebook's reads as a day without one.
+    let r = sandbox.run(&dir, &["journal", "read"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(!r.flag("exists"), "{}", r.describe());
+    assert_eq!(r.text("content"), "");
+    assert!(!r.out.contains("zażółć"), "{}", r.describe());
+    // Nothing is written through the link, and a dry run shows nothing of what it leads to.
+    let writes: [&[&str]; 3] = [
+        &["--dry-run", "journal", "append", "wpis"],
+        &["journal", "append", "wpis"],
+        &["--dry-run", "capture", "wpis"],
+    ];
+    for args in writes {
+        let r = sandbox.run(&dir, args);
+        assert_ne!(r.code, 0, "{args:?}: {}", r.describe());
+        assert!(!r.out.contains("zażółć"), "{args:?}: {}", r.describe());
+    }
+    assert_eq!(
+        std::fs::read_to_string(outside.join("sekret.md")).expect("the file outside"),
+        secret
+    );
+    // The notebook reached through a link: its pages are read and written as ever.
+    let linked = sandbox.root.join("skrót do notatnika");
+    symlink(notebook, &linked).expect("a link to the notebook");
+    let linked = linked.to_string_lossy().into_owned();
+    let r = sandbox.run(&linked, &["page", "read", "Dom"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.text("content"), "dom\n");
+    let r = sandbox.run(&linked, &["page", "append", "Dom", "żółw"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(read_text(&dir, "Dom.md"), "dom\n- żółw\n");
+    let r = sandbox.run(&linked, &["page", "read", "link.md"]);
+    assert_eq!(r.code, 3, "{}", r.describe());
+}
+
 #[test]
 fn the_index_commands() {
     let mut sandbox = Sandbox::new("index");

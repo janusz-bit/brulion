@@ -646,12 +646,14 @@ impl Notebook {
         Err(format!("Another brulion-cli process holds {file}"))
     }
 
-    /// The file as it is on disk now.
+    /// The file as it is on disk now. Never through a link: a link to a file, or a file in a
+    /// linked folder the vault does not follow, is not the notebook's (`Vault::reaches`) — it may
+    /// lead anywhere on the disk — and is read as missing, as the vault itself reads it.
     pub fn read(&self, raw_path: &str) -> Current {
         let path = paths::normalize(raw_path);
         let absolute = self.v().absolute_path(&path);
         let mut out = Current::default();
-        if !self.fs.metadata(&absolute).is_some_and(|m| m.is_file()) {
+        if !self.v().reaches(&path) || !self.fs.metadata(&absolute).is_some_and(|m| m.is_file()) {
             return out;
         }
         let Ok(Some(bytes)) = self.fs.read(&absolute, 1 << 31) else {
@@ -686,6 +688,13 @@ impl Notebook {
             let current = self.read(&path);
             if !current.exists && !options.may_create {
                 out.status = WriteStatus::NotFound;
+                return out;
+            }
+            // A link in the way (read() gives nothing for one): nothing is created over it, as the
+            // vault writes nothing through it.
+            if !current.exists && !self.v().reaches(&path) {
+                out.status = WriteStatus::Failed;
+                out.error = format!("Cannot write {path}: links are not followed");
                 return out;
             }
             if current.exists && !current.valid_utf8 {

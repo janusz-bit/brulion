@@ -338,6 +338,82 @@ fn refusals() {
 }
 
 #[test]
+fn reading_never_follows_a_link_out_of_the_notebook() {
+    let env = Env::new(&[("Dom.md", "dom\n".as_bytes())]);
+    // A file and a folder outside the notebook, linked into it (a synced or cloned notebook, an
+    // unpacked archive can carry such links), and a link to one of its own files.
+    let outside = format!("{TMP}/poza");
+    let secret = "zażółć gęślą jaźń\n".as_bytes();
+    assert!(env.fs.mkdir_p(&outside));
+    assert!(
+        env.fs
+            .write_file(&format!("{outside}/sekret.md"), secret, None)
+    );
+    assert!(
+        env.fs
+            .symlink(&format!("{outside}/sekret.md"), &env.abs("link.md"))
+    );
+    assert!(env.fs.symlink(&outside, &env.abs("teczka")));
+    assert!(env.fs.symlink(&env.abs("Dom.md"), &env.abs("skrót.md")));
+    let mut nb = env.open(env.options());
+    assert_eq!(nb.read("Dom.md").text, "dom\n");
+    for path in ["link.md", "teczka/sekret.md", "skrót.md"] {
+        let through = nb.read(path);
+        assert!(!through.exists, "{path}");
+        assert!(
+            through.text.is_empty() && through.bytes.is_empty() && through.hash.is_empty(),
+            "{path}"
+        );
+        // Nothing is appended through the link, nothing created over it, and a dry run shows
+        // nothing of what it leads to.
+        assert_eq!(
+            append(&mut nb, path, "- x", &plain()).status,
+            WriteStatus::NotFound,
+            "{path}"
+        );
+        for dry_run in [true, false] {
+            let r = append(&mut nb, path, "- x", &opts("", dry_run, true, 3));
+            assert_eq!(r.status, WriteStatus::Failed, "{path}");
+            assert!(r.error.contains("links are not followed"), "{}", r.error);
+            assert!(r.before.is_empty() && r.after.is_empty(), "{path}");
+        }
+    }
+    assert_eq!(
+        env.fs
+            .file(&format!("{outside}/sekret.md"))
+            .unwrap_or_default(),
+        secret
+    );
+    assert_eq!(env.raw("Dom.md"), b"dom\n");
+    // With the links followed (the app's device setting) the linked folder is the notebook's.
+    let following = env.open(NotebookOptions {
+        follow_outside_links: true,
+        ..env.options()
+    });
+    assert_eq!(following.read("teczka/sekret.md").bytes, secret);
+    assert!(!following.read("link.md").exists); // a link to a file never is
+    drop(following);
+    // A notebook that itself is reached through a link is read as ever: what is refused is
+    // leaving its folder.
+    assert!(env.fs.symlink(&env.root, &format!("{TMP}/skrót")));
+    let linked = Env {
+        fs: env.fs.clone(),
+        root: format!("{TMP}/skrót"),
+    };
+    env.write("Projekty/Plan.md", "plan\n".as_bytes());
+    let mut nb = linked.open(linked.options());
+    assert_eq!(nb.read("Dom.md").text, "dom\n");
+    assert_eq!(nb.read("Projekty/Plan.md").text, "plan\n");
+    let r = append(&mut nb, "Projekty/Plan.md", "- x", &plain());
+    assert_eq!(r.status, WriteStatus::Written);
+    assert_eq!(env.raw("Projekty/Plan.md"), "plan\n- x\n".as_bytes());
+    let r = append(&mut nb, "Nowa.md", "- żółw", &opts("", false, true, 3));
+    assert_eq!((r.status, r.created), (WriteStatus::Written, true));
+    assert_eq!(env.raw("Nowa.md"), "- żółw\n".as_bytes());
+    assert!(!nb.read("link.md").exists);
+}
+
+#[test]
 fn write_lock() {
     let env = Env::new(&[]);
     let a = env.open(env.options());

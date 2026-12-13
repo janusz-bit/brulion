@@ -139,12 +139,15 @@ pub(crate) fn vault_path_of(raw: &str, root: &str, home: &str) -> Result<String,
     Ok(p)
 }
 
-/// `QFileInfo(vault.absolutePath(path)).isFile()`.
+/// A file of the notebook at `path` on disk, listed by the vault or not (one that just arrived).
+/// Never a link to a file or a file in a linked folder the vault does not follow
+/// (`Vault::reaches`): those are not the notebook's and may lead anywhere on the disk.
 pub(crate) fn is_file_on_disk(vault: &Vault, path: &str) -> bool {
-    vault
-        .fs()
-        .metadata(&vault.absolute_path(path))
-        .is_some_and(|m| m.is_file())
+    vault.reaches(path)
+        && vault
+            .fs()
+            .metadata(&vault.absolute_path(path))
+            .is_some_and(|m| m.is_file())
 }
 
 /// The clock and the language a reference is resolved with.

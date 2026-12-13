@@ -181,12 +181,20 @@ struct Resolved {
     detail: String,
 }
 
-/// `QFileInfo(vault.absolutePath(path)).isFile()`.
-fn file_on_disk(vault: &Vault, path: &str) -> bool {
+/// `QFileInfo(vault.absolutePath(path)).isFile()`: a file is there, also through a link (what a
+/// new page must not be created over).
+fn file_there(vault: &Vault, path: &str) -> bool {
     vault
         .fs()
         .metadata(&vault.absolute_path(path))
         .is_some_and(|m| m.is_file())
+}
+
+/// A file of the notebook at `path` on disk, listed by the vault or not. Never a link to a file
+/// or a file in a linked folder the vault does not follow (`Vault::reaches`): those are not the
+/// notebook's pages.
+fn file_on_disk(vault: &Vault, path: &str) -> bool {
+    vault.reaches(path) && file_there(vault, path)
 }
 
 fn week_start_of(vault: &Vault) -> Weekday {
@@ -877,7 +885,7 @@ fn plan_new(
         return failed(out, "not_a_page", left(&title, 200));
     }
     out.path = planned.path.clone();
-    if planned.existing || vault.exists(&out.path) || file_on_disk(vault, &out.path) {
+    if planned.existing || vault.exists(&out.path) || file_there(vault, &out.path) {
         out.exists = true;
         out.route = page_route(&out.path, None);
         let path = out.path.clone();
