@@ -970,6 +970,34 @@ pub(super) fn task_depend(call: &mut Call<'_>) -> CommandResult {
     let Some(env) = task_env(call) else {
         return call.failed();
     };
+    // A task never waits for itself (the app's "Add dependency…" refuses it as well): refused
+    // before anything is written. (Removing such a dependency someone wrote by hand stays
+    // possible; a stale ref or a line that is no task gets its own error below.)
+    if !remove && target.path == on.path {
+        let Some(nb) = call.nb() else {
+            return call.failed();
+        };
+        let page = nb.read(&on.path).text;
+        let task_of = |item: &ItemRef| {
+            let found = resolve(&page, item, &env.dialect, &env.zone);
+            match found.status {
+                ResolvedStatus::Ok | ResolvedStatus::Moved => {
+                    found.line.and_then(|line| task_block_line(&page, line))
+                }
+                ResolvedStatus::Stale | ResolvedStatus::NotFound => None,
+            }
+        };
+        if let (Some(waiting), Some(waited_for)) = (task_of(&target.item), task_of(&on.item))
+            && waiting == waited_for
+        {
+            return call.fail(
+                EXIT_USAGE,
+                "self_dependency",
+                &tr!("brulion::cli", "A task cannot wait for itself"),
+                Object::new(),
+            );
+        }
+    }
     // The id a new dependency would write to the task depended on: one the index and the page
     // do not hold (the edit below cannot ask the index: it holds the notebook).
     let fresh_id = {

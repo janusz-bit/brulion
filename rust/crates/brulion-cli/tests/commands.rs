@@ -841,6 +841,49 @@ fn reminders() {
     );
 }
 
+/// `task depend X --on X` is refused before anything is written (it used to give the task an id
+/// and make it wait for that id — its own —, which `task list` then flagged as an id no task
+/// carries); any line of the task names it. A dependency on itself that someone wrote by hand can
+/// still be removed.
+#[test]
+fn a_task_cannot_wait_for_itself() {
+    let mut sandbox = Sandbox::new("self-dependency");
+    let text = "- [ ] Zażółć gęślą jaźń\n  dalszy ciąg\n- [ ] Drugie\n- [ ] Sam 🆔 sam ⛔ sam\n";
+    let dir = sandbox.vault(&[("Dom.md", text)]);
+    for on in ["Dom.md#L1", "Dom.md#L2"] {
+        let r = sandbox.run(&dir, &["task", "depend", "Dom.md#L1", "--on", on]);
+        assert_eq!(
+            (r.code, r.error_code()),
+            (2, "self_dependency".to_owned()),
+            "{on}: {}",
+            r.describe()
+        );
+    }
+    assert_eq!(read_text(&dir, "Dom.md"), text);
+    // Removing one that is there, and waiting for another task, work as before.
+    let r = sandbox.run(
+        &dir,
+        &[
+            "task",
+            "depend",
+            "Dom.md#L4",
+            "--on",
+            "Dom.md#L4",
+            "--remove",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    let r = sandbox.run(&dir, &["task", "depend", "Dom.md#L1", "--on", "Dom.md#L3"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    let id = r.text("id");
+    assert_eq!(
+        read_text(&dir, "Dom.md"),
+        format!(
+            "- [ ] Zażółć gęślą jaźń ⛔ {id}\n  dalszy ciąg\n- [ ] Drugie 🆔 {id}\n- [ ] Sam 🆔 sam\n"
+        )
+    );
+}
+
 /// A reminder without a time rings at the notebook's default reminder time, so "today" after that
 /// time is in the past as "today 9:00" is: `remind add --at dziś` and `task add --remind / --alarm
 /// dziś` warn. A due day is not past before it ends, and the notebook's own time counts.
