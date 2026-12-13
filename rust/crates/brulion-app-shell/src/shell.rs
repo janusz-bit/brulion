@@ -3637,6 +3637,13 @@ impl AppShell {
             time_zone: self.time_zone.clone(),
         });
         let state_dir = vault_device_state_dir(clean_path);
+        // The notebook open now writes its device state first: its store saves on a timer or
+        // when it is dropped, and the vault made below reads that file before the old one is
+        // dropped — the same notebook opened again (or its state dir shared) would come back
+        // without the last settings (the backups' folder, a schedule's last run, …).
+        if let Some(open) = self.open.as_mut() {
+            open.vault.store().flush();
+        }
         let mut vault = Vault::new(clean_path, &state_dir, Arc::clone(&self.fs), vault_clock);
         vault.open().map_err(RpcError::io)?;
         restore_vault_prefs_on_mount(self.fs.as_ref(), &mut vault);
