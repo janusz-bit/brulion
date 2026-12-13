@@ -1,5 +1,13 @@
-# Standalone Rust+WASM browser edition (src-wasm/ + wasm-bindgen + web/ Vite) & GitHub Pages
-# deployment. Kept separate from .github/workflows/wasm.yml (legacy Qt 6.12 Emscripten bundle).
+# Standalone Rust+WASM browser edition (src-wasm/ + wasm-bindgen + web/ Vite): builds and verifies
+# the relocatable site and its brulion-web-wasm-<version>.zip (the `brulion-wasm-web` artifact).
+#
+# GitHub Pages: Brulion's site is deployed by .github/workflows/fdroid.yml alone — the download
+# page, the F-Droid repository in repo/ and this browser edition in app/ (the published release's
+# zip unpacked). A Pages deployment replaces the whole site, so the `deploy` input here is only for
+# a site WITHOUT the F-Droid repository (a fork, a first try): it puts the bare WASM site at the
+# Pages root, and the deploy job refuses when the live site has repo/entry.jar. tauri-release.yml
+# and web-e2e.yml always call this with `deploy: false` (tests/scripts/tst_pages_workflows.py,
+# docs/RELEASE_TAURI.md "GitHub Pages").
 name: WASM Web Bundle & Pages
 
 on:
@@ -11,7 +19,9 @@ on:
         default: './'
         required: false
       deploy:
-        description: Deploy the built site to GitHub Pages
+        description: >-
+          Deploy the bare WASM site as the WHOLE GitHub Pages site. Refused when the live site holds
+          the F-Droid repository (repo/): there fdroid.yml deploys everything, this app under app/
         type: boolean
         default: false
         required: false
@@ -30,7 +40,9 @@ on:
         default: './'
         required: false
       deploy:
-        description: Deploy the built site to GitHub Pages
+        description: >-
+          Deploy the bare WASM site as the WHOLE GitHub Pages site. Refused when the live site holds
+          the F-Droid repository (repo/): there fdroid.yml deploys everything, this app under app/
         type: boolean
         default: false
         required: false
@@ -298,6 +310,33 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - id: pages
+        uses: actions/configure-pages@v6
+
+      # A deployment replaces the whole site. Where fdroid.yml has put the download page, the
+      # F-Droid repository (repo/) and this app (app/), deploying the bare WASM site would take the
+      # repository away from every phone that added it — so only a site without one is replaced.
+      - name: Refuse to replace a site that holds the F-Droid repository
+        env:
+          BASE_URL: ${{ steps.pages.outputs.base_url }}
+        run: |
+          set -euo pipefail
+          url="${BASE_URL%/}/repo/entry.jar"
+          code=$(curl -sS -L --retry 3 -o /dev/null -w '%{http_code}' "$url" || true)
+          case "$code" in
+            404)
+              echo "No F-Droid repository at $url: the WASM site becomes the whole Pages site."
+              ;;
+            200)
+              echo "::error::$url exists: this site is deployed by fdroid.yml (download page, repo/, app/). Deploying the bare WASM site would delete the F-Droid repository. Run 'gh workflow run fdroid.yml' instead: it rebuilds the site with the latest release's browser version in app/."
+              exit 1
+              ;;
+            *)
+              echo "::error::Cannot tell whether $url exists (HTTP ${code:-none}), so the site is left as it is. Try again later."
+              exit 1
+              ;;
+          esac
+
       - name: Download WASM web bundle artifact
         uses: actions/download-artifact@v8
         with:

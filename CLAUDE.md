@@ -213,8 +213,13 @@ a full x86_64 workstation) run compilations and test suites.
   with `web/dist` and runs `tests/desktop/` against it through the remote control (Windows: the
   `e2e` feature's loopback port).
 * `wasm-shell.yml` — `src-wasm/` (native Clippy & tests, `wasm32-unknown-unknown` Clippy & cdylib).
-* `wasm-pages.yml` — `scripts/wasm-web-pack.sh`, Node 22 WASM runtime smoke test, and GitHub Pages
-  deployment.
+* `wasm-pages.yml` — `scripts/wasm-web-pack.sh` and a Node 22 WASM runtime smoke test (its `deploy`
+  input is refused on a Pages site that holds the F-Droid repository).
+* `fdroid.yml` — the only deployer of GitHub Pages: `scripts/fdroid-repo.sh` builds the download
+  page, Brulion's own F-Droid repository (`repo/`), the browser edition (`app/`) and `privacy.html`
+  from the published releases (called by `tauri-release.yml` after publishing, on pushes to `main`
+  touching the site's sources, by hand); for PRs it runs `tests/scripts/tst_fdroid_repo.sh`
+  (docs/RELEASE_TAURI.md "GitHub Pages", docs/ANDROID.md "Brulion's own F-Droid repository").
 * `web-e2e.yml` — headless Chromium Playwright E2E suite (Desktop + Mobile) against the built
   Rust+WASM bundle.
 * `android-e2e.yml` — the real Android app on an API 34 x86_64 emulator: `tauri-android.yml` with
@@ -223,9 +228,9 @@ a full x86_64 workstation) run compilations and test suites.
 * `nix-rust.yml` — `pre-commit` (`nixfmt`, `statix`, `deadnix`, `gitleaks`),
   `nix flake check --no-build`, `.#brulion-cli`, `.#brulion`, and
   `.#checks.x86_64-linux.nixos-module`.
-* `tauri-desktop.yml`, `tauri-android.yml`, `tauri-release.yml`, `fdroid.yml` — multi-platform
-  desktop packages (Linux `.AppImage`/`.deb`/`.rpm`, Windows NSIS/MSI/ZIP, macOS `.dmg`), Android
-  APK/AAB, F-Droid repo, and unified release publishing.
+* `tauri-desktop.yml`, `tauri-android.yml`, `tauri-release.yml` — multi-platform desktop packages
+  (Linux `.AppImage`/`.deb`/`.rpm`, Windows NSIS/MSI/ZIP, macOS `.dmg`), Android APK/AAB, and
+  unified release publishing (its `preflight` runs `tests/scripts/tst_pages_workflows.py`).
 
 ## Conventions
 

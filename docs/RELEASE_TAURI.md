@@ -8,14 +8,15 @@ removal of all C++/Qt/CMake code (including the legacy Qt 6.12 `release.yml` wor
 
 ## Workflow Architecture & Artifacts
 
-Four GitHub Actions workflows form the Tauri/WASM release pipeline:
+Five GitHub Actions workflows form the Tauri/WASM release pipeline:
 
 | Workflow | Role | Triggers | Artifacts Produced |
 |---|---|---|---|
 | `.github/workflows/tauri-desktop.yml` | Builds desktop installers and portable archives across 4 targets (`linux-x86_64` on `ubuntu-22.04`, `linux-aarch64` on `ubuntu-24.04-arm`, `windows-x86_64` on `windows-2022`, `macos-aarch64` on `macos-15`) | `workflow_call`, `workflow_dispatch`, PRs touching `tauri.conf.json` or the workflow | `brulion-tauri-linux-x86_64` (`.deb`, `.AppImage`, `.rpm`), `brulion-tauri-linux-aarch64` (`.deb`, `.AppImage`, `.rpm`), `brulion-tauri-windows-x86_64` (NSIS `.exe`, MSI `.msi`, `brulion-<ver>-windows-x86_64-tauri.zip`), `brulion-tauri-macos-aarch64` (`.dmg`) |
 | `.github/workflows/tauri-android.yml` | Builds signed per-ABI Android APKs (`arm64-v8a` + `armeabi-v7a`, or `arm64-v8a` on PRs) with compressed `.so` + optional universal 4-ABI `.aab` via `scripts/tauri-android-build.sh` in parallel (`prepare` → per-ABI `rust` matrix with dependency-keyed pruned Cargo caches → Gradle `apk` packaging, `brulion-android` Kotlin unit tests, and Android lint) | `workflow_call`, `workflow_dispatch`, PRs touching Android packaging/plugin files | `brulion-tauri-android` (`brulion-<ver>-arm64-v8a.apk`, `brulion-<ver>-armeabi-v7a.apk`, optional `brulion-<ver>-tauri.aab`); outputs `version`, `signing` (`release` or `throwaway`), `artifact` |
-| `.github/workflows/wasm-pages.yml` | Builds the relocatable (`BRULION_BASE=./`) Rust+WASM browser edition (`src-wasm/` + `wasm-bindgen` + `web/` Vite) via `scripts/wasm-web-pack.sh` so the same bundle works at `/`, any subpath, and GitHub Pages; verifies it with a Node 22 ESM smoke test; optionally deploys `site/` to GitHub Pages | `workflow_call`, `workflow_dispatch`, PRs touching WASM/bundler files | `brulion-wasm-web` (`brulion-web-wasm-<ver>.zip` and unpacked `site/`) |
-| `.github/workflows/tauri-release.yml` | Unified release orchestrator: hands `v*` tag pushes over to `main` for warm caches (`handoff`), runs `preflight`, builds desktop + Android + WASM + standalone `brulion-cli-rs` (4 targets) + source tarball & Web Clipper, aggregates all release assets with `SHA256SUMS.txt`, and publishes the GitHub Release | `push` of `v*` tags (`handoff` → `workflow_dispatch`), `workflow_dispatch`, PRs touching release scripts/workflow/docs (`preflight` only) | `brulion-cli-<target>` (`brulion-cli-<ver>-<target>.tar.gz`/`.zip`), `brulion-tauri-source` (`brulion-<ver>-source.tar.gz`, `brulion-clipper-<ver>-chrome.zip`, `brulion-clipper-<ver>-firefox.xpi`), `brulion-tauri-release-bundle` (all release files + `SHA256SUMS.txt`, excluding unpacked WASM `site/`) |
+| `.github/workflows/wasm-pages.yml` | Builds the relocatable (`BRULION_BASE=./`) Rust+WASM browser edition (`src-wasm/` + `wasm-bindgen` + `web/` Vite) via `scripts/wasm-web-pack.sh` so the same bundle works at `/`, any subpath, and GitHub Pages `app/`; verifies it with a Node 22 ESM smoke test. Its `deploy` input is only for a site without the F-Droid repository (see [GitHub Pages](#github-pages-download-page-f-droid-repository-browser-edition)) | `workflow_call`, `workflow_dispatch`, PRs touching WASM/bundler files | `brulion-wasm-web` (`brulion-web-wasm-<ver>.zip` and unpacked `site/`) |
+| `.github/workflows/fdroid.yml` | The only workflow that deploys GitHub Pages: `scripts/fdroid-repo.sh` builds the download page, Brulion's own F-Droid repository (`repo/`, the last three releases' `arm64-v8a` APKs), the browser edition (`app/`, the newest release's `brulion-web-wasm-<ver>.zip` unpacked) and `privacy.html` from the **published** releases, and deploys them together | `workflow_call` from `tauri-release.yml` after publishing, `workflow_dispatch`, pushes to `main` touching the site's sources; PRs touching them run its tests only | the `github-pages` deployment |
+| `.github/workflows/tauri-release.yml` | Unified release orchestrator: hands `v*` tag pushes over to `main` for warm caches (`handoff`), runs `preflight`, builds desktop + Android + WASM + standalone `brulion-cli-rs` (4 targets) + source tarball & Web Clipper, aggregates all release assets with `SHA256SUMS.txt`, publishes the GitHub Release, and then calls `fdroid.yml` to rebuild GitHub Pages | `push` of `v*` tags (`handoff` → `workflow_dispatch`), `workflow_dispatch`, PRs touching release scripts/workflows/docs (`preflight` only) | `brulion-cli-<target>` (`brulion-cli-<ver>-<target>.tar.gz`/`.zip`), `brulion-tauri-source` (`brulion-<ver>-source.tar.gz`, `brulion-clipper-<ver>-chrome.zip`, `brulion-clipper-<ver>-firefox.xpi`), `brulion-tauri-release-bundle` (all release files + `SHA256SUMS.txt`, excluding unpacked WASM `site/`) |
 
 ### Orchestrator Modes (`tauri-release.yml`)
 
@@ -41,7 +42,53 @@ Four GitHub Actions workflows form the Tauri/WASM release pipeline:
 - **Publish (`publish=true`):** requires `tag=vX.Y.Z` (or `vX.Y.Z-rc.N`) matching the canonical
   version synchronized across all manifests. Creates or reuses a draft GitHub Release from
   `.github/release-notes.md`, uploads all assets and `SHA256SUMS.txt`, appends a bilingual warning
-  if Android used a throwaway signing key, and publishes (`draft=false`).
+  if Android used a throwaway signing key, and publishes (`draft=false`). With `deploy_pages=true`
+  the `fdroid` job then rebuilds GitHub Pages (below).
+
+### GitHub Pages: download page, F-Droid repository, browser edition
+
+`https://<owner>.github.io/<repo>/` is one site with four parts, and a Pages deployment replaces
+the whole site, so exactly one workflow deploys it — `.github/workflows/fdroid.yml`:
+
+| Path | What | Built from |
+|---|---|---|
+| `index.html` | download page: the newest stable release's files with sizes, a button for the visitor's system (Android, Linux, Windows, macOS), **Open in the browser**, how to add the F-Droid repository (QR code, fingerprint); English with a Polish section | `packaging/fdroid-repo/index.html` filled in by `scripts/fdroid-repo.sh` from `gh release view` |
+| `repo/` | Brulion's own F-Droid repository (`index-v2.json` + `entry.jar`, `index-v1.jar`, `index.png`), the `brulion-<ver>-arm64-v8a.apk` of the last three stable releases | `fdroid update` over the releases' own APKs, signed with the repository key (`FDROID_*` secrets) |
+| `app/` | the browser edition (Rust+WASM PWA) of the newest stable release | that release's `brulion-web-wasm-<ver>.zip`, unpacked |
+| `privacy.html` | the privacy policy (the address Google Play and the app link) | `docs/PRIVACY.md` via `scripts/markdown-page.py` |
+
+How the workflows are coordinated:
+
+- **A release** (`tauri-release.yml`): the `wasm` job builds the bundle with `deploy: false` —
+  always, whatever `deploy_pages` says. After `publish` succeeds, the `fdroid` job calls
+  `fdroid.yml` (`release: true`, the release's `tag`, `secrets: inherit`) when all of these hold:
+  `publish == true`, `deploy_pages == true`, the tag is not a pre-release (no `-`), and
+  `needs.android.outputs.signing != 'throwaway'`. `fdroid.yml` then downloads the just-published
+  assets, so `app/` and `repo/` are exactly the release's files. A pre-release or a throwaway-key
+  build leaves the site as it was (the job summary says so). If the `fdroid` job fails (e.g. missing
+  `FDROID_*` secrets), the release stays published and the site unchanged: fix the cause and run
+  `gh workflow run fdroid.yml`.
+- **Between releases**: a push to `main` that changes the site's sources (`packaging/fdroid-repo/`,
+  `scripts/fdroid-repo.sh`, `scripts/markdown-page.py`, `docs/PRIVACY.md`,
+  `fastlane/metadata/android/`, `assets/logo.svg`, the workflow) rebuilds the whole site from the
+  published releases; the "Release v…" commit is skipped because its release is not published yet.
+  By hand: `gh workflow run fdroid.yml`.
+- **`wasm-pages.yml` never deploys this site.** `tauri-release.yml` and `web-e2e.yml` call it with
+  `deploy: false`. Its `deploy` input (manual runs) puts the bare WASM site at the Pages **root**
+  and is meant for a site without the F-Droid repository (a fork without `FDROID_*` secrets): the
+  deploy job first asks the live site for `repo/entry.jar` and fails when it is there (or when it
+  cannot tell), so a manual run cannot wipe the repository.
+- All Pages deployments share the concurrency group `pages` (one at a time, a running one finishes).
+- `tests/scripts/tst_pages_workflows.py` (run by `preflight`, also for PRs touching `fdroid.yml` or
+  `wasm-pages.yml`) asserts all of the above; `tests/scripts/tst_fdroid_repo.sh` (run by
+  `fdroid.yml` for PRs) tests the site builder, including a real `fdroid update` on fixture APKs.
+
+One-time repository setup: Settings → Pages → Build and deployment → Source: **GitHub Actions**;
+Settings → Environments → `github-pages` → Deployment branches and tags: `main` and the tag
+pattern `v*` (a release that is not `main`'s head runs on its tag); the repository key and its
+secrets `FDROID_KEYSTORE_BASE64`, `FDROID_KEYSTORE_PASS`, `FDROID_KEY_ALIAS` from
+`scripts/fdroid-new-keystore.sh` (docs/ANDROID.md, "Brulion's own F-Droid repository": why only the
+`arm64-v8a` APK is in the repository, the key's backup, local runs).
 
 ## Cross-Manifest Version Synchronization
 
@@ -243,8 +290,11 @@ What is in place:
 - **Release notes & multilingual changelogs:** `.github/release-notes.md` (EN/PL) and
   `docs/guide/{en/Changelog.md,pl/Lista zmian.md,de/Änderungsprotokoll.md}` reference the Tauri v2
   desktop packages (`.AppImage`, `.deb`, `.rpm`, NSIS `.exe`, `.msi`, portable `.zip`, `.dmg`),
-  `brulion-{{FILE_VERSION}}-tauri.apk`/`.aab`, `brulion-web-wasm-{{FILE_VERSION}}.zip` (plus live
-  GitHub Pages), and `brulion-cli-{{FILE_VERSION}}-<target>.*` archives.
+  `brulion-{{FILE_VERSION}}-arm64-v8a.apk` / `-armeabi-v7a.apk` / `-tauri.aab` (plus the F-Droid
+  repository at `{{PAGES_URL}}`), `brulion-web-wasm-{{FILE_VERSION}}.zip` (plus the live browser
+  edition at `{{PAGES_URL}}app/`), and `brulion-cli-{{FILE_VERSION}}-<target>.*` archives.
+- **GitHub Pages after publishing:** the `fdroid` job rebuilds the download page, the F-Droid
+  repository and `app/` from the published release ([GitHub Pages](#github-pages-download-page-f-droid-repository-browser-edition)).
 
 ### Release Checklist
 
@@ -259,7 +309,7 @@ What is in place:
    the `.deb`/`.AppImage`/`.rpm`, Windows `.exe`/`.msi`/`.zip`, macOS `.dmg`, Android `.apk`/`.aab`,
    browser WASM `.zip`, and `brulion-cli-*` archives.
 2. **Verify Android upgrade key continuity:** confirm `apksigner verify --print-certs` on
-   `brulion-<ver>-tauri.apk` reports the exact same SHA-256 certificate digest as the previous
+   `brulion-<ver>-arm64-v8a.apk` reports the exact same SHA-256 certificate digest as the previous
    published release (automatic when `QT_ANDROID_KEYSTORE_*` or the same keystore in
    `ANDROID_KEYSTORE_*` is configured), and test installing the Tauri APK directly over the
    previous release on a device without uninstalling.
@@ -277,5 +327,7 @@ What is in place:
      -f desktop_targets=all -f android_universal=true -f android_aab=true
    ```
 4. **Post-publish verification:** verify the published GitHub Release assets and `SHA256SUMS.txt`,
-   confirm the live GitHub Pages WASM app boots cleanly, and update downstream packaging manifests
-   (`scripts/store-manifests.py`, `packaging/STORES.md`) as needed.
+   check that the run's `fdroid` job deployed GitHub Pages — the download page offers the new
+   version, `<pages>/app/` boots the new WASM app, and `<pages>/repo/index-v2.json` lists the new
+   `versionCode` — and update downstream packaging manifests (`scripts/store-manifests.py`,
+   `packaging/STORES.md`) as needed.

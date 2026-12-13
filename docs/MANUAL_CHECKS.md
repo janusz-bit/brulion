@@ -154,6 +154,13 @@ third-party accounts. Delete an entry once verified by hand.
   12-tester 14-day closed test, foreground-service video declaration, first upload) and Android
   developer verification; Web Clipper store listings (Chrome Web Store, Edge Add-ons, signed AMO)
   and checks on Brave/macOS/Windows/Flatpak browsers.
+* **Brulion's own F-Droid repository on a real phone** (`docs/ANDROID.md`, "Brulion's own F-Droid
+  repository") — after the first GitHub Pages deployment by `fdroid.yml`: add the repository in
+  F-Droid (and Droid-ify or Neo Store) from the page's button and from its QR code, install Brulion
+  from it over an APK installed from GitHub Releases (same signature, no uninstall), and check that
+  the client offers the next release as an update with its "what's new"; open the download page on
+  an Android phone, Windows, an Apple Silicon Mac, an Intel Mac and an iPad and check which
+  download button each gets.
 * **Signed Windows builds & tester feedback** — code-signing certificate for installer/binaries to
   remove SmartScreen warning and "(test version)" label (`docs/WINDOWS.md`); collect desktop
   feedback from tester.

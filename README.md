@@ -303,7 +303,7 @@ The screenshots above show the Polish UI with the bundled sample notebook (`brul
 ## Install
 
 **Download page: <https://janusz-bit.github.io/brulion/>** — the files of the latest release for
-Android, Linux, Windows and the browser, a button for your system, the F-Droid repository, and
+Android, Linux, Windows, macOS and the browser, a button for your system, the F-Droid repository, and
 **Open in the browser**: Brulion right in your browser, nothing to download
 (<https://janusz-bit.github.io/brulion/app/>).
 
@@ -313,7 +313,7 @@ Android, Linux, Windows and the browser, a button for your system, the F-Droid r
 | **Other Linux** | AppImage, `.deb` and `.rpm` (x86_64, aarch64) from [Releases](https://github.com/janusz-bit/brulion/releases) |
 | **macOS** (Apple Silicon) | `.dmg` from [Releases](https://github.com/janusz-bit/brulion/releases) |
 | **Windows** 10/11 (x86_64) — **test version** | NSIS/MSI installers or portable `brulion-<version>-windows-x86_64-tauri.zip` from [Releases](https://github.com/janusz-bit/brulion/releases); unsigned (SmartScreen: "More info" → "Run anyway"); reminders as Windows notifications with Snooze/Done/OK, start at sign-in, tray icon — [docs/WINDOWS.md](docs/WINDOWS.md) |
-| **Android** (9+) | Brulion's own F-Droid repository — <https://janusz-bit.github.io/brulion/> (add it in F-Droid with the button or the QR code on that page; updates come through F-Droid) — or the APK file (`brulion-<version>-tauri.apk`) from [Releases](https://github.com/janusz-bit/brulion/releases); a notice in the app with a link to the release also tells you about a new version (it can be turned off in the settings) — [docs/ANDROID.md](docs/ANDROID.md) |
+| **Android** (7.0+) | Brulion's own F-Droid repository — <https://janusz-bit.github.io/brulion/> (add it in F-Droid with the button or the QR code on that page; updates come through F-Droid; 64-bit phones) — or the APK file (`brulion-<version>-arm64-v8a.apk`, on older 32-bit phones `brulion-<version>-armeabi-v7a.apk`) from [Releases](https://github.com/janusz-bit/brulion/releases); a notice in the app with a link to the release also tells you about a new version (it can be turned off in the settings) — [docs/ANDROID.md](docs/ANDROID.md) |
 | **Browser** | open <https://janusz-bit.github.io/brulion/app/> — nothing to download: the latest Rust+WASM release, your notes stay in your browser (persisted in IndexedDB); on your own server: `brulion-web-wasm-<version>.zip` from [Releases](https://github.com/janusz-bit/brulion/releases) or the NixOS module `services.brulion-web` — [docs/WASM.md](docs/WASM.md), [docs/WEB.md](docs/WEB.md) |
 
 **Google Play**: the Android app for Google Play (`io.github.januszbit.brulion.play`, without "All
@@ -634,7 +634,7 @@ przykładowym notatnikiem.
 ## Instalacja
 
 **Strona do pobrania: <https://janusz-bit.github.io/brulion/>** — pliki ostatniego wydania na
-Androida, Linuksa, Windows i do przeglądarki, przycisk dla Twojego systemu, repozytorium F-Droid
+Androida, Linuksa, Windows, macOS i do przeglądarki, przycisk dla Twojego systemu, repozytorium F-Droid
 oraz **Otwórz w przeglądarce**: Brulion od razu w przeglądarce, bez pobierania
 (<https://janusz-bit.github.io/brulion/app/>).
 
@@ -644,7 +644,7 @@ oraz **Otwórz w przeglądarce**: Brulion od razu w przeglądarce, bez pobierani
 | **Inne Linuksy** | AppImage, `.deb` i `.rpm` (x86_64, aarch64) z [Wydań](https://github.com/janusz-bit/brulion/releases) |
 | **macOS** (Apple Silicon) | `.dmg` z [Wydań](https://github.com/janusz-bit/brulion/releases) |
 | **Windows** 10/11 (x86_64) — **wersja testowa** | instalatory NSIS/MSI albo przenośny `brulion-<wersja>-windows-x86_64-tauri.zip` z [Wydań](https://github.com/janusz-bit/brulion/releases); pliki nie są podpisane (SmartScreen: „Więcej informacji” → „Uruchom mimo to”); przypomnienia jako powiadomienia Windows z „Drzemka”/„Zrobione”/„OK”, autostart po zalogowaniu, ikona w zasobniku — [docs/WINDOWS.md](docs/WINDOWS.md) |
-| **Android** (9+) | repozytorium F-Droid Brulionu — <https://janusz-bit.github.io/brulion/> (dodaj je w F-Droid przyciskiem albo kodem QR ze strony; aktualizacje przez F-Droid) — albo plik APK (`brulion-<wersja>-tauri.apk`) z [Wydań](https://github.com/janusz-bit/brulion/releases); o nowej wersji mówi też komunikat w aplikacji z linkiem do wydania (można wyłączyć w ustawieniach) — [docs/ANDROID.md](docs/ANDROID.md) |
+| **Android** (7.0+) | repozytorium F-Droid Brulionu — <https://janusz-bit.github.io/brulion/> (dodaj je w F-Droid przyciskiem albo kodem QR ze strony; aktualizacje przez F-Droid; telefony 64-bitowe) — albo plik APK (`brulion-<wersja>-arm64-v8a.apk`, na starszych telefonach 32-bitowych `brulion-<wersja>-armeabi-v7a.apk`) z [Wydań](https://github.com/janusz-bit/brulion/releases); o nowej wersji mówi też komunikat w aplikacji z linkiem do wydania (można wyłączyć w ustawieniach) — [docs/ANDROID.md](docs/ANDROID.md) |
 | **Przeglądarka** | otwórz <https://janusz-bit.github.io/brulion/app/> — bez pobierania: ostatnie wydanie Rust+WASM, notatki zostają w Twojej przeglądarce (zapisane w IndexedDB); na własnym serwerze: `brulion-web-wasm-<wersja>.zip` z [Wydań](https://github.com/janusz-bit/brulion/releases) albo moduł `services.brulion-web` — [docs/WASM.md](docs/WASM.md), [docs/WEB.md](docs/WEB.md) |
 
 **Google Play**: aplikacja na Androida dla Google Play (`io.github.januszbit.brulion.play`, bez
