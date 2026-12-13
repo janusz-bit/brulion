@@ -134,6 +134,58 @@ fn lazy_index_follows_the_vault() {
     assert_eq!(nb.index().search("zolw", 50).len(), 1);
 }
 
+/// A clock in Warsaw's zone (the tests' `TestClock` is in UTC).
+#[derive(Debug)]
+struct WarsawClock;
+
+impl brulion_vault::VaultClock for WarsawClock {
+    fn now_ms(&self) -> i64 {
+        1_791_972_672_000
+    }
+    fn time_zone(&self) -> jiff::tz::TimeZone {
+        jiff::tz::TimeZone::get("Europe/Warsaw").expect("the bundled zones")
+    }
+}
+
+/// The index of a headless notebook reads reminders in the zone of the host's clock, so a window
+/// of local time holds the reminders of that local time (in UTC it would be cut two hours off).
+#[test]
+fn the_index_reads_reminders_in_the_clocks_zone() {
+    let env = Env::new(&[(
+        "Przypomnienia.md",
+        "- [ ] Wczoraj późno ⏰ 2026-10-14 23:00\n- [ ] Rano ⏰ 2026-10-15 08:00\n- [ ] Późnym wieczorem ⏰ 2026-10-15 22:30\n"
+            .as_bytes(),
+    )]);
+    let mut nb = Notebook::open(
+        &env.root,
+        env.options(),
+        Arc::new(env.fs.clone()),
+        Arc::new(WarsawClock),
+    )
+    .map_err(|(_, e)| e)
+    .expect("the notebook opens");
+    assert_eq!(nb.index().time_zone().iana_name(), Some("Europe/Warsaw"));
+    // The reminders of one local day: both of the 15th, not the one of the evening before.
+    let zone = jiff::tz::TimeZone::get("Europe/Warsaw").expect("the bundled zones");
+    let day = jiff::civil::date(2026, 10, 15);
+    let from = zone
+        .to_zoned_datetime(day.at(0, 0, 0, 0))
+        .expect("a local time");
+    let to = zone
+        .to_zoned_datetime(day.at(23, 59, 59, 0))
+        .expect("a local time");
+    let titles: Vec<String> = brulion_reminders::notifications_between(
+        nb.index(),
+        &from,
+        &to,
+        brulion_dates::UiLocale::Polish,
+    )
+    .into_iter()
+    .map(|n| n.title)
+    .collect();
+    assert_eq!(titles, ["Rano", "Późnym wieczorem"]);
+}
+
 /// The index cache in the state folder: written when the notebook closes after a load that
 /// parsed, used by the next process; a note changed on disk meanwhile is parsed; without a state
 /// folder or with the cache off, no file.

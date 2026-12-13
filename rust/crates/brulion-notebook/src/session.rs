@@ -23,6 +23,8 @@
 //!
 //! The file system and the clock are lent (`VaultFs`, `VaultClock`); the vault's events (the
 //! watcher's batch timer, the periodic rescan) are the host's: [`Notebook::take_host_events`].
+//! The index reads local wall-clock times (reminders, task clocks) in the clock's zone
+//! (`VaultClock::time_zone`), as the app's own index does.
 //! The index follows the vault's `Changed` events whenever the notebook is used
 //! ([`Notebook::sync`], called by [`Notebook::index`] and [`Notebook::edit`]). The index loader's
 //! and the cache keeper's threads come from [`NotebookOptions::workers`]; a watch-mode host also
@@ -322,6 +324,8 @@ pub struct Notebook {
     vault: Option<Vault>,
     fs: Arc<dyn VaultFs>,
     index: Option<VaultIndex>,
+    /// The local zone of the host's clock: the index reads reminders and task clocks in it.
+    time_zone: jiff::tz::TimeZone,
     state_dir: String,
     workers: WorkerPool,
     index_stats: LoaderStats,
@@ -368,6 +372,7 @@ impl Notebook {
         if !meta.is_dir() {
             return Err((OpenError::NotAFolder, format!("{clean} is not a folder")));
         }
+        let time_zone = clock.time_zone();
         let mut vault = Vault::new(&clean, &options.state_dir, fs.clone(), clock);
         vault.set_follows_outside_links(options.follow_outside_links);
         vault.set_history_reason(&options.history_reason);
@@ -394,6 +399,7 @@ impl Notebook {
             vault: Some(vault),
             fs,
             index: None,
+            time_zone,
             state_dir: options.state_dir,
             workers: options.workers,
             index_stats: LoaderStats::default(),
@@ -547,6 +553,9 @@ impl Notebook {
         let config = dialect_config(self.v().config());
         let first_folder = self.v().config().journals_folder.clone();
         let mut index = VaultIndex::new(config);
+        // Before any note is read: reminders and task clocks are local wall-clock times, so the
+        // index reads them in the host's zone (a window asked for in local time is cut in it).
+        index.set_time_zone(self.time_zone.clone());
         let options = LoaderOptions {
             first_folder,
             cache_path: self.index_cache_path(),

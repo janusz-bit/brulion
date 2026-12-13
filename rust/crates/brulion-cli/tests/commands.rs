@@ -802,6 +802,85 @@ fn reminders() {
     );
 }
 
+/// `remind list` cuts its window in the machine's local time, whatever its zone is — on the
+/// command line and through the MCP server: the reminders of the local day asked for, and the
+/// ones ahead of the local "now" (cut in UTC, a zone east of it would list the evening before and
+/// reminders already past; a zone west of it would lose the first hours of the day).
+#[test]
+fn remind_list_cuts_its_window_in_local_time() {
+    let mut sandbox = Sandbox::new("remind-zone");
+    let dir = sandbox.vault(&[(
+        "Przypomnienia.md",
+        "- [ ] Wczoraj późno ⏰ 2026-10-14 23:00\n- [ ] Tuż po północy ⏰ 2026-10-15 00:30\n- [ ] Rano ⏰ 2026-10-15 08:00\n- [ ] Późnym wieczorem ⏰ 2026-10-15 22:30\n- [ ] Już minęło ⏰ 2026-10-14 09:00\n- [ ] Jutro przed południem ⏰ 2026-10-15 10:15\n",
+    )]);
+    let titles = |items: &[Value]| -> Vec<String> {
+        items.iter().map(|i| i.get("title").to_qstring()).collect()
+    };
+    let the_day = [
+        "Tuż po północy",
+        "Rano",
+        "Jutro przed południem",
+        "Późnym wieczorem",
+    ];
+    for zone in ["Europe/Warsaw", "America/New_York", "UTC"] {
+        let run = |args: &[&str]| {
+            let mut all = vec!["--vault", dir.as_str(), "--now", NOW];
+            all.extend_from_slice(args);
+            sandbox.spawn(&all, b"", &[("TZ", zone)])
+        };
+        let r = run(&[
+            "remind",
+            "list",
+            "--from",
+            "2026-10-15",
+            "--to",
+            "2026-10-15",
+        ]);
+        assert_eq!(r.code, 0, "{zone}: {}", r.describe());
+        assert_eq!(
+            titles(&r.array("items")),
+            the_day,
+            "{zone}: {}",
+            r.describe()
+        );
+        // Now is 10:30: a day ahead ends at 10:30 tomorrow, and 09:00 today is over.
+        let r = run(&["remind", "list", "--upcoming", "1"]);
+        assert_eq!(
+            titles(&r.array("items")),
+            [
+                "Wczoraj późno",
+                "Tuż po północy",
+                "Rano",
+                "Jutro przed południem"
+            ],
+            "{zone}: {}",
+            r.describe()
+        );
+    }
+    // The MCP server's tool runs the same command over the same notebook.
+    let input = concat!(
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"brulion_remind_list\",\"arguments\":{\"from\":\"2026-10-15\",\"to\":\"2026-10-15\"}}}\n",
+    );
+    let r = sandbox.spawn(
+        &["--vault", &dir, "--now", NOW, "mcp"],
+        input.as_bytes(),
+        &[("TZ", "Europe/Warsaw")],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    let last = r.out.trim().lines().last().unwrap_or_default();
+    let answer = parse(last.as_bytes()).expect("the tool's answer");
+    let items = answer
+        .get("result")
+        .get("structuredContent")
+        .get("result")
+        .get("items")
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(titles(&items), the_day, "{}", r.out);
+}
+
 #[test]
 fn pages_and_safety() {
     let mut sandbox = Sandbox::new("pages");
