@@ -69,6 +69,38 @@ impl AiStreamRuntime {
         let mut guard = self.cancels.lock().unwrap_or_else(|e| e.into_inner());
         guard.remove(stream_id);
     }
+
+    #[cfg(test)]
+    pub fn contains(&self, stream_id: &str) -> bool {
+        let guard = self.cancels.lock().unwrap_or_else(|e| e.into_inner());
+        guard.contains_key(stream_id)
+    }
+}
+
+/// RAII guard ensuring an active stream's cancel token is always removed from
+/// [`AiStreamRuntime::cancels`], even on early returns, `spawn_blocking` errors, or panics.
+struct StreamCancelGuard<'a> {
+    runtime: &'a AiStreamRuntime,
+    stream_id: String,
+}
+
+impl<'a> StreamCancelGuard<'a> {
+    fn register(runtime: &'a AiStreamRuntime, stream_id: &str) -> (Self, Arc<AtomicBool>) {
+        let cancel = runtime.register(stream_id);
+        (
+            Self {
+                runtime,
+                stream_id: stream_id.to_owned(),
+            },
+            cancel,
+        )
+    }
+}
+
+impl Drop for StreamCancelGuard<'_> {
+    fn drop(&mut self) {
+        self.runtime.finish(&self.stream_id);
+    }
 }
 
 /// Connection test request timeout in milliseconds.
@@ -199,6 +231,8 @@ pub struct AiSendArgs {
     pub active_page_id: Option<String>,
     #[serde(default)]
     pub mode: Option<String>,
+    #[serde(default, alias = "model")]
+    pub model_override: Option<String>,
 }
 
 /// Result of `ai_send_message`.
@@ -245,6 +279,22 @@ pub fn effective_model_for(cfg: &PersistedAiConfig) -> String {
     } else {
         trimmed.to_owned()
     }
+}
+
+/// Applies an optional per-thread `model_override` onto a cloned [`PersistedAiConfig`].
+pub fn apply_model_override(
+    cfg: &PersistedAiConfig,
+    model_override: Option<&str>,
+) -> PersistedAiConfig {
+    let mut out = cfg.clone();
+    if let Some(m) = model_override.map(str::trim).filter(|s| !s.is_empty()) {
+        if out.provider == AiProviderKind::Local {
+            out.local_model_id = m.to_owned();
+        } else {
+            out.model = m.to_owned();
+        }
+    }
+    out
 }
 
 /// Merges a UI update into `existing`, keeping the stored API key when `args.api_key` is omitted
@@ -597,7 +647,7 @@ async fn execute_ai_http_call(
     }
 }
 
-fn read_active_page_context(backend: &mut AppBackend, page_id: &str) -> Option<ActivePageContext> {
+fn read_page_record(backend: &mut AppBackend, page_id: &str) -> Option<ActivePageContext> {
     let trimmed = page_id.trim();
     if trimmed.is_empty() {
         return None;
@@ -615,14 +665,19 @@ fn read_active_page_context(backend: &mut AppBackend, page_id: &str) -> Option<A
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
-    if content.trim().is_empty() {
-        return None;
-    }
     Some(ActivePageContext {
         page_id: trimmed.to_owned(),
         title,
         content,
     })
+}
+
+fn read_active_page_context(backend: &mut AppBackend, page_id: &str) -> Option<ActivePageContext> {
+    let page = read_page_record(backend, page_id)?;
+    if page.content.trim().is_empty() {
+        return None;
+    }
+    Some(page)
 }
 
 // ---------------------------------------------------------------------------
@@ -762,6 +817,7 @@ pub async fn ai_test_connection<R: Runtime>(
 pub async fn ai_send_message<R: Runtime>(
     app: AppHandle<R>,
     args: AiSendArgs,
+    model_override: Option<String>,
 ) -> Result<AiSendResultDto, String> {
     let app_for_local = app.clone();
     let active_page_id = args.active_page_id.clone();
@@ -776,6 +832,18 @@ pub async fn ai_send_message<R: Runtime>(
     })
     .await
     .map_err(|e| format!("AI context task failed: {e}"))?;
+
+    let effective_override = model_override
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            args.model_override
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        });
+    let cfg = apply_model_override(&cfg, effective_override);
 
     let fallback_model = effective_model_for(&cfg);
     let settings = match resolve_provider_settings(&app_for_local, &cfg).await {
@@ -826,14 +894,12 @@ pub async fn ai_send_message<R: Runtime>(
     Ok(reply_to_send_result(&reply, &fallback_model))
 }
 
-/// Executes a single-turn user prompt against the configured real AI provider (`brulion-ai` +
-/// `reqwest`, resolving managed on-device `llama-server` when `Local` is configured). Shared by
-/// scheduled AI conversations, webhooks, and reactive vault rules.
-pub(crate) async fn run_prompt_with_config<R: Runtime>(
+/// Executes a prebuilt [`brulion_ai::Request`] against the configured AI provider (`brulion-ai` +
+/// `reqwest`, resolving managed on-device `llama-server` when `Local` is configured).
+pub(crate) async fn execute_raw_ai_request<R: Runtime>(
     app: &AppHandle<R>,
     cfg: &PersistedAiConfig,
-    prompt: &str,
-    mode: Option<&str>,
+    request: &brulion_ai::Request,
 ) -> AiSendResultDto {
     let fallback_model = effective_model_for(cfg);
     let settings = match resolve_provider_settings(app, cfg).await {
@@ -850,29 +916,7 @@ pub(crate) async fn run_prompt_with_config<R: Runtime>(
         }
     };
 
-    let args = AiSendArgs {
-        messages: vec![AiChatMessageInput {
-            role: "user".to_owned(),
-            text: prompt.to_owned(),
-        }],
-        active_page_id: None,
-        mode: mode.map(str::to_owned),
-    };
-    let request = match build_chat_request(cfg, &args, None) {
-        Ok(req) => req,
-        Err(error) => {
-            return AiSendResultDto {
-                ok: false,
-                text: String::new(),
-                model: fallback_model,
-                input_tokens: 0,
-                output_tokens: 0,
-                error: Some(error),
-            };
-        }
-    };
-
-    let call = match brulion_ai::http_request(&settings, &request, false) {
+    let call = match brulion_ai::http_request(&settings, request, false) {
         Ok(c) => c,
         Err(error) => {
             return AiSendResultDto {
@@ -890,6 +934,41 @@ pub(crate) async fn run_prompt_with_config<R: Runtime>(
     let response = execute_ai_http_call(&call, timeout_ms).await;
     let reply = brulion_ai::read_reply(&settings, &response);
     reply_to_send_result(&reply, &fallback_model)
+}
+
+/// Executes a single-turn user prompt against the configured real AI provider (`brulion-ai` +
+/// `reqwest`, resolving managed on-device `llama-server` when `Local` is configured). Shared by
+/// scheduled AI conversations, webhooks, and reactive vault rules.
+pub(crate) async fn run_prompt_with_config<R: Runtime>(
+    app: &AppHandle<R>,
+    cfg: &PersistedAiConfig,
+    prompt: &str,
+    mode: Option<&str>,
+) -> AiSendResultDto {
+    let fallback_model = effective_model_for(cfg);
+    let args = AiSendArgs {
+        messages: vec![AiChatMessageInput {
+            role: "user".to_owned(),
+            text: prompt.to_owned(),
+        }],
+        active_page_id: None,
+        mode: mode.map(str::to_owned),
+        model_override: None,
+    };
+    let request = match build_chat_request(cfg, &args, None) {
+        Ok(req) => req,
+        Err(error) => {
+            return AiSendResultDto {
+                ok: false,
+                text: String::new(),
+                model: fallback_model,
+                input_tokens: 0,
+                output_tokens: 0,
+                error: Some(error),
+            };
+        }
+    };
+    execute_raw_ai_request(app, cfg, &request).await
 }
 
 // ---------------------------------------------------------------------------
@@ -1121,6 +1200,8 @@ pub struct AiStreamSendArgs {
     pub mode: Option<String>,
     #[serde(default)]
     pub enable_tools: bool,
+    #[serde(default, alias = "model")]
+    pub model_override: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1324,8 +1405,108 @@ pub fn count_line_diff(before: &str, after: &str) -> (usize, usize) {
     (added, removed)
 }
 
-/// Sanitizes an inline `<svg>...</svg>` diagram produced by an AI tool call, stripping `<script>`,
-/// `<foreignObject>`, inline event handlers (`on*=`), and `javascript:` URIs.
+/// Decodes basic HTML/XML character references (`&#...;`, `&#x...;`, `&colon;`, etc.) so
+/// obfuscated URI schemes or event-handler values cannot bypass sanitization.
+fn decode_xml_entities_for_check(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let bytes = raw.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'&'
+            && let Some(rel_semi) = raw[i + 1..].find(';')
+        {
+            let entity = &raw[i + 1..i + 1 + rel_semi];
+            let decoded_char = if let Some(hex) = entity
+                .strip_prefix("#x")
+                .or_else(|| entity.strip_prefix("#X"))
+            {
+                u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)
+            } else if let Some(dec) = entity.strip_prefix('#') {
+                dec.parse::<u32>().ok().and_then(char::from_u32)
+            } else {
+                match entity.to_ascii_lowercase().as_str() {
+                    "colon" => Some(':'),
+                    "tab" => Some('\t'),
+                    "newline" => Some('\n'),
+                    "amp" => Some('&'),
+                    "lt" => Some('<'),
+                    "gt" => Some('>'),
+                    "quot" => Some('"'),
+                    "apos" => Some('\''),
+                    _ => None,
+                }
+            };
+            if let Some(ch) = decoded_char {
+                out.push(ch);
+                i += rel_semi + 2;
+                continue;
+            }
+        }
+        let ch = raw[i..].chars().next().unwrap_or('\0');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn contains_dangerous_uri_or_css(raw_value: &str) -> bool {
+    let decoded = decode_xml_entities_for_check(raw_value);
+    // Strip ASCII whitespace and control chars when checking URI schemes/CSS functions.
+    let compact: String = decoded
+        .chars()
+        .filter(|c| !c.is_ascii_whitespace() && !c.is_control())
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    compact.contains("javascript:")
+        || compact.contains("vbscript:")
+        || compact.contains("data:")
+        || compact.contains("expression(")
+        || compact.contains("@import")
+        || compact.contains("behavior:")
+        || compact.contains("-moz-binding")
+}
+
+fn is_allowed_svg_tag(lower_tag: &str) -> bool {
+    matches!(
+        lower_tag,
+        "svg"
+            | "g"
+            | "defs"
+            | "symbol"
+            | "title"
+            | "desc"
+            | "path"
+            | "rect"
+            | "circle"
+            | "ellipse"
+            | "line"
+            | "polyline"
+            | "polygon"
+            | "text"
+            | "tspan"
+            | "lineargradient"
+            | "radialgradient"
+            | "stop"
+            | "clippath"
+            | "mask"
+            | "pattern"
+            | "marker"
+            | "style"
+    )
+}
+
+fn is_href_attribute(lower_name: &str) -> bool {
+    lower_name == "href" || lower_name == "xlink:href" || lower_name.ends_with(":href")
+}
+
+/// Strict XML/SVG tag & attribute sanitizer for inline `<svg>...</svg>` diagrams produced by an
+/// AI tool call.
+///
+/// Only permits an allowlist of safe SVG geometry, text, group, gradient, and style tags.
+/// Rejects `<script>`, `<foreignObject>`, `<animate*>`, `<set>`, `<iframe>`, `<object>`,
+/// `<embed>`, XML declarations/DOCTYPE/CDATA, ALL `on*` event handler attributes regardless of
+/// whitespace or casing, and any `javascript:` / `vbscript:` / `data:` or external URI in
+/// `href`/`xlink:href`/`src`/`style`.
 pub fn sanitize_drawing_svg(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     let lower = trimmed.to_ascii_lowercase();
@@ -1335,22 +1516,221 @@ pub fn sanitize_drawing_svg(raw: &str) -> Option<String> {
         return None;
     }
     let slice = &trimmed[start..end + "</svg>".len()];
-    if slice.len() > 200_000 {
+    if slice.len() > 200_000 || slice.contains('\0') {
         return None;
     }
-    let lc = slice.to_ascii_lowercase();
-    if lc.contains("<script")
-        || lc.contains("<foreignobject")
-        || lc.contains("javascript:")
-        || lc.contains("vbscript:")
-        || lc.contains("onload=")
-        || lc.contains("onerror=")
-        || lc.contains("onclick=")
-        || lc.contains("onmouseover=")
-    {
+
+    let bytes = slice.as_bytes();
+    let len = bytes.len();
+    let mut i = 0usize;
+    let mut in_style = false;
+    let mut saw_root_svg = false;
+
+    while i < len {
+        if bytes[i] == b'<' {
+            // Reject comments, processing instructions, DOCTYPE, CDATA, ENTITY.
+            if slice[i..].starts_with("<!--")
+                || slice[i..].starts_with("<!")
+                || slice[i..].starts_with("<?")
+            {
+                return None;
+            }
+            i += 1;
+            let is_closing = if i < len && bytes[i] == b'/' {
+                i += 1;
+                true
+            } else {
+                false
+            };
+
+            let name_start = i;
+            while i < len
+                && (bytes[i].is_ascii_alphanumeric()
+                    || bytes[i] == b'-'
+                    || bytes[i] == b'_'
+                    || bytes[i] == b':')
+            {
+                i += 1;
+            }
+            if i == name_start {
+                return None;
+            }
+            let tag_raw = &slice[name_start..i];
+            let tag_lower = tag_raw.to_ascii_lowercase();
+            // Strip optional `svg:` prefix if present, reject arbitrary foreign namespaces.
+            let canonical_tag = tag_lower.strip_prefix("svg:").unwrap_or(&tag_lower);
+            if !is_allowed_svg_tag(canonical_tag) {
+                return None;
+            }
+            if canonical_tag == "svg" && !is_closing {
+                saw_root_svg = true;
+            }
+
+            if is_closing {
+                while i < len && bytes[i].is_ascii_whitespace() {
+                    i += 1;
+                }
+                if i >= len || bytes[i] != b'>' {
+                    return None;
+                }
+                if canonical_tag == "style" {
+                    in_style = false;
+                }
+                i += 1;
+                continue;
+            }
+
+            let mut self_closing = false;
+            // Parse attributes strictly until `>` or `/>`.
+            loop {
+                while i < len && bytes[i].is_ascii_whitespace() {
+                    i += 1;
+                }
+                if i >= len {
+                    return None;
+                }
+                if bytes[i] == b'>' {
+                    i += 1;
+                    break;
+                }
+                if bytes[i] == b'/' {
+                    i += 1;
+                    if i >= len || bytes[i] != b'>' {
+                        return None;
+                    }
+                    self_closing = true;
+                    i += 1;
+                    break;
+                }
+
+                let attr_start = i;
+                while i < len
+                    && !bytes[i].is_ascii_whitespace()
+                    && bytes[i] != b'='
+                    && bytes[i] != b'>'
+                    && bytes[i] != b'/'
+                    && bytes[i] != b'<'
+                {
+                    i += 1;
+                }
+                if i == attr_start {
+                    return None;
+                }
+                let attr_name = slice[attr_start..i].to_ascii_lowercase();
+
+                // Reject ALL event handlers (`on*`) and dangerous link/script attributes.
+                if attr_name.starts_with("on")
+                    || attr_name == "src"
+                    || attr_name == "srcdoc"
+                    || attr_name == "action"
+                    || attr_name == "formaction"
+                    || attr_name == "attributename"
+                {
+                    return None;
+                }
+
+                while i < len && bytes[i].is_ascii_whitespace() {
+                    i += 1;
+                }
+                let attr_val = if i < len && bytes[i] == b'=' {
+                    i += 1;
+                    while i < len && bytes[i].is_ascii_whitespace() {
+                        i += 1;
+                    }
+                    if i >= len {
+                        return None;
+                    }
+                    if bytes[i] == b'"' || bytes[i] == b'\'' {
+                        let quote = bytes[i];
+                        i += 1;
+                        let val_start = i;
+                        while i < len && bytes[i] != quote {
+                            i += 1;
+                        }
+                        if i >= len {
+                            return None;
+                        }
+                        let val = &slice[val_start..i];
+                        i += 1;
+                        val
+                    } else {
+                        let val_start = i;
+                        while i < len
+                            && !bytes[i].is_ascii_whitespace()
+                            && bytes[i] != b'>'
+                            && bytes[i] != b'/'
+                        {
+                            i += 1;
+                        }
+                        &slice[val_start..i]
+                    }
+                } else {
+                    ""
+                };
+
+                if contains_dangerous_uri_or_css(attr_val) {
+                    return None;
+                }
+                if is_href_attribute(&attr_name) {
+                    let decoded_href = decode_xml_entities_for_check(attr_val);
+                    let trimmed_href = decoded_href.trim();
+                    // Only allow local fragment `#id` references (e.g. gradients/clipPaths).
+                    if !trimmed_href.starts_with('#') {
+                        return None;
+                    }
+                }
+                if attr_name == "style" {
+                    let decoded_style =
+                        decode_xml_entities_for_check(attr_val).to_ascii_lowercase();
+                    // Reject external `url(http...)` / `url(data...)` inside inline styles while
+                    // allowing local `url(#grad)` fragment references.
+                    if has_unsafe_css_url(&decoded_style) {
+                        return None;
+                    }
+                }
+            }
+
+            if canonical_tag == "style" && !self_closing {
+                in_style = true;
+            }
+        } else {
+            let text_start = i;
+            while i < len && bytes[i] != b'<' {
+                i += 1;
+            }
+            if in_style {
+                let css_text = &slice[text_start..i];
+                if contains_dangerous_uri_or_css(css_text)
+                    || has_unsafe_css_url(
+                        &decode_xml_entities_for_check(css_text).to_ascii_lowercase(),
+                    )
+                {
+                    return None;
+                }
+            }
+        }
+    }
+
+    if !saw_root_svg || in_style {
         return None;
     }
     Some(slice.to_owned())
+}
+
+fn has_unsafe_css_url(lower_css: &str) -> bool {
+    let mut rest = lower_css;
+    while let Some(pos) = rest.find("url(") {
+        let after = &rest[pos + 4..];
+        let trimmed = after
+            .trim_start()
+            .trim_start_matches(['"', '\''])
+            .trim_start();
+        if !trimmed.starts_with('#') {
+            return true;
+        }
+        rest = after;
+    }
+    false
 }
 
 #[derive(Default)]
@@ -1497,7 +1877,7 @@ fn execute_vault_tool_body<R: Runtime>(
             let ctx = {
                 let state = app.state::<Mutex<AppBackend>>();
                 let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-                read_active_page_context(&mut backend, &page_id)
+                read_page_record(&mut backend, &page_id)
             };
             match ctx {
                 Some(page) => {
@@ -1522,7 +1902,7 @@ fn execute_vault_tool_body<R: Runtime>(
                         .push(format!("read_note(\"{page_id}\") -> not found"));
                     brulion_ai::ToolResult {
                         id: call.id.clone(),
-                        content: format!("Note not found or empty: {page_id}"),
+                        content: format!("Note not found: {page_id}"),
                         is_error: true,
                     }
                 }
@@ -1579,7 +1959,7 @@ fn execute_vault_tool_body<R: Runtime>(
             let existing = {
                 let state = app.state::<Mutex<AppBackend>>();
                 let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-                read_active_page_context(&mut backend, &page_id)
+                read_page_record(&mut backend, &page_id)
             };
             if action != "edit" && action != "create" {
                 action = if existing.is_some() {
@@ -1894,6 +2274,7 @@ async fn execute_ai_http_stream<R: Runtime>(
 pub async fn ai_send_message_stream<R: Runtime>(
     app: AppHandle<R>,
     args: AiStreamSendArgs,
+    model_override: Option<String>,
 ) -> Result<AiStreamFinalResultDto, String> {
     let stream_id = if args.stream_id.trim().is_empty() {
         format!("stream-{}", AI_STREAM_SEQ.fetch_add(1, Ordering::Relaxed))
@@ -1902,7 +2283,7 @@ pub async fn ai_send_message_stream<R: Runtime>(
     };
 
     let streams = app.state::<AiStreamRuntime>();
-    let cancel = streams.register(&stream_id);
+    let (_cancel_guard, cancel) = StreamCancelGuard::register(&streams, &stream_id);
 
     let app_for_ctx = app.clone();
     let active_page_id = args.active_page_id.clone();
@@ -1918,11 +2299,22 @@ pub async fn ai_send_message_stream<R: Runtime>(
     .await
     .map_err(|e| format!("AI context task failed: {e}"))?;
 
+    let effective_override = model_override
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            args.model_override
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        });
+    let cfg = apply_model_override(&cfg, effective_override);
+
     let fallback_model = effective_model_for(&cfg);
     let settings = match resolve_provider_settings(&app, &cfg).await {
         Ok(s) => s,
         Err(error) => {
-            streams.finish(&stream_id);
             let _ = app.emit(
                 AI_STREAM_EVENT,
                 &AiStreamEventDto {
@@ -1954,11 +2346,11 @@ pub async fn ai_send_message_stream<R: Runtime>(
         messages: args.messages,
         active_page_id: args.active_page_id,
         mode: args.mode,
+        model_override: effective_override.map(str::to_owned),
     };
     let mut request = match build_chat_request(&cfg, &base_send, page_ctx.as_ref()) {
         Ok(r) => r,
         Err(error) => {
-            streams.finish(&stream_id);
             return Ok(AiStreamFinalResultDto {
                 ok: false,
                 stream_id,
@@ -2081,7 +2473,7 @@ pub async fn ai_send_message_stream<R: Runtime>(
         }
     }
 
-    streams.finish(&stream_id);
+    drop(_cancel_guard);
     let ok = final_error.is_none();
     let _ = app.emit(
         AI_STREAM_EVENT,
@@ -2146,6 +2538,98 @@ pub struct ApplyProposedChangeResultDto {
     pub title: String,
 }
 
+/// Splits a proposed create `page_id` and `title` into `(optional_folder_id, leaf_title)` so a
+/// folder prefix such as `"Notes/Summary"` or `"Notes/Summary.md"` creates the note inside
+/// `Notes/` rather than dropping the folder prefix.
+fn resolve_create_target(page_id: &str, title: &str) -> (Option<String>, String) {
+    let norm = page_id
+        .trim()
+        .replace('\\', "/")
+        .trim_matches('/')
+        .to_owned();
+    let without_md = if norm.to_ascii_lowercase().ends_with(".md") {
+        norm[..norm.len() - 3].to_owned()
+    } else {
+        norm
+    };
+    if let Some((dir, stem)) = without_md.rsplit_once('/') {
+        let clean_dir = dir.trim_matches('/').to_owned();
+        let clean_stem = stem.trim().to_owned();
+        let leaf = if !clean_stem.is_empty() {
+            clean_stem
+        } else {
+            title.trim().to_owned()
+        };
+        if !clean_dir.is_empty() {
+            return (Some(clean_dir), leaf);
+        }
+    }
+    let clean_title = title.trim();
+    if !clean_title.is_empty() {
+        (None, clean_title.to_owned())
+    } else {
+        (None, without_md)
+    }
+}
+
+fn apply_proposed_change_on_backend(
+    backend: &mut AppBackend,
+    args: &ApplyProposedChangeArgs,
+) -> Result<ApplyProposedChangeResultDto, String> {
+    let is_create = args.action.eq_ignore_ascii_case("create");
+    let (page_id, title) = if is_create {
+        let (folder_id, leaf_title) = resolve_create_target(&args.page_id, &args.title);
+        let mut create_params = json!({ "title": leaf_title });
+        if let Some(ref folder) = folder_id {
+            create_params["folderId"] = Value::String(folder.clone());
+        }
+        let created = backend
+            .dispatch("page.create", create_params)
+            .map_err(|e| format!("Failed to create note: {e}"))?;
+        let id = created
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let title = created
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        backend
+            .dispatch(
+                "page.write",
+                json!({ "pageId": id, "content": args.content, "title": title }),
+            )
+            .map_err(|e| format!("Failed to write new note: {e}"))?;
+        (id, title)
+    } else {
+        let written = backend
+            .dispatch(
+                "page.write",
+                json!({ "pageId": args.page_id.trim(), "content": args.content }),
+            )
+            .map_err(|e| format!("Failed to write note {}: {e}", args.page_id))?;
+        let id = written
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or(args.page_id.trim())
+            .to_owned();
+        let title = written
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or(&args.title)
+            .to_owned();
+        (id, title)
+    };
+
+    Ok(ApplyProposedChangeResultDto {
+        ok: true,
+        page_id,
+        title,
+    })
+}
+
 /// Writes an explicitly approved proposed note edit or creation into the active vault.
 #[tauri::command]
 pub async fn ai_apply_proposed_change<R: Runtime>(
@@ -2156,62 +2640,13 @@ pub async fn ai_apply_proposed_change<R: Runtime>(
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_for_work.state::<Mutex<AppBackend>>();
         let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-        let is_create = args.action.eq_ignore_ascii_case("create");
-        let (page_id, title) = if is_create {
-            let created = backend
-                .dispatch(
-                    "page.create",
-                    json!({
-                        "title": if args.title.trim().is_empty() { args.page_id.trim() } else { args.title.trim() }
-                    }),
-                )
-                .map_err(|e| format!("Failed to create note: {e}"))?;
-            let id = created
-                .get("id")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
-            let title = created
-                .get("title")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
-            backend
-                .dispatch(
-                    "page.write",
-                    json!({ "pageId": id, "content": args.content, "title": title }),
-                )
-                .map_err(|e| format!("Failed to write new note: {e}"))?;
-            (id, title)
-        } else {
-            let written = backend
-                .dispatch(
-                    "page.write",
-                    json!({ "pageId": args.page_id.trim(), "content": args.content }),
-                )
-                .map_err(|e| format!("Failed to write note {}: {e}", args.page_id))?;
-            let id = written
-                .get("id")
-                .and_then(Value::as_str)
-                .unwrap_or(args.page_id.trim())
-                .to_owned();
-            let title = written
-                .get("title")
-                .and_then(Value::as_str)
-                .unwrap_or(&args.title)
-                .to_owned();
-            (id, title)
-        };
+        let res = apply_proposed_change_on_backend(&mut backend, &args)?;
 
         for ev in backend.drain_events() {
             let _ = app_for_work.emit(crate::rpc::SHELL_EVENT, &ev);
         }
 
-        Ok(ApplyProposedChangeResultDto {
-            ok: true,
-            page_id,
-            title,
-        })
+        Ok(res)
     })
     .await
     .map_err(|e| format!("Apply proposed change task failed: {e}"))?
@@ -2718,6 +3153,7 @@ mod tests {
             ],
             active_page_id: Some("notes/plan.md".to_owned()),
             mode: Some("notes".to_owned()),
+            model_override: None,
         };
         let req = build_chat_request(&cfg, &args, Some(&page)).unwrap();
         assert_eq!(req.messages.len(), 3);
@@ -2737,6 +3173,7 @@ mod tests {
             }],
             active_page_id: None,
             mode: None,
+            model_override: None,
         };
         assert!(build_chat_request(&cfg, &bad_args, None).is_err());
     }
@@ -2870,5 +3307,103 @@ mod tests {
             err_ev.tool_summary.as_deref(),
             Some("Note not found: missing.md")
         );
+    }
+
+    #[test]
+    fn sanitize_drawing_svg_blocks_xss_vectors_and_allows_clean_svg() {
+        let clean = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 40'><defs><linearGradient id='g1'><stop offset='0%' stop-color='#fff'/></linearGradient></defs><rect x='0' y='0' width='100' height='40' fill='url(#g1)'/><text x='10' y='25'>OK</text></svg>";
+        assert!(sanitize_drawing_svg(clean).is_some());
+
+        for evil in [
+            "<svg><script>alert(1)</script></svg>",
+            "<svg><SCRIPT>alert(1)</SCRIPT></svg>",
+            "<svg><foreignObject><body><img src=x onerror=alert(1)></body></foreignObject></svg>",
+            "<svg><animate attributeName='href' values='javascript:alert(1)'/></svg>",
+            "<svg><animateTransform onbegin='alert(1)'/></svg>",
+            "<svg><set attributeName='onmouseover' to='alert(1)'/></svg>",
+            "<svg><iframe src='https://evil.test'></iframe></svg>",
+            "<svg><object data='javascript:alert(1)'></object></svg>",
+            "<svg><embed src='data:text/html,<script>alert(1)</script>'/></svg>",
+            "<svg ONCLICK = 'alert(1)'><rect/></svg>",
+            "<svg><rect onpointerenter\t=\n\"alert(1)\"/></svg>",
+            "<svg><rect onfocus='alert(1)'/></svg>",
+            "<svg><a href='javascript:alert(1)'><rect/></a></svg>",
+            "<svg><a xlink:href='java&#x09;script:alert(1)'><rect/></a></svg>",
+            "<svg><g href='data:text/html,evil'></g></svg>",
+            "<svg><style>@import url(https://evil.test/x.css);</style></svg>",
+            "<svg><rect style='background:url(javascript:alert(1))'/></svg>",
+        ] {
+            assert!(
+                sanitize_drawing_svg(evil).is_none(),
+                "expected SVG sanitizer to reject: {evil}"
+            );
+        }
+    }
+
+    #[test]
+    fn read_page_record_distinguishes_empty_existing_note_from_missing_and_create_preserves_folder()
+    {
+        let tmp = tempfile::tempdir().unwrap();
+        let state_path = tmp.path().join("config").join("shell-state.json");
+        let vault_dir = tmp.path().join("Brulion");
+        let mut backend = AppBackend::with_state_path_and_default_vault(
+            Some(state_path),
+            Some(vault_dir.clone()),
+        );
+
+        // Create an existing empty note inside a folder via apply_proposed_change_on_backend.
+        let created = apply_proposed_change_on_backend(
+            &mut backend,
+            &ApplyProposedChangeArgs {
+                page_id: "Notes/Summary".to_owned(),
+                title: "Summary".to_owned(),
+                action: "create".to_owned(),
+                content: String::new(),
+            },
+        )
+        .expect("create empty note in Notes/");
+        assert_eq!(created.page_id, "Notes/Summary.md");
+        assert!(vault_dir.join("Notes").join("Summary.md").is_file());
+
+        // Existing empty note returns Some with empty content; missing note returns None.
+        let rec = read_page_record(&mut backend, "Notes/Summary.md")
+            .expect("empty existing note must be found");
+        assert_eq!(rec.content, "");
+        assert!(read_page_record(&mut backend, "Notes/DoesNotExist.md").is_none());
+    }
+
+    #[test]
+    fn stream_cancel_guard_cleans_up_on_drop_and_model_override_applies() {
+        let runtime = AiStreamRuntime::default();
+        {
+            let (_guard, flag) = StreamCancelGuard::register(&runtime, "stream-guard-1");
+            assert!(runtime.contains("stream-guard-1"));
+            assert!(!flag.load(Ordering::Relaxed));
+            assert!(runtime.cancel("stream-guard-1"));
+            assert!(flag.load(Ordering::Relaxed));
+        }
+        assert!(
+            !runtime.contains("stream-guard-1"),
+            "StreamCancelGuard must remove cancel entry on Drop"
+        );
+
+        let cloud_cfg = PersistedAiConfig {
+            provider: AiProviderKind::Anthropic,
+            model: "claude-sonnet-4-5".to_owned(),
+            api_key: "sk-ant-test".to_owned(),
+            ..PersistedAiConfig::default()
+        };
+        let overridden = apply_model_override(&cloud_cfg, Some("claude-opus-4-6"));
+        assert_eq!(effective_model_for(&overridden), "claude-opus-4-6");
+        let unchanged = apply_model_override(&cloud_cfg, None);
+        assert_eq!(effective_model_for(&unchanged), "claude-sonnet-4-5");
+
+        let local_cfg = PersistedAiConfig {
+            provider: AiProviderKind::Local,
+            local_model_id: "default-local".to_owned(),
+            ..PersistedAiConfig::default()
+        };
+        let local_over = apply_model_override(&local_cfg, Some("qwen3-8b"));
+        assert_eq!(effective_model_for(&local_over), "qwen3-8b");
     }
 }

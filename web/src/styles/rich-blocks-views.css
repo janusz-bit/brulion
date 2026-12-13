@@ -310,6 +310,8 @@
   background: var(--brulion-bg-elevated);
   border-radius: var(--brulion-radius-md);
   font-family: var(--brulion-font-ui);
+  max-width: 100%;
+  min-width: 0;
 }
 
 .itb__toolbar {
@@ -375,8 +377,17 @@
 
 .itb__wrap {
   position: relative;
+  display: flex;
+  align-items: stretch;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.itb__scroll {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow-x: auto;
-  padding-right: 24px;
+  -webkit-overflow-scrolling: touch;
 }
 
 .itb__table {
@@ -514,13 +525,11 @@
 }
 
 .itb__add-col {
-  position: absolute;
-  right: 0;
-  top: 0;
-  bottom: 24px;
-  width: 24px;
+  flex: 0 0 28px;
+  width: 28px;
   border: 0;
-  background: transparent;
+  border-left: 1px solid var(--brulion-border-subtle);
+  background: var(--brulion-bg-elevated);
   color: var(--brulion-fg-faint);
   display: inline-flex;
   align-items: center;

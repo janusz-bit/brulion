@@ -965,7 +965,7 @@ fn row_node(node: &VariantMap) -> Row {
     for c in list_at(node, "children") {
         let map = c.to_map();
         let inner = text_at(&map, "type");
-        if inner == "row" || inner == "column" {
+        if inner == "row" || inner == "column" || inner == "grid" {
             for child in list_at(&map, "children") {
                 add(&child);
             }
@@ -1288,8 +1288,58 @@ impl Lines {
                     self.node(&child.to_map(), depth + 1);
                 }
             }
+            "grid" => self.grid(node, depth),
             "card" => self.card(node, depth),
             _ => self.leaf(node),
+        }
+    }
+
+    fn grid(&mut self, node: &VariantMap, depth: usize) {
+        let cols = number_of(node, "columns", 1.0)
+            .floor()
+            .clamp(1.0, MAX_CONTROLS as f64) as usize;
+        if cols <= 1 {
+            for child in list_at(node, "children") {
+                self.node(&child.to_map(), depth + 1);
+            }
+            return;
+        }
+        // Multi-column grid: group consecutive controls into bare rows of `cols` controls;
+        // container/block children flush any pending row and recurse so nothing is ever dropped.
+        let mut pending: Vec<Control> = Vec::new();
+        for child in list_at(node, "children") {
+            if self.full() {
+                break;
+            }
+            let map = child.to_map();
+            if map.is_empty() {
+                continue;
+            }
+            if let Some(ctrl) = control_of(&map) {
+                pending.push(ctrl);
+                if pending.len() >= cols {
+                    let controls = std::mem::take(&mut pending);
+                    self.add(LineContent::Row(Row {
+                        controls,
+                        bare: true,
+                    }));
+                }
+            } else {
+                if !pending.is_empty() {
+                    let controls = std::mem::take(&mut pending);
+                    self.add(LineContent::Row(Row {
+                        controls,
+                        bare: true,
+                    }));
+                }
+                self.node(&map, depth + 1);
+            }
+        }
+        if !pending.is_empty() {
+            self.add(LineContent::Row(Row {
+                controls: pending,
+                bare: true,
+            }));
         }
     }
 

@@ -45,6 +45,7 @@ import type {
   CanvasSummaryDto,
   UiLanguage,
 } from '@/rpc';
+import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import { useViewport } from '@/shell/useViewport';
 import { useAppStore } from '@/store/appStore';
 import { resolveTokenColorForSvg } from '@/styles/theme';
@@ -113,13 +114,54 @@ function edgeAnchor(node: CanvasNode, side?: string): { x: number; y: number } {
   }
 }
 
+function renderCanvasCardMarkdown(
+  raw: string,
+  onOpenWikiLink?: (target: string) => void,
+) {
+  const lines = raw.split('\n');
+  return lines.map((line, idx) => {
+    const headingMatch = line.match(/^(#{1,4})\s+(.*)$/);
+    if (headingMatch) {
+      const level = headingMatch[1]!.length;
+      const fontSize = level === 1 ? '1.1em' : level === 2 ? '1.02em' : '0.96em';
+      return (
+        <div
+          key={`cl-${idx}`}
+          style={{ fontWeight: 700, fontSize, marginBottom: 4, lineHeight: 1.3 }}
+        >
+          <InlineMarkdown text={headingMatch[2]!} onOpenLink={onOpenWikiLink} />
+        </div>
+      );
+    }
+    const bulletMatch = line.match(/^(\s*)[-*]\s+(.*)$/);
+    if (bulletMatch) {
+      return (
+        <div key={`cl-${idx}`} style={{ paddingLeft: 12, textIndent: -10, lineHeight: 1.45 }}>
+          {'• '}
+          <InlineMarkdown text={bulletMatch[2]!} onOpenLink={onOpenWikiLink} />
+        </div>
+      );
+    }
+    if (!line.trim()) {
+      return <div key={`cl-${idx}`} style={{ height: 6 }} />;
+    }
+    return (
+      <div key={`cl-${idx}`} style={{ lineHeight: 1.45 }}>
+        <InlineMarkdown text={line} onOpenLink={onOpenWikiLink} />
+      </div>
+    );
+  });
+}
+
 export function CanvasView() {
   const { t, language } = useI18n();
   const client = useAppStore((s) => s.client);
   const activeCanvas = useAppStore((s) => s.activeCanvas);
   const tree = useAppStore((s) => s.tree);
+  const loadCanvas = useAppStore((s) => s.loadCanvas);
   const saveCanvas = useAppStore((s) => s.saveCanvas);
   const openPage = useAppStore((s) => s.openPage);
+  const followLink = useAppStore((s) => s.followLink);
   const navigate = useAppStore((s) => s.navigate);
   const pushToast = useAppStore((s) => s.pushToast);
   const { usesPill: compact } = useViewport();
@@ -225,15 +267,48 @@ export function CanvasView() {
     [historyIndex],
   );
 
-  const resetHistory = useCallback((doc: CanvasDocument) => {
-    setHistory([doc]);
-    setHistoryIndex(0);
-    setSelectedNodeIds([]);
-    setSelectedEdgeId(null);
-    setEditingNodeId(null);
-    setDirty(false);
-    setJustSaved(false);
+  const fitDocumentToView = useCallback((doc: CanvasDocument, forceFit = false) => {
+    if (doc.nodes.length === 0) {
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+      return;
+    }
+    const minX = Math.min(...doc.nodes.map((n) => n.x));
+    const minY = Math.min(...doc.nodes.map((n) => n.y));
+    const maxX = Math.max(...doc.nodes.map((n) => n.x + n.width));
+    const maxY = Math.max(...doc.nodes.map((n) => n.y + n.height));
+    const viewW = boardRef.current?.clientWidth || 900;
+    const viewH = boardRef.current?.clientHeight || 560;
+    const pad = 48;
+    const outOfBounds = minX < 0 || minY < 0 || maxX > viewW || maxY > viewH;
+    if (!forceFit && !outOfBounds) {
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+      return;
+    }
+    const boxW = Math.max(1, maxX - minX);
+    const boxH = Math.max(1, maxY - minY);
+    const rawScale = Math.min((viewW - pad * 2) / boxW, (viewH - pad * 2) / boxH);
+    const nextZoom = Math.min(1, Math.max(MIN_ZOOM, Number(rawScale.toFixed(2))));
+    const nextPanX = Math.round((viewW - boxW * nextZoom) / 2 - minX * nextZoom);
+    const nextPanY = Math.round((viewH - boxH * nextZoom) / 2 - minY * nextZoom);
+    setZoom(nextZoom);
+    setPan({ x: nextPanX, y: nextPanY });
   }, []);
+
+  const resetHistory = useCallback(
+    (doc: CanvasDocument) => {
+      setHistory([doc]);
+      setHistoryIndex(0);
+      setSelectedNodeIds([]);
+      setSelectedEdgeId(null);
+      setEditingNodeId(null);
+      setDirty(false);
+      setJustSaved(false);
+      fitDocumentToView(doc, false);
+    },
+    [fitDocumentToView],
+  );
 
   useEffect(() => {
     if (activeCanvas) {
@@ -241,15 +316,38 @@ export function CanvasView() {
     }
   }, [activeCanvas, resetHistory]);
 
+  const autoLoadedFirstCanvasRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (!client) return;
+    let cancelled = false;
     void client
       .call('canvas.list', {})
-      .then((res) => setCanvasList(res.canvases))
+      .then((res) => {
+        if (cancelled) return;
+        setCanvasList(res.canvases);
+        if (res.canvases.length === 0) return;
+        const current = useAppStore.getState().activeCanvas;
+        const matchesListed = Boolean(
+          current &&
+            res.canvases.some((c) => c.id === current.id || c.path === current.id),
+        );
+        const isEmptySynthetic =
+          !current ||
+          (!matchesListed && current.nodes.length === 0 && current.edges.length === 0);
+        const firstTarget = res.canvases[0]!.path || res.canvases[0]!.id;
+        if (isEmptySynthetic && firstTarget && autoLoadedFirstCanvasRef.current !== firstTarget) {
+          autoLoadedFirstCanvasRef.current = firstTarget;
+          void loadCanvas(firstTarget);
+        }
+      })
       .catch(() => {
         // Ignore transient list fetch errors
       });
-  }, [client, justSaved]);
+    return () => {
+      cancelled = true;
+    };
+  }, [client, justSaved, loadCanvas]);
 
   const allPages = useMemo(() => {
     const list: Array<{ id: string; title: string }> = [];
@@ -568,8 +666,7 @@ export function CanvasView() {
   const handleSwitchCanvas = async (canvasId: string) => {
     if (!client || !canvasId) return;
     try {
-      const loaded = await client.call('canvas.read', { canvasId });
-      resetHistory(loaded);
+      await loadCanvas(canvasId);
     } catch (err) {
       pushToast({
         id: `cvs-switch-err-${Date.now()}`,
@@ -746,8 +843,7 @@ export function CanvasView() {
   const handleZoomIn = () => setZoom((z) => Math.min(MAX_ZOOM, Number((z + 0.15).toFixed(2))));
   const handleZoomOut = () => setZoom((z) => Math.max(MIN_ZOOM, Number((z - 0.15).toFixed(2))));
   const handleZoomFit = () => {
-    setZoom(1);
-    setPan({ x: 0, y: 0 });
+    fitDocumentToView(draft, false);
   };
 
   const handleBoardPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -908,8 +1004,8 @@ export function CanvasView() {
           if (!orig) return n;
           return {
             ...n,
-            x: Math.max(0, snap(orig.x + dx)),
-            y: Math.max(0, snap(orig.y + dy)),
+            x: snap(orig.x + dx),
+            y: snap(orig.y + dy),
           };
         }),
       }));
@@ -981,7 +1077,7 @@ export function CanvasView() {
       pushDraft((prev) => ({
         ...prev,
         nodes: prev.nodes.map((n) =>
-          idSet.has(n.id) ? { ...n, x: Math.max(0, n.x + dx), y: Math.max(0, n.y + dy) } : n,
+          idSet.has(n.id) ? { ...n, x: n.x + dx, y: n.y + dy } : n,
         ),
       }));
       return;
@@ -1048,7 +1144,10 @@ export function CanvasView() {
             <select
               className="bases-select"
               aria-label={t('canvasSelectAria')}
-              value={draft.id}
+              value={
+                canvasList.find((c) => c.id === draft.id || c.path === draft.id)?.id ??
+                draft.id
+              }
               onChange={(e) => void handleSwitchCanvas(e.target.value)}
             >
               {canvasList.map((c) => (
@@ -1663,7 +1762,11 @@ export function CanvasView() {
                         />
                       ) : (
                         <div className="canvas-node__text voice-reading" title={t('canvasEditHint')}>
-                          {isGroup ? (node.label ?? node.text) : node.text}
+                          {isGroup
+                            ? (node.label ?? node.text)
+                            : renderCanvasCardMarkdown(node.text, (target) => {
+                                void followLink(target);
+                              })}
                         </div>
                       )}
 

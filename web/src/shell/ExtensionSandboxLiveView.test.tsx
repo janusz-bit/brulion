@@ -506,8 +506,9 @@ describe('M11: WASM Sandbox Extension Live View rendering and actions', () => {
     await screen.findByTestId('journal-view');
     const rail = screen.getByTestId('desktop-rail');
 
-    // Gym sidebar contribution is visible while Siłownia is enabled.
-    await screen.findByTestId('ext-contrib-sidebar-quick-log-set');
+    // Native Gym destination is shown in the rail (without duplicating the silownia sidebar contribution).
+    expect(rail.querySelector('[data-destination="gym"]')).not.toBeNull();
+    expect(screen.queryByTestId('ext-contrib-sidebar-quick-log-set')).toBeNull();
 
     fireEvent.click(within(rail).getByRole('button', { name: 'Rozszerzenia' }));
     const view = await screen.findByTestId('extensions-view');
@@ -533,8 +534,9 @@ describe('M11: WASM Sandbox Extension Live View rendering and actions', () => {
       });
     }
 
-    // Gym sidebar contribution disappears immediately when Siłownia is turned off.
+    // Gym rail destination disappears immediately when Siłownia is turned off.
     await waitFor(() => {
+      expect(rail.querySelector('[data-destination="gym"]')).toBeNull();
       expect(screen.queryByTestId('ext-contrib-sidebar-quick-log-set')).toBeNull();
     });
 

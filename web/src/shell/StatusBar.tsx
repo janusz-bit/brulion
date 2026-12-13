@@ -1,6 +1,7 @@
 import { CloudDownload, CloudOff, RefreshCw, ShieldAlert } from 'lucide-react';
 import { useMemo } from 'react';
 import { BrulionIcon, Kbd, Spinner } from '@/components';
+import { normalizePolishCountdown } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
 import { isTauriRuntime, isWasmRuntime } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
@@ -437,7 +438,7 @@ export function StatusBar() {
           >
             <BrulionIcon name="alarm-clock" size={13} />
             <span className="voice-meta">{upcomingReminder.time}</span>
-            <span>{upcomingReminder.countdown}</span>
+            <span>{normalizePolishCountdown(upcomingReminder.countdown)}</span>
           </button>
         ) : null}
 

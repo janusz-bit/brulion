@@ -113,7 +113,7 @@ pub fn build_widget_snapshot(
     now: DateTime,
     params: &WidgetsSnapshotParams,
 ) -> WidgetsSnapshotResult {
-    let effective_locked = params.locked.unwrap_or(is_locked);
+    let effective_locked = is_locked || params.locked.unwrap_or(false);
     let stamp = built_stamp(now);
     let lang = locale_code(settings.language);
     let locale = ui_locale(settings.language);

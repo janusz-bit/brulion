@@ -98,6 +98,8 @@ pub struct WasmPluginPage {
     pub permissions: Vec<String>,
     pub overrides: String,
     pub payload: WasmPayloadSource,
+    /// Optional `sha256:` digest declared in frontmatter/properties for integrity verification.
+    pub expected_sha256: Option<String>,
     /// SHA-256 hex digest of the decoded `.wasm` bytes + sorted permissions (empty if missing/invalid).
     pub hash: String,
     /// Human-readable warnings/problems found while reading the note.
@@ -119,6 +121,51 @@ impl WasmPluginPage {
             WasmPayloadSource::CompanionFile(p) => Some(p.as_str()),
             _ => None,
         }
+    }
+
+    /// Verifies `wasm_bytes` against the frontmatter `sha256:` digest, if one was specified.
+    pub fn verify_bytes(&self, wasm_bytes: &[u8]) -> Result<(), String> {
+        if let Some(expected) = &self.expected_sha256 {
+            verify_wasm_sha256(expected, wasm_bytes, &self.permissions)?;
+        }
+        Ok(())
+    }
+}
+
+/// Computes the raw lowercase hex SHA-256 digest of decoded `.wasm` binary bytes.
+pub fn wasm_bytes_sha256(wasm_bytes: &[u8]) -> String {
+    let digest = Sha256::digest(wasm_bytes);
+    hex_lower(&digest)
+}
+
+fn normalize_sha256_hex(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.len() != 64 || !trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!(
+            "invalid frontmatter sha256 digest (expected 64 hex characters): {trimmed}"
+        ));
+    }
+    Ok(trimmed.to_ascii_lowercase())
+}
+
+/// Verifies that decoded `wasm_bytes` match a frontmatter `sha256:` digest (case-insensitive hex).
+///
+/// Accepts either the canonical [`wasm_plugin_hash`] (as emitted by [`pack_wasm_plugin_note`]) or
+/// the raw SHA-256 digest of `wasm_bytes` ([`wasm_bytes_sha256`]).
+pub fn verify_wasm_sha256(
+    expected: &str,
+    wasm_bytes: &[u8],
+    permissions: &[String],
+) -> Result<(), String> {
+    let wanted = normalize_sha256_hex(expected)?;
+    let raw_digest = wasm_bytes_sha256(wasm_bytes);
+    let plugin_digest = wasm_plugin_hash(wasm_bytes, permissions);
+    if wanted == raw_digest || wanted == plugin_digest {
+        Ok(())
+    } else {
+        Err(format!(
+            "sha256 integrity mismatch: frontmatter specifies {wanted}, decoded WASM binary has sha256 {raw_digest} (plugin hash {plugin_digest})"
+        ))
     }
 }
 
@@ -340,14 +387,22 @@ pub fn read_wasm_plugin_page(path: &str, note: &ParsedNote, content: &str) -> Wa
         }
     }
 
+    let expected_sha256 = note_prop(note, &["sha256"]);
     let mut hash = String::new();
     let payload = if let Some((enc, raw)) = extract_wasm_fence(content) {
         match decode_wasm_block(enc, &raw) {
             Ok(bytes) => {
-                hash = wasm_plugin_hash(&bytes, &permissions);
-                WasmPayloadSource::Embedded {
-                    encoding: enc,
-                    bytes,
+                if let Some(expected) = &expected_sha256
+                    && let Err(err) = verify_wasm_sha256(expected, &bytes, &permissions)
+                {
+                    problems.push(err);
+                    WasmPayloadSource::Missing
+                } else {
+                    hash = wasm_plugin_hash(&bytes, &permissions);
+                    WasmPayloadSource::Embedded {
+                        encoding: enc,
+                        bytes,
+                    }
                 }
             }
             Err(err) => {
@@ -356,18 +411,25 @@ pub fn read_wasm_plugin_page(path: &str, note: &ParsedNote, content: &str) -> Wa
             }
         }
     } else if let Some(raw_file) = note_prop(note, &["wasm", "plik"]) {
-        let cleaned = raw_file
-            .trim()
-            .trim_start_matches("![[")
-            .trim_start_matches("[[")
-            .trim_end_matches("]]")
-            .trim();
-        let resolved = resolve_companion_path(&norm_path, cleaned);
-        match resolved {
-            Ok(p) => WasmPayloadSource::CompanionFile(p),
-            Err(err) => {
-                problems.push(err);
-                WasmPayloadSource::Missing
+        if let Some(expected) = &expected_sha256
+            && let Err(err) = normalize_sha256_hex(expected)
+        {
+            problems.push(err);
+            WasmPayloadSource::Missing
+        } else {
+            let cleaned = raw_file
+                .trim()
+                .trim_start_matches("![[")
+                .trim_start_matches("[[")
+                .trim_end_matches("]]")
+                .trim();
+            let resolved = resolve_companion_path(&norm_path, cleaned);
+            match resolved {
+                Ok(p) => WasmPayloadSource::CompanionFile(p),
+                Err(err) => {
+                    problems.push(err);
+                    WasmPayloadSource::Missing
+                }
             }
         }
     } else {
@@ -383,31 +445,65 @@ pub fn read_wasm_plugin_page(path: &str, note: &ParsedNote, content: &str) -> Wa
         permissions,
         overrides,
         payload,
+        expected_sha256,
         hash,
         problems,
     }
 }
 
-/// Resolves a companion `.wasm` path inside the note's special folder (blocking path traversal).
+/// Resolves a companion `.wasm` path relative to the note's directory inside its special folder
+/// while blocking path traversal outside the plugin folder.
 fn resolve_companion_path(note_path: &str, raw_target: &str) -> Result<String, String> {
     if raw_target.is_empty() {
         return Err("empty wasm file reference".into());
     }
-    if raw_target.starts_with('/') || raw_target.contains("..") || raw_target.contains('\\') {
+    if raw_target.starts_with('/')
+        || raw_target.contains('\\')
+        || raw_target.contains('\0')
+        || raw_target.split('/').any(|seg| seg == "..")
+    {
         return Err(format!(
             "wasm file path must stay inside the plugin folder: {raw_target}"
         ));
     }
-    let dir = note_path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
-    let candidate = if raw_target.contains('/') || dir.is_empty() {
-        paths::normalize(raw_target)
+    let norm_note = paths::normalize(note_path);
+    let note_root = norm_note
+        .split_once('/')
+        .map(|(first, _)| brulion_text::fold_key(first))
+        .unwrap_or_default();
+    let dir = paths::dirname(&norm_note);
+    let explicit_relative = raw_target.starts_with("./");
+    let norm_target = paths::normalize(raw_target);
+    if norm_target.is_empty() {
+        return Err("empty wasm file reference".into());
+    }
+    let target_root = norm_target
+        .split_once('/')
+        .map(|(first, _)| brulion_text::fold_key(first));
+    let already_rooted_in_plugin_folder = !explicit_relative
+        && is_wasm_plugin_folder(&norm_target)
+        && !note_root.is_empty()
+        && target_root.as_deref() == Some(note_root.as_str());
+    let candidate = if already_rooted_in_plugin_folder || dir.is_empty() {
+        norm_target
     } else {
-        paths::normalize(&format!("{dir}/{raw_target}"))
+        paths::join(dir, &norm_target)
     };
     if !is_wasm_plugin_folder(&candidate) {
         return Err(format!(
             "companion wasm file must live inside the plugin folder: {candidate}"
         ));
+    }
+    if !note_root.is_empty() {
+        let cand_root = candidate
+            .split_once('/')
+            .map(|(first, _)| brulion_text::fold_key(first))
+            .unwrap_or_default();
+        if cand_root != note_root {
+            return Err(format!(
+                "companion wasm file must stay inside the plugin folder: {candidate}"
+            ));
+        }
     }
     if !candidate.to_ascii_lowercase().ends_with(".wasm") {
         return Err(format!("companion file must end with .wasm: {candidate}"));
@@ -537,5 +633,163 @@ fn yaml_quote(s: &str) -> String {
         format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
     } else {
         s.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use brulion_markdown::parse_note;
+    use jiff::tz::TimeZone;
+
+    fn minimal_wasm() -> Vec<u8> {
+        // Valid minimal WebAssembly module header + version (8 bytes).
+        vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]
+    }
+
+    #[test]
+    fn sha256_frontmatter_verified_case_insensitively_and_rejects_tampering() {
+        let wasm = minimal_wasm();
+        let raw_b64 = encode_base64(&wasm);
+        let raw_sha = wasm_bytes_sha256(&wasm);
+        let plugin_sha = wasm_plugin_hash(&wasm, &["write".into()]);
+
+        // 1. Packed note (plugin hash) verifies cleanly.
+        let packed = pack_wasm_plugin_note(
+            &wasm,
+            &PackPluginOptions {
+                title: "Safe".into(),
+                permissions: vec!["write".into()],
+                gzip: false,
+                ..PackPluginOptions::default()
+            },
+        )
+        .unwrap();
+        let note = parse_note(
+            "Plugins/Safe.md",
+            &packed,
+            &Default::default(),
+            &TimeZone::UTC,
+        );
+        let parsed = read_wasm_plugin_page("Plugins/Safe.md", &note, &packed);
+        assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
+        assert_eq!(parsed.embedded_bytes(), Some(wasm.as_slice()));
+
+        // 2. Uppercase raw binary SHA-256 passes case-insensitively.
+        let md_upper_raw = format!(
+            "---\ntags: [plugin]\nsha256: {}\n---\n```wasm\n{raw_b64}\n```\n",
+            raw_sha.to_ascii_uppercase()
+        );
+        let note_u = parse_note(
+            "Plugins/Upper.md",
+            &md_upper_raw,
+            &Default::default(),
+            &TimeZone::UTC,
+        );
+        let parsed_u = read_wasm_plugin_page("Plugins/Upper.md", &note_u, &md_upper_raw);
+        assert!(parsed_u.problems.is_empty(), "{:?}", parsed_u.problems);
+        assert_eq!(parsed_u.embedded_bytes(), Some(wasm.as_slice()));
+
+        // 3. Uppercase plugin hash passes case-insensitively.
+        let md_upper_plugin = format!(
+            "---\ntags: [plugin]\npermissions: [write]\nsha256: {}\n---\n```wasm\n{raw_b64}\n```\n",
+            plugin_sha.to_ascii_uppercase()
+        );
+        let note_p = parse_note(
+            "Plugins/UpperPlugin.md",
+            &md_upper_plugin,
+            &Default::default(),
+            &TimeZone::UTC,
+        );
+        let parsed_p = read_wasm_plugin_page("Plugins/UpperPlugin.md", &note_p, &md_upper_plugin);
+        assert!(parsed_p.problems.is_empty(), "{:?}", parsed_p.problems);
+        assert_eq!(parsed_p.embedded_bytes(), Some(wasm.as_slice()));
+
+        // 4. Tampered digest rejected with clear integrity error.
+        let bad_sha = "0".repeat(64);
+        let md_tampered =
+            format!("---\ntags: [plugin]\nsha256: {bad_sha}\n---\n```wasm\n{raw_b64}\n```\n");
+        let note_bad = parse_note(
+            "Plugins/Tampered.md",
+            &md_tampered,
+            &Default::default(),
+            &TimeZone::UTC,
+        );
+        let parsed_bad = read_wasm_plugin_page("Plugins/Tampered.md", &note_bad, &md_tampered);
+        assert_eq!(parsed_bad.payload, WasmPayloadSource::Missing);
+        assert!(parsed_bad.hash.is_empty());
+        assert!(
+            parsed_bad.problems.iter().any(|p| p.contains("sha256")),
+            "{:?}",
+            parsed_bad.problems
+        );
+
+        // 5. Malformed sha256 rejected.
+        let md_malformed =
+            format!("---\ntags: [plugin]\nsha256: not-hex\n---\n```wasm\n{raw_b64}\n```\n");
+        let note_mal = parse_note(
+            "Plugins/Malformed.md",
+            &md_malformed,
+            &Default::default(),
+            &TimeZone::UTC,
+        );
+        let parsed_mal = read_wasm_plugin_page("Plugins/Malformed.md", &note_mal, &md_malformed);
+        assert_eq!(parsed_mal.payload, WasmPayloadSource::Missing);
+        assert!(!parsed_mal.problems.is_empty());
+
+        // 6. Missing sha256 preserves backwards compatibility.
+        let md_no_sha = format!("---\ntags: [plugin]\n---\n```wasm\n{raw_b64}\n```\n");
+        let note_compat = parse_note(
+            "Plugins/Compat.md",
+            &md_no_sha,
+            &Default::default(),
+            &TimeZone::UTC,
+        );
+        let parsed_compat = read_wasm_plugin_page("Plugins/Compat.md", &note_compat, &md_no_sha);
+        assert!(parsed_compat.problems.is_empty());
+        assert_eq!(parsed_compat.embedded_bytes(), Some(wasm.as_slice()));
+    }
+
+    #[test]
+    fn nested_companion_wasm_paths_resolve_relative_to_note_and_block_traversal() {
+        assert_eq!(
+            resolve_companion_path("Plugins/Sub/Note.md", "foo.wasm").unwrap(),
+            "Plugins/Sub/foo.wasm"
+        );
+        assert_eq!(
+            resolve_companion_path("Plugins/Sub/Note.md", "sub/foo.wasm").unwrap(),
+            "Plugins/Sub/sub/foo.wasm"
+        );
+        assert_eq!(
+            resolve_companion_path("Plugins/Sub/Note.md", "./sub/foo.wasm").unwrap(),
+            "Plugins/Sub/sub/foo.wasm"
+        );
+        assert_eq!(
+            resolve_companion_path("Plugins/Sub/Note.md", "Plugins/Sub/foo.wasm").unwrap(),
+            "Plugins/Sub/foo.wasm"
+        );
+        assert_eq!(
+            resolve_companion_path("Plugins/Note.md", "sub/foo.wasm").unwrap(),
+            "Plugins/sub/foo.wasm"
+        );
+        assert_eq!(
+            resolve_companion_path("Wtyczki/Pod/Notatka.md", "bin/app.wasm").unwrap(),
+            "Wtyczki/Pod/bin/app.wasm"
+        );
+
+        // Traversal & escape attempts must be rejected.
+        for bad in [
+            "../foo.wasm",
+            "sub/../../secret.wasm",
+            "/etc/foo.wasm",
+            "sub\\foo.wasm",
+            "foo.txt",
+            "",
+        ] {
+            assert!(
+                resolve_companion_path("Plugins/Sub/Note.md", bad).is_err(),
+                "expected rejection for {bad:?}"
+            );
+        }
     }
 }

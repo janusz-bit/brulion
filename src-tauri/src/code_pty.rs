@@ -23,7 +23,7 @@ use brulion_term::keys::{encode_key, encode_paste, key as term_key, modifier as 
 use brulion_term::links::{LinkKind, find_links};
 use brulion_term::screentext::find_text;
 use brulion_term::{
-    Color, ColorKind, CursorShape, Event as TermEvent, Line, Screen, Terminal, attr,
+    Color, ColorKind, CursorShape, Event as TermEvent, InputModes, Line, Screen, Terminal, attr,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
@@ -618,6 +618,53 @@ pub fn modifiers_to_term_mask(mods: Option<&PtyKeyModifiersDto>) -> u32 {
     mask
 }
 
+/// Returns `true` when `ctrl && alt && !meta` carries a single printable AltGr-produced character
+/// (Polish diacritics `ąęćłńóśźż`, German/European symbols `€{}[]@\~|`, etc.) that must be sent
+/// literally rather than mangled into raw Ctrl/Alt C0 control codes.
+fn is_altgr_printable_char(ch: char) -> bool {
+    if ch.is_control() {
+        return false;
+    }
+    !ch.is_ascii()
+        || matches!(
+            ch,
+            '@' | '{' | '}' | '[' | ']' | '\\' | '|' | '~' | '`' | '^' | '#' | '$' | '<' | '>'
+        )
+}
+
+/// Encodes a DOM keyboard event (`key_name`, optional `data`, `modifiers`) into terminal bytes,
+/// preserving multi-byte UTF-8 characters (`chars().count() == 1`) and AltGr compositions.
+pub fn encode_dom_key_input(
+    kname: &str,
+    data: Option<&str>,
+    modifiers: Option<&PtyKeyModifiersDto>,
+    modes: &InputModes,
+) -> Vec<u8> {
+    let text = data.unwrap_or(if kname.chars().count() == 1 {
+        kname
+    } else {
+        ""
+    });
+    if let Some(m) = modifiers
+        && m.ctrl
+        && m.alt
+        && !m.meta
+        && text.chars().count() == 1
+        && let Some(ch) = text.chars().next()
+        && is_altgr_printable_char(ch)
+    {
+        return text.as_bytes().to_vec();
+    }
+    let code = dom_key_to_term_key(kname);
+    let mask = modifiers_to_term_mask(modifiers);
+    let encoded = encode_key(code, mask, text, modes);
+    if encoded.is_empty() && !text.is_empty() {
+        text.as_bytes().to_vec()
+    } else {
+        encoded
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Session Runtime
 // ---------------------------------------------------------------------------
@@ -701,9 +748,10 @@ impl PtySessionHandle {
         if let Ok(mut stdin_guard) = self.stdin.lock() {
             *stdin_guard = None;
         }
-        if let Ok(mut child_guard) = self.child.lock()
-            && let Some(mut child) = child_guard.take()
-        {
+        // Take the child handle out of the mutex BEFORE waiting/killing so we never hold
+        // `self.child` across blocking waits or sleeps.
+        let taken_child = self.child.lock().ok().and_then(|mut g| g.take());
+        if let Some(mut child) = taken_child {
             let mut exited = false;
             for _ in 0..15 {
                 match child.try_wait() {
@@ -795,7 +843,10 @@ impl PtyTerminalRuntime {
         on_update: Option<Arc<dyn Fn(PtyScreenSnapshotDto) + Send + Sync>>,
     ) -> Result<PtySessionInfoDto, String> {
         {
-            let guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.len() >= MAX_CONCURRENT_SESSIONS {
+                guard.retain(|_, h| h.running.load(Ordering::SeqCst));
+            }
             if guard.len() >= MAX_CONCURRENT_SESSIONS {
                 return Err(format!(
                     "Maximum number of concurrent terminal sessions ({MAX_CONCURRENT_SESSIONS}) reached"
@@ -989,14 +1040,34 @@ impl PtyTerminalRuntime {
                         let _ = tx.try_send(());
                     }
                 }
-                // Wait for child exit status before closing `flush_tx` so the flusher's final
-                // snapshot reflects `running == false` and the exit code.
-                let code = {
-                    let mut cg = h.child.lock().unwrap_or_else(|e| e.into_inner());
-                    cg.as_mut()
-                        .and_then(|c| c.wait().ok())
-                        .and_then(|s| s.code())
-                };
+                // Poll child exit status without holding `h.child` lock across a blocking wait so
+                // `terminate()` can always take and reap the child immediately without stalling.
+                let mut code = None;
+                for _ in 0..200 {
+                    let step = {
+                        let mut cg = h.child.lock().unwrap_or_else(|e| e.into_inner());
+                        match cg.as_mut() {
+                            Some(c) => match c.try_wait() {
+                                Ok(Some(status)) => {
+                                    let exit = status.code();
+                                    *cg = None;
+                                    Ok(Some(exit))
+                                }
+                                Ok(None) => Ok(None),
+                                Err(_) => Err(()),
+                            },
+                            None => Err(()),
+                        }
+                    };
+                    match step {
+                        Ok(Some(exit)) => {
+                            code = exit;
+                            break;
+                        }
+                        Ok(None) => thread::sleep(Duration::from_millis(10)),
+                        Err(()) => break,
+                    }
+                }
                 if let Ok(mut ec) = h.exit_code.lock() {
                     *ec = code.or(Some(0));
                 }
@@ -1064,15 +1135,7 @@ impl PtyTerminalRuntime {
         let bytes = if let Some(kname) = key_name.filter(|s| !s.is_empty()) {
             let term = handle.terminal.lock().unwrap_or_else(|e| e.into_inner());
             let modes = *term.modes();
-            let code = dom_key_to_term_key(kname);
-            let mask = modifiers_to_term_mask(modifiers);
-            let text = data.unwrap_or(if kname.len() == 1 { kname } else { "" });
-            let encoded = encode_key(code, mask, text, &modes);
-            if encoded.is_empty() && !text.is_empty() {
-                text.as_bytes().to_vec()
-            } else {
-                encoded
-            }
+            encode_dom_key_input(kname, data, modifiers, &modes)
         } else if let Some(raw) = data {
             if is_paste {
                 let term = handle.terminal.lock().unwrap_or_else(|e| e.into_inner());
@@ -1476,5 +1539,110 @@ mod tests {
             "expected spawned Unix PTY shell to have a real controlling terminal (/dev/tty)"
         );
         assert!(rt.close_session(&info.session_id));
+    }
+
+    #[test]
+    fn utf8_and_altgr_polish_german_keys_are_preserved_without_mangling() {
+        let term = Terminal::new(80, 24, 100);
+        let modes = term.modes();
+
+        // Plain multi-byte UTF-8 key (no `data` override) must not be dropped.
+        for ch in ["ą", "ę", "ć", "ł", "ń", "ó", "ś", "ź", "ż", "€", "ß", "ü"] {
+            let bytes = encode_dom_key_input(ch, None, None, modes);
+            assert_eq!(
+                bytes,
+                ch.as_bytes(),
+                "expected multi-byte key {ch:?} to pass through as UTF-8"
+            );
+        }
+
+        // AltGr on Windows/Linux sets `ctrl: true, alt: true` alongside the composed char.
+        let altgr = PtyKeyModifiersDto {
+            shift: false,
+            ctrl: true,
+            alt: true,
+            meta: false,
+        };
+        for ch in [
+            "ą", "ę", "ć", "ł", "ń", "ó", "ś", "ź", "ż", "{", "}", "[", "]", "@", "€", "~", "\\",
+            "|",
+        ] {
+            let bytes = encode_dom_key_input(ch, None, Some(&altgr), modes);
+            assert_eq!(
+                bytes,
+                ch.as_bytes(),
+                "AltGr character {ch:?} must not be mangled into Ctrl control codes"
+            );
+        }
+
+        // Plain Ctrl+C still produces ETX (0x03).
+        let ctrl = PtyKeyModifiersDto {
+            shift: false,
+            ctrl: true,
+            alt: false,
+            meta: false,
+        };
+        assert_eq!(
+            encode_dom_key_input("c", None, Some(&ctrl), modes),
+            vec![0x03]
+        );
+    }
+
+    #[test]
+    fn exited_pty_sessions_are_pruned_before_hitting_session_cap() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rt = PtyTerminalRuntime::new();
+        let cwd = dir.path().to_path_buf();
+
+        // Spawn more than MAX_CONCURRENT_SESSIONS short-lived sessions without closing them.
+        for i in 0..(MAX_CONCURRENT_SESSIONS + 3) {
+            let info = rt
+                .spawn_session(
+                    "proj-prune",
+                    &cwd,
+                    Some("/bin/sh"),
+                    Some("true"),
+                    Some(80),
+                    Some(24),
+                    Some(&format!("short-{i}")),
+                    None,
+                )
+                .unwrap_or_else(|e| panic!("spawn #{i} failed: {e}"));
+            // Wait for it to exit so it becomes eligible for pruning.
+            for _ in 0..60 {
+                if !rt.snapshot(&info.session_id).is_ok_and(|s| s.running) {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(15));
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn terminate_does_not_stall_when_child_closes_stdout_early() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rt = PtyTerminalRuntime::new();
+        // Close stdout immediately while staying alive for 5s.
+        let info = rt
+            .spawn_session(
+                "proj-stall",
+                &dir.path().to_path_buf(),
+                Some("/bin/sh"),
+                Some("exec 1>&- 2>&-; sleep 5"),
+                Some(80),
+                Some(24),
+                Some("Stall Test"),
+                None,
+            )
+            .expect("spawn session");
+        thread::sleep(Duration::from_millis(100));
+        let started = Instant::now();
+        assert!(rt.close_session(&info.session_id));
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "terminate stalled for {:?}",
+            started.elapsed()
+        );
     }
 }

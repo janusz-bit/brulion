@@ -91,34 +91,32 @@ fn builtin_title_for(id: &str, lang: UiLanguage) -> String {
     }
 }
 
-/// Deterministic 64-bit FNV-1a hex digest for approval version tracking (pure Rust, WASM-safe).
+/// Cryptographic SHA-256 hex digest for approval version tracking (pure Rust, WASM-safe).
 pub fn source_fingerprint(source: &str) -> String {
     approval_fingerprint_bytes(source, None)
 }
 
-/// Computes the approval digest for an extension source plus an optional companion `.wasm` binary.
+/// Computes the cryptographic SHA-256 approval digest for an extension source plus an optional
+/// companion `.wasm` binary.
 /// When `companion_wasm` is `None`, the digest is identical to [`source_fingerprint`].
 /// When a WASM plugin note references a companion `.wasm` file (`wasm:: foo.wasm`), hashing both
 /// prevents swapping the binary after approval without re-review.
 pub fn approval_fingerprint_bytes(source: &str, companion_wasm: Option<&[u8]>) -> String {
-    let mut h1: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut h2: u64 = 0x8422_2325_cbf2_9ce4;
-    let mut idx: u64 = 0;
-    let mut feed = |bytes: &[u8]| {
-        for &b in bytes {
-            h1 ^= u64::from(b);
-            h1 = h1.wrapping_mul(0x0000_0100_0000_01b3);
-            h2 ^= u64::from(b).wrapping_add(idx & 0xff);
-            h2 = h2.wrapping_mul(0x0000_0100_0000_01b3);
-            idx = idx.wrapping_add(1);
-        }
-    };
-    feed(source.as_bytes());
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
+
+    let mut hasher = Sha256::new();
+    hasher.update(source.as_bytes());
     if let Some(wasm_bytes) = companion_wasm {
-        feed(b"\0brulion-companion-wasm\0");
-        feed(wasm_bytes);
+        hasher.update(b"\0brulion-companion-wasm\0");
+        hasher.update(wasm_bytes);
     }
-    format!("{h1:016x}{h2:016x}")
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(64);
+    for byte in digest {
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    hex
 }
 
 /// Reads companion `.wasm` bytes referenced by a WASM plugin note, if any.
@@ -157,16 +155,20 @@ pub(crate) fn resolve_companion_wasm_bytes(
     }
 }
 
-/// Records an explicit approval snapshot on this device (used after local `extensions.saveSource`).
+/// Records an explicit approval snapshot on this device (used after local `extensions.saveSource`),
+/// hashing both the source text and any referenced companion `.wasm` binary identically to
+/// [`is_extension_approved`].
 pub(crate) fn record_device_approval(
     fs: &dyn VaultFs,
     vault_root: &str,
     rel_path: &str,
     id: &str,
     source: &str,
+    index: Option<&VaultIndex>,
     now_ms: i64,
 ) -> Result<(), RpcError> {
-    let digest = source_fingerprint(source);
+    let companion_bytes = resolve_companion_wasm_bytes(fs, vault_root, rel_path, source, index);
+    let digest = approval_fingerprint_bytes(source, companion_bytes.as_deref());
     let mut file = read_vault_json::<PersistedApprovalsFile>(fs, vault_root, EXT_APPROVALS_PATH)
         .unwrap_or_default();
     let snap = ApprovedSnapshot {
@@ -730,23 +732,159 @@ fn read_extension_source_and_meta(
     Some((id.to_owned(), resolved_path, title, src, String::new()))
 }
 
+fn normalize_permission_token(raw: &str) -> Option<&'static str> {
+    match raw.trim().to_lowercase().as_str() {
+        "read" | "odczyt" => Some("read"),
+        "write" | "zapis" => Some("write"),
+        "network" | "siec" | "sieć" => Some("network"),
+        "ai" => Some("ai"),
+        "app" | "aplikacja" => Some("app"),
+        _ => None,
+    }
+}
+
+fn push_declared_permission_list(perms: &mut Vec<String>, raw: &str) {
+    for part in raw
+        .trim()
+        .trim_matches(|c| c == '[' || c == ']')
+        .split([',', ';'])
+    {
+        let clean = part.trim().trim_matches(|c| c == '"' || c == '\'').trim();
+        if clean.is_empty() {
+            continue;
+        }
+        if let Some(canonical) = normalize_permission_token(clean) {
+            push_unique(perms, canonical);
+        } else {
+            push_unique(perms, &clean.to_lowercase());
+        }
+    }
+}
+
+fn strip_lua_line_comment(line: &str, in_block_comment: &mut bool) -> String {
+    let bytes = line.as_bytes();
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0usize;
+    let mut in_quote: Option<u8> = None;
+
+    while i < bytes.len() {
+        if *in_block_comment {
+            if bytes[i..].starts_with(b"]]") {
+                *in_block_comment = false;
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        let b = bytes[i];
+        if let Some(q) = in_quote {
+            if b == b'\\' && i + 1 < bytes.len() {
+                if let Some(ch) = line[i..].chars().next() {
+                    out.push(ch);
+                    i += ch.len_utf8();
+                }
+                if i < bytes.len()
+                    && let Some(ch) = line[i..].chars().next()
+                {
+                    out.push(ch);
+                    i += ch.len_utf8();
+                }
+                continue;
+            }
+            if b == q {
+                in_quote = None;
+            }
+            if let Some(ch) = line[i..].chars().next() {
+                out.push(ch);
+                i += ch.len_utf8();
+            }
+            continue;
+        }
+        if b == b'"' || b == b'\'' {
+            in_quote = Some(b);
+            out.push(b as char);
+            i += 1;
+            continue;
+        }
+        if bytes[i..].starts_with(b"--[[") {
+            *in_block_comment = true;
+            i += 4;
+            continue;
+        }
+        if bytes[i..].starts_with(b"--") {
+            break;
+        }
+        if let Some(ch) = line[i..].chars().next() {
+            out.push(ch);
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    out
+}
+
 fn parse_declared_permissions(source: &str) -> Vec<String> {
     let mut perms = Vec::new();
-    for line in source.lines() {
+    let mut in_yaml_perm_list = false;
+    let mut in_block_comment = false;
+    let lines: Vec<&str> = source.lines().collect();
+    let mut in_frontmatter = lines.first().is_some_and(|l| l.trim() == "---");
+
+    for (idx, line) in lines.iter().enumerate() {
         let trimmed = line.trim();
-        let lower = trimmed.to_ascii_lowercase();
-        if let Some(rest) = lower.strip_prefix("permissions:") {
-            for part in rest
-                .trim()
-                .trim_matches(|c| c == '[' || c == ']')
-                .split(',')
-            {
-                let clean = part.trim().trim_matches(|c| c == '"' || c == '\'');
-                if !clean.is_empty() && !perms.iter().any(|p: &String| p == clean) {
-                    perms.push(clean.to_owned());
-                }
+        if idx > 0 && in_frontmatter && (trimmed == "---" || trimmed == "...") {
+            in_frontmatter = false;
+            in_yaml_perm_list = false;
+            continue;
+        }
+
+        // Handle YAML multi-line permission list (`- write`, `- zapis`, `- aplikacja`).
+        if in_yaml_perm_list {
+            if let Some(item) = trimmed.strip_prefix("- ") {
+                push_declared_permission_list(&mut perms, item);
+                continue;
+            } else if !trimmed.is_empty() {
+                in_yaml_perm_list = false;
             }
         }
+
+        // Strip comments before checking declarations / API calls.
+        let code_line = if in_frontmatter {
+            if trimmed.starts_with('#') {
+                String::new()
+            } else {
+                (*line).to_owned()
+            }
+        } else {
+            strip_lua_line_comment(line, &mut in_block_comment)
+        };
+        let code_trimmed = code_line.trim();
+        if code_trimmed.is_empty() {
+            continue;
+        }
+        let lower = code_trimmed.to_lowercase();
+
+        // Parse both English (`permissions:` / `permissions::`) and Polish (`uprawnienia:` / `uprawnienia::`).
+        let decl_rest = lower
+            .strip_prefix("permissions::")
+            .or_else(|| lower.strip_prefix("permissions:"))
+            .or_else(|| lower.strip_prefix("uprawnienia::"))
+            .or_else(|| lower.strip_prefix("uprawnienia:"));
+        if let Some(rest) = decl_rest {
+            if rest.trim().is_empty() {
+                in_yaml_perm_list = true;
+            } else {
+                push_declared_permission_list(&mut perms, rest);
+            }
+            continue;
+        }
+
+        if in_frontmatter {
+            continue;
+        }
+
         if lower.contains("brulion.write") || lower.contains("brulion.append") {
             push_unique(&mut perms, "write");
         }
@@ -761,6 +899,9 @@ fn parse_declared_permissions(source: &str) -> Vec<String> {
         }
         if lower.contains("brulion.http") || lower.contains("brulion.fetch") {
             push_unique(&mut perms, "network");
+        }
+        if lower.contains("brulion.app") {
+            push_unique(&mut perms, "app");
         }
     }
     if perms.is_empty() {
@@ -3052,5 +3193,54 @@ mod tests {
         assert!(!listed.output.contains("fiszki"));
         assert!(listed.output.contains("nawyki"));
         assert!(listed.output.contains("asystent"));
+    }
+
+    #[test]
+    fn record_device_approval_hashes_companion_wasm_consistently_with_is_extension_approved() {
+        let wasm_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../brulion-wasm-plugins/tests/fixtures/example_hello.wasm");
+        let wasm_bytes = std::fs::read(&wasm_path).expect("example_hello.wasm fixture");
+        let note_md = brulion_wasm_plugins::pack_wasm_plugin_note(
+            &wasm_bytes,
+            &brulion_wasm_plugins::PackPluginOptions {
+                title: "Companion".into(),
+                description: "Hash consistency check".into(),
+                permissions: vec!["write".into()],
+                overrides: String::new(),
+                gzip: false,
+                companion_file: Some("Plugins/companion.wasm".into()),
+                ui_lang: "pl".into(),
+            },
+        )
+        .expect("pack companion note");
+
+        let fs = brulion_vault::MemFs::new();
+        fs.mkdir_p("/vault/Plugins");
+        fs.write_file("/vault/Plugins/companion.wasm", &wasm_bytes, None);
+        fs.write_file("/vault/Plugins/Companion.md", note_md.as_bytes(), None);
+
+        record_device_approval(
+            &fs,
+            "/vault",
+            "Plugins/Companion.md",
+            "wasm:Plugins/Companion.md",
+            &note_md,
+            None,
+            1_797_156_000_000,
+        )
+        .expect("record device approval");
+
+        assert!(
+            is_extension_approved(&fs, "/vault", "Plugins/Companion.md", None),
+            "record_device_approval digest must match is_extension_approved with companion .wasm"
+        );
+
+        let mut modified_wasm = wasm_bytes.clone();
+        modified_wasm.push(0x42);
+        fs.write_file("/vault/Plugins/companion.wasm", &modified_wasm, None);
+        assert!(
+            !is_extension_approved(&fs, "/vault", "Plugins/Companion.md", None),
+            "modifying companion .wasm must invalidate approval recorded by record_device_approval"
+        );
     }
 }

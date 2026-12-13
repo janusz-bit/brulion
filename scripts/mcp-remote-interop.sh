@@ -5,15 +5,19 @@
 # in both eras, with this script signing in as the owner. The SDK comes from the flake's nixpkgs
 # (python3Packages.mcp), so the first run needs the network; that is why it is no ctest.
 #
-#   scripts/mcp-remote-interop.sh [path/to/brulion-cli]     # default: build-clang's, else PATH's
+#   scripts/mcp-remote-interop.sh [path/to/brulion-cli]     # default: rust/target's, else PATH's
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cli=${1:-}
 if [[ -z $cli ]]; then
-  for candidate in "$root/build-clang/src/cli/brulion-cli" "$root/build/src/cli/brulion-cli"; do
+  for candidate in \
+    "$root/rust/target/release/brulion-cli-rs" \
+    "$root/rust/target/debug/brulion-cli-rs" \
+    "$root/rust/target/release/brulion-cli" \
+    "$root/rust/target/debug/brulion-cli"; do
     [[ -x $candidate ]] && cli=$candidate && break
   done
-  cli=${cli:-$(command -v brulion-cli || true)}
+  cli=${cli:-$(command -v brulion-cli || command -v brulion-cli-rs || true)}
 fi
 [[ -x $cli ]] || { echo "mcp-remote-interop: no brulion-cli (give its path)" >&2; exit 2; }
 

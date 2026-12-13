@@ -259,6 +259,89 @@ fn redirects() {
 }
 
 #[test]
+fn redirects_block_ssrf_to_private_loopback_and_link_local() {
+    let loop_ = Loop::new();
+    let targets = [
+        "https://127.0.0.1/secret.ics",
+        "https://localhost/secret.ics",
+        "https://sub.localhost/secret.ics",
+        "https://169.254.169.254/latest/meta-data/",
+        "https://10.0.0.1/internal.ics",
+        "https://172.16.0.5/internal.ics",
+        "https://192.168.1.1/router.ics",
+        "https://0.0.0.0/local.ics",
+        "https://[::1]/secret.ics",
+        "https://[::ffff:127.0.0.1]/secret.ics",
+        "https://[fe80::1]/link.ics",
+        "https://[fc00::1]/ula.ics",
+        "https://metadata.google.internal/computeMetadata/v1/",
+        "https://printer.local/cal.ics",
+    ];
+    for target in targets {
+        let target_owned = target.to_owned();
+        let net = Answers::new(loop_.clone(), move |r| {
+            let host = Url::new(&r.url).host();
+            if host == "public.example.pl" {
+                return TransportResponse::with_headers(302, b"", &[("location", &target_owned)]);
+            }
+            ok(FEED, "")
+        });
+        let transport: Rc<dyn HttpTransport> = net.clone();
+        let fetcher = FeedFetcher::new(transport);
+        let res = run_fetch(
+            &loop_,
+            &fetcher,
+            &Url::new("https://public.example.pl/cal.ics"),
+            "",
+            "",
+        );
+        assert!(!res.ok(), "redirect to {target} should have been refused");
+        assert!(res.error.is(WebDavErrorCode::Http), "{target}");
+        assert_eq!(net.seen.borrow().len(), 1, "must not contact {target}");
+    }
+
+    // An initial loopback URL may follow a loopback redirect (e.g., local test/dev server),
+    // but must still refuse redirecting to non-loopback private/link-local addresses.
+    let net_local = Answers::new(loop_.clone(), |r| {
+        if r.url.ends_with("/start.ics") {
+            return TransportResponse::with_headers(
+                302,
+                b"",
+                &[("location", "http://127.0.0.1:8080/final.ics")],
+            );
+        }
+        if r.url.ends_with("/evil.ics") {
+            return TransportResponse::with_headers(
+                302,
+                b"",
+                &[("location", "http://169.254.169.254/latest/meta-data/")],
+            );
+        }
+        ok(FEED, "")
+    });
+    let transport: Rc<dyn HttpTransport> = net_local.clone();
+    let fetcher = FeedFetcher::new(transport);
+    let ok_local = run_fetch(
+        &loop_,
+        &fetcher,
+        &Url::new("http://127.0.0.1:8080/start.ics"),
+        "",
+        "",
+    );
+    assert!(ok_local.ok(), "{}", ok_local.error.message);
+    assert!(ok_local.url.to_encoded().ends_with("/final.ics"));
+
+    let blocked_meta = run_fetch(
+        &loop_,
+        &fetcher,
+        &Url::new("http://127.0.0.1:8080/evil.ics"),
+        "",
+        "",
+    );
+    assert!(!blocked_meta.ok());
+}
+
+#[test]
 fn refused() {
     let loop_ = Loop::new();
     let body = Rc::new(RefCell::new(Vec::<u8>::new()));

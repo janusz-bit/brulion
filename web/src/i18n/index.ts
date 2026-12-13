@@ -32,6 +32,15 @@ function pluralizeSimple(count: number, one: string, other: string): string {
   return Math.abs(Math.trunc(count)) === 1 ? one : other;
 }
 
+/**
+ * Fixes known Polish countdown grammar defects from backend or legacy caches
+ * (e.g. "za 1 dni" -> "za 1 dzień").
+ */
+export function normalizePolishCountdown(text: string): string {
+  if (!text) return text;
+  return text.replace(/\bza\s+1\s+dni\b/g, 'za 1 dzień');
+}
+
 export function translate(
   language: UiLanguage,
   key: TranslationKey,
@@ -47,6 +56,36 @@ export function translate(
         return `${n} ${pluralizeSimple(n, 'Backlink', 'Backlinks')}`;
       }
       return `${n} ${pluralizeSimple(n, 'backlink', 'backlinks')}`;
+    }
+    if (
+      key === 'searchNotesMatchesCount' &&
+      typeof params.notes === 'number' &&
+      typeof params.matches === 'number'
+    ) {
+      const n = params.notes;
+      const m = params.matches;
+      if (language === 'pl') {
+        return `${n} ${pluralizePolish(n, 'notatka', 'notatki', 'notatek')} · ${m} ${pluralizePolish(m, 'dopasowanie', 'dopasowania', 'dopasowań')}`;
+      }
+      if (language === 'de') {
+        return `${n} ${pluralizeSimple(n, 'Notiz', 'Notizen')} · ${m} Treffer`;
+      }
+      return `${n} ${pluralizeSimple(n, 'note', 'notes')} · ${m} ${pluralizeSimple(m, 'match', 'matches')}`;
+    }
+    if (
+      key === 'lifecycleStatsJournalStreakValue' &&
+      typeof params.current === 'number' &&
+      params.longest !== undefined
+    ) {
+      const c = params.current;
+      const l = params.longest;
+      if (language === 'pl') {
+        return `${c} ${pluralizePolish(c, 'dzień', 'dni', 'dni')} (rekord ${l})`;
+      }
+      if (language === 'de') {
+        return `${c} ${pluralizeSimple(c, 'Tag', 'Tage')} (Bestwert ${l})`;
+      }
+      return `${c} ${pluralizeSimple(c, 'day', 'days')} (best ${l})`;
     }
     if (
       key === 'graphNodesCount' &&

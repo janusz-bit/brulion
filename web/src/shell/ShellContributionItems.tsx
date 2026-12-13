@@ -59,6 +59,8 @@ export interface ExtensionSlotProps {
   slot: ContributionSlot;
   collapsed?: boolean;
   inRail?: boolean;
+  /** Canonical extension IDs whose contributions are suppressed here (e.g. deduplicated native rail destinations). */
+  excludeExtensions?: readonly string[];
   describedById?: string;
   activeTipId?: string | null;
   onRailItemFocus?: (id: string, label: string, anchor: HTMLElement) => void;
@@ -75,6 +77,7 @@ export function ExtensionSlot({
   slot,
   collapsed = false,
   inRail = false,
+  excludeExtensions,
   describedById,
   activeTipId,
   onRailItemFocus,
@@ -102,11 +105,16 @@ export function ExtensionSlot({
     if (!ext.enabled) disabledExtensions.add(cid);
   }
 
+  const excludedSet = new Set(
+    (excludeExtensions ?? []).map((extId) => canonicalExtensionId(extId)),
+  );
+
   const items = allContributions
     .filter((item) => {
       if (!matchesSlot(item.slot, slot)) return false;
       const cid = canonicalExtensionId(item.extension);
       if (disabledExtensions.has(cid)) return false;
+      if (excludedSet.has(cid)) return false;
       if (restrictedMode && !builtInIds.has(cid)) return false;
       return true;
     })

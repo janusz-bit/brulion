@@ -630,12 +630,13 @@ export function InteractiveTableBlock({
       ) : null}
 
       <div className="itb__wrap">
-        <table
-          className="itb__table"
-          role="grid"
-          aria-rowcount={displayRows.length + 1}
-          aria-colcount={colCount}
-        >
+        <div className="itb__scroll">
+          <table
+            className="itb__table"
+            role="grid"
+            aria-rowcount={displayRows.length + 1}
+            aria-colcount={colCount}
+          >
           <thead>
             <tr role="row">
               {table.headers.map((header, hIdx) => {
@@ -796,6 +797,7 @@ export function InteractiveTableBlock({
             })}
           </tbody>
         </table>
+        </div>
 
         {canEdit ? (
           <button

@@ -123,23 +123,23 @@ use crate::protocol::{
     PageToggleFavoriteResult, PageWriteParams, PagesBulkActionKind, PagesBulkActionParams,
     PagesBulkActionResult, PagesListMetaParams, PeriodicListParams, PeriodicOpenParams,
     PeriodicOpenResult, PlatformKind, ProjectsListResult, PropertiesManageParams, QrEncodeParams,
-    QrReceiveParams, QuickCaptureResult, RecentVault, ReplaceApplyParams, ReplacePreviewParams,
-    ResolvedOpenRef, RpcError, SearchDeleteParams, SearchQueryParams, SearchSaveParams,
-    SettingsSetParams, ShellEvent, SnippetsDeleteParams, SnippetsSaveParams, SnippetsToggleParams,
-    SpellCheckParams, SpellSetConfigParams, SpellWordParams, StatsSummaryParams,
-    StatsSummaryResult, SyncStateKind, SyncStatus, TabIdParams, TabItem, TableExportCsvParams,
-    TableMutateParams, TableMutateResult, TabsOpenParams, TabsPinParams, TabsState,
-    TagsBlocksParams, TagsRenameParams, TagsRenameResult, TasksAddParams, TasksDeleteQueryParams,
-    TasksListParams, TasksSaveQueryParams, TasksTimeSummaryParams, TasksToggleParams,
-    TasksUpdateParams, TemplateCreatePageParams, TemplateCreatePageResult,
-    TemplateSaveFromPageParams, TemplateSaveFromPageResult, TemplatesInsertParams,
-    ThemeGetCssVariablesParams, ThemeMode, ThemeResponse, ThemesApplyParams, ThemesApplyResult,
-    ToastTone, TrashDeleteResult, TrashEmptyResult, TrashPathParams, TrashRestoreResult, UiDensity,
-    UiLanguage, UiLayoutPatch, UpcomingReminder, VaultChangeReason, VaultCloseResult,
-    VaultConfigPatch, VaultCreateParams, VaultDeleteParams, VaultDeleteResult, VaultDocsResult,
-    VaultOpenDocsParams, VaultOpenParams, VaultStatus, VimFeedParams, VimResetParams,
-    WidgetsApplyInboxParams, WidgetsSnapshotParams, WorkspacesSaveParams, WritingDiffParams,
-    normalize_background_check_minutes,
+    QrReceiveParams, QuickCaptureResult, RecentVault, RemindersSnoozeParams, RemindersSnoozeResult,
+    ReplaceApplyParams, ReplacePreviewParams, ResolvedOpenRef, RpcError, SearchDeleteParams,
+    SearchQueryParams, SearchSaveParams, SettingsSetParams, ShellEvent, SnippetsDeleteParams,
+    SnippetsSaveParams, SnippetsToggleParams, SpellCheckParams, SpellSetConfigParams,
+    SpellWordParams, StatsSummaryParams, StatsSummaryResult, SyncStateKind, SyncStatus,
+    TabIdParams, TabItem, TableExportCsvParams, TableMutateParams, TableMutateResult,
+    TabsOpenParams, TabsPinParams, TabsState, TagsBlocksParams, TagsRenameParams, TagsRenameResult,
+    TasksAddParams, TasksDeleteQueryParams, TasksListParams, TasksSaveQueryParams,
+    TasksTimeSummaryParams, TasksToggleParams, TasksUpdateParams, TemplateCreatePageParams,
+    TemplateCreatePageResult, TemplateSaveFromPageParams, TemplateSaveFromPageResult,
+    TemplatesInsertParams, ThemeGetCssVariablesParams, ThemeMode, ThemeResponse, ThemesApplyParams,
+    ThemesApplyResult, ToastTone, TrashDeleteResult, TrashEmptyResult, TrashPathParams,
+    TrashRestoreResult, UiDensity, UiLanguage, UiLayoutPatch, UpcomingReminder, VaultChangeReason,
+    VaultCloseResult, VaultConfigPatch, VaultCreateParams, VaultDeleteParams, VaultDeleteResult,
+    VaultDocsResult, VaultOpenDocsParams, VaultOpenParams, VaultStatus, VimFeedParams,
+    VimResetParams, WidgetsApplyInboxParams, WidgetsSnapshotParams, WorkspacesSaveParams,
+    WritingDiffParams, normalize_background_check_minutes,
 };
 use crate::rich_blocks::{RichBlocksContext, compute_page_rich_blocks};
 use crate::security::{
@@ -791,6 +791,9 @@ impl AppShell {
     }
 
     fn current_extension_overlay(&mut self, dark: bool) -> ExtensionAppOverlayDto {
+        if self.security.is_locked() {
+            return ExtensionAppOverlayDto::default();
+        }
         let fs = Arc::clone(&self.fs);
         let root_owned = self.open.as_ref().map(|o| o.vault.root_path().to_string());
         let lang = self.settings.language;
@@ -1364,6 +1367,11 @@ impl AppShell {
 
     /// Dispatch a JSON-RPC request given a pre-parsed `serde_json::Value` payload.
     pub fn handle_rpc(&mut self, method: &str, params: JsonValue) -> Result<JsonValue, RpcError> {
+        if self.security.is_locked() && !is_rpc_allowed_while_locked(method) {
+            return Err(RpcError::locked(
+                "Application is locked. Unlock before accessing vault data or changing settings.",
+            ));
+        }
         if let Some(ext_id) = required_extension_for_rpc(method) {
             let vault_root = self.open.as_ref().map(|o| o.vault.root_path());
             if !is_extension_enabled_for_vault(&self.extension_enabled, vault_root, ext_id, None) {
@@ -1754,7 +1762,16 @@ impl AppShell {
                     && let Some(root) = self.open.as_ref().map(|o| o.vault.root_path().to_owned())
                 {
                     let now_ms = self.clock.now_utc_ms();
-                    record_device_approval(fs.as_ref(), &root, rel, &res.id, &res.source, now_ms)?;
+                    let index = self.open.as_ref().map(|o| &o.index);
+                    record_device_approval(
+                        fs.as_ref(),
+                        &root,
+                        rel,
+                        &res.id,
+                        &res.source,
+                        index,
+                        now_ms,
+                    )?;
                 }
                 if let Some(open) = self.open.as_mut() {
                     sync_vault_events(&mut open.vault, &mut open.index);
@@ -3143,16 +3160,20 @@ impl AppShell {
             }
             "table.mutate" => {
                 let p: TableMutateParams = parse_params::<rpc_method::TableMutate>(method, params)?;
+                let locale = self.settings.language.to_dates_locale();
+                let today = Some(self.clock.now_local().date());
                 let current_content = {
                     let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                     open.vault.read_text(&p.page_id).ok_or_else(|| {
                         RpcError::not_found(format!("Page not found: {}", p.page_id))
                     })?
                 };
-                let rewritten = crate::editor_views_m6b::mutate_markdown_table(
+                let rewritten = crate::editor_views_m6b::mutate_markdown_table_with_options(
                     &current_content,
                     p.table_index,
                     &p.op,
+                    locale,
+                    today,
                 )?;
                 let page = self.page_write(&PageWriteParams {
                     page_id: p.page_id.clone(),
@@ -3234,16 +3255,49 @@ impl AppShell {
                         if clean_tag.is_empty() {
                             return Err(RpcError::invalid_params("Tag must not be empty"));
                         }
+                        let clean_key = brulion_util::unicode::to_lower(
+                            &brulion_util::unicode::nfc(&clean_tag),
+                        );
                         for pid in &p.page_ids {
-                            let existing = {
+                            if is_encrypted_note_path(pid) {
+                                continue;
+                            }
+                            let existing_and_mode = {
                                 let open =
                                     self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                                open.vault.read_text(pid)
+                                let dialect = dialect_config(open.vault.config());
+                                let is_journal = journal_date_from_path(pid, &dialect).is_some();
+                                open.vault.read_text(pid).map(|body| {
+                                    let mode = resolve_note_mode(&body, is_journal, &dialect).mode;
+                                    (body, mode)
+                                })
                             };
-                            if let Some(body) = existing {
-                                let marker = format!("#{clean_tag}");
-                                if !body.contains(&marker) {
-                                    let next = format!("{}\n- {marker}\n", body.trim_end());
+                            if let Some((body, mode)) = existing_and_mode {
+                                let already_has_tag =
+                                    brulion_markdown::find_note_tags(&body).iter().any(|t| {
+                                        brulion_util::unicode::to_lower(
+                                            &brulion_util::unicode::nfc(&t.name),
+                                        ) == clean_key
+                                    });
+                                if !already_has_tag {
+                                    let marker = format!("#{clean_tag}");
+                                    let trimmed = body.trim_end();
+                                    let next = match mode {
+                                        brulion_markdown::NoteMode::Outline => {
+                                            if trimmed.is_empty() {
+                                                format!("- {marker}\n")
+                                            } else {
+                                                format!("{trimmed}\n- {marker}\n")
+                                            }
+                                        }
+                                        brulion_markdown::NoteMode::Document => {
+                                            if trimmed.is_empty() {
+                                                format!("{marker}\n")
+                                            } else {
+                                                format!("{trimmed}\n\n{marker}\n")
+                                            }
+                                        }
+                                    };
                                     self.page_write(&PageWriteParams {
                                         page_id: pid.clone(),
                                         content: next,
@@ -3500,6 +3554,12 @@ impl AppShell {
                 }
                 reply::<rpc_method::WidgetsApplyInbox>(method, res)
             }
+            "reminders.snooze" => {
+                let p: RemindersSnoozeParams =
+                    parse_params::<rpc_method::RemindersSnooze>(method, params)?;
+                let snoozed = self.snooze_reminder_at(&p.page_id, p.line, p.minutes)?;
+                reply::<rpc_method::RemindersSnooze>(method, RemindersSnoozeResult { snoozed })
+            }
             _ => Err(RpcError::unknown_method(method)),
         }
     }
@@ -3630,9 +3690,11 @@ impl AppShell {
             &self.settings.custom_accent,
             self.active_theme_layer.as_ref(),
         );
-        let overlay = self.current_extension_overlay(self.settings.dark);
-        for (k, v) in overlay.theme_vars {
-            theme_css_vars.insert(k, v);
+        if !self.security.is_locked() {
+            let overlay = self.current_extension_overlay(self.settings.dark);
+            for (k, v) in overlay.theme_vars {
+                theme_css_vars.insert(k, v);
+            }
         }
         BootstrapResult {
             platform: self.platform,
@@ -6979,8 +7041,14 @@ impl AppShell {
         let root = self.open.as_ref().map(|o| o.vault.root_path().to_string());
         let persist_ctx = root.as_deref().map(|r| (self.fs.as_ref(), r));
         if params.biometric_verified {
+            // Only honor OS biometric verification on mobile platforms that bridge native
+            // BiometricPrompt / FaceID hardware AND when `settings.biometric_unlock` is enabled.
+            // Desktop/web callers cannot bypass the PIN by asserting `biometricVerified: true`.
+            let platform_supports_biometric =
+                matches!(self.platform, PlatformKind::Android | PlatformKind::Ios);
+            let biometric_allowed = self.settings.biometric_unlock && platform_supports_biometric;
             return self.security.unlock_biometric(
-                self.settings.biometric_unlock,
+                biometric_allowed,
                 wall_now,
                 mono_now,
                 language,
@@ -8280,6 +8348,22 @@ fn parse_optional_params<M: RpcMethod>(
 }
 
 /// Writes the result of method `M` (its [`RpcMethod::Result`]) for the request named `method`.
+/// RPC methods allowed while App Lock is engaged (strictly lock-screen rendering, unlock, and
+/// safe read-only shell bootstrap; all vault/data/settings mutation RPCs are rejected).
+fn is_rpc_allowed_while_locked(method: &str) -> bool {
+    matches!(
+        method,
+        "lock.status"
+            | "lock.unlock"
+            | "lock.lock"
+            | "lock.activity"
+            | "app.bootstrap"
+            | "theme.getCssVariables"
+            | "settings.get"
+            | "vault.status"
+    )
+}
+
 fn reply<M: RpcMethod>(method: &str, value: M::Result) -> Result<JsonValue, RpcError> {
     debug_assert_eq!(
         method,

@@ -787,7 +787,8 @@ export function buildAutocompleteOptions({
       badge: 'chart',
       kind: 'slash',
       action: 'chart',
-      insertText: '```chart\ntype: bar\nlabels: [A, B, C]\nvalues: [1, 2, 3]\n```',
+      insertText:
+        '| Label | Value |\n| --- | --: |\n| A | 10 |\n| B | 20 |\n| C | 15 |\n\n```chart\ntype: bar\nx: Label\ny: Value\n```',
       keywords: ['chart', 'wykres', 'diagramm', 'bar', 'line'],
     },
     {

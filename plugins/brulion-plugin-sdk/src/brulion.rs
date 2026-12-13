@@ -414,10 +414,36 @@ pub fn ai(request: Value) -> ApiResult<(String, Value)> {
 // ---- App scripting (`brulion.app.*`) ----------------------------------------------------------
 
 pub mod app {
-    use serde_json::{Value, json};
+    use serde_json::{Map, Value, json};
 
     use crate::brulion::ApiResult;
     use crate::ffi::call_host;
+
+    pub(crate) fn navigate_args(route: Value) -> Value {
+        json!({ "route": route })
+    }
+
+    pub(crate) fn open_args(page: &str, line: Option<i64>) -> Value {
+        let mut args = Map::new();
+        args.insert("page".into(), json!(page));
+        if let Some(l) = line {
+            args.insert("line".into(), json!(l));
+        }
+        Value::Object(args)
+    }
+
+    pub(crate) fn run_args(command: &str) -> Value {
+        json!({ "id": command })
+    }
+
+    pub(crate) fn toast_args(message: &str, tone: Option<&str>) -> Value {
+        let mut args = Map::new();
+        args.insert("text".into(), json!(message));
+        if let Some(t) = tone {
+            args.insert("tone".into(), json!(t));
+        }
+        Value::Object(args)
+    }
 
     pub fn state() -> ApiResult<Value> {
         call_host("app.state", &json!({}))
@@ -440,11 +466,11 @@ pub mod app {
     }
 
     pub fn navigate(route: Value) -> ApiResult<Value> {
-        call_host("app.navigate", &route)
+        call_host("app.navigate", &navigate_args(route))
     }
 
     pub fn open(page: &str, line: Option<i64>) -> ApiResult<Value> {
-        call_host("app.open", &json!({ "page": page, "line": line }))
+        call_host("app.open", &open_args(page, line))
     }
 
     pub fn back() -> ApiResult<Value> {
@@ -452,11 +478,11 @@ pub mod app {
     }
 
     pub fn run(command: &str) -> ApiResult<Value> {
-        call_host("app.run", &json!({ "command": command }))
+        call_host("app.run", &run_args(command))
     }
 
     pub fn toast(message: &str, tone: Option<&str>) -> ApiResult<Value> {
-        call_host("app.toast", &json!({ "message": message, "tone": tone }))
+        call_host("app.toast", &toast_args(message, tone))
     }
 
     pub fn theme(tokens: Option<Value>) -> ApiResult<()> {
@@ -473,5 +499,33 @@ pub mod app {
         Ok(call_host("app.remove", &json!({ "slot": slot, "id": id }))?
             .as_bool()
             .unwrap_or(false))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn app_abi_payloads_match_host_contract() {
+            assert_eq!(
+                navigate_args(json!("calendar")),
+                json!({ "route": "calendar" })
+            );
+            assert_eq!(
+                navigate_args(json!({ "view": "page", "page": "Home" })),
+                json!({ "route": { "view": "page", "page": "Home" } })
+            );
+            assert_eq!(run_args("go.calendar"), json!({ "id": "go.calendar" }));
+            assert_eq!(toast_args("Saved", None), json!({ "text": "Saved" }));
+            assert_eq!(
+                toast_args("Saved", Some("success")),
+                json!({ "text": "Saved", "tone": "success" })
+            );
+            assert_eq!(open_args("Home", None), json!({ "page": "Home" }));
+            assert_eq!(
+                open_args("Home", Some(12)),
+                json!({ "page": "Home", "line": 12 })
+            );
+        }
     }
 }

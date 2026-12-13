@@ -19,7 +19,7 @@
 use std::collections::VecDeque;
 use std::fmt;
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -85,38 +85,170 @@ fn default_mcp_endpoint(cfg: &PersistedMcpServerConfig) -> String {
     }
 }
 
-fn default_hook_base_url(cfg: &PersistedHookServerConfig, tailnet_name: &str) -> String {
+fn default_hook_base_url(
+    cfg: &PersistedHookServerConfig,
+    tailnet_name: &str,
+    bound_addr: Option<SocketAddr>,
+) -> String {
     if !cfg.public_url.trim().is_empty() {
         return cfg.public_url.trim().trim_end_matches('/').to_owned();
     }
-    if cfg.address == "tailnet" && !tailnet_name.trim().is_empty() {
-        return format!("http://{}:{}", tailnet_name.trim(), cfg.port);
+    if cfg.address == "tailnet" {
+        if let Some(addr) = bound_addr {
+            if !tailnet_name.trim().is_empty() {
+                return format!("http://{}:{}", tailnet_name.trim(), addr.port());
+            }
+            return match addr.ip() {
+                IpAddr::V4(v4) => format!("http://{v4}:{}", addr.port()),
+                IpAddr::V6(v6) => format!("http://[{v6}]:{}", addr.port()),
+            };
+        }
+        if !tailnet_name.trim().is_empty() {
+            return format!("http://{}:{}", tailnet_name.trim(), cfg.port);
+        }
+    }
+    if let Some(addr) = bound_addr {
+        return match addr.ip() {
+            IpAddr::V4(v4) => format!("http://{v4}:{}", addr.port()),
+            IpAddr::V6(v6) => format!("http://[{v6}]:{}", addr.port()),
+        };
     }
     format!("http://127.0.0.1:{}", cfg.port)
 }
 
-fn detect_tailnet_dns_name() -> String {
+fn parse_tailscale_status_self(json_bytes: &[u8]) -> (String, Option<IpAddr>) {
+    let Ok(parsed) = serde_json::from_slice::<JsonValue>(json_bytes) else {
+        return (String::new(), None);
+    };
+    let dns = parsed
+        .pointer("/Self/DNSName")
+        .and_then(JsonValue::as_str)
+        .unwrap_or("")
+        .trim()
+        .trim_end_matches('.')
+        .to_owned();
+    let mut ipv4: Option<IpAddr> = None;
+    let mut ipv6: Option<IpAddr> = None;
+    if let Some(ips) = parsed
+        .pointer("/Self/TailscaleIPs")
+        .and_then(JsonValue::as_array)
+    {
+        for item in ips {
+            if let Some(s) = item.as_str()
+                && let Ok(ip) = s.trim().parse::<IpAddr>()
+            {
+                match ip {
+                    IpAddr::V4(_) if ipv4.is_none() => ipv4 = Some(ip),
+                    IpAddr::V6(_) if ipv6.is_none() => ipv6 = Some(ip),
+                    _ => {}
+                }
+            }
+        }
+    }
+    (dns, ipv4.or(ipv6))
+}
+
+fn detect_tailnet_info() -> (String, Option<IpAddr>) {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         if let Ok(output) = std::process::Command::new("tailscale")
             .args(["status", "--json"])
             .output()
             && output.status.success()
-            && let Ok(text) = String::from_utf8(output.stdout)
-            && let Ok(parsed) = serde_json::from_str::<JsonValue>(&text)
         {
-            let dns = parsed
-                .pointer("/Self/DNSName")
-                .and_then(JsonValue::as_str)
-                .unwrap_or("")
-                .trim()
-                .trim_end_matches('.');
-            if !dns.is_empty() {
-                return dns.to_owned();
-            }
+            return parse_tailscale_status_self(&output.stdout);
         }
     }
-    String::new()
+    (String::new(), None)
+}
+
+fn resolve_hook_bind_addr(
+    address: &str,
+    port: u16,
+    tailnet_ip: Option<IpAddr>,
+) -> Result<SocketAddr, String> {
+    if address.trim() == "tailnet" {
+        let ip = tailnet_ip.ok_or_else(|| {
+            "Tailnet binding requested, but no active Tailscale IP address was detected on this device"
+                .to_owned()
+        })?;
+        Ok(SocketAddr::new(ip, port))
+    } else {
+        Ok(SocketAddr::from(([127, 0, 0, 1], port)))
+    }
+}
+
+fn extract_host_from_url(url_str: &str) -> Option<String> {
+    let trimmed = url_str.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let rest = trimmed
+        .split_once("://")
+        .map_or(trimmed, |(_, after)| after);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("").trim();
+    let host_port = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, hp)| hp)
+        .trim();
+    normalize_host_header_hostname(host_port)
+}
+
+fn normalize_host_header_hostname(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let host_only = if let Some(rest) = trimmed.strip_prefix('[') {
+        let end = rest.find(']')?;
+        let inner = &rest[..end];
+        let after = &rest[end + 1..];
+        if !after.is_empty() {
+            let port_str = after.strip_prefix(':')?;
+            if port_str.is_empty() || !port_str.chars().all(|c| c.is_ascii_digit()) {
+                return None;
+            }
+        }
+        inner
+    } else if let Some((h, p)) = trimmed.rsplit_once(':') {
+        if h.contains(':') {
+            // Bare unbracketed IPv6 address.
+            trimmed
+        } else {
+            if p.is_empty() || !p.chars().all(|c| c.is_ascii_digit()) {
+                return None;
+            }
+            h
+        }
+    } else {
+        trimmed
+    };
+    let clean = host_only.trim().trim_end_matches('.').to_ascii_lowercase();
+    if clean.is_empty() { None } else { Some(clean) }
+}
+
+/// Validates HTTP `Host` header against loopback (`localhost`, `127.0.0.1`, `::1`) and explicitly
+/// configured/bound hosts (such as the device's tailnet name/IP or configured `public_url` host)
+/// to mitigate DNS rebinding attacks.
+fn is_allowed_http_host(host_header: Option<&str>, extra_allowed_hosts: &[String]) -> bool {
+    let Some(raw) = host_header else {
+        return false;
+    };
+    let Some(host) = normalize_host_header_hostname(raw) else {
+        return false;
+    };
+    if host == "localhost" {
+        return true;
+    }
+    if let Ok(ip) = host.parse::<IpAddr>()
+        && ip.is_loopback()
+    {
+        return true;
+    }
+    extra_allowed_hosts.iter().any(|allowed| {
+        let norm = allowed.trim().trim_end_matches('.').to_ascii_lowercase();
+        !norm.is_empty() && norm == host
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -246,6 +378,7 @@ struct ServicesInner {
     hook_state: String,
     hook_error: String,
     hook_tailnet_name: String,
+    hook_bound_addr: Option<SocketAddr>,
     hook_log: VecDeque<String>,
 }
 
@@ -273,6 +406,7 @@ impl ServicesInner {
             hook_state: "off".to_owned(),
             hook_error: String::new(),
             hook_tailnet_name: String::new(),
+            hook_bound_addr: None,
             hook_log: VecDeque::with_capacity(MAX_LOG_LINES),
         }
     }
@@ -358,7 +492,7 @@ impl ServicesInner {
             },
             port: cfg.port,
             public_url: cfg.public_url.clone(),
-            base_url: default_hook_base_url(cfg, &self.hook_tailnet_name),
+            base_url: default_hook_base_url(cfg, &self.hook_tailnet_name, self.hook_bound_addr),
             tailnet_name: self.hook_tailnet_name.clone(),
             token_env_var: HOOK_TOKEN_VARIABLE.to_owned(),
             masked_token: if cfg.token.is_empty() {
@@ -422,6 +556,7 @@ impl ServicesRuntime {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         guard.mcp_state = "off".to_owned();
         guard.hook_state = "off".to_owned();
+        guard.hook_bound_addr = None;
     }
 
     pub fn apply_mcp<R: Runtime>(&self, app: &AppHandle<R>) -> McpSupervisorStatusDto {
@@ -436,7 +571,7 @@ impl ServicesRuntime {
             old.stop();
         }
 
-        let (enabled, port, read_only, password) = {
+        let (enabled, port, read_only, password, allowed_hosts) = {
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if !guard.mcp_config.enabled {
                 guard.mcp_state = "off".to_owned();
@@ -450,11 +585,16 @@ impl ServicesRuntime {
             }
             guard.mcp_state = "starting".to_owned();
             guard.mcp_error.clear();
+            let mut allowed_hosts = Vec::new();
+            if let Some(h) = extract_host_from_url(&guard.mcp_config.public_url) {
+                allowed_hosts.push(h);
+            }
             (
                 guard.mcp_config.enabled,
                 guard.mcp_config.port,
                 guard.mcp_config.read_only,
                 guard.mcp_config.password.clone(),
+                allowed_hosts,
             )
         };
 
@@ -469,6 +609,7 @@ impl ServicesRuntime {
             port,
             read_only,
             password,
+            allowed_hosts,
         ) {
             Ok(handle) => {
                 *self.mcp_handle.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
@@ -521,7 +662,7 @@ impl ServicesRuntime {
             old.stop();
         }
 
-        let (enabled, address, port, token) = {
+        let (enabled, address, port, token, tailnet_ip, allowed_hosts) = {
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if guard.hook_config.token.is_empty() {
                 guard.hook_config.token = new_token();
@@ -529,6 +670,7 @@ impl ServicesRuntime {
             if !guard.hook_config.enabled {
                 guard.hook_state = "off".to_owned();
                 guard.hook_error.clear();
+                guard.hook_bound_addr = None;
                 push_bounded_log(&mut guard.hook_log, "Chat Hooks server stopped.");
                 let dto = guard.hook_dto(revealed_token);
                 drop(guard);
@@ -537,14 +679,30 @@ impl ServicesRuntime {
             }
             guard.hook_state = "starting".to_owned();
             guard.hook_error.clear();
+            guard.hook_bound_addr = None;
+            let mut allowed_hosts = Vec::new();
+            let mut detected_ip: Option<IpAddr> = None;
             if guard.hook_config.address == "tailnet" {
-                guard.hook_tailnet_name = detect_tailnet_dns_name();
+                let (dns, ip) = detect_tailnet_info();
+                guard.hook_tailnet_name = dns.clone();
+                detected_ip = ip;
+                if !dns.is_empty() {
+                    allowed_hosts.push(dns);
+                }
+                if let Some(addr_ip) = ip {
+                    allowed_hosts.push(addr_ip.to_string());
+                }
+            }
+            if let Some(h) = extract_host_from_url(&guard.hook_config.public_url) {
+                allowed_hosts.push(h);
             }
             (
                 guard.hook_config.enabled,
                 guard.hook_config.address.clone(),
                 guard.hook_config.port,
                 guard.hook_config.token.clone(),
+                detected_ip,
+                allowed_hosts,
             )
         };
 
@@ -553,21 +711,33 @@ impl ServicesRuntime {
             return guard.hook_dto(revealed_token);
         }
 
-        match spawn_hook_http_server(app.clone(), Arc::clone(&self.inner), port, token) {
-            Ok(handle) => {
+        let bind_result =
+            resolve_hook_bind_addr(&address, port, tailnet_ip).and_then(|bind_addr| {
+                spawn_hook_http_server(
+                    app.clone(),
+                    Arc::clone(&self.inner),
+                    bind_addr,
+                    token,
+                    allowed_hosts,
+                )
+                .map(|handle| (handle, bind_addr))
+            });
+
+        match bind_result {
+            Ok((handle, bound_addr)) => {
                 *self.hook_handle.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
                 let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                 guard.hook_state = "running".to_owned();
                 guard.hook_error.clear();
-                let base_url = default_hook_base_url(&guard.hook_config, &guard.hook_tailnet_name);
-                let scope = if address == "tailnet" {
-                    "tailnet"
-                } else {
-                    "127.0.0.1"
-                };
+                guard.hook_bound_addr = Some(bound_addr);
+                let base_url = default_hook_base_url(
+                    &guard.hook_config,
+                    &guard.hook_tailnet_name,
+                    guard.hook_bound_addr,
+                );
                 push_bounded_log(
                     &mut guard.hook_log,
-                    format!("Chat Hooks server listening at {base_url} (scope: {scope})."),
+                    format!("Chat Hooks server listening at {base_url} (bound: {bound_addr})."),
                 );
                 let dto = guard.hook_dto(revealed_token);
                 drop(guard);
@@ -578,6 +748,7 @@ impl ServicesRuntime {
                 let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                 guard.hook_state = "error".to_owned();
                 guard.hook_error = err.clone();
+                guard.hook_bound_addr = None;
                 push_bounded_log(
                     &mut guard.hook_log,
                     format!("Chat Hooks start failed: {err}"),
@@ -617,26 +788,35 @@ impl ParsedHttp {
     }
 }
 
-fn read_http_request(stream: &mut TcpStream) -> Option<ParsedHttp> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HttpReadError {
+    Invalid,
+    PayloadTooLarge,
+}
+
+fn read_http_request(stream: &mut TcpStream) -> Result<ParsedHttp, HttpReadError> {
     let _ = stream.set_read_timeout(Some(HTTP_IO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(HTTP_IO_TIMEOUT));
     let mut buf = Vec::with_capacity(4096);
     let mut tmp = [0u8; 4096];
-    let mut header_end = None;
+    let mut header_end: Option<usize> = None;
+    let mut declared_content_len: Option<usize> = None;
 
-    while buf.len() < MAX_HTTP_BYTES {
+    loop {
         match stream.read(&mut tmp) {
             Ok(0) => break,
             Ok(n) => {
+                if buf.len().saturating_add(n) > MAX_HTTP_BYTES {
+                    return Err(HttpReadError::PayloadTooLarge);
+                }
                 buf.extend_from_slice(&tmp[..n]);
                 if header_end.is_none()
                     && let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n")
                 {
-                    header_end = Some(pos + 4);
-                }
-                if let Some(hend) = header_end {
+                    let hend = pos + 4;
+                    header_end = Some(hend);
                     let head_str = String::from_utf8_lossy(&buf[..hend]);
-                    let content_len = head_str
+                    let cl = head_str
                         .lines()
                         .find_map(|line| {
                             let (k, v) = line.split_once(':')?;
@@ -647,6 +827,15 @@ fn read_http_request(stream: &mut TcpStream) -> Option<ParsedHttp> {
                             }
                         })
                         .unwrap_or(0);
+                    if cl > MAX_HTTP_BYTES || hend.saturating_add(cl) > MAX_HTTP_BYTES {
+                        return Err(HttpReadError::PayloadTooLarge);
+                    }
+                    declared_content_len = Some(cl);
+                }
+                if let (Some(hend), Some(content_len)) = (header_end, declared_content_len) {
+                    if buf.len().saturating_sub(hend) > MAX_HTTP_BYTES {
+                        return Err(HttpReadError::PayloadTooLarge);
+                    }
                     if buf.len() >= hend + content_len {
                         break;
                     }
@@ -656,21 +845,30 @@ fn read_http_request(stream: &mut TcpStream) -> Option<ParsedHttp> {
         }
     }
 
-    let hend = header_end?;
+    let hend = header_end.ok_or(HttpReadError::Invalid)?;
+    let content_len = declared_content_len.unwrap_or(0);
+    if buf.len().saturating_sub(hend) > MAX_HTTP_BYTES {
+        return Err(HttpReadError::PayloadTooLarge);
+    }
     let head_str = String::from_utf8_lossy(&buf[..hend]);
     let mut lines = head_str.lines();
-    let request_line = lines.next()?;
+    let request_line = lines.next().ok_or(HttpReadError::Invalid)?;
     let mut parts = request_line.split_whitespace();
-    let method = parts.next()?.to_owned();
-    let path = parts.next()?.to_owned();
+    let method = parts.next().ok_or(HttpReadError::Invalid)?.to_owned();
+    let path = parts.next().ok_or(HttpReadError::Invalid)?.to_owned();
     let mut headers = Vec::new();
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
             headers.push((k.trim().to_owned(), v.trim().to_owned()));
         }
     }
-    let body = String::from_utf8_lossy(&buf[hend..]).into_owned();
-    Some(ParsedHttp {
+    let body_slice = if content_len > 0 && buf.len() >= hend + content_len {
+        &buf[hend..hend + content_len]
+    } else {
+        &buf[hend..]
+    };
+    let body = String::from_utf8_lossy(body_slice).into_owned();
+    Ok(ParsedHttp {
         method,
         path,
         headers,
@@ -693,6 +891,17 @@ pub fn handle_mcp_jsonrpc_request(
     req_json: &JsonValue,
     read_only: bool,
     vault_path: &str,
+) -> JsonValue {
+    handle_mcp_jsonrpc_request_with_backend(req_json, read_only, vault_path, None)
+}
+
+/// JSON-RPC dispatcher for the integrated MCP server endpoint (`/mcp`) wired to `AppBackend`
+/// for real `search_notes` and `list_pages` execution.
+pub fn handle_mcp_jsonrpc_request_with_backend(
+    req_json: &JsonValue,
+    read_only: bool,
+    vault_path: &str,
+    backend: Option<&mut AppBackend>,
 ) -> JsonValue {
     let id = req_json.get("id").cloned().unwrap_or(JsonValue::Null);
     let method = req_json
@@ -724,14 +933,22 @@ pub fn handle_mcp_jsonrpc_request(
                     "description": "Search pages in the active Brulion notebook",
                     "inputSchema": {
                         "type": "object",
-                        "properties": { "query": { "type": "string" } },
+                        "properties": {
+                            "query": { "type": "string" },
+                            "limit": { "type": "integer" }
+                        },
                         "required": ["query"]
                     }
                 }),
                 json!({
                     "name": "list_pages",
                     "description": "List notebook pages",
-                    "inputSchema": { "type": "object", "properties": {} }
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "query": { "type": "string" }
+                        }
+                    }
                 }),
             ];
             if !read_only {
@@ -770,42 +987,140 @@ pub fn handle_mcp_jsonrpc_request(
                     "error": { "code": -32002, "message": "No active notebook open" }
                 });
             }
-            if name == "append_daily" {
-                let text = req_json
-                    .pointer("/params/arguments/text")
-                    .and_then(JsonValue::as_str)
-                    .unwrap_or("")
-                    .trim();
-                let now = current_now();
-                match write_automation_output_to_vault(
-                    vault_path,
-                    AutomationTargetMode::Journal,
-                    "",
-                    "MCP Note",
-                    text,
-                    &now,
-                ) {
-                    Ok(path) => json!({
-                        "jsonrpc": "2.0",
-                        "id": id,
-                        "result": {
-                            "content": [{ "type": "text", "text": format!("Appended to {path}") }]
-                        }
-                    }),
-                    Err(e) => json!({
-                        "jsonrpc": "2.0",
-                        "id": id,
-                        "error": { "code": -32003, "message": e }
-                    }),
+            match name {
+                "append_daily" => {
+                    let text = req_json
+                        .pointer("/params/arguments/text")
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    let now = current_now();
+                    match write_automation_output_to_vault(
+                        vault_path,
+                        AutomationTargetMode::Journal,
+                        "",
+                        "MCP Note",
+                        text,
+                        &now,
+                    ) {
+                        Ok(path) => json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": {
+                                "content": [{ "type": "text", "text": format!("Appended to {path}") }]
+                            }
+                        }),
+                        Err(e) => json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "error": { "code": -32003, "message": e }
+                        }),
+                    }
                 }
-            } else {
-                json!({
+                "search_notes" => {
+                    let query = req_json
+                        .pointer("/params/arguments/query")
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    if query.is_empty() {
+                        return json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "error": { "code": -32602, "message": "Missing required argument 'query'" }
+                        });
+                    }
+                    let limit = req_json
+                        .pointer("/params/arguments/limit")
+                        .and_then(JsonValue::as_u64)
+                        .map(|n| usize::try_from(n.clamp(1, 100)).unwrap_or(20))
+                        .unwrap_or(20);
+                    let Some(backend) = backend else {
+                        return json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "error": { "code": -32002, "message": "Notebook backend is unavailable" }
+                        });
+                    };
+                    match backend
+                        .dispatch("search.query", json!({ "query": query, "limit": limit }))
+                    {
+                        Ok(val) => {
+                            let results = val
+                                .get("results")
+                                .and_then(JsonValue::as_array)
+                                .cloned()
+                                .unwrap_or_default();
+                            let formatted = serde_json::to_string_pretty(&json!({
+                                "query": query,
+                                "total": val.get("total").and_then(JsonValue::as_u64).unwrap_or(results.len() as u64),
+                                "results": results,
+                            }))
+                            .unwrap_or_else(|_| val.to_string());
+                            json!({
+                                "jsonrpc": "2.0",
+                                "id": id,
+                                "result": {
+                                    "content": [{ "type": "text", "text": formatted }]
+                                }
+                            })
+                        }
+                        Err(e) => json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "error": { "code": -32003, "message": format!("{e:?}") }
+                        }),
+                    }
+                }
+                "list_pages" => {
+                    let query = req_json
+                        .pointer("/params/arguments/query")
+                        .and_then(JsonValue::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    let Some(backend) = backend else {
+                        return json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "error": { "code": -32002, "message": "Notebook backend is unavailable" }
+                        });
+                    };
+                    let params = match query {
+                        Some(q) => json!({ "query": q }),
+                        None => json!({}),
+                    };
+                    match backend.dispatch("pages.listMeta", params) {
+                        Ok(val) => {
+                            let pages = val
+                                .get("pages")
+                                .and_then(JsonValue::as_array)
+                                .cloned()
+                                .unwrap_or_default();
+                            let formatted = serde_json::to_string_pretty(&json!({
+                                "total": pages.len(),
+                                "pages": pages,
+                            }))
+                            .unwrap_or_else(|_| val.to_string());
+                            json!({
+                                "jsonrpc": "2.0",
+                                "id": id,
+                                "result": {
+                                    "content": [{ "type": "text", "text": formatted }]
+                                }
+                            })
+                        }
+                        Err(e) => json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "error": { "code": -32003, "message": format!("{e:?}") }
+                        }),
+                    }
+                }
+                other => json!({
                     "jsonrpc": "2.0",
                     "id": id,
-                    "result": {
-                        "content": [{ "type": "text", "text": format!("Handled MCP tool '{name}' for vault {vault_path}") }]
-                    }
-                })
+                    "error": { "code": -32602, "message": format!("Unknown MCP tool: {other}") }
+                }),
             }
         }
         _ => json!({
@@ -816,12 +1131,105 @@ pub fn handle_mcp_jsonrpc_request(
     }
 }
 
+fn handle_mcp_http_stream<F>(
+    stream: &mut TcpStream,
+    read_only: bool,
+    password: &str,
+    allowed_hosts: &[String],
+    dispatch_jsonrpc: F,
+) -> Option<String>
+where
+    F: FnOnce(&JsonValue) -> JsonValue,
+{
+    let req = match read_http_request(stream) {
+        Ok(r) => r,
+        Err(HttpReadError::PayloadTooLarge) => {
+            write_http_json(
+                stream,
+                413,
+                "Payload Too Large",
+                &json!({ "error": "Payload Too Large" }),
+            );
+            return None;
+        }
+        Err(HttpReadError::Invalid) => return None,
+    };
+
+    if !is_allowed_http_host(req.header("host"), allowed_hosts) {
+        write_http_json(
+            stream,
+            403,
+            "Forbidden",
+            &json!({ "error": "Forbidden Host header" }),
+        );
+        return None;
+    }
+
+    if req.method == "GET" && req.path == "/health" {
+        write_http_json(
+            stream,
+            200,
+            "OK",
+            &json!({ "ok": true, "service": "brulion-mcp", "readOnly": read_only }),
+        );
+        return None;
+    }
+
+    if !password.is_empty() {
+        let auth = req.header("authorization").unwrap_or("");
+        let given = auth.strip_prefix("Bearer ").unwrap_or("");
+        if !same_token(given, password) {
+            write_http_json(
+                stream,
+                401,
+                "Unauthorized",
+                &json!({ "error": "Unauthorized" }),
+            );
+            return None;
+        }
+    }
+
+    if req.method == "GET" && req.path == "/mcp" {
+        write_http_json(
+            stream,
+            200,
+            "OK",
+            &json!({ "ok": true, "service": "brulion-mcp", "readOnly": read_only }),
+        );
+        return None;
+    }
+
+    let parsed = serde_json::from_str::<JsonValue>(&req.body);
+    match parsed {
+        Ok(val) => {
+            let method_name = val
+                .get("method")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("unknown")
+                .to_owned();
+            let resp = dispatch_jsonrpc(&val);
+            write_http_json(stream, 200, "OK", &resp);
+            Some(method_name)
+        }
+        Err(_) => {
+            write_http_json(
+                stream,
+                400,
+                "Bad Request",
+                &json!({ "error": "Invalid JSON-RPC body" }),
+            );
+            None
+        }
+    }
+}
+
 fn spawn_mcp_http_server<R: Runtime>(
     app: AppHandle<R>,
     inner: Arc<Mutex<ServicesInner>>,
     port: u16,
     read_only: bool,
     password: String,
+    allowed_hosts: Vec<String>,
 ) -> Result<LoopbackServerHandle, String> {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let listener =
@@ -838,56 +1246,29 @@ fn spawn_mcp_http_server<R: Runtime>(
             while !stop_flag.load(Ordering::SeqCst) {
                 match listener.accept() {
                     Ok((mut stream, _peer)) => {
-                        let Some(req) = read_http_request(&mut stream) else {
-                            continue;
-                        };
-                        if req.method == "GET" && (req.path == "/health" || req.path == "/mcp") {
-                            write_http_json(
-                                &mut stream,
-                                200,
-                                "OK",
-                                &json!({ "ok": true, "service": "brulion-mcp", "readOnly": read_only }),
+                        let method_logged = handle_mcp_http_stream(
+                            &mut stream,
+                            read_only,
+                            &password,
+                            &allowed_hosts,
+                            |val| {
+                                let state = app.state::<Mutex<AppBackend>>();
+                                let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                                let vault = backend.active_vault_path().unwrap_or("").to_owned();
+                                handle_mcp_jsonrpc_request_with_backend(
+                                    val,
+                                    read_only,
+                                    &vault,
+                                    Some(&mut backend),
+                                )
+                            },
+                        );
+                        if let Some(method_name) = method_logged {
+                            let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+                            push_bounded_log(
+                                &mut guard.mcp_log,
+                                format!("MCP request: {method_name}"),
                             );
-                            continue;
-                        }
-                        if !password.is_empty() {
-                            let auth = req.header("authorization").unwrap_or("");
-                            let given = auth.strip_prefix("Bearer ").unwrap_or("");
-                            if !same_token(given, &password) {
-                                write_http_json(
-                                    &mut stream,
-                                    401,
-                                    "Unauthorized",
-                                    &json!({ "error": "Unauthorized" }),
-                                );
-                                continue;
-                            }
-                        }
-                        let parsed = serde_json::from_str::<JsonValue>(&req.body);
-                        match parsed {
-                            Ok(val) => {
-                                let method_name = val
-                                    .get("method")
-                                    .and_then(JsonValue::as_str)
-                                    .unwrap_or("unknown")
-                                    .to_owned();
-                                let vault = active_vault_path(&app);
-                                let resp = handle_mcp_jsonrpc_request(&val, read_only, &vault);
-                                write_http_json(&mut stream, 200, "OK", &resp);
-                                let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
-                                push_bounded_log(
-                                    &mut guard.mcp_log,
-                                    format!("MCP request: {method_name}"),
-                                );
-                            }
-                            Err(_) => {
-                                write_http_json(
-                                    &mut stream,
-                                    400,
-                                    "Bad Request",
-                                    &json!({ "error": "Invalid JSON-RPC body" }),
-                                );
-                            }
                         }
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -908,12 +1289,12 @@ fn spawn_mcp_http_server<R: Runtime>(
 fn spawn_hook_http_server<R: Runtime>(
     app: AppHandle<R>,
     inner: Arc<Mutex<ServicesInner>>,
-    port: u16,
+    bind_addr: SocketAddr,
     token: String,
+    allowed_hosts: Vec<String>,
 ) -> Result<LoopbackServerHandle, String> {
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let listener =
-        TcpListener::bind(addr).map_err(|e| format!("Cannot bind 127.0.0.1:{port}: {e}"))?;
+        TcpListener::bind(bind_addr).map_err(|e| format!("Cannot bind {bind_addr}: {e}"))?;
     listener
         .set_nonblocking(true)
         .map_err(|e| format!("Cannot configure non-blocking Chat Hooks socket: {e}"))?;
@@ -921,14 +1302,33 @@ fn spawn_hook_http_server<R: Runtime>(
     let stop = Arc::new(AtomicBool::new(false));
     let stop_flag = Arc::clone(&stop);
     let join = thread::Builder::new()
-        .name(format!("brulion-hooks-{port}"))
+        .name(format!("brulion-hooks-{}", bind_addr.port()))
         .spawn(move || {
             while !stop_flag.load(Ordering::SeqCst) {
                 match listener.accept() {
                     Ok((mut stream, _peer)) => {
-                        let Some(req) = read_http_request(&mut stream) else {
-                            continue;
+                        let req = match read_http_request(&mut stream) {
+                            Ok(r) => r,
+                            Err(HttpReadError::PayloadTooLarge) => {
+                                write_http_json(
+                                    &mut stream,
+                                    413,
+                                    "Payload Too Large",
+                                    &json!({ "error": "Payload Too Large" }),
+                                );
+                                continue;
+                            }
+                            Err(HttpReadError::Invalid) => continue,
                         };
+                        if !is_allowed_http_host(req.header("host"), &allowed_hosts) {
+                            write_http_json(
+                                &mut stream,
+                                403,
+                                "Forbidden",
+                                &json!({ "error": "Forbidden Host header" }),
+                            );
+                            continue;
+                        }
                         if req.method == "GET" && req.path == "/health" {
                             write_http_json(
                                 &mut stream,
@@ -1307,5 +1707,146 @@ mod tests {
         assert_eq!(hook.token_env_var, "BRULION_APP_HOOK_TOKEN");
         assert!(!hook.masked_token.is_empty());
         assert!(hook.cli_command_preview.contains("app hooks serve"));
+    }
+
+    #[test]
+    fn mcp_http_enforces_get_auth_host_rebinding_413_and_real_vault_tools() {
+        // 1. Host header validation (DNS rebinding protection).
+        assert!(is_allowed_http_host(Some("127.0.0.1:8780"), &[]));
+        assert!(is_allowed_http_host(Some("localhost:8780"), &[]));
+        assert!(is_allowed_http_host(Some("[::1]:8780"), &[]));
+        assert!(is_allowed_http_host(
+            Some("box.tail1234.ts.net:8780"),
+            &["box.tail1234.ts.net".to_owned()]
+        ));
+        assert!(!is_allowed_http_host(Some("evil.attacker.com:8780"), &[]));
+        assert!(!is_allowed_http_host(None, &[]));
+
+        // 2. Real HTTP checks over loopback socket: GET /mcp auth, 403 Host, 413 Payload Too Large.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            for _ in 0..4 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let _ = handle_mcp_http_stream(&mut stream, true, "s3cr3t", &[], |val| {
+                    handle_mcp_jsonrpc_request(val, true, "")
+                });
+            }
+        });
+
+        let send_raw = |raw: &[u8]| -> String {
+            let mut client = TcpStream::connect(addr).unwrap();
+            client.write_all(raw).unwrap();
+            let _ = client.shutdown(std::net::Shutdown::Write);
+            let mut resp = String::new();
+            let _ = client.read_to_string(&mut resp);
+            resp
+        };
+
+        // Unauthenticated GET /mcp must return 401 (no auth bypass!).
+        let unauth_get = send_raw(b"GET /mcp HTTP/1.1\r\nHost: 127.0.0.1:8780\r\n\r\n");
+        assert!(
+            unauth_get.starts_with("HTTP/1.1 401 "),
+            "expected 401 on unauthenticated GET /mcp, got: {unauth_get}"
+        );
+
+        // Authenticated GET /mcp succeeds.
+        let auth_get = send_raw(
+            b"GET /mcp HTTP/1.1\r\nHost: localhost:8780\r\nAuthorization: Bearer s3cr3t\r\n\r\n",
+        );
+        assert!(
+            auth_get.starts_with("HTTP/1.1 200 "),
+            "expected 200 on authenticated GET /mcp, got: {auth_get}"
+        );
+
+        // DNS rebinding Host header must return 403.
+        let bad_host = send_raw(b"GET /health HTTP/1.1\r\nHost: rebind.evil.test:8780\r\n\r\n");
+        assert!(
+            bad_host.starts_with("HTTP/1.1 403 "),
+            "expected 403 on evil Host header, got: {bad_host}"
+        );
+
+        // Oversized payload (> MAX_HTTP_BYTES) must return 413 Payload Too Large.
+        let big_cl = format!(
+            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:8780\r\nAuthorization: Bearer s3cr3t\r\nContent-Length: {}\r\n\r\n",
+            MAX_HTTP_BYTES + 1024
+        );
+        let too_large = send_raw(big_cl.as_bytes());
+        assert!(
+            too_large.starts_with("HTTP/1.1 413 "),
+            "expected 413 on oversized request, got: {too_large}"
+        );
+        server.join().unwrap();
+
+        // 3. Real `search_notes` and `list_pages` return actual vault notes from AppBackend.
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = tmp.path().join("vault");
+        std::fs::create_dir_all(&vault).unwrap();
+        std::fs::write(
+            vault.join("AlphaPlan.md"),
+            "# AlphaPlan\n\nQuantum telemetry roadmap details.\n",
+        )
+        .unwrap();
+        let mut backend = AppBackend::with_paths(None, Some(vault.clone()), None);
+        let vault_str = vault.to_string_lossy().into_owned();
+
+        let search_resp = handle_mcp_jsonrpc_request_with_backend(
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 10,
+                "method": "tools/call",
+                "params": {
+                    "name": "search_notes",
+                    "arguments": { "query": "telemetry" }
+                }
+            }),
+            true,
+            &vault_str,
+            Some(&mut backend),
+        );
+        let search_text = search_resp["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or("");
+        assert!(
+            search_text.contains("AlphaPlan"),
+            "search_notes must return real matching note, got: {search_resp}"
+        );
+
+        let list_resp = handle_mcp_jsonrpc_request_with_backend(
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 11,
+                "method": "tools/call",
+                "params": { "name": "list_pages", "arguments": {} }
+            }),
+            true,
+            &vault_str,
+            Some(&mut backend),
+        );
+        let list_text = list_resp["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or("");
+        assert!(
+            list_text.contains("AlphaPlan"),
+            "list_pages must return real vault pages, got: {list_resp}"
+        );
+    }
+
+    #[test]
+    fn hook_server_tailnet_bind_resolves_tailnet_ip_or_errors_cleanly() {
+        // Without a detected Tailscale IP, tailnet mode MUST return an error (never silently bind 127.0.0.1).
+        let missing = resolve_hook_bind_addr("tailnet", 8791, None);
+        assert!(missing.is_err());
+
+        // With a detected Tailscale status JSON, parses both DNS name and tailnet IP and binds that IP.
+        let status_json = br#"{"Self":{"DNSName":"workstation.tail1234.ts.net.","TailscaleIPs":["100.64.10.5","fd7a:115c:a1e0::5"]}}"#;
+        let (dns, ip) = parse_tailscale_status_self(status_json);
+        assert_eq!(dns, "workstation.tail1234.ts.net");
+        let bound = resolve_hook_bind_addr("tailnet", 8791, ip).unwrap();
+        assert_eq!(bound, "100.64.10.5:8791".parse::<SocketAddr>().unwrap());
+
+        // Local mode binds 127.0.0.1.
+        let local = resolve_hook_bind_addr("local", 8791, None).unwrap();
+        assert_eq!(local, "127.0.0.1:8791".parse::<SocketAddr>().unwrap());
     }
 }

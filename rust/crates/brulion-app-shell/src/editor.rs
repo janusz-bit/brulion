@@ -63,6 +63,18 @@ impl PageEditorSession {
         }
     }
 
+    fn reread_preserving_uids(&mut self, source: &str) {
+        let before = block_sources(&self.doc);
+        let uids: Vec<u64> = (0..self.doc.count()).map(|i| self.doc.at(i).uid).collect();
+        self.doc.reread(source);
+        let kept: Vec<(usize, u64)> = kept_blocks(&before, &block_sources(&self.doc))
+            .into_iter()
+            .map(|(old, new)| (new, uids[old]))
+            .collect();
+        self.doc.adopt_uids(&kept);
+        self.prune_collapsed();
+    }
+
     /// Synchronize the session if `source` changed outside this session (e.g. via `page.write`,
     /// `tasks.toggle`, property edits, or another program writing the file). Preserves UIDs and
     /// undo history when unchanged; otherwise the blocks the change left alone keep their UIDs
@@ -74,16 +86,8 @@ impl PageEditorSession {
         if self.last_synced_source == source {
             return;
         }
-        let before = block_sources(&self.doc);
-        let uids: Vec<u64> = (0..self.doc.count()).map(|i| self.doc.at(i).uid).collect();
-        self.doc.reread(source);
-        let kept: Vec<(usize, u64)> = kept_blocks(&before, &block_sources(&self.doc))
-            .into_iter()
-            .map(|(old, new)| (new, uids[old]))
-            .collect();
-        self.doc.adopt_uids(&kept);
+        self.reread_preserving_uids(source);
         self.last_synced_source = self.doc.text();
-        self.prune_collapsed();
     }
 
     /// Resolve a `blockId` string (`"blk-<uid>"`, explicit `^id`, or `"line-<n>"`) to a row index
@@ -260,7 +264,7 @@ impl PageEditorSession {
                 let current = self.doc.text();
                 let updated = set_note_mode_key(&current, Some((*target_mode).into()));
                 if updated != current {
-                    self.doc.reread(&updated);
+                    self.reread_preserving_uids(&updated);
                 }
                 let changed = self.record_delta(&before);
                 Ok(self.finish_outcome(changed))
@@ -268,7 +272,7 @@ impl PageEditorSession {
             EditorCommand::ReplaceSource { source } => {
                 let before = self.doc.version();
                 if self.doc.text() != *source {
-                    self.doc.reread(source);
+                    self.reread_preserving_uids(source);
                 }
                 let changed = self.record_delta(&before);
                 Ok(self.finish_outcome(changed))
@@ -489,13 +493,15 @@ impl PageEditorSession {
                 };
                 match normalized.as_str() {
                     "none" | "" => {
-                        if stripped != existing {
-                            self.doc.set_body(idx, &stripped);
+                        let cleaned = strip_completion_tokens(&stripped);
+                        if cleaned != existing {
+                            self.doc.set_body(idx, &cleaned);
                         }
                     }
                     "now" | "waiting" | "later" => {
                         let kw = normalized.to_ascii_uppercase();
-                        let updated = format!("{kw} {stripped}");
+                        let cleaned = strip_completion_tokens(&stripped);
+                        let updated = format!("{kw} {cleaned}");
                         self.doc.set_body(idx, &updated);
                     }
                     _ => {
@@ -646,7 +652,7 @@ impl PageEditorSession {
                     }
                 }
                 if content != self.doc.text() {
-                    self.doc.reread(&content);
+                    self.reread_preserving_uids(&content);
                 }
                 let changed = self.record_delta(&before);
                 Ok(self.finish_outcome(changed))
@@ -1067,6 +1073,20 @@ fn kept_blocks(before: &[String], after: &[String]) -> Vec<(usize, usize)> {
         }
     }
     pairs
+}
+
+fn strip_completion_tokens(text: &str) -> String {
+    let mut out = text.to_string();
+    for kind in [TokenKind::Done, TokenKind::Cancelled] {
+        for _ in 0..8 {
+            let next = set_first_line_token(&out, kind, "", false);
+            if next == out {
+                break;
+            }
+            out = next;
+        }
+    }
+    out
 }
 
 fn format_new_block_body(text: &str, is_task: bool) -> String {

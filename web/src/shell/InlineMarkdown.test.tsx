@@ -122,7 +122,7 @@ describe('InlineMarkdown', () => {
 
     const { container } = render(
       <InlineMarkdown
-        text="Check __uBold__, _uItalic_, ~tilde~, ==yellow==, <mark data-color='green'>zielony</mark>, %%hidden%%, \*escaped\*, $\frac{a}{b}$, [^1], <u>under</u>, <kbd>Ctrl+K</kbd>, [Obs][obs], www.obsidian.md, ![[plan.png|Plan|300x200]]."
+        text="Check __uBold__, _uItalic_, ~~tilde~~, ==yellow==, <mark data-color='green'>zielony</mark>, %%hidden%%, \*escaped\*, $\frac{a}{b}$, [^1], <u>under</u>, <kbd>Ctrl+K</kbd>, [Obs][obs], www.obsidian.md, ![[plan.png|Plan|300x200]]."
         onOpenImage={onOpenImage}
         onClickFootnote={onClickFootnote}
         footnotes={fnMap}

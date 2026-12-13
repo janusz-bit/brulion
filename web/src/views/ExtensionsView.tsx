@@ -94,7 +94,6 @@ export function ExtensionsView() {
   const openExtensionApproval = useAppStore((s) => s.openExtensionApproval);
   const openExtensionSettings = useAppStore((s) => s.openExtensionSettings);
   const openExtensionQuestion = useAppStore((s) => s.openExtensionQuestion);
-  const [confirmUntrustedId, setConfirmUntrustedId] = useState<string | null>(null);
 
   const [sectionTab, setSectionTab] = useState<ExtensionsSectionTab>('installed');
   const [filter, setFilter] = useState<ExtensionFilter>('all');
@@ -912,7 +911,6 @@ export function ExtensionsView() {
               data-testid="extensions-restricted-mode-toggle"
               onClick={() => {
                 setRestrictedMode(!restrictedMode);
-                setConfirmUntrustedId(null);
               }}
             >
               {t('restrictedModeLabel')}: {restrictedMode ? t('settingsToggleOn') : t('settingsToggleOff')}
@@ -1010,11 +1008,8 @@ export function ExtensionsView() {
                             className={`b-switch ${ext.enabled ? 'b-switch--on' : ''}`.trim()}
                             onClick={() => {
                               if (!ext.enabled && restrictedMode && !ext.builtIn && !ext.trusted) {
-                                if (confirmUntrustedId !== ext.id) {
-                                  setConfirmUntrustedId(ext.id);
-                                  return;
-                                }
-                                setConfirmUntrustedId(null);
+                                openExtensionApproval(ext.id, vmExt?.path);
+                                return;
                               }
                               void toggleExtension(ext.id, !ext.enabled).catch((err) => {
                                 pushToast({
@@ -1029,11 +1024,9 @@ export function ExtensionsView() {
                               <span className="b-switch__thumb" />
                             </span>
                             <span className="b-switch__label">
-                              {confirmUntrustedId === ext.id
-                                ? t('extensionsTrusted')
-                                : ext.enabled
-                                  ? t('extensionsEnabledLabel')
-                                  : t('extensionsDisabledLabel')}
+                              {ext.enabled
+                                ? t('extensionsEnabledLabel')
+                                : t('extensionsDisabledLabel')}
                             </span>
                           </button>
                         </div>

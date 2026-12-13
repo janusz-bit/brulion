@@ -27,6 +27,7 @@ export function PropertiesModal({ open, onClose }: PropertiesModalProps) {
   const setPageProperty = useAppStore((s) => s.setPageProperty);
   const deletePageProperty = useAppStore((s) => s.deletePageProperty);
   const savePageContent = useAppStore((s) => s.savePageContent);
+  const refreshCoreData = useAppStore((s) => s.refreshCoreData);
   const pushToast = useAppStore((s) => s.pushToast);
 
   const [items, setItems] = useState<VaultPropertySummaryDto[]>([]);
@@ -80,6 +81,7 @@ export function PropertiesModal({ open, onClose }: PropertiesModalProps) {
       });
       setItems(res.properties);
       setRenamingKey(null);
+      await refreshCoreData();
     } catch (err) {
       pushToast({
         id: `props-rename-err-${Date.now()}`,
@@ -94,6 +96,7 @@ export function PropertiesModal({ open, onClose }: PropertiesModalProps) {
     try {
       const res = await client.call('properties.manage', { action: 'delete', key });
       setItems(res.properties);
+      await refreshCoreData();
     } catch (err) {
       pushToast({
         id: `props-delete-err-${Date.now()}`,
@@ -146,9 +149,7 @@ export function PropertiesModal({ open, onClose }: PropertiesModalProps) {
                 property={prop}
                 vaultTags={tags}
                 vaultPages={allVaultPages}
-                onSave={(k, val, kind) =>
-                  setPageProperty(activePage.id, k, val, kind === 'text' ? undefined : kind)
-                }
+                onSave={(k, val, kind) => setPageProperty(activePage.id, k, val, kind)}
                 onDelete={(k) => deletePageProperty(activePage.id, k)}
               />
             ))}

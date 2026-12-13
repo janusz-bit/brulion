@@ -217,7 +217,7 @@ describe('Desktop Rail focus tooltip, footer divider & extension slot regression
     expect(screen.queryByRole('tooltip')).toBeNull();
   });
 
-  it('renders the sidebar extension slot and footer divider with unified rail structure', async () => {
+  it('renders the sidebar extension slot and footer divider with unified rail structure (deduplicating built-in silownia)', async () => {
     setViewportWidth(1280);
     render(<App client={new BrulionClient(createMockTransport({ language: 'pl' }))} />);
     await screen.findByTestId('journal-view');
@@ -225,11 +225,34 @@ describe('Desktop Rail focus tooltip, footer divider & extension slot regression
     const rail = screen.getByTestId('desktop-rail');
     expect(rail.querySelector('.shell-rail__footer-divider')).not.toBeNull();
 
+    // Native gym rail item is shown, so built-in silownia sidebar contribution is deduplicated.
+    expect(rail.querySelector('[data-destination="gym"]')).not.toBeNull();
+    expect(screen.queryByTestId('ext-contrib-sidebar-quick-log-set')).toBeNull();
+
+    // Non-duplicate sidebar contribution from another enabled built-in extension renders cleanly in the rail.
+    act(() => {
+      const prev = useAppStore.getState().extensionContributions;
+      useAppStore.setState({
+        extensionContributions: [
+          ...prev,
+          {
+            extension: 'asystent',
+            extensionTitle: 'Asystent',
+            id: 'quick-assistant',
+            slot: 'sidebar',
+            label: 'Szybki asystent',
+            icon: 'sparkles',
+            title: 'Asystent',
+          },
+        ],
+      });
+    });
+
     const contribSection = await screen.findByTestId('ext-contrib-sidebar');
     expect(contribSection).toHaveClass('m9b-contrib-section--rail');
     expect(contribSection.querySelector('.m9b-contrib-section__title')).toBeNull();
     expect(contribSection.querySelector('.m9b-contrib-section__divider')).not.toBeNull();
-    const contribBtn = screen.getByTestId('ext-contrib-sidebar-quick-log-set');
+    const contribBtn = screen.getByTestId('ext-contrib-sidebar-quick-assistant');
     expect(contribBtn).toHaveClass('shell-rail__item');
     expect(contribBtn.querySelector('.shell-rail__icon')).not.toBeNull();
     expect(contribBtn.querySelector('.shell-rail__label')).not.toBeNull();

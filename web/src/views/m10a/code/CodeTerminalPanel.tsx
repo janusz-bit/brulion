@@ -208,6 +208,69 @@ export function EnhancedCodeTerminalPanel({
   const spawnedProjectRef = useRef<string>('');
   const tabsRef = useRef<TermTab[]>([]);
   tabsRef.current = tabs;
+  const panesContainerRef = useRef<HTMLDivElement | null>(null);
+  const lastResizeSizeRef = useRef<Map<string, { cols: number; rows: number }>>(new Map());
+
+  const computePtyDimensions = useCallback(
+    (container: HTMLElement | null, splitMode: TerminalSplit, fSize: number) => {
+      const rect = container?.getBoundingClientRect();
+      if (!rect || rect.width <= 0 || rect.height <= 0) {
+        return { cols: 100, rows: 28 };
+      }
+      const paneWidth = splitMode === 'right' ? rect.width / 2 : rect.width;
+      const paneHeight = splitMode === 'down' ? rect.height / 2 : rect.height;
+      const charW = Math.max(6, fSize * 0.62);
+      const lineH = Math.max(14, fSize * 1.4);
+      const cols = Math.max(20, Math.min(300, Math.floor((paneWidth - 16) / charW)));
+      const rows = Math.max(6, Math.min(120, Math.floor((paneHeight - 16) / lineH)));
+      return { cols, rows };
+    },
+    [],
+  );
+
+  const syncVisiblePtySizes = useCallback(
+    (fSize = fontSize, splitMode = split) => {
+      if (!ptyAvailable) return;
+      const { cols, rows } = computePtyDimensions(panesContainerRef.current, splitMode, fSize);
+      const visibleIds = new Set<string>();
+      const primary = tabsRef.current.find((tb) => tb.id === activeTabId) ?? tabsRef.current[0];
+      if (primary?.sessionId && primary.state === 'running') visibleIds.add(primary.sessionId);
+      if (splitMode !== 'none') {
+        const sec = tabsRef.current.find((tb) => tb.id === splitTabId);
+        if (sec?.sessionId && sec.state === 'running') visibleIds.add(sec.sessionId);
+      }
+      for (const sid of visibleIds) {
+        const prev = lastResizeSizeRef.current.get(sid);
+        if (prev && prev.cols === cols && prev.rows === rows) continue;
+        lastResizeSizeRef.current.set(sid, { cols, rows });
+        void codePtyResize(sid, cols, rows).catch(() => {});
+      }
+    },
+    [ptyAvailable, computePtyDimensions, fontSize, split, activeTabId, splitTabId],
+  );
+
+  useEffect(() => {
+    if (!ptyAvailable) return;
+    const el = panesContainerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleResize = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        syncVisiblePtySizes();
+      }, 60);
+    };
+    const observer = new ResizeObserver(() => {
+      scheduleResize();
+    });
+    observer.observe(el);
+    syncVisiblePtySizes();
+    return () => {
+      observer.disconnect();
+      if (timer) clearTimeout(timer);
+    };
+  }, [ptyAvailable, syncVisiblePtySizes, maximized, tabs.length]);
 
   const closeAllOpenPtys = useCallback(() => {
     for (const tb of tabsRef.current) {
@@ -455,8 +518,22 @@ export function EnhancedCodeTerminalPanel({
             : item,
         ),
       );
-    } catch {
+    } catch (err) {
       setPtyAvailable(false);
+      setTabs((prev) =>
+        prev.map((item) =>
+          item.id === tb.id
+            ? {
+                ...item,
+                state: 'failed',
+                error:
+                  err instanceof Error
+                    ? err.message
+                    : t('codeModeTermStartFailed', { error: String(err) }),
+              }
+            : item,
+        ),
+      );
     }
   };
 
@@ -619,7 +696,9 @@ export function EnhancedCodeTerminalPanel({
             data-testid="code-terminal-exit-row"
           >
             <span className="voice-meta" data-testid={isPrimary ? 'code-terminal-exit-badge' : undefined}>
-              {t('codeModeTermExited', { code: tb.exitCode ?? 1 })}
+              {tb.error
+                ? tb.error
+                : t('codeModeTermExited', { code: tb.exitCode ?? 1 })}
             </span>
             <Button
               type="button"
@@ -883,9 +962,7 @@ export function EnhancedCodeTerminalPanel({
               onChange={(e) => {
                 const next = Math.max(10, Math.min(20, Number(e.target.value) || 13));
                 setFontSize(next);
-                if (focusedTab?.sessionId) {
-                  void codePtyResize(focusedTab.sessionId, 100, 28).catch(() => {});
-                }
+                syncVisiblePtySizes(next, split);
               }}
             />
           </label>
@@ -958,8 +1035,20 @@ export function EnhancedCodeTerminalPanel({
         <>
           <div className="m10a-banner" data-testid="code-terminal-pty-banner">
             <SquareTerminal size={14} aria-hidden="true" />
-            <span>{t('codeModeTermPtyUnavailable')}</span>
+            <span>
+              {t('codeModeTermPtyUnavailable')}
+              {activeTab?.error ? ` — ${activeTab.error}` : ''}
+            </span>
           </div>
+          {activeTab?.error ? (
+            <div
+              className="m10a-banner m10a-banner--danger"
+              role="alert"
+              data-testid="code-terminal-error"
+            >
+              <span>{activeTab.error}</span>
+            </div>
+          ) : null}
 
           <div className="code-terminal-log" data-testid="code-terminal-output">
             {termEntries.length === 0 ? (
@@ -989,7 +1078,7 @@ export function EnhancedCodeTerminalPanel({
           </div>
         </>
       ) : (
-        <div className="cide-term__panes" data-split={split}>
+        <div ref={panesContainerRef} className="cide-term__panes" data-split={split}>
           {activeTab ? renderPtyPane(activeTab, true) : null}
           {secondaryTab ? renderPtyPane(secondaryTab, false) : null}
         </div>

@@ -275,6 +275,15 @@
   position: relative;
 }
 
+/* Reserve space for the absolute block menu trigger so it never overlaps InlineRichBlock actions ("Edit source"). */
+.block-body--has-rich {
+  padding-right: 32px;
+}
+
+:root[data-mobile-shell='true'] .block-body--has-rich {
+  padding-right: 46px;
+}
+
 .block-actions-btn {
   position: absolute;
   top: 2px;

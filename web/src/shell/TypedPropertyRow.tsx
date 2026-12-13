@@ -685,14 +685,18 @@ export function replaceFrontmatterYaml(content: string, yaml: string): string {
   return `---\n${trimmedYaml}\n---\n\n${normalized}`;
 }
 
-function validateSimpleYaml(yaml: string): { valid: boolean; line?: number; message?: string } {
+export function validateSimpleYaml(
+  yaml: string,
+): { valid: boolean; line?: number; message?: string } {
   const lines = yaml.replaceAll('\r\n', '\n').split('\n');
+  const quotedKeyRe = /^(['"])(?:\\.|(?!\1).)+\1\s*:/;
+  const plainKeyRe = /^[\p{L}\p{N}_./-][\p{L}\p{N}\s_./-]*\s*:/u;
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]!;
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith('#')) continue;
     if (/^\s+-\s+/.test(line) || /^-\s+/.test(trimmed)) continue;
-    if (!/^[A-Za-z0-9_.-]+\s*:/.test(trimmed)) {
+    if (!quotedKeyRe.test(trimmed) && !plainKeyRe.test(trimmed)) {
       return { valid: false, line: i + 1, message: 'Expected key: value' };
     }
   }

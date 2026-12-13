@@ -289,4 +289,5 @@ rpc_methods! {
     "media.modelAction" => MediaModelAction(MediaModelActionParams) -> MediaModelsStatusResult;
     "widgets.snapshot" => WidgetsSnapshot(WidgetsSnapshotParams) -> WidgetsSnapshotResult;
     "widgets.applyInbox" => WidgetsApplyInbox(WidgetsApplyInboxParams) -> WidgetsApplyInboxResult;
+    "reminders.snooze" => RemindersSnooze(RemindersSnoozeParams) -> RemindersSnoozeResult;
 }

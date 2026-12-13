@@ -119,6 +119,7 @@ export function CalendarView() {
   const syncCaldavNow = useAppStore((s) => s.syncCaldavNow);
   const openPage = useAppStore((s) => s.openPage);
   const openJournalDay = useAppStore((s) => s.openJournalDay);
+  const openPeriodicNote = useAppStore((s) => s.openPeriodicNote);
   const toggleTask = useAppStore((s) => s.toggleTask);
   const pushToast = useAppStore((s) => s.pushToast);
 
@@ -519,17 +520,47 @@ export function CalendarView() {
           >
             {mode === 'week' ? (
               <>
-                <span className="voice-meta calendar-header__week-prefix">
-                  {t('calendarWeekTitle', { n: weekNumber })} ·{' '}
-                </span>
+                <button
+                  type="button"
+                  className="calendar-header__period-btn voice-meta calendar-header__week-prefix"
+                  data-testid="calendar-week-note-btn"
+                  title={t('lifecyclePeriodicThisWeek')}
+                  onClick={() => void openPeriodicNote('weekly', selectedDate)}
+                >
+                  {t('calendarWeekTitle', { n: weekNumber })}
+                </button>
+                <span className="voice-meta calendar-header__week-prefix"> · </span>
                 <span>{weekRangeLabel}</span>
               </>
             ) : mode === 'day' ? (
               formatDayHeading(selectedDate, language, isMobileShell)
             ) : mode === 'agenda' ? (
-              `${t('calendarAgenda')} · ${monthHeading}`
+              <>
+                <span>{t('calendarAgenda')} · </span>
+                <button
+                  type="button"
+                  className="calendar-header__period-btn"
+                  data-testid="calendar-month-note-btn"
+                  title={t('lifecyclePeriodicThisMonth')}
+                  onClick={() =>
+                    void openPeriodicNote('monthly', `${cursor.year}-${pad2(cursor.month + 1)}-01`)
+                  }
+                >
+                  {monthHeading}
+                </button>
+              </>
             ) : (
-              monthHeading
+              <button
+                type="button"
+                className="calendar-header__period-btn"
+                data-testid="calendar-month-note-btn"
+                title={t('lifecyclePeriodicThisMonth')}
+                onClick={() =>
+                  void openPeriodicNote('monthly', `${cursor.year}-${pad2(cursor.month + 1)}-01`)
+                }
+              >
+                {monthHeading}
+              </button>
             )}
           </h1>
           <Button
@@ -648,7 +679,18 @@ export function CalendarView() {
             ))}
             {weeks.map((week) => (
               <div key={`${week.isoYear}-W${week.weekNumber}`} style={{ display: 'contents' }}>
-                <div className="calendar-weeknum voice-meta">{week.weekNumber}</div>
+                <button
+                  type="button"
+                  className="calendar-weeknum voice-meta"
+                  data-testid={`calendar-weeknum-${week.weekNumber}`}
+                  title={t('lifecyclePeriodicThisWeek')}
+                  aria-label={`${t('calendarWeekTitle', { n: week.weekNumber })} — ${t('lifecyclePeriodicThisWeek')}`}
+                  onClick={() =>
+                    void openPeriodicNote('weekly', week.days[3]?.date ?? week.days[0]?.date)
+                  }
+                >
+                  {week.weekNumber}
+                </button>
                 {week.days.map((cell) => {
                   const dayItems = items.filter((it) => it.date === cell.date);
                   const dayExternal = externalEvents.filter((ev) => ev.date === cell.date);

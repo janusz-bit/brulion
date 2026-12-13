@@ -2058,17 +2058,40 @@ fn state_path_from_app<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String
     Ok(vault_state_path(&dir))
 }
 
-fn manifest_file_for_target(state_path: &Path, target_id: &str) -> PathBuf {
+fn validate_publish_target_id(target_id: &str) -> Result<String, String> {
+    let trimmed = target_id.trim();
+    if trimmed.is_empty() {
+        return Err("Publish target id must not be empty".to_owned());
+    }
+    if trimmed == "."
+        || trimmed == ".."
+        || trimmed.contains("..")
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains('\0')
+        || trimmed.contains(':')
+        || trimmed.chars().any(char::is_control)
+    {
+        return Err(format!("Invalid publish target id: {trimmed}"));
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn manifest_file_for_target(state_path: &Path, target_id: &str) -> Result<PathBuf, String> {
+    let safe_id = validate_publish_target_id(target_id)?;
     let base = state_path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    base.join("publish-manifests")
-        .join(format!("{target_id}.json"))
+    Ok(base
+        .join("publish-manifests")
+        .join(format!("{safe_id}.json")))
 }
 
 fn load_target_manifest(state_path: &Path, target_id: &str) -> PublishManifest {
-    let path = manifest_file_for_target(state_path, target_id);
+    let Ok(path) = manifest_file_for_target(state_path, target_id) else {
+        return PublishManifest::default();
+    };
     let Ok(bytes) = fs::read(path) else {
         return PublishManifest::default();
     };
@@ -2083,7 +2106,7 @@ fn save_target_manifest(
     target_id: &str,
     manifest: &PublishManifest,
 ) -> Result<(), String> {
-    let path = manifest_file_for_target(state_path, target_id);
+    let path = manifest_file_for_target(state_path, target_id)?;
     let json = to_json(
         &QtJsonValue::Object(manifest_to_json(manifest)),
         JsonFormat::Indented,
@@ -2603,13 +2626,15 @@ pub fn publish_save_target<R: Runtime>(
     let state_path = state_path_from_app(&app)?;
     let mut targets = load_publish_targets(&state_path);
 
-    let target_id = request
+    let target_id = match request
         .id
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .unwrap_or_else(new_target_id);
+    {
+        Some(raw) => validate_publish_target_id(raw)?,
+        None => new_target_id(),
+    };
 
     let existing = targets.iter().find(|t| t.id == target_id).cloned();
     let keep_or_replace = |incoming: &Option<String>, prev: Option<&str>| -> String {
@@ -2672,14 +2697,15 @@ pub fn publish_delete_target<R: Runtime>(
     app: AppHandle<R>,
     target_id: String,
 ) -> Result<bool, String> {
+    let safe_id = validate_publish_target_id(&target_id)?;
     let state_path = state_path_from_app(&app)?;
     let mut targets = load_publish_targets(&state_path);
     let before = targets.len();
-    targets.retain(|t| t.id != target_id.trim());
+    targets.retain(|t| t.id != safe_id);
     let removed = targets.len() < before;
     if removed {
         save_publish_targets(&state_path, &targets)?;
-        let mf = manifest_file_for_target(&state_path, target_id.trim());
+        let mf = manifest_file_for_target(&state_path, &safe_id)?;
         let _ = fs::remove_file(mf);
     }
     Ok(removed)
@@ -2855,11 +2881,12 @@ pub async fn publish_run_target<R: Runtime>(
             .ok_or_else(|| "No vault is currently open".to_owned())?
     };
     let state_path = state_path_from_app(&app)?;
+    let safe_id = validate_publish_target_id(&request.target_id)?;
     let targets = load_publish_targets(&state_path);
     let target = targets
         .into_iter()
-        .find(|t| t.id == request.target_id.trim())
-        .ok_or_else(|| format!("Publish target not found: {}", request.target_id))?;
+        .find(|t| t.id == safe_id)
+        .ok_or_else(|| format!("Publish target not found: {safe_id}"))?;
     validate_publish_target_request(&target)?;
 
     let handle = tauri::async_runtime::handle();
@@ -2968,12 +2995,13 @@ pub async fn publish_unpublish_target<R: Runtime>(
     target_id: String,
     force: Option<bool>,
 ) -> Result<PublishTargetRunResult, String> {
+    let safe_id = validate_publish_target_id(&target_id)?;
     let state_path = state_path_from_app(&app)?;
     let targets = load_publish_targets(&state_path);
     let target = targets
         .into_iter()
-        .find(|t| t.id == target_id.trim())
-        .ok_or_else(|| format!("Publish target not found: {target_id}"))?;
+        .find(|t| t.id == safe_id)
+        .ok_or_else(|| format!("Publish target not found: {safe_id}"))?;
     let handle = tauri::async_runtime::handle();
     let force_flag = force.unwrap_or(false);
 
@@ -3528,5 +3556,35 @@ mod tests {
             ..protected_req
         };
         assert!(publish_to_folder_blocking(&vault_str, &overlap_req).is_err());
+    }
+
+    #[test]
+    fn manifest_target_id_rejects_path_traversal() {
+        let dir = tempfile::tempdir().unwrap();
+        let state_path = dir.path().join("shell-state.json");
+
+        assert!(manifest_file_for_target(&state_path, "target-abc_123").is_ok());
+        for bad in [
+            "",
+            "   ",
+            ".",
+            "..",
+            "../shell-state",
+            "a/b",
+            "a\\b",
+            "foo\0bar",
+            "foo..bar",
+            "C:evil",
+            "bad\nid",
+        ] {
+            assert!(
+                manifest_file_for_target(&state_path, bad).is_err(),
+                "expected rejection for target_id={bad:?}"
+            );
+            assert!(
+                save_target_manifest(&state_path, bad, &PublishManifest::default()).is_err(),
+                "expected save rejection for target_id={bad:?}"
+            );
+        }
     }
 }

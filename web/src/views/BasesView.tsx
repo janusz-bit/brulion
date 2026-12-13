@@ -57,7 +57,51 @@ function parseQueryClauses(source: string): string[] {
   return source
     .split('\n')
     .map((l) => l.trim())
-    .filter((l) => /^(?:FROM|WHERE|SORT|GROUP BY|LIMIT|filter|order|groupBy)\b/i.test(l));
+    .filter(
+      (l) =>
+        /^(?:FROM|WHERE|SORT|GROUP BY|LIMIT|filter|order|groupBy)\b/i.test(l) ||
+        /^-\s+\S+/.test(l),
+    );
+}
+
+export function appendBaseYamlFilter(prev: string, expression = 'status != "done"'): string {
+  const normalized = prev.replaceAll('\r\n', '\n').trimEnd();
+  if (!normalized.trim()) {
+    return `filters:\n  and:\n    - ${expression}`;
+  }
+  const lines = normalized.split('\n');
+  const filtersIdx = lines.findIndex((l) => /^filters\s*:/i.test(l.trim()) && !/^\s+/.test(l));
+  if (filtersIdx >= 0) {
+    // Find the end of the top-level filters: block
+    let blockEnd = lines.length;
+    for (let i = filtersIdx + 1; i < lines.length; i += 1) {
+      const l = lines[i]!;
+      if (l.trim() !== '' && !/^\s/.test(l)) {
+        blockEnd = i;
+        break;
+      }
+    }
+    const andIdx = lines.findIndex(
+      (l, idx) => idx > filtersIdx && idx < blockEnd && /^\s+and\s*:\s*$/i.test(l),
+    );
+    if (andIdx >= 0) {
+      const andIndent = lines[andIdx]!.match(/^(\s*)/)?.[1] ?? '  ';
+      let insertAt = andIdx + 1;
+      while (insertAt < blockEnd) {
+        const cur = lines[insertAt]!;
+        if (cur.trim() === '' || cur.startsWith(`${andIndent}  `) || cur.startsWith(`${andIndent}-`)) {
+          insertAt += 1;
+        } else {
+          break;
+        }
+      }
+      lines.splice(insertAt, 0, `${andIndent}  - ${expression}`);
+      return lines.join('\n');
+    }
+    lines.splice(blockEnd, 0, `  and:`, `    - ${expression}`);
+    return lines.join('\n');
+  }
+  return `${normalized}\nfilters:\n  and:\n    - ${expression}`;
 }
 
 export function BaseBlockRenderer({
@@ -534,11 +578,7 @@ export function BaseBlockRenderer({
                 type="button"
                 className="rbv-quiet-pill"
                 data-testid="base-query-add-filter"
-                onClick={() =>
-                  setQueryDraft((prev) =>
-                    prev.trim() ? `${prev.trim()}\nWHERE status != "done"` : 'WHERE status != "done"',
-                  )
-                }
+                onClick={() => setQueryDraft((prev) => appendBaseYamlFilter(prev))}
               >
                 + {t('baseViewQueryAddFilter')}
               </button>

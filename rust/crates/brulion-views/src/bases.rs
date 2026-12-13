@@ -1390,10 +1390,20 @@ pub fn parse_base(yaml: &str, tr: &dyn Translate) -> Result<Base, String> {
                 base.problems.push(messages::bad_view(tr, i + 1, &p));
             }
         }
-        for o in to_list(get(v, "order")) {
-            let id = text(&o);
-            if !id.is_empty() {
-                view.order.push(id);
+        match get(v, "order") {
+            Value::String(s) => {
+                let id = s.trim();
+                if !id.is_empty() {
+                    view.order.push(id.to_owned());
+                }
+            }
+            other => {
+                for o in to_list(other) {
+                    let id = text(&o);
+                    if !id.is_empty() {
+                        view.order.push(id);
+                    }
+                }
             }
         }
         for s in to_list(get(v, "sort")) {

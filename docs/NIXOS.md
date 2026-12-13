@@ -324,7 +324,7 @@ consent, tokens, a tool call and `brulion-mcp revoke` against the hardened servi
 
 ## AI agents for the phone (`services.brulion-acp`)
 
-The app's AI chat can be answered by an AI agent of your own — Claude Code, Codex, OpenCode
+The app's AI chat can be answered by an AI agent of your own — Antigravity (`agy acp`), Claude Code, Codex, OpenCode
 (docs/UI.md "AI agents (ACP)") — with the subscription its own program signs in to. A phone starts
 no programs, so `brulion-cli acp serve` ([CLI.md](CLI.md#ai-agents-for-other-devices)) runs the agent
 on a machine of yours instead, in that machine's copy of the notebook, and the app on the phone
@@ -342,6 +342,7 @@ internet. On a tailnet with MagicDNS and an ACME certificate (as Nextcloud is se
   services.brulion-acp = {
     enable = true;
     agents.claude = { name = "Claude Code"; command = lib.getExe pkgs.claude-agent-acp; };
+    # agents.antigravity = { name = "Antigravity"; command = "agy acp"; };
     # agents.codex = { name = "Codex"; command = lib.getExe pkgs.codex-acp; };
     path = with pkgs; [ bashInteractive coreutils findutils gnugrep gnused git ripgrep claude-code ];
     publicUrl = "https://agent.example.com";        # what `brulion-acp pair` shows the phone

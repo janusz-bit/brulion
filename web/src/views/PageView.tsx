@@ -51,11 +51,14 @@ import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import {
   desktopOpenPageWindow,
   isDesktopTauri,
+  type CommentListResult,
   type EditorBlock,
+  type EncryptionStatusResult,
   type MarginTick,
   type PageDetail,
   type PageProperty,
   type PageRichBlocksResult,
+  type PageStatsDto,
   type RichInlineCalc,
 } from '@/rpc';
 import { resolveNoteAssetUrl } from '@/shell/assetUrls';
@@ -416,12 +419,60 @@ export function PageView({
 }: PageViewProps) {
   const { t } = useI18n();
   const platform = useAppStore((s) => s.platform);
+  const client = useAppStore((s) => s.client);
   const activePageFromStore = useAppStore((s) => s.activePage);
   const page = pageOverride ?? activePageFromStore;
-  const richBlocks = useAppStore((s) => s.activePageRichBlocks);
-  const activePageStats = useAppStore((s) => s.activePageStats);
-  const activePageEncryption = useAppStore((s) => s.activePageEncryption);
-  const activePageComments = useAppStore((s) => s.activePageComments);
+  const storeRichBlocks = useAppStore((s) => s.activePageRichBlocks);
+  const storePageStats = useAppStore((s) => s.activePageStats);
+  const storePageEncryption = useAppStore((s) => s.activePageEncryption);
+  const storePageComments = useAppStore((s) => s.activePageComments);
+  const [splitRichBlocks, setSplitRichBlocks] = useState<PageRichBlocksResult | null>(null);
+  const [splitPageStats, setSplitPageStats] = useState<PageStatsDto | null>(null);
+  const [splitPageEncryption, setSplitPageEncryption] = useState<EncryptionStatusResult | null>(
+    null,
+  );
+  const [splitPageComments, setSplitPageComments] = useState<CommentListResult | null>(null);
+
+  const reloadSplitPaneMeta = useCallback(async () => {
+    if (!isSplitPane || !client || !page?.id) return;
+    const targetId = page.id;
+    const [richRes, statsRes, encRes, commentsRes] = await Promise.all([
+      client.call('page.richBlocks', { pageId: targetId }).catch(() => null),
+      client.call('stats.summary', { pageId: targetId }).catch(() => null),
+      client.call('encryption.status', { pageId: targetId }).catch(() => null),
+      client.call('comments.list', { pageId: targetId }).catch(() => null),
+    ]);
+    setSplitRichBlocks(richRes);
+    setSplitPageStats(statsRes?.page ?? null);
+    setSplitPageEncryption(encRes);
+    setSplitPageComments(commentsRes);
+  }, [isSplitPane, client, page?.id]);
+
+  useEffect(() => {
+    if (!isSplitPane || !client || !page?.id) return;
+    let cancelled = false;
+    const targetId = page.id;
+    void Promise.all([
+      client.call('page.richBlocks', { pageId: targetId }).catch(() => null),
+      client.call('stats.summary', { pageId: targetId }).catch(() => null),
+      client.call('encryption.status', { pageId: targetId }).catch(() => null),
+      client.call('comments.list', { pageId: targetId }).catch(() => null),
+    ]).then(([richRes, statsRes, encRes, commentsRes]) => {
+      if (cancelled) return;
+      setSplitRichBlocks(richRes);
+      setSplitPageStats(statsRes?.page ?? null);
+      setSplitPageEncryption(encRes);
+      setSplitPageComments(commentsRes);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isSplitPane, client, page?.id, page?.content]);
+
+  const richBlocks = isSplitPane ? splitRichBlocks : storeRichBlocks;
+  const activePageStats = isSplitPane ? splitPageStats : storePageStats;
+  const activePageEncryption = isSplitPane ? splitPageEncryption : storePageEncryption;
+  const activePageComments = isSplitPane ? splitPageComments : storePageComments;
   const splitPageId = useAppStore((s) => s.splitPageId);
   const inspectorOpen = useAppStore((s) => s.inspectorOpen);
   const vimModeEnabled = useAppStore((s) => s.vimModeEnabled);
@@ -1693,7 +1744,15 @@ export function PageView({
   };
 
   const scrollToFootnote = (id: string) => {
-    const el = document.getElementById(`ofm-fn-${id}`);
+    const escapedId =
+      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(id)
+        : id.replace(/["\\]/g, '\\$&');
+    const el =
+      document.getElementById(`ofm-fn-${id}`) ??
+      document.getElementById(`fn-${id}`) ??
+      document.getElementById(`ofm-fnref-${id}`) ??
+      document.querySelector<HTMLElement>(`[data-footnote-id="${escapedId}"]`);
     el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
 
@@ -3451,6 +3510,7 @@ export function PageView({
             }
             onRequestVimPrompt={(kind) => setVimPromptKind(kind)}
             richBlocks={activeRich}
+            onRichBlocksReload={isSplitPane ? reloadSplitPaneMeta : undefined}
             inlineCalcs={activeRich?.inlineCalcs}
             onOpenPage={openPageWithOrigin}
             onOpenImage={openImageInLightbox}
@@ -3470,6 +3530,7 @@ export function PageView({
                   onOpenPage={openPageWithOrigin}
                   compact={compact || focusMode}
                   excludeKeys={inlineRichKeys}
+                  onRichBlocksReload={isSplitPane ? reloadSplitPaneMeta : undefined}
                 />
               </div>
             ) : null;
@@ -3564,6 +3625,7 @@ export function PageView({
                 pageId={page.id}
                 onOpenPage={openPageWithOrigin}
                 compact={compact || focusMode}
+                onRichBlocksReload={isSplitPane ? reloadSplitPaneMeta : undefined}
               />
             </div>
           ) : null}
@@ -3834,10 +3896,12 @@ export function PageView({
               {hasRichBlocks(activeRich, true, readingRichKeys) ? (
                 <RichPageBlocks
                   richBlocks={activeRich}
+                  pageId={page.id}
                   onOpenPage={openPageWithOrigin}
                   showPlainTables
                   compact={compact || focusMode}
                   excludeKeys={readingRichKeys}
+                  onRichBlocksReload={isSplitPane ? reloadSplitPaneMeta : undefined}
                 />
               ) : null}
             </>

@@ -36,6 +36,8 @@ export interface RichPageBlocksProps {
   compact?: boolean;
   /** Rich keys already rendered inline inside BlockOutliner (e.g. `calc:0`, `table:0`) so they are not duplicated. */
   excludeKeys?: ReadonlySet<string>;
+  /** Optional custom reload callback (e.g. split pane) after mutating an embedded Base cell. */
+  onRichBlocksReload?: () => void | Promise<void>;
 }
 
 /** Returns true when `richBlocks` contains any visible evaluated rich content. */
@@ -474,9 +476,11 @@ export function RichPageBlocks({
   showPlainTables = false,
   compact = false,
   excludeKeys,
+  onRichBlocksReload,
 }: RichPageBlocksProps) {
   const { t } = useI18n();
   const client = useAppStore((s) => s.client);
+  const loadPageRichBlocks = useAppStore((s) => s.loadPageRichBlocks);
   if (!richBlocks || !hasRichBlocks(richBlocks, showPlainTables, excludeKeys)) {
     return null;
   }
@@ -500,6 +504,11 @@ export function RichPageBlocks({
       value,
       ...(valueType ? { valueType } : {}),
     });
+    if (onRichBlocksReload) {
+      await onRichBlocksReload();
+    } else if (resolvedPageId) {
+      await loadPageRichBlocks(resolvedPageId);
+    }
   };
 
   return (

@@ -17,10 +17,10 @@ use brulion_extensions::{
     VariableInfo, Variant, VariantExt, VariantMap, ViewInfo, vmap, vtext,
 };
 use serde_json::Value as JsonValue;
-use wasmi::errors::HostError;
+use wasmi::errors::{HostError, LimiterError, MemoryError, TableError};
 use wasmi::{
     Caller, Config, Engine as WasmiEngine, Error as WasmiError, Instance, Linker, Memory, Module,
-    Store, StoreLimits, StoreLimitsBuilder, TypedFunc, TypedResumableCall,
+    ResourceLimiter, Store, StoreLimits, StoreLimitsBuilder, TypedFunc, TypedResumableCall,
     TypedResumableCallHostTrap, Val,
 };
 
@@ -134,6 +134,81 @@ struct EngineShared {
     app: RefCell<AppState>,
 }
 
+/// Wraps [`StoreLimits`] so denied linear-memory growth can be classified as
+/// [`Status::OutOfMemory`] even when a guest allocator converts `memory.grow == -1` into a null
+/// return or an `unreachable` abort trap.
+struct TrackedLimits {
+    inner: StoreLimits,
+    memory_limit_hit: bool,
+}
+
+impl TrackedLimits {
+    fn new(limits: WasmLimits) -> Self {
+        let inner = StoreLimitsBuilder::new()
+            .memory_size(limits.memory_bytes)
+            .table_elements(limits.table_elements)
+            .instances(16)
+            .memories(4)
+            .tables(16)
+            .build();
+        Self {
+            inner,
+            memory_limit_hit: false,
+        }
+    }
+}
+
+impl ResourceLimiter for TrackedLimits {
+    fn memory_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        maximum: Option<usize>,
+    ) -> Result<bool, LimiterError> {
+        match self.inner.memory_growing(current, desired, maximum) {
+            Ok(true) => Ok(true),
+            Ok(false) => {
+                self.memory_limit_hit = true;
+                Ok(false)
+            }
+            Err(e) => {
+                self.memory_limit_hit = true;
+                Err(e)
+            }
+        }
+    }
+
+    fn memory_grow_failed(&mut self, error: &MemoryError) -> Result<(), LimiterError> {
+        self.memory_limit_hit = true;
+        self.inner.memory_grow_failed(error)
+    }
+
+    fn table_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        maximum: Option<usize>,
+    ) -> Result<bool, LimiterError> {
+        self.inner.table_growing(current, desired, maximum)
+    }
+
+    fn table_grow_failed(&mut self, error: &TableError) -> Result<(), LimiterError> {
+        self.inner.table_grow_failed(error)
+    }
+
+    fn instances(&self) -> usize {
+        self.inner.instances()
+    }
+
+    fn tables(&self) -> usize {
+        self.inner.tables()
+    }
+
+    fn memories(&self) -> usize {
+        self.inner.memories()
+    }
+}
+
 /// Per-plugin store data owned by each `wasmi::Store`.
 struct PluginStoreData {
     plugin_id: String,
@@ -142,7 +217,7 @@ struct PluginStoreData {
     settings_decl: Vec<Variant>,
     known_views: Vec<String>,
     shared: Rc<EngineShared>,
-    limits: StoreLimits,
+    limits: TrackedLimits,
     response_buf: Vec<u8>,
     pending_suspend: Option<(String, Variant)>,
     no_writes: bool,
@@ -286,6 +361,7 @@ impl WasmEngine {
     /// Stops the runtime and drops all loaded plugins.
     pub fn stop(&self) {
         if let Some(rt) = self.runtime.borrow_mut().take() {
+            rt.shared.data_cache.borrow_mut().clear();
             let app = rt.shared.app.borrow();
             let had = app.has_state();
             self.app_revision_base
@@ -329,172 +405,30 @@ impl WasmEngine {
         }
         rt.drop_plugin(&plugin.id);
 
-        let store_limits = StoreLimitsBuilder::new()
-            .memory_size(rt.limits.memory_bytes)
-            .table_elements(rt.limits.table_elements)
-            .instances(16)
-            .memories(4)
-            .tables(16)
-            .build();
-
         let name = if plugin.name.is_empty() {
             plugin.id.clone()
         } else {
             plugin.name.clone()
         };
 
-        let store_data = PluginStoreData {
-            plugin_id: plugin.id.clone(),
-            permissions: plugin.permissions.clone(),
-            data: plugin.data.clone(),
-            settings_decl: Vec::new(),
-            known_views: Vec::new(),
-            shared: rt.shared.clone(),
-            limits: store_limits,
-            response_buf: Vec::new(),
-            pending_suspend: None,
-            no_writes: false,
-            loading: true,
-        };
-
-        let mut store = Store::new(&rt.wasmi_engine, store_data);
-        store.limiter(|data| &mut data.limits);
-        if let Err(e) = store.set_fuel(rt.limits.fuel) {
-            return failed(Status::Error, format!("fuel setup failed: {e}"));
-        }
-
-        let mut linker = <Linker<PluginStoreData>>::new(&rt.wasmi_engine);
-        if let Err(e) = define_host_imports(&mut linker) {
-            return failed(Status::Error, format!("host linker error: {e}"));
-        }
-
-        rt.running = true;
-        let instance: Instance = match linker.instantiate_and_start(&mut store, &module) {
-            Ok(inst) => inst,
-            Err(e) => {
-                rt.running = false;
-                return map_wasmi_error(&name, &e);
-            }
-        };
-
-        let Some(memory) = instance.get_memory(&store, EXPORT_MEMORY) else {
-            rt.running = false;
-            return failed(
-                Status::Error,
-                format!("{name}: WASM plugin must export `{EXPORT_MEMORY}`"),
-            );
-        };
-        let alloc = match instance.get_typed_func::<i32, i32>(&store, EXPORT_ALLOC) {
-            Ok(f) => f,
-            Err(e) => {
-                rt.running = false;
-                return failed(
-                    Status::Error,
-                    format!("{name}: missing `{EXPORT_ALLOC}` export: {e}"),
-                );
-            }
-        };
-        let dealloc = instance
-            .get_typed_func::<(i32, i32), ()>(&store, EXPORT_DEALLOC)
-            .ok();
-        let manifest_fn = match instance.get_typed_func::<(), i64>(&store, EXPORT_MANIFEST) {
-            Ok(f) => f,
-            Err(e) => {
-                rt.running = false;
-                return failed(
-                    Status::Error,
-                    format!("{name}: missing `{EXPORT_MANIFEST}` export: {e}"),
-                );
-            }
-        };
-        let call_fn = match instance.get_typed_func::<(i32, i32), i64>(&store, EXPORT_CALL) {
-            Ok(f) => f,
-            Err(e) => {
-                rt.running = false;
-                return failed(
-                    Status::Error,
-                    format!("{name}: missing `{EXPORT_CALL}` export: {e}"),
-                );
-            }
-        };
-
-        if let Ok(abi_fn) = instance.get_typed_func::<(), i32>(&store, EXPORT_ABI_VERSION) {
-            match abi_fn.call(&mut store, ()) {
-                Ok(ver) if ver == ABI_VERSION => {}
-                Ok(ver) => {
-                    rt.running = false;
-                    return failed(
-                        Status::Error,
-                        format!(
-                            "{name}: unsupported WASM plugin ABI version {ver} (expected {ABI_VERSION})"
-                        ),
-                    );
-                }
-                Err(e) => {
-                    rt.running = false;
-                    return map_wasmi_error(&name, &e);
+        match rt.instantiate_plugin(
+            &plugin.id,
+            name,
+            plugin.permissions.clone(),
+            plugin.data.clone(),
+            module,
+            true,
+        ) {
+            Ok(loaded) => {
+                rt.plugins.insert(plugin.id.clone(), loaded);
+                CallResult {
+                    status: Status::Ok,
+                    value: Variant::Null,
+                    error: String::new(),
+                    call: 0,
                 }
             }
-        }
-
-        // Read manifest (allow read-only host calls such as uiLang/lang while loading).
-        let packed = match manifest_fn.call(&mut store, ()) {
-            Ok(p) => p,
-            Err(e) => {
-                rt.running = false;
-                rt.drop_plugin(&plugin.id);
-                return map_wasmi_error(&name, &e);
-            }
-        };
-        store.data_mut().loading = false;
-        rt.running = false;
-
-        let manifest_bytes = match read_guest_packed(&mut store, memory, dealloc, packed) {
-            Ok(b) => b,
-            Err(e) => {
-                rt.drop_plugin(&plugin.id);
-                return failed(Status::Error, format!("{name}: {e}"));
-            }
-        };
-        let manifest: PluginManifest = match serde_json::from_slice(&manifest_bytes) {
-            Ok(m) => m,
-            Err(e) => {
-                rt.drop_plugin(&plugin.id);
-                return failed(Status::Error, format!("{name}: invalid manifest JSON: {e}"));
-            }
-        };
-
-        let mut settings_decl = Vec::new();
-        for s in &manifest.settings {
-            if let Ok(v) = json_to_variant(s) {
-                settings_decl.push(v);
-            }
-        }
-        store.data_mut().settings_decl = settings_decl;
-        store.data_mut().known_views = manifest.views.iter().map(|v| v.name.clone()).collect();
-
-        rt.plugins.insert(
-            plugin.id.clone(),
-            LoadedPlugin {
-                name,
-                permissions: plugin.permissions.clone(),
-                data: plugin.data.clone(),
-                module,
-                manifest,
-                store,
-                memory,
-                alloc,
-                dealloc,
-                call_fn,
-                poisoned: false,
-            },
-        );
-
-        CallResult {
-            status: Status::Ok,
-            value: Variant::Null,
-            error: String::new(),
-            call: 0,
+            Err(err_result) => err_result,
         }
     }
 
@@ -922,6 +856,7 @@ impl WasmEngine {
         let len = answer_json.len() as u32;
         plugin.store.data_mut().response_buf = answer_json;
         plugin.store.data_mut().pending_suspend = None;
+        plugin.store.data_mut().limits.memory_limit_hit = false;
         if let Err(e) = plugin.store.set_fuel(rt.limits.fuel) {
             return CallResult {
                 call,
@@ -979,9 +914,9 @@ impl WasmEngine {
             return failed(Status::Error, BUSY);
         }
         if rt.plugins.get(plugin_id).is_some_and(|p| p.poisoned)
-            && let Err(e) = rt.reinstantiate(plugin_id)
+            && let Err(err_result) = rt.reinstantiate(plugin_id)
         {
-            return failed(Status::Error, e);
+            return err_result;
         }
         let Some(plugin) = rt.plugins.get_mut(plugin_id) else {
             return failed(Status::NotFound, format!("no plugin {plugin_id}"));
@@ -1027,17 +962,24 @@ impl WasmEngine {
         plugin.store.data_mut().no_writes = no_writes;
         plugin.store.data_mut().pending_suspend = None;
         plugin.store.data_mut().response_buf.clear();
+        plugin.store.data_mut().limits.memory_limit_hit = false;
 
         rt.running = true;
-        let ptr =
-            match write_guest_bytes(&mut plugin.store, plugin.memory, plugin.alloc, &req_bytes) {
-                Ok(p) => p,
-                Err(e) => {
-                    plugin.store.data_mut().no_writes = false;
-                    rt.running = false;
-                    return failed(Status::Error, format!("{}: {e}", plugin.name));
-                }
-            };
+        let ptr = match write_guest_bytes(
+            &plugin.name,
+            &mut plugin.store,
+            plugin.memory,
+            plugin.alloc,
+            &req_bytes,
+        ) {
+            Ok(p) => p,
+            Err(err_result) => {
+                plugin.poisoned = true;
+                plugin.store.data_mut().no_writes = false;
+                rt.running = false;
+                return err_result;
+            }
+        };
 
         let req_len = req_bytes.len() as i32;
         let call_res = plugin
@@ -1060,90 +1002,230 @@ impl WasmEngine {
     }
 }
 
+impl Drop for WasmEngine {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 impl ActiveRuntime {
     fn drop_plugin(&mut self, id: &str) {
         self.waiting.retain(|_, w| w.plugin_id != id);
         self.plugins.remove(id);
+        let prefix = format!("{id}/");
+        self.shared
+            .data_cache
+            .borrow_mut()
+            .retain(|k, _| !k.starts_with(&prefix));
         let changed = self.shared.app.borrow_mut().drop_plugin(id);
         if changed {
             self.shared.host.borrow_mut().app_changed(id);
         }
     }
 
-    /// Reinstantiates a poisoned plugin store from its already-compiled [`wasmi::Module`] so a
-    /// previous trap or `OutOfFuel` never leaves guest `RefCell` state permanently wedged.
-    fn reinstantiate(&mut self, id: &str) -> Result<(), String> {
+    fn instantiate_plugin(
+        &mut self,
+        id: &str,
+        name: String,
+        permissions: Vec<String>,
+        data: BTreeMap<String, DataValue>,
+        module: Module,
+        drop_on_error: bool,
+    ) -> Result<LoadedPlugin, CallResult> {
+        let store_data = PluginStoreData {
+            plugin_id: id.to_string(),
+            permissions: permissions.clone(),
+            data: data.clone(),
+            settings_decl: Vec::new(),
+            known_views: Vec::new(),
+            shared: self.shared.clone(),
+            limits: TrackedLimits::new(self.limits),
+            response_buf: Vec::new(),
+            pending_suspend: None,
+            no_writes: false,
+            loading: true,
+        };
+
+        let mut store = Store::new(&self.wasmi_engine, store_data);
+        store.limiter(|d| &mut d.limits);
+        if let Err(e) = store.set_fuel(self.limits.fuel) {
+            return Err(failed(Status::Error, format!("fuel setup failed: {e}")));
+        }
+
+        let mut linker = <Linker<PluginStoreData>>::new(&self.wasmi_engine);
+        if let Err(e) = define_host_imports(&mut linker) {
+            return Err(failed(Status::Error, format!("host linker error: {e}")));
+        }
+
+        self.running = true;
+        let instance: Instance = match linker.instantiate_and_start(&mut store, &module) {
+            Ok(inst) => inst,
+            Err(e) => {
+                self.running = false;
+                let mem_hit = store.data().limits.memory_limit_hit;
+                if drop_on_error {
+                    self.drop_plugin(id);
+                }
+                return Err(map_wasmi_error(&name, &e, mem_hit));
+            }
+        };
+
+        let Some(memory) = instance.get_memory(&store, EXPORT_MEMORY) else {
+            self.running = false;
+            return Err(failed(
+                Status::Error,
+                format!("{name}: WASM plugin must export `{EXPORT_MEMORY}`"),
+            ));
+        };
+        let alloc = match instance.get_typed_func::<i32, i32>(&store, EXPORT_ALLOC) {
+            Ok(f) => f,
+            Err(e) => {
+                self.running = false;
+                return Err(failed(
+                    Status::Error,
+                    format!("{name}: missing `{EXPORT_ALLOC}` export: {e}"),
+                ));
+            }
+        };
+        let dealloc = instance
+            .get_typed_func::<(i32, i32), ()>(&store, EXPORT_DEALLOC)
+            .ok();
+        let manifest_fn = match instance.get_typed_func::<(), i64>(&store, EXPORT_MANIFEST) {
+            Ok(f) => f,
+            Err(e) => {
+                self.running = false;
+                return Err(failed(
+                    Status::Error,
+                    format!("{name}: missing `{EXPORT_MANIFEST}` export: {e}"),
+                ));
+            }
+        };
+        let call_fn = match instance.get_typed_func::<(i32, i32), i64>(&store, EXPORT_CALL) {
+            Ok(f) => f,
+            Err(e) => {
+                self.running = false;
+                return Err(failed(
+                    Status::Error,
+                    format!("{name}: missing `{EXPORT_CALL}` export: {e}"),
+                ));
+            }
+        };
+
+        if let Ok(abi_fn) = instance.get_typed_func::<(), i32>(&store, EXPORT_ABI_VERSION) {
+            match abi_fn.call(&mut store, ()) {
+                Ok(ver) if ver == ABI_VERSION => {}
+                Ok(ver) => {
+                    self.running = false;
+                    return Err(failed(
+                        Status::Error,
+                        format!(
+                            "{name}: unsupported WASM plugin ABI version {ver} (expected {ABI_VERSION})"
+                        ),
+                    ));
+                }
+                Err(e) => {
+                    self.running = false;
+                    let mem_hit = store.data().limits.memory_limit_hit;
+                    return Err(map_wasmi_error(&name, &e, mem_hit));
+                }
+            }
+        }
+
+        // Read manifest (allow read-only host calls and declarative app.* registrations while loading).
+        let packed = match manifest_fn.call(&mut store, ()) {
+            Ok(p) => p,
+            Err(e) => {
+                self.running = false;
+                let mem_hit = store.data().limits.memory_limit_hit;
+                if drop_on_error {
+                    self.drop_plugin(id);
+                }
+                return Err(map_wasmi_error(&name, &e, mem_hit));
+            }
+        };
+        store.data_mut().loading = false;
+        self.running = false;
+
+        let manifest_bytes = match read_guest_packed(&mut store, memory, dealloc, packed) {
+            Ok(b) => b,
+            Err(e) => {
+                if drop_on_error {
+                    self.drop_plugin(id);
+                }
+                return Err(failed(Status::Error, format!("{name}: {e}")));
+            }
+        };
+        let manifest: PluginManifest = match serde_json::from_slice(&manifest_bytes) {
+            Ok(m) => m,
+            Err(e) => {
+                if drop_on_error {
+                    self.drop_plugin(id);
+                }
+                return Err(failed(
+                    Status::Error,
+                    format!("{name}: invalid manifest JSON: {e}"),
+                ));
+            }
+        };
+
+        let mut settings_decl = Vec::new();
+        for s in &manifest.settings {
+            if let Ok(v) = json_to_variant(s) {
+                settings_decl.push(v);
+            }
+        }
+        let known_views: Vec<String> = manifest.views.iter().map(|v| v.name.clone()).collect();
+        // Prune any `replaceView` declared during `brulion_manifest()` that points to a view
+        // the manifest did not actually expose.
+        let pruned_replacements = {
+            let mut app = self.shared.app.borrow_mut();
+            let before = app.view_replacements.len();
+            app.view_replacements
+                .retain(|r| r.extension != id || known_views.iter().any(|v| v == &r.view));
+            if app.view_replacements.len() != before {
+                app.revision += 1;
+                true
+            } else {
+                false
+            }
+        };
+        if pruned_replacements {
+            self.shared.host.borrow_mut().app_changed(id);
+        }
+
+        store.data_mut().settings_decl = settings_decl;
+        store.data_mut().known_views = known_views;
+
+        Ok(LoadedPlugin {
+            name,
+            permissions,
+            data,
+            module,
+            manifest,
+            store,
+            memory,
+            alloc,
+            dealloc,
+            call_fn,
+            poisoned: false,
+        })
+    }
+
+    /// Reinstantiates a poisoned plugin store from its already-compiled [`wasmi::Module`] and
+    /// re-runs `brulion_manifest()` so a previous trap or `OutOfFuel` never leaves guest state
+    /// wedged or manifest invariants stale.
+    fn reinstantiate(&mut self, id: &str) -> Result<(), CallResult> {
         let Some(old) = self.plugins.get(id) else {
-            return Err(format!("no plugin {id}"));
+            return Err(failed(Status::NotFound, format!("no plugin {id}")));
         };
         let module = old.module.clone();
         let name = old.name.clone();
         let permissions = old.permissions.clone();
         let data = old.data.clone();
-        let settings_decl = old.store.data().settings_decl.clone();
-        let known_views = old.store.data().known_views.clone();
-        let manifest = old.manifest.clone();
 
-        let store_limits = StoreLimitsBuilder::new()
-            .memory_size(self.limits.memory_bytes)
-            .table_elements(self.limits.table_elements)
-            .instances(16)
-            .memories(4)
-            .tables(16)
-            .build();
-        let store_data = PluginStoreData {
-            plugin_id: id.to_string(),
-            permissions: permissions.clone(),
-            data: data.clone(),
-            settings_decl,
-            known_views,
-            shared: self.shared.clone(),
-            limits: store_limits,
-            response_buf: Vec::new(),
-            pending_suspend: None,
-            no_writes: false,
-            loading: false,
-        };
-        let mut store = Store::new(&self.wasmi_engine, store_data);
-        store.limiter(|d| &mut d.limits);
-        store
-            .set_fuel(self.limits.fuel)
-            .map_err(|e| format!("fuel setup failed: {e}"))?;
-        let mut linker = <Linker<PluginStoreData>>::new(&self.wasmi_engine);
-        define_host_imports(&mut linker).map_err(|e| format!("host linker error: {e}"))?;
-        let instance = linker
-            .instantiate_and_start(&mut store, &module)
-            .map_err(|e| format!("{name}: reinstantiate failed: {e}"))?;
-        let memory = instance
-            .get_memory(&store, EXPORT_MEMORY)
-            .ok_or_else(|| format!("{name}: missing `{EXPORT_MEMORY}`"))?;
-        let alloc = instance
-            .get_typed_func::<i32, i32>(&store, EXPORT_ALLOC)
-            .map_err(|e| format!("{name}: missing `{EXPORT_ALLOC}`: {e}"))?;
-        let dealloc = instance
-            .get_typed_func::<(i32, i32), ()>(&store, EXPORT_DEALLOC)
-            .ok();
-        let call_fn = instance
-            .get_typed_func::<(i32, i32), i64>(&store, EXPORT_CALL)
-            .map_err(|e| format!("{name}: missing `{EXPORT_CALL}`: {e}"))?;
-
+        let loaded = self.instantiate_plugin(id, name, permissions, data, module, false)?;
         self.waiting.retain(|_, w| w.plugin_id != id);
-        self.plugins.insert(
-            id.to_string(),
-            LoadedPlugin {
-                name,
-                permissions,
-                data,
-                module,
-                manifest,
-                store,
-                memory,
-                alloc,
-                dealloc,
-                call_fn,
-                poisoned: false,
-            },
-        );
+        self.plugins.insert(id.to_string(), loaded);
         Ok(())
     }
 
@@ -1294,7 +1376,8 @@ impl ActiveRuntime {
             }
             Err(e) => {
                 plugin.poisoned = true;
-                let mut r = map_wasmi_error(&plugin_name, &e);
+                let mem_hit = plugin.store.data().limits.memory_limit_hit;
+                let mut r = map_wasmi_error(&plugin_name, &e, mem_hit);
                 r.call = existing_call_id;
                 r
             }
@@ -1302,7 +1385,7 @@ impl ActiveRuntime {
     }
 }
 
-fn map_wasmi_error(plugin_name: &str, err: &WasmiError) -> CallResult {
+fn map_wasmi_error(plugin_name: &str, err: &WasmiError, memory_limit_hit: bool) -> CallResult {
     if let Some(code) = err.as_trap_code() {
         return match code {
             wasmi::TrapCode::OutOfFuel => failed(Status::Timeout, TIMEOUT),
@@ -1314,13 +1397,17 @@ fn map_wasmi_error(plugin_name: &str, err: &WasmiError) -> CallResult {
                 Status::Error,
                 format!("{plugin_name}: memory out of bounds"),
             ),
+            wasmi::TrapCode::UnreachableCodeReached if memory_limit_hit => {
+                failed(Status::OutOfMemory, NO_MEMORY)
+            }
             other => failed(Status::Error, format!("{plugin_name}: trap: {other:?}")),
         };
     }
     let msg = err.to_string();
     let lower = msg.to_ascii_lowercase();
-    if lower.contains("memory")
-        && (lower.contains("limit") || lower.contains("grow") || lower.contains("alloc"))
+    if memory_limit_hit
+        || (lower.contains("memory")
+            && (lower.contains("limit") || lower.contains("grow") || lower.contains("alloc")))
     {
         return failed(Status::OutOfMemory, NO_MEMORY);
     }
@@ -1331,24 +1418,32 @@ fn map_wasmi_error(plugin_name: &str, err: &WasmiError) -> CallResult {
 }
 
 fn write_guest_bytes(
+    plugin_name: &str,
     store: &mut Store<PluginStoreData>,
     memory: Memory,
     alloc: TypedFunc<i32, i32>,
     bytes: &[u8],
-) -> Result<i32, String> {
+) -> Result<i32, CallResult> {
     if bytes.is_empty() {
         return Ok(0);
     }
-    let len = i32::try_from(bytes.len()).map_err(|_| "payload too large".to_string())?;
-    let ptr = alloc
-        .call(&mut *store, len)
-        .map_err(|e| format!("guest alloc failed: {e}"))?;
+    let len = i32::try_from(bytes.len())
+        .map_err(|_| failed(Status::Error, format!("{plugin_name}: payload too large")))?;
+    let ptr = alloc.call(&mut *store, len).map_err(|e| {
+        let mem_hit = store.data().limits.memory_limit_hit;
+        map_wasmi_error(plugin_name, &e, mem_hit)
+    })?;
     if ptr <= 0 {
-        return Err("guest alloc returned null".into());
+        return Err(failed(Status::OutOfMemory, NO_MEMORY));
     }
     memory
         .write(&mut *store, ptr as usize, bytes)
-        .map_err(|e| format!("memory write failed: {e}"))?;
+        .map_err(|e| {
+            failed(
+                Status::Error,
+                format!("{plugin_name}: memory write failed: {e}"),
+            )
+        })?;
     Ok(ptr)
 }
 
@@ -1508,4 +1603,349 @@ fn store_err(data: &mut PluginStoreData, msg: &str) -> i64 {
     let len = bytes.len() as u32;
     data.response_buf = bytes;
     pack_u32_pair(HOST_STATUS_ERR, len)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use brulion_extensions::host::{BlockQuery, HostError};
+
+    struct DummyHost;
+    impl Host for DummyHost {
+        fn pages(&mut self, _tag: &str) -> Vec<String> {
+            Vec::new()
+        }
+        fn read(&mut self, _page: &str) -> Option<String> {
+            None
+        }
+        fn page(&mut self, _page: &str) -> VariantMap {
+            VariantMap::new()
+        }
+        fn blocks(&mut self, _query: &BlockQuery) -> Vec<Variant> {
+            Vec::new()
+        }
+        fn search(&mut self, _query: &str, _limit: usize) -> Vec<Variant> {
+            Vec::new()
+        }
+        fn query(&mut self, _source: &str, _limit: usize) -> Result<VariantMap, HostError> {
+            Err("unused".into())
+        }
+        fn write(&mut self, _ext: &str, _page: &str, _content: &str) -> Result<(), HostError> {
+            Ok(())
+        }
+        fn append_to_journal(
+            &mut self,
+            _ext: &str,
+            _date: &str,
+            _markdown: &str,
+        ) -> Result<(), HostError> {
+            Ok(())
+        }
+        fn replace_block(
+            &mut self,
+            _ext: &str,
+            _reference: &str,
+            _text: &str,
+            _task: Option<&str>,
+        ) -> Result<String, HostError> {
+            Ok(String::new())
+        }
+        fn today(&mut self) -> String {
+            "2026-11-13".into()
+        }
+        fn language(&mut self) -> String {
+            "en".into()
+        }
+        fn ui_language(&mut self) -> String {
+            "en".into()
+        }
+        fn timer(&mut self, _ext: &str, _seconds: i64, _label: &str) {}
+        fn log(&mut self, _ext: &str, _message: &str) {}
+    }
+
+    fn leb_u32(mut v: u32, out: &mut Vec<u8>) {
+        loop {
+            let mut b = (v & 0x7f) as u8;
+            v >>= 7;
+            if v != 0 {
+                b |= 0x80;
+            }
+            out.push(b);
+            if v == 0 {
+                break;
+            }
+        }
+    }
+
+    fn leb_i64(mut v: i64, out: &mut Vec<u8>) {
+        loop {
+            let b = (v & 0x7f) as u8;
+            v >>= 7;
+            let done = (v == 0 && (b & 0x40) == 0) || (v == -1 && (b & 0x40) != 0);
+            if done {
+                out.push(b);
+                break;
+            }
+            out.push(b | 0x80);
+        }
+    }
+
+    fn push_section(wasm: &mut Vec<u8>, id: u8, body: &[u8]) {
+        wasm.push(id);
+        leb_u32(body.len() as u32, wasm);
+        wasm.extend_from_slice(body);
+    }
+
+    fn push_name(out: &mut Vec<u8>, s: &str) {
+        leb_u32(s.len() as u32, out);
+        out.extend_from_slice(s.as_bytes());
+    }
+
+    fn push_func_body(code: &mut Vec<u8>, expr: &[u8]) {
+        // 0 locals + expr
+        let mut body = Vec::with_capacity(1 + expr.len());
+        body.push(0x00);
+        body.extend_from_slice(expr);
+        leb_u32(body.len() as u32, code);
+        code.extend_from_slice(&body);
+    }
+
+    fn i64_const_expr(val: i64) -> Vec<u8> {
+        let mut out = vec![0x42];
+        leb_i64(val, &mut out);
+        out
+    }
+
+    /// Builds a minimal valid WASM module with 1 page linear memory, 1 mutable i32 global (0),
+    /// active data segments at offset 1024 (`manifest_json`) and 2048 (`resp_json`), and custom
+    /// function bodies for `brulion_alloc`, `brulion_manifest`, and `brulion_call`.
+    fn build_test_wasm(
+        manifest_json: &[u8],
+        resp_json: &[u8],
+        alloc_expr: &[u8],
+        manifest_expr: &[u8],
+        call_expr: &[u8],
+    ) -> Vec<u8> {
+        let mut wasm = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+
+        // Section 1: Type (3 function types)
+        let types: &[u8] = &[
+            0x03, // count
+            0x60, 0x01, 0x7f, 0x01, 0x7f, // (i32) -> i32
+            0x60, 0x00, 0x01, 0x7e, // () -> i64
+            0x60, 0x02, 0x7f, 0x7f, 0x01, 0x7e, // (i32, i32) -> i64
+        ];
+        push_section(&mut wasm, 1, types);
+
+        // Section 3: Function (types 0, 1, 2)
+        push_section(&mut wasm, 3, &[0x03, 0x00, 0x01, 0x02]);
+
+        // Section 5: Memory (min 1 page)
+        push_section(&mut wasm, 5, &[0x01, 0x00, 0x01]);
+
+        // Section 6: Global (1 mutable i32 initialized to 0)
+        push_section(&mut wasm, 6, &[0x01, 0x7f, 0x01, 0x41, 0x00, 0x0b]);
+
+        // Section 7: Export
+        let mut exports = vec![0x04];
+        push_name(&mut exports, EXPORT_MEMORY);
+        exports.extend_from_slice(&[0x02, 0x00]);
+        push_name(&mut exports, EXPORT_ALLOC);
+        exports.extend_from_slice(&[0x00, 0x00]);
+        push_name(&mut exports, EXPORT_MANIFEST);
+        exports.extend_from_slice(&[0x00, 0x01]);
+        push_name(&mut exports, EXPORT_CALL);
+        exports.extend_from_slice(&[0x00, 0x02]);
+        push_section(&mut wasm, 7, &exports);
+
+        // Section 10: Code
+        let mut code = vec![0x03];
+        push_func_body(&mut code, alloc_expr);
+        push_func_body(&mut code, manifest_expr);
+        push_func_body(&mut code, call_expr);
+        push_section(&mut wasm, 10, &code);
+
+        // Section 11: Data (manifest at 1024, resp at 2048)
+        let mut data = vec![0x02];
+        // seg 0: mem 0, i32.const 1024, end
+        data.push(0x00);
+        data.push(0x41);
+        leb_i64(1024, &mut data);
+        data.push(0x0b);
+        leb_u32(manifest_json.len() as u32, &mut data);
+        data.extend_from_slice(manifest_json);
+        // seg 1: mem 0, i32.const 2048, end
+        data.push(0x00);
+        data.push(0x41);
+        leb_i64(2048, &mut data);
+        data.push(0x0b);
+        leb_u32(resp_json.len() as u32, &mut data);
+        data.extend_from_slice(resp_json);
+        push_section(&mut wasm, 11, &data);
+
+        wasm
+    }
+
+    fn start_test_engine(limits: WasmLimits) -> WasmEngine {
+        let engine = WasmEngine::new();
+        let host: Rc<RefCell<dyn Host>> = Rc::new(RefCell::new(DummyHost));
+        engine.start(host, limits).unwrap();
+        engine
+    }
+
+    #[test]
+    fn hostile_brulion_alloc_timeout_oom_and_trap_classify_and_poison() {
+        let manifest = br#"{"commands":[{"name":"go"}]}"#;
+        let ok_resp = br#"{"ok":true,"value":"hi"}"#;
+        let mut manifest_expr = i64_const_expr(pack_u32_pair(1024, manifest.len() as u32));
+        manifest_expr.push(0x0b);
+        let mut call_expr = i64_const_expr(pack_u32_pair(2048, ok_resp.len() as u32));
+        call_expr.push(0x0b);
+
+        // 1. Infinite loop inside brulion_alloc -> Status::Timeout + poisoned
+        let loop_alloc = [0x03, 0x40, 0x0c, 0x00, 0x0b, 0x41, 0x00, 0x0b];
+        let wasm_loop = build_test_wasm(manifest, ok_resp, &loop_alloc, &manifest_expr, &call_expr);
+        let engine = start_test_engine(WasmLimits {
+            fuel: 100_000,
+            memory_bytes: 2 << 20,
+            table_elements: 1000,
+        });
+        assert!(engine.load(&WasmPlugin::new("loop-alloc", wasm_loop)).ok());
+        let res = engine.run_command("loop-alloc", "go", &VariantMap::new());
+        assert_eq!(res.status, Status::Timeout, "{res:?}");
+        assert!(
+            engine.runtime.borrow().as_ref().unwrap().plugins["loop-alloc"].poisoned,
+            "plugin must be poisoned after OutOfFuel in brulion_alloc"
+        );
+
+        // 2. OOM inside brulion_alloc returning null (0) -> Status::OutOfMemory + poisoned
+        let mut oom_null_alloc = vec![0x41];
+        leb_i64(10_000, &mut oom_null_alloc); // grow by 10,000 pages (> 2 MiB limit)
+        oom_null_alloc.extend_from_slice(&[0x40, 0x00, 0x1a, 0x41, 0x00, 0x0b]);
+        let wasm_oom_null = build_test_wasm(
+            manifest,
+            ok_resp,
+            &oom_null_alloc,
+            &manifest_expr,
+            &call_expr,
+        );
+        assert!(
+            engine
+                .load(&WasmPlugin::new("oom-null", wasm_oom_null))
+                .ok()
+        );
+        let res = engine.run_command("oom-null", "go", &VariantMap::new());
+        assert_eq!(res.status, Status::OutOfMemory, "{res:?}");
+        assert!(
+            engine.runtime.borrow().as_ref().unwrap().plugins["oom-null"].poisoned,
+            "plugin must be poisoned after null return in brulion_alloc"
+        );
+
+        // 3. OOM inside brulion_alloc aborting with unreachable -> Status::OutOfMemory + poisoned
+        let mut oom_abort_alloc = vec![0x41];
+        leb_i64(10_000, &mut oom_abort_alloc);
+        oom_abort_alloc.extend_from_slice(&[0x40, 0x00, 0x1a, 0x00, 0x0b]);
+        let wasm_oom_abort = build_test_wasm(
+            manifest,
+            ok_resp,
+            &oom_abort_alloc,
+            &manifest_expr,
+            &call_expr,
+        );
+        assert!(
+            engine
+                .load(&WasmPlugin::new("oom-abort", wasm_oom_abort))
+                .ok()
+        );
+        let res = engine.run_command("oom-abort", "go", &VariantMap::new());
+        assert_eq!(res.status, Status::OutOfMemory, "{res:?}");
+        assert!(
+            engine.runtime.borrow().as_ref().unwrap().plugins["oom-abort"].poisoned,
+            "plugin must be poisoned after OOM abort in brulion_alloc"
+        );
+
+        // 4. Plain trap inside brulion_alloc -> Status::Error + poisoned
+        let trap_alloc = [0x00, 0x0b]; // unreachable
+        let wasm_trap = build_test_wasm(manifest, ok_resp, &trap_alloc, &manifest_expr, &call_expr);
+        assert!(engine.load(&WasmPlugin::new("trap-alloc", wasm_trap)).ok());
+        let res = engine.run_command("trap-alloc", "go", &VariantMap::new());
+        assert_eq!(res.status, Status::Error, "{res:?}");
+        assert!(
+            engine.runtime.borrow().as_ref().unwrap().plugins["trap-alloc"].poisoned,
+            "plugin must be poisoned after trap in brulion_alloc"
+        );
+    }
+
+    #[test]
+    fn reinstantiate_reruns_manifest_and_unload_clears_data_cache() {
+        let manifest = br#"{"commands":[{"name":"check"}]}"#;
+        let ok_resp = br#"{"ok":true,"value":"ok"}"#;
+
+        // alloc returns static buffer at 4096
+        let mut alloc_expr = vec![0x41];
+        leb_i64(4096, &mut alloc_expr);
+        alloc_expr.push(0x0b);
+
+        // manifest sets global 0 = 1 and returns manifest slice
+        let mut manifest_expr = vec![0x41, 0x01, 0x24, 0x00]; // i32.const 1; global.set 0
+        manifest_expr.extend(i64_const_expr(pack_u32_pair(1024, manifest.len() as u32)));
+        manifest_expr.push(0x0b);
+
+        // call traps if global 0 == 0 (proving brulion_manifest ran after reinstantiate!)
+        let mut call_expr = vec![
+            0x23, 0x00, // global.get 0
+            0x45, // i32.eqz
+            0x04, 0x40, // if (void)
+            0x00, // unreachable
+            0x0b, // end
+        ];
+        call_expr.extend(i64_const_expr(pack_u32_pair(2048, ok_resp.len() as u32)));
+        call_expr.push(0x0b);
+
+        let wasm = build_test_wasm(manifest, ok_resp, &alloc_expr, &manifest_expr, &call_expr);
+        let engine = start_test_engine(WasmLimits::default());
+        assert!(engine.load(&WasmPlugin::new("reinit", wasm)).ok());
+
+        // Poison the plugin so the next call triggers `reinstantiate`.
+        engine
+            .runtime
+            .borrow_mut()
+            .as_mut()
+            .unwrap()
+            .plugins
+            .get_mut("reinit")
+            .unwrap()
+            .poisoned = true;
+
+        // If `reinstantiate` did NOT re-run `brulion_manifest()`, global 0 would remain 0 and
+        // `brulion_call` would trap with `unreachable`!
+        let r = engine.run_command("reinit", "check", &VariantMap::new());
+        assert!(
+            r.ok() && r.value.to_qstring() == "ok",
+            "reinstantiate must re-run brulion_manifest: {r:?}"
+        );
+
+        // Populate data_cache entries for "reinit" and "other", then unload "reinit".
+        {
+            let guard = engine.runtime.borrow();
+            let rt = guard.as_ref().unwrap();
+            let mut cache = rt.shared.data_cache.borrow_mut();
+            cache.insert("reinit/catalog".into(), vtext("v1"));
+            cache.insert("other/catalog".into(), vtext("keep"));
+        }
+        engine.unload("reinit");
+        {
+            let guard = engine.runtime.borrow();
+            let rt = guard.as_ref().unwrap();
+            let cache = rt.shared.data_cache.borrow();
+            assert!(
+                !cache.contains_key("reinit/catalog"),
+                "unload must clear plugin entries from data_cache"
+            );
+            assert!(
+                cache.contains_key("other/catalog"),
+                "unload must not clear unrelated plugins' data_cache entries"
+            );
+        }
+    }
 }

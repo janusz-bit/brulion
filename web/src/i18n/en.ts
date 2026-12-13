@@ -1281,7 +1281,7 @@ export const en: TranslationDict = {
     'Local ACP coding agents, token usage scanning, ephemeral secret drops, and Tailscale pairing run in the native Desktop / Android Tauri app.',
   acpLocalAgentsTitle: 'Local Coding Agents (ACP)',
   acpLocalAgentsSubtitle:
-    'Launch Claude Code, Codex, Gemini CLI, or OpenCode locally over the Agent Client Protocol.',
+    'Launch Antigravity, Claude Code, Codex, Gemini CLI, or OpenCode locally over the Agent Client Protocol.',
   acpRefreshDiscoveryBtn: 'Refresh discovery',
   acpAgentInstalledBadge: 'Installed',
   acpAgentMissingBadge: 'Missing',
@@ -2223,7 +2223,6 @@ export const en: TranslationDict = {
   gymCatalogMore: 'Show more',
   gymCatalogEmpty: 'No exercise matches.',
   // Milestone 4A: Sync, 3-way Merge, Git Wizards & Backups
-  none: '`b-badge--neutral`',
   settingsSyncIntervalLabel: 'Automatic sync',
   settingsSyncIntervalDesc: 'Syncs in the background while the app is open.',
   settingsSyncIntervalOff: 'Off',

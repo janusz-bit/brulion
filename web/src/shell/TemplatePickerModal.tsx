@@ -4,6 +4,80 @@ import { Button, EmptyState, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { useAppStore } from '@/store/appStore';
 
+function splitFrontmatter(markdown: string): { frontmatter: string | null; body: string } {
+  const normalized = markdown.replaceAll('\r\n', '\n');
+  const match = normalized.match(/^---\n([\s\S]*?)\n---(?:\n|$)/);
+  if (!match) {
+    return { frontmatter: null, body: normalized };
+  }
+  return {
+    frontmatter: match[1] ?? '',
+    body: normalized.slice(match[0].length),
+  };
+}
+
+function parseTopLevelYamlBlocks(yaml: string): Array<{ key: string | null; raw: string }> {
+  const blocks: Array<{ key: string | null; raw: string }> = [];
+  const lines = yaml.split('\n');
+  for (const line of lines) {
+    const isTopLevel = line.length > 0 && !/^\s/.test(line);
+    if (isTopLevel) {
+      const m = line.match(/^([^:#]+?)\s*:/);
+      blocks.push({
+        key: m ? m[1]!.trim().replace(/^['"]|['"]$/g, '').toLowerCase() : null,
+        raw: line,
+      });
+    } else if (blocks.length > 0) {
+      blocks[blocks.length - 1]!.raw += `\n${line}`;
+    } else if (line.trim()) {
+      blocks.push({ key: null, raw: line });
+    }
+  }
+  return blocks;
+}
+
+export function mergeTemplateIntoContent(existingContent: string, expandedTemplate: string): string {
+  const existingTrimmed = existingContent.trim();
+  if (!existingTrimmed) {
+    return expandedTemplate;
+  }
+  const existing = splitFrontmatter(existingContent);
+  const template = splitFrontmatter(expandedTemplate);
+
+  let mergedFrontmatter = existing.frontmatter;
+  if (template.frontmatter !== null) {
+    if (existing.frontmatter !== null) {
+      const existingBlocks = parseTopLevelYamlBlocks(existing.frontmatter);
+      const existingKeys = new Set(
+        existingBlocks.map((b) => b.key).filter((k): k is string => Boolean(k)),
+      );
+      const additions = parseTopLevelYamlBlocks(template.frontmatter).filter(
+        (b) => !b.key || !existingKeys.has(b.key),
+      );
+      mergedFrontmatter =
+        additions.length > 0
+          ? `${existing.frontmatter.trimEnd()}\n${additions.map((b) => b.raw).join('\n')}`
+          : existing.frontmatter;
+    } else {
+      mergedFrontmatter = template.frontmatter;
+    }
+  }
+
+  const existingBody = existing.body.trimEnd();
+  const templateBody = template.body.replace(/^\n+/, '');
+  const combinedBody =
+    existingBody && templateBody
+      ? `${existingBody}\n\n${templateBody}`
+      : existingBody || templateBody;
+
+  if (mergedFrontmatter !== null) {
+    const cleanFm = mergedFrontmatter.trim();
+    if (!cleanFm) return combinedBody;
+    return combinedBody ? `---\n${cleanFm}\n---\n\n${combinedBody}` : `---\n${cleanFm}\n---`;
+  }
+  return combinedBody;
+}
+
 export function TemplatePickerModal() {
   const { t } = useI18n();
   const client = useAppStore((s) => s.client);
@@ -66,9 +140,7 @@ export function TemplatePickerModal() {
         pageId: activePage.id,
         title: title.trim() || activePage.title,
       });
-      const nextContent = activePage.content
-        ? `${activePage.content.trimEnd()}\n\n${res.expanded}`
-        : res.expanded;
+      const nextContent = mergeTemplateIntoContent(activePage.content, res.expanded);
       await savePageContent(activePage.id, nextContent);
       setOpen(false);
     } catch (err) {

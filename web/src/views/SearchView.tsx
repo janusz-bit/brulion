@@ -39,21 +39,114 @@ function normalizeSearchMatch(input: string): string {
     .replace(/[\u0300-\u036f]/g, '');
 }
 
-function highlightText(snippet: string, terms: string[]): ReactNode {
-  const cleanTerms = terms.filter((t) => t.trim().length > 0);
-  if (cleanTerms.length === 0) return snippet;
-  const escaped = cleanTerms.map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  const regex = new RegExp(`(${escaped.join('|')})`, 'gi');
-  const segments = snippet.split(regex);
-  return segments.map((seg, i) =>
-    i % 2 === 1 ? (
-      <mark key={i} className="search-mark">
-        {seg}
-      </mark>
-    ) : (
-      seg
-    ),
-  );
+const OBSIDIAN_OPERATOR_RX =
+  /(^|\s)-?(?:tag|path|file|folder|status|has|line|block|section|task|task-todo|task-done|content|created|modified|due|prop|match-case|ignore-case):(?:"[^"]*"|\([^)]*\)|[^\s)]+)/gi;
+
+/**
+ * Extracts searchable plain text terms from a query after stripping Obsidian / Brulion
+ * operators (`tag:`, `path:`, `file:`, `-excluded`, `[prop:val]`, `/regex/`, boolean keywords).
+ */
+export function extractHighlightTerms(rawQuery: string): string[] {
+  const stripped = rawQuery
+    .replace(OBSIDIAN_OPERATOR_RX, ' ')
+    .replace(/\[[^\]]+\]/g, ' ')
+    .replace(/(^|\s)\/(?:\\.|[^/\s])+\/[gimsuy]*(?=\s|$)/g, ' ')
+    .replace(/(^|\s)-(?:"[^"]*"|\S+)/g, ' ');
+
+  const terms: string[] = [];
+  const tokenRx = /"([^"]+)"|(\S+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = tokenRx.exec(stripped)) !== null) {
+    const raw = (match[1] ?? match[2] ?? '').replace(/^[()]+|[()]+$/g, '').trim();
+    if (!raw || raw === '-' || raw === 'OR' || raw === 'AND' || raw === 'NOT') continue;
+    terms.push(raw);
+  }
+  return terms;
+}
+
+function foldCharForHighlight(ch: string): string {
+  return ch
+    .toLowerCase()
+    .replaceAll('ł', 'l')
+    .replaceAll('ß', 'ss')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+export function highlightText(snippet: string, terms: string[]): ReactNode {
+  const foldedTerms = terms
+    .map((term) => normalizeSearchMatch(term.trim()))
+    .filter((term) => term.length > 0);
+  if (foldedTerms.length === 0) return snippet;
+
+  // Build folded text while mapping every folded character back to its original UTF-16 span.
+  let folded = '';
+  const origStart: number[] = [];
+  const origEnd: number[] = [];
+  for (let i = 0; i < snippet.length; ) {
+    const cp = snippet.codePointAt(i)!;
+    const ch = String.fromCodePoint(cp);
+    const nextIdx = i + ch.length;
+    if (/\p{Mn}/u.test(ch)) {
+      if (origEnd.length > 0) {
+        origEnd[origEnd.length - 1] = nextIdx;
+      }
+      i = nextIdx;
+      continue;
+    }
+    const mapped = foldCharForHighlight(ch);
+    for (let k = 0; k < mapped.length; k += 1) {
+      folded += mapped[k]!;
+      origStart.push(i);
+      origEnd.push(nextIdx);
+    }
+    i = nextIdx;
+  }
+
+  const ranges: Array<[number, number]> = [];
+  for (const term of foldedTerms) {
+    let from = 0;
+    while (from <= folded.length - term.length) {
+      const idx = folded.indexOf(term, from);
+      if (idx === -1) break;
+      const start = origStart[idx]!;
+      const end = origEnd[idx + term.length - 1]!;
+      if (end > start) {
+        ranges.push([start, end]);
+      }
+      from = idx + Math.max(1, term.length);
+    }
+  }
+  if (ranges.length === 0) return snippet;
+
+  ranges.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  const merged: Array<[number, number]> = [];
+  for (const [s, e] of ranges) {
+    const prev = merged[merged.length - 1];
+    if (!prev || s > prev[1]) {
+      merged.push([s, e]);
+    } else if (e > prev[1]) {
+      prev[1] = e;
+    }
+  }
+
+  const nodes: ReactNode[] = [];
+  let cursor = 0;
+  merged.forEach(([s, e], idx) => {
+    if (s > cursor) {
+      nodes.push(snippet.slice(cursor, s));
+    }
+    nodes.push(
+      <mark key={`m-${idx}-${s}`} className="search-mark">
+        {snippet.slice(s, e)}
+      </mark>,
+    );
+    cursor = e;
+  });
+  if (cursor < snippet.length) {
+    nodes.push(snippet.slice(cursor));
+  }
+  return nodes;
 }
 
 function toPercent(value: number): number {
@@ -404,7 +497,9 @@ export function SearchView() {
     setLoadingExtraPages((prev) => ({ ...prev, [res.pageId]: true }));
     try {
       const page = await client.call('page.read', { pageId: res.pageId });
-      const terms = normalizeSearchMatch(query.trim()).split(/\s+/).filter(Boolean);
+      const terms = extractHighlightTerms(query)
+        .map((term) => normalizeSearchMatch(term))
+        .filter(Boolean);
       const matchingBlocks = page.blocks.filter((block) => {
         if (!block.text.trim()) return false;
         const hay = normalizeSearchMatch(
@@ -443,10 +538,7 @@ export function SearchView() {
   const matchesCount = showNativeHybrid
     ? hybridHits.length
     : results.reduce((sum, res) => sum + 1 + Math.max(0, res.extraMatches), 0);
-  const queryTerms = query
-    .trim()
-    .split(/\s+/)
-    .filter((term) => term.length > 0);
+  const queryTerms = useMemo(() => extractHighlightTerms(query), [query]);
 
   return (
     <div className="view-container" data-testid="search-view">

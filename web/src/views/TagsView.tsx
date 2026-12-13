@@ -154,6 +154,7 @@ export function TagsView() {
   const { t } = useI18n();
   const tags = useAppStore((s) => s.tags);
   const activeTag = useAppStore((s) => s.activeTag);
+  const setActiveTag = useAppStore((s) => s.setActiveTag);
   const tree = useAppStore((s) => s.tree);
   const openPage = useAppStore((s) => s.openPage);
   const renameTag = useAppStore((s) => s.renameTag);
@@ -195,10 +196,19 @@ export function TagsView() {
     }
   }, [allParentPaths]);
 
+  const selectTag = (tagPath: string) => {
+    setSelectedTag(tagPath);
+    setActiveTag(tagPath);
+  };
+
   useEffect(() => {
     if (activeTag) {
       setSelectedTag(activeTag);
-    } else if (!selectedTag && tags[0]) {
+    }
+  }, [activeTag]);
+
+  useEffect(() => {
+    if (!selectedTag && !activeTag && tags[0]) {
       setSelectedTag(tags[0].name);
     }
   }, [activeTag, selectedTag, tags]);
@@ -298,7 +308,7 @@ export function TagsView() {
       ) => Promise<TagsRenameResult | null>;
       const res = await renameTagWithNested(renameDialogTag, cleanRenameTarget, renameNested);
       if (res) {
-        setSelectedTag(cleanRenameTarget);
+        selectTag(cleanRenameTarget);
         pushToast({
           id: `tags-renamed-${Date.now()}`,
           message: t('tagsRenameDone', { notes: res.updatedPages }),
@@ -347,7 +357,7 @@ export function TagsView() {
             className="tg-node__row"
             tabIndex={selected ? 0 : -1}
             style={{ ['--tg-depth' as string]: node.depth }}
-            onClick={() => setSelectedTag(node.fullPath)}
+            onClick={() => selectTag(node.fullPath)}
             onKeyDown={(e) => {
               if (e.key === 'ArrowRight' && hasChildren && !expanded) {
                 e.preventDefault();
@@ -357,7 +367,7 @@ export function TagsView() {
                 toggleExpand(node.fullPath);
               } else if (e.key === 'Enter') {
                 e.preventDefault();
-                setSelectedTag(node.fullPath);
+                selectTag(node.fullPath);
               } else if (e.key === 'F2') {
                 e.preventDefault();
                 setInlineRenamePath(node.fullPath);

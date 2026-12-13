@@ -1127,18 +1127,22 @@ fn a_socket_lives_only_in_a_folder_of_this_user() {
         folder_problem(key, what, facts(true, own, 0o40700), own, true),
         ""
     );
-    // Also readable by the group: nobody else can add a file.
+    // Group- or world-readable/executable folders are rejected (only 0700 is private).
     assert_eq!(
         folder_problem(key, what, facts(true, own, 0o40750), own, true),
-        ""
+        "Others can access /run/user/1000: the remote control listens only in a folder only the user can access"
+    );
+    assert!(
+        folder_problem(key, what, facts(true, own, 0o40705), own, true)
+            .starts_with("Others can access")
     );
     assert_eq!(
         folder_problem(key, what, facts(true, own, 0o41777), own, true),
-        "Others can write to /run/user/1000: the remote control listens only in a folder only the user can change"
+        "Others can access /run/user/1000: the remote control listens only in a folder only the user can access"
     );
     assert!(
         folder_problem(key, what, facts(true, own, 0o40770), own, true)
-            .starts_with("Others can write to")
+            .starts_with("Others can access")
     );
     assert_eq!(
         folder_problem(key, what, facts(true, 0, 0o40700), own, true),

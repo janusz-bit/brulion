@@ -394,6 +394,7 @@ export interface AiSendArgs {
   messages: AiChatMessageInput[];
   activePageId?: string;
   mode?: string;
+  model?: string;
 }
 
 export interface AiSendResult {
@@ -4334,7 +4335,7 @@ export async function codeTerminalExec(
 // Wave 12B: ACP Coding Agents, Usage & Limits, Secret Drop & Tailscale Pairing
 // ---------------------------------------------------------------------------
 
-export const ACP_EVENT = 'acp.event';
+export const ACP_EVENT = 'brulion://acp-event';
 
 const ACP_DESKTOP_ONLY_MSG =
   'ACP coding agents, usage scanning, secret drop, and Tailscale pairing require the native Tauri app.';
@@ -4428,7 +4429,30 @@ export interface AcpMessageDto {
   timestampMs: number;
 }
 
-export type AcpEventKind = 'delta' | 'toolApproval' | 'status' | 'done' | 'error';
+export interface AcpToolCallDto {
+  id?: string;
+  title: string;
+  kind: string;
+  status: string;
+  output?: string;
+  diff?: AcpDiffDto;
+  paths?: string[];
+  background?: boolean;
+}
+
+export interface AcpPlanEntryDto {
+  content: string;
+  status: string;
+  priority?: string;
+}
+
+export interface AcpActivityDto {
+  status?: string;
+  tools: AcpToolCallDto[];
+  plan: AcpPlanEntryDto[];
+}
+
+export type AcpEventKind = 'delta' | 'toolApproval' | 'activity' | 'status' | 'done' | 'error';
 
 export interface AcpEventDto {
   sessionId: string;
@@ -4442,6 +4466,7 @@ export interface AcpEventDto {
   stopReason?: string;
   error?: string;
   approval?: AcpApprovalRequestDto;
+  activity?: AcpActivityDto;
   timestampMs: number;
 }
 
@@ -4456,6 +4481,7 @@ export interface AcpSessionPollDto {
   messages: AcpMessageDto[];
   pendingApprovals: AcpApprovalRequestDto[];
   events: AcpEventDto[];
+  activity?: AcpActivityDto;
   error?: string;
 }
 
@@ -4849,6 +4875,7 @@ export async function acpSessionPoll(sessionId: string): Promise<AcpSessionPollD
     messages: Array.isArray(res?.messages) ? res.messages : [],
     pendingApprovals: Array.isArray(res?.pendingApprovals) ? res.pendingApprovals : [],
     events: Array.isArray(res?.events) ? res.events : [],
+    ...(res?.activity ? { activity: res.activity } : {}),
     ...(typeof res?.error === 'string' && res.error.length > 0 ? { error: res.error } : {}),
   };
 }
@@ -7575,6 +7602,7 @@ export interface AiStreamSendArgs {
   messages: AiChatMessageInput[];
   activePageId?: string;
   mode?: string;
+  model?: string;
   enableTools?: boolean;
 }
 
@@ -7882,6 +7910,7 @@ export async function aiSendMessageStream(
       const browserRes = await browserSendAiMessage({
         messages: args.messages,
         activePageId: args.activePageId,
+        ...(args.model ? { model: args.model } : {}),
       });
       return {
         ok: browserRes.ok,
@@ -7920,6 +7949,8 @@ export async function aiSendMessageStream(
           messages: args.messages,
           activePageId: args.activePageId ?? null,
           mode: args.mode ?? null,
+          model: args.model ?? null,
+          modelOverride: args.model ?? null,
           enableTools: args.enableTools ?? true,
         },
       },
@@ -7947,6 +7978,7 @@ export async function aiSendMessageStream(
     messages: args.messages,
     ...(args.activePageId ? { activePageId: args.activePageId } : {}),
     ...(args.mode ? { mode: args.mode } : {}),
+    ...(args.model ? { model: args.model } : {}),
   });
   return {
     ok: plain.ok,
@@ -8689,15 +8721,37 @@ export async function automationRulesList(): Promise<VaultAutomationRuleListDto>
 export async function automationRulesSave(
   rule: VaultAutomationRuleInput,
 ): Promise<VaultAutomationRuleDto> {
-  if (!isTauriRuntime() && isWasmRuntime()) {
-    return browserSaveVaultRule(rule);
+  if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      return browserSaveVaultRule(rule);
+    }
+    return {
+      id: rule.id || `rule-preview-${Date.now()}`,
+      name: rule.name,
+      enabled: rule.enabled,
+      trigger: rule.trigger,
+      filterFolder: rule.filterFolder ?? '',
+      filterTag: rule.filterTag ?? '',
+      filterContains: rule.filterContains ?? '',
+      action: rule.action,
+      actionTarget: rule.actionTarget ?? '',
+      actionPayload: rule.actionPayload ?? '',
+      cooldownSeconds: rule.cooldownSeconds ?? 0,
+      runCount: 0,
+      lastTriggeredAt: '',
+      lastStatus: 'idle',
+      lastError: '',
+    };
   }
   return invoke<VaultAutomationRuleDto>('automation_rules_save', { rule });
 }
 
 export async function automationRulesDelete(id: string): Promise<{ ok: boolean }> {
-  if (!isTauriRuntime() && isWasmRuntime()) {
-    return browserDeleteVaultRule(id);
+  if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      return browserDeleteVaultRule(id);
+    }
+    return { ok: true };
   }
   const res = await invoke<{ ok: boolean } | undefined>('automation_rules_delete', { id });
   return { ok: Boolean(res?.ok) };
@@ -8707,8 +8761,20 @@ export async function automationRulesTestFire(
   id: string,
   sampleEvent?: VaultEventInput,
 ): Promise<VaultRuleFireResultDto> {
-  if (!isTauriRuntime() && isWasmRuntime()) {
-    return browserTestFireVaultRule(id, sampleEvent);
+  if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      return browserTestFireVaultRule(id, sampleEvent);
+    }
+    return {
+      ruleId: id,
+      ruleName: id,
+      trigger: sampleEvent?.trigger ?? 'note_edited',
+      action: 'notify',
+      ok: true,
+      targetPath: sampleEvent?.pagePath ?? '',
+      summary: 'Preview test fire',
+      timestampMs: Date.now(),
+    };
   }
   return invoke<VaultRuleFireResultDto>('automation_rules_test_fire', {
     id,

@@ -6,6 +6,7 @@ import { isSafeExternalUrl, isTauriRuntime, openExternalUrl, type SpellMarkDto }
 import { useAppStore } from '@/store/appStore';
 import { LinkHoverPreview } from './LinkHoverPreview';
 import { MathRenderer } from './MathRenderer';
+import { dispatchBrulionDeepLinkUrl } from './useNativeAppEvents';
 import {
   ImageEmbed,
   InlineTimestampPill,
@@ -254,6 +255,37 @@ function InlineMacroChip({ token }: { token: string }) {
   );
 }
 
+function isBrulionDeepLink(href: string): boolean {
+  return /^brulion:\/\//i.test(href.trim());
+}
+
+function parseRelativeMdLink(href: string): string | null {
+  const trimmed = href.trim();
+  if (!trimmed) return null;
+  // Block any URI scheme (javascript:, data:, vbscript:, file:, http:, etc.)
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return null;
+  if (trimmed.startsWith('//')) return null;
+  let decoded = trimmed;
+  try {
+    decoded = decodeURIComponent(trimmed);
+  } catch {
+    decoded = trimmed;
+  }
+  const hashIdx = decoded.indexOf('#');
+  const pathPart = hashIdx >= 0 ? decoded.slice(0, hashIdx) : decoded;
+  const fragPart = hashIdx >= 0 ? decoded.slice(hashIdx) : '';
+  if (!pathPart && fragPart) {
+    return fragPart;
+  }
+  if (!/\.md$/i.test(pathPart)) {
+    return null;
+  }
+  const cleanPath = pathPart
+    .replace(/^(?:\.\/)+/, '')
+    .replace(/\.md$/i, '');
+  return `${cleanPath}${fragPart}`;
+}
+
 function handleExternalLinkClick(event: MouseEvent<HTMLAnchorElement>, href: string): void {
   event.stopPropagation();
   if (isTauriRuntime()) {
@@ -438,6 +470,7 @@ interface InlineRenderCtx {
   calcMap?: Map<string, InlineCalcResult>;
   findCounter: { count: number };
   embedCounter: { count: number };
+  inlineFootnoteCounter: { count: number };
 }
 
 function decoratePlainSegment(segment: string, ctx: InlineRenderCtx, keyBase: string): ReactNode {
@@ -671,7 +704,7 @@ function parseInlineNodes(
   if (depth > 5) return [text];
 
   const tokenRegex =
-    /(?:\\[\\`*_{}[\]()#+\-.!~=$<>|]|`[^`\n]+`|\{=[^}\n]+\}|\$\$[^$\n]+?\$\$|\$(?!\s)(?:[^$\n\\]|\\.)+?(?<!\s)\$|!\[\[[^\]\n]+\]\]|\[\[[^\]\n]+\]\]|\{\{[^}\n]+\}\}|!\[[^\]\n]*\]\([^\s)]+\)|\[(?:\d{1,2}:)?\d{2}:\d{2}\]|\[[^\]\n]+\]\([^\s)]+\)|\[[^\]\n]+\]\[[^\]\n]+\]|\[\^[^\s\]^:]+\](?!:)|\^\[[^\]\n]+\]|<mark(?:\s+[^>\n]*)?>[\s\S]*?<\/mark>|<br\s*\/?>|<(u|sub|sup|kbd|s|del|ins|small)>([^<\n]*?)<\/\1>|https?:\/\/[^\s<>]+|\bwww\.[^\s<>]+|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b|\*\*\*[^\n]+?\*\*\*|___[^\n]+?___|\*\*[^\n]+?\*\*|__[^\n]+?__|==[^=\n]+?==|~~[^\n]+?~~|~[^~\s](?:[^~\n]*?[^~\s])?~|\*[^*\s](?:[^*\n]*?[^*\s])?\*|(?<![\p{L}\p{N}])_[^_\s](?:[^_\n]*?[^_\s])?_(?![\p{L}\p{N}])|(^|[\s([,])(#\[\[[^\]\n]+\]\]|#[\p{L}\p{N}_/-]+))/gu;
+    /(?:\\[\\`*_{}[\]()#+\-.!~=$<>|]|`[^`\n]+`|\{=[^}\n]+\}|\$\$[^$\n]+?\$\$|\$(?!\s)(?:[^$\n\\]|\\.)+?(?<!\s)\$|!\[\[[^\]\n]+\]\]|\[\[[^\]\n]+\]\]|!\(\([^)\n]+\)\)|\(\([^)\n]+\)\)|\{\{[^}\n]+\}\}|!\[[^\]\n]*\]\([^\s)]+\)|\[(?:\d{1,2}:)?\d{2}:\d{2}\]|\[[^\]\n]+\]\([^\s)]+\)|\[[^\]\n]+\]\[[^\]\n]+\]|\[\^[^\s\]^:]+\](?!:)|\^\[[^\]\n]+\]|<mark(?:\s+[^>\n]*)?>[\s\S]*?<\/mark>|<br\s*\/?>|<(u|sub|sup|kbd|s|del|ins|small)>([^<\n]*?)<\/\1>|https?:\/\/[^\s<>]+|\bwww\.[^\s<>]+|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b|\*\*\*[^\n]+?\*\*\*|___[^\n]+?___|\*\*[^\n]+?\*\*|__[^\n]+?__|==[^=\n]+?==|~~[^\n]+?~~|\*[^*\s](?:[^*\n]*?[^*\s])?\*|(?<![\p{L}\p{N}])_[^_\s](?:[^_\n]*?[^_\s])?_(?![\p{L}\p{N}])|(^|[\s([,])(#\[\[[^\]\n]+\]\]|#[\p{L}\p{N}_/-]+))/gu;
 
   const nodes: ReactNode[] = [];
   let lastIndex = 0;
@@ -729,6 +762,45 @@ function parseInlineNodes(
           onOpenLink={ctx.onOpenLink}
         />,
       );
+    } else if (token.startsWith('!((') && token.endsWith('))')) {
+      const blockRefId = token.slice(3, -2).trim();
+      nodes.push(
+        <button
+          key={key}
+          type="button"
+          className="ofm-embed ofm-embed--note ofm-embed--block"
+          data-testid="ofm-embed-block"
+          data-block-ref={blockRefId}
+          onClick={(e) => {
+            e.stopPropagation();
+            ctx.onOpenLink?.(`#^${blockRefId}`);
+          }}
+        >
+          <BrulionIcon name="layers" size={13} />
+          <span>{blockRefId}</span>
+        </button>,
+      );
+    } else if (token.startsWith('((') && token.endsWith('))')) {
+      const blockRefId = token.slice(2, -2).trim();
+      nodes.push(
+        <button
+          key={key}
+          type="button"
+          className="inline-link inline-block-ref"
+          data-testid="inline-block-ref"
+          data-block-ref={blockRefId}
+          title={`((${blockRefId}))`}
+          onClick={(e) => {
+            e.stopPropagation();
+            ctx.onOpenLink?.(`#^${blockRefId}`);
+          }}
+        >
+          <span className="inline-block-ref__hash" aria-hidden="true">
+            #
+          </span>
+          <span>{blockRefId}</span>
+        </button>,
+      );
     } else if (token.startsWith('{{') && token.endsWith('}}') && token.length > 4) {
       nodes.push(<InlineMacroChip key={key} token={token} />);
     } else if (token.startsWith('![')) {
@@ -771,7 +843,7 @@ function parseInlineNodes(
       const entry = ctx.footnotes?.get(fnId);
       const displayNum = entry ? String(entry.index) : fnId;
       nodes.push(
-        <sup key={key} className="inline-footnote">
+        <sup key={key} className="inline-footnote" id={`ofm-fnref-${fnId}`}>
           <button
             type="button"
             className="inline-footnote-ref"
@@ -789,19 +861,35 @@ function parseInlineNodes(
       );
     } else if (token.startsWith('^[') && token.endsWith(']')) {
       const inlineBody = token.slice(2, -1).trim();
+      ctx.inlineFootnoteCounter.count += 1;
+      const fallbackId = `inline-${ctx.inlineFootnoteCounter.count}`;
+      let entry = ctx.footnotes?.get(fallbackId);
+      if (!entry || entry.text !== inlineBody) {
+        if (ctx.footnotes) {
+          for (const candidate of ctx.footnotes.values()) {
+            if (candidate.inline && candidate.text === inlineBody) {
+              entry = candidate;
+              break;
+            }
+          }
+        }
+      }
+      const resolvedId = entry?.id ?? fallbackId;
+      const displayLabel = entry ? String(entry.index) : '*';
       nodes.push(
-        <sup key={key} className="inline-footnote">
+        <sup key={key} className="inline-footnote" id={`ofm-fnref-${resolvedId}`}>
           <button
             type="button"
             className="inline-footnote-ref inline-footnote-ref--inline"
             data-testid="inline-footnote-inline"
+            data-footnote-id={resolvedId}
             title={inlineBody}
             onClick={(e) => {
               e.stopPropagation();
-              ctx.onClickFootnote?.(inlineBody);
+              ctx.onClickFootnote?.(resolvedId);
             }}
           >
-            [*]
+            [{displayLabel}]
           </button>
         </sup>,
       );
@@ -810,27 +898,9 @@ function parseInlineNodes(
     } else if (token.startsWith('[')) {
       const mdLink = /^\[([^\]\n]+)\]\(([^\s)]+)\)$/.exec(token);
       const refLink = !mdLink ? /^\[([^\]\n]+)\]\[([^\]\n]+)\]$/.exec(token) : null;
-      if (mdLink && isSafeExternalUrl(mdLink[2] ?? '')) {
-        const label = mdLink[1] ?? '';
-        const href = mdLink[2] ?? '';
-        nodes.push(
-          <a
-            key={key}
-            href={href}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-link inline-link--external"
-            onClick={(e) => handleExternalLinkClick(e, href)}
-          >
-            {label}
-          </a>,
-        );
-      } else if (refLink) {
-        const label = refLink[1] ?? '';
-        const refId = (refLink[2] ?? '').trim().toLowerCase();
-        const href = ctx.refLinks?.get(refId);
-        if (href && isSafeExternalUrl(href)) {
-          nodes.push(
+      const renderHrefLink = (label: string, href: string): ReactNode | null => {
+        if (isSafeExternalUrl(href)) {
+          return (
             <a
               key={key}
               href={href}
@@ -840,11 +910,54 @@ function parseInlineNodes(
               onClick={(e) => handleExternalLinkClick(e, href)}
             >
               {label}
-            </a>,
+            </a>
           );
-        } else {
-          nodes.push(token);
         }
+        if (isBrulionDeepLink(href)) {
+          return (
+            <a
+              key={key}
+              href={href}
+              className="inline-link inline-link--internal"
+              data-testid="inline-deep-link"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                dispatchBrulionDeepLinkUrl(href);
+              }}
+            >
+              {label}
+            </a>
+          );
+        }
+        const relTarget = parseRelativeMdLink(href);
+        if (relTarget) {
+          return (
+            <button
+              key={key}
+              type="button"
+              className="inline-link inline-link--internal"
+              data-testid="inline-md-link"
+              onClick={(e) => {
+                e.stopPropagation();
+                ctx.onOpenLink?.(relTarget);
+              }}
+            >
+              {label}
+            </button>
+          );
+        }
+        return null;
+      };
+      if (mdLink) {
+        const rendered = renderHrefLink(mdLink[1] ?? '', mdLink[2] ?? '');
+        nodes.push(rendered ?? token);
+      } else if (refLink) {
+        const label = refLink[1] ?? '';
+        const refId = (refLink[2] ?? '').trim().toLowerCase();
+        const href = ctx.refLinks?.get(refId);
+        const rendered = href ? renderHrefLink(label, href) : null;
+        nodes.push(rendered ?? token);
       } else {
         nodes.push(token);
       }
@@ -959,13 +1072,6 @@ function parseInlineNodes(
           {parseInlineNodes(inner, ctx, depth + 1, `${key}-s`)}
         </del>,
       );
-    } else if (token.startsWith('~') && token.endsWith('~') && token.length > 2) {
-      const inner = token.slice(1, -1);
-      nodes.push(
-        <del key={key} className="inline-strike">
-          {parseInlineNodes(inner, ctx, depth + 1, `${key}-s1`)}
-        </del>,
-      );
     } else if (
       (token.startsWith('*') && token.endsWith('*') && token.length > 2) ||
       (token.startsWith('_') && token.endsWith('_') && token.length > 2)
@@ -1065,6 +1171,7 @@ export function InlineMarkdown({
     calcMap,
     findCounter: { count: 0 },
     embedCounter: { count: 0 },
+    inlineFootnoteCounter: { count: 0 },
   };
 
   return (

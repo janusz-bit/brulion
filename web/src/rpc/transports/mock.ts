@@ -10649,6 +10649,10 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         });
       }
 
+      case 'reminders.snooze': {
+        return reply<'reminders.snooze'>({ snoozed: true });
+      }
+
       default: {
         const exhaustive: never = method;
         throw new Error(`Unsupported RPC method: ${String(exhaustive)}`);

@@ -176,6 +176,11 @@ pub fn stignore_template() -> String {
 // Kosz Brulionu — usunięte notatki zostają lokalnie na każdym urządzeniu.\n\
 /.trash\n\
 \n\
+// Lokalny stan urządzenia Brulionu (zgody rozszerzeń, blokada aplikacji, wtyczki).\n\
+/.brulion/state\n\
+/.brulion/ext-approvals.json\n\
+/.brulion/extensions\n\
+\n\
 // Pliki systemowe macOS i Windows.\n\
 (?d).DS_Store\n\
 (?d)Thumbs.db\n\

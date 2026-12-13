@@ -40,7 +40,7 @@ import {
 import { InlineMarkdown } from './InlineMarkdown';
 import { isFlashcardDeckTags, textHasFlashcardTag } from './plainText';
 import { detectInlineRichBlock, InlineRichBlock } from './InlineRichBlock';
-import type { ParsedFootnoteItem } from './OfmBlocks';
+import { slugifyHeading, type ParsedFootnoteItem } from './OfmBlocks';
 import {
   applySelectionFormat,
   SelectionToolbar,
@@ -264,6 +264,8 @@ export interface BlockItemProps {
   onCaretPositionChange?: (blockId: string, column: number) => void;
   // Milestone 6B additive props (inline rich blocks + OFM media/footnotes in Outline mode)
   richBlocks?: PageRichBlocksResult | null;
+  richOccurrenceIndex?: number;
+  onRichBlocksReload?: () => void | Promise<void>;
   onOpenPage?: (pageId: string) => void;
   onOpenImage?: (src: string, alt: string) => void;
   draftSyncVersion?: number;
@@ -413,6 +415,8 @@ export function BlockItem({
   onRowPointerEnter,
   onCaretPositionChange,
   richBlocks,
+  richOccurrenceIndex = 0,
+  onRichBlocksReload,
   onOpenPage,
   onOpenImage,
   draftSyncVersion = 0,
@@ -1380,6 +1384,11 @@ export function BlockItem({
     onOpenDateChipMenu?.(block.id, kind, { x: rect.left, y: rect.bottom + 6 });
   };
 
+  const detectedRich =
+    !isFocused && !headingMatch && !isSeparator
+      ? detectInlineRichBlock(block.text, richBlocks, richOccurrenceIndex)
+      : null;
+
   return (
     <div
       className={[
@@ -1435,6 +1444,7 @@ export function BlockItem({
           'block-body',
           effectiveIndent > 0 ? 'block-body--indented' : '',
           isFocused ? 'block-body--editing' : '',
+          detectedRich ? 'block-body--has-rich' : '',
         ]
           .filter(Boolean)
           .join(' ')}
@@ -1631,7 +1641,11 @@ export function BlockItem({
               ) : null}
             </div>
           ) : headingMatch ? (
-            <h3 className={`block-heading block-heading--h${headingMatch[1]!.length}`}>
+            <h3
+              className={`block-heading block-heading--h${headingMatch[1]!.length}`}
+              id={`heading-${slugifyHeading(headingMatch[2] ?? '')}`}
+              data-heading-slug={slugifyHeading(headingMatch[2] ?? '')}
+            >
               <InlineMarkdown
                 text={headingMatch[2] ?? ''}
                 inlineCalcs={pageInlineCalcs}
@@ -1652,35 +1666,30 @@ export function BlockItem({
             </h3>
           ) : isSeparator ? (
             <hr className="block-separator" />
-          ) : (() => {
-            const detectedRich = detectInlineRichBlock(block.text, richBlocks);
-            if (detectedRich) {
-              return (
-                <InlineRichBlock
-                  block={block}
-                  detected={detectedRich}
-                  pageId={activePageId}
-                  onEditSource={() => {
-                    if (editable) onFocusBlock?.(block.id);
-                  }}
-                  onCommitSource={
-                    editable && onCommitText
-                      ? (nextText) => onCommitText(block.id, nextText)
-                      : undefined
-                  }
-                  onOpenPage={onOpenPage}
-                  onOpenLink={onOpenLink}
-                  onClickTag={onClickTag}
-                  onNavigateVertical={
-                    onNavigateVertical
-                      ? (dir) => void onNavigateVertical(block.id, dir, block.text)
-                      : undefined
-                  }
-                />
-              );
-            }
-            return null;
-          })() ?? (calloutMatch ? (
+          ) : detectedRich ? (
+            <InlineRichBlock
+              block={block}
+              detected={detectedRich}
+              pageId={activePageId}
+              onEditSource={() => {
+                if (editable) onFocusBlock?.(block.id);
+              }}
+              onCommitSource={
+                editable && onCommitText
+                  ? (nextText) => onCommitText(block.id, nextText)
+                  : undefined
+              }
+              onOpenPage={onOpenPage}
+              onOpenLink={onOpenLink}
+              onClickTag={onClickTag}
+              onNavigateVertical={
+                onNavigateVertical
+                  ? (dir) => void onNavigateVertical(block.id, dir, block.text)
+                  : undefined
+              }
+              onRichBlocksReload={onRichBlocksReload}
+            />
+          ) : calloutMatch ? (
             <div className="block-callout">
               <span className="block-callout__kind voice-meta">{calloutMatch[1]}</span>
               <span>
@@ -1889,7 +1898,7 @@ export function BlockItem({
                 </>
               ) : null}
             </>
-          ))}
+          )}
         </div>
 
         {editable && onOpenBlockMenu ? (

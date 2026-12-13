@@ -19,7 +19,7 @@ pub const KEY_FILE_PATH: &str = ".brulion/encryption.json";
 /// PBKDF2's rounds for a new key file.
 pub const DEFAULT_ITERATIONS: u32 = 600_000;
 /// The most rounds a key file may ask for.
-pub const MAX_ITERATIONS: u32 = 20_000_000;
+pub const MAX_ITERATIONS: u32 = 2_000_000;
 /// The shortest password a key file is made with (UTF-16 units, spaces around not counted).
 pub const MIN_PASSWORD_LENGTH: usize = 12;
 

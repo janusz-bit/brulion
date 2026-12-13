@@ -1683,3 +1683,26 @@ fn a_long_provider_message_is_cut_between_letters() {
     );
     assert!(r.error.ends_with(&"a".repeat(400)));
 }
+
+#[test]
+fn openai_stream_does_not_duplicate_both_reasoning_fields() {
+    let compatible = openai("");
+    let stream = sse(&[
+        r#"{"model":"proxy-r1","choices":[{"index":0,"delta":{"reasoning_content":"Myślę o żółwiu.","reasoning":"Myślę o żółwiu."}}]}"#,
+        r#"{"model":"proxy-r1","choices":[{"index":0,"delta":{"reasoning_content":" Sprawdzam.","reasoning":"Sprawdzam."}}]}"#,
+        r#"{"model":"proxy-r1","choices":[{"index":0,"delta":{"content":"Gotowe!"}}]}"#,
+        r#"{"model":"proxy-r1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#,
+    ]);
+    let mut reader = StreamReader::new(&compatible.provider);
+    reader.feed(&stream);
+    assert_eq!(reader.partial().thoughts, "Myślę o żółwiu. Sprawdzam.");
+    assert_eq!(reader.partial().text, "Gotowe!");
+    let reply = read_stream(&compatible, &response(200, &stream));
+    assert!(reply.ok, "{}", reply.error);
+    assert_eq!(reply.text, "Gotowe!");
+    let raw = parse(&reply.raw).unwrap();
+    assert_eq!(
+        raw.get("reasoning_content").to_qstring(),
+        "Myślę o żółwiu. Sprawdzam."
+    );
+}

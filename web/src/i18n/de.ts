@@ -1282,7 +1282,7 @@ export const de: TranslationDict = {
     'Lokale ACP-Coding-Agenten, Token-Nutzungsanalyse, flüchtige Secret-Drops und Tailscale-Kopplung laufen in der nativen Desktop-/Android-Tauri-App.',
   acpLocalAgentsTitle: 'Lokale Coding-Agenten (ACP)',
   acpLocalAgentsSubtitle:
-    'Starte Claude Code, Codex, Gemini CLI oder OpenCode lokal über das Agent Client Protocol.',
+    'Starte Antigravity, Claude Code, Codex, Gemini CLI oder OpenCode lokal über das Agent Client Protocol.',
   acpRefreshDiscoveryBtn: 'Erkennung aktualisieren',
   acpAgentInstalledBadge: 'Installiert',
   acpAgentMissingBadge: 'Fehlt',
@@ -2225,7 +2225,6 @@ export const de: TranslationDict = {
   gymCatalogMore: 'Mehr anzeigen',
   gymCatalogEmpty: 'Keine passende Übung.',
   // Milestone 4A: Sync, 3-way Merge, Git Wizards & Backups
-  none: '`settingsSyncKeychainDescNone`',
   settingsSyncIntervalLabel: 'Automatische Synchronisierung',
   settingsSyncIntervalDesc: 'Synchronisiert im Hintergrund, solange die App geöffnet ist.',
   settingsSyncIntervalOff: 'Aus',

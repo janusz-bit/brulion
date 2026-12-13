@@ -1521,7 +1521,7 @@ impl StreamReader {
                 self.refusal.push_str(&more);
             }
             // Thoughts: llama.cpp's server, vLLM and DeepSeek say reasoning_content, others
-            // reasoning.
+            // reasoning. Never append both when a proxy emits both fields in the same delta.
             for key in ["reasoning_content", "reasoning"] {
                 let more = delta.get(key).to_qstring();
                 if more.is_empty() {
@@ -1530,6 +1530,7 @@ impl StreamReader {
                 self.thoughts_key = key.into();
                 self.partial.thoughts.push_str(&more);
                 changed = true;
+                break;
             }
             for call in delta.get("tool_calls").to_array() {
                 let function = call.get("function");

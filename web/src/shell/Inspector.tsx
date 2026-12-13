@@ -1,6 +1,7 @@
 import { AlarmClock, Bell, Link2, Plus } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Badge, Button, EmptyState, SegmentedControl } from '@/components';
+import { normalizePolishCountdown } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
 import type {
   GraphDataResult,
@@ -315,9 +316,16 @@ export function Inspector() {
                   type="button"
                   className="inspector-link-card"
                   onClick={() => {
+                    const escapedId =
+                      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+                        ? CSS.escape(fn.id)
+                        : fn.id.replace(/["\\]/g, '\\$&');
                     const target =
+                      document.getElementById(`ofm-fn-${fn.id}`) ??
+                      document.getElementById(`ofm-fnref-${fn.id}`) ??
                       document.getElementById(`fn-${fn.id}`) ??
-                      document.getElementById(`fnref-${fn.id}`);
+                      document.getElementById(`fnref-${fn.id}`) ??
+                      document.querySelector<HTMLElement>(`[data-footnote-id="${escapedId}"]`);
                     if (target && typeof target.scrollIntoView === 'function') {
                       target.scrollIntoView({ behavior: 'smooth', block: 'center' });
                     }
@@ -558,7 +566,7 @@ export function Inspector() {
                 <div style={{ fontSize: 12, color: 'var(--brulion-reminder)', fontWeight: 600 }}>
                   {t('nextAlarm')} ·{' '}
                   <span className="voice-meta">
-                    {upcomingReminder.time} ({upcomingReminder.countdown})
+                    {upcomingReminder.time} ({normalizePolishCountdown(upcomingReminder.countdown)})
                   </span>
                 </div>
                 <div style={{ fontSize: 13 }}>{upcomingReminder.title}</div>

@@ -8,6 +8,7 @@
 //! (`QNetworkAccessManager`) stays with the host.
 
 use std::cell::Cell;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::rc::Rc;
 
 use brulion_log::redact;
@@ -171,15 +172,194 @@ impl FeedFetcher {
         last_modified: &str,
         done: impl FnOnce(FeedResult) + 'static,
     ) {
+        let allow_loopback = is_loopback_host(&url.host());
         step(
             Rc::clone(&self.inner),
             url.clone(),
             etag.to_owned(),
             last_modified.to_owned(),
             0,
+            allow_loopback,
             Box::new(done),
         );
     }
+}
+
+fn is_public_ipv4(v4: u32) -> bool {
+    let top = v4 >> 24;
+    let top16 = v4 >> 16;
+    let top24 = v4 >> 8;
+    // 0.0.0.0/8, 10.0.0.0/8, 127.0.0.0/8
+    if top == 0 || top == 10 || top == 127 {
+        return false;
+    }
+    // 100.64.0.0/10 (CGNAT / Tailscale)
+    if (v4 & 0xffc0_0000) == 0x6440_0000 {
+        return false;
+    }
+    // 169.254.0.0/16 (link-local / cloud metadata), 192.168.0.0/16 (private)
+    if top16 == 0xa9fe || top16 == 0xc0a8 {
+        return false;
+    }
+    // 172.16.0.0/12 (private)
+    if (v4 & 0xfff0_0000) == 0xac10_0000 {
+        return false;
+    }
+    // 192.0.0.0/24, 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24
+    if matches!(top24, 0xc00000 | 0xc00002 | 0xc63364 | 0xcb0071) {
+        return false;
+    }
+    // 198.18.0.0/15 (benchmarking)
+    if (v4 & 0xfffe_0000) == 0xc612_0000 {
+        return false;
+    }
+    // 224.0.0.0/4 (multicast) and 240.0.0.0/4 (reserved / broadcast)
+    if top >= 224 {
+        return false;
+    }
+    true
+}
+
+fn is_public_ipv6(ip: Ipv6Addr) -> bool {
+    let b = ip.octets();
+    // IPv4-mapped ::ffff:0:0/96
+    if b[..10] == [0; 10] && b[10] == 0xff && b[11] == 0xff {
+        return is_public_ipv4(u32::from_be_bytes([b[12], b[13], b[14], b[15]]));
+    }
+    // Unspecified ::, loopback ::1, deprecated IPv4-compatible ::/96
+    if b[..12] == [0; 12] {
+        return false;
+    }
+    // NAT64 64:ff9b::/96 and 64:ff9b:1::/48
+    if b[..12] == [0, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0]
+        || b[..6] == [0, 0x64, 0xff, 0x9b, 0, 1]
+    {
+        return false;
+    }
+    // Discard 100::/64
+    if b[..8] == [1, 0, 0, 0, 0, 0, 0, 0] {
+        return false;
+    }
+    // Documentation 2001:db8::/32
+    if b[..4] == [0x20, 0x01, 0x0d, 0xb8] {
+        return false;
+    }
+    // 6to4 2002::/16
+    if b[..2] == [0x20, 0x02] {
+        return false;
+    }
+    // ULA fc00::/7
+    if (b[0] & 0xfe) == 0xfc {
+        return false;
+    }
+    // Link-local fe80::/10 and site-local fec0::/10
+    if b[0] == 0xfe && (b[1] & 0x80) == 0x80 {
+        return false;
+    }
+    // Multicast ff00::/8
+    if b[0] == 0xff {
+        return false;
+    }
+    true
+}
+
+fn normalize_host(host: &str) -> String {
+    let trimmed = host
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.');
+    // Strip any IPv6 zone identifier (%eth0 / %25eth0).
+    let no_zone = trimmed.split('%').next().unwrap_or(trimmed);
+    no_zone.to_ascii_lowercase()
+}
+
+fn parse_numeric_ipv4_part(part: &str) -> Option<u32> {
+    if part.is_empty() {
+        return None;
+    }
+    if let Some(hex) = part.strip_prefix("0x").or_else(|| part.strip_prefix("0X")) {
+        u32::from_str_radix(hex, 16).ok()
+    } else if part.starts_with('0') && part.len() > 1 {
+        u32::from_str_radix(part, 8).ok()
+    } else {
+        part.parse::<u32>().ok()
+    }
+}
+
+fn parse_ip_host(normalized_host: &str) -> Option<IpAddr> {
+    if let Ok(ip) = normalized_host.parse::<IpAddr>() {
+        return Some(ip);
+    }
+    // Legacy BSD/WHATWG shorthand IPv4 literals (e.g. `2130706433`, `0x7f000001`, `127.1`, `0177.0.0.1`).
+    let parts: Vec<&str> = normalized_host.split('.').collect();
+    if parts.is_empty() || parts.len() > 4 {
+        return None;
+    }
+    let nums: Vec<u32> = parts
+        .iter()
+        .map(|p| parse_numeric_ipv4_part(p))
+        .collect::<Option<Vec<_>>>()?;
+    let v4 = match nums.as_slice() {
+        [a] => *a,
+        [a, b] if *a <= 0xff && *b <= 0x00ff_ffff => (*a << 24) | *b,
+        [a, b, c] if *a <= 0xff && *b <= 0xff && *c <= 0xffff => (*a << 24) | (*b << 16) | *c,
+        [a, b, c, d] if *a <= 0xff && *b <= 0xff && *c <= 0xff && *d <= 0xff => {
+            (*a << 24) | (*b << 16) | (*c << 8) | *d
+        }
+        _ => return None,
+    };
+    Some(IpAddr::V4(Ipv4Addr::from(v4)))
+}
+
+fn is_loopback_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback(),
+        IpAddr::V6(v6) => {
+            if v6.is_loopback() {
+                return true;
+            }
+            let b = v6.octets();
+            b[..10] == [0; 10]
+                && b[10] == 0xff
+                && b[11] == 0xff
+                && Ipv4Addr::new(b[12], b[13], b[14], b[15]).is_loopback()
+        }
+    }
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    let h = normalize_host(host);
+    if h == "localhost" || h.ends_with(".localhost") || h == "localhost.localdomain" {
+        return true;
+    }
+    parse_ip_host(&h).is_some_and(is_loopback_ip)
+}
+
+fn is_blocked_redirect_host(host: &str, allow_loopback: bool) -> bool {
+    let h = normalize_host(host);
+    if h.is_empty() {
+        return true;
+    }
+    if is_loopback_host(&h) {
+        return !allow_loopback;
+    }
+    if h == "local"
+        || h.ends_with(".local")
+        || h == "internal"
+        || h.ends_with(".internal")
+        || h == "metadata.goog"
+        || h.ends_with(".metadata.goog")
+    {
+        return true;
+    }
+    if let Some(ip) = parse_ip_host(&h) {
+        return !match ip {
+            IpAddr::V4(v4) => is_public_ipv4(u32::from(v4)),
+            IpAddr::V6(v6) => is_public_ipv6(v6),
+        };
+    }
+    false
 }
 
 fn step(
@@ -188,6 +368,7 @@ fn step(
     etag: String,
     last_modified: String,
     redirects: i32,
+    allow_loopback: bool,
     done: Box<dyn FnOnce(FeedResult)>,
 ) {
     let max_bytes = inner.max_bytes.get();
@@ -256,6 +437,7 @@ fn step(
                     || downgrade
                     || redirects >= MAX_REDIRECTS
                     || (target.scheme() != "https" && target.scheme() != "http")
+                    || is_blocked_redirect_host(&target.host(), allow_loopback)
                 {
                     result.error = WebDavError::make(
                         WebDavErrorCode::Http,
@@ -270,7 +452,15 @@ fn step(
                     return;
                 }
                 let next = without_user_info(&target, false);
-                step(inner2, next, etag, last_modified, redirects + 1, done);
+                step(
+                    inner2,
+                    next,
+                    etag,
+                    last_modified,
+                    redirects + 1,
+                    allow_loopback,
+                    done,
+                );
                 return;
             }
             if response.status == 304 {

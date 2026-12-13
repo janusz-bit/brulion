@@ -29,7 +29,12 @@ pub struct EditorRow {
     pub icon: String,
 }
 
-const KNOWN_EDITORS: [KnownEditor; 19] = [
+const KNOWN_EDITORS: [KnownEditor; 20] = [
+    KnownEditor {
+        id: "antigravity",
+        name: "Antigravity",
+        programs: &["agy", "antigravity"],
+    },
     KnownEditor {
         id: "code",
         name: "Visual Studio Code",
@@ -145,7 +150,7 @@ pub fn editor_arguments(editor: &str, path: &str, line: i32, is_file: bool) -> V
     }
     let n = line.to_string();
     match editor {
-        "code" | "code-insiders" | "codium" | "cursor" | "windsurf" => {
+        "antigravity" | "code" | "code-insiders" | "codium" | "cursor" | "windsurf" => {
             vec!["--goto".to_owned(), format!("{path}:{n}")]
         }
         "zed" | "subl" => vec![format!("{path}:{n}")],
@@ -560,5 +565,28 @@ impl CodeProjects {
             .remove(path)
             .map(|(_, text)| text)
             .unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    #[test]
+    fn antigravity_editor_is_known_and_uses_goto() {
+        let agy = known_editors()
+            .iter()
+            .find(|e| e.id == "antigravity")
+            .expect("antigravity in KNOWN_EDITORS");
+        assert_eq!(agy.name, "Antigravity");
+        assert!(agy.programs.contains(&"agy"));
+        assert_eq!(
+            editor_arguments("antigravity", "/repo/src/main.rs", 42, true),
+            vec!["--goto".to_owned(), "/repo/src/main.rs:42".to_owned()]
+        );
+        assert_eq!(
+            editor_arguments("antigravity", "/repo", 42, false),
+            vec!["/repo".to_owned()]
+        );
     }
 }

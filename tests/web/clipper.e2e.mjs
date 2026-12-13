@@ -18,7 +18,15 @@ import { picturePng } from './lib/servers.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '../..');
-const cli = process.env.BRULION_CLI || join(root, 'build-clang/src/cli/brulion-cli');
+const cli =
+  process.env.BRULION_CLI ||
+  [
+    join(root, 'rust/target/release/brulion-cli-rs'),
+    join(root, 'rust/target/debug/brulion-cli-rs'),
+    join(root, 'rust/target/release/brulion-cli'),
+    join(root, 'rust/target/debug/brulion-cli'),
+  ].find((p) => existsSync(p)) ||
+  'brulion-cli';
 const EXTENSION_ID = 'calcbkckojhmdfecpcohaangneahmkgg';
 
 const ARTICLE = `<!doctype html>

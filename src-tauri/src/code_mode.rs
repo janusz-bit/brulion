@@ -522,9 +522,20 @@ fn resolve_contained_file_path(
     Ok((clean, canonical_target))
 }
 
+/// Ref prefix for non-destructive Brulion working-tree checkpoints.
+const CHECKPOINT_REF_PREFIX: &str = "refs/brulion/checkpoints/";
+
 fn is_safe_stash_ref(raw: &str) -> bool {
     if raw.is_empty() || raw.starts_with('-') {
         return false;
+    }
+    if let Some(id) = raw.strip_prefix(CHECKPOINT_REF_PREFIX) {
+        return !id.is_empty()
+            && id.len() <= 128
+            && !id.contains("..")
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
     }
     if let Some(inner) = raw
         .strip_prefix("stash@{")
@@ -1117,7 +1128,36 @@ pub fn git_stage_paths(
     compute_git_status(canonical_root)
 }
 
-/// Discards unstaged working-tree edits for validated relative paths via `git checkout --`.
+/// Removes an untracked file or directory strictly inside `canonical_root` without following
+/// escaping symlinks.
+fn remove_untracked_inside_root(canonical_root: &Path, clean_rel: &str) -> Result<(), String> {
+    let mut joined = canonical_root.to_path_buf();
+    for segment in clean_rel.split('/') {
+        if segment.is_empty() || segment == "." || segment == ".." {
+            return Err(format!("EINVAL: invalid path segment: {clean_rel}"));
+        }
+        joined.push(segment);
+    }
+    let Some(parent) = joined.parent() else {
+        return Err(format!("EINVAL: invalid untracked path: {clean_rel}"));
+    };
+    let canonical_parent =
+        fs::canonicalize(parent).map_err(|e| format!("ENOENT: cannot access {clean_rel}: {e}"))?;
+    if !canonical_parent.starts_with(canonical_root) {
+        return Err(format!("EACCES: path escapes project root: {clean_rel}"));
+    }
+    let meta = fs::symlink_metadata(&joined)
+        .map_err(|e| format!("ENOENT: cannot inspect {clean_rel}: {e}"))?;
+    if meta.file_type().is_symlink() || meta.is_file() {
+        fs::remove_file(&joined).map_err(|e| format!("EIO: cannot remove {clean_rel}: {e}"))?;
+    } else if meta.is_dir() {
+        fs::remove_dir_all(&joined).map_err(|e| format!("EIO: cannot remove {clean_rel}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Discards unstaged working-tree edits for validated relative paths: removes untracked files
+/// safely inside `canonical_root` and restores tracked files via `git checkout --`.
 pub fn git_discard_paths(canonical_root: &Path, paths: &[String]) -> Result<CodeOkDto, String> {
     if paths.is_empty() {
         return Err("EINVAL: paths must not be empty".to_owned());
@@ -1127,13 +1167,43 @@ pub fn git_discard_paths(canonical_root: &Path, paths: &[String]) -> Result<Code
         cleaned.push(validate_repo_relative_path(raw)?);
     }
 
-    let mut args: Vec<&str> = vec!["checkout", "--"];
+    // Inspect git status for the requested paths so untracked files are deleted directly instead
+    // of failing `git checkout --`.
+    let mut status_args: Vec<&str> = vec!["status", "--porcelain=v2", "-z", "-uall", "--"];
     for p in &cleaned {
-        args.push(p.as_str());
+        status_args.push(p.as_str());
     }
-    let out = run_git_raw(canonical_root, &args, false, 64 * 1024)?;
-    if out.exit_code != 0 {
-        return Err(git_error_message(&args, &out));
+    let mut untracked_set = std::collections::HashSet::new();
+    if let Ok(st_out) = run_git_raw(
+        canonical_root,
+        &status_args,
+        true,
+        MAX_TERMINAL_OUTPUT_BYTES,
+    ) && st_out.exit_code == 0
+    {
+        for entry in parse_status(&st_out.stdout).entries {
+            if entry.kind == EntryKind::Untracked {
+                untracked_set.insert(entry.path);
+            }
+        }
+    }
+
+    let mut tracked_paths: Vec<&str> = Vec::new();
+    for p in &cleaned {
+        if untracked_set.contains(p) {
+            remove_untracked_inside_root(canonical_root, p)?;
+        } else {
+            tracked_paths.push(p.as_str());
+        }
+    }
+
+    if !tracked_paths.is_empty() {
+        let mut args: Vec<&str> = vec!["checkout", "--"];
+        args.extend(tracked_paths);
+        let out = run_git_raw(canonical_root, &args, false, 64 * 1024)?;
+        if out.exit_code != 0 {
+            return Err(git_error_message(&args, &out));
+        }
     }
     Ok(CodeOkDto { ok: true })
 }
@@ -1201,6 +1271,61 @@ pub fn git_switch_branch(
 }
 
 fn list_git_checkpoints(canonical_root: &Path) -> Result<Vec<GitCheckpointDto>, String> {
+    let mut checkpoints: Vec<GitCheckpointDto> = Vec::new();
+
+    // 1. Non-destructive Brulion checkpoint refs (`refs/brulion/checkpoints/*`).
+    if let Ok(ref_out) = run_git_raw(
+        canonical_root,
+        &[
+            "for-each-ref",
+            "--sort=-committerdate",
+            "--format=%(refname)%1f%(objectname)%1f%(committerdate:unix)%1f%(contents:subject)",
+            "refs/brulion/checkpoints",
+        ],
+        true,
+        MAX_DIFF_PREVIEW_BYTES,
+    ) && ref_out.exit_code == 0
+    {
+        let stdout = String::from_utf8_lossy(&ref_out.stdout);
+        for line in stdout.lines() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let mut parts = line.split('\x1f');
+            let ref_name = parts.next().unwrap_or_default().trim().to_owned();
+            let oid = parts.next().unwrap_or_default().trim().to_owned();
+            let time = parts
+                .next()
+                .and_then(|s| s.trim().parse::<i64>().ok())
+                .unwrap_or(0);
+            let subject = parts.next().unwrap_or_default().trim().to_owned();
+            let (branch, message) = if let Some(rest) = subject
+                .strip_prefix("On ")
+                .or_else(|| subject.strip_prefix("WIP on "))
+            {
+                if let Some((b, m)) = rest.split_once(": ") {
+                    (b.to_owned(), m.to_owned())
+                } else {
+                    (String::new(), subject)
+                }
+            } else {
+                (String::new(), subject)
+            };
+            if !ref_name.is_empty() {
+                let idx = u32::try_from(checkpoints.len()).unwrap_or(u32::MAX);
+                checkpoints.push(GitCheckpointDto {
+                    stash_ref: ref_name,
+                    index: idx,
+                    oid,
+                    time,
+                    branch,
+                    message,
+                });
+            }
+        }
+    }
+
+    // 2. Backwards compatibility: include existing `git stash list` entries too.
     let fmt = format!("--format={}", stash_format());
     let out = run_git_raw(
         canonical_root,
@@ -1212,20 +1337,21 @@ fn list_git_checkpoints(canonical_root: &Path) -> Result<Vec<GitCheckpointDto>, 
         return Err(git_error_message(&["stash", "list"], &out));
     }
     let stashes = parse_stashes(&out.stdout);
-    Ok(stashes
-        .into_iter()
-        .map(|s| GitCheckpointDto {
+    for s in stashes {
+        checkpoints.push(GitCheckpointDto {
             stash_ref: format!("stash@{{{}}}", s.index),
-            index: s.index,
+            index: u32::try_from(checkpoints.len()).unwrap_or(s.index),
             oid: s.oid,
             time: s.time,
             branch: s.branch,
             message: s.message,
-        })
-        .collect())
+        });
+    }
+    Ok(checkpoints)
 }
 
-/// Creates, lists, or applies Git stash checkpoints for `canonical_root`.
+/// Creates (non-destructively via `git stash create` + `refs/brulion/checkpoints/*`), lists, or
+/// applies/restores Git checkpoints for `canonical_root`.
 pub fn git_checkpoint_action(
     canonical_root: &Path,
     action: Option<&str>,
@@ -1262,39 +1388,65 @@ pub fn git_checkpoint_action(
             } else {
                 sanitized_label
             };
-            let out = run_git_raw(
+            // `git stash create` captures staged & unstaged working-tree edits into a stash
+            // commit object WITHOUT wiping or modifying the user's working tree.
+            let create_out = run_git_raw(
                 canonical_root,
-                &["stash", "push", "--include-untracked", "-m", &final_label],
+                &["stash", "create", &final_label],
                 false,
                 64 * 1024,
             )?;
-            if out.exit_code != 0 {
-                return Err(git_error_message(&["stash", "push"], &out));
+            if create_out.exit_code != 0 {
+                return Err(git_error_message(&["stash", "create"], &create_out));
             }
-            let stdout_msg = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            let oid = String::from_utf8_lossy(&create_out.stdout)
+                .trim()
+                .to_owned();
+            if oid.is_empty() {
+                let checkpoints = list_git_checkpoints(canonical_root)?;
+                return Ok(GitCheckpointResultDto {
+                    ok: true,
+                    checkpoints,
+                    message: "No local tracked changes to checkpoint".to_owned(),
+                });
+            }
+            let suffix: String = new_token()
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .take(8)
+                .collect();
+            let cp_id = format!("cp-{}-{suffix}", Timestamp::now().as_millisecond());
+            let ref_name = format!("{CHECKPOINT_REF_PREFIX}{cp_id}");
+            let ref_out = run_git_raw(
+                canonical_root,
+                &["update-ref", "-m", &final_label, &ref_name, &oid],
+                false,
+                64 * 1024,
+            )?;
+            if ref_out.exit_code != 0 {
+                return Err(git_error_message(&["update-ref"], &ref_out));
+            }
             let checkpoints = list_git_checkpoints(canonical_root)?;
-            let message = if stdout_msg.is_empty() {
-                format!("Created checkpoint: {final_label}")
-            } else {
-                stdout_msg
-            };
             Ok(GitCheckpointResultDto {
                 ok: true,
                 checkpoints,
-                message,
+                message: format!("Created checkpoint: {final_label}"),
             })
         }
-        "apply" => {
+        "apply" | "restore" => {
+            let checkpoints_before = list_git_checkpoints(canonical_root)?;
             let target_ref = stash_ref
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .unwrap_or("stash@{0}");
-            if !is_safe_stash_ref(target_ref) {
+                .map(str::to_owned)
+                .or_else(|| checkpoints_before.first().map(|c| c.stash_ref.clone()))
+                .unwrap_or_else(|| "stash@{0}".to_owned());
+            if !is_safe_stash_ref(&target_ref) {
                 return Err(format!("EINVAL: invalid stash reference: {target_ref}"));
             }
             let out = run_git_raw(
                 canonical_root,
-                &["stash", "apply", target_ref],
+                &["stash", "apply", &target_ref],
                 false,
                 64 * 1024,
             )?;
@@ -1988,16 +2140,25 @@ mod tests {
         // Reject unsafe branch names.
         assert!(git_switch_branch(&root, "--orphan", false).is_err());
 
-        // Make a dirty edit, discard it, then create & apply a checkpoint.
+        // Make a dirty edit and an untracked file, discard both cleanly.
         fs::write(root.join("README.md"), "temporary edit\n").unwrap();
-        let readme_path = "README.md".to_owned();
-        let discarded = git_discard_paths(&root, std::slice::from_ref(&readme_path)).unwrap();
+        fs::write(root.join("untracked_discard.txt"), "remove me\n").unwrap();
+        let discarded = git_discard_paths(
+            &root,
+            &["README.md".to_owned(), "untracked_discard.txt".to_owned()],
+        )
+        .unwrap();
         assert!(discarded.ok);
         assert_eq!(
             fs::read_to_string(root.join("README.md")).unwrap(),
             "line 1\nline 2 updated\nline 3\n"
         );
+        assert!(
+            !root.join("untracked_discard.txt").exists(),
+            "git_discard_paths must remove untracked files cleanly"
+        );
 
+        // Creating a checkpoint must be NON-DESTRUCTIVE (working tree edits stay intact!).
         fs::write(root.join("README.md"), "checkpointed content\n").unwrap();
         let created_cp =
             git_checkpoint_action(&root, Some("create"), Some("before-refactor"), None).unwrap();
@@ -2005,9 +2166,24 @@ mod tests {
         assert_eq!(created_cp.checkpoints.len(), 1);
         assert!(
             created_cp.checkpoints[0]
+                .stash_ref
+                .starts_with(CHECKPOINT_REF_PREFIX),
+            "expected refs/brulion/checkpoints/ ref, got {}",
+            created_cp.checkpoints[0].stash_ref
+        );
+        assert!(
+            created_cp.checkpoints[0]
                 .message
                 .contains("before-refactor")
         );
+        assert_eq!(
+            fs::read_to_string(root.join("README.md")).unwrap(),
+            "checkpointed content\n",
+            "checkpoint create must NOT wipe the working tree"
+        );
+
+        // Discard back to HEAD, then restore from the non-destructive checkpoint ref.
+        git_discard_paths(&root, &["README.md".to_owned()]).unwrap();
         assert_eq!(
             fs::read_to_string(root.join("README.md")).unwrap(),
             "line 1\nline 2 updated\nline 3\n"

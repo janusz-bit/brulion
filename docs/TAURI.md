@@ -1,7 +1,7 @@
 # Brulion Tauri v2 Shell & IPC Contract
 
 `src-tauri/` is Brulion's standalone Tauri v2 desktop (Linux, Windows, macOS) and Android shell.
-It delegates the full 216-method typed JSON-RPC and `ShellEvent` contract directly to the shared
+It delegates the full 217-method typed JSON-RPC and `ShellEvent` contract directly to the shared
 pure-Rust `brulion-app-shell` crate (`../rust/crates/brulion-app-shell`), layering native desktop
 and Android host capabilities beside it (OS filesystem `StdFs`, system clock, persisted
 `recentVaults` / `lastVault`, recursive filesystem watching, asset-protocol scoping, desktop tray,
@@ -149,9 +149,10 @@ and the `brulion-android` plugin).
 | `code_file_read` | `{ projectId, relativePath }` | `{ relativePath, content, lineCount, language, truncated }`; canonicalizes `relativePath` strictly inside the project root and reads bounded UTF-8 source text (max 512 KiB) via `brulion-codefiles` |
 | `code_terminal_exec` | `{ projectId, command, cols?, rows? }` | `{ exitCode, outputLines, cwd, durationMs, truncated }`; runs a command in the registered project directory with a 30s timeout and 512 KiB output cap, decoding ANSI/VT output cleanly via `brulion_term::Terminal` |
 | `acp_discover_agents` | – | `{ agents: [{ id, name, command, args, installed, resolvedPath?, protocol }], activeSession? }`; probes `PATH` and standard install locations for local ACP coding agents (Claude Code, Codex, Gemini CLI, OpenCode, plus saved custom binaries) |
-| `acp_session_start` | `{ agentId, workingDir, customCommand?, customArgs? }` | `{ sessionId, agentId, workingDir, capabilities, status }`; spawns the local ACP agent subprocess over stdio (`brulion-acp::Client`), performs `initialize` + `session/new`, and streams live `acp.event` events (`delta`, `toolApproval`, `status`, `done`, `error`) |
+| `acp_session_start` | `{ agentId, workingDir, customCommand?, customArgs? }` | `{ sessionId, agentId, workingDir, capabilities, status }`; spawns the local ACP agent subprocess over stdio (`brulion-acp::Client`), performs `initialize` + `session/new`, and streams live `brulion://acp-event` events (`delta`, `toolApproval`, `sessionInfo`, `activity`, `status`, `done`, `error`) |
 | `acp_session_send` | `{ sessionId, prompt, mode? }` | `{ ok, turnId }`; dispatches a live ACP user prompt turn to the active session |
 | `acp_session_respond_permission` | `{ sessionId, requestId, approved, optionId? }` | `{ ok }`; answers a pending ACP tool-approval request (`allow` / `reject`) |
+| `acp_session_cancel` | `{ sessionId }` | `{ ok }`; sends `session/cancel` to abort an in-flight ACP turn without terminating the session |
 | `acp_session_stop` | `{ sessionId }` | `{ ok }`; cancels and cleanly terminates the ACP child process and discards any ephemeral secret drops owned by that session |
 | `acp_session_poll` | `{ sessionId }` | `{ sessionId, acpSessionId?, agentId, agentName, workingDir, status, capabilities, messages, pendingApprovals, events, error? }`; returns buffered turn chunks, pending tool approvals, and session state |
 | `agent_usage_summary` | `{ days? }` | `{ days, pricesAsOf, inputTokens, outputTokens, cachedTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens, totalTokens, requests, estimatedCostUsd, costKnown, providers, models, daily }`; scans local Claude Code & Codex session logs via `brulion-agentusage` and computes API-equivalent USD costs via `brulion_agentusage::prices` |
@@ -271,7 +272,7 @@ and the `brulion-android` plugin).
 
 ## Typed RPC Methods (`invoke('rpc', { method, params })`)
 
-All 216 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
+All 217 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
 `brulion-wasm`. Every text position exchanged over this JSON-RPC contract (offsets, cursors,
 columns, and ranges) is measured in **UTF-16 code units** (JavaScript string indices) of the string
 the web frontend holds; `brulion-app-shell` converts to and from internal UTF-8 byte offsets at the

@@ -1308,7 +1308,7 @@ export const pl = {
     'Lokalni agenci ACP, skanowanie użycia tokenów, efemeryczne sekrety i parowanie Tailscale działają w natywnej aplikacji Tauri (Desktop / Android).',
   acpLocalAgentsTitle: 'Lokalni agenci kodujący (ACP)',
   acpLocalAgentsSubtitle:
-    'Uruchamiaj Claude Code, Codex, Gemini CLI lub OpenCode lokalnie po protokole Agent Client Protocol.',
+    'Uruchamiaj Antigravity, Claude Code, Codex, Gemini CLI lub OpenCode lokalnie po protokole Agent Client Protocol.',
   acpRefreshDiscoveryBtn: 'Odśwież wykrywanie',
   acpAgentInstalledBadge: 'Zainstalowany',
   acpAgentMissingBadge: 'Brak',
@@ -2250,7 +2250,6 @@ export const pl = {
   gymCatalogMore: 'Pokaż więcej',
   gymCatalogEmpty: 'Żadne ćwiczenie nie pasuje.',
   // Milestone 4A: Sync, 3-way Merge, Git Wizards & Backups
-  none: '`key-round`',
   settingsSyncIntervalLabel: 'Automatyczna synchronizacja',
   settingsSyncIntervalDesc: 'Synchronizuje w tle, gdy aplikacja jest otwarta.',
   settingsSyncIntervalOff: 'Wył.',

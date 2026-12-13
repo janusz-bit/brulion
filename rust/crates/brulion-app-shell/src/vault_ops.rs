@@ -647,10 +647,15 @@ pub fn set_property_in_content(
         .find(PropertySource::Yaml, trimmed_key)
         .or_else(|| existing.find(PropertySource::Logseq, trimmed_key));
     let source = existing_prop.map_or_else(|| existing.add_target(), |p| p.source);
-    let requested_kind = value_type
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .and_then(parse_property_type);
+    let requested_kind = value_type.and_then(|raw| {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("string") {
+            Some(PropertyType::Text)
+        } else {
+            parse_property_type(trimmed)
+        }
+    });
+    let explicit_kind = requested_kind.is_some();
     let kind = fixed_property_type(trimmed_key)
         .or(requested_kind)
         .or_else(|| existing_prop.map(|p| p.kind))
@@ -668,8 +673,15 @@ pub fn set_property_in_content(
         }
         PropertyType::Checkbox => {
             let lower = value.trim().to_ascii_lowercase();
-            let b = matches!(lower.as_str(), "true" | "1" | "yes" | "on" | "tak");
-            (MdValue::Bool(b), PropertyType::Checkbox)
+            if matches!(lower.as_str(), "true" | "1" | "yes" | "on" | "tak") {
+                (MdValue::Bool(true), PropertyType::Checkbox)
+            } else if explicit_kind
+                || matches!(lower.as_str(), "false" | "0" | "no" | "off" | "nie" | "")
+            {
+                (MdValue::Bool(false), PropertyType::Checkbox)
+            } else {
+                (MdValue::String(value.to_string()), PropertyType::Text)
+            }
         }
         PropertyType::Number => {
             if let Some(num) = parse_number_input(value.trim()) {
