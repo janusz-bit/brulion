@@ -605,6 +605,30 @@ fn views_and_bases() {
     assert_eq!(r.array("groups").len(), 2);
     let r = sandbox.run(&dir, &["base", "Projekty.base", "--view", "2"]);
     assert_eq!(r.int("view"), 1);
+    let r = sandbox.run(&dir, &["base", "Projekty.base", "--view", "DROGIE"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.int("view"), 0);
+    // A view the base does not have is an error with the views there are, never the first
+    // view's rows under the name that was asked for.
+    let r = sandbox.run(&dir, &["base", "Projekty.base", "--view", "Nie ma"]);
+    assert_eq!(r.code, 3, "{}", r.describe());
+    assert_eq!(r.error_code(), "view_not_found");
+    let details = r.json.value("error").get("details");
+    assert_eq!(details.get("view").to_qstring(), "Nie ma");
+    let names: Vec<String> = details
+        .get("views")
+        .as_array()
+        .map(|views| views.iter().map(Value::to_qstring).collect())
+        .unwrap_or_default();
+    assert_eq!(names, ["Drogie", "Stan"], "{}", r.describe());
+    let r = sandbox.run(&dir, &["base", "Projekty.base", "--view", "3"]);
+    assert_eq!(r.code, 3, "{}", r.describe());
+    assert_eq!(r.error_code(), "view_not_found");
+    // A page's block has one view, without a name.
+    let r = sandbox.run(&dir, &["base", "Strona z bazą", "--view", "1"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    let r = sandbox.run(&dir, &["base", "Strona z bazą", "--view", "Żółw"]);
+    assert_eq!(r.code, 3, "{}", r.describe());
     let r = sandbox.run(&dir, &["base", "Strona z bazą"]);
     assert_eq!(r.code, 0, "{}", r.describe());
     assert_eq!(r.text("kind"), "list");
