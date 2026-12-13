@@ -119,12 +119,21 @@ fn append_line(call: &mut Call<'_>, path: &str, line: &str) -> CommandResult {
 
 fn warn_if_past(call: &mut Call<'_>, spec: &DateSpec, arg: &str) {
     let now = call.ctx.now();
-    let past = match spec.time {
-        Some(time) => DateTime::from_parts(spec.date, time) < now.datetime,
-        None => spec.date < now.date(),
+    // A reminder without a time rings at the notebook's default reminder time (docs/SYNTAX.md
+    // §6): "today" after that time has passed already. A due, scheduled or start day is not past
+    // before it ends.
+    let mut at = *spec;
+    if at.time.is_none() && matches!(arg, "remind" | "alarm" | "at") {
+        at.time = call
+            .nb()
+            .map(|nb| nb.vault().config().default_reminder_time);
+    }
+    let past = match at.time {
+        Some(time) => DateTime::from_parts(at.date, time) < now.datetime,
+        None => at.date < now.date(),
     };
     if past {
-        let shown = spec.to_string();
+        let shown = at.to_string();
         let mut details = Object::new();
         details.insert("argument", arg);
         details.insert("date", shown.as_str());

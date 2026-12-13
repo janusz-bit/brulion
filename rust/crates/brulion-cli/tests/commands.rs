@@ -841,6 +841,76 @@ fn reminders() {
     );
 }
 
+/// A reminder without a time rings at the notebook's default reminder time, so "today" after that
+/// time is in the past as "today 9:00" is: `remind add --at dziś` and `task add --remind / --alarm
+/// dziś` warn. A due day is not past before it ends, and the notebook's own time counts.
+#[test]
+fn a_reminder_for_today_after_the_default_time_is_past() {
+    let mut sandbox = Sandbox::new("remind-today");
+    let dir = sandbox.vault(&[("Dom.md", "# Dom\n")]);
+    // Now is 10:30; the default reminder time is 09:00.
+    let r = sandbox.run(
+        &dir,
+        &["remind", "add", "Leki", "--at", "dziś", "--page", "Dom"],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.text("written"), "- Leki ⏰ 2026-10-14");
+    assert!(r.warned("date_in_past"), "{}", r.describe());
+    for option in ["--remind", "--alarm"] {
+        let r = sandbox.run(
+            &dir,
+            &["task", "add", "Leki", option, "dziś", "--page", "Dom"],
+        );
+        assert_eq!(r.code, 0, "{}", r.describe());
+        assert!(r.warned("date_in_past"), "{option}: {}", r.describe());
+    }
+    // A reminder for tomorrow, and a due day that has not ended: no warning.
+    let r = sandbox.run(
+        &dir,
+        &["remind", "add", "Leki", "--at", "jutro", "--page", "Dom"],
+    );
+    assert!(!r.warned("date_in_past"), "{}", r.describe());
+    let r = sandbox.run(
+        &dir,
+        &["task", "add", "Leki", "--due", "dziś", "--page", "Dom"],
+    );
+    assert!(!r.warned("date_in_past"), "{}", r.describe());
+    // Before the default time today's reminder is still ahead…
+    let r = sandbox.spawn(
+        &[
+            "--vault",
+            &dir,
+            "--now",
+            "2026-10-14 08:00",
+            "remind",
+            "add",
+            "Leki",
+            "--at",
+            "dziś",
+            "--page",
+            "Dom",
+        ],
+        b"",
+        &[],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(!r.warned("date_in_past"), "{}", r.describe());
+    // …and so it is at 10:30 in a notebook whose reminders ring at noon.
+    let noon = sandbox.vault(&[
+        ("Dom.md", "# Dom\n"),
+        (
+            ".brulion/config.json",
+            "{\"defaultReminderTime\": \"12:00\"}",
+        ),
+    ]);
+    let r = sandbox.run(
+        &noon,
+        &["remind", "add", "Leki", "--at", "dziś", "--page", "Dom"],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(!r.warned("date_in_past"), "{}", r.describe());
+}
+
 /// `remind list` cuts its window in the machine's local time, whatever its zone is — on the
 /// command line and through the MCP server: the reminders of the local day asked for, and the
 /// ones ahead of the local "now" (cut in UTC, a zone east of it would list the evening before and
