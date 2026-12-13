@@ -2184,6 +2184,98 @@ fn block_links_and_the_history() {
     );
 }
 
+/// `history restore` writes the bytes a version recorded — also when they are not UTF-8 (their
+/// decoded text has U+FFFD where the letters were), and over a page that is not UTF-8.
+#[test]
+fn history_restore_brings_back_the_bytes_of_a_version_that_is_not_utf8() {
+    let mut sandbox = Sandbox::new("restore-bytes");
+    // "- wpis: zażółć gęślą jaźń" in windows-1250 (an old Notepad file) is what the device's
+    // history kept; the page holds what a rewrite of its decoded text left of it.
+    let cp1250: &[u8] = b"- wpis: za\xbf\xf3\xb3\xe6 g\xea\x9cl\xb9 ja\x9f\xf1\r\n";
+    let lossy = "- wpis: za\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD} g\u{FFFD}\u{FFFD}l\u{FFFD} ja\u{FFFD}\u{FFFD}\r\n";
+    let dir = sandbox.vault(&[("Stara.md", lossy)]);
+    let state = sandbox.root.join("stan").to_string_lossy().into_owned();
+    let history = brulion_vault::History::new(
+        std::sync::Arc::new(brulion_vault::StdFs::new()),
+        std::sync::Arc::new(brulion_vault::SystemClock),
+        &format!("{state}/history"),
+    );
+    // (Recorded the day before NOW: 2026-10-13 12:00 UTC.)
+    assert!(
+        history.snapshot_bytes_at("Stara.md", cp1250, "sync", 1_791_892_800_000),
+        "{}",
+        history.error_string()
+    );
+    drop(history);
+    let r = sandbox.run(
+        &dir,
+        &["--state-dir", &state, "history", "list", "Stara.md"],
+    );
+    let versions = r.array("versions");
+    assert_eq!(versions.len(), 1, "{}", r.describe());
+    let id = versions[0].get("id").to_qstring();
+    // A dry run writes nothing.
+    let dry = sandbox.run(
+        &dir,
+        &[
+            "--state-dir",
+            &state,
+            "--allow-destructive",
+            "--dry-run",
+            "history",
+            "restore",
+            "Stara.md",
+            &id,
+        ],
+    );
+    assert_eq!(dry.code, 0, "{}", dry.describe());
+    assert!(
+        dry.flag("dryRun") && !dry.flag("changed"),
+        "{}",
+        dry.describe()
+    );
+    assert_eq!(read(&dir, "Stara.md"), lossy.as_bytes());
+    let restore = |id: &str| {
+        sandbox.run(
+            &dir,
+            &[
+                "--state-dir",
+                &state,
+                "--allow-destructive",
+                "history",
+                "restore",
+                "Stara.md",
+                id,
+            ],
+        )
+    };
+    let r = restore(&id);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(r.flag("changed"), "{}", r.describe());
+    assert_eq!(r.text("restored"), id);
+    assert!(r.warned("invalid_utf8"), "{}", r.describe());
+    assert_eq!(read(&dir, "Stara.md"), cp1250);
+    // What the restore replaced is a version too…
+    let r = sandbox.run(
+        &dir,
+        &["--state-dir", &state, "history", "list", "Stara.md"],
+    );
+    let versions = r.array("versions");
+    assert_eq!(versions.len(), 2, "{}", r.describe());
+    let replaced = versions[0].get("id").to_qstring();
+    assert_ne!(replaced, id);
+    // …and the page goes back to it, although an edit of a page that is not UTF-8 is refused.
+    let r = restore(&replaced);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(r.flag("changed"), "{}", r.describe());
+    assert_eq!(read(&dir, "Stara.md"), lossy.as_bytes());
+    // The version the page holds already: nothing to write.
+    let r = restore(&replaced);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(!r.flag("changed"), "{}", r.describe());
+    assert_eq!(read(&dir, "Stara.md"), lossy.as_bytes());
+}
+
 /// "2026-10-14 10:30:00".
 fn looks_like_stamp(text: &str) -> bool {
     let b = text.as_bytes();

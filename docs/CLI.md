@@ -307,7 +307,7 @@ Never compute a hash yourself.
 | `block link <ref>` | | `{id, ref ((id)), wikiLink [[Page#^id]], embed, headingLink}` — the app's "Copy link" (the same page name: the shortest unique target, a daily note's file name), adding the id | yes |
 | `history list <ref>` | | versions of a page on this device (also a deleted one) | |
 | `history show <id>` | | a version's text | |
-| `history restore <ref> <id>` | | write a version back (the current text is kept as one) | destructive |
+| `history restore <ref> <id>` | | write a version back (the current text is kept as one); a version that is not UTF-8 — or any version over a page that is not UTF-8 now — comes back as the bytes it recorded (warning `invalid_utf8`) | destructive |
 | `extension docs [<section>]` | | the reference for writing extensions (docs/EXTENSIONS.md as built in): `{sections, text}`; a section's words give only the sections whose heading has them (`extension docs views`) | |
 | `extension list` | | the extension pages `{id, title, path, hash, codeHash, permissions, description, overrides?, problems, state}` — state on this device: `approved`, `approval` (waits for the user), `off`, `problem`, `duplicate` — and the built-ins | |
 | `extension show <name>` | | an extension's page and code (a built-in's source, and `overridePage`: the page that replaces it) | |

@@ -9,13 +9,13 @@ use brulion_calc::{
 };
 use brulion_dates::{clock_time, format_human, iso_date, parse_natural_date, strip_natural_date};
 use brulion_notebook::{
-    ResolvedStatus, WriteOptions, block_links, content_hash, dialect_config, format_ref,
-    looks_like_item_ref, page_link_target_in, resolve,
+    ResolvedStatus, WriteOptions, block_links, content_hash, decode_text, dialect_config,
+    format_ref, looks_like_item_ref, page_link_target_in, resolve,
 };
 use brulion_qtjson::{Object, Value};
 use brulion_text_offsets::utf16_offset;
 use brulion_tr::tr;
-use brulion_vault::History;
+use brulion_vault::{ChangeSource, History};
 use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
@@ -23,8 +23,10 @@ use jiff::tz::TimeZone;
 use crate::commands::common::{int, parts};
 use crate::context::Call;
 use crate::notes::trimmed;
+use crate::output::unified_diff;
 use crate::types::{
-    CommandResult, EXIT_CONFLICT, EXIT_NOT_FOUND, EXIT_PARSE, EXIT_UNAVAILABLE, EXIT_USAGE,
+    CommandResult, EXIT_CONFLICT, EXIT_INTERNAL, EXIT_NOT_FOUND, EXIT_PARSE, EXIT_UNAVAILABLE,
+    EXIT_USAGE,
 };
 
 fn calc_line_json(r: &CalcLineResult, line_offset: i64) -> Value {
@@ -447,7 +449,7 @@ pub fn history_restore(call: &mut Call<'_>) -> CommandResult {
         return call.failed();
     };
     let id = trimmed(&call.str("id")).to_owned();
-    let Some(text) = h.read(&id) else {
+    let Some(bytes) = h.read_bytes(&id) else {
         return version_not_found(call, &id);
     };
     // The version must belong to the page (ids are unique, so this is cheap to check).
@@ -464,6 +466,17 @@ pub fn history_restore(call: &mut Call<'_>) -> CommandResult {
             Object::new(),
         );
     }
+    // A version that is not UTF-8 comes back byte for byte: its decoded text has a U+FFFD for
+    // every byte of a broken character, and the edit below would write those. So does any version
+    // over a page that is not UTF-8 now, which an edit of its text refuses to touch.
+    let page_is_utf8 = match call.nb() {
+        Some(nb) => nb.read(&target).valid_utf8,
+        None => return call.failed(),
+    };
+    if std::str::from_utf8(&bytes).is_err() || !page_is_utf8 {
+        return restore_bytes(call, &target, &id, &bytes);
+    }
+    let text = h.read(&id).unwrap_or_default();
     let options = WriteOptions {
         may_create: true, // a deleted page comes back
         ..WriteOptions::default()
@@ -476,6 +489,73 @@ pub fn history_restore(call: &mut Call<'_>) -> CommandResult {
     };
     let mut o = call.write_json(&written);
     o.insert("restored", id.as_str());
+    call.ok(o, "")
+}
+
+/// `history restore` of a version as the bytes it recorded (see there): written through the
+/// vault, which keeps the content it replaces as a version first. The result is the one of an
+/// edit (`Call::write_json`); its diff shows the texts as they are read.
+fn restore_bytes(call: &mut Call<'_>, target: &str, id: &str, bytes: &[u8]) -> CommandResult {
+    if !call.lock() {
+        return call.failed();
+    }
+    let dry = call.dry_run();
+    let with_diff = call.ctx.globals.diff;
+    let Some(nb) = call.nb() else {
+        return call.failed();
+    };
+    let before = nb.read(target);
+    let same = before.exists && before.bytes.as_slice() == bytes;
+    let write = !dry && !same;
+    let mut error = String::new();
+    if write {
+        if nb.vault().write_binary(target, bytes, ChangeSource::User) {
+            nb.sync();
+        } else {
+            error = nb.vault().error_string().to_owned();
+        }
+    }
+    if !error.is_empty() {
+        let mut details = Object::new();
+        details.insert("path", target);
+        return call.fail(
+            EXIT_INTERNAL,
+            "io_error",
+            &tr!("brulion::cli", "Could not write %1: %2", target, error),
+            details,
+        );
+    }
+    let hash_after = if same {
+        before.hash.clone()
+    } else if dry {
+        String::new()
+    } else {
+        content_hash(bytes)
+    };
+    let mut o = Object::new();
+    o.insert("path", target);
+    o.insert("changed", write);
+    o.insert("created", !before.exists);
+    o.insert("hashBefore", before.hash.as_str());
+    o.insert("hashAfter", hash_after);
+    if dry && !same {
+        o.insert("dryRun", true);
+    }
+    if !same && (dry || with_diff) {
+        let after = decode_text(bytes);
+        o.insert("diff", unified_diff(&before.text, &after, target, ""));
+    }
+    o.insert("restored", id);
+    if !same {
+        call.warn(
+            "invalid_utf8",
+            &tr!(
+                "brulion::cli",
+                "Not valid UTF-8: the bytes of the version are restored as they were recorded"
+            ),
+            Object::new(),
+        );
+    }
     call.ok(o, "")
 }
 
