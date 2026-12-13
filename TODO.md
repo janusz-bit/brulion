@@ -39,6 +39,55 @@ no open items left.
     (`scripts/desktop-test.sh`) and Android emulator E2E (`e2e-android` PR label) verifying startup
     and recording cold-start timing before/after.
 
+* **Restore and automate Brulion's own F-Droid repository on GitHub Pages for Tauri v2 releases**
+  *(proposed by user, 2026-12-13)*
+  * **Problem:** `scripts/fdroid-repo.sh` and `.github/workflows/fdroid.yml` still target the
+    deleted Qt/Emscripten release pipeline and have been skipped on every release since v0.39.0:
+    (1) `.github/workflows/tauri-release.yml` never calls `.github/workflows/fdroid.yml`, and
+    `fdroid.yml:61` skips `Release v…` pushes expecting the removed `release.yml` caller;
+    (2) `scripts/fdroid-repo.sh:166-191` expects removed Qt asset names
+    (`Brulion-<ver>-x86_64.AppImage`, `Brulion-<ver>-windows-x86_64-setup.exe`,
+    `brulion-web-<ver>.html`, `brulion-web-<ver>.zip`) and asserts removed Emscripten files
+    (`brulion.js`, `brulion.wasm`, `qtloader.js`) instead of current Tauri v2 release assets
+    (`Brulion_<ver>_amd64.AppImage`, `Brulion_<ver>_aarch64.AppImage`,
+    `Brulion_<ver>_x64-setup.exe`, `brulion-<ver>-windows-x86_64-tauri.zip`,
+    `Brulion_<ver>_aarch64.dmg`, `brulion-web-wasm-<ver>.zip`, `brulion-<ver>-arm64-v8a.apk`,
+    `brulion-<ver>-armeabi-v7a.apk`); (3) `.github/workflows/wasm-pages.yml` also deploys to the
+    `github-pages` environment, risking overwriting the F-Droid `repo/` and landing page unless
+    coordinated.
+  * **Done when:** `scripts/fdroid-repo.sh` and `packaging/fdroid-repo/index.html` match current
+    Tauri v2 + WASM release assets (including Android APKs and `brulion-web-wasm-<ver>.zip`
+    unpacked into `app/` with Tauri WASM assertions instead of `qtloader.js`),
+    `.github/workflows/tauri-release.yml` calls `.github/workflows/fdroid.yml` on non-prerelease
+    releases, GitHub Pages deployments between `fdroid.yml` and `wasm-pages.yml` are coordinated so
+    `repo/` and `app/` never clobber each other, and `docs/ANDROID.md` / `docs/RELEASE_TAURI.md`
+    document the current F-Droid pipeline.
+  * **Tests:** `bash -n scripts/fdroid-repo.sh`, local fixture test of `scripts/fdroid-repo.sh`
+    with a test APK and ephemeral keystore verifying `repo/index-v2.json`, `repo/entry.jar`,
+    `index.html` (no unreplaced `@...@` placeholders), `privacy.html`, and `app/` WASM assets, plus
+    workflow YAML validation.
+
+* **Add exercise videos and photos to the Gym (`silownia`) extension and view** *(proposed by user,
+  2026-12-13)*
+  * **Problem:** `rust/crates/brulion-extensions/builtin/exercises.json` already ships
+    `free-exercise-db` (Unlicense) `pictures` metadata and `plugins/silownia/src/views.rs:1024-1144`
+    emits `type: "pictures"` for the extension view, yet `web/src/views/GymView.tsx` shows neither
+    photos nor videos for exercises (in the Catalog tab or during active workouts),
+    `plugins/silownia/src/catalog.rs:477` (`catalog_row`) omits `pictures` URLs from
+    `ext_vm_exercises_search`, and there is no support for exercise demonstration videos (local
+    vault video/photo attachments or `video:`/`media:` properties on exercise notes, plus an
+    animated start↔end photo preview toggle for `free-exercise-db` exercises).
+  * **Done when:** `catalog_row` (`plugins/silownia/src/catalog.rs`, with rebuilt `silownia.wasm`)
+    and `GymView.tsx` display exercise photos (`free-exercise-db` start/end images with local
+    cache/offline fallback and start↔end frame toggle/lightbox) and exercise videos/photos attached
+    to or linked from an exercise note (`video:`/`media:` properties or embedded vault media) inside
+    both the Gym Catalog detail view and active workout exercise rows, with `en`/`pl`/`de` i18n
+    strings, Nocny 2 styling (`DESIGN.md`), and updated `docs/UI.md` & `docs/guide/{en,pl,de}/`.
+  * **Tests:** Rust/WASM tests in `plugins/silownia` and `brulion-wasm-plugins/tests/silownia_wasm.rs`
+    verifying `pictures` and custom `video`/`media` properties; Vitest tests for `GymView`
+    photo/video rendering, offline/missing-image fallback, and start↔end toggle; desktop E2E plus
+    before/after desktop and phone (412×915) screenshots via `scripts/app-control.sh`.
+
 * **Browser build: never overwrite an unread or unrestorable notebook snapshot, and guard against
   two tabs** *(proposed by Fable 5.2 audit, 2026-12-13)*
   * **Problem:** In the WASM build the whole notebook is one IndexedDB snapshot.
