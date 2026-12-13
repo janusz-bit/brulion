@@ -1,6 +1,6 @@
 import { Dumbbell, Flame, Layers, MoreHorizontal, Puzzle, Sparkles } from 'lucide-react';
 import { useState } from 'react';
-import { Spinner } from '@/components';
+import { BRULION_ICONS, BrulionIcon, Spinner, type BrulionIconName } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { ExtensionContributionDto } from '@/rpc';
 import { canonicalExtensionId } from '@/shell/destinations';
@@ -50,9 +50,21 @@ function slotIcon(name: string, size: number) {
   }
 }
 
+function railSlotIcon(name: string, size: number) {
+  const safeName: BrulionIconName = name in BRULION_ICONS ? (name as BrulionIconName) : 'puzzle';
+  return <BrulionIcon name={safeName} size={size} strokeWidth={1.85} />;
+}
+
 export interface ExtensionSlotProps {
   slot: ContributionSlot;
   collapsed?: boolean;
+  inRail?: boolean;
+  describedById?: string;
+  activeTipId?: string | null;
+  onRailItemFocus?: (id: string, label: string, anchor: HTMLElement) => void;
+  onRailItemBlur?: (id: string) => void;
+  onRailItemPointerEnter?: (id: string, label: string, anchor: HTMLElement) => void;
+  onRailItemPointerLeave?: (id: string) => void;
   pagePath?: string;
   line?: number;
   onInsertText?: (text: string) => void;
@@ -62,6 +74,13 @@ export interface ExtensionSlotProps {
 export function ExtensionSlot({
   slot,
   collapsed = false,
+  inRail = false,
+  describedById,
+  activeTipId,
+  onRailItemFocus,
+  onRailItemBlur,
+  onRailItemPointerEnter,
+  onRailItemPointerLeave,
   pagePath,
   line,
   onInsertText,
@@ -236,7 +255,65 @@ export function ExtensionSlot({
     );
   }
 
-  // `sidebar` / `bottomNav` slot
+  if (slot === 'sidebar' && inRail) {
+    return (
+      <div
+        className="m9b-contrib-section m9b-contrib-section--rail"
+        data-testid={`ext-contrib-${slot}`}
+      >
+        <div className="m9b-contrib-section__divider" aria-hidden="true" />
+        <div className="m9b-contrib-section__group">
+          {visible.map((item) => {
+            const key = `${item.extension}:${item.id}`;
+            const tipId = `contrib:${key}`;
+            const isBusy = busyKey === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                className="shell-rail__item m9b-contrib"
+                aria-label={t('extSlotItemAria', {
+                  title: item.label,
+                  name: item.extensionTitle,
+                })}
+                aria-busy={isBusy}
+                aria-describedby={activeTipId === tipId ? describedById : undefined}
+                onClick={() => void runItem(item)}
+                onFocus={(e) => onRailItemFocus?.(tipId, item.label, e.currentTarget)}
+                onBlur={() => onRailItemBlur?.(tipId)}
+                onPointerEnter={(e) =>
+                  onRailItemPointerEnter?.(tipId, item.label, e.currentTarget)
+                }
+                onPointerLeave={() => onRailItemPointerLeave?.(tipId)}
+                data-testid={`ext-contrib-${slot}-${item.id}`}
+              >
+                <span className="shell-rail__icon">
+                  {isBusy ? <Spinner size={16} /> : railSlotIcon(item.icon, 19)}
+                </span>
+                <span className="shell-rail__label">{item.label}</span>
+              </button>
+            );
+          })}
+          {hasMore ? (
+            <button
+              type="button"
+              className="shell-rail__item m9b-contrib"
+              aria-label={t('extSlotMore')}
+              onClick={() => setExpanded(true)}
+              data-testid={`ext-contrib-${slot}-more`}
+            >
+              <span className="shell-rail__icon">
+                <MoreHorizontal size={18} strokeWidth={1.85} aria-hidden="true" />
+              </span>
+              <span className="shell-rail__label">{t('extSlotMore')}</span>
+            </button>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
+
+  // `sidebar` / `bottomNav` slot (standalone outside desktop rail)
   return (
     <div className="m9b-contrib-section" data-testid={`ext-contrib-${slot}`}>
       {!collapsed ? (

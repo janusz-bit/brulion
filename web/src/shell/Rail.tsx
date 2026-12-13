@@ -1,5 +1,6 @@
 import { Database } from 'lucide-react';
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { BRULION_ICONS, BrulionIcon, type BrulionIconName } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
@@ -13,6 +14,34 @@ import { ExtensionSlot } from './ShellContributionItems';
 
 export interface RailProps {
   tablet?: boolean;
+}
+
+const RAIL_FOCUS_TIP_ID = 'shell-rail-focus-tip';
+
+interface RailTipTarget {
+  id: string;
+  label: string;
+  anchor: HTMLElement;
+}
+
+/**
+ * Determine whether a focus event on a rail item came from keyboard navigation rather than a
+ * pointer click. Respects `installNativeAppFeel()`'s `data-input-modality` (which guards
+ * WebKitGTK mouse clicks) and falls back to `:focus-visible` in headless test environments.
+ */
+function isKeyboardRailFocus(target: HTMLElement, pointerDown: boolean): boolean {
+  if (pointerDown) return false;
+  const modality = document.documentElement.dataset.inputModality;
+  if (modality === 'pointer') return false;
+  if (modality === 'keyboard') return true;
+  try {
+    if (document.activeElement === target) {
+      return target.matches(':focus-visible');
+    }
+  } catch {
+    // Selector unsupported in this environment.
+  }
+  return true;
 }
 
 function renderDestinationIcon(icon: string, size = 19) {
@@ -51,7 +80,11 @@ export function Rail({ tablet = false }: RailProps) {
 
   // Per DESIGN.md & docs/REDESIGN.md: expand on pointer hover ONLY, never on keyboard focus.
   const [hovered, setHovered] = useState(false);
-  const [focusedItemId, setFocusedItemId] = useState<string | null>(null);
+  const [focusedTip, setFocusedTip] = useState<RailTipTarget | null>(null);
+  const [hoverTip, setHoverTip] = useState<RailTipTarget | null>(null);
+  const [tipPos, setTipPos] = useState<{ left: number; top: number } | null>(null);
+  const railRef = useRef<HTMLElement | null>(null);
+  const pointerFocusRef = useRef(false);
 
   const visibleRailGroups = getVisibleRailGroups({ extensions, uiLayout, platform });
   const pluginDestinations = getPluginDestinations({
@@ -66,6 +99,65 @@ export function Rail({ tablet = false }: RailProps) {
   // only ever sees one navigation column (the Agents sidebar with its `Agents ▾` switcher).
   const folded = !tablet && agentsActive;
   const effectiveHovered = hovered && railExpands;
+  const activeTip = tablet || folded || effectiveHovered ? null : (hoverTip ?? focusedTip);
+
+  // Track global pointer/keyboard modality transitions so clicking anywhere dismisses any
+  // floating rail keyboard tooltip and pointer clicks never trigger a focus tooltip.
+  useEffect(() => {
+    const onPointerDown = () => {
+      pointerFocusRef.current = true;
+      setFocusedTip(null);
+    };
+    const onPointerRelease = () => {
+      // Clear after synchronous mousedown -> focus dispatch completes.
+      window.setTimeout(() => {
+        pointerFocusRef.current = false;
+      }, 0);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      pointerFocusRef.current = false;
+      if (event.key === 'Escape') {
+        setFocusedTip(null);
+        setHoverTip(null);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown, { capture: true, passive: true });
+    window.addEventListener('mousedown', onPointerDown, { capture: true, passive: true });
+    window.addEventListener('pointerup', onPointerRelease, { capture: true, passive: true });
+    window.addEventListener('mouseup', onPointerRelease, { capture: true, passive: true });
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('mousedown', onPointerDown, true);
+      window.removeEventListener('pointerup', onPointerRelease, true);
+      window.removeEventListener('mouseup', onPointerRelease, true);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, []);
+
+  const handleItemFocus = useCallback((id: string, label: string, anchor: HTMLElement) => {
+    if (!isKeyboardRailFocus(anchor, pointerFocusRef.current)) {
+      setFocusedTip(null);
+      return;
+    }
+    setFocusedTip({ id, label, anchor });
+  }, []);
+
+  const handleItemBlur = useCallback((id: string) => {
+    setFocusedTip((prev) => (prev?.id === id ? null : prev));
+  }, []);
+
+  const handleItemPointerEnter = useCallback(
+    (id: string, label: string, anchor: HTMLElement) => {
+      if (tablet || folded || railExpands) return;
+      setHoverTip({ id, label, anchor });
+    },
+    [tablet, folded, railExpands],
+  );
+
+  const handleItemPointerLeave = useCallback((id: string) => {
+    setHoverTip((prev) => (prev?.id === id ? null : prev));
+  }, []);
 
   const badgeKindFor = (entry: DestinationSpec): 'danger' | 'agent' | undefined => {
     if (entry.id === 'tasks' && overdueTasks > 0) return 'danger';
@@ -78,7 +170,6 @@ export function Rail({ tablet = false }: RailProps) {
     const active = entry.id === 'agents' ? agentsActive : activeDestination === entry.id;
     const label = t(entry.labelKey);
     const badgeKind = badgeKindFor(entry);
-    const showFocusTip = !tablet && !hovered && focusedItemId === entry.id;
 
     return (
       <button
@@ -88,9 +179,12 @@ export function Rail({ tablet = false }: RailProps) {
         data-destination={entry.id}
         aria-label={label}
         aria-current={active ? 'page' : undefined}
+        aria-describedby={activeTip?.id === entry.id ? RAIL_FOCUS_TIP_ID : undefined}
         onClick={() => void navigate({ destination: entry.id })}
-        onFocus={() => setFocusedItemId(entry.id)}
-        onBlur={() => setFocusedItemId((prev) => (prev === entry.id ? null : prev))}
+        onFocus={(e) => handleItemFocus(entry.id, label, e.currentTarget)}
+        onBlur={() => handleItemBlur(entry.id)}
+        onPointerEnter={(e) => handleItemPointerEnter(entry.id, label, e.currentTarget)}
+        onPointerLeave={() => handleItemPointerLeave(entry.id)}
       >
         <span className="shell-rail__icon">
           {renderDestinationIcon(entry.icon, 19)}
@@ -102,11 +196,6 @@ export function Rail({ tablet = false }: RailProps) {
           ) : null}
         </span>
         <span className="shell-rail__label">{label}</span>
-        {showFocusTip ? (
-          <span className="shell-rail__focus-tip" role="tooltip">
-            {label}
-          </span>
-        ) : null}
       </button>
     );
   };
@@ -120,6 +209,40 @@ export function Rail({ tablet = false }: RailProps) {
     if (!el) return;
     setMoreBelow(el.scrollTop + el.clientHeight < el.scrollHeight - 2);
   }, []);
+  const updateTipPos = useCallback(() => {
+    if (!activeTip || !activeTip.anchor.isConnected) {
+      setTipPos(null);
+      return;
+    }
+    const navEl = navRef.current;
+    const itemRect = activeTip.anchor.getBoundingClientRect();
+    // Hide the tooltip if a scrolled nav item has moved outside the visible scroll viewport.
+    if (navEl && navEl.contains(activeTip.anchor)) {
+      const scrollRect = navEl.getBoundingClientRect();
+      if (
+        scrollRect.height > 0 &&
+        itemRect.height > 0 &&
+        (itemRect.bottom <= scrollRect.top + 2 || itemRect.top >= scrollRect.bottom - 2)
+      ) {
+        setTipPos(null);
+        return;
+      }
+    }
+    const railRect = railRef.current?.getBoundingClientRect();
+    const left = Math.round((railRect && railRect.width > 0 ? railRect.right : itemRect.right) + 8);
+    const rawTop = Math.round(itemRect.top + itemRect.height / 2);
+    const maxTop = window.innerHeight > 40 ? window.innerHeight - 20 : rawTop;
+    const top = Math.max(20, Math.min(maxTop, rawTop));
+    setTipPos({ left, top });
+  }, [activeTip]);
+
+  useLayoutEffect(() => {
+    updateTipPos();
+    if (!activeTip) return;
+    window.addEventListener('resize', updateTipPos);
+    return () => window.removeEventListener('resize', updateTipPos);
+  }, [activeTip, updateTipPos]);
+
   useEffect(() => {
     measureNav();
     const el = navRef.current;
@@ -137,22 +260,40 @@ export function Rail({ tablet = false }: RailProps) {
       data-folded={folded ? 'true' : 'false'}
     >
       <nav
+        ref={railRef}
         aria-label={t('appName')}
         data-testid="desktop-rail"
         data-expanded={!tablet && !folded && effectiveHovered ? 'true' : 'false'}
         className={`shell-rail ${tablet ? 'shell-rail--tablet' : ''} ${!tablet && !folded && effectiveHovered ? 'shell-rail--hovered' : ''}`.trim()}
+        onPointerDownCapture={() => {
+          pointerFocusRef.current = true;
+          setFocusedTip(null);
+        }}
+        onMouseDownCapture={() => {
+          pointerFocusRef.current = true;
+          setFocusedTip(null);
+        }}
+        onKeyDownCapture={() => {
+          pointerFocusRef.current = false;
+        }}
         onPointerEnter={() => {
           if (!tablet && !folded && railExpands) setHovered(true);
         }}
-        onPointerLeave={() => setHovered(false)}
+        onPointerLeave={() => {
+          setHovered(false);
+          setHoverTip(null);
+        }}
       >
         <button
           type="button"
           className="shell-rail__brand"
           data-testid="rail-vault-btn"
           aria-label={vaultName}
+          aria-describedby={activeTip?.id === 'brand' ? RAIL_FOCUS_TIP_ID : undefined}
           title={t('vaultSwitcherOpenAria')}
           onClick={() => setVaultSwitcherOpen(true)}
+          onFocus={(e) => handleItemFocus('brand', vaultName, e.currentTarget)}
+          onBlur={() => handleItemBlur('brand')}
         >
           <span className="shell-rail__avatar" aria-hidden="true" />
           <span className="shell-rail__label">{vaultName}</span>
@@ -162,7 +303,10 @@ export function Rail({ tablet = false }: RailProps) {
           ref={navRef}
           className={`shell-rail__nav ${moreBelow ? 'shell-rail__nav--more-below' : ''}`.trim()}
           data-testid="desktop-rail-nav"
-          onScroll={measureNav}
+          onScroll={() => {
+            measureNav();
+            updateTipPos();
+          }}
         >
           {visibleRailGroups.map((group, idx) => (
             <Fragment key={group[0]?.id ?? idx}>
@@ -180,7 +324,6 @@ export function Rail({ tablet = false }: RailProps) {
                     activeDestination === 'extension' &&
                     activeExtensionId === dest.extension &&
                     (activeExtensionViewId ?? 'main') === dest.viewId;
-                  const showFocusTip = !tablet && !hovered && focusedItemId === key;
                   return (
                     <button
                       key={key}
@@ -190,6 +333,7 @@ export function Rail({ tablet = false }: RailProps) {
                       data-extension-id={dest.extension}
                       aria-label={dest.label}
                       aria-current={active ? 'page' : undefined}
+                      aria-describedby={activeTip?.id === key ? RAIL_FOCUS_TIP_ID : undefined}
                       onClick={() =>
                         void navigate({
                           destination: 'extension',
@@ -197,27 +341,37 @@ export function Rail({ tablet = false }: RailProps) {
                           viewId: dest.viewId,
                         })
                       }
-                      onFocus={() => setFocusedItemId(key)}
-                      onBlur={() => setFocusedItemId((prev) => (prev === key ? null : prev))}
+                      onFocus={(e) => handleItemFocus(key, dest.label, e.currentTarget)}
+                      onBlur={() => handleItemBlur(key)}
+                      onPointerEnter={(e) =>
+                        handleItemPointerEnter(key, dest.label, e.currentTarget)
+                      }
+                      onPointerLeave={() => handleItemPointerLeave(key)}
                     >
                       <span className="shell-rail__icon">
                         {renderDestinationIcon(dest.icon, 19)}
                       </span>
                       <span className="shell-rail__label">{dest.label}</span>
-                      {showFocusTip ? (
-                        <span className="shell-rail__focus-tip" role="tooltip">
-                          {dest.label}
-                        </span>
-                      ) : null}
                     </button>
                   );
                 })}
               </div>
             </>
           ) : null}
-          <ExtensionSlot slot="sidebar" collapsed={!effectiveHovered && !tablet} />
+          <ExtensionSlot
+            slot="sidebar"
+            inRail
+            collapsed={!effectiveHovered && !tablet}
+            describedById={RAIL_FOCUS_TIP_ID}
+            activeTipId={activeTip?.id ?? null}
+            onRailItemFocus={handleItemFocus}
+            onRailItemBlur={handleItemBlur}
+            onRailItemPointerEnter={handleItemPointerEnter}
+            onRailItemPointerLeave={handleItemPointerLeave}
+          />
         </div>
 
+        <div className="shell-rail__footer-divider" aria-hidden="true" />
         <div className="shell-rail__group shell-rail__footer">
           {(() => {
             const syncLabel =
@@ -235,19 +389,17 @@ export function Rail({ tablet = false }: RailProps) {
                 type="button"
                 className="shell-rail__item"
                 aria-label={t('settingsSyncNow')}
+                aria-describedby={activeTip?.id === 'sync' ? RAIL_FOCUS_TIP_ID : undefined}
                 onClick={() => void triggerSync()}
-                onFocus={() => setFocusedItemId('sync')}
-                onBlur={() => setFocusedItemId((prev) => (prev === 'sync' ? null : prev))}
+                onFocus={(e) => handleItemFocus('sync', syncLabel, e.currentTarget)}
+                onBlur={() => handleItemBlur('sync')}
+                onPointerEnter={(e) => handleItemPointerEnter('sync', syncLabel, e.currentTarget)}
+                onPointerLeave={() => handleItemPointerLeave('sync')}
               >
                 <span className="shell-rail__icon">
                   <BrulionIcon name="refresh-cw" size={18} strokeWidth={1.85} />
                 </span>
                 <span className="shell-rail__label">{syncLabel}</span>
-                {!tablet && !hovered && focusedItemId === 'sync' ? (
-                  <span className="shell-rail__focus-tip" role="tooltip">
-                    {syncLabel}
-                  </span>
-                ) : null}
               </button>
             );
           })()}
@@ -256,9 +408,12 @@ export function Rail({ tablet = false }: RailProps) {
             type="button"
             className="shell-rail__item"
             aria-label={dark ? t('themeToggleLight') : t('themeToggleDark')}
+            aria-describedby={activeTip?.id === 'theme' ? RAIL_FOCUS_TIP_ID : undefined}
             onClick={() => void setAppearance({ dark: !dark })}
-            onFocus={() => setFocusedItemId('theme')}
-            onBlur={() => setFocusedItemId((prev) => (prev === 'theme' ? null : prev))}
+            onFocus={(e) => handleItemFocus('theme', t('themeShort'), e.currentTarget)}
+            onBlur={() => handleItemBlur('theme')}
+            onPointerEnter={(e) => handleItemPointerEnter('theme', t('themeShort'), e.currentTarget)}
+            onPointerLeave={() => handleItemPointerLeave('theme')}
           >
             <span className="shell-rail__icon">
               {dark ? (
@@ -268,11 +423,6 @@ export function Rail({ tablet = false }: RailProps) {
               )}
             </span>
             <span className="shell-rail__label">{t('themeShort')}</span>
-            {!tablet && !hovered && focusedItemId === 'theme' ? (
-              <span className="shell-rail__focus-tip" role="tooltip">
-                {t('themeShort')}
-              </span>
-            ) : null}
           </button>
 
           <button
@@ -281,20 +431,20 @@ export function Rail({ tablet = false }: RailProps) {
             data-testid="rail-docs-btn"
             aria-label={t('docsNavLabel')}
             aria-pressed={isDocsVault}
+            aria-describedby={activeTip?.id === 'docs' ? RAIL_FOCUS_TIP_ID : undefined}
             title={`${t('docsNavLabel')} (Ctrl+Shift+B)`}
             onClick={() => void toggleDocsVault()}
-            onFocus={() => setFocusedItemId('docs')}
-            onBlur={() => setFocusedItemId((prev) => (prev === 'docs' ? null : prev))}
+            onFocus={(e) => handleItemFocus('docs', t('docsNavLabel'), e.currentTarget)}
+            onBlur={() => handleItemBlur('docs')}
+            onPointerEnter={(e) =>
+              handleItemPointerEnter('docs', t('docsNavLabel'), e.currentTarget)
+            }
+            onPointerLeave={() => handleItemPointerLeave('docs')}
           >
             <span className="shell-rail__icon">
               <BrulionIcon name="circle-help" size={18} strokeWidth={1.85} />
             </span>
             <span className="shell-rail__label">{t('docsNavLabel')}</span>
-            {!tablet && !hovered && focusedItemId === 'docs' ? (
-              <span className="shell-rail__focus-tip" role="tooltip">
-                {t('docsNavLabel')}
-              </span>
-            ) : null}
           </button>
 
           <button
@@ -302,22 +452,35 @@ export function Rail({ tablet = false }: RailProps) {
             className={`shell-rail__item ${activeDestination === 'settings' ? 'shell-rail__item--active' : ''}`.trim()}
             aria-label={t('navSettings')}
             aria-current={activeDestination === 'settings' ? 'page' : undefined}
+            aria-describedby={activeTip?.id === 'settings' ? RAIL_FOCUS_TIP_ID : undefined}
             onClick={() => void navigate({ destination: 'settings' })}
-            onFocus={() => setFocusedItemId('settings')}
-            onBlur={() => setFocusedItemId((prev) => (prev === 'settings' ? null : prev))}
+            onFocus={(e) => handleItemFocus('settings', t('navSettings'), e.currentTarget)}
+            onBlur={() => handleItemBlur('settings')}
+            onPointerEnter={(e) =>
+              handleItemPointerEnter('settings', t('navSettings'), e.currentTarget)
+            }
+            onPointerLeave={() => handleItemPointerLeave('settings')}
           >
             <span className="shell-rail__icon">
               <BrulionIcon name="settings" size={18} strokeWidth={1.85} />
             </span>
             <span className="shell-rail__label">{t('navSettings')}</span>
-            {!tablet && !hovered && focusedItemId === 'settings' ? (
-              <span className="shell-rail__focus-tip" role="tooltip">
-                {t('navSettings')}
-              </span>
-            ) : null}
           </button>
         </div>
       </nav>
+      {activeTip && tipPos && typeof document !== 'undefined'
+        ? createPortal(
+            <span
+              id={RAIL_FOCUS_TIP_ID}
+              className="shell-rail__focus-tip"
+              role="tooltip"
+              style={{ left: tipPos.left, top: tipPos.top }}
+            >
+              {activeTip.label}
+            </span>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }
