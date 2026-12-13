@@ -1,0 +1,7 @@
+Nowości w 0.47.0:
+• Obsługa Antigravity ACP/IDE, czat AI i strumieniowanie ACP
+• Pasek Baz, stos w Inspektorze, podział ekranu, Tablica i Szukanie
+• Przebudowany układ mobilny i szlify interfejsu desktopowego
+• Utwardzenie bezpieczeństwa, tryb Kod i poprawki WASM
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.47.0
