@@ -58,6 +58,7 @@ import { sendWebNotification } from './pwaRuntime';
 const KEY_SYNC_CFG = 'brulion:browser-sync-cfg';
 const KEY_SYNC_SECRET = 'brulion:browser-sync-secret';
 const KEY_SYNC_E2E_SECRET = 'brulion:browser-sync-e2e-secret';
+const KEY_SYNC_ETAGS = 'brulion:browser-sync-etags';
 const KEY_AI_CFG = 'brulion:browser-ai-cfg';
 const KEY_AI_SECRET = 'brulion:browser-ai-secret';
 const KEY_GH_CFG = 'brulion:browser-gh-cfg';
@@ -221,12 +222,194 @@ function buildWebdavUrl(cfg: {
 }): string {
   const base = cfg.serverUrl.trim().replace(/\/+$/, '');
   const folder = cfg.remoteFolder.trim().replace(/^\/+|\/+$/g, '');
+  const encodedFolder = folder ? encodeRelativeUrlPath(folder) : '';
   if (cfg.provider === 'nextcloud' && cfg.username.trim()) {
     const user = encodeURIComponent(cfg.username.trim());
-    const suffix = folder ? `/${folder}` : '';
+    const suffix = encodedFolder ? `/${encodedFolder}` : '';
     return `${base}/remote.php/dav/files/${user}${suffix}`;
   }
-  return folder ? `${base}/${folder}` : base;
+  return encodedFolder ? `${base}/${encodedFolder}` : base;
+}
+
+interface WebdavRemoteEntry {
+  relPath: string;
+  etag?: string;
+  lastModified?: string;
+  url: string;
+}
+
+interface SyncedMetaEntry {
+  etag?: string;
+  lastModified?: string;
+  contentHash: string;
+}
+
+function quickContentHash(text: string): string {
+  // Fast deterministic FNV-1a 32-bit hash for change detection between sync runs
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `${text.length}:${(hash >>> 0).toString(16)}`;
+}
+
+function safeDecodePathname(pathname: string): string {
+  return pathname
+    .split('/')
+    .map((seg) => {
+      try {
+        return decodeURIComponent(seg);
+      } catch {
+        return seg;
+      }
+    })
+    .join('/');
+}
+
+function extractRelativeWebdavPath(
+  rawHref: string,
+  baseUrl: string,
+  currentDirUrl: string,
+  currentRelPrefix: string,
+): string | null {
+  try {
+    const resolved = new URL(rawHref.trim(), currentDirUrl.endsWith('/') ? currentDirUrl : `${currentDirUrl}/`);
+    const entryPath = safeDecodePathname(resolved.pathname).replace(/\/+$/, '');
+    const basePath = safeDecodePathname(new URL(baseUrl).pathname).replace(/\/+$/, '');
+    const curPath = safeDecodePathname(new URL(currentDirUrl).pathname).replace(/\/+$/, '');
+
+    if (entryPath === basePath || entryPath === curPath) {
+      return '';
+    }
+    if (basePath && entryPath.startsWith(`${basePath}/`)) {
+      return entryPath.slice(basePath.length + 1).replace(/^\/+|\/+$/g, '');
+    }
+    const trimmedBase = basePath.replace(/^\/+/, '');
+    if (trimmedBase) {
+      const marker = `/${trimmedBase}/`;
+      const idx = entryPath.indexOf(marker);
+      if (idx !== -1) {
+        return entryPath.slice(idx + marker.length).replace(/^\/+|\/+$/g, '');
+      }
+      if (entryPath.endsWith(`/${trimmedBase}`)) {
+        return '';
+      }
+    }
+    if (curPath && entryPath.startsWith(`${curPath}/`)) {
+      const tail = entryPath.slice(curPath.length + 1).replace(/^\/+|\/+$/g, '');
+      return currentRelPrefix ? `${currentRelPrefix}/${tail}` : tail;
+    }
+    const fallback = entryPath.replace(/^\/+|\/+$/g, '');
+    return fallback || null;
+  } catch {
+    return null;
+  }
+}
+
+function parseWebdavPropfindXml(
+  xml: string,
+  baseUrl: string,
+  currentDirUrl: string,
+  currentRelPrefix: string,
+): { files: WebdavRemoteEntry[]; subdirs: Array<{ relPath: string; url: string }> } {
+  const files: WebdavRemoteEntry[] = [];
+  const subdirs: Array<{ relPath: string; url: string }> = [];
+  const responseRe = /<[^:>]*:?response\b[^>]*>([\s\S]*?)<\/[^:>]*:?response>/gi;
+  let match: RegExpExecArray | null = responseRe.exec(xml);
+  let foundResponseBlocks = false;
+
+  while (match) {
+    foundResponseBlocks = true;
+    const block = match[1] ?? '';
+    const hrefMatch = block.match(/<[^:>]*:?href\b[^>]*>([^<]+)<\/[^:>]*:?href>/i);
+    if (hrefMatch && hrefMatch[1]) {
+      const rawHref = hrefMatch[1].trim();
+      const relPath = extractRelativeWebdavPath(rawHref, baseUrl, currentDirUrl, currentRelPrefix);
+      if (relPath && relPath.length > 0) {
+        const isCollection =
+          /<[^:>]*:?collection\b/i.test(block) || rawHref.endsWith('/');
+        const fullUrl = `${baseUrl}/${encodeRelativeUrlPath(relPath)}`;
+        if (isCollection) {
+          subdirs.push({ relPath, url: fullUrl });
+        } else if (relPath.toLowerCase().endsWith('.md')) {
+          const etagMatch = block.match(/<[^:>]*:?getetag\b[^>]*>([^<]+)<\/[^:>]*:?getetag>/i);
+          const lmMatch = block.match(
+            /<[^:>]*:?getlastmodified\b[^>]*>([^<]+)<\/[^:>]*:?getlastmodified>/i,
+          );
+          files.push({
+            relPath,
+            etag: etagMatch?.[1]?.trim(),
+            lastModified: lmMatch?.[1]?.trim(),
+            url: fullUrl,
+          });
+        }
+      }
+    }
+    match = responseRe.exec(xml);
+  }
+
+  if (!foundResponseBlocks) {
+    const hrefMatches = Array.from(xml.matchAll(/<[^:>]*:?href\b[^>]*>([^<]+)<\/[^:>]*:?href>/gi));
+    for (const m of hrefMatches) {
+      const rawHref = (m[1] ?? '').trim();
+      if (!rawHref) continue;
+      const relPath = extractRelativeWebdavPath(rawHref, baseUrl, currentDirUrl, currentRelPrefix);
+      if (relPath && relPath.toLowerCase().endsWith('.md')) {
+        files.push({
+          relPath,
+          url: `${baseUrl}/${encodeRelativeUrlPath(relPath)}`,
+        });
+      }
+    }
+  }
+
+  return { files, subdirs };
+}
+
+async function listRemoteWebdavEntries(
+  baseUrl: string,
+  authHeaders: Record<string, string>,
+): Promise<Map<string, WebdavRemoteEntry>> {
+  const entries = new Map<string, WebdavRemoteEntry>();
+  const queue: Array<{ url: string; relPrefix: string }> = [{ url: baseUrl, relPrefix: '' }];
+  const visited = new Set<string>();
+  const MAX_DIRS = 64;
+
+  while (queue.length > 0 && visited.size < MAX_DIRS) {
+    const current = queue.shift()!;
+    const normKey = current.url.replace(/\/+$/, '');
+    if (visited.has(normKey)) continue;
+    visited.add(normKey);
+
+    const propRes = await fetch(current.url, {
+      method: 'PROPFIND',
+      headers: { ...authHeaders, Depth: '1' },
+    });
+    if (!propRes.ok && propRes.status !== 207) {
+      if (current.relPrefix === '') {
+        throw new Error(`WebDAV PROPFIND failed (HTTP ${propRes.status})`);
+      }
+      continue;
+    }
+    const xml = await propRes.text();
+    const { files, subdirs } = parseWebdavPropfindXml(
+      xml,
+      baseUrl,
+      current.url,
+      current.relPrefix,
+    );
+    for (const file of files) {
+      entries.set(file.relPath, file);
+    }
+    for (const dir of subdirs) {
+      const dirKey = dir.url.replace(/\/+$/, '');
+      if (!visited.has(dirKey)) {
+        queue.push({ url: dir.url, relPrefix: dir.relPath });
+      }
+    }
+  }
+  return entries;
 }
 
 export function getBrowserSyncConfig(): SyncConfigDto {
@@ -270,7 +453,19 @@ export function saveBrowserSyncConfig(payload: SaveSyncConfigPayload): SyncConfi
 export async function browserTestSyncConnection(
   payload?: SaveSyncConfigPayload,
 ): Promise<SyncTestResult> {
-  const cfg = payload ? saveBrowserSyncConfig(payload) : getBrowserSyncConfig();
+  const saved = getBrowserSyncConfig();
+  const cfg = payload
+    ? {
+        ...saved,
+        provider: payload.provider,
+        serverUrl: payload.serverUrl.trim(),
+        remoteFolder: payload.remoteFolder.trim(),
+        username: payload.username.trim(),
+        localFolder: payload.localFolder.trim(),
+        e2eEnabled: Boolean(payload.e2eEnabled),
+        syncIntervalMinutes: Math.max(0, Math.floor(payload.syncIntervalMinutes ?? 0)),
+      }
+    : saved;
   if (cfg.provider !== 'nextcloud' && cfg.provider !== 'webdav') {
     return { ok: true, message: 'Browser offline vault active (IndexedDB).' };
   }
@@ -278,7 +473,9 @@ export async function browserTestSyncConnection(
     return { ok: false, message: 'Server URL is required for WebDAV/Nextcloud sync.' };
   }
   const url = buildWebdavUrl(cfg);
-  const password = payload?.password ?? readSecret(KEY_SYNC_SECRET);
+  const password = payload?.clearPassword
+    ? ''
+    : (payload?.password ?? readSecret(KEY_SYNC_SECRET));
   const headers: Record<string, string> = { Depth: '0' };
   if (cfg.username && password) {
     headers.Authorization = `Basic ${base64EncodeUtf8(`${cfg.username}:${password}`)}`;
@@ -362,27 +559,15 @@ export async function browserRunWebdavSync(
 
   let uploaded = 0;
   let downloaded = 0;
+  let conflicts = 0;
   try {
-    const propRes = await fetch(baseUrl, {
-      method: 'PROPFIND',
-      headers: { ...authHeaders, Depth: '1' },
-    });
-    if (!propRes.ok && propRes.status !== 207) {
-      throw new Error(`WebDAV PROPFIND failed (HTTP ${propRes.status})`);
-    }
-    const xml = await propRes.text();
-    const hrefMatches = Array.from(xml.matchAll(/<[^:>]*:?href[^>]*>([^<]+)<\/[^:>]*:?href>/gi));
-    const remoteMdNames = new Set<string>();
-    for (const m of hrefMatches) {
-      const href = decodeURIComponent(m[1] ?? '');
-      const baseName = href.split('/').filter(Boolean).pop() ?? '';
-      if (baseName.endsWith('.md')) remoteMdNames.add(baseName);
-    }
+    const remoteEntries = await listRemoteWebdavEntries(baseUrl, authHeaders);
+    const savedEtags = readJson<Record<string, SyncedMetaEntry>>(KEY_SYNC_ETAGS, {});
+    const nextEtags: Record<string, SyncedMetaEntry> = { ...savedEtags };
 
     if (client) {
       const pages = await listAllPages(client);
       const localPaths = new Set<string>();
-      const localBaseNames = new Set<string>();
       const ensuredDirs = new Set<string>();
 
       for (const page of pages) {
@@ -394,8 +579,73 @@ export async function browserRunWebdavSync(
           relPath = `${stem}_${suffix}.md`;
         }
         localPaths.add(relPath);
-        const leaf = relPath.split('/').pop() ?? relPath;
-        localBaseNames.add(leaf);
+
+        const detail = await client.call('page.read', { pageId: page.id });
+        const body = extractPageMarkdown(detail);
+        const localHash = quickContentHash(body);
+        const etagKey = `${baseUrl}::${relPath}`;
+        const prevMeta = savedEtags[etagKey];
+        const remoteEntry = remoteEntries.get(relPath);
+
+        if (remoteEntry) {
+          const remoteChanged = prevMeta
+            ? Boolean(
+                (remoteEntry.etag && remoteEntry.etag !== prevMeta.etag) ||
+                  (!remoteEntry.etag &&
+                    remoteEntry.lastModified &&
+                    remoteEntry.lastModified !== prevMeta.lastModified),
+              )
+            : true;
+          const localChanged = !prevMeta || prevMeta.contentHash !== localHash;
+
+          if (!remoteChanged && !localChanged) {
+            continue;
+          }
+
+          if (remoteChanged) {
+            // Fetch remote content so we never blindly overwrite newer remote edits
+            const getRes = await fetch(remoteEntry.url, {
+              method: 'GET',
+              headers: authHeaders,
+            });
+            if (!getRes.ok) {
+              throw new Error(`WebDAV GET failed for ${relPath} (HTTP ${getRes.status})`);
+            }
+            const remoteText = await getRes.text();
+            const remoteHash = quickContentHash(remoteText);
+            const effectiveEtag = getRes.headers?.get('etag') ?? remoteEntry.etag;
+            const effectiveLm = getRes.headers?.get('last-modified') ?? remoteEntry.lastModified;
+
+            if (remoteHash === localHash) {
+              nextEtags[etagKey] = {
+                etag: effectiveEtag,
+                lastModified: effectiveLm,
+                contentHash: localHash,
+              };
+              continue;
+            }
+
+            if (prevMeta && !localChanged) {
+              // Fast-forward pull: only remote changed since last sync
+              await client.call('page.write', {
+                pageId: page.id,
+                content: remoteText,
+                title: page.title,
+              });
+              nextEtags[etagKey] = {
+                etag: effectiveEtag,
+                lastModified: effectiveLm,
+                contentHash: remoteHash,
+              };
+              downloaded += 1;
+              continue;
+            }
+
+            // Both sides diverged (or first sync with differing remote file): preserve remote without clobbering
+            conflicts += 1;
+            continue;
+          }
+        }
 
         // Best-effort MKCOL for parent folders so nested WebDAV PUT succeeds
         const parts = relPath.split('/');
@@ -417,44 +667,72 @@ export async function browserRunWebdavSync(
           }
         }
 
-        const detail = await client.call('page.read', { pageId: page.id });
-        const body = extractPageMarkdown(detail);
+        const putHeaders: Record<string, string> = {
+          ...authHeaders,
+          'Content-Type': 'text/markdown; charset=utf-8',
+        };
+        if (prevMeta?.etag && remoteEntry) {
+          putHeaders['If-Match'] = prevMeta.etag;
+        }
         const putRes = await fetch(`${baseUrl}/${encodeRelativeUrlPath(relPath)}`, {
           method: 'PUT',
-          headers: { ...authHeaders, 'Content-Type': 'text/markdown; charset=utf-8' },
+          headers: putHeaders,
           body,
         });
-        if (putRes.ok || putRes.status === 201 || putRes.status === 204) {
-          uploaded += 1;
+        if (putRes.status === 412) {
+          conflicts += 1;
+          continue;
         }
+        if (!putRes.ok && putRes.status !== 201 && putRes.status !== 204) {
+          throw new Error(`WebDAV PUT failed for ${relPath} (HTTP ${putRes.status})`);
+        }
+        nextEtags[etagKey] = {
+          etag: putRes.headers?.get('etag') ?? remoteEntry?.etag,
+          lastModified: putRes.headers?.get('last-modified') ?? remoteEntry?.lastModified,
+          contentHash: localHash,
+        };
+        uploaded += 1;
       }
-      for (const remoteName of remoteMdNames) {
-        if (localPaths.has(remoteName) || localBaseNames.has(remoteName)) continue;
-        const getRes = await fetch(`${baseUrl}/${encodeURIComponent(remoteName)}`, {
+
+      for (const [remoteRelPath, remoteEntry] of remoteEntries) {
+        if (localPaths.has(remoteRelPath)) continue;
+        const getRes = await fetch(remoteEntry.url, {
           method: 'GET',
           headers: authHeaders,
         });
-        if (getRes.ok) {
-          const text = await getRes.text();
-          const title = remoteName.replace(/\.md$/i, '');
-          const created = await client.call('page.create', { title });
-          await client.call('page.write', { pageId: created.id, content: text, title });
-          downloaded += 1;
+        if (!getRes.ok) {
+          throw new Error(`WebDAV GET failed for ${remoteRelPath} (HTTP ${getRes.status})`);
         }
+        const text = await getRes.text();
+        const segs = remoteRelPath.split('/').filter(Boolean);
+        const fileName = segs[segs.length - 1] ?? remoteRelPath;
+        const title = fileName.replace(/\.md$/i, '');
+        const created = await client.call('page.create', { title });
+        await client.call('page.write', { pageId: created.id, content: text, title });
+        nextEtags[`${baseUrl}::${remoteRelPath}`] = {
+          etag: getRes.headers?.get('etag') ?? remoteEntry.etag,
+          lastModified: getRes.headers?.get('last-modified') ?? remoteEntry.lastModified,
+          contentHash: quickContentHash(text),
+        };
+        downloaded += 1;
       }
+      writeJson(KEY_SYNC_ETAGS, nextEtags);
     }
 
     return {
       ok: true,
-      state: 'synced',
+      state: conflicts > 0 ? 'conflict' : 'synced',
       provider: cfg.provider === 'nextcloud' ? 'Nextcloud (Web)' : 'WebDAV (Web)',
       lastSyncedAt: stamp,
       uploaded,
       downloaded,
       deleted: 0,
       merged: 0,
-      conflicts: 0,
-      message: `Synced via browser WebDAV (↑${uploaded} ↓${downloaded})`,
+      conflicts,
+      message:
+        conflicts > 0
+          ? `Synced via browser WebDAV (↑${uploaded} ↓${downloaded}, ${conflicts} conflict${conflicts === 1 ? '' : 's'})`
+          : `Synced via browser WebDAV (↑${uploaded} ↓${downloaded})`,
       encrypted: false,
       needsConfirmation: false,
       pendingDeletions: [],
@@ -470,7 +748,7 @@ export async function browserRunWebdavSync(
       downloaded,
       deleted: 0,
       merged: 0,
-      conflicts: 0,
+      conflicts,
       message: errorMsg,
       error: errorMsg,
       encrypted: false,
@@ -521,8 +799,22 @@ export async function browserSendAiMessage(
   args: AiSendArgs,
   override?: SaveAiConfigPayload,
 ): Promise<AiSendResult> {
-  const cfg = override ? saveBrowserAiConfig(override) : getBrowserAiConfig();
-  const apiKey = override?.apiKey ?? readSecret(KEY_AI_SECRET);
+  const saved = getBrowserAiConfig();
+  const cfg: AiConfigDto = override
+    ? {
+        provider: override.provider,
+        baseUrl: override.baseUrl.trim().replace(/\/+$/, ''),
+        model: override.model.trim(),
+        hasApiKey: override.clearApiKey
+          ? false
+          : Boolean((override.apiKey ?? '').trim() || saved.hasApiKey),
+        systemPrompt: override.systemPrompt.trim(),
+        effectiveModel: override.provider === 'none' ? '' : override.model.trim(),
+      }
+    : saved;
+  const apiKey = override?.clearApiKey
+    ? ''
+    : (override?.apiKey ?? readSecret(KEY_AI_SECRET));
 
   if (cfg.provider === 'none') {
     return {
@@ -563,7 +855,7 @@ export async function browserSendAiMessage(
   try {
     if (cfg.provider === 'anthropic') {
       const endpoint = `${cfg.baseUrl || 'https://api.anthropic.com'}/v1/messages`;
-      const model = cfg.model || 'claude-sonnet-4-5';
+      const model = args.model?.trim() || cfg.model || 'claude-sonnet-4-5';
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: {
@@ -609,7 +901,7 @@ export async function browserSendAiMessage(
     // OpenAI-compatible (OpenAI, Ollama, OpenRouter, vLLM, etc.)
     const base = cfg.baseUrl || 'https://api.openai.com/v1';
     const endpoint = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
-    const model = cfg.model || 'gpt-4o-mini';
+    const model = args.model?.trim() || cfg.model || 'gpt-4o-mini';
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
@@ -719,7 +1011,18 @@ export function saveBrowserGithubConfig(payload: SaveGitHubConfigPayload): GitHu
 export async function browserTestGithubConnection(
   payload?: SaveGitHubConfigPayload,
 ): Promise<GitHubTestResult> {
-  const cfg = payload ? saveBrowserGithubConfig(payload) : getBrowserGithubConfig();
+  const saved = getBrowserGithubConfig();
+  const cfg = payload
+    ? {
+        ...saved,
+        hostKind: payload.hostKind,
+        apiBaseUrl: payload.apiBaseUrl.trim().replace(/\/+$/, ''),
+        owner: payload.owner.trim(),
+        repo: payload.repo.trim(),
+        branch: payload.branch.trim() || 'main',
+        subdir: payload.subdir.trim(),
+      }
+    : saved;
   if (!cfg.owner || !cfg.repo) {
     return {
       ok: false,
@@ -728,11 +1031,30 @@ export async function browserTestGithubConnection(
       headSha: '',
     };
   }
-  const token = payload?.token ?? readSecret(KEY_GH_SECRET);
-  const base = (cfg.apiBaseUrl || 'https://api.github.com').replace(/\/+$/, '');
-  const url = `${base}/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}`;
-  const headers: Record<string, string> = { Accept: 'application/vnd.github+json' };
-  if (token) headers.Authorization = `Bearer ${token}`;
+  const token = payload?.clearToken ? '' : (payload?.token ?? readSecret(KEY_GH_SECRET));
+  let url: string;
+  const headers: Record<string, string> = {};
+  if (cfg.hostKind === 'gitlab') {
+    const root = (cfg.apiBaseUrl || 'https://gitlab.com')
+      .replace(/\/+$/, '')
+      .replace(/\/api\/v4$/i, '');
+    const projectPath = encodeURIComponent(`${cfg.owner}/${cfg.repo}`);
+    url = `${root}/api/v4/projects/${projectPath}`;
+    headers.Accept = 'application/json';
+    if (token) headers['PRIVATE-TOKEN'] = token;
+  } else if (cfg.hostKind === 'forgejo') {
+    const root = (cfg.apiBaseUrl || 'https://codeberg.org')
+      .replace(/\/+$/, '')
+      .replace(/\/api\/v1$/i, '');
+    url = `${root}/api/v1/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}`;
+    headers.Accept = 'application/json';
+    if (token) headers.Authorization = `token ${token}`;
+  } else {
+    const base = (cfg.apiBaseUrl || 'https://api.github.com').replace(/\/+$/, '');
+    url = `${base}/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}`;
+    headers.Accept = 'application/vnd.github+json';
+    if (token) headers.Authorization = `Bearer ${token}`;
+  }
   try {
     const res = await fetch(url, { headers });
     if (!res.ok) {
@@ -743,17 +1065,24 @@ export async function browserTestGithubConnection(
         headSha: '',
       };
     }
-    const json = (await res.json()) as { full_name?: string; default_branch?: string };
+    const json = (await res.json()) as {
+      full_name?: string;
+      path_with_namespace?: string;
+      default_branch?: string;
+    };
+    const displayName = json.full_name ?? json.path_with_namespace ?? `${cfg.owner}/${cfg.repo}`;
     return {
       ok: true,
-      message: `Connected to ${json.full_name ?? `${cfg.owner}/${cfg.repo}`}`,
+      message: `Connected to ${displayName}`,
       defaultBranch: json.default_branch ?? cfg.branch,
       headSha: '',
     };
   } catch (err) {
+    const serviceLabel =
+      cfg.hostKind === 'gitlab' ? 'GitLab' : cfg.hostKind === 'forgejo' ? 'Forgejo' : 'GitHub';
     return {
       ok: false,
-      message: formatCorsOrFetchError(err, 'GitHub'),
+      message: formatCorsOrFetchError(err, serviceLabel),
       defaultBranch: '',
       headSha: '',
     };
@@ -833,11 +1162,20 @@ export function saveBrowserCaldavConfig(payload: SaveCalDavConfigPayload): CalDa
 export async function browserTestCaldavConnection(
   payload?: SaveCalDavConfigPayload,
 ): Promise<CalDavTestResult> {
-  const cfg = payload ? saveBrowserCaldavConfig(payload) : getBrowserCaldavConfig();
+  const saved = getBrowserCaldavConfig();
+  const cfg = payload
+    ? {
+        ...saved,
+        serverUrl: payload.serverUrl.trim(),
+        username: payload.username.trim(),
+      }
+    : saved;
   if (!cfg.serverUrl) {
     return { ok: false, message: 'CalDAV server URL is required.', calendars: [] };
   }
-  const password = payload?.password ?? readSecret(KEY_CALDAV_SECRET);
+  const password = payload?.clearPassword
+    ? ''
+    : (payload?.password ?? readSecret(KEY_CALDAV_SECRET));
   const headers: Record<string, string> = { Depth: '0' };
   if (cfg.username && password) {
     headers.Authorization = `Basic ${base64EncodeUtf8(`${cfg.username}:${password}`)}`;

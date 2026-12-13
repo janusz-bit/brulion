@@ -219,7 +219,7 @@ describe('Wave 13D: Visual PDF preview, Gym quick access & lazy shell chunks', (
     expect(within(drawer).getByTestId('pdf-visual-preview')).toHaveAttribute('data-page', '5');
   });
 
-  it('exposes a Gym command with the original dumbbell icon that opens Extensions with Gym focused', async () => {
+  it('exposes a Gym command with the original dumbbell icon that opens the native Gym view', async () => {
     const client = new BrulionClient(createMockTransport());
     render(<App client={client} />);
     await screen.findByTestId('journal-view');
@@ -234,14 +234,8 @@ describe('Wave 13D: Visual PDF preview, Gym quick access & lazy shell chunks', (
 
     fireEvent.click(gymOption);
 
-    const view = await screen.findByTestId('extensions-view');
-    const card = within(view).getByTestId('extensions-gym-quick-card');
-    await waitFor(() => {
-      expect(card).toHaveAttribute('data-focused', 'true');
-    });
-    expect(document.activeElement).toBe(card);
-    expect(useAppStore.getState().preferredExtensionId).toBeNull();
-    expect(useAppStore.getState().activeDestination).toBe('extensions');
+    await screen.findByTestId('gym-view');
+    expect(useAppStore.getState().activeDestination).toBe('gym');
   });
 
   it('renders the Gym quick access card in Extensions with the dumbbell icon and quick actions', async () => {

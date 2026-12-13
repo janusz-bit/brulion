@@ -326,7 +326,7 @@ describe('v0.44 walkthrough polish (PR 6)', () => {
   });
 
   describe('m13: Inspector tabs', () => {
-    it('renders all five German tabs in the compact tab bar', async () => {
+    it('renders all six German tabs in the compact tab bar', async () => {
       await renderApp({ language: 'de', width: 1440 });
       const inspector = await screen.findByTestId('inspector');
       const tabs = within(inspector).getByTestId('inspector-tabs');
@@ -337,6 +337,7 @@ describe('v0.44 walkthrough polish (PR 6)', () => {
         'Notizen',
         'Tag',
         'Graph',
+        'Stapel',
       ]);
 
       const rule = ruleBody(css('app.css'), '.shell-inspector__tabs .b-segmented__item {');

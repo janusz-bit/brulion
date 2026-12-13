@@ -10,6 +10,7 @@ import {
   FileText,
   GitBranch,
   Info,
+  Link2,
   Pencil,
   Sigma,
   Table2,
@@ -139,9 +140,18 @@ function matchRichBySource<T extends { source: string }>(
 ): T | undefined {
   if (!list || list.length === 0) return undefined;
   const normBody = normalizeRichSource(body);
+  const strippedBody = normalizeRichSourceLines(body);
+  if (fallbackIndex !== undefined && fallbackIndex >= 0 && fallbackIndex < list.length) {
+    const atIndex = list[fallbackIndex]!;
+    if (
+      normalizeRichSource(atIndex.source) === normBody ||
+      normalizeRichSourceLines(atIndex.source) === strippedBody
+    ) {
+      return atIndex;
+    }
+  }
   const exact = list.find((item) => normalizeRichSource(item.source) === normBody);
   if (exact) return exact;
-  const strippedBody = normalizeRichSourceLines(body);
   const loose = list.find((item) => normalizeRichSourceLines(item.source) === strippedBody);
   if (loose) return loose;
   return fallbackIndex !== undefined ? list[fallbackIndex] : undefined;
@@ -179,7 +189,7 @@ export function detectInlineRichBlock(
       };
     }
     if (lang === 'dataview' || lang === 'query') {
-      const dataviewBlock = matchRichBySource(richBlocks?.dataviews, body);
+      const dataviewBlock = matchRichBySource(richBlocks?.dataviews, body, occurrenceIndex);
       return {
         kind: 'query',
         lang,
@@ -276,9 +286,10 @@ export function detectInlineRichBlock(
     }
   }
 
-  // 5. Standalone note/block transclusion (`![[Note]]` or `{{embed [[Note]]}}`)
+  // 5. Standalone note/block transclusion (`![[Note]]`, `!((block-id))`, or `{{embed [[Note]]}}`)
   const transMatch =
     /^!\[\[([^\]\n]+)\]\]$/.exec(trimmed) ??
+    /^!\(\(([^)\n]+)\)\)$/.exec(trimmed) ??
     /^\{\{\s*embed\s+(?:\[\[([^\]\n]+)\]\]|\(\(([^)\n]+)\)\))\s*\}\}$/i.exec(trimmed);
   if (transMatch) {
     const rawTarget = (transMatch[1] ?? transMatch[2] ?? '').trim();
@@ -338,6 +349,72 @@ function calloutTone(type?: string): 'info' | 'warning' | 'danger' | 'success' |
   return 'neutral';
 }
 
+function calloutTypeLabel(rawType: string | undefined, language: 'pl' | 'en' | 'de', fallback: string): string {
+  const k = (rawType ?? '').trim().toLowerCase();
+  if (!k) return fallback;
+  const plLabels: Record<string, string> = {
+    note: 'Notatka',
+    abstract: 'Podsumowanie',
+    summary: 'Podsumowanie',
+    tldr: 'W skrócie',
+    info: 'Informacja',
+    todo: 'Do zrobienia',
+    tip: 'Wskazówka',
+    hint: 'Wskazówka',
+    important: 'Ważne',
+    success: 'Sukces',
+    check: 'Gotowe',
+    done: 'Gotowe',
+    question: 'Pytanie',
+    help: 'Pomoc',
+    faq: 'FAQ',
+    warning: 'Ostrzeżenie',
+    caution: 'Uwaga',
+    attention: 'Uwaga',
+    failure: 'Niepowodzenie',
+    fail: 'Niepowodzenie',
+    missing: 'Brak',
+    danger: 'Niebezpieczeństwo',
+    error: 'Błąd',
+    bug: 'Błąd',
+    example: 'Przykład',
+    quote: 'Cytat',
+    cite: 'Cytat',
+  };
+  const deLabels: Record<string, string> = {
+    note: 'Notiz',
+    abstract: 'Zusammenfassung',
+    summary: 'Zusammenfassung',
+    tldr: 'Kurzfassung',
+    info: 'Info',
+    todo: 'Aufgabe',
+    tip: 'Tipp',
+    hint: 'Hinweis',
+    important: 'Wichtig',
+    success: 'Erfolg',
+    check: 'Erledigt',
+    done: 'Erledigt',
+    question: 'Frage',
+    help: 'Hilfe',
+    faq: 'FAQ',
+    warning: 'Warnung',
+    caution: 'Vorsicht',
+    attention: 'Achtung',
+    failure: 'Fehlgeschlagen',
+    fail: 'Fehlgeschlagen',
+    missing: 'Fehlt',
+    danger: 'Gefahr',
+    error: 'Fehler',
+    bug: 'Fehler',
+    example: 'Beispiel',
+    quote: 'Zitat',
+    cite: 'Zitat',
+  };
+  if (language === 'pl' && plLabels[k]) return plLabels[k]!;
+  if (language === 'de' && deLabels[k]) return deLabels[k]!;
+  return k.charAt(0).toUpperCase() + k.slice(1);
+}
+
 export interface InlineRichBlockProps {
   block: EditorBlock;
   detected: DetectedInlineRichBlock;
@@ -349,6 +426,7 @@ export interface InlineRichBlockProps {
   onOpenLink?: (title: string) => void;
   onClickTag?: (tag: string) => void;
   onNavigateVertical?: (direction: 'up' | 'down') => void;
+  onRichBlocksReload?: () => void | Promise<void>;
 }
 
 export function InlineRichBlock({
@@ -362,9 +440,11 @@ export function InlineRichBlock({
   onOpenLink,
   onClickTag,
   onNavigateVertical,
+  onRichBlocksReload,
 }: InlineRichBlockProps) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const client = useAppStore((s) => s.client);
+  const loadPageRichBlocks = useAppStore((s) => s.loadPageRichBlocks);
   const [collapsed, setCollapsed] = useState(detected.calloutFold === 'closed');
   const [copied, setCopied] = useState(false);
   const [queryOpen, setQueryOpen] = useState(false);
@@ -383,7 +463,7 @@ export function InlineRichBlock({
       case 'math':
         return t('richInlineKindMath');
       case 'callout':
-        return t('richInlineKindCallout');
+        return calloutTypeLabel(detected.calloutType, language, t('richInlineKindCallout'));
       case 'calc':
         return t('richInlineKindCalc');
       case 'table':
@@ -421,7 +501,11 @@ export function InlineRichBlock({
       case 'chart':
         return <BarChart3 size={13} aria-hidden="true" />;
       case 'transclusion':
-        return <FileText size={13} aria-hidden="true" />;
+        return detected.transclusion?.item.kind === 'block' ? (
+          <Link2 size={13} aria-hidden="true" />
+        ) : (
+          <FileText size={13} aria-hidden="true" />
+        );
     }
   };
 
@@ -458,6 +542,14 @@ export function InlineRichBlock({
       value,
       ...(valueType ? { valueType } : {}),
     });
+    if (onRichBlocksReload) {
+      await onRichBlocksReload();
+    } else {
+      const targetPageId = pageId ?? useAppStore.getState().activePageId;
+      if (targetPageId) {
+        await loadPageRichBlocks(targetPageId);
+      }
+    }
   };
 
   const handleCardKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -487,16 +579,31 @@ export function InlineRichBlock({
   };
 
   const bodyId = `irb-body-${block.id}`;
+  const calloutDefaultTitle = detected.calloutType
+    ? detected.calloutType.charAt(0).toUpperCase() + detected.calloutType.slice(1).toLowerCase()
+    : '';
+  const hasCustomCalloutTitle =
+    Boolean(detected.calloutTitle) &&
+    detected.calloutTitle!.trim().toLowerCase() !== calloutDefaultTitle.toLowerCase();
   const titleText =
     detected.kind === 'code'
       ? detected.lang
       : detected.kind === 'callout'
-        ? detected.calloutTitle || detected.calloutType
-        : detected.kind === 'base'
-          ? detected.baseBlock?.title || detected.lang
-          : detected.kind === 'transclusion'
-            ? detected.transclusion?.item.targetTitle || detected.transclusionTarget
-            : undefined;
+        ? hasCustomCalloutTitle
+          ? detected.calloutTitle
+          : undefined
+        : detected.kind === 'chart'
+          ? detected.chartBlock?.title
+          : detected.kind === 'base'
+            ? detected.baseBlock?.title || detected.lang
+            : detected.kind === 'transclusion'
+              ? detected.transclusion?.item.targetTitle || detected.transclusionTarget
+              : undefined;
+
+  const isTransclusion = detected.kind === 'transclusion';
+  const transclusionPageId = detected.transclusion?.item.found
+    ? detected.transclusion.item.targetPageId
+    : undefined;
 
   const cardClasses = [
     'irb',
@@ -539,28 +646,51 @@ export function InlineRichBlock({
           </button>
         ) : null}
 
-        <span className="irb__kind">
-          {renderKindIcon()}
-          <span>{kindLabel()}</span>
-        </span>
+        {isTransclusion ? (
+          <span className="irb__transclusion-head">
+            <span className="irb__kind-icon">{renderKindIcon()}</span>
+            {titleText ? (
+              transclusionPageId && onOpenPage ? (
+                <button
+                  type="button"
+                  className="inline-link irb__title"
+                  onClick={() => onOpenPage(transclusionPageId)}
+                >
+                  {titleText}
+                </button>
+              ) : (
+                <span className="irb__title">{titleText}</span>
+              )
+            ) : (
+              <span className="irb__kind">{kindLabel()}</span>
+            )}
+          </span>
+        ) : (
+          <>
+            <span className="irb__kind">
+              {renderKindIcon()}
+              <span>{detected.kind === 'chart' && titleText ? titleText : kindLabel()}</span>
+            </span>
 
-        {titleText ? (
-          detected.kind === 'transclusion' &&
-          detected.transclusion?.item.targetPageId &&
-          onOpenPage ? (
-            <button
-              type="button"
-              className="inline-link irb__title"
-              onClick={() => onOpenPage(detected.transclusion!.item.targetPageId!)}
-            >
-              {titleText}
-            </button>
-          ) : (
-            <span className="irb__title">{titleText}</span>
-          )
-        ) : null}
+            {titleText && detected.kind !== 'chart' ? (
+              <span className="irb__title">{titleText}</span>
+            ) : null}
+          </>
+        )}
 
         <div className="irb__actions">
+          {isTransclusion && transclusionPageId && onOpenPage ? (
+            <button
+              type="button"
+              className="rbv-icon-btn irb__open-btn"
+              data-testid={`inline-rich-open-${block.id}`}
+              aria-label={`${t('canvasOpenLinkedPage')}: ${titleText ?? ''}`}
+              title={t('canvasOpenLinkedPage')}
+              onClick={() => onOpenPage(transclusionPageId)}
+            >
+              ↗
+            </button>
+          ) : null}
           {canCopy ? (
             <button
               type="button"
@@ -578,10 +708,11 @@ export function InlineRichBlock({
             className="rbv-quiet-pill irb__edit"
             data-testid={`inline-rich-edit-${block.id}`}
             aria-label={t('richInlineEditSource')}
+            title={t('richInlineEditSource')}
             onClick={() => onEditSource()}
           >
-            <Pencil size={11} aria-hidden="true" />
-            <span>{t('richInlineEditSource')}</span>
+            <Pencil size={12} aria-hidden="true" />
+            <span className="irb__edit-label">{t('richInlineEditSource')}</span>
           </button>
         </div>
       </div>
@@ -605,7 +736,7 @@ export function InlineRichBlock({
           </div>
         ) : detected.kind === 'calc' ? (
           detected.calcBlock ? (
-            <CalcBlockCard block={detected.calcBlock} />
+            <CalcBlockCard block={detected.calcBlock} embedded />
           ) : (
             <pre className="ofm-code__pre">
               <code>{detected.body}</code>
@@ -688,7 +819,7 @@ export function InlineRichBlock({
           </div>
         ) : detected.kind === 'diagram' ? (
           detected.diagramBlock ? (
-            <DiagramBlockCard block={detected.diagramBlock} />
+            <DiagramBlockCard block={detected.diagramBlock} embedded />
           ) : (
             <div className="rich-error-banner" role="alert" data-testid={`inline-rich-error-${block.id}`}>
               <AlertTriangle size={14} aria-hidden="true" />
@@ -697,7 +828,7 @@ export function InlineRichBlock({
           )
         ) : detected.kind === 'chart' ? (
           detected.chartBlock ? (
-            <ChartBlockCard block={detected.chartBlock} />
+            <ChartBlockCard block={detected.chartBlock} embedded />
           ) : (
             <div className="rich-error-banner" role="alert" data-testid={`inline-rich-error-${block.id}`}>
               <AlertTriangle size={14} aria-hidden="true" />
@@ -724,6 +855,9 @@ export function InlineRichBlock({
               item={detected.transclusion.item}
               index={detected.transclusion.index}
               onOpenPage={onOpenPage}
+              onOpenLink={onOpenLink}
+              onClickTag={onClickTag}
+              embedded
             />
           ) : (
             <div className="rbv-empty">{detected.transclusionTarget}</div>

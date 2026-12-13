@@ -45,7 +45,8 @@ export function ExtensionHostView({
   const [busy, setBusy] = useState(false);
   const renderSeqRef = useRef(0);
 
-  const useNativeLuauVm = isTauriRuntime() && !extensionId.startsWith('wasm:');
+  // Desktop Tauri uses persistent VmSession for both Luau and WASM (`wasm:*`) plugins.
+  const useNativeLuauVm = isTauriRuntime();
 
   const renderView = useCallback(
     async (targetViewId: string, params?: Record<string, unknown>) => {
@@ -118,7 +119,8 @@ export function ExtensionHostView({
       const mySeq = ++renderSeqRef.current;
       setBusy(true);
       try {
-        const mergedPayload = { ...formState, ...payload };
+        // User formState overrides default action payload fields.
+        const mergedPayload = { ...payload, ...formState };
         if (useNativeLuauVm) {
           const res = await extVmDispatchAction({
             extensionId,

@@ -10,19 +10,37 @@ use crate::{
     Scene, SizeF, common, limits, render, series_role,
 };
 
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
 fn safe_id(raw: &str, fallback: usize) -> String {
-    let mut out: String = raw
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    if out.is_empty() || out.chars().next().is_some_and(|c| c.is_ascii_digit()) {
-        out = format!("n_{fallback}_{out}");
+    let mut out = String::with_capacity(raw.len());
+    let mut replaced = false;
+    for c in raw.chars() {
+        if c.is_ascii_alphanumeric() || c == '_' {
+            out.push(c);
+        } else {
+            out.push('_');
+            replaced = true;
+        }
+    }
+    if out.is_empty() {
+        return format!("n_{fallback}");
+    }
+    let starts_with_digit = out.chars().next().is_some_and(|c| c.is_ascii_digit());
+    if replaced || starts_with_digit {
+        let hash = fnv1a64(raw.as_bytes());
+        if starts_with_digit {
+            out = format!("n_{out}_{hash:016x}");
+        } else {
+            out = format!("{out}_{hash:016x}");
+        }
     }
     out
 }
@@ -273,8 +291,10 @@ fn render_class_diagram(lines: &[String], title: &str, metrics: &Metrics) -> Dia
         flow.push_str(&format!("---\ntitle: {title}\n---\n"));
     }
     flow.push_str("flowchart TD\n");
+    let mut node_ids: HashMap<&str, String> = HashMap::with_capacity(classes.len());
     for (idx, (name, members)) in classes.iter().enumerate() {
         let id = safe_id(name, idx);
+        node_ids.insert(name.as_str(), id.clone());
         let mut text = format!("<b>{}</b>", escape_flow_label(name));
         for m in members.iter().take(12) {
             text.push_str("<br/>");
@@ -283,8 +303,14 @@ fn render_class_diagram(lines: &[String], title: &str, metrics: &Metrics) -> Dia
         flow.push_str(&format!("  {id}[\"{text}\"]\n"));
     }
     for (idx, (a, b, label, dashed)) in edges.iter().enumerate() {
-        let ia = safe_id(a, idx);
-        let ib = safe_id(b, idx + 1000);
+        let ia = node_ids
+            .get(a.as_str())
+            .cloned()
+            .unwrap_or_else(|| safe_id(a, idx));
+        let ib = node_ids
+            .get(b.as_str())
+            .cloned()
+            .unwrap_or_else(|| safe_id(b, idx + 1000));
         let arrow = if *dashed { "-.->" } else { "-->" };
         if label.is_empty() {
             flow.push_str(&format!("  {ia} {arrow} {ib}\n"));
@@ -460,8 +486,10 @@ fn render_er_diagram(lines: &[String], title: &str, metrics: &Metrics) -> Diagra
         flow.push_str(&format!("---\ntitle: {title}\n---\n"));
     }
     flow.push_str("flowchart LR\n");
+    let mut node_ids: HashMap<&str, String> = HashMap::with_capacity(entities.len());
     for (idx, (name, attrs)) in entities.iter().enumerate() {
         let id = safe_id(name, idx);
+        node_ids.insert(name.as_str(), id.clone());
         let mut lbl = escape_flow_label(name);
         for a in attrs.iter().take(10) {
             lbl.push_str("<br/>");
@@ -470,8 +498,14 @@ fn render_er_diagram(lines: &[String], title: &str, metrics: &Metrics) -> Diagra
         flow.push_str(&format!("  {id}[\"{lbl}\"]\n"));
     }
     for (idx, (a, b, lbl)) in rels.iter().enumerate() {
-        let ia = safe_id(a, idx);
-        let ib = safe_id(b, idx + 1000);
+        let ia = node_ids
+            .get(a.as_str())
+            .cloned()
+            .unwrap_or_else(|| safe_id(a, idx));
+        let ib = node_ids
+            .get(b.as_str())
+            .cloned()
+            .unwrap_or_else(|| safe_id(b, idx + 1000));
         flow.push_str(&format!(
             "  {ia} ---|\"{}\"| {ib}\n",
             escape_flow_label(lbl)
@@ -1451,5 +1485,52 @@ mod tests {
             let out = svg::to_svg(&res.scene, &pal, None, &svg::SvgOptions::default());
             assert!(out.contains("<svg"), "{expected} missing svg");
         }
+    }
+
+    #[test]
+    fn safe_id_avoids_non_ascii_and_digit_collisions() {
+        let lodz = safe_id("Łódź", 0);
+        let zolc = safe_id("Żółć", 0);
+        let pl = safe_id("Ąćęłńóśźż", 0);
+        let dot_i = safe_id("İstanbul", 0);
+        let sharp_s = safe_id("Straße", 0);
+        assert_ne!(lodz, zolc);
+        assert_ne!(lodz, pl);
+        assert_ne!(dot_i, sharp_s);
+        // Same input produces identical ID regardless of fallback index (non-empty).
+        assert_eq!(safe_id("1Class", 0), safe_id("1Class", 1000));
+        assert_eq!(safe_id("Łódź", 0), safe_id("Łódź", 999));
+        assert_ne!(safe_id("1Class", 0), safe_id("n_1Class", 0));
+    }
+
+    #[test]
+    fn class_and_er_diagrams_preserve_polish_and_digit_leading_nodes() {
+        let metrics = approximate_metrics(14.0);
+        let pal = light_palette();
+
+        let class_src = "classDiagram\n  class Łódź {\n    +nazwa: string\n  }\n  class Żółć {\n    +kod: int\n  }\n  Łódź --> Żółć : łączy";
+        let res = render_extended(class_src, &metrics);
+        assert!(res.ok(), "classDiagram Polish failed: {:?}", res.error);
+        let out = svg::to_svg(&res.scene, &pal, None, &svg::SvgOptions::default());
+        assert!(out.contains("Łódź"));
+        assert!(out.contains("Żółć"));
+        assert!(out.contains("łączy"));
+
+        let digit_class_src = "classDiagram\n  class 1Model {\n    +id: int\n  }\n  class 2View {\n    +title: string\n  }\n  1Model --> 2View : renders";
+        let res = render_extended(digit_class_src, &metrics);
+        assert!(res.ok(), "classDiagram digit failed: {:?}", res.error);
+        let out = svg::to_svg(&res.scene, &pal, None, &svg::SvgOptions::default());
+        // Must have exactly one label for 1Model and one for 2View (edges reuse node IDs, not orphan duplicates).
+        assert_eq!(out.matches("1Model").count(), 1, "svg: {out}");
+        assert_eq!(out.matches("2View").count(), 1, "svg: {out}");
+
+        let er_src = "erDiagram\n  ŁÓDŹ ||--o{ ŻÓŁĆ : zawiera\n  1_USER ||--o{ 2_ORDER : places\n  1_USER {\n    int id PK\n  }";
+        let res = render_extended(er_src, &metrics);
+        assert!(res.ok(), "erDiagram failed: {:?}", res.error);
+        let out = svg::to_svg(&res.scene, &pal, None, &svg::SvgOptions::default());
+        assert!(out.contains("ŁÓDŹ"));
+        assert!(out.contains("ŻÓŁĆ"));
+        assert_eq!(out.matches("1_USER").count(), 1, "svg: {out}");
+        assert_eq!(out.matches("2_ORDER").count(), 1, "svg: {out}");
     }
 }

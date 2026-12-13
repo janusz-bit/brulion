@@ -21,18 +21,22 @@ import {
   secretDropCreate,
   secretDropListOrDiscard,
   subscribeAcpEvents,
+  type AcpActivityDto,
   type AcpAgentInfoDto,
   type AcpApprovalRequestDto,
   type AcpCapabilitiesDto,
   type AcpDevicesManageDto,
   type AcpEventDto,
   type AcpMessageDto,
+  type AgentDrawingPreview,
   type AgentLimitsStatusDto,
   type AgentThread,
   type AgentUsageSummaryDto,
   type SecretDropInfoDto,
 } from '@/rpc';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
+import { InlineMarkdown } from '@/shell/InlineMarkdown';
+import { CodeBlockView } from '@/shell/OfmBlocks';
 import { useAppStore } from '@/store/appStore';
 import {
   AgentsApprovalCard,
@@ -63,6 +67,8 @@ import {
   ChatQuestionOptions,
   ChatThinking,
   ChatWorklog,
+  computeSimpleDiff,
+  sanitizeSvgMarkup,
 } from './ChatRichCards';
 import { InlineConfirm } from './SettingsM7Primitives';
 
@@ -108,6 +114,257 @@ function formatCountdown(expiresAtMs: number, nowMs: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+const PREFERRED_ACP_AGENT_ORDER = ['antigravity', 'claude', 'codex', 'opencode', 'gemini'] as const;
+
+interface ParsedAcpApprovalDetails {
+  kind: 'structured' | 'raw-json' | 'plain';
+  description?: string;
+  command?: string;
+  path?: string;
+  argsText?: string;
+  prettyJson?: string;
+  raw: string;
+}
+
+function formatAcpArgList(value: unknown): string | undefined {
+  if (typeof value === 'string' && value.trim()) return value.trim();
+  if (Array.isArray(value)) {
+    const parts = value
+      .map((item) => (typeof item === 'string' ? item : JSON.stringify(item)))
+      .filter((s) => s.length > 0);
+    return parts.length > 0 ? parts.join(' ') : undefined;
+  }
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>);
+    if (entries.length === 0) return undefined;
+    try {
+      return JSON.stringify(value, null, 2);
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+function parseAcpApprovalDetails(details: string): ParsedAcpApprovalDetails {
+  const trimmed = details.trim();
+  if (!trimmed.startsWith('{')) {
+    return { kind: 'plain', raw: details };
+  }
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { kind: 'plain', raw: details };
+    }
+    const obj = parsed as Record<string, unknown>;
+    const prettyJson = JSON.stringify(obj, null, 2);
+    const readStr = (...keys: string[]): string | undefined => {
+      for (const key of keys) {
+        const val = obj[key];
+        if (typeof val === 'string' && val.trim().length > 0) {
+          return val.trim();
+        }
+      }
+      return undefined;
+    };
+    const description = readStr('description', 'reason', 'summary', 'message');
+    let command: string | undefined;
+    const rawCmd = obj.command ?? obj.cmd;
+    if (typeof rawCmd === 'string' && rawCmd.trim()) {
+      command = rawCmd.trim();
+    } else if (Array.isArray(rawCmd)) {
+      const joined = rawCmd.map((x) => String(x)).filter(Boolean).join(' ');
+      if (joined) command = joined;
+    }
+    const path = readStr('path', 'filePath', 'file_path', 'targetPath', 'target_path', 'file');
+    const argsText = formatAcpArgList(obj.args ?? obj.arguments ?? obj.params);
+    if (description || command || path || argsText) {
+      return {
+        kind: 'structured',
+        description,
+        command,
+        path,
+        argsText,
+        prettyJson,
+        raw: details,
+      };
+    }
+    return { kind: 'raw-json', prettyJson, raw: details };
+  } catch {
+    return { kind: 'plain', raw: details };
+  }
+}
+
+interface ParsedToolDiff {
+  path?: string;
+  lines: Array<{ kind: 'add' | 'del' | 'ctx' | 'hunk'; sign: string; text: string }>;
+}
+
+function parseAcpToolDiff(tool: AcpActivityDto['tools'][number]): ParsedToolDiff | null {
+  if (tool.diff && (tool.diff.oldText || tool.diff.newText)) {
+    const diffLines = computeSimpleDiff(tool.diff.oldText, tool.diff.newText);
+    if (diffLines.length > 0) {
+      return {
+        path: tool.diff.path || tool.paths?.[0],
+        lines: diffLines,
+      };
+    }
+  }
+  const output = tool.output?.trim() ?? '';
+  if (!output) return null;
+  if (output.startsWith('{')) {
+    try {
+      const parsed: unknown = JSON.parse(output);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const obj = parsed as Record<string, unknown>;
+        const oldText =
+          typeof obj.oldText === 'string'
+            ? obj.oldText
+            : typeof obj.old_text === 'string'
+              ? obj.old_text
+              : typeof obj.old_string === 'string'
+                ? obj.old_string
+                : null;
+        const newText =
+          typeof obj.newText === 'string'
+            ? obj.newText
+            : typeof obj.new_text === 'string'
+              ? obj.new_text
+              : typeof obj.new_string === 'string'
+                ? obj.new_string
+                : null;
+        if (oldText !== null || newText !== null) {
+          const diffLines = computeSimpleDiff(oldText ?? '', newText ?? '');
+          if (diffLines.length > 0) {
+            const path =
+              typeof obj.path === 'string'
+                ? obj.path
+                : typeof obj.file_path === 'string'
+                  ? obj.file_path
+                  : tool.paths?.[0];
+            return { path, lines: diffLines };
+          }
+        }
+      }
+    } catch {
+      // Not JSON — fall through to unified diff check
+    }
+  }
+  const rawLines = output.split('\n');
+  const looksUnifiedDiff =
+    rawLines.some((l) => l.startsWith('@@ ')) ||
+    (rawLines.some((l) => l.startsWith('--- ')) && rawLines.some((l) => l.startsWith('+++ ')));
+  if (looksUnifiedDiff) {
+    const lines: ParsedToolDiff['lines'] = rawLines.slice(0, 80).map((line) => {
+      if (line.startsWith('@@')) return { kind: 'hunk', sign: ' ', text: line };
+      if (line.startsWith('+++') || line.startsWith('---')) {
+        return { kind: 'hunk', sign: ' ', text: line };
+      }
+      if (line.startsWith('+')) return { kind: 'add', sign: '+', text: line.slice(1) };
+      if (line.startsWith('-')) return { kind: 'del', sign: '−', text: line.slice(1) };
+      return { kind: 'ctx', sign: ' ', text: line.startsWith(' ') ? line.slice(1) : line };
+    });
+    return { path: tool.paths?.[0], lines };
+  }
+  return null;
+}
+
+function isAcpToolCompleted(status: string): boolean {
+  const normalized = status.trim().toLowerCase();
+  return normalized === 'completed' || normalized === 'done' || normalized === 'success';
+}
+
+function isAcpToolFailed(status: string): boolean {
+  const normalized = status.trim().toLowerCase();
+  return normalized === 'failed' || normalized === 'error';
+}
+
+function pickPreferredInstalledAgent(agents: AcpAgentInfoDto[]): AcpAgentInfoDto | undefined {
+  for (const id of PREFERRED_ACP_AGENT_ORDER) {
+    const found = agents.find((a) => a.id === id && a.installed);
+    if (found) return found;
+  }
+  return agents.find((a) => a.installed);
+}
+
+function AcpMarkdownBody({
+  text,
+  testId = 'acp-msg-markdown',
+}: {
+  text: string;
+  testId?: string;
+}) {
+  const parts: Array<{ kind: 'text' | 'code'; content: string; lang?: string }> = [];
+  const fenceRe = /```([^\n`]*)\n([\s\S]*?)```/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = fenceRe.exec(text)) !== null) {
+    if (m.index > last) {
+      parts.push({ kind: 'text', content: text.slice(last, m.index) });
+    }
+    parts.push({ kind: 'code', lang: (m[1] ?? '').trim() || 'text', content: m[2] ?? '' });
+    last = fenceRe.lastIndex;
+  }
+  if (last < text.length) {
+    parts.push({ kind: 'text', content: text.slice(last) });
+  }
+  if (parts.length === 0) return <div className="acp-msg-body">{text}</div>;
+
+  return (
+    <div className="acp-msg-body" data-testid={testId}>
+      {parts.map((part, pIdx) => {
+        if (part.kind === 'code') {
+          return (
+            <CodeBlockView
+              key={`code-${pIdx}`}
+              language={part.lang || 'text'}
+              code={part.content.replace(/\n$/, '')}
+            />
+          );
+        }
+        const lines = part.content.split('\n');
+        return (
+          <div key={`txt-${pIdx}`} className="acp-msg-md-lines">
+            {lines.map((line, lIdx) => {
+              const trimmed = line.trim();
+              if (!trimmed) return <div key={lIdx} style={{ height: 6 }} />;
+              const headingMatch = /^(#{1,4})\s+(.+)$/.exec(trimmed);
+              if (headingMatch) {
+                return (
+                  <div
+                    key={lIdx}
+                    style={{
+                      fontWeight: 600,
+                      fontSize: headingMatch[1]!.length <= 2 ? 15 : 14,
+                      marginTop: 6,
+                    }}
+                  >
+                    <InlineMarkdown text={headingMatch[2]!} />
+                  </div>
+                );
+              }
+              const listMatch = /^[-*+]\s+(.+)$/.exec(trimmed);
+              if (listMatch) {
+                return (
+                  <div key={lIdx} style={{ paddingLeft: 14 }}>
+                    {'• '}
+                    <InlineMarkdown text={listMatch[1]!} />
+                  </div>
+                );
+              }
+              return (
+                <div key={lIdx}>
+                  <InlineMarkdown text={line} />
+                </div>
+              );
+            })}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export interface AgentsViewProps {
   compact?: boolean;
   /** Wave 13B: `projects` opens the unified screen straight in Code / Project mode. */
@@ -146,6 +403,11 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const answerAiQuestion = useAppStore((s) => s.answerAiQuestion);
   const openAiReportDialog = useAppStore((s) => s.openAiReportDialog);
   const openPage = useAppStore((s) => s.openPage);
+  const activePage = useAppStore((s) => s.activePage);
+  const savePageContent = useAppStore((s) => s.savePageContent);
+  const captureToToday = useAppStore((s) => s.captureToToday);
+  const pendingPairOffer = useAppStore((s) => s.pendingPairOffer);
+  const setPendingPairOffer = useAppStore((s) => s.setPendingPairOffer);
   const startDictation = useAppStore((s) => s.startDictation);
 
   const [renamingThreadId, setRenamingThreadId] = useState<string | null>(null);
@@ -188,11 +450,14 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const [acpCapabilities, setAcpCapabilities] = useState<AcpCapabilitiesDto | null>(null);
   const [acpMessages, setAcpMessages] = useState<AcpMessageDto[]>([]);
   const [acpApprovals, setAcpApprovals] = useState<AcpApprovalRequestDto[]>([]);
+  const [acpActivity, setAcpActivity] = useState<AcpActivityDto | null>(null);
   const [acpSessionError, setAcpSessionError] = useState<string | null>(null);
   const [acpStarting, setAcpStarting] = useState(false);
   const [acpPromptDraft, setAcpPromptDraft] = useState('');
   const [acpSending, setAcpSending] = useState(false);
   const [acpResolvingPermId, setAcpResolvingPermId] = useState<string | null>(null);
+  const [acpSetupExpanded, setAcpSetupExpanded] = useState(false);
+  const [acpToolOpenOverrides, setAcpToolOpenOverrides] = useState<Record<string, boolean>>({});
 
   // Wave 12B: Usage & Subscription Limits state
   const [usageDays, setUsageDays] = useState<number>(30);
@@ -262,6 +527,9 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       setAcpCapabilities(polled.capabilities);
       setAcpMessages(polled.messages);
       setAcpApprovals(polled.pendingApprovals);
+      if (polled.activity) {
+        setAcpActivity(polled.activity);
+      }
       setAcpSessionError(polled.error ?? null);
     } catch {
       // session may have been stopped
@@ -274,10 +542,10 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     try {
       const res = await acpDiscoverAgents();
       setAcpAgents(res.agents);
-      const firstInstalled = res.agents.find((a) => a.installed);
-      if (firstInstalled) {
+      const preferredInstalled = pickPreferredInstalledAgent(res.agents);
+      if (preferredInstalled) {
         setSelectedAgentId((prev) =>
-          res.agents.some((a) => a.id === prev) ? prev : firstInstalled.id,
+          res.agents.some((a) => a.id === prev && a.installed) ? prev : preferredInstalled.id,
         );
       }
       if (res.activeSession && res.activeSession.status !== 'stopped') {
@@ -354,6 +622,22 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   }, []);
 
   useEffect(() => {
+    if (!pendingPairOffer) return;
+    setMainView('thread');
+    setActiveTab('security');
+    const prefill = pendingPairOffer.raw || pendingPairOffer.code || pendingPairOffer.host || '';
+    if (prefill) {
+      setOfferInput(prefill);
+    }
+    setPendingPairOffer(null);
+  }, [pendingPairOffer, setPendingPairOffer]);
+
+  useEffect(() => {
+    if (!nativeTauri) return;
+    void refreshRemoteDevices();
+  }, [nativeTauri, refreshRemoteDevices]);
+
+  useEffect(() => {
     if (!nativeTauri) return;
     if (activeTab === 'acp') {
       void refreshAcpDiscovery();
@@ -423,6 +707,9 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           prev.some((p) => p.requestId === approval.requestId) ? prev : [...prev, approval],
         );
       }
+      if (ev.kind === 'activity' && ev.activity) {
+        setAcpActivity(ev.activity);
+      }
       if (ev.kind === 'delta' && typeof ev.text === 'string') {
         const turnKey = ev.turnId ?? 'live';
         const fullText = ev.text;
@@ -465,6 +752,23 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       unsub?.();
     };
   }, [nativeTauri, acpSessionId, syncAcpSession]);
+
+  // Defensive fallback poll while an ACP turn is actively working or waiting approval.
+  useEffect(() => {
+    if (
+      !nativeTauri ||
+      !acpSessionId ||
+      (acpSessionStatus !== 'working' &&
+        acpSessionStatus !== 'starting' &&
+        acpSessionStatus !== 'waiting_approval')
+    ) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void syncAcpSession(acpSessionId);
+    }, 1200);
+    return () => window.clearInterval(timer);
+  }, [nativeTauri, acpSessionId, acpSessionStatus, syncAcpSession]);
 
   // Live 1s countdown ticker for active ephemeral Secret Drops
   useEffect(() => {
@@ -509,10 +813,35 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     const providerName =
       aiConfig.provider === 'anthropic'
         ? t('settingsAiProviderAnthropicShort')
-        : t('settingsAiProviderOpenaiShort');
+        : aiConfig.provider === 'local'
+          ? t('settingsAiProviderLocal')
+          : t('settingsAiProviderOpenaiShort');
     const modelLabel = aiConfig.effectiveModel || aiConfig.model;
     return modelLabel ? `${providerName} · ${modelLabel}` : providerName;
   })();
+
+  const handleSaveDrawingToNote = async (drawing: AgentDrawingPreview): Promise<string | null> => {
+    const safeSvg = sanitizeSvgMarkup(drawing.svg);
+    if (!safeSvg) return null;
+    const block = `\n\n\`\`\`svg\n${safeSvg}\n\`\`\`\n`;
+    if (activePage) {
+      await savePageContent(activePage.id, `${activePage.content}${block}`, activePage.title);
+      pushToast({
+        id: `agents-drawing-saved-${Date.now()}`,
+        message: t('aiChatDrawingSaved', { page: activePage.title }),
+        tone: 'success',
+      });
+      return activePage.title;
+    }
+    await captureToToday(`\`\`\`svg\n${safeSvg}\n\`\`\``);
+    const label = t('navJournal');
+    pushToast({
+      id: `agents-drawing-saved-${Date.now()}`,
+      message: t('aiChatDrawingSaved', { page: label }),
+      tone: 'success',
+    });
+    return label;
+  };
 
   const filteredThreads = activeProjectFilter
     ? threads.filter((th) => th.project === activeProjectFilter)
@@ -520,6 +849,10 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
 
   const activeThread =
     filteredThreads.find((th) => th.id === activeThreadId) ?? filteredThreads[0] ?? null;
+
+  const configuredModel =
+    aiConfig.provider !== 'none' ? (aiConfig.effectiveModel || aiConfig.model || '').trim() : '';
+  const defaultThreadModel = configuredModel || 'Claude Sonnet';
 
   const handleSend = async (event: FormEvent) => {
     event.preventDefault();
@@ -537,7 +870,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         threadId: activeThread?.id,
         message: submittedText,
         project: activeThread?.project ?? activeProjectFilter ?? t('agentsUnifiedSectionNotes'),
-        model: selectedModel ?? activeThread?.model ?? 'Claude Sonnet',
+        model: selectedModel ?? (configuredModel || activeThread?.model || 'Claude Sonnet'),
         mode: activeThread?.mode ?? 'notes',
       });
     } catch (err) {
@@ -554,7 +887,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     await sendAgentMessage({
       message: '',
       project: activeProjectFilter ?? t('agentsUnifiedSectionNotes'),
-      model: selectedModel ?? 'Claude Sonnet',
+      model: selectedModel ?? defaultThreadModel,
       mode: 'notes',
     });
     setScope('notes');
@@ -590,6 +923,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       setAcpCapabilities(started.capabilities);
       setAcpMessages([]);
       setAcpApprovals([]);
+      setAcpToolOpenOverrides({});
       setSecretOwner(started.sessionId);
       pushToast({
         id: `acp-start-${Date.now()}`,
@@ -612,6 +946,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       await acpSessionStop(acpSessionId);
       setAcpSessionStatus('stopped');
       setAcpApprovals([]);
+      setAcpToolOpenOverrides({});
       setAcpSessionId(null);
       pushToast({
         id: `acp-stop-${Date.now()}`,
@@ -893,11 +1228,9 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           : '')
       : '';
 
-  const configuredModel =
-    nativeTauri && aiConfig.provider !== 'none' ? aiConfig.effectiveModel || aiConfig.model : '';
   const effectiveModel = selectedModel ?? (configuredModel || activeThread?.model || 'Claude Sonnet');
   const modelOptions = buildModelOptions({
-    aiConfig: nativeTauri ? aiConfig : null,
+    aiConfig: aiConfig.provider !== 'none' ? aiConfig : null,
     threadModels: threads.map((th) => th.model),
     usageModels: usageSummary.models,
     acpAgents,
@@ -954,7 +1287,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     await sendAgentMessage({
       message: '',
       project: activeSidebarProject?.name ?? activeProjectFilter ?? t('agentsUnifiedSectionNotes'),
-      model: selectedModel ?? 'Claude Sonnet',
+      model: selectedModel ?? defaultThreadModel,
       mode: 'build',
     });
     setScope('projects');
@@ -1459,19 +1792,33 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           <>
         {compact ? (
           <header className="agents-mobile-bar" data-testid="agents-mobile-bar">
-            <button
-              type="button"
-              className="agents-mobile-bar__thread-btn"
-              data-testid="agents-mobile-threads-btn"
-              aria-label={t('agentsMobileThreadsTitle')}
-              onClick={() => setMobileThreadsOpen(true)}
-            >
-              <BrulionIcon name="panel-left" size={16} />
-              <span className="agents-mobile-bar__thread-title">
-                {activeThread?.title ?? t('agentsMobileThreadsBtn')}
-              </span>
-              <BrulionIcon name="chevron-down" size={14} className="agents-mobile-bar__chev" />
-            </button>
+            <div className="agents-mobile-bar__top">
+              <button
+                type="button"
+                className="agents-mobile-bar__thread-btn"
+                data-testid="agents-mobile-threads-btn"
+                aria-label={t('agentsMobileThreadsTitle')}
+                onClick={() => setMobileThreadsOpen(true)}
+              >
+                <BrulionIcon name="panel-left" size={16} />
+                <span className="agents-mobile-bar__thread-title">
+                  {activeThread?.title ?? t('agentsMobileThreadsBtn')}
+                </span>
+                <BrulionIcon name="chevron-down" size={14} className="agents-mobile-bar__chev" />
+              </button>
+              <button
+                type="button"
+                className="agents-unified-chip-btn agents-mobile-projects-pill"
+                data-testid="agents-mobile-projects-btn"
+                onClick={() => {
+                  setScope('projects');
+                  setMainView('code');
+                }}
+              >
+                <BrulionIcon name="code" size={13} />
+                <span>{t('agentsUnifiedSectionProjects')}</span>
+              </button>
+            </div>
 
             <div className="agents-mobile-bar__actions">
               <AgentsModelPicker
@@ -1591,20 +1938,6 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               { value: 'security', label: t('agentsTabSecretDevices'), icon: <BrulionIcon name="key-round" size={13} /> },
             ]}
           />
-          {compact ? (
-            <button
-              type="button"
-              className="agents-unified-chip-btn agents-mobile-projects-pill"
-              data-testid="agents-mobile-projects-btn"
-              onClick={() => {
-                setScope('projects');
-                setMainView('code');
-              }}
-            >
-              <BrulionIcon name="code" size={13} />
-              <span>{t('agentsUnifiedSectionProjects')}</span>
-            </button>
-          ) : null}
           {acpSessionId && acpSessionStatus !== 'stopped' ? (
             <Chip kind="agent" icon={<BrulionIcon name="terminal" size={12} />}>
               <span className="voice-meta">
@@ -1705,7 +2038,17 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                     data-last={isLast ? 'true' : 'false'}
                   >
                     {msg.workLog ? (
-                      <div style={{ fontSize: 13, color: 'var(--brulion-fg-muted)' }}>
+                      <div
+                        className="chat-worklog-summary"
+                        style={{
+                          fontSize: 12,
+                          lineHeight: 1.45,
+                          color: 'var(--brulion-fg-muted)',
+                          whiteSpace: 'pre-line',
+                          fontFamily: 'var(--brulion-font-mono)',
+                          marginBottom: 6,
+                        }}
+                      >
                         {msg.workLog}
                       </div>
                     ) : null}
@@ -1738,7 +2081,9 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                               }
                             />
                           ) : null}
-                          <div className="chat-msg__body">{msg.text}</div>
+                          <div className="chat-msg__body">
+                            <AcpMarkdownBody text={msg.text} testId="chat-msg-markdown" />
+                          </div>
                           {anchorStepId ? null : approvalCard}
                         </>
                       );
@@ -1776,7 +2121,11 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                     ) : null}
 
                     {msg.drawings?.map((d) => (
-                      <ChatDrawingPreview key={d.id} drawing={d} />
+                      <ChatDrawingPreview
+                        key={d.id}
+                        drawing={d}
+                        onSaveToNote={handleSaveDrawingToNote}
+                      />
                     ))}
 
                     {forkedChild ? (
@@ -2002,7 +2351,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         ) : null}
 
         {activeTab === 'acp' ? (
-          <div className="acp-panel-scroll" data-testid="acp-agents-panel">
+          <div className="acp-panel-scroll agents-acp-panel" data-testid="acp-agents-panel">
             {!nativeTauri ? (
               <div className="acp-notice" data-testid="acp-desktop-only-notice">
                 {t('acpDesktopOnlyNotice')}
@@ -2016,131 +2365,156 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                     <BrulionIcon name="terminal" size={16} />
                     <span>{t('acpLocalAgentsTitle')}</span>
                   </h2>
-                  <p className="acp-card__subtitle">{t('acpLocalAgentsSubtitle')}</p>
+                  {!acpSessionId || acpSetupExpanded ? (
+                    <p className="acp-card__subtitle">{t('acpLocalAgentsSubtitle')}</p>
+                  ) : null}
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                  <AcpTargetPicker
-                    devices={devicesState.devices}
-                    selectedDeviceId={targetDeviceId}
-                    onSelectDevice={(devId) => setTargetDeviceId(devId)}
-                    onPairNew={() => setActiveTab('security')}
-                  />
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    icon={<BrulionIcon name="refresh-cw" size={13} />}
-                    loading={acpDiscovering}
-                    disabled={!nativeTauri}
-                    data-testid="acp-refresh-discovery-btn"
-                    onClick={() => void refreshAcpDiscovery()}
-                  >
-                    {t('acpRefreshDiscoveryBtn')}
-                  </Button>
+                  {acpSessionId ? (
+                    <>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        icon={
+                          <BrulionIcon
+                            name={acpSetupExpanded ? 'chevron-up' : 'chevron-down'}
+                            size={13}
+                          />
+                        }
+                        data-testid="acp-toggle-setup-btn"
+                        onClick={() => setAcpSetupExpanded((prev) => !prev)}
+                      >
+                        {acpSessionAgentName || selectedAgentId}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        icon={<BrulionIcon name="refresh-cw" size={13} />}
+                        data-testid="acp-poll-session-btn"
+                        onClick={() => void syncAcpSession(acpSessionId)}
+                      >
+                        {t('acpPollSessionBtn')}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="danger"
+                        size="sm"
+                        icon={<BrulionIcon name="square" size={13} />}
+                        data-testid="acp-stop-session-btn"
+                        onClick={() => void handleStopAcpSession()}
+                      >
+                        {t('acpStopSessionBtn')}
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      <AcpTargetPicker
+                        devices={devicesState.devices}
+                        selectedDeviceId={targetDeviceId}
+                        onSelectDevice={(devId) => setTargetDeviceId(devId)}
+                        onPairNew={() => setActiveTab('security')}
+                      />
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        icon={<BrulionIcon name="refresh-cw" size={13} />}
+                        loading={acpDiscovering}
+                        disabled={!nativeTauri}
+                        data-testid="acp-refresh-discovery-btn"
+                        onClick={() => void refreshAcpDiscovery()}
+                      >
+                        {t('acpRefreshDiscoveryBtn')}
+                      </Button>
+                    </>
+                  )}
                 </div>
               </div>
 
-              <div className="acp-agents-grid" data-testid="acp-discovered-agents-list">
-                {acpAgents.map((agent) => {
-                  const selected = agent.id === selectedAgentId;
-                  return (
-                    <button
-                      key={agent.id}
-                      type="button"
-                      className={`acp-agent-tile ${selected ? 'acp-agent-tile--selected' : ''}`.trim()}
-                      data-testid={`acp-agent-tile-${agent.id}`}
-                      onClick={() => setSelectedAgentId(agent.id)}
-                    >
-                      <div className="acp-agent-tile__top">
-                        <strong>{agent.name}</strong>
-                        <Chip kind={agent.installed ? 'done' : 'neutral'}>
-                          {agent.installed
-                            ? t('acpAgentInstalledBadge')
-                            : t('acpAgentMissingBadge')}
-                        </Chip>
-                      </div>
-                      <span className="acp-agent-tile__path">
-                        {agent.resolvedPath ?? agent.command}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+              {!acpSessionId || acpSetupExpanded ? (
+                <>
+                  <div className="acp-agents-grid" data-testid="acp-discovered-agents-list">
+                    {acpAgents.map((agent) => {
+                      const selected = agent.id === selectedAgentId;
+                      return (
+                        <button
+                          key={agent.id}
+                          type="button"
+                          className={`acp-agent-tile ${selected ? 'acp-agent-tile--selected' : ''}`.trim()}
+                          data-testid={`acp-agent-tile-${agent.id}`}
+                          onClick={() => setSelectedAgentId(agent.id)}
+                        >
+                          <div className="acp-agent-tile__top">
+                            <strong>{agent.name}</strong>
+                            <Chip kind={agent.installed ? 'done' : 'neutral'}>
+                              {agent.installed
+                                ? t('acpAgentInstalledBadge')
+                                : t('acpAgentMissingBadge')}
+                            </Chip>
+                          </div>
+                          <span className="acp-agent-tile__path">
+                            {agent.resolvedPath ?? agent.command}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
 
-              <div className="acp-form-row">
-                <label className="acp-field">
-                  <span className="acp-field__label">{t('acpWorkingDirLabel')}</span>
-                  <input
-                    type="text"
-                    className="acp-input acp-input--mono"
-                    data-testid="acp-working-dir-input"
-                    placeholder={t('acpWorkingDirPlaceholder')}
-                    value={acpWorkingDir}
-                    onChange={(e) => setAcpWorkingDir(e.target.value)}
-                  />
-                </label>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  icon={<BrulionIcon name="folder-open" size={14} />}
-                  disabled={!nativeTauri}
-                  onClick={() => void handlePickAcpDir()}
-                >
-                  {t('acpBrowseDirBtn')}
-                </Button>
-              </div>
-
-              <div className="acp-form-row">
-                <label className="acp-field">
-                  <span className="acp-field__label">{t('acpCustomCommandLabel')}</span>
-                  <input
-                    type="text"
-                    className="acp-input acp-input--mono"
-                    data-testid="acp-custom-command-input"
-                    placeholder={t('acpCustomCommandPlaceholder')}
-                    value={acpCustomCommand}
-                    onChange={(e) => setAcpCustomCommand(e.target.value)}
-                  />
-                </label>
-                {!acpSessionId ? (
-                  <Button
-                    type="button"
-                    variant="primary"
-                    size="sm"
-                    icon={<BrulionIcon name="play" size={14} />}
-                    loading={acpStarting}
-                    disabled={!nativeTauri}
-                    data-testid="acp-start-session-btn"
-                    onClick={() => void handleStartAcpSession()}
-                  >
-                    {t('acpStartSessionBtn')}
-                  </Button>
-                ) : (
-                  <div style={{ display: 'flex', gap: 8 }}>
+                  <div className="acp-form-row">
+                    <label className="acp-field">
+                      <span className="acp-field__label">{t('acpWorkingDirLabel')}</span>
+                      <input
+                        type="text"
+                        className="acp-input acp-input--mono"
+                        data-testid="acp-working-dir-input"
+                        placeholder={t('acpWorkingDirPlaceholder')}
+                        value={acpWorkingDir}
+                        onChange={(e) => setAcpWorkingDir(e.target.value)}
+                      />
+                    </label>
                     <Button
                       type="button"
                       variant="secondary"
                       size="sm"
-                      icon={<BrulionIcon name="refresh-cw" size={13} />}
-                      data-testid="acp-poll-session-btn"
-                      onClick={() => void syncAcpSession(acpSessionId)}
+                      icon={<BrulionIcon name="folder-open" size={14} />}
+                      disabled={!nativeTauri}
+                      onClick={() => void handlePickAcpDir()}
                     >
-                      {t('acpPollSessionBtn')}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="danger"
-                      size="sm"
-                      icon={<BrulionIcon name="square" size={13} />}
-                      data-testid="acp-stop-session-btn"
-                      onClick={() => void handleStopAcpSession()}
-                    >
-                      {t('acpStopSessionBtn')}
+                      {t('acpBrowseDirBtn')}
                     </Button>
                   </div>
-                )}
-              </div>
+
+                  <div className="acp-form-row">
+                    <label className="acp-field">
+                      <span className="acp-field__label">{t('acpCustomCommandLabel')}</span>
+                      <input
+                        type="text"
+                        className="acp-input acp-input--mono"
+                        data-testid="acp-custom-command-input"
+                        placeholder={t('acpCustomCommandPlaceholder')}
+                        value={acpCustomCommand}
+                        onChange={(e) => setAcpCustomCommand(e.target.value)}
+                      />
+                    </label>
+                    {!acpSessionId ? (
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="sm"
+                        icon={<BrulionIcon name="play" size={14} />}
+                        loading={acpStarting}
+                        disabled={!nativeTauri}
+                        data-testid="acp-start-session-btn"
+                        onClick={() => void handleStartAcpSession()}
+                      >
+                        {t('acpStartSessionBtn')}
+                      </Button>
+                    ) : null}
+                  </div>
+                </>
+              ) : null}
 
               {acpSessionError ? (
                 <div className="acp-error-banner" role="alert" data-testid="acp-session-error">
@@ -2182,68 +2556,261 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                     ) : null}
                   </div>
 
-                  {acpApprovals.map((approval) => (
-                    <div
-                      key={approval.requestId}
-                      className="agent-approval"
-                      data-testid="acp-approval-card"
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
-                        <BrulionIcon name="shield-check" size={16} style={{ color: 'var(--brulion-accent)' }} />
-                        <span>{t('acpApprovalCardTitle')}: {approval.title}</span>
-                        {approval.kind ? <Chip kind="neutral">{approval.kind}</Chip> : null}
-                      </div>
-                      {approval.details ? (
-                        <code className="agent-approval__cmd">{approval.details}</code>
-                      ) : null}
-                      {approval.diffs.length > 0 ? (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                          {approval.diffs.map((diff) => (
-                            <code key={diff.path} className="agent-approval__cmd">
-                              {diff.path}
-                            </code>
-                          ))}
+                  {acpApprovals.map((approval) => {
+                    const parsedDetails = approval.details
+                      ? parseAcpApprovalDetails(approval.details)
+                      : null;
+                    return (
+                      <div
+                        key={approval.requestId}
+                        className="agent-approval"
+                        data-testid="acp-approval-card"
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
+                          <BrulionIcon name="shield-check" size={16} style={{ color: 'var(--brulion-accent)' }} />
+                          <span>{t('acpApprovalCardTitle')}: {approval.title}</span>
+                          {approval.kind ? <Chip kind="neutral">{approval.kind}</Chip> : null}
                         </div>
-                      ) : null}
-                      <div className="agent-approval__actions">
-                        <Button
-                          type="button"
-                          variant="primary"
-                          size="sm"
-                          loading={acpResolvingPermId === approval.requestId}
-                          data-testid="acp-approval-approve-btn"
-                          onClick={() => void handleRespondAcpPermission(approval.requestId, true)}
-                        >
-                          {t('acpApprovalApproveBtn')} <Kbd>1</Kbd>
-                        </Button>
-                        {approval.options.some((opt) => /always/i.test(opt.kind) || /always/i.test(opt.id)) ? (
+                        {parsedDetails ? (
+                          parsedDetails.kind === 'plain' ? (
+                            <code className="agent-approval__cmd">{parsedDetails.raw}</code>
+                          ) : (
+                            <div className="acp-approval-details" data-testid="acp-approval-details">
+                              {parsedDetails.description ? (
+                                <p
+                                  className="acp-approval-details__desc"
+                                  data-testid="acp-approval-description"
+                                >
+                                  {parsedDetails.description}
+                                </p>
+                              ) : null}
+                              {parsedDetails.path ? (
+                                <code
+                                  className="agent-approval__cmd"
+                                  data-testid="acp-approval-path"
+                                >
+                                  {parsedDetails.path}
+                                </code>
+                              ) : null}
+                              {parsedDetails.command ? (
+                                <code
+                                  className="agent-approval__cmd"
+                                  data-testid="acp-approval-command"
+                                >
+                                  {parsedDetails.command}
+                                </code>
+                              ) : null}
+                              {parsedDetails.argsText ? (
+                                <pre
+                                  className="acp-approval-details__args"
+                                  data-testid="acp-approval-args"
+                                >
+                                  {parsedDetails.argsText}
+                                </pre>
+                              ) : null}
+                              {parsedDetails.prettyJson ? (
+                                <details
+                                  className="acp-approval-raw"
+                                  data-testid="acp-approval-raw-json"
+                                >
+                                  <summary className="acp-approval-raw__summary">
+                                    {t('acpApprovalRawJson')}
+                                  </summary>
+                                  <pre className="acp-approval-raw__pre">
+                                    {parsedDetails.prettyJson}
+                                  </pre>
+                                </details>
+                              ) : null}
+                            </div>
+                          )
+                        ) : null}
+                        {approval.plan ? (
+                          <div className="acp-approval-plan" data-testid="acp-approval-plan">
+                            <AcpMarkdownBody text={approval.plan} />
+                          </div>
+                        ) : null}
+                        {approval.diffs.length > 0 ? (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                            {approval.diffs.map((diff) => {
+                              const diffLines = computeSimpleDiff(diff.oldText, diff.newText);
+                              return (
+                                <div key={diff.path} data-testid="acp-approval-diff">
+                                  <code className="agent-approval__cmd">{diff.path}</code>
+                                  {diffLines.length > 0 ? (
+                                    <pre className="chat-diff" role="group" tabIndex={0}>
+                                      {diffLines.slice(0, 40).map((line, lIdx) => (
+                                        <div
+                                          key={`${diff.path}-l-${lIdx}`}
+                                          className="chat-diff__line"
+                                          data-kind={line.kind}
+                                          data-sign={line.sign}
+                                        >
+                                          <span>{line.text}</span>
+                                        </div>
+                                      ))}
+                                    </pre>
+                                  ) : null}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : null}
+                        <div className="agent-approval__actions">
                           <Button
                             type="button"
-                            variant="secondary"
+                            variant="primary"
                             size="sm"
                             loading={acpResolvingPermId === approval.requestId}
-                            data-testid="acp-approval-always-btn"
-                            onClick={() => decideAcpApproval(approval, 'always')}
+                            data-testid="acp-approval-approve-btn"
+                            onClick={() => void handleRespondAcpPermission(approval.requestId, true)}
                           >
-                            {t('agentsAlwaysAllow')} <Kbd>2</Kbd>
+                            {t('acpApprovalApproveBtn')} <Kbd>1</Kbd>
                           </Button>
-                        ) : null}
-                        <Button
-                          type="button"
-                          variant="danger"
-                          size="sm"
-                          loading={acpResolvingPermId === approval.requestId}
-                          data-testid="acp-approval-reject-btn"
-                          onClick={() => void handleRespondAcpPermission(approval.requestId, false)}
-                        >
-                          {t('acpApprovalRejectBtn')} <Kbd>3</Kbd>
-                        </Button>
+                          {approval.options.some((opt) => /always/i.test(opt.kind) || /always/i.test(opt.id)) ? (
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              loading={acpResolvingPermId === approval.requestId}
+                              data-testid="acp-approval-always-btn"
+                              onClick={() => decideAcpApproval(approval, 'always')}
+                            >
+                              {t('agentsAlwaysAllow')} <Kbd>2</Kbd>
+                            </Button>
+                          ) : null}
+                          <Button
+                            type="button"
+                            variant="danger"
+                            size="sm"
+                            loading={acpResolvingPermId === approval.requestId}
+                            data-testid="acp-approval-reject-btn"
+                            onClick={() => void handleRespondAcpPermission(approval.requestId, false)}
+                          >
+                            {t('acpApprovalRejectBtn')} <Kbd>3</Kbd>
+                          </Button>
+                        </div>
+                        <div className="agents-unified-approval__hint voice-meta">
+                          {t('agentsUnifiedApprovalKeysHint')}
+                        </div>
                       </div>
-                      <div className="agents-unified-approval__hint voice-meta">
-                        {t('agentsUnifiedApprovalKeysHint')}
-                      </div>
+                    );
+                  })}
+
+                  {acpActivity && acpActivity.plan.length > 0 ? (
+                    <AgentsPlanChecklist
+                      steps={acpActivity.plan.map((entry, idx) => ({
+                        id: `acp-plan-${idx}`,
+                        label: entry.content,
+                        status:
+                          entry.status === 'completed' || entry.status === 'done'
+                            ? 'done'
+                            : entry.status === 'in_progress' || entry.status === 'active'
+                              ? 'active'
+                              : entry.status === 'failed' || entry.status === 'error'
+                                ? 'failed'
+                                : 'pending',
+                      }))}
+                    />
+                  ) : null}
+
+                  {acpActivity && acpActivity.tools.length > 0 ? (
+                    <div className="acp-tool-calls" data-testid="acp-tool-calls">
+                      {acpActivity.tools.map((tool, idx) => {
+                        const toolKey = tool.id ?? `${tool.title}-${idx}`;
+                        const completed = isAcpToolCompleted(tool.status || '');
+                        const failed = isAcpToolFailed(tool.status || '');
+                        const isOpen = acpToolOpenOverrides[toolKey] ?? !completed;
+                        const parsedDiff = parseAcpToolDiff(tool);
+                        const hasBody = Boolean(
+                          parsedDiff ||
+                            tool.output ||
+                            (tool.paths && tool.paths.length > 0),
+                        );
+                        return (
+                          <details
+                            key={toolKey}
+                            className={`acp-tool-call ${completed ? 'acp-tool-call--done' : failed ? 'acp-tool-call--failed' : 'acp-tool-call--running'}`}
+                            data-testid={`acp-tool-call-${idx}`}
+                            data-status={tool.status || tool.kind || 'tool'}
+                            open={isOpen}
+                          >
+                            <summary
+                              className="acp-tool-call__summary"
+                              data-testid={`acp-tool-call-summary-${idx}`}
+                              onClick={(e) => {
+                                e.preventDefault();
+                                setAcpToolOpenOverrides((prev) => ({
+                                  ...prev,
+                                  [toolKey]: !isOpen,
+                                }));
+                              }}
+                            >
+                              <BrulionIcon
+                                name={isOpen ? 'chevron-down' : 'chevron-right'}
+                                size={13}
+                                className="acp-tool-call__chevron"
+                                aria-hidden="true"
+                              />
+                              <Chip
+                                kind={
+                                  completed ? 'done' : failed ? 'overdue' : 'agent'
+                                }
+                              >
+                                {tool.status || tool.kind || 'tool'}
+                              </Chip>
+                              <span className="acp-tool-call__title">{tool.title}</span>
+                              {tool.paths && tool.paths.length > 0 && !isOpen ? (
+                                <code className="acp-tool-call__path-hint">
+                                  {tool.paths[0]}
+                                </code>
+                              ) : null}
+                            </summary>
+                            {hasBody ? (
+                              <div className="acp-tool-call__body">
+                                {tool.paths && tool.paths.length > 0 && !parsedDiff?.path ? (
+                                  <div className="acp-tool-call__paths">
+                                    {tool.paths.map((p) => (
+                                      <code key={p} className="agent-approval__cmd">
+                                        {p}
+                                      </code>
+                                    ))}
+                                  </div>
+                                ) : null}
+                                {parsedDiff ? (
+                                  <div
+                                    className="acp-tool-call__diff"
+                                    data-testid={`acp-tool-diff-${idx}`}
+                                  >
+                                    {parsedDiff.path ? (
+                                      <code className="agent-approval__cmd">
+                                        {parsedDiff.path}
+                                      </code>
+                                    ) : null}
+                                    <pre className="chat-diff" role="group" tabIndex={0}>
+                                      {parsedDiff.lines.slice(0, 60).map((line, lIdx) => (
+                                        <div
+                                          key={`${toolKey}-d-${lIdx}`}
+                                          className="chat-diff__line"
+                                          data-kind={line.kind}
+                                          data-sign={line.sign}
+                                        >
+                                          <span>{line.text}</span>
+                                        </div>
+                                      ))}
+                                    </pre>
+                                  </div>
+                                ) : tool.output ? (
+                                  <pre className="chat-diff acp-tool-call__output">
+                                    {tool.output}
+                                  </pre>
+                                ) : null}
+                              </div>
+                            ) : null}
+                          </details>
+                        );
+                      })}
                     </div>
-                  ))}
+                  ) : null}
 
                   <div className="acp-session-transcript" data-testid="acp-session-transcript">
                     {acpMessages.length === 0 ? (
@@ -2257,7 +2824,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                           className={msg.role === 'user' ? 'agent-msg-user' : 'agent-msg-assistant'}
                         >
                           {msg.thoughts ? <div className="acp-thoughts">{msg.thoughts}</div> : null}
-                          <div className="acp-msg-body">{msg.text}</div>
+                          <AcpMarkdownBody text={msg.text} />
                         </div>
                       ))
                     )}
@@ -2306,7 +2873,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         ) : null}
 
         {activeTab === 'usage' ? (
-          <div className="acp-panel-scroll" data-testid="acp-usage-limits-panel">
+          <div className="acp-panel-scroll agents-acp-panel" data-testid="acp-usage-limits-panel">
             {!nativeTauri ? (
               <div className="acp-notice">{t('acpDesktopOnlyNotice')}</div>
             ) : null}
@@ -2503,7 +3070,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         ) : null}
 
         {activeTab === 'security' ? (
-          <div className="acp-panel-scroll" data-testid="acp-secret-devices-panel">
+          <div className="acp-panel-scroll agents-acp-panel" data-testid="acp-secret-devices-panel">
             {!nativeTauri ? (
               <div className="acp-notice">{t('acpDesktopOnlyNotice')}</div>
             ) : null}

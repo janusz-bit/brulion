@@ -34,7 +34,14 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Instant;
 
-use brulion_app_shell::{ShellEvent, VaultChangeReason};
+use brulion_app_shell::{
+    ExtensionAppOverlayDto, ExtensionContributionDto, ExtensionDestinationDto,
+    ExtensionInputRuleDto, ExtensionTagStyleDto, ExtensionViewReplacementDto, ShellEvent,
+    VaultChangeReason,
+};
+use brulion_extensions::appapi::{
+    Contribution, notebook_setting, notebook_setting_rows, notebook_setting_value,
+};
 use brulion_extensions::builtin::{builtin_extension, builtin_extensions, builtin_for};
 use brulion_extensions::notebookhost::{ModuleAllowedFn, NotebookHost, Options as HostOptions};
 use brulion_extensions::pageextension::{
@@ -1369,6 +1376,8 @@ struct CallCapture {
     mutated_paths: Vec<String>,
     notices: Vec<String>,
     last_timer: Option<ExtTimerDto>,
+    open_page: Option<String>,
+    app_calls: Vec<(String, String)>,
 }
 
 impl CallCapture {
@@ -1376,6 +1385,8 @@ impl CallCapture {
         self.logs.clear();
         self.mutated_paths.clear();
         self.notices.clear();
+        self.open_page = None;
+        self.app_calls.clear();
     }
 
     fn push_log(&mut self, ext: &str, message: &str) {
@@ -1411,6 +1422,8 @@ enum RunState {
     Approval,
     /// Switched on and approved, yet it cannot run (its errors say why).
     Blocked,
+    /// Switched on and approved, but failed while loading in the VM.
+    Error,
 }
 
 impl RunState {
@@ -1420,6 +1433,7 @@ impl RunState {
             Self::Off => "off",
             Self::Approval => "approval",
             Self::Blocked => "blocked",
+            Self::Error => "error",
         }
     }
 }
@@ -1495,8 +1509,11 @@ struct VmSession {
     last_view_params: ViewParamsCache,
     /// The switches of `extensions.list` (id → on), as the last request gave them.
     enabled_map: EnabledMap,
-    /// What is loaded in the engines, by id.
+    /// What is loaded and running in the engines, by id (failed loads are never inserted here).
     loaded: HashMap<String, LoadedRecord>,
+    /// Extensions whose latest code failed to load, tracked separately so they are not retried on
+    /// every refresh while still excluded from `loaded` / `"running"`.
+    failed: HashMap<String, LoadedRecord>,
     /// The inputs the loaded set was made from (`None`: nothing loaded yet).
     inputs: Option<LoadInputs>,
 }
@@ -1621,14 +1638,27 @@ fn canonical_ext_id(raw: &str) -> &str {
 }
 
 /// `brulion.require`'s gate: a module page runs only in the version approved on this device.
-fn module_gate(vault_root: String) -> ModuleAllowedFn {
+/// Reads the page text from the in-memory `index` (falling back to `vault`) rather than raw disk
+/// so the approved text matches what `NotebookHost::module` executes, and accepts both `<path>`
+/// and `page:<path>` approval keys.
+fn module_gate(
+    vault_root: String,
+    index: Rc<RefCell<VaultIndex>>,
+    vault: Rc<RefCell<Vault>>,
+) -> ModuleAllowedFn {
     Rc::new(move |path: &str, _code_hash: &str| {
         let approvals = read_policy_file(&vault_root, EXT_APPROVALS_REL)
             .map(|raw| parse_approvals(&raw))
             .unwrap_or_default();
-        let approved = fs::read(Path::new(&vault_root).join(path)).is_ok_and(|bytes| {
-            is_text_approved(&approvals, path, path, &String::from_utf8_lossy(&bytes))
-        });
+        let text = index
+            .borrow()
+            .content(path)
+            .map(|s| s.as_ref().to_owned())
+            .or_else(|| vault.borrow_mut().read_text(path));
+        let page_key = format!("page:{path}");
+        let approved = text
+            .as_deref()
+            .is_some_and(|src| is_text_approved(&approvals, &page_key, path, src));
         if approved {
             String::new()
         } else {
@@ -1804,7 +1834,11 @@ impl VmSession {
                 update_index: true,
                 max_blocks: 20_000,
                 dry_run: false,
-                module_allowed: Some(module_gate(root_norm.clone())),
+                module_allowed: Some(module_gate(
+                    root_norm.clone(),
+                    Rc::clone(&index),
+                    Rc::clone(&vault),
+                )),
                 ..HostOptions::default()
             },
         );
@@ -1864,6 +1898,90 @@ impl VmSession {
                 Ok(())
             }));
         }
+        {
+            let cap = Rc::clone(&capture);
+            let vault_for_app = Rc::clone(&vault);
+            let lang_for_app = lang.clone();
+            host_raw.on_app = Some(Box::new(move |ext, operation, args| {
+                let read_vault_cfg = || -> VariantMap {
+                    let mut map = VariantMap::new();
+                    if let Some(raw) = vault_for_app.borrow_mut().read_text(".brulion/config.json")
+                        && let Ok(val) = serde_json::from_str::<JsonValue>(&raw)
+                    {
+                        json_object_into_variant_map(Some(&val), &mut map);
+                    }
+                    map
+                };
+                match operation {
+                    "state" => {
+                        let mut state = VariantMap::new();
+                        state.insert("view".into(), vtext("extensions"));
+                        state.insert("route".into(), Variant::Map(VariantMap::new()));
+                        state.insert("platform".into(), vtext(std::env::consts::OS));
+                        state.insert(
+                            "touch".into(),
+                            Variant::Bool(cfg!(any(target_os = "android", target_os = "ios"))),
+                        );
+                        state.insert("narrow".into(), Variant::Bool(false));
+                        state.insert("dark".into(), Variant::Bool(false));
+                        state.insert("width".into(), Variant::Int(0));
+                        state.insert("height".into(), Variant::Int(0));
+                        state.insert("sidePanel".into(), Variant::Bool(false));
+                        state.insert("language".into(), vtext(&lang_for_app));
+                        state.insert("version".into(), vtext(env!("CARGO_PKG_VERSION")));
+                        Ok(Variant::Map(state))
+                    }
+                    "commands" => Ok(Variant::List(Vec::new())),
+                    "settings" => {
+                        let cfg = read_vault_cfg();
+                        Ok(Variant::List(notebook_setting_rows(&cfg)))
+                    }
+                    "get" => {
+                        let key = args.get("key").map(Variant::to_qstring).unwrap_or_default();
+                        let cfg = read_vault_cfg();
+                        match notebook_setting(&key) {
+                            Some(setting) => Ok(notebook_setting_value(setting, &cfg)),
+                            None => Err(format!("Unknown app setting \"{key}\"")),
+                        }
+                    }
+                    "toast" => {
+                        let msg = args
+                            .get("text")
+                            .or_else(|| args.get("message"))
+                            .map(Variant::to_qstring)
+                            .unwrap_or_default();
+                        if !msg.trim().is_empty() {
+                            cap.borrow_mut().notices.push(msg.trim().to_owned());
+                        }
+                        cap.borrow_mut()
+                            .app_calls
+                            .push((ext.to_owned(), operation.to_owned()));
+                        Ok(Variant::Null)
+                    }
+                    "open" => {
+                        let target = args
+                            .get("page")
+                            .or_else(|| args.get("path"))
+                            .or_else(|| args.get("target"))
+                            .map(Variant::to_qstring)
+                            .unwrap_or_default();
+                        if !target.trim().is_empty() {
+                            cap.borrow_mut().open_page = Some(target.trim().to_owned());
+                        }
+                        cap.borrow_mut()
+                            .app_calls
+                            .push((ext.to_owned(), operation.to_owned()));
+                        Ok(Variant::Null)
+                    }
+                    _ => {
+                        cap.borrow_mut()
+                            .app_calls
+                            .push((ext.to_owned(), operation.to_owned()));
+                        Ok(Variant::Null)
+                    }
+                }
+            }));
+        }
 
         let host: Rc<RefCell<dyn Host>> = Rc::new(RefCell::new(host_raw));
         let engine = Engine::new();
@@ -1883,6 +2001,7 @@ impl VmSession {
             last_view_params: HashMap::new(),
             enabled_map,
             loaded: HashMap::new(),
+            failed: HashMap::new(),
             inputs: None,
         };
         // Hidden sandboxed environment for the Interactive Luau Console.
@@ -2411,6 +2530,7 @@ impl VmSession {
     /// Drops `id` from the engines and forgets what was kept for it.
     fn unload_extension(&mut self, id: &str) {
         self.loaded.remove(id);
+        self.failed.remove(id);
         self.wasm_engine.unload(id);
         self.engine.unload(id);
         self.last_view_params.retain(|(ext, _), _| ext != id);
@@ -2449,13 +2569,20 @@ impl VmSession {
         LoadedRecord {
             key,
             permissions,
-            error: (!result.ok() && !result.error.is_empty()).then_some(result.error),
+            error: (!result.ok()).then(|| {
+                if result.error.is_empty() {
+                    format!("{name}: load failed ({})", result.status.name())
+                } else {
+                    result.error
+                }
+            }),
         }
     }
 
     /// Makes the engines hold exactly the candidates' code: what is no longer wanted, or
     /// wanted in another version, is unloaded first; what is already loaded in the wanted
-    /// version stays untouched.
+    /// version stays untouched. Failed extension loads are NEVER inserted into `self.loaded` as
+    /// `"running"`.
     fn apply_candidates(&mut self, candidates: Vec<Candidate>) {
         self.capture.borrow_mut().reset_call();
 
@@ -2473,6 +2600,12 @@ impl VmSession {
             self.unload_extension(&id);
         }
 
+        self.failed.retain(|id, record| {
+            candidates
+                .iter()
+                .any(|c| c.code.is_some() && c.meta.id == *id && c.key == record.key)
+        });
+
         let mut metas = Vec::with_capacity(candidates.len());
         for Candidate {
             mut meta,
@@ -2481,18 +2614,134 @@ impl VmSession {
         } in candidates
         {
             if let Some(code) = code {
-                if !self.loaded.contains_key(&meta.id) {
-                    let record = self.load_code(&meta.name, code, key);
-                    self.loaded.insert(meta.id.clone(), record);
-                }
                 if let Some(record) = self.loaded.get(&meta.id) {
                     meta.permissions.clone_from(&record.permissions);
                     meta.errors.extend(record.error.clone());
+                } else if let Some(record) = self.failed.get(&meta.id) {
+                    meta.state = RunState::Error;
+                    meta.permissions.clone_from(&record.permissions);
+                    meta.errors.extend(record.error.clone());
+                } else {
+                    let record = self.load_code(&meta.name, code, key);
+                    if record.error.is_some() {
+                        // Unload any partial registration and keep failed extensions out of `loaded`.
+                        self.wasm_engine.unload(&meta.id);
+                        self.engine.unload(&meta.id);
+                        meta.state = RunState::Error;
+                        meta.permissions.clone_from(&record.permissions);
+                        meta.errors.extend(record.error.clone());
+                        self.failed.insert(meta.id.clone(), record);
+                    } else {
+                        meta.permissions.clone_from(&record.permissions);
+                        self.loaded.insert(meta.id.clone(), record);
+                    }
                 }
             }
             metas.push(meta);
         }
         self.meta = metas;
+    }
+
+    /// Collects the declarative `brulion.app.*` overlay registered by running Luau extensions
+    /// (contributions, theme CSS variables, input rules, tag styles, view replacements, and view
+    /// destinations) so it can be pushed into `AppShell::set_host_extension_overlay`.
+    fn collect_host_overlay(&self, dark: bool) -> ExtensionAppOverlayDto {
+        let mut out = ExtensionAppOverlayDto::default();
+        let ext_title = |ext_id: &str| -> String {
+            self.meta
+                .iter()
+                .find(|m| m.id == ext_id)
+                .map_or_else(|| ext_id.to_owned(), |m| m.name.clone())
+        };
+
+        for view in self.engine.views() {
+            if view.extension == CONSOLE_EXT_ID || !self.loaded.contains_key(&view.extension) {
+                continue;
+            }
+            let title = ext_title(&view.extension);
+            out.destinations.push(ExtensionDestinationDto {
+                extension: view.extension.clone(),
+                extension_title: title.clone(),
+                view_id: view.name.clone(),
+                label: if view.label.is_empty() {
+                    title
+                } else {
+                    view.label.clone()
+                },
+                icon: if view.icon.is_empty() {
+                    "puzzle".to_owned()
+                } else {
+                    view.icon.clone()
+                },
+            });
+        }
+
+        for c in self.engine.contributions("") {
+            if c.extension == CONSOLE_EXT_ID || !self.loaded.contains_key(&c.extension) {
+                continue;
+            }
+            let title = ext_title(&c.extension);
+            out.contributions
+                .push(luau_contribution_to_dto(&c.extension, &title, &c));
+        }
+
+        for theme_info in self.engine.themes() {
+            if theme_info.extension == CONSOLE_EXT_ID
+                || !self.loaded.contains_key(&theme_info.extension)
+            {
+                continue;
+            }
+            for (k, v) in
+                brulion_app_shell::theme::theme_layer_css_variables(&theme_info.layer, dark)
+            {
+                out.theme_vars.insert(k, v);
+            }
+        }
+
+        for rule in self.engine.input_rules() {
+            if rule.extension == CONSOLE_EXT_ID || !self.loaded.contains_key(&rule.extension) {
+                continue;
+            }
+            out.input_rules.push(ExtensionInputRuleDto {
+                extension: rule.extension,
+                r#match: rule.match_text,
+                replace: rule.replace,
+                word: rule.word,
+            });
+        }
+
+        for style in self.engine.tag_styles() {
+            if style.extension == CONSOLE_EXT_ID || !self.loaded.contains_key(&style.extension) {
+                continue;
+            }
+            out.tag_styles.push(ExtensionTagStyleDto {
+                extension: style.extension,
+                tag: style.tag,
+                tint: style.tint,
+                fill: style.fill,
+                bar: style.bar,
+            });
+        }
+
+        for rep in self.engine.view_replacements() {
+            if rep.extension == CONSOLE_EXT_ID
+                || !self.loaded.contains_key(&rep.extension)
+                || matches!(rep.builtin.as_str(), "settings" | "extensions")
+            {
+                continue;
+            }
+            let title = ext_title(&rep.extension);
+            out.view_replacements
+                .retain(|existing| existing.builtin != rep.builtin);
+            out.view_replacements.push(ExtensionViewReplacementDto {
+                extension: rep.extension,
+                extension_title: title,
+                builtin: rep.builtin,
+                view: rep.view,
+            });
+        }
+
+        out
     }
 
     /// The id to call `raw_id` by in the engines — or why it may not be called: it is switched
@@ -2543,6 +2792,14 @@ impl VmSession {
                 message: meta.errors.last().cloned().unwrap_or_else(|| {
                     format!("Extension \"{}\" cannot run on this device.", meta.name)
                 }),
+            }),
+            RunState::Error => Err(Denied {
+                state: "error",
+                message: meta
+                    .errors
+                    .last()
+                    .cloned()
+                    .unwrap_or_else(|| format!("Extension \"{}\" failed to load.", meta.name)),
             }),
         }
     }
@@ -2780,9 +3037,10 @@ impl VmSession {
             };
         };
 
+        // Merge static default payload first, then user-entered form_state so live form inputs win.
         let mut args = VariantMap::new();
-        json_object_into_variant_map(form_state, &mut args);
         json_object_into_variant_map(payload, &mut args);
+        json_object_into_variant_map(form_state, &mut args);
 
         let is_wasm = self.wasm_engine.is_loaded(ext_id);
         let mut result = if is_wasm {
@@ -2793,16 +3051,18 @@ impl VmSession {
         };
         result = self.resolve_or_cancel_suspended(result, &args, is_wasm);
 
-        let (mut action_logs, mutated_paths, notices) = {
+        let (mut action_logs, mutated_paths, notices, captured_open_page) = {
             let cap = self.capture.borrow();
             (
                 cap.logs.clone(),
                 cap.mutated_paths.clone(),
                 cap.notices.clone(),
+                cap.open_page.clone(),
             )
         };
 
         let feedback = extract_action_feedback(&result, &notices);
+        let open_page = feedback.open_page.or(captured_open_page);
         let action_error = if result.ok() {
             None
         } else if result.error.is_empty() {
@@ -2826,7 +3086,7 @@ impl VmSession {
             toast: feedback.toast,
             toast_tone: feedback.toast_tone,
             mutated_paths,
-            open_page: feedback.open_page,
+            open_page,
             error: action_error,
         }
     }
@@ -3273,12 +3533,54 @@ fn extract_action_feedback(result: &CallResult, notices: &[String]) -> ActionFee
 // Dedicated VM Worker Actor (Send + Sync Tauri Managed State)
 // ---------------------------------------------------------------------------
 
+fn luau_contribution_to_dto(
+    ext_id: &str,
+    ext_title: &str,
+    c: &Contribution,
+) -> ExtensionContributionDto {
+    let (action_kind, target) = if !c.command.is_empty() {
+        (Some("command".to_owned()), Some(c.command.clone()))
+    } else if !c.view.is_empty() {
+        (Some("view".to_owned()), Some(c.view.clone()))
+    } else if !c.page.is_empty() {
+        (Some("page".to_owned()), Some(c.page.clone()))
+    } else if !c.run.is_empty() {
+        (Some("run".to_owned()), Some(c.run.clone()))
+    } else if !c.insert.is_empty() {
+        (Some("insert".to_owned()), Some(c.insert.clone()))
+    } else {
+        (None, None)
+    };
+    ExtensionContributionDto {
+        extension: ext_id.to_owned(),
+        extension_title: ext_title.to_owned(),
+        id: c.id.clone(),
+        slot: c.slot.clone(),
+        label: c.label.clone(),
+        icon: if c.icon.is_empty() {
+            "puzzle".to_owned()
+        } else {
+            c.icon.clone()
+        },
+        title: if c.tooltip.is_empty() {
+            c.label.clone()
+        } else {
+            c.tooltip.clone()
+        },
+        action_kind,
+        target,
+        tone: (!c.tone.is_empty()).then(|| c.tone.clone()),
+        order: Some(c.order.round() as i32),
+    }
+}
+
 enum WorkerCommand {
     List {
         vault_root: Option<String>,
         locale: String,
         enabled_map: EnabledMap,
-        reply: mpsc::Sender<Result<ExtVmListDto, String>>,
+        dark: bool,
+        reply: mpsc::Sender<Result<(ExtVmListDto, Option<ExtensionAppOverlayDto>), String>>,
     },
     RenderView {
         vault_root: String,
@@ -3420,16 +3722,17 @@ fn vm_worker_loop(rx: mpsc::Receiver<WorkerCommand>) {
                 vault_root,
                 locale,
                 enabled_map,
+                dark,
                 reply,
             } => {
                 let res = match vault_root {
                     Some(root) => {
                         ensure_session(&mut session, &root, Some(&locale), Some(&enabled_map))
-                            .map(|s| s.list_dto())
+                            .map(|s| (s.list_dto(), Some(s.collect_host_overlay(dark))))
                     }
                     None => {
                         session = None;
-                        Ok(list_without_vault(&locale, &enabled_map))
+                        Ok((list_without_vault(&locale, &enabled_map), None))
                     }
                 };
                 let _ = reply.send(res);
@@ -3979,6 +4282,7 @@ struct BackendContextSnapshot {
     vault_root: Option<String>,
     locale: String,
     enabled_map: EnabledMap,
+    dark: bool,
 }
 
 /// The switches of every extension `extensions.list` knows, by its id there (a built-in's own,
@@ -4007,19 +4311,22 @@ fn read_backend_context<R: Runtime>(
     let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
     let vault_root = backend.active_vault_path().map(str::to_owned);
 
+    let settings_val = backend.dispatch("settings.get", JsonValue::Null).ok();
     let locale = if let Some(loc) = requested_locale.map(str::trim).filter(|s| !s.is_empty()) {
         normalize_locale(Some(loc))
     } else {
-        let detected = backend
-            .dispatch("settings.get", JsonValue::Null)
-            .ok()
-            .and_then(|v| {
-                v.get("language")
-                    .and_then(JsonValue::as_str)
-                    .map(str::to_owned)
-            });
+        let detected = settings_val.as_ref().and_then(|v| {
+            v.get("language")
+                .and_then(JsonValue::as_str)
+                .map(str::to_owned)
+        });
         normalize_locale(detected.as_deref())
     };
+    let dark = settings_val.as_ref().is_some_and(|v| {
+        v.get("theme")
+            .and_then(JsonValue::as_str)
+            .is_some_and(|t| matches!(t.to_ascii_lowercase().as_str(), "dark" | "nocny"))
+    });
 
     let enabled_map = enabled_map_of(&mut backend);
 
@@ -4027,6 +4334,21 @@ fn read_backend_context<R: Runtime>(
         vault_root,
         locale,
         enabled_map,
+        dark,
+    }
+}
+
+fn push_host_overlay_to_backend<R: Runtime>(
+    app: &AppHandle<R>,
+    overlay: Option<ExtensionAppOverlayDto>,
+) {
+    let events = {
+        let state = app.state::<Mutex<AppBackend>>();
+        let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        backend.set_host_extension_overlay(overlay)
+    };
+    for ev in events {
+        let _ = app.emit(SHELL_EVENT, ev);
     }
 }
 
@@ -4091,10 +4413,14 @@ pub async fn ext_vm_list<R: Runtime>(
             vault_root: ctx.vault_root,
             locale: ctx.locale,
             enabled_map: ctx.enabled_map,
+            dark: ctx.dark,
             reply: tx,
         })?;
-        rx.recv()
-            .map_err(|_| "Luau VM worker disconnected".to_owned())?
+        let (list, overlay) = rx
+            .recv()
+            .map_err(|_| "Luau VM worker disconnected".to_owned())??;
+        push_host_overlay_to_backend(&app, overlay);
+        Ok::<_, String>(list)
     })
     .await
     .map_err(|e| format!("ext_vm_list worker failed: {e}"))?
@@ -4392,17 +4718,33 @@ pub async fn ext_vm_answer_question<R: Runtime>(
     Ok(result)
 }
 
+fn search_exercises_if_enabled(
+    enabled_map: &EnabledMap,
+    query: Option<&str>,
+    muscle_group: Option<&str>,
+    locale: Option<&str>,
+    limit: Option<usize>,
+) -> Result<ExerciseSearchResultDto, String> {
+    if !builtin_enabled(enabled_map, "silownia") {
+        return Err("Extension \"silownia\" is switched off on this device.".to_owned());
+    }
+    Ok(search_exercises(query, muscle_group, locale, limit))
+}
+
 /// Searches the offline bundled Gym Log exercise catalog (`exercises.json` + localized PL/EN
-/// instructions).
+/// instructions) when the built-in `silownia` extension is enabled.
 #[tauri::command]
-pub async fn ext_vm_exercises_search(
+pub async fn ext_vm_exercises_search<R: Runtime>(
+    app: AppHandle<R>,
     query: Option<String>,
     muscle_group: Option<String>,
     locale: Option<String>,
     limit: Option<usize>,
 ) -> Result<ExerciseSearchResultDto, String> {
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        search_exercises(
+    tauri::async_runtime::spawn_blocking(move || {
+        let ctx = read_backend_context(&app, locale.as_deref());
+        search_exercises_if_enabled(
+            &ctx.enabled_map,
             query.as_deref(),
             muscle_group.as_deref(),
             locale.as_deref(),
@@ -4410,8 +4752,7 @@ pub async fn ext_vm_exercises_search(
         )
     })
     .await
-    .map_err(|e| format!("ext_vm_exercises_search worker failed: {e}"))?;
-    Ok(result)
+    .map_err(|e| format!("ext_vm_exercises_search worker failed: {e}"))?
 }
 
 // ---------------------------------------------------------------------------
@@ -5252,5 +5593,184 @@ mod tests {
         approve(dir.path(), "Biblioteka.md");
         let view = session.render_view(PAGE_ID, Some("main"), None);
         assert_eq!(view.title, "biblioteka");
+    }
+
+    #[test]
+    fn exercises_search_requires_silownia_enabled() {
+        let disabled = switches(&[("silownia", false)]);
+        let err = search_exercises_if_enabled(&disabled, Some("bench"), None, Some("en"), Some(5))
+            .expect_err("silownia disabled must refuse exercise catalog search");
+        assert!(err.contains("silownia"), "unexpected error: {err}");
+
+        let enabled = switches(&[("silownia", true)]);
+        let ok = search_exercises_if_enabled(&enabled, Some("bench"), None, Some("en"), Some(5))
+            .expect("silownia enabled should return exercises");
+        assert!(ok.total > 0);
+    }
+
+    #[test]
+    fn failed_extension_load_is_not_inserted_as_running() {
+        let dir = tempdir().expect("temp vault");
+        let root = dir.path().to_string_lossy().into_owned();
+        let broken_rel = "Broken.md";
+        let broken_id = "page:Broken.md";
+        fs::write(
+            dir.path().join(broken_rel),
+            "---\ntags: [extension]\n---\n\n```luau\nerror(\"boom during load\")\n```\n",
+        )
+        .expect("write broken extension");
+        approve(dir.path(), broken_rel);
+
+        let mut session = VmSession::open_with(&root, "en", switches(&[(broken_id, true)]))
+            .expect("open VM session");
+        assert!(
+            !session.loaded.contains_key(broken_id),
+            "failed extension load MUST NOT be inserted into self.loaded"
+        );
+        let list = session.list_dto();
+        let meta = listed(&list, broken_id);
+        assert_eq!(meta.state, "error");
+        assert!(!meta.enabled);
+        assert!(
+            meta.errors.iter().any(|e| e.contains("boom during load")),
+            "expected load error recorded, got: {:?}",
+            meta.errors
+        );
+        let rendered = session.render_view(broken_id, None, None);
+        assert!(rendered.error.is_some());
+    }
+
+    #[test]
+    fn dispatch_action_form_state_overrides_default_payload() {
+        let dir = tempdir().expect("temp vault");
+        let root = dir.path().to_string_lossy().into_owned();
+        let rel = "FormCheck.md";
+        let id = "page:FormCheck.md";
+        fs::write(
+            dir.path().join(rel),
+            "---\ntags: [extension]\n---\n\n```luau\nlocal last_value = \"none\"\nbrulion.view(\"main\", function()\n  return brulion.ui.column({ brulion.ui.heading(last_value) })\nend, {\n  submit = function(args)\n    last_value = tostring(args.name or \"missing\")\n    return { message = last_value }\n  end\n})\n```\n",
+        )
+        .expect("write form test extension");
+        approve(dir.path(), rel);
+
+        let mut session =
+            VmSession::open_with(&root, "en", switches(&[(id, true)])).expect("open VM session");
+        let res = session.dispatch_action(
+            id,
+            Some("main"),
+            "submit",
+            Some(&json!({ "name": "static-default" })),
+            Some(&json!({ "name": "user-entered" })),
+        );
+        assert!(res.ok, "action failed: {:?}", res.error);
+        assert_eq!(res.toast.as_deref(), Some("user-entered"));
+        assert_eq!(res.view.title, "user-entered");
+    }
+
+    #[test]
+    fn on_app_callback_works_and_luau_overlay_pushes_to_app_shell() {
+        let dir = tempdir().expect("temp vault");
+        let root = dir.path().to_string_lossy().into_owned();
+        let rel = "AppOverlayExt.md";
+        let id = "page:AppOverlayExt.md";
+        fs::write(
+            dir.path().join(rel),
+            concat!(
+                "---\ntags: [extension]\npermissions: [app]\n---\n\n",
+                "```luau\n",
+                "brulion.view(\"main\", function()\n",
+                "  local st = brulion.app.state()\n",
+                "  return brulion.ui.column({ brulion.ui.heading(\"lang:\" .. tostring(st.language)) })\n",
+                "end)\n",
+                "brulion.app.contribute(\"toolbar\", {\n",
+                "  id = \"hello_btn\",\n",
+                "  label = \"Hello Luau\",\n",
+                "  view = \"main\"\n",
+                "})\n",
+                "brulion.app.theme({ accent = \"#ff3366\" })\n",
+                "brulion.app.inputRule({ match = \"->\", replace = \"→\" })\n",
+                "```\n"
+            ),
+        )
+        .expect("write app overlay ext");
+        approve(dir.path(), rel);
+
+        let mut session =
+            VmSession::open_with(&root, "en", switches(&[(id, true)])).expect("open VM session");
+        let view = session.render_view(id, Some("main"), None);
+        assert!(view.error.is_none(), "on_app should work: {:?}", view.error);
+        assert_eq!(view.title, "lang:en");
+
+        let overlay = session.collect_host_overlay(false);
+        assert!(
+            overlay.contributions.iter().any(|c| c.id == "hello_btn"),
+            "expected toolbar contribution in overlay: {:?}",
+            overlay.contributions
+        );
+        assert!(
+            overlay.input_rules.iter().any(|r| r.replace == "→"),
+            "expected input rule in overlay: {:?}",
+            overlay.input_rules
+        );
+        assert!(
+            !overlay.theme_vars.is_empty(),
+            "expected theme CSS variables in overlay"
+        );
+
+        // Push Luau overlay into AppBackend -> AppShell::set_host_extension_overlay.
+        let mut backend = AppBackend::with_paths(None, Some(dir.path().to_path_buf()), None);
+        let _ = backend.dispatch("extensions.toggle", json!({ "id": id, "enabled": true }));
+        let _events = backend.set_host_extension_overlay(Some(overlay));
+        let listed_shell = backend
+            .dispatch("extensions.list", json!({}))
+            .expect("extensions.list rpc");
+        let shell_overlay = &listed_shell["overlay"];
+        assert!(
+            shell_overlay["contributions"]
+                .as_array()
+                .is_some_and(|arr| arr.iter().any(|c| c["id"] == "hello_btn")),
+            "AppShell overlay should include host-pushed contribution: {shell_overlay}"
+        );
+        assert!(
+            !shell_overlay["themeVars"].as_object().unwrap().is_empty(),
+            "AppShell overlay should include host-pushed themeVars: {shell_overlay}"
+        );
+    }
+
+    #[test]
+    fn module_gate_accepts_page_prefixed_approval_key() {
+        let dir = tempdir().expect("temp vault");
+        let root = dir.path().to_string_lossy().into_owned();
+        let mod_text =
+            "---\ntags: [extension]\n---\n\n```luau\nreturn { value = \"from-page-key\" }\n```\n";
+        fs::write(dir.path().join("ModPage.md"), mod_text).expect("module page");
+        fs::write(
+            dir.path().join(PAGE),
+            "---\ntags: [extension]\n---\n\n```luau\nbrulion.view(\"main\", function()\n  local lib = brulion.require(\"ModPage\")\n  return brulion.ui.column({ brulion.ui.heading(lib.value) })\nend)\n```\n",
+        )
+        .expect("main page");
+        approve(dir.path(), PAGE);
+
+        // Approve the module ONLY under `page:ModPage.md` (not bare `ModPage.md`).
+        let approvals_file = dir.path().join(EXT_APPROVALS_REL);
+        let mut doc: JsonValue =
+            serde_json::from_slice(&fs::read(&approvals_file).unwrap()).unwrap();
+        doc["approvals"]["page:ModPage.md"] = json!({
+            "hash": source_fingerprint(mod_text),
+            "source": mod_text,
+            "permissions": [],
+            "approvedAtMs": 0,
+        });
+        fs::write(&approvals_file, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+
+        let mut session = VmSession::open_with(&root, "en", switches(&[(PAGE_ID, true)]))
+            .expect("open VM session");
+        let view = session.render_view(PAGE_ID, Some("main"), None);
+        assert!(
+            view.error.is_none(),
+            "module_gate should accept page: key: {:?}",
+            view.error
+        );
+        assert_eq!(view.title, "from-page-key");
     }
 }

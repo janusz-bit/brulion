@@ -320,7 +320,7 @@ describe('Milestone 10A — Full Views Parity (Scan, Drawing/Ink, PDF Canvas, Co
           totalMatches: 1,
           filesScanned: 1,
           truncated: false,
-          matches: [{ path: 'src/app.ts', line: 1, column: 0, length: 5, text: 'const a = 2;' }],
+          matches: [{ path: 'src/app.ts', line: 1, column: 1, length: 5, text: 'const a = 2;' }],
         };
       }
       if (cmd === 'code_scripts_load') {

@@ -9,6 +9,7 @@ import { foldText } from './fuzzy';
 interface ShortcutItem {
   id: string;
   commandId?: string;
+  legacyCommandIds?: string[];
   keys: string[];
   labelKey: TranslationKey;
 }
@@ -24,20 +25,22 @@ const SHORTCUT_CATEGORIES: ShortcutCategory[] = [
     id: 'navigation',
     titleKey: 'shortcutsCatNavigation',
     items: [
-      { id: 'palette', commandId: 'shell.palette', keys: ['Ctrl', 'K'], labelKey: 'shortcutPalette' },
-      { id: 'switcher', commandId: 'shell.switcher', keys: ['Ctrl', 'O'], labelKey: 'shortcutSwitcher' },
-      { id: 'global-replace', commandId: 'search.globalReplace', keys: ['Ctrl', 'Shift', 'H'], labelKey: 'shortcutGlobalReplace' },
-      { id: 'inspector', commandId: 'shell.toggleInspector', keys: ['Ctrl', '\\'], labelKey: 'shortcutInspector' },
-      { id: 'focus', commandId: 'shell.focusMode', keys: ['F8'], labelKey: 'shortcutFocus' },
-      { id: 'new-page', commandId: 'page.new', keys: ['Ctrl', 'N'], labelKey: 'shortcutNewPage' },
+      { id: 'palette', commandId: 'open-palette', legacyCommandIds: ['shell.palette'], keys: ['Ctrl', 'K'], labelKey: 'shortcutPalette' },
+      { id: 'switcher', commandId: 'open-switcher', legacyCommandIds: ['shell.switcher'], keys: ['Ctrl', 'O'], labelKey: 'shortcutSwitcher' },
+      { id: 'global-replace', commandId: 'global-replace', legacyCommandIds: ['search.globalReplace'], keys: ['Ctrl', 'Shift', 'H'], labelKey: 'shortcutGlobalReplace' },
+      { id: 'inspector', commandId: 'toggle-inspector', legacyCommandIds: ['shell.toggleInspector'], keys: ['Ctrl', '\\'], labelKey: 'shortcutInspector' },
+      { id: 'focus', commandId: 'toggle-focus', legacyCommandIds: ['shell.focusMode'], keys: ['F8'], labelKey: 'shortcutFocus' },
+      { id: 'new-page', commandId: 'new-page', legacyCommandIds: ['page.new'], keys: ['Ctrl', 'N'], labelKey: 'shortcutNewPage' },
       { id: 'new-tab', commandId: 'new-tab', keys: ['Ctrl', 'T'], labelKey: 'shortcutNewTab' },
-      { id: 'journal', commandId: 'nav.journal', keys: ['Ctrl', 'J'], labelKey: 'shortcutJournal' },
+      { id: 'journal', commandId: 'go-journal', legacyCommandIds: ['nav.journal'], keys: ['Ctrl', 'J'], labelKey: 'shortcutJournal' },
+      { id: 'weekly-note', commandId: 'open-weekly', keys: ['Ctrl', 'Alt', 'W'], labelKey: 'lifecyclePeriodicThisWeek' },
+      { id: 'monthly-note', commandId: 'open-monthly', keys: ['Ctrl', 'Alt', 'M'], labelKey: 'lifecyclePeriodicThisMonth' },
       { id: 'settings', commandId: 'go-settings', keys: ['Ctrl', ','], labelKey: 'navSettings' },
       { id: 'source-mode', keys: ['Ctrl', 'E'], labelKey: 'editorSetSourceMode' },
       { id: 'reading-mode', keys: ['Ctrl', 'Shift', 'E'], labelKey: 'modeReading' },
-      { id: 'docs', commandId: 'vault.toggleDocs', keys: ['Ctrl', 'Shift', 'B'], labelKey: 'shortcutDocs' },
-      { id: 'help', commandId: 'shell.shortcuts', keys: ['Ctrl', '/'], labelKey: 'shortcutHelp' },
-      { id: 'help-question', keys: ['?'], labelKey: 'shortcutHelp' },
+      { id: 'docs', commandId: 'open-docs', legacyCommandIds: ['toggle-docs', 'vault.toggleDocs'], keys: ['Ctrl', 'Shift', 'B'], labelKey: 'shortcutDocs' },
+      { id: 'help', commandId: 'show-shortcuts', legacyCommandIds: ['shell.shortcuts'], keys: ['Ctrl', '/'], labelKey: 'shortcutHelp' },
+      { id: 'help-question', commandId: 'show-shortcuts', legacyCommandIds: ['shell.shortcuts'], keys: ['?'], labelKey: 'shortcutHelp' },
     ],
   },
   {
@@ -96,7 +99,11 @@ export function ShortcutsModal() {
       SHORTCUT_CATEGORIES.map((cat) => ({
         ...cat,
         items: cat.items.map((item) => {
-          const override = item.commandId ? overrideMap.get(item.commandId) : undefined;
+          const ids = [
+            ...(item.commandId ? [item.commandId] : []),
+            ...(item.legacyCommandIds ?? []),
+          ];
+          const override = ids.map((id) => overrideMap.get(id)).find((v) => v !== undefined);
           return override !== undefined ? { ...item, keys: override } : item;
         }),
       })),

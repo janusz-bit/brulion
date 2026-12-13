@@ -8181,7 +8181,7 @@ pub(super) static COMMANDS: &[CommandDef] = &[
             ArgDef {
                 name: "agent",
                 ty: ArgType::String,
-                help: "An agent: claude, codex, gemini or opencode, or id[:name]=command (several: separated by ';')",
+                help: "An agent: antigravity, claude, codex, gemini or opencode, or id[:name]=command (several: separated by ';')",
                 required: false,
                 positional: false,
                 rest: false,

@@ -1146,6 +1146,18 @@ fn app_tools_settings_commands_theme_button_and_notify() {
         a.file("Rozszerzenia/Przycisk – Kalendarz.md")
             .contains("brulion.app.contribute(\"toolbar\"")
     );
+    let run_call = a
+        .app_calls
+        .borrow()
+        .iter()
+        .find(|c| c.get("operation").to_qstring() == "run")
+        .cloned()
+        .expect("app.run call recorded");
+    assert_eq!(
+        run_call.get("args").get("id").to_qstring(),
+        "go.calendar",
+        "brulion::app::run must send `id`, got {run_call:?}"
+    );
 
     r = a.resume(&r, answering("Wszystko ustawione."));
     assert!(r.ok(), "{:?}", r);

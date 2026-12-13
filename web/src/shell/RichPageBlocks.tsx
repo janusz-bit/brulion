@@ -22,6 +22,7 @@ import type {
   RichTransclusion,
 } from '@/rpc';
 
+import { InlineMarkdown } from './InlineMarkdown';
 import { InteractiveTableBlock } from './InteractiveTableBlock';
 import { BaseBlockRenderer } from '@/views/BasesView';
 import { useAppStore } from '@/store/appStore';
@@ -36,6 +37,8 @@ export interface RichPageBlocksProps {
   compact?: boolean;
   /** Rich keys already rendered inline inside BlockOutliner (e.g. `calc:0`, `table:0`) so they are not duplicated. */
   excludeKeys?: ReadonlySet<string>;
+  /** Optional custom reload callback (e.g. split pane) after mutating an embedded Base cell. */
+  onRichBlocksReload?: () => void | Promise<void>;
 }
 
 /** Returns true when `richBlocks` contains any visible evaluated rich content. */
@@ -158,20 +161,53 @@ function convertSvgNode(node: Node, key: string): ReactNode {
   return createElement(tag, props, ...children);
 }
 
-export function SafeSvg({ svg, label }: { svg: string; label?: string }) {
-  const tree = useMemo<ReactNode>(() => {
-    if (typeof DOMParser === 'undefined') return null;
+function extractSvgNaturalWidth(root: Element): number | null {
+  const widthAttr = root.getAttribute('width');
+  if (widthAttr && !widthAttr.trim().endsWith('%')) {
+    const parsed = Number.parseFloat(widthAttr);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  const viewBox = root.getAttribute('viewBox') ?? root.getAttribute('viewbox');
+  if (viewBox) {
+    const parts = viewBox.trim().split(/[\s,]+/).map(Number);
+    if (parts.length === 4 && Number.isFinite(parts[2]) && parts[2]! > 0) {
+      return parts[2]!;
+    }
+  }
+  return null;
+}
+
+export function SafeSvg({
+  svg,
+  label,
+  className,
+}: {
+  svg: string;
+  label?: string;
+  className?: string;
+}) {
+  const { tree, naturalWidth } = useMemo<{ tree: ReactNode; naturalWidth: number | null }>(() => {
+    if (typeof DOMParser === 'undefined') return { tree: null, naturalWidth: null };
     const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
     const root = doc.documentElement;
     if (!root || root.localName.toLowerCase() !== 'svg') {
-      return null;
+      return { tree: null, naturalWidth: null };
     }
-    return convertSvgNode(root, 'svg-root');
+    return {
+      tree: convertSvgNode(root, 'svg-root'),
+      naturalWidth: extractSvgNaturalWidth(root),
+    };
   }, [svg]);
 
   if (!tree) return null;
+  const frameClass = className ? `rich-svg-frame ${className}` : 'rich-svg-frame';
   return (
-    <div className="rich-svg-frame" role="img" aria-label={label}>
+    <div
+      className={frameClass}
+      data-wide={naturalWidth !== null && naturalWidth > 420 ? 'true' : undefined}
+      role="img"
+      aria-label={label}
+    >
       {tree}
     </div>
   );
@@ -210,17 +246,28 @@ function InlineCalcsStrip({ items }: { items: RichInlineCalc[] }) {
   );
 }
 
-export function CalcBlockCard({ block }: { block: RichCalcBlock }) {
+export function CalcBlockCard({
+  block,
+  embedded = false,
+}: {
+  block: RichCalcBlock;
+  embedded?: boolean;
+}) {
   const { t } = useI18n();
   return (
-    <section className="rich-card" data-testid={`rich-calc-block-${block.index}`}>
-      <header className="rich-card__head">
-        <span className="rich-card__title">
-          <Calculator size={14} />
-          {t('richCalcTitle')}
-        </span>
-        <Chip>calc</Chip>
-      </header>
+    <section
+      className={embedded ? 'rich-card rich-card--embedded' : 'rich-card'}
+      data-testid={`rich-calc-block-${block.index}`}
+    >
+      {!embedded ? (
+        <header className="rich-card__head">
+          <span className="rich-card__title">
+            <Calculator size={14} />
+            {t('richCalcTitle')}
+          </span>
+          <Chip>calc</Chip>
+        </header>
+      ) : null}
       <div className="rich-calc-rows">
         {block.lines.map((line) => (
           <div key={line.line} className="rich-calc-row">
@@ -343,55 +390,71 @@ export function DataviewBlockCard({
   );
 }
 
-export function DiagramBlockCard({ block }: { block: RichDiagramBlock }) {
+export function DiagramBlockCard({
+  block,
+  embedded = false,
+}: {
+  block: RichDiagramBlock;
+  embedded?: boolean;
+}) {
   const { t } = useI18n();
   const [zoom, setZoom] = useState(1);
+  const zoomControls = block.svg ? (
+    <div className="rich-diagram-controls">
+      <button
+        type="button"
+        className="rich-diagram-zoom-btn"
+        onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.25).toFixed(2)))}
+        aria-label="Zoom out diagram"
+      >
+        −
+      </button>
+      <button
+        type="button"
+        className="rich-diagram-zoom-btn"
+        onClick={() => setZoom(1)}
+        aria-label="Reset diagram zoom"
+      >
+        {Math.round(zoom * 100)}%
+      </button>
+      <button
+        type="button"
+        className="rich-diagram-zoom-btn"
+        onClick={() => setZoom((z) => Math.min(3, +(z + 0.25).toFixed(2)))}
+        aria-label="Zoom in diagram"
+      >
+        +
+      </button>
+    </div>
+  ) : null;
   return (
-    <section className="rich-card" data-testid={`rich-diagram-block-${block.index}`}>
-      <header className="rich-card__head">
-        <span className="rich-card__title">
-          <GitBranch size={14} />
-          {t('richDiagramTitle')}
-        </span>
-        <div className="rich-diagram-controls">
-          {block.svg ? (
-            <>
-              <button
-                type="button"
-                className="rich-diagram-zoom-btn"
-                onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.25).toFixed(2)))}
-                aria-label="Zoom out diagram"
-              >
-                −
-              </button>
-              <button
-                type="button"
-                className="rich-diagram-zoom-btn"
-                onClick={() => setZoom(1)}
-                aria-label="Reset diagram zoom"
-              >
-                {Math.round(zoom * 100)}%
-              </button>
-              <button
-                type="button"
-                className="rich-diagram-zoom-btn"
-                onClick={() => setZoom((z) => Math.min(3, +(z + 0.25).toFixed(2)))}
-                aria-label="Zoom in diagram"
-              >
-                +
-              </button>
-            </>
-          ) : null}
-          <Chip>mermaid</Chip>
-        </div>
-      </header>
+    <section
+      className={embedded ? 'rich-card rich-card--embedded' : 'rich-card'}
+      data-testid={`rich-diagram-block-${block.index}`}
+    >
+      {!embedded ? (
+        <header className="rich-card__head">
+          <span className="rich-card__title">
+            <GitBranch size={14} />
+            {t('richDiagramTitle')}
+          </span>
+          <div className="rich-diagram-controls">
+            {zoomControls}
+            <Chip>mermaid</Chip>
+          </div>
+        </header>
+      ) : zoomControls ? (
+        <div className="rich-diagram-embedded-bar">{zoomControls}</div>
+      ) : null}
       {block.svg ? (
         <div className="rich-diagram-viewport">
           <div
             className="rich-diagram-canvas"
-            style={{ transform: `scale(${zoom})`, transformOrigin: 'top left' }}
+            style={
+              zoom !== 1 ? { transform: `scale(${zoom})`, transformOrigin: 'top left' } : undefined
+            }
           >
-            <SafeSvg svg={block.svg} label={t('richDiagramTitle')} />
+            <SafeSvg svg={block.svg} label={t('richDiagramTitle')} className="rich-diagram-svg" />
           </div>
         </div>
       ) : (
@@ -404,17 +467,28 @@ export function DiagramBlockCard({ block }: { block: RichDiagramBlock }) {
   );
 }
 
-export function ChartBlockCard({ block }: { block: RichChartBlock }) {
+export function ChartBlockCard({
+  block,
+  embedded = false,
+}: {
+  block: RichChartBlock;
+  embedded?: boolean;
+}) {
   const { t } = useI18n();
   return (
-    <section className="rich-card" data-testid={`rich-chart-block-${block.index}`}>
-      <header className="rich-card__head">
-        <span className="rich-card__title">
-          <BarChart3 size={14} />
-          {block.title ?? t('richChartTitle')}
-        </span>
-        <Chip>chart</Chip>
-      </header>
+    <section
+      className={embedded ? 'rich-card rich-card--embedded' : 'rich-card'}
+      data-testid={`rich-chart-block-${block.index}`}
+    >
+      {!embedded ? (
+        <header className="rich-card__head">
+          <span className="rich-card__title">
+            <BarChart3 size={14} />
+            {block.title ?? t('richChartTitle')}
+          </span>
+          <Chip>chart</Chip>
+        </header>
+      ) : null}
       {block.svg ? (
         <SafeSvg svg={block.svg} label={block.description ?? block.title ?? t('richChartTitle')} />
       ) : (
@@ -427,42 +501,237 @@ export function ChartBlockCard({ block }: { block: RichChartBlock }) {
   );
 }
 
+function renderTransclusionMarkdown(
+  raw: string,
+  onOpenLink?: (target: string) => void,
+  onClickTag?: (tag: string) => void,
+): ReactNode {
+  const normalized = raw.replace(/\r\n?/g, '\n').trim();
+  if (!normalized) return null;
+
+  const lines = normalized.split('\n');
+  const nodes: ReactNode[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i]!;
+    const trimmed = line.trim();
+    if (!trimmed) {
+      i += 1;
+      continue;
+    }
+
+    // Headings (# .. ####)
+    const headingMatch = /^(#{1,4})\s+(.+)$/.exec(trimmed);
+    if (headingMatch) {
+      const level = headingMatch[1]!.length as 1 | 2 | 3 | 4;
+      const Tag = `h${level}` as 'h1' | 'h2' | 'h3' | 'h4';
+      nodes.push(
+        <Tag key={`tr-h-${i}`} className={`rich-transclusion__h rich-transclusion__h--h${level}`}>
+          <InlineMarkdown
+            text={headingMatch[2]!}
+            onOpenLink={onOpenLink}
+            onClickTag={onClickTag}
+          />
+        </Tag>,
+      );
+      i += 1;
+      continue;
+    }
+
+    // Horizontal rule
+    if (/^(?:---+|\*\*\*+|___+)$/.test(trimmed)) {
+      nodes.push(<hr key={`tr-hr-${i}`} className="rich-transclusion__hr" />);
+      i += 1;
+      continue;
+    }
+
+    // Blockquote
+    if (trimmed.startsWith('>')) {
+      const quoteLines: string[] = [];
+      const startIdx = i;
+      while (i < lines.length && lines[i]!.trim().startsWith('>')) {
+        quoteLines.push(lines[i]!.trim().replace(/^>+\s?/, ''));
+        i += 1;
+      }
+      nodes.push(
+        <blockquote key={`tr-q-${startIdx}`} className="rich-transclusion__quote">
+          {quoteLines.map((ql, qi) => (
+            <p key={qi} className="rich-transclusion__p">
+              <InlineMarkdown text={ql} onOpenLink={onOpenLink} onClickTag={onClickTag} />
+            </p>
+          ))}
+        </blockquote>,
+      );
+      continue;
+    }
+
+    // Unordered or task list items (preserving nested indentation)
+    if (/^(\s*)[-*+]\s+/.test(line)) {
+      const startIdx = i;
+      const items: ReactNode[] = [];
+      while (i < lines.length) {
+        const cur = lines[i]!;
+        const taskM = /^(\s*)[-*+]\s+\[([ xX/-])\]\s+(.*)$/.exec(cur);
+        const bulletM = !taskM ? /^(\s*)[-*+]\s+(.*)$/.exec(cur) : null;
+        if (!taskM && !bulletM) break;
+        const spaces = (taskM?.[1] ?? bulletM?.[1] ?? '').replace(/\t/g, '  ').length;
+        const indentLevel = Math.min(4, Math.floor(spaces / 2));
+        if (taskM) {
+          const done = taskM[2] === 'x' || taskM[2] === 'X';
+          items.push(
+            <li
+              key={`tr-li-${i}`}
+              className={`rich-transclusion__li rich-transclusion__li--task${done ? ' rich-transclusion__li--done' : ''}`}
+              style={indentLevel > 0 ? { marginLeft: (indentLevel - 1) * 16 } : undefined}
+            >
+              <span className="rich-transclusion__check" aria-hidden="true">
+                {done ? <CheckSquare size={13} /> : <Square size={13} />}
+              </span>
+              <span>
+                <InlineMarkdown
+                  text={taskM[3]!}
+                  onOpenLink={onOpenLink}
+                  onClickTag={onClickTag}
+                />
+              </span>
+            </li>,
+          );
+        } else if (bulletM) {
+          items.push(
+            <li
+              key={`tr-li-${i}`}
+              className="rich-transclusion__li"
+              style={indentLevel > 0 ? { marginLeft: indentLevel * 16 } : undefined}
+            >
+              <InlineMarkdown
+                text={bulletM[2]!}
+                onOpenLink={onOpenLink}
+                onClickTag={onClickTag}
+              />
+            </li>,
+          );
+        }
+        i += 1;
+      }
+      nodes.push(
+        <ul key={`tr-ul-${startIdx}`} className="rich-transclusion__list">
+          {items}
+        </ul>,
+      );
+      continue;
+    }
+
+    // Ordered list items
+    if (/^(\s*)\d+[.)]\s+/.test(line)) {
+      const startIdx = i;
+      const items: ReactNode[] = [];
+      while (i < lines.length) {
+        const cur = lines[i]!;
+        const ordM = /^(\s*)\d+[.)]\s+(.*)$/.exec(cur);
+        if (!ordM) break;
+        const spaces = (ordM[1] ?? '').replace(/\t/g, '  ').length;
+        const indentLevel = Math.min(4, Math.floor(spaces / 2));
+        items.push(
+          <li
+            key={`tr-oli-${i}`}
+            className="rich-transclusion__li"
+            style={indentLevel > 0 ? { marginLeft: indentLevel * 16 } : undefined}
+          >
+            <InlineMarkdown text={ordM[2]!} onOpenLink={onOpenLink} onClickTag={onClickTag} />
+          </li>,
+        );
+        i += 1;
+      }
+      nodes.push(
+        <ol key={`tr-ol-${startIdx}`} className="rich-transclusion__olist">
+          {items}
+        </ol>,
+      );
+      continue;
+    }
+
+    // Regular paragraph line (handles both multi-line paragraphs and legacy single-line snippets)
+    nodes.push(
+      <p key={`tr-p-${i}`} className="rich-transclusion__p">
+        <InlineMarkdown text={trimmed} onOpenLink={onOpenLink} onClickTag={onClickTag} />
+      </p>,
+    );
+    i += 1;
+  }
+
+  return nodes;
+}
+
 export function TransclusionCard({
   item,
   index,
   onOpenPage,
+  onOpenLink,
+  onClickTag,
+  embedded = false,
 }: {
   item: RichTransclusion;
   index: number;
   onOpenPage?: (pageId: string) => void;
+  onOpenLink?: (target: string) => void;
+  onClickTag?: (tag: string) => void;
+  embedded?: boolean;
 }) {
   const { t } = useI18n();
+  const handleWikiLink = onOpenLink ?? onOpenPage;
+  const body = item.found ? (
+    <div className="rich-transclusion__snippet">
+      {renderTransclusionMarkdown(item.snippet || item.token, handleWikiLink, onClickTag)}
+    </div>
+  ) : (
+    <p className="rich-empty">{t('richTransclusionMissing')}</p>
+  );
+
+  if (embedded) {
+    return (
+      <div
+        className="rich-transclusion__embedded"
+        data-testid={`rich-transclusion-${index}`}
+      >
+        {body}
+      </div>
+    );
+  }
+
   return (
-    <section className="rich-card rich-transclusion" data-testid={`rich-transclusion-${index}`}>
-      <header className="rich-card__head">
-        <span className="rich-card__title">
-          {item.kind === 'block' ? <Link2 size={14} /> : <FileText size={14} />}
+    <section
+      className="rich-transclusion rich-transclusion--embed"
+      data-testid={`rich-transclusion-${index}`}
+    >
+      <header className="rich-transclusion__head">
+        <span className="rich-transclusion__title-wrap">
+          {item.kind === 'block' ? <Link2 size={13} aria-hidden="true" /> : <FileText size={13} aria-hidden="true" />}
           {item.found && item.targetPageId && onOpenPage ? (
             <button
               type="button"
-              className="inline-link"
+              className="inline-link rich-transclusion__title"
               onClick={() => onOpenPage(item.targetPageId!)}
             >
               {item.targetTitle}
             </button>
           ) : (
-            <span>{item.targetTitle}</span>
+            <span className="rich-transclusion__title">{item.targetTitle}</span>
           )}
         </span>
-        <Chip>
-          {item.kind === 'block' ? t('richTransclusionBlock') : t('richTransclusionPage')}
-        </Chip>
+        {item.found && item.targetPageId && onOpenPage ? (
+          <button
+            type="button"
+            className="rbv-icon-btn rich-transclusion__open"
+            aria-label={`${t('canvasOpenLinkedPage')}: ${item.targetTitle}`}
+            title={t('canvasOpenLinkedPage')}
+            onClick={() => onOpenPage(item.targetPageId!)}
+          >
+            ↗
+          </button>
+        ) : null}
       </header>
-      {item.found ? (
-        <p className="rich-transclusion__snippet">{item.snippet || item.token}</p>
-      ) : (
-        <p className="rich-empty">{t('richTransclusionMissing')}</p>
-      )}
+      {body}
     </section>
   );
 }
@@ -474,9 +743,11 @@ export function RichPageBlocks({
   showPlainTables = false,
   compact = false,
   excludeKeys,
+  onRichBlocksReload,
 }: RichPageBlocksProps) {
   const { t } = useI18n();
   const client = useAppStore((s) => s.client);
+  const loadPageRichBlocks = useAppStore((s) => s.loadPageRichBlocks);
   if (!richBlocks || !hasRichBlocks(richBlocks, showPlainTables, excludeKeys)) {
     return null;
   }
@@ -500,6 +771,11 @@ export function RichPageBlocks({
       value,
       ...(valueType ? { valueType } : {}),
     });
+    if (onRichBlocksReload) {
+      await onRichBlocksReload();
+    } else if (resolvedPageId) {
+      await loadPageRichBlocks(resolvedPageId);
+    }
   };
 
   return (

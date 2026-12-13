@@ -17,7 +17,7 @@ use brulion_extensions::{Status, Variant, VariantExt, VariantMap, vtext};
 use brulion_index::VaultIndex;
 use brulion_markdown::parse_note;
 use brulion_notebook::dialect_config;
-use brulion_vault::{MemFs, Vault, VaultClock};
+use brulion_vault::{ChangeSource, MemFs, Vault, VaultClock};
 use brulion_wasm_plugins::{
     PackPluginOptions, WasmBlockEncoding, WasmEngine, WasmLimits, WasmPayloadSource, WasmPlugin,
     check_wasm_plugin_page, is_wasm_plugin_folder, is_wasm_plugin_page, pack_wasm_plugin_note,
@@ -295,8 +295,8 @@ fn end_to_end_command_view_action_macro_suspend_and_hostile() {
     )
     .unwrap();
     let report = check_wasm_plugin_page(
-        vault,
-        index,
+        vault.clone(),
+        index.clone(),
         "Plugins/Hello.md",
         &md_note,
         &host_options(),
@@ -309,5 +309,63 @@ fn end_to_end_command_view_action_macro_suspend_and_hostile() {
     assert_eq!(
         report.get("id").map(Variant::to_qstring).as_deref(),
         Some("hello")
+    );
+
+    // 8. Companion .wasm in nested folder + sha256 verification (valid & tampered)
+    let nested_md = pack_wasm_plugin_note(
+        &raw,
+        &PackPluginOptions {
+            title: "Nested".into(),
+            permissions: vec!["write".into()],
+            companion_file: Some("sub/nested.wasm".into()),
+            ..PackPluginOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(vault.borrow_mut().write_binary(
+        "Plugins/Team/sub/nested.wasm",
+        &raw,
+        ChangeSource::External,
+    ));
+    let ok_nested = check_wasm_plugin_page(
+        vault.clone(),
+        index.clone(),
+        "Plugins/Team/Nested.md",
+        &nested_md,
+        &host_options(),
+        WasmLimits::default(),
+    );
+    assert!(
+        ok_nested.get("ok").is_some_and(VariantExt::to_bool),
+        "nested companion check failed: {ok_nested:?}"
+    );
+
+    // Tamper the companion binary -> sha256 verification must reject it!
+    let mut tampered_bytes = raw.clone();
+    tampered_bytes.push(0x00);
+    assert!(vault.borrow_mut().write_binary(
+        "Plugins/Team/sub/nested.wasm",
+        &tampered_bytes,
+        ChangeSource::External,
+    ));
+    let bad_nested = check_wasm_plugin_page(
+        vault,
+        index,
+        "Plugins/Team/Nested.md",
+        &nested_md,
+        &host_options(),
+        WasmLimits::default(),
+    );
+    assert!(
+        !bad_nested.get("ok").is_some_and(VariantExt::to_bool),
+        "tampered companion must fail sha256 check: {bad_nested:?}"
+    );
+    assert!(
+        bad_nested
+            .get("error")
+            .map(Variant::to_qstring)
+            .unwrap_or_default()
+            .contains("sha256"),
+        "expected sha256 error: {bad_nested:?}"
     );
 }

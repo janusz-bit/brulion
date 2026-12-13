@@ -1628,12 +1628,24 @@ test('disabling extensions removes them from every navigation menu, blocks RPCs,
   };
 
   if (!isMobile) {
-    // Gym sidebar contribution and menu entries start visible before disabling.
-    await expect(page.getByTestId('ext-contrib-sidebar-quick-log-set')).toBeVisible();
+    // Native desktop rail entries start visible before disabling, while the built-in
+    // silownia sidebar contribution is intentionally deduplicated because [data-destination="gym"]
+    // already renders the Gym entry on the desktop rail.
     await expect(page.locator('[data-testid="desktop-rail"] [data-destination="gym"]')).toBeVisible();
     await expect(page.locator('[data-testid="desktop-rail"] [data-destination="habits"]')).toBeVisible();
     await expect(page.locator('[data-testid="desktop-rail"] [data-destination="flashcards"]')).toBeVisible();
+    await expect(page.getByTestId('ext-contrib-sidebar-quick-log-set')).toHaveCount(0);
   }
+
+  // Built-in extension contributions are active in the WASM runtime before disabling.
+  const contribsBefore = await page.evaluate(async () => {
+    const raw = await window.__BRULION_WASM__.rpc('extensions.contributions', '{}');
+    return JSON.parse(raw).items.map((item) => `${item.extension}:${item.id}`);
+  });
+  expect(contribsBefore).toContain('silownia:quick-log-set');
+  expect(contribsBefore).toContain('nawyki:quick-checkin');
+  expect(contribsBefore).toContain('fiszki:make-flashcard');
+  expect(contribsBefore).toContain('asystent:summarize-page');
 
   // Navigate to Extensions and disable Siłownia, Nawyki, and Fiszki.
   await navigateViaChrome(page, isMobile, extensionsDest);
@@ -1647,7 +1659,7 @@ test('disabling extensions removes them from every navigation menu, blocks RPCs,
   }
 
   if (!isMobile) {
-    // Sidebar contribution AND navigation rail entries disappear immediately without reload!
+    // Navigation rail entries disappear immediately without reload and no duplicate contribution renders!
     await expect(page.getByTestId('ext-contrib-sidebar-quick-log-set')).toHaveCount(0);
     await expect(page.locator('[data-testid="desktop-rail"] [data-destination="gym"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="desktop-rail"] [data-destination="habits"]')).toHaveCount(0);
@@ -1660,6 +1672,16 @@ test('disabling extensions removes them from every navigation menu, blocks RPCs,
     await page.keyboard.press('Escape');
     await expect(drawer).toHaveCount(0);
   }
+
+  // Disabled extensions' contributions are immediately removed from the WASM runtime while Asystent stays active.
+  const contribsAfter = await page.evaluate(async () => {
+    const raw = await window.__BRULION_WASM__.rpc('extensions.contributions', '{}');
+    return JSON.parse(raw).items.map((item) => `${item.extension}:${item.id}`);
+  });
+  expect(contribsAfter).not.toContain('silownia:quick-log-set');
+  expect(contribsAfter).not.toContain('nawyki:quick-checkin');
+  expect(contribsAfter).not.toContain('fiszki:make-flashcard');
+  expect(contribsAfter).toContain('asystent:summarize-page');
 
   // Live View omits disabled extensions and shows only enabled Asystent AI.
   const liveTab = extView.getByRole('tab', { name: 'Widok na żywo', exact: true });

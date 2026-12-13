@@ -20,8 +20,32 @@ import { useAppStore } from '@/store/appStore';
 type AllPagesFilter = 'all' | 'favorites' | 'orphans' | 'encrypted' | 'with-tasks';
 type AllPagesSort = 'name' | 'modified' | 'links' | 'words';
 
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+export function formatAllPagesTimestamp(updatedMs: number, fallbackUpdatedAt: string): string {
+  let d: Date | null = null;
+  if (Number.isFinite(updatedMs) && updatedMs > 0) {
+    d = new Date(updatedMs);
+  } else if (
+    fallbackUpdatedAt &&
+    /^\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}/.test(fallbackUpdatedAt.trim())
+  ) {
+    const parsed = Date.parse(fallbackUpdatedAt.trim());
+    if (Number.isFinite(parsed)) {
+      d = new Date(parsed);
+    }
+  }
+  if (d && Number.isFinite(d.getTime())) {
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  }
+  return fallbackUpdatedAt;
+}
+
 export function AllPagesView() {
   const { t } = useI18n();
+  const language = useAppStore((s) => s.language);
   const tree = useAppStore((s) => s.tree);
   const pagesMeta = useAppStore((s) => s.pagesMeta);
   const openPage = useAppStore((s) => s.openPage);
@@ -119,16 +143,17 @@ export function AllPagesView() {
       }
       return true;
     });
+    const sortLocale = language === 'pl' ? 'pl' : language === 'de' ? 'de' : 'en';
     const sorted = [...list].sort((a, b) => {
       let cmp = 0;
       if (sortBy === 'modified') cmp = a.updatedMs - b.updatedMs;
       else if (sortBy === 'links') cmp = a.linkCount - b.linkCount;
       else if (sortBy === 'words') cmp = a.wordCount - b.wordCount;
-      else cmp = a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
+      else cmp = a.title.localeCompare(b.title, sortLocale, { numeric: true, sensitivity: 'base' });
       return sortAsc ? cmp : -cmp;
     });
     return sorted;
-  }, [rows, filter, query, sortBy, sortAsc]);
+  }, [rows, filter, query, sortBy, sortAsc, language]);
 
   // The selection is only ever what can be seen: a filter or a search that hides a selected
   // page takes it out of the selection, so a bulk delete never touches pages out of sight.
@@ -362,7 +387,7 @@ export function AllPagesView() {
                 ? t('allPagesMetaLinks', { count: page.linkCount })
                 : sortBy === 'words'
                   ? t('allPagesMetaWords', { count: page.wordCount })
-                  : page.updatedAt;
+                  : formatAllPagesTimestamp(page.updatedMs, page.updatedAt);
             return (
               <div
                 key={page.id}

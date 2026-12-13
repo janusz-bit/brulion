@@ -28,6 +28,7 @@ import {
   ChatQuestionOptions,
   ChatThinking,
   ChatWorklog,
+  sanitizeSvgMarkup,
 } from '@/views/ChatRichCards';
 
 export function ChatSidePane({ compact = false }: { compact?: boolean }) {
@@ -184,7 +185,9 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
 
   const handleSaveDrawingToCurrentPage = async (drawing: AgentDrawingPreview): Promise<string | null> => {
     if (!activePage) return null;
-    const block = `\n\n\`\`\`svg\n${drawing.svg}\n\`\`\`\n`;
+    const safeSvg = sanitizeSvgMarkup(drawing.svg);
+    if (!safeSvg) return null;
+    const block = `\n\n\`\`\`svg\n${safeSvg}\n\`\`\`\n`;
     await savePageContent(activePage.id, `${activePage.content}${block}`, activePage.title);
     pushToast({
       id: `chat-drawing-saved-${Date.now()}`,

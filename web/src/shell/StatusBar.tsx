@@ -1,6 +1,7 @@
 import { CloudDownload, CloudOff, RefreshCw, ShieldAlert } from 'lucide-react';
 import { useMemo } from 'react';
 import { BrulionIcon, Kbd, Spinner } from '@/components';
+import { normalizePolishCountdown } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
 import { isTauriRuntime, isWasmRuntime } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
@@ -147,11 +148,11 @@ function stripInlineMarkdown(text: string): string {
   return out;
 }
 
-/**
- * Fallback Markdown/frontmatter-aware word & character counter mirroring Rust's
- * `brulion_stats::count_markdown` before `stats.summary` arrives from the backend.
- */
-export function countFallbackMarkdownStats(content: string): { words: number; chars: number } {
+function countFallbackMarkdownDetailed(content: string): {
+  words: number;
+  chars: number;
+  noSpaces: number;
+} {
   const withoutBom = content.startsWith('\uFEFF') ? content.slice(1) : content;
   const body = withoutBom.replace(FRONTMATTER_RE, '');
   const visibleLines: string[] = [];
@@ -219,8 +220,10 @@ export function countFallbackMarkdownStats(content: string): { words: number; ch
 
   let words = 0;
   let chars = 0;
+  let noSpaces = 0;
   for (const line of visibleLines) {
     chars += countGraphemes(line);
+    noSpaces += countGraphemes(line.replace(/\s+/g, ''));
     // Keep thousands-grouping NBSP/thin spaces between digits inside a single word token.
     const wordNormalized = line.replace(/(\d)[\u00A0\u202F\u2007\u2009](?=\d)/g, '$1');
     for (const token of wordNormalized.split(/[\s\u200B]+/)) {
@@ -229,7 +232,33 @@ export function countFallbackMarkdownStats(content: string): { words: number; ch
       }
     }
   }
+  return { words, chars, noSpaces };
+}
+
+/**
+ * Fallback Markdown/frontmatter-aware word & character counter mirroring Rust's
+ * `brulion_stats::count_markdown` before `stats.summary` arrives from the backend.
+ */
+export function countFallbackMarkdownStats(content: string): { words: number; chars: number } {
+  const { words, chars } = countFallbackMarkdownDetailed(content);
   return { words, chars };
+}
+
+/**
+ * Obsidian-compatible full-document word counter: strips optional BOM and YAML frontmatter,
+ * then counts whitespace-separated tokens holding at least one letter or digit (including
+ * tables, code blocks, and Mermaid diagrams).
+ */
+export function countFullDocumentWords(content: string): number {
+  const withoutBom = content.startsWith('\uFEFF') ? content.slice(1) : content;
+  const body = withoutBom.replace(FRONTMATTER_RE, '');
+  let words = 0;
+  for (const token of body.split(/[\s\u200B]+/)) {
+    if (token && WORD_CHAR_RE.test(token)) {
+      words += 1;
+    }
+  }
+  return words;
 }
 
 export function StatusBar() {
@@ -281,13 +310,23 @@ export function StatusBar() {
 
   const pageCounts = useMemo(() => {
     if (activeDestination !== 'page' || !activePage) return null;
+    const rawContent = activePage.content ?? '';
+    const fullWords = countFullDocumentWords(rawContent);
     if (activePageStats && activePageStats.pageId === activePage.id) {
       return {
         words: activePageStats.words,
         chars: activePageStats.characters,
+        noSpaces: activePageStats.charactersNoSpaces,
+        totalWords: Math.max(activePageStats.words, fullWords),
       };
     }
-    return countFallbackMarkdownStats(activePage.content ?? '');
+    const fallback = countFallbackMarkdownDetailed(rawContent);
+    return {
+      words: fallback.words,
+      chars: fallback.chars,
+      noSpaces: fallback.noSpaces,
+      totalWords: Math.max(fallback.words, fullWords),
+    };
   }, [activeDestination, activePage, activePageStats]);
 
   const isSyncing = syncStatus.state === 'syncing' || Boolean(syncProgress?.running);
@@ -437,7 +476,7 @@ export function StatusBar() {
           >
             <BrulionIcon name="alarm-clock" size={13} />
             <span className="voice-meta">{upcomingReminder.time}</span>
-            <span>{upcomingReminder.countdown}</span>
+            <span>{normalizePolishCountdown(upcomingReminder.countdown)}</span>
           </button>
         ) : null}
 
@@ -486,7 +525,15 @@ export function StatusBar() {
           <BrulionIcon name="palette" size={13} />
         </button>
         {pageCounts ? (
-          <span className="shell-statusbar__metric" data-testid="statusbar-word-count">
+          <span
+            className="shell-statusbar__metric"
+            data-testid="statusbar-word-count"
+            title={t('statsBreakdownTooltip', {
+              prose: pageCounts.words,
+              total: pageCounts.totalWords,
+              noSpaces: pageCounts.noSpaces,
+            })}
+          >
             {t('lifecycleStatsPagePill', {
               words: pageCounts.words,
               chars: pageCounts.chars,

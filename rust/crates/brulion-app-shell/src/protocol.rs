@@ -75,6 +75,10 @@ impl RpcError {
     pub fn internal(detail: impl Into<String>) -> Self {
         Self::new("internal_error", detail)
     }
+
+    pub fn locked(detail: impl Into<String>) -> Self {
+        Self::new("locked", detail)
+    }
 }
 
 impl fmt::Display for RpcError {
@@ -727,6 +731,22 @@ pub struct UpcomingReminder {
     pub page_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub block_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RemindersSnoozeParams {
+    pub page_id: String,
+    pub line: usize,
+    pub minutes: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RemindersSnoozeResult {
+    pub snoozed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -3003,6 +3023,8 @@ pub struct ExtensionAppOverlayDto {
     pub contributions: Vec<ExtensionContributionDto>,
     #[serde(default)]
     pub theme_vars: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub theme_var_owners: BTreeMap<String, String>,
     #[serde(default)]
     pub input_rules: Vec<ExtensionInputRuleDto>,
     #[serde(default)]
@@ -4853,10 +4875,12 @@ pub struct DrawingPointDto {
 pub enum DrawingElementKind {
     Freedraw,
     Rect,
+    Diamond,
     Ellipse,
     Line,
     Arrow,
     Text,
+    Image,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -4891,9 +4915,27 @@ pub struct DrawingElementDto {
     /// Optional group identifier shared by grouped elements.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_id: Option<String>,
+    /// Full Excalidraw `groupIds` stack (innermost first) for lossless round-trip.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub group_ids: Vec<String>,
     /// True when this freedraw stroke was drawn with the translucent highlighter tool.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub highlighter: Option<bool>,
+    /// Explicit font size in scene pixels for `Text` elements.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_size: Option<f64>,
+    /// Optional start arrowhead style (`"arrow"`, `"triangle"`, `"bar"`, `"dot"`, etc.) for `Line`/`Arrow`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_arrowhead: Option<String>,
+    /// Optional end arrowhead style (`"arrow"`, `"triangle"`, `"bar"`, `"dot"`, etc.) for `Line`/`Arrow`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_arrowhead: Option<String>,
+    /// Embedded file identifier for `Image` elements.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_id: Option<String>,
+    /// Excalidraw corner/curve roundness type (`0` = sharp/linear, `1..=3` = rounded/curved).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roundness: Option<i32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

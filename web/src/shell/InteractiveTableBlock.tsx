@@ -137,15 +137,27 @@ export function InteractiveTableBlock({
   }, [editing, selectedCell?.row, selectedCell?.col]);
 
   useEffect(() => {
-    if (openColMenu === null) return;
+    if (!selectedCell && openColMenu === null) return;
     const onDocDown = (ev: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(ev.target as Node)) {
         setOpenColMenu(null);
       }
     };
+    const onDocClick = (ev: MouseEvent) => {
+      const target = ev.target as HTMLElement | null;
+      if (target?.closest('.mobile-keyboard-bar')) return;
+      if (containerRef.current && !containerRef.current.contains(ev.target as Node)) {
+        setSelectedCell(null);
+        setEditing(false);
+      }
+    };
     document.addEventListener('mousedown', onDocDown);
-    return () => document.removeEventListener('mousedown', onDocDown);
-  }, [openColMenu]);
+    document.addEventListener('click', onDocClick);
+    return () => {
+      document.removeEventListener('mousedown', onDocDown);
+      document.removeEventListener('click', onDocClick);
+    };
+  }, [selectedCell, openColMenu]);
 
   const runOp = async (op: TableOp) => {
     if (!pageId || readOnly) return;
@@ -390,12 +402,15 @@ export function InteractiveTableBlock({
     ? `${colIndexToLetter(selectedCell.col)}${selectedCell.row + 1}`
     : '';
 
+  const isTableActive = Boolean(selectedCell || editing || openColMenu !== null);
+
   const innerContent = (
     <div
       ref={containerRef}
       className="itb"
       role="group"
       aria-label={t('itableAria')}
+      data-active={isTableActive ? 'true' : 'false'}
       data-testid={`itable-${table.index}`}
       onClick={(e) => e.stopPropagation()}
     >
@@ -630,12 +645,13 @@ export function InteractiveTableBlock({
       ) : null}
 
       <div className="itb__wrap">
-        <table
-          className="itb__table"
-          role="grid"
-          aria-rowcount={displayRows.length + 1}
-          aria-colcount={colCount}
-        >
+        <div className="itb__scroll">
+          <table
+            className="itb__table"
+            role="grid"
+            aria-rowcount={displayRows.length + 1}
+            aria-colcount={colCount}
+          >
           <thead>
             <tr role="row">
               {table.headers.map((header, hIdx) => {
@@ -796,6 +812,7 @@ export function InteractiveTableBlock({
             })}
           </tbody>
         </table>
+        </div>
 
         {canEdit ? (
           <button

@@ -1,23 +1,37 @@
 import {
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
+  ArrowUp,
+  ArrowUpDown,
   Calendar as CalendarIcon,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Code2,
   Columns3,
   FileText,
   Kanban,
+  Layers,
   LayoutGrid,
   List,
   Plus,
   Save,
+  Search,
   SlidersHorizontal,
   Table2,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react';
 import { Button, Chip } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { normalizeRpcError, type BaseFileSummaryDto, type RichBaseBlock } from '@/rpc';
@@ -29,6 +43,7 @@ export interface BaseBlockRendererProps {
   onSelectView?: (viewIndex: number) => void;
   onCellSave?: (rowPageId: string, property: string, value: string, valueType?: string) => Promise<void>;
   onCreateCard?: (title: string, groupProperty: string, groupValue: string) => Promise<void>;
+  onCreateRow?: (title: string, inheritedTags: string[]) => Promise<void>;
   onRunQuery?: (source: string) => Promise<void>;
   onOpenPage?: (pageId: string) => void;
 }
@@ -57,7 +72,97 @@ function parseQueryClauses(source: string): string[] {
   return source
     .split('\n')
     .map((l) => l.trim())
-    .filter((l) => /^(?:FROM|WHERE|SORT|GROUP BY|LIMIT|filter|order|groupBy)\b/i.test(l));
+    .filter(
+      (l) =>
+        /^(?:FROM|WHERE|SORT|GROUP BY|LIMIT|filter|order|groupBy)\b/i.test(l) ||
+        /^-\s+\S+/.test(l),
+    );
+}
+
+export function appendBaseYamlFilter(prev: string, expression = 'status != "done"'): string {
+  const normalized = prev.replaceAll('\r\n', '\n').trimEnd();
+  if (!normalized.trim()) {
+    return `filters:\n  and:\n    - ${expression}`;
+  }
+  const lines = normalized.split('\n');
+  const filtersIdx = lines.findIndex((l) => /^filters\s*:/i.test(l.trim()) && !/^\s+/.test(l));
+  if (filtersIdx >= 0) {
+    // Find the end of the top-level filters: block
+    let blockEnd = lines.length;
+    for (let i = filtersIdx + 1; i < lines.length; i += 1) {
+      const l = lines[i]!;
+      if (l.trim() !== '' && !/^\s/.test(l)) {
+        blockEnd = i;
+        break;
+      }
+    }
+    const andIdx = lines.findIndex(
+      (l, idx) => idx > filtersIdx && idx < blockEnd && /^\s+and\s*:\s*$/i.test(l),
+    );
+    if (andIdx >= 0) {
+      const andIndent = lines[andIdx]!.match(/^(\s*)/)?.[1] ?? '  ';
+      let insertAt = andIdx + 1;
+      while (insertAt < blockEnd) {
+        const cur = lines[insertAt]!;
+        if (cur.trim() === '' || cur.startsWith(`${andIndent}  `) || cur.startsWith(`${andIndent}-`)) {
+          insertAt += 1;
+        } else {
+          break;
+        }
+      }
+      lines.splice(insertAt, 0, `${andIndent}  - ${expression}`);
+      return lines.join('\n');
+    }
+    lines.splice(blockEnd, 0, `  and:`, `    - ${expression}`);
+    return lines.join('\n');
+  }
+  return `${normalized}\nfilters:\n  and:\n    - ${expression}`;
+}
+
+export function normalizeBaseFilterText(input: string): string {
+  return input
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[łŁ]/g, 'l')
+    .toLowerCase();
+}
+
+export function extractBaseFilterTags(source: string): string[] {
+  if (!source.trim()) return [];
+  const tags: string[] = [];
+  const seen = new Set<string>();
+  const lines = source.replaceAll('\r\n', '\n').split('\n');
+  let notBlockIndent: number | null = null;
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const indent = rawLine.match(/^(\s*)/)?.[1]?.length ?? 0;
+
+    if (notBlockIndent !== null && indent <= notBlockIndent) {
+      notBlockIndent = null;
+    }
+    if (/^(?:-\s+)?not\s*:\s*$/i.test(trimmed)) {
+      notBlockIndent = indent;
+      continue;
+    }
+    if (notBlockIndent !== null) continue;
+
+    const callRe = /(!)?\bfile\.hasTag\s*\(([^)]*)\)/g;
+    for (const match of rawLine.matchAll(callRe)) {
+      if (match[1] === '!') continue;
+      const argsRaw = match[2] ?? '';
+      const argRe = /["']([^"']+)["']/g;
+      for (const argMatch of argsRaw.matchAll(argRe)) {
+        const cleaned = (argMatch[1] ?? '').trim().replace(/^#+/, '');
+        if (cleaned && !seen.has(cleaned.toLowerCase())) {
+          seen.add(cleaned.toLowerCase());
+          tags.push(cleaned);
+        }
+      }
+    }
+  }
+  return tags;
 }
 
 export function BaseBlockRenderer({
@@ -66,16 +171,19 @@ export function BaseBlockRenderer({
   onSelectView,
   onCellSave,
   onCreateCard,
+  onCreateRow,
   onRunQuery,
   onOpenPage,
 }: BaseBlockRendererProps) {
   const { t } = useI18n();
+  const client = useAppStore((s) => s.client);
   const createPage = useAppStore((s) => s.createPage);
   const setPageProperty = useAppStore((s) => s.setPageProperty);
+  const refreshCoreData = useAppStore((s) => s.refreshCoreData);
 
   const [localKindOverride, setLocalKindOverride] = useState<BaseViewKind | null>(null);
   const [editingCell, setEditingCell] = useState<{
-    rowIdx: number;
+    rowPath: string;
     colIdx: number;
     draft: string;
   } | null>(null);
@@ -83,6 +191,12 @@ export function BaseBlockRenderer({
   const [cellErrorKey, setCellErrorKey] = useState<string | null>(null);
   const [sortCol, setSortCol] = useState<number | null>(null);
   const [sortDesc, setSortDesc] = useState(false);
+  const [quickSearch, setQuickSearch] = useState('');
+  const [groupColId, setGroupColId] = useState('');
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
+  const [addingRow, setAddingRow] = useState(false);
+  const [newRowTitle, setNewRowTitle] = useState('');
+  const [creatingRow, setCreatingRow] = useState(false);
 
   // Column visibility picker
   const [columnsOpen, setColumnsOpen] = useState(false);
@@ -115,10 +229,41 @@ export function BaseBlockRenderer({
     (col: RichBaseBlock['columns'][number]): string => {
       const id = col.id.toLowerCase();
       const label = col.label.trim();
-      if (id === 'file.name' || label === 'Name') return t('basesColName');
-      if (id === 'file.folder' || label === 'Folder') return t('basesColFolder');
-      if (id === 'file.tags' || label === 'Tags') return t('basesColTags');
-      return col.label;
+      const lowerLabel = label.toLowerCase();
+      // Honor explicit custom displayName from the .base file before applying localized defaults.
+      if (id === 'file.name') {
+        if (!label || lowerLabel === 'name' || lowerLabel === 'file.name') {
+          return t('basesColName');
+        }
+        return label;
+      }
+      if (id === 'file.folder') {
+        if (!label || lowerLabel === 'folder' || lowerLabel === 'file.folder') {
+          return t('basesColFolder');
+        }
+        return label;
+      }
+      if (id === 'file.tags') {
+        if (!label || lowerLabel === 'tags' || lowerLabel === 'file.tags') {
+          return t('basesColTags');
+        }
+        return label;
+      }
+      if (
+        id === 'file.path' ||
+        id === 'file.mtime' ||
+        id === 'file.ctime' ||
+        id === 'file.size' ||
+        id === 'file.ext' ||
+        id === 'file.basename'
+      ) {
+        return label || col.id;
+      }
+      if (!label) return col.id;
+      if (label === 'Name') return t('basesColName');
+      if (label === 'Folder') return t('basesColFolder');
+      if (label === 'Tags') return t('basesColTags');
+      return label;
     },
     [t],
   );
@@ -163,6 +308,16 @@ export function BaseBlockRenderer({
     setQueryDraft(querySource);
   }, [querySource]);
 
+  useEffect(() => {
+    if (sortCol !== null && sortCol >= block.columns.length) {
+      setSortCol(null);
+    }
+    if (groupColId && !block.columns.some((c) => c.id === groupColId)) {
+      setGroupColId('');
+      setCollapsedGroups(new Set());
+    }
+  }, [block.columns, sortCol, groupColId]);
+
   const effectiveKind: BaseViewKind = (localKindOverride ??
     (VIEW_KINDS.includes(block.kind as BaseViewKind) ? block.kind : 'table')) as BaseViewKind;
 
@@ -174,36 +329,113 @@ export function BaseBlockRenderer({
     [block.columns, hiddenColumns],
   );
 
+  const groupableColumns = useMemo(
+    () =>
+      block.columns
+        .map((col, origIdx) => ({ col, origIdx }))
+        .filter(({ col, origIdx }) => origIdx > 0 && col.id.toLowerCase() !== 'file.name'),
+    [block.columns],
+  );
+
+  const normalizedQuickSearch = useMemo(
+    () => normalizeBaseFilterText(quickSearch.trim()),
+    [quickSearch],
+  );
+  const isQuickFilterActive = normalizedQuickSearch.length > 0;
+
+  const matchingRowIndexSet = useMemo(() => {
+    if (!isQuickFilterActive) return null;
+    const set = new Set<number>();
+    block.rows.forEach((row, idx) => {
+      if (normalizeBaseFilterText(row.title).includes(normalizedQuickSearch)) {
+        set.add(idx);
+        return;
+      }
+      for (const cell of row.cells) {
+        if (cell.text && normalizeBaseFilterText(cell.text).includes(normalizedQuickSearch)) {
+          set.add(idx);
+          return;
+        }
+      }
+    });
+    return set;
+  }, [block.rows, isQuickFilterActive, normalizedQuickSearch]);
+
+  const filteredRows = useMemo(() => {
+    if (!matchingRowIndexSet) return block.rows;
+    return block.rows.filter((_, idx) => matchingRowIndexSet.has(idx));
+  }, [block.rows, matchingRowIndexSet]);
+
   const sortedRows = useMemo(() => {
-    if (sortCol === null) return block.rows;
-    return [...block.rows].sort((a, b) => {
+    if (sortCol === null) return filteredRows;
+    return [...filteredRows].sort((a, b) => {
       const av = a.cells[sortCol]?.text ?? '';
       const bv = b.cells[sortCol]?.text ?? '';
       const cmp = av.localeCompare(bv, undefined, { numeric: true, sensitivity: 'base' });
       return sortDesc ? -cmp : cmp;
     });
-  }, [block.rows, sortCol, sortDesc]);
+  }, [filteredRows, sortCol, sortDesc]);
 
-  const effectiveGroups = useMemo(() => {
-    if (block.groups.length > 0) return block.groups;
-    const grouped = new Map<string, number[]>();
-    block.rows.forEach((row, idx) => {
-      const val = row.cells[1]?.text?.trim() || '';
-      const list = grouped.get(val) ?? [];
-      list.push(idx);
-      grouped.set(val, list);
-    });
-    if (grouped.size === 0) {
-      return [{ key: 'default', label: t('baseViewBoardNoValue'), value: '', droppable: true, rows: [] }];
+  const tableGroups = useMemo(() => {
+    if (!groupColId) return null;
+    const colIdx = block.columns.findIndex((c) => c.id === groupColId);
+    if (colIdx < 0) return null;
+    const grouped = new Map<string, typeof sortedRows>();
+    for (const row of sortedRows) {
+      const val = row.cells[colIdx]?.text?.trim() || '';
+      const bucket = grouped.get(val) ?? [];
+      bucket.push(row);
+      grouped.set(val, bucket);
     }
     return Array.from(grouped.entries()).map(([val, rows]) => ({
-      key: val || 'none',
+      key: val || '__empty__',
       label: val || t('baseViewBoardNoValue'),
-      value: val,
-      droppable: true,
       rows,
     }));
-  }, [block.groups, block.rows, t]);
+  }, [block.columns, groupColId, sortedRows, t]);
+
+  const inheritedFilterTags = useMemo(
+    () => extractBaseFilterTags(queryDraft || querySource),
+    [queryDraft, querySource],
+  );
+
+  const effectiveGroups = useMemo(() => {
+    const baseGroups =
+      block.groups.length > 0
+        ? block.groups
+        : (() => {
+            const grouped = new Map<string, number[]>();
+            block.rows.forEach((row, idx) => {
+              const val = row.cells[1]?.text?.trim() || '';
+              const list = grouped.get(val) ?? [];
+              list.push(idx);
+              grouped.set(val, list);
+            });
+            if (grouped.size === 0) {
+              return [
+                {
+                  key: 'default',
+                  label: t('baseViewBoardNoValue'),
+                  value: '',
+                  droppable: true,
+                  rows: [],
+                },
+              ];
+            }
+            return Array.from(grouped.entries()).map(([val, rows]) => ({
+              key: val || 'none',
+              label: val || t('baseViewBoardNoValue'),
+              value: val,
+              droppable: true,
+              rows,
+            }));
+          })();
+    if (!matchingRowIndexSet) return baseGroups;
+    return baseGroups.map((grp) => ({
+      ...grp,
+      rows: grp.rows.filter((rIdx) => matchingRowIndexSet.has(rIdx)),
+    }));
+  }, [block.groups, block.rows, matchingRowIndexSet, t]);
 
   const effectiveGroupProp =
     block.groupProperty || block.columns[1]?.property || block.columns[1]?.id || 'status';
@@ -235,6 +467,42 @@ export function BaseBlockRenderer({
     if (created && groupValue) {
       await setPageProperty(created.id, effectiveGroupProp, groupValue);
     }
+  };
+
+  const handleCreateNewRow = async () => {
+    const title = newRowTitle.trim();
+    if (!title || creatingRow) return;
+    setCreatingRow(true);
+    try {
+      if (onCreateRow) {
+        await onCreateRow(title, inheritedFilterTags);
+      } else if (client) {
+        const created = await client.call('page.create', { title });
+        if (created && inheritedFilterTags.length > 0) {
+          await setPageProperty(created.id, 'tags', inheritedFilterTags.join(', '), 'tags');
+        } else {
+          await refreshCoreData();
+        }
+      } else {
+        const created = await createPage(title);
+        if (created && inheritedFilterTags.length > 0) {
+          await setPageProperty(created.id, 'tags', inheritedFilterTags.join(', '), 'tags');
+        }
+      }
+      setNewRowTitle('');
+      setAddingRow(false);
+    } finally {
+      setCreatingRow(false);
+    }
+  };
+
+  const toggleTableGroup = (groupKey: string) => {
+    setCollapsedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupKey)) next.delete(groupKey);
+      else next.add(groupKey);
+      return next;
+    });
   };
 
   const handleBoardCardKeyDown = (
@@ -433,7 +701,9 @@ export function BaseBlockRenderer({
           </button>
 
           <span className="rbv-quiet-pill" data-testid="base-row-count">
-            {t('baseViewRowCount', { count: block.total })}
+            {isQuickFilterActive
+              ? `${sortedRows.length} / ${block.total}`
+              : t('baseViewRowCount', { count: block.total })}
           </span>
 
           {columnsOpen ? (
@@ -534,11 +804,7 @@ export function BaseBlockRenderer({
                 type="button"
                 className="rbv-quiet-pill"
                 data-testid="base-query-add-filter"
-                onClick={() =>
-                  setQueryDraft((prev) =>
-                    prev.trim() ? `${prev.trim()}\nWHERE status != "done"` : 'WHERE status != "done"',
-                  )
-                }
+                onClick={() => setQueryDraft((prev) => appendBaseYamlFilter(prev))}
               >
                 + {t('baseViewQueryAddFilter')}
               </button>
@@ -590,6 +856,173 @@ export function BaseBlockRenderer({
             <div key={i}>{p}</div>
           ))}
         </div>
+      ) : null}
+
+      <div className="bv-power-bar" data-testid="base-power-bar">
+        <div className="bv-power-bar__search">
+          <Search size={13} className="bv-power-bar__search-icon" aria-hidden="true" />
+          <input
+            type="search"
+            className="b-field bv-power-bar__search-input"
+            data-testid="base-quick-search"
+            aria-label={t('baseQuickSearchPlaceholder')}
+            placeholder={t('baseQuickSearchPlaceholder')}
+            value={quickSearch}
+            onChange={(e) => setQuickSearch(e.target.value)}
+          />
+          {quickSearch ? (
+            <button
+              type="button"
+              className="bv-power-bar__clear"
+              aria-label={t('close')}
+              onClick={() => setQuickSearch('')}
+            >
+              <X size={12} aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
+
+        <div className="bv-power-bar__controls">
+          <div className="bv-power-bar__control">
+            <ArrowUpDown size={12} aria-hidden="true" className="bv-power-bar__ctrl-icon" />
+            <select
+              className="bv-power-bar__select"
+              data-testid="base-sort-select"
+              aria-label={t('baseSortLabel')}
+              value={sortCol === null ? '' : String(sortCol)}
+              onChange={(e) => {
+                const raw = e.target.value;
+                if (raw === '') {
+                  setSortCol(null);
+                } else {
+                  setSortCol(Number(raw));
+                }
+              }}
+            >
+              <option value="">{t('baseSortLabel')}</option>
+              {block.columns.map((col, idx) => (
+                <option key={col.id} value={String(idx)}>
+                  {localizeColumnLabel(col)}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="rbv-icon-btn bv-power-bar__sort-dir"
+              data-testid="base-sort-dir"
+              data-sort-dir={sortDesc ? 'desc' : 'asc'}
+              aria-label={`${t('baseSortLabel')} ${sortDesc ? 'DESC' : 'ASC'}`}
+              title={`${t('baseSortLabel')} (${sortDesc ? 'DESC' : 'ASC'})`}
+              onClick={() => {
+                if (sortCol === null && block.columns.length > 0) {
+                  setSortCol(0);
+                  setSortDesc(true);
+                } else {
+                  setSortDesc((d) => !d);
+                }
+              }}
+            >
+              {sortDesc ? (
+                <ArrowDown size={13} aria-hidden="true" />
+              ) : (
+                <ArrowUp size={13} aria-hidden="true" />
+              )}
+            </button>
+          </div>
+
+          {groupableColumns.length > 0 ? (
+            <div className="bv-power-bar__control">
+              <Layers size={12} aria-hidden="true" className="bv-power-bar__ctrl-icon" />
+              <select
+                className="bv-power-bar__select"
+                data-testid="base-group-select"
+                aria-label={t('baseGroupLabel')}
+                value={groupColId}
+                onChange={(e) => {
+                  setGroupColId(e.target.value);
+                  setCollapsedGroups(new Set());
+                }}
+              >
+                <option value="">{t('baseGroupNone')}</option>
+                {groupableColumns.map(({ col }) => (
+                  <option key={col.id} value={col.id}>
+                    {localizeColumnLabel(col)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
+        </div>
+
+        <button
+          type="button"
+          className="b-btn b-btn--primary b-btn--sm bv-power-bar__new-btn"
+          data-testid="base-new-row-btn"
+          aria-expanded={addingRow}
+          onClick={() => {
+            setAddingRow((prev) => !prev);
+            setNewRowTitle('');
+          }}
+        >
+          <Plus size={13} aria-hidden="true" />
+          <span>{t('baseNewRowBtn')}</span>
+        </button>
+      </div>
+
+      {addingRow ? (
+        <form
+          className="bv-new-row-bar"
+          data-testid="base-new-row-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleCreateNewRow();
+          }}
+        >
+          <input
+            type="text"
+            className="b-field bv-new-row-bar__input"
+            autoFocus
+            data-testid="base-new-row-input"
+            aria-label={t('baseNewRowPlaceholder')}
+            placeholder={t('baseNewRowPlaceholder')}
+            value={newRowTitle}
+            disabled={creatingRow}
+            onChange={(e) => setNewRowTitle(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                setAddingRow(false);
+                setNewRowTitle('');
+              }
+            }}
+          />
+          {inheritedFilterTags.length > 0 ? (
+            <div className="bv-new-row-bar__tags" data-testid="base-new-row-tags">
+              {inheritedFilterTags.map((tag) => (
+                <Chip key={tag} kind="tag">
+                  #{tag}
+                </Chip>
+              ))}
+            </div>
+          ) : null}
+          <button
+            type="submit"
+            className="b-btn b-btn--primary b-btn--sm"
+            data-testid="base-new-row-submit"
+            disabled={!newRowTitle.trim() || creatingRow}
+          >
+            {t('create')}
+          </button>
+          <button
+            type="button"
+            className="b-btn b-btn--ghost b-btn--sm"
+            onClick={() => {
+              setAddingRow(false);
+              setNewRowTitle('');
+            }}
+          >
+            {t('cancel')}
+          </button>
+        </form>
       ) : null}
 
       {effectiveKind === 'board' ? (
@@ -676,7 +1109,7 @@ export function BaseBlockRenderer({
                             if (!cell || cell.empty) return null;
                             return (
                               <span key={col.id} className="base-board__pill">
-                                {col.label}: {cell.text}
+                                {localizeColumnLabel(col)}: {cell.text}
                               </span>
                             );
                           })}
@@ -801,7 +1234,7 @@ export function BaseBlockRenderer({
                   if (!cell || cell.empty) return null;
                   return (
                     <div key={col.id} className="base-gallery__prop">
-                      <span className="voice-meta">{col.label}</span>
+                      <span className="voice-meta">{localizeColumnLabel(col)}</span>
                       <span>{cell.text}</span>
                     </div>
                   );
@@ -965,147 +1398,205 @@ export function BaseBlockRenderer({
             <table className="base-table">
               <thead>
                 <tr>
-                  {visibleColumns.map(({ col, origIdx }) => (
-                    <th key={col.id}>
-                      <button
-                        type="button"
-                        className="base-table__sort"
-                        onClick={() => {
-                          if (sortCol === origIdx) {
-                            setSortDesc((d) => !d);
-                          } else {
-                            setSortCol(origIdx);
-                            setSortDesc(false);
-                          }
-                        }}
-                      >
-                        <span>{localizeColumnLabel(col)}</span>
-                        {sortCol === origIdx ? <span>{sortDesc ? ' ↓' : ' ↑'}</span> : null}
-                      </button>
-                    </th>
-                  ))}
+                  {visibleColumns.map(({ col, origIdx }) => {
+                    const isNum = col.typeName === 'number';
+                    return (
+                      <th key={col.id} className={isNum ? 'base-table__col--num' : undefined}>
+                        <button
+                          type="button"
+                          className="base-table__sort"
+                          onClick={() => {
+                            if (sortCol === origIdx) {
+                              setSortDesc((d) => !d);
+                            } else {
+                              setSortCol(origIdx);
+                              setSortDesc(false);
+                            }
+                          }}
+                        >
+                          <span>{localizeColumnLabel(col)}</span>
+                          {sortCol === origIdx ? <span>{sortDesc ? ' ↓' : ' ↑'}</span> : null}
+                        </button>
+                      </th>
+                    );
+                  })}
                 </tr>
               </thead>
               <tbody>
-                {sortedRows.map((row, rIdx) => (
-                  <tr key={`${row.path}-${rIdx}`}>
-                    {visibleColumns.map(({ col, origIdx }) => {
-                      const cell = row.cells[origIdx];
-                      const propKey = col.property || col.id;
-                      const cellStateKey = `${row.path}:${propKey}`;
-                      const isEditing =
-                        editingCell?.rowIdx === rIdx && editingCell?.colIdx === origIdx;
-                      const isCheckbox = col.typeName === 'checkbox';
-                      const isDate = col.typeName === 'date';
-                      const colLabel = localizeColumnLabel(col);
-                      const tdClass = [
-                        savingKey === cellStateKey ? 'bv-cell--saving' : '',
-                        cellErrorKey === cellStateKey ? 'bv-cell--error' : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' ');
-                      return (
-                        <td
-                          key={col.id}
-                          className={tdClass || undefined}
-                          data-testid={`base-cell-${row.path}-${col.id}`}
-                        >
-                          {isCheckbox && col.editable && onCellSave ? (
-                            <input
-                              type="checkbox"
-                              aria-label={t('baseViewCellEditAria', { property: colLabel })}
-                              checked={(cell?.text ?? '').toLowerCase() === 'true'}
-                              onChange={(e) =>
-                                void commitCell(
-                                  row.path,
-                                  propKey,
-                                  e.target.checked ? 'true' : 'false',
-                                  'checkbox',
-                                )
-                              }
-                            />
-                          ) : isEditing ? (
-                            <input
-                              type={isDate ? 'date' : 'text'}
-                              className="base-table__input"
-                              data-testid="base-cell-input"
-                              aria-label={t('baseViewCellEditAria', { property: colLabel })}
-                              autoFocus
-                              value={editingCell.draft}
-                              onChange={(e) =>
-                                setEditingCell({
-                                  rowIdx: rIdx,
-                                  colIdx: origIdx,
-                                  draft: e.target.value,
-                                })
-                              }
-                              onBlur={() =>
-                                void commitCell(
-                                  row.path,
-                                  propKey,
-                                  editingCell.draft,
-                                  col.typeName,
-                                )
-                              }
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault();
+                {(() => {
+                  const renderDataRow = (row: (typeof sortedRows)[number], rIdx: number) => (
+                    <tr key={`${row.path}-${rIdx}`} data-testid={`base-table-row-${row.path}`}>
+                      {visibleColumns.map(({ col, origIdx }) => {
+                        const cell = row.cells[origIdx];
+                        const propKey = col.property || col.id;
+                        const cellStateKey = `${row.path}:${propKey}`;
+                        const isEditing =
+                          editingCell?.rowPath === row.path && editingCell?.colIdx === origIdx;
+                        const isCheckbox = col.typeName === 'checkbox';
+                        const isDate = col.typeName === 'date';
+                        const isNum = col.typeName === 'number';
+                        const colLabel = localizeColumnLabel(col);
+                        const tdClass = [
+                          isNum ? 'base-table__col--num' : '',
+                          savingKey === cellStateKey ? 'bv-cell--saving' : '',
+                          cellErrorKey === cellStateKey ? 'bv-cell--error' : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' ');
+                        return (
+                          <td
+                            key={col.id}
+                            className={tdClass || undefined}
+                            data-testid={`base-cell-${row.path}-${col.id}`}
+                          >
+                            {isCheckbox && col.editable && onCellSave ? (
+                              <input
+                                type="checkbox"
+                                aria-label={t('baseViewCellEditAria', { property: colLabel })}
+                                checked={(cell?.text ?? '').toLowerCase() === 'true'}
+                                onChange={(e) =>
+                                  void commitCell(
+                                    row.path,
+                                    propKey,
+                                    e.target.checked ? 'true' : 'false',
+                                    'checkbox',
+                                  )
+                                }
+                              />
+                            ) : isEditing ? (
+                              <input
+                                type={isDate ? 'date' : 'text'}
+                                className="base-table__input"
+                                data-testid="base-cell-input"
+                                aria-label={t('baseViewCellEditAria', { property: colLabel })}
+                                autoFocus
+                                value={editingCell.draft}
+                                onChange={(e) =>
+                                  setEditingCell({
+                                    rowPath: row.path,
+                                    colIdx: origIdx,
+                                    draft: e.target.value,
+                                  })
+                                }
+                                onBlur={() =>
                                   void commitCell(
                                     row.path,
                                     propKey,
                                     editingCell.draft,
                                     col.typeName,
-                                  );
-                                } else if (e.key === 'Escape') {
-                                  setEditingCell(null);
+                                  )
                                 }
-                              }}
-                            />
-                          ) : cell?.pageId && origIdx === 0 ? (
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    void commitCell(
+                                      row.path,
+                                      propKey,
+                                      editingCell.draft,
+                                      col.typeName,
+                                    );
+                                  } else if (e.key === 'Escape') {
+                                    setEditingCell(null);
+                                  }
+                                }}
+                              />
+                            ) : cell?.pageId && origIdx === 0 ? (
+                              <button
+                                type="button"
+                                className="base-list__link"
+                                onClick={() => onOpenPage?.(cell.pageId!)}
+                              >
+                                {cell.text || row.title}
+                              </button>
+                            ) : col.editable && onCellSave ? (
+                              <button
+                                type="button"
+                                className="base-table__cell-btn"
+                                title={t('basesEditCellHint')}
+                                onClick={() =>
+                                  setEditingCell({
+                                    rowPath: row.path,
+                                    colIdx: origIdx,
+                                    draft: cell?.text ?? '',
+                                  })
+                                }
+                              >
+                                {cell?.text || <span className="voice-meta">—</span>}
+                              </button>
+                            ) : (
+                              <span>{cell?.text ?? ''}</span>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+
+                  if (!tableGroups) {
+                    return sortedRows.map((row, rIdx) => renderDataRow(row, rIdx));
+                  }
+
+                  return tableGroups.map((group) => {
+                    const isCollapsed = collapsedGroups.has(group.key);
+                    return (
+                      <Fragment key={group.key}>
+                        <tr
+                          className="base-table__group-row"
+                          data-testid={`base-group-row-${group.key}`}
+                          data-collapsed={isCollapsed ? 'true' : 'false'}
+                        >
+                          <td colSpan={Math.max(1, visibleColumns.length)}>
                             <button
                               type="button"
-                              className="base-list__link"
-                              onClick={() => onOpenPage?.(cell.pageId!)}
+                              className="base-table__group-toggle"
+                              aria-expanded={!isCollapsed}
+                              data-testid={`base-group-toggle-${group.key}`}
+                              onClick={() => toggleTableGroup(group.key)}
                             >
-                              {cell.text || row.title}
+                              {isCollapsed ? (
+                                <ChevronRight size={13} aria-hidden="true" />
+                              ) : (
+                                <ChevronDown size={13} aria-hidden="true" />
+                              )}
+                              <span className="base-table__group-label">{group.label}</span>
+                              <span className="rbv-quiet-pill base-table__group-count">
+                                {group.rows.length}
+                              </span>
                             </button>
-                          ) : col.editable && onCellSave ? (
-                            <button
-                              type="button"
-                              className="base-table__cell-btn"
-                              title={t('basesEditCellHint')}
-                              onClick={() =>
-                                setEditingCell({
-                                  rowIdx: rIdx,
-                                  colIdx: origIdx,
-                                  draft: cell?.text ?? '',
-                                })
-                              }
-                            >
-                              {cell?.text || <span className="voice-meta">—</span>}
-                            </button>
-                          ) : (
-                            <span>{cell?.text ?? ''}</span>
-                          )}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
+                          </td>
+                        </tr>
+                        {!isCollapsed
+                          ? group.rows.map((row, rIdx) => renderDataRow(row, rIdx))
+                          : null}
+                      </Fragment>
+                    );
+                  });
+                })()}
               </tbody>
               {hasSummaries ? (
                 <tfoot>
                   <tr>
-                    {visibleColumns.map(({ col }) => (
-                      <td key={col.id} className="base-table__summary">
-                        {col.summaryText ? (
-                          <span>
-                            {col.summaryLabel ? `${col.summaryLabel}: ` : ''}
-                            {col.summaryText}
-                          </span>
-                        ) : null}
-                      </td>
-                    ))}
+                    {visibleColumns.map(({ col }) => {
+                      const isNum = col.typeName === 'number';
+                      return (
+                        <td
+                          key={col.id}
+                          data-testid={`base-summary-${col.id}`}
+                          className={`base-table__summary${isNum ? ' base-table__col--num' : ''}`}
+                        >
+                          {col.summaryText ? (
+                            <span className="base-table__summary-pill">
+                              {col.summaryLabel ? (
+                                <span className="base-table__summary-label">
+                                  {col.summaryLabel}:
+                                </span>
+                              ) : null}
+                              <span className="base-table__summary-value">{col.summaryText}</span>
+                            </span>
+                          ) : null}
+                        </td>
+                      );
+                    })}
                   </tr>
                 </tfoot>
               ) : null}
@@ -1137,7 +1628,10 @@ export function BasesView() {
   const openPage = useAppStore((s) => s.openPage);
   const createPage = useAppStore((s) => s.createPage);
   const setPageProperty = useAppStore((s) => s.setPageProperty);
+  const refreshCoreData = useAppStore((s) => s.refreshCoreData);
   const pushToast = useAppStore((s) => s.pushToast);
+  const activeBasePath = useAppStore((s) => s.activeBasePath);
+  const setActiveBasePath = useAppStore((s) => s.setActiveBasePath);
 
   const [bases, setBases] = useState<BaseFileSummaryDto[]>([]);
   const [activePath, setActivePath] = useState<string | undefined>(undefined);
@@ -1166,7 +1660,17 @@ export function BasesView() {
       try {
         const listRes = await client.call('bases.list', {});
         setBases(listRes.bases);
-        const chosen = targetPath ?? listRes.bases[0]?.path;
+        const normalizedTarget = targetPath?.replace(/\\/g, '/').replace(/^\/+/, '');
+        const matched = normalizedTarget
+          ? listRes.bases.find((b) => {
+              const p = b.path.replace(/\\/g, '/').replace(/^\/+/, '');
+              return (
+                p.toLowerCase() === normalizedTarget.toLowerCase() ||
+                p.toLowerCase().endsWith(`/${normalizedTarget.toLowerCase()}`)
+              );
+            })?.path
+          : undefined;
+        const chosen = matched ?? normalizedTarget ?? listRes.bases[0]?.path;
         setActivePath(chosen);
         const evalRes = await client.call('bases.evaluate', {
           ...(chosen ? { path: chosen } : {}),
@@ -1183,8 +1687,8 @@ export function BasesView() {
   );
 
   useEffect(() => {
-    void loadListAndEval();
-  }, [loadListAndEval]);
+    void loadListAndEval(activeBasePath ?? undefined);
+  }, [loadListAndEval, activeBasePath]);
 
   const handleSelectView = async (idx: number) => {
     setViewIndex(idx);
@@ -1271,6 +1775,27 @@ export function BasesView() {
     }
   };
 
+  const handleCreateRow = async (title: string, inheritedTags: string[]) => {
+    if (!client) return;
+    try {
+      const created = await client.call('page.create', { title });
+      const tagsToApply = inheritedTags.length > 0 ? inheritedTags : extractBaseFilterTags(yaml);
+      if (created && tagsToApply.length > 0) {
+        await setPageProperty(created.id, 'tags', tagsToApply.join(', '), 'tags');
+      } else {
+        await refreshCoreData();
+      }
+      const res = await client.call('bases.evaluate', {
+        ...(activePath ? { path: activePath } : {}),
+        yaml,
+        viewIndex,
+      });
+      setEvaluated(res.result);
+    } catch (err) {
+      reportError(err);
+    }
+  };
+
   return (
     <div className="view-container view-container--wide bases-view" data-testid="bases-view">
       <header className="view-header">
@@ -1283,7 +1808,11 @@ export function BasesView() {
             className="bases-select"
             aria-label={t('basesSelectAria')}
             value={activePath ?? ''}
-            onChange={(e) => void loadListAndEval(e.target.value || undefined, 0)}
+            onChange={(e) => {
+              const next = e.target.value || undefined;
+              setActiveBasePath(next ?? null);
+              void loadListAndEval(next, 0);
+            }}
           >
             {bases.length === 0 ? <option value="">{t('basesAllNotesDefault')}</option> : null}
             {bases.map((b) => (
@@ -1358,6 +1887,7 @@ export function BasesView() {
           onSelectView={(idx) => void handleSelectView(idx)}
           onCellSave={handleCellSave}
           onCreateCard={handleCreateCard}
+          onCreateRow={handleCreateRow}
           onRunQuery={handleRunQuery}
           onOpenPage={(pid) => void openPage(pid)}
         />

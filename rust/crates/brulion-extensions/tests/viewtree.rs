@@ -765,3 +765,77 @@ fn steps_onto_the_grid() {
         assert!((stepped - expected).abs() < 1e-9, "{name}: {stepped:.17}");
     }
 }
+
+#[test]
+fn grid_containers_preserve_children_and_pack_controls() {
+    let grid_node = |cols: i64, children: Vec<Variant>| -> VariantMap {
+        args(&[
+            ("type", vtext("grid")),
+            ("columns", Variant::Int(cols)),
+            ("children", Variant::List(children)),
+        ])
+    };
+    let text_child = |s: &str| Variant::Map(args(&[("type", vtext("text")), ("text", vtext(s))]));
+    let heading_child =
+        |s: &str| Variant::Map(args(&[("type", vtext("heading")), ("text", vtext(s))]));
+    let card_child = |children: Vec<Variant>| {
+        Variant::Map(args(&[
+            ("type", vtext("card")),
+            ("children", Variant::List(children)),
+        ]))
+    };
+
+    // 1. Multi-column grid of controls packs into bare rows of `columns` width.
+    let lines = vt::parse_view(&grid_node(
+        2,
+        vec![text_child("A"), text_child("B"), text_child("C")],
+    ));
+    assert_eq!(kinds(&lines), vec!["row", "row"]);
+    let r0 = as_line!(lines[0], Row);
+    assert!(r0.bare);
+    assert_eq!(row_kinds(r0), vec!["text", "text"]);
+    assert_eq!(as_control!(r0.controls[0], Text).text, "A");
+    assert_eq!(as_control!(r0.controls[1], Text).text, "B");
+    let r1 = as_line!(lines[1], Row);
+    assert!(r1.bare);
+    assert_eq!(row_kinds(r1), vec!["text"]);
+    assert_eq!(as_control!(r1.controls[0], Text).text, "C");
+
+    // 2. Single-column grid behaves like a column without dropping children.
+    let single = vt::parse_view(&grid_node(
+        1,
+        vec![heading_child("Top"), card_child(vec![text_child("Inside")])],
+    ));
+    assert_eq!(kinds(&single), vec!["heading", "text"]);
+    assert_eq!(single[1].card, vt::CardPart::Only);
+
+    // 3. Mixed block + control children in a multi-column grid never drop anything.
+    let mixed = vt::parse_view(&grid_node(
+        2,
+        vec![
+            text_child("One"),
+            card_child(vec![text_child("Card")]),
+            text_child("Two"),
+            text_child("Three"),
+        ],
+    ));
+    assert_eq!(kinds(&mixed), vec!["row", "text", "row"]);
+    assert_eq!(as_line!(mixed[0], Row).controls.len(), 1);
+    assert_eq!(mixed[1].card, vt::CardPart::Only);
+    assert_eq!(as_line!(mixed[2], Row).controls.len(), 2);
+
+    // 4. Grid inside a row contributes its children to the row.
+    let row_with_grid = args(&[
+        ("type", vtext("row")),
+        (
+            "children",
+            Variant::List(vec![Variant::Map(grid_node(
+                2,
+                vec![text_child("X"), text_child("Y")],
+            ))]),
+        ),
+    ]);
+    let in_row = vt::parse_view(&row_with_grid);
+    assert_eq!(kinds(&in_row), vec!["row"]);
+    assert_eq!(row_kinds(as_line!(in_row[0], Row)), vec!["text", "text"]);
+}

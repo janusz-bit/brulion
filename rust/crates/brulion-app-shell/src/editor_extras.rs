@@ -11,6 +11,7 @@ use std::fmt;
 use brulion_comments::{Comment, CommentStore, comment_file, serialize_comment};
 use brulion_dates::{Now, Weekday, clock_time, format_human, iso_date, parse_natural_date};
 use brulion_drawing::drawingfile::{FileFormat, read_drawing_file};
+use brulion_drawing::excalidraw::arrowhead_name;
 use brulion_drawing::geom::Rect;
 use brulion_drawing::model::{
     Arrowhead, Background, Drawing, Element, ElementType, PaperTheme, StrokeStyle, Tool,
@@ -941,7 +942,11 @@ pub fn save_drawing_scene(
     let target_path =
         resolve_asset_svg_target(params.path.as_deref(), params.name.as_deref(), now_ms)?;
 
-    let drawing = scene_dto_to_drawing(params, now_ms);
+    let existing_drawing = vault
+        .read_binary(&target_path)
+        .and_then(|bytes| read_drawing_file(&bytes).ok())
+        .map(|parsed| parsed.drawing);
+    let drawing = scene_dto_to_drawing(params, now_ms, existing_drawing.as_ref());
     let svg_bytes = to_svg(&drawing, &SvgOptions::default());
     if !vault.write_binary(&target_path, &svg_bytes, ChangeSource::User) {
         return Err(RpcError::io(vault.error_string().to_string()));
@@ -1099,6 +1104,29 @@ fn drawing_to_scene_dto(path: String, drawing: &Drawing) -> DrawingSceneDto {
     }
 }
 
+fn parse_arrowhead_name(raw: Option<&str>) -> Option<Arrowhead> {
+    let s = raw?.trim().to_ascii_lowercase();
+    let head = match s.as_str() {
+        "" | "none" | "null" => Arrowhead::None,
+        "arrow" => Arrowhead::Arrow,
+        "triangle" => Arrowhead::Triangle,
+        "triangle_outline" | "triangleoutline" => Arrowhead::TriangleOutline,
+        "bar" => Arrowhead::Bar,
+        "dot" => Arrowhead::Dot,
+        "circle" => Arrowhead::Circle,
+        "circle_outline" | "circleoutline" => Arrowhead::CircleOutline,
+        "diamond" => Arrowhead::Diamond,
+        "diamond_outline" | "diamondoutline" => Arrowhead::DiamondOutline,
+        _ => Arrowhead::Other,
+    };
+    Some(head)
+}
+
+fn arrowhead_to_option(head: Arrowhead) -> Option<String> {
+    let name = arrowhead_name(head);
+    (!name.is_empty()).then(|| name.to_string())
+}
+
 fn element_to_dto(el: &Element, idx: usize) -> Option<DrawingElementDto> {
     let id = if el.id.is_empty() {
         format!("el-{idx}")
@@ -1122,7 +1150,9 @@ fn element_to_dto(el: &Element, idx: usize) -> Option<DrawingElementDto> {
     };
     let rotation = (el.angle.is_finite() && el.angle.abs() > 1e-4).then_some(el.angle);
     let group_id = el.group_ids.first().cloned();
+    let group_ids = el.group_ids.clone();
     let highlighter = (el.tool == Tool::Highlighter).then_some(true);
+    let roundness = (el.roundness != 0).then_some(el.roundness);
 
     match el.r#type {
         ElementType::Freedraw => {
@@ -1158,12 +1188,22 @@ fn element_to_dto(el: &Element, idx: usize) -> Option<DrawingElementDto> {
                 stroke_dash,
                 rotation,
                 group_id,
+                group_ids,
                 highlighter,
+                font_size: None,
+                start_arrowhead: None,
+                end_arrowhead: None,
+                file_id: None,
+                roundness,
             })
         }
         ElementType::Rectangle | ElementType::Diamond => Some(DrawingElementDto {
             id,
-            kind: DrawingElementKind::Rect,
+            kind: if el.r#type == ElementType::Diamond {
+                DrawingElementKind::Diamond
+            } else {
+                DrawingElementKind::Rect
+            },
             x: el.r#box.x,
             y: el.r#box.y,
             width: el.r#box.w.abs(),
@@ -1178,7 +1218,13 @@ fn element_to_dto(el: &Element, idx: usize) -> Option<DrawingElementDto> {
             stroke_dash,
             rotation,
             group_id,
+            group_ids,
             highlighter: None,
+            font_size: None,
+            start_arrowhead: None,
+            end_arrowhead: None,
+            file_id: None,
+            roundness,
         }),
         ElementType::Ellipse => Some(DrawingElementDto {
             id,
@@ -1197,7 +1243,13 @@ fn element_to_dto(el: &Element, idx: usize) -> Option<DrawingElementDto> {
             stroke_dash,
             rotation,
             group_id,
+            group_ids,
             highlighter: None,
+            font_size: None,
+            start_arrowhead: None,
+            end_arrowhead: None,
+            file_id: None,
+            roundness,
         }),
         ElementType::Line | ElementType::Arrow => {
             let points: Vec<DrawingPointDto> = el
@@ -1244,7 +1296,13 @@ fn element_to_dto(el: &Element, idx: usize) -> Option<DrawingElementDto> {
                 stroke_dash,
                 rotation,
                 group_id,
+                group_ids,
                 highlighter: None,
+                font_size: None,
+                start_arrowhead: arrowhead_to_option(el.start_arrowhead),
+                end_arrowhead: arrowhead_to_option(el.end_arrowhead),
+                file_id: None,
+                roundness,
             })
         }
         ElementType::Text => Some(DrawingElementDto {
@@ -1264,13 +1322,47 @@ fn element_to_dto(el: &Element, idx: usize) -> Option<DrawingElementDto> {
             stroke_dash,
             rotation,
             group_id,
+            group_ids,
             highlighter: None,
+            font_size: (el.font_size.is_finite() && el.font_size > 0.0).then_some(el.font_size),
+            start_arrowhead: None,
+            end_arrowhead: None,
+            file_id: None,
+            roundness,
         }),
-        ElementType::Image => None,
+        ElementType::Image => Some(DrawingElementDto {
+            id,
+            kind: DrawingElementKind::Image,
+            x: el.r#box.x,
+            y: el.r#box.y,
+            width: el.r#box.w.abs(),
+            height: el.r#box.h.abs(),
+            points: Vec::new(),
+            stroke_color,
+            fill_color,
+            stroke_width,
+            text: None,
+            svg_path: None,
+            opacity,
+            stroke_dash,
+            rotation,
+            group_id,
+            group_ids,
+            highlighter: None,
+            font_size: None,
+            start_arrowhead: None,
+            end_arrowhead: None,
+            file_id: (!el.file_id.is_empty()).then(|| el.file_id.clone()),
+            roundness,
+        }),
     }
 }
 
-fn scene_dto_to_drawing(params: &DrawingSaveParams, now_ms: i64) -> Drawing {
+fn scene_dto_to_drawing(
+    params: &DrawingSaveParams,
+    now_ms: i64,
+    existing: Option<&Drawing>,
+) -> Drawing {
     let background = match params.paper_pattern.as_deref() {
         Some("ruled" | "lines") => Background::Lines,
         Some("grid" | "dots" | "isometric") => Background::Grid,
@@ -1283,6 +1375,10 @@ fn scene_dto_to_drawing(params: &DrawingSaveParams, now_ms: i64) -> Drawing {
             PaperTheme::Auto
         },
         background,
+        app_state: existing.map(|d| d.app_state.clone()).unwrap_or_default(),
+        files: existing.map(|d| d.files.clone()).unwrap_or_default(),
+        foreign: existing.map(|d| d.foreign.clone()).unwrap_or_default(),
+        scene: existing.map(|d| d.scene.clone()).unwrap_or_default(),
         ..Drawing::default()
     };
 
@@ -1315,12 +1411,23 @@ fn scene_dto_to_drawing(params: &DrawingSaveParams, now_ms: i64) -> Drawing {
         );
     }
 
+    let existing_by_id: HashMap<&str, &Element> = existing
+        .map(|d| {
+            d.strokes
+                .iter()
+                .filter(|el| !el.id.is_empty())
+                .map(|el| (el.id.as_str(), el))
+                .collect()
+        })
+        .unwrap_or_default();
+
     for (idx, dto) in params.elements.iter().enumerate() {
         let id = if dto.id.trim().is_empty() {
             format!("el-{idx}")
         } else {
             dto.id.trim().to_string()
         };
+        let prev_el = existing_by_id.get(id.as_str()).copied();
         let color = safe_color(&dto.stroke_color, FALLBACK_INK);
         let fill = dto
             .fill_color
@@ -1345,27 +1452,46 @@ fn scene_dto_to_drawing(params: &DrawingSaveParams, now_ms: i64) -> Drawing {
             _ => StrokeStyle::Solid,
         };
         let angle = dto.rotation.filter(|a| a.is_finite()).unwrap_or(0.0);
-        let group_ids = dto
+        let group_ids: Vec<String> = if !dto.group_ids.is_empty() {
+            dto.group_ids
+                .iter()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect()
+        } else if let Some(single) = dto
             .group_id
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(|s| vec![s.to_string()])
-            .unwrap_or_default();
-
-        let mut el = Element {
-            id,
-            color,
-            fill,
-            width,
-            opacity,
-            stroke_style,
-            angle,
-            group_ids,
-            seed: (idx as i32) + 1,
-            updated: now_ms,
-            ..Element::default()
+        {
+            if let Some(prev) = prev_el
+                && prev.group_ids.first().map(String::as_str) == Some(single)
+            {
+                prev.group_ids.clone()
+            } else {
+                vec![single.to_string()]
+            }
+        } else {
+            Vec::new()
         };
+
+        let mut el = prev_el.cloned().unwrap_or_default();
+        el.id = id;
+        el.color = color;
+        el.fill = fill;
+        el.width = width;
+        el.opacity = opacity;
+        el.stroke_style = stroke_style;
+        el.angle = angle;
+        el.group_ids = group_ids;
+        if let Some(r) = dto.roundness {
+            el.roundness = r.clamp(0, 3);
+        }
+        if el.seed == 0 {
+            el.seed = (idx as i32) + 1;
+        }
+        el.updated = now_ms;
 
         match dto.kind {
             DrawingElementKind::Freedraw => {
@@ -1400,18 +1526,35 @@ fn scene_dto_to_drawing(params: &DrawingSaveParams, now_ms: i64) -> Drawing {
                 el.r#type = ElementType::Rectangle;
                 el.r#box = Rect::new(x, y, w.abs().max(1.0), h.abs().max(1.0));
             }
+            DrawingElementKind::Diamond => {
+                el.r#type = ElementType::Diamond;
+                el.r#box = Rect::new(x, y, w.abs().max(1.0), h.abs().max(1.0));
+            }
             DrawingElementKind::Ellipse => {
                 el.r#type = ElementType::Ellipse;
                 el.r#box = Rect::new(x, y, w.abs().max(1.0), h.abs().max(1.0));
             }
             DrawingElementKind::Line => {
                 el.r#type = ElementType::Line;
+                el.start_arrowhead =
+                    parse_arrowhead_name(dto.start_arrowhead.as_deref()).unwrap_or(Arrowhead::None);
+                el.end_arrowhead =
+                    parse_arrowhead_name(dto.end_arrowhead.as_deref()).unwrap_or(Arrowhead::None);
                 el.points = linear_points(dto, x, y, w, h);
                 normalize_stroke(&mut el);
             }
             DrawingElementKind::Arrow => {
                 el.r#type = ElementType::Arrow;
-                el.end_arrowhead = Arrowhead::Arrow;
+                let parsed_start = parse_arrowhead_name(dto.start_arrowhead.as_deref());
+                let parsed_end = parse_arrowhead_name(dto.end_arrowhead.as_deref());
+                if parsed_start.is_some() || parsed_end.is_some() {
+                    el.start_arrowhead = parsed_start.unwrap_or(Arrowhead::None);
+                    el.end_arrowhead = parsed_end.unwrap_or(Arrowhead::None);
+                } else if el.start_arrowhead == Arrowhead::None
+                    && el.end_arrowhead == Arrowhead::None
+                {
+                    el.end_arrowhead = Arrowhead::Arrow;
+                }
                 el.points = linear_points(dto, x, y, w, h);
                 normalize_stroke(&mut el);
             }
@@ -1420,8 +1563,29 @@ fn scene_dto_to_drawing(params: &DrawingSaveParams, now_ms: i64) -> Drawing {
                 el.r#type = ElementType::Text;
                 el.text = text.clone();
                 el.original_text = text;
-                el.font_size = (width * 6.0).clamp(16.0, 48.0);
+                if let Some(fs) = dto.font_size.filter(|v| v.is_finite() && *v > 0.0) {
+                    el.font_size = fs.clamp(6.0, 256.0);
+                } else if let Some(prev) = prev_el
+                    && prev.font_size.is_finite()
+                    && prev.font_size > 0.0
+                {
+                    el.font_size = prev.font_size;
+                } else {
+                    el.font_size = (width * 6.0).clamp(16.0, 48.0);
+                }
                 el.r#box = Rect::new(x, y, w.abs().max(40.0), h.abs().max(28.0));
+            }
+            DrawingElementKind::Image => {
+                el.r#type = ElementType::Image;
+                if let Some(fid) = dto
+                    .file_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    el.file_id = fid.to_string();
+                }
+                el.r#box = Rect::new(x, y, w.abs().max(1.0), h.abs().max(1.0));
             }
         }
 

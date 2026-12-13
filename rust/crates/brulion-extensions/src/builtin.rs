@@ -28,11 +28,11 @@ pub struct BuiltinExtension {
     pub title_pl: &'static str,
 }
 
-const BUILTIN_META: &[(&str, &str, &str)] = &[
-    ("silownia", "Gym", "Siłownia"),
-    ("asystent", "AI assistant", "Asystent AI"),
-    ("nawyki", "Habits", "Nawyki"),
-    ("fiszki", "Flashcards", "Fiszki"),
+const BUILTIN_META: &[(&str, &str, &str, &str)] = &[
+    ("silownia", "Gym", "Siłownia", "Training"),
+    ("asystent", "AI assistant", "Asystent AI", "KI-Assistent"),
+    ("nawyki", "Habits", "Nawyki", "Gewohnheiten"),
+    ("fiszki", "Flashcards", "Fiszki", "Lernkarten"),
 ];
 
 fn embedded_compressed(name: &'static str, deflate: &'static [u8]) -> DataValue {
@@ -180,12 +180,58 @@ pub fn builtin_extension(id: &str) -> Extension {
 }
 
 /// The built-in extension an extension page with id `page_id` overrides: the one whose id or
-/// folded title it is ("silownia", "gym" → "silownia"), else "".
+/// folded title it is ("silownia", "gym", "training" → "silownia"), else "".
 pub fn builtin_for(page_id: &str) -> String {
-    for &(id, title_en, title_pl) in BUILTIN_META {
-        if id == page_id || extension_id(title_en) == page_id || extension_id(title_pl) == page_id {
+    if page_id.is_empty() {
+        return String::new();
+    }
+    let folded = extension_id(page_id);
+    for &(id, title_en, title_pl, title_de) in BUILTIN_META {
+        if id == page_id
+            || extension_id(title_en) == page_id
+            || extension_id(title_pl) == page_id
+            || extension_id(title_de) == page_id
+            || id == folded
+            || extension_id(title_en) == folded
+            || extension_id(title_pl) == folded
+            || extension_id(title_de) == folded
+        {
             return id.to_string();
         }
     }
     String::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builtin_for_recognizes_english_polish_and_german_shadow_titles() {
+        for (input, expected) in [
+            ("silownia", "silownia"),
+            ("gym", "silownia"),
+            ("Gym", "silownia"),
+            ("Siłownia", "silownia"),
+            ("training", "silownia"),
+            ("Training", "silownia"),
+            ("asystent", "asystent"),
+            ("ai-assistant", "asystent"),
+            ("asystent-ai", "asystent"),
+            ("ki-assistent", "asystent"),
+            ("KI-Assistent", "asystent"),
+            ("nawyki", "nawyki"),
+            ("habits", "nawyki"),
+            ("gewohnheiten", "nawyki"),
+            ("Gewohnheiten", "nawyki"),
+            ("fiszki", "fiszki"),
+            ("flashcards", "fiszki"),
+            ("lernkarten", "fiszki"),
+            ("Lernkarten", "fiszki"),
+            ("licznik-slow", ""),
+            ("", ""),
+        ] {
+            assert_eq!(builtin_for(input), expected, "input={input:?}");
+        }
+    }
 }

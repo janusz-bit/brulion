@@ -167,7 +167,7 @@ pub fn check_wasm_plugin_page(
         let zone = index.borrow().time_zone().clone();
         parse_note(path, content, &config, &zone)
     };
-    let page = read_wasm_plugin_page(path, &note, content);
+    let mut page = read_wasm_plugin_page(path, &note, content);
     let builtin = builtin_for(if page.overrides.is_empty() {
         &page.id
     } else {
@@ -177,10 +177,16 @@ pub fn check_wasm_plugin_page(
     let (bytes_opt, hash) = match &page.payload {
         WasmPayloadSource::Embedded { bytes, .. } => (Some(bytes.clone()), page.hash.clone()),
         WasmPayloadSource::CompanionFile(rel) => match vault.borrow_mut().read_binary(rel) {
-            Some(bytes) => {
-                let h = wasm_plugin_hash(&bytes, &page.permissions);
-                (Some(bytes), h)
-            }
+            Some(bytes) => match page.verify_bytes(&bytes) {
+                Ok(()) => {
+                    let h = wasm_plugin_hash(&bytes, &page.permissions);
+                    (Some(bytes), h)
+                }
+                Err(err) => {
+                    page.problems.push(err);
+                    (None, String::new())
+                }
+            },
             None => (None, String::new()),
         },
         WasmPayloadSource::Missing => (None, String::new()),

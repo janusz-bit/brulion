@@ -403,3 +403,384 @@
   background: var(--brulion-bg-hover);
   color: var(--brulion-link);
 }
+
+/* ==========================================================================
+   9. Logseq-Style Right-Sidebar Stacked Pages (Inspector)
+   ========================================================================== */
+
+.shell-inspector__tabs.b-segmented {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
+.inspector-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+}
+
+.inspector-stack__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+}
+
+.inspector-stack__hint {
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-faint);
+  line-height: 1.35;
+}
+
+.inspector-stack__clear {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: var(--brulion-radius-sm);
+  background: transparent;
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
+  font-weight: 500;
+  transition:
+    background var(--brulion-duration-fast) var(--brulion-ease-enter),
+    color var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.inspector-stack__clear:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-danger-text);
+}
+
+.inspector-stack__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+}
+
+.inspector-stack__card {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-elevated);
+  border: 1px solid var(--brulion-border);
+  overflow: hidden;
+}
+
+.inspector-stack__card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-1);
+  padding: 6px 8px;
+  background: var(--brulion-bg-elevated);
+}
+
+.inspector-stack__card-head--expanded {
+  border-bottom: 1px solid var(--brulion-border-subtle);
+}
+
+.inspector-stack__toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border-radius: var(--brulion-radius-xs);
+  color: var(--brulion-fg-muted);
+  transition:
+    background var(--brulion-duration-fast) var(--brulion-ease-enter),
+    color var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.inspector-stack__toggle:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.inspector-stack__title {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-margin);
+  font-weight: 600;
+  color: var(--brulion-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.inspector-stack__title:hover {
+  color: var(--brulion-accent-text);
+}
+
+.inspector-stack__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.inspector-stack__action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--brulion-radius-xs);
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-body);
+  line-height: 1;
+  transition:
+    background var(--brulion-duration-fast) var(--brulion-ease-enter),
+    color var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.inspector-stack__action:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.inspector-stack__action--remove:hover {
+  color: var(--brulion-danger-text);
+}
+
+.inspector-stack__body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px 10px;
+  font-family: var(--brulion-font-reading);
+  font-size: var(--brulion-text-margin);
+  line-height: 1.5;
+  color: var(--brulion-fg-muted);
+}
+
+.inspector-stack__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--brulion-space-1);
+}
+
+.inspector-stack__tag {
+  padding: 1px 6px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-tag-bg);
+  color: var(--brulion-tag-fg);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-meta);
+  font-weight: 500;
+  transition: background var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.inspector-stack__tag:hover {
+  background: var(--brulion-bg-hover);
+}
+
+.inspector-stack__lines {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.inspector-stack__heading {
+  font-family: var(--brulion-font-ui);
+  font-weight: 600;
+  color: var(--brulion-fg);
+  margin-top: 2px;
+}
+
+.inspector-stack__heading--h1 {
+  font-size: var(--brulion-text-body);
+}
+
+.inspector-stack__heading--h2,
+.inspector-stack__heading--h3 {
+  font-size: var(--brulion-text-margin);
+}
+
+.inspector-stack__bullet {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.inspector-stack__bullet-dot {
+  flex-shrink: 0;
+  color: var(--brulion-fg-faint);
+  font-size: var(--brulion-text-meta);
+}
+
+.inspector-stack__line {
+  min-width: 0;
+  word-break: break-word;
+}
+
+.inspector-stack__loading {
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-faint);
+}
+
+/* ==========================================================================
+   10. Logseq-Style Parent-Block Breadcrumbs (SearchView)
+   ========================================================================== */
+
+.search-result__breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-faint);
+  line-height: 1.35;
+}
+
+.search-result__crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.search-result__crumb-sep {
+  color: var(--brulion-fg-faint);
+  opacity: 0.7;
+  user-select: none;
+}
+
+/* ==========================================================================
+   11. Wave 4 Mobile Polish — Compact Search Chrome & Tasks Bottom Clearance
+   ========================================================================== */
+
+.sq-mobile-options-toggle {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.sq-mobile-options-toggle--active {
+  background: var(--brulion-accent-bg);
+  color: var(--brulion-accent-text);
+}
+
+.search-secondary-controls {
+  display: flex;
+  flex-direction: column;
+}
+
+@media (max-width: 600px) {
+  /* Tasks & generic mobile views: generous clearance above floating bottom pill */
+  .tasks-view,
+  .view-container,
+  :root[data-mobile-shell='true'] .shell-sheet .view-container,
+  :root[data-mobile-shell='true'] .view-container[data-testid='tasks-view'] {
+    padding-bottom: calc(108px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(108px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)));
+  }
+
+  /* Subtle right-edge fade hint on scrollable filter strips */
+  .tasks-filter-bar-row .filter-row,
+  .tasks-saved-queries,
+  :root[data-mobile-shell='true'] .view-container[data-testid='tasks-view'] .tasks-filter-bar-row .filter-row,
+  :root[data-mobile-shell='true'] .view-container[data-testid='tasks-view'] .tasks-saved-queries {
+    padding-right: 20px;
+    mask-image: linear-gradient(to right, var(--brulion-fg) 86%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, var(--brulion-fg) 86%, transparent 100%);
+  }
+
+  /* Search: tighten vertical chrome so 1st result starts near y ~ 180-210 */
+  .view-container[data-testid='search-view'],
+  :root[data-mobile-shell='true'] .shell-sheet .view-container[data-testid='search-view'] {
+    padding-top: 8px;
+  }
+
+  .view-container[data-testid='search-view'] .view-header,
+  :root[data-mobile-shell='true'] .shell-sheet .view-container[data-testid='search-view'] .view-header {
+    margin-bottom: 6px;
+  }
+
+  :root[data-mobile-shell='true']
+    .shell-sheet
+    .view-container[data-testid='search-view']
+    .view-header:not(:has([data-testid='search-results-count'])) {
+    display: none;
+  }
+
+  .view-container[data-testid='search-view'] .search-bar,
+  :root[data-mobile-shell='true'] .shell-sheet .view-container[data-testid='search-view'] .search-bar {
+    gap: 6px;
+    margin-bottom: 8px;
+  }
+
+  .view-container[data-testid='search-view'] .search-bar__input,
+  :root[data-mobile-shell='true'] .shell-sheet .view-container[data-testid='search-view'] .search-bar__input {
+    min-height: 40px;
+  }
+
+  /* Keep mode segmented toggle and Find & Replace compactly inline on one row */
+  .view-container[data-testid='search-view'] .search-bar .search-bar__controls,
+  :root[data-mobile-shell='true']
+    .shell-sheet
+    .view-container[data-testid='search-view']
+    .search-bar
+    .search-bar__controls {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+  }
+
+  .view-container[data-testid='search-view'] .search-bar .search-bar__mode,
+  :root[data-mobile-shell='true']
+    .shell-sheet
+    .view-container[data-testid='search-view']
+    .search-bar
+    .search-bar__mode {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+  }
+
+  .view-container[data-testid='search-view'] .search-bar .search-bar__mode .b-segmented__item,
+  :root[data-mobile-shell='true']
+    .shell-sheet
+    .view-container[data-testid='search-view']
+    .search-bar
+    .search-bar__mode
+    .b-segmented__item {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 32px;
+    padding: 0 6px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--brulion-text-meta);
+  }
+
+  .view-container[data-testid='search-view'] .search-bar .search-bar__replace-btn,
+  :root[data-mobile-shell='true']
+    .shell-sheet
+    .view-container[data-testid='search-view']
+    .search-bar
+    .search-bar__replace-btn {
+    display: inline-flex;
+    align-self: auto;
+    flex: 0 0 auto;
+    width: auto;
+    min-height: 32px;
+    padding: 0 8px;
+    white-space: nowrap;
+    font-size: var(--brulion-text-meta);
+  }
+
+  .view-container[data-testid='search-view'] .sq-builder,
+  :root[data-mobile-shell='true'] .shell-sheet .view-container[data-testid='search-view'] .sq-builder {
+    margin-bottom: 8px;
+  }
+}

@@ -1,8 +1,9 @@
 import { invoke } from '@tauri-apps/api/core';
 import { create } from 'zustand';
 import type { ToastItem } from '@/components';
-import { translate } from '@/i18n';
+import { normalizePolishCountdown, translate } from '@/i18n';
 import { findVaultAttachment } from '@/shell/assetUrls';
+import { slugifyHeading } from '@/shell/OfmBlocks';
 import {
   canonicalExtensionId,
   isDestinationEnabled,
@@ -33,6 +34,8 @@ import {
   DEFAULT_WEBHOOK_LIST,
   desktopGetSettings,
   desktopSaveSettings,
+  extVmEvalMacro,
+  extVmRunCommand,
   getAiConfig,
   getSyncConfig,
   initWebRuntime,
@@ -235,7 +238,16 @@ import {
 } from '@/rpc';
 import { applyEditorSettingsToDom, applyThemeCssVars, systemPrefersDark } from '@/styles/theme';
 
-export type InspectorTab = 'outline' | 'links' | 'comments' | 'day' | 'graph';
+export type InspectorTab = 'outline' | 'links' | 'comments' | 'day' | 'graph' | 'stack';
+
+export interface StackedSidebarPage {
+  id: string;
+  title: string;
+  content: string;
+  tags: string[];
+  collapsed: boolean;
+  loading?: boolean;
+}
 
 export type MaintenanceTab = 'backups' | 'trash' | 'cleanup' | 'stats';
 
@@ -370,6 +382,7 @@ export interface AppState {
   activeThreadId: string | null;
   activeProjectFilter: string | null;
   activeTag: string | null;
+  pendingPairOffer: { host?: string; code?: string; raw?: string } | null;
   selectedCalendarDate: string;
   navigationOrigin: { title: string; target: NavigateTarget } | null;
   arrivedFromPage: { id: string; title: string } | null;
@@ -382,6 +395,7 @@ export interface AppState {
   sidebarOpen: boolean;
   inspectorOpen: boolean;
   inspectorTab: InspectorTab;
+  stackedPages: StackedSidebarPage[];
   focusMode: boolean;
   stackedTabs: boolean;
   splitDirection: 'vertical' | 'horizontal';
@@ -518,6 +532,7 @@ export interface AppState {
   gymSummary: GymSummaryResult | null;
   gymUnit: GymUnit;
   activeCanvas: CanvasDocument | null;
+  activeBasePath: string | null;
   conflicts: ConflictEntry[];
   attachments: AttachmentItem[];
   attachmentsTotalBytes: number;
@@ -602,6 +617,9 @@ export interface AppState {
       origin?: { title: string; target: NavigateTarget; fromLink?: boolean };
     },
   ) => Promise<void>;
+  setActiveTag: (tag: string | null) => void;
+  setPendingPairOffer: (offer: { host?: string; code?: string; raw?: string } | null) => void;
+  snoozeReminder: (pageId: string, line: number, minutes: number) => Promise<boolean>;
   loadPageRichBlocks: (pageId: string) => Promise<void>;
   /** Rich blocks (calc results, tables, embeds…) of any page, without touching the active page. */
   fetchPageRichBlocks: (pageId: string) => Promise<PageRichBlocksResult | null>;
@@ -812,6 +830,7 @@ export interface AppState {
   logGymWeight: (params: GymLogWeightParams) => Promise<GymMutationResult | null>;
   loadCanvas: (canvasId?: string) => Promise<void>;
   saveCanvas: (canvas: CanvasDocument) => Promise<CanvasDocument | null>;
+  setActiveBasePath: (path: string | null) => void;
   loadConflicts: () => Promise<void>;
   resolveConflict: (
     conflictId: string,
@@ -968,6 +987,11 @@ export interface AppState {
   setAppLockModalOpen: (open: boolean) => void;
   openInSplitPane: (pageId: string) => Promise<void>;
   closeSplitPane: () => void;
+  swapSplitPane: () => Promise<void>;
+  pushToSidebarStack: (pageIdOrTitle: string) => Promise<void>;
+  toggleStackCard: (pageId: string) => void;
+  removeFromSidebarStack: (pageId: string) => void;
+  clearSidebarStack: () => void;
   parseNaturalDate: (phrase: string, locale?: UiLanguage) => Promise<DatesParseResult | null>;
   toggleVimMode: (enabled?: boolean) => Promise<void>;
   feedVimKey: (params: VimFeedParams) => Promise<VimFeedResult | null>;
@@ -1150,6 +1174,28 @@ function monthRangeForIsoDate(isoDate: string): { start: string; end: string } |
   };
 }
 
+function stripPageTargetFragment(raw: string): string {
+  const withoutAlias = raw.split('|')[0] ?? raw;
+  return ((withoutAlias.split('#')[0] ?? '').split('^')[0] ?? '').trim();
+}
+
+function resolveSpecialFileRoute(
+  rawPath: string,
+  attachments: AttachmentItem[],
+): NavigateTarget | null {
+  const clean = stripPageTargetFragment(rawPath);
+  if (!clean) return null;
+  if (/\.base$/i.test(clean)) {
+    const hit = findVaultAttachment(clean, attachments);
+    return { destination: 'bases', baseId: hit ? hit.path : clean };
+  }
+  if (/\.canvas$/i.test(clean)) {
+    const hit = findVaultAttachment(clean, attachments);
+    return { destination: 'canvas', canvasId: hit ? hit.path : clean };
+  }
+  return null;
+}
+
 function currentTargetFromState(state: AppState): NavigateTarget {
   return {
     destination: state.activeDestination,
@@ -1158,12 +1204,19 @@ function currentTargetFromState(state: AppState): NavigateTarget {
     tag: state.activeTag ?? undefined,
     extensionId: state.activeExtensionId ?? undefined,
     viewId: state.activeExtensionViewId ?? undefined,
+    ...(state.activeDestination === 'bases' && state.activeBasePath
+      ? { baseId: state.activeBasePath }
+      : {}),
+    ...(state.activeDestination === 'canvas' && state.activeCanvas?.id
+      ? { canvasId: state.activeCanvas.id }
+      : {}),
   };
 }
 
 let navSeq = 0;
 let calendarLoadSeq = 0;
 let derivedRefreshSeq = 0;
+let canvasLoadSeq = 0;
 
 async function flushActiveEditorBeforeQuit(): Promise<void> {
   const promises: Promise<unknown>[] = [];
@@ -1254,6 +1307,96 @@ function combineCleanups(cleanups: Array<() => void>): (() => void) | null {
 }
 
 const BORDERLESS_SHEET_STORAGE_KEY = 'brulion.borderlessSheet';
+const RESTRICTED_MODE_STORAGE_KEY = 'brulion.restrictedMode';
+
+function readPersistedRestrictedMode(): boolean {
+  try {
+    if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
+      const stored = window.localStorage.getItem(RESTRICTED_MODE_STORAGE_KEY);
+      if (stored === 'false') return false;
+      if (stored === 'true') return true;
+    }
+  } catch {
+    // Ignore restricted storage access and default to safe restricted mode.
+  }
+  return true;
+}
+
+function normalizeUpcomingReminderCountdown(
+  reminder: UpcomingReminder | null,
+): UpcomingReminder | null {
+  if (!reminder) return null;
+  const fixed = normalizePolishCountdown(reminder.countdown);
+  return fixed === reminder.countdown ? reminder : { ...reminder, countdown: fixed };
+}
+
+function scrollToDomFragment(fragment: string): boolean {
+  if (typeof document === 'undefined') return false;
+  const clean = fragment.trim();
+  if (!clean) return false;
+  const cssEscape = (val: string) =>
+    typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+      ? CSS.escape(val)
+      : val.replace(/["\\]/g, '\\$&');
+
+  if (clean.startsWith('^')) {
+    const refId = clean.slice(1).trim();
+    if (!refId) return false;
+    const escaped = cssEscape(refId);
+    const direct =
+      document.querySelector<HTMLElement>(`[data-block-ref-id="${escaped}"]`) ??
+      document.querySelector<HTMLElement>(`[data-block-id="${escaped}"]`);
+    if (direct) {
+      direct.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return true;
+    }
+    const rows = document.querySelectorAll<HTMLElement>('.block-row, .reading-block');
+    for (const row of rows) {
+      const txt = row.textContent ?? '';
+      if (txt.includes(`^${refId}`) || txt.includes(`id:: ${refId}`)) {
+        row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return true;
+      }
+    }
+    return false;
+  }
+
+  const slug = slugifyHeading(clean);
+  const escapedSlug = cssEscape(slug);
+  const byAttr =
+    document.getElementById(`heading-${slug}`) ??
+    document.getElementById(slug) ??
+    document.querySelector<HTMLElement>(`[data-heading-slug="${escapedSlug}"]`);
+  if (byAttr) {
+    byAttr.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return true;
+  }
+  const headings = document.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6');
+  for (const h of headings) {
+    if (slugifyHeading(h.textContent ?? '') === slug) {
+      h.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return true;
+    }
+  }
+  return false;
+}
+
+function scheduleScrollToFragment(fragment: string): void {
+  if (!fragment.trim() || typeof window === 'undefined') return;
+  let attempts = 0;
+  const tryScroll = () => {
+    if (scrollToDomFragment(fragment)) return;
+    attempts += 1;
+    if (attempts < 6) {
+      window.setTimeout(tryScroll, 80);
+    }
+  };
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => tryScroll());
+  } else {
+    window.setTimeout(tryScroll, 0);
+  }
+}
 
 function readPersistedBorderlessSheet(): boolean {
   try {
@@ -1295,6 +1438,7 @@ function createVaultScopedResetState() {
     pendingJumpLine: null as { pageId: string; line: number } | null,
     splitPageId: null as string | null,
     splitPage: null as PageDetail | null,
+    stackedPages: [] as StackedSidebarPage[],
     activeThreadId: null as string | null,
     activeProjectFilter: null as string | null,
     activeTag: null as string | null,
@@ -1349,6 +1493,7 @@ function createVaultScopedResetState() {
     habits: [] as HabitEntry[],
     gymSummary: null as GymSummaryResult | null,
     activeCanvas: null as CanvasDocument | null,
+    activeBasePath: null as string | null,
     conflicts: [] as ConflictEntry[],
     attachments: [] as AttachmentItem[],
     attachmentsTotalBytes: 0,
@@ -1577,7 +1722,7 @@ async function refreshLocalizedData(
           journalDays: journalRes.days,
           totalDaysWithNotes: journalRes.totalDaysWithNotes,
           todaySummary: journalRes.todaySummary,
-          upcomingReminder: journalRes.todaySummary.nextAlarm,
+          upcomingReminder: normalizeUpcomingReminderCountdown(journalRes.todaySummary.nextAlarm),
         }
       : {}),
     ...(tasksRes
@@ -1680,6 +1825,7 @@ const INITIAL_DATA_STATE = {
   activeThreadId: null as string | null,
   activeProjectFilter: null as string | null,
   activeTag: null as string | null,
+  pendingPairOffer: null as { host?: string; code?: string; raw?: string } | null,
   selectedCalendarDate: '2026-12-07',
   navigationOrigin: null as { title: string; target: NavigateTarget } | null,
   arrivedFromPage: null as { id: string; title: string } | null,
@@ -1691,10 +1837,11 @@ const INITIAL_DATA_STATE = {
   sidebarOpen: true,
   inspectorOpen: true,
   inspectorTab: 'day' as InspectorTab,
+  stackedPages: [] as StackedSidebarPage[],
   focusMode: false,
   stackedTabs: false,
   splitDirection: 'vertical' as 'vertical' | 'horizontal',
-  restrictedMode: true,
+  restrictedMode: readPersistedRestrictedMode(),
   mobileDrawerOpen: false,
   mobileInspectorOpen: false,
   paletteOpen: false,
@@ -1823,6 +1970,7 @@ const INITIAL_DATA_STATE = {
   gymSummary: null as GymSummaryResult | null,
   gymUnit: 'kg' as GymUnit,
   activeCanvas: null as CanvasDocument | null,
+  activeBasePath: null as string | null,
   conflicts: [] as ConflictEntry[],
   attachments: [] as AttachmentItem[],
   attachmentsTotalBytes: 0,
@@ -2007,7 +2155,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             break;
           }
           case 'reminder.upcoming': {
-            set({ upcomingReminder: event.reminder });
+            set({ upcomingReminder: normalizeUpcomingReminderCountdown(event.reminder) });
             break;
           }
           case 'agent.status': {
@@ -2329,7 +2477,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         journalDayContext: null,
         totalDaysWithNotes: journal.totalDaysWithNotes,
         todaySummary: journal.todaySummary,
-        upcomingReminder: journal.todaySummary.nextAlarm,
+        upcomingReminder: normalizeUpcomingReminderCountdown(journal.todaySummary.nextAlarm),
         taskSections: tasksRes.sections,
         taskCounts: tasksRes.counts,
         tabs: tabsRes.tabs,
@@ -2554,7 +2702,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       journalDays: journal.days,
       totalDaysWithNotes: journal.totalDaysWithNotes,
       todaySummary: journal.todaySummary,
-      upcomingReminder: journal.todaySummary.nextAlarm,
+      upcomingReminder: normalizeUpcomingReminderCountdown(journal.todaySummary.nextAlarm),
       taskSections: tasksRes.sections,
       taskCounts: tasksRes.counts,
       taskAvailableTags: tasksRes.availableTags ?? state.taskAvailableTags,
@@ -2625,9 +2773,22 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = state;
     if (!client) return;
 
+    // Central file-type routing: `.base` and `.canvas` files open in BasesView / CanvasView,
+    // never as raw YAML/JSON inside PageView.
+    let target = rawTarget;
+    if (target.destination === 'page' && target.pageId) {
+      const special = resolveSpecialFileRoute(target.pageId, state.attachments);
+      if (special) {
+        target = {
+          ...special,
+          ...(target.originTitle ? { originTitle: target.originTitle } : {}),
+          ...(target.originTarget ? { originTarget: target.originTarget } : {}),
+        };
+      }
+    }
+
     // Central P0-1 gate: never allow history, stale tabs, or command navigation to enter a
     // destination owned by a disabled built-in or user extension.
-    let target = rawTarget;
     if (
       (target.destination === 'extension' &&
         target.extensionId &&
@@ -2645,16 +2806,20 @@ export const useAppStore = create<AppState>((set, get) => ({
       prev.pageId === target.pageId &&
       prev.threadId === target.threadId &&
       prev.extensionId === target.extensionId &&
-      prev.viewId === target.viewId;
+      prev.viewId === target.viewId &&
+      prev.baseId === target.baseId &&
+      prev.canvasId === target.canvasId;
 
     const nextBack =
       recordHistory && !sameSpot ? [...state.historyBack.slice(-19), prev] : state.historyBack;
 
     let nextInspectorTab: InspectorTab = state.inspectorTab;
-    if (target.destination === 'journal') {
-      nextInspectorTab = 'day';
-    } else if (target.destination === 'page') {
-      nextInspectorTab = target.originTitle ? 'links' : 'outline';
+    if (state.inspectorTab !== 'stack') {
+      if (target.destination === 'journal') {
+        nextInspectorTab = 'day';
+      } else if (target.destination === 'page') {
+        nextInspectorTab = target.originTitle ? 'links' : 'outline';
+      }
     }
 
     let nextActiveThreadId = target.threadId ?? state.activeThreadId;
@@ -2675,6 +2840,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       activePageId: target.pageId ?? null,
       activeExtensionId: target.extensionId ?? null,
       activeExtensionViewId: target.viewId ?? null,
+      activeBasePath:
+        target.destination === 'bases' && target.baseId
+          ? target.baseId
+          : state.activeBasePath,
       activeThreadId: nextActiveThreadId,
       activeProjectFilter: nextProjectFilter,
       activeTag: target.tag ?? state.activeTag,
@@ -2817,7 +2986,14 @@ export const useAppStore = create<AppState>((set, get) => ({
         .call('graph.data', {})
         .then((graphRes) => set({ graph: graphRes }))
         .catch(() => {});
+    } else if (target.destination === 'bases') {
+      if (target.baseId) {
+        tabTitle = target.baseId.split('/').pop() || target.baseId;
+      }
     } else if (target.destination === 'canvas') {
+      if (target.canvasId) {
+        tabTitle = target.canvasId.split('/').pop() || target.canvasId;
+      }
       void get().loadCanvas(target.canvasId ?? 'canvas-main');
     } else if (target.destination === 'attachments') {
       void get().loadAttachments();
@@ -2897,6 +3073,18 @@ export const useAppStore = create<AppState>((set, get) => ({
             title: options.title,
           }
         : null;
+    const special = resolveSpecialFileRoute(pageId, get().attachments);
+    if (special) {
+      await get().navigate(
+        {
+          ...special,
+          originTitle: options?.title,
+          originTarget: options?.target,
+        },
+        { arrivedFromPage },
+      );
+      return;
+    }
     await get().navigate(
       {
         destination: 'page',
@@ -2931,33 +3119,89 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   followLink: async (target, options) => {
     const pagePart = wikiLinkPagePart(target);
-    if (!pagePart) return;
-
     const rawBeforePipe = target.split('|')[0] ?? target;
     const hashIdx = rawBeforePipe.indexOf('#');
     const fragPart = hashIdx >= 0 ? rawBeforePipe.slice(hashIdx + 1).trim() : '';
 
+    // Same-page `#heading` or vault-wide `#^block-id` link
+    if (!pagePart) {
+      if (!fragPart) return;
+      if (fragPart.startsWith('^')) {
+        const refId = fragPart.slice(1).trim();
+        if (refId && !scrollToDomFragment(fragPart)) {
+          const { client } = get();
+          if (client) {
+            try {
+              const refs = await client.call('editor.blockRefs', { query: refId });
+              const hit = refs.items.find(
+                (b) =>
+                  b.explicitId?.toLowerCase() === refId.toLowerCase() ||
+                  b.blockId.toLowerCase() === refId.toLowerCase(),
+              );
+              if (hit && hit.pageId) {
+                await get().openPage(hit.pageId, options?.origin);
+                scheduleScrollToFragment(fragPart);
+                return;
+              }
+            } catch {
+              // Ignore ref lookup failures and fall through to same-page scroll attempt.
+            }
+          }
+        }
+      } else {
+        scrollToDomFragment(fragPart);
+      }
+      return;
+    }
+
+    const resolveOrRefreshAttachment = async (name: string) => {
+      const cached = findVaultAttachment(name, get().attachments);
+      if (cached) return cached;
+      const c = get().client;
+      if (!c) return null;
+      try {
+        const res = await c.call('attachments.list', {});
+        const fetched = findVaultAttachment(name, res.items);
+        if (fetched) {
+          set({ attachments: res.items });
+          return fetched;
+        }
+      } catch {
+        // Ignore attachment list errors
+      }
+      return null;
+    };
+
     if (/\.pdf$/i.test(pagePart)) {
-      const hit = findVaultAttachment(pagePart, get().attachments);
-      if (hit) {
+      const hit = await resolveOrRefreshAttachment(pagePart);
+      const resolvedPath = hit ? hit.path : pagePart.includes('/') ? pagePart : null;
+      if (resolvedPath) {
         const pageMatch = /page=(\d+)/i.exec(fragPart);
-        const filePath = pageMatch ? `${hit.path}#page=${pageMatch[1]}` : hit.path;
+        const filePath = pageMatch ? `${resolvedPath}#page=${pageMatch[1]}` : resolvedPath;
         await get().navigate({ destination: 'pdf', filePath });
       }
       return;
     }
 
+    if (/\.base$/i.test(pagePart)) {
+      const hit = await resolveOrRefreshAttachment(pagePart);
+      const baseId = hit ? hit.path : pagePart;
+      await get().navigate({ destination: 'bases', baseId });
+      return;
+    }
+
     if (/\.canvas$/i.test(pagePart)) {
-      const hit = findVaultAttachment(pagePart, get().attachments);
+      const hit = await resolveOrRefreshAttachment(pagePart);
       const canvasId = hit ? hit.path : pagePart;
       await get().navigate({ destination: 'canvas', canvasId });
       return;
     }
 
     if (/\.(?:svg|excalidraw|excalidraw\.md)$/i.test(pagePart)) {
-      const hit = findVaultAttachment(pagePart, get().attachments);
-      if (hit) {
-        get().openDrawingBoard({ path: hit.path, insertIntoPageId: options?.fromPageId });
+      const hit = await resolveOrRefreshAttachment(pagePart);
+      const resolvedPath = hit ? hit.path : pagePart.includes('/') ? pagePart : null;
+      if (resolvedPath) {
+        get().openDrawingBoard({ path: resolvedPath, insertIntoPageId: options?.fromPageId });
       }
       return;
     }
@@ -2966,6 +3210,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const known = resolvePageByWikilink(pages, pagePart);
     if (known) {
       await get().openPage(known.id, options?.origin);
+      if (fragPart) scheduleScrollToFragment(fragPart);
       return;
     }
     const { client } = get();
@@ -2977,12 +3222,35 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
       if (followed.created) await get().refreshCoreData();
       await get().openPage(followed.pageId, options?.origin);
+      if (fragPart) scheduleScrollToFragment(fragPart);
     } catch (err) {
       get().pushToast({
         id: `follow-link-${Date.now()}`,
         message: normalizeRpcError(err).message,
         tone: 'danger',
       });
+    }
+  },
+
+  setActiveTag: (tag) => set({ activeTag: tag }),
+
+  setPendingPairOffer: (offer) => set({ pendingPairOffer: offer }),
+
+  snoozeReminder: async (pageId, line, minutes) => {
+    const { client } = get();
+    if (!client) return false;
+    try {
+      const rawClient = client as unknown as {
+        call: (method: string, params: unknown) => Promise<unknown>;
+      };
+      const res = (await rawClient.call('reminders.snooze', {
+        pageId,
+        line,
+        minutes,
+      })) as { snoozed?: boolean } | null | undefined;
+      return Boolean(res?.snoozed ?? true);
+    } catch {
+      return false;
     }
   },
 
@@ -3063,6 +3331,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       splitPage:
         state.splitPage && state.splitPage.id === pageId ? updated : state.splitPage,
       splitPageId: state.splitPageId === pageId ? updated.id : state.splitPageId,
+      stackedPages: state.stackedPages.map((card) =>
+        card.id === pageId
+          ? {
+              ...card,
+              id: updated.id,
+              title: updated.title,
+              content: updated.content,
+              tags: updated.tags ?? card.tags,
+            }
+          : card,
+      ),
     }));
     await get().refreshCoreData();
   },
@@ -3083,6 +3362,17 @@ export const useAppStore = create<AppState>((set, get) => ({
             ? updated
             : state.splitPage,
         splitPageId: state.splitPageId === pageId ? updated.id : state.splitPageId,
+        stackedPages: state.stackedPages.map((card) =>
+          card.id === pageId
+            ? {
+                ...card,
+                id: updated.id,
+                title: updated.title,
+                content: updated.content,
+                tags: updated.tags ?? card.tags,
+              }
+            : card,
+        ),
       }));
       await get().refreshCoreData();
       get().pushToast({
@@ -3186,11 +3476,33 @@ export const useAppStore = create<AppState>((set, get) => ({
         activePageEncryption: encStatus,
         splitPage:
           state.splitPage && state.splitPage.id === pageId ? updated : state.splitPage,
+        stackedPages: state.stackedPages.map((card) =>
+          card.id === pageId
+            ? {
+                ...card,
+                id: updated.id,
+                title: updated.title,
+                content: updated.content,
+                tags: updated.tags ?? card.tags,
+              }
+            : card,
+        ),
       }));
     } else {
       set((state) => ({
         splitPage:
           state.splitPage && state.splitPage.id === pageId ? updated : state.splitPage,
+        stackedPages: state.stackedPages.map((card) =>
+          card.id === pageId
+            ? {
+                ...card,
+                id: updated.id,
+                title: updated.title,
+                content: updated.content,
+                tags: updated.tags ?? card.tags,
+              }
+            : card,
+        ),
       }));
     }
   },
@@ -3201,6 +3513,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     await client.call('page.delete', { pageId });
     set((state) => ({
       ...(state.splitPageId === pageId ? { splitPageId: null, splitPage: null } : {}),
+      stackedPages: state.stackedPages.filter((card) => card.id !== pageId),
       historyBack: state.historyBack.filter(
         (entry) => !(entry.destination === 'page' && entry.pageId === pageId),
       ),
@@ -3653,9 +3966,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       return;
     }
-    if (commandId === 'open-docs') {
+    if (commandId === 'open-docs' || commandId === 'toggle-docs') {
       set({ paletteOpen: false });
       await get().toggleDocsVault();
+      return;
+    }
+    if (commandId === 'open-weekly') {
+      set({ paletteOpen: false });
+      await get().openPeriodicNote('weekly');
+      return;
+    }
+    if (commandId === 'open-monthly') {
+      set({ paletteOpen: false });
+      await get().openPeriodicNote('monthly');
       return;
     }
     if (commandId === 'global-replace') {
@@ -3951,7 +4274,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   openGymShortcut: async () => {
     set({ preferredExtensionId: 'gym' });
-    await get().navigate({ destination: 'extensions' });
+    await get().navigate({ destination: 'gym' });
   },
 
   clearPreferredExtensionId: () => set({ preferredExtensionId: null }),
@@ -3968,10 +4291,14 @@ export const useAppStore = create<AppState>((set, get) => ({
         const now = new Date();
         const timestamp = `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
         const activeModelLabel =
+          params.model ||
           aiCfg.effectiveModel ||
           aiCfg.model ||
-          params.model ||
-          (aiCfg.provider === 'anthropic' ? 'Anthropic' : 'OpenAI');
+          (aiCfg.provider === 'anthropic'
+            ? 'Anthropic'
+            : aiCfg.provider === 'local'
+              ? 'Local'
+              : 'OpenAI');
         const userMessageId = `ai-user-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
         const userMessage = {
           id: userMessageId,
@@ -4168,6 +4495,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             messages: threadHistory,
             activePageId,
             mode: targetMode,
+            ...(params.model ? { model: params.model } : {}),
             enableTools: true,
           });
         } catch (err) {
@@ -4203,10 +4531,20 @@ export const useAppStore = create<AppState>((set, get) => ({
           const finalText = res.text || streamSnapshot?.text || '';
           const finalThinking = res.thinking || streamSnapshot?.thinking || undefined;
           const finalWorkLog = res.workLog || `${resolvedModel}${tokenSuffix}`;
-          const finalProposals =
+          const streamStatusByChangeId = new Map<string, AgentProposedChange['status']>();
+          for (const sc of streamSnapshot?.proposedChanges ?? []) {
+            if (sc.status && sc.status !== 'pending') {
+              streamStatusByChangeId.set(sc.id, sc.status);
+            }
+          }
+          const rawProposals =
             res.proposedChanges.length > 0
               ? res.proposedChanges
               : streamSnapshot?.proposedChanges ?? [];
+          const finalProposals = rawProposals.map((c) => {
+            const decided = streamStatusByChangeId.get(c.id);
+            return decided ? { ...c, status: decided } : c;
+          });
           const finalQuestion = res.question ?? streamSnapshot?.question;
           const finalDrawings =
             res.drawings.length > 0 ? res.drawings : streamSnapshot?.drawings ?? [];
@@ -4261,14 +4599,73 @@ export const useAppStore = create<AppState>((set, get) => ({
               ...(finalQuestion ? { question: finalQuestion } : {}),
               ...(finalDrawings.length > 0 ? { drawings: finalDrawings } : {}),
             });
-            set((state) => ({
-              activeThreadId: persisted.thread.id,
-              agentThreads: state.agentThreads.some((th) => th.id === persisted.thread.id)
-                ? state.agentThreads.map((th) =>
-                    th.id === persisted.thread.id ? persisted.thread : th,
-                  )
-                : [persisted.thread, ...state.agentThreads],
-            }));
+            const statusUpdatesToSync: Array<{
+              messageId: string;
+              changeId: string;
+              status: 'applied' | 'rejected';
+            }> = [];
+            set((state) => {
+              // Preserve any Apply/Reject statuses clicked on ephemeral messages while recordTurn was in flight.
+              const decidedByChangeId = new Map<string, 'applied' | 'rejected'>();
+              const prevThread = state.agentThreads.find(
+                (th) => th.id === targetThreadId || th.id === persisted.thread.id,
+              );
+              for (const msg of prevThread?.messages ?? []) {
+                for (const ch of msg.proposedChanges ?? []) {
+                  if (ch.status === 'applied' || ch.status === 'rejected') {
+                    decidedByChangeId.set(ch.id, ch.status);
+                  }
+                }
+              }
+              const mergedThread: AgentThread =
+                decidedByChangeId.size === 0
+                  ? persisted.thread
+                  : {
+                      ...persisted.thread,
+                      messages: persisted.thread.messages.map((msg) => {
+                        if (!msg.proposedChanges || msg.proposedChanges.length === 0) return msg;
+                        let changed = false;
+                        const nextChanges = msg.proposedChanges.map((ch) => {
+                          const decided = decidedByChangeId.get(ch.id);
+                          if (decided && ch.status !== decided) {
+                            changed = true;
+                            statusUpdatesToSync.push({
+                              messageId: msg.id,
+                              changeId: ch.id,
+                              status: decided,
+                            });
+                            return { ...ch, status: decided };
+                          }
+                          return ch;
+                        });
+                        return changed ? { ...msg, proposedChanges: nextChanges } : msg;
+                      }),
+                    };
+              const hasTarget = state.agentThreads.some(
+                (th) => th.id === mergedThread.id || th.id === targetThreadId,
+              );
+              const replaced = hasTarget
+                ? state.agentThreads
+                    .map((th) =>
+                      th.id === mergedThread.id || th.id === targetThreadId ? mergedThread : th,
+                    )
+                    .filter(
+                      (th, idx, arr) => arr.findIndex((item) => item.id === th.id) === idx,
+                    )
+                : [mergedThread, ...state.agentThreads];
+              return {
+                activeThreadId: mergedThread.id,
+                agentThreads: replaced,
+              };
+            });
+            for (const upd of statusUpdatesToSync) {
+              void client
+                .call('agents.recordTurn', {
+                  threadId: persisted.thread.id,
+                  changeStatusUpdate: upd,
+                })
+                .catch(() => {});
+            }
           } catch {
             // Keep in-memory thread if vault isn't writable
           }
@@ -4446,6 +4843,15 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
       }
       set((state) => ({
+        activeAiStream:
+          state.activeAiStream && state.activeAiStream.messageId === messageId
+            ? {
+                ...state.activeAiStream,
+                proposedChanges: state.activeAiStream.proposedChanges.map((c) =>
+                  c.id === change.id ? { ...c, status: 'applied' } : c,
+                ),
+              }
+            : state.activeAiStream,
         agentThreads: state.agentThreads.map((th) =>
           th.id !== threadId
             ? th
@@ -4482,6 +4888,15 @@ export const useAppStore = create<AppState>((set, get) => ({
   rejectAiProposedChange: async (threadId, messageId, changeId) => {
     const { client } = get();
     set((state) => ({
+      activeAiStream:
+        state.activeAiStream && state.activeAiStream.messageId === messageId
+          ? {
+              ...state.activeAiStream,
+              proposedChanges: state.activeAiStream.proposedChanges.map((c) =>
+                c.id === changeId ? { ...c, status: 'rejected' } : c,
+              ),
+            }
+          : state.activeAiStream,
       agentThreads: state.agentThreads.map((th) =>
         th.id !== threadId
           ? th
@@ -4615,6 +5030,28 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   expandMacro: async (source, opts) => {
+    const extMatch = /^\{\{\s*ext:([^/\s}]+)(?:\/([^\s}]+))?(?:\s+([\s\S]*?))?\s*\}\}$/i.exec(
+      source.trim(),
+    );
+    if (extMatch && isTauriRuntime()) {
+      const extId = extMatch[1]!;
+      const macroName = extMatch[2] || 'default';
+      const args = extMatch[3]?.trim() ?? '';
+      try {
+        const vmRes = await extVmEvalMacro(extId, macroName, args, opts?.pagePath);
+        if (vmRes.ok || vmRes.state !== 'unknown') {
+          return {
+            ok: vmRes.ok,
+            expanded: vmRes.ok ? vmRes.text : source,
+            state: vmRes.state,
+            builtIn: false,
+            ...(vmRes.error ? { error: vmRes.error } : {}),
+          };
+        }
+      } catch {
+        // Fall through to RPC macros.expand when native VM evaluation fails.
+      }
+    }
     const { client } = get();
     if (!client) {
       return { ok: false, expanded: source, state: 'unknown', builtIn: false };
@@ -4821,6 +5258,27 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   runExtensionCommand: async (extensionId, commandId) => {
+    if (isTauriRuntime()) {
+      try {
+        const vmRes = await extVmRunCommand({ extensionId, commandId });
+        if (vmRes.ok || vmRes.toast || vmRes.output) {
+          if (vmRes.mutatedPaths.length > 0) {
+            await get().refreshCoreData();
+          }
+          const msg = vmRes.toast || vmRes.output || vmRes.error;
+          if (msg) {
+            get().pushToast({
+              id: `ext-${extensionId}-${commandId}-${Date.now()}`,
+              message: msg,
+              tone: vmRes.ok ? 'success' : 'warning',
+            });
+          }
+          return;
+        }
+      } catch {
+        // Fall through to RPC extensions.runCommand if native VM command is unavailable.
+      }
+    }
     const { client } = get();
     if (!client) return;
     const res = await client.call('extensions.runCommand', { extensionId, commandId });
@@ -5116,8 +5574,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   loadCanvas: async (canvasId = 'canvas-main') => {
     const { client } = get();
     if (!client) return;
+    const mySeq = ++canvasLoadSeq;
     const doc = await client.call('canvas.read', { canvasId });
-    set({ activeCanvas: doc });
+    if (mySeq === canvasLoadSeq) {
+      set({ activeCanvas: doc });
+    }
   },
 
   saveCanvas: async (canvas) => {
@@ -5127,6 +5588,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ activeCanvas: saved });
     return saved;
   },
+
+  setActiveBasePath: (path) => set({ activeBasePath: path }),
 
   loadConflicts: async () => {
     const { client } = get();
@@ -5353,7 +5816,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return;
     const res = await client.call('extensions.list', {});
-    set({ extensions: res.extensions });
+    set({ extensions: res.extensions, extensionOverlay: res.overlay ?? null });
   },
 
   setBorderlessSheet: (enabled) => {
@@ -6183,7 +6646,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((s) => ({
       splitDirection: s.splitDirection === 'vertical' ? 'horizontal' : 'vertical',
     })),
-  setRestrictedMode: (enabled) => set({ restrictedMode: enabled }),
+  setRestrictedMode: (enabled) => {
+    try {
+      if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
+        window.localStorage.setItem(RESTRICTED_MODE_STORAGE_KEY, enabled ? 'true' : 'false');
+      }
+    } catch {
+      // Ignore storage quota or private-mode restrictions.
+    }
+    set({ restrictedMode: enabled });
+  },
   setInspectorTab: (tab) => set({ inspectorTab: tab }),
   toggleFocusMode: () => set((s) => ({ focusMode: !s.focusMode })),
   setFocusMode: (on) => set({ focusMode: on }),
@@ -6361,6 +6833,112 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
   closeSplitPane: () => set({ splitPageId: null, splitPage: null }),
+
+  swapSplitPane: async () => {
+    const { activePage, splitPageId } = get();
+    if (!activePage?.id || !splitPageId || activePage.id === splitPageId) return;
+    const oldMainPage = activePage;
+    const oldMainId = activePage.id;
+    const oldSplitId = splitPageId;
+    set({ splitPageId: oldMainId, splitPage: oldMainPage });
+    await get().openPage(oldSplitId);
+  },
+
+  pushToSidebarStack: async (pageIdOrTitle) => {
+    const { client, tree, vaultPath: expectedVaultPath } = get();
+    const raw = pageIdOrTitle.trim();
+    if (!client || !raw) return;
+
+    const cleanedTarget = wikiLinkPagePart(raw) || raw;
+    const pages = tree?.folders.flatMap((folder) => folder.pages) ?? [];
+    const lowerRaw = raw.toLowerCase();
+    const lowerTarget = cleanedTarget.toLowerCase();
+    const normalizedTarget = cleanedTarget
+      .replace(/\.md$/i, '')
+      .replaceAll('\\', '/')
+      .toLowerCase();
+
+    const matched =
+      pages.find((p) => p.id === raw || p.id === cleanedTarget) ??
+      pages.find(
+        (p) => p.title.toLowerCase() === lowerTarget || p.title.toLowerCase() === lowerRaw,
+      ) ??
+      pages.find((p) => {
+        const normId = p.id.replace(/\.md$/i, '').replaceAll('\\', '/').toLowerCase();
+        return normId === normalizedTarget || normId.endsWith(`/${normalizedTarget}`);
+      }) ??
+      resolvePageByWikilink(pages, cleanedTarget);
+
+    const resolvedPageId = matched?.id ?? cleanedTarget;
+    const existing = get().stackedPages.find((card) => card.id === resolvedPageId);
+
+    set((state) => {
+      const placeholder: StackedSidebarPage = existing
+        ? { ...existing, collapsed: false, loading: true }
+        : {
+            id: resolvedPageId,
+            title: matched?.title ?? cleanedTarget,
+            content: '',
+            tags: [],
+            collapsed: false,
+            loading: true,
+          };
+      const rest = state.stackedPages.filter((card) => card.id !== resolvedPageId);
+      return {
+        inspectorOpen: true,
+        inspectorTab: 'stack' as InspectorTab,
+        stackedPages: [placeholder, ...rest].slice(0, 8),
+      };
+    });
+
+    try {
+      const page = await client.call('page.read', { pageId: resolvedPageId });
+      if (get().vaultPath !== expectedVaultPath) return;
+      const loadedCard: StackedSidebarPage = {
+        id: page.id,
+        title: page.title,
+        content: page.content,
+        tags: page.tags ?? [],
+        collapsed: false,
+        loading: false,
+      };
+      set((state) => ({
+        inspectorOpen: true,
+        inspectorTab: 'stack' as InspectorTab,
+        stackedPages: [
+          loadedCard,
+          ...state.stackedPages.filter(
+            (card) => card.id !== page.id && card.id !== resolvedPageId,
+          ),
+        ].slice(0, 8),
+      }));
+    } catch {
+      if (get().vaultPath !== expectedVaultPath) return;
+      set((state) => ({
+        stackedPages: existing
+          ? state.stackedPages.map((card) =>
+              card.id === resolvedPageId ? { ...existing, collapsed: false, loading: false } : card,
+            )
+          : state.stackedPages.filter(
+              (card) => !(card.id === resolvedPageId && card.loading),
+            ),
+      }));
+    }
+  },
+
+  toggleStackCard: (pageId) =>
+    set((state) => ({
+      stackedPages: state.stackedPages.map((card) =>
+        card.id === pageId ? { ...card, collapsed: !card.collapsed } : card,
+      ),
+    })),
+
+  removeFromSidebarStack: (pageId) =>
+    set((state) => ({
+      stackedPages: state.stackedPages.filter((card) => card.id !== pageId),
+    })),
+
+  clearSidebarStack: () => set({ stackedPages: [] }),
 
   parseNaturalDate: async (phrase, locale) => {
     const { client, language } = get();

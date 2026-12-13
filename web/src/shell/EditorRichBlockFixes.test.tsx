@@ -223,6 +223,89 @@ describe('BlockItem display text', () => {
     expect(screen.getByTestId('inline-calc')).toHaveTextContent('4');
     expect(document.body).toHaveTextContent('{= x}');
   });
+
+  it('strips duplicate [#A]/[#B]/[#C] priority tokens when priority badge is rendered, preserving edit mode and inline code', () => {
+    expect(stripRenderedTaskMetadata('[#A] Zamówić farbę do salonu', { priority: true })).toBe(
+      'Zamówić farbę do salonu',
+    );
+    expect(stripRenderedTaskMetadata('[#B] Porównać oferty wykonawców', { priority: true })).toBe(
+      'Porównać oferty wykonawców',
+    );
+    expect(stripRenderedTaskMetadata('[#C] Przykładowy `[#A]` kod', { priority: true })).toBe(
+      'Przykładowy `[#A]` kod',
+    );
+    expect(stripRenderedTaskMetadata('[#A] Bez odznaki', { priority: false })).toBe(
+      '[#A] Bez odznaki',
+    );
+
+    const logseqTask = taskBlock({
+      id: 'blk-prio-logseq',
+      text: '[#B] Porównać oferty wykonawców',
+      taskStatus: 'doing',
+      priority: 'b',
+      due: undefined,
+      reminder: undefined,
+    });
+    const { rerender } = render(<BlockItem block={logseqTask} editable />);
+    expect(screen.getByTestId('task-state-badge-blk-prio-logseq')).toHaveTextContent('DOING');
+    expect(screen.getByTestId('task-priority-blk-prio-logseq')).toHaveTextContent('B');
+    const textEl = document.querySelector('.block-text')!;
+    expect(textEl).toHaveTextContent('Porównać oferty wykonawców');
+    expect(textEl).not.toHaveTextContent('[#B]');
+
+    // Underlying Markdown remains untouched in edit mode
+    rerender(<BlockItem block={logseqTask} editable isFocused />);
+    expect(document.querySelector('textarea')).toHaveValue('[#B] Porównać oferty wykonawców');
+  });
+
+  it('renders [^1]: footnote definitions cleanly with ↩ back-scroll and keeps raw Markdown on edit', () => {
+    const scrollIntoView = vi.fn();
+    const refEl = document.createElement('sup');
+    refEl.setAttribute('data-footnote-ref', '1');
+    refEl.scrollIntoView = scrollIntoView;
+    document.body.appendChild(refEl);
+
+    const onFocusBlock = vi.fn();
+    const fnBlock: EditorBlock = {
+      id: 'blk-fn-1',
+      indent: 0,
+      text: '[^1]: Ceny **brutto** z hurtowni budowlanej w Łodzi (grudzień 2026).',
+      isTask: false,
+      done: false,
+      tags: [],
+      hasChildren: false,
+    };
+
+    try {
+      const { rerender } = render(
+        <BlockItem block={fnBlock} documentMode editable onFocusBlock={onFocusBlock} />,
+      );
+
+      const fnDef = screen.getByTestId('footnote-def-1');
+      expect(fnDef).toHaveClass('b-footnote-def');
+      expect(fnDef).toHaveTextContent('1.');
+      expect(fnDef).toHaveTextContent('Ceny brutto z hurtowni budowlanej w Łodzi (grudzień 2026).');
+      expect(fnDef).not.toHaveTextContent('[^1]:');
+      expect(fnDef.querySelector('strong')).toHaveTextContent('brutto');
+
+      // Clicking ↩ scrolls smoothly to citation without entering edit mode
+      const backBtn = screen.getByTestId('footnote-back-1');
+      expect(backBtn).toHaveTextContent('↩');
+      fireEvent.click(backBtn);
+      expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'center' });
+      expect(onFocusBlock).not.toHaveBeenCalled();
+
+      // Clicking the footnote text enters edit mode with exact raw Markdown intact
+      fireEvent.click(fnDef);
+      expect(onFocusBlock).toHaveBeenCalledWith('blk-fn-1');
+      rerender(
+        <BlockItem block={fnBlock} documentMode editable isFocused onFocusBlock={onFocusBlock} />,
+      );
+      expect(document.querySelector('textarea')).toHaveValue(fnBlock.text);
+    } finally {
+      refEl.remove();
+    }
+  });
 });
 
 describe('slash menu width', () => {

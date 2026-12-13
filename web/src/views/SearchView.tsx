@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Replace,
   Search,
+  SlidersHorizontal,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -39,20 +40,151 @@ function normalizeSearchMatch(input: string): string {
     .replace(/[\u0300-\u036f]/g, '');
 }
 
-function highlightText(snippet: string, terms: string[]): ReactNode {
-  const cleanTerms = terms.filter((t) => t.trim().length > 0);
-  if (cleanTerms.length === 0) return snippet;
-  const escaped = cleanTerms.map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  const regex = new RegExp(`(${escaped.join('|')})`, 'gi');
-  const segments = snippet.split(regex);
-  return segments.map((seg, i) =>
-    i % 2 === 1 ? (
-      <mark key={i} className="search-mark">
-        {seg}
-      </mark>
-    ) : (
-      seg
-    ),
+const OBSIDIAN_OPERATOR_RX =
+  /(^|\s)-?(?:tag|path|file|folder|status|has|line|block|section|task|task-todo|task-done|content|created|modified|due|prop|match-case|ignore-case):(?:"[^"]*"|\([^)]*\)|[^\s)]+)/gi;
+
+/**
+ * Extracts searchable plain text terms from a query after stripping Obsidian / Brulion
+ * operators (`tag:`, `path:`, `file:`, `-excluded`, `[prop:val]`, `/regex/`, boolean keywords).
+ */
+export function extractHighlightTerms(rawQuery: string): string[] {
+  const stripped = rawQuery
+    .replace(OBSIDIAN_OPERATOR_RX, ' ')
+    .replace(/\[[^\]]+\]/g, ' ')
+    .replace(/(^|\s)\/(?:\\.|[^/\s])+\/[gimsuy]*(?=\s|$)/g, ' ')
+    .replace(/(^|\s)-(?:"[^"]*"|\S+)/g, ' ');
+
+  const terms: string[] = [];
+  const tokenRx = /"([^"]+)"|(\S+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = tokenRx.exec(stripped)) !== null) {
+    const raw = (match[1] ?? match[2] ?? '').replace(/^[()]+|[()]+$/g, '').trim();
+    if (!raw || raw === '-' || raw === 'OR' || raw === 'AND' || raw === 'NOT') continue;
+    terms.push(raw);
+  }
+  return terms;
+}
+
+function foldCharForHighlight(ch: string): string {
+  return ch
+    .toLowerCase()
+    .replaceAll('ł', 'l')
+    .replaceAll('ß', 'ss')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+export function highlightText(snippet: string, terms: string[]): ReactNode {
+  const foldedTerms = terms
+    .map((term) => normalizeSearchMatch(term.trim()))
+    .filter((term) => term.length > 0);
+  if (foldedTerms.length === 0) return snippet;
+
+  // Build folded text while mapping every folded character back to its original UTF-16 span.
+  let folded = '';
+  const origStart: number[] = [];
+  const origEnd: number[] = [];
+  for (let i = 0; i < snippet.length; ) {
+    const cp = snippet.codePointAt(i)!;
+    const ch = String.fromCodePoint(cp);
+    const nextIdx = i + ch.length;
+    if (/\p{Mn}/u.test(ch)) {
+      if (origEnd.length > 0) {
+        origEnd[origEnd.length - 1] = nextIdx;
+      }
+      i = nextIdx;
+      continue;
+    }
+    const mapped = foldCharForHighlight(ch);
+    for (let k = 0; k < mapped.length; k += 1) {
+      folded += mapped[k]!;
+      origStart.push(i);
+      origEnd.push(nextIdx);
+    }
+    i = nextIdx;
+  }
+
+  const ranges: Array<[number, number]> = [];
+  for (const term of foldedTerms) {
+    let from = 0;
+    while (from <= folded.length - term.length) {
+      const idx = folded.indexOf(term, from);
+      if (idx === -1) break;
+      const start = origStart[idx]!;
+      const end = origEnd[idx + term.length - 1]!;
+      if (end > start) {
+        ranges.push([start, end]);
+      }
+      from = idx + Math.max(1, term.length);
+    }
+  }
+  if (ranges.length === 0) return snippet;
+
+  ranges.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  const merged: Array<[number, number]> = [];
+  for (const [s, e] of ranges) {
+    const prev = merged[merged.length - 1];
+    if (!prev || s > prev[1]) {
+      merged.push([s, e]);
+    } else if (e > prev[1]) {
+      prev[1] = e;
+    }
+  }
+
+  const nodes: ReactNode[] = [];
+  let cursor = 0;
+  merged.forEach(([s, e], idx) => {
+    if (s > cursor) {
+      nodes.push(snippet.slice(cursor, s));
+    }
+    nodes.push(
+      <mark key={`m-${idx}-${s}`} className="search-mark">
+        {snippet.slice(s, e)}
+      </mark>,
+    );
+    cursor = e;
+  });
+  if (cursor < snippet.length) {
+    nodes.push(snippet.slice(cursor));
+  }
+  return nodes;
+}
+
+export function splitSnippetBreadcrumb(snippet: string): { ancestors: string[]; body: string } {
+  if (!snippet.includes(' › ')) {
+    return { ancestors: [], body: snippet };
+  }
+  const parts = snippet
+    .split(' › ')
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+  if (parts.length <= 1) {
+    return { ancestors: [], body: snippet };
+  }
+  return {
+    ancestors: parts.slice(0, -1),
+    body: parts[parts.length - 1]!,
+  };
+}
+
+function renderSnippetBreadcrumb(ancestors: string[]): ReactNode {
+  if (ancestors.length === 0) return null;
+  return (
+    <div className="search-result__breadcrumb" data-testid="search-result-breadcrumb">
+      {ancestors.map((crumb, idx) => (
+        <span key={`${idx}-${crumb}`} className="search-result__crumb">
+          {idx > 0 ? (
+            <span className="search-result__crumb-sep" aria-hidden="true">
+              ›
+            </span>
+          ) : null}
+          <span>{crumb}</span>
+        </span>
+      ))}
+      <span className="search-result__crumb-sep" aria-hidden="true">
+        ›
+      </span>
+    </div>
   );
 }
 
@@ -127,7 +259,9 @@ export function SearchView() {
   const pushToast = useAppStore((s) => s.pushToast);
   const openPage = useAppStore((s) => s.openPage);
   const setGlobalReplaceOpen = useAppStore((s) => s.setGlobalReplaceOpen);
-  const { usesPill: compact } = useViewport();
+  const { usesPill: compact, width: viewportWidth } = useViewport();
+  const isMobileViewport = viewportWidth < 600;
+  const [mobileOptionsOpen, setMobileOptionsOpen] = useState(false);
 
   const [addFilterOpen, setAddFilterOpen] = useState(false);
   const [addFilterKind, setAddFilterKind] = useState<BuilderFilterKind | null>(null);
@@ -404,7 +538,9 @@ export function SearchView() {
     setLoadingExtraPages((prev) => ({ ...prev, [res.pageId]: true }));
     try {
       const page = await client.call('page.read', { pageId: res.pageId });
-      const terms = normalizeSearchMatch(query.trim()).split(/\s+/).filter(Boolean);
+      const terms = extractHighlightTerms(query)
+        .map((term) => normalizeSearchMatch(term))
+        .filter(Boolean);
       const matchingBlocks = page.blocks.filter((block) => {
         if (!block.text.trim()) return false;
         const hay = normalizeSearchMatch(
@@ -413,10 +549,11 @@ export function SearchView() {
         return terms.every((term) => hay.includes(term));
       });
       // Exclude the first snippet already rendered above (if it matches one of the blocks)
+      const primaryBody = splitSnippetBreadcrumb(res.snippet).body;
       let skippedPrimary = false;
       const extras: ExtraMatchLine[] = [];
       for (const block of matchingBlocks) {
-        if (!skippedPrimary && block.text === res.snippet) {
+        if (!skippedPrimary && (block.text === res.snippet || block.text === primaryBody)) {
           skippedPrimary = true;
           continue;
         }
@@ -427,7 +564,10 @@ export function SearchView() {
         extras.length > 0
           ? extras
           : page.blocks
-              .filter((b) => b.text.trim().length > 0 && b.text !== res.snippet)
+              .filter(
+                (b) =>
+                  b.text.trim().length > 0 && b.text !== res.snippet && b.text !== primaryBody,
+              )
               .slice(0, Math.max(1, res.extraMatches))
               .map((b) => ({ id: b.id, text: b.text }));
       setExtraLinesByPage((prev) => ({ ...prev, [res.pageId]: finalLines }));
@@ -443,10 +583,13 @@ export function SearchView() {
   const matchesCount = showNativeHybrid
     ? hybridHits.length
     : results.reduce((sum, res) => sum + 1 + Math.max(0, res.extraMatches), 0);
-  const queryTerms = query
-    .trim()
-    .split(/\s+/)
-    .filter((term) => term.length > 0);
+  const queryTerms = useMemo(() => extractHighlightTerms(query), [query]);
+  const activeOptionsCount =
+    (caseSensitive ? 1 : 0) +
+    (regexMode ? 1 : 0) +
+    (showExplain ? 1 : 0) +
+    (sortOrder !== 'relevance' ? 1 : 0);
+  const showSecondaryChrome = !isMobileViewport || mobileOptionsOpen;
 
   return (
     <div className="view-container" data-testid="search-view">
@@ -743,8 +886,34 @@ export function SearchView() {
             {t('searchBuilderClear')}
           </button>
         ) : null}
+
+        {isMobileViewport ? (
+          <button
+            type="button"
+            className={`rbv-quiet-pill sq-mobile-options-toggle${
+              mobileOptionsOpen || activeOptionsCount > 0 ? ' sq-mobile-options-toggle--active' : ''
+            }`}
+            data-testid="search-mobile-options-toggle"
+            aria-expanded={mobileOptionsOpen}
+            aria-controls="search-secondary-controls"
+            onClick={() => setMobileOptionsOpen((prev) => !prev)}
+          >
+            <SlidersHorizontal size={11} aria-hidden="true" />
+            <span>
+              {t('tasksFiltersToggle')}
+              {activeOptionsCount > 0 ? ` (${activeOptionsCount})` : ''}
+            </span>
+            {mobileOptionsOpen ? (
+              <ChevronUp size={12} aria-hidden="true" />
+            ) : (
+              <ChevronDown size={12} aria-hidden="true" />
+            )}
+          </button>
+        ) : null}
       </div>
 
+      {showSecondaryChrome ? (
+        <div id="search-secondary-controls" className="search-secondary-controls">
       {/* Saved Searches strip */}
       <div
         className="sq-saved"
@@ -913,6 +1082,8 @@ export function SearchView() {
           ))}
         </div>
       </div>
+        </div>
+      ) : null}
 
       {showExplain && searchExplain ? (
         <div className="base-card__notice" data-testid="search-explain-banner">
@@ -1022,35 +1193,39 @@ export function SearchView() {
           <EmptyState message={t('searchNoResults', { query })} />
         ) : (
           <div className="sheet-list" data-testid="search-hybrid-results">
-            {hybridHits.map((hit) => (
-              <button
-                key={hit.pageId}
-                type="button"
-                className="search-result"
-                data-testid={`semantic-hit-${hit.pageId}`}
-                onClick={() => void openPage(hit.pageId)}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <Sparkles size={15} style={{ color: 'var(--brulion-accent)' }} />
-                  <span style={{ fontWeight: 600 }}>{hit.title}</span>
-                  <span className="voice-meta search-result__meta">{hit.path}</span>
-                </div>
-                <div className="voice-reading" style={{ fontSize: 15, color: 'var(--brulion-fg-muted)' }}>
-                  {highlightText(hit.snippet, queryTerms)}
-                </div>
-                <div className="search-semantic-scores">
-                  <Badge kind="accent">
-                    {t('searchSemanticScoreLabel', { score: toPercent(hit.score) })}
-                  </Badge>
-                  <span className="voice-meta search-result__meta">
-                    {t('searchSemanticBreakdown', {
-                      semantic: toPercent(hit.semanticScore),
-                      lexical: toPercent(hit.lexicalScore),
-                    })}
-                  </span>
-                </div>
-              </button>
-            ))}
+            {hybridHits.map((hit) => {
+              const { ancestors, body } = splitSnippetBreadcrumb(hit.snippet);
+              return (
+                <button
+                  key={hit.pageId}
+                  type="button"
+                  className="search-result"
+                  data-testid={`semantic-hit-${hit.pageId}`}
+                  onClick={() => void openPage(hit.pageId)}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <Sparkles size={15} style={{ color: 'var(--brulion-accent)' }} />
+                    <span style={{ fontWeight: 600 }}>{hit.title}</span>
+                    <span className="voice-meta search-result__meta">{hit.path}</span>
+                  </div>
+                  {renderSnippetBreadcrumb(ancestors)}
+                  <div className="voice-reading" style={{ fontSize: 15, color: 'var(--brulion-fg-muted)' }}>
+                    {highlightText(body, queryTerms)}
+                  </div>
+                  <div className="search-semantic-scores">
+                    <Badge kind="accent">
+                      {t('searchSemanticScoreLabel', { score: toPercent(hit.score) })}
+                    </Badge>
+                    <span className="voice-meta search-result__meta">
+                      {t('searchSemanticBreakdown', {
+                        semantic: toPercent(hit.semanticScore),
+                        lexical: toPercent(hit.lexicalScore),
+                      })}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         )
       ) : results.length === 0 ? (
@@ -1061,6 +1236,7 @@ export function SearchView() {
             const isExpanded = Boolean(expandedPages[res.pageId]);
             const isLoadingExtra = Boolean(loadingExtraPages[res.pageId]);
             const extraLines = extraLinesByPage[res.pageId] ?? [];
+            const { ancestors, body } = splitSnippetBreadcrumb(res.snippet);
             return (
               <div
                 key={res.id}
@@ -1085,11 +1261,12 @@ export function SearchView() {
                     <span style={{ fontWeight: 600 }}>{res.pageTitle}</span>
                     <span className="voice-meta search-result__meta">{res.folderName}</span>
                   </div>
+                  {renderSnippetBreadcrumb(ancestors)}
                   <div
                     className="voice-reading"
                     style={{ fontSize: 15, color: 'var(--brulion-fg-muted)' }}
                   >
-                    {highlightText(res.snippet, res.matchedTerms)}
+                    {highlightText(body, res.matchedTerms)}
                   </div>
                   {res.tags.length > 0 ? (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>

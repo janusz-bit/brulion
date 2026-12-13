@@ -435,8 +435,8 @@ export function AppShell() {
           : event.key.length === 1
             ? event.key.toUpperCase()
             : event.key;
-      const isDefaultOverridden = (commandId: string): boolean =>
-        customHotkeys.some((b) => b.commandId === commandId);
+      const isDefaultOverridden = (...commandIds: string[]): boolean =>
+        customHotkeys.some((b) => commandIds.includes(b.commandId));
 
       // Honor user custom hotkeys first (never hijack single-key typing in inputs unless Ctrl/Meta/Alt held)
       if (
@@ -460,7 +460,7 @@ export function AppShell() {
         }
       }
 
-      if (mod && event.shiftKey && lower === 'f') {
+      if (mod && event.shiftKey && lower === 'f' && !isDefaultOverridden('go-search')) {
         event.preventDefault();
         void navigate({ destination: 'search' });
         return;
@@ -469,39 +469,76 @@ export function AppShell() {
         mod &&
         event.shiftKey &&
         lower === 'l' &&
+        !isDefaultOverridden('go-agents') &&
         isDestinationEnabled('agents', liveState.extensions, liveState.platform)
       ) {
         event.preventDefault();
         void navigate({ destination: 'agents' });
         return;
       }
-      if (mod && event.shiftKey && lower === 'h') {
+      if (
+        mod &&
+        event.shiftKey &&
+        lower === 'h' &&
+        !isDefaultOverridden('global-replace', 'search.globalReplace')
+      ) {
         event.preventDefault();
         setGlobalReplaceOpen(!globalReplaceOpen);
         return;
       }
-      if (mod && event.shiftKey && lower === 'b' && !isDefaultOverridden('toggle-docs')) {
+      if (
+        mod &&
+        event.shiftKey &&
+        lower === 'b' &&
+        !isDefaultOverridden('open-docs', 'toggle-docs', 'vault.toggleDocs')
+      ) {
         event.preventDefault();
         void toggleDocsVault();
         return;
       }
-      if (mod && !event.shiftKey && !event.altKey && lower === 'k') {
+      if (
+        mod &&
+        !event.shiftKey &&
+        !event.altKey &&
+        lower === 'k' &&
+        !isDefaultOverridden('open-palette', 'shell.palette')
+      ) {
         event.preventDefault();
         setPaletteOpen(!paletteOpen);
         return;
       }
-      if (mod && !event.shiftKey && !event.altKey && lower === 'o') {
+      if (
+        mod &&
+        !event.shiftKey &&
+        !event.altKey &&
+        lower === 'o' &&
+        !isDefaultOverridden('open-switcher', 'shell.switcher')
+      ) {
         event.preventDefault();
         setSwitcherOpen(!switcherOpen);
         return;
       }
-      if (mod && event.key === '\\') {
+      if (
+        mod &&
+        event.key === '\\' &&
+        !isDefaultOverridden('toggle-inspector', 'shell.toggleInspector')
+      ) {
         event.preventDefault();
         if (viewport.mode === 'tablet' && !viewport.usesPill) {
           setTabletInspectorOpen((open) => !open);
         } else {
           toggleInspector();
         }
+        return;
+      }
+      if (mod && event.altKey && !event.shiftKey && lower === 'w' && !isDefaultOverridden('open-weekly')) {
+        event.preventDefault();
+        void liveState.openPeriodicNote('weekly');
+        return;
+      }
+      if (mod && event.altKey && !event.shiftKey && lower === 'm' && !isDefaultOverridden('open-monthly')) {
+        event.preventDefault();
+        void liveState.openPeriodicNote('monthly');
         return;
       }
       if (mod && event.altKey && lower === 'c') {
@@ -515,12 +552,18 @@ export function AppShell() {
         else startDictation(activeDestination === 'agents' ? 'chat' : 'editor');
         return;
       }
-      if (event.key === 'F8') {
+      if (event.key === 'F8' && !isDefaultOverridden('toggle-focus', 'shell.focusMode')) {
         event.preventDefault();
         toggleFocusMode();
         return;
       }
-      if (mod && !event.shiftKey && !event.altKey && lower === 'n' && !isDefaultOverridden('new-page')) {
+      if (
+        mod &&
+        !event.shiftKey &&
+        !event.altKey &&
+        lower === 'n' &&
+        !isDefaultOverridden('new-page', 'page.new')
+      ) {
         event.preventDefault();
         // The new page's title takes the focus, selected, so typing names the page right away.
         void createPage().then((created) => {
@@ -549,7 +592,13 @@ export function AppShell() {
         void runCommand('new-tab');
         return;
       }
-      if (mod && !event.shiftKey && !event.altKey && lower === 'j' && !isDefaultOverridden('go-journal')) {
+      if (
+        mod &&
+        !event.shiftKey &&
+        !event.altKey &&
+        lower === 'j' &&
+        !isDefaultOverridden('go-journal', 'nav.journal')
+      ) {
         event.preventDefault();
         void navigate({ destination: 'journal' });
         return;
@@ -592,7 +641,12 @@ export function AppShell() {
           return;
         }
       }
-      if (mod && !event.altKey && (event.key === '/' || event.code === 'Slash')) {
+      if (
+        mod &&
+        !event.altKey &&
+        (event.key === '/' || event.code === 'Slash') &&
+        !isDefaultOverridden('show-shortcuts', 'shell.shortcuts')
+      ) {
         event.preventDefault();
         setShortcutsOpen(!shortcutsOpen);
         return;
@@ -602,7 +656,8 @@ export function AppShell() {
         !event.ctrlKey &&
         !event.metaKey &&
         !event.altKey &&
-        event.key === '?'
+        event.key === '?' &&
+        !isDefaultOverridden('show-shortcuts', 'shell.shortcuts')
       ) {
         event.preventDefault();
         setShortcutsOpen(!shortcutsOpen);

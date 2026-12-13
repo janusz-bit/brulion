@@ -973,7 +973,7 @@ The server is its own authorization server (one issuer: the public URL):
 
 ## AI agents for other devices
 
-The app runs an AI agent of the user's own — Claude Code, Codex, Gemini CLI, OpenCode, any program
+The app runs an AI agent of the user's own — Antigravity (`agy acp`), Claude Code, Codex, Gemini CLI, OpenCode, any program
 that speaks the [Agent Client Protocol](https://agentclientprotocol.com) — as a partner of the AI
 chat (docs/UI.md "AI agents (ACP)"), but only on a computer: a phone starts no programs. `brulion-cli
 acp serve` lets the phone use one anyway: it starts the agent on a computer that has a copy of the
@@ -983,8 +983,7 @@ program uses works — and works there: its files, its commands and Brulion's MC
 computer's. The app keeps the conversation as with an agent of its own (its answer as it is
 written, its plan and steps, the diffs of files, its questions, its model and mode).
 
-* **Agents**: `--agent claude` (the presets claude, codex, gemini, opencode run their `npx`
-  commands, as the app's), `--agent "claude=/run/current-system/sw/bin/claude-agent-acp"` (an id,
+* **Agents**: `--agent claude` or `--agent antigravity` (the presets `antigravity` (`agy acp`), `claude`, `codex`, `gemini`, `opencode` run their default ACP commands, as the app's), `--agent "claude=/run/current-system/sw/bin/claude-agent-acp"` (an id,
   optionally `:Name`, `=` the command), several separated by `;`, or `--agents agents.json`
   (`[{id, name, command}]`). A device asks for an agent by its id: the commands are this
   computer's, never the device's.

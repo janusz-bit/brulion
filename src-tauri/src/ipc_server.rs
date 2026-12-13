@@ -2234,6 +2234,151 @@ fn state_base<R: Runtime>(app: &AppHandle<R>, shared: &IpcShared) -> serde_json:
     })
 }
 
+fn backend_is_locked<R: Runtime>(app: &AppHandle<R>) -> bool {
+    let Some(state) = app.try_state::<Mutex<AppBackend>>() else {
+        return false;
+    };
+    let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+    backend
+        .dispatch("lock.status", serde_json::json!({}))
+        .ok()
+        .and_then(|v| v.get("locked").and_then(serde_json::Value::as_bool))
+        .unwrap_or(false)
+}
+
+fn method_allowed_when_locked(method: &str) -> bool {
+    matches!(method, "hello" | "state" | "quit")
+}
+
+fn build_agents_send_params(
+    params: &serde_json::Value,
+    allow_thread_id: bool,
+) -> serde_json::Value {
+    let mut out = serde_json::Map::new();
+    if allow_thread_id
+        && let Some(tid) = params
+            .get("path")
+            .or_else(|| params.get("threadId"))
+            .or_else(|| params.get("id"))
+            .or_else(|| params.get("chat"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        out.insert(
+            "threadId".to_owned(),
+            serde_json::Value::String(tid.to_owned()),
+        );
+    }
+    if let Some(msg) = params
+        .get("text")
+        .or_else(|| params.get("message"))
+        .or_else(|| params.get("prompt"))
+        .and_then(serde_json::Value::as_str)
+    {
+        out.insert(
+            "message".to_owned(),
+            serde_json::Value::String(msg.to_owned()),
+        );
+    }
+    if let Some(project) = params
+        .get("project")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        out.insert(
+            "project".to_owned(),
+            serde_json::Value::String(project.to_owned()),
+        );
+    }
+    if let Some(model) = params
+        .get("model")
+        .or_else(|| params.get("partner"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        out.insert(
+            "model".to_owned(),
+            serde_json::Value::String(model.to_owned()),
+        );
+    }
+    if let Some(mode) = params
+        .get("mode")
+        .and_then(serde_json::Value::as_str)
+        .filter(|m| matches!(*m, "notes" | "code"))
+    {
+        out.insert(
+            "mode".to_owned(),
+            serde_json::Value::String(mode.to_owned()),
+        );
+    }
+    if let Some(val) = params.get("approvalDecision")
+        && !val.is_null()
+    {
+        out.insert("approvalDecision".to_owned(), val.clone());
+    }
+    serde_json::Value::Object(out)
+}
+
+fn dispatch_chat_read<R: Runtime>(
+    app: &AppHandle<R>,
+    params: &serde_json::Value,
+) -> Result<serde_json::Value, (String, String)> {
+    let listed = dispatch_backend_rpc(app, "agents.list", serde_json::json!({}))?;
+    let threads = listed
+        .get("threads")
+        .and_then(serde_json::Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let requested_id = params
+        .get("path")
+        .or_else(|| params.get("threadId"))
+        .or_else(|| params.get("id"))
+        .or_else(|| params.get("chat"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(tid) = requested_id {
+        let found = threads.into_iter().find(|t| {
+            t.get("id")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|id| id == tid)
+        });
+        match found {
+            Some(thread) => {
+                let messages = thread
+                    .get("messages")
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::Value::Array(Vec::new()));
+                Ok(serde_json::json!({
+                    "thread": thread,
+                    "messages": messages,
+                }))
+            }
+            None => Err((
+                control_error::NOT_FOUND.to_owned(),
+                format!("Chat thread '{tid}' not found"),
+            )),
+        }
+    } else if let Some(first) = threads.first().cloned() {
+        let messages = first
+            .get("messages")
+            .cloned()
+            .unwrap_or_else(|| serde_json::Value::Array(Vec::new()));
+        Ok(serde_json::json!({
+            "thread": first,
+            "messages": messages,
+        }))
+    } else {
+        Ok(serde_json::json!({
+            "thread": serde_json::Value::Null,
+            "messages": [],
+        }))
+    }
+}
+
 /// Answers a control request, or names the request for the window that answers it.
 #[cfg(any(
     all(unix, not(any(target_os = "android", target_os = "ios"))),
@@ -2251,6 +2396,12 @@ fn dispatch_control_method<R: Runtime>(
         "ipc.call",
         serde_json::json!({ "method": method, "client": client }),
     );
+    if !method_allowed_when_locked(method) && backend_is_locked(app) {
+        return Dispatched::Ready(Err(MethodFailure::new(
+            "locked",
+            "Brulion is locked; unlock the app before invoking IPC commands",
+        )));
+    }
     if method == "state" {
         return Dispatched::Window(UiCall {
             method: UI_STATE_METHOD,
@@ -2316,6 +2467,12 @@ fn dispatch_sync_method<R: Runtime>(
     client: &str,
     params: &serde_json::Value,
 ) -> Result<serde_json::Value, (String, String)> {
+    if !method_allowed_when_locked(method) && backend_is_locked(app) {
+        return Err((
+            "locked".to_owned(),
+            "Brulion is locked; unlock the app before invoking IPC commands".to_owned(),
+        ));
+    }
     match method {
         "hello" => Ok(serde_json::json!({
             "app": "Brulion",
@@ -2832,11 +2989,15 @@ fn dispatch_sync_method<R: Runtime>(
             Ok(serde_json::json!({ "ok": true, "revertedId": rec.id, "method": rec.method }))
         }
 
-        // Chat / Agent methods backed by `brulion-app-shell` + `AutomationRuntime`
-        "chats" => dispatch_backend_rpc(app, "agent.threads", serde_json::json!({})),
-        "chatRead" => dispatch_backend_rpc(app, "agent.messages", params.clone()),
-        "chatStart" => dispatch_backend_rpc(app, "agent.createThread", params.clone()),
-        "chatSend" => dispatch_backend_rpc(app, "agent.sendMessage", params.clone()),
+        // Chat / Agent methods backed by `brulion-app-shell` (`agents.list` / `agents.send`).
+        "chats" => dispatch_backend_rpc(app, "agents.list", serde_json::json!({})),
+        "chatRead" => dispatch_chat_read(app, params),
+        "chatStart" => {
+            dispatch_backend_rpc(app, "agents.send", build_agents_send_params(params, false))
+        }
+        "chatSend" => {
+            dispatch_backend_rpc(app, "agents.send", build_agents_send_params(params, true))
+        }
         "chatOption" | "chatResume" | "chatWait" | "chatStop" | "chatPartners" | "chatLive"
         | "chatRequestSecret" | "chatNotify" | "chatAnswer" | "chatHook" => {
             let _ = app.emit(
@@ -2909,7 +3070,10 @@ mod tests {
 
     #[test]
     fn unix_control_socket_server_answers_hello_from_real_cli_client() {
+        use std::os::unix::fs::PermissionsExt;
+
         let tmp = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(tmp.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         let sock_path = tmp.path().join("brulion-test-control");
         let sock_str = sock_path.to_string_lossy().into_owned();
 
@@ -3268,9 +3432,11 @@ mod tests {
 
     impl Stage {
         fn new(script: Box<WindowScript>) -> Stage {
+            use std::os::unix::fs::PermissionsExt;
             use tauri::Listener;
 
             let dir = tempfile::tempdir().unwrap();
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
             let socket = dir
                 .path()
                 .join("brulion-test-control")
@@ -3766,5 +3932,157 @@ mod tests {
         std::fs::write(&blocked, b"x").unwrap();
         let failure = write_screenshot(&blocked.join("b.png"), b"x").unwrap_err();
         assert_eq!(failure.code, control_error::FAILED);
+    }
+
+    #[test]
+    fn chats_ipc_methods_dispatch_real_agents_rpcs() {
+        let mut stage = Stage::new(Box::new(|_| None));
+
+        // Start a new chat thread via `chatStart` -> `agents.send`.
+        let started = stage.call(
+            "chatStart",
+            serde_json::json!({ "text": "Summarize my notes", "project": "Notebook" }),
+        );
+        assert!(started.ok, "chatStart failed: {}", started.message);
+        let thread_id = started.result["thread"]["id"]
+            .as_str()
+            .expect("created thread id")
+            .to_owned();
+        assert!(!thread_id.is_empty());
+
+        // List chats via `chats` -> `agents.list`.
+        let listed = stage.call("chats", serde_json::json!({}));
+        assert!(listed.ok, "chats failed: {}", listed.message);
+        let threads = listed.result["threads"].as_array().expect("threads array");
+        assert!(threads.iter().any(|t| t["id"] == thread_id));
+
+        // Send a follow-up message via `chatSend` -> `agents.send`.
+        let sent = stage.call(
+            "chatSend",
+            serde_json::json!({ "path": thread_id, "text": "Follow up question" }),
+        );
+        assert!(sent.ok, "chatSend failed: {}", sent.message);
+
+        // Read the thread via `chatRead` -> `agents.list` filtered by path/threadId.
+        let read = stage.call("chatRead", serde_json::json!({ "path": thread_id }));
+        assert!(read.ok, "chatRead failed: {}", read.message);
+        assert_eq!(read.result["thread"]["id"], thread_id);
+        assert!(
+            !read.result["messages"]
+                .as_array()
+                .expect("messages")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn app_lock_rejects_ipc_note_search_vault_and_mutation_commands() {
+        let mut stage = Stage::new(Box::new(|_| None));
+        {
+            let state = stage.handle.state::<Mutex<AppBackend>>();
+            let mut backend = state.lock().unwrap();
+            backend
+                .dispatch(
+                    "lock.configure",
+                    serde_json::json!({ "newPassphrase": "test-pin-1234" }),
+                )
+                .expect("configure lock pin");
+            backend
+                .dispatch("lock.lock", serde_json::json!({}))
+                .expect("lock app");
+        }
+
+        // `hello` stays allowed while locked.
+        let hello = stage.call("hello", serde_json::json!({}));
+        assert!(hello.ok, "hello should remain allowed when locked");
+
+        // Vault, note, chat, settings, eval, and UI mutation commands MUST fail with code `"locked"`.
+        for (method, params) in [
+            ("chats", serde_json::json!({})),
+            ("chatStart", serde_json::json!({ "text": "secret" })),
+            ("open", serde_json::json!({ "ref": "SecretNote" })),
+            ("capture", serde_json::json!({ "text": "quick note" })),
+            ("navigate", serde_json::json!({ "route": "journal" })),
+            ("settings", serde_json::json!({})),
+            ("eval", serde_json::json!({ "code": "return 1" })),
+            ("screenshot", serde_json::json!({})),
+        ] {
+            let reply = stage.call(method, params);
+            assert!(
+                !reply.ok,
+                "IPC method `{method}` must be rejected while app is locked"
+            );
+            assert_eq!(
+                reply.code, "locked",
+                "IPC method `{method}` should fail with code 'locked', got: {}",
+                reply.code
+            );
+        }
+    }
+
+    #[test]
+    fn ipc_open_passes_through_base_and_canvas_files_to_frontend() {
+        use tauri::Listener;
+
+        let mut stage = Stage::new(Box::new(|_| None));
+        let vault_dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            vault_dir.path().join("Projekty.base"),
+            "views:\n  - type: table\n    name: Projekty\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(vault_dir.path().join("canvases")).unwrap();
+        std::fs::write(
+            vault_dir.path().join("canvases").join("Mapa.canvas"),
+            r#"{"nodes":[],"edges":[]}"#,
+        )
+        .unwrap();
+
+        {
+            let state = stage.handle.state::<Mutex<AppBackend>>();
+            let mut backend = state.lock().unwrap();
+            backend
+                .dispatch(
+                    "vault.open",
+                    serde_json::json!({ "path": vault_dir.path().to_string_lossy() }),
+                )
+                .expect("open temp vault");
+        }
+
+        let actions: Arc<Mutex<Vec<serde_json::Value>>> = Arc::new(Mutex::new(Vec::new()));
+        let captured = Arc::clone(&actions);
+        stage._app.listen_any(IPC_ACTION_EVENT, move |event| {
+            let payload: serde_json::Value = serde_json::from_str(event.payload()).unwrap();
+            captured.lock().unwrap().push(payload);
+        });
+
+        // Open `.base` directly by filename.
+        let open_base = stage.call("open", serde_json::json!({ "ref": "Projekty.base" }));
+        assert!(
+            open_base.ok,
+            "open Projekty.base failed: {}",
+            open_base.message
+        );
+        assert_eq!(open_base.result["path"], "Projekty.base");
+        assert_eq!(open_base.result["route"]["path"], "Projekty.base");
+
+        // Open `.canvas` located inside `canvases/` by basename.
+        let open_canvas = stage.call("open", serde_json::json!({ "ref": "Mapa.canvas" }));
+        assert!(
+            open_canvas.ok,
+            "open Mapa.canvas failed: {}",
+            open_canvas.message
+        );
+        assert_eq!(open_canvas.result["path"], "canvases/Mapa.canvas");
+        assert_eq!(open_canvas.result["route"]["path"], "canvases/Mapa.canvas");
+
+        let emitted = actions.lock().unwrap();
+        assert_eq!(emitted.len(), 2);
+        assert_eq!(emitted[0]["action"], "open");
+        assert_eq!(emitted[0]["path"], "Projekty.base");
+        assert_eq!(emitted[0]["target"]["pageId"], "Projekty.base");
+        assert_eq!(emitted[1]["action"], "open");
+        assert_eq!(emitted[1]["path"], "canvases/Mapa.canvas");
+        assert_eq!(emitted[1]["target"]["pageId"], "canvases/Mapa.canvas");
     }
 }

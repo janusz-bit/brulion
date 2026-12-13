@@ -53,7 +53,7 @@ import {
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { M10aInlineConfirm } from '@/views/m10a/shared/M10aPrimitives';
 
-export type OpenInTarget = 'vscode' | 'cursor' | 'zed' | 'intellij' | 'system';
+export type OpenInTarget = 'antigravity' | 'vscode' | 'cursor' | 'zed' | 'intellij' | 'system';
 export type SnoozePreset = '1h' | '3h' | 'evening' | 'tomorrow' | 'monday';
 
 export function matchesGlobPattern(filePath: string, rawPattern: string): boolean {
@@ -84,6 +84,7 @@ export function matchesGlobPattern(filePath: string, rawPattern: string): boolea
 }
 
 const IDE_OPTIONS: Array<{ id: OpenInTarget; label: string }> = [
+  { id: 'antigravity', label: 'Antigravity (agy)' },
   { id: 'vscode', label: 'VS Code' },
   { id: 'cursor', label: 'Cursor' },
   { id: 'zed', label: 'Zed' },
@@ -771,9 +772,11 @@ export function CodeSearchPanel({
               <span className="m10a-count">{fileMatches.length}</span>
             </div>
             {fileMatches.map((m, mIdx) => {
-              const before = m.text.slice(0, m.column);
-              const hit = m.text.slice(m.column, m.column + Math.max(1, m.length));
-              const after = m.text.slice(m.column + Math.max(1, m.length));
+              const start = Math.max(0, m.column - 1);
+              const len = Math.max(1, m.length);
+              const before = m.text.slice(0, start);
+              const hit = m.text.slice(start, start + len);
+              const after = m.text.slice(start + len);
               return (
                 <button
                   key={`${m.line}-${m.column}-${mIdx}`}
@@ -946,6 +949,7 @@ export function CodeCloneDialog({
   const [wtNewBranch, setWtNewBranch] = useState(false);
   const [wtPath, setWtPath] = useState('');
   const [wtBusy, setWtBusy] = useState(false);
+  const [wtErr, setWtErr] = useState('');
   const [confirmRemovePath, setConfirmRemovePath] = useState<string | null>(null);
 
   const loadWorktrees = async () => {
@@ -981,6 +985,7 @@ export function CodeCloneDialog({
   const handleCreateWorktree = async () => {
     if (!projectId || !wtPath.trim() || !wtBranch.trim()) return;
     setWtBusy(true);
+    setWtErr('');
     try {
       const res = await codeGitWorktrees({
         projectId,
@@ -992,6 +997,8 @@ export function CodeCloneDialog({
       setWorktrees(res.worktrees);
       setWtPath('');
       onWorktreesChanged();
+    } catch (err) {
+      setWtErr(err instanceof Error ? err.message : String(err));
     } finally {
       setWtBusy(false);
     }
@@ -999,11 +1006,14 @@ export function CodeCloneDialog({
 
   const handleRemoveWorktree = async (path: string) => {
     setWtBusy(true);
+    setWtErr('');
     try {
       const res = await codeGitWorktrees({ projectId, action: 'remove', path, force: true });
       setWorktrees(res.worktrees);
       setConfirmRemovePath(null);
       onWorktreesChanged();
+    } catch (err) {
+      setWtErr(err instanceof Error ? err.message : String(err));
     } finally {
       setWtBusy(false);
     }
@@ -1205,6 +1215,11 @@ export function CodeCloneDialog({
               >
                 {t('codeModeWorktreeCreateBtn')}
               </Button>
+              {wtErr ? (
+                <div className="m10a-banner m10a-banner--danger" role="alert" data-testid="code-worktree-error">
+                  {wtErr}
+                </div>
+              ) : null}
             </div>
           </div>
         )}

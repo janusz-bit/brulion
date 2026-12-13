@@ -29,6 +29,7 @@ import type {
 import { useAppStore } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import { BlockItem } from './BlockItem';
+import { detectInlineRichBlock } from './InlineRichBlock';
 import type { ParsedFootnoteItem } from './OfmBlocks';
 import { BlockMenu, type BlockMenuAction } from './BlockMenu';
 import { DateChipMenu, type DateChipKind, type DateChipMenuValue } from './DateChipMenu';
@@ -210,6 +211,7 @@ export interface BlockOutlinerProps {
   onRequestVimPrompt?: (kind: 'ex' | 'search') => void;
   // Milestone 6B additive props
   richBlocks?: PageRichBlocksResult | null;
+  onRichBlocksReload?: () => void | Promise<void>;
   /** Evaluated inline calculations shown in place of `` `= expr` `` in display mode. */
   inlineCalcs?: RichInlineCalc[];
   onOpenPage?: (pageId: string) => void;
@@ -245,6 +247,7 @@ export function BlockOutliner({
   onVimCursorChange,
   onRequestVimPrompt,
   richBlocks,
+  onRichBlocksReload,
   inlineCalcs,
   onOpenPage,
   onOpenImage,
@@ -2688,6 +2691,19 @@ export function BlockOutliner({
     [vimModeEnabled, onVimCursorChange, visibleEntries],
   );
 
+  const richOccurrenceByBlockId = useMemo(() => {
+    const map = new Map<string, number>();
+    const counts: Record<string, number> = {};
+    for (const blk of blocks) {
+      const probe = detectInlineRichBlock(blk.text, null);
+      if (!probe) continue;
+      const idx = counts[probe.kind] ?? 0;
+      map.set(blk.id, idx);
+      counts[probe.kind] = idx + 1;
+    }
+    return map;
+  }, [blocks]);
+
   return (
     <div
       className={[
@@ -2867,6 +2883,8 @@ export function BlockOutliner({
               onRowPointerEnter={handleRowPointerEnter}
               onCaretPositionChange={handleCaretPositionChange}
               richBlocks={richBlocks}
+              richOccurrenceIndex={richOccurrenceByBlockId.get(block.id) ?? 0}
+              onRichBlocksReload={onRichBlocksReload}
               inlineCalcs={inlineCalcs}
               onOpenPage={onOpenPage ?? ((id) => void openPage(id))}
               onOpenImage={onOpenImage}

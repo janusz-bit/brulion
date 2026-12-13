@@ -87,6 +87,9 @@ export function Rail({ tablet = false }: RailProps) {
   const pointerFocusRef = useRef(false);
 
   const visibleRailGroups = getVisibleRailGroups({ extensions, uiLayout, platform });
+  const hasNativeGymInRail = visibleRailGroups.some((group) =>
+    group.some((entry) => entry.id === 'gym'),
+  );
   const pluginDestinations = getPluginDestinations({
     overlay: extensionOverlay,
     extensions,
@@ -361,6 +364,7 @@ export function Rail({ tablet = false }: RailProps) {
           <ExtensionSlot
             slot="sidebar"
             inRail
+            excludeExtensions={hasNativeGymInRail ? ['silownia'] : undefined}
             collapsed={!effectiveHovered && !tablet}
             describedById={RAIL_FOCUS_TIP_ID}
             activeTipId={activeTip?.id ?? null}

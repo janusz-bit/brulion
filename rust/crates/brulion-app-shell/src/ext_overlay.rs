@@ -262,6 +262,7 @@ impl ExtensionRuntimeState {
 
                 for theme_info in &summary.themes {
                     for (k, v) in theme_layer_css_variables(&theme_info.layer, dark) {
+                        out.theme_var_owners.insert(k.clone(), ext_id.clone());
                         out.theme_vars.insert(k, v);
                     }
                 }
@@ -305,7 +306,36 @@ impl ExtensionRuntimeState {
                 }
             }
             for (k, v) in &host_ov.theme_vars {
-                out.theme_vars.insert(k.clone(), v.clone());
+                let allowed = if let Some(owner) = host_ov.theme_var_owners.get(k) {
+                    is_extension_enabled_for_vault(enabled_map, vault_root, owner, index)
+                } else {
+                    let mut owners: Vec<&str> = host_ov
+                        .contributions
+                        .iter()
+                        .map(|c| c.extension.as_str())
+                        .chain(host_ov.input_rules.iter().map(|r| r.extension.as_str()))
+                        .chain(host_ov.tag_styles.iter().map(|s| s.extension.as_str()))
+                        .chain(
+                            host_ov
+                                .view_replacements
+                                .iter()
+                                .map(|r| r.extension.as_str()),
+                        )
+                        .chain(host_ov.destinations.iter().map(|d| d.extension.as_str()))
+                        .collect();
+                    owners.sort_unstable();
+                    owners.dedup();
+                    !owners.is_empty()
+                        && owners.iter().all(|ext| {
+                            is_extension_enabled_for_vault(enabled_map, vault_root, ext, index)
+                        })
+                };
+                if allowed {
+                    if let Some(owner) = host_ov.theme_var_owners.get(k) {
+                        out.theme_var_owners.insert(k.clone(), owner.clone());
+                    }
+                    out.theme_vars.insert(k.clone(), v.clone());
+                }
             }
             for r in &host_ov.input_rules {
                 if is_extension_enabled_for_vault(enabled_map, vault_root, &r.extension, index) {
@@ -475,23 +505,65 @@ impl ExtensionRuntimeState {
             ));
         }
         let host_index = build_index(&mut host_vault);
+        let requested_action = params
+            .action
+            .as_deref()
+            .map(str::trim)
+            .filter(|a| !a.is_empty());
+        let has_write_permission = permissions.iter().any(|p| p == "write");
+        let allow_writes = requested_action.is_some() && has_write_permission;
+
         let rc_vault = Rc::new(RefCell::new(host_vault));
         let rc_index = Rc::new(RefCell::new(host_index));
         let options = HostOptions {
             now: Some(Rc::new(move || now_local)),
             language: lang_code.to_string(),
             ui_language: lang_code.to_string(),
-            dry_run: true,
+            dry_run: !allow_writes,
             update_index: true,
             ..HostOptions::default()
         };
-        let host = Rc::new(RefCell::new(NotebookHost::new(rc_vault, rc_index, options)));
+        let host = Rc::new(RefCell::new(NotebookHost::new(
+            Rc::clone(&rc_vault),
+            Rc::clone(&rc_index),
+            options,
+        )));
         let logs: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        let written_paths: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
         {
             let logs_ref = logs.clone();
-            host.borrow_mut().on_log = Some(Box::new(move |_, msg| {
+            let written_ref = written_paths.clone();
+            let app_lang = lang_code.to_string();
+            let mut host_mut = host.borrow_mut();
+            host_mut.on_log = Some(Box::new(move |_, msg| {
                 logs_ref.borrow_mut().push(msg.to_string());
             }));
+            host_mut.on_written = Some(Box::new(move |_, path| {
+                written_ref.borrow_mut().push(path.to_string());
+            }));
+            // Provide a non-failing read-only app bridge when `dry_run == false` so plugins
+            // invoking `brulion.app.state()` / `commands()` during an action do not error out.
+            if allow_writes {
+                host_mut.on_app = Some(Box::new(move |_, operation, _args| match operation {
+                    "state" => {
+                        let mut state = VariantMap::new();
+                        state.insert("view".into(), Variant::String(String::new()));
+                        state.insert("route".into(), Variant::Map(VariantMap::new()));
+                        state.insert("platform".into(), Variant::String("app".to_string()));
+                        state.insert("touch".into(), Variant::Bool(false));
+                        state.insert("narrow".into(), Variant::Bool(false));
+                        state.insert("dark".into(), Variant::Bool(false));
+                        state.insert("width".into(), Variant::Int(0));
+                        state.insert("height".into(), Variant::Int(0));
+                        state.insert("sidePanel".into(), Variant::Bool(false));
+                        state.insert("language".into(), Variant::String(app_lang.clone()));
+                        state.insert("version".into(), Variant::String(String::new()));
+                        Ok(Variant::Map(state))
+                    }
+                    "commands" | "settings" => Ok(Variant::List(Vec::new())),
+                    _ => Ok(Variant::Null),
+                }));
+            }
         }
 
         let engine = WasmEngine::new();
@@ -542,12 +614,7 @@ impl ExtensionRuntimeState {
         let mut action_message = String::new();
         let mut action_error: Option<String> = None;
 
-        if let Some(action_id) = params
-            .action
-            .as_deref()
-            .map(str::trim)
-            .filter(|a| !a.is_empty())
-        {
+        if let Some(action_id) = requested_action {
             let act_res = engine.act(&resolved_id, &chosen_view, action_id, &payload_map);
             if !act_res.ok() {
                 action_error = Some(if act_res.error.is_empty() {
@@ -565,16 +632,24 @@ impl ExtensionRuntimeState {
 
         let render_res = engine.render(&resolved_id, &chosen_view, &payload_map);
 
-        // Apply any vault mutations produced by the plugin atomically onto the active Vault.
-        let writes = host.borrow().dry_writes().to_vec();
+        // Sync vault mutations produced by an authorized action into the active Vault & Index.
+        // Pure read-only renders (`!allow_writes`) NEVER mutate the vault.
         let mut mutated = false;
-        for w in &writes {
-            if vault.write_text(&w.path, &w.after, ChangeSource::User) {
-                mutated = true;
+        if allow_writes {
+            let mut seen = std::collections::HashSet::new();
+            for path in written_paths.borrow().iter() {
+                if !seen.insert(path.clone()) {
+                    continue;
+                }
+                if let Some(after) = rc_vault.borrow_mut().read_text(path)
+                    && vault.write_text(path, &after, ChangeSource::User)
+                {
+                    mutated = true;
+                }
             }
-        }
-        if mutated {
-            sync_vault_events(vault, index);
+            if mutated {
+                sync_vault_events(vault, index);
+            }
         }
 
         let captured_logs = logs.borrow().clone();
@@ -1223,4 +1298,103 @@ pub fn view_lines_to_json(lines: &[Line]) -> JsonValue {
         "type": "stack",
         "children": children,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use brulion_host::testing::FixedClock;
+    use brulion_vault::MemFs;
+    use jiff::civil;
+
+    #[test]
+    fn render_wasm_view_allows_writes_on_action_and_blocks_writes_on_read_only_render() {
+        let fs = Arc::new(MemFs::new());
+        fs.mkdir_p("/vault/journals");
+        fs.write_file(
+            "/vault/Nawyki.md",
+            "- nawyk:: Spacer\n  harmonogram:: codziennie\n".as_bytes(),
+            None,
+        );
+        fs.write_file("/vault/journals/2026-12-13.md", b"- Start dnia\n", None);
+
+        let clock: Arc<dyn Clock> = Arc::new(FixedClock::new(
+            civil::date(2026, 12, 13).at(10, 0, 0, 0),
+            1_797_156_000_000,
+        ));
+        let tz = TimeZone::UTC;
+        let mut vault = Vault::new(
+            "/vault",
+            "/vault/.brulion/state",
+            Arc::clone(&fs) as Arc<dyn VaultFs>,
+            Arc::new(OverlayVaultClock {
+                clock: Arc::clone(&clock),
+                time_zone: tz.clone(),
+            }),
+        );
+        vault.open().expect("open vault");
+        let mut index = build_index(&mut vault);
+
+        let mut runtime = ExtensionRuntimeState::new();
+        let enabled = HashMap::new();
+
+        // 1. Read-only render (`action: None`) MUST NOT mutate the vault.
+        let (read_res, read_mutated) = runtime
+            .render_wasm_view(
+                Arc::clone(&fs) as Arc<dyn VaultFs>,
+                Arc::clone(&clock),
+                tz.clone(),
+                "/vault",
+                &mut vault,
+                &mut index,
+                &enabled,
+                &ExtensionSandboxRenderViewParams {
+                    extension_id: "nawyki".to_string(),
+                    view_id: Some("month".to_string()),
+                    action: None,
+                    payload: None,
+                },
+                UiLanguage::Pl,
+            )
+            .expect("nawyki render");
+        assert!(read_res.ok, "render failed: {:?}", read_res.error);
+        assert!(!read_mutated, "read-only render must not mutate vault");
+
+        // 2. Action `set` on `nawyki` (which has `write` permission) runs with `dry_run: false`,
+        // persists the habit check into the journal, and immediately refreshes rendered output.
+        let (act_res, act_mutated) = runtime
+            .render_wasm_view(
+                Arc::clone(&fs) as Arc<dyn VaultFs>,
+                Arc::clone(&clock),
+                tz,
+                "/vault",
+                &mut vault,
+                &mut index,
+                &enabled,
+                &ExtensionSandboxRenderViewParams {
+                    extension_id: "nawyki".to_string(),
+                    view_id: Some("month".to_string()),
+                    action: Some("set".to_string()),
+                    payload: Some(json!({
+                        "name": "Spacer",
+                        "date": "2026-12-13",
+                        "state": "done"
+                    })),
+                },
+                UiLanguage::Pl,
+            )
+            .expect("nawyki action");
+        assert!(act_res.ok, "action render failed: {:?}", act_res.error);
+        assert!(
+            act_mutated,
+            "action with write permission must persist to vault"
+        );
+        let journal = vault
+            .read_text("journals/2026-12-13.md")
+            .expect("journal readable");
+        assert!(
+            journal.contains("Spacer"),
+            "expected habit check written to journal, got: {journal}"
+        );
+    }
 }

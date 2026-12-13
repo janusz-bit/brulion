@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Badge, Button, Chip, SegmentedControl } from '@/components';
+import { normalizePolishCountdown } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
 import {
   dismissMissedReminder,
@@ -528,7 +529,7 @@ export function SettingsRemindersSection({
       return {
         title: upcomingReminder.title,
         chipText: upcomingReminder.time,
-        countdown: upcomingReminder.countdown,
+        countdown: normalizePolishCountdown(upcomingReminder.countdown),
         pageId: upcomingReminder.pageId ?? nextUpcoming?.path ?? '',
       };
     }

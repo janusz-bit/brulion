@@ -45,18 +45,17 @@ export function SettingsSecurityPrivacy({
   return (
     <>
       <SettingsCard title={t('privacyCardTitle')}>
-        <SettingsSwitchRow
-          title={t('privacyBiometric')}
-          description={hasPin ? t('privacyBiometricDesc') : t('privacyBiometricNeedsPin')}
-          checked={biometricUnlock}
-          disabled={!hasPin}
-          testId="settings-security-biometric"
-          highlighted={highlighted}
-          onChange={(next) => void updateSettings({ biometricUnlock: next })}
-        />
-
         {isAndroid ? (
           <>
+            <SettingsSwitchRow
+              title={t('privacyBiometric')}
+              description={hasPin ? t('privacyBiometricDesc') : t('privacyBiometricNeedsPin')}
+              checked={biometricUnlock}
+              disabled={!hasPin}
+              testId="settings-security-biometric"
+              highlighted={highlighted}
+              onChange={(next) => void updateSettings({ biometricUnlock: next })}
+            />
             <div className="sheet-divider" />
             <div className="sheet-row sp-row settings-row--stack-mobile">
               <div>
@@ -78,10 +77,9 @@ export function SettingsSecurityPrivacy({
                 />
               </div>
             </div>
+            <div className="sheet-divider" />
           </>
         ) : null}
-
-        <div className="sheet-divider" />
 
         <div className="sheet-row sp-row settings-row--stack-mobile">
           <div>

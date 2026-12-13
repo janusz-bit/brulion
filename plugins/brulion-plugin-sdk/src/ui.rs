@@ -301,3 +301,16 @@ fn merge_type(kind: &str, spec: Value) -> Value {
     m.insert("type".into(), json!(kind));
     Value::Object(m)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grid_emits_expected_node_shape() {
+        let g = grid(2, vec![text("A"), text("B")]);
+        assert_eq!(g["type"], "grid");
+        assert_eq!(g["columns"], 2);
+        assert_eq!(g["children"].as_array().map(Vec::len), Some(2));
+    }
+}

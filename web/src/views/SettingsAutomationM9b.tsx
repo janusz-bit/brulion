@@ -39,6 +39,7 @@ import {
   hookServerRestart,
   hookServerRotateToken,
   hookServerStatus,
+  isWasmRuntime,
   subscribeAutomationRuleFired,
   subscribeHookServerStatus,
   type AutomationUriPreviewDto,
@@ -348,6 +349,7 @@ function VaultRulesCard({
   const { t } = useI18n();
   const extensions = useAppStore((s) => s.extensions);
   const pushToast = useAppStore((s) => s.pushToast);
+  const canUseRules = nativeTauri || isWasmRuntime();
 
   const [rules, setRules] = useState<VaultAutomationRuleDto[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -377,7 +379,7 @@ function VaultRulesCard({
   }, [extensions]);
 
   const loadRules = useCallback(async () => {
-    if (!nativeTauri) {
+    if (!canUseRules) {
       setRules([]);
       setLoadError(null);
       onMetaLoaded?.({ active: false, lastCheckedAt: '' });
@@ -395,15 +397,15 @@ function VaultRulesCard({
       setLoadError(err instanceof Error ? err.message : t('vaultRuleLoadFailed'));
       setRules([]);
     }
-  }, [nativeTauri, onMetaLoaded, t]);
+  }, [canUseRules, onMetaLoaded, t]);
 
   useEffect(() => {
     void loadRules();
-    if (!nativeTauri) return;
+    if (!canUseRules) return;
     return subscribeAutomationRuleFired(() => {
       void loadRules();
     });
-  }, [loadRules, nativeTauri]);
+  }, [loadRules, canUseRules]);
 
   useEffect(() => {
     if (formOpen) {
@@ -481,7 +483,7 @@ function VaultRulesCard({
   const canSave = draft.name.trim().length > 0 && !cooldownInvalid && !targetEmpty;
 
   const handleSave = async () => {
-    if (!canSave || !nativeTauri) return;
+    if (!canSave || !canUseRules) return;
     setSaveStatus('saving');
     try {
       const input: VaultAutomationRuleInput = {
@@ -514,7 +516,7 @@ function VaultRulesCard({
   };
 
   const handleToggleRule = async (rule: VaultAutomationRuleDto) => {
-    if (!nativeTauri) return;
+    if (!canUseRules) return;
     try {
       await automationRulesSave({
         id: rule.id,
@@ -540,7 +542,7 @@ function VaultRulesCard({
   };
 
   const handleDeleteRule = async (id: string) => {
-    if (!nativeTauri) return;
+    if (!canUseRules) return;
     try {
       await automationRulesDelete(id);
       setConfirmDeleteId(null);
@@ -555,7 +557,7 @@ function VaultRulesCard({
   };
 
   const handleTestFire = async (id: string) => {
-    if (!nativeTauri) return;
+    if (!canUseRules) return;
     setTestingId(id);
     try {
       const res = await automationRulesTestFire(id);
@@ -607,7 +609,7 @@ function VaultRulesCard({
       testId="vault-rules-card"
       dataCard="vault-rules"
       headerRight={
-        nativeTauri ? (
+        canUseRules ? (
           <Button
             variant="secondary"
             size="sm"
@@ -620,7 +622,7 @@ function VaultRulesCard({
         ) : undefined
       }
     >
-      {!nativeTauri ? (
+      {!canUseRules ? (
         <p className="sp-hint">{t('commonUnavailableInBuild')}</p>
       ) : loadError ? (
         <div className="sp-inline-error">

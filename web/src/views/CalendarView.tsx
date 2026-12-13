@@ -119,6 +119,7 @@ export function CalendarView() {
   const syncCaldavNow = useAppStore((s) => s.syncCaldavNow);
   const openPage = useAppStore((s) => s.openPage);
   const openJournalDay = useAppStore((s) => s.openJournalDay);
+  const openPeriodicNote = useAppStore((s) => s.openPeriodicNote);
   const toggleTask = useAppStore((s) => s.toggleTask);
   const pushToast = useAppStore((s) => s.pushToast);
 
@@ -519,17 +520,47 @@ export function CalendarView() {
           >
             {mode === 'week' ? (
               <>
-                <span className="voice-meta calendar-header__week-prefix">
-                  {t('calendarWeekTitle', { n: weekNumber })} ·{' '}
-                </span>
+                <button
+                  type="button"
+                  className="calendar-header__period-btn voice-meta calendar-header__week-prefix"
+                  data-testid="calendar-week-note-btn"
+                  title={t('lifecyclePeriodicThisWeek')}
+                  onClick={() => void openPeriodicNote('weekly', selectedDate)}
+                >
+                  {t('calendarWeekTitle', { n: weekNumber })}
+                </button>
+                <span className="voice-meta calendar-header__week-prefix"> · </span>
                 <span>{weekRangeLabel}</span>
               </>
             ) : mode === 'day' ? (
               formatDayHeading(selectedDate, language, isMobileShell)
             ) : mode === 'agenda' ? (
-              `${t('calendarAgenda')} · ${monthHeading}`
+              <>
+                <span>{t('calendarAgenda')} · </span>
+                <button
+                  type="button"
+                  className="calendar-header__period-btn"
+                  data-testid="calendar-month-note-btn"
+                  title={t('lifecyclePeriodicThisMonth')}
+                  onClick={() =>
+                    void openPeriodicNote('monthly', `${cursor.year}-${pad2(cursor.month + 1)}-01`)
+                  }
+                >
+                  {monthHeading}
+                </button>
+              </>
             ) : (
-              monthHeading
+              <button
+                type="button"
+                className="calendar-header__period-btn"
+                data-testid="calendar-month-note-btn"
+                title={t('lifecyclePeriodicThisMonth')}
+                onClick={() =>
+                  void openPeriodicNote('monthly', `${cursor.year}-${pad2(cursor.month + 1)}-01`)
+                }
+              >
+                {monthHeading}
+              </button>
             )}
           </h1>
           <Button
@@ -556,10 +587,7 @@ export function CalendarView() {
           >
             {t('calendarToday')}
           </Button>
-        </div>
-
-        <div className="calendar-header__tools">
-          {caldavConfigured ? (
+          {isMobileShell && caldavConfigured ? (
             <button
               type="button"
               className={`calendar-sync ${caldavLastSyncError ? 'calendar-sync--error' : ''}`.trim()}
@@ -583,15 +611,52 @@ export function CalendarView() {
               ) : (
                 <RefreshCw size={14} aria-hidden="true" />
               )}
-              {!isMobileShell ? (
-                <span className="voice-meta calendar-sync__text">
-                  {caldavSyncing
-                    ? ''
-                    : caldavLastSyncError
-                      ? t('calendarSyncFailed')
-                      : caldavConfig.lastSyncedAt || t('calendarNeverSynced')}
-                </span>
-              ) : null}
+            </button>
+          ) : null}
+          {isMobileShell ? (
+            <Button
+              variant="icon"
+              aria-label={t('calendarAdd')}
+              data-testid="calendar-add-btn"
+              className="calendar-header__add-btn"
+              icon={<Plus size={17} />}
+              onClick={handleOpenAddFromHeader}
+            />
+          ) : null}
+        </div>
+
+        <div className="calendar-header__tools">
+          {!isMobileShell && caldavConfigured ? (
+            <button
+              type="button"
+              className={`calendar-sync ${caldavLastSyncError ? 'calendar-sync--error' : ''}`.trim()}
+              data-testid="calendar-sync-indicator"
+              aria-label={t('calendarSyncNow')}
+              aria-busy={caldavSyncing}
+              title={
+                caldavLastSyncError ||
+                (caldavConfig.lastSyncedAt
+                  ? `${t('calendarSyncNow')} (${caldavConfig.lastSyncedAt})`
+                  : t('calendarNeverSynced'))
+              }
+              onClick={() => void handleTriggerCaldavSync()}
+            >
+              {caldavSyncing ? (
+                <Spinner size={14} />
+              ) : caldavLastSyncError ? (
+                <AlertCircle size={14} aria-hidden="true" />
+              ) : !caldavConfig.lastSyncedAt ? (
+                <CloudOff size={14} aria-hidden="true" />
+              ) : (
+                <RefreshCw size={14} aria-hidden="true" />
+              )}
+              <span className="voice-meta calendar-sync__text">
+                {caldavSyncing
+                  ? ''
+                  : caldavLastSyncError
+                    ? t('calendarSyncFailed')
+                    : caldavConfig.lastSyncedAt || t('calendarNeverSynced')}
+              </span>
             </button>
           ) : null}
 
@@ -610,25 +675,18 @@ export function CalendarView() {
             />
           </div>
 
-          {isMobileShell ? (
-            <Button
-              variant="icon"
-              aria-label={t('calendarAdd')}
-              data-testid="calendar-add-btn"
-              icon={<Plus size={17} />}
-              onClick={handleOpenAddFromHeader}
-            />
-          ) : (
+          {!isMobileShell ? (
             <Button
               variant="secondary"
               size="sm"
               data-testid="calendar-add-btn"
+              className="calendar-header__add-btn"
               icon={<Plus size={15} />}
               onClick={handleOpenAddFromHeader}
             >
               {t('calendarAdd')}
             </Button>
-          )}
+          ) : null}
         </div>
       </div>
 
@@ -648,7 +706,18 @@ export function CalendarView() {
             ))}
             {weeks.map((week) => (
               <div key={`${week.isoYear}-W${week.weekNumber}`} style={{ display: 'contents' }}>
-                <div className="calendar-weeknum voice-meta">{week.weekNumber}</div>
+                <button
+                  type="button"
+                  className="calendar-weeknum voice-meta"
+                  data-testid={`calendar-weeknum-${week.weekNumber}`}
+                  title={t('lifecyclePeriodicThisWeek')}
+                  aria-label={`${t('calendarWeekTitle', { n: week.weekNumber })} — ${t('lifecyclePeriodicThisWeek')}`}
+                  onClick={() =>
+                    void openPeriodicNote('weekly', week.days[3]?.date ?? week.days[0]?.date)
+                  }
+                >
+                  {week.weekNumber}
+                </button>
                 {week.days.map((cell) => {
                   const dayItems = items.filter((it) => it.date === cell.date);
                   const dayExternal = externalEvents.filter((ev) => ev.date === cell.date);
@@ -670,10 +739,11 @@ export function CalendarView() {
                           : entry.hasReminder
                             ? 'calendar-pill--alarm'
                             : '';
+                      const previewTitle = markdownToPreviewText(entry.title);
                       return {
                         id: entry.id,
-                        title: entry.title,
-                        tooltip: entry.time ? `${entry.title} · ${entry.time}` : entry.title,
+                        title: previewTitle,
+                        tooltip: entry.time ? `${previewTitle} · ${entry.time}` : previewTitle,
                         className: `calendar-pill ${pillModifier}`.trim(),
                         reminderBadge: isTaskWithReminder ? entry.reminderTime ?? entry.time : undefined,
                         testId: isTaskWithReminder ? 'calendar-merged-pill' : undefined,
@@ -748,7 +818,7 @@ export function CalendarView() {
                                 {pill.reminderBadge}
                               </span>
                             ) : null}
-                            {keepDatesWhole(markdownToPreviewText(pill.title))}
+                            {keepDatesWhole(pill.title)}
                           </span>
                         </span>
                       ))}

@@ -95,6 +95,7 @@ export function CredentialStorageBadge({
     <div className="settings-sync-keychain">
       <Badge
         kind={badgeKind}
+        className="settings-sync-keychain__badge"
         role="status"
         data-testid={testId}
         data-storage={storageState}

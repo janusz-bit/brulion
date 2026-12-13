@@ -26,16 +26,20 @@ use brulion_backup::{EntryPath, check_entry_path};
 use brulion_dataview::English;
 use brulion_dates::{Date, iso_date};
 use brulion_index::VaultIndex;
-use brulion_index::vaultindex::FileMove;
+use brulion_index::textutil::{EXCERPT_LENGTH, excerpt_start, line_excerpt};
+use brulion_index::vaultindex::{FileMove, SearchHit};
 use brulion_io::zip::{ZipReadOptions, read_zip};
 use brulion_markdown::{
-    PropertyEditStatus, PropertySource, PropertyType, TaskStatus, Value as MdValue,
-    fixed_property_type, parse_property_type, property_type_name, read_page_properties,
-    remove_page_property, set_page_property,
+    BlockKind, NoteMode as MdNoteMode, ParsedNote, PropertyEditStatus, PropertySource,
+    PropertyType, TaskStatus, Value as MdValue, fixed_property_type, is_encrypted_note_path,
+    journal_date_from_path, mask_encrypted_fragments, parse_property_type, property_type_name,
+    read_page_properties, remove_page_property, resolve_note_mode, set_page_property,
+    strip_inline_markup,
 };
-use brulion_notebook::{create_page, delete_path};
-use brulion_text::fold_key;
+use brulion_notebook::{create_page, delete_path, dialect_config};
+use brulion_text::{compare_names, fold_key, fold_key_with_map};
 use brulion_util::paths;
+use brulion_util::unicode::{nfc, to_lower};
 use brulion_vault::{ChangeSource, Vault, VaultFs};
 use brulion_views::{
     EditField, RowEdit, ViewOptions, apply_row_edit, base_view_named, parse_base, run_base,
@@ -935,14 +939,57 @@ pub fn merge_pages_in_vault(
         .read_text(&target)
         .ok_or_else(|| RpcError::not_found(format!("Target page not found: {target}")))?;
 
-    // Merge non-conflicting properties & append tags from source into target
+    // Merge non-conflicting properties & union tags/aliases from source into target
     let src_props = read_page_properties(&src_content);
-    let dst_props = read_page_properties(&dst_content);
     for sp in src_props.items {
+        let dst_props = read_page_properties(&dst_content);
         let existing = dst_props
             .find(PropertySource::Yaml, &sp.key)
             .or_else(|| dst_props.find(PropertySource::Logseq, &sp.key));
-        if existing.is_none() {
+        if let Some(dst_prop) = existing {
+            if matches!(sp.kind, PropertyType::Tags | PropertyType::Aliases) {
+                let extract_list = |val: &MdValue, fallback_text: &str| -> Vec<String> {
+                    match val {
+                        MdValue::StringList(items) => items
+                            .iter()
+                            .map(|s| s.trim().to_owned())
+                            .filter(|s| !s.is_empty())
+                            .collect(),
+                        _ => fallback_text
+                            .split(',')
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned)
+                            .collect(),
+                    }
+                };
+                let mut merged = extract_list(&dst_prop.value, &dst_prop.text);
+                let mut seen: HashSet<String> = merged
+                    .iter()
+                    .map(|item| to_lower(&nfc(item.trim().trim_start_matches('#'))))
+                    .collect();
+                let mut added_any = false;
+                for item in extract_list(&sp.value, &sp.text) {
+                    let key = to_lower(&nfc(item.trim().trim_start_matches('#')));
+                    if !key.is_empty() && seen.insert(key) {
+                        merged.push(item);
+                        added_any = true;
+                    }
+                }
+                if added_any {
+                    let res = set_page_property(
+                        &dst_content,
+                        dst_prop.source,
+                        &dst_prop.key,
+                        &MdValue::StringList(merged),
+                        sp.kind,
+                    );
+                    if res.status == PropertyEditStatus::Changed {
+                        dst_content = res.content;
+                    }
+                }
+            }
+        } else {
             let res = set_page_property(
                 &dst_content,
                 dst_props.add_target(),
@@ -1273,9 +1320,13 @@ pub fn link_unlinked_mention(
         .filter(|s| !s.is_empty());
 
     let mut lines: Vec<String> = content.split('\n').map(str::to_owned).collect();
+    let skip_lines = compute_protected_markdown_lines(&lines);
     let mut linked = false;
 
-    for line in &mut lines {
+    for (idx, line) in lines.iter_mut().enumerate() {
+        if skip_lines[idx] {
+            continue;
+        }
         if let Some(hint) = snippet_hint
             && !line.contains(hint)
             && !fold_key(line).contains(&fold_key(hint))
@@ -1289,9 +1340,12 @@ pub fn link_unlinked_mention(
         }
     }
 
-    // Fallback: scan all lines if snippet hint shifted
+    // Fallback: scan all non-protected lines if snippet hint shifted
     if !linked {
-        for line in &mut lines {
+        for (idx, line) in lines.iter_mut().enumerate() {
+            if skip_lines[idx] {
+                continue;
+            }
             if let Some(replaced) = replace_first_plain_mention(line, &names, &target_title) {
                 *line = replaced;
                 linked = true;
@@ -1314,47 +1368,240 @@ pub fn link_unlinked_mention(
     })
 }
 
+fn parse_fence_marker(line: &str) -> Option<(u8, usize, &str)> {
+    let trimmed = line.trim_end_matches('\r').trim_start();
+    let first = *trimmed.as_bytes().first()?;
+    if first != b'`' && first != b'~' {
+        return None;
+    }
+    let len = trimmed.bytes().take_while(|&b| b == first).count();
+    if len < 3 {
+        return None;
+    }
+    Some((first, len, &trimmed[len..]))
+}
+
+/// Marks lines inside YAML frontmatter (`--- ... ---`) or fenced code blocks (```` ``` ```` / `~~~`).
+fn compute_protected_markdown_lines(lines: &[String]) -> Vec<bool> {
+    let mut skip = vec![false; lines.len()];
+    let mut idx = 0usize;
+
+    // Leading YAML frontmatter (`---` on line 0 until closing `---` or `...`).
+    if let Some(first) = lines.first()
+        && first.trim_end_matches('\r').trim() == "---"
+        && let Some(close_rel) = lines[1..].iter().position(|l| {
+            let t = l.trim_end_matches('\r').trim();
+            t == "---" || t == "..."
+        })
+    {
+        let close_idx = 1 + close_rel;
+        for slot in &mut skip[..=close_idx] {
+            *slot = true;
+        }
+        idx = close_idx + 1;
+    }
+
+    let mut active_fence: Option<(u8, usize)> = None;
+    while idx < lines.len() {
+        let line = &lines[idx];
+        if let Some((fence_ch, fence_len)) = active_fence {
+            skip[idx] = true;
+            if let Some((ch, len, rest)) = parse_fence_marker(line)
+                && ch == fence_ch
+                && len >= fence_len
+                && rest.trim().is_empty()
+            {
+                active_fence = None;
+            }
+        } else if let Some((ch, len, rest)) = parse_fence_marker(line)
+            && (ch == b'~' || !rest.contains('`'))
+        {
+            skip[idx] = true;
+            active_fence = Some((ch, len));
+        }
+        idx += 1;
+    }
+    skip
+}
+
+/// Computes inline code spans (`...`, ``...``), wikilinks (`[[...]]`), markdown link destinations
+/// (`](...)`), and bare URLs (`http://...`, `https://...`) on a single line as byte ranges.
+fn protected_inline_ranges(line: &str) -> Vec<(usize, usize)> {
+    let bytes = line.as_bytes();
+    let n = bytes.len();
+    let mut ranges = Vec::new();
+    let mut i = 0usize;
+
+    while i < n {
+        // Inline code span: N backticks closed by matching N backticks.
+        if bytes[i] == b'`' {
+            let start = i;
+            let ticks = bytes[i..].iter().take_while(|&&b| b == b'`').count();
+            i += ticks;
+            let mut found_close = None;
+            while i < n {
+                if bytes[i] == b'`' {
+                    let run = bytes[i..].iter().take_while(|&&b| b == b'`').count();
+                    i += run;
+                    if run == ticks {
+                        found_close = Some(i);
+                        break;
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+            if let Some(end) = found_close {
+                ranges.push((start, end));
+                continue;
+            }
+            // Unclosed backticks: not a code span, resume right after opening run.
+            i = start + ticks;
+            continue;
+        }
+
+        // Wikilink `[[...]]` (and embed `![[...]]`).
+        if bytes[i..].starts_with(b"[[") {
+            let start = i;
+            if let Some(rel) = line[i + 2..].find("]]") {
+                let end = i + 2 + rel + 2;
+                ranges.push((start, end));
+                i = end;
+                continue;
+            }
+            // Unclosed `[[`: protect remainder of line so we don't nest brackets.
+            ranges.push((start, n));
+            break;
+        }
+
+        // Markdown link destination `](...)`.
+        if bytes[i..].starts_with(b"](") {
+            let start = i + 2;
+            let mut j = start;
+            let mut depth = 0usize;
+            while j < n {
+                match bytes[j] {
+                    b'(' => depth += 1,
+                    b')' => {
+                        if depth == 0 {
+                            break;
+                        }
+                        depth -= 1;
+                    }
+                    b'\r' | b'\n' => break,
+                    _ => {}
+                }
+                j += 1;
+            }
+            if j < n && bytes[j] == b')' {
+                ranges.push((start, j));
+                i = j + 1;
+                continue;
+            }
+        }
+
+        // Bare HTTP(S) URL.
+        if bytes[i..].starts_with(b"http://") || bytes[i..].starts_with(b"https://") {
+            let start = i;
+            let mut j = i;
+            while j < n {
+                let ch = line[j..].chars().next().expect("valid utf-8 boundary");
+                if ch.is_whitespace() || matches!(ch, ')' | ']' | '>' | '"' | '\'') {
+                    break;
+                }
+                j += ch.len_utf8();
+            }
+            ranges.push((start, j));
+            i = j;
+            continue;
+        }
+
+        i += line[i..].chars().next().map_or(1, char::len_utf8);
+    }
+
+    ranges
+}
+
 fn replace_first_plain_mention(line: &str, names: &[String], target_title: &str) -> Option<String> {
-    let lower_line = line.to_lowercase();
+    let protected = protected_inline_ranges(line);
+
+    // Lowercase char-by-char while tracking the exact original UTF-8 byte span for every byte
+    // emitted into `lower_line`. This avoids slicing `line` with offsets from `to_lowercase()`
+    // when case folding changes UTF-8 length (e.g., `İ` -> `i\u{307}`, `ẞ` -> `ß`, `K` -> `k`).
+    let mut lower_line = String::with_capacity(line.len());
+    let mut orig_spans: Vec<(usize, usize)> = Vec::with_capacity(line.len());
+    for (byte_idx, ch) in line.char_indices() {
+        let orig_end = byte_idx + ch.len_utf8();
+        for lower_ch in ch.to_lowercase() {
+            let mut buf = [0u8; 4];
+            let encoded = lower_ch.encode_utf8(&mut buf);
+            lower_line.push_str(encoded);
+            for _ in 0..encoded.len() {
+                orig_spans.push((byte_idx, orig_end));
+            }
+        }
+    }
+
+    let target_lower = target_title.to_lowercase();
+
     for name in names {
         let needle = name.to_lowercase();
+        if needle.is_empty() {
+            continue;
+        }
         let mut start_search = 0usize;
-        while let Some(rel) = lower_line[start_search..].find(&needle) {
+        while start_search < lower_line.len()
+            && let Some(rel) = lower_line[start_search..].find(&needle)
+        {
             let pos = start_search + rel;
             let end = pos + needle.len();
-            // Skip if already inside [[...]]
-            let before = &line[..pos];
-            let open_brackets = before.matches("[[").count();
-            let close_brackets = before.matches("]]").count();
-            if open_brackets > close_brackets {
+            let next_step = lower_line[pos..].chars().next().map_or(1, char::len_utf8);
+
+            // Require match boundaries to align with complete original characters (no half-split `İ`).
+            let aligns_start = pos == 0 || orig_spans[pos] != orig_spans[pos - 1];
+            let aligns_end = end == lower_line.len() || orig_spans[end] != orig_spans[end - 1];
+            if !aligns_start || !aligns_end {
+                start_search = pos + next_step;
+                continue;
+            }
+
+            let orig_start = orig_spans[pos].0;
+            let orig_end = orig_spans[end - 1].1;
+
+            // Skip any match overlapping inline code, existing `[[...]]`, URLs, or link targets.
+            if protected
+                .iter()
+                .any(|&(ps, pe)| orig_start < pe && orig_end > ps)
+            {
                 start_search = end;
                 continue;
             }
-            // Check word boundaries
-            let left_ok = pos == 0
-                || line[..pos]
+
+            // Check word boundaries on the original text.
+            let left_ok = orig_start == 0
+                || line[..orig_start]
                     .chars()
                     .next_back()
                     .is_some_and(|c| !c.is_alphanumeric());
-            let right_ok = end >= line.len()
-                || line[end..]
+            let right_ok = orig_end >= line.len()
+                || line[orig_end..]
                     .chars()
                     .next()
                     .is_some_and(|c| !c.is_alphanumeric());
             if left_ok && right_ok {
-                let matched = &line[pos..end];
-                let replacement = if matched.eq_ignore_ascii_case(target_title) {
+                let matched = &line[orig_start..orig_end];
+                let replacement = if matched.to_lowercase() == target_lower {
                     format!("[[{matched}]]")
                 } else {
                     format!("[[{target_title}|{matched}]]")
                 };
                 let mut out = String::with_capacity(line.len() + replacement.len());
-                out.push_str(&line[..pos]);
+                out.push_str(&line[..orig_start]);
                 out.push_str(&replacement);
-                out.push_str(&line[end..]);
+                out.push_str(&line[orig_end..]);
                 return Some(out);
             }
-            start_search = end;
+            start_search = pos + next_step;
         }
     }
     None
@@ -1444,21 +1691,37 @@ pub fn save_base64_attachment(
         };
     }
 
+    let target_page_id = params
+        .page_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(paths::normalize);
+    if let Some(pid) = target_page_id.as_deref()
+        && is_encrypted_note_path(pid)
+    {
+        return Err(RpcError::invalid_params(
+            "Cannot automatically append attachment link into an encrypted .mdenc note",
+        ));
+    }
+
     let abs = join_abs(vault.root_path(), &rel_path);
     if !write_fs_bytes(fs, &abs, &bytes) {
         return Err(RpcError::io(format!("Cannot save attachment '{rel_path}'")));
     }
 
     let embed_markdown = format!("![[{rel_path}]]");
-    if let Some(page_id) = params
-        .page_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
+    if let Some(page_id) = target_page_id.as_deref()
         && let Some(mut content) = vault.read_text(page_id)
     {
+        let dialect = dialect_config(vault.config());
+        let is_journal = journal_date_from_path(page_id, &dialect).is_some();
+        let mode = resolve_note_mode(&content, is_journal, &dialect).mode;
         if !content.ends_with('\n') && !content.is_empty() {
             content.push('\n');
+        }
+        if mode == MdNoteMode::Outline {
+            content.push_str("- ");
         }
         content.push_str(&embed_markdown);
         content.push('\n');
@@ -2264,7 +2527,7 @@ struct SearchAtom {
 
 fn has_obsidian_search_operators(query: &str) -> bool {
     let q = query.trim();
-    q.contains("path:")
+    if q.contains("path:")
         || q.contains("file:")
         || q.contains("tag:")
         || q.contains("line:")
@@ -2276,9 +2539,15 @@ fn has_obsidian_search_operators(query: &str) -> bool {
         || q.contains(" OR ")
         || q.contains('"')
         || (q.contains('[') && q.contains(']'))
-        || (q.starts_with('/') && q.ends_with('/') && q.len() > 2)
         || q.split_whitespace()
             .any(|t| t.starts_with('-') && t.len() > 1)
+    {
+        return true;
+    }
+    tokenize_search_query(q).iter().any(|tok| {
+        let body = tok.strip_prefix('-').unwrap_or(tok);
+        body.starts_with('/') && body.ends_with('/') && body.len() >= 3
+    })
 }
 
 fn tokenize_search_query(query: &str) -> Vec<String> {
@@ -2299,10 +2568,16 @@ fn tokenize_search_query(query: &str) -> Vec<String> {
         while i < chars.len() {
             let c = chars[i];
             if let Some(q) = quote {
+                if c == '\\' && i + 1 < chars.len() {
+                    i += 2;
+                    continue;
+                }
                 if c == q {
                     quote = None;
                 }
-            } else if c == '"' || (c == '/' && i == start) {
+            } else if c == '"'
+                || (c == '/' && (i == start || (i == start + 1 && chars[start] == '-')))
+            {
                 quote = Some(c);
             } else if c == '(' {
                 paren += 1;
@@ -2323,6 +2598,16 @@ fn tokenize_search_query(query: &str) -> Vec<String> {
         }
     }
     tokens
+}
+
+fn is_atx_heading(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    let hashes = trimmed.bytes().take_while(|&b| b == b'#').count();
+    (1..=6).contains(&hashes)
+        && trimmed
+            .as_bytes()
+            .get(hashes)
+            .is_some_and(|&b| b == b' ' || b == b'\t')
 }
 
 fn strip_wrap(s: &str) -> String {
@@ -2453,6 +2738,205 @@ fn explain_branches(branches: &[Vec<SearchAtom>], case_sensitive: bool) -> Strin
     format!("{} ({mode})", branch_strs.join(" OR "))
 }
 
+const SEARCH_BREADCRUMB_MAX_CHARS: usize = 48;
+const SEARCH_BREADCRUMB_MAX_DEPTH: usize = 2;
+
+fn format_breadcrumb_label(raw: &str) -> String {
+    let stripped = strip_inline_markup(raw);
+    let single_line = stripped
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    if single_line.is_empty() {
+        return String::new();
+    }
+    if single_line.chars().count() <= SEARCH_BREADCRUMB_MAX_CHARS {
+        single_line.to_owned()
+    } else {
+        let mut out: String = single_line
+            .chars()
+            .take(SEARCH_BREADCRUMB_MAX_CHARS - 1)
+            .collect();
+        let trimmed_len = out.trim_end().len();
+        out.truncate(trimmed_len);
+        out.push('…');
+        out
+    }
+}
+
+/// Walks up the matched block's `parent` chain (up to 2 non-empty, non-frontmatter ancestors)
+/// and prepends Logseq-style `"Ancestor › Parent › {snippet}"` breadcrumbs when distinct from
+/// `snippet`.
+fn prepend_parent_block_breadcrumbs(note: &ParsedNote, line: usize, snippet: String) -> String {
+    let snippet_trimmed = snippet.trim();
+    if snippet_trimmed.is_empty() {
+        return snippet;
+    }
+    let Some(block_idx) = note
+        .blocks
+        .iter()
+        .rposition(|b| b.line <= line && line <= b.own_end_line)
+    else {
+        return snippet;
+    };
+
+    let mut ancestors: Vec<String> = Vec::with_capacity(SEARCH_BREADCRUMB_MAX_DEPTH);
+    let mut current = note.blocks[block_idx].parent;
+    let mut steps = 0usize;
+    while let Some(parent_idx) = current {
+        if ancestors.len() >= SEARCH_BREADCRUMB_MAX_DEPTH || steps >= note.blocks.len() {
+            break;
+        }
+        steps += 1;
+        let Some(parent_block) = note.blocks.get(parent_idx) else {
+            break;
+        };
+        current = parent_block.parent;
+        if parent_block.kind == BlockKind::Frontmatter {
+            continue;
+        }
+        let label = format_breadcrumb_label(parent_block.text.as_str());
+        if !label.is_empty() {
+            ancestors.push(label);
+        }
+    }
+
+    if ancestors.is_empty() {
+        return snippet;
+    }
+
+    ancestors.reverse();
+    let snippet_plain = strip_inline_markup(snippet_trimmed);
+    let snippet_plain_trimmed = snippet_plain.trim();
+    ancestors.retain(|label| {
+        !label.is_empty()
+            && !label.eq_ignore_ascii_case(snippet_trimmed)
+            && !label.eq_ignore_ascii_case(snippet_plain_trimmed)
+    });
+
+    if ancestors.is_empty() {
+        snippet
+    } else {
+        format!("{} › {}", ancestors.join(" › "), snippet_trimmed)
+    }
+}
+
+fn find_folded_term_offset(folded_haystack: &str, term: &str) -> Option<usize> {
+    if term.is_empty() {
+        return None;
+    }
+    if term.chars().count() >= 3 {
+        folded_haystack.find(term)
+    } else {
+        let mut start = 0;
+        while let Some(rel) = folded_haystack[start..].find(term) {
+            let pos = start + rel;
+            let at_word_start = pos == 0
+                || !folded_haystack[..pos]
+                    .chars()
+                    .next_back()
+                    .is_some_and(char::is_alphanumeric);
+            if at_word_start {
+                return Some(pos);
+            }
+            start = pos + term.len();
+        }
+        None
+    }
+}
+
+fn find_folded_substring_hit(
+    title: &str,
+    content: &str,
+    note: Option<&ParsedNote>,
+    folded_terms: &[String],
+) -> Option<(bool, Option<usize>, String)> {
+    if folded_terms.is_empty() {
+        return None;
+    }
+    let masked;
+    let body_src = if content.contains('\u{1F510}') {
+        masked = mask_encrypted_fragments(content);
+        masked.as_str()
+    } else {
+        content
+    };
+
+    let folded_title = fold_key(title);
+    let folded_body = fold_key(body_src);
+
+    let mut title_matched = false;
+    for term in folded_terms {
+        let in_title = find_folded_term_offset(&folded_title, term).is_some();
+        let in_note = in_title || find_folded_term_offset(&folded_body, term).is_some();
+        if !in_note {
+            return None;
+        }
+        if in_title {
+            title_matched = true;
+        }
+    }
+
+    let lines: Vec<&str> = body_src.lines().collect();
+    let body_start = note
+        .and_then(|n| {
+            n.blocks
+                .iter()
+                .find(|b| b.kind == BlockKind::Frontmatter)
+                .map(|b| b.end_line + 1)
+        })
+        .unwrap_or(0)
+        .min(lines.len());
+
+    let scan_range = |from: usize, to: usize| -> Option<(usize, String)> {
+        let mut best_line: Option<(usize, usize, String)> = None;
+        for (idx, line) in lines.iter().enumerate().take(to).skip(from) {
+            let folded = fold_key_with_map(line);
+            let mut count = 0usize;
+            let mut earliest: Option<(usize, usize)> = None;
+            for term in folded_terms {
+                if let Some(pos) = find_folded_term_offset(&folded.text, term) {
+                    count += 1;
+                    if earliest.is_none_or(|(b, _)| pos < b) {
+                        earliest = Some((pos, term.len()));
+                    }
+                }
+            }
+            if count == 0 {
+                continue;
+            }
+            if best_line.as_ref().is_none_or(|(bc, _, _)| count > *bc) {
+                let (pos, len) = earliest.expect("matched");
+                let start = folded.to_original(pos);
+                let end = folded.to_original(pos + len);
+                let excerpt = line_excerpt(line, start, end, EXCERPT_LENGTH);
+                best_line = Some((count, idx, excerpt));
+                if count == folded_terms.len() {
+                    break;
+                }
+            }
+        }
+        best_line.map(|(_, idx, excerpt)| (idx, excerpt))
+    };
+
+    if let Some((line_idx, excerpt)) =
+        scan_range(body_start, lines.len()).or_else(|| scan_range(0, body_start))
+    {
+        return Some((title_matched, Some(line_idx), excerpt));
+    }
+
+    let fallback_excerpt = note
+        .and_then(|n| {
+            n.blocks
+                .iter()
+                .find(|b| b.kind != BlockKind::Frontmatter && !b.text.trim().is_empty())
+                .map(|b| excerpt_start(b.text.as_str(), EXCERPT_LENGTH))
+        })
+        .unwrap_or_else(|| title.to_owned());
+    Some((title_matched, None, fallback_excerpt))
+}
+
 pub fn run_obsidian_search(
     vault: &mut Vault,
     index: &VaultIndex,
@@ -2483,9 +2967,71 @@ pub fn run_obsidian_search(
 
     if !use_operator_engine {
         // Fast BM25+ / prefix / fuzzy path via VaultIndex::search
-        let hits = index.search(trimmed, limit);
+        let raw_hits = index.search(trimmed, limit);
         let query_terms: Vec<String> = trimmed.split_whitespace().map(str::to_owned).collect();
-        let folded_terms: Vec<String> = query_terms.iter().map(|t| fold_key(t)).collect();
+        let folded_terms: Vec<String> = query_terms
+            .iter()
+            .map(|t| fold_key(t))
+            .filter(|t| !t.is_empty())
+            .collect();
+
+        // Keep genuine non-fuzzy hits (exact, diacritic-folded, or prefix token matches).
+        let mut precise_hits: Vec<SearchHit> =
+            raw_hits.iter().filter(|h| h.literal > 0).cloned().collect();
+        let mut seen_paths: HashSet<String> =
+            precise_hits.iter().map(|h| h.path.to_string()).collect();
+
+        // Augment with diacritic-folded substring matches (e.g. "zolc" in "zażółć") that
+        // word-prefix tokenization does not expand, without admitting fuzzy-only false positives
+        // (e.g. "Żółw" matching "zolc" via 1-edit Levenshtein distance).
+        if !folded_terms.is_empty() && folded_terms.iter().any(|t| t.chars().count() >= 3) {
+            let mut substring_hits: Vec<(bool, SearchHit)> = Vec::new();
+            for path_arc in index.paths().iter() {
+                let path = path_arc.as_ref();
+                if seen_paths.contains(path) {
+                    continue;
+                }
+                let Some(content) = index.content(path) else {
+                    continue;
+                };
+                let note = index.note(path);
+                let title = note
+                    .map(|n| n.title.clone())
+                    .unwrap_or_else(|| paths::page_title(path).to_string());
+                if let Some((title_matched, line, excerpt)) =
+                    find_folded_substring_hit(&title, &content, note, &folded_terms)
+                {
+                    seen_paths.insert(path.to_string());
+                    substring_hits.push((
+                        title_matched,
+                        SearchHit {
+                            path: path_arc.clone(),
+                            title,
+                            score: 0.0,
+                            line,
+                            excerpt,
+                            literal: folded_terms.len(),
+                        },
+                    ));
+                }
+            }
+            substring_hits.sort_by(|a, b| {
+                b.0.cmp(&a.0)
+                    .then_with(|| compare_names(&a.1.title, &b.1.title))
+                    .then_with(|| a.1.path.as_ref().cmp(b.1.path.as_ref()))
+            });
+            precise_hits.extend(substring_hits.into_iter().map(|(_, h)| h));
+        }
+
+        // If any genuine literal/substring hit exists, drop fuzzy-only hits (`literal == 0`).
+        // If zero genuine hits exist (e.g. genuine typo "remnot" -> "Remont domu"), keep all
+        // fuzzy hits so typo-tolerant search still works.
+        let hits = if !precise_hits.is_empty() {
+            precise_hits
+        } else {
+            raw_hits
+        };
+
         for hit in hits {
             let path = hit.path.as_ref();
             let note = index.note(path);
@@ -2518,10 +3064,14 @@ pub fn run_obsidian_search(
                     })
                     .count()
             });
-            let snippet = if hit.excerpt.trim().is_empty() {
+            let base_snippet = if hit.excerpt.trim().is_empty() {
                 hit.title.clone()
             } else {
                 hit.excerpt
+            };
+            let snippet = match (note, hit.line) {
+                (Some(n), Some(li)) => prepend_parent_block_breadcrumbs(n, li, base_snippet),
+                _ => base_snippet,
             };
             let mtime = vault.stat(path).map_or(0, |s| s.mtime);
             results.push((
@@ -2557,11 +3107,13 @@ pub fn run_obsidian_search(
             let mut matched_line: Option<usize> = None;
             let mut matched_terms: Vec<String> = Vec::new();
             let mut is_task_hit = false;
+            let mut matched_lines_count = 0usize;
 
             let matches_any_branch = branches.iter().any(|atoms| {
                 let mut branch_line = None;
                 let mut branch_terms = Vec::new();
                 let mut branch_task = false;
+                let mut branch_hit_lines: HashSet<usize> = HashSet::new();
                 let ok = atoms.iter().all(|atom| {
                     let hit = match &atom.term {
                         SearchTerm::Path(p) => contains_match(path, p, case_sensitive),
@@ -2577,60 +3129,74 @@ pub fn run_obsidian_search(
                             if !atom.negated {
                                 branch_terms.push(t.clone());
                             }
-                            if let Some(li) = lines_vec
-                                .iter()
-                                .position(|l| contains_match(l, t, case_sensitive))
-                            {
-                                if branch_line.is_none() {
-                                    branch_line = Some(li);
+                            let mut found_any = false;
+                            for (li, l) in lines_vec.iter().enumerate() {
+                                if contains_match(l, t, case_sensitive) {
+                                    if !atom.negated {
+                                        if branch_line.is_none() {
+                                            branch_line = Some(li);
+                                        }
+                                        branch_hit_lines.insert(li);
+                                    }
+                                    found_any = true;
                                 }
-                                true
-                            } else {
-                                contains_match(&title, t, case_sensitive)
                             }
+                            found_any || contains_match(&title, t, case_sensitive)
                         }
                         SearchTerm::Regex(pat) => {
-                            if let Some(li) = lines_vec
-                                .iter()
-                                .position(|l| regex_match(l, pat, case_sensitive))
-                            {
-                                if branch_line.is_none() {
-                                    branch_line = Some(li);
+                            let mut found_any = false;
+                            for (li, l) in lines_vec.iter().enumerate() {
+                                if regex_match(l, pat, case_sensitive) {
+                                    if !atom.negated {
+                                        if branch_line.is_none() {
+                                            branch_line = Some(li);
+                                        }
+                                        branch_hit_lines.insert(li);
+                                    }
+                                    found_any = true;
                                 }
-                                true
-                            } else {
-                                regex_match(&content, pat, case_sensitive)
                             }
+                            found_any || regex_match(&content, pat, case_sensitive)
                         }
                         SearchTerm::Line(expr) => {
                             let parts: Vec<&str> = expr.split_whitespace().collect();
-                            if let Some(li) = lines_vec.iter().position(|l| {
-                                parts.iter().all(|p| contains_match(l, p, case_sensitive))
-                            }) {
-                                if branch_line.is_none() {
-                                    branch_line = Some(li);
+                            let mut found_any = false;
+                            for (li, l) in lines_vec.iter().enumerate() {
+                                if parts.iter().all(|p| contains_match(l, p, case_sensitive)) {
+                                    if !atom.negated {
+                                        if branch_line.is_none() {
+                                            branch_line = Some(li);
+                                        }
+                                        branch_hit_lines.insert(li);
+                                    }
+                                    found_any = true;
                                 }
-                                if !atom.negated {
-                                    branch_terms.extend(parts.iter().map(|s| (*s).to_string()));
-                                }
-                                true
-                            } else {
-                                false
                             }
+                            if found_any && !atom.negated {
+                                branch_terms.extend(parts.iter().map(|s| (*s).to_string()));
+                            }
+                            found_any
                         }
                         SearchTerm::Block(expr) => {
                             let parts: Vec<&str> = expr.split_whitespace().collect();
-                            let found = note.and_then(|n| {
-                                n.blocks.iter().find(|b| {
-                                    parts
+                            let mut found_any = false;
+                            if let Some(n) = note {
+                                for b in &n.blocks {
+                                    if parts
                                         .iter()
                                         .all(|p| contains_match(&b.text, p, case_sensitive))
-                                })
-                            });
-                            if let Some(b) = found {
-                                if branch_line.is_none() {
-                                    branch_line = Some(b.line);
+                                    {
+                                        if !atom.negated {
+                                            if branch_line.is_none() {
+                                                branch_line = Some(b.line);
+                                            }
+                                            branch_hit_lines.insert(b.line);
+                                        }
+                                        found_any = true;
+                                    }
                                 }
+                            }
+                            if found_any {
                                 true
                             } else {
                                 // Paragraph fallback
@@ -2647,17 +3213,19 @@ pub fn run_obsidian_search(
                             let mut sec_start = 0usize;
                             let mut matched_sec = false;
                             for (idx, line) in lines_vec.iter().enumerate() {
-                                if line.trim_start().starts_with('#') && line.contains(' ') {
-                                    if parts
-                                        .iter()
-                                        .all(|p| contains_match(&current_sec, p, case_sensitive))
-                                        && !current_sec.is_empty()
+                                if is_atx_heading(line) {
+                                    if !current_sec.is_empty()
+                                        && parts.iter().all(|p| {
+                                            contains_match(&current_sec, p, case_sensitive)
+                                        })
                                     {
-                                        if branch_line.is_none() {
-                                            branch_line = Some(sec_start);
+                                        if !atom.negated {
+                                            if branch_line.is_none() {
+                                                branch_line = Some(sec_start);
+                                            }
+                                            branch_hit_lines.insert(sec_start);
                                         }
                                         matched_sec = true;
-                                        break;
                                     }
                                     current_sec.clear();
                                     sec_start = idx;
@@ -2665,14 +3233,16 @@ pub fn run_obsidian_search(
                                 current_sec.push_str(line);
                                 current_sec.push('\n');
                             }
-                            if !matched_sec
-                                && !current_sec.is_empty()
+                            if !current_sec.is_empty()
                                 && parts
                                     .iter()
                                     .all(|p| contains_match(&current_sec, p, case_sensitive))
                             {
-                                if branch_line.is_none() {
-                                    branch_line = Some(sec_start);
+                                if !atom.negated {
+                                    if branch_line.is_none() {
+                                        branch_line = Some(sec_start);
+                                    }
+                                    branch_hit_lines.insert(sec_start);
                                 }
                                 matched_sec = true;
                             }
@@ -2687,10 +3257,11 @@ pub fn run_obsidian_search(
                                 SearchTerm::TaskDone(_) => Some(true),
                                 _ => None,
                             };
-                            let found = note.and_then(|n| {
-                                n.blocks.iter().find(|b| {
+                            let mut found_any = false;
+                            if let Some(n) = note {
+                                for b in &n.blocks {
                                     let Some(task) = &b.task else {
-                                        return false;
+                                        continue;
                                     };
                                     let is_done = matches!(
                                         task.status,
@@ -2699,23 +3270,26 @@ pub fn run_obsidian_search(
                                     if let Some(wd) = want_done
                                         && is_done != wd
                                     {
-                                        return false;
+                                        continue;
                                     }
-                                    expr.is_empty() || contains_match(&b.text, expr, case_sensitive)
-                                })
-                            });
-                            if let Some(b) = found {
-                                branch_task = true;
-                                if branch_line.is_none() {
-                                    branch_line = Some(b.line);
+                                    if expr.is_empty()
+                                        || contains_match(&b.text, expr, case_sensitive)
+                                    {
+                                        if !atom.negated {
+                                            branch_task = true;
+                                            if branch_line.is_none() {
+                                                branch_line = Some(b.line);
+                                            }
+                                            branch_hit_lines.insert(b.line);
+                                        }
+                                        found_any = true;
+                                    }
                                 }
-                                if !expr.is_empty() && !atom.negated {
-                                    branch_terms.push(expr.clone());
-                                }
-                                true
-                            } else {
-                                false
                             }
+                            if found_any && !expr.is_empty() && !atom.negated {
+                                branch_terms.push(expr.clone());
+                            }
+                            found_any
                         }
                         SearchTerm::Property(k, val_opt) => props.items.iter().any(|p| {
                             if !p.key.eq_ignore_ascii_case(k) {
@@ -2733,6 +3307,7 @@ pub fn run_obsidian_search(
                     matched_line = branch_line;
                     matched_terms = branch_terms;
                     is_task_hit = branch_task;
+                    matched_lines_count = branch_hit_lines.len();
                 }
                 ok
             });
@@ -2752,7 +3327,7 @@ pub fn run_obsidian_search(
             } else {
                 SearchResultKind::Page
             };
-            let snippet = matched_line
+            let base_snippet = matched_line
                 .and_then(|li| lines_vec.get(li).copied())
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
@@ -2760,6 +3335,10 @@ pub fn run_obsidian_search(
                 .chars()
                 .take(180)
                 .collect::<String>();
+            let snippet = match (note, matched_line) {
+                (Some(n), Some(li)) => prepend_parent_block_breadcrumbs(n, li, base_snippet),
+                _ => base_snippet,
+            };
             let mtime = vault.stat(path).map_or(0, |s| s.mtime);
             results.push((
                 SearchResult {
@@ -2771,7 +3350,7 @@ pub fn run_obsidian_search(
                     snippet,
                     matched_terms,
                     tags: note.map(|n| n.tags.clone()).unwrap_or_default(),
-                    extra_matches: 0,
+                    extra_matches: matched_lines_count.saturating_sub(1),
                     line: matched_line,
                 },
                 mtime,
@@ -2779,10 +3358,14 @@ pub fn run_obsidian_search(
         }
     }
 
-    // Apply requested sort order
+    // Apply requested sort order (Polish natural collation for nameAsc/nameDesc)
     match params.sort.as_deref() {
-        Some("nameAsc") => results.sort_by(|a, b| a.0.page_title.cmp(&b.0.page_title)),
-        Some("nameDesc") => results.sort_by(|a, b| b.0.page_title.cmp(&a.0.page_title)),
+        Some("nameAsc") => {
+            results.sort_by(|a, b| compare_names(&a.0.page_title, &b.0.page_title));
+        }
+        Some("nameDesc") => {
+            results.sort_by(|a, b| compare_names(&b.0.page_title, &a.0.page_title));
+        }
         Some("modifiedDesc") => results.sort_by_key(|a| std::cmp::Reverse(a.1)),
         Some("modifiedAsc") => results.sort_by_key(|a| a.1),
         _ => {}
@@ -2800,52 +3383,151 @@ pub fn run_obsidian_search(
 
 // ---- Format Converter (`format.convert`) --------------------------------------------------------
 
+/// Runs `transform` only on Markdown prose segments, leaving YAML frontmatter (`--- ... ---`),
+/// fenced code blocks (```` ``` ```` / `~~~`), and inline code spans (`` `+ ``) untouched.
+fn transform_markdown_prose_segments(
+    content: &str,
+    mut transform: impl FnMut(&str) -> (String, usize),
+) -> (String, usize) {
+    let lines: Vec<String> = content.split('\n').map(str::to_owned).collect();
+    let skip_lines = compute_protected_markdown_lines(&lines);
+    let mut out = String::with_capacity(content.len());
+    let mut total_changes = 0usize;
+
+    for (idx, line) in lines.iter().enumerate() {
+        if idx > 0 {
+            out.push('\n');
+        }
+        if skip_lines[idx] {
+            out.push_str(line);
+            continue;
+        }
+        // Split each prose line around inline backtick code spans (preserving multi-backtick spans).
+        let bytes = line.as_bytes();
+        let n = bytes.len();
+        let mut cursor = 0usize;
+        let mut seg_start = 0usize;
+        while cursor < n {
+            if bytes[cursor] == b'`' {
+                let tick_start = cursor;
+                let ticks = bytes[cursor..].iter().take_while(|&&b| b == b'`').count();
+                cursor += ticks;
+                let mut close_end = None;
+                while cursor < n {
+                    if bytes[cursor] == b'`' {
+                        let run = bytes[cursor..].iter().take_while(|&&b| b == b'`').count();
+                        cursor += run;
+                        if run == ticks {
+                            close_end = Some(cursor);
+                            break;
+                        }
+                    } else {
+                        cursor += 1;
+                    }
+                }
+                if let Some(end) = close_end {
+                    if tick_start > seg_start {
+                        let (rep, c) = transform(&line[seg_start..tick_start]);
+                        out.push_str(&rep);
+                        total_changes += c;
+                    }
+                    out.push_str(&line[tick_start..end]);
+                    seg_start = end;
+                    cursor = end;
+                    continue;
+                }
+                cursor = tick_start + ticks;
+                continue;
+            }
+            cursor += line[cursor..].chars().next().map_or(1, char::len_utf8);
+        }
+        if seg_start < n {
+            let (rep, c) = transform(&line[seg_start..]);
+            out.push_str(&rep);
+            total_changes += c;
+        }
+    }
+
+    (out, total_changes)
+}
+
 fn convert_markdown_links_to_wikilinks(content: &str) -> (String, usize) {
-    let re = RegexBuilder::new(r"(?<!\!)\[([^\]\n]+)\]\(([^)\n]+?\.md)\)")
+    let re = RegexBuilder::new(r"(?<!\!)\[([^\]\n]+)\]\(([^)\n]+?\.md(?:#[^)\n]+)?)\)")
         .build()
         .expect("valid regex");
-    let mut changes = 0usize;
-    let out = re
-        .replace_all(content, |caps: &fancy_regex::Captures<'_, str>| {
-            let label = caps.get(1).map_or("", |m| m.as_str()).trim();
-            let raw_target = caps.get(2).map_or("", |m| m.as_str()).trim();
-            if raw_target.starts_with("http://") || raw_target.starts_with("https://") {
-                return caps.get(0).map_or("", |m| m.as_str()).to_string();
-            }
-            let decoded = raw_target.replace("%20", " ");
-            let stem = decoded.strip_suffix(".md").unwrap_or(&decoded);
-            changes += 1;
-            if label.eq_ignore_ascii_case(paths::basename(stem)) || label == stem {
-                format!("[[{stem}]]")
-            } else {
-                format!("[[{stem}|{label}]]")
-            }
-        })
-        .into_owned();
-    (out, changes)
+    transform_markdown_prose_segments(content, |segment| {
+        let mut changes = 0usize;
+        let out = re
+            .replace_all(segment, |caps: &fancy_regex::Captures<'_, str>| {
+                let label = caps.get(1).map_or("", |m| m.as_str()).trim();
+                let raw_target = caps.get(2).map_or("", |m| m.as_str()).trim();
+                if raw_target.starts_with("http://") || raw_target.starts_with("https://") {
+                    return caps.get(0).map_or("", |m| m.as_str()).to_string();
+                }
+                let decoded = raw_target.replace("%20", " ");
+                let (page_part, anchor_opt) = match decoded.split_once('#') {
+                    Some((p, a)) => (p, Some(a)),
+                    None => (decoded.as_str(), None),
+                };
+                let stem = page_part.strip_suffix(".md").unwrap_or(page_part);
+                let wiki_target = match anchor_opt {
+                    Some(anc) if !anc.is_empty() => format!("{stem}#{anc}"),
+                    _ => stem.to_string(),
+                };
+                changes += 1;
+                let default_matches = label.eq_ignore_ascii_case(&wiki_target)
+                    || label == wiki_target
+                    || (anchor_opt.is_none() && label.eq_ignore_ascii_case(paths::basename(stem)));
+                if default_matches {
+                    format!("[[{wiki_target}]]")
+                } else {
+                    format!("[[{wiki_target}|{label}]]")
+                }
+            })
+            .into_owned();
+        (out, changes)
+    })
 }
 
 fn convert_wikilinks_to_markdown(content: &str) -> (String, usize) {
     let re = RegexBuilder::new(r"(?<!\!)\[\[([^\]\n]+)\]\]")
         .build()
         .expect("valid regex");
-    let mut changes = 0usize;
-    let out = re
-        .replace_all(content, |caps: &fancy_regex::Captures<'_, str>| {
-            let inner = caps.get(1).map_or("", |m| m.as_str());
-            let (target, alias) = match inner.split_once('|') {
-                Some((t, a)) => (t.trim(), a.trim()),
-                None => (inner.trim(), inner.trim()),
-            };
-            if target.is_empty() {
-                return caps.get(0).map_or("", |m| m.as_str()).to_string();
-            }
-            changes += 1;
-            let encoded = target.replace(' ', "%20");
-            format!("[{alias}]({encoded}.md)")
-        })
-        .into_owned();
-    (out, changes)
+    transform_markdown_prose_segments(content, |segment| {
+        let mut changes = 0usize;
+        let out = re
+            .replace_all(segment, |caps: &fancy_regex::Captures<'_, str>| {
+                let inner = caps.get(1).map_or("", |m| m.as_str());
+                let (target, alias) = match inner.split_once('|') {
+                    Some((t, a)) => (t.trim(), a.trim()),
+                    None => (inner.trim(), inner.trim()),
+                };
+                if target.is_empty() {
+                    return caps.get(0).map_or("", |m| m.as_str()).to_string();
+                }
+                changes += 1;
+                let (page_part, anchor_opt) = match target.split_once('#') {
+                    Some((p, a)) => (p.trim(), Some(a.trim())),
+                    None => (target, None),
+                };
+                let encoded_anchor = anchor_opt
+                    .filter(|a| !a.is_empty())
+                    .map(|a| a.replace(' ', "%20"));
+                if page_part.is_empty() {
+                    if let Some(anc) = encoded_anchor {
+                        return format!("[{alias}](#{anc})");
+                    }
+                    return caps.get(0).map_or("", |m| m.as_str()).to_string();
+                }
+                let encoded_page = page_part.replace(' ', "%20");
+                match encoded_anchor {
+                    Some(anc) => format!("[{alias}]({encoded_page}.md#{anc})"),
+                    None => format!("[{alias}]({encoded_page}.md)"),
+                }
+            })
+            .into_owned();
+        (out, changes)
+    })
 }
 
 fn normalize_legacy_yaml_keys(content: &str) -> (String, usize) {

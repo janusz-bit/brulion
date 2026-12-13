@@ -2055,6 +2055,37 @@ fn patch_malformed() {
 }
 
 #[test]
+fn patch_preview_keeps_truncated_tail_hunk() {
+    // A huge single hunk cut cleanly on a line boundary at EOF is dropped by strict parse_patch
+    // (required for git apply safety), while parse_patch_preview keeps its collected lines.
+    let truncated_single =
+        b"diff --git a/big.txt b/big.txt\n--- a/big.txt\n+++ b/big.txt\n@@ -1,5000 +1,5000 @@\n-old 1\n+new 1\n-old 2\n+new 2\n";
+    assert!(parse_patch(truncated_single).hunks.is_empty());
+    let preview = parse_patch_preview(truncated_single);
+    assert_eq!(preview.hunks.len(), 1);
+    assert_eq!(preview.hunks[0].lines.len(), 4);
+    assert_eq!(preview.hunks[0].lines[0], b"-old 1");
+    assert_eq!(preview.hunks[0].lines[3], b"+new 2");
+
+    // Multi-hunk preview keeps complete earlier hunks and the truncated trailing hunk.
+    let truncated_multi = concat!(
+        "diff --git a/big.txt b/big.txt\n--- a/big.txt\n+++ b/big.txt\n",
+        "@@ -1,2 +1,2 @@\n a\n-b\n+B\n",
+        "@@ -20,100 +20,100 @@\n-x\n+y\n",
+    )
+    .as_bytes();
+    assert_eq!(parse_patch(truncated_multi).hunks.len(), 1);
+    let preview_multi = parse_patch_preview(truncated_multi);
+    assert_eq!(preview_multi.hunks.len(), 2);
+    assert_eq!(preview_multi.hunks[0].old_start, 1);
+    assert_eq!(preview_multi.hunks[1].old_start, 20);
+    assert_eq!(
+        preview_multi.hunks[1].lines,
+        vec![b"-x".to_vec(), b"+y".to_vec()]
+    );
+}
+
+#[test]
 fn patch_binary() {
     let p = parse_patch(
         b"diff --git a/obraz.png b/obraz.png\nindex 1..2 100644\nBinary files a/obraz.png and b/obraz.png differ\n",

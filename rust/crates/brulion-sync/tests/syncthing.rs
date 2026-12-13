@@ -461,6 +461,9 @@ fn the_stignore_template() {
     let lines: Vec<&str> = template.split('\n').collect();
     for pattern in [
         "/.trash",
+        "/.brulion/state",
+        "/.brulion/ext-approvals.json",
+        "/.brulion/extensions",
         "(?d).DS_Store",
         "(?d)Thumbs.db",
         "/.obsidian/workspace*.json",

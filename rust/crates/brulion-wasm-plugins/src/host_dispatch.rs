@@ -12,10 +12,11 @@ use brulion_dates::{
     parse_weekday_list, ui_locale_for, ui_locale_or, ui_locales, weekday_name,
 };
 use brulion_extensions::appapi::{
-    Contribution, InputRule, TagStyle, ThemeLayer, ViewReplacement, app_operations,
-    contribution_from, contribution_limits, contribution_table, input_rule_from, input_rule_table,
-    is_contribution_slot, tag_style_from, tag_style_table, theme_layer_from, view_replacement_from,
-    view_replacement_table,
+    Contribution, InputRule, MAX_INPUT_RULES, MAX_INPUT_RULES_PER_EXTENSION, MAX_TAG_STYLES,
+    MAX_TAG_STYLES_PER_EXTENSION, MAX_VIEW_REPLACEMENTS, TagStyle, ThemeLayer, ViewReplacement,
+    app_operations, contribution_from, contribution_limits, contribution_slots, contribution_table,
+    input_rule_from, input_rule_table, is_contribution_slot, tag_style_from, tag_style_key,
+    tag_style_table, theme_layer_from, view_replacement_from, view_replacement_table,
 };
 use brulion_extensions::blockedit::plain_words;
 use brulion_extensions::text::{count_from, cut_text, parse_day, question_text, tag_name};
@@ -918,6 +919,11 @@ pub(crate) fn dispatch_host_call(
             HostOutcome::Ok(JsonValue::Null)
         }
         "stopTimer" => {
+            if ctx.no_writes {
+                return HostOutcome::Err(
+                    "brulion.stopTimer: cannot run in a macro or variable".into(),
+                );
+            }
             ctx.host.borrow_mut().stop_timer(ctx.plugin_id);
             HostOutcome::Ok(JsonValue::Null)
         }
@@ -967,16 +973,30 @@ pub(crate) fn dispatch_host_call(
                 Ok(s) => s,
                 Err(e) => return HostOutcome::Err(e),
             };
-            let val = match json_to_variant(args.get("value").unwrap_or(&JsonValue::Null)) {
+            if !is_setting_key(key) {
+                return HostOutcome::Err(
+                    "brulion.setSetting: a key is letters, digits, - and _ (at most 64)".into(),
+                );
+            }
+            let raw_val = args.get("value").unwrap_or(&JsonValue::Null);
+            let val = match validate_setting_json_value(raw_val) {
                 Ok(v) => v,
                 Err(e) => return HostOutcome::Err(format!("brulion.setSetting: {e}")),
             };
+            if let Err(e) = validate_declared_setting(ctx.settings_decl, key, &val) {
+                return HostOutcome::Err(format!("brulion.setSetting: {e}"));
+            }
             match ctx.host.borrow_mut().set_setting(ctx.plugin_id, key, &val) {
                 Ok(()) => HostOutcome::Ok(JsonValue::Null),
                 Err(e) => HostOutcome::Err(format!("brulion.setSetting: {e}")),
             }
         }
         "aiModel" => {
+            if !ctx.has_permission("ai") {
+                return HostOutcome::Err(
+                    "brulion.aiModel: permission denied: ai (needs `permissions: [ai]`)".into(),
+                );
+            }
             let map = ctx.host.borrow_mut().ai_model();
             if map.is_empty() {
                 HostOutcome::Ok(JsonValue::Null)
@@ -1126,7 +1146,7 @@ fn dispatch_app_call(ctx: &mut DispatchCtx<'_>, op: &str, args: &JsonValue) -> H
         if mutating && let Err(e) = ctx.require_app(op, true) {
             return HostOutcome::Err(e);
         }
-        let arg_map = match json_to_variant_map(args) {
+        let arg_map = match validate_app_operation_args(op, args) {
             Ok(m) => m,
             Err(e) => return HostOutcome::Err(format!("brulion.app.{op}: {e}")),
         };
@@ -1238,15 +1258,54 @@ fn dispatch_app_call(ctx: &mut DispatchCtx<'_>, op: &str, args: &JsonValue) -> H
                 Ok(s) => s,
                 Err(e) => return HostOutcome::Err(e),
             };
-            let id = match req_str(args, "id", "app.remove") {
-                Ok(s) => s,
-                Err(e) => return HostOutcome::Err(e),
+            let id = match args.get("id") {
+                None | Some(JsonValue::Null) => "",
+                Some(JsonValue::String(s)) => s.as_str(),
+                Some(_) => {
+                    return HostOutcome::Err("brulion.app.remove: `id` must be a string".into());
+                }
             };
-            let before = ctx.app.contributions.len();
-            ctx.app
-                .contributions
-                .retain(|c| !(c.extension == ctx.plugin_id && c.slot == slot && c.id == id));
-            let removed = ctx.app.contributions.len() != before;
+            let removed = match slot {
+                "inputRule" => {
+                    let wanted = brulion_util::unicode::nfc(id).into_owned();
+                    let before = ctx.app.input_rules.len();
+                    ctx.app.input_rules.retain(|r| {
+                        !(r.extension == ctx.plugin_id && (id.is_empty() || r.match_text == wanted))
+                    });
+                    ctx.app.input_rules.len() != before
+                }
+                "tagStyle" => {
+                    let folded = tag_style_key(id);
+                    let before = ctx.app.tag_styles.len();
+                    ctx.app.tag_styles.retain(|t| {
+                        !(t.extension == ctx.plugin_id
+                            && (id.is_empty() || tag_style_key(&t.tag) == folded))
+                    });
+                    ctx.app.tag_styles.len() != before
+                }
+                "replaceView" => {
+                    let before = ctx.app.view_replacements.len();
+                    ctx.app.view_replacements.retain(|r| {
+                        !(r.extension == ctx.plugin_id && (id.is_empty() || r.builtin == id))
+                    });
+                    ctx.app.view_replacements.len() != before
+                }
+                _ if is_contribution_slot(slot) => {
+                    let before = ctx.app.contributions.len();
+                    ctx.app.contributions.retain(|c| {
+                        !(c.extension == ctx.plugin_id
+                            && c.slot == slot
+                            && (id.is_empty() || c.id == id))
+                    });
+                    ctx.app.contributions.len() != before
+                }
+                _ => {
+                    return HostOutcome::Err(format!(
+                        "brulion.app.remove: unknown slot \"{slot}\" ({}, or inputRule, tagStyle, replaceView)",
+                        contribution_slots().join(", ")
+                    ));
+                }
+            };
             if removed {
                 ctx.app.revision += 1;
                 ctx.host.borrow_mut().app_changed(ctx.plugin_id);
@@ -1276,12 +1335,42 @@ fn dispatch_app_call(ctx: &mut DispatchCtx<'_>, op: &str, args: &JsonValue) -> H
                 Err(e) => return HostOutcome::Err(format!("brulion.app.inputRule: {e}")),
             };
             rule.extension = ctx.plugin_id.to_string();
-            ctx.app
-                .input_rules
-                .retain(|r| !(r.extension == rule.extension && r.match_text == rule.match_text));
-            ctx.app.input_rules.push(rule);
-            ctx.app.revision += 1;
-            ctx.host.borrow_mut().app_changed(ctx.plugin_id);
+            let mut own = 0usize;
+            let mut replaced = None;
+            for existing in &mut ctx.app.input_rules {
+                if existing.extension != ctx.plugin_id {
+                    continue;
+                }
+                if existing.match_text == rule.match_text {
+                    replaced = Some(*existing != rule);
+                    if *existing != rule {
+                        *existing = rule.clone();
+                    }
+                    break;
+                }
+                own += 1;
+            }
+            let changed = match replaced {
+                Some(changed) => changed,
+                None => {
+                    if own >= MAX_INPUT_RULES_PER_EXTENSION {
+                        return HostOutcome::Err(format!(
+                            "brulion.app.inputRule: at most {MAX_INPUT_RULES_PER_EXTENSION} rules per plugin"
+                        ));
+                    }
+                    if ctx.app.input_rules.len() >= MAX_INPUT_RULES {
+                        return HostOutcome::Err(format!(
+                            "brulion.app.inputRule: at most {MAX_INPUT_RULES} rules of all plugins"
+                        ));
+                    }
+                    ctx.app.input_rules.push(rule);
+                    true
+                }
+            };
+            if changed {
+                ctx.app.revision += 1;
+                ctx.host.borrow_mut().app_changed(ctx.plugin_id);
+            }
             HostOutcome::Ok(JsonValue::Null)
         }
         "inputRules" => {
@@ -1306,9 +1395,33 @@ fn dispatch_app_call(ctx: &mut DispatchCtx<'_>, op: &str, args: &JsonValue) -> H
                 Err(e) => return HostOutcome::Err(format!("brulion.app.tagStyle: {e}")),
             };
             style.extension = ctx.plugin_id.to_string();
-            ctx.app
-                .tag_styles
-                .retain(|s| !(s.extension == style.extension && s.tag == style.tag));
+            let key = tag_style_key(&style.tag);
+            let mut at = None;
+            let mut own = 0usize;
+            for (i, existing) in ctx.app.tag_styles.iter().enumerate() {
+                if existing.extension != ctx.plugin_id {
+                    continue;
+                }
+                if tag_style_key(&existing.tag) == key {
+                    at = Some(i);
+                } else {
+                    own += 1;
+                }
+            }
+            if let Some(idx) = at {
+                if ctx.app.tag_styles[idx] == style {
+                    return HostOutcome::Ok(JsonValue::Null);
+                }
+                ctx.app.tag_styles.remove(idx);
+            } else if own >= MAX_TAG_STYLES_PER_EXTENSION {
+                return HostOutcome::Err(format!(
+                    "brulion.app.tagStyle: at most {MAX_TAG_STYLES_PER_EXTENSION} styles per plugin"
+                ));
+            } else if ctx.app.tag_styles.len() >= MAX_TAG_STYLES {
+                return HostOutcome::Err(format!(
+                    "brulion.app.tagStyle: at most {MAX_TAG_STYLES} styles of all plugins"
+                ));
+            }
             ctx.app.tag_styles.push(style);
             ctx.app.revision += 1;
             ctx.host.borrow_mut().app_changed(ctx.plugin_id);
@@ -1331,6 +1444,11 @@ fn dispatch_app_call(ctx: &mut DispatchCtx<'_>, op: &str, args: &JsonValue) -> H
                 Ok(s) => s,
                 Err(e) => return HostOutcome::Err(e),
             };
+            if matches!(builtin, "settings" | "extensions") {
+                return HostOutcome::Err(format!(
+                    "brulion.app.replaceView: protected view \"{builtin}\" cannot be replaced"
+                ));
+            }
             let view_val = args.get("view").unwrap_or(&JsonValue::Null);
             if view_val.is_null() {
                 let before = ctx.app.view_replacements.len();
@@ -1358,15 +1476,29 @@ fn dispatch_app_call(ctx: &mut DispatchCtx<'_>, op: &str, args: &JsonValue) -> H
                 },
                 _ => VariantMap::new(),
             };
-            let _ = ctx.known_views;
             let mut replacement = match view_replacement_from(builtin, view_name, &params_map) {
                 Ok(r) => r,
                 Err(e) => return HostOutcome::Err(format!("brulion.app.replaceView: {e}")),
             };
+            if !ctx.loading && !ctx.known_views.iter().any(|v| v == view_name) {
+                return HostOutcome::Err(format!(
+                    "brulion.app.replaceView: the plugin has no view \"{view_name}\""
+                ));
+            }
             replacement.extension = ctx.plugin_id.to_string();
-            ctx.app.view_replacements.retain(|r| {
-                !(r.extension == replacement.extension && r.builtin == replacement.builtin)
+            let existing_at = ctx.app.view_replacements.iter().position(|r| {
+                r.extension == replacement.extension && r.builtin == replacement.builtin
             });
+            if let Some(idx) = existing_at {
+                if ctx.app.view_replacements[idx] == replacement {
+                    return HostOutcome::Ok(JsonValue::Null);
+                }
+                ctx.app.view_replacements.remove(idx);
+            } else if ctx.app.view_replacements.len() >= MAX_VIEW_REPLACEMENTS {
+                return HostOutcome::Err(format!(
+                    "brulion.app.replaceView: at most {MAX_VIEW_REPLACEMENTS} views replaced by all plugins"
+                ));
+            }
             ctx.app.view_replacements.push(replacement);
             ctx.app.revision += 1;
             ctx.host.borrow_mut().app_changed(ctx.plugin_id);
@@ -1668,4 +1800,982 @@ fn from_utc_op(args: &JsonValue) -> HostOutcome {
         local.hour(),
         local.minute()
     )))
+}
+
+fn is_setting_key(key: &str) -> bool {
+    (1..=64).contains(&key.len())
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+fn validate_setting_json_value(raw: &JsonValue) -> Result<Variant, String> {
+    match raw {
+        JsonValue::Null => Ok(Variant::Null),
+        JsonValue::Bool(b) => Ok(Variant::Bool(*b)),
+        JsonValue::String(s) => {
+            if brulion_util::strings::utf16_len(s) > QuestionLimits::SETTING_TEXT {
+                return Err(format!(
+                    "a text of at most {} characters",
+                    QuestionLimits::SETTING_TEXT
+                ));
+            }
+            Ok(Variant::String(s.clone()))
+        }
+        JsonValue::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Ok(Variant::Int(i))
+            } else if let Some(u) = n.as_u64() {
+                if let Ok(i) = i64::try_from(u) {
+                    Ok(Variant::Int(i))
+                } else {
+                    let f = u as f64;
+                    if !f.is_finite() {
+                        return Err("the number must be finite".into());
+                    }
+                    Ok(Variant::Double(f))
+                }
+            } else if let Some(f) = n.as_f64() {
+                if !f.is_finite() {
+                    return Err("the number must be finite".into());
+                }
+                Ok(Variant::Double(f))
+            } else {
+                Err("the number must be finite".into())
+            }
+        }
+        JsonValue::Array(_) | JsonValue::Object(_) => {
+            Err("a setting is a text, a number, true / false, or null".into())
+        }
+    }
+}
+
+fn declared_setting_kind(field: &VariantMap) -> String {
+    let explicit = field
+        .get("kind")
+        .map(Variant::to_qstring)
+        .unwrap_or_default();
+    if !explicit.is_empty() {
+        return explicit;
+    }
+    let initial = field.get("value").cloned().unwrap_or(Variant::Null);
+    if field.contains_key("options") {
+        "choice".into()
+    } else if matches!(initial, Variant::Bool(_)) {
+        "toggle".into()
+    } else if initial.is_number()
+        || (matches!(initial, Variant::Null)
+            && (field.contains_key("min") || field.contains_key("max")))
+    {
+        "number".into()
+    } else {
+        "text".into()
+    }
+}
+
+fn validate_declared_setting(
+    settings_decl: &[Variant],
+    key: &str,
+    value: &Variant,
+) -> Result<(), String> {
+    if matches!(value, Variant::Null) {
+        return Ok(());
+    }
+    for decl in settings_decl {
+        let field = decl.to_map();
+        if field.get("key").map(Variant::to_qstring).as_deref() != Some(key) {
+            continue;
+        }
+        let kind = declared_setting_kind(&field);
+        match kind.as_str() {
+            "button" | "heading" => {
+                return Err(format!("\"{key}\" is a {kind}: it has no value"));
+            }
+            "number" => {
+                if !value.is_number() || !value.to_f64().is_finite() {
+                    return Err(format!("\"{key}\" must be a finite number"));
+                }
+                let n = value.to_f64();
+                if field
+                    .get("min")
+                    .is_some_and(|m| m.is_number() && n < m.to_f64())
+                    || field
+                        .get("max")
+                        .is_some_and(|m| m.is_number() && n > m.to_f64())
+                {
+                    return Err(format!("\"{key}\" is out of range"));
+                }
+            }
+            "toggle" => {
+                if !matches!(value, Variant::Bool(_)) {
+                    return Err(format!("\"{key}\" must be true or false"));
+                }
+            }
+            "choice" => {
+                let options = field
+                    .get("options")
+                    .map(Variant::to_string_list)
+                    .unwrap_or_default();
+                if !value.is_text() || !options.contains(&value.to_qstring()) {
+                    return Err(format!("\"{key}\" must be one of its options"));
+                }
+            }
+            _ => {
+                if !value.is_text()
+                    || brulion_util::strings::utf16_len(&value.to_qstring())
+                        > QuestionLimits::SETTING_TEXT
+                {
+                    return Err(format!("\"{key}\" must be a text"));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_app_operation_args(op: &str, args: &JsonValue) -> Result<VariantMap, String> {
+    let mut out = VariantMap::new();
+    match op {
+        "get" => {
+            let key = args
+                .get("key")
+                .and_then(JsonValue::as_str)
+                .ok_or_else(|| "missing string field `key`".to_string())?;
+            out.insert("key".into(), vtext(key));
+            Ok(out)
+        }
+        "set" => {
+            let key = args
+                .get("key")
+                .and_then(JsonValue::as_str)
+                .ok_or_else(|| "missing string field `key`".to_string())?;
+            let value = args
+                .get("value")
+                .ok_or_else(|| "missing field `value`".to_string())?;
+            out.insert("key".into(), vtext(key));
+            out.insert("value".into(), json_to_variant(value)?);
+            Ok(out)
+        }
+        "navigate" => {
+            let route = args
+                .get("route")
+                .ok_or_else(|| "missing field `route` (string or route object)".to_string())?;
+            if !matches!(route, JsonValue::String(_) | JsonValue::Object(_)) {
+                return Err("`route` must be a view name string or a route object".into());
+            }
+            out.insert("route".into(), json_to_variant(route)?);
+            Ok(out)
+        }
+        "open" => {
+            let page = args
+                .get("page")
+                .and_then(JsonValue::as_str)
+                .ok_or_else(|| "missing string field `page`".to_string())?;
+            let trimmed = page.trim();
+            if trimmed.is_empty() {
+                return Err("the page's name is empty".into());
+            }
+            out.insert("page".into(), vtext(trimmed));
+            if let Some(line_val) = args.get("line")
+                && !line_val.is_null()
+            {
+                let line = line_val
+                    .as_i64()
+                    .or_else(|| {
+                        line_val
+                            .as_f64()
+                            .filter(|f| f.is_finite() && *f == f.floor())
+                            .map(|f| f as i64)
+                    })
+                    .unwrap_or(0);
+                if line < 1 {
+                    return Err("`line` is a line of the page, counted from 1".into());
+                }
+                out.insert("line".into(), Variant::Int(line));
+            }
+            if let Some(side_val) = args.get("side")
+                && !side_val.is_null()
+            {
+                let side = side_val
+                    .as_bool()
+                    .ok_or_else(|| "`side` must be a boolean".to_string())?;
+                out.insert("side".into(), Variant::Bool(side));
+            }
+            Ok(out)
+        }
+        "run" => {
+            let id = args
+                .get("id")
+                .and_then(JsonValue::as_str)
+                .ok_or_else(|| "missing string field `id`".to_string())?;
+            out.insert("id".into(), vtext(id.trim()));
+            Ok(out)
+        }
+        "toast" => {
+            let text = args
+                .get("text")
+                .and_then(JsonValue::as_str)
+                .ok_or_else(|| "missing string field `text`".to_string())?;
+            if text.trim().is_empty() {
+                return Err("the text is empty".into());
+            }
+            out.insert(
+                "text".into(),
+                vtext(cut_text(
+                    &brulion_qt::simplified(text),
+                    QuestionLimits::TIMER_MESSAGE,
+                )),
+            );
+            if let Some(tone_val) = args.get("tone")
+                && !tone_val.is_null()
+            {
+                let tone = tone_val
+                    .as_str()
+                    .ok_or_else(|| "`tone` must be a string".to_string())?;
+                if !tone.is_empty() {
+                    if !["success", "danger", "warning", "info", "accent"].contains(&tone) {
+                        return Err(
+                            "`tone` must be success, danger, warning, info, or accent".into()
+                        );
+                    }
+                    out.insert("tone".into(), vtext(tone));
+                }
+            }
+            if let Some(btn_val) = args.get("button")
+                && !btn_val.is_null()
+            {
+                let Some(btn) = btn_val.as_object() else {
+                    return Err("`button` must be an object { label, command }".into());
+                };
+                let label = brulion_qt::simplified(
+                    btn.get("label").and_then(JsonValue::as_str).unwrap_or(""),
+                );
+                let command = btn
+                    .get("command")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if label.is_empty() || command.is_empty() || btn.len() != 2 {
+                    return Err(
+                        "a button is { label, command } (one of the plugin's commands)".into(),
+                    );
+                }
+                let mut b = VariantMap::new();
+                b.insert(
+                    "label".into(),
+                    vtext(cut_text(&label, QuestionLimits::LABEL)),
+                );
+                b.insert("command".into(), vtext(command));
+                out.insert("button".into(), Variant::Map(b));
+            }
+            Ok(out)
+        }
+        _ => json_to_variant_map(args),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use brulion_extensions::host::HostError;
+
+    #[derive(Default)]
+    struct StubHost {
+        stopped_timers: usize,
+        saved_settings: Vec<(String, Variant)>,
+        app_calls: Vec<(String, VariantMap)>,
+        ai_model_map: VariantMap,
+    }
+
+    impl Host for StubHost {
+        fn pages(&mut self, _tag: &str) -> Vec<String> {
+            Vec::new()
+        }
+        fn read(&mut self, _page: &str) -> Option<String> {
+            None
+        }
+        fn page(&mut self, _page: &str) -> VariantMap {
+            VariantMap::new()
+        }
+        fn blocks(&mut self, _query: &BlockQuery) -> Vec<Variant> {
+            Vec::new()
+        }
+        fn search(&mut self, _query: &str, _limit: usize) -> Vec<Variant> {
+            Vec::new()
+        }
+        fn query(&mut self, _source: &str, _limit: usize) -> Result<VariantMap, HostError> {
+            Err("unused".into())
+        }
+        fn write(&mut self, _ext: &str, _page: &str, _content: &str) -> Result<(), HostError> {
+            Ok(())
+        }
+        fn append_to_journal(
+            &mut self,
+            _ext: &str,
+            _date: &str,
+            _markdown: &str,
+        ) -> Result<(), HostError> {
+            Ok(())
+        }
+        fn replace_block(
+            &mut self,
+            _ext: &str,
+            _reference: &str,
+            _text: &str,
+            _task: Option<&str>,
+        ) -> Result<String, HostError> {
+            Ok(String::new())
+        }
+        fn today(&mut self) -> String {
+            "2026-11-13".into()
+        }
+        fn language(&mut self) -> String {
+            "en".into()
+        }
+        fn ui_language(&mut self) -> String {
+            "en".into()
+        }
+        fn timer(&mut self, _ext: &str, _seconds: i64, _label: &str) {}
+        fn stop_timer(&mut self, _ext: &str) {
+            self.stopped_timers += 1;
+        }
+        fn log(&mut self, _ext: &str, _message: &str) {}
+        fn set_setting(&mut self, _ext: &str, key: &str, value: &Variant) -> Result<(), HostError> {
+            self.saved_settings.push((key.to_string(), value.clone()));
+            Ok(())
+        }
+        fn ai_model(&mut self) -> VariantMap {
+            self.ai_model_map.clone()
+        }
+        fn app(
+            &mut self,
+            _ext: &str,
+            operation: &str,
+            args: &VariantMap,
+        ) -> Result<Variant, HostError> {
+            self.app_calls.push((operation.to_string(), args.clone()));
+            Ok(Variant::Null)
+        }
+    }
+
+    fn make_host(stub: StubHost) -> (Rc<RefCell<StubHost>>, Rc<RefCell<dyn Host>>) {
+        let concrete = Rc::new(RefCell::new(stub));
+        let dyn_host: Rc<RefCell<dyn Host>> = concrete.clone();
+        (concrete, dyn_host)
+    }
+
+    #[test]
+    fn ai_model_enforces_ai_permission() {
+        let mut stub = StubHost::default();
+        stub.ai_model_map.insert("name".into(), vtext("local-llm"));
+        let (_, host) = make_host(stub);
+        let data = BTreeMap::new();
+        let mut cache = HashMap::new();
+        let mut reads = None;
+        let mut app = AppState::default();
+
+        let no_perms: Vec<String> = Vec::new();
+        let mut ctx = DispatchCtx {
+            plugin_id: "p",
+            permissions: &no_perms,
+            data: &data,
+            data_cache: &mut cache,
+            settings_decl: &[],
+            host: &host,
+            no_writes: false,
+            loading: false,
+            reads: &mut reads,
+            app: &mut app,
+            known_views: &[],
+        };
+        match dispatch_host_call(&mut ctx, "aiModel", &json!({})) {
+            HostOutcome::Err(msg) => assert!(msg.contains("permission denied: ai"), "{msg}"),
+            other => panic!("expected permission error, got {other:?}"),
+        }
+
+        let ai_perms = vec!["ai".to_string()];
+        ctx.permissions = &ai_perms;
+        match dispatch_host_call(&mut ctx, "aiModel", &json!({})) {
+            HostOutcome::Ok(val) => assert_eq!(val["name"], "local-llm"),
+            other => panic!("expected aiModel result, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn stop_timer_blocked_in_macro_and_allowed_otherwise() {
+        let (stub, host) = make_host(StubHost::default());
+        let data = BTreeMap::new();
+        let mut cache = HashMap::new();
+        let mut reads = None;
+        let mut app = AppState::default();
+        let mut ctx = DispatchCtx {
+            plugin_id: "p",
+            permissions: &[],
+            data: &data,
+            data_cache: &mut cache,
+            settings_decl: &[],
+            host: &host,
+            no_writes: true,
+            loading: false,
+            reads: &mut reads,
+            app: &mut app,
+            known_views: &[],
+        };
+        match dispatch_host_call(&mut ctx, "stopTimer", &json!({})) {
+            HostOutcome::Err(msg) => assert!(msg.contains("macro"), "{msg}"),
+            other => panic!("expected macro block, got {other:?}"),
+        }
+        assert_eq!(stub.borrow().stopped_timers, 0);
+
+        ctx.no_writes = false;
+        assert!(matches!(
+            dispatch_host_call(&mut ctx, "stopTimer", &json!({})),
+            HostOutcome::Ok(_)
+        ));
+        assert_eq!(stub.borrow().stopped_timers, 1);
+    }
+
+    #[test]
+    fn input_rules_enforce_caps_and_remove() {
+        let (_, host) = make_host(StubHost::default());
+        let data = BTreeMap::new();
+        let mut cache = HashMap::new();
+        let mut reads = None;
+        let mut app = AppState::default();
+        let perms = vec!["app".to_string()];
+
+        // Fill per-plugin cap (64) across 4 plugins -> global cap (256).
+        for p_idx in 0..4 {
+            let pid = format!("p{p_idx}");
+            let mut ctx = DispatchCtx {
+                plugin_id: &pid,
+                permissions: &perms,
+                data: &data,
+                data_cache: &mut cache,
+                settings_decl: &[],
+                host: &host,
+                no_writes: false,
+                loading: false,
+                reads: &mut reads,
+                app: &mut app,
+                known_views: &[],
+            };
+            for i in 0..MAX_INPUT_RULES_PER_EXTENSION {
+                let res = dispatch_host_call(
+                    &mut ctx,
+                    "app.inputRule",
+                    &json!({ "match": format!("m{i}"), "replace": format!("r{i}") }),
+                );
+                assert!(matches!(res, HostOutcome::Ok(_)), "{res:?}");
+            }
+            // 65th rule for same plugin rejected.
+            let over = dispatch_host_call(
+                &mut ctx,
+                "app.inputRule",
+                &json!({ "match": "overflow", "replace": "x" }),
+            );
+            assert!(
+                matches!(over, HostOutcome::Err(_)),
+                "expected per-plugin cap"
+            );
+            // Updating an existing rule at the cap still succeeds.
+            let upd = dispatch_host_call(
+                &mut ctx,
+                "app.inputRule",
+                &json!({ "match": "m0", "replace": "updated" }),
+            );
+            assert!(matches!(upd, HostOutcome::Ok(_)), "{upd:?}");
+        }
+        assert_eq!(app.input_rules.len(), MAX_INPUT_RULES);
+
+        // 5th plugin hits global cap (256).
+        {
+            let mut ctx = DispatchCtx {
+                plugin_id: "p_extra",
+                permissions: &perms,
+                data: &data,
+                data_cache: &mut cache,
+                settings_decl: &[],
+                host: &host,
+                no_writes: false,
+                loading: false,
+                reads: &mut reads,
+                app: &mut app,
+                known_views: &[],
+            };
+            let over = dispatch_host_call(
+                &mut ctx,
+                "app.inputRule",
+                &json!({ "match": "extra", "replace": "x" }),
+            );
+            assert!(matches!(over, HostOutcome::Err(_)), "expected global cap");
+        }
+
+        // app.remove("inputRule", id) removes a single rule; empty id removes all for that plugin.
+        {
+            let mut ctx = DispatchCtx {
+                plugin_id: "p0",
+                permissions: &perms,
+                data: &data,
+                data_cache: &mut cache,
+                settings_decl: &[],
+                host: &host,
+                no_writes: false,
+                loading: false,
+                reads: &mut reads,
+                app: &mut app,
+                known_views: &[],
+            };
+            let r1 = dispatch_host_call(
+                &mut ctx,
+                "app.remove",
+                &json!({ "slot": "inputRule", "id": "m0" }),
+            );
+            assert!(matches!(r1, HostOutcome::Ok(JsonValue::Bool(true))));
+            assert_eq!(ctx.app.input_rules.len(), MAX_INPUT_RULES - 1);
+
+            let r_all = dispatch_host_call(&mut ctx, "app.remove", &json!({ "slot": "inputRule" }));
+            assert!(matches!(r_all, HostOutcome::Ok(JsonValue::Bool(true))));
+            assert_eq!(
+                ctx.app.input_rules.len(),
+                MAX_INPUT_RULES - MAX_INPUT_RULES_PER_EXTENSION
+            );
+        }
+    }
+
+    #[test]
+    fn tag_styles_enforce_caps_case_folding_and_remove() {
+        let (_, host) = make_host(StubHost::default());
+        let data = BTreeMap::new();
+        let mut cache = HashMap::new();
+        let mut reads = None;
+        let mut app = AppState::default();
+        let perms = vec!["app".to_string()];
+
+        for p_idx in 0..4 {
+            let pid = format!("p{p_idx}");
+            let mut ctx = DispatchCtx {
+                plugin_id: &pid,
+                permissions: &perms,
+                data: &data,
+                data_cache: &mut cache,
+                settings_decl: &[],
+                host: &host,
+                no_writes: false,
+                loading: false,
+                reads: &mut reads,
+                app: &mut app,
+                known_views: &[],
+            };
+            for i in 0..MAX_TAG_STYLES_PER_EXTENSION {
+                let res = dispatch_host_call(
+                    &mut ctx,
+                    "app.tagStyle",
+                    &json!({ "tag": format!("tag{i}"), "tint": "danger" }),
+                );
+                assert!(matches!(res, HostOutcome::Ok(_)), "{res:?}");
+            }
+            // Case-insensitive update replaces existing tag instead of hitting cap.
+            let upd = dispatch_host_call(
+                &mut ctx,
+                "app.tagStyle",
+                &json!({ "tag": "#TAG0", "tint": "info" }),
+            );
+            assert!(matches!(upd, HostOutcome::Ok(_)), "{upd:?}");
+            let over = dispatch_host_call(
+                &mut ctx,
+                "app.tagStyle",
+                &json!({ "tag": "overflow", "tint": "danger" }),
+            );
+            assert!(matches!(over, HostOutcome::Err(_)));
+        }
+        assert_eq!(app.tag_styles.len(), MAX_TAG_STYLES);
+
+        // Global cap blocks a 5th plugin.
+        {
+            let mut ctx = DispatchCtx {
+                plugin_id: "p_extra",
+                permissions: &perms,
+                data: &data,
+                data_cache: &mut cache,
+                settings_decl: &[],
+                host: &host,
+                no_writes: false,
+                loading: false,
+                reads: &mut reads,
+                app: &mut app,
+                known_views: &[],
+            };
+            assert!(matches!(
+                dispatch_host_call(
+                    &mut ctx,
+                    "app.tagStyle",
+                    &json!({ "tag": "extra", "tint": "info" }),
+                ),
+                HostOutcome::Err(_)
+            ));
+        }
+
+        // Remove by case-folded tag name, then remove all for p0.
+        {
+            let mut ctx = DispatchCtx {
+                plugin_id: "p0",
+                permissions: &perms,
+                data: &data,
+                data_cache: &mut cache,
+                settings_decl: &[],
+                host: &host,
+                no_writes: false,
+                loading: false,
+                reads: &mut reads,
+                app: &mut app,
+                known_views: &[],
+            };
+            let removed = dispatch_host_call(
+                &mut ctx,
+                "app.remove",
+                &json!({ "slot": "tagStyle", "id": "tag0" }),
+            );
+            assert!(matches!(removed, HostOutcome::Ok(JsonValue::Bool(true))));
+            let removed_all = dispatch_host_call(
+                &mut ctx,
+                "app.remove",
+                &json!({ "slot": "tagStyle", "id": "" }),
+            );
+            assert!(matches!(
+                removed_all,
+                HostOutcome::Ok(JsonValue::Bool(true))
+            ));
+            assert_eq!(
+                app.tag_styles.len(),
+                MAX_TAG_STYLES - MAX_TAG_STYLES_PER_EXTENSION
+            );
+        }
+    }
+
+    #[test]
+    fn replace_view_guards_protected_unknown_views_cap_and_remove() {
+        let (_, host) = make_host(StubHost::default());
+        let data = BTreeMap::new();
+        let mut cache = HashMap::new();
+        let mut reads = None;
+        let mut app = AppState::default();
+        let perms = vec!["app".to_string()];
+        let views = vec!["board".to_string()];
+
+        {
+            let mut ctx = DispatchCtx {
+                plugin_id: "kanban",
+                permissions: &perms,
+                data: &data,
+                data_cache: &mut cache,
+                settings_decl: &[],
+                host: &host,
+                no_writes: false,
+                loading: false,
+                reads: &mut reads,
+                app: &mut app,
+                known_views: &views,
+            };
+
+            // Protected views must never be replaced.
+            for protected in ["settings", "extensions"] {
+                let res = dispatch_host_call(
+                    &mut ctx,
+                    "app.replaceView",
+                    &json!({ "builtin": protected, "view": "board" }),
+                );
+                match res {
+                    HostOutcome::Err(msg) => assert!(msg.contains("protected"), "{msg}"),
+                    other => panic!("expected protected view error, got {other:?}"),
+                }
+            }
+
+            // Unknown guest view rejected when loaded.
+            let missing = dispatch_host_call(
+                &mut ctx,
+                "app.replaceView",
+                &json!({ "builtin": "tasks", "view": "nonexistent" }),
+            );
+            match missing {
+                HostOutcome::Err(msg) => assert!(msg.contains("no view"), "{msg}"),
+                other => panic!("expected missing view error, got {other:?}"),
+            }
+
+            // Valid replacement succeeds and can be removed via app.remove("replaceView", ...).
+            let ok = dispatch_host_call(
+                &mut ctx,
+                "app.replaceView",
+                &json!({ "builtin": "tasks", "view": "board" }),
+            );
+            assert!(matches!(ok, HostOutcome::Ok(_)));
+            assert_eq!(ctx.app.view_replacements.len(), 1);
+
+            let rm = dispatch_host_call(
+                &mut ctx,
+                "app.remove",
+                &json!({ "slot": "replaceView", "id": "tasks" }),
+            );
+            assert!(matches!(rm, HostOutcome::Ok(JsonValue::Bool(true))));
+            assert!(ctx.app.view_replacements.is_empty());
+        }
+
+        // Enforce global MAX_VIEW_REPLACEMENTS (64) cap across plugins.
+        let builtins = [
+            "journals", "tasks", "calendar", "habits", "graph", "allPages", "tags", "search",
+        ];
+        for p_idx in 0..8 {
+            let pid = format!("p{p_idx}");
+            let mut ctx = DispatchCtx {
+                plugin_id: &pid,
+                permissions: &perms,
+                data: &data,
+                data_cache: &mut cache,
+                settings_decl: &[],
+                host: &host,
+                no_writes: false,
+                loading: false,
+                reads: &mut reads,
+                app: &mut app,
+                known_views: &views,
+            };
+            for b in builtins {
+                let res = dispatch_host_call(
+                    &mut ctx,
+                    "app.replaceView",
+                    &json!({ "builtin": b, "view": "board" }),
+                );
+                assert!(matches!(res, HostOutcome::Ok(_)), "{res:?}");
+            }
+        }
+        assert_eq!(app.view_replacements.len(), MAX_VIEW_REPLACEMENTS);
+
+        let mut ctx_over = DispatchCtx {
+            plugin_id: "p_over",
+            permissions: &perms,
+            data: &data,
+            data_cache: &mut cache,
+            settings_decl: &[],
+            host: &host,
+            no_writes: false,
+            loading: false,
+            reads: &mut reads,
+            app: &mut app,
+            known_views: &views,
+        };
+        assert!(matches!(
+            dispatch_host_call(
+                &mut ctx_over,
+                "app.replaceView",
+                &json!({ "builtin": "tasks", "view": "board" }),
+            ),
+            HostOutcome::Err(_)
+        ));
+    }
+
+    #[test]
+    fn set_setting_validates_keys_values_and_schema() {
+        let (stub, host) = make_host(StubHost::default());
+        let data = BTreeMap::new();
+        let mut cache = HashMap::new();
+        let mut reads = None;
+        let mut app = AppState::default();
+        let decl = vec![
+            json_to_variant(&json!({
+                "key": "rest",
+                "kind": "number",
+                "min": 10,
+                "max": 600,
+                "value": 120
+            }))
+            .unwrap(),
+            json_to_variant(&json!({
+                "key": "unit",
+                "kind": "choice",
+                "options": ["kg", "lb"],
+                "value": "kg"
+            }))
+            .unwrap(),
+            json_to_variant(&json!({
+                "key": "act",
+                "kind": "button",
+                "command": "go"
+            }))
+            .unwrap(),
+        ];
+
+        let mut ctx = DispatchCtx {
+            plugin_id: "p",
+            permissions: &[],
+            data: &data,
+            data_cache: &mut cache,
+            settings_decl: &decl,
+            host: &host,
+            no_writes: false,
+            loading: false,
+            reads: &mut reads,
+            app: &mut app,
+            known_views: &[],
+        };
+
+        // Invalid keys rejected.
+        for bad_key in ["", "bad key", "a/b", &"x".repeat(65)] {
+            assert!(matches!(
+                dispatch_host_call(
+                    &mut ctx,
+                    "setSetting",
+                    &json!({ "key": bad_key, "value": 1 })
+                ),
+                HostOutcome::Err(_)
+            ));
+        }
+        // Non-scalar values rejected.
+        assert!(matches!(
+            dispatch_host_call(
+                &mut ctx,
+                "setSetting",
+                &json!({ "key": "k", "value": [1, 2] })
+            ),
+            HostOutcome::Err(_)
+        ));
+        assert!(matches!(
+            dispatch_host_call(
+                &mut ctx,
+                "setSetting",
+                &json!({ "key": "k", "value": { "a": 1 } })
+            ),
+            HostOutcome::Err(_)
+        ));
+        // Overlong string rejected.
+        let huge = "a".repeat(QuestionLimits::SETTING_TEXT + 1);
+        assert!(matches!(
+            dispatch_host_call(
+                &mut ctx,
+                "setSetting",
+                &json!({ "key": "k", "value": huge })
+            ),
+            HostOutcome::Err(_)
+        ));
+        // Declared constraints enforced.
+        assert!(matches!(
+            dispatch_host_call(
+                &mut ctx,
+                "setSetting",
+                &json!({ "key": "rest", "value": 5 })
+            ),
+            HostOutcome::Err(_)
+        ));
+        assert!(matches!(
+            dispatch_host_call(
+                &mut ctx,
+                "setSetting",
+                &json!({ "key": "unit", "value": "stone" })
+            ),
+            HostOutcome::Err(_)
+        ));
+        assert!(matches!(
+            dispatch_host_call(
+                &mut ctx,
+                "setSetting",
+                &json!({ "key": "act", "value": "x" })
+            ),
+            HostOutcome::Err(_)
+        ));
+        // Non-finite numbers rejected at validator level.
+        assert!(validate_declared_setting(&decl, "rest", &Variant::Double(f64::NAN)).is_err());
+        assert!(validate_declared_setting(&decl, "rest", &Variant::Double(f64::INFINITY)).is_err());
+
+        // Valid updates and null reset succeed.
+        assert!(matches!(
+            dispatch_host_call(
+                &mut ctx,
+                "setSetting",
+                &json!({ "key": "rest", "value": 90 })
+            ),
+            HostOutcome::Ok(_)
+        ));
+        assert!(matches!(
+            dispatch_host_call(
+                &mut ctx,
+                "setSetting",
+                &json!({ "key": "unit", "value": "lb" })
+            ),
+            HostOutcome::Ok(_)
+        ));
+        assert!(matches!(
+            dispatch_host_call(
+                &mut ctx,
+                "setSetting",
+                &json!({ "key": "rest", "value": null })
+            ),
+            HostOutcome::Ok(_)
+        ));
+        assert_eq!(stub.borrow().saved_settings.len(), 3);
+    }
+
+    #[test]
+    fn app_operations_enforce_matching_abi_fields() {
+        let (stub, host) = make_host(StubHost::default());
+        let data = BTreeMap::new();
+        let mut cache = HashMap::new();
+        let mut reads = None;
+        let mut app = AppState::default();
+        let perms = vec!["app".to_string()];
+        let mut ctx = DispatchCtx {
+            plugin_id: "p",
+            permissions: &perms,
+            data: &data,
+            data_cache: &mut cache,
+            settings_decl: &[],
+            host: &host,
+            no_writes: false,
+            loading: false,
+            reads: &mut reads,
+            app: &mut app,
+            known_views: &[],
+        };
+
+        // Old mismatched payloads are rejected cleanly.
+        assert!(matches!(
+            dispatch_host_call(&mut ctx, "app.run", &json!({ "command": "go.calendar" })),
+            HostOutcome::Err(_)
+        ));
+        assert!(matches!(
+            dispatch_host_call(&mut ctx, "app.toast", &json!({ "message": "Hi" })),
+            HostOutcome::Err(_)
+        ));
+        assert!(matches!(
+            dispatch_host_call(&mut ctx, "app.navigate", &json!({ "view": "calendar" })),
+            HostOutcome::Err(_)
+        ));
+
+        // Canonical payloads succeed and forward exact keys.
+        assert!(matches!(
+            dispatch_host_call(&mut ctx, "app.navigate", &json!({ "route": "calendar" })),
+            HostOutcome::Ok(_)
+        ));
+        assert!(matches!(
+            dispatch_host_call(&mut ctx, "app.run", &json!({ "id": "go.calendar" })),
+            HostOutcome::Ok(_)
+        ));
+        assert!(matches!(
+            dispatch_host_call(
+                &mut ctx,
+                "app.toast",
+                &json!({ "text": "Saved", "tone": "success" }),
+            ),
+            HostOutcome::Ok(_)
+        ));
+
+        let calls = &stub.borrow().app_calls;
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[0].0, "navigate");
+        assert_eq!(calls[0].1.get("route"), Some(&vtext("calendar")));
+        assert_eq!(calls[1].0, "run");
+        assert_eq!(calls[1].1.get("id"), Some(&vtext("go.calendar")));
+        assert_eq!(calls[2].0, "toast");
+        assert_eq!(calls[2].1.get("text"), Some(&vtext("Saved")));
+        assert_eq!(calls[2].1.get("tone"), Some(&vtext("success")));
+    }
 }

@@ -84,16 +84,28 @@ function handleDeepLink(action: DeepLinkActionDto): boolean {
     case 'capture':
       store.openQuickCapture(action.text || action.content || '');
       break;
-    case 'pair':
+    case 'pair': {
+      const host = action.host?.trim() || undefined;
+      const code = action.code?.trim() || undefined;
+      const raw =
+        host && code
+          ? `brulion://pair?url=${encodeURIComponent(host)}&code=${encodeURIComponent(code)}`
+          : code || host || '';
+      store.setPendingPairOffer({
+        ...(host ? { host } : {}),
+        ...(code ? { code } : {}),
+        ...(raw ? { raw } : {}),
+      });
       void store.navigate({ destination: 'agents' });
-      if (action.code) {
+      if (code) {
         store.pushToast({
           id: `deep-link-pair-${Date.now()}`,
-          message: `${action.host ? `${action.host} · ` : ''}${action.code}`,
+          message: `${host ? `${host} · ` : ''}${code}`,
           tone: 'neutral',
         });
       }
       break;
+    }
     case 'navigate': {
       const dest = action.destination as DestinationKind | undefined;
       if (dest && DESTINATIONS.has(dest)) {
@@ -223,6 +235,65 @@ export function useNativeAppEvents(ready: boolean, platform: PlatformKind): void
       }
     });
   }, [ready, platform]);
+}
+
+/** Parses a `brulion://` URL clicked inside a note and dispatches it to the shell. */
+export function parseBrulionDeepLinkUrl(rawUrl: string): DeepLinkActionDto | null {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol.toLowerCase() !== 'brulion:') return null;
+    const kind = (parsed.hostname || parsed.pathname.replace(/^\/+/, '')).toLowerCase();
+    const p = parsed.searchParams;
+    switch (kind) {
+      case 'today':
+        return { kind: 'today', rawUrl };
+      case 'open':
+        return {
+          kind: 'open',
+          rawUrl,
+          page: p.get('page') ?? p.get('note') ?? p.get('title') ?? undefined,
+          path: p.get('path') ?? p.get('file') ?? undefined,
+        };
+      case 'new':
+        return {
+          kind: 'new',
+          rawUrl,
+          title: p.get('title') ?? p.get('name') ?? undefined,
+          folder: p.get('folder') ?? undefined,
+          content: p.get('content') ?? p.get('text') ?? undefined,
+        };
+      case 'capture':
+        return {
+          kind: 'capture',
+          rawUrl,
+          text: p.get('text') ?? p.get('content') ?? undefined,
+        };
+      case 'pair':
+        return {
+          kind: 'pair',
+          rawUrl,
+          host: p.get('url') ?? p.get('host') ?? undefined,
+          code: p.get('code') ?? p.get('token') ?? undefined,
+        };
+      case 'navigate':
+      case 'go':
+        return {
+          kind: 'navigate',
+          rawUrl,
+          destination: p.get('destination') ?? p.get('to') ?? undefined,
+        };
+      default:
+        return null;
+    }
+  } catch {
+    return null;
+  }
+}
+
+export function dispatchBrulionDeepLinkUrl(rawUrl: string): boolean {
+  const action = parseBrulionDeepLinkUrl(rawUrl);
+  if (!action) return false;
+  return handleDeepLink(action);
 }
 
 /** For tests: forgets which links were acted on. */

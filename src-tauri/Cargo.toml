@@ -49,6 +49,7 @@ walkdir = "2.5"
 notify = "8.2"
 log = { version = "0.4.35", features = ["std"] }
 jiff = { version = "1.1", default-features = false, features = ["std", "alloc", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
+regex = "1"
 # Local Android plugin (all-files access, native reminders and alarms); its commands return
 # neutral values on desktop.
 tauri-plugin-brulion-android = { path = "plugins/brulion-android" }
@@ -163,7 +164,6 @@ tempfile = "3"
 # The mock runtime: the control socket's tests run a real server against an app without a window.
 tauri = { version = "2.12", features = ["test"] }
 # Config tests replay tauri-plugin-http's URL-scope matching (same crate versions).
-regex = "1"
 url = "2"
 urlpattern = "0.6"
 

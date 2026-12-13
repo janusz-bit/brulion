@@ -34,8 +34,8 @@ use brulion_codefiles::{
 use brulion_gitcli::{
     Change, EntryKind, FilePatch, StatusEntry, branch_format, change_letter, change_name,
     change_of, change_of_raw_status, is_safe_relative_path, is_valid_branch_name, log_format,
-    looks_binary, parse_branches, parse_log, parse_patch, parse_stashes, parse_status,
-    parse_worktrees, stash_format, subject_of,
+    looks_binary, parse_branches, parse_log, parse_patch, parse_patch_preview, parse_stashes,
+    parse_status, parse_worktrees, stash_format, subject_of,
 };
 use brulion_term::{Terminal, logical_line};
 use brulion_webhook::new_token;
@@ -222,6 +222,8 @@ pub struct GitDiffDto {
     pub file_path: String,
     pub staged: bool,
     pub is_binary: bool,
+    #[serde(default)]
+    pub truncated: bool,
     pub hunks: Vec<DiffHunkDto>,
     pub raw_diff: String,
 }
@@ -522,9 +524,20 @@ fn resolve_contained_file_path(
     Ok((clean, canonical_target))
 }
 
+/// Ref prefix for non-destructive Brulion working-tree checkpoints.
+const CHECKPOINT_REF_PREFIX: &str = "refs/brulion/checkpoints/";
+
 fn is_safe_stash_ref(raw: &str) -> bool {
     if raw.is_empty() || raw.starts_with('-') {
         return false;
+    }
+    if let Some(id) = raw.strip_prefix(CHECKPOINT_REF_PREFIX) {
+        return !id.is_empty()
+            && id.len() <= 128
+            && !id.contains("..")
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
     }
     if let Some(inner) = raw
         .strip_prefix("stash@{")
@@ -541,12 +554,25 @@ struct BoundedCommandOutput {
     exit_code: i32,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
+    stdout_truncated: bool,
     truncated: bool,
     timed_out: bool,
+    killed_by_sigpipe: bool,
     duration_ms: u64,
 }
 
-fn read_bounded<R: Read>(mut reader: R, cap: usize) -> (Vec<u8>, bool) {
+#[cfg(unix)]
+fn status_is_sigpipe(status: &std::process::ExitStatus) -> bool {
+    use std::os::unix::process::ExitStatusExt;
+    status.signal() == Some(13) || status.code() == Some(141)
+}
+
+#[cfg(not(unix))]
+fn status_is_sigpipe(status: &std::process::ExitStatus) -> bool {
+    status.code() == Some(141)
+}
+
+fn read_bounded<R: Read>(mut reader: R, cap: usize, close_on_cap: bool) -> (Vec<u8>, bool) {
     let mut out = Vec::new();
     let mut truncated = false;
     let mut chunk = [0u8; 4096];
@@ -559,9 +585,15 @@ fn read_bounded<R: Read>(mut reader: R, cap: usize) -> (Vec<u8>, bool) {
                     out.extend_from_slice(&chunk[..take]);
                     if take < n {
                         truncated = true;
+                        if close_on_cap {
+                            break;
+                        }
                     }
                 } else {
                     truncated = true;
+                    if close_on_cap {
+                        break;
+                    }
                 }
             }
             Err(_) => break,
@@ -571,9 +603,18 @@ fn read_bounded<R: Read>(mut reader: R, cap: usize) -> (Vec<u8>, bool) {
 }
 
 fn run_bounded_command(
+    cmd: Command,
+    timeout: Duration,
+    output_cap: usize,
+) -> Result<BoundedCommandOutput, String> {
+    run_bounded_command_with_cap_policy(cmd, timeout, output_cap, false)
+}
+
+fn run_bounded_command_with_cap_policy(
     mut cmd: Command,
     timeout: Duration,
     output_cap: usize,
+    close_stdout_on_cap: bool,
 ) -> Result<BoundedCommandOutput, String> {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -584,13 +625,19 @@ fn run_bounded_command(
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
 
-    let out_thread = stdout_pipe.map(|pipe| thread::spawn(move || read_bounded(pipe, output_cap)));
-    let err_thread = stderr_pipe.map(|pipe| thread::spawn(move || read_bounded(pipe, output_cap)));
+    let out_thread = stdout_pipe
+        .map(|pipe| thread::spawn(move || read_bounded(pipe, output_cap, close_stdout_on_cap)));
+    let err_thread =
+        stderr_pipe.map(|pipe| thread::spawn(move || read_bounded(pipe, output_cap, false)));
 
     let mut timed_out = false;
+    let mut killed_by_sigpipe = false;
     let exit_code = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break status.code().unwrap_or(-1),
+            Ok(Some(status)) => {
+                killed_by_sigpipe = status_is_sigpipe(&status);
+                break status.code().unwrap_or(-1);
+            }
             Ok(None) => {
                 if started.elapsed() >= timeout {
                     timed_out = true;
@@ -620,8 +667,10 @@ fn run_bounded_command(
         exit_code,
         stdout,
         stderr,
+        stdout_truncated: out_trunc,
         truncated: out_trunc || err_trunc || timed_out,
         timed_out,
+        killed_by_sigpipe,
         duration_ms,
     })
 }
@@ -632,6 +681,16 @@ fn run_git_raw(
     read_only: bool,
     output_cap: usize,
 ) -> Result<BoundedCommandOutput, String> {
+    run_git_raw_with_cap_policy(root, args, read_only, output_cap, false)
+}
+
+fn run_git_raw_with_cap_policy(
+    root: &Path,
+    args: &[&str],
+    read_only: bool,
+    output_cap: usize,
+    close_stdout_on_cap: bool,
+) -> Result<BoundedCommandOutput, String> {
     let mut cmd = Command::new("git");
     cmd.args(args)
         .current_dir(root)
@@ -640,8 +699,21 @@ fn run_git_raw(
     if read_only {
         cmd.env("GIT_OPTIONAL_LOCKS", "0");
     }
-    run_bounded_command(cmd, GIT_COMMAND_TIMEOUT, output_cap)
+    run_bounded_command_with_cap_policy(cmd, GIT_COMMAND_TIMEOUT, output_cap, close_stdout_on_cap)
         .map_err(|e| format!("git failed: {e}"))
+}
+
+fn is_broken_pipe_after_truncation(out: &BoundedCommandOutput) -> bool {
+    if !out.stdout_truncated || out.stdout.is_empty() {
+        return false;
+    }
+    if out.killed_by_sigpipe || out.exit_code == 141 || out.timed_out {
+        return true;
+    }
+    let stderr_lower = String::from_utf8_lossy(&out.stderr).to_ascii_lowercase();
+    stderr_lower.contains("broken pipe")
+        || stderr_lower.contains("epipe")
+        || stderr_lower.contains("write failure on standard output")
 }
 
 fn git_error_message(args: &[&str], output: &BoundedCommandOutput) -> String {
@@ -904,7 +976,62 @@ fn read_bounded_file(path: &Path, max_bytes: usize) -> Result<(Vec<u8>, bool), S
     Ok((buf, truncated))
 }
 
-fn synthesize_untracked_diff(file_path: &str, bytes: &[u8]) -> Vec<u8> {
+/// Trims an incomplete trailing UTF-8 byte sequence (at most 3 bytes) when a buffer was cut at
+/// an arbitrary byte offset.
+fn trim_incomplete_utf8_tail(bytes: &mut Vec<u8>) {
+    if bytes.is_empty() {
+        return;
+    }
+    let len = bytes.len();
+    let mut start = len - 1;
+    while start > 0 && len - start < 4 && (bytes[start] & 0xC0) == 0x80 {
+        start -= 1;
+    }
+    if let Err(err) = std::str::from_utf8(&bytes[start..])
+        && err.error_len().is_none()
+    {
+        bytes.truncate(start);
+    }
+}
+
+/// Truncates a capped unified diff cleanly on a `\n` line boundary (preserving at least one body
+/// line when the first diff line itself exceeds the byte cap).
+fn truncate_diff_at_line_boundary(bytes: &mut Vec<u8>) {
+    if let Some(last_nl) = bytes.iter().rposition(|&b| b == b'\n') {
+        let prefix = &bytes[..=last_nl];
+        let has_hunk_body = prefix
+            .windows(4)
+            .position(|w| w == b"\n@@ ")
+            .and_then(|hunk_pos| {
+                let after_marker = hunk_pos + 1;
+                prefix[after_marker..]
+                    .iter()
+                    .position(|&b| b == b'\n')
+                    .map(|header_end| after_marker + header_end + 1)
+            })
+            .is_some_and(|body_start| body_start < prefix.len());
+        if has_hunk_body {
+            bytes.truncate(last_nl + 1);
+            return;
+        }
+    }
+    trim_incomplete_utf8_tail(bytes);
+    if !bytes.ends_with(b"\n") {
+        bytes.push(b'\n');
+    }
+}
+
+/// Truncates a capped untracked text file cleanly on a `\n` line boundary (or UTF-8 char boundary
+/// if the file is a single long line with no newline).
+fn truncate_text_at_line_boundary(bytes: &mut Vec<u8>) {
+    if let Some(last_nl) = bytes.iter().rposition(|&b| b == b'\n') {
+        bytes.truncate(last_nl + 1);
+    } else {
+        trim_incomplete_utf8_tail(bytes);
+    }
+}
+
+fn synthesize_untracked_diff(file_path: &str, bytes: &[u8], truncated: bool) -> Vec<u8> {
     if bytes.is_empty() {
         return format!(
             "diff --git a/{file_path} b/{file_path}\nnew file mode 100644\n--- /dev/null\n+++ b/{file_path}\n"
@@ -926,7 +1053,7 @@ fn synthesize_untracked_diff(file_path: &str, bytes: &[u8]) -> Vec<u8> {
         out.extend_from_slice(line);
         out.push(b'\n');
     }
-    if !ends_with_lf {
+    if !ends_with_lf && !truncated {
         out.extend_from_slice(b"\\ No newline at end of file\n");
     }
     out
@@ -1025,11 +1152,13 @@ pub fn compute_git_diff(
     args.push("--");
     args.push(&clean);
 
-    let out = run_git_raw(canonical_root, &args, true, MAX_DIFF_PREVIEW_BYTES)?;
-    if out.exit_code != 0 {
+    let out =
+        run_git_raw_with_cap_policy(canonical_root, &args, true, MAX_DIFF_PREVIEW_BYTES, true)?;
+    if out.exit_code != 0 && !is_broken_pipe_after_truncation(&out) {
         return Err(git_error_message(&args, &out));
     }
 
+    let mut diff_truncated = out.stdout_truncated;
     let raw_bytes = if out.stdout.is_empty() && !staged {
         // Check if this is an untracked regular file inside the project root.
         let is_untracked = run_git_raw(
@@ -1049,17 +1178,23 @@ pub fn compute_git_diff(
         if is_untracked {
             let (_, target) = resolve_contained_file_path(canonical_root, &clean)?;
             if target.is_file() {
-                let (content_bytes, _) = read_bounded_file(&target, MAX_DIFF_PREVIEW_BYTES)?;
+                let (mut content_bytes, file_truncated) =
+                    read_bounded_file(&target, MAX_DIFF_PREVIEW_BYTES)?;
+                diff_truncated = file_truncated;
                 if looks_binary(&content_bytes) {
                     return Ok(GitDiffDto {
                         file_path: clean,
                         staged,
                         is_binary: true,
+                        truncated: file_truncated,
                         hunks: Vec::new(),
                         raw_diff: "Binary file (untracked)".to_owned(),
                     });
                 }
-                synthesize_untracked_diff(&clean, &content_bytes)
+                if file_truncated {
+                    truncate_text_at_line_boundary(&mut content_bytes);
+                }
+                synthesize_untracked_diff(&clean, &content_bytes, file_truncated)
             } else {
                 Vec::new()
             }
@@ -1067,10 +1202,18 @@ pub fn compute_git_diff(
             Vec::new()
         }
     } else {
-        out.stdout
+        let mut bytes = out.stdout;
+        if diff_truncated {
+            truncate_diff_at_line_boundary(&mut bytes);
+        }
+        bytes
     };
 
-    let patch = parse_patch(&raw_bytes);
+    let patch = if diff_truncated {
+        parse_patch_preview(&raw_bytes)
+    } else {
+        parse_patch(&raw_bytes)
+    };
     let hunks = patch_to_hunk_dtos(&patch);
     let raw_diff = String::from_utf8_lossy(&raw_bytes).into_owned();
 
@@ -1078,6 +1221,7 @@ pub fn compute_git_diff(
         file_path: clean,
         staged,
         is_binary: patch.binary,
+        truncated: diff_truncated,
         hunks,
         raw_diff,
     })
@@ -1117,7 +1261,36 @@ pub fn git_stage_paths(
     compute_git_status(canonical_root)
 }
 
-/// Discards unstaged working-tree edits for validated relative paths via `git checkout --`.
+/// Removes an untracked file or directory strictly inside `canonical_root` without following
+/// escaping symlinks.
+fn remove_untracked_inside_root(canonical_root: &Path, clean_rel: &str) -> Result<(), String> {
+    let mut joined = canonical_root.to_path_buf();
+    for segment in clean_rel.split('/') {
+        if segment.is_empty() || segment == "." || segment == ".." {
+            return Err(format!("EINVAL: invalid path segment: {clean_rel}"));
+        }
+        joined.push(segment);
+    }
+    let Some(parent) = joined.parent() else {
+        return Err(format!("EINVAL: invalid untracked path: {clean_rel}"));
+    };
+    let canonical_parent =
+        fs::canonicalize(parent).map_err(|e| format!("ENOENT: cannot access {clean_rel}: {e}"))?;
+    if !canonical_parent.starts_with(canonical_root) {
+        return Err(format!("EACCES: path escapes project root: {clean_rel}"));
+    }
+    let meta = fs::symlink_metadata(&joined)
+        .map_err(|e| format!("ENOENT: cannot inspect {clean_rel}: {e}"))?;
+    if meta.file_type().is_symlink() || meta.is_file() {
+        fs::remove_file(&joined).map_err(|e| format!("EIO: cannot remove {clean_rel}: {e}"))?;
+    } else if meta.is_dir() {
+        fs::remove_dir_all(&joined).map_err(|e| format!("EIO: cannot remove {clean_rel}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Discards unstaged working-tree edits for validated relative paths: removes untracked files
+/// safely inside `canonical_root` and restores tracked files via `git checkout --`.
 pub fn git_discard_paths(canonical_root: &Path, paths: &[String]) -> Result<CodeOkDto, String> {
     if paths.is_empty() {
         return Err("EINVAL: paths must not be empty".to_owned());
@@ -1127,13 +1300,43 @@ pub fn git_discard_paths(canonical_root: &Path, paths: &[String]) -> Result<Code
         cleaned.push(validate_repo_relative_path(raw)?);
     }
 
-    let mut args: Vec<&str> = vec!["checkout", "--"];
+    // Inspect git status for the requested paths so untracked files are deleted directly instead
+    // of failing `git checkout --`.
+    let mut status_args: Vec<&str> = vec!["status", "--porcelain=v2", "-z", "-uall", "--"];
     for p in &cleaned {
-        args.push(p.as_str());
+        status_args.push(p.as_str());
     }
-    let out = run_git_raw(canonical_root, &args, false, 64 * 1024)?;
-    if out.exit_code != 0 {
-        return Err(git_error_message(&args, &out));
+    let mut untracked_set = std::collections::HashSet::new();
+    if let Ok(st_out) = run_git_raw(
+        canonical_root,
+        &status_args,
+        true,
+        MAX_TERMINAL_OUTPUT_BYTES,
+    ) && st_out.exit_code == 0
+    {
+        for entry in parse_status(&st_out.stdout).entries {
+            if entry.kind == EntryKind::Untracked {
+                untracked_set.insert(entry.path);
+            }
+        }
+    }
+
+    let mut tracked_paths: Vec<&str> = Vec::new();
+    for p in &cleaned {
+        if untracked_set.contains(p) {
+            remove_untracked_inside_root(canonical_root, p)?;
+        } else {
+            tracked_paths.push(p.as_str());
+        }
+    }
+
+    if !tracked_paths.is_empty() {
+        let mut args: Vec<&str> = vec!["checkout", "--"];
+        args.extend(tracked_paths);
+        let out = run_git_raw(canonical_root, &args, false, 64 * 1024)?;
+        if out.exit_code != 0 {
+            return Err(git_error_message(&args, &out));
+        }
     }
     Ok(CodeOkDto { ok: true })
 }
@@ -1201,6 +1404,61 @@ pub fn git_switch_branch(
 }
 
 fn list_git_checkpoints(canonical_root: &Path) -> Result<Vec<GitCheckpointDto>, String> {
+    let mut checkpoints: Vec<GitCheckpointDto> = Vec::new();
+
+    // 1. Non-destructive Brulion checkpoint refs (`refs/brulion/checkpoints/*`).
+    if let Ok(ref_out) = run_git_raw(
+        canonical_root,
+        &[
+            "for-each-ref",
+            "--sort=-committerdate",
+            "--format=%(refname)%1f%(objectname)%1f%(committerdate:unix)%1f%(contents:subject)",
+            "refs/brulion/checkpoints",
+        ],
+        true,
+        MAX_DIFF_PREVIEW_BYTES,
+    ) && ref_out.exit_code == 0
+    {
+        let stdout = String::from_utf8_lossy(&ref_out.stdout);
+        for line in stdout.lines() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let mut parts = line.split('\x1f');
+            let ref_name = parts.next().unwrap_or_default().trim().to_owned();
+            let oid = parts.next().unwrap_or_default().trim().to_owned();
+            let time = parts
+                .next()
+                .and_then(|s| s.trim().parse::<i64>().ok())
+                .unwrap_or(0);
+            let subject = parts.next().unwrap_or_default().trim().to_owned();
+            let (branch, message) = if let Some(rest) = subject
+                .strip_prefix("On ")
+                .or_else(|| subject.strip_prefix("WIP on "))
+            {
+                if let Some((b, m)) = rest.split_once(": ") {
+                    (b.to_owned(), m.to_owned())
+                } else {
+                    (String::new(), subject)
+                }
+            } else {
+                (String::new(), subject)
+            };
+            if !ref_name.is_empty() {
+                let idx = u32::try_from(checkpoints.len()).unwrap_or(u32::MAX);
+                checkpoints.push(GitCheckpointDto {
+                    stash_ref: ref_name,
+                    index: idx,
+                    oid,
+                    time,
+                    branch,
+                    message,
+                });
+            }
+        }
+    }
+
+    // 2. Backwards compatibility: include existing `git stash list` entries too.
     let fmt = format!("--format={}", stash_format());
     let out = run_git_raw(
         canonical_root,
@@ -1212,20 +1470,21 @@ fn list_git_checkpoints(canonical_root: &Path) -> Result<Vec<GitCheckpointDto>, 
         return Err(git_error_message(&["stash", "list"], &out));
     }
     let stashes = parse_stashes(&out.stdout);
-    Ok(stashes
-        .into_iter()
-        .map(|s| GitCheckpointDto {
+    for s in stashes {
+        checkpoints.push(GitCheckpointDto {
             stash_ref: format!("stash@{{{}}}", s.index),
-            index: s.index,
+            index: u32::try_from(checkpoints.len()).unwrap_or(s.index),
             oid: s.oid,
             time: s.time,
             branch: s.branch,
             message: s.message,
-        })
-        .collect())
+        });
+    }
+    Ok(checkpoints)
 }
 
-/// Creates, lists, or applies Git stash checkpoints for `canonical_root`.
+/// Creates (non-destructively via `git stash create` + `refs/brulion/checkpoints/*`), lists, or
+/// applies/restores Git checkpoints for `canonical_root`.
 pub fn git_checkpoint_action(
     canonical_root: &Path,
     action: Option<&str>,
@@ -1262,39 +1521,65 @@ pub fn git_checkpoint_action(
             } else {
                 sanitized_label
             };
-            let out = run_git_raw(
+            // `git stash create` captures staged & unstaged working-tree edits into a stash
+            // commit object WITHOUT wiping or modifying the user's working tree.
+            let create_out = run_git_raw(
                 canonical_root,
-                &["stash", "push", "--include-untracked", "-m", &final_label],
+                &["stash", "create", &final_label],
                 false,
                 64 * 1024,
             )?;
-            if out.exit_code != 0 {
-                return Err(git_error_message(&["stash", "push"], &out));
+            if create_out.exit_code != 0 {
+                return Err(git_error_message(&["stash", "create"], &create_out));
             }
-            let stdout_msg = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            let oid = String::from_utf8_lossy(&create_out.stdout)
+                .trim()
+                .to_owned();
+            if oid.is_empty() {
+                let checkpoints = list_git_checkpoints(canonical_root)?;
+                return Ok(GitCheckpointResultDto {
+                    ok: true,
+                    checkpoints,
+                    message: "No local tracked changes to checkpoint".to_owned(),
+                });
+            }
+            let suffix: String = new_token()
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .take(8)
+                .collect();
+            let cp_id = format!("cp-{}-{suffix}", Timestamp::now().as_millisecond());
+            let ref_name = format!("{CHECKPOINT_REF_PREFIX}{cp_id}");
+            let ref_out = run_git_raw(
+                canonical_root,
+                &["update-ref", "-m", &final_label, &ref_name, &oid],
+                false,
+                64 * 1024,
+            )?;
+            if ref_out.exit_code != 0 {
+                return Err(git_error_message(&["update-ref"], &ref_out));
+            }
             let checkpoints = list_git_checkpoints(canonical_root)?;
-            let message = if stdout_msg.is_empty() {
-                format!("Created checkpoint: {final_label}")
-            } else {
-                stdout_msg
-            };
             Ok(GitCheckpointResultDto {
                 ok: true,
                 checkpoints,
-                message,
+                message: format!("Created checkpoint: {final_label}"),
             })
         }
-        "apply" => {
+        "apply" | "restore" => {
+            let checkpoints_before = list_git_checkpoints(canonical_root)?;
             let target_ref = stash_ref
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .unwrap_or("stash@{0}");
-            if !is_safe_stash_ref(target_ref) {
+                .map(str::to_owned)
+                .or_else(|| checkpoints_before.first().map(|c| c.stash_ref.clone()))
+                .unwrap_or_else(|| "stash@{0}".to_owned());
+            if !is_safe_stash_ref(&target_ref) {
                 return Err(format!("EINVAL: invalid stash reference: {target_ref}"));
             }
             let out = run_git_raw(
                 canonical_root,
-                &["stash", "apply", target_ref],
+                &["stash", "apply", &target_ref],
                 false,
                 64 * 1024,
             )?;
@@ -1988,16 +2273,25 @@ mod tests {
         // Reject unsafe branch names.
         assert!(git_switch_branch(&root, "--orphan", false).is_err());
 
-        // Make a dirty edit, discard it, then create & apply a checkpoint.
+        // Make a dirty edit and an untracked file, discard both cleanly.
         fs::write(root.join("README.md"), "temporary edit\n").unwrap();
-        let readme_path = "README.md".to_owned();
-        let discarded = git_discard_paths(&root, std::slice::from_ref(&readme_path)).unwrap();
+        fs::write(root.join("untracked_discard.txt"), "remove me\n").unwrap();
+        let discarded = git_discard_paths(
+            &root,
+            &["README.md".to_owned(), "untracked_discard.txt".to_owned()],
+        )
+        .unwrap();
         assert!(discarded.ok);
         assert_eq!(
             fs::read_to_string(root.join("README.md")).unwrap(),
             "line 1\nline 2 updated\nline 3\n"
         );
+        assert!(
+            !root.join("untracked_discard.txt").exists(),
+            "git_discard_paths must remove untracked files cleanly"
+        );
 
+        // Creating a checkpoint must be NON-DESTRUCTIVE (working tree edits stay intact!).
         fs::write(root.join("README.md"), "checkpointed content\n").unwrap();
         let created_cp =
             git_checkpoint_action(&root, Some("create"), Some("before-refactor"), None).unwrap();
@@ -2005,9 +2299,24 @@ mod tests {
         assert_eq!(created_cp.checkpoints.len(), 1);
         assert!(
             created_cp.checkpoints[0]
+                .stash_ref
+                .starts_with(CHECKPOINT_REF_PREFIX),
+            "expected refs/brulion/checkpoints/ ref, got {}",
+            created_cp.checkpoints[0].stash_ref
+        );
+        assert!(
+            created_cp.checkpoints[0]
                 .message
                 .contains("before-refactor")
         );
+        assert_eq!(
+            fs::read_to_string(root.join("README.md")).unwrap(),
+            "checkpointed content\n",
+            "checkpoint create must NOT wipe the working tree"
+        );
+
+        // Discard back to HEAD, then restore from the non-destructive checkpoint ref.
+        git_discard_paths(&root, &["README.md".to_owned()]).unwrap();
         assert_eq!(
             fs::read_to_string(root.join("README.md")).unwrap(),
             "line 1\nline 2 updated\nline 3\n"
@@ -2029,6 +2338,103 @@ mod tests {
         // Removing project from registry never deletes files on disk.
         assert!(state.remove_project(&added.id).unwrap());
         assert!(root.join("README.md").exists());
+    }
+
+    #[test]
+    fn compute_git_diff_handles_large_modified_and_untracked_files_with_truncation_flag() {
+        if !git_available() {
+            return;
+        }
+        let repo_dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(repo_dir.path()).unwrap();
+
+        run_git_ok(&root, &["init"]);
+        run_git_ok(&root, &["config", "user.name", "Brulion Test"]);
+        run_git_ok(&root, &["config", "user.email", "test@brulion.local"]);
+        run_git_ok(&root, &["config", "commit.gpgsign", "false"]);
+
+        // Seed a small file and a >350 KiB tracked file with Polish UTF-8 characters.
+        fs::write(root.join("small.txt"), "hello\nworld\n").unwrap();
+        let mut original_big = String::with_capacity(380 * 1024);
+        for i in 0..6_000 {
+            original_big.push_str(&format!(
+                "linia-{i:05}: zażółć gęślą jaźń — oryginalna treść pliku\n"
+            ));
+        }
+        assert!(original_big.len() > 350 * 1024);
+        fs::write(root.join("big.txt"), &original_big).unwrap();
+        run_git_ok(&root, &["add", "--", "small.txt", "big.txt"]);
+        run_git_ok(&root, &["commit", "-m", "Seed small and large files"]);
+
+        // Small diff must not be flagged as truncated.
+        fs::write(root.join("small.txt"), "hello\nbrulion\n").unwrap();
+        let small_diff = compute_git_diff(&root, "small.txt", false).unwrap();
+        assert!(!small_diff.truncated);
+        assert!(!small_diff.is_binary);
+        assert_eq!(small_diff.hunks.len(), 1);
+
+        // Modify the >350 KiB tracked file into one huge hunk exceeding MAX_DIFF_PREVIEW_BYTES.
+        let mut modified_big = String::with_capacity(380 * 1024);
+        for i in 0..6_000 {
+            modified_big.push_str(&format!(
+                "linia-{i:05}: zmieniona zażółć gęślą jaźń — zaktualizowany wiersz\n"
+            ));
+        }
+        fs::write(root.join("big.txt"), &modified_big).unwrap();
+
+        let big_diff = compute_git_diff(&root, "big.txt", false).unwrap();
+        assert!(
+            big_diff.truncated,
+            "diff exceeding MAX_DIFF_PREVIEW_BYTES must set truncated = true"
+        );
+        assert!(!big_diff.is_binary);
+        assert!(
+            !big_diff.hunks.is_empty(),
+            "large truncated diff must still produce non-empty hunks"
+        );
+        assert!(
+            !big_diff.hunks[0].lines.is_empty(),
+            "truncated hunk must preserve valid diff lines up to the cap"
+        );
+        assert!(
+            big_diff.raw_diff.ends_with('\n'),
+            "truncated diff should end cleanly on a line boundary"
+        );
+        assert!(big_diff.raw_diff.len() <= MAX_DIFF_PREVIEW_BYTES);
+
+        // Also check staged diff on the >350 KiB file.
+        run_git_ok(&root, &["add", "--", "big.txt"]);
+        let staged_big = compute_git_diff(&root, "big.txt", true).unwrap();
+        assert!(staged_big.truncated);
+        assert!(!staged_big.hunks.is_empty());
+
+        // Untracked >350 KiB file must also succeed with non-empty hunks and truncated = true.
+        fs::write(root.join("untracked_big.txt"), &modified_big).unwrap();
+        let untracked_big = compute_git_diff(&root, "untracked_big.txt", false).unwrap();
+        assert!(
+            untracked_big.truncated,
+            "untracked file > MAX_DIFF_PREVIEW_BYTES must set truncated = true"
+        );
+        assert!(!untracked_big.is_binary);
+        assert_eq!(untracked_big.hunks.len(), 1);
+        assert!(!untracked_big.hunks[0].lines.is_empty());
+        assert!(
+            untracked_big.hunks[0]
+                .lines
+                .iter()
+                .all(|l| l.kind == "add" && !l.text.contains('\u{FFFD}'))
+        );
+
+        // Small untracked file has truncated = false.
+        fs::write(root.join("untracked_small.txt"), "one\ntwo\n").unwrap();
+        let untracked_small = compute_git_diff(&root, "untracked_small.txt", false).unwrap();
+        assert!(!untracked_small.truncated);
+        assert_eq!(untracked_small.hunks.len(), 1);
+        assert_eq!(untracked_small.hunks[0].lines.len(), 2);
+
+        // Verify JSON serialization uses camelCase `"truncated"`.
+        let serialized = serde_json::to_value(&big_diff).unwrap();
+        assert_eq!(serialized["truncated"], serde_json::json!(true));
     }
 
     #[test]

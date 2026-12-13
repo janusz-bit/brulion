@@ -488,7 +488,8 @@ export const de: TranslationDict = {
   settingsAiTestOk: 'Verbunden',
   settingsAiTestFailed: 'Verbindung fehlgeschlagen',
   settingsAiSavedToast: 'KI-Konfiguration gespeichert ({provider})',
-  settingsAiWebOnlyNotice: 'Direkte Verbindungen zu Anthropic, OpenAI, OpenRouter und Ollama sind in der Desktop- und Android-App verfügbar. Im Browser läuft der lokale Modus.',
+  settingsAiWebOnlyNotice:
+    'Direkte KI-Verbindungen funktionieren in der Desktop-, Android- und Browser-WASM-App. Lokale Offline-GGUF-Modelle und MCP-Server erfordern die Desktop- oder Android-App.',
   settingsBackupsDesc: 'Automatische Schnappschüsse deines Notizbuchs',
   settingsBackupsFolder: 'Sicherungsordner',
   settingsBackupsKeep: 'Bis zu {count} Sicherungen behalten',
@@ -751,7 +752,7 @@ export const de: TranslationDict = {
 
   // Wave 7B: Real Import, Export & Static Site Publishing
   settingsIoWebOnlyNotice:
-    'Nativer Import von der Festplatte, Dateiexport und die Veröffentlichung statischer Websites laufen in der Desktop- und Android-Tauri-App. Im Web bleibt die Format- und Exportplan-Vorschau verfügbar.',
+    'Browser-WASM unterstützt Dateiimport, Export-Downloads und statisches HTML-Veröffentlichen. Direkter Ordnerzugriff und Cloud-Importe erfordern die Desktop- oder Android-App.',
   settingsIoImportCardTitle: 'Notizen von Festplatte importieren',
   settingsIoImportCardDesc:
     'Wähle einen der 19 nativen Importer (Obsidian, Logseq, Notion, Evernote, Keep, Apple Notes, CSV, ICS u. a.), um Dateien ohne Überschreiben bestehender Notizen zu importieren.',
@@ -782,7 +783,7 @@ export const de: TranslationDict = {
   settingsIoPublishCardDesc:
     'Erstelle eine eigenständige HTML-Website aus deinen Notizen. Verschlüsselte Dateien (.mdenc) und private Seiten (publish: false) werden niemals veröffentlicht.',
   settingsIoPublishWebOnlyNotice:
-    'Das Veröffentlichen einer statischen Website in einen lokalen Ordner ist in der nativen Tauri-App (Desktop und Android) verfügbar.',
+    'Browser-WASM erstellt eine herunterladbare statische HTML-Website. Das direkte Veröffentlichen in einen lokalen Ordner oder auf einen Server erfordert die Desktop- oder Android-App.',
   settingsIoPublishScopeLabel: 'Veröffentlichungsbereich',
   settingsIoPublishScopeVault: 'Gesamtes Notizbuch',
   settingsIoPublishScopePage: 'Aktive Seite',
@@ -1156,7 +1157,7 @@ export const de: TranslationDict = {
   extensionsTabConsole: 'Luau-Konsole',
   extensionsVmBadge: 'VM: {version}',
   extensionsVmDesktopOnlyNotice:
-    'Live-Ausführung von Luau-Erweiterungen und die Konsole laufen in der nativen Desktop-/Android-Tauri-App. Der Katalog bleibt hier verfügbar.',
+    'Erweiterungen laufen hier in der Browser-WASM-Sandbox. Die native Luau-VM und Dateisystemzugriff sind in der Desktop- und Android-App verfügbar.',
   extensionsVmReloadBtn: 'VM neu laden',
   extensionsVmOpenLiveViewBtn: 'Live-Ansicht öffnen',
   extensionsVmViewsCount: 'Ansichten: {count}',
@@ -1242,6 +1243,7 @@ export const de: TranslationDict = {
   codeModeCommitSuccessToast: 'Commit erstellt: {sha}',
   codeModeDiscardSuccessToast: 'Lokale Änderungen verworfen in {path}',
   codeModeDiffEmpty: 'Keine Diff-Abschnitte für diese Datei vorhanden.',
+  codeModeDiffTruncated: 'Diff bei 256 KB gekürzt — erster Teil wird angezeigt.',
   codeModeDiffBinary: 'Binärdatei — Text-Diff-Vorschau nicht verfügbar.',
   codeModeDiffSelectFile: 'Wähle links eine Datei aus, um den Diff anzuzeigen.',
   codeModeDiffStagedBadge: 'Vorgemerkt',
@@ -1282,7 +1284,7 @@ export const de: TranslationDict = {
     'Lokale ACP-Coding-Agenten, Token-Nutzungsanalyse, flüchtige Secret-Drops und Tailscale-Kopplung laufen in der nativen Desktop-/Android-Tauri-App.',
   acpLocalAgentsTitle: 'Lokale Coding-Agenten (ACP)',
   acpLocalAgentsSubtitle:
-    'Starte Claude Code, Codex, Gemini CLI oder OpenCode lokal über das Agent Client Protocol.',
+    'Starte Antigravity, Claude Code, Codex, Gemini CLI oder OpenCode lokal über das Agent Client Protocol.',
   acpRefreshDiscoveryBtn: 'Erkennung aktualisieren',
   acpAgentInstalledBadge: 'Installiert',
   acpAgentMissingBadge: 'Fehlt',
@@ -1305,6 +1307,7 @@ export const de: TranslationDict = {
   acpNoActiveSessionHint:
     'Wähle oben einen installierten Agenten aus und klicke auf „Sitzung starten“.',
   acpApprovalCardTitle: 'Werkzeugfreigabe angefordert',
+  acpApprovalRawJson: 'Roh-JSON',
   acpApprovalApproveBtn: 'Genehmigen',
   acpApprovalRejectBtn: 'Ablehnen',
   acpSessionStartedToast: 'ACP-Sitzung gestartet ({agent})',
@@ -1658,10 +1661,10 @@ export const de: TranslationDict = {
   settingsAboutShortcutsBtn: 'Tastenkürzel anzeigen',
   settingsIntegrationsDesc: 'GitHub / GitLab / Codeberg, CalDAV und Syncthing verbinden',
   settingsIntegrationsWebNotice:
-    'GitHub-, CalDAV- und Syncthing-Integrationen sind in der nativen Desktop- und Android-App verfügbar.',
+    'WebDAV-, GitHub/GitLab/Forgejo- und CalDAV-Konfiguration funktionieren in Browser-WASM (sofern CORS erlaubt ist). Lokales Syncthing und Web Clipper erfordern die Desktop- oder Android-App.',
   settingsAutomationDesc: 'Geplante KI-Gespräche und lokale HTTP-Webhooks',
   settingsAutomationWebNotice:
-    'KI-Zeitpläne und lokale Webhooks erfordern die native Desktop- oder Android-App.',
+    'Notizbuch-Automatisierungsregeln funktionieren auch in Browser-WASM. KI-Zeitpläne im Hintergrund und lokale HTTP-Webhooks erfordern die Desktop- oder Android-App.',
   settingsExtensionsDesc: 'Integrierte Module und Notizbuch-Skripte verwalten',
   settingsExtensionsOpenFull: 'Erweiterungsansicht öffnen',
   settingsAndroidDesc:
@@ -2225,7 +2228,6 @@ export const de: TranslationDict = {
   gymCatalogMore: 'Mehr anzeigen',
   gymCatalogEmpty: 'Keine passende Übung.',
   // Milestone 4A: Sync, 3-way Merge, Git Wizards & Backups
-  none: '`settingsSyncKeychainDescNone`',
   settingsSyncIntervalLabel: 'Automatische Synchronisierung',
   settingsSyncIntervalDesc: 'Synchronisiert im Hintergrund, solange die App geöffnet ist.',
   settingsSyncIntervalOff: 'Aus',
@@ -4688,6 +4690,9 @@ export const de: TranslationDict = {
   extReviewLineAdded: 'hinzugefügt',
   extReviewLineRemoved: 'entfernt',
   extReviewRun: 'Diese Version ausführen',
+  extReviewWasmSummary: '[Eingebettete WASM-Binärdatei: {size} ({lines} Zeilen) — SHA-256 verifiziert]',
+  extReviewWasmShowRaw: 'Rohdaten anzeigen',
+  extReviewWasmHideRaw: 'Rohdaten ausblenden',
   extReviewLoading: 'Code wird gelesen…',
   extReviewFailed: 'Die Erweiterung konnte nicht gestartet werden: {message}',
 
@@ -5324,4 +5329,22 @@ export const de: TranslationDict = {
   backupDryRunLabel: "Probelauf",
   tabsListAria: "Geöffnete Tabs",
   extUseBuiltinView: "Integrierte Ansicht",
+  baseQuickSearchPlaceholder: "Zeilen filtern…",
+  baseSortLabel: "Sortieren",
+  baseGroupLabel: "Gruppieren",
+  baseGroupNone: "Keine Gruppierung",
+  baseNewRowBtn: "Neu",
+  baseNewRowPlaceholder: "Titel der neuen Notiz…",
+  splitOrientationToggle: "Teilungsrichtung wechseln",
+  splitSwapPanes: "Bereiche tauschen",
+  pdfCiteToJournal: "Im Journal zitieren",
+  pdfCitePlaceholder: "Optionales Zitat oder Notiz…",
+  pdfCitedToast: "Zitat zum heutigen Journal hinzugefügt",
+  statsBreakdownTooltip: "Lesbarer Text: {prose} Wörter · Gesamtes Dokument: {total} Wörter · Ohne Leerzeichen: {noSpaces} Zeichen",
+  inspectorTabStack: "Stapel",
+  inspectorStackEmpty: "Shift+Klick auf einen Link oder eine Seite stapelt Notizen hier nebeneinander.",
+  inspectorStackClear: "Stapel leeren",
+  inspectorStackOpenMain: "Als Hauptseite öffnen",
+  inspectorStackRemove: "Vom Stapel entfernen",
+  inspectorStackHint: "Shift+Klick: Stapel · Alt+Klick: Teilen",
 };

@@ -344,9 +344,14 @@ pub struct HostAgent {
     pub command: String,
 }
 
-/// Built-in presets accepted by `--agent claude|codex|gemini|opencode`.
+/// Built-in presets accepted by `--agent antigravity|claude|codex|gemini|opencode`.
 pub fn agent_preset(id: &str) -> Option<HostAgent> {
     match id {
+        "antigravity" | "agy" => Some(HostAgent {
+            id: "antigravity".to_owned(),
+            name: "Antigravity".to_owned(),
+            command: "agy acp".to_owned(),
+        }),
         "claude" => Some(HostAgent {
             id: "claude".to_owned(),
             name: "Claude Code".to_owned(),
@@ -398,7 +403,7 @@ pub fn parse_host_agent(spec: &str) -> Result<HostAgent, String> {
     if command.is_empty() {
         let mut known = agent_preset(id).ok_or_else(|| {
             format!(
-                "no command for the agent {id} (id=command, or one of claude, codex, gemini, opencode)"
+                "no command for the agent {id} (id=command, or one of antigravity, claude, codex, gemini, opencode)"
             )
         })?;
         if !name.is_empty() {
@@ -8354,4 +8359,23 @@ pub fn format_cannot_listen(address: &HostAddress, port: u16, reason: &str) -> S
         port,
         reason
     )
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    #[test]
+    fn antigravity_and_agy_presets_parse() {
+        let from_full = parse_host_agent("antigravity").expect("antigravity preset");
+        assert_eq!(from_full.id, "antigravity");
+        assert_eq!(from_full.name, "Antigravity");
+        assert_eq!(from_full.command, "agy acp");
+
+        let from_alias = parse_host_agent("agy").expect("agy alias preset");
+        assert_eq!(from_alias, from_full);
+
+        let err = parse_host_agent("unknown_agent").unwrap_err();
+        assert!(err.contains("antigravity"), "unexpected error: {err}");
+    }
 }

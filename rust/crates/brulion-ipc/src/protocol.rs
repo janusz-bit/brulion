@@ -91,9 +91,9 @@ pub fn folder_problem(
             "{folder} belongs to another user: {what} listens only in the user's own runtime folder"
         );
     }
-    if facts.mode & 0o022 != 0 {
+    if facts.mode & 0o077 != 0 {
         return format!(
-            "Others can write to {folder}: {what} listens only in a folder only the user can change"
+            "Others can access {folder}: {what} listens only in a folder only the user can access"
         );
     }
     String::new()

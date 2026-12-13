@@ -1237,12 +1237,24 @@ pub fn read_reply(settings: &Settings, response: &Response) -> Reply {
         }
         reply.text = message.get("content").to_qstring();
         reply.thoughts = reasoning_of(&message).trim().to_string();
-        for call in message.get("tool_calls").to_array() {
+        for (idx, call) in message.get("tool_calls").to_array().into_iter().enumerate() {
             let function = call.get("function");
-            // The arguments are a JSON text (an object), not an object.
-            let arguments = from_json(function.get("arguments").to_qstring().as_bytes());
+            // The arguments are normally a JSON text (an object), though some compatible servers
+            // (e.g. Ollama proxies) may serialize them directly as a JSON object.
+            let raw_args = function.get("arguments");
+            let arguments = if raw_args.is_object() {
+                raw_args.clone()
+            } else {
+                from_json(raw_args.to_qstring().as_bytes())
+            };
+            let raw_id = call.get("id").to_qstring();
+            let id = if raw_id.is_empty() {
+                format!("call_{idx}")
+            } else {
+                raw_id
+            };
             reply.tool_calls.push(ToolCall {
-                id: call.get("id").to_qstring(),
+                id,
                 name: function.get("name").to_qstring(),
                 input: match &arguments {
                     Json::Object(object) => object_to_map(object),
@@ -1509,7 +1521,11 @@ impl StreamReader {
             if choice.get("index").to_integer_or(0) != 0 {
                 continue; // (the first choice is the answer)
             }
-            let delta = choice.get("delta");
+            let delta = if choice.get("delta").is_object() {
+                choice.get("delta")
+            } else {
+                choice.get("message")
+            };
             let more = delta.get("content").to_qstring();
             if !more.is_empty() {
                 self.text.push_str(&more);
@@ -1521,7 +1537,7 @@ impl StreamReader {
                 self.refusal.push_str(&more);
             }
             // Thoughts: llama.cpp's server, vLLM and DeepSeek say reasoning_content, others
-            // reasoning.
+            // reasoning. Never append both when a proxy emits both fields in the same delta.
             for key in ["reasoning_content", "reasoning"] {
                 let more = delta.get(key).to_qstring();
                 if more.is_empty() {
@@ -1530,18 +1546,47 @@ impl StreamReader {
                 self.thoughts_key = key.into();
                 self.partial.thoughts.push_str(&more);
                 changed = true;
+                break;
             }
             for call in delta.get("tool_calls").to_array() {
                 let function = call.get("function");
-                // A call by its index; a server that gives none: a new call when it has an id.
+                let id = call.get("id").to_qstring();
+                let name = function.get("name").to_qstring();
+                // A call by its index; tolerate servers (such as Ollama) that omit `index`, emit
+                // `id: null` on continuation chunks, or reuse `index: 0` across distinct call ids.
                 let mut at = call.get("index").to_integer_or(-1);
                 if at < 0 {
-                    let has_id = call.as_object().is_some_and(|o| o.contains_key("id"));
-                    at = if has_id || self.calls.is_empty() {
-                        self.calls.len() as i64
+                    if !id.is_empty() {
+                        at = self
+                            .calls
+                            .iter()
+                            .position(|c| c.id == id)
+                            .unwrap_or(self.calls.len()) as i64;
                     } else {
-                        self.calls.len() as i64 - 1
-                    };
+                        let starts_new_without_id = !self.calls.is_empty()
+                            && !name.is_empty()
+                            && !self.calls.last().unwrap().arguments.is_empty();
+                        at = if self.calls.is_empty() || starts_new_without_id {
+                            self.calls.len() as i64
+                        } else {
+                            self.calls.len() as i64 - 1
+                        };
+                    }
+                } else if (at as usize) < self.calls.len() {
+                    let existing = &self.calls[at as usize];
+                    if !id.is_empty() && !existing.id.is_empty() && existing.id != id {
+                        at = self
+                            .calls
+                            .iter()
+                            .position(|c| c.id == id)
+                            .unwrap_or(self.calls.len()) as i64;
+                    } else if id.is_empty()
+                        && !name.is_empty()
+                        && !existing.name.is_empty()
+                        && !existing.arguments.is_empty()
+                    {
+                        at = self.calls.len() as i64;
+                    }
                 }
                 if at >= 256 {
                     continue;
@@ -1551,16 +1596,18 @@ impl StreamReader {
                     self.calls.push(OpenAiCall::default());
                 }
                 let c = &mut self.calls[at];
-                let id = call.get("id").to_qstring();
                 if !id.is_empty() {
                     c.id = id;
                 }
-                let name = function.get("name").to_qstring();
                 if !name.is_empty() {
                     c.name.push_str(&name);
                 }
-                c.arguments
-                    .push_str(&function.get("arguments").to_qstring());
+                let raw_args = function.get("arguments");
+                if raw_args.is_object() {
+                    c.arguments.push_str(&compact(raw_args));
+                } else {
+                    c.arguments.push_str(&raw_args.to_qstring());
+                }
             }
             let finish = choice.get("finish_reason").to_qstring();
             if !finish.is_empty() {
@@ -1615,9 +1662,15 @@ impl StreamReader {
             let calls = self
                 .calls
                 .iter()
-                .map(|call| {
+                .enumerate()
+                .map(|(idx, call)| {
+                    let id = if call.id.is_empty() {
+                        format!("call_{idx}")
+                    } else {
+                        call.id.clone()
+                    };
                     Json::Object(object(vec![
-                        ("id", Json::from(call.id.as_str())),
+                        ("id", Json::from(id)),
                         ("type", Json::from("function")),
                         (
                             "function",

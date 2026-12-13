@@ -280,6 +280,7 @@ pub fn run() {
             acp_agents::acp_session_start,
             acp_agents::acp_session_send,
             acp_agents::acp_session_respond_permission,
+            acp_agents::acp_session_cancel,
             acp_agents::acp_session_stop,
             acp_agents::acp_session_poll,
             acp_agents::agent_usage_summary,
@@ -945,6 +946,40 @@ mod config_tests {
             doc.contains(&format!("{methods}-method")),
             "docs/TAURI.md does not say the contract has {methods} methods"
         );
+    }
+
+    #[test]
+    fn all_tauri_event_names_are_valid_tauri_v2_identifiers() {
+        // Tauri v2 strictly allows only [A-Za-z0-9\-/:_] in event names (dots fail with
+        // IllegalEventName at runtime). Guard every emitted event constant here.
+        for name in [
+            crate::rpc::SHELL_EVENT,
+            crate::watch::EVENT,
+            crate::tray::QUIT_EVENT,
+            crate::acp_agents::ACP_EVENT,
+            crate::platform_desktop::DEEP_LINK_EVENT,
+            crate::platform_desktop::TRAY_ACTION_EVENT,
+            crate::ipc_server::IPC_UI_REQUEST_EVENT,
+            crate::ipc_server::IPC_ACTION_EVENT,
+            crate::local_ai::LOCAL_MODEL_PROGRESS_EVENT,
+            crate::ai::AI_STREAM_EVENT,
+            crate::speech::SPEECH_PROGRESS_EVENT,
+            crate::speech::DICTATION_UPDATE_EVENT,
+            crate::automation::AUTOMATION_RULE_FIRED_EVENT,
+            crate::automation::SCHEDULE_RAN_EVENT,
+            crate::code_pty::EVENT_TERMINAL_OUTPUT,
+            crate::services::MCP_STATUS_EVENT,
+            crate::services::HOOK_SERVER_STATUS_EVENT,
+            crate::sync::SYNC_PROGRESS_EVENT,
+        ] {
+            assert!(
+                !name.is_empty()
+                    && name
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '/' | ':' | '_')),
+                "Tauri v2 illegal event name: `{name}`"
+            );
+        }
     }
 
     #[test]

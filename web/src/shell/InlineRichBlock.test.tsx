@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EditorBlock, PageRichBlocksResult } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
@@ -241,5 +241,125 @@ describe('InlineRichBlock — embedded ```query blocks', () => {
     expect(keys.has('dataview:1')).toBe(true);
     expect(detectInlineRichBlock(qText, richBlocks)?.dataviewBlock?.index).toBe(1);
     expect(detectInlineRichBlock(dvText, richBlocks)?.dataviewBlock?.index).toBe(0);
+  });
+
+  it('renders single-card formatted Markdown transclusion (headings, bullets, bold/code, clickable links & tags) without double headers', () => {
+    const onOpenPage = vi.fn();
+    const onClickTag = vi.fn();
+    const onEditSource = vi.fn();
+    const blockText = '![[Żółw]]';
+    const richBlocks: PageRichBlocksResult = {
+      ...makeRichBlocks([]),
+      transclusions: [
+        {
+          kind: 'page',
+          token: '![[Żółw]]',
+          targetTitle: 'Żółw',
+          targetPageId: 'Notatki/Żółw.md',
+          found: true,
+          snippet: [
+            '## Opieka nad żółwiem',
+            '- Karmić **świeżymi** ziołami i *mleczem*',
+            '  - Zobacz też [[Remont domu]] oraz `temp: 28C`',
+            '- [x] Sprawdzić lampę UVB #zwierzęta',
+          ].join('\n'),
+        },
+      ],
+    };
+
+    const detected = detectInlineRichBlock(blockText, richBlocks);
+    expect(detected?.kind).toBe('transclusion');
+    expect(detected?.transclusion?.item.targetTitle).toBe('Żółw');
+
+    render(
+      <InlineRichBlock
+        block={makeBlock('blk-tr-zolw', blockText)}
+        detected={detected!}
+        onEditSource={onEditSource}
+        onOpenPage={onOpenPage}
+        onClickTag={onClickTag}
+      />,
+    );
+
+    const card = screen.getByTestId('inline-rich-block-blk-tr-zolw');
+    expect(card).toHaveClass('irb--transclusion');
+    // Single clean embed card — no double-nested outer/inner "Embedded note" + "Page transclusion" headers
+    expect(card).not.toHaveTextContent('Embedded note');
+    expect(card).not.toHaveTextContent('Page transclusion');
+    expect(card.querySelectorAll('.rich-card__head')).toHaveLength(0);
+
+    // Structured Markdown elements rendered cleanly
+    expect(card.querySelector('h2')).toHaveTextContent('Opieka nad żółwiem');
+    expect(card.querySelectorAll('ul li').length).toBeGreaterThanOrEqual(3);
+    expect(card.querySelector('strong')).toHaveTextContent('świeżymi');
+    expect(card.querySelector('em')).toHaveTextContent('mleczem');
+    expect(card.querySelector('code')).toHaveTextContent('temp: 28C');
+
+    // Clickable [[wiki-link]] inside transclusion calls onOpenPage
+    const wikiBtn = within(card).getByRole('button', { name: 'Remont domu' });
+    fireEvent.click(wikiBtn);
+    expect(onOpenPage).toHaveBeenCalledWith('Remont domu');
+
+    // Clickable #tag pill inside transclusion
+    const tagBtn = card.querySelector<HTMLButtonElement>('button.inline-tag');
+    expect(tagBtn).toHaveTextContent('#zwierzęta');
+    fireEvent.click(tagBtn!);
+    expect(onClickTag).toHaveBeenCalledWith('zwierzęta');
+
+    // Subtle ↗ open button navigates to embedded page
+    fireEvent.click(screen.getByTestId('inline-rich-open-blk-tr-zolw'));
+    expect(onOpenPage).toHaveBeenCalledWith('Notatki/Żółw.md');
+  });
+
+  it('avoids duplicate headers on inline calc, diagram, and chart blocks', () => {
+    const richBlocks: PageRichBlocksResult = {
+      ...makeRichBlocks([]),
+      calcBlocks: [
+        {
+          index: 0,
+          startLine: 0,
+          source: '2 + 2',
+          lines: [{ line: 0, expression: '2 + 2', result: '4' }],
+        },
+      ],
+      charts: [
+        {
+          index: 0,
+          startLine: 4,
+          source: 'type: bar\ntitle: Koszty materiałów',
+          title: 'Koszty materiałów',
+          svg: '<svg viewBox="0 0 10 10"><rect width="10" height="10"/></svg>',
+        },
+      ],
+    };
+
+    const calcDetected = detectInlineRichBlock('```calc\n2 + 2\n```', richBlocks)!;
+    const chartDetected = detectInlineRichBlock(
+      '```chart\ntype: bar\ntitle: Koszty materiałów\n```',
+      richBlocks,
+    )!;
+
+    render(
+      <div>
+        <InlineRichBlock
+          block={makeBlock('blk-calc', '```calc\n2 + 2\n```')}
+          detected={calcDetected}
+          onEditSource={vi.fn()}
+        />
+        <InlineRichBlock
+          block={makeBlock('blk-chart', '```chart\ntype: bar\ntitle: Koszty materiałów\n```')}
+          detected={chartDetected}
+          onEditSource={vi.fn()}
+        />
+      </div>,
+    );
+
+    const calcCard = screen.getByTestId('inline-rich-block-blk-calc');
+    expect(calcCard.querySelectorAll('.rich-card__head')).toHaveLength(0);
+    expect(calcCard).toHaveTextContent('4');
+
+    const chartCard = screen.getByTestId('inline-rich-block-blk-chart');
+    expect(chartCard.querySelectorAll('.rich-card__head')).toHaveLength(0);
+    expect(chartCard).toHaveTextContent('Koszty materiałów');
   });
 });

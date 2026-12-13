@@ -47,9 +47,14 @@ enum ActiveBackend {
     #[cfg(target_os = "windows")]
     WindowsDpapi,
     #[cfg(target_os = "android")]
-    AndroidKeystore,
+    AndroidPlaintextFallback,
     Memory,
     FileFallback,
+}
+
+#[cfg(any(target_os = "android", test))]
+const fn android_plaintext_status_metadata() -> (&'static str, bool) {
+    ("plaintext-fallback", false)
 }
 
 impl ActiveBackend {
@@ -62,14 +67,19 @@ impl ActiveBackend {
             #[cfg(target_os = "windows")]
             Self::WindowsDpapi => "windows-dpapi",
             #[cfg(target_os = "android")]
-            Self::AndroidKeystore => "android-keystore",
+            Self::AndroidPlaintextFallback => android_plaintext_status_metadata().0,
             Self::Memory => "os-keychain",
             Self::FileFallback => "file-0600",
         }
     }
 
     const fn is_os_keychain(self) -> bool {
-        !matches!(self, Self::FileFallback)
+        match self {
+            #[cfg(target_os = "android")]
+            Self::AndroidPlaintextFallback => android_plaintext_status_metadata().1,
+            Self::FileFallback => false,
+            _ => true,
+        }
     }
 }
 
@@ -135,7 +145,7 @@ fn probe_os_backend() -> ActiveBackend {
     }
     #[cfg(target_os = "android")]
     {
-        ActiveBackend::AndroidKeystore
+        ActiveBackend::AndroidPlaintextFallback
     }
     #[cfg(not(any(
         target_os = "linux",
@@ -255,7 +265,7 @@ fn store_secret_raw(account: &str, secret: &str) -> bool {
         #[cfg(target_os = "windows")]
         ActiveBackend::WindowsDpapi => windows_dpapi_store(account, secret),
         #[cfg(target_os = "android")]
-        ActiveBackend::AndroidKeystore => android_keystore_store(account, secret),
+        ActiveBackend::AndroidPlaintextFallback => android_keystore_store(account, secret),
     }
 }
 
@@ -274,7 +284,7 @@ fn load_secret_raw(account: &str) -> Option<String> {
         #[cfg(target_os = "windows")]
         ActiveBackend::WindowsDpapi => windows_dpapi_load(account),
         #[cfg(target_os = "android")]
-        ActiveBackend::AndroidKeystore => android_keystore_load(account),
+        ActiveBackend::AndroidPlaintextFallback => android_keystore_load(account),
     }
 }
 
@@ -295,7 +305,7 @@ fn delete_secret_raw(account: &str) -> bool {
         #[cfg(target_os = "windows")]
         ActiveBackend::WindowsDpapi => windows_dpapi_delete(account),
         #[cfg(target_os = "android")]
-        ActiveBackend::AndroidKeystore => android_keystore_delete(account),
+        ActiveBackend::AndroidPlaintextFallback => android_keystore_delete(account),
     }
 }
 
@@ -364,8 +374,16 @@ fn linux_secret_delete(account: &str) -> bool {
 
 // ---- macOS: Keychain (`security -i`) ------------------------------------------------------------
 
-#[cfg(target_os = "macos")]
-fn escape_security_arg(raw: &str) -> String {
+#[cfg(any(target_os = "macos", test))]
+fn is_safe_security_input(raw: &str) -> bool {
+    !raw.contains(['\n', '\r', '\0'])
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn escape_security_arg(raw: &str) -> Option<String> {
+    if !is_safe_security_input(raw) {
+        return None;
+    }
     let mut out = String::with_capacity(raw.len() + 2);
     out.push('"');
     for ch in raw.chars() {
@@ -375,7 +393,17 @@ fn escape_security_arg(raw: &str) -> String {
         out.push(ch);
     }
     out.push('"');
-    out
+    Some(out)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn build_macos_security_store_line(service: &str, account: &str, secret: &str) -> Option<String> {
+    Some(format!(
+        "add-generic-password -U -s {} -a {} -w {}\n",
+        escape_security_arg(service)?,
+        escape_security_arg(account)?,
+        escape_security_arg(secret)?
+    ))
 }
 
 #[cfg(target_os = "macos")]
@@ -383,6 +411,10 @@ fn macos_keychain_store(account: &str, secret: &str) -> bool {
     use std::io::Write;
     use std::process::{Command, Stdio};
 
+    let Some(cmd_line) = build_macos_security_store_line(SERVICE_NAME, account, secret) else {
+        log::warn!("rejecting macOS keychain secret/account containing control newline or NUL");
+        return false;
+    };
     let Ok(mut child) = Command::new("security")
         .arg("-i")
         .stdin(Stdio::piped())
@@ -392,12 +424,6 @@ fn macos_keychain_store(account: &str, secret: &str) -> bool {
     else {
         return false;
     };
-    let cmd_line = format!(
-        "add-generic-password -U -s {} -a {} -w {}\n",
-        escape_security_arg(SERVICE_NAME),
-        escape_security_arg(account),
-        escape_security_arg(secret)
-    );
     if let Some(mut stdin) = child.stdin.take()
         && stdin.write_all(cmd_line.as_bytes()).is_err()
     {
@@ -411,6 +437,9 @@ fn macos_keychain_store(account: &str, secret: &str) -> bool {
 fn macos_keychain_load(account: &str) -> Option<String> {
     use std::process::{Command, Stdio};
 
+    if !is_safe_security_input(account) {
+        return None;
+    }
     let output = Command::new("security")
         .args([
             "find-generic-password",
@@ -436,6 +465,9 @@ fn macos_keychain_load(account: &str) -> Option<String> {
 fn macos_keychain_delete(account: &str) -> bool {
     use std::process::{Command, Stdio};
 
+    if !is_safe_security_input(account) {
+        return false;
+    }
     Command::new("security")
         .args(["delete-generic-password", "-s", SERVICE_NAME, "-a", account])
         .stdin(Stdio::null())
@@ -659,5 +691,43 @@ mod tests {
 
         assert!(android_keystore_delete("acct-1"));
         assert!(android_keystore_load("acct-1").is_none());
+    }
+
+    #[test]
+    fn macos_security_input_rejects_newlines_and_nul() {
+        assert!(
+            build_macos_security_store_line(
+                "io.github.januszbit.brulion",
+                "acct:key",
+                "safe\"pass\\word"
+            )
+            .is_some()
+        );
+        assert!(
+            build_macos_security_store_line(
+                "io.github.januszbit.brulion",
+                "acct:key",
+                "bad\ndelete-generic-password"
+            )
+            .is_none()
+        );
+        assert!(
+            build_macos_security_store_line("io.github.januszbit.brulion", "acct\rkey", "secret")
+                .is_none()
+        );
+        assert!(
+            build_macos_security_store_line("io.github.januszbit.brulion", "acct:key", "sec\0ret")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn android_plaintext_fallback_is_not_reported_as_hardware_keychain() {
+        // FileFallback and Android plaintext fallback must report available == false.
+        assert!(!ActiveBackend::FileFallback.is_os_keychain());
+        assert_eq!(
+            android_plaintext_status_metadata(),
+            ("plaintext-fallback", false)
+        );
     }
 }

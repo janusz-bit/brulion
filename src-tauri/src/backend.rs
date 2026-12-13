@@ -17,10 +17,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use brulion_app_shell::{
-    AppSettingsSnapshot, AppShell, JournalListResult, NotificationKind, PlatformKind,
-    QuickCaptureResult, RecentVault, ResolvedOpenRef, RpcError, ShellConfig, ShellEvent,
-    SyncStateKind, SyncStatus, ThemeResponse, UiLanguage, UpcomingReminder, VaultChangeReason,
-    VaultDeleteResult, VaultDocsResult, VaultStatus, is_docs_vault_path,
+    AppSettingsSnapshot, AppShell, ExtensionAppOverlayDto, JournalListResult, NotificationKind,
+    PlatformKind, QuickCaptureResult, RecentVault, ResolvedOpenRef, RpcError, ShellConfig,
+    ShellEvent, SyncStateKind, SyncStatus, ThemeResponse, UiLanguage, UpcomingReminder,
+    VaultChangeReason, VaultDeleteResult, VaultDocsResult, VaultStatus, is_docs_vault_path,
 };
 use brulion_extensions::appapi::ThemeLayer;
 use brulion_host::Clock;
@@ -445,6 +445,17 @@ impl AppBackend {
     ) -> (ThemeResponse, Vec<ShellEvent>) {
         let res = self.shell.set_live_theme_layer(layer);
         (res, self.drain_events())
+    }
+
+    /// Pushes a host-collected extension app overlay (e.g. Desktop Luau VM `brulion.app.*`
+    /// contributions, theme vars, input rules, tag styles, view replacements, destinations)
+    /// into [`AppShell`] and returns any drained [`ShellEvent`]s.
+    pub fn set_host_extension_overlay(
+        &mut self,
+        overlay: Option<ExtensionAppOverlayDto>,
+    ) -> Vec<ShellEvent> {
+        self.shell.set_host_extension_overlay(overlay);
+        self.drain_events()
     }
 
     /// Quick-captures `text` into today's journal, recording our own-write echo and returning

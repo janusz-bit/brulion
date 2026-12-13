@@ -394,6 +394,8 @@ export function useCodeWorkspace() {
   }, []);
 
   const fileSearchSeqRef = useRef(0);
+  const diffReqSeqRef = useRef(0);
+  const fileOpenSeqRef = useRef(0);
   const fileSearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -457,10 +459,12 @@ export function useCodeWorkspace() {
   const handleOpenDiff = useCallback(
     async (filePath: string, staged: boolean) => {
       if (!activeProjectId) return;
+      const seq = ++diffReqSeqRef.current;
       setSelectedDiffTarget({ filePath, staged });
       setDiffLoading(true);
       try {
         const diff = await codeGitDiff(activeProjectId, filePath, staged);
+        if (diffReqSeqRef.current !== seq) return;
         setActiveDiff(diff);
         void codeGitDiffBase({
           projectId: activeProjectId,
@@ -468,14 +472,25 @@ export function useCodeWorkspace() {
           baseRef: baseBranch ?? undefined,
           staged,
         })
-          .then((res) => setDiffBaseDto(res))
-          .catch(() => setDiffBaseDto(null));
+          .then((res) => {
+            if (diffReqSeqRef.current === seq) {
+              setDiffBaseDto(res);
+            }
+          })
+          .catch(() => {
+            if (diffReqSeqRef.current === seq) {
+              setDiffBaseDto(null);
+            }
+          });
       } catch (err) {
+        if (diffReqSeqRef.current !== seq) return;
         setActiveDiff(null);
         setDiffBaseDto(null);
         notify(formatError(err), 'danger');
       } finally {
-        setDiffLoading(false);
+        if (diffReqSeqRef.current === seq) {
+          setDiffLoading(false);
+        }
       }
     },
     [activeProjectId, baseBranch, notify],
@@ -790,19 +805,33 @@ export function useCodeWorkspace() {
 
   const handleOpenFile = async (relativePath: string, line?: number) => {
     if (!activeProjectId) return;
+    const seq = ++fileOpenSeqRef.current;
     setFileReadLoading(true);
     setTargetLine(line ?? null);
     setRecentFiles((prev) => [relativePath, ...prev.filter((p) => p !== relativePath)].slice(0, 12));
     try {
       const content = await codeFileRead(activeProjectId, relativePath);
+      if (fileOpenSeqRef.current !== seq) return;
       setOpenedFile(content);
+      setHighlightedFile(null);
       void codeFileHighlight(activeProjectId, relativePath)
-        .then((hl) => setHighlightedFile(hl))
-        .catch(() => setHighlightedFile(null));
+        .then((hl) => {
+          if (fileOpenSeqRef.current === seq) {
+            setHighlightedFile(hl);
+          }
+        })
+        .catch(() => {
+          if (fileOpenSeqRef.current === seq) {
+            setHighlightedFile(null);
+          }
+        });
     } catch (err) {
+      if (fileOpenSeqRef.current !== seq) return;
       notify(formatError(err), 'danger');
     } finally {
-      setFileReadLoading(false);
+      if (fileOpenSeqRef.current === seq) {
+        setFileReadLoading(false);
+      }
     }
   };
 
@@ -1285,6 +1314,16 @@ export function CodeChangesPanel({ ws }: { ws: CodeWorkspace }) {
                     ]}
                   />
                 </div>
+                {activeDiff.truncated ? (
+                  <div
+                    className="code-diff-truncated-banner"
+                    role="status"
+                    data-testid="code-diff-truncated-banner"
+                  >
+                    <BrulionIcon name="circle-alert" size={14} aria-hidden="true" />
+                    <span>{t('codeModeDiffTruncated')}</span>
+                  </div>
+                ) : null}
                 {activeDiff.isBinary ? (
                   <EmptyState message={t('codeModeDiffBinary')} />
                 ) : activeDiff.hunks.length === 0 ? (

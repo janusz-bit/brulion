@@ -80,6 +80,8 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
   const followLink = useAppStore((s) => s.followLink);
   const navigate = useAppStore((s) => s.navigate);
   const toggleTask = useAppStore((s) => s.toggleTask);
+  const snoozeReminder = useAppStore((s) => s.snoozeReminder);
+  const snoozeMinutes = useAppStore((s) => s.settings?.snoozeMinutes ?? 10);
   const loadJournalDayContext = useAppStore((s) => s.loadJournalDayContext);
   const parseNaturalDate = useAppStore((s) => s.parseNaturalDate);
   const fetchPageRichBlocks = useAppStore((s) => s.fetchPageRichBlocks);
@@ -289,7 +291,20 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
                     type="button"
                     className="b-btn b-btn--ghost b-btn--sm"
                     data-testid={`journal-missed-snooze-${item.id}`}
-                    onClick={() => setDismissedMissedIds((prev) => new Set(prev).add(item.id))}
+                    onClick={() => {
+                      const rawLine = (item as { line?: number }).line;
+                      const parsedLine =
+                        typeof rawLine === 'number' && Number.isFinite(rawLine)
+                          ? rawLine
+                          : (() => {
+                              const m = /:(\d+)$/.exec(item.id);
+                              return m ? Number(m[1]) : 1;
+                            })();
+                      setDismissedMissedIds((prev) => new Set(prev).add(item.id));
+                      void snoozeReminder(item.pageId, parsedLine, snoozeMinutes).catch(() => {
+                        // Keep UI dismissed even if backend does not support reminders.snooze yet.
+                      });
+                    }}
                   >
                     {t('journalMissedSnooze')}
                   </button>

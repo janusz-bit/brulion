@@ -12,6 +12,103 @@ import { useI18n } from '@/i18n/useI18n';
 import type { ExtensionApprovalReviewResult } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 
+type DiffRow = ExtensionApprovalReviewResult['diffLines'][number];
+
+type ApprovalPreviewEntry =
+  | { kind: 'line'; row: DiffRow; key: string }
+  | {
+      kind: 'wasmBlock';
+      id: string;
+      headerRow?: DiffRow;
+      footerRow?: DiffRow;
+      bodyRows: DiffRow[];
+      sizeLabel: string;
+      lineCount: number;
+    };
+
+const WASM_FENCE_OPEN_RE = /^\s*(```|~~~)\s*wasm(?:\+[a-z0-9+_-]+)?(?:\s.*)?$/i;
+const PURE_BASE64_LINE_RE = /^[A-Za-z0-9+/=]{40,}$/;
+
+function formatWasmSize(rows: DiffRow[]): string {
+  let b64Chars = 0;
+  for (const r of rows) {
+    b64Chars += r.text.replace(/\s+/g, '').length;
+  }
+  const approxBytes = Math.max(0, Math.round((b64Chars * 3) / 4));
+  if (approxBytes < 1024) return `${approxBytes} B`;
+  return `${(approxBytes / 1024).toFixed(1)} KB`;
+}
+
+export function buildApprovalPreviewEntries(lines: DiffRow[]): ApprovalPreviewEntry[] {
+  const out: ApprovalPreviewEntry[] = [];
+  let blockIdx = 0;
+  let i = 0;
+
+  while (i < lines.length) {
+    const row = lines[i]!;
+    const openMatch = WASM_FENCE_OPEN_RE.exec(row.text);
+    if (openMatch) {
+      const fence = openMatch[1]!;
+      const closeRe = new RegExp(`^\\s*${fence}\\s*$`);
+      const bodyRows: DiffRow[] = [];
+      let j = i + 1;
+      let footerRow: DiffRow | undefined;
+      while (j < lines.length) {
+        if (closeRe.test(lines[j]!.text)) {
+          footerRow = lines[j];
+          j += 1;
+          break;
+        }
+        bodyRows.push(lines[j]!);
+        j += 1;
+      }
+      if (bodyRows.length > 0) {
+        out.push({
+          kind: 'wasmBlock',
+          id: `wasm-block-${blockIdx++}`,
+          headerRow: row,
+          footerRow,
+          bodyRows,
+          sizeLabel: formatWasmSize(bodyRows),
+          lineCount: bodyRows.length,
+        });
+        i = j;
+        continue;
+      }
+    }
+
+    // Also collapse long unfenced base64 runs (e.g. when "Changes only" filters out the unchanged
+    // opening ```wasm+gzip fence line).
+    if (PURE_BASE64_LINE_RE.test(row.text.trim())) {
+      let j = i;
+      while (j < lines.length && PURE_BASE64_LINE_RE.test(lines[j]!.text.trim())) {
+        j += 1;
+      }
+      if (j - i >= 8) {
+        const bodyRows = lines.slice(i, j);
+        out.push({
+          kind: 'wasmBlock',
+          id: `wasm-block-${blockIdx++}`,
+          bodyRows,
+          sizeLabel: formatWasmSize(bodyRows),
+          lineCount: bodyRows.length,
+        });
+        i = j;
+        continue;
+      }
+    }
+
+    out.push({
+      kind: 'line',
+      row,
+      key: `${i}-${row.oldLine ?? 0}-${row.newLine ?? 0}`,
+    });
+    i += 1;
+  }
+
+  return out;
+}
+
 export function ShellExtensionApproval() {
   const { t } = useI18n();
   const target = useAppStore((s) => s.extensionApprovalTarget);
@@ -23,6 +120,7 @@ export function ShellExtensionApproval() {
   const [review, setReview] = useState<ExtensionApprovalReviewResult | null>(null);
   const [stale, setStale] = useState(false);
   const [diffMode, setDiffMode] = useState<'changes' | 'whole'>('changes');
+  const [expandedWasmBlocks, setExpandedWasmBlocks] = useState<Record<string, boolean>>({});
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -33,6 +131,7 @@ export function ShellExtensionApproval() {
     if (!client || !target) return;
     setError(null);
     setReview(null);
+    setExpandedWasmBlocks({});
     try {
       const res = await client.call('extensions.approvalReview', {
         id: target.extensionId,
@@ -94,6 +193,37 @@ export function ShellExtensionApproval() {
     return changed.length > 0 ? changed : review.diffLines;
   }, [review, diffMode]);
 
+  const previewEntries = useMemo(() => buildApprovalPreviewEntries(visibleLines), [visibleLines]);
+
+  const renderDiffRow = (row: DiffRow, key: string) => {
+    const isAdd = row.kind === 'add' && review?.before;
+    const isDel = row.kind === 'remove';
+    return (
+      <div
+        key={key}
+        className={`m9b-diff__row ${isAdd ? 'm9b-diff__row--add' : isDel ? 'm9b-diff__row--del' : ''}`.trim()}
+      >
+        {review?.before ? (
+          <span className="m9b-diff__no m9b-diff__no--old">{row.oldLine ?? ''}</span>
+        ) : null}
+        <span className="m9b-diff__no">{row.newLine ?? ''}</span>
+        <span
+          className="m9b-diff__sign"
+          aria-label={
+            isAdd
+              ? t('extReviewLineAdded')
+              : isDel
+                ? t('extReviewLineRemoved')
+                : undefined
+          }
+        >
+          {isAdd ? '+' : isDel ? '−' : ' '}
+        </span>
+        <span className="m9b-diff__code">{row.text}</span>
+      </div>
+    );
+  };
+
   if (!target) return null;
 
   const summaryKind = review
@@ -114,7 +244,7 @@ export function ShellExtensionApproval() {
     >
       <div
         data-testid="ext-approval"
-        style={{ display: 'flex', flexDirection: 'column', height: '100%' }}
+        className="m9b-approval__inner"
       >
         <div className="b-modal-header">
           <div>
@@ -246,33 +376,48 @@ export function ShellExtensionApproval() {
             </div>
           ) : (
             <div className="m9b-diff__rows">
-              {visibleLines.map((row, idx) => {
-                const isAdd = row.kind === 'add' && review?.before;
-                const isDel = row.kind === 'remove';
+              {previewEntries.map((entry) => {
+                if (entry.kind === 'line') {
+                  return renderDiffRow(entry.row, entry.key);
+                }
+                const showRaw = Boolean(expandedWasmBlocks[entry.id]);
                 return (
-                  <div
-                    key={`${idx}-${row.oldLine ?? 0}-${row.newLine ?? 0}`}
-                    className={`m9b-diff__row ${isAdd ? 'm9b-diff__row--add' : isDel ? 'm9b-diff__row--del' : ''}`.trim()}
-                  >
-                    {review?.before ? (
-                      <span className="m9b-diff__no m9b-diff__no--old">
-                        {row.oldLine ?? ''}
-                      </span>
-                    ) : null}
-                    <span className="m9b-diff__no">{row.newLine ?? ''}</span>
-                    <span
-                      className="m9b-diff__sign"
-                      aria-label={
-                        isAdd
-                          ? t('extReviewLineAdded')
-                          : isDel
-                            ? t('extReviewLineRemoved')
-                            : undefined
-                      }
+                  <div key={entry.id} className="m9b-diff__wasm-block">
+                    {entry.headerRow ? renderDiffRow(entry.headerRow, `${entry.id}-hdr`) : null}
+                    <div
+                      className="m9b-diff__wasm-summary"
+                      data-testid="ext-approval-wasm-summary"
                     >
-                      {isAdd ? '+' : isDel ? '−' : ' '}
-                    </span>
-                    <span className="m9b-diff__code">{row.text}</span>
+                      <span className="m9b-diff__wasm-text">
+                        {t('extReviewWasmSummary', {
+                          size: entry.sizeLabel,
+                          lines: entry.lineCount,
+                        })}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        data-testid={`ext-approval-wasm-toggle-${entry.id}`}
+                        onClick={() =>
+                          setExpandedWasmBlocks((prev) => ({
+                            ...prev,
+                            [entry.id]: !prev[entry.id],
+                          }))
+                        }
+                      >
+                        {showRaw ? t('extReviewWasmHideRaw') : t('extReviewWasmShowRaw')}
+                      </Button>
+                    </div>
+                    {showRaw
+                      ? entry.bodyRows.map((bodyRow, bIdx) =>
+                          renderDiffRow(
+                            bodyRow,
+                            `${entry.id}-body-${bIdx}-${bodyRow.oldLine ?? 0}-${bodyRow.newLine ?? 0}`,
+                          ),
+                        )
+                      : null}
+                    {entry.footerRow ? renderDiffRow(entry.footerRow, `${entry.id}-ftr`) : null}
                   </div>
                 );
               })}

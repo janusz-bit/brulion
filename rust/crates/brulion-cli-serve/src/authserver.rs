@@ -480,6 +480,7 @@ struct Pending {
     created_ms: i64,
     client_id: String,
     redirect_uri: String,
+    redirect_uri_bound: bool,
     state: String,
     challenge: String,
     resource: String,
@@ -497,6 +498,7 @@ struct AuthCode {
     client_name: String,
     client_kind: String,
     redirect_uri: String,
+    redirect_uri_bound: bool,
     challenge: String,
     resource: String,
     scopes: Vec<String>,
@@ -1117,12 +1119,14 @@ impl AuthServer {
         let get = |k: &str| params.get(k).cloned().unwrap_or_default();
         let scope_raw = get("scope");
         let scopes: Vec<&str> = scope_raw.split(' ').filter(|s| !s.is_empty()).collect();
+        let raw_redirect_uri = get("redirect_uri");
         let mut pending = Pending {
             id: String::new(),
             csrf: String::new(),
             created_ms: 0,
             client_id: get("client_id"),
-            redirect_uri: get("redirect_uri"),
+            redirect_uri_bound: !raw_redirect_uri.is_empty(),
+            redirect_uri: raw_redirect_uri,
             state: get("state"),
             challenge: get("code_challenge"),
             resource: get("resource"),
@@ -1461,6 +1465,7 @@ impl AuthServer {
                 "registered".to_owned()
             },
             redirect_uri: pending.redirect_uri.clone(),
+            redirect_uri_bound: pending.redirect_uri_bound,
             challenge: pending.challenge.clone(),
             resource: self.config.resource.clone(),
             scopes: scopes.clone(),
@@ -1649,7 +1654,22 @@ impl AuthServer {
             );
         }
         let redirect_uri = form.get("redirect_uri").map(String::as_str).unwrap_or("");
-        if !redirect_uri.is_empty() && redirect_uri != code.redirect_uri {
+        if code.redirect_uri_bound {
+            if redirect_uri.is_empty() {
+                return oauth_error(
+                    400,
+                    "invalid_grant",
+                    "redirect_uri is required when it was included in the authorization request",
+                );
+            }
+            if redirect_uri != code.redirect_uri {
+                return oauth_error(
+                    400,
+                    "invalid_grant",
+                    "redirect_uri differs from the authorization request's",
+                );
+            }
+        } else if !redirect_uri.is_empty() && redirect_uri != code.redirect_uri {
             return oauth_error(
                 400,
                 "invalid_grant",
@@ -1938,7 +1958,9 @@ impl AuthServer {
                 if g.client_id != client_id {
                     return true;
                 }
-                let same = |t: &Token| t.hash == hash;
+                let same = |t: &Token| {
+                    !t.hash.is_empty() && constant_time_equals(t.hash.as_bytes(), hash.as_bytes())
+                };
                 let matched = same(&g.refresh)
                     || same(&g.previous)
                     || g.access.iter().any(same)
@@ -2282,5 +2304,253 @@ impl AuthServer {
 impl Drop for AuthServer {
     fn drop(&mut self) {
         self.flush_last_used();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::sync::Arc;
+
+    use brulion_crypto::sha256;
+    use brulion_host::testing::FixedClock;
+    use jiff::civil;
+
+    use super::*;
+    use crate::host::MemStateFs;
+    use crate::oauth::{base64url, hash_password};
+
+    fn test_server() -> AuthServer {
+        let fs = Rc::new(RefCell::new(MemStateFs::new()));
+        let store = Store::with_fs("/state/oauth.json", fs);
+        let config = ServerConfig {
+            issuer: "https://notatki.example.pl".to_owned(),
+            resource: "https://notatki.example.pl/mcp".to_owned(),
+            password_hash: hash_password("Hasło właściciela 1", 100),
+            allow_write: true,
+            ..ServerConfig::default()
+        };
+        let clock = Arc::new(FixedClock::new(
+            civil::date(2026, 12, 13).at(10, 0, 0, 0),
+            1_797_156_000_000,
+        ));
+        AuthServer::with_clock(config, store, clock)
+    }
+
+    fn post_form(path: &str, pairs: &[(&str, &str)]) -> Request {
+        let mut body = String::new();
+        for (k, v) in pairs {
+            if !body.is_empty() {
+                body.push('&');
+            }
+            body.push_str(&form_encode(k));
+            body.push('=');
+            body.push_str(&form_encode(v));
+        }
+        let mut req = Request {
+            method: "POST".to_owned(),
+            path: path.to_owned(),
+            body: body.into_bytes(),
+            ..Request::default()
+        };
+        req.headers
+            .set("Content-Type", "application/x-www-form-urlencoded");
+        req
+    }
+
+    fn hidden_value(html: &[u8], name: &str) -> String {
+        let text = String::from_utf8_lossy(html);
+        let needle = format!("name=\"{name}\" value=\"");
+        let start = text.find(&needle).expect("hidden input") + needle.len();
+        let rest = &text[start..];
+        let end = rest.find('"').expect("closing quote");
+        rest[..end].to_owned()
+    }
+
+    fn register_client(server: &mut AuthServer, redirect_uri: &str) -> String {
+        let mut req = Request {
+            method: "POST".to_owned(),
+            path: "/register".to_owned(),
+            body: format!(
+                r#"{{"client_name":"Test App","redirect_uris":["{redirect_uri}"],"token_endpoint_auth_method":"none"}}"#
+            )
+            .into_bytes(),
+            ..Request::default()
+        };
+        req.headers.set("Content-Type", "application/json");
+        let resp = server.handle_with_fetcher(&req, &mut NoMetadataFetcher);
+        assert_eq!(resp.status, 201);
+        let doc = parse(&resp.body).expect("json");
+        doc.get("client_id").to_qstring()
+    }
+
+    fn authorize_to_code(
+        server: &mut AuthServer,
+        client_id: &str,
+        redirect_uri: Option<&str>,
+    ) -> (String, String) {
+        let verifier = random_token("", 40);
+        let challenge = base64url(&sha256(verifier.as_bytes()));
+        let mut query = format!(
+            "response_type=code&client_id={}&code_challenge={}&code_challenge_method=S256&scope=notes:read&state=st1",
+            form_encode(client_id),
+            form_encode(&challenge)
+        );
+        if let Some(uri) = redirect_uri {
+            query.push_str(&format!("&redirect_uri={}", form_encode(uri)));
+        }
+        let get_req = Request {
+            method: "GET".to_owned(),
+            path: "/authorize".to_owned(),
+            query,
+            ..Request::default()
+        };
+        let sign_in_page = server.handle_with_fetcher(&get_req, &mut NoMetadataFetcher);
+        assert_eq!(sign_in_page.status, 200);
+        let pending_id = hidden_value(&sign_in_page.body, "request");
+        let csrf = hidden_value(&sign_in_page.body, "csrf");
+
+        let mut sign_in = post_form(
+            "/authorize",
+            &[
+                ("request", &pending_id),
+                ("csrf", &csrf),
+                ("action", "signin"),
+                ("password", "Hasło właściciela 1"),
+            ],
+        );
+        sign_in.headers.set("Origin", "https://notatki.example.pl");
+        let consent_page = server.handle_with_fetcher(&sign_in, &mut NoMetadataFetcher);
+        assert_eq!(consent_page.status, 200);
+        let csrf2 = hidden_value(&consent_page.body, "csrf");
+
+        let mut allow = post_form(
+            "/authorize",
+            &[
+                ("request", &pending_id),
+                ("csrf", &csrf2),
+                ("action", "allow"),
+            ],
+        );
+        allow.headers.set("Origin", "https://notatki.example.pl");
+        let redir = server.handle_with_fetcher(&allow, &mut NoMetadataFetcher);
+        assert_eq!(redir.status, 303);
+        let loc = redir.headers.value("location");
+        let query = loc.split_once('?').map_or("", |(_, q)| q);
+        let params = parse_form(query.as_bytes()).expect("valid redirect query");
+        let code = params
+            .into_iter()
+            .find(|(k, _)| k == "code")
+            .map(|(_, v)| v)
+            .expect("auth code in redirect");
+        (code, verifier)
+    }
+
+    #[test]
+    fn token_requires_redirect_uri_when_bound_in_authorize() {
+        let mut server = test_server();
+        let redirect = "https://claude.ai/api/mcp/auth_callback";
+        let client_id = register_client(&mut server, redirect);
+        let (code, verifier) = authorize_to_code(&mut server, &client_id, Some(redirect));
+
+        // Omitting redirect_uri when it was sent to /authorize must fail (RFC 6749 §4.1.3).
+        let missing_req = post_form(
+            "/token",
+            &[
+                ("grant_type", "authorization_code"),
+                ("client_id", &client_id),
+                ("code", &code),
+                ("code_verifier", &verifier),
+            ],
+        );
+        let resp = server.handle_with_fetcher(&missing_req, &mut NoMetadataFetcher);
+        assert_eq!(resp.status, 400);
+        let err = parse(&resp.body).expect("json");
+        assert_eq!(err.get("error").to_qstring(), "invalid_grant");
+
+        // Mismatched redirect_uri must also fail.
+        let wrong_req = post_form(
+            "/token",
+            &[
+                ("grant_type", "authorization_code"),
+                ("client_id", &client_id),
+                ("code", &code),
+                ("code_verifier", &verifier),
+                ("redirect_uri", "https://evil.example/cb"),
+            ],
+        );
+        let resp = server.handle_with_fetcher(&wrong_req, &mut NoMetadataFetcher);
+        assert_eq!(resp.status, 400);
+
+        // Exact matching redirect_uri succeeds and issues tokens.
+        let ok_req = post_form(
+            "/token",
+            &[
+                ("grant_type", "authorization_code"),
+                ("client_id", &client_id),
+                ("code", &code),
+                ("code_verifier", &verifier),
+                ("redirect_uri", redirect),
+            ],
+        );
+        let resp = server.handle_with_fetcher(&ok_req, &mut NoMetadataFetcher);
+        assert_eq!(resp.status, 200);
+        let body = parse(&resp.body).expect("json");
+        let access_token = body.get("access_token").to_qstring();
+        assert!(access_token.starts_with("bat_"));
+
+        // Revoking with wrong token leaves grant active; revoking with real token revokes it.
+        let bad_revoke = post_form(
+            "/revoke",
+            &[("client_id", &client_id), ("token", "bat_wrong_token")],
+        );
+        assert_eq!(
+            server
+                .handle_with_fetcher(&bad_revoke, &mut NoMetadataFetcher)
+                .status,
+            200
+        );
+        let mut auth_req = Request {
+            method: "POST".to_owned(),
+            path: "/mcp".to_owned(),
+            ..Request::default()
+        };
+        auth_req
+            .headers
+            .set("Authorization", format!("Bearer {access_token}"));
+        assert!(server.authenticate(&auth_req).is_ok());
+
+        let good_revoke = post_form(
+            "/revoke",
+            &[("client_id", &client_id), ("token", &access_token)],
+        );
+        assert_eq!(
+            server
+                .handle_with_fetcher(&good_revoke, &mut NoMetadataFetcher)
+                .status,
+            200
+        );
+        assert!(server.authenticate(&auth_req).is_err());
+    }
+
+    #[test]
+    fn token_allows_omitted_redirect_uri_when_not_bound_in_authorize() {
+        let mut server = test_server();
+        let redirect = "https://claude.ai/api/mcp/auth_callback";
+        let client_id = register_client(&mut server, redirect);
+        let (code, verifier) = authorize_to_code(&mut server, &client_id, None);
+
+        let ok_req = post_form(
+            "/token",
+            &[
+                ("grant_type", "authorization_code"),
+                ("client_id", &client_id),
+                ("code", &code),
+                ("code_verifier", &verifier),
+            ],
+        );
+        let resp = server.handle_with_fetcher(&ok_req, &mut NoMetadataFetcher);
+        assert_eq!(resp.status, 200);
     }
 }

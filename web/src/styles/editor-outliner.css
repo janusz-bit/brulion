@@ -275,6 +275,15 @@
   position: relative;
 }
 
+/* Reserve space for the absolute block menu trigger so it never overlaps InlineRichBlock actions ("Edit source"). */
+.block-body--has-rich {
+  padding-right: 32px;
+}
+
+:root[data-mobile-shell='true'] .block-body--has-rich {
+  padding-right: 0;
+}
+
 .block-actions-btn {
   position: absolute;
   top: 2px;
@@ -1825,13 +1834,65 @@
 }
 
 :root[data-mobile-shell='true'] .block-actions-btn {
+  display: none;
+  position: absolute;
+  right: 0;
+  top: 2px;
   width: 44px;
   height: 44px;
   opacity: 0;
 }
 
-:root[data-mobile-shell='true'] .block-row[data-focused='true'] .block-actions-btn {
+:root[data-mobile-shell='true'] .block-row[data-focused='true'] .block-actions-btn,
+:root[data-mobile-shell='true'] .block-actions-btn[aria-expanded='true'] {
+  display: inline-flex;
   opacity: 1;
+}
+
+:root[data-mobile-shell='true'] .block-body--has-rich .block-actions-btn,
+:root[data-mobile-shell='true'] .block-row:has(.irb) .block-actions-btn {
+  display: none;
+}
+
+:root[data-mobile-shell='true'] .block-row[data-focused='true'] .block-body:not(.block-body--has-rich) {
+  padding-right: 44px;
+}
+
+:root[data-mobile-shell='true'] .block-append-row {
+  scroll-margin-bottom: calc(
+    116px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom))
+  );
+}
+
+@media (max-width: 600px) {
+  .block-body--has-rich {
+    padding-right: 0;
+  }
+
+  .block-actions-btn {
+    display: none;
+    position: absolute;
+    right: 0;
+    top: 2px;
+    width: 44px;
+    height: 44px;
+    opacity: 0;
+  }
+
+  .block-row[data-focused='true'] .block-actions-btn,
+  .block-actions-btn[aria-expanded='true'] {
+    display: inline-flex;
+    opacity: 1;
+  }
+
+  .block-body--has-rich .block-actions-btn,
+  .block-row:has(.irb) .block-actions-btn {
+    display: none;
+  }
+
+  .block-row[data-focused='true'] .block-body:not(.block-body--has-rich) {
+    padding-right: 44px;
+  }
 }
 
 :root[data-mobile-shell='true'] .block-drop-line {
@@ -2051,4 +2112,202 @@
   min-width: 22px;
   margin-left: -22px;
   font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Footnote definitions in Document / Outline & Reading modes                                  */
+/* ------------------------------------------------------------------------------------------ */
+
+.block-row:has(.b-footnote-def) {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--brulion-border);
+}
+
+.block-row:has(.b-footnote-def) + .block-row:has(.b-footnote-def) {
+  margin-top: 2px;
+  padding-top: 2px;
+  border-top: 0;
+}
+
+.b-footnote-def {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  font-size: var(--brulion-text-margin);
+  line-height: 1.55;
+  color: var(--brulion-fg-muted);
+}
+
+.b-footnote-def--reading {
+  width: auto;
+}
+
+.b-footnote-def__badge {
+  flex-shrink: 0;
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-meta);
+  font-weight: 600;
+  color: var(--brulion-accent-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.b-footnote-def__body {
+  flex: 1;
+  min-width: 0;
+  color: var(--brulion-fg-muted);
+}
+
+.b-footnote-def__back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-left: 4px;
+  padding: 1px 6px;
+  border: 0;
+  border-radius: var(--brulion-radius-xs);
+  background: transparent;
+  color: var(--brulion-link);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
+  line-height: 1.2;
+  cursor: pointer;
+  transition:
+    background var(--brulion-duration-fast) var(--brulion-ease-enter),
+    color var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.b-footnote-def__back:hover,
+.b-footnote-def__back:focus-visible {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-link-hover);
+  outline: none;
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Wave 3 — Obsidian-grade inline Properties card & Resizable Split Workspace                 */
+/* ------------------------------------------------------------------------------------------ */
+
+.page-props {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-3);
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-sunken);
+  border: 1px solid var(--brulion-border-subtle);
+}
+
+.page-props .tp-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-1);
+}
+
+.page-props .tp-row {
+  border-radius: var(--brulion-radius-sm);
+  padding: 2px var(--brulion-space-1);
+  transition: background var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.page-props .tp-row:hover {
+  background: var(--brulion-bg-hover);
+}
+
+.shell-sheet-wrap--split {
+  position: relative;
+  display: grid;
+  grid-template-columns:
+    minmax(0, var(--split-primary-pct, 50%))
+    minmax(0, calc(100% - var(--split-primary-pct, 50%)));
+  grid-template-rows: minmax(0, 1fr);
+  gap: 0;
+  align-items: stretch;
+}
+
+.shell-sheet-wrap--split.shell-sheet-wrap--split-horizontal {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows:
+    minmax(0, var(--split-primary-pct, 50%))
+    minmax(0, calc(100% - var(--split-primary-pct, 50%)));
+}
+
+.shell-sheet-wrap--split .shell-sheet--split {
+  border-left: 1px solid var(--brulion-border-subtle);
+}
+
+.shell-sheet-wrap--split.shell-sheet-wrap--split-horizontal .shell-sheet--split {
+  border-left: none;
+  border-top: 1px solid var(--brulion-border-subtle);
+}
+
+.split-resize-handle {
+  position: absolute;
+  z-index: 15;
+  touch-action: none;
+  user-select: none;
+  background: transparent;
+  transition: background var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.split-resize-handle::after {
+  content: '';
+  position: absolute;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-border-strong);
+  opacity: 0;
+  transition:
+    opacity var(--brulion-duration-fast) var(--brulion-ease-enter),
+    background var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.split-resize-handle:hover::after,
+.split-resize-handle:focus-visible::after,
+.split-resize-handle--active::after {
+  opacity: 1;
+  background: var(--brulion-accent);
+}
+
+.split-resize-handle:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: -2px;
+}
+
+.split-resize-handle--horizontal {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 8px;
+  cursor: col-resize;
+}
+
+.split-resize-handle--horizontal::after {
+  top: var(--brulion-space-4);
+  bottom: var(--brulion-space-4);
+  left: 2px;
+  width: 3px;
+}
+
+.split-resize-handle--vertical {
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 8px;
+  cursor: row-resize;
+}
+
+.split-resize-handle--vertical::after {
+  left: var(--brulion-space-4);
+  right: var(--brulion-space-4);
+  top: 2px;
+  height: 3px;
+}
+
+@media (max-width: 767px) {
+  .split-resize-handle {
+    display: none;
+  }
 }

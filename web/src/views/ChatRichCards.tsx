@@ -18,13 +18,13 @@ import type {
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import type { ActiveAiToolStep } from '@/store/appStore';
 
-interface DiffLine {
+export interface DiffLine {
   kind: 'ctx' | 'add' | 'del';
   sign: '+' | '−' | ' ';
   text: string;
 }
 
-function computeSimpleDiff(before: string, after: string): DiffLine[] {
+export function computeSimpleDiff(before: string, after: string): DiffLine[] {
   const a = before ? before.split('\n') : [];
   const b = after ? after.split('\n') : [];
   const out: DiffLine[] = [];
@@ -81,15 +81,8 @@ const URL_ATTR_NAMES = new Set(['href', 'xlink:href', 'src', 'action', 'formacti
 
 function isSafeSvgHref(value: string): boolean {
   const trimmed = value.trim();
-  if (!trimmed) return false;
-  if (trimmed.startsWith('#')) return true;
-  // Block javascript:, data:, vbscript:, file:, etc. — allow only http(s) if external
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
-  } catch {
-    return false;
-  }
+  // Allow only same-document SVG fragment references (#id) — never external URLs or scripts.
+  return /^#[A-Za-z_][\w:.-]*$/.test(trimmed);
 }
 
 function isSafeSvgStyle(value: string): boolean {

@@ -425,8 +425,18 @@ fn encrypted_mdenc_note_full_lifecycle_and_zero_ciphertext_leakage() {
     assert_eq!(right_pw.keyring_count, 1);
     assert!(right_pw.page.as_ref().unwrap().content.contains("ORION-77"));
 
-    // 5. `lock.lock` wipes the session keyring and locks all open `.mdenc` notes.
+    // 5. `lock.lock` engages App Lock (gating vault/encryption RPCs) AND wipes the session keyring.
     let _: LockLockResult = rpc(&mut shell, "lock.lock", json!({}));
+    let locked_err = shell
+        .handle_rpc(
+            "encryption.status",
+            json!({ "pageId": "Tajna notatka.mdenc" }),
+        )
+        .expect_err("encryption.status must be blocked while app is locked");
+    assert_eq!(locked_err.code, "locked");
+
+    // 6. After unlocking App Lock, verify the session keyring was wiped and permanently decrypt back to `.md`.
+    let _: LockUnlockResult = rpc(&mut shell, "lock.unlock", json!({ "passphrase": "" }));
     let status_after_app_lock: EncryptionStatusResult = rpc(
         &mut shell,
         "encryption.status",
@@ -435,9 +445,6 @@ fn encrypted_mdenc_note_full_lifecycle_and_zero_ciphertext_leakage() {
     assert!(status_after_app_lock.is_encrypted_note);
     assert!(!status_after_app_lock.is_unlocked);
     assert_eq!(status_after_app_lock.keyring_count, 0);
-
-    // 6. Permanently decrypt back to `.md` after unlocking app.
-    let _: LockUnlockResult = rpc(&mut shell, "lock.unlock", json!({ "passphrase": "" }));
     let bad_perm: EncryptionNoteTransformResult = rpc(
         &mut shell,
         "encryption.decryptNotePermanently",

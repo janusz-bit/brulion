@@ -264,7 +264,7 @@ fn a_socket_lives_only_in_a_private_folder() {
     let in_shared = format!("{}/brulion-test-control", shared.display());
     assert!(!server.listen(&in_shared));
     assert!(
-        server.error_string().starts_with("Others can write to"),
+        server.error_string().starts_with("Others can access"),
         "{}",
         server.error_string()
     );
@@ -284,19 +284,25 @@ fn a_socket_lives_only_in_a_private_folder() {
         server.error_string()
     );
 
-    // The private folder itself (also readable by the group: nobody else can add a file).
+    // The private folder itself (strictly 0700: group-readable 0750 is rejected).
     let key = format!("{}/brulion-test-control", target.display());
     assert!(server.listen(&key), "{}", server.error_string());
     assert_eq!(server.socket_path(), key);
-    server.close();
-    assert!(!Path::new(&key).exists());
-    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o750)).unwrap();
-    assert!(server.listen(&key), "{}", server.error_string());
     let mut c = client(&key);
     assert!(c.connect(SECOND));
     assert_eq!(c.error_string(), "");
     server.close();
+    assert!(!Path::new(&key).exists());
     assert!(socket_folder_problem(&key, "x").is_empty());
+
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o750)).unwrap();
+    assert!(!server.listen(&key));
+    assert!(
+        server.error_string().starts_with("Others can access"),
+        "{}",
+        server.error_string()
+    );
+    assert!(!socket_folder_problem(&key, "x").is_empty());
 }
 
 #[test]
@@ -620,7 +626,7 @@ fn the_single_instance_lives_only_in_a_private_folder() {
     let mut in_shared = SingleInstance::new(&format!("{}/brulion-test", shared.display()));
     assert!(!in_shared.listen());
     assert!(
-        in_shared.error_string().contains("Others can write"),
+        in_shared.error_string().contains("Others can access"),
         "{}",
         in_shared.error_string()
     );
@@ -641,27 +647,34 @@ fn the_single_instance_lives_only_in_a_private_folder() {
         through_link.error_string()
     );
 
-    // The private folder itself, also readable by the group.
-    for mode in [0o700, 0o750] {
-        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(mode)).unwrap();
-        let key = format!("{}/brulion-test", target.display());
-        let mut primary = SingleInstance::new(&key);
-        assert!(primary.listen(), "{}", primary.error_string());
-        assert_eq!(primary.error_string(), "");
-        let mut second = SingleInstance::new(&key);
-        assert!(second.is_primary_running(SECOND));
-        assert!(second.send_to_primary(b"today", SECOND));
-        assert_eq!(second.error_string(), "");
-        let events = {
-            let mut got = Vec::new();
-            wait_until("the message", || {
-                got.extend(primary.poll());
-                !got.is_empty()
-            });
-            got
-        };
-        assert_eq!(events, [SingleInstanceEvent::Message(b"today".to_vec())]);
-    }
+    // The private folder itself (0700 allowed; group-readable 0750 rejected).
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o750)).unwrap();
+    let key = format!("{}/brulion-test", target.display());
+    let mut group_readable = SingleInstance::new(&key);
+    assert!(!group_readable.listen());
+    assert!(
+        group_readable.error_string().contains("Others can access"),
+        "{}",
+        group_readable.error_string()
+    );
+
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut primary = SingleInstance::new(&key);
+    assert!(primary.listen(), "{}", primary.error_string());
+    assert_eq!(primary.error_string(), "");
+    let mut second = SingleInstance::new(&key);
+    assert!(second.is_primary_running(SECOND));
+    assert!(second.send_to_primary(b"today", SECOND));
+    assert_eq!(second.error_string(), "");
+    let events = {
+        let mut got = Vec::new();
+        wait_until("the message", || {
+            got.extend(primary.poll());
+            !got.is_empty()
+        });
+        got
+    };
+    assert_eq!(events, [SingleInstanceEvent::Message(b"today".to_vec())]);
 }
 
 #[test]

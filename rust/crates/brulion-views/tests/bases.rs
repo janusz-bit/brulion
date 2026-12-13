@@ -389,3 +389,12 @@ fn unsafe_yaml_is_refused() {
     assert!(set_base_view_order("views:\n  - type: table\n", 3, &a).is_none());
     assert!(set_base_view_order("views:\n- type: table\n  name: T\n", 0, &a).is_some());
 }
+
+#[test]
+fn scalar_order_string_is_treated_as_single_column() {
+    let yaml = "views:\n  - type: table\n    name: Zadania\n    order: status\n  - type: list\n    name: Polskie\n    order: kategoria_żółć\n";
+    let base = parse(yaml);
+    assert_eq!(base.views.len(), 2);
+    assert_eq!(base.views[0].order, s(&["status"]));
+    assert_eq!(base.views[1].order, s(&["kategoria_żółć"]));
+}

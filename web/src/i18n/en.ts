@@ -487,7 +487,8 @@ export const en: TranslationDict = {
   settingsAiTestOk: 'Connected',
   settingsAiTestFailed: 'Connection failed',
   settingsAiSavedToast: 'Saved AI configuration ({provider})',
-  settingsAiWebOnlyNotice: 'Direct connections to Anthropic, OpenAI, OpenRouter, and Ollama are available in the native desktop and Android app. Browser mode uses the local assistant.',
+  settingsAiWebOnlyNotice:
+    'Direct AI provider connections work in the desktop, Android, and Browser WASM apps. Offline local GGUF models and MCP servers require the desktop or Android app.',
   settingsBackupsDesc: 'Automatic snapshots of your notebook before major changes',
   settingsBackupsFolder: 'Backup folder',
   settingsBackupsKeep: 'Keep up to {count} backups',
@@ -750,7 +751,7 @@ export const en: TranslationDict = {
 
   // Wave 7B: Real Import, Export & Static Site Publishing
   settingsIoWebOnlyNotice:
-    'Native disk import, file export, and static site publishing run in the desktop and Android Tauri apps. Format catalog and export plan preview remain available on the web.',
+    'Browser WASM supports file import, export downloads, and static HTML publishing. Direct disk folder access and cloud imports require the desktop or Android app.',
   settingsIoImportCardTitle: 'Import notes from disk',
   settingsIoImportCardDesc:
     'Choose any of the 19 native importers (Obsidian, Logseq, Notion, Evernote, Keep, Apple Notes, CSV, ICS, and more) to import safely without overwriting existing notes.',
@@ -781,7 +782,7 @@ export const en: TranslationDict = {
   settingsIoPublishCardDesc:
     'Build a standalone HTML website from your notes. Encrypted files (.mdenc) and private pages (publish: false) are never published.',
   settingsIoPublishWebOnlyNotice:
-    'Publishing a static site to a local folder is available in the native Tauri desktop and Android apps.',
+    'Browser WASM exports a downloadable static HTML site. Publishing directly to a local folder or remote host requires the desktop or Android app.',
   settingsIoPublishScopeLabel: 'Publish scope',
   settingsIoPublishScopeVault: 'Whole vault',
   settingsIoPublishScopePage: 'Active page',
@@ -1155,7 +1156,7 @@ export const en: TranslationDict = {
   extensionsTabConsole: 'Luau Console',
   extensionsVmBadge: 'VM: {version}',
   extensionsVmDesktopOnlyNotice:
-    'Live Luau extension execution and the interactive console run in the native Desktop / Android Tauri app. The extension catalog remains available here.',
+    'Extensions run in the browser WASM sandbox here. Native Luau VM and filesystem access are available in the desktop and Android apps.',
   extensionsVmReloadBtn: 'Reload VM',
   extensionsVmOpenLiveViewBtn: 'Open Live View',
   extensionsVmViewsCount: 'Views: {count}',
@@ -1241,6 +1242,7 @@ export const en: TranslationDict = {
   codeModeCommitSuccessToast: 'Committed {sha}',
   codeModeDiscardSuccessToast: 'Discarded local edits in {path}',
   codeModeDiffEmpty: 'No diff hunks to display for this file.',
+  codeModeDiffTruncated: 'Diff truncated at 256 KB — showing first portion.',
   codeModeDiffBinary: 'Binary file — text diff preview is unavailable.',
   codeModeDiffSelectFile: 'Select a file on the left to inspect its unified diff.',
   codeModeDiffStagedBadge: 'Staged',
@@ -1281,7 +1283,7 @@ export const en: TranslationDict = {
     'Local ACP coding agents, token usage scanning, ephemeral secret drops, and Tailscale pairing run in the native Desktop / Android Tauri app.',
   acpLocalAgentsTitle: 'Local Coding Agents (ACP)',
   acpLocalAgentsSubtitle:
-    'Launch Claude Code, Codex, Gemini CLI, or OpenCode locally over the Agent Client Protocol.',
+    'Launch Antigravity, Claude Code, Codex, Gemini CLI, or OpenCode locally over the Agent Client Protocol.',
   acpRefreshDiscoveryBtn: 'Refresh discovery',
   acpAgentInstalledBadge: 'Installed',
   acpAgentMissingBadge: 'Missing',
@@ -1304,6 +1306,7 @@ export const en: TranslationDict = {
   acpNoActiveSessionHint:
     'Select an installed agent above and click “Start Session” to start a live ACP session.',
   acpApprovalCardTitle: 'Tool approval requested',
+  acpApprovalRawJson: 'Raw JSON',
   acpApprovalApproveBtn: 'Approve',
   acpApprovalRejectBtn: 'Reject',
   acpSessionStartedToast: 'Started ACP session ({agent})',
@@ -1656,10 +1659,10 @@ export const en: TranslationDict = {
   settingsAboutShortcutsBtn: 'Show keyboard shortcuts',
   settingsIntegrationsDesc: 'Connect GitHub / GitLab / Codeberg, CalDAV, and Syncthing',
   settingsIntegrationsWebNotice:
-    'GitHub, CalDAV, and Syncthing integrations are available in the native desktop and Android app.',
+    'WebDAV, GitHub/GitLab/Forgejo, and CalDAV configuration work in Browser WASM (CORS permitting). Local Syncthing and Web Clipper daemons require the desktop or Android app.',
   settingsAutomationDesc: 'Scheduled AI conversations and local HTTP webhooks',
   settingsAutomationWebNotice:
-    'AI schedules and local webhooks require the native desktop or Android app.',
+    'Vault automation rules work in Browser WASM as well. Background AI schedules and local HTTP webhooks require the desktop or Android app.',
   settingsExtensionsDesc: 'Enable built-in modules and notebook scripts',
   settingsExtensionsOpenFull: 'Open Extensions view',
   settingsAndroidDesc:
@@ -2223,7 +2226,6 @@ export const en: TranslationDict = {
   gymCatalogMore: 'Show more',
   gymCatalogEmpty: 'No exercise matches.',
   // Milestone 4A: Sync, 3-way Merge, Git Wizards & Backups
-  none: '`b-badge--neutral`',
   settingsSyncIntervalLabel: 'Automatic sync',
   settingsSyncIntervalDesc: 'Syncs in the background while the app is open.',
   settingsSyncIntervalOff: 'Off',
@@ -4678,6 +4680,9 @@ export const en: TranslationDict = {
   extReviewLineAdded: 'added',
   extReviewLineRemoved: 'removed',
   extReviewRun: 'Run this version',
+  extReviewWasmSummary: '[Embedded WASM binary: {size} ({lines} lines) — SHA-256 verified]',
+  extReviewWasmShowRaw: 'Show raw binary',
+  extReviewWasmHideRaw: 'Hide raw binary',
   extReviewLoading: 'Reading the code…',
   extReviewFailed: 'Could not start the extension: {message}',
 
@@ -5314,4 +5319,22 @@ export const en: TranslationDict = {
   backupDryRunLabel: "Dry run",
   tabsListAria: "Open tabs",
   extUseBuiltinView: "Built-in view",
+  baseQuickSearchPlaceholder: "Filter rows…",
+  baseSortLabel: "Sort",
+  baseGroupLabel: "Group",
+  baseGroupNone: "No grouping",
+  baseNewRowBtn: "New",
+  baseNewRowPlaceholder: "New note title…",
+  splitOrientationToggle: "Switch split direction",
+  splitSwapPanes: "Swap panes",
+  pdfCiteToJournal: "Cite to journal",
+  pdfCitePlaceholder: "Optional excerpt or note…",
+  pdfCitedToast: "Citation added to today\u2019s journal",
+  statsBreakdownTooltip: "Readable prose: {prose} words · Full document: {total} words · Without spaces: {noSpaces} chars",
+  inspectorTabStack: "Stack",
+  inspectorStackEmpty: "Shift+Click any wiki-link or page to stack notes here for side-by-side reference.",
+  inspectorStackClear: "Clear stack",
+  inspectorStackOpenMain: "Open as main page",
+  inspectorStackRemove: "Remove from stack",
+  inspectorStackHint: "Shift+Click links to stack · Alt+Click to split",
 };

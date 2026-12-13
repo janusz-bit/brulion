@@ -11,14 +11,17 @@ use std::collections::{HashMap, HashSet};
 
 use brulion_app_editor::tableio::table_to_csv;
 use brulion_calc::{
-    CalcLocale, PageCalc, TableAlign, evaluate_table, find_tables, parse_table, replace_table,
+    CalcLocale, PageCalc, SortOrder, TableAlign, TableSortOptions, evaluate_table, find_tables,
+    parse_table, replace_table, sort_table_text,
 };
 use brulion_dates::{Date, clock_time, format_human, iso_date, parse_iso_date};
 use brulion_index::VaultIndex;
 use brulion_markdown::{
-    BlockKind, Priority, TaskStatus, is_encrypted_note_path, tasks::tasks_ignored,
+    BlockKind, Priority, TaskStatus, find_note_tags, is_encrypted_note_path, parse_frontmatter,
+    retarget_tags, tasks::tasks_ignored,
 };
 use brulion_util::paths;
+use brulion_util::unicode::{nfc, to_lower};
 use brulion_vault::{ChangeSource, Vault};
 use jiff::civil::DateTime;
 
@@ -32,11 +35,24 @@ use crate::protocol::{
 const SAVED_SEARCHES_PATH: &str = ".brulion/saved_searches.json";
 
 /// Applies a structured [`TableOp`] to the `table_index`-th GFM table in `content` and returns the
-/// rewritten Markdown document.
+/// rewritten Markdown document using the default Polish locale.
+#[cfg(test)]
 pub fn mutate_markdown_table(
     content: &str,
     table_index: usize,
     op: &TableOp,
+) -> Result<String, RpcError> {
+    mutate_markdown_table_with_options(content, table_index, op, CalcLocale::Polish, None)
+}
+
+/// Applies a structured [`TableOp`] to the `table_index`-th GFM table in `content` using explicit
+/// locale and current date for `SortByColumn` (delegated to [`brulion_calc::sort_table_text`]).
+pub fn mutate_markdown_table_with_options(
+    content: &str,
+    table_index: usize,
+    op: &TableOp,
+    locale: CalcLocale,
+    today: Option<Date>,
 ) -> Result<String, RpcError> {
     let spans = find_tables(content);
     let span = spans
@@ -144,16 +160,22 @@ pub fn mutate_markdown_table(
             if *col >= cols {
                 return Err(RpcError::invalid_params("Column index out of bounds"));
             }
-            let c = *col;
-            model.rows.sort_by(|a, b| {
-                let va = a.get(c).map(String::as_str).unwrap_or("").trim();
-                let vb = b.get(c).map(String::as_str).unwrap_or("").trim();
-                let ord = match (va.parse::<f64>(), vb.parse::<f64>()) {
-                    (Ok(na), Ok(nb)) => na.total_cmp(&nb),
-                    _ => va.to_lowercase().cmp(&vb.to_lowercase()),
-                };
-                if *ascending { ord } else { ord.reverse() }
-            });
+            let page_calc = PageCalc::new(content, locale);
+            let scope = page_calc.scope_at(Some(span.start_line));
+            let order = if *ascending {
+                SortOrder::Ascending
+            } else {
+                SortOrder::Descending
+            };
+            let opts = TableSortOptions { locale, today };
+            if let Some(sorted_raw) = sort_table_text(raw, *col, order, opts, &scope) {
+                let mut out = String::with_capacity(content.len());
+                out.push_str(&content[..span.from]);
+                out.push_str(&sorted_raw);
+                out.push_str(&content[span.to..]);
+                return Ok(out);
+            }
+            return Ok(content.to_owned());
         }
     }
 
@@ -548,7 +570,7 @@ pub fn rename_vault_tag(
             "Both oldTag and newTag must be non-empty",
         ));
     }
-    if old_tag.eq_ignore_ascii_case(new_tag) {
+    if old_tag == new_tag {
         return Ok((0, 0));
     }
 
@@ -561,6 +583,9 @@ pub fn rename_vault_tag(
     let mut total_replacements = 0usize;
 
     for path_str in paths {
+        if is_encrypted_note_path(&path_str) {
+            continue;
+        }
         let Some(content) = vault.read_text(&path_str) else {
             continue;
         };
@@ -581,81 +606,85 @@ pub fn rename_vault_tag(
     Ok((updated_pages, total_replacements))
 }
 
-fn is_tag_char(ch: char) -> bool {
-    ch.is_alphanumeric() || matches!(ch, '_' | '-' | '/')
+fn tag_lookup_key(raw: &str) -> String {
+    to_lower(nfc(raw).replace('\\', "/").trim())
+        .trim_end_matches('/')
+        .to_owned()
+}
+
+fn remap_hierarchical_tag(written: &str, old_tag: &str, new_tag: &str) -> Option<String> {
+    let old_key = tag_lookup_key(old_tag);
+    if old_key.is_empty() {
+        return None;
+    }
+    let old_prefix = format!("{old_key}/");
+    let written_trimmed = written.trim().trim_start_matches('#').trim_end_matches('/');
+    let written_key = tag_lookup_key(written_trimmed);
+    if written_key == old_key {
+        return Some(new_tag.to_owned());
+    }
+    if written_key.starts_with(&old_prefix) {
+        let old_segments = old_tag
+            .trim()
+            .trim_matches('/')
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .count();
+        let rest: Vec<&str> = written_trimmed.split('/').skip(old_segments).collect();
+        if rest.is_empty() {
+            return Some(new_tag.to_owned());
+        }
+        return Some(format!(
+            "{}/{}",
+            new_tag.trim_end_matches('/'),
+            rest.join("/")
+        ));
+    }
+    None
 }
 
 fn replace_tag_in_markdown(content: &str, old_tag: &str, new_tag: &str) -> (String, usize) {
-    let old_lower = old_tag.to_lowercase();
-    let old_prefix = format!("{old_lower}/");
-    let mut out = String::with_capacity(content.len());
+    let mut names: HashMap<String, String> = HashMap::new();
     let mut replacements = 0usize;
-    let mut in_fence = false;
 
-    for (idx, line) in content.split('\n').enumerate() {
-        if idx > 0 {
-            out.push('\n');
-        }
-        if line.trim_start().starts_with("```") {
-            in_fence = !in_fence;
-            out.push_str(line);
-            continue;
-        }
-        if in_fence {
-            out.push_str(line);
-            continue;
-        }
-
-        let chars: Vec<(usize, char)> = line.char_indices().collect();
-        let mut i = 0usize;
-        let mut in_code = false;
-        while i < chars.len() {
-            let (byte_pos, ch) = chars[i];
-            if ch == '`' {
-                in_code = !in_code;
-                out.push(ch);
-                i += 1;
-                continue;
-            }
-            if !in_code && ch == '#' {
-                let prev_ok = i == 0
-                    || chars[i - 1].1.is_whitespace()
-                    || matches!(chars[i - 1].1, '(' | '[' | ',' | ';');
-                if prev_ok && i + 1 < chars.len() && is_tag_char(chars[i + 1].1) {
-                    let mut j = i + 1;
-                    while j < chars.len() && is_tag_char(chars[j].1) {
-                        j += 1;
-                    }
-                    let tag_end = if j < chars.len() {
-                        chars[j].0
-                    } else {
-                        line.len()
-                    };
-                    let found = &line[byte_pos + 1..tag_end];
-                    let found_lower = found.to_lowercase();
-                    if found_lower == old_lower {
-                        out.push('#');
-                        out.push_str(new_tag);
-                        replacements += 1;
-                        i = j;
-                        continue;
-                    } else if found_lower.starts_with(&old_prefix) {
-                        let suffix = &found[old_tag.len()..];
-                        out.push('#');
-                        out.push_str(new_tag);
-                        out.push_str(suffix);
-                        replacements += 1;
-                        i = j;
-                        continue;
-                    }
-                }
-            }
-            out.push(ch);
-            i += 1;
+    let note_tags = find_note_tags(content);
+    for tag in &note_tags {
+        if let Some(target) = remap_hierarchical_tag(&tag.name, old_tag, new_tag) {
+            let k = tag_lookup_key(&tag.name);
+            names.insert(k, target);
+            replacements += 1;
         }
     }
 
-    (out, replacements)
+    // Also inspect parsed YAML frontmatter `tags`/`tag` items in case any unplaced item matches.
+    let fm = parse_frontmatter(content);
+    for key in ["tags", "tag"] {
+        if let Some(val) = fm.data.get(key) {
+            for item in brulion_markdown::names_from(val, true) {
+                if let Some(target) = remap_hierarchical_tag(&item, old_tag, new_tag) {
+                    let k = tag_lookup_key(&item);
+                    let already_placed = note_tags.iter().any(|t| {
+                        t.form == brulion_markdown::TagForm::Frontmatter
+                            && tag_lookup_key(&t.name) == k
+                    });
+                    if !already_placed {
+                        replacements += 1;
+                    }
+                    names.insert(k, target);
+                }
+            }
+        }
+    }
+
+    if names.is_empty() {
+        return (content.to_owned(), 0);
+    }
+
+    let rewritten = retarget_tags(content, &names);
+    if rewritten == content {
+        return (content.to_owned(), 0);
+    }
+    (rewritten, replacements.max(1))
 }
 
 /// Returns matching blocks across the vault containing `#tag` (or a nested child `#tag/...`).

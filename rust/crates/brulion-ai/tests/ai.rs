@@ -1683,3 +1683,76 @@ fn a_long_provider_message_is_cut_between_letters() {
     );
     assert!(r.error.ends_with(&"a".repeat(400)));
 }
+
+#[test]
+fn openai_stream_does_not_duplicate_both_reasoning_fields() {
+    let compatible = openai("");
+    let stream = sse(&[
+        r#"{"model":"proxy-r1","choices":[{"index":0,"delta":{"reasoning_content":"Myślę o żółwiu.","reasoning":"Myślę o żółwiu."}}]}"#,
+        r#"{"model":"proxy-r1","choices":[{"index":0,"delta":{"reasoning_content":" Sprawdzam.","reasoning":"Sprawdzam."}}]}"#,
+        r#"{"model":"proxy-r1","choices":[{"index":0,"delta":{"content":"Gotowe!"}}]}"#,
+        r#"{"model":"proxy-r1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#,
+    ]);
+    let mut reader = StreamReader::new(&compatible.provider);
+    reader.feed(&stream);
+    assert_eq!(reader.partial().thoughts, "Myślę o żółwiu. Sprawdzam.");
+    assert_eq!(reader.partial().text, "Gotowe!");
+    let reply = read_stream(&compatible, &response(200, &stream));
+    assert!(reply.ok, "{}", reply.error);
+    assert_eq!(reply.text, "Gotowe!");
+    let raw = parse(&reply.raw).unwrap();
+    assert_eq!(
+        raw.get("reasoning_content").to_qstring(),
+        "Myślę o żółwiu. Sprawdzam."
+    );
+}
+
+#[test]
+fn openai_stream_parses_ollama_single_chunk_duplicate_index_object_args_and_null_id() {
+    let compatible = openai("http://127.0.0.1:11434/v1");
+
+    // 1. Ollama multi-tool chunk where every call omits `index` or reuses `index: 0` with
+    //    distinct ids and complete arguments in one chunk (plus object arguments).
+    let duplicate_index_stream = sse(&[
+        r#"{"model":"lfm3:1.7b-bf16","choices":[{"index":0,"delta":{"role":"assistant","content":"","tool_calls":[{"index":0,"id":"call_a","type":"function","function":{"name":"search_notes","arguments":"{\"query\":\"plan\"}"}}]}}]}"#,
+        r#"{"model":"lfm3:1.7b-bf16","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_b","type":"function","function":{"name":"read_note","arguments":{"pageId":"Plan.md"}}}]}}]}"#,
+        r#"{"model":"lfm3:1.7b-bf16","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"#,
+    ]);
+    let reply = read_stream(&compatible, &response(200, &duplicate_index_stream));
+    assert!(reply.ok, "{}", reply.error);
+    assert_eq!(reply.tool_calls.len(), 2);
+    assert_eq!(reply.tool_calls[0].id, "call_a");
+    assert_eq!(reply.tool_calls[0].name, "search_notes");
+    assert_eq!(reply.tool_calls[0].input.get("query"), Some(&s("plan")));
+    assert_eq!(reply.tool_calls[1].id, "call_b");
+    assert_eq!(reply.tool_calls[1].name, "read_note");
+    assert_eq!(reply.tool_calls[1].input.get("pageId"), Some(&s("Plan.md")));
+
+    // 2. Continuation chunk with `id: null` and no `index` must append to the existing call, not
+    //    spawn a broken empty-name call.
+    let null_id_stream = sse(&[
+        r#"{"model":"lfm3:1.7b-bf16","choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_1","function":{"name":"search_notes","arguments":"{\"query\":"}}]}}]}"#,
+        r#"{"model":"lfm3:1.7b-bf16","choices":[{"index":0,"delta":{"tool_calls":[{"id":null,"function":{"arguments":"\"zażółć\"}"}}]}}]}"#,
+        r#"{"model":"lfm3:1.7b-bf16","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"#,
+    ]);
+    let reply = read_stream(&compatible, &response(200, &null_id_stream));
+    assert!(reply.ok, "{}", reply.error);
+    assert_eq!(reply.tool_calls.len(), 1);
+    assert_eq!(reply.tool_calls[0].id, "call_1");
+    assert_eq!(reply.tool_calls[0].name, "search_notes");
+    assert_eq!(reply.tool_calls[0].input.get("query"), Some(&s("zażółć")));
+
+    // 3. Single chunk without `index` or `id` synthesizes a stable id shared between `tool_calls`
+    //    and `raw` so follow-up `role: "tool"` messages match.
+    let idless_stream = sse(&[
+        r#"{"model":"lfm3:1.7b-bf16","choices":[{"index":0,"delta":{"tool_calls":[{"function":{"name":"list_notes","arguments":"{\"limit\":5}"}}]}}]}"#,
+        r#"{"model":"lfm3:1.7b-bf16","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"#,
+    ]);
+    let reply = read_stream(&compatible, &response(200, &idless_stream));
+    assert!(reply.ok, "{}", reply.error);
+    assert_eq!(reply.tool_calls.len(), 1);
+    assert_eq!(reply.tool_calls[0].id, "call_0");
+    assert_eq!(reply.tool_calls[0].name, "list_notes");
+    let raw = parse(&reply.raw).unwrap();
+    assert_eq!(raw.get("tool_calls").at(0).get("id").to_qstring(), "call_0");
+}

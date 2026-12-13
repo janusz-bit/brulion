@@ -88,7 +88,9 @@ pub use parse::{
     looks_binary, parse_branches, parse_diff, parse_numstat, parse_pull_request_url, parse_status,
     parse_worktrees, picker_branches, subject_of,
 };
-pub use patch::{has_conflict_markers, hunks_touching, lines_only, parse_patch, patch_of};
+pub use patch::{
+    has_conflict_markers, hunks_touching, lines_only, parse_patch, parse_patch_preview, patch_of,
+};
 
 // ---- git status --------------------------------------------------------------------------------
 

@@ -713,6 +713,8 @@ export function extractReferenceLinks(markdown: string): Map<string, string> {
 export function slugifyHeading(text: string): string {
   return text
     .toLowerCase()
+    .replaceAll('ł', 'l')
+    .replaceAll('ß', 'ss')
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, '-')

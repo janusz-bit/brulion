@@ -42,8 +42,164 @@ const VIEWBOX_CY = VIEWBOX_H / 2;
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 2.5;
 const ZOOM_STEP = 0.25;
+const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 
 type DepthLevel = 1 | 2 | 3; // 1 hop, 2 hops, 3 = All
+
+/**
+ * Computes a fast, deterministic force-relaxed layout seeded on a degree-ordered
+ * golden-angle spiral so even small 5–15 node vaults open in an organic, balanced
+ * constellation rather than a tight rigid ring where edges cross the center.
+ */
+export function computeRelaxedGraphLayout(
+  nodes: ReadonlyArray<{ id: string; x: number; y: number }>,
+  edges: ReadonlyArray<{ source: string; target: string }>,
+): Map<string, { x: number; y: number }> {
+  const result = new Map<string, { x: number; y: number }>();
+  const count = nodes.length;
+  if (count === 0) return result;
+  if (count === 1) {
+    result.set(nodes[0]!.id, { x: VIEWBOX_CX, y: VIEWBOX_CY });
+    return result;
+  }
+
+  const degree = new Map<string, number>();
+  for (const n of nodes) degree.set(n.id, 0);
+  for (const e of edges) {
+    if (degree.has(e.source) && degree.has(e.target) && e.source !== e.target) {
+      degree.set(e.source, (degree.get(e.source) ?? 0) + 1);
+      degree.set(e.target, (degree.get(e.target) ?? 0) + 1);
+    }
+  }
+
+  const ordered = [...nodes].sort(
+    (a, b) => (degree.get(b.id) ?? 0) - (degree.get(a.id) ?? 0) || a.id.localeCompare(b.id),
+  );
+
+  const coords = new Map<string, { x: number; y: number }>();
+  const maxInitR = Math.min(VIEWBOX_W, VIEWBOX_H) * 0.38;
+  ordered.forEach((node, idx) => {
+    const frac = Math.sqrt((idx + 0.5) / count);
+    const radius = count <= 3 ? 64 : 18 + frac * maxInitR;
+    const angle = idx * GOLDEN_ANGLE;
+    coords.set(node.id, {
+      x: VIEWBOX_CX + Math.cos(angle) * radius * 1.18,
+      y: VIEWBOX_CY + Math.sin(angle) * radius * 0.88,
+    });
+  });
+
+  const ids = ordered.map((n) => n.id);
+  const idIndex = new Map<string, number>();
+  ids.forEach((id, idx) => idIndex.set(id, idx));
+  const iterations = Math.min(85, Math.max(28, Math.floor(4200 / Math.max(1, count))));
+  const idealEdgeLen = count <= 10 ? 106 : count <= 24 ? 82 : 62;
+  const repelK = count <= 12 ? 3400 : count <= 30 ? 2300 : 1400;
+
+  for (let iter = 0; iter < iterations; iter += 1) {
+    const progress = iter / iterations;
+    const maxStep = 14 * (1 - progress * 0.78);
+    const forces = Array.from({ length: count }, () => ({ x: 0, y: 0 }));
+
+    // Pairwise repulsion (with extra horizontal/vertical cushion so labels never touch neighboring circles)
+    for (let i = 0; i < count; i += 1) {
+      const a = coords.get(ids[i]!)!;
+      const fa = forces[i]!;
+      for (let j = i + 1; j < count; j += 1) {
+        const b = coords.get(ids[j]!)!;
+        const fb = forces[j]!;
+        const dx = a.x - b.x;
+        const dy = a.y - b.y;
+        const distSq = Math.max(160, dx * dx + dy * dy);
+        const dist = Math.sqrt(distSq);
+        const rep = repelK / distSq;
+        let rx = (dx / dist) * rep;
+        let ry = (dy / dist) * rep;
+        if (Math.abs(dy) < 42 && Math.abs(dx) < 96) {
+          const pushX = ((96 - Math.abs(dx)) / 96) * 1.9;
+          const pushY = ((42 - Math.abs(dy)) / 42) * 1.25;
+          rx += (dx >= 0 ? 1 : -1) * pushX;
+          ry += (dy >= 0 ? 1 : -1) * pushY;
+        }
+        fa.x += rx;
+        fa.y += ry;
+        fb.x -= rx;
+        fb.y -= ry;
+      }
+    }
+
+    // Spring attraction along edges
+    for (const edge of edges) {
+      const i = idIndex.get(edge.source);
+      const j = idIndex.get(edge.target);
+      if (i === undefined || j === undefined || i === j) continue;
+      const a = coords.get(edge.source)!;
+      const b = coords.get(edge.target)!;
+      const fa = forces[i]!;
+      const fb = forces[j]!;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const dist = Math.max(1, Math.hypot(dx, dy));
+      const pull = (dist - idealEdgeLen) * 0.055;
+      const px = (dx / dist) * pull;
+      const py = (dy / dist) * pull;
+      fa.x += px;
+      fa.y += py;
+      fb.x -= px;
+      fb.y -= py;
+    }
+
+    // Gentle center gravity (stronger for hubs, lighter for orphans)
+    for (let i = 0; i < count; i += 1) {
+      const id = ids[i]!;
+      const pos = coords.get(id)!;
+      const f = forces[i]!;
+      const deg = degree.get(id) ?? 0;
+      const gravity = deg > 0 ? 0.028 + Math.min(0.03, deg * 0.005) : 0.016;
+      f.x += (VIEWBOX_CX - pos.x) * gravity;
+      f.y += (VIEWBOX_CY - pos.y) * gravity;
+
+      const stepLen = Math.hypot(f.x, f.y);
+      const clampedScale = stepLen > maxStep ? maxStep / stepLen : 1;
+      pos.x = Math.max(54, Math.min(VIEWBOX_W - 54, pos.x + f.x * clampedScale));
+      pos.y = Math.max(30, Math.min(VIEWBOX_H - 36, pos.y + f.y * clampedScale));
+    }
+  }
+
+  // Fit relaxed constellation evenly inside safe label-aware bounds
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const pos of coords.values()) {
+    if (pos.x < minX) minX = pos.x;
+    if (pos.x > maxX) maxX = pos.x;
+    if (pos.y < minY) minY = pos.y;
+    if (pos.y > maxY) maxY = pos.y;
+  }
+
+  const padX = 56;
+  const padTop = 28;
+  const padBottom = 38;
+  const availW = VIEWBOX_W - padX * 2;
+  const availH = VIEWBOX_H - padTop - padBottom;
+  const spanX = Math.max(1, maxX - minX);
+  const spanY = Math.max(1, maxY - minY);
+  const fitScale = Math.min(1.25, availW / spanX, availH / spanY);
+  const midX = (minX + maxX) / 2;
+  const midY = (minY + maxY) / 2;
+  const targetMidY = padTop + availH / 2;
+
+  for (const [id, pos] of coords) {
+    const nx = VIEWBOX_CX + (pos.x - midX) * fitScale;
+    const ny = targetMidY + (pos.y - midY) * fitScale;
+    result.set(id, {
+      x: Math.round(Math.max(padX, Math.min(VIEWBOX_W - padX, nx))),
+      y: Math.round(Math.max(padTop, Math.min(VIEWBOX_H - padBottom, ny))),
+    });
+  }
+
+  return result;
+}
 
 function clampZoom(value: number): number {
   return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(value * 100) / 100));
@@ -211,13 +367,22 @@ export function GraphView() {
     void saveGraphSettings(next);
   };
 
+  const baseLayout = useMemo(
+    () => computeRelaxedGraphLayout(graph.nodes, graph.edges),
+    [graph.nodes, graph.edges],
+  );
+
   const runForceStep = () => {
     const nodes = graph.nodes;
     if (nodes.length === 0) return;
     const coords = new Map<string, { x: number; y: number }>();
     for (const n of nodes) {
       const ov = nodePositions[n.id];
-      coords.set(n.id, { x: ov ? ov.x : n.x, y: ov ? ov.y : n.y });
+      const base = baseLayout.get(n.id);
+      coords.set(n.id, {
+        x: ov ? ov.x : base ? base.x : n.x,
+        y: ov ? ov.y : base ? base.y : n.y,
+      });
     }
     const ids = nodes.map((n) => n.id);
     for (let iter = 0; iter < 12; iter += 1) {
@@ -446,13 +611,14 @@ export function GraphView() {
     () =>
       visibleNodes.map((node) => {
         const override = nodePositions[node.id];
+        const base = baseLayout.get(node.id);
         return {
           ...node,
-          px: override ? override.x : node.x,
-          py: override ? override.y : node.y,
+          px: override ? override.x : base ? base.x : node.x,
+          py: override ? override.y : base ? base.y : node.y,
         };
       }),
-    [visibleNodes, nodePositions],
+    [visibleNodes, nodePositions, baseLayout],
   );
 
   const positionedById = useMemo(
@@ -646,7 +812,7 @@ export function GraphView() {
   const canvasTransform = `translate(${VIEWBOX_CX + pan.x} ${VIEWBOX_CY + pan.y}) scale(${zoom}) translate(${-VIEWBOX_CX} ${-VIEWBOX_CY})`;
 
   return (
-    <div className="view-container view-container--wide" data-testid="graph-view">
+    <div className="view-container view-container--wide graph-view" data-testid="graph-view">
       <div className="view-header">
         <div>
           <h1 className="view-title">{t('navGraph')}</h1>
@@ -989,6 +1155,7 @@ export function GraphView() {
                         const lit = activeFocusId
                           ? edge.source === activeFocusId || edge.target === activeFocusId
                           : true;
+                        const isFocusEdge = Boolean(activeFocusId && lit);
                         return (
                           <line
                             key={`${edge.source}-${edge.target}`}
@@ -997,24 +1164,35 @@ export function GraphView() {
                             x2={b.px}
                             y2={b.py}
                             stroke={
-                              lit && activeFocusId
+                              isFocusEdge
                                 ? 'var(--brulion-accent)'
                                 : lit
                                   ? 'var(--brulion-fg-muted)'
                                   : 'var(--brulion-fg-faint)'
                             }
-                            strokeOpacity={lit ? 0.85 : 0.2}
-                            strokeWidth={lit && activeFocusId ? 2.2 : lit ? 1.5 : 1}
+                            strokeOpacity={isFocusEdge ? 0.92 : lit ? 0.38 : 0.14}
+                            strokeWidth={isFocusEdge ? 2.2 : lit ? 1.35 : 1}
                             markerEnd={showArrows ? 'url(#brulion-graph-arrow)' : undefined}
                           />
                         );
                       })}
 
-                      {positionedNodes.map((node) => {
+                      {[...positionedNodes]
+                        .sort((a, b) => {
+                          const aTop = a.id === activeFocusId ? 2 : neighborIds.has(a.id) ? 1 : 0;
+                          const bTop = b.id === activeFocusId ? 2 : neighborIds.has(b.id) ? 1 : 0;
+                          return aTop - bTop;
+                        })
+                        .map((node) => {
                         const isSelected = selectedNodeId === node.id;
+                        const isHovered = hoveredId === node.id;
                         const lit = !activeFocusId || neighborIds.has(node.id);
-                        const safeX = Math.min(VIEWBOX_W - 56, Math.max(56, node.px));
-                        const safeY = Math.min(VIEWBOX_H - 12, Math.max(20, node.py + 18));
+                        const nodeRadius = node.isToday ? 8 : isSelected || isHovered ? 7 : 6;
+                        const safeX = Math.min(VIEWBOX_W - 52, Math.max(52, node.px));
+                        const safeY = Math.min(
+                          VIEWBOX_H - 10,
+                          Math.max(22, node.py + nodeRadius + 15),
+                        );
                         const shortLabel =
                           node.title.length > 26 ? `${node.title.slice(0, 25)}…` : node.title;
                         const customFill =
@@ -1053,7 +1231,7 @@ export function GraphView() {
                             <circle
                               cx={node.px}
                               cy={node.py}
-                              r={node.isToday ? 8 : isSelected ? 7 : 6}
+                              r={nodeRadius}
                               fill={
                                 customFill ??
                                 (node.isToday || isSelected
@@ -1072,9 +1250,16 @@ export function GraphView() {
                               x={safeX}
                               y={safeY}
                               textAnchor="middle"
+                              className="graph-node-label"
+                              data-testid={`graph-node-label-${node.id}`}
                               fill="var(--brulion-fg)"
-                              fontSize="11"
-                              fontWeight={isSelected ? 600 : 400}
+                              stroke="var(--brulion-bg-canvas)"
+                              strokeWidth={4}
+                              strokeLinejoin="round"
+                              paintOrder="stroke"
+                              fontSize="10.5"
+                              fontWeight={isSelected || isHovered ? 600 : 500}
+                              style={{ paintOrder: 'stroke' }}
                             >
                               {shortLabel}
                             </text>

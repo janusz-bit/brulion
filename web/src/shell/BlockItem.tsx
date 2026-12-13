@@ -40,7 +40,7 @@ import {
 import { InlineMarkdown } from './InlineMarkdown';
 import { isFlashcardDeckTags, textHasFlashcardTag } from './plainText';
 import { detectInlineRichBlock, InlineRichBlock } from './InlineRichBlock';
-import type { ParsedFootnoteItem } from './OfmBlocks';
+import { slugifyHeading, type ParsedFootnoteItem } from './OfmBlocks';
 import {
   applySelectionFormat,
   SelectionToolbar,
@@ -264,6 +264,8 @@ export interface BlockItemProps {
   onCaretPositionChange?: (blockId: string, column: number) => void;
   // Milestone 6B additive props (inline rich blocks + OFM media/footnotes in Outline mode)
   richBlocks?: PageRichBlocksResult | null;
+  richOccurrenceIndex?: number;
+  onRichBlocksReload?: () => void | Promise<void>;
   onOpenPage?: (pageId: string) => void;
   onOpenImage?: (src: string, alt: string) => void;
   draftSyncVersion?: number;
@@ -298,7 +300,20 @@ const ALL_RENDERED_TASK_METADATA: RenderedTaskMetadata = {
 
 const REMINDER_TOKEN_RE =
   /⏰\uFE0F?!?[ \t]*(?:\d{4}-\d{2}-\d{2}(?:[ \t]+\d{1,2}:\d{2})?|\d{1,2}:\d{2})/gu;
-const PRIORITY_TOKEN_RE = /[⏫🔼🔽⏬]\uFE0F?/gu;
+const PRIORITY_TOKEN_RE = /(?:[⏫🔼🔽⏬]\uFE0F?|\[#[A-Ca-c]\])/gu;
+
+function scrollToFootnoteCitation(fnId: string) {
+  if (typeof document === 'undefined') return;
+  const escaped =
+    typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+      ? CSS.escape(fnId)
+      : fnId.replace(/["\\]/g, '\\$&');
+  const target =
+    document.querySelector<HTMLElement>(`[data-footnote-ref="${escaped}"]`) ??
+    document.getElementById(`ofm-fnref-${fnId}`) ??
+    document.querySelector<HTMLElement>(`[data-footnote-id="${escaped}"]`);
+  target?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+}
 
 function dateTokenRe(emoji: string): RegExp {
   return new RegExp(`${emoji}\\uFE0F?[ \\t]*\\d{4}-\\d{2}-\\d{2}`, 'gu');
@@ -413,6 +428,8 @@ export function BlockItem({
   onRowPointerEnter,
   onCaretPositionChange,
   richBlocks,
+  richOccurrenceIndex = 0,
+  onRichBlocksReload,
   onOpenPage,
   onOpenImage,
   draftSyncVersion = 0,
@@ -1264,6 +1281,9 @@ export function BlockItem({
   const headingMatch = /^(#{1,3})\s+(.+)$/.exec(block.text);
   const isSeparator = block.text.trim() === '---';
   const calloutMatch = /^>\s*\[!([A-Z]+)\]\s*(.*)$/.exec(block.text);
+  const footnoteDefMatch = !block.isTask
+    ? /^\[\^([^\]]+)\]:\s*(.+)$/s.exec(block.text.trim())
+    : null;
   const indentStyle = { '--indent': effectiveIndent } as CSSProperties;
   // Document mode: a list item shows its marker ("•" or "1."), anything else none. A block whose
   // kind the backend does not report reads as a paragraph.
@@ -1380,6 +1400,11 @@ export function BlockItem({
     onOpenDateChipMenu?.(block.id, kind, { x: rect.left, y: rect.bottom + 6 });
   };
 
+  const detectedRich =
+    !isFocused && !headingMatch && !isSeparator && !footnoteDefMatch
+      ? detectInlineRichBlock(block.text, richBlocks, richOccurrenceIndex)
+      : null;
+
   return (
     <div
       className={[
@@ -1435,6 +1460,7 @@ export function BlockItem({
           'block-body',
           effectiveIndent > 0 ? 'block-body--indented' : '',
           isFocused ? 'block-body--editing' : '',
+          detectedRich ? 'block-body--has-rich' : '',
         ]
           .filter(Boolean)
           .join(' ')}
@@ -1631,7 +1657,11 @@ export function BlockItem({
               ) : null}
             </div>
           ) : headingMatch ? (
-            <h3 className={`block-heading block-heading--h${headingMatch[1]!.length}`}>
+            <h3
+              className={`block-heading block-heading--h${headingMatch[1]!.length}`}
+              id={`heading-${slugifyHeading(headingMatch[2] ?? '')}`}
+              data-heading-slug={slugifyHeading(headingMatch[2] ?? '')}
+            >
               <InlineMarkdown
                 text={headingMatch[2] ?? ''}
                 inlineCalcs={pageInlineCalcs}
@@ -1652,35 +1682,73 @@ export function BlockItem({
             </h3>
           ) : isSeparator ? (
             <hr className="block-separator" />
-          ) : (() => {
-            const detectedRich = detectInlineRichBlock(block.text, richBlocks);
-            if (detectedRich) {
-              return (
-                <InlineRichBlock
-                  block={block}
-                  detected={detectedRich}
-                  pageId={activePageId}
-                  onEditSource={() => {
-                    if (editable) onFocusBlock?.(block.id);
-                  }}
-                  onCommitSource={
-                    editable && onCommitText
-                      ? (nextText) => onCommitText(block.id, nextText)
-                      : undefined
-                  }
-                  onOpenPage={onOpenPage}
+          ) : footnoteDefMatch ? (
+            <div
+              id={`ofm-fn-${footnoteDefMatch[1]}`}
+              className="b-footnote-def"
+              data-testid={`footnote-def-${footnoteDefMatch[1]}`}
+              data-footnote-def={footnoteDefMatch[1]}
+            >
+              <span className="b-footnote-def__badge">
+                {footnotes?.get(footnoteDefMatch[1]!)?.index ?? footnoteDefMatch[1]}.
+              </span>
+              <span className="b-footnote-def__body">
+                <InlineMarkdown
+                  text={footnoteDefMatch[2]!}
+                  inlineCalcs={pageInlineCalcs}
                   onOpenLink={onOpenLink}
                   onClickTag={onClickTag}
-                  onNavigateVertical={
-                    onNavigateVertical
-                      ? (dir) => void onNavigateVertical(block.id, dir, block.text)
-                      : undefined
-                  }
+                  onOpenImage={onOpenImage}
+                  resolveAssetUrl={resolveAssetUrl}
+                  footnotes={footnotes}
+                  refLinks={refLinks}
+                  onClickFootnote={onClickFootnote}
+                  spellMarks={spellEnabled ? spellMarks : undefined}
+                  activeSpellWord={activeSpellWord}
+                  onSpellWordTrigger={(mark, anchor) => onOpenSpellPopover?.(block.id, mark, anchor)}
+                  findQuery={findQuery}
+                  findOptions={findOptions}
+                  activeFindLocalIndex={activeFindLocalIndex}
                 />
-              );
-            }
-            return null;
-          })() ?? (calloutMatch ? (
+              </span>
+              <button
+                type="button"
+                className="b-footnote-def__back"
+                data-testid={`footnote-back-${footnoteDefMatch[1]}`}
+                aria-label={`↩ ${footnoteDefMatch[1]}`}
+                title={`↩ ${footnoteDefMatch[1]}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  scrollToFootnoteCitation(footnoteDefMatch[1]!);
+                }}
+              >
+                ↩
+              </button>
+            </div>
+          ) : detectedRich ? (
+            <InlineRichBlock
+              block={block}
+              detected={detectedRich}
+              pageId={activePageId}
+              onEditSource={() => {
+                if (editable) onFocusBlock?.(block.id);
+              }}
+              onCommitSource={
+                editable && onCommitText
+                  ? (nextText) => onCommitText(block.id, nextText)
+                  : undefined
+              }
+              onOpenPage={onOpenPage}
+              onOpenLink={onOpenLink}
+              onClickTag={onClickTag}
+              onNavigateVertical={
+                onNavigateVertical
+                  ? (dir) => void onNavigateVertical(block.id, dir, block.text)
+                  : undefined
+              }
+              onRichBlocksReload={onRichBlocksReload}
+            />
+          ) : calloutMatch ? (
             <div className="block-callout">
               <span className="block-callout__kind voice-meta">{calloutMatch[1]}</span>
               <span>
@@ -1889,7 +1957,7 @@ export function BlockItem({
                 </>
               ) : null}
             </>
-          ))}
+          )}
         </div>
 
         {editable && onOpenBlockMenu ? (

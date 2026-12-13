@@ -629,10 +629,15 @@
    ========================================================================== */
 
 .note-canvas--mobile {
-  padding: 12px 16px calc(96px + max(env(safe-area-inset-bottom), var(--brulion-safe-bottom)));
+  padding: 12px 16px calc(116px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)));
+}
+
+.note-canvas--mobile.journal-stream {
+  --journal-text-inset: 0px;
 }
 
 .note-canvas--mobile .journal-stream__meta {
+  padding-left: 0;
   margin-bottom: var(--brulion-space-2);
 }
 
@@ -689,6 +694,7 @@
 }
 
 .note-canvas--mobile .journal-day__head {
+  padding-left: 0;
   margin-bottom: var(--brulion-space-1);
 }
 
@@ -1141,9 +1147,12 @@
 }
 
 .search-bar__input::-webkit-search-cancel-button,
-.search-bar__input::-webkit-search-decoration {
+.search-bar__input::-webkit-search-decoration,
+input[type='search']::-webkit-search-cancel-button,
+input[type='search']::-webkit-search-decoration {
   -webkit-appearance: none;
   appearance: none;
+  display: none;
 }
 
 .search-bar__mode .b-segmented__item {
@@ -1260,13 +1269,18 @@
 
 :root[data-mobile-shell='true'] .shell-sheet {
   overscroll-behavior-y: contain;
+  scroll-padding-bottom: calc(116px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)));
+}
+
+:root[data-mobile-shell='true'] .shell-main {
+  padding-bottom: calc(116px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)));
 }
 
 :root[data-mobile-shell='true'] .view-container {
   padding:
     14px
     calc(16px + max(env(safe-area-inset-right), var(--brulion-safe-right)))
-    calc(96px + max(env(safe-area-inset-bottom), var(--brulion-safe-bottom)))
+    calc(116px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)))
     calc(16px + max(env(safe-area-inset-left), var(--brulion-safe-left)));
 }
 
@@ -1438,7 +1452,7 @@
   padding:
     16px
     calc(14px + max(env(safe-area-inset-right), var(--brulion-safe-right)))
-    calc(96px + max(env(safe-area-inset-bottom), var(--brulion-safe-bottom)))
+    calc(116px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)))
     calc(14px + max(env(safe-area-inset-left), var(--brulion-safe-left)));
 }
 
@@ -1446,7 +1460,7 @@
   padding:
     14px
     calc(16px + max(env(safe-area-inset-right), var(--brulion-safe-right)))
-    calc(96px + max(env(safe-area-inset-bottom), var(--brulion-safe-bottom)))
+    calc(116px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)))
     calc(16px + max(env(safe-area-inset-left), var(--brulion-safe-left)));
 }
 
@@ -1490,8 +1504,12 @@
 
 :root[data-mobile-shell='true'] .agents-layout--mobile .agents-tabs-bar {
   max-width: 100%;
-  padding: 6px 12px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 12px 8px;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scroll-padding-inline: 12px;
   scrollbar-width: none;
   justify-content: flex-start;
   flex-wrap: nowrap;
@@ -1506,7 +1524,38 @@
   display: inline-flex;
   flex-wrap: nowrap;
   width: max-content;
-  min-width: 100%;
+  min-width: max-content;
+  margin-right: 12px;
+}
+
+:root[data-mobile-shell='true'] .tasks-filter-bar-row {
+  max-width: 100%;
+  min-width: 0;
+  gap: 6px;
+}
+
+:root[data-mobile-shell='true'] .tasks-filter-bar-row .filter-row,
+:root[data-mobile-shell='true'] .tasks-saved-queries {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scroll-padding-inline: 12px;
+  padding: 2px 12px 4px 2px;
+  max-width: 100%;
+  min-width: 0;
+  scrollbar-width: none;
+}
+
+:root[data-mobile-shell='true'] .tasks-filter-bar-row .filter-row::-webkit-scrollbar,
+:root[data-mobile-shell='true'] .tasks-saved-queries::-webkit-scrollbar {
+  display: none;
+}
+
+:root[data-mobile-shell='true'] .tasks-filter-bar-row .filter-row > *,
+:root[data-mobile-shell='true'] .tasks-saved-queries > * {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 :root[data-mobile-shell='true'] .agents-layout--mobile .agents-tabs-bar .b-segmented__item {
@@ -2518,5 +2567,374 @@
   .calendar-day-panel .calendar-external-chips {
     flex-wrap: wrap;
     max-width: 100%;
+  }
+}
+
+/* ==========================================================================
+   13. Mobile Polish Wave 4: Full-Width Rich Blocks, Callouts, Tables,
+       Mermaid Diagrams, Inspector Sheet Grid & Bottom Pill Clearance
+   ========================================================================== */
+
+/* Fix 1: Edge-to-edge document blocks & rich cards aligned cleanly with Title & Properties */
+:root[data-mobile-shell='true'] .block-outliner--document .block-body {
+  padding-left: 0;
+  padding-right: 0;
+  margin-left: 0;
+}
+
+:root[data-mobile-shell='true'] .block-outliner--document .block-body--indented {
+  padding-left: 0;
+  margin-left: calc(var(--indent, 0) * 18px);
+}
+
+:root[data-mobile-shell='true'] .block-outliner--document .block-row--doc-listItem .block-body {
+  padding-left: 18px;
+}
+
+:root[data-mobile-shell='true']
+  .block-outliner--document
+  .block-row--doc-listItem:has(.block-doc-marker--ordered)
+  .block-body {
+  padding-left: 24px;
+}
+
+:root[data-mobile-shell='true'] .block-body--has-rich {
+  padding-right: 0;
+}
+
+:root[data-mobile-shell='true'] .irb {
+  margin-inline: 0;
+  width: 100%;
+}
+
+/* Fix 3: Compact icon-only Edit Source button & full readable Callout title on mobile */
+:root[data-mobile-shell='true'] .irb__head {
+  gap: 6px;
+  padding: 6px 8px 2px 10px;
+}
+
+:root[data-mobile-shell='true'] .irb__kind {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+:root[data-mobile-shell='true'] .irb__title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+:root[data-mobile-shell='true'] .irb__fold {
+  position: relative;
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+}
+
+:root[data-mobile-shell='true'] .irb__fold::after {
+  content: '';
+  position: absolute;
+  inset: -9px;
+}
+
+:root[data-mobile-shell='true'] .irb__actions {
+  flex-shrink: 0;
+  gap: 4px;
+}
+
+:root[data-mobile-shell='true'] .irb__actions .rbv-icon-btn {
+  position: relative;
+  width: 28px;
+  height: 28px;
+}
+
+:root[data-mobile-shell='true'] .irb__actions .rbv-icon-btn::after {
+  content: '';
+  position: absolute;
+  inset: -8px;
+}
+
+:root[data-mobile-shell='true'] .irb__edit {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+:root[data-mobile-shell='true'] .irb__edit::after {
+  content: '';
+  position: absolute;
+  inset: -8px;
+}
+
+:root[data-mobile-shell='true'] .irb__edit-label {
+  display: none;
+}
+
+:root[data-mobile-shell='true'] .irb--math .ofm-math--display {
+  margin: 0;
+}
+
+/* Fix 4: Compact unobstructed Interactive Tables with focus-revealed toolbar & add-column control */
+:root[data-mobile-shell='true'] .itb:not(:focus-within):not([data-active='true']) .itb__toolbar {
+  display: none;
+}
+
+:root[data-mobile-shell='true'] .itb__toolbar {
+  max-width: 100%;
+  min-height: 36px;
+  padding: var(--brulion-space-1) 6px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+:root[data-mobile-shell='true'] .itb__toolbar .rbv-icon-btn {
+  width: 32px;
+  height: 32px;
+}
+
+:root[data-mobile-shell='true'] .itb__scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  max-width: 100%;
+}
+
+:root[data-mobile-shell='true'] .itb__th {
+  padding: 6px;
+  font-size: var(--brulion-text-label);
+}
+
+:root[data-mobile-shell='true'] .itb__th-inner {
+  gap: 2px;
+}
+
+:root[data-mobile-shell='true'] .itb__th-menu {
+  width: 20px;
+  height: 22px;
+  flex-shrink: 0;
+  opacity: 0.65;
+}
+
+:root[data-mobile-shell='true'] .itb__cell {
+  min-width: 0;
+  height: 36px;
+  padding: 6px 8px;
+  font-size: var(--brulion-text-margin);
+}
+
+:root[data-mobile-shell='true'] .itb:not(:focus-within):not([data-active='true']) .itb__add-col {
+  display: none;
+}
+
+:root[data-mobile-shell='true'] .itb__add-col {
+  flex: 0 0 26px;
+  width: 26px;
+}
+
+/* Fix 5: Crisp full-width horizontally scrollable Mermaid diagrams on phone */
+:root[data-mobile-shell='true'] .irb--diagram .irb__body {
+  padding: var(--brulion-space-2);
+}
+
+:root[data-mobile-shell='true'] .rich-diagram-viewport {
+  overflow-x: auto;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  max-width: 100%;
+}
+
+:root[data-mobile-shell='true'] .rich-diagram-canvas {
+  width: max-content;
+  min-width: 100%;
+}
+
+:root[data-mobile-shell='true'] .rich-diagram-svg {
+  width: max-content;
+  min-width: 100%;
+  justify-content: flex-start;
+  overflow-x: visible;
+  padding: var(--brulion-space-2);
+}
+
+:root[data-mobile-shell='true'] .rich-diagram-svg svg {
+  max-width: none;
+  height: auto;
+  flex-shrink: 0;
+  margin-inline: auto;
+}
+
+:root[data-mobile-shell='true'] .rich-diagram-svg[data-wide='true'] svg {
+  min-width: 460px;
+}
+
+/* Fix 6: Right Mobile Inspector Sheet fills 100% width with symmetric 3x2 tab grid */
+.mobile-inspector-drawer .shell-inspector {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  flex: 1 1 auto;
+  border-left: none;
+}
+
+.mobile-inspector-drawer .shell-inspector__tabs,
+.mobile-inspector-drawer .shell-inspector__tabs.b-segmented {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  width: 100%;
+}
+
+.mobile-inspector-drawer .shell-inspector__tabs .b-segmented__item {
+  width: 100%;
+  min-width: 0;
+  justify-content: center;
+  padding: 0 6px;
+  min-height: 32px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Narrow-viewport mirror (<= 600px) so fixes also apply without data-mobile-shell */
+@media (max-width: 600px) {
+  .block-outliner--document .block-body {
+    padding-left: 0;
+    padding-right: 0;
+    margin-left: 0;
+  }
+
+  .block-outliner--document .block-body--indented {
+    padding-left: 0;
+    margin-left: calc(var(--indent, 0) * 18px);
+  }
+
+  .block-outliner--document .block-row--doc-listItem .block-body {
+    padding-left: 18px;
+  }
+
+  .block-outliner--document .block-row--doc-listItem:has(.block-doc-marker--ordered) .block-body {
+    padding-left: 24px;
+  }
+
+  .irb {
+    margin-inline: 0;
+    width: 100%;
+  }
+
+  .irb__head {
+    gap: 6px;
+    padding: 6px 8px 2px 10px;
+  }
+
+  .irb__kind {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  .irb__title {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .irb__fold {
+    position: relative;
+    width: 26px;
+    height: 26px;
+    flex-shrink: 0;
+  }
+
+  .irb__actions {
+    flex-shrink: 0;
+    gap: 4px;
+  }
+
+  .irb__actions .rbv-icon-btn {
+    width: 28px;
+    height: 28px;
+  }
+
+  .irb__edit {
+    position: relative;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .irb__edit-label {
+    display: none;
+  }
+
+  .itb:not(:focus-within):not([data-active='true']) .itb__toolbar,
+  .itb:not(:focus-within):not([data-active='true']) .itb__add-col {
+    display: none;
+  }
+
+  .itb__toolbar {
+    max-width: 100%;
+    min-height: 36px;
+    padding: var(--brulion-space-1) 6px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .itb__toolbar .rbv-icon-btn {
+    width: 32px;
+    height: 32px;
+  }
+
+  .itb__th {
+    padding: 6px;
+    font-size: var(--brulion-text-label);
+  }
+
+  .itb__th-inner {
+    gap: 2px;
+  }
+
+  .itb__th-menu {
+    width: 20px;
+    height: 22px;
+    flex-shrink: 0;
+    opacity: 0.65;
+  }
+
+  .itb__cell {
+    min-width: 0;
+    height: 36px;
+    padding: 6px 8px;
+    font-size: var(--brulion-text-margin);
+  }
+
+  .rich-diagram-viewport {
+    overflow-x: auto;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    max-width: 100%;
+  }
+
+  .rich-diagram-canvas {
+    width: max-content;
+    min-width: 100%;
+  }
+
+  .rich-diagram-svg {
+    width: max-content;
+    min-width: 100%;
+    justify-content: flex-start;
+    overflow-x: visible;
+    padding: var(--brulion-space-2);
+  }
+
+  .rich-diagram-svg svg {
+    max-width: none;
+    height: auto;
+    flex-shrink: 0;
+    margin-inline: auto;
+  }
+
+  .rich-diagram-svg[data-wide='true'] svg {
+    min-width: 460px;
   }
 }

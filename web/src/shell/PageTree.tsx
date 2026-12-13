@@ -167,6 +167,8 @@ export function PageTree() {
   const agentThreads = useAppStore((s) => s.agentThreads);
   const createPage = useAppStore((s) => s.createPage);
   const openPage = useAppStore((s) => s.openPage);
+  const pushToSidebarStack = useAppStore((s) => s.pushToSidebarStack);
+  const openInSplitPane = useAppStore((s) => s.openInSplitPane);
   const navigate = useAppStore((s) => s.navigate);
   const runSearch = useAppStore((s) => s.runSearch);
   const refreshCoreData = useAppStore((s) => s.refreshCoreData);
@@ -430,6 +432,20 @@ export function PageTree() {
     }));
   }, [tree, sortMode]);
 
+  const handlePageRowClick = (event: ReactMouseEvent, pageId: string) => {
+    if (event.shiftKey) {
+      event.preventDefault();
+      void pushToSidebarStack(pageId);
+      return;
+    }
+    if (event.altKey) {
+      event.preventDefault();
+      void openInSplitPane(pageId);
+      return;
+    }
+    void openPage(pageId);
+  };
+
   const renderPageRow = (page: TreePageRef) => {
     const active = activeDestination === 'page' && activePageId === page.id;
     return (
@@ -437,7 +453,7 @@ export function PageTree() {
         key={page.id}
         type="button"
         className={`shell-tree__row ${active ? 'shell-tree__row--active' : ''}`.trim()}
-        onClick={() => void openPage(page.id)}
+        onClick={(event) => handlePageRowClick(event, page.id)}
         onContextMenu={(event) => openPageMenu(event, page)}
       >
         {page.encrypted ? (
@@ -467,12 +483,12 @@ export function PageTree() {
         <button
           type="button"
           className="shell-tree__row"
-          onClick={() => {
+          onClick={(event) => {
             if (item.kind === 'search' && item.query) {
               void navigate({ destination: 'search' });
               void runSearch(item.query);
             } else if (item.path) {
-              void openPage(item.path);
+              handlePageRowClick(event, item.path);
             }
           }}
         >
@@ -611,7 +627,7 @@ export function PageTree() {
                   key={`fav-${page.id}`}
                   type="button"
                   className={`shell-tree__row ${active ? 'shell-tree__row--active' : ''}`.trim()}
-                  onClick={() => void openPage(page.id)}
+                  onClick={(event) => handlePageRowClick(event, page.id)}
                 >
                   <BrulionIcon name="star" size={14} strokeWidth={1.85} style={{ flexShrink: 0 }} />
                   <span className="shell-tree__row-title">{page.title}</span>
@@ -667,7 +683,8 @@ export function PageTree() {
                   type="button"
                   className="shell-tree__mini-btn"
                   data-testid="pagetree-collapse-all-btn"
-                  aria-label={allCollapsed ? 'Expand all' : 'Collapse all'}
+                  title={allCollapsed ? t('tagsTreeExpandAll') : t('tagsTreeCollapseAll')}
+                  aria-label={allCollapsed ? t('tagsTreeExpandAll') : t('tagsTreeCollapseAll')}
                   onClick={toggleAllFolders}
                 >
                   {allCollapsed ? <ChevronsUpDown size={12} /> : <ChevronsDownUp size={12} />}

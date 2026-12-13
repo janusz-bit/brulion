@@ -12,6 +12,7 @@ import {
   Sun,
 } from 'lucide-react';
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -494,35 +495,56 @@ export function MediaEmbedTile({
   const [transcriptOpen, setTranscriptOpen] = useState(transcript.length > 0);
   const [currentTime, setCurrentTime] = useState(0);
   const [detectedDuration, setDetectedDuration] = useState<string>(durationLabel ?? '');
+  const rootRef = useRef<HTMLDivElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const tileId = `media-transcript-panel-${index}`;
 
-  const seekTo = (seconds: number) => {
-    const el = kind === 'audio' ? audioRef.current : videoRef.current;
-    if (!el) return;
-    try {
-      el.currentTime = seconds;
-      const p = el.play();
-      if (p && typeof p.catch === 'function') {
-        void p.catch(() => {});
+  const seekTo = useCallback(
+    (seconds: number) => {
+      const el = kind === 'audio' ? audioRef.current : videoRef.current;
+      if (!el) return;
+      try {
+        el.currentTime = seconds;
+        const p = el.play();
+        if (p && typeof p.catch === 'function') {
+          void p.catch(() => {});
+        }
+      } catch {
+        // Ignore jsdom media stub limits.
       }
-    } catch {
-      // Ignore jsdom media stub limits.
-    }
-    setCurrentTime(seconds);
-  };
+      setCurrentTime(seconds);
+    },
+    [kind],
+  );
 
   useEffect(() => {
     const onGlobalSeek = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ seconds: number }>).detail;
-      if (detail && Number.isFinite(detail.seconds)) {
-        seekTo(detail.seconds);
+      const detail = (
+        ev as CustomEvent<{
+          seconds: number;
+          src?: string;
+          target?: string;
+          mediaIndex?: number;
+        }>
+      ).detail;
+      if (!detail || !Number.isFinite(detail.seconds)) return;
+      if (detail.src !== undefined) {
+        if (detail.src !== src) return;
+      } else if (detail.target !== undefined) {
+        if (detail.target !== src && detail.target !== name) return;
+      } else if (typeof detail.mediaIndex === 'number') {
+        if (detail.mediaIndex !== index) return;
+      } else if (typeof document !== 'undefined') {
+        // Unscoped seek event: only handle if this is the sole player on screen so unrelated players are not sought.
+        const allTiles = document.querySelectorAll('.met-media');
+        if (allTiles.length > 1 && allTiles[0] !== rootRef.current) return;
       }
+      seekTo(detail.seconds);
     };
     window.addEventListener('brulion:media-seek', onGlobalSeek);
     return () => window.removeEventListener('brulion:media-seek', onGlobalSeek);
-  });
+  }, [seekTo, src, name, index]);
 
   const activeLineIdx = transcript.reduce((acc, line, idx) => {
     if (currentTime >= line.seconds) return idx;
@@ -531,8 +553,10 @@ export function MediaEmbedTile({
 
   return (
     <div
+      ref={rootRef}
       className="met-media"
       data-kind={kind}
+      data-media-src={src}
       role="group"
       aria-label={kind === 'audio' ? t('mediaAudioAria', { name }) : t('mediaVideoAria', { name })}
       data-testid={`media-embed-${index}`}
@@ -636,7 +660,27 @@ export function MediaEmbedTile({
   );
 }
 
-export function InlineTimestampPill({ label }: { label: string }) {
+function findNearestMediaSrc(anchor: HTMLElement): string | undefined {
+  const scope = anchor.closest('.note-canvas, .page-view, article') ?? document;
+  const tiles = Array.from(scope.querySelectorAll<HTMLElement>('.met-media[data-media-src]'));
+  if (tiles.length === 0) return undefined;
+  let candidate: HTMLElement | null = null;
+  for (const tile of tiles) {
+    const rel = tile.compareDocumentPosition(anchor);
+    if (rel & Node.DOCUMENT_POSITION_FOLLOWING) {
+      candidate = tile;
+    }
+  }
+  return (candidate ?? tiles[0])?.dataset.mediaSrc;
+}
+
+export function InlineTimestampPill({
+  label,
+  targetSrc,
+}: {
+  label: string;
+  targetSrc?: string;
+}) {
   const { t } = useI18n();
   const seconds = parseTimestampToSeconds(label);
   return (
@@ -647,7 +691,12 @@ export function InlineTimestampPill({ label }: { label: string }) {
       aria-label={t('mediaSeekTo', { time: label })}
       onClick={(e) => {
         e.stopPropagation();
-        window.dispatchEvent(new CustomEvent('brulion:media-seek', { detail: { seconds } }));
+        const src = targetSrc ?? findNearestMediaSrc(e.currentTarget);
+        window.dispatchEvent(
+          new CustomEvent('brulion:media-seek', {
+            detail: src ? { seconds, src } : { seconds },
+          }),
+        );
       }}
     >
       {label}

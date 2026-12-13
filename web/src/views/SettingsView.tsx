@@ -279,6 +279,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const settings = useAppStore((s) => s.settings);
   const calendarItems = useAppStore((s) => s.calendarItems);
   const extensions = useAppStore((s) => s.extensions);
+  const restrictedMode = useAppStore((s) => s.restrictedMode);
+  const openExtensionApproval = useAppStore((s) => s.openExtensionApproval);
   const toggleExtension = useAppStore((s) => s.toggleExtension);
   const refreshExtensions = useAppStore((s) => s.refreshExtensions);
   const hotkeys = useAppStore((s) => s.hotkeys);
@@ -426,6 +428,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
 
   const desktopNative = isDesktopTauri(platform);
   const nativeTauri = isTauriRuntime();
+  const wasmParity = !nativeTauri && isWasmRuntime();
+  const hasParity = nativeTauri || wasmParity;
   const isAndroid = platform === 'android';
   const isWeb = platform === 'web';
   const [closeToTray, setCloseToTrayState] = useState<boolean>(() => getStoredCloseToTray());
@@ -630,7 +634,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   }, [isAndroid]);
 
   useEffect(() => {
-    if (!nativeTauri || (section !== 'sync' && section !== 'integrations')) return;
+    if (!hasParity || (section !== 'sync' && section !== 'integrations')) return;
     let active = true;
     if (section === 'sync') {
       void getSyncConfig().then((cfg) => {
@@ -651,8 +655,10 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
         setSavedSyncIntervalMinutes(cfg.syncIntervalMinutes ?? 0);
         setSyncTestResult(null);
       });
-      void loadSyncHistory();
-      void loadSyncKeychainStatus();
+      if (nativeTauri) {
+        void loadSyncHistory();
+        void loadSyncKeychainStatus();
+      }
     }
     void githubGetConfig().then((cfg) => {
       if (!active) return;
@@ -669,7 +675,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       setGhLastCommitSha(cfg.lastCommitSha);
       setGhTestResult(null);
       setGhSyncResult(null);
-      if (cfg.owner && cfg.repo) {
+      if (nativeTauri && cfg.owner && cfg.repo) {
         void githubLocalChanges().then((res) => {
           if (active) setGhLocalChangesCount(res.changes.length);
         });
@@ -678,20 +684,22 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       }
     });
     void loadCaldavConfig();
-    void syncthingGetConfig().then((cfg) => {
-      if (!active) return;
-      setStApiUrl(cfg.apiUrl || 'http://127.0.0.1:8384');
-      setStFolderId(cfg.folderId);
-      setStHasApiKey(cfg.hasApiKey);
-      setStApiKey('');
-      setStClearApiKey(false);
-      setStHasStignore(cfg.hasStignore);
-      setStStatusResult(null);
-    });
+    if (nativeTauri) {
+      void syncthingGetConfig().then((cfg) => {
+        if (!active) return;
+        setStApiUrl(cfg.apiUrl || 'http://127.0.0.1:8384');
+        setStFolderId(cfg.folderId);
+        setStHasApiKey(cfg.hasApiKey);
+        setStApiKey('');
+        setStClearApiKey(false);
+        setStHasStignore(cfg.hasStignore);
+        setStStatusResult(null);
+      });
+    }
     return () => {
       active = false;
     };
-  }, [nativeTauri, section, loadCaldavConfig, loadSyncHistory, loadSyncKeychainStatus]);
+  }, [hasParity, nativeTauri, section, loadCaldavConfig, loadSyncHistory, loadSyncKeychainStatus]);
 
   useEffect(() => {
     if (preferredSettingsSection) {
@@ -753,7 +761,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   );
 
   useEffect(() => {
-    if (!nativeTauri || (section !== 'ai' && section !== 'automation')) return;
+    if (!hasParity || (section !== 'ai' && section !== 'automation')) return;
     let active = true;
     if (section === 'ai') {
       void getAiConfig()
@@ -775,28 +783,30 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
         })
         .catch(() => {});
     }
-    void scheduleList()
-      .then((list) => {
-        if (!active) return;
-        setSchedules(list.rules);
-        setSchedulesDueCount(list.dueCount);
-        setScheduledListStore(list);
-      })
-      .catch(() => {});
-    void webhookList()
-      .then((wh) => {
-        if (!active) return;
-        setWebhookHooks(wh.hooks);
-        setWebhookListenerRunning(wh.listenerRunning);
-        setWebhookListenPort(String(wh.listenPort));
-        setWebhookBaseUrl(wh.baseUrl);
-        setWebhookStateStore(wh);
-      })
-      .catch(() => {});
+    if (nativeTauri) {
+      void scheduleList()
+        .then((list) => {
+          if (!active) return;
+          setSchedules(list.rules);
+          setSchedulesDueCount(list.dueCount);
+          setScheduledListStore(list);
+        })
+        .catch(() => {});
+      void webhookList()
+        .then((wh) => {
+          if (!active) return;
+          setWebhookHooks(wh.hooks);
+          setWebhookListenerRunning(wh.listenerRunning);
+          setWebhookListenPort(String(wh.listenPort));
+          setWebhookBaseUrl(wh.baseUrl);
+          setWebhookStateStore(wh);
+        })
+        .catch(() => {});
+    }
     return () => {
       active = false;
     };
-  }, [nativeTauri, section, setAiConfigStore, setScheduledListStore, setWebhookStateStore]);
+  }, [hasParity, nativeTauri, section, setAiConfigStore, setScheduledListStore, setWebhookStateStore]);
 
   const buildAiDraftPayload = (): SaveAiConfigPayload => ({
     provider: aiProvider,
@@ -1717,11 +1727,13 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   }, [activePageId, allPages, exportPageId, publishPageId]);
 
   useEffect(() => {
-    if (nativeTauri && (section === 'io' || section === 'publish')) {
+    if (hasParity && (section === 'io' || section === 'publish')) {
       void loadIoCapabilities();
-      void loadSyncKeychainStatus();
+      if (nativeTauri) {
+        void loadSyncKeychainStatus();
+      }
     }
-  }, [nativeTauri, section, loadIoCapabilities, loadSyncKeychainStatus]);
+  }, [hasParity, nativeTauri, section, loadIoCapabilities, loadSyncKeychainStatus]);
 
   // Debounced CSV auto-analysis for both native Tauri files and WASM memory files
   useEffect(() => {
@@ -2584,10 +2596,6 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
           id: 'io',
           label: t('settingsSectionIo'),
           icon: <ArrowLeftRight size={navIconSize} strokeWidth={1.8} />,
-          statusPill:
-            nativeImporters.length > 0
-              ? `${nativeImporters.length}/${nativeExporters.length}`
-              : undefined,
         },
         {
           id: 'publish',
@@ -3725,13 +3733,13 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
               </div>
             )}
 
-            {effectiveSection === 'integrations' && !nativeTauri ? (
+            {effectiveSection === 'integrations' && !hasParity ? (
               <div className="settings-sync-config" data-testid="settings-integrations-web-notice">
                 <div className="settings-field-desc">{t('settingsIntegrationsWebNotice')}</div>
               </div>
             ) : null}
 
-            {nativeTauri ? (
+            {hasParity ? (
               <>
                 {effectiveSection === 'sync' ? (
                   <>
@@ -4527,7 +4535,9 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                 {/* Wave 11A: CalDAV & External Calendars / Tasks (multi-account) */}
                 <SettingsCalDavCard />
 
-                {/* Wave 11A: Syncthing Helper */}
+                {/* Wave 11A: Syncthing Helper & Web Clipper (native desktop/mobile only) */}
+                {nativeTauri ? (
+                  <>
                 <section className="integration-subcard" data-testid="settings-syncthing-card">
                   <div className="integration-subcard__header">
                     <div>
@@ -4700,6 +4710,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
 
                 {/* Milestone 4B: Web Clipper native messaging host setup */}
                 <WebClipperCard />
+                  </>
+                ) : null}
               </>
             ) : null}
 
@@ -4757,7 +4769,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
             </p>
 
             {effectiveSection === 'ai' ? (
-              nativeTauri ? (
+              hasParity ? (
                 <div className="settings-sync-config" data-testid="settings-ai-config">
                 <div className="settings-sync-config__header">
                   <div className="settings-field-title">{t('settingsAiConfigTitle')}</div>
@@ -4960,7 +4972,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
               <SettingsMcpSupervisorCard nativeTauri={nativeTauri} />
             ) : null}
 
-            {effectiveSection === 'automation' && !nativeTauri ? (
+            {effectiveSection === 'automation' && !hasParity ? (
               <div className="settings-sync-config" data-testid="settings-automation-web-notice">
                 <div className="settings-field-desc">{t('settingsAutomationWebNotice')}</div>
               </div>
@@ -5800,7 +5812,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
 
             {effectiveSection === 'io' ? (
               <>
-                {!nativeTauri ? (
+                {!hasParity ? (
               <div className="io-web-notice" data-testid="io-web-only-notice">
                 <div className="settings-field-desc">{t('settingsIoWebOnlyNotice')}</div>
               </div>
@@ -6099,15 +6111,15 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                 <div className="settings-field-title io-card__title">
                   <Download size={16} />
                   <span>
-                    {nativeTauri ? t('settingsIoExportCardTitle') : t('settingsIoExportTitle')}
+                    {hasParity ? t('settingsIoExportCardTitle') : t('settingsIoExportTitle')}
                   </span>
                 </div>
-                {nativeTauri ? (
+                {hasParity ? (
                   <div className="settings-field-desc">{t('settingsIoExportCardDesc')}</div>
                 ) : null}
               </div>
 
-              {nativeTauri ? (
+              {hasParity ? (
                 <div className="settings-sync-form">
                   <label className="settings-sync-field" htmlFor="io-exporter-select">
                     <span className="settings-sync-label">{t('settingsIoExporterLabel')}</span>
@@ -6209,7 +6221,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                 </div>
               ) : null}
 
-              {nativeTauri ? (
+              {hasParity ? (
                 <>
                   {selectedExporterId === 'pdf' || selectedExporterId === 'paper-html' ? (
                     <PaperOptionsPanel
@@ -6248,39 +6260,41 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                     />
                   ) : null}
 
-                  <div className="settings-sync-form">
-                    <div className="settings-sync-field">
-                      <label className="settings-sync-label" htmlFor="io-export-dest">
-                        {t('settingsIoExportDestLabel')}
-                      </label>
-                      <div className="settings-sync-input-row">
-                        <input
-                          id="io-export-dest"
-                          type="text"
-                          className="b-field voice-meta"
-                          data-testid="io-export-dest-input"
-                          placeholder={t('settingsIoExportDestPlaceholder')}
-                          value={exportDestPath}
-                          onChange={(e) => {
-                            setExportDestPath(e.target.value);
-                            setExportError(null);
-                          }}
-                        />
-                        {desktopNative ? (
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            size="sm"
-                            icon={<FolderOpen size={14} />}
-                            data-testid="io-export-browse-btn"
-                            onClick={() => void handleBrowseExportFolder()}
-                          >
-                            {t('settingsIoBrowseFolderBtn')}
-                          </Button>
-                        ) : null}
+                  {nativeTauri ? (
+                    <div className="settings-sync-form">
+                      <div className="settings-sync-field">
+                        <label className="settings-sync-label" htmlFor="io-export-dest">
+                          {t('settingsIoExportDestLabel')}
+                        </label>
+                        <div className="settings-sync-input-row">
+                          <input
+                            id="io-export-dest"
+                            type="text"
+                            className="b-field voice-meta"
+                            data-testid="io-export-dest-input"
+                            placeholder={t('settingsIoExportDestPlaceholder')}
+                            value={exportDestPath}
+                            onChange={(e) => {
+                              setExportDestPath(e.target.value);
+                              setExportError(null);
+                            }}
+                          />
+                          {desktopNative ? (
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              icon={<FolderOpen size={14} />}
+                              data-testid="io-export-browse-btn"
+                              onClick={() => void handleBrowseExportFolder()}
+                            >
+                              {t('settingsIoBrowseFolderBtn')}
+                            </Button>
+                          ) : null}
+                        </div>
                       </div>
                     </div>
-                  </div>
+                  ) : null}
 
                   <div className="settings-sync-actions">
                     <Button
@@ -6425,7 +6439,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                 <div className="settings-field-desc">{t('settingsIoPublishCardDesc')}</div>
               </div>
 
-              {nativeTauri ? (
+              {hasParity ? (
                 <>
                   <div className="settings-sync-form">
                     <label className="settings-sync-field" htmlFor="io-publish-scope">
@@ -6604,27 +6618,29 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                       ) : null}
                     </div>
 
-                    <RemotePublishPanel
-                      nativeTauri={nativeTauri}
-                      desktopNative={desktopNative}
-                      keychain={syncKeychain}
-                      targetKind={publishTargetKind}
-                      onTargetKindChange={(kind) => {
-                        setPublishTargetKind(kind);
-                        setPublishError(null);
-                      }}
-                      localDestDir={publishDestDir}
-                      onLocalDestDirChange={(dir) => {
-                        setPublishDestDir(dir);
-                        setPublishError(null);
-                      }}
-                      onBrowseLocalFolder={() => void handleBrowsePublishFolder()}
-                      selectedTargetId={selectedPublishTargetId}
-                      onSelectTargetId={setSelectedPublishTargetId}
-                      publishingTargetId={publishingTargetId}
-                      onPublishSavedTarget={handlePublishSavedTarget}
-                      onTargetsUpdated={setPublishTargets}
-                    />
+                    {nativeTauri ? (
+                      <RemotePublishPanel
+                        nativeTauri={nativeTauri}
+                        desktopNative={desktopNative}
+                        keychain={syncKeychain}
+                        targetKind={publishTargetKind}
+                        onTargetKindChange={(kind) => {
+                          setPublishTargetKind(kind);
+                          setPublishError(null);
+                        }}
+                        localDestDir={publishDestDir}
+                        onLocalDestDirChange={(dir) => {
+                          setPublishDestDir(dir);
+                          setPublishError(null);
+                        }}
+                        onBrowseLocalFolder={() => void handleBrowsePublishFolder()}
+                        selectedTargetId={selectedPublishTargetId}
+                        onSelectTargetId={setSelectedPublishTargetId}
+                        publishingTargetId={publishingTargetId}
+                        onPublishSavedTarget={handlePublishSavedTarget}
+                        onTargetsUpdated={setPublishTargets}
+                      />
+                    ) : null}
                   </div>
 
                   <div className="settings-sync-actions">
@@ -7334,11 +7350,15 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                       aria-label={t('extSetEnable', { name: ext.name })}
                       className={`b-switch ${ext.enabled ? 'b-switch--on' : ''}`.trim()}
                       data-testid={`settings-ext-toggle-${ext.id}`}
-                      onClick={() =>
+                      onClick={() => {
+                        if (!ext.enabled && restrictedMode && !ext.builtIn && !ext.trusted) {
+                          openExtensionApproval(ext.id);
+                          return;
+                        }
                         void toggleExtension(ext.id, !ext.enabled).catch((err) =>
                           reportSettingsError(err, 'ext-toggle-err'),
-                        )
-                      }
+                        );
+                      }}
                     >
                       <span className="b-switch__track" aria-hidden="true">
                         <span className="b-switch__thumb" />

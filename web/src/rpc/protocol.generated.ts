@@ -939,9 +939,17 @@ export interface DiffLineDto {
 export type DiffLineKind = 'context' | 'added' | 'removed';
 
 export interface DrawingElementDto {
+  /** Optional end arrowhead style (`"arrow"`, `"triangle"`, `"bar"`, `"dot"`, etc.) for `Line`/`Arrow`. */
+  endArrowhead?: string;
+  /** Embedded file identifier for `Image` elements. */
+  fileId?: string;
   fillColor?: string;
+  /** Explicit font size in scene pixels for `Text` elements. */
+  fontSize?: number;
   /** Optional group identifier shared by grouped elements. */
   groupId?: string;
+  /** Full Excalidraw `groupIds` stack (innermost first) for lossless round-trip. */
+  groupIds?: string[];
   height: number;
   /** True when this freedraw stroke was drawn with the translucent highlighter tool. */
   highlighter?: boolean;
@@ -952,6 +960,10 @@ export interface DrawingElementDto {
   points: DrawingPointDto[];
   /** Clockwise rotation in radians around the element's center. */
   rotation?: number;
+  /** Excalidraw corner/curve roundness type (`0` = sharp/linear, `1..=3` = rounded/curved). */
+  roundness?: number;
+  /** Optional start arrowhead style (`"arrow"`, `"triangle"`, `"bar"`, `"dot"`, etc.) for `Line`/`Arrow`. */
+  startArrowhead?: string;
   strokeColor: string;
   /** Stroke dash style: `"solid"`, `"dashed"`, or `"dotted"`. */
   strokeDash?: string;
@@ -965,9 +977,17 @@ export interface DrawingElementDto {
 
 /** What Rust reads as `DrawingElementDto` (keys with a default may be left out). */
 export interface DrawingElementDtoInput {
+  /** Optional end arrowhead style (`"arrow"`, `"triangle"`, `"bar"`, `"dot"`, etc.) for `Line`/`Arrow`. */
+  endArrowhead?: string;
+  /** Embedded file identifier for `Image` elements. */
+  fileId?: string;
   fillColor?: string;
+  /** Explicit font size in scene pixels for `Text` elements. */
+  fontSize?: number;
   /** Optional group identifier shared by grouped elements. */
   groupId?: string;
+  /** Full Excalidraw `groupIds` stack (innermost first) for lossless round-trip. */
+  groupIds?: string[];
   height: number;
   /** True when this freedraw stroke was drawn with the translucent highlighter tool. */
   highlighter?: boolean;
@@ -978,6 +998,10 @@ export interface DrawingElementDtoInput {
   points?: DrawingPointDto[];
   /** Clockwise rotation in radians around the element's center. */
   rotation?: number;
+  /** Excalidraw corner/curve roundness type (`0` = sharp/linear, `1..=3` = rounded/curved). */
+  roundness?: number;
+  /** Optional start arrowhead style (`"arrow"`, `"triangle"`, `"bar"`, `"dot"`, etc.) for `Line`/`Arrow`. */
+  startArrowhead?: string;
   strokeColor: string;
   /** Stroke dash style: `"solid"`, `"dashed"`, or `"dotted"`. */
   strokeDash?: string;
@@ -989,7 +1013,15 @@ export interface DrawingElementDtoInput {
   y: number;
 }
 
-export type DrawingElementKind = 'freedraw' | 'rect' | 'ellipse' | 'line' | 'arrow' | 'text';
+export type DrawingElementKind =
+  | 'freedraw'
+  | 'rect'
+  | 'diamond'
+  | 'ellipse'
+  | 'line'
+  | 'arrow'
+  | 'text'
+  | 'image';
 
 export interface DrawingImportExcalidrawParams {
   sourcePath: string;
@@ -1428,6 +1460,7 @@ export interface ExtensionAppOverlayDto {
   inputRules: ExtensionInputRuleDto[];
   revision: number;
   tagStyles: ExtensionTagStyleDto[];
+  themeVarOwners?: Record<string, string>;
   themeVars: Record<string, string>;
   viewReplacements: ExtensionViewReplacementDto[];
 }
@@ -2990,6 +3023,16 @@ export interface ReminderSoundConfigInput {
 /** How a reminder or alarm notification sounds (`brulion_app_notify::SoundMode`). */
 export type ReminderSoundMode = 'default' | 'custom' | 'vibrate' | 'silent';
 
+export interface RemindersSnoozeParams {
+  line: number;
+  minutes: number;
+  pageId: string;
+}
+
+export interface RemindersSnoozeResult {
+  snoozed: boolean;
+}
+
 export interface ReplaceApplyParams {
   caseSensitive?: boolean;
   find: string;
@@ -4279,6 +4322,7 @@ export interface RpcMethods {
   'properties.manage': { params: PropertiesManageParams; result: PropertiesManageResult };
   'qr.encode': { params: QrEncodeParams; result: PageQrResult };
   'qr.receive': { params: QrReceiveParams; result: QrReceiveResult };
+  'reminders.snooze': { params: RemindersSnoozeParams; result: RemindersSnoozeResult };
   'replace.apply': { params: ReplaceApplyParams; result: ReplaceApplyResult };
   'replace.preview': { params: ReplacePreviewParams; result: ReplacePreviewResult };
   'search.delete': { params: SearchDeleteParams; result: SearchSavedListResult };
@@ -4499,6 +4543,7 @@ export const RPC_METHOD_NAMES = [
   'properties.manage',
   'qr.encode',
   'qr.receive',
+  'reminders.snooze',
   'replace.apply',
   'replace.preview',
   'search.delete',

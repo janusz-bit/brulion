@@ -365,6 +365,7 @@ pub fn agent_id(partner: &str) -> &str {
 /// Built-in preset configurations for popular ACP agents.
 pub fn presets() -> Vec<AgentConfig> {
     vec![
+        AgentConfig::local("antigravity", "Antigravity", "agy acp"),
         AgentConfig::local(
             "claude",
             "Claude Code",
@@ -3645,5 +3646,22 @@ fn mime_for_picture(path: &str) -> &'static str {
         ".svg" => "image/svg+xml",
         ".avif" => "image/avif",
         _ => "application/octet-stream",
+    }
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    #[test]
+    fn presets_include_antigravity_agy_acp() {
+        let list = presets();
+        let agy = list
+            .iter()
+            .find(|a| a.id == "antigravity")
+            .expect("antigravity preset must exist");
+        assert_eq!(agy.name, "Antigravity");
+        assert_eq!(agy.command, "agy acp");
+        assert!(agy.enabled);
     }
 }

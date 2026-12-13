@@ -561,3 +561,171 @@ fn page_rich_blocks_evaluates_native_query_blocks_alongside_dataview() {
     assert!(dv.error.is_none());
     assert_eq!(dv.items.len(), 2);
 }
+
+#[test]
+fn transclusions_preserve_structured_markdown_and_scope_headings() {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault");
+    fs.write_file(
+        "/vault/Specyfikacja.md",
+        concat!(
+            "---\n",
+            "status: aktywny\n",
+            "tags: [spec]\n",
+            "---\n",
+            "# Specyfikacja główna\n",
+            "\n",
+            "Wstęp przed sekcją docelową.\n",
+            "\n",
+            "## Architektura\n",
+            "\n",
+            "id:: 672a1b2c-0000-0000-0000-000000000001\n",
+            "\n",
+            "- **Rdzeń** w czystym Ruście z [[VaultIndex]] #rust ^arch-core\n",
+            "  - Podpunkt z *kursywą* i `cargo test`\n",
+            "- [ ] Dokończyć **transkluzje** #projekt\n",
+            "- [x] Gotowy parser #done\n",
+            "\n",
+            "### Szczegóły implementacji\n",
+            "\n",
+            "Podsekcja należąca do `## Architektura`.\n",
+            "\n",
+            "## Kolejna sekcja\n",
+            "\n",
+            "Ta treść NIE może przeciekać do wycinka nagłówka Architektura.\n",
+        )
+        .as_bytes(),
+        None,
+    );
+    fs.write_file(
+        "/vault/Dluga.md",
+        concat!(
+            "# Długa strona\n",
+            "- Linia 01\n",
+            "- Linia 02\n",
+            "- Linia 03\n",
+            "- Linia 04\n",
+            "- Linia 05\n",
+            "- Linia 06\n",
+            "- Linia 07\n",
+            "- Linia 08\n",
+            "- Linia 09\n",
+            "- Linia 10\n",
+            "- Linia 11\n",
+            "- Linia 12\n",
+            "- Linia 13\n",
+            "- Linia 14\n",
+            "- Linia 15\n",
+            "- Linia 16\n",
+            "- Linia 17\n",
+            "- Linia 18\n",
+        )
+        .as_bytes(),
+        None,
+    );
+    fs.write_file(
+        "/vault/Przeglad.md",
+        concat!(
+            "Pełna strona: ![[Specyfikacja]]\n",
+            "Wycinek nagłówka: ![[Specyfikacja#Architektura]]\n",
+            "Blok z formatowaniem: ((arch-core))\n",
+            "Długa strona: ![[Dluga]]\n",
+        )
+        .as_bytes(),
+        None,
+    );
+
+    let mut shell = AppShell::new(
+        Arc::new(fs),
+        make_clock(),
+        ShellConfig {
+            platform: PlatformKind::Linux,
+            language: UiLanguage::Pl,
+            vault_path: Some("/vault".to_owned()),
+            ..ShellConfig::default()
+        },
+    );
+
+    let rich: PageRichBlocksResult = serde_json::from_value(
+        shell
+            .handle_rpc("page.richBlocks", json!({ "pageId": "Przeglad.md" }))
+            .unwrap(),
+    )
+    .unwrap();
+
+    assert_eq!(rich.transclusions.len(), 4);
+
+    // 1. Full page transclusion skips frontmatter & id:: lines and preserves structured Markdown lines.
+    let full = &rich.transclusions[0];
+    assert_eq!(full.kind, RichTransclusionKind::Page);
+    assert!(full.found);
+    assert!(
+        full.snippet.contains('\n'),
+        "snippet must preserve newlines: {}",
+        full.snippet
+    );
+    assert!(
+        !full.snippet.contains(" · "),
+        "snippet must not flatten with middle dots"
+    );
+    assert!(!full.snippet.contains("status: aktywny"));
+    assert!(!full.snippet.contains("id::"));
+    assert!(!full.snippet.contains("^arch-core"));
+    assert!(full.snippet.contains("# Specyfikacja główna"));
+    assert!(full.snippet.contains("## Architektura"));
+    assert!(
+        full.snippet
+            .contains("- **Rdzeń** w czystym Ruście z [[VaultIndex]] #rust")
+    );
+    assert!(
+        full.snippet
+            .contains("  - Podpunkt z *kursywą* i `cargo test`")
+    );
+    assert!(
+        full.snippet
+            .contains("- [ ] Dokończyć **transkluzje** #projekt")
+    );
+    assert!(full.snippet.contains("- [x] Gotowy parser #done"));
+
+    // 2. Heading-scoped transclusion starts at `## Architektura`, includes `###` subheading,
+    //    and stops before the next `## Kolejna sekcja`.
+    let scoped = &rich.transclusions[1];
+    assert_eq!(scoped.kind, RichTransclusionKind::Page);
+    assert!(scoped.found);
+    assert!(
+        scoped.snippet.starts_with("## Architektura\n"),
+        "got: {}",
+        scoped.snippet
+    );
+    assert!(
+        scoped
+            .snippet
+            .contains("- **Rdzeń** w czystym Ruście z [[VaultIndex]] #rust")
+    );
+    assert!(
+        scoped
+            .snippet
+            .contains("  - Podpunkt z *kursywą* i `cargo test`")
+    );
+    assert!(scoped.snippet.contains("### Szczegóły implementacji"));
+    assert!(!scoped.snippet.contains("Wstęp przed sekcją"));
+    assert!(!scoped.snippet.contains("Kolejna sekcja"));
+    assert!(!scoped.snippet.contains("NIE może przeciekać"));
+
+    // 3. Block reference preserves inline Markdown (**bold**, [[link]], #tag) while stripping ^id.
+    let blk = &rich.transclusions[2];
+    assert_eq!(blk.kind, RichTransclusionKind::Block);
+    assert!(blk.found);
+    assert!(blk.snippet.contains("**Rdzeń**"));
+    assert!(blk.snippet.contains("[[VaultIndex]]"));
+    assert!(blk.snippet.contains("#rust"));
+    assert!(!blk.snippet.contains("^arch-core"));
+
+    // 4. Long page caps at 16 non-empty lines and appends ellipsis.
+    let long = &rich.transclusions[3];
+    assert_eq!(long.kind, RichTransclusionKind::Page);
+    assert!(long.found);
+    assert_eq!(long.snippet.lines().count(), 16);
+    assert!(long.snippet.ends_with('…'));
+    assert!(!long.snippet.contains("Linia 17"));
+}

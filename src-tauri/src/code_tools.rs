@@ -5,11 +5,15 @@
 //! with `#![forbid(unsafe_code)]`.
 
 use std::collections::BTreeMap;
+use std::env;
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use brulion_app_code::diffrows::language_of;
@@ -26,6 +30,7 @@ use brulion_codethreads::{
 use brulion_dates::Now as DatesNow;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use regex::RegexBuilder;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, Runtime};
 use walkdir::WalkDir;
@@ -35,6 +40,7 @@ use crate::code_mode::{
     CodeModeRuntime, CodeOkDto, CodeProjectDto, GitStatusDto, compute_git_status,
     validate_repo_relative_path,
 };
+use crate::paths::AiProviderKind;
 
 const MAX_GIT_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_CLONE_TIMEOUT: Duration = Duration::from_secs(120);
@@ -293,38 +299,77 @@ fn run_cmd(
         .spawn()
         .map_err(|e| format!("Failed to start '{program}': {e}"))?;
 
+    // Drain stdout and stderr concurrently on dedicated reader threads BEFORE waiting on the
+    // child so commands emitting >64 KiB of output (diffs, logs) never deadlock on full pipes.
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    let stdout_thread = stdout_pipe.map(|mut pipe| {
+        thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.read_to_end(&mut buf);
+            buf
+        })
+    });
+    let stderr_thread = stderr_pipe.map(|mut pipe| {
+        thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.read_to_end(&mut buf);
+            buf
+        })
+    });
+
     if let Some(input) = stdin_bytes
         && let Some(mut stdin) = child.stdin.take()
     {
         let _ = stdin.write_all(input);
+        drop(stdin);
     }
 
     let start = Instant::now();
-    loop {
+    let exit_code = loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(status)) => break status.code().unwrap_or(-1),
             Ok(None) => {
                 if start.elapsed() >= timeout {
                     let _ = child.kill();
                     let _ = child.wait();
+                    if let Some(t) = stdout_thread {
+                        let _ = t.join();
+                    }
+                    if let Some(t) = stderr_thread {
+                        let _ = t.join();
+                    }
                     return Err(format!(
                         "Command '{program}' timed out after {}s",
                         timeout.as_secs()
                     ));
                 }
-                std::thread::sleep(Duration::from_millis(15));
+                thread::sleep(Duration::from_millis(15));
             }
-            Err(e) => return Err(format!("Failed waiting for '{program}': {e}")),
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                if let Some(t) = stdout_thread {
+                    let _ = t.join();
+                }
+                if let Some(t) = stderr_thread {
+                    let _ = t.join();
+                }
+                return Err(format!("Failed waiting for '{program}': {e}"));
+            }
         }
-    }
+    };
 
-    let output = child
-        .wait_with_output()
-        .map_err(|e| format!("Failed reading output of '{program}': {e}"))?;
+    let stdout_bytes = stdout_thread
+        .and_then(|t| t.join().ok())
+        .unwrap_or_default();
+    let stderr_bytes = stderr_thread
+        .and_then(|t| t.join().ok())
+        .unwrap_or_default();
     Ok(CmdOutput {
-        exit_code: output.status.code().unwrap_or(-1),
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        exit_code,
+        stdout: String::from_utf8_lossy(&stdout_bytes).into_owned(),
+        stderr: String::from_utf8_lossy(&stderr_bytes).into_owned(),
     })
 }
 
@@ -838,6 +883,32 @@ pub fn git_stage_hunk_blocking(
     compute_git_status(canonical_root)
 }
 
+fn validate_worktree_path(raw: &str) -> Result<&str, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.starts_with('-') || trimmed.contains('\0') {
+        return Err(format!("EINVAL: unsafe worktree path '{trimmed}'"));
+    }
+    Ok(trimmed)
+}
+
+fn validate_gh_repo_name(raw: &str) -> Result<&str, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('-')
+        || trimmed.starts_with('/')
+        || trimmed.ends_with('/')
+        || trimmed.contains("..")
+        || trimmed.contains('\0')
+        || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
+        || !trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'))
+    {
+        return Err(format!("EINVAL: unsafe repository name '{trimmed}'"));
+    }
+    Ok(trimmed)
+}
+
 pub fn git_worktrees_blocking(
     canonical_root: &Path,
     action: &str,
@@ -851,13 +922,11 @@ pub fn git_worktrees_blocking(
     match act.as_str() {
         "list" => {}
         "add" => {
-            let target = worktree_path
+            let target_raw = worktree_path
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| "EINVAL: worktree destination path is required".to_owned())?;
-            if target.contains('\0') {
-                return Err("EINVAL: invalid worktree path".to_owned());
-            }
+            let target = validate_worktree_path(target_raw)?;
             let br = branch
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
@@ -870,8 +939,10 @@ pub fn git_worktrees_blocking(
                 })?;
                 args.push("-b");
                 args.push(b);
+                args.push("--");
                 args.push(target);
             } else {
+                args.push("--");
                 args.push(target);
                 if let Some(ref b) = br {
                     args.push(b.as_str());
@@ -887,14 +958,16 @@ pub fn git_worktrees_blocking(
             message = format!("Created worktree at {target}");
         }
         "remove" => {
-            let target = worktree_path
+            let target_raw = worktree_path
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| "EINVAL: worktree path is required to remove".to_owned())?;
+            let target = validate_worktree_path(target_raw)?;
             let mut args = vec!["worktree", "remove"];
             if force {
                 args.push("--force");
             }
+            args.push("--");
             args.push(target);
             let out = run_cmd("git", Some(canonical_root), &args, None, MAX_GIT_TIMEOUT)?;
             if out.exit_code != 0 {
@@ -1035,6 +1108,161 @@ fn gh_is_available() -> bool {
         .is_ok_and(|s| s.success())
 }
 
+struct PreparedDraftAi {
+    commit_req: brulion_ai::Request,
+    pr_req: brulion_ai::Request,
+    fallback: GitPrResultDto,
+}
+
+fn prepare_draft_ai_blocking(
+    canonical_root: &Path,
+    base_branch: Option<&str>,
+    head_branch: Option<&str>,
+    gh_available: bool,
+) -> Result<PreparedDraftAi, String> {
+    let status = compute_git_status(canonical_root)?;
+    let head = head_branch
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(validate_git_ref)
+        .transpose()?
+        .unwrap_or_else(|| status.branch.clone());
+    let base = base_branch
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(validate_git_ref)
+        .transpose()?
+        .unwrap_or_else(|| "main".to_owned());
+
+    let staged_diff = run_cmd(
+        "git",
+        Some(canonical_root),
+        &["diff", "--cached", "--no-color"],
+        None,
+        Duration::from_secs(15),
+    )
+    .map(|o| o.stdout)
+    .unwrap_or_default();
+    let working_diff = if staged_diff.trim().is_empty() {
+        run_cmd(
+            "git",
+            Some(canonical_root),
+            &["diff", "--no-color"],
+            None,
+            Duration::from_secs(15),
+        )
+        .map(|o| o.stdout)
+        .unwrap_or_default()
+    } else {
+        staged_diff
+    };
+
+    let commit_req = build_commit_request(&head, &working_diff);
+    let range_spec = format!("{base}..HEAD");
+    let commits_log = run_cmd(
+        "git",
+        Some(canonical_root),
+        &["log", "--oneline", &range_spec],
+        None,
+        Duration::from_secs(10),
+    )
+    .map(|o| o.stdout)
+    .unwrap_or_default();
+    let stat_out = run_cmd(
+        "git",
+        Some(canonical_root),
+        &["diff", "--stat", &range_spec],
+        None,
+        Duration::from_secs(10),
+    )
+    .map(|o| o.stdout)
+    .unwrap_or_default();
+    let template = pull_request_template_in(&canonical_root.to_string_lossy());
+    let range = BranchRange {
+        base: base.clone(),
+        head: head.clone(),
+        commits: commits_log.clone(),
+        stat: stat_out.clone(),
+        patch: working_diff,
+        pull_request_template: template,
+        conversation: String::new(),
+    };
+    let pr_req = build_pr_request(&range);
+
+    let first_commit_title = commits_log
+        .lines()
+        .next()
+        .and_then(|l| l.split_once(' '))
+        .map(|(_, msg)| msg.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            let clean_branch = head.replace(['/', '-', '_'], " ");
+            if clean_branch.trim().is_empty() {
+                "Update repository changes".to_owned()
+            } else {
+                format!("Update {clean_branch}")
+            }
+        });
+
+    let changed_count = status.staged.len() + status.unstaged.len() + status.untracked.len();
+    let first_path = status
+        .staged
+        .first()
+        .or_else(|| status.unstaged.first())
+        .or_else(|| status.untracked.first())
+        .map(|f| f.path.as_str());
+    let commit_summary = if changed_count == 1
+        && let Some(p) = first_path
+    {
+        format!("Update {p}")
+    } else if changed_count > 1 {
+        format!("Update {changed_count} files on {head}")
+    } else {
+        first_commit_title.clone()
+    };
+
+    let synthesized = format!(
+        "{first_commit_title}\n\n## Summary\n{}\n\n## Changes\n{}",
+        if commits_log.trim().is_empty() {
+            format!("- Changes on `{head}` targeting `{base}`")
+        } else {
+            commits_log
+                .lines()
+                .take(12)
+                .map(|l| format!("- {l}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        },
+        if stat_out.trim().is_empty() {
+            "- Working tree changes".to_owned()
+        } else {
+            format!("```text\n{}\n```", stat_out.trim())
+        }
+    );
+    let parsed_pr = read_pull_request(&synthesized);
+    let fallback = GitPrResultDto {
+        ok: true,
+        action: "draft_ai".to_owned(),
+        message: "Drafted commit & PR text via brulion-codeai (local summary)".to_owned(),
+        url: None,
+        drafted_title: Some(if parsed_pr.title.is_empty() {
+            first_commit_title
+        } else {
+            parsed_pr.title
+        }),
+        drafted_body: Some(parsed_pr.body),
+        drafted_commit: Some(commit_summary),
+        pull_requests: Vec::new(),
+        gh_available,
+    };
+
+    Ok(PreparedDraftAi {
+        commit_req,
+        pr_req,
+        fallback,
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn git_pr_blocking(
     canonical_root: &Path,
@@ -1051,143 +1279,9 @@ pub fn git_pr_blocking(
 
     match act.as_str() {
         "draft_ai" => {
-            let status = compute_git_status(canonical_root)?;
-            let head = head_branch
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .unwrap_or_else(|| status.branch.clone());
-            let base = base_branch
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("main")
-                .to_owned();
-
-            let staged_diff = run_cmd(
-                "git",
-                Some(canonical_root),
-                &["diff", "--cached", "--no-color"],
-                None,
-                Duration::from_secs(15),
-            )
-            .map(|o| o.stdout)
-            .unwrap_or_default();
-            let working_diff = if staged_diff.trim().is_empty() {
-                run_cmd(
-                    "git",
-                    Some(canonical_root),
-                    &["diff", "--no-color"],
-                    None,
-                    Duration::from_secs(15),
-                )
-                .map(|o| o.stdout)
-                .unwrap_or_default()
-            } else {
-                staged_diff
-            };
-
-            // Build structured AI prompts through `brulion-codeai` so the prompt contract stays
-            // identical to pre-Rust Brulion, plus synthesize a deterministic local summary ready
-            // to edit immediately even offline.
-            let _commit_req = build_commit_request(&head, &working_diff);
-            let range_spec = format!("{base}..HEAD");
-            let commits_log = run_cmd(
-                "git",
-                Some(canonical_root),
-                &["log", "--oneline", &range_spec],
-                None,
-                Duration::from_secs(10),
-            )
-            .map(|o| o.stdout)
-            .unwrap_or_default();
-            let stat_out = run_cmd(
-                "git",
-                Some(canonical_root),
-                &["diff", "--stat", &range_spec],
-                None,
-                Duration::from_secs(10),
-            )
-            .map(|o| o.stdout)
-            .unwrap_or_default();
-            let template = pull_request_template_in(&canonical_root.to_string_lossy());
-            let range = BranchRange {
-                base: base.clone(),
-                head: head.clone(),
-                commits: commits_log.clone(),
-                stat: stat_out.clone(),
-                patch: working_diff.clone(),
-                pull_request_template: template,
-                conversation: String::new(),
-            };
-            let _pr_req = build_pr_request(&range);
-
-            let first_commit_title = commits_log
-                .lines()
-                .next()
-                .and_then(|l| l.split_once(' '))
-                .map(|(_, msg)| msg.trim().to_owned())
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| {
-                    let clean_branch = head.replace(['/', '-', '_'], " ");
-                    if clean_branch.trim().is_empty() {
-                        "Update repository changes".to_owned()
-                    } else {
-                        format!("Update {clean_branch}")
-                    }
-                });
-
-            let changed_count =
-                status.staged.len() + status.unstaged.len() + status.untracked.len();
-            let first_path = status
-                .staged
-                .first()
-                .or_else(|| status.unstaged.first())
-                .or_else(|| status.untracked.first())
-                .map(|f| f.path.as_str());
-            let commit_summary = if changed_count == 1
-                && let Some(p) = first_path
-            {
-                format!("Update {p}")
-            } else if changed_count > 1 {
-                format!("Update {changed_count} files on {head}")
-            } else {
-                first_commit_title.clone()
-            };
-
-            let synthesized = format!(
-                "{first_commit_title}\n\n## Summary\n{}\n\n## Changes\n{}",
-                if commits_log.trim().is_empty() {
-                    format!("- Changes on `{head}` targeting `{base}`")
-                } else {
-                    commits_log
-                        .lines()
-                        .take(12)
-                        .map(|l| format!("- {l}"))
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                },
-                if stat_out.trim().is_empty() {
-                    "- Working tree changes".to_owned()
-                } else {
-                    format!("```text\n{}\n```", stat_out.trim())
-                }
-            );
-            let parsed_pr = read_pull_request(&synthesized);
-            Ok(GitPrResultDto {
-                ok: true,
-                action: act,
-                message: "Drafted commit & PR text via brulion-codeai".to_owned(),
-                url: None,
-                drafted_title: Some(if parsed_pr.title.is_empty() {
-                    first_commit_title
-                } else {
-                    parsed_pr.title
-                }),
-                drafted_body: Some(parsed_pr.body),
-                drafted_commit: Some(commit_summary),
-                pull_requests: Vec::new(),
-                gh_available,
-            })
+            let prepared =
+                prepare_draft_ai_blocking(canonical_root, base_branch, head_branch, gh_available)?;
+            Ok(prepared.fallback)
         }
         "list" => {
             if !gh_available {
@@ -1336,9 +1430,10 @@ pub fn git_pr_blocking(
                 _ => "--private",
             };
             let mut args = vec!["repo", "create", "--source=.", "--push", vis_flag];
-            let repo_name = title.map(str::trim).filter(|s| !s.is_empty());
-            if let Some(name) = repo_name {
-                args.insert(2, name);
+            if let Some(raw_name) = title.map(str::trim).filter(|s| !s.is_empty()) {
+                let safe_name = validate_gh_repo_name(raw_name)?;
+                args.push("--");
+                args.push(safe_name);
             }
             let out = run_cmd("gh", Some(canonical_root), &args, None, MAX_GIT_TIMEOUT)?;
             if out.exit_code != 0 {
@@ -1389,7 +1484,28 @@ pub fn repo_search_blocking(
         });
     }
     let cap = max_results.clamp(1, 500);
-    let needle_lower = trimmed.to_lowercase();
+    let compiled_regex = if use_regex {
+        Some(
+            RegexBuilder::new(trimmed)
+                .case_insensitive(!case_sensitive)
+                .size_limit(2 * 1024 * 1024)
+                .build()
+                .map_err(|e| format!("EINVAL: invalid regular expression: {e}"))?,
+        )
+    } else if !case_sensitive {
+        // Compile escaped literal with case-insensitive matching so match byte offsets are always
+        // valid UTF-8 char boundaries directly on `line` (avoiding panics when `to_lowercase()`
+        // changes byte length, e.g. Turkish `İ` U+0130).
+        Some(
+            RegexBuilder::new(&regex::escape(trimmed))
+                .case_insensitive(true)
+                .size_limit(2 * 1024 * 1024)
+                .build()
+                .map_err(|e| format!("EINVAL: cannot build search matcher: {e}"))?,
+        )
+    } else {
+        None
+    };
 
     let mut matches = Vec::new();
     let mut files_scanned = 0usize;
@@ -1439,27 +1555,21 @@ pub fn repo_search_blocking(
             .unwrap_or_default();
 
         for (idx, line) in content.lines().enumerate() {
-            let found = if use_regex {
-                // Lightweight glob/alternation fallback without requiring regex in release deps:
-                // supports `|` alternation and `^` / `$` anchors cleanly.
-                find_simple_pattern(line, trimmed, case_sensitive)
-            } else if case_sensitive {
-                line.find(trimmed).map(|pos| (pos, trimmed.len()))
+            let found = if let Some(ref re) = compiled_regex {
+                re.find(line).map(|m| (m.start(), m.end()))
             } else {
-                line.to_lowercase()
-                    .find(&needle_lower)
-                    .map(|pos| (pos, trimmed.len()))
+                line.find(trimmed).map(|pos| (pos, pos + trimmed.len()))
             };
 
-            if let Some((byte_col, byte_len)) = found {
-                let col_chars = line[..byte_col.min(line.len())].chars().count();
-                let len_chars = trimmed.chars().count().max(byte_len.min(64));
+            if let Some((byte_start, byte_end)) = found {
+                let (text, column, length) =
+                    search_match_snippet_and_utf16_span(line, byte_start, byte_end);
                 matches.push(CodeSearchMatchDto {
                     path: rel.clone(),
                     line: idx + 1,
-                    column: col_chars + 1,
-                    length: len_chars,
-                    text: line.chars().take(240).collect(),
+                    column,
+                    length,
+                    text,
                 });
                 if matches.len() >= cap {
                     truncated = true;
@@ -1481,46 +1591,44 @@ pub fn repo_search_blocking(
     })
 }
 
-fn find_simple_pattern(line: &str, pattern: &str, case_sensitive: bool) -> Option<(usize, usize)> {
-    let hay = if case_sensitive {
-        line.to_owned()
+/// Computes a bounded preview snippet (`<= 240` Unicode scalar values) together with 1-based
+/// UTF-16 `column` and UTF-16 `length` matching JS `String.prototype.slice(column - 1, column - 1 + length)`.
+fn search_match_snippet_and_utf16_span(
+    line: &str,
+    byte_start: usize,
+    byte_end: usize,
+) -> (String, usize, usize) {
+    const MAX_SNIPPET_CHARS: usize = 240;
+    const WINDOW_THRESHOLD_CHARS: usize = 200;
+    const WINDOW_LEAD_CHARS: usize = 80;
+
+    let safe_start = byte_start.min(line.len());
+    let safe_end = byte_end.min(line.len()).max(safe_start);
+    let match_start_char = line[..safe_start].chars().count();
+
+    let (text, col_utf16) = if match_start_char < WINDOW_THRESHOLD_CHARS {
+        let snippet: String = line.chars().take(MAX_SNIPPET_CHARS).collect();
+        let col_utf16 = line[..safe_start].encode_utf16().count();
+        (snippet, col_utf16)
     } else {
-        line.to_lowercase()
+        let window_start_char = match_start_char.saturating_sub(WINDOW_LEAD_CHARS);
+        let win_start_byte = line
+            .char_indices()
+            .nth(window_start_char)
+            .map_or(0, |(b, _)| b);
+        let mut snippet = String::from("…");
+        snippet.extend(line[win_start_byte..].chars().take(MAX_SNIPPET_CHARS - 1));
+        let col_utf16 = 1 + line[win_start_byte..safe_start].encode_utf16().count();
+        (snippet, col_utf16)
     };
-    for alt in pattern.split('|') {
-        let mut part = if case_sensitive {
-            alt.to_owned()
-        } else {
-            alt.to_lowercase()
-        };
-        let anchored_start = part.starts_with('^');
-        if anchored_start {
-            part.remove(0);
-        }
-        let anchored_end = part.ends_with('$');
-        if anchored_end {
-            part.pop();
-        }
-        if part.is_empty() {
-            continue;
-        }
-        if anchored_start && anchored_end {
-            if hay == part {
-                return Some((0, part.len()));
-            }
-        } else if anchored_start {
-            if hay.starts_with(&part) {
-                return Some((0, part.len()));
-            }
-        } else if anchored_end {
-            if hay.ends_with(&part) {
-                return Some((hay.len().saturating_sub(part.len()), part.len()));
-            }
-        } else if let Some(pos) = hay.find(&part) {
-            return Some((pos, part.len()));
-        }
-    }
-    None
+
+    let text_utf16_len = text.encode_utf16().count();
+    let raw_len_utf16 = line[safe_start..safe_end].encode_utf16().count().max(1);
+    let length = raw_len_utf16
+        .min(text_utf16_len.saturating_sub(col_utf16))
+        .max(1);
+
+    (text, col_utf16 + 1, length)
 }
 
 pub fn file_highlight_blocking(
@@ -1625,8 +1733,7 @@ pub fn code_threads_list_blocking(
                 .unwrap_or_default();
             let project = extract_frontmatter_str(&content, "project");
             if let Some(ref flt) = filter_lower
-                && !project.is_empty()
-                && !project.to_lowercase().contains(flt)
+                && (project.is_empty() || !project.to_lowercase().contains(flt))
             {
                 continue;
             }
@@ -1708,13 +1815,17 @@ pub fn code_threads_action_blocking(
         "unsettle" => unsettle(&content),
         "snooze" => {
             let until = if let Some(raw) = custom_until.map(str::trim).filter(|s| !s.is_empty()) {
-                parse_thread_time(raw)
+                let parsed = parse_thread_time(raw)
+                    .ok_or_else(|| format!("EINVAL: invalid snooze date/time '{raw}'"))?;
+                Some(parsed)
             } else {
                 let p = preset
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .unwrap_or("1h");
-                snooze_end(p, &now)
+                let computed = snooze_end(p, &now)
+                    .ok_or_else(|| format!("EINVAL: unknown snooze preset '{p}'"))?;
+                Some(computed)
             };
             snooze(&content, until)
         }
@@ -1843,19 +1954,72 @@ pub fn code_scripts_save_blocking(
     code_scripts_load_blocking(canonical_root)
 }
 
+fn is_executable_file_path(path: &Path) -> bool {
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        (meta.permissions().mode() & 0o111) != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+fn find_program_on_path(bin: &str) -> Option<PathBuf> {
+    let trimmed = bin.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return None;
+    }
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Some(path_var) = env::var_os("PATH") {
+        dirs.extend(env::split_paths(&path_var));
+    }
+    if let Ok(home) = env::var("HOME").or_else(|_| env::var("USERPROFILE"))
+        && !home.is_empty()
+    {
+        let agy_bin = PathBuf::from(home)
+            .join(".antigravity")
+            .join("antigravity")
+            .join("bin");
+        if !dirs.contains(&agy_bin) {
+            dirs.push(agy_bin);
+        }
+    }
+    for dir in dirs {
+        let candidate = dir.join(trimmed);
+        if is_executable_file_path(&candidate) {
+            return Some(candidate);
+        }
+        #[cfg(windows)]
+        {
+            for ext in [".exe", ".cmd", ".bat"] {
+                let win_candidate = dir.join(format!("{trimmed}{ext}"));
+                if is_executable_file_path(&win_candidate) {
+                    return Some(win_candidate);
+                }
+            }
+        }
+    }
+    None
+}
+
 fn program_on_path(bin: &str) -> bool {
-    let checker = if cfg!(windows) { "where" } else { "which" };
-    Command::new(checker)
-        .arg(bin)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
+    find_program_on_path(bin).is_some()
 }
 
 pub fn detect_available_ides() -> Vec<CodeIdeOptionDto> {
     vec![
+        CodeIdeOptionDto {
+            id: "antigravity".to_owned(),
+            label: "Antigravity".to_owned(),
+            available: program_on_path("agy") || program_on_path("antigravity"),
+        },
         CodeIdeOptionDto {
             id: "vscode".to_owned(),
             label: "VS Code".to_owned(),
@@ -1884,6 +2048,33 @@ pub fn detect_available_ides() -> Vec<CodeIdeOptionDto> {
     ]
 }
 
+fn resolve_ide_target_path(
+    canonical_root: &Path,
+    relative_path: Option<&str>,
+) -> Result<PathBuf, String> {
+    let canon_root = fs::canonicalize(canonical_root)
+        .map_err(|e| format!("ENOENT: project root invalid: {e}"))?;
+    let target_path = if let Some(rel) = relative_path.map(str::trim).filter(|s| !s.is_empty()) {
+        if rel.starts_with('-') {
+            return Err(format!("EINVAL: unsafe path '{rel}'"));
+        }
+        let safe = validate_repo_relative_path(rel)?;
+        let joined = canon_root.join(&safe);
+        let canonical_target = fs::canonicalize(&joined)
+            .map_err(|e| format!("ENOENT: cannot access '{safe}': {e}"))?;
+        if !canonical_target.starts_with(&canon_root) {
+            return Err(format!("EACCES: path escapes project root: {safe}"));
+        }
+        canonical_target
+    } else {
+        canon_root
+    };
+    if target_path.to_string_lossy().starts_with('-') {
+        return Err("EINVAL: unsafe target path starting with '-'".to_owned());
+    }
+    Ok(target_path)
+}
+
 pub fn open_in_ide_blocking(
     canonical_root: &Path,
     ide: Option<&str>,
@@ -1903,12 +2094,7 @@ pub fn open_in_ide_blocking(
                 .unwrap_or_else(|| "system".to_owned())
         });
 
-    let target_path = if let Some(rel) = relative_path.map(str::trim).filter(|s| !s.is_empty()) {
-        let safe = validate_repo_relative_path(rel)?;
-        canonical_root.join(safe)
-    } else {
-        canonical_root.to_path_buf()
-    };
+    let target_path = resolve_ide_target_path(canonical_root, relative_path)?;
     let target_str = target_path.to_string_lossy().to_string();
 
     if chosen == "probe" {
@@ -1921,6 +2107,18 @@ pub fn open_in_ide_blocking(
     }
 
     let mut cmd = match chosen.as_str() {
+        "antigravity" | "agy" => {
+            let bin = find_program_on_path("agy")
+                .or_else(|| find_program_on_path("antigravity"))
+                .unwrap_or_else(|| PathBuf::from("agy"));
+            let mut c = Command::new(bin);
+            if let Some(ln) = line {
+                c.arg("--goto").arg(format!("{target_str}:{ln}"));
+            } else {
+                c.arg(&target_str);
+            }
+            c
+        }
         "vscode" | "code" => {
             let mut c = Command::new("code");
             if let Some(ln) = line {
@@ -2138,27 +2336,23 @@ pub async fn code_git_worktrees<R: Runtime>(
     .map_err(|e| format!("Git worktrees task failed: {e}"))?
 }
 
-#[tauri::command]
-pub async fn code_git_clone<R: Runtime>(
-    app: AppHandle<R>,
-    url: String,
-    destination_dir: String,
-    name: Option<String>,
+fn clone_and_optionally_register(
+    state: &mut crate::code_mode::CodeModeState,
+    url: &str,
+    destination_dir: &str,
+    name: Option<&str>,
+    add_project: bool,
 ) -> Result<CodeProjectDto, String> {
-    let state_arc = app.state::<CodeModeRuntime>().state_arc();
-    tauri::async_runtime::spawn_blocking(move || {
-        let cloned_root = git_clone_blocking(&url, &destination_dir)?;
-        let root_str = cloned_root.to_string_lossy().to_string();
-        let record = {
-            let mut guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
-            guard.add_project(&root_str, name.as_deref())?
-        };
-        let status = compute_git_status(&cloned_root).ok();
-        let dirty_count = status
-            .as_ref()
-            .map(|s| s.staged.len() + s.unstaged.len() + s.untracked.len())
-            .unwrap_or(0);
-        Ok::<_, String>(CodeProjectDto {
+    let cloned_root = git_clone_blocking(url, destination_dir)?;
+    let root_str = cloned_root.to_string_lossy().to_string();
+    let status = compute_git_status(&cloned_root).ok();
+    let dirty_count = status
+        .as_ref()
+        .map(|s| s.staged.len() + s.unstaged.len() + s.untracked.len())
+        .unwrap_or(0);
+    if add_project {
+        let record = state.add_project(&root_str, name)?;
+        Ok(CodeProjectDto {
             id: record.id,
             name: record.name,
             root_path: record.root_path,
@@ -2170,6 +2364,52 @@ pub async fn code_git_clone<R: Runtime>(
                 .unwrap_or_default(),
             dirty_count,
         })
+    } else {
+        let derived_name = name
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .or_else(|| {
+                cloned_root
+                    .file_name()
+                    .and_then(std::ffi::OsStr::to_str)
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| root_str.clone());
+        Ok(CodeProjectDto {
+            id: String::new(),
+            name: derived_name,
+            root_path: root_str,
+            added_at: String::new(),
+            is_git_repo: status.as_ref().is_some_and(|s| s.is_git_repo),
+            current_branch: status
+                .as_ref()
+                .map(|s| s.branch.clone())
+                .unwrap_or_default(),
+            dirty_count,
+        })
+    }
+}
+
+#[tauri::command]
+pub async fn code_git_clone<R: Runtime>(
+    app: AppHandle<R>,
+    url: String,
+    destination_dir: String,
+    name: Option<String>,
+    add_project: Option<bool>,
+) -> Result<CodeProjectDto, String> {
+    let state_arc = app.state::<CodeModeRuntime>().state_arc();
+    let should_add = add_project.unwrap_or(true);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+        clone_and_optionally_register(
+            &mut guard,
+            &url,
+            &destination_dir,
+            name.as_deref(),
+            should_add,
+        )
     })
     .await
     .map_err(|e| format!("Git clone task failed: {e}"))?
@@ -2189,6 +2429,75 @@ pub async fn code_git_pr<R: Runtime>(
     visibility: Option<String>,
 ) -> Result<GitPrResultDto, String> {
     let state_arc = app.state::<CodeModeRuntime>().state_arc();
+    if action.trim().eq_ignore_ascii_case("draft_ai") {
+        let app_for_ai = app.clone();
+        let base_for_work = base_branch.clone();
+        let head_for_work = head_branch.clone();
+        let prepared = tauri::async_runtime::spawn_blocking(move || {
+            let root = {
+                let guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+                guard.resolve_project_root(&project_id)?
+            };
+            prepare_draft_ai_blocking(
+                &root,
+                base_for_work.as_deref(),
+                head_for_work.as_deref(),
+                gh_is_available(),
+            )
+        })
+        .await
+        .map_err(|e| format!("Git PR draft task failed: {e}"))??;
+
+        let ai_cfg = {
+            let backend_state = app_for_ai.state::<Mutex<AppBackend>>();
+            let backend = backend_state.lock().unwrap_or_else(|e| e.into_inner());
+            backend.ai_config()
+        };
+        if ai_cfg.provider != AiProviderKind::None {
+            let pr_res =
+                crate::ai::execute_raw_ai_request(&app_for_ai, &ai_cfg, &prepared.pr_req).await;
+            let commit_res =
+                crate::ai::execute_raw_ai_request(&app_for_ai, &ai_cfg, &prepared.commit_req).await;
+
+            let mut merged = prepared.fallback;
+            let mut used_ai = false;
+            if pr_res.ok && !pr_res.text.trim().is_empty() {
+                let parsed = read_pull_request(&pr_res.text);
+                if !parsed.title.is_empty() {
+                    merged.drafted_title = Some(parsed.title);
+                    used_ai = true;
+                }
+                if !parsed.body.is_empty() {
+                    merged.drafted_body = Some(parsed.body);
+                    used_ai = true;
+                }
+            }
+            if commit_res.ok && !commit_res.text.trim().is_empty() {
+                let clean_commit = commit_res
+                    .text
+                    .trim()
+                    .trim_matches('`')
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                if !clean_commit.is_empty() {
+                    merged.drafted_commit = Some(clean_commit);
+                    used_ai = true;
+                }
+            }
+            if used_ai {
+                merged.message = format!(
+                    "Drafted commit & PR text via configured AI provider ({})",
+                    pr_res.model
+                );
+            }
+            return Ok(merged);
+        }
+        return Ok(prepared.fallback);
+    }
+
     tauri::async_runtime::spawn_blocking(move || {
         let root = {
             let guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
@@ -2543,5 +2852,251 @@ mod tests {
         let popped =
             git_stash_blocking(root, "pop", None, Some("stash@{0}"), true).expect("stash pop");
         assert!(popped.stashes.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_cmd_does_not_deadlock_on_large_output_over_64k() {
+        let out = run_cmd(
+            "/bin/sh",
+            None,
+            &[
+                "-c",
+                "head -c 131072 /dev/zero | tr '\\0' 'A'; head -c 131072 /dev/zero | tr '\\0' 'E' >&2",
+            ],
+            None,
+            Duration::from_secs(5),
+        )
+        .expect("run_cmd large output");
+        assert_eq!(out.exit_code, 0);
+        assert_eq!(out.stdout.len(), 131_072);
+        assert_eq!(out.stderr.len(), 131_072);
+    }
+
+    #[test]
+    fn repo_search_supports_real_regex_and_unicode_case_folding_without_panic() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        // U+0130 ('İ') lowercases to 'i' + U+0307 (3 bytes vs 2 bytes), which used to panic when
+        // slicing original `line` with byte offsets from `line.to_lowercase()`.
+        fs::write(
+            dir.path().join("unicode.txt"),
+            "İstanbul prefix TargetWord suffix\nfoobar foo barfoo\n",
+        )
+        .expect("write unicode file");
+
+        let ci = repo_search_blocking(dir.path(), "targetword", false, false, 50)
+            .expect("case-insensitive unicode search must not panic");
+        assert_eq!(ci.total_matches, 1);
+        assert_eq!(ci.matches[0].line, 1);
+        assert_eq!(ci.matches[0].length, "TargetWord".len());
+
+        // Real regex whole-word `\bfoo\b` must match only the standalone `foo`, not `foobar`.
+        let whole_word =
+            repo_search_blocking(dir.path(), r"\bfoo\b", true, true, 50).expect("whole word regex");
+        assert_eq!(whole_word.total_matches, 1);
+        assert_eq!(whole_word.matches[0].line, 2);
+        assert_eq!(whole_word.matches[0].column, 8);
+        assert_eq!(whole_word.matches[0].length, 3);
+
+        // Invalid regex returns a clean error.
+        assert!(repo_search_blocking(dir.path(), "[unclosed", false, true, 50).is_err());
+    }
+
+    #[test]
+    fn repo_search_reports_exact_utf16_columns_for_turkish_i_emoji_and_long_lines() {
+        fn utf16_slice(s: &str, col_1based: usize, len: usize) -> String {
+            let units: Vec<u16> = s.encode_utf16().collect();
+            let start = col_1based.saturating_sub(1);
+            String::from_utf16(&units[start..start + len]).expect("valid utf-16 slice")
+        }
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        fs::write(
+            dir.path().join("turkish.txt"),
+            "Miasto: İstanbul (znak İ).\n",
+        )
+        .expect("write turkish");
+        fs::write(dir.path().join("emoji.txt"), "🚀 zażółć gęślą jaźń\n").expect("write emoji");
+        let long_line = format!("{}🚀 NeedleWord trailing context\n", "x".repeat(260));
+        fs::write(dir.path().join("long.txt"), &long_line).expect("write long");
+
+        // Turkish `İ` (U+0130) case-insensitive search: column 9, length 1 -> highlights "İ", not "s".
+        let tr = repo_search_blocking(dir.path(), "İ", false, false, 50).expect("search İ");
+        assert_eq!(tr.total_matches, 1);
+        let m_tr = &tr.matches[0];
+        assert_eq!(m_tr.path, "turkish.txt");
+        assert_eq!(m_tr.column, 9);
+        assert_eq!(m_tr.length, 1);
+        assert_eq!(utf16_slice(&m_tr.text, m_tr.column, m_tr.length), "İ");
+
+        // Non-BMP emoji before match: "🚀" is 2 UTF-16 code units + " " is 1 -> column 4, length 6.
+        let em = repo_search_blocking(dir.path(), "zażółć", false, false, 50)
+            .expect("search after emoji");
+        assert_eq!(em.total_matches, 1);
+        let m_em = &em.matches[0];
+        assert_eq!(m_em.path, "emoji.txt");
+        assert_eq!(m_em.column, 4);
+        assert_eq!(m_em.length, 6);
+        assert_eq!(utf16_slice(&m_em.text, m_em.column, m_em.length), "zażółć");
+
+        // Searching the non-BMP emoji itself reports length 2 (surrogate pair).
+        let rocket = repo_search_blocking(dir.path(), "🚀", true, false, 50).expect("search emoji");
+        let m_rocket = rocket
+            .matches
+            .iter()
+            .find(|m| m.path == "emoji.txt")
+            .expect("emoji.txt match");
+        assert_eq!(m_rocket.column, 1);
+        assert_eq!(m_rocket.length, 2);
+        assert_eq!(
+            utf16_slice(&m_rocket.text, m_rocket.column, m_rocket.length),
+            "🚀"
+        );
+
+        // Long line where match occurs past char 240: snippet windows around match with matching UTF-16 column/length.
+        let long_res = repo_search_blocking(dir.path(), "needleword", false, false, 50)
+            .expect("search long line");
+        assert_eq!(long_res.total_matches, 1);
+        let m_long = &long_res.matches[0];
+        assert_eq!(m_long.path, "long.txt");
+        assert!(m_long.text.starts_with('…'));
+        assert!(m_long.text.chars().count() <= 240);
+        assert_eq!(
+            utf16_slice(&m_long.text, m_long.column, m_long.length),
+            "NeedleWord"
+        );
+    }
+
+    #[test]
+    fn git_security_validation_and_threads_filter_and_clone_flag() {
+        let dir = tempfile::tempdir().expect("tempdir");
+
+        // Worktree rejects leading '-' paths.
+        assert!(validate_worktree_path("--force").is_err());
+        assert!(
+            git_worktrees_blocking(
+                dir.path(),
+                "add",
+                Some("--evil"),
+                Some("main"),
+                false,
+                false
+            )
+            .is_err()
+        );
+        assert!(
+            git_worktrees_blocking(dir.path(), "remove", Some("--evil"), None, false, false)
+                .is_err()
+        );
+
+        // gh repo name rejects leading '-' and path traversal.
+        assert!(validate_gh_repo_name("--public").is_err());
+        assert!(validate_gh_repo_name("../bad").is_err());
+        assert!(validate_gh_repo_name("owner/good-repo_1").is_ok());
+
+        // Open in IDE rejects symlink escaping project root and detects Antigravity option.
+        let ides = detect_available_ides();
+        assert!(
+            ides.iter()
+                .any(|i| i.id == "antigravity" && i.label == "Antigravity")
+        );
+        #[cfg(unix)]
+        {
+            let outside = tempfile::tempdir().expect("outside");
+            let secret = outside.path().join("secret.txt");
+            fs::write(&secret, "secret").unwrap();
+            let link = dir.path().join("escape.txt");
+            if std::os::unix::fs::symlink(&secret, &link).is_ok() {
+                let err = resolve_ide_target_path(dir.path(), Some("escape.txt")).unwrap_err();
+                assert!(err.starts_with("EACCES:"), "unexpected error: {err}");
+            }
+        }
+
+        // Threads list excludes threads missing `project:` frontmatter when filtering by project.
+        let chats = dir.path().join(".brulion").join("chats");
+        fs::create_dir_all(&chats).unwrap();
+        fs::write(
+            chats.join("with_proj.md"),
+            "---\ntitle: With Proj\nproject: alpha\n---\n\nBody\n",
+        )
+        .unwrap();
+        fs::write(
+            chats.join("no_proj.md"),
+            "---\ntitle: No Proj\n---\n\nBody\n",
+        )
+        .unwrap();
+        let filtered = code_threads_list_blocking(dir.path(), Some("alpha")).unwrap();
+        assert_eq!(filtered.threads.len(), 1);
+        assert_eq!(filtered.threads[0].title, "With Proj");
+
+        // Invalid custom snooze date returns an error instead of silently waking.
+        let bad_snooze = code_threads_action_blocking(
+            dir.path(),
+            ".brulion/chats/with_proj.md",
+            "snooze",
+            None,
+            Some("not-a-real-date"),
+            None,
+        );
+        assert!(
+            bad_snooze.is_err(),
+            "invalid custom snooze time must return Err"
+        );
+
+        // Clone with add_project = false must NOT register the project in CodeModeState.
+        if Command::new("git").arg("--version").status().is_ok() {
+            let src = tempfile::tempdir().unwrap();
+            let _ = run_cmd(
+                "git",
+                Some(src.path()),
+                &["init", "-b", "main"],
+                None,
+                MAX_GIT_TIMEOUT,
+            );
+            let _ = run_cmd(
+                "git",
+                Some(src.path()),
+                &["config", "user.name", "T"],
+                None,
+                MAX_GIT_TIMEOUT,
+            );
+            let _ = run_cmd(
+                "git",
+                Some(src.path()),
+                &["config", "user.email", "t@e"],
+                None,
+                MAX_GIT_TIMEOUT,
+            );
+            fs::write(src.path().join("README.md"), "hi\n").unwrap();
+            let _ = run_cmd(
+                "git",
+                Some(src.path()),
+                &["add", "."],
+                None,
+                MAX_GIT_TIMEOUT,
+            );
+            let _ = run_cmd(
+                "git",
+                Some(src.path()),
+                &["commit", "-m", "init"],
+                None,
+                MAX_GIT_TIMEOUT,
+            );
+
+            let dst_parent = tempfile::tempdir().unwrap();
+            let dst = dst_parent.path().join("cloned");
+            let mut state = crate::code_mode::CodeModeState::with_state_path(None);
+            let url = format!("file://{}", src.path().display());
+            let dto = clone_and_optionally_register(
+                &mut state,
+                &url,
+                &dst.to_string_lossy(),
+                Some("Cloned"),
+                false,
+            )
+            .expect("clone without adding project");
+            assert_eq!(dto.name, "Cloned");
+            assert!(state.projects_snapshot().is_empty());
+        }
     }
 }

@@ -157,6 +157,11 @@ impl SecurityState {
         }
     }
 
+    /// True when App Lock is currently engaged and vault data RPCs must be gated.
+    pub fn is_locked(&self) -> bool {
+        self.lock_state.locked()
+    }
+
     /// Replace or clear the in-memory lock secret (hashed immediately; never stored in plaintext).
     pub fn set_in_memory_passphrase(&mut self, passphrase: Option<&str>, mono_now: i64) {
         self.pin_hash = passphrase
@@ -358,7 +363,9 @@ impl SecurityState {
     }
 
     /// Unlocks the App Lock state after OS biometric / screen-lock authentication (`BiometricPrompt`)
-    /// succeeded. Respects brute-force cooldown and requires `biometric_allowed == true`.
+    /// succeeded. Respects brute-force cooldown and requires `biometric_allowed == true` (only
+    /// granted when `settings.biometric_unlock` is enabled on a platform with native biometric
+    /// hardware verification). Unauthorized calls count as failed attempts to prevent silent probing.
     pub fn unlock_biometric(
         &mut self,
         biometric_allowed: bool,
@@ -367,16 +374,6 @@ impl SecurityState {
         language: UiLanguage,
         persist_ctx: Option<(&dyn VaultFs, &str)>,
     ) -> LockUnlockResult {
-        if !biometric_allowed {
-            let msg = wrong_passphrase_message(language);
-            return LockUnlockResult {
-                unlocked: false,
-                error: Some(msg.clone()),
-                retry_after_ms: 0,
-                failed_attempts: self.lock_state.attempts().failures,
-                message: Some(msg),
-            };
-        }
         if !self.lock_state.attempt_allowed(wall_now) {
             let wait_ms = self.retry_after_ms(wall_now);
             let msg = retry_wait_message(wait_ms, language);
@@ -385,6 +382,26 @@ impl SecurityState {
                 error: Some(msg.clone()),
                 retry_after_ms: wait_ms,
                 failed_attempts: self.lock_state.attempts().failures,
+                message: Some(msg),
+            };
+        }
+        if !biometric_allowed {
+            self.lock_state.failed_attempt(wall_now);
+            if let Some((fs, root)) = persist_ctx {
+                let _ = self.persist(fs, root);
+            }
+            let wait_ms = self.retry_after_ms(wall_now);
+            let failed_attempts = self.lock_state.attempts().failures;
+            let msg = if wait_ms > 0 {
+                retry_wait_message(wait_ms, language)
+            } else {
+                wrong_passphrase_message(language)
+            };
+            return LockUnlockResult {
+                unlocked: false,
+                error: Some(msg.clone()),
+                retry_after_ms: wait_ms,
+                failed_attempts,
                 message: Some(msg),
             };
         }

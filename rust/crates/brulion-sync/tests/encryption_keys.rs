@@ -227,6 +227,10 @@ fn malformed_files() {
             Malformed,
         ),
         (
+            changed("password", "iterations", Value::Integer(2_000_001)),
+            Malformed,
+        ),
+        (
             changed("password", "iterations", Value::Integer(20_000_001)),
             Malformed,
         ),
@@ -258,12 +262,14 @@ fn malformed_files() {
 
 #[test]
 fn rounds_a_key_file_may_have() {
+    assert_eq!(MAX_ITERATIONS, 2_000_000);
     assert!(!is_iteration_count_acceptable(0));
     assert!(is_iteration_count_acceptable(1));
     assert!(is_iteration_count_acceptable(MAX_ITERATIONS.into()));
     assert!(!is_iteration_count_acceptable(
         i64::from(MAX_ITERATIONS) + 1
     ));
+    assert!(!is_iteration_count_acceptable(2_000_001));
     assert!(create_key_file(PASSWORD, None, MAX_ITERATIONS + 1).is_none());
     assert!(create_key_file(PASSWORD, None, 0).is_none());
 }

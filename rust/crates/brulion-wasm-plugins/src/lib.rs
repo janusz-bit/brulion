@@ -34,8 +34,8 @@ pub use engine::{
 pub use page::{
     MAX_WASM_BYTES, PLUGIN_TAGS, PackPluginOptions, SPECIAL_FOLDERS, WASM_MAGIC, WasmBlockEncoding,
     WasmPayloadSource, WasmPluginPage, default_plugin_folder, is_wasm_plugin_folder,
-    is_wasm_plugin_page, pack_wasm_plugin_note, read_wasm_plugin_page, wasm_approved_store_key,
-    wasm_plugin_hash,
+    is_wasm_plugin_page, pack_wasm_plugin_note, read_wasm_plugin_page, verify_wasm_sha256,
+    wasm_approved_store_key, wasm_bytes_sha256, wasm_plugin_hash,
 };
 pub use sandbox::{
     WasmInspectSummary, check_wasm_plugin, check_wasm_plugin_page, inspect_wasm_compiled,
