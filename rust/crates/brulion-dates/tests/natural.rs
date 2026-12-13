@@ -793,6 +793,61 @@ fn combination_edges() {
     assert_eq!(r.spec.to_string(), "2026-10-15");
     assert_eq!(matched("jutro 20.10"), "jutro"); // two different dates are not merged
 }
+/// "pon.", "wt.", "paź.", "Fri.", "Do.": an abbreviation is written with its dot. The dot is part
+/// of the phrase — a time after it still joins the day, and no stray dot stays in the text.
+#[test]
+fn a_dot_after_an_abbreviation_belongs_to_the_phrase() {
+    check_rows3(
+        &[
+            ("Spotkanie w pon. o 9", "2026-10-19 09:00", "w pon. o 9"),
+            ("Zebranie we wt. 17:00", "2026-10-20 17:00", "we wt. 17:00"),
+            (
+                "Zażółcić gęślą jaźń w śr. o 7:30",
+                "2026-10-21 07:30",
+                "w śr. o 7:30",
+            ),
+            ("Wizyta 15 paź. o 10", "2026-10-15 10:00", "15 paź. o 10"),
+            ("Pt. 18:00 kino", "2026-10-16 18:00", "Pt. 18:00"),
+            (
+                "Meeting on Fri. at 5pm",
+                "2026-10-16 17:00",
+                "on Fri. at 5pm",
+            ),
+            ("Dentist 3 Nov. at 5pm", "2026-11-03 17:00", "3 Nov. at 5pm"),
+            // With a year the dot was the phrase's already.
+            (
+                "Wizyta 15 paź. 2026 o 10",
+                "2026-10-15 10:00",
+                "15 paź. 2026 o 10",
+            ),
+            ("pt.", "2026-10-16", "pt."),
+        ],
+        |s| (when(s), matched(s)),
+    );
+    check_rows3(
+        &[
+            ("Treffen am Do. um 9", "2026-10-15 09:00", "am Do. um 9"),
+            ("15. Okt. um 9", "2026-10-15 09:00", "15. Okt. um 9"),
+            ("So. 18 Uhr Kino", "2026-10-18 18:00", "So. 18 Uhr"),
+        ],
+        |s| (when_de(s), matched_de(s)),
+    );
+    check_rows(
+        &[
+            ("Spotkanie w pon. o 9", "Spotkanie"),
+            ("Zadzwonić do Żanety w śr.", "Zadzwonić do Żanety"),
+            ("Odebrać w niedz. o 8:30 paczkę", "Odebrać paczkę"),
+            ("Pt. 18:00 kino", "kino"),
+            // A whole word keeps the sentence's full stop.
+            ("Zadzwoń w piątek.", "Zadzwoń."),
+        ],
+        strip,
+    );
+    // An abbreviation alone in a sentence stays a word, with or without its dot.
+    assert_eq!(when("Pt. Pan Tadeusz"), "null");
+    assert_eq!(when("Fri. was fun"), "null");
+    assert_eq!(when_de("So. geht das"), "null");
+}
 #[test]
 fn periods() {
     check_rows(

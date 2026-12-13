@@ -1000,14 +1000,16 @@ fn build_weekday(m: &Caps<'_>, ctx: &Ctx<'_>) -> Option<TokenValue> {
         .get(&cap_key(m, 2))
         .unwrap_or(WeekdayMode::Next);
     let weak = word.abbr && !has(m, 1) && !has(m, 2);
-    Some(date_token(
+    let mut token = date_token(
         weekday_date(word.day, mode, ctx),
         if weak {
             Weakness::Alone
         } else {
             Weakness::None
         },
-    ))
+    );
+    token.abbr = word.abbr;
+    Some(token)
 }
 
 fn build_period_start_in(m: &Caps<'_>, ctx: &Ctx<'_>) -> Option<TokenValue> {
@@ -1137,7 +1139,10 @@ fn build_day_month_name(m: &Caps<'_>, ctx: &Ctx<'_>) -> Option<TokenValue> {
     if month_word_collides(m, ctx) {
         return None;
     }
-    day_month_token(m, 3, i64::from(word.month), int(cap(m, 1)), ctx)
+    let mut token = day_month_token(m, 3, i64::from(word.month), int(cap(m, 1)), ctx)?;
+    // (With a year the pattern has taken the dot already: "15 paź. 2026".)
+    token.abbr = word.abbr && !has(m, 3);
+    Some(token)
 }
 
 fn build_month_day(m: &Caps<'_>, ctx: &Ctx<'_>) -> Option<TokenValue> {

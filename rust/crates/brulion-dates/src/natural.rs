@@ -129,6 +129,9 @@ pub(crate) struct TokenValue {
     /// The exact date-time of "za 3 godziny"; never merged.
     pub exact: Option<DateSpec>,
     pub weak: Weakness,
+    /// The phrase ends with an abbreviation ("pon", "paź", "Fri"): a dot right after it is its
+    /// own ("w pon. o 9").
+    pub abbr: bool,
 }
 
 /// The parsing context: the folded input with its offset map and the reference date and time.
@@ -337,6 +340,13 @@ fn has_valid_value(v: &TokenValue) -> bool {
     v.date.is_some() || v.time.is_some() || v.exact.is_some()
 }
 
+/// A "." at `pos` that ends an abbreviation: whitespace or the end of the text follows it.
+fn abbreviation_dot_at(s: &str, pos: usize) -> bool {
+    s[pos..]
+        .strip_prefix('.')
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+}
+
 /// Every match of every matcher whose value is valid, in matcher order (`prio`).
 fn candidate_tokens(ctx: &Ctx<'_>) -> Vec<Token> {
     let mut all = Vec::new();
@@ -352,10 +362,17 @@ fn candidate_tokens(ctx: &Ctx<'_>) -> Vec<Token> {
             // A builder failing on a token of a date the calendar cannot hold yields nothing.
             let value = (matcher.build)(&m, ctx);
             if let Some(value) = value.filter(has_valid_value) {
+                // "w pon. o 9", "15 paź. o 10": the dot of an abbreviation is part of the
+                // phrase, so a time after it still joins it and no stray dot stays in the text.
+                let end = if value.abbr && abbreviation_dot_at(ctx.text(), whole.end()) {
+                    whole.end() + 1
+                } else {
+                    whole.end()
+                };
                 all.push(Token {
                     value,
                     start: whole.start(),
-                    end: whole.end(),
+                    end,
                     prio,
                 });
             }

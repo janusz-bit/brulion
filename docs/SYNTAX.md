@@ -1666,7 +1666,9 @@ token menu.
 The date picker / slash commands accept Polish and English phrases and insert canonical
 tokens: `dziś`, `jutro`, `pojutrze`, `w piątek`, `w przyszły poniedziałek`, `za 2 dni`,
 `za 3 godziny`, `za tydzień`, `15 października`, `15.10`, `15.10.2026 18:30`, `o 9`,
-`jutro o 7:30`, `today`, `tomorrow`, `next friday`, `in 2 hours`, `Oct 15 6pm`. With the
+`jutro o 7:30`, `today`, `tomorrow`, `next friday`, `in 2 hours`, `Oct 15 6pm`. An abbreviated
+weekday or month may carry its dot — `w pon. o 9`, `15 paź. o 10`, `Fri. at 5pm`, `am Do. um 9` —:
+the dot is part of the phrase, so the time after it still belongs to that day. With the
 German UI German and English ones (not Polish: German's "Do", "am", "um" would collide with
 Polish "do 18" and English "6 am"): `heute`, `morgen`, `übermorgen`, `am Freitag`,
 `nächsten Montag` (next week's, as "next Monday"), `kommenden Freitag`, `letzten Dienstag`,
