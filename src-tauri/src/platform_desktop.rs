@@ -575,7 +575,7 @@ pub fn open_quick_capture_window<R: Runtime>(
         ),
         None => "index.html?window=quick-capture".to_owned(),
     };
-    let win = build_quick_capture_window(app, url_path, true)?;
+    let win = build_quick_capture_window(app, url_path)?;
     let _ = win.set_focus();
     Ok(())
 }
@@ -584,7 +584,6 @@ pub fn open_quick_capture_window<R: Runtime>(
 fn build_quick_capture_window<R: Runtime>(
     app: &AppHandle<R>,
     url_path: String,
-    visible: bool,
 ) -> Result<tauri::WebviewWindow<R>, String> {
     tauri::WebviewWindowBuilder::new(
         app,
@@ -597,37 +596,9 @@ fn build_quick_capture_window<R: Runtime>(
     .center()
     .always_on_top(true)
     .resizable(true)
-    .visible(visible)
     .disable_drag_drop_handler()
     .build()
     .map_err(|e| format!("cannot open Quick Capture window: {e}"))
-}
-
-/// Makes the Quick Capture window ahead, hidden, a moment after start-up. Made when the
-/// shortcut is pressed it first loads the page and the notebook, and what is typed in that time
-/// is lost; ready, it only shows (`open_quick_capture_window`), and closing it hides it again
-/// (the page's `closeOrHideWindow`). The cost is one more web view, kept while the app runs.
-#[cfg(desktop)]
-pub fn prewarm_quick_capture_window<R: Runtime>(app: &AppHandle<R>) {
-    let handle = app.clone();
-    let spawned = std::thread::Builder::new()
-        .name("brulion-capture-prewarm".into())
-        .spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(2));
-            if handle.get_webview_window(QUICK_CAPTURE_WINDOW).is_some() {
-                return;
-            }
-            if let Err(e) = build_quick_capture_window(
-                &handle,
-                "index.html?window=quick-capture".to_owned(),
-                false,
-            ) {
-                log::warn!("cannot prepare the Quick Capture window: {e}");
-            }
-        });
-    if let Err(e) = spawned {
-        log::warn!("cannot prepare the Quick Capture window: {e}");
-    }
 }
 
 #[cfg(desktop)]
@@ -1068,11 +1039,6 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>) {
 
     #[cfg(desktop)]
     apply_global_shortcut(app, &cfg.global_capture_shortcut);
-    // With a shortcut to open it, the capture window is made ready ahead.
-    #[cfg(desktop)]
-    if !cfg.global_capture_shortcut.trim().is_empty() {
-        prewarm_quick_capture_window(app);
-    }
 
     // Queue any `brulion://` arguments passed on startup.
     let cli_urls: Vec<String> = std::env::args()
