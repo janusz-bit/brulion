@@ -7,6 +7,20 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.48.0 — December 13, 2026
+
+**Capture, reminders & tasks**
+- **Quick capture reads dates and keeps every keystroke** — a captured line with a date becomes a task: "jutro o 18" gets a reminder (⏰), "w piątek" a due date (📅), through the shell's new `journal.capture` RPC (the parser `brulion-cli capture` uses), and the toast says what the line became; keys typed while the Quick Capture window opens are kept, and the window hides instead of closing, so every later capture shows at once; `Ctrl+N` → title → `Enter` keeps the caret and the words typed after the rename.
+- **The journal's missed-reminders banner works** — Done completes the real task, Snooze moves the real line by the configured snooze length, each item opens its note, and Dismiss persists (new `reminders.dismissMissed` RPC); `- ⏰` bullets under done tasks no longer show, recurring reminders show their latest missed occurrence, and alarms come first.
+- **Tasks, calendar & Android reminders** — editing a task keeps CRLF, inline code and the `⏰!` alarm flag, and a time-only reminder anchors to the task's date; the Tasks reminder popover gets date, time, alarm and Save, and "+1 h" crosses midnight; the calendar's day view ticks off the right task; Android reminders keep stable keys, and the Android app no longer crashes at start-up.
+
+**Backups, core & CLI**
+- **Backups and settings** — backups no longer hold every earlier backup (`.brulion-backups` is ignored, and a custom backup folder leaves this notebook's archives out); a notebook opened again keeps its device settings.
+- **Core and CLI fixes** — renames and moves never rewrite non-UTF-8 notes with U+FFFD, and reads never follow symlinks out of the notebook; `remind list` uses local time, "w pon. o 9" keeps its time and "o 24:00" is understood, while street names and version numbers are no longer read as dates; money no longer loses a grosz on half-grosz amounts; fixed `in:journals`/`in:pages` search, re-import of `İ`/`ẞ` extensions, long Polish and CJK titles, and `task depend` on a task waiting for itself.
+
+**Nocny 2 polish**
+- **Chips, states and views** — task chips draw Lucide icons and dates in the interface's words instead of the note's emoji (also in reading mode and search results), with chips for 🔁 rules and ✅/❌ dates; task states in words ("In progress", "Cancelled", "Waiting") and priorities as arrows; an even 3×2 Inspector tab grid with "+N more"; dots in narrow calendar month cells and "+N more" on one line; switches in Settings; toasts marked with an icon; calculations in ink; the rail's icons in the command palette; the code block's Copy, accessible names and quotation marks in Polish and German.
+
 ## 0.47.0 — December 13, 2026
 
 **Agents, AI Chat & Obsidian/Logseq Parity**

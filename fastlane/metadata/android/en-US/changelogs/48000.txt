@@ -1,0 +1,7 @@
+What's new in 0.48.0:
+• Quick capture that reads dates and keeps every keystroke
+• Reminders, tasks & the journal's missed-reminders banner
+• Backups, core & CLI fixes
+• Nocny 2 polish
+
+Full release notes: https://github.com/janusz-bit/brulion/releases/tag/v0.48.0
