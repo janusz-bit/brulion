@@ -438,7 +438,7 @@ export function CalendarWeekGrid({
                       {extra > 0 ? (
                         <button
                           type="button"
-                          className="calendar-allday__more voice-meta"
+                          className="calendar-allday__more"
                           onClick={() => onOpenDayView(col.date)}
                         >
                           {t('calendarMore', { count: extra })}

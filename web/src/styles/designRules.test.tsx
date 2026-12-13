@@ -73,6 +73,7 @@ describe('lists, cells and capsules', () => {
     expect(narrow![1]).toMatch(/\.calendar-pill,[\s\S]*display: none/);
     expect(narrow![1]).toMatch(/\.calendar-cell__dots\s*\{[^}]*display: inline-flex/);
     expect(rule(source, '.calendar-cell__more')).toContain('white-space: nowrap');
+    expect(rule(source, '.calendar-allday__more')).toContain('white-space: nowrap');
   });
 
   it("lays the inspector's six tabs out in two even rows", () => {

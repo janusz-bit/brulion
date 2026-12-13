@@ -3542,7 +3542,11 @@
   border: none;
   background: transparent;
   color: var(--brulion-fg-muted);
-  font-size: var(--brulion-text-meta);
+  /* As the month's "+N more": Label size in the interface's font, never broken under its number. */
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   text-align: left;
   padding: 1px 4px;
   cursor: pointer;
