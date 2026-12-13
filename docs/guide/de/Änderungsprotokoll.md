@@ -7,6 +7,17 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.46.2 — 13. Dezember 2026
+
+**Erweiterungen, Modularität & Sicherheit**
+- **Deaktivierte Erweiterungen verschwinden aus jedem Menü & bleiben dauerhaft aus** — das Deaktivieren integrierter Erweiterungen (`Siłownia`, `Nawyki`, `Fiszki`, sowie `Asystent` im Web) bleibt nach dem Neuladen in Browser-WASM und Desktop erhalten, entfernt sie sofort aus Desktop-Leiste, mobilem Menü/Leiste, `Agents ▾`-Wechsler, Befehlspalette und Einstellungen → Layout und blockiert veraltete Tabs, Verlauf und RPCs zentral.
+- **Modulares Erweiterungs-Runtime & strenge Freigaben** — ergänzt ein zentrales Zielregister, generische `<ExtensionSlot>`-Slots, `ExtensionHostView` und `replaceView` (mit dauerhaftem Schutz von Einstellungen und Erweiterungen in Rust und Web); `extensions_vm` und `brulion-app-shell` führen Notizbuch-Erweiterungen (`page:`, `wasm:`, `file:`) und bearbeitete Überschreibungen erst nach Aktivierung und ausdrücklicher Freigabe aus (einschließlich Hash begleitender `.wasm`-Dateien), entladen deaktivierte Erweiterungen und instanziieren keine unbestätigten WASM-Dateien beim Auflisten.
+
+**Speicherung, Shell & UI/UX-Korrekturen**
+- **Strukturelle WASM- & Desktop-Speicherung** — ersetzt die statische WASM-Speicherliste durch monoton steigende `TrackingFs`-Revisionen (`persistenceRevision()`), sodass jede schreibende RPC-Methode automatisch in IndexedDB gesichert wird; Öffnen/Schließen der Offline-Dokumentation löscht kein Benutzernotizbuch mehr, Produktions-WASM fällt nicht mehr still auf Mock-Daten zurück, `shell-state.json` bewahrt alle 6 Automatisierungsabschnitte (Geheimnisse im Schlüsselbund) sowie unbekannte Schlüssel, `TrackingFs` unterdrückt eigene Watcher-Echos für alle RPCs, und gelöschte Markdown-`#nawyk`-Gewohnheiten bleiben per Tombstone gelöscht.
+- **Shell-Tastatur, Overlay-Stapel, Tabs & Tablet** — Code-Mode-Terminals behalten alle Tastenkombinationen (`Ctrl+W`, `Ctrl+N`, `Ctrl+K`, `?`, `Alt+Pfeile`), Intro-/Startbildschirme sperren Hintergrundkürzel, ein gemeinsamer Overlay-Stapel schließt per `Escape` nur den obersten Dialog (unter Beachtung von `preventDefault()` und Fokusfalle in mobilen Menüs), das Schließen aktiver Tabs oder Löschen von Seiten wählt den Nachbar-Tab sauber aus, und Tablets (`720–899 px`) erhalten ein ausblendbares Inspektor-Blatt (`Ctrl+\`).
+- **Editor, Kalender & Nocny-2-Feinschliff** — begrenzt `::`-Lernkarten auf Lernkarten-Decks, korrigiert lokale Daten in `{{date}}`/Schnellerfassung/„in einer Stunde“ über Mitternacht, verbessert Datumsvorschläge, IME-Komposition, Rücktaste hinter eingeklappten Blöcken, Popover-Positionierung, Kalender-Deduplizierung (unter Erhalt von Alarmen und mehreren Uhrzeiten) und Browser-CalDAV-Hinweise; setzt die One-Warm-Light-Regel in Inspektor und Befehlspalette um, behebt den Überlauf in Erweiterungen, entfernt die doppelte „Design“-Überschrift, zeigt ehrlichen lokalen Sync-Status in der mobilen Schublade und entfernt Monospace aus Hinweistexten.
+
 ## 0.46.1 — 12. Dezember 2026
 
 **Korrekturen an Editor, Ansichten & Oberfläche**

@@ -1,0 +1,8 @@
+Nowości w 0.46.2:
+• Wyłączone rozszerzenia pamiętają stan i znikają ze wszystkich menu
+• Zatwierdzanie rozszerzeń z notatnika i binarek WASM na urządzeniu
+• Strukturalny zapis stanu w przeglądarce WASM i na desktopie
+• Skróty w terminalu, stos modali Escape i Inspektor na tablecie
+• Poprawki fiszek, lokalnych dat, kalendarza i szlify Nocny 2
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.46.2

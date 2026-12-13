@@ -7,6 +7,17 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.46.2 — December 13, 2026
+
+**Extensions, Modularity & Security**
+- **Disabled extensions vanish from every menu & persist everywhere** — turning off built-in extensions (`Siłownia`, `Nawyki`, `Fiszki`, and `Asystent` on web) persists across reloads in both Browser WASM and desktop, removes them immediately from the desktop rail, mobile drawer/pill, `Agents ▾` switcher, Command Palette, and Settings → Layout, and blocks stale-tab/history/RPC access centrally.
+- **Modular extension runtime & strict approvals** — added a single destination registry, generic `<ExtensionSlot>`, `ExtensionHostView`, and `replaceView` (permanently protecting Settings and Extensions in both Rust and Web); `extensions_vm` and `brulion-app-shell` now run notebook extensions (`page:`, `wasm:`, `file:`) and edited built-in overrides only when switched on and explicitly approved (hashing companion `.wasm` binaries together with their notes), unload disabled extensions, and never instantiate unapproved WASM during listing.
+
+**Persistence, Shell & UI/UX Fixes**
+- **Structural WASM & desktop persistence** — replaced the static WASM persistence allowlist with monotonic `TrackingFs` revision tracking (`persistenceRevision()`) so every mutating RPC persists to IndexedDB automatically; opening/closing offline Docs no longer wipes the user's browser notebook, production WASM builds no longer fall back silently to mock data, desktop `shell-state.json` preserves all 6 automation sections (secrets in keychain) and unknown keys, `TrackingFs` suppresses own-write watcher echoes structurally across all RPCs, and deleted Markdown `#nawyk` habits stay deleted via tombstones.
+- **Shell input, overlay stack, tabs & tablet** — Code mode terminals now own all key chords (`Ctrl+W`, `Ctrl+N`, `Ctrl+K`, `?`, `Alt+arrows`), Intro/Start screens suppress background shortcuts, a unified overlay stack closes only the topmost modal on `Escape` while honoring inner `preventDefault()` and mobile drawer `Tab` focus traps, closing active middle tabs or deleting pages focuses the neighbor tab cleanly, and tablet viewports (`720–899 px`) gain a dismissible right-edge Inspector sheet (`Ctrl+\`).
+- **Editor, calendar & Nocny 2 polish** — scoped `::` flashcards to flashcard decks, fixed local dates in `{{date}}`/Quick Capture/midnight "+1 hour", hardened date autocomplete, IME composition, collapsed-sibling Backspace, viewport-clamped popovers, and same-line calendar deduplication (preserving alarms and multiple times), added an honest browser CalDAV notice, enforced the One Warm Light Rule in Inspector & Command Palette, fixed Extensions overflow, removed the duplicate Appearance heading, showed honest local sync status in the phone drawer, and removed monospace from prose empty states.
+
 ## 0.46.1 — December 12, 2026
 
 **Editor, Views & UI Fixes**
