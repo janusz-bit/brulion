@@ -224,3 +224,148 @@ fn backups_schedule_retention_delete_and_restore_from_external_file() {
     .unwrap();
     assert!(del.deleted || first_name != latest_name);
 }
+
+fn holds(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle)
+}
+
+/// A notebook opened at 2026-12-09 10:00 with a clock the test can move.
+fn open_shell_with_clock(fs: &MemFs) -> (AppShell, Arc<FixedClock>) {
+    let clock = Arc::new(FixedClock::new(
+        date(2026, 12, 9).at(10, 0, 0, 0),
+        1_796_810_400_000,
+    ));
+    let mut shell = AppShell::new(
+        Arc::new(fs.clone()),
+        clock.clone(),
+        ShellConfig {
+            platform: PlatformKind::Linux,
+            language: UiLanguage::Pl,
+            time_zone: TimeZone::UTC,
+            vault_path: Some("/vault".to_string()),
+            ..ShellConfig::default()
+        },
+    );
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/vault" }))
+        .expect("vault.open");
+    (shell, clock)
+}
+
+/// A backup, then the notebook read again as after a restart: the archive a backup wrote is on
+/// disk like a file any other program put there.
+fn backup_and_reopen(shell: &mut AppShell, clock: &FixedClock) {
+    let _: Value = shell
+        .handle_rpc("backups.create", json!({}))
+        .expect("backups.create");
+    clock.advance(60_000);
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/vault" }))
+        .expect("vault.open");
+}
+
+/// The default backups folder is inside the notebook (`.brulion-backups`). Its archives are no
+/// files of the notebook: a backup that held the backups before it doubled with every run.
+#[test]
+fn a_backup_never_holds_the_backups_before_it() {
+    let fs = MemFs::new();
+    fs.create_dir_all("/vault");
+    write_mem(&fs, "/vault/Notatka.md", "- zażółć gęślą jaźń\n".as_bytes());
+    let (mut shell, clock) = open_shell_with_clock(&fs);
+
+    for _ in 0..3 {
+        backup_and_reopen(&mut shell, &clock);
+    }
+
+    let listed: BackupsListResult =
+        serde_json::from_value(shell.handle_rpc("backups.list", json!({})).unwrap()).unwrap();
+    assert_eq!(listed.backups.len(), 3);
+    for entry in &listed.backups {
+        let bytes = fs
+            .read(
+                &format!("/vault/.brulion-backups/{}", entry.name),
+                16 * 1024 * 1024,
+            )
+            .expect("read")
+            .expect("the archive fits");
+        assert!(holds(&bytes, b"Notatka.md"), "{} lost the note", entry.name);
+        assert!(
+            !holds(&bytes, b".brulion-backups/"),
+            "{} holds an older backup",
+            entry.name
+        );
+    }
+    let sizes: Vec<u64> = listed.backups.iter().map(|b| b.size_bytes).collect();
+    let largest = sizes.iter().copied().max().unwrap_or(0);
+    let smallest = sizes.iter().copied().min().unwrap_or(0);
+    assert!(largest < smallest * 2, "the archives grow: {sizes:?}");
+
+    // No view of the notebook's files shows them.
+    let attachments = shell
+        .handle_rpc("attachments.list", json!({}))
+        .expect("attachments.list");
+    assert!(
+        !attachments.to_string().contains(".brulion-backups"),
+        "{attachments}"
+    );
+
+    // The next day nothing was written: the schedule finds the notebook as the last backup
+    // left it, instead of a notebook "changed" by that backup's own file.
+    clock.advance(26 * 60 * 60 * 1000);
+    let run: BackupsRunScheduledResult =
+        serde_json::from_value(shell.handle_rpc("backups.runScheduled", json!({})).unwrap())
+            .unwrap();
+    assert_eq!(run.decision, "unchanged", "{}", run.message);
+    assert!(!run.created);
+}
+
+/// A backups folder the user chose inside the notebook is a folder of the notebook: its notes
+/// are backed up, the archives beside them are not.
+#[test]
+fn a_backups_folder_inside_the_notebook_keeps_its_notes_and_drops_its_archives() {
+    let fs = MemFs::new();
+    fs.create_dir_all("/vault");
+    write_mem(&fs, "/vault/Notatka.md", "- żółw\n".as_bytes());
+    write_mem(
+        &fs,
+        "/vault/Kopie/Instrukcja.md",
+        "- jak odtworzyć kopię\n".as_bytes(),
+    );
+    let (mut shell, clock) = open_shell_with_clock(&fs);
+    shell
+        .handle_rpc(
+            "backups.saveConfig",
+            json!({
+                "enabled": true,
+                "interval": "daily",
+                "keep": 5,
+                "skipIfUnchanged": true,
+                "folder": "/vault/Kopie"
+            }),
+        )
+        .expect("backups.saveConfig");
+
+    backup_and_reopen(&mut shell, &clock);
+    backup_and_reopen(&mut shell, &clock);
+
+    let listed: BackupsListResult =
+        serde_json::from_value(shell.handle_rpc("backups.list", json!({})).unwrap()).unwrap();
+    assert_eq!(listed.backups.len(), 2);
+    for entry in &listed.backups {
+        let bytes = fs
+            .read(&format!("/vault/Kopie/{}", entry.name), 16 * 1024 * 1024)
+            .expect("read")
+            .expect("the archive fits");
+        assert!(holds(&bytes, b"Kopie/Instrukcja.md"), "{}", entry.name);
+        for other in &listed.backups {
+            assert!(
+                !holds(&bytes, format!("Kopie/{}", other.name).as_bytes()),
+                "{} holds {}",
+                entry.name,
+                other.name
+            );
+        }
+    }
+}

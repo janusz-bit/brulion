@@ -70,6 +70,14 @@ fn ignored() {
     assert!(is_ignored("notes/.stversions/x.md"));
     assert!(is_ignored("notes/~syncthing~x.md.tmp"));
     assert!(!is_ignored("journals/2026-10-14.md"));
+    // The app's own backup archives are no files of the notebook; a folder the user named so is.
+    assert!(is_ignored(
+        ".brulion-backups/Brulion-Notatnik-2026-12-13-172303.zip"
+    ));
+    assert!(!is_ignored(
+        "Kopie zapasowe/Brulion-Notatnik-2026-12-13-172303.zip"
+    ));
+    assert!(!is_ignored("brulion-backups/Żółw.md"));
 }
 
 #[test]
