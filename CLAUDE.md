@@ -35,8 +35,15 @@ Read before changing code:
 * `docs/NOTEBOOK-SETTINGS.md` — the notebook's settings in a note and the interface layout as text.
 * `docs/RELEASE_TAURI.md` — unified Tauri v2 desktop, Android, browser WASM, and `brulion-cli`
   release packaging, cross-manifest version syncing (`scripts/sync-versions.py`), and signing.
-* `TODO.md` — ideas and known gaps. Implement an item only when the user asks for it (fully:
-  tests, docs, i18n); once it is done in the repository, delete its entry.
+* `TODO.md` — the live, agent-executable engineering backlog worked through sequentially by the
+  hourly orchestrator loop until empty. Any AI agent that discovers a verified bug, regression,
+  missing test, or concrete improvement outside its current PR scope should append a concise,
+  self-contained item to `TODO.md` (citing files, acceptance criteria, and test plan; always
+  respect `docs/DECISIONS.md`). Once an item is fully implemented (tests, docs, i18n) and merged to
+  `main`, delete its entry in the same PR.
+* `docs/MANUAL_CHECKS.md` — physical-device, real-account, code-signing, and store-submission
+  checks that cannot be verified by an automated agent loop. Put manual-only checks here instead of
+  `TODO.md`.
 * `docs/DECISIONS.md` — directions the user has already settled (dropped, paused, chosen). Read it
   before proposing a rewrite, a framework, model training, a distribution channel or any other
   direction; reopen one only when the user does.

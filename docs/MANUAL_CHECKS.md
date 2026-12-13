@@ -1,0 +1,164 @@
+# Manual device, account, and store checks
+
+Checks and owner-only actions moved out of `TODO.md` because an automated CI/agent loop cannot
+complete them without real hardware, store developer accounts, code-signing certificates, or live
+third-party accounts. Delete an entry once verified by hand.
+
+## AI and ACP
+
+* **Remote MCP server (`brulion-cli mcp serve`, `docs/CLI.md`)** — try from claude.ai and ChatGPT
+  themselves (also as started by Settings → AI → claude.ai and ChatGPT).
+* **T3 Code chat features** — verify subscription limits read over the network with a real agent
+  sign-in token.
+* **AI agents (ACP)** —
+  * try from a real phone in a real tailnet (`brulion-cli acp serve`, offer in notebook, pairing by
+    tailnet identity, firewall port, Tailscale Serve header);
+  * try tailscaled LocalAPI against a real `tailscaled` on Windows (named pipe) and macOS;
+  * try a real agent from a real phone (foreground service with screen off, question notification
+    and alarm ring with "Ring like an alarm when the AI asks");
+  * try Gemini CLI (requires Google sign-in), real Node.js `npx.cmd` on Windows and macOS;
+  * try Brulion's assistant as an ACP agent (`brulion-cli acp agent`) inside a real Zed and a
+    JetBrains IDE.
+* **Live app tools over ACP on a real phone** — `brulion_app_*` calls when asleep for long,
+  screenshot over a mobile network, and with `services.brulion-acp`.
+* **Other Brulions' devices and threads** — real phone in a real tailnet steered from a laptop and
+  vice versa; browser build publishing; whether a remote device's agent is signed out.
+* **AI chat and writing assistant on real devices** —
+  * real phone: photo from camera app for a message, dictation with Google's recognizer and with
+    none (GrapheneOS, `docs/ANDROID.md`), chat notifications (including `brulion_app_chat_notify`)
+    and side chat pane (`/btw`);
+  * desktop: Claude summarized thinking (`thoughts = true`) with a real key, dictation with a real
+    microphone on Windows;
+  * browser: picture picker in a real browser, chat notifications with a real tab in front.
+* **Code mode on Windows and macOS** — try Code mode by hand on Windows and macOS.
+* **Code mode (external dependency)** — multi-repository projects and custom worktree layouts
+  (waiting on T3 Code `t3.json` fields, `docs/CODE.md`).
+
+## Local models on the device
+
+* **Windows hardware** — real model answering on Windows (speed vs Linux), transcription, semantic
+  search, and a user folder with Polish letters in its path.
+* **Phone and GPU measurements** — mid-range phone measurements (`docs/PERFORMANCE.md`), reading
+  system text and tools back from disk on a phone, Adreno GPU OpenCL backend, hot-phone thermal
+  throttling while charging (Pixel big-core cap).
+* **Android foreground service for local models** — answering behind another app and with the
+  screen off, switching between `dataSync` and `specialUse`, copying a picked custom model from a
+  document provider, and Google Play acceptance of `specialUse` (`docs/GOOGLE_PLAY.md`).
+* **Tool result length on Pixel** — try 12 000 vs 4 000 characters on the Pixel before changing the
+  default rule in `asystent`.
+* **Store policies** — F-Droid and Google Play rules for downloading non-FOSS model weights.
+
+## Extensions, Gym, and mobile UI
+
+* **Extensions on real devices** — new view controls (date dialog, slider, text area) and type
+  checker on a real Android phone; browser hostile-extension self-test in Safari on macOS and iOS.
+* **App as code (`brulion.app`)** — bottom navigation and keyboard toolbar extension buttons tapped
+  on a real phone.
+* **Gym** — exercise pictures and rest-timer notification with the app closed on a real phone (and
+  deciding whether a desktop quit should use a system scheduled notification).
+* **Start screen on real devices** — on an Android phone: recent notebook on shared storage without
+  "All files access" (shown as available, opening asks) and row `×` touch targets; in the browser
+  build: single notebook without folder field.
+
+## Editor, media, drawings, PDF, spell check, Vim
+
+* **Pictures from the internet on a real phone** — panning a zoomed picture with a finger and edge
+  Back gesture, pasting an address copied in Chrome via text menu "Paste", export with "Include
+  copies".
+* **Drawings on real devices and external apps** —
+  * "Merge drawings" by hand with real Syncthing conflicts and a real Nextcloud server;
+  * real Android tablet with a stylus (in the app and browser): pressure-sensitive stroke width,
+    eraser end and side button, lasso selection, Polish letters from on-screen keyboard in text on
+    a drawing, inserting lecture PDF pages from the notebook folder without duplicating into
+    attachments, writing on a slide, dark backdrop, rotated PDF page;
+  * resize/rotation handles and "Style" panel with stylus and finger on real tablet and phone;
+  * real excalidraw.com clipboard round-trip (`Ctrl+C`) and grouped labels in polygons;
+  * real Obsidian vault round-trip for `*.excalidraw.md` (Embedded Files, `[[…]]` links, back-of-card
+    notes, erasing a stroke while open in Obsidian, drawing on a slide).
+* **Sharing outside Android** — Chrome/Edge on Android (installed PWA → Share → Brulion closed and
+  open); Windows Explorer ("Open with → Brulion" on `.md`/`.txt`, multiple files, window on top,
+  default app unchanged); Linux file managers (GNOME Files, Dolphin under Wayland; Cinnamon/Xfce
+  under X11 cursor behavior); AppImage integrated via Gear Lever or AppImageLauncher.
+* **PDF viewer** —
+  * real phone and tablet: pinch/scroll smoothness, edge Back gesture, search on Android 15+,
+    "Open in another app" with real PDF/DOCX/XLSX/MP3 apps, Safari on iOS, ordinary Firefox with
+    pdf.js, 100+ MB lecture scans memory on phone;
+  * real phone, tablet, and desktop: text selection, table of contents, links, passwords, two-page
+    spread, annotations from real PDFs;
+  * Brulion-authored annotations opened in Acrobat, Okular, and pdf.js, and long-press Note on a
+    real phone.
+* **Spell checking on real devices** — Android system spell checker (Gboard, Polish and English)
+  including underlines, suggestions, and turning system spell check off; Windows program folder
+  with Polish letters in its path; whole-page underlining battery/latency on a real Android phone.
+* **Vim mode with hardware keyboard** — Android phone and browser build: `Ctrl+O`/`Ctrl+I`/`Ctrl+V`,
+  AltGr letters as arguments, `H`/`M`/`L`, and visual block in source mode.
+* **Audio, video, and voice notes** — playback, video poster, MediaRecorder voice notes, and
+  microphone permissions on a real Android phone; real browsers (Safari MP4 recording, video over
+  scrolling canvas, microphone permission); live transcription while recording a long note on a
+  real Android phone and checking M4A playback in Android players and Obsidian.
+* **Photo and scan from camera on a real Android phone** — camera photo and multi-page scan
+  (including when Android kills Brulion while camera is in front), corner dragging with finger
+  (magnifier check), Done straightening latency on slower phone, page detection on real photos
+  (light desk, glare, curved book page).
+* **On-device automation** — Tasker, Automate, and MacroDroid on a real phone (result broadcast,
+  provisional reminder ringing), Quick Settings tiles and launcher shortcuts in a real launcher,
+  `brulion://` links from Firefox/Chrome on Linux and Windows, `registerProtocolHandler` in Chrome,
+  Edge, and Firefox.
+* **File dialogs** — Windows (import/export/Image/log), AppImage in real GNOME and KDE sessions
+  (portal dialog), Android with Google Drive (import and "Save…"), browser on a phone (multiple
+  files at once).
+
+## Views, calendar, reminders, and imports
+
+* **Views on real touch devices** — Dataview `CALENDAR` with a finger on a real phone; Flashcards
+  session and whole-note review on a real phone and tablet; Markdown table cell selection with a
+  hardware keyboard on real desktop/tablet/browser.
+* **CalDAV against real servers** — Nextcloud, Fastmail, iCloud, Baïkal (Digest), interop with
+  Thunderbird and DAVx⁵ / Tasks.org, Android background alarm arming, RFC 6638 free/busy against
+  real servers, and Google CalDAV (needs OAuth).
+* **Reminder chips on a real phone** — long press on an edited ⏰ chip with Android / GrapheneOS
+  text selection handles.
+* **Cloud imports with real accounts and data** — OneNote (throttling of large notebook, real HTML
+  with ink/math/positioned outlines), Todoist real account, Airtable real tokens/attachments,
+  recent macOS `NoteStore.sqlite` schemas.
+* **Attachment search & OCR on real data** — Windows with UB Mannheim Tesseract installer, AppImage
+  on Ubuntu/Fedora with system `tesseract-ocr`, real lecture scans (hundreds of MB) on a slower
+  laptop, "Make searchable" output checked in external PDF apps, real Word/LibreOffice/Calibre/
+  Google Docs exports on phone and AppImage, and product decision on on-demand mobile OCR.
+
+## Privacy, security, sync, and sharing
+
+* **End-to-end encrypted sync** — real phone opening a notebook encrypted on a laptop; PBKDF2
+  (600 000 rounds) timing on phone.
+* **App lock and encrypted notes** — fingerprint/face unlock on a real phone, recent apps preview
+  and widget placeholders in a real launcher, sensitive clipboard behavior in Gboard, encrypted
+  page edited on two devices via Syncthing/Nextcloud, and interop with Obsidian Meld Encrypt.
+* **Backups and bounded-memory sync** — Android cloud document-tree folder backup, "Restore from a
+  file…" with `content://` documents and browser picks on real devices, memory usage of large
+  sync/import on a real phone, and non-renaming Android document providers.
+* **Publishing** — github.com (Pages, custom domain, secondary rate limits with hundreds of
+  pictures, password-protected site), real Nextcloud (password policy, older OCS), Apache/nginx
+  WebDAV (lock pages, sealed files, CORS), protected pages in Safari and mobile browsers.
+* **Shared notebooks** — two people editing on a real Nextcloud 28+ and Syncthing; product decision
+  on whether real-time collaborative editing is needed.
+* **Notebooks from GitHub / Forgejo / GitLab** — real github.com (fresh fork + PR, CRLF/Polish blob
+  IDs, anonymous rate limit, fine-grained token, thousands of files, empty repo first commit,
+  browser CORS), real codeberg.org and gitlab.com (CORS, subgroups, thousands of files, empty
+  project); OAuth device flow (needs registered OAuth app); product decision on plain Git on
+  Android (`gix` / no `git` binary).
+
+## Platforms, distribution, Windows, and real-hardware performance
+
+* **Stores and repositories (owner actions)** — submit Flathub, winget PR, AUR package, Homebrew
+  tap, and verify on real Windows, Arch, and macOS; Google Play Console setup (developer account,
+  12-tester 14-day closed test, foreground-service video declaration, first upload) and Android
+  developer verification; Web Clipper store listings (Chrome Web Store, Edge Add-ons, signed AMO)
+  and checks on Brave/macOS/Windows/Flatpak browsers.
+* **Signed Windows builds & tester feedback** — code-signing certificate for installer/binaries to
+  remove SmartScreen warning and "(test version)" label (`docs/WINDOWS.md`); collect desktop
+  feedback from tester.
+* **iOS / iPadOS / macOS native apps** — product scope (alarms, folder access, Syncthing on iOS).
+* **More interface languages** — beyond English, Polish, and German (`CLAUDE.md`, `web/src/i18n/`).
+* **Real-hardware performance measurements** — indexing, list refresh, undo, no-change sync,
+  source-mode typing, background view build, memory PSS, photo-page memory, and Graph view
+  pan/zoom/drag on a real phone, Raspberry Pi, Windows Direct3D, and mobile browser.
