@@ -3000,6 +3000,7 @@ export interface QrReceiveResult {
   title: string;
 }
 
+/** Outcome of quick-capturing a line into today's journal (used by desktop remote control). */
 export interface QuickCaptureResult {
   date: string;
   kind: string;
