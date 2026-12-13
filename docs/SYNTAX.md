@@ -1251,7 +1251,9 @@ Logseq planning lines inside the block are understood too:
 
 **Completing a recurring task** inserts the next occurrence as a new task line directly
 above the completed one (dates shifted by the rule), exactly like Obsidian Tasks, and the
-completed line gets `✅ <today>`.
+completed line gets `✅ <today>`. The new line is a task of its own: `➕` is today, and the
+completed one's `✅` / `❌`, block id and `🆔` are not copied — the id stays with the completed
+task, so what waited for it (`⛔`, "Dependencies" below) is released.
 
 ### Ignoring a page's tasks
 
