@@ -19,10 +19,10 @@ const css = (name: string) => readFileSync(resolve(STYLES, name), 'utf8');
 
 /** The declarations of the first rule whose selector is exactly `selector`. */
 function rule(source: string, selector: string): string {
+  // Comments out first: a pattern that skips them in place backtracks for seconds on a large sheet.
+  const plain = source.replace(/\/\*[\s\S]*?\*\//g, '');
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const found = new RegExp(`(?:^|\\})\\s*(?:/\\*[\\s\\S]*?\\*/\\s*)*${escaped}\\s*\\{([^}]*)\\}`).exec(
-    source,
-  );
+  const found = new RegExp(`(?:^|\\})\\s*${escaped}\\s*\\{([^}]*)\\}`).exec(plain);
   if (!found) throw new Error(`no rule for ${selector}`);
   return found[1]!;
 }
