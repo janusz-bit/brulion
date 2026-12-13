@@ -25,7 +25,12 @@
     />
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!-- Painted before any script runs; React replaces it (src/shell/BootFrame.tsx). -->
+      <div class="app-shell" style="align-items: center; justify-content: center">
+        <span class="b-spinner" style="width: 22px; height: 22px" role="status" aria-label="Brulion"></span>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

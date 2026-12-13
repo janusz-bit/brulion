@@ -595,6 +595,14 @@ impl AutomationState {
             .as_deref()
             .map(load_automation_state)
             .unwrap_or_default();
+        Self::from_persisted(state_path, persisted)
+    }
+
+    /// Builds the state from an already loaded section (`crate::paths::StartupShellState`).
+    pub fn from_persisted(
+        state_path: Option<PathBuf>,
+        persisted: PersistedAutomationState,
+    ) -> Self {
         Self {
             state_path,
             persisted,
@@ -1129,8 +1137,20 @@ pub struct AutomationRuntime {
 
 impl AutomationRuntime {
     pub fn with_state_path(state_path: Option<PathBuf>) -> Self {
+        Self::from_state(AutomationState::with_state_path(state_path))
+    }
+
+    /// Builds the runtime from an already loaded section (`crate::paths::StartupShellState`).
+    pub fn from_persisted(
+        state_path: Option<PathBuf>,
+        persisted: PersistedAutomationState,
+    ) -> Self {
+        Self::from_state(AutomationState::from_persisted(state_path, persisted))
+    }
+
+    fn from_state(state: AutomationState) -> Self {
         Self {
-            state: Arc::new(Mutex::new(AutomationState::with_state_path(state_path))),
+            state: Arc::new(Mutex::new(state)),
             listener: Mutex::new(None),
             bg_loop_active: Arc::new(AtomicBool::new(false)),
             bg_schedule_running: Arc::new(AtomicBool::new(false)),

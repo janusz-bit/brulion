@@ -136,6 +136,14 @@ impl IntegrationsState {
             .as_deref()
             .map(load_integrations_state)
             .unwrap_or_default();
+        Self::from_persisted(state_path, persisted)
+    }
+
+    /// Builds the state from an already loaded section (`crate::paths::StartupShellState`).
+    pub fn from_persisted(
+        state_path: Option<PathBuf>,
+        persisted: PersistedIntegrationsState,
+    ) -> Self {
         Self {
             state_path,
             persisted,

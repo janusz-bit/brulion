@@ -211,10 +211,28 @@ impl AppBackend {
         docs_base_dir: Option<PathBuf>,
         legacy_qt: Option<LegacyQtSource>,
     ) -> Self {
-        let mut persisted = state_path
+        let persisted = state_path
             .as_deref()
             .map(load_vault_state)
             .unwrap_or_default();
+        Self::with_persisted_and_legacy(
+            state_path,
+            persisted,
+            default_vault,
+            docs_base_dir,
+            legacy_qt,
+        )
+    }
+
+    /// [`AppBackend::with_paths_and_legacy`] with the vault section of `shell-state.json` already
+    /// loaded (`crate::paths::StartupShellState`, so the file is read once at startup).
+    pub fn with_persisted_and_legacy(
+        state_path: Option<PathBuf>,
+        mut persisted: PersistedVaultState,
+        default_vault: Option<PathBuf>,
+        docs_base_dir: Option<PathBuf>,
+        legacy_qt: Option<LegacyQtSource>,
+    ) -> Self {
         let resolved_docs_base = docs_base_dir
             .or_else(|| {
                 state_path
@@ -385,6 +403,12 @@ impl AppBackend {
             backend.persist_state();
         }
         backend
+    }
+
+    /// Builds full-text search documents for about `budget_ms` (see
+    /// [`brulion_app_shell::AppShell::warm_search_index`]); `true` while some are left.
+    pub fn warm_search_index(&mut self, budget_ms: u64) -> bool {
+        self.shell.warm_search_index(budget_ms)
     }
 
     /// Path of the currently open vault, if any.

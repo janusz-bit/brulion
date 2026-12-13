@@ -13,6 +13,16 @@ compared with `ef90077`) and a smooth graph (L16, compared with `64d0380` on a G
 
 ### What got better
 
+* **A faster cold start, the window at once** (2026-12-14). Starting Brulion used to open and
+  index the whole notebook before the window appeared or the page could even load; with 3,000
+  notes the window stayed away for over three seconds (a debug build on a computer; a phone takes
+  longer). Now the window shows at once with its loading frame, the page loads while the notebook
+  opens, the full-text search index is built a moment after the start instead of before it (a
+  search before then builds what it needs on the spot), the settings file is read once instead of
+  six times, and the page fetches only the dictionary of the language it shows (240 instead of
+  710 kB). The first answer to the page came 22 % sooner in that test (2.9–3.0 instead of
+  3.8 s). Each start writes how long each part took to the log (Settings → Logs).
+
 * **Ready at once, at the price of memory** (2026-11-29, the user's choice). Every view — the
   journal, Tasks, the calendar and its agenda, All pages, Search, Tags, the graph, Settings, Code mode — is
   built in the background a moment after the notebook opens and stays, also while another program
@@ -5126,3 +5136,35 @@ steps, 1 MB L2 cache) shows k up to 1.27 for linear code, hence its limit of 1.5
   timings by tens of percent between two batches a quarter of an hour apart (the same binary:
   Enter on the 5000-block outline 12.6 ms in one batch, 5.6 ms in the next). Interleave the builds
   run by run, take five runs, and compare instruction counts where they exist.
+
+### Cold start: the notebook opens beside the window (2026-12-14)
+
+Measured with `scripts/app-control.sh` (debug build of the Tauri app, Xvfb, x86_64), a notebook
+of 3,000 notes of 20 blocks each (links, tags, tasks), three cold starts each, from the
+`startup:` lines the app now logs (docs/TAURI.md "The cold start"):
+
+| | before | after |
+| --- | --- | --- |
+| `.setup()` on the main thread | 3,298–3,347 ms (window hidden, WebView not loading) | ~0.5 ms, then 55–95 ms after the notebook is open |
+| opening the notebook | 3,245–3,258 ms (in `.setup()`) | 2,531–2,663 ms (own thread, beside the WebView) |
+| of which the full-text index | 871 ms | 0 (built 1.5 s later in 8 ms steps, or by the first search) |
+| first `app.bootstrap` answered after the process started | 3,773–3,846 ms | 2,910–3,035 ms |
+| `shell-state.json` reads at startup | 6 | 1 |
+
+Inside opening the notebook (one start, before): `Vault::open` 56 ms, parsing every note
+(`build_index`) 2,443 ms, the full-text index 871 ms, spelling 0.1 ms. Parsing remains the cost;
+the index cache that would spare it (`brulion-notebook`'s `indexloader`/`indexcachekeeper`, not
+used by `brulion-app-shell` yet) is the next step (TODO.md).
+
+The WebView bundle (`npm --prefix web run build`), what a start fetches and evaluates:
+
+| chunk | before | after |
+| --- | --- | --- |
+| `index` (entry) | 1,212.25 kB (gzip 325.74) | 1,214.00 kB (gzip 326.38) |
+| dictionaries | `i18n-dicts` 709.21 kB (gzip 214.80), all three, modulepreloaded | one of `i18n-pl` 241.38 / `i18n-en` 223.20 / `i18n-de` 244.67 kB (gzip 67–75), fetched by `loadLanguage` |
+| CSS | 773.96 kB (gzip 104.68) | unchanged |
+
+The rest of the entry chunk is the core the first view needs (the RPC bridge, the store, the page
+and outliner); the browser-only parity layer and the remote control's DOM bridge, which a Tauri
+start does not need, are left for a later split (TODO.md).
+

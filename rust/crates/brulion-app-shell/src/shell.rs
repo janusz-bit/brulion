@@ -931,6 +931,20 @@ impl AppShell {
         self.open.as_ref().map(|open| &open.index)
     }
 
+    /// Builds full-text search documents of the open notebook for about `budget_ms` (at least
+    /// one), the ones opening the notebook left for later. Returns `true` while some are left; a
+    /// host calls it again a moment later, so the index is complete before the first search
+    /// without holding up the start. Nothing to do (or no notebook open) returns `false`.
+    pub fn warm_search_index(&mut self, budget_ms: u64) -> bool {
+        let clock = Arc::clone(&self.clock);
+        let Some(open) = self.open.as_mut() else {
+            return false;
+        };
+        let deadline = clock.monotonic_ms().saturating_add(budget_ms);
+        open.index
+            .search_step(&mut || clock.monotonic_ms() >= deadline)
+    }
+
     /// Normalized root path of the currently open vault (if any).
     pub fn active_vault_path(&self) -> Option<&str> {
         self.open.as_ref().map(|open| open.vault.root_path())
@@ -3678,7 +3692,9 @@ impl AppShell {
 
         let mut index = build_index(&mut vault);
         index.set_time_zone(self.time_zone.clone());
-        index.flush_search();
+        // The full-text index is not built here: it was about a quarter of opening a notebook
+        // (a cold start waits for this). A search builds what is missing on the spot, and the
+        // host builds the rest in small steps once the app is up (`warm_search_index`).
 
         let favorites = load_favorites(&vault);
         let root_path = vault.root_path().to_string();

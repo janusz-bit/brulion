@@ -1605,6 +1605,93 @@ pub fn normalize_root_str(raw: &str) -> String {
     }
 }
 
+/// `shell-state.json` read and parsed once, for every section loaded from it at startup.
+///
+/// The file holds the vault history, integrations, automation, the MCP and Chat Hooks servers,
+/// Code mode, desktop settings and more, each kept by its own runtime. Before this, every runtime
+/// read and parsed the whole file again on a cold start (six times); [`StartupShellState::load`]
+/// reads it once and hands each its section. A missing, unreadable or corrupt file gives every
+/// section its default, as the separate loaders did.
+#[derive(Debug, Clone, Default)]
+pub struct ShellStateSnapshot {
+    value: Option<serde_json::Value>,
+}
+
+#[cfg(test)]
+thread_local! {
+    static SHELL_STATE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times this thread has read `shell-state.json` through [`ShellStateSnapshot::read`].
+#[cfg(test)]
+pub(crate) fn shell_state_reads_on_this_thread() -> usize {
+    SHELL_STATE_READS.with(std::cell::Cell::get)
+}
+
+impl ShellStateSnapshot {
+    /// Reads and parses `path` (no file → an empty snapshot; an unreadable or corrupt one is
+    /// logged and treated as empty).
+    pub fn read(path: &Path) -> Self {
+        #[cfg(test)]
+        SHELL_STATE_READS.with(|n| n.set(n.get() + 1));
+        let raw = match fs::read_to_string(path) {
+            Ok(raw) => raw,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Self::default(),
+            Err(e) => {
+                log::warn!("cannot read shell state {}: {e}", path.display());
+                return Self::default();
+            }
+        };
+        match serde_json::from_str::<serde_json::Value>(&raw) {
+            Ok(value) => Self { value: Some(value) },
+            Err(e) => {
+                log::warn!("ignoring corrupt shell state {}: {e}", path.display());
+                Self::default()
+            }
+        }
+    }
+
+    /// The fields of `T` taken from the whole file (`None`, logged, when they do not fit `T`).
+    fn section<T: serde::de::DeserializeOwned>(&self, path: &Path, what: &str) -> Option<T> {
+        let value = self.value.as_ref()?;
+        match T::deserialize(value) {
+            Ok(section) => Some(section),
+            Err(e) => {
+                log::warn!("ignoring corrupt {what} {}: {e}", path.display());
+                None
+            }
+        }
+    }
+}
+
+/// Every `shell-state.json` section the Tauri `.setup(...)` needs, loaded from one read of the
+/// file ([`ShellStateSnapshot`]).
+#[derive(Debug, Clone, Default)]
+pub struct StartupShellState {
+    pub desktop: PersistedDesktopConfig,
+    pub vault: PersistedVaultState,
+    pub integrations: PersistedIntegrationsState,
+    pub automation: PersistedAutomationState,
+    pub code_mode: PersistedCodeModeState,
+}
+
+impl StartupShellState {
+    /// Reads `path` once and loads each section from it; without a path, every default.
+    pub fn load(path: Option<&Path>) -> Self {
+        let Some(path) = path else {
+            return Self::default();
+        };
+        let snapshot = ShellStateSnapshot::read(path);
+        Self {
+            desktop: load_desktop_config_from(&snapshot),
+            vault: load_vault_state_from(path, &snapshot),
+            integrations: load_integrations_state_from(path, &snapshot),
+            automation: load_automation_state_from(path, &snapshot),
+            code_mode: load_code_mode_state_from(path, &snapshot),
+        }
+    }
+}
+
 /// Returns the persisted shell state file path inside `config_dir`.
 pub fn vault_state_path(config_dir: &Path) -> PathBuf {
     config_dir.join(VAULT_STATE_FILE)
@@ -1612,35 +1699,23 @@ pub fn vault_state_path(config_dir: &Path) -> PathBuf {
 
 /// Loads persisted vault history from `path`, returning an empty default if missing or corrupt.
 pub fn load_vault_state(path: &Path) -> PersistedVaultState {
-    let raw = match fs::read_to_string(path) {
-        Ok(s) => s,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return PersistedVaultState::default(),
-        Err(e) => {
-            log::warn!("cannot read vault state {}: {e}", path.display());
-            return PersistedVaultState::default();
-        }
+    load_vault_state_from(path, &ShellStateSnapshot::read(path))
+}
+
+/// [`load_vault_state`] from an already read [`ShellStateSnapshot`] of `path`.
+pub fn load_vault_state_from(path: &Path, snapshot: &ShellStateSnapshot) -> PersistedVaultState {
+    let Some(mut state) = snapshot.section::<PersistedVaultState>(path, "vault state") else {
+        return PersistedVaultState::default();
     };
-    match serde_json::from_str::<PersistedVaultState>(&raw) {
-        Ok(mut state) => {
-            state.normalize();
-            if let Some(sync) = state.sync.as_mut() {
-                crate::keychain::resolve_secret(path, "sync.password", &mut sync.password);
-                crate::keychain::resolve_secret(
-                    path,
-                    "sync.e2e_passphrase",
-                    &mut sync.e2e_passphrase,
-                );
-            }
-            if let Some(ai) = state.ai.as_mut() {
-                crate::keychain::resolve_secret(path, "ai.api_key", &mut ai.api_key);
-            }
-            state
-        }
-        Err(e) => {
-            log::warn!("ignoring corrupt vault state {}: {e}", path.display());
-            PersistedVaultState::default()
-        }
+    state.normalize();
+    if let Some(sync) = state.sync.as_mut() {
+        crate::keychain::resolve_secret(path, "sync.password", &mut sync.password);
+        crate::keychain::resolve_secret(path, "sync.e2e_passphrase", &mut sync.e2e_passphrase);
     }
+    if let Some(ai) = state.ai.as_mut() {
+        crate::keychain::resolve_secret(path, "ai.api_key", &mut ai.api_key);
+    }
+    state
 }
 
 static STATE_SAVE_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -1781,39 +1856,33 @@ pub fn save_vault_state(path: &Path, state: &PersistedVaultState) -> Result<(), 
 /// Loads persisted integration settings (`github`, `caldav`, `syncthing`) from `shell-state.json`,
 /// returning an empty default if missing or corrupt.
 pub fn load_integrations_state(path: &Path) -> PersistedIntegrationsState {
-    let raw = match fs::read_to_string(path) {
-        Ok(s) => s,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            return PersistedIntegrationsState::default();
-        }
-        Err(e) => {
-            log::warn!("cannot read integration state {}: {e}", path.display());
-            return PersistedIntegrationsState::default();
-        }
+    load_integrations_state_from(path, &ShellStateSnapshot::read(path))
+}
+
+/// [`load_integrations_state`] from an already read [`ShellStateSnapshot`] of `path`.
+pub fn load_integrations_state_from(
+    path: &Path,
+    snapshot: &ShellStateSnapshot,
+) -> PersistedIntegrationsState {
+    let Some(mut state) = snapshot.section::<PersistedIntegrationsState>(path, "integration state")
+    else {
+        return PersistedIntegrationsState::default();
     };
-    match serde_json::from_str::<PersistedIntegrationsState>(&raw) {
-        Ok(mut state) => {
-            state.normalize();
-            if let Some(gh) = state.github.as_mut() {
-                crate::keychain::resolve_secret(path, "github.token", &mut gh.token);
-            }
-            if let Some(caldav) = state.caldav.as_mut() {
-                crate::keychain::resolve_secret(path, "caldav.password", &mut caldav.password);
-                for acct in &mut caldav.extra_accounts {
-                    let key = format!("caldav.account.{}", acct.id);
-                    crate::keychain::resolve_secret(path, &key, &mut acct.password);
-                }
-            }
-            if let Some(st) = state.syncthing.as_mut() {
-                crate::keychain::resolve_secret(path, "syncthing.api_key", &mut st.api_key);
-            }
-            state
-        }
-        Err(e) => {
-            log::warn!("ignoring corrupt integration state {}: {e}", path.display());
-            PersistedIntegrationsState::default()
+    state.normalize();
+    if let Some(gh) = state.github.as_mut() {
+        crate::keychain::resolve_secret(path, "github.token", &mut gh.token);
+    }
+    if let Some(caldav) = state.caldav.as_mut() {
+        crate::keychain::resolve_secret(path, "caldav.password", &mut caldav.password);
+        for acct in &mut caldav.extra_accounts {
+            let key = format!("caldav.account.{}", acct.id);
+            crate::keychain::resolve_secret(path, &key, &mut acct.password);
         }
     }
+    if let Some(st) = state.syncthing.as_mut() {
+        crate::keychain::resolve_secret(path, "syncthing.api_key", &mut st.api_key);
+    }
+    state
 }
 
 /// Atomically updates `github`, `caldav`, and `syncthing` sections inside `shell-state.json`
@@ -1900,36 +1969,26 @@ pub fn save_integrations_state(
 /// `mcpServer`, `hookServer`) from `shell-state.json`, returning defaults when missing or corrupt.
 /// The MCP server's password and the Chat Hooks server's token come back from the keychain.
 pub fn load_automation_state(path: &Path) -> PersistedAutomationState {
-    let raw = match fs::read_to_string(path) {
-        Ok(s) => s,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            return PersistedAutomationState::default();
-        }
-        Err(e) => {
-            log::warn!("cannot read automation state {}: {e}", path.display());
-            return PersistedAutomationState::default();
-        }
+    load_automation_state_from(path, &ShellStateSnapshot::read(path))
+}
+
+/// [`load_automation_state`] from an already read [`ShellStateSnapshot`] of `path`.
+pub fn load_automation_state_from(
+    path: &Path,
+    snapshot: &ShellStateSnapshot,
+) -> PersistedAutomationState {
+    let Some(mut state) = snapshot.section::<PersistedAutomationState>(path, "automation state")
+    else {
+        return PersistedAutomationState::default();
     };
-    match serde_json::from_str::<PersistedAutomationState>(&raw) {
-        Ok(mut state) => {
-            state.normalize();
-            crate::keychain::resolve_secret(
-                path,
-                MCP_SERVER_PASSWORD_KEY,
-                &mut state.mcp_server.password,
-            );
-            crate::keychain::resolve_secret(
-                path,
-                HOOK_SERVER_TOKEN_KEY,
-                &mut state.hook_server.token,
-            );
-            state
-        }
-        Err(e) => {
-            log::warn!("ignoring corrupt automation state {}: {e}", path.display());
-            PersistedAutomationState::default()
-        }
-    }
+    state.normalize();
+    crate::keychain::resolve_secret(
+        path,
+        MCP_SERVER_PASSWORD_KEY,
+        &mut state.mcp_server.password,
+    );
+    crate::keychain::resolve_secret(path, HOOK_SERVER_TOKEN_KEY, &mut state.hook_server.token);
+    state
 }
 
 fn automation_section<T: Serialize>(
@@ -2030,26 +2089,20 @@ pub fn save_automation_rules_state(
 /// Loads persisted Code Mode local projects from `shell-state.json`, returning defaults when
 /// missing or corrupt.
 pub fn load_code_mode_state(path: &Path) -> PersistedCodeModeState {
-    let raw = match fs::read_to_string(path) {
-        Ok(s) => s,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            return PersistedCodeModeState::default();
-        }
-        Err(e) => {
-            log::warn!("cannot read code mode state {}: {e}", path.display());
-            return PersistedCodeModeState::default();
-        }
+    load_code_mode_state_from(path, &ShellStateSnapshot::read(path))
+}
+
+/// [`load_code_mode_state`] from an already read [`ShellStateSnapshot`] of `path`.
+pub fn load_code_mode_state_from(
+    path: &Path,
+    snapshot: &ShellStateSnapshot,
+) -> PersistedCodeModeState {
+    let Some(mut state) = snapshot.section::<PersistedCodeModeState>(path, "code mode state")
+    else {
+        return PersistedCodeModeState::default();
     };
-    match serde_json::from_str::<PersistedCodeModeState>(&raw) {
-        Ok(mut state) => {
-            state.normalize();
-            state
-        }
-        Err(e) => {
-            log::warn!("ignoring corrupt code mode state {}: {e}", path.display());
-            PersistedCodeModeState::default()
-        }
-    }
+    state.normalize();
+    state
 }
 
 /// Atomically updates the `codeProjects` section inside `shell-state.json` (`0600` on Unix)
@@ -2472,11 +2525,15 @@ impl PersistedDesktopConfig {
 
 /// Loads persisted desktop/platform settings from `shell-state.json`.
 pub fn load_desktop_config(path: &Path) -> PersistedDesktopConfig {
-    let map = read_state_object_map(path);
-    let Some(val) = map.get("desktop") else {
+    load_desktop_config_from(&ShellStateSnapshot::read(path))
+}
+
+/// [`load_desktop_config`] from an already read [`ShellStateSnapshot`].
+pub fn load_desktop_config_from(snapshot: &ShellStateSnapshot) -> PersistedDesktopConfig {
+    let Some(val) = snapshot.value.as_ref().and_then(|v| v.get("desktop")) else {
         return PersistedDesktopConfig::default();
     };
-    match serde_json::from_value::<PersistedDesktopConfig>(val.clone()) {
+    match PersistedDesktopConfig::deserialize(val) {
         Ok(mut cfg) => {
             cfg.normalize();
             cfg
@@ -2737,6 +2794,97 @@ pub fn is_ignored_rel(rel: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn startup_state_file(dir: &Path, body: &str) -> PathBuf {
+        let path = vault_state_path(dir);
+        fs::write(&path, body).unwrap();
+        path
+    }
+
+    const FULL_SHELL_STATE: &str = r#"{
+        "lastVault": "/notatki/Brulion ąćęłńóśźż",
+        "recentVaults": [{"name": "Brulion ąćęłńóśźż", "path": "/notatki/Brulion ąćęłńóśźż", "lastOpened": "2026-12-13T10:00:00"}],
+        "closeToTray": false,
+        "github": {"owner": "janek", "repo": "notatki", "branch": "main"},
+        "uriPolicy": "key",
+        "mcpServer": {"enabled": true, "port": 8765, "readOnly": true},
+        "hookServer": {"enabled": true},
+        "codeProjects": [{"id": "proj_1", "name": "Żółw", "rootPath": "/src/zolw", "addedAt": "2026-12-13 10:00"}],
+        "desktop": {"remoteControl": true, "detailedLog": true, "trayClick": "calendar"},
+        "someFutureSection": {"kept": true}
+    }"#;
+
+    #[test]
+    fn startup_state_reads_the_file_once_for_every_section() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = startup_state_file(dir.path(), FULL_SHELL_STATE);
+
+        let reads_before = shell_state_reads_on_this_thread();
+        let state = StartupShellState::load(Some(&path));
+        assert_eq!(
+            shell_state_reads_on_this_thread() - reads_before,
+            1,
+            "a cold start reads and parses shell-state.json once, not once per runtime"
+        );
+
+        assert_eq!(
+            state.vault.last_vault.as_deref(),
+            Some("/notatki/Brulion ąćęłńóśźż")
+        );
+        assert_eq!(state.vault.close_to_tray, Some(false));
+        assert!(state.desktop.remote_control);
+        assert!(state.desktop.detailed_log);
+        assert_eq!(state.automation.uri_policy, "key");
+        assert!(state.automation.mcp_server.enabled);
+        assert_eq!(state.automation.mcp_server.port, 8765);
+        assert_eq!(state.code_mode.code_projects.len(), 1);
+        assert_eq!(state.code_mode.code_projects[0].name, "Żółw");
+        assert_eq!(
+            state.integrations.github.as_ref().map(|g| g.repo.as_str()),
+            Some("notatki")
+        );
+    }
+
+    #[test]
+    fn startup_state_matches_the_separate_loaders() {
+        let corrupt_section = r#"{"lastVault": "/a", "desktop": {"remoteControl": "yes"},
+            "codeProjects": 7, "mcpServer": {"port": "x"}}"#;
+        for body in [
+            FULL_SHELL_STATE,
+            "{}",
+            "[1, 2]",
+            "{ not json",
+            corrupt_section,
+            "",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = startup_state_file(dir.path(), body);
+            let state = StartupShellState::load(Some(&path));
+            assert_eq!(state.desktop, load_desktop_config(&path), "{body}");
+            assert_eq!(state.vault, load_vault_state(&path), "{body}");
+            assert_eq!(state.integrations, load_integrations_state(&path), "{body}");
+            assert_eq!(state.automation, load_automation_state(&path), "{body}");
+            assert_eq!(state.code_mode, load_code_mode_state(&path), "{body}");
+        }
+    }
+
+    #[test]
+    fn startup_state_without_a_file_or_path_is_every_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = vault_state_path(dir.path());
+        let reads_before = shell_state_reads_on_this_thread();
+        for state in [
+            StartupShellState::load(Some(&missing)),
+            StartupShellState::load(None),
+        ] {
+            assert_eq!(state.desktop, PersistedDesktopConfig::default());
+            assert_eq!(state.vault, PersistedVaultState::default());
+            assert_eq!(state.integrations, PersistedIntegrationsState::default());
+            assert_eq!(state.automation, PersistedAutomationState::default());
+            assert_eq!(state.code_mode, PersistedCodeModeState::default());
+        }
+        assert_eq!(shell_state_reads_on_this_thread() - reads_before, 1);
+    }
 
     #[test]
     fn resolves_normal_paths() {
