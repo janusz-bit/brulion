@@ -306,7 +306,7 @@ Never compute a hash yourself.
 | `calendar` | `[--from D] [--to D]` | daily notes, task dates, reminders (a week by default, at most 400 days) | |
 | `date parse <phrase>` | | how Brulion reads a date phrase: `{date, time, spec, human, past, matched, rest}` | |
 | `calc <expression>` | `[--stdin]` | Brulion's calculator (units, percent, Polish decimal comma) | |
-| `calc page <ref>` | | the results of a page's calc blocks and inline `= …` | |
+| `calc page <ref>` | | the results of a page's calc blocks and inline `= …` (a code span inside fenced code is code, not a calculation) | |
 | `block link <ref>` | | `{id, ref ((id)), wikiLink [[Page#^id]], embed, headingLink}` — the app's "Copy link" (the same page name: the shortest unique target, a daily note's file name), adding the id | yes |
 | `history list <ref>` | | versions of a page on this device (also a deleted one) | |
 | `history show <id>` | | a version's text | |

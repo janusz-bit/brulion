@@ -2318,6 +2318,30 @@ fn calc_page_blocks_and_inline_calculations() {
     assert_eq!(r.code, 3, "{}", r.describe());
 }
 
+/// `calc page`: a code span inside fenced code is no inline calculation of the page.
+#[test]
+fn calc_page_leaves_fenced_code_alone() {
+    let mut sandbox = Sandbox::new("calcfence");
+    let dir = sandbox.vault(&[(
+        "Budżet.md",
+        "cena:: 12,50 zł\n\nRazem: `= cena * 2`\n\n```markdown\nPrzykład: `= nieznana * 2`\n```\n\n~~~\n`= 1 + 1`\n~~~\n\n- ```\n  `= 2 + 2`\n  ````\n\nPo: `= cena * 4`\n",
+    )]);
+    let r = sandbox.run(&dir, &["--lang", "pl", "calc", "page", "Budżet"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    let inline = r.array("inline");
+    let lines: Vec<i64> = inline.iter().map(|i| i.get("line").to_integer()).collect();
+    assert_eq!(lines, [2, 16], "{}", r.describe());
+    assert_eq!(inline[0].get("value").to_qstring(), "25 zł");
+    assert_eq!(inline[1].get("value").to_qstring(), "50 zł");
+    // An unclosed fence is code to the end of the page.
+    let open = sandbox.vault(&[("Otwarty.md", "`= 1 + 1`\n```\n`= 2 + 2`\n")]);
+    let r = sandbox.run(&open, &["calc", "page", "Otwarty"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    let inline = r.array("inline");
+    assert_eq!(inline.len(), 1, "{}", r.describe());
+    assert_eq!(inline[0].get("value").to_qstring(), "2");
+}
+
 #[test]
 fn block_links_and_the_history() {
     let mut sandbox = Sandbox::new("history");
