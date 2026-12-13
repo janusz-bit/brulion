@@ -14,16 +14,23 @@ use brulion_calc::{
     CalcLocale, PageCalc, SortOrder, TableAlign, TableSortOptions, evaluate_table, find_tables,
     parse_table, replace_table, sort_table_text,
 };
-use brulion_dates::{Date, clock_time, format_human, iso_date, parse_iso_date};
+use brulion_dates::{
+    Date, DateSpec, clock_time, format_human, iso_date, occurrences_between, parse_iso_date,
+    parse_recurrence,
+};
 use brulion_index::VaultIndex;
 use brulion_markdown::{
-    BlockKind, Priority, TaskStatus, find_note_tags, is_encrypted_note_path, parse_frontmatter,
-    retarget_tags, tasks::tasks_ignored,
+    BlockKind, ParsedNote, Priority, Reminder, Task, TaskStatus, find_note_tags,
+    is_encrypted_note_path, parse::block_at_line, parse_frontmatter, retarget_tags,
+    tasks::tasks_ignored,
 };
+use brulion_qtjson::{Object as QtJsonObject, Value as QtJsonValue};
+use brulion_reminders::scheduler::HISTORY_DAYS;
 use brulion_util::paths;
 use brulion_util::unicode::{nfc, to_lower};
 use brulion_vault::{ChangeSource, Vault};
-use jiff::civil::DateTime;
+use jiff::ToSpan;
+use jiff::civil::{DateTime, Time};
 
 use crate::protocol::{
     JournalDayContextResult, JournalDayPlanItem, JournalDayTaskItem, JournalMissedReminderItem,
@@ -33,6 +40,175 @@ use crate::protocol::{
 };
 
 const SAVED_SEARCHES_PATH: &str = ".brulion/saved_searches.json";
+const JOURNAL_DISMISSED_MISSED_KEY: &str = "reminders/journalDismissedMissed";
+
+fn format_dt_stamp(dt: DateTime) -> String {
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}",
+        dt.year(),
+        dt.month(),
+        dt.day(),
+        dt.hour(),
+        dt.minute()
+    )
+}
+
+fn missed_cutoff_dt(now_local: DateTime) -> DateTime {
+    now_local
+        .checked_sub(HISTORY_DAYS.days())
+        .unwrap_or(now_local)
+}
+
+fn load_dismissed_missed_ids(vault: &mut Vault, cutoff_stamp: &str) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let QtJsonValue::Object(obj) = vault.store().get(JOURNAL_DISMISSED_MISSED_KEY) else {
+        return out;
+    };
+    for (k, v) in obj.iter() {
+        let ts = v.to_qstring();
+        if !ts.is_empty() && ts.as_str() >= cutoff_stamp {
+            out.insert(k.as_str().to_owned());
+        }
+    }
+    out
+}
+
+/// Resolves the text and owning task of a reminder, matching `brulion-reminders::support::source_of`:
+/// a bare child reminder bullet (`- ⏰ …`) inherits its enclosing list item's text and task status.
+fn resolve_reminder_owner<'a>(note: &'a ParsedNote, rem: &Reminder) -> (String, Option<&'a Task>) {
+    let block_idx = block_at_line(note, rem.line);
+    let mut text = rem.text.clone();
+    let mut task = block_idx.and_then(|i| note.blocks[i].task.as_deref());
+
+    if let Some(mut b) = block_idx {
+        while task.is_none() && text.trim().is_empty() && b < note.blocks.len() {
+            let block = &note.blocks[b];
+            let Some(parent_idx) = block.parent else {
+                break;
+            };
+            if block.kind != BlockKind::ListItem || parent_idx >= b {
+                break;
+            }
+            let parent = &note.blocks[parent_idx];
+            if parent.kind != BlockKind::ListItem {
+                break;
+            }
+            task = parent.task.as_deref();
+            text = task
+                .map(|t| t.text.clone())
+                .unwrap_or_else(|| parent.text.to_string());
+            b = parent_idx;
+        }
+    }
+    if text.trim().is_empty()
+        && let Some(t) = task
+    {
+        text = t.text.clone();
+    }
+    (text, task)
+}
+
+fn latest_missed_occurrence(
+    rem: &Reminder,
+    default_time: Time,
+    cutoff_dt: DateTime,
+    now_local: DateTime,
+) -> Option<(DateTime, DateSpec)> {
+    let eff_time = rem.at.time.unwrap_or(default_time);
+    let make_dt = |d: Date| -> Option<DateTime> {
+        DateTime::new(
+            d.year(),
+            d.month(),
+            d.day(),
+            eff_time.hour(),
+            eff_time.minute(),
+            0,
+            0,
+        )
+        .ok()
+    };
+
+    if rem.recurrence.trim().is_empty() {
+        let dt = make_dt(rem.at.date)?;
+        if dt < now_local && dt >= cutoff_dt {
+            return Some((dt, rem.at));
+        }
+        return None;
+    }
+
+    let rule = parse_recurrence(&rem.recurrence)?;
+    let occs = occurrences_between(&rule, &rem.at, cutoff_dt.date(), now_local.date(), 64);
+    let mut best: Option<(DateTime, DateSpec)> = None;
+    for spec in occs {
+        if let Some(dt) = make_dt(spec.date)
+            && dt < now_local
+            && dt >= cutoff_dt
+            && best.is_none_or(|(prev_dt, _)| dt > prev_dt)
+        {
+            best = Some((dt, spec));
+        }
+    }
+    best
+}
+
+/// Persistently dismisses one, several, or all currently missed reminders in the vault's local
+/// device store so the Journal missed-reminders banner stays dismissed across navigation and
+/// restarts while still allowing new snoozed or edited occurrences to surface.
+pub fn dismiss_journal_missed_reminders(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    now_local: DateTime,
+    language: UiLanguage,
+    id: Option<&str>,
+    ids: Option<&[String]>,
+) -> usize {
+    let cutoff_dt = missed_cutoff_dt(now_local);
+    let cutoff_stamp = format_dt_stamp(cutoff_dt);
+    let now_stamp = format_dt_stamp(now_local);
+
+    let mut targets: Vec<String> = Vec::new();
+    if let Some(single) = id.map(str::trim).filter(|s| !s.is_empty()) {
+        targets.push(single.to_owned());
+    }
+    if let Some(list) = ids {
+        for raw in list {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() && !targets.iter().any(|x| x == trimmed) {
+                targets.push(trimmed.to_owned());
+            }
+        }
+    }
+    if targets.is_empty() {
+        let ctx =
+            build_journal_day_context_with_options(vault, index, None, now_local, language, true);
+        targets = ctx.missed_reminders.into_iter().map(|m| m.id).collect();
+    }
+    if targets.is_empty() {
+        return 0;
+    }
+
+    let mut next_obj = QtJsonObject::new();
+    if let QtJsonValue::Object(existing) = vault.store().get(JOURNAL_DISMISSED_MISSED_KEY) {
+        for (k, v) in existing.iter() {
+            let ts = v.to_qstring();
+            if !ts.is_empty() && ts.as_str() >= cutoff_stamp.as_str() {
+                next_obj.insert(k.clone(), ts.as_str());
+            }
+        }
+    }
+    let mut newly_dismissed = 0usize;
+    for target in targets {
+        if next_obj.get(&target).is_none() {
+            newly_dismissed += 1;
+        }
+        next_obj.insert(target, now_stamp.as_str());
+    }
+    vault
+        .store()
+        .set(JOURNAL_DISMISSED_MISSED_KEY, QtJsonValue::Object(next_obj));
+    let _ = vault.store().flush();
+    newly_dismissed
+}
 
 /// Applies a structured [`TableOp`] to the `table_index`-th GFM table in `content` and returns the
 /// rewritten Markdown document using the default Polish locale.
@@ -211,6 +387,7 @@ pub fn export_markdown_table_csv(
 
 /// Builds the full Journal day context: On This Day / Year Ago notes, timed Day Plan items,
 /// tasks due/scheduled on `date`, and past-due Missed Reminders.
+#[cfg(test)]
 pub fn build_journal_day_context(
     vault: &mut Vault,
     index: &VaultIndex,
@@ -218,17 +395,38 @@ pub fn build_journal_day_context(
     now_local: DateTime,
     language: UiLanguage,
 ) -> JournalDayContextResult {
+    build_journal_day_context_with_options(vault, index, requested_date, now_local, language, true)
+}
+
+/// Builds the Journal day context with explicit control over whether missed reminders are collected
+/// (disabled when the user turned off reminders or missed-reminder notifications in settings).
+pub fn build_journal_day_context_with_options(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    requested_date: Option<&str>,
+    now_local: DateTime,
+    language: UiLanguage,
+    include_missed: bool,
+) -> JournalDayContextResult {
     let today = now_local.date();
     let target_date: Date = requested_date
         .and_then(|s| parse_iso_date(s.trim()))
         .unwrap_or(today);
     let target_iso = iso_date(target_date);
     let locale = language.to_dates_locale();
+    let default_time = vault.config().default_reminder_time;
+    let cutoff_dt = missed_cutoff_dt(now_local);
+    let cutoff_stamp = format_dt_stamp(cutoff_dt);
+    let dismissed_ids = if include_missed {
+        load_dismissed_missed_ids(vault, &cutoff_stamp)
+    } else {
+        HashSet::new()
+    };
 
     let mut year_ago = Vec::new();
     let mut day_plan = Vec::new();
     let mut day_tasks = Vec::new();
-    let mut missed_reminders = Vec::new();
+    let mut missed_entries: Vec<(DateTime, JournalMissedReminderItem)> = Vec::new();
 
     for path in index.paths().iter() {
         let path_str = path.as_ref();
@@ -304,7 +502,7 @@ pub fn build_journal_day_context(
                     };
                     let due = task.due.map(|d| format_human(&d, locale, Some(today)));
                     day_tasks.push(JournalDayTaskItem {
-                        id: format!("{path_str}:L{}:{t_idx}", task.line),
+                        id: format!("{path_str}#L{}", task.line),
                         text: task.text.clone(),
                         done,
                         overdue: !done && task.due.is_some_and(|d| d.date < today),
@@ -339,27 +537,31 @@ pub fn build_journal_day_context(
 
         // 3. Reminders -> Day Plan & Missed Reminders
         for (r_idx, rem) in note.reminders.iter().enumerate() {
-            let block_done = note
-                .blocks
-                .iter()
-                .find(|b| b.line == rem.line)
-                .and_then(|b| b.task.as_ref())
+            let (owner_text, owner_task) = resolve_reminder_owner(note, rem);
+            let block_done = owner_task
                 .is_some_and(|t| matches!(t.status, TaskStatus::Done | TaskStatus::Cancelled));
+            let display_text = if owner_text.trim().is_empty() {
+                page_title.clone()
+            } else {
+                owner_text
+            };
+            let eff_time = rem.at.time.unwrap_or(default_time);
 
-            if rem.at.date == target_date {
-                let time_str = rem
-                    .at
-                    .time
-                    .map(clock_time)
-                    .unwrap_or_else(|| "09:00".to_owned());
+            let occurs_on_target = if rem.at.date == target_date {
+                true
+            } else if !rem.recurrence.trim().is_empty()
+                && let Some(rule) = parse_recurrence(&rem.recurrence)
+            {
+                !occurrences_between(&rule, &rem.at, target_date, target_date, 1).is_empty()
+            } else {
+                false
+            };
+
+            if occurs_on_target {
                 day_plan.push(JournalDayPlanItem {
                     id: format!("plan-rem:{path_str}:L{}:{r_idx}", rem.line),
-                    time: time_str,
-                    title: if rem.text.is_empty() {
-                        page_title.clone()
-                    } else {
-                        rem.text.clone()
-                    },
+                    time: clock_time(eff_time),
+                    title: display_text.clone(),
                     kind: "reminder".to_owned(),
                     page_id: path_str.to_owned(),
                     page_title: page_title.clone(),
@@ -368,30 +570,31 @@ pub fn build_journal_day_context(
                 });
             }
 
-            if !block_done {
-                let rem_dt = DateTime::new(
-                    rem.at.date.year(),
-                    rem.at.date.month(),
-                    rem.at.date.day(),
-                    rem.at.time.map_or(9, |t| t.hour()),
-                    rem.at.time.map_or(0, |t| t.minute()),
-                    0,
-                    0,
-                )
-                .unwrap_or(now_local);
-                if rem_dt < now_local {
-                    missed_reminders.push(JournalMissedReminderItem {
-                        id: format!("missed:{path_str}:L{}:{r_idx}", rem.line),
-                        text: if rem.text.is_empty() {
-                            page_title.clone()
-                        } else {
-                            rem.text.clone()
+            if include_missed
+                && !block_done
+                && let Some((occ_dt, occ_spec)) =
+                    latest_missed_occurrence(rem, default_time, cutoff_dt, now_local)
+            {
+                let id = format!(
+                    "missed:{path_str}:L{}:{}",
+                    rem.line,
+                    format_dt_stamp(occ_dt)
+                );
+                if !dismissed_ids.contains(&id) {
+                    let task_id = owner_task.map(|t| format!("{path_str}#L{}", t.line));
+                    missed_entries.push((
+                        occ_dt,
+                        JournalMissedReminderItem {
+                            id,
+                            text: display_text,
+                            when: format_human(&occ_spec, locale, Some(today)),
+                            alarm: rem.alarm,
+                            page_id: path_str.to_owned(),
+                            page_title: page_title.clone(),
+                            line: Some(rem.line),
+                            task_id,
                         },
-                        when: format_human(&rem.at, locale, Some(today)),
-                        alarm: rem.alarm,
-                        page_id: path_str.to_owned(),
-                        page_title: page_title.clone(),
-                    });
+                    ));
                 }
             }
         }
@@ -405,7 +608,14 @@ pub fn build_journal_day_context(
             .then_with(|| b.overdue.cmp(&a.overdue))
             .then_with(|| a.text.cmp(&b.text))
     });
-    missed_reminders.sort_by(|a, b| b.alarm.cmp(&a.alarm).then_with(|| a.when.cmp(&b.when)));
+    missed_entries.sort_by(|(dt_a, a), (dt_b, b)| {
+        b.alarm
+            .cmp(&a.alarm)
+            .then_with(|| dt_a.cmp(dt_b))
+            .then_with(|| a.text.cmp(&b.text))
+    });
+    let missed_reminders: Vec<JournalMissedReminderItem> =
+        missed_entries.into_iter().map(|(_, item)| item).collect();
 
     JournalDayContextResult {
         date: target_iso,

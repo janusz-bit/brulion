@@ -3444,6 +3444,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
   const encryptedNotes = new Map<string, MockEncryptedNote>();
   const unlockedNotes = new Set<string>();
+  const dismissedMissedIds = new Set<string>();
   const sessionKeyring = new Map<string, string>();
   const inlineSecrets = new Map<string, MockInlineSecret>();
   const revealedFragments = new Map<string, string>();
@@ -9680,8 +9681,10 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             alarm: true,
             pageId: 'page-nocny2',
             pageTitle: 'Nocny 2 — założenia',
+            line: 2,
+            taskId: 'task-1',
           },
-        ];
+        ].filter((m) => !dismissedMissedIds.has(m.id));
         return reply<'journal.dayContext'>({ date, yearAgo, dayPlan, dayTasks, missedReminders });
       }
 
@@ -10694,6 +10697,27 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'reminders.snooze': {
         return reply<'reminders.snooze'>({ snoozed: true });
+      }
+
+      case 'reminders.dismissMissed': {
+        const p = (params ?? {}) as RpcParams<'reminders.dismissMissed'>;
+        const targets = [
+          ...(p.id?.trim() ? [p.id.trim()] : []),
+          ...(p.ids ?? []).map((s) => s.trim()).filter(Boolean),
+        ];
+        if (targets.length === 0) {
+          const added = dismissedMissedIds.has('missed-1') ? 0 : 1;
+          dismissedMissedIds.add('missed-1');
+          return reply<'reminders.dismissMissed'>({ dismissed: added });
+        }
+        let added = 0;
+        for (const id of targets) {
+          if (!dismissedMissedIds.has(id)) {
+            dismissedMissedIds.add(id);
+            added += 1;
+          }
+        }
+        return reply<'reminders.dismissMissed'>({ dismissed: added });
       }
 
       default: {

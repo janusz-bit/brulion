@@ -608,6 +608,7 @@ export interface CalendarItem {
   kind: CalendarItemKind;
   line?: number;
   pageId?: string;
+  taskId?: string;
   time?: string;
   title: string;
 }
@@ -2425,8 +2426,10 @@ export interface JournalListResult {
 export interface JournalMissedReminderItem {
   alarm: boolean;
   id: string;
+  line?: number;
   pageId: string;
   pageTitle: string;
+  taskId?: string;
   text: string;
   when: string;
 }
@@ -3041,6 +3044,15 @@ export interface ReminderSoundConfigInput {
 /** How a reminder or alarm notification sounds (`brulion_app_notify::SoundMode`). */
 export type ReminderSoundMode = 'default' | 'custom' | 'vibrate' | 'silent';
 
+export interface RemindersDismissMissedParams {
+  id?: string;
+  ids?: string[];
+}
+
+export interface RemindersDismissMissedResult {
+  dismissed: number;
+}
+
 export interface RemindersSnoozeParams {
   line: number;
   minutes: number;
@@ -3589,7 +3601,10 @@ export interface TaskItem {
   pageTitle: string;
   priority?: TaskPriority;
   recurrenceLabel?: string;
+  reminderAlarm?: boolean;
+  reminderDate?: string;
   reminderLabel?: string;
+  reminderTime?: string;
   scheduledDate?: string;
   section: TaskSectionKey;
   status: TaskStatusKind;
@@ -4341,6 +4356,7 @@ export interface RpcMethods {
   'properties.manage': { params: PropertiesManageParams; result: PropertiesManageResult };
   'qr.encode': { params: QrEncodeParams; result: PageQrResult };
   'qr.receive': { params: QrReceiveParams; result: QrReceiveResult };
+  'reminders.dismissMissed': { params: RemindersDismissMissedParams; result: RemindersDismissMissedResult };
   'reminders.snooze': { params: RemindersSnoozeParams; result: RemindersSnoozeResult };
   'replace.apply': { params: ReplaceApplyParams; result: ReplaceApplyResult };
   'replace.preview': { params: ReplacePreviewParams; result: ReplacePreviewResult };
@@ -4563,6 +4579,7 @@ export const RPC_METHOD_NAMES = [
   'properties.manage',
   'qr.encode',
   'qr.receive',
+  'reminders.dismissMissed',
   'reminders.snooze',
   'replace.apply',
   'replace.preview',

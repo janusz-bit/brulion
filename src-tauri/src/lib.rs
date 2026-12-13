@@ -45,6 +45,7 @@ pub mod secret_clipboard;
 pub mod services;
 pub mod shell;
 pub mod speech;
+pub mod startup;
 pub mod sync;
 pub mod tray;
 pub mod watch;
@@ -125,6 +126,19 @@ pub fn run() {
         builder = builder.plugin(tauri_plugin_fs::init());
     }
 
+    let cli_args: Vec<String> = std::env::args().collect();
+    let profile_env = brulion_ipc::ProcessEnvironment::from_process();
+    let profile_choice = brulion_ipc::apply_profile(&cli_args, &profile_env);
+    let ipc_data_dir = brulion_ipc::profile::app_data_dir(
+        brulion_ipc::Platform::current(),
+        |name| std::env::var(name).ok(),
+        &profile_choice.profile,
+    );
+    let ipc_runtime = ipc_server::IpcRuntime::new(
+        &ipc_data_dir,
+        ipc_server::has_remote_control_flag(&cli_args),
+    );
+
     builder
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_notification::init())
@@ -134,6 +148,8 @@ pub fn run() {
         .plugin(tauri_plugin_os::init())
         // Local Android plugin (src-tauri/plugins/brulion-android); neutral on desktop.
         .plugin(tauri_plugin_brulion_android::init())
+        .manage(startup::StartupGate::new())
+        .manage(ipc_runtime.clone())
         .manage(watch::Watchers::default())
         .manage(tray::CloseToTray::default())
         .manage(diagnostics::DiagnosticsRuntime)
@@ -141,6 +157,10 @@ pub fn run() {
         .manage(webview_recovery::WebviewRecovery::default())
         .manage(extensions_vm::ExtensionsVmRuntime::new())
         .manage(cloud_import::CloudImportRuntime::new())
+        .manage(code_pty::PtyTerminalRuntime::new())
+        .manage(local_ai::LocalLlamaRuntime::default())
+        .manage(ai::AiStreamRuntime::default())
+        .manage(speech::SpeechDictationRuntime::default())
         .invoke_handler(tauri::generate_handler![
             commands::rpc,
             commands::backup_reveal_file,
@@ -367,7 +387,8 @@ pub fn run() {
             scan_pdf::pdf_search_text,
             scan_pdf::pdf_add_visual_annotation,
         ])
-        .setup(|app| {
+        .setup(move |app| {
+            let startup_guard = app.state::<startup::StartupGate>().begin_setup();
             #[cfg(target_os = "android")]
             if let Ok(data_dir) = app.path().app_data_dir() {
                 keychain::set_android_data_dir(data_dir);
@@ -390,19 +411,6 @@ pub fn run() {
                 .map(|dir| dir.join("logs"));
             diagnostics::init_global(log_dir, state_path.clone(), desktop_cfg.detailed_log);
 
-            let cli_args: Vec<String> = std::env::args().collect();
-            let profile_env = brulion_ipc::ProcessEnvironment::from_process();
-            let profile_choice = brulion_ipc::apply_profile(&cli_args, &profile_env);
-            let ipc_data_dir = brulion_ipc::profile::app_data_dir(
-                brulion_ipc::Platform::current(),
-                |name| std::env::var(name).ok(),
-                &profile_choice.profile,
-            );
-            let ipc_runtime = ipc_server::IpcRuntime::new(
-                &ipc_data_dir,
-                ipc_server::has_remote_control_flag(&cli_args),
-            );
-            app.manage(ipc_runtime.clone());
             let integrations_state =
                 integrations::IntegrationsState::with_state_path(state_path.clone());
             let automation_runtime =
@@ -474,11 +482,8 @@ pub fn run() {
             }
             app.manage(services_runtime);
             app.manage(code_mode_runtime);
-            app.manage(code_pty::PtyTerminalRuntime::new());
             app.manage(acp_runtime);
-            app.manage(local_ai::LocalLlamaRuntime::default());
-            app.manage(ai::AiStreamRuntime::default());
-            app.manage(speech::SpeechDictationRuntime::default());
+            startup_guard.mark_ready();
 
             if let Some(root) = initial_vault {
                 let handle = app.handle().clone();

@@ -13,10 +13,15 @@ use brulion_dates::{
 };
 use brulion_markdown::{
     BlockDocument, BlockKind, Delta, LinkKind, ParsedNote, Priority, TaskStatus, TokenKind,
-    extract_inline, set_note_mode_key,
+    extract_inline,
+    lines::mask_inline_code,
+    set_note_mode_key,
     taskdeps::{add_task_dependency, generate_task_id, remove_task_dependency, set_task_id},
     tasks::match_task_marker,
-    tokenedit::{set_block_priority, set_block_recurrence, set_first_line_token},
+    tokenedit::{
+        replace_token_range, set_block_priority, set_block_recurrence, set_first_line_token,
+    },
+    tokens::find_tokens,
 };
 
 use crate::protocol::{
@@ -561,32 +566,46 @@ impl PageEditorSession {
                     "due" => {
                         let tok = if clean_date.is_empty() {
                             String::new()
-                        } else {
+                        } else if clean_time.is_empty() {
                             format!("📅 {clean_date}")
+                        } else {
+                            format!("📅 {clean_date} {clean_time}")
                         };
                         body = set_first_line_token(&body, TokenKind::Due, &tok, false);
                     }
                     "scheduled" => {
                         let tok = if clean_date.is_empty() {
                             String::new()
-                        } else {
+                        } else if clean_time.is_empty() {
                             format!("⏳ {clean_date}")
+                        } else {
+                            format!("⏳ {clean_date} {clean_time}")
                         };
                         body = set_first_line_token(&body, TokenKind::Scheduled, &tok, false);
                     }
                     "start" => {
                         let tok = if clean_date.is_empty() {
                             String::new()
-                        } else {
+                        } else if clean_time.is_empty() {
                             format!("🛫 {clean_date}")
+                        } else {
+                            format!("🛫 {clean_date} {clean_time}")
                         };
                         body = set_first_line_token(&body, TokenKind::Start, &tok, false);
                     }
                     "reminder" => {
+                        let first_line = body.split('\n').next().unwrap_or(&body);
+                        let masked = mask_inline_code(first_line);
+                        let existing_rem = find_tokens(&masked).into_iter().find(|t| {
+                            matches!(t.kind, TokenKind::Reminder | TokenKind::ReminderCompat)
+                        });
+                        let had_alarm = existing_rem
+                            .as_ref()
+                            .is_some_and(|t| t.kind == TokenKind::Reminder && t.alarm);
                         let tok = if clean_date.is_empty() && clean_time.is_empty() {
                             String::new()
                         } else {
-                            let prefix = if alarm.unwrap_or(false) {
+                            let prefix = if alarm.unwrap_or(had_alarm) {
                                 "⏰!"
                             } else {
                                 "⏰"
@@ -602,7 +621,11 @@ impl PageEditorSession {
                                 format!("{prefix} {d} {clean_time}")
                             }
                         };
-                        body = set_first_line_token(&body, TokenKind::Reminder, &tok, false);
+                        if let Some(rem_tok) = existing_rem {
+                            body = replace_token_range(&body, rem_tok.from, rem_tok.to, &tok);
+                        } else {
+                            body = set_first_line_token(&body, TokenKind::Reminder, &tok, false);
+                        }
                     }
                     "recurrence" => {
                         let rule = recurrence.as_deref().unwrap_or("").trim();

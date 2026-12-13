@@ -372,8 +372,14 @@ export function deduplicateCalendarItems(items: CalendarItem[]): MergedCalendarI
 
   for (const item of items) {
     const normTitle = normalizeCalendarTitle(item.title);
-    const taskKind = isTaskLike(item.kind);
-    const reminderKind = isReminderLike(item.kind);
+    const taskKind = isTaskLike(item.kind) || item.done !== undefined || Boolean(item.taskId);
+    const reminderKind = isReminderLike(item.kind) || Boolean(item.hasReminder);
+    const alarmKind = item.kind === 'alarm' || Boolean(item.isAlarm);
+    const resolvedTaskId =
+      item.taskId ??
+      (taskKind && item.pageId && typeof item.line === 'number' && item.line > 0
+        ? `${item.pageId}#L${Math.floor(item.line) - 1}`
+        : undefined);
 
     const existing = result.find((candidate) => {
       if (candidate.date !== item.date) return false;
@@ -390,7 +396,10 @@ export function deduplicateCalendarItems(items: CalendarItem[]): MergedCalendarI
       existing.hasTask = existing.hasTask || taskKind;
       existing.hasReminder = existing.hasReminder || reminderKind;
       existing.isOverdue = existing.isOverdue || item.kind === 'overdue';
-      existing.isAlarm = existing.isAlarm || item.kind === 'alarm';
+      existing.isAlarm = existing.isAlarm || alarmKind;
+      if (!existing.taskId && resolvedTaskId) {
+        existing.taskId = resolvedTaskId;
+      }
       if (item.done !== undefined && existing.done === undefined) {
         existing.done = item.done;
       }
@@ -412,10 +421,11 @@ export function deduplicateCalendarItems(items: CalendarItem[]): MergedCalendarI
     } else {
       result.push({
         ...item,
+        ...(resolvedTaskId ? { taskId: resolvedTaskId } : {}),
         hasTask: taskKind,
         hasReminder: reminderKind,
         isOverdue: item.kind === 'overdue',
-        isAlarm: item.kind === 'alarm',
+        isAlarm: alarmKind,
         reminderTime: reminderKind ? item.time : undefined,
         mergedIds: [item.id],
       });

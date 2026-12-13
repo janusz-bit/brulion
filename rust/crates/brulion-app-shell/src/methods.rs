@@ -291,4 +291,5 @@ rpc_methods! {
     "widgets.snapshot" => WidgetsSnapshot(WidgetsSnapshotParams) -> WidgetsSnapshotResult;
     "widgets.applyInbox" => WidgetsApplyInbox(WidgetsApplyInboxParams) -> WidgetsApplyInboxResult;
     "reminders.snooze" => RemindersSnooze(RemindersSnoozeParams) -> RemindersSnoozeResult;
+    "reminders.dismissMissed" => RemindersDismissMissed(RemindersDismissMissedParams) -> RemindersDismissMissedResult;
 }

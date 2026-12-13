@@ -627,6 +627,7 @@ export interface AppState {
   setActiveTag: (tag: string | null) => void;
   setPendingPairOffer: (offer: { host?: string; code?: string; raw?: string } | null) => void;
   snoozeReminder: (pageId: string, line: number, minutes: number) => Promise<boolean>;
+  dismissMissedReminders: (params?: { id?: string; ids?: string[] }) => Promise<number>;
   loadPageRichBlocks: (pageId: string) => Promise<void>;
   /** Rich blocks (calc results, tables, embeds…) of any page, without touching the active page. */
   fetchPageRichBlocks: (pageId: string) => Promise<PageRichBlocksResult | null>;
@@ -648,7 +649,7 @@ export interface AppState {
    */
   quickCapture: (text: string) => Promise<QuickCaptureResult | null>;
   loadTasks: (filter?: TaskFilter, query?: string, extra?: Partial<TasksListParams>) => Promise<void>;
-  toggleTask: (taskId: string) => Promise<void>;
+  toggleTask: (taskId: string, done?: boolean) => Promise<void>;
   updateTask: (params: TasksUpdateParams) => Promise<TaskItem | null>;
   getTasksTimeSummary: (params?: TasksTimeSummaryParams) => Promise<TasksTimeSummaryResult | null>;
   loadSavedTaskQueries: () => Promise<void>;
@@ -3262,17 +3263,54 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return false;
     try {
-      const rawClient = client as unknown as {
-        call: (method: string, params: unknown) => Promise<unknown>;
-      };
-      const res = (await rawClient.call('reminders.snooze', {
+      const res = await client.call('reminders.snooze', {
         pageId,
         line,
         minutes,
-      })) as { snoozed?: boolean } | null | undefined;
-      return Boolean(res?.snoozed ?? true);
+      });
+      const snoozed = Boolean(res?.snoozed);
+      if (snoozed) {
+        await get().refreshCoreData();
+      }
+      return snoozed;
     } catch {
       return false;
+    }
+  },
+
+  dismissMissedReminders: async (params = {}) => {
+    const { client, journalDays } = get();
+    if (!client) return 0;
+    try {
+      const res = await client.call('reminders.dismissMissed', params);
+      const todayIso = journalDays.find((d) => d.isToday)?.date;
+      const ctx = await client
+        .call('journal.dayContext', todayIso ? { date: todayIso } : {})
+        .catch(() => null);
+      if (ctx) {
+        set({ journalDayContext: ctx });
+      } else {
+        const dismissedSet = new Set<string>([
+          ...(params.id ? [params.id] : []),
+          ...(params.ids ?? []),
+        ]);
+        set((state) => ({
+          journalDayContext: state.journalDayContext
+            ? {
+                ...state.journalDayContext,
+                missedReminders:
+                  dismissedSet.size === 0
+                    ? []
+                    : state.journalDayContext.missedReminders.filter(
+                        (m) => !dismissedSet.has(m.id),
+                      ),
+              }
+            : null,
+        }));
+      }
+      return res.dismissed;
+    } catch {
+      return 0;
     }
   },
 
@@ -3588,15 +3626,21 @@ export const useAppStore = create<AppState>((set, get) => ({
     // WITHOUT re-fetching `page.read` or `journal.list` so rapid typing/Enter never rolls back
     // authoritative blocks returned by `editor.command` or races `ownCommandsRef`.
     const mySeq = ++derivedRefreshSeq;
-    const { taskFilter, taskListParams, activeDestination, activePageId } = get();
+    const { taskFilter, taskListParams, activeDestination, activePageId, journalDays } = get();
+    const todayIso = journalDays.find((d) => d.isToday)?.date;
     const effectiveTaskParams: TasksListParams = {
       ...taskListParams,
       filter: taskFilter,
     };
-    const [tree, tasksRes, tagsRes, pageExtras] = await Promise.all([
+    const [tree, tasksRes, tagsRes, dayCtxRes, pageExtras] = await Promise.all([
       client.call('tree.list', {}).catch(() => null),
       client.call('tasks.list', effectiveTaskParams).catch(() => null),
       client.call('tags.list', {}).catch(() => null),
+      activeDestination === 'journal'
+        ? client
+            .call('journal.dayContext', todayIso ? { date: todayIso } : {})
+            .catch(() => null)
+        : Promise.resolve(null),
       activeDestination === 'page' && activePageId === pageId
         ? Promise.all([
             client.call('page.backlinks', { pageId }).catch(() => null),
@@ -3620,6 +3664,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           }
         : {}),
       ...(tagsRes ? { tags: tagsRes.tags } : {}),
+      ...(dayCtxRes ? { journalDayContext: dayCtxRes } : {}),
       ...(pageExtras && state.activePageId === pageId
         ? {
             ...(pageExtras[0] ? { activePageBacklinks: pageExtras[0] } : {}),
@@ -3687,10 +3732,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
   },
 
-  toggleTask: async (taskId) => {
+  toggleTask: async (taskId, done) => {
     const { client, taskListParams } = get();
     if (!client) return;
-    await client.call('tasks.toggle', { taskId });
+    await client.call('tasks.toggle', { taskId, ...(done !== undefined ? { done } : {}) });
     const res = await client.call('tasks.list', taskListParams);
     set({
       taskSections: res.sections,

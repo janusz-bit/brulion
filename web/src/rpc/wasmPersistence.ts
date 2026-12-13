@@ -403,6 +403,7 @@ const PERSIST_TRIGGER_RPC_METHODS = new Set<string>([
   'extensions.approveVersion',
   'extensions.setSetting',
   'extensions.resetSettings',
+  'reminders.dismissMissed',
 ]);
 
 function shouldPersistEvent(eventJson: string): boolean {

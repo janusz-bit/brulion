@@ -123,23 +123,24 @@ use crate::protocol::{
     PageToggleFavoriteResult, PageWriteParams, PagesBulkActionKind, PagesBulkActionParams,
     PagesBulkActionResult, PagesListMetaParams, PeriodicListParams, PeriodicOpenParams,
     PeriodicOpenResult, PlatformKind, ProjectsListResult, PropertiesManageParams, QrEncodeParams,
-    QrReceiveParams, QuickCaptureResult, RecentVault, RemindersSnoozeParams, RemindersSnoozeResult,
-    ReplaceApplyParams, ReplacePreviewParams, ResolvedOpenRef, RpcError, SearchDeleteParams,
-    SearchQueryParams, SearchSaveParams, SettingsSetParams, ShellEvent, SnippetsDeleteParams,
-    SnippetsSaveParams, SnippetsToggleParams, SpellCheckParams, SpellSetConfigParams,
-    SpellWordParams, StatsSummaryParams, StatsSummaryResult, SyncStateKind, SyncStatus,
-    TabIdParams, TabItem, TableExportCsvParams, TableMutateParams, TableMutateResult,
-    TabsOpenParams, TabsPinParams, TabsState, TagsBlocksParams, TagsRenameParams, TagsRenameResult,
-    TasksAddParams, TasksDeleteQueryParams, TasksListParams, TasksSaveQueryParams,
-    TasksTimeSummaryParams, TasksToggleParams, TasksUpdateParams, TemplateCreatePageParams,
-    TemplateCreatePageResult, TemplateSaveFromPageParams, TemplateSaveFromPageResult,
-    TemplatesInsertParams, ThemeGetCssVariablesParams, ThemeMode, ThemeResponse, ThemesApplyParams,
-    ThemesApplyResult, ToastTone, TrashDeleteResult, TrashEmptyResult, TrashPathParams,
-    TrashRestoreResult, UiDensity, UiLanguage, UiLayoutPatch, UpcomingReminder, VaultChangeReason,
-    VaultCloseResult, VaultConfigPatch, VaultCreateParams, VaultDeleteParams, VaultDeleteResult,
-    VaultDocsResult, VaultOpenDocsParams, VaultOpenParams, VaultStatus, VimFeedParams,
-    VimResetParams, WidgetsApplyInboxParams, WidgetsSnapshotParams, WorkspacesSaveParams,
-    WritingDiffParams, normalize_background_check_minutes,
+    QrReceiveParams, QuickCaptureResult, RecentVault, RemindersDismissMissedParams,
+    RemindersDismissMissedResult, RemindersSnoozeParams, RemindersSnoozeResult, ReplaceApplyParams,
+    ReplacePreviewParams, ResolvedOpenRef, RpcError, SearchDeleteParams, SearchQueryParams,
+    SearchSaveParams, SettingsSetParams, ShellEvent, SnippetsDeleteParams, SnippetsSaveParams,
+    SnippetsToggleParams, SpellCheckParams, SpellSetConfigParams, SpellWordParams,
+    StatsSummaryParams, StatsSummaryResult, SyncStateKind, SyncStatus, TabIdParams, TabItem,
+    TableExportCsvParams, TableMutateParams, TableMutateResult, TabsOpenParams, TabsPinParams,
+    TabsState, TagsBlocksParams, TagsRenameParams, TagsRenameResult, TasksAddParams,
+    TasksDeleteQueryParams, TasksListParams, TasksSaveQueryParams, TasksTimeSummaryParams,
+    TasksToggleParams, TasksUpdateParams, TemplateCreatePageParams, TemplateCreatePageResult,
+    TemplateSaveFromPageParams, TemplateSaveFromPageResult, TemplatesInsertParams,
+    ThemeGetCssVariablesParams, ThemeMode, ThemeResponse, ThemesApplyParams, ThemesApplyResult,
+    ToastTone, TrashDeleteResult, TrashEmptyResult, TrashPathParams, TrashRestoreResult, UiDensity,
+    UiLanguage, UiLayoutPatch, UpcomingReminder, VaultChangeReason, VaultCloseResult,
+    VaultConfigPatch, VaultCreateParams, VaultDeleteParams, VaultDeleteResult, VaultDocsResult,
+    VaultOpenDocsParams, VaultOpenParams, VaultStatus, VimFeedParams, VimResetParams,
+    WidgetsApplyInboxParams, WidgetsSnapshotParams, WorkspacesSaveParams, WritingDiffParams,
+    normalize_background_check_minutes,
 };
 use crate::rich_blocks::{RichBlocksContext, compute_page_rich_blocks};
 use crate::security::{
@@ -3256,15 +3257,17 @@ impl AppShell {
                     parse_optional_params::<rpc_method::JournalDayContext>(method, params)?;
                 let now_local = self.clock.now_local();
                 let language = self.settings.language;
+                let include_missed = self.settings.reminders_enabled && self.settings.notify_missed;
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::JournalDayContext>(
                     method,
-                    crate::editor_views_m6b::build_journal_day_context(
+                    crate::editor_views_m6b::build_journal_day_context_with_options(
                         &mut open.vault,
                         &open.index,
                         p.date.as_deref(),
                         now_local,
                         language,
+                        include_missed,
                     ),
                 )
             }
@@ -3603,6 +3606,25 @@ impl AppShell {
                     parse_params::<rpc_method::RemindersSnooze>(method, params)?;
                 let snoozed = self.snooze_reminder_at(&p.page_id, p.line, p.minutes)?;
                 reply::<rpc_method::RemindersSnooze>(method, RemindersSnoozeResult { snoozed })
+            }
+            "reminders.dismissMissed" => {
+                let p: RemindersDismissMissedParams =
+                    parse_optional_params::<rpc_method::RemindersDismissMissed>(method, params)?;
+                let now_local = self.clock.now_local();
+                let language = self.settings.language;
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                let dismissed = crate::editor_views_m6b::dismiss_journal_missed_reminders(
+                    &mut open.vault,
+                    &open.index,
+                    now_local,
+                    language,
+                    p.id.as_deref(),
+                    p.ids.as_deref(),
+                );
+                reply::<rpc_method::RemindersDismissMissed>(
+                    method,
+                    RemindersDismissMissedResult { dismissed },
+                )
             }
             _ => Err(RpcError::unknown_method(method)),
         }

@@ -12,13 +12,17 @@ use brulion_dates::{
 use brulion_index::tasktime::{TimeGroup, summarize_time, task_spent_seconds};
 use brulion_index::{TaskRef, VaultIndex};
 use brulion_markdown::{
-    Priority, TaskStatus, format_spent_time, set_task_status, start_task_clock, stop_task_clock,
-    toggle_task, tokens,
+    BlockKind, Priority, TaskStatus, TokenKind, format_spent_time,
+    lines::mask_inline_code,
+    parse::block_at_line,
+    set_task_status, start_task_clock, stop_task_clock, toggle_task,
+    tokenedit::replace_token_range,
+    tokens::{self, find_tokens, format_reminder_token},
 };
 use brulion_notebook::{append_block, ensure_journal, journal_file_for};
 use brulion_qtjson::{JsonString, Value as QtJsonValue};
 use brulion_reminders::{CalendarKind, calendar_items, local, upcoming_notifications};
-use brulion_text::{fnv1a64_hex, fold_key};
+use brulion_text::{fnv1a64_hex, fold_key, split_lines};
 use brulion_util::paths;
 use brulion_vault::{ChangeSource, Vault};
 use jiff::civil::DateTime;
@@ -266,63 +270,72 @@ pub fn update_task_item(
         .read_text(&path)
         .ok_or_else(|| RpcError::not_found(format!("Page not found: {path}")))?;
 
-    let had_task = index.tasks_of(&path).iter().any(|t| t.task.line == line);
-    if !had_task {
-        return Err(RpcError::not_found(format!(
-            "Task not found: {}",
-            params.task_id
-        )));
-    }
+    let existing_task = index
+        .tasks_of(&path)
+        .iter()
+        .find(|t| t.task.line == line)
+        .map(|t| t.task.clone())
+        .ok_or_else(|| RpcError::not_found(format!("Task not found: {}", params.task_id)))?;
 
     let mut updated = original.clone();
 
-    // 1. Due / Scheduled / Reminder / Priority inline token rewrites on the task line.
+    // 1. Due / Scheduled / Reminder / Alarm / Priority inline token rewrites on the task line.
     if params.due.is_some()
         || params.scheduled.is_some()
         || params.reminder.is_some()
+        || params.alarm.is_some()
         || params.priority.is_some()
     {
+        let mut anchor_due = existing_task.due.map(|d| d.date);
+        let mut anchor_sched = existing_task.scheduled.map(|d| d.date);
+        let anchor_start = existing_task.start.map(|d| d.date);
+
         updated = rewrite_task_line(&updated, line, |raw_line| {
             let mut next = raw_line.to_string();
 
             if let Some(raw_due) = params.due.as_deref() {
-                next = strip_date_token(&next, tokens::DUE);
+                next = strip_tokens_of_kinds(&next, &[TokenKind::Due]);
                 let trimmed = raw_due.trim();
-                if !trimmed.is_empty()
-                    && let Some(spec) = resolve_due_input(trimmed, &now, locale)
-                {
+                if trimmed.is_empty() {
+                    anchor_due = None;
+                } else if let Some(spec) = resolve_due_input(trimmed, &now, locale) {
+                    anchor_due = Some(spec.date);
                     next = append_inline_token(&next, &format!("{} {}", tokens::DUE, spec));
                 }
             }
 
             if let Some(raw_sched) = params.scheduled.as_deref() {
-                next = strip_date_token(&next, tokens::SCHEDULED);
+                next = strip_tokens_of_kinds(&next, &[TokenKind::Scheduled]);
                 let trimmed = raw_sched.trim();
-                if !trimmed.is_empty()
-                    && let Some(spec) = resolve_due_input(trimmed, &now, locale)
-                {
+                if trimmed.is_empty() {
+                    anchor_sched = None;
+                } else if let Some(spec) = resolve_due_input(trimmed, &now, locale) {
+                    anchor_sched = Some(spec.date);
                     next = append_inline_token(&next, &format!("{} {}", tokens::SCHEDULED, spec));
                 }
             }
 
+            let reminder_anchor = anchor_due.or(anchor_sched).or(anchor_start);
+
             if let Some(raw_rem) = params.reminder.as_deref() {
-                next = strip_date_token(&next, tokens::ALARM);
-                next = strip_date_token(&next, tokens::REMINDER);
+                let had_alarm = existing_reminder_is_alarm(&next);
+                next =
+                    strip_tokens_of_kinds(&next, &[TokenKind::Reminder, TokenKind::ReminderCompat]);
                 let trimmed = raw_rem.trim();
                 if !trimmed.is_empty()
-                    && let Some(spec) = resolve_reminder_input(trimmed, &now, locale)
+                    && let Some(spec) =
+                        resolve_reminder_input(trimmed, &now, reminder_anchor, locale)
                 {
-                    let marker = if params.alarm.unwrap_or(false) {
-                        tokens::ALARM
-                    } else {
-                        tokens::REMINDER
-                    };
-                    next = append_inline_token(&next, &format!("{marker} {spec}"));
+                    let is_alarm = params.alarm.unwrap_or(had_alarm);
+                    next = append_inline_token(&next, &format_reminder_token(&spec, is_alarm));
                 }
+            } else if let Some(want_alarm) = params.alarm {
+                next = toggle_existing_reminder_alarm(&next, want_alarm);
             }
 
             if let Some(raw_prio) = params.priority.as_deref() {
-                next = strip_priority_tokens(&next);
+                next =
+                    strip_tokens_of_kinds(&next, &[TokenKind::Priority, TokenKind::LogseqPriority]);
                 let marker = match raw_prio.trim().to_ascii_lowercase().as_str() {
                     "high" => Some(tokens::PRIORITY_HIGH),
                     "medium" => Some(tokens::PRIORITY_MEDIUM),
@@ -907,72 +920,67 @@ fn build_task_query_text(params: &TasksListParams, pages: &[TaskPageOption]) -> 
 }
 
 fn rewrite_task_line<F: FnOnce(&str) -> String>(content: &str, line: usize, f: F) -> String {
-    let ends_with_newline = content.ends_with('\n');
-    let mut lines: Vec<String> = content.lines().map(ToOwned::to_owned).collect();
-    if line >= lines.len() {
+    let lines = split_lines(content);
+    let Some(target) = lines.get(line) else {
+        return content.to_string();
+    };
+    let replacement = f(target.text);
+    if replacement == target.text {
         return content.to_string();
     }
-    lines[line] = f(&lines[line]);
-    let mut out = lines.join("\n");
-    if ends_with_newline {
-        out.push('\n');
-    }
+    let mut out = String::with_capacity(
+        content
+            .len()
+            .saturating_sub(target.text.len())
+            .saturating_add(replacement.len()),
+    );
+    out.push_str(&content[..target.start]);
+    out.push_str(&replacement);
+    out.push_str(&content[target.start + target.text.len()..]);
     out
 }
 
-fn strip_date_token(line: &str, marker: &str) -> String {
+fn strip_tokens_of_kinds(line: &str, kinds: &[TokenKind]) -> String {
     let mut cur = line.to_string();
-    while let Some(pos) = cur.find(marker) {
-        let mut end = pos + marker.len();
-        let rest = &cur[end..];
-        let mut chars_consumed = 0usize;
-        let trimmed_ws = rest.len() - rest.trim_start().len();
-        let after_ws = &rest[trimmed_ws..];
-        if after_ws.len() >= 10
-            && after_ws.is_char_boundary(10)
-            && parse_iso_date(&after_ws[..10]).is_some()
-        {
-            chars_consumed = trimmed_ws + 10;
-            let after_date = &after_ws[10..];
-            let ws2 = after_date.len() - after_date.trim_start().len();
-            let maybe_time = &after_date[ws2..];
-            if maybe_time.len() >= 5
-                && maybe_time.is_char_boundary(5)
-                && parse_clock_time(&maybe_time[..5]).is_some()
-            {
-                chars_consumed += ws2 + 5;
-            }
-        }
-        end += chars_consumed;
-        let start = if pos > 0 && cur.as_bytes()[pos - 1] == b' ' {
-            pos - 1
-        } else {
-            pos
+    loop {
+        let masked = mask_inline_code(&cur);
+        let found = find_tokens(&masked)
+            .into_iter()
+            .rev()
+            .find(|t| kinds.contains(&t.kind));
+        let Some(tok) = found else {
+            break;
         };
-        cur.replace_range(start..end, "");
+        let next = replace_token_range(&cur, tok.from, tok.to, "");
+        if next == cur {
+            break;
+        }
+        cur = next;
     }
     cur.trim_end().to_string()
 }
 
-fn strip_priority_tokens(line: &str) -> String {
-    let mut cur = line.to_string();
-    for marker in [
-        tokens::PRIORITY_HIGHEST,
-        tokens::PRIORITY_HIGH,
-        tokens::PRIORITY_MEDIUM,
-        tokens::PRIORITY_LOW,
-        tokens::PRIORITY_LOWEST,
-    ] {
-        while let Some(pos) = cur.find(marker) {
-            let start = if pos > 0 && cur.as_bytes()[pos - 1] == b' ' {
-                pos - 1
-            } else {
-                pos
-            };
-            cur.replace_range(start..(pos + marker.len()), "");
-        }
-    }
-    cur.trim_end().to_string()
+fn existing_reminder_is_alarm(line: &str) -> bool {
+    let masked = mask_inline_code(line);
+    find_tokens(&masked)
+        .into_iter()
+        .any(|t| t.kind == TokenKind::Reminder && t.alarm)
+}
+
+fn toggle_existing_reminder_alarm(line: &str, want_alarm: bool) -> String {
+    let masked = mask_inline_code(line);
+    let Some(tok) = find_tokens(&masked)
+        .into_iter()
+        .find(|t| matches!(t.kind, TokenKind::Reminder | TokenKind::ReminderCompat))
+    else {
+        return line.to_string();
+    };
+    let Some(date) = tok.date else {
+        return line.to_string();
+    };
+    let spec = DateSpec::new(date, tok.time);
+    let replacement = format_reminder_token(&spec, want_alarm);
+    replace_token_range(line, tok.from, tok.to, &replacement)
 }
 
 fn append_inline_token(line: &str, token: &str) -> String {
@@ -1103,6 +1111,7 @@ pub fn add_task_item(
     };
 
     let mut line = format!("- [ ] {text}");
+    let mut anchor_date: Option<Date> = None;
     if let Some(raw_due) = params
         .due
         .as_deref()
@@ -1110,6 +1119,7 @@ pub fn add_task_item(
         .filter(|s| !s.is_empty())
         && let Some(spec) = resolve_due_input(raw_due, &now, locale)
     {
+        anchor_date = Some(spec.date);
         line.push(' ');
         line.push_str(tokens::DUE);
         line.push(' ');
@@ -1120,16 +1130,10 @@ pub fn add_task_item(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        && let Some(spec) = resolve_reminder_input(raw_rem, &now, locale)
+        && let Some(spec) = resolve_reminder_input(raw_rem, &now, anchor_date, locale)
     {
         line.push(' ');
-        line.push_str(if params.alarm {
-            tokens::ALARM
-        } else {
-            tokens::REMINDER
-        });
-        line.push(' ');
-        line.push_str(&spec.to_string());
+        line.push_str(&format_reminder_token(&spec, params.alarm));
     }
     if let Some(priority) = params.priority {
         let emoji = match priority {
@@ -1217,6 +1221,16 @@ pub fn build_calendar_range(
         let date_str = iso_date(item.date);
         let time_opt = item.time.map(clock_time);
         let has_source_line = item.kind != CalendarKind::Journal;
+        let task_id = if has_source_line && item.status.is_some() {
+            let resolved_task_line = if is_reminder {
+                resolve_owning_task_line(index, &item.path, item.line).unwrap_or(item.line)
+            } else {
+                item.line
+            };
+            Some(format!("{}#L{resolved_task_line}", item.path))
+        } else {
+            None
+        };
         let origin_key = (item.path.to_string(), item.line, date_str.clone());
         if has_source_line
             && let Some(&existing_idx) = by_origin.get(&origin_key)
@@ -1225,6 +1239,9 @@ pub fn build_calendar_range(
                 && merged[existing_idx].time != time_opt)
         {
             let existing = &mut merged[existing_idx];
+            if existing.task_id.is_none() && task_id.is_some() {
+                existing.task_id = task_id;
+            }
             if is_reminder {
                 existing.has_reminder = Some(true);
                 if is_alarm {
@@ -1265,6 +1282,7 @@ pub fn build_calendar_range(
             done,
             has_reminder: is_reminder.then_some(true),
             is_alarm: is_alarm.then_some(true),
+            task_id,
         });
     }
     let items = merged;
@@ -1334,7 +1352,22 @@ fn project_task_ref(
 
     let note = index.note(&task_ref.path);
     let block = note.and_then(|n| n.blocks.get(task_ref.block));
-    let reminder_label = block.and_then(|b| b.reminders.first()).map(|r| {
+    let primary_reminder = block.and_then(|b| b.reminders.first()).or_else(|| {
+        note.and_then(|n| {
+            n.blocks.iter().find_map(|child| {
+                if child.parent == Some(task_ref.block)
+                    && child.kind == BlockKind::ListItem
+                    && child.task.is_none()
+                    && child.text.trim().is_empty()
+                {
+                    child.reminders.first()
+                } else {
+                    None
+                }
+            })
+        })
+    });
+    let reminder_label = primary_reminder.map(|r| {
         if let Some(t) = r.at.time
             && r.at.date == today
         {
@@ -1343,6 +1376,9 @@ fn project_task_ref(
             format_human(&r.at, locale, Some(today))
         }
     });
+    let reminder_date = primary_reminder.map(|r| iso_date(r.at.date));
+    let reminder_time = primary_reminder.and_then(|r| r.at.time.map(clock_time));
+    let reminder_alarm = primary_reminder.and_then(|r| r.alarm.then_some(true));
 
     let recurrence_label = if task.recurrence.is_empty() {
         None
@@ -1385,6 +1421,9 @@ fn project_task_ref(
         scheduled_date,
         overdue: is_overdue.then_some(true),
         reminder_label,
+        reminder_date,
+        reminder_time,
+        reminder_alarm,
         recurrence_label,
         priority,
         tags,
@@ -1443,16 +1482,51 @@ fn resolve_due_input(raw: &str, now: &Now, locale: brulion_dates::UiLocale) -> O
     parse_natural_date(raw, now, Weekday::Monday, locale).map(|n| n.spec)
 }
 
+fn resolve_owning_task_line(index: &VaultIndex, path: &str, rem_line: usize) -> Option<usize> {
+    let note = index.note(path)?;
+    let mut b = block_at_line(note, rem_line)?;
+    if let Some(task) = note.blocks[b].task.as_deref() {
+        return Some(task.line);
+    }
+    while b < note.blocks.len() {
+        let block = &note.blocks[b];
+        if block.kind != BlockKind::ListItem || !block.text.trim().is_empty() {
+            break;
+        }
+        let Some(p) = block.parent else { break };
+        if p >= b {
+            break;
+        }
+        let parent = &note.blocks[p];
+        if parent.kind != BlockKind::ListItem {
+            break;
+        }
+        if let Some(task) = parent.task.as_deref() {
+            return Some(task.line);
+        }
+        b = p;
+    }
+    None
+}
+
 fn resolve_reminder_input(
     raw: &str,
     now: &Now,
+    anchor_date: Option<Date>,
     locale: brulion_dates::UiLocale,
 ) -> Option<DateSpec> {
     if let Some(spec) = parse_date_spec(raw) {
         return Some(spec);
     }
     if let Some(time) = parse_clock_time(raw) {
-        return Some(DateSpec::new(now.date(), Some(time)));
+        let date = if let Some(d) = anchor_date {
+            d
+        } else if time <= now.datetime.time() {
+            add_days(now.date(), 1).unwrap_or_else(|| now.date())
+        } else {
+            now.date()
+        };
+        return Some(DateSpec::new(date, Some(time)));
     }
     parse_natural_date(raw, now, Weekday::Monday, locale).map(|n| n.spec)
 }

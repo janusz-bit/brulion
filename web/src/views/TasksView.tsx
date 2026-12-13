@@ -68,11 +68,26 @@ function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
 
-function computeOneHourAheadTime(): string {
-  const dt = new Date(Date.now() + 60 * 60 * 1000);
+export function computeOneHourAheadSpec(nowMs: number = Date.now()): string {
+  const dt = new Date(nowMs + 60 * 60 * 1000);
   const roundedMin = Math.round(dt.getMinutes() / 5) * 5;
   dt.setMinutes(roundedMin, 0, 0);
-  return `${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`;
+  return `${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}-${pad2(dt.getDate())} ${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`;
+}
+
+function extractClockTime(value: string | null | undefined): string {
+  if (!value) return '';
+  const match = /(\d{2}:\d{2})$/.exec(value.trim());
+  return match?.[1] ?? '';
+}
+
+function formatQuickReminderLabel(value: string): string {
+  const trimmed = value.trim();
+  const match = /^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})$/.exec(trimmed);
+  const datePart = match?.[1];
+  const timePart = match?.[2];
+  if (!datePart || !timePart) return trimmed;
+  return datePart === getIsoDateOffset(0) ? timePart : `${datePart.slice(5)} ${timePart}`;
 }
 
 function getIsoDateOffset(days: number): string {
@@ -192,7 +207,9 @@ export function TasksView() {
     anchor: { x: number; y: number };
   } | null>(null);
   const [popoverDateInput, setPopoverDateInput] = useState('');
+  const [popoverReminderDate, setPopoverReminderDate] = useState('');
   const [popoverTimeInput, setPopoverTimeInput] = useState('09:00');
+  const [popoverReminderAlarm, setPopoverReminderAlarm] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const clockAnchorRef = useRef<{
     taskId: string;
@@ -640,10 +657,13 @@ export function TasksView() {
   const handleAdd = async (event: FormEvent) => {
     event.preventDefault();
     if (!newTaskText.trim()) return;
-    const reminderArg = newTaskReminder
-      ? newTaskDue === 'tomorrow'
-        ? `${getIsoDateOffset(1)} ${newTaskReminder}`
-        : newTaskReminder
+    const trimmedReminder = newTaskReminder?.trim() ?? '';
+    const reminderArg = trimmedReminder
+      ? /^\d{4}-\d{2}-\d{2}\b/.test(trimmedReminder)
+        ? trimmedReminder
+        : newTaskDue === 'tomorrow'
+          ? `${getIsoDateOffset(1)} ${trimmedReminder}`
+          : trimmedReminder
       : undefined;
     try {
       await addTask(newTaskText, newTaskDue, reminderArg);
@@ -752,11 +772,15 @@ export function TasksView() {
     }
   };
 
-  const applyDetailReminder = async (value: string) => {
+  const applyDetailReminder = async (value: string, alarm?: boolean) => {
     if (!selectedTask) return;
     setActivePopover(null);
     try {
-      await updateTask({ taskId: selectedTask.id, reminder: value });
+      await updateTask({
+        taskId: selectedTask.id,
+        reminder: value,
+        ...(alarm !== undefined ? { alarm } : {}),
+      });
     } catch (err) {
       pushToast({
         id: `task-reminder-err-${Date.now()}`,
@@ -848,7 +872,9 @@ export function TasksView() {
             onClick={() => setReminderPickerOpen((prev) => !prev)}
           >
             <AlarmClock size={12} aria-hidden="true" />
-            {newTaskReminder ? <span className="voice-meta">{newTaskReminder}</span> : null}
+            {newTaskReminder ? (
+              <span className="voice-meta">{formatQuickReminderLabel(newTaskReminder)}</span>
+            ) : null}
           </button>
           <Button
             type="submit"
@@ -885,7 +911,7 @@ export function TasksView() {
             <Chip
               kind="reminder"
               onClick={() => {
-                setNewTaskReminder(computeOneHourAheadTime());
+                setNewTaskReminder(computeOneHourAheadSpec());
                 setReminderPickerOpen(false);
               }}
             >
@@ -900,7 +926,7 @@ export function TasksView() {
                 className="b-field task-reminder-presets__time"
                 data-testid="tasks-reminder-time-input"
                 aria-label={t('tasksReminderCustomTime')}
-                value={newTaskReminder ?? ''}
+                value={extractClockTime(newTaskReminder)}
                 onChange={(e) => {
                   const val = e.target.value.trim();
                   setNewTaskReminder(val || null);
@@ -1409,7 +1435,11 @@ export function TasksView() {
 
                                   {item.reminderLabel ? (
                                     <Chip kind="reminder" icon={<AlarmClock size={12} />}>
-                                      <span className="voice-meta">{item.reminderLabel}</span>
+                                      <span className="voice-meta">
+                                        {item.reminderAlarm
+                                          ? `! ${item.reminderLabel}`
+                                          : item.reminderLabel}
+                                      </span>
                                     </Chip>
                                   ) : null}
 
@@ -1586,19 +1616,35 @@ export function TasksView() {
                       className="b-field voice-meta"
                       data-testid="task-date-input"
                       value={popoverDateInput}
-                      onChange={(e) => {
-                        setPopoverDateInput(e.target.value);
-                        if (e.target.value) void applyDetailDate('due', e.target.value);
+                      onChange={(e) => setPopoverDateInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && popoverDateInput) {
+                          e.preventDefault();
+                          void applyDetailDate('due', popoverDateInput);
+                        }
                       }}
                     />
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      data-testid="task-date-preset-clear"
-                      onClick={() => void applyDetailDate('due', '')}
-                    >
-                      {t('tasksDateClear')}
-                    </Button>
+                    <div className="task-date-popover__footer">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        data-testid="task-date-preset-clear"
+                        onClick={() => void applyDetailDate('due', '')}
+                      >
+                        {t('tasksDateClear')}
+                      </Button>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        data-testid="task-date-apply-btn"
+                        disabled={!popoverDateInput}
+                        onClick={() => {
+                          if (popoverDateInput) void applyDetailDate('due', popoverDateInput);
+                        }}
+                      >
+                        {t('save')}
+                      </Button>
+                    </div>
                   </div>
                 ) : null}
               </div>
@@ -1637,19 +1683,35 @@ export function TasksView() {
                     <input
                       type="date"
                       className="b-field voice-meta"
+                      data-testid="task-scheduled-date-input"
                       value={popoverDateInput}
-                      onChange={(e) => {
-                        setPopoverDateInput(e.target.value);
-                        if (e.target.value) void applyDetailDate('scheduled', e.target.value);
+                      onChange={(e) => setPopoverDateInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && popoverDateInput) {
+                          e.preventDefault();
+                          void applyDetailDate('scheduled', popoverDateInput);
+                        }
                       }}
                     />
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => void applyDetailDate('scheduled', '')}
-                    >
-                      {t('tasksDateClear')}
-                    </Button>
+                    <div className="task-date-popover__footer">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => void applyDetailDate('scheduled', '')}
+                      >
+                        {t('tasksDateClear')}
+                      </Button>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        disabled={!popoverDateInput}
+                        onClick={() => {
+                          if (popoverDateInput) void applyDetailDate('scheduled', popoverDateInput);
+                        }}
+                      >
+                        {t('save')}
+                      </Button>
+                    </div>
                   </div>
                 ) : null}
               </div>
@@ -1660,11 +1722,25 @@ export function TasksView() {
                   type="button"
                   className="task-detail-card__value-btn"
                   data-testid="task-detail-reminder-btn"
-                  onClick={() => setActivePopover((prev) => (prev === 'reminder' ? null : 'reminder'))}
+                  onClick={() => {
+                    setPopoverReminderDate(
+                      selectedTask.reminderDate ??
+                        selectedTask.dueDate ??
+                        selectedTask.scheduledDate ??
+                        getIsoDateOffset(0),
+                    );
+                    setPopoverTimeInput(selectedTask.reminderTime ?? '09:00');
+                    setPopoverReminderAlarm(Boolean(selectedTask.reminderAlarm));
+                    setActivePopover((prev) => (prev === 'reminder' ? null : 'reminder'));
+                  }}
                 >
                   <AlarmClock size={12} />
                   <span className="voice-meta">
-                    {selectedTask.reminderLabel ?? t('tasksDetailNone')}
+                    {selectedTask.reminderLabel
+                      ? selectedTask.reminderAlarm
+                        ? `! ${selectedTask.reminderLabel}`
+                        : selectedTask.reminderLabel
+                      : t('tasksDetailNone')}
                   </span>
                 </button>
 
@@ -1675,35 +1751,85 @@ export function TasksView() {
                         <Chip
                           key={preset}
                           kind="reminder"
-                          onClick={() => void applyDetailReminder(preset)}
+                          onClick={() => {
+                            const spec = popoverReminderDate
+                              ? `${popoverReminderDate} ${preset}`
+                              : preset;
+                            void applyDetailReminder(spec, popoverReminderAlarm);
+                          }}
                         >
                           <span className="voice-meta">{preset}</span>
                         </Chip>
                       ))}
                       <Chip
                         kind="reminder"
-                        onClick={() => void applyDetailReminder(computeOneHourAheadTime())}
+                        onClick={() =>
+                          void applyDetailReminder(computeOneHourAheadSpec(), popoverReminderAlarm)
+                        }
                       >
                         {t('tasksReminderIn1h')}
                       </Chip>
                     </div>
-                    <input
-                      type="time"
-                      className="b-field voice-meta"
-                      data-testid="task-time-input"
-                      value={popoverTimeInput}
-                      onChange={(e) => {
-                        setPopoverTimeInput(e.target.value);
-                        if (e.target.value) void applyDetailReminder(e.target.value);
-                      }}
-                    />
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => void applyDetailReminder('')}
-                    >
-                      {t('tasksReminderNone')}
-                    </Button>
+                    <div className="task-date-popover__fields">
+                      <input
+                        type="date"
+                        className="b-field voice-meta"
+                        aria-label={t('dateChipDateLabel')}
+                        data-testid="task-reminder-date-input"
+                        value={popoverReminderDate}
+                        onChange={(e) => setPopoverReminderDate(e.target.value)}
+                      />
+                      <input
+                        type="time"
+                        className="b-field voice-meta"
+                        aria-label={t('dateChipTimeLabel')}
+                        data-testid="task-time-input"
+                        value={popoverTimeInput}
+                        onChange={(e) => setPopoverTimeInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && (popoverReminderDate || popoverTimeInput)) {
+                            e.preventDefault();
+                            const spec = [popoverReminderDate, popoverTimeInput]
+                              .filter(Boolean)
+                              .join(' ');
+                            if (spec) void applyDetailReminder(spec, popoverReminderAlarm);
+                          }
+                        }}
+                      />
+                    </div>
+                    <label className="task-date-popover__toggle">
+                      <input
+                        type="checkbox"
+                        data-testid="task-reminder-alarm-toggle"
+                        checked={popoverReminderAlarm}
+                        onChange={(e) => setPopoverReminderAlarm(e.target.checked)}
+                      />
+                      <span>{t('dateChipAlarmLabel')}</span>
+                    </label>
+                    <div className="task-date-popover__footer">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        data-testid="task-reminder-clear-btn"
+                        onClick={() => void applyDetailReminder('')}
+                      >
+                        {t('tasksReminderNone')}
+                      </Button>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        data-testid="task-reminder-apply-btn"
+                        disabled={!popoverReminderDate && !popoverTimeInput}
+                        onClick={() => {
+                          const spec = [popoverReminderDate, popoverTimeInput]
+                            .filter(Boolean)
+                            .join(' ');
+                          if (spec) void applyDetailReminder(spec, popoverReminderAlarm);
+                        }}
+                      >
+                        {t('save')}
+                      </Button>
+                    </div>
                   </div>
                 ) : null}
               </div>
