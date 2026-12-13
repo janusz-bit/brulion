@@ -4,11 +4,12 @@
 # Builds Brulion's own F-Droid repository: the site GitHub Pages serves at
 # https://<owner>.github.io/<repo>/ (docs/ANDROID.md, "Brulion's own F-Droid repository"):
 #   OUT/index.html  the landing page (packaging/fdroid-repo/index.html): the files of the latest
-#                   release to download (direct links, sizes, a button for the visitor's system),
-#                   the "Open in the browser" button, how to add the repository, its QR code and
-#                   the fingerprint of its key
-#   OUT/app/        the browser version of the same release (its brulion-web-X.Y.Z.zip unpacked,
-#                   docs/WEB.md): Brulion opened right from the page, nothing to download
+#                   release to download (direct links, sizes, a button for the visitor's system:
+#                   Android, Linux, Windows, macOS), the "Open in the browser" button, how to add
+#                   the repository, its QR code and the fingerprint of its key
+#   OUT/app/        the browser version of the same release (its brulion-web-wasm-X.Y.Z.zip
+#                   unpacked, the Rust+WASM build of scripts/wasm-web-pack.sh, docs/WASM.md):
+#                   Brulion opened right from the page, nothing to download
 #   OUT/privacy.html  the privacy policy, docs/PRIVACY.md rendered (scripts/markdown-page.py into
 #                   packaging/fdroid-repo/privacy.html): the address Google Play and the app link
 #                   (docs/GOOGLE_PLAY.md "Privacy policy")
@@ -19,10 +20,19 @@
 # release updates from the repository and the other way round. The "added" dates of versions
 # already in the published repository are kept (its index-v2.json is read first).
 #
+# One APK per version: brulion-X.Y.Z-arm64-v8a.apk. A release also has brulion-X.Y.Z-armeabi-v7a.apk
+# with the SAME versionCode (scripts/tauri-android-build.sh gives every ABI major*1000000 +
+# minor*1000 + patch), and `fdroid update` would list both under that versionCode without a word,
+# while F-Droid wants a versionCode to name one APK. So the 32-bit APK is only linked from the page,
+# and after `fdroid update` the signed index is checked: one version per APK, its versionCode the
+# one the file name says.
+#
 # Usage: scripts/fdroid-repo.sh [-o OUT] [-n N] [-a APK_DIR] [-u URL] [-r TAG]
 #   -o OUT      output directory, replaced [dist-fdroid]
 #   -n N        the APKs of the last N published releases (no drafts, no pre-releases) [3]
-#   -a APK_DIR  the APKs from this directory instead of the releases (local runs)
+#   -a APK_DIR  the APKs from this directory instead of the releases (local runs, e.g.
+#               dist-android-tauri): its brulion-X.Y.Z-arm64-v8a.apk files; the armeabi-v7a ones
+#               are left out
 #   -u URL      the site's address, ending in / [https://<owner>.github.io/<repo>/ of GH_REPO]
 #   -r TAG      the published release vX.Y.Z whose files the page offers and whose browser
 #               version app/ holds [the newest of the N releases; with -a the latest published
@@ -32,7 +42,8 @@
 #      GH_REPO [janusz-bit/brulion]; GH_TOKEN for gh (downloads).
 # Needs fdroidserver (`fdroid`, 2.4), keytool (JDK 17+), apksigner (on PATH or in the Android SDK's
 # build-tools of $ANDROID_HOME), curl, unzip, gh (also with -a: the page's release and its browser
-# version) and python3 (the privacy policy's page, its standard library only). On NixOS:
+# version) and python3 (the index check and the privacy policy's page, its standard library only).
+# On NixOS:
 #   nix shell nixpkgs#fdroidserver nixpkgs#jdk21_headless nixpkgs#apksigner nixpkgs#gh nixpkgs#unzip \
 #     -c scripts/fdroid-repo.sh
 set -euo pipefail
@@ -75,7 +86,7 @@ fi
 repo_url=${url}repo
 alias=${FDROID_KEY_ALIAS:-brulion-fdroid}
 
-for tool in fdroid keytool curl gh unzip; do
+for tool in fdroid keytool curl gh unzip python3; do
   command -v "$tool" >/dev/null || die "$tool not found (see --help)"
 done
 [[ -n ${FDROID_KEYSTORE_PASS:-} ]] || die "FDROID_KEYSTORE_PASS is not set (scripts/fdroid-new-keystore.sh)"
@@ -119,12 +130,22 @@ repo_keyalias: $alias
 EOF
 )
 
-# The APKs.
+# The APKs: one per version, arm64-v8a (see the header). A folder of local builds also holds the
+# armeabi-v7a APK of each version; any other name is refused below.
 if [[ -n $apk_dir ]]; then
   shopt -s nullglob
-  apks=("$apk_dir"/*.apk)
+  found=("$apk_dir"/*.apk)
   shopt -u nullglob
-  ((${#apks[@]})) || die "no .apk in $apk_dir"
+  ((${#found[@]})) || die "no .apk in $apk_dir"
+  apks=()
+  for apk in "${found[@]}"; do
+    if [[ ${apk##*/} =~ ^brulion-[0-9]+\.[0-9]+\.[0-9]+-armeabi-v7a\.apk$ ]]; then
+      log "${apk##*/} is left out: it has the versionCode of the arm64-v8a APK"
+    else
+      apks+=("$apk")
+    fi
+  done
+  ((${#apks[@]})) || die "no brulion-X.Y.Z-arm64-v8a.apk in $apk_dir"
   cp -- "${apks[@]}" "$work/repo/"
 else
   mapfile -t tags < <(gh release list --exclude-drafts --exclude-pre-releases --limit "$releases" \
@@ -162,11 +183,14 @@ page_subst=(
   -e "s|@RELEASE_URL@|https://github.com/$GH_REPO/releases/tag/$tag|g"
   -e "s|@PUBLISHED@|$published|g" -e "s|@PUBLISHED_TEXT@|$published_text|g"
 )
-# @SIZE_<KEY>@ placeholders and the files they stand for (the page's links name the same files).
-for entry in "APK brulion-$version-arm64-v8a.apk" \
-  "APPIMAGE_X86_64 Brulion-$version-x86_64.AppImage" "APPIMAGE_AARCH64 Brulion-$version-aarch64.AppImage" \
-  "WINDOWS_SETUP Brulion-$version-windows-x86_64-setup.exe" "WINDOWS_ZIP brulion-$version-windows-x86_64.zip" \
-  "WEB_HTML brulion-web-$version.html" "WEB_ZIP brulion-web-$version.zip"; do
+# @SIZE_<KEY>@ placeholders and the files they stand for (the page's links name the same files):
+# the Tauri v2 packages and the Rust+WASM site as .github/workflows/tauri-release.yml attaches
+# them (docs/RELEASE_TAURI.md).
+web_zip=brulion-web-wasm-$version.zip
+for entry in "APK brulion-$version-arm64-v8a.apk" "APK_ARMV7 brulion-$version-armeabi-v7a.apk" \
+  "APPIMAGE_X86_64 Brulion_${version}_amd64.AppImage" "APPIMAGE_AARCH64 Brulion_${version}_aarch64.AppImage" \
+  "WINDOWS_SETUP Brulion_${version}_x64-setup.exe" "WINDOWS_ZIP brulion-$version-windows-x86_64-tauri.zip" \
+  "MACOS_DMG Brulion_${version}_aarch64.dmg" "WEB_ZIP $web_zip"; do
   file=${entry#* }
   [[ -n ${asset_size[$file]:-} ]] || die "the release $tag has no $file"
   size=$(LC_ALL=C awk -v b="${asset_size[$file]}" 'BEGIN { printf "%.1f MB", b / 1048576 }')
@@ -175,15 +199,15 @@ done
 log "the page offers $tag ($published)"
 
 # The browser version of the same release, served next to the page in app/ (its "Open in the
-# browser" button): the release's brulion-web-X.Y.Z.zip has the site's files at the top level, with
-# relative addresses only, so it works under app/ as it is (docs/WEB.md). Only files and folders
-# are taken: the Pages artifact's upload follows symbolic links.
-web_zip=brulion-web-$version.zip
+# browser" button): the release's brulion-web-wasm-X.Y.Z.zip has the site's files at the top level
+# (scripts/wasm-web-pack.sh zips its site/), built with relative addresses only (BRULION_BASE=./),
+# so it works under app/ as it is (docs/WASM.md). Only files and folders are taken: the Pages
+# artifact's upload follows symbolic links.
 mkdir -p "$work/web" "$work/app"
 gh release download "$tag" --pattern "$web_zip" --dir "$work/web" && [[ -s $work/web/$web_zip ]] ||
   die "cannot download $web_zip of the release $tag"
 unzip -q -o "$work/web/$web_zip" -d "$work/app" || die "cannot unpack $web_zip"
-for f in index.html sw.js brulion.js brulion.wasm qtloader.js; do
+for f in index.html 404.html sw.js manifest.webmanifest wasm/brulion_wasm.js wasm/brulion_wasm_bg.wasm; do
   [[ -f $work/app/$f ]] || die "$web_zip is not a Brulion browser build (no $f)"
 done
 odd=$(find "$work/app" ! -type f ! -type d -print -quit)
@@ -193,11 +217,12 @@ log "the browser version of $tag in app/ ($(du -sh -- "$work/app" | cut -f1))"
 # Texts, icon and screenshots: fdroid reads the fastlane layout from metadata/<app id>/<locale>/.
 # A version gets its changelog (changelogs/<versionCode>.txt) only through a build entry of its
 # own, so every APK gets one (versionCode = major*1000000 + minor*1000 + patch, from the file name
-# brulion-X.Y.Z-arm64-v8a.apk as scripts/android-build.sh writes it); the newest is the current one.
+# brulion-X.Y.Z-arm64-v8a.apk as scripts/tauri-android-build.sh writes it); the newest is the
+# current one.
 builds=$(cd "$work/repo" && for f in *.apk; do
   [[ $f =~ ^brulion-([0-9]+)\.([0-9]+)\.([0-9]+)-arm64-v8a\.apk$ ]] ||
     die "unexpected APK name $f (brulion-X.Y.Z-arm64-v8a.apk)"
-  printf '%d %s\n' $((BASH_REMATCH[1] * 1000000 + BASH_REMATCH[2] * 1000 + BASH_REMATCH[3])) \
+  printf '%d %s\n' $((10#${BASH_REMATCH[1]} * 1000000 + 10#${BASH_REMATCH[2]} * 1000 + 10#${BASH_REMATCH[3]})) \
     "${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
 done | sort -n)
 {
@@ -231,6 +256,25 @@ log "fdroid update ($(fdroid --version 2>/dev/null | head -n 1))"
 for f in index-v1.jar index-v2.json entry.jar index.png; do
   [[ -s $work/repo/$f ]] || die "fdroid update wrote no repo/$f"
 done
+# The signed index against the APKs: `fdroid update` reads the versionCode from each APK and lists
+# two APKs with one versionCode without complaint (both ABIs of a release have one), and it leaves
+# out an APK it cannot read or verify. Neither may reach the site: every APK is one version, with
+# the versionCode its build entry (and so its changelog) has.
+mapfile -t build_codes < <(cut -d' ' -f1 <<<"$builds")
+index_problem=$(python3 -I -c '
+import json, sys
+path, app, *names = sys.argv[1:]
+with open(path, encoding="utf-8") as index:
+    versions = json.load(index).get("packages", {}).get(app, {}).get("versions", {})
+codes = sorted(int(v["manifest"]["versionCode"]) for v in versions.values())
+shared = sorted({c for c in codes if codes.count(c) > 1})
+show = lambda numbers: " ".join(map(str, numbers))
+if shared:
+    print(f"two APKs share the versionCode {shared[0]}")
+elif codes != sorted(map(int, names)):
+    print(f"the signed index lists the versionCodes {show(codes)}, the APK names say {show(sorted(map(int, names)))}")
+' "$work/repo/index-v2.json" "$APP_ID" "${build_codes[@]}") || die "cannot read repo/index-v2.json"
+[[ -z $index_problem ]] || die "$index_problem"
 
 # The site.
 rm -rf -- "$out"

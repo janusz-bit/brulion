@@ -156,8 +156,15 @@ runtime following Phase 10 removal of legacy Qt/Emscripten):
   push.
 - **`.github/workflows/wasm-pages.yml`** — builds the relocatable production browser bundle
   (`BRULION_BASE=./`) via `scripts/wasm-web-pack.sh` (`dist-wasm-web/site/` and
-  `dist-wasm-web/brulion-web-wasm-<ver>.zip`), runs a Node 22 ESM runtime smoke test against the
-  staged WASM module, and deploys `site/` to GitHub Pages on releases.
+  `dist-wasm-web/brulion-web-wasm-<ver>.zip`) and runs a Node 22 ESM runtime smoke test against the
+  staged WASM module. It does not deploy Brulion's GitHub Pages site (below).
+- **`.github/workflows/fdroid.yml`** — deploys GitHub Pages after each stable release: the
+  published `brulion-web-wasm-<ver>.zip` is unpacked into **`app/`**
+  (`https://janusz-bit.github.io/brulion/app/`), next to the download page and Brulion's own
+  F-Droid repository in `repo/`. Because the bundle is built with relative addresses, the same zip
+  runs under `app/` unchanged; `scripts/fdroid-repo.sh` checks that it holds `index.html`,
+  `404.html`, `sw.js`, `manifest.webmanifest`, `wasm/brulion_wasm.js` and
+  `wasm/brulion_wasm_bg.wasm` before the site goes up.
 - **`.github/workflows/web-e2e.yml`** — runs the headless Chromium Playwright E2E suite across
   Desktop and Mobile viewports against the production bundle (below).
 
@@ -220,6 +227,8 @@ on `workflow_dispatch`), reusing `.github/workflows/wasm-pages.yml` (`deploy: fa
 `brulion-wasm-web` artifact before running `npx playwright test -c wasm-app.config.mjs` and
 uploading `web-wasm-e2e-report`.
 
-For browser release bundling (`scripts/wasm-web-pack.sh`), GitHub Pages deployment
-(`.github/workflows/wasm-pages.yml`), and unified release orchestration, see
-[docs/RELEASE_TAURI.md](RELEASE_TAURI.md).
+For browser release bundling (`scripts/wasm-web-pack.sh`), the GitHub Pages layout and who deploys
+it (`.github/workflows/fdroid.yml`: download page, `repo/`, `app/`; `wasm-pages.yml`'s own `deploy`
+input is refused on a site that holds the F-Droid repository), and unified release orchestration,
+see [docs/RELEASE_TAURI.md](RELEASE_TAURI.md), "GitHub Pages". The page moved from the Pages root
+to `app/` keeps its notes: IndexedDB belongs to the origin (`<owner>.github.io`), not to the path.

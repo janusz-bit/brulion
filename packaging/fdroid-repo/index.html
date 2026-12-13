@@ -1,12 +1,13 @@
 <!doctype html>
 <!--
   Brulion's page on GitHub Pages (https://<owner>.github.io/brulion/): the files of the latest release
-  to download, the same release's browser version to open without downloading (app/, next to this
-  page) and Brulion's own F-Droid repository. scripts/fdroid-repo.sh fills in the @…@
-  placeholders when a release is published: DOWNLOAD_URL is that release's download address, and the
-  script checks that every file linked here is in the release (each SIZE_… stands for one of them);
-  app/ is that release's brulion-web-X.Y.Z.zip unpacked; repo/index.png is the QR code
-  `fdroid update` makes (the repository's address with the fingerprint).
+  to download (the Tauri v2 packages), the same release's browser version to open without
+  downloading (app/, next to this page) and Brulion's own F-Droid repository.
+  scripts/fdroid-repo.sh fills in the @…@ placeholders when a release is published: DOWNLOAD_URL is
+  that release's download address, and the script checks that every file linked here is in the
+  release (each SIZE_… stands for one of them); app/ is that release's brulion-web-wasm-X.Y.Z.zip
+  unpacked; repo/index.png is the QR code `fdroid update` makes (the repository's address with the
+  fingerprint).
   It works without JavaScript: the script at the end only adds the big download button for the
   visitor's system, next to "Open in the browser". docs/ANDROID.md, "Brulion's own F-Droid
   repository".
@@ -16,7 +17,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Brulion — download</title>
-    <meta name="description" content="Brulion — Markdown notes that work offline. Open Brulion @VERSION@ right in your browser, download it for Android, Linux, Windows and the browser, or add its F-Droid repository.">
+    <meta name="description" content="Brulion — Markdown notes that work offline. Open Brulion @VERSION@ right in your browser, download it for Android, Linux, Windows, macOS and the browser, or add its F-Droid repository.">
     <meta name="color-scheme" content="light dark">
     <link rel="icon" href="logo.svg" type="image/svg+xml">
     <style>
@@ -155,7 +156,7 @@
         <img src="logo.svg" alt="" width="72" height="72">
         <div>
           <h1>Brulion</h1>
-          <p>Markdown notes that work offline — for Android, Linux, Windows and the browser.</p>
+          <p>Markdown notes that work offline — for Android, Linux, Windows, macOS and the browser.</p>
         </div>
       </header>
 
@@ -168,37 +169,44 @@
         </div>
         <ul class="files">
           <li>
-            <div><b>Android</b><span>9 or later, arm64</span></div>
+            <div><b>Android</b><span>7.0 or later</span></div>
             <div><a data-for="android" data-what="APK" data-size="@SIZE_APK@"
                 href="@DOWNLOAD_URL@/brulion-@VERSION@-arm64-v8a.apk">APK</a> <span class="size">@SIZE_APK@</span>
-              · or from the <a href="#fdroid">F-Droid repository</a> below</div>
+              · or from the <a href="#fdroid">F-Droid repository</a> below<br>
+              an older 32-bit phone: <a href="@DOWNLOAD_URL@/brulion-@VERSION@-armeabi-v7a.apk">APK, armeabi-v7a</a>
+              <span class="size">@SIZE_APK_ARMV7@</span></div>
           </li>
           <li>
             <div><b>Linux x86_64</b><span>Ubuntu 22.04+, Debian 12+, Fedora 36+</span></div>
             <div><a data-for="linux-x86_64" data-what="AppImage x86_64" data-size="@SIZE_APPIMAGE_X86_64@"
-                href="@DOWNLOAD_URL@/Brulion-@VERSION@-x86_64.AppImage">AppImage</a>
+                href="@DOWNLOAD_URL@/Brulion_@VERSION@_amd64.AppImage">AppImage</a>
               <span class="size">@SIZE_APPIMAGE_X86_64@</span></div>
           </li>
           <li>
             <div><b>Linux aarch64</b><span>e.g. Raspberry Pi 4/5 with a 64-bit system; Ubuntu 24.04+, Debian 13+</span></div>
             <div><a data-for="linux-aarch64" data-what="AppImage aarch64" data-size="@SIZE_APPIMAGE_AARCH64@"
-                href="@DOWNLOAD_URL@/Brulion-@VERSION@-aarch64.AppImage">AppImage</a>
+                href="@DOWNLOAD_URL@/Brulion_@VERSION@_aarch64.AppImage">AppImage</a>
               <span class="size">@SIZE_APPIMAGE_AARCH64@</span></div>
           </li>
           <li>
             <div><b>Windows 10/11</b><span>x86_64, test version</span></div>
             <div><a data-for="windows" data-what="installer" data-size="@SIZE_WINDOWS_SETUP@"
-                href="@DOWNLOAD_URL@/Brulion-@VERSION@-windows-x86_64-setup.exe">Installer</a>
+                href="@DOWNLOAD_URL@/Brulion_@VERSION@_x64-setup.exe">Installer</a>
               <span class="size">@SIZE_WINDOWS_SETUP@</span> ·
-              <a href="@DOWNLOAD_URL@/brulion-@VERSION@-windows-x86_64.zip">portable .zip</a>
+              <a href="@DOWNLOAD_URL@/brulion-@VERSION@-windows-x86_64-tauri.zip">portable .zip</a>
               <span class="size">@SIZE_WINDOWS_ZIP@</span></div>
+          </li>
+          <li>
+            <div><b>macOS</b><span>11 or later, Apple Silicon</span></div>
+            <div><a data-for="macos" data-what=".dmg, Apple Silicon" data-size="@SIZE_MACOS_DMG@"
+                href="@DOWNLOAD_URL@/Brulion_@VERSION@_aarch64.dmg">.dmg</a>
+              <span class="size">@SIZE_MACOS_DMG@</span>
+              · not notarized yet: the first time, right-click → Open</div>
           </li>
           <li>
             <div><b>Browser</b><span>works offline, notes stay in the browser</span></div>
             <div><a href="app/">Open in the browser</a>, nothing to download<br>
-              or <a href="@DOWNLOAD_URL@/brulion-web-@VERSION@.html">one HTML file</a>
-              <span class="size">@SIZE_WEB_HTML@</span> ·
-              <a href="@DOWNLOAD_URL@/brulion-web-@VERSION@.zip">site for your own server (.zip)</a>
+              or the <a href="@DOWNLOAD_URL@/brulion-web-wasm-@VERSION@.zip">site for your own server (.zip)</a>
               <span class="size">@SIZE_WEB_ZIP@</span></div>
           </li>
           <li>
@@ -207,8 +215,9 @@
           </li>
         </ul>
         <a class="button" href="@RELEASE_URL@">What’s new in @VERSION@</a>
-        <p class="muted">The release page also has the installation notes, the SHA-256 sums and the source
-          code. Older versions: <a href="@SOURCE_URL@/releases">all releases</a>.</p>
+        <p class="muted">The release page also has the <code>.deb</code>, <code>.rpm</code> and
+          <code>.msi</code> packages, the command-line tool, the installation notes, the SHA-256 sums and
+          the source code. Older versions: <a href="@SOURCE_URL@/releases">all releases</a>.</p>
       </section>
 
       <section id="fdroid">
@@ -235,9 +244,11 @@
         <ol>
           <li>The same APK files as in the <a href="@SOURCE_URL@/releases">releases on GitHub</a>, with the
             same signature — Brulion installed from GitHub updates from here without uninstalling.</li>
-          <li>The last three releases; new ones appear here right after they are published.</li>
-          <li>Linux, Windows and the browser version are in <a href="#download">Download</a> above and in the
-            <a href="@SOURCE_URL@/releases/latest">latest release</a> on GitHub.</li>
+          <li>The last three releases, for 64-bit phones (arm64-v8a); new ones appear here right after
+            they are published. The APK for older 32-bit phones is in <a href="#download">Download</a>
+            above.</li>
+          <li>Linux, Windows, macOS and the browser version are in <a href="#download">Download</a> above
+            and in the <a href="@SOURCE_URL@/releases/latest">latest release</a> on GitHub.</li>
           <li>The browser version of Brulion @VERSION@ itself, in <a href="app/">app/</a>: it opens without
             downloading anything, works offline after the first visit and can be installed as an app from
             the browser’s menu. Your notes stay in that browser on your device — export them for a backup.</li>
@@ -252,15 +263,18 @@
           pobierania i instalowania; notatki zostają w Twojej przeglądarce, na tym urządzeniu.</p>
         <a class="button" href="app/">Otwórz w przeglądarce</a>
         <p>Albo pobierz wersję @VERSION@:
-          <a href="@DOWNLOAD_URL@/brulion-@VERSION@-arm64-v8a.apk">Android (APK)</a>,
-          <a href="@DOWNLOAD_URL@/Brulion-@VERSION@-x86_64.AppImage">Linux x86_64</a>,
-          <a href="@DOWNLOAD_URL@/Brulion-@VERSION@-aarch64.AppImage">Linux aarch64</a>,
-          <a href="@DOWNLOAD_URL@/Brulion-@VERSION@-windows-x86_64-setup.exe">Windows (instalator, wersja
-          testowa)</a> lub <a href="@DOWNLOAD_URL@/brulion-web-@VERSION@.html">wersję w przeglądarce w
-          jednym pliku HTML</a>, który otwierasz z dysku. Nowości, instrukcje i pozostałe pliki są
+          <a href="@DOWNLOAD_URL@/brulion-@VERSION@-arm64-v8a.apk">Android (APK)</a>
+          (starszy telefon 32-bitowy:
+          <a href="@DOWNLOAD_URL@/brulion-@VERSION@-armeabi-v7a.apk">Android 32-bit</a>),
+          <a href="@DOWNLOAD_URL@/Brulion_@VERSION@_amd64.AppImage">Linux x86_64</a>,
+          <a href="@DOWNLOAD_URL@/Brulion_@VERSION@_aarch64.AppImage">Linux aarch64</a>,
+          <a href="@DOWNLOAD_URL@/Brulion_@VERSION@_x64-setup.exe">Windows (instalator)</a>,
+          <a href="@DOWNLOAD_URL@/Brulion_@VERSION@_aarch64.dmg">macOS (Apple Silicon)</a> lub
+          <a href="@DOWNLOAD_URL@/brulion-web-wasm-@VERSION@.zip">wersję w przeglądarce na własny
+          serwer (.zip)</a>. Nowości, instrukcje i pozostałe pliki są
           <a href="@RELEASE_URL@">na stronie wydania</a>.</p>
-        <p>Własne repozytorium F-Droid Brulionu: oficjalne wydania na Androida, te same pliki APK (z tym
-          samym podpisem) co na GitHubie. Na telefonie stuknij <a href="@ADD_URL@">Dodaj do F-Droid</a>
+        <p>Własne repozytorium F-Droid Brulionu: oficjalne wydania na Androida (telefony 64-bitowe), te
+          same pliki APK (z tym samym podpisem) co na GitHubie. Na telefonie stuknij <a href="@ADD_URL@">Dodaj do F-Droid</a>
           albo zeskanuj kod QR; możesz też dodać adres i odcisk klucza ręcznie (F-Droid → Ustawienia →
           Repozytoria → „+”).</p>
         <p class="muted"><a href="privacy.html#polityka-prywatnosci">Polityka prywatności</a></p>
@@ -268,8 +282,9 @@
     </main>
     <script>
       // The big download button for the visitor's system, next to "Open in the browser": it takes
-      // the address and size of that system's link in the list. Another system (iPhone, iPad, a Mac,
-      // a Chromebook…) has no download of its own: "Open in the browser" stays the only button.
+      // the address and size of that system's link in the list. Another system (iPhone, iPad, a Mac
+      // with an Intel processor, a Chromebook…) has no download of its own: "Open in the browser"
+      // stays the only button.
       (function () {
         var ua = navigator.userAgent;
         function offer(key, name) {
@@ -283,21 +298,35 @@
           button.hidden = false;
           document.getElementById('for-you-more').hidden = false;
         }
+        function withdraw() {
+          document.getElementById('for-you').hidden = true;
+          document.getElementById('for-you-more').hidden = true;
+        }
+        // Chromium tells the processor only through userAgentData.
+        function processor(then) {
+          var data = navigator.userAgentData;
+          if (data && data.getHighEntropyValues) {
+            data.getHighEntropyValues(['architecture', 'bitness']).then(then, function () {});
+          }
+        }
         if (/Android/i.test(ua)) {
           offer('android', 'Download for Android');
         } else if (/Windows/.test(ua)) {
           offer('windows', 'Download for Windows');
+        } else if (/Macintosh|Mac OS X/.test(ua) && !/iPhone|iPad|iPod/.test(ua) && !(navigator.maxTouchPoints > 1)) {
+          // An iPad says "Macintosh" too, but has a touch screen. Every Mac says "Intel" in the user
+          // agent, so the .dmg (Apple Silicon only) is offered unless the browser says it is x86.
+          offer('macos', 'Download for macOS');
+          processor(function (v) {
+            if (v.architecture === 'x86') withdraw();
+          });
         } else if (/Linux|X11/.test(ua) && !/CrOS/.test(ua)) {
-          // Firefox names the processor in the user agent; Chromium always says x86_64 there and
-          // tells the truth only through userAgentData.
+          // Firefox names the processor in the user agent; Chromium always says x86_64 there.
           if (/aarch64|arm64|armv8/i.test(ua)) offer('linux-aarch64', 'Download for Linux');
           else offer('linux-x86_64', 'Download for Linux');
-          var data = navigator.userAgentData;
-          if (data && data.getHighEntropyValues) {
-            data.getHighEntropyValues(['architecture', 'bitness']).then(function (v) {
-              if (v.architecture === 'arm' && v.bitness === '64') offer('linux-aarch64', 'Download for Linux');
-            }, function () {});
-          }
+          processor(function (v) {
+            if (v.architecture === 'arm' && v.bitness === '64') offer('linux-aarch64', 'Download for Linux');
+          });
         }
       })();
     </script>

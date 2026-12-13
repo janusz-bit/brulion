@@ -1429,9 +1429,9 @@ fastlane/metadata/android/
 └── pl/                         the same in Polish, with its own Polish phoneScreenshots/
 ```
 
-`versionCode` = major·1000000 + minor·1000 + patch (`8001.txt` for 0.8.1, as in
-`src/app/CMakeLists.txt`). The `changelogs/` files are written by `scripts/release.sh` at every
-release (docs/RELEASE.md) from `.github/release-notes.md`: the English one (`en-US`) lists the
+`versionCode` = major·1000000 + minor·1000 + patch (`8001.txt` for 0.8.1, as
+`scripts/tauri-android-helpers.py` derives it for every ABI). The `changelogs/` files are written
+by `scripts/release.sh` at every release (docs/RELEASE_TAURI.md) from `.github/release-notes.md`: the English one (`en-US`) lists the
 bullets of its "What's new in …" section, the Polish one (`pl`) those of "Nowości w …", each with
 a link to the full release notes. The other files are changed by hand — the descriptions
 together with `metainfo.xml`, the screenshots after `docs/images/phone-*.png` are refreshed
@@ -1478,36 +1478,61 @@ offers updates by itself.
   from GitHub updates from the repository without uninstalling (and the other way round). An APK
   from f-droid.org, if F-Droid signed it itself (below, "Signing: a decision for the owner"),
   would have a different signature.
-* The last three releases (no test releases); an APK is about 90 MB, so about 270 MB together, and
-  with the browser version in `app/` (about 55 MB) about 330 MB out of the 1 GB limit of a GitHub Pages
-  site. The description, icon, screenshots and each version's
-  "what's new" come from `fastlane/metadata/android` (above), the categories and links from
+* **One APK per version: `brulion-<version>-arm64-v8a.apk`** (64-bit phones). A release also has
+  `brulion-<version>-armeabi-v7a.apk` for older 32-bit phones, but `scripts/tauri-android-build.sh`
+  gives every ABI of a version the same `versionCode` (major·1000000 + minor·1000 + patch;
+  checked on v0.48.0: both APKs say 48000), and `fdroid update` lists two such APKs under one
+  `versionCode` without complaint, while F-Droid expects a `versionCode` to name one APK. So the
+  32-bit APK stays out of the repository and is linked from the download page; after
+  `fdroid update` the script checks the signed index (one version per APK, its `versionCode` the
+  one the file name says) and refuses anything else.
+* The last three releases (no test releases); an APK is about 21 MB, so about 63 MB together, and
+  with the browser version in `app/` (about 27 MB) about 90 MB out of the 1 GB limit of a GitHub
+  Pages site. The description, icon, screenshots and each version's "what's new" come from
+  `fastlane/metadata/android` (above), the categories and links from
   `packaging/fdroid-repo/io.github.januszbit.brulion.yml`.
 * The new-version message from GitHub (above) stays — it is the same APK; F-Droid usually offers
   the update at the same time.
 
 **How it is made.** `.github/workflows/fdroid.yml` runs `scripts/fdroid-repo.sh` with
-fdroidserver 2.4.5 (PyPI): it downloads the APKs of the last three published releases (`gh release
-download`), copies the metadata (fastlane as `metadata/<id>/<language>/`, and for each APK a
-`Builds:` entry with its `versionCode` from the file name — only this way does F-Droid connect the
-version with its `changelogs/<versionCode>.txt`; the newest is `CurrentVersionCode`), reads the
+fdroidserver 2.4.5 (PyPI): it downloads the arm64-v8a APKs of the last three published releases
+(`gh release download`), copies the metadata (fastlane as `metadata/<id>/<language>/`, and for each
+APK a `Builds:` entry with its `versionCode` from the file name — only this way does F-Droid connect
+the version with its `changelogs/<versionCode>.txt`; the newest is `CurrentVersionCode`), reads the
 published `repo/index-v2.json` (it keeps the dates when versions already there were added), runs
 `fdroid update` (index `index-v1.jar`, `index-v2.json` + `entry.jar` signed with the repository
-key, QR code `repo/index.png`), adds the page `packaging/fdroid-repo/index.html` with the address,
-the fingerprint and the newest release's files, unpacks that release's `brulion-web-<version>.zip`
-into `app/` (docs/WEB.md "On GitHub Pages"), and the workflow deploys the whole to GitHub Pages. A release (`release.yml`)
-calls it after publishing, except for a test release and an APK with a throwaway key; so does a push
-to `main` that changes what the site is built from (`packaging/fdroid-repo/`, `scripts/fdroid-repo.sh`,
-`fastlane/metadata/android/`, `assets/logo.svg`, the workflow) — the site is rebuilt from the
-published releases as they are, so the change shows without waiting for the next release (not for
-a "Release v…" commit: its changelogs belong to a release not published yet, which rebuilds the
-site itself). It can also be run by hand (`gh workflow run fdroid.yml`). Locally (no deployment, APKs from a folder):
+key, QR code `repo/index.png`), checks the index against the APKs, adds the page
+`packaging/fdroid-repo/index.html` with the address, the fingerprint and the newest release's files,
+unpacks that release's `brulion-web-wasm-<version>.zip` into `app/` (the Rust+WASM site of
+`scripts/wasm-web-pack.sh`, built with relative addresses, so it runs under `app/` as it is;
+docs/WASM.md) and renders `privacy.html` from `docs/PRIVACY.md`; the workflow then checks that the
+page, `repo/`, `app/` and `privacy.html` are all there and deploys the whole to GitHub Pages.
+
+**When it runs.** A release (`.github/workflows/tauri-release.yml`, its `fdroid` job) calls it
+after publishing — with `deploy_pages`, and only a stable release whose APK is signed with the
+release key: not a test release (`-rc`…), not an APK with a throwaway key. So does a push to `main`
+that changes what the site is built from (`packaging/fdroid-repo/`, `scripts/fdroid-repo.sh`,
+`scripts/markdown-page.py`, `docs/PRIVACY.md`, `fastlane/metadata/android/`, `assets/logo.svg`, the
+workflow) — the site is rebuilt from the published releases as they are, so the change shows
+without waiting for the next release (not for a "Release v…" commit: its changelogs belong to a
+release not published yet, which rebuilds the site itself). It can also be run by hand
+(`gh workflow run fdroid.yml`). A pull request that changes those files runs only the tests
+(below) — nothing is deployed and no secret is read.
+
+**One deployer.** A GitHub Pages deployment replaces the whole site, so `fdroid.yml` is the only
+workflow that deploys it: the page, `repo/`, `app/` and `privacy.html` always go up together.
+`wasm-pages.yml` builds the browser version for the release and for the tests; its own `deploy`
+input is for a site without an F-Droid repository (a fork) and its deploy job refuses when the live
+site has `repo/entry.jar`. `tests/scripts/tst_pages_workflows.py` checks this arrangement
+(docs/RELEASE_TAURI.md, "GitHub Pages").
+
+Locally (no deployment, APKs from a folder — the armeabi-v7a ones in it are left out):
 
 ```sh
 read -r -s -p 'Repository key password: ' FDROID_KEYSTORE_PASS; echo; export FDROID_KEYSTORE_PASS
 nix shell nixpkgs#fdroidserver nixpkgs#jdk21_headless nixpkgs#apksigner nixpkgs#gh nixpkgs#unzip -c \
   env FDROID_KEYSTORE=~/.local/share/brulion/brulion-fdroid-repo.p12 \
-  scripts/fdroid-repo.sh -a dist-android -o dist-fdroid   # dist-fdroid/index.html, app/, repo/
+  scripts/fdroid-repo.sh -a dist-android-tauri -o dist-fdroid   # dist-fdroid/index.html, app/, repo/
 ```
 
 **The repository key** (separate from the APK key: it signs only the index) is created by
@@ -1518,38 +1543,59 @@ nix shell nixpkgs#fdroidserver nixpkgs#jdk21_headless nixpkgs#apksigner nixpkgs#
 accepts the index only signed with this key; a new key means everyone has to remove the
 repository and add it again. Once, GitHub Pages also has to be turned on with the "GitHub Actions"
 source, and the `github-pages` environment has to allow the `main` branch and the `v*` tags
-(docs/RELEASE.md, "One-time repository setup").
+(docs/RELEASE_TAURI.md, "GitHub Pages").
 
 **The download page.** The page's first section, **Download Brulion X.Y.Z**, links the files of
 the newest release directly (`https://github.com/<repo>/releases/download/vX.Y.Z/<file>` — a click
-downloads the file): the APK, both AppImages, the Windows installer and `.zip`, the browser version's
-HTML file and `.zip`, with their sizes and the release's date, the `nix run` command for NixOS and
-a link to the release page (what's new, installation, SHA-256 sums, the source code); the Polish
+downloads the file): the APK (`brulion-X.Y.Z-arm64-v8a.apk`, and `…-armeabi-v7a.apk` for older
+32-bit phones), both AppImages (`Brulion_X.Y.Z_amd64.AppImage`, `Brulion_X.Y.Z_aarch64.AppImage`),
+the Windows installer (`Brulion_X.Y.Z_x64-setup.exe`) and portable
+`brulion-X.Y.Z-windows-x86_64-tauri.zip`, the macOS `Brulion_X.Y.Z_aarch64.dmg` (Apple Silicon)
+and the browser version's site `brulion-web-wasm-X.Y.Z.zip`, with their sizes and the release's
+date, the `nix run` command for NixOS and a link to the release page (the `.deb`, `.rpm` and `.msi`
+packages, `brulion-cli`, what's new, installation, SHA-256 sums, the source code); the Polish
 section links the same files. `scripts/fdroid-repo.sh` fills them in when it builds the site: the
-release is the newest of the repository's (`-r vX.Y.Z` picks another; with `-a` the default is the
-latest published one), read with `gh release view` (tag, date, file names and sizes). The script
-refuses a draft, a pre-release, a tag other than `vX.Y.Z` and a release without one of the linked
-files, so the page never links a file that is not there. `github.com/…/releases/latest/download/…`
-is not used, because the file names carry the version. The page is rebuilt with every published
-release (`release.yml` → `fdroid.yml`) and with every push to `main` that changes the page, the
-script or the store texts, so it never shows a pre-release and an edit of the page goes live by
-itself. Above the list, **Open in the browser** opens the same release's browser version, `app/` next
-to the page (docs/WEB.md "On GitHub Pages"): nothing to download or install; the list's "Browser" row
-links it too, and the Polish section has its own button, **Otwórz w przeglądarce**. The page is
-static; a short script only adds a big download button for the visitor's system next to **Open in
-the browser** (Android → APK, Windows → installer, Linux → AppImage x86_64 or aarch64 — Chromium
-tells the processor only through `navigator.userAgentData`), which then turns into an outline. Another
-system (a Mac, iPhone, iPad, a Chromebook) has no download of its own, so **Open in the browser**
-stays the only button, filled, as it is without JavaScript.
+release is the newest of the repository's (`-r vX.Y.Z` picks another, as the release's own run
+does; with `-a` the default is the latest published one), read with `gh release view` (tag, date,
+file names and sizes). The script refuses a draft, a pre-release, a tag other than `vX.Y.Z` and a
+release without one of the linked files, so the page never links a file that is not there.
+`github.com/…/releases/latest/download/…` is not used, because the file names carry the version.
+The page is rebuilt with every published release (`tauri-release.yml` → `fdroid.yml`) and with every
+push to `main` that changes the page, the script or the store texts, so it never shows a
+pre-release and an edit of the page goes live by itself. Above the list, **Open in the browser**
+opens the same release's browser version, `app/` next to the page: nothing to download or install;
+the list's "Browser" row links it too, and the Polish section has its own button, **Otwórz w
+przeglądarce**. The page is static; a short script only adds a big download button for the
+visitor's system next to **Open in the browser** (Android → APK, Windows → installer, macOS →
+`.dmg`, Linux → AppImage x86_64 or aarch64 — Chromium tells the processor only through
+`navigator.userAgentData`), which then turns into an outline. Another system (iPhone, iPad, a
+Chromebook; a Mac whose browser says its processor is x86) has no download of its own, so **Open
+in the browser** stays the only button, filled, as it is without JavaScript.
 
-Tests: `tests/scripts/tst_fdroid_repo.sh` (ctest `tst_scripts_fdroid_repo`) runs the script with
-stand-ins for `fdroid`, `keytool`, `gh`, `curl` and `unzip` — the choice of releases, the fdroid
-configuration (passwords only as `{env: …}`, the file readable only by its owner), the `Builds:`
-entries, the metadata, the page with the fingerprint, the downloads (every link a file of the
-release, the sizes, the date, `-r`, every system of the button with its link), the browser version
-in `app/` (the zip of the page's release, also with `-a` and `-r`; the buttons and the link that
-open it) and rejected data (also a browser version that cannot be downloaded or unpacked, is not
-Brulion's build or holds a symbolic link); the real `fdroid update` and `unzip` run in `fdroid.yml`.
+Tests: `tests/scripts/tst_fdroid_repo.sh` runs the script twice over. With stand-ins for `fdroid`,
+`keytool`, `gh`, `curl` and `unzip` — the choice of releases and of the one APK per version, the
+fdroid configuration (passwords only as `{env: …}`, the file readable only by its owner), the
+`Builds:` entries, the metadata, the index check (two APKs with one `versionCode`, an APK whose
+`versionCode` is not its name's, an APK missing from the index), the page with the fingerprint, the
+downloads (every link a file of the release, the sizes, the date, `-r`, every system of the button
+with its link, macOS, the Polish section), the browser version in `app/` (the zip of the page's
+release, also with `-a` and `-r`; the buttons and the link that open it) and rejected data (also a
+browser version that cannot be downloaded or unpacked, is not Brulion's Rust+WASM build or holds a
+symbolic link). Then with the real `fdroid`, `keytool`, `apksigner` and `unzip` (only `gh` and
+`curl` stay stand-ins, nothing is downloaded): fixture APKs of both ABIs
+(`tests/scripts/fdroid-fixture-apk.py` writes a minimal package with a binary manifest) signed with
+a key made on the spot, a repository key made on the spot and a real zip — the signed
+`index-v2.json` (both versions once, arm64-v8a, the newest with its "what's new"), `entry.jar`
+signed with the repository key, `index-v1.jar`, the QR code, the page, `privacy.html` and `app/`.
+The second part is skipped when the tools are missing, unless `BRULION_FDROID_REAL=1`:
+
+```sh
+nix shell nixpkgs#fdroidserver nixpkgs#jdk21_headless nixpkgs#apksigner nixpkgs#unzip nixpkgs#python3 \
+  -c env BRULION_FDROID_REAL=1 bash tests/scripts/tst_fdroid_repo.sh
+```
+
+`fdroid.yml` runs both parts for every pull request that changes the site's sources or the test;
+`tests/scripts/tst_pages_workflows.py` (in `tauri-release.yml`'s preflight) checks who deploys.
 
 ## Building the APK
 

@@ -6,12 +6,19 @@
 #     points to main's HEAD, keeping Cargo/npm caches warm on main) or on the tag itself, with
 #     publish=true, deploy_pages=true for stable releases (false for pre-releases),
 #     desktop_targets=all, android_universal=true, and android_aab=true
-#   - pull_request (packaging/release scripts & docs): runs preflight validation only
+#   - pull_request (packaging/release scripts & docs, the workflows that deploy GitHub Pages):
+#     runs preflight validation only
 #   - workflow_dispatch with publish=false (default): full dry-run release build across desktop,
 #     Android, browser WASM, standalone brulion-cli-rs, and source/Web Clipper, uploading a
 #     combined `brulion-tauri-release-bundle` artifact without touching GitHub Releases
 #   - workflow_dispatch with publish=true & tag=vX.Y.Z[-pre]: drafts, attaches all assets +
-#     SHA256SUMS.txt, and publishes the GitHub Release (and optionally deploys GitHub Pages)
+#     SHA256SUMS.txt, and publishes the GitHub Release; with deploy_pages=true a stable release
+#     signed with the release Android key then rebuilds the GitHub Pages site through fdroid.yml
+#
+# GitHub Pages has one deployer, fdroid.yml: the download page, the F-Droid repository (repo/) and
+# the browser edition (app/, the published brulion-web-wasm-<version>.zip unpacked) go up together,
+# because a deployment replaces the whole site. The `wasm` job here only builds the bundle
+# (`deploy: false`); tests/scripts/tst_pages_workflows.py keeps it that way.
 name: Tauri Release
 
 on:
@@ -22,6 +29,9 @@ on:
       - scripts/sync-versions.py
       - scripts/release.sh
       - .github/workflows/tauri-release.yml
+      - .github/workflows/fdroid.yml
+      - .github/workflows/wasm-pages.yml
+      - tests/scripts/tst_pages_workflows.py
       - docs/RELEASE_TAURI.md
   workflow_dispatch:
     inputs:
@@ -40,7 +50,10 @@ on:
         type: boolean
         default: false
       deploy_pages:
-        description: Deploy the Rust+WASM browser edition to GitHub Pages
+        description: >-
+          After publishing, rebuild the GitHub Pages site through fdroid.yml: download page, F-Droid
+          repository (repo/), browser edition (app/). Stable tags signed with the release Android
+          key only
         required: false
         type: boolean
         default: false
@@ -154,6 +167,7 @@ jobs:
               ".github/workflows/tauri-desktop.yml",
               ".github/workflows/tauri-android.yml",
               ".github/workflows/wasm-pages.yml",
+              ".github/workflows/fdroid.yml",
               ".github/workflows/tauri-release.yml",
           ]
           for path in workflows:
@@ -163,6 +177,11 @@ jobs:
                   raise SystemExit(f"Invalid GitHub Actions workflow structure in {path}")
               print(f"YAML OK: {path} ({len(doc['jobs'])} jobs)")
           PY
+
+      # One workflow deploys the Pages site (fdroid.yml: download page, repo/, app/); this run calls
+      # it after publishing and never lets wasm-pages.yml deploy.
+      - name: Check the GitHub Pages deployment coordination
+        run: python3 tests/scripts/tst_pages_workflows.py
 
       - name: Sanity-check scripts/release.sh --dry-run
         if: github.event_name == 'pull_request'
@@ -316,9 +335,12 @@ jobs:
     secrets: inherit
 
   wasm:
-    name: Browser WASM & Pages
+    name: Browser WASM bundle
     if: github.event_name == 'workflow_dispatch'
     needs: preflight
+    # Never deploys: the release's zip reaches GitHub Pages as app/ through the `fdroid` job below.
+    # GitHub Actions still validates the caller's permissions against every job of the reusable
+    # workflow, wasm-pages.yml's skipped `deploy` job included.
     permissions:
       contents: read
       pages: write
@@ -326,7 +348,7 @@ jobs:
     uses: ./.github/workflows/wasm-pages.yml
     with:
       base_path: './'
-      deploy: ${{ inputs.deploy_pages }}
+      deploy: false
 
   cli:
     name: CLI (${{ matrix.id }})
@@ -635,3 +657,40 @@ jobs:
             echo "> [!NOTE]"
             echo "> Dry-run completed (\`publish=false\`): combined assets uploaded as \`brulion-tauri-release-bundle\` without modifying GitHub Releases."
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # The `fdroid` job below has the same conditions; this only says why it is skipped.
+      - name: Note why GitHub Pages stays as it is
+        if: >-
+          inputs.publish == true && inputs.deploy_pages == true &&
+          (contains(needs.preflight.outputs.tag, '-') || needs.android.outputs.signing == 'throwaway')
+        run: |
+          {
+            echo
+            echo "> [!NOTE]"
+            echo "> GitHub Pages (download page, F-Droid repository, browser edition) is not rebuilt: it only takes stable releases signed with the release Android key (tag \`$TAG\`, signing \`$ANDROID_SIGNING\`)."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Brulion's site on GitHub Pages, rebuilt from the published releases once this one is out: the
+  # download page, the F-Droid repository (repo/: the release's own arm64-v8a APK) and the browser
+  # edition (app/: the release's brulion-web-wasm zip). Not for a pre-release (the site shows stable
+  # versions only), nor for an APK signed with a throwaway key (F-Droid could not update to it).
+  # A failure here leaves the release published and the site as it was: fix the cause and run
+  # `gh workflow run fdroid.yml`.
+  fdroid:
+    name: GitHub Pages (download page, F-Droid repository, browser edition)
+    needs: [preflight, android, publish]
+    if: >-
+      github.event_name == 'workflow_dispatch' && !cancelled() &&
+      inputs.publish == true && inputs.deploy_pages == true &&
+      needs.publish.result == 'success' &&
+      !contains(needs.preflight.outputs.tag, '-') &&
+      needs.android.outputs.signing != 'throwaway'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/fdroid.yml
+    with:
+      release: true
+      tag: ${{ needs.preflight.outputs.tag }}
+    secrets: inherit

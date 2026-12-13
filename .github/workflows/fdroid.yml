@@ -1,19 +1,27 @@
-# Brulion's own F-Droid repository on GitHub Pages (https://<owner>.github.io/brulion/, the
-# repository itself under repo/): scripts/fdroid-repo.sh builds it from the APKs of the last three
-# published releases (the release key's own APKs, as on GitHub), the texts, icon and screenshots of
+# Brulion's site on GitHub Pages (https://<owner>.github.io/brulion/) with its own F-Droid repository
+# under repo/: scripts/fdroid-repo.sh builds it from the APKs of the last three published releases
+# (the release key's own arm64-v8a APKs, as on GitHub), the texts, icon and screenshots of
 # fastlane/metadata/android and packaging/fdroid-repo, signs its index with the repository's key and
-# adds the landing page (the newest release's files to download, QR code, fingerprint) and that
-# release's browser version in app/ (its brulion-web-<version>.zip unpacked: the page's "Open in the
-# browser" button, docs/WEB.md "On GitHub Pages") and privacy.html, the privacy policy of
+# adds the landing page (the newest release's Tauri v2 files to download, QR code, fingerprint),
+# that release's browser version in app/ (its brulion-web-wasm-<version>.zip unpacked: the page's
+# "Open in the browser" button, docs/WASM.md) and privacy.html, the privacy policy of
 # docs/PRIVACY.md (the address Google Play and the app link, docs/GOOGLE_PLAY.md).
 # docs/ANDROID.md, "Brulion's own F-Droid repository".
 #
-# Called by release.yml once a release is published (not for a pre-release, nor for an APK signed
-# with a throwaway key), by hand (e.g. after the secrets were set; from main or a tag v*), and by
-# a push to main that changes what the site is built from (the page, the script, the store texts,
-# the logo, the privacy policy): the site is rebuilt from the published releases as they are, so
-# the change shows without waiting for the next release. Not for a "Release v…" commit: its new
-# changelogs belong to a release not published yet, and release.yml rebuilds the site once it is.
+# This workflow is the only one that deploys the site: a Pages deployment replaces all of it, so
+# the page, repo/, app/ and privacy.html always go up together, from here. wasm-pages.yml builds the
+# browser version and deploys it only where there is no F-Droid repository (its deploy job checks);
+# tauri-release.yml never asks it to (docs/RELEASE_TAURI.md, "GitHub Pages").
+#
+# Called by tauri-release.yml once a release is published (not for a pre-release, nor for an APK
+# signed with a throwaway key), by hand (e.g. after the secrets were set; from main or a tag v*),
+# and by a push to main that changes what the site is built from (the page, the script, the store
+# texts, the logo, the privacy policy): the site is rebuilt from the published releases as they are,
+# so the change shows without waiting for the next release. Not for a "Release v…" commit: its new
+# changelogs belong to a release not published yet, and tauri-release.yml rebuilds the site once it
+# is. A pull request that changes any of these only runs the tests (tests/scripts/tst_fdroid_repo.sh
+# with the real `fdroid update` on a fixture APK and keys made on the spot): nothing is deployed and
+# no secret is read.
 # Secrets (scripts/fdroid-new-keystore.sh): FDROID_KEYSTORE_BASE64, FDROID_KEYSTORE_PASS and
 # FDROID_KEY_ALIAS (default brulion-fdroid). One-time setup: Settings -> Pages -> Build and
 # deployment -> Source: "GitHub Actions", and Settings -> Environments -> github-pages ->
@@ -31,13 +39,30 @@ on:
       - fastlane/metadata/android/**
       - assets/logo.svg
       - .github/workflows/fdroid.yml
+  pull_request:
+    paths:
+      - packaging/fdroid-repo/**
+      - scripts/fdroid-repo.sh
+      - scripts/markdown-page.py
+      - docs/PRIVACY.md
+      - fastlane/metadata/android/**
+      - assets/logo.svg
+      - .github/workflows/fdroid.yml
+      - tests/scripts/tst_fdroid_repo.sh
+      - tests/scripts/fdroid-fixture-apk.py
   workflow_dispatch:
   workflow_call:
     inputs:
       release:
-        description: Called by release.yml for the release it published
+        description: Called by tauri-release.yml for the release it published
         type: boolean
         default: false
+      tag:
+        description: >-
+          The published release vX.Y.Z the page offers; its APK has to be in the repository
+          (default: the newest published release)
+        type: string
+        default: ''
     secrets:
       FDROID_KEYSTORE_BASE64:
         required: false
@@ -53,12 +78,47 @@ env:
   FDROIDSERVER_VERSION: 2.4.5
 
 jobs:
+  test:
+    name: Test the repository script
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            scripts
+            tests/scripts
+            packaging/fdroid-repo
+            fastlane
+            assets
+            docs
+
+      - name: Install fdroidserver
+        run: |
+          python3 -m venv "$RUNNER_TEMP/fdroidserver"
+          "$RUNNER_TEMP/fdroidserver/bin/pip" install --quiet "fdroidserver==$FDROIDSERVER_VERSION"
+          echo "$RUNNER_TEMP/fdroidserver/bin" >> "$GITHUB_PATH"
+
+      - name: Check the script's syntax
+        run: bash -n scripts/fdroid-repo.sh
+
+      # With stand-ins, then with the real fdroid, keytool, apksigner and unzip on a fixture APK
+      # signed with a key made on the spot (BRULION_FDROID_REAL: missing tools fail the test).
+      - name: Test scripts/fdroid-repo.sh
+        env:
+          BRULION_FDROID_REAL: '1'
+        run: bash tests/scripts/tst_fdroid_repo.sh
+
   build:
     name: Build the repository
-    # Not for a "Release v…" commit pushed to main (see the header). release.yml calls this from the
-    # push of that commit's tag, and a called workflow has its caller's event and commit: without
-    # `release` the published release would be left out too (as 0.16.1 was).
-    if: inputs.release || github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Release v')
+    # Never for a pull request (the test job is its check). Not for a "Release v…" commit pushed to
+    # main (see the header). tauri-release.yml calls this from its own run on main or on the tag,
+    # and a called workflow has its caller's event and commit: `release` says the release is
+    # published, whatever that event is.
+    if: >-
+      github.event_name != 'pull_request' &&
+      (inputs.release || github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Release v'))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -86,13 +146,24 @@ jobs:
           FDROID_KEYSTORE_BASE64: ${{ secrets.FDROID_KEYSTORE_BASE64 }}
           FDROID_KEYSTORE_PASS: ${{ secrets.FDROID_KEYSTORE_PASS }}
           FDROID_KEY_ALIAS: ${{ secrets.FDROID_KEY_ALIAS }}
+          RELEASE_TAG: ${{ inputs.tag }}
         run: |
           set -o pipefail
           if [ -z "$FDROID_KEYSTORE_BASE64" ] || [ -z "$FDROID_KEYSTORE_PASS" ]; then
             echo "::error::The secrets FDROID_KEYSTORE_BASE64 and FDROID_KEYSTORE_PASS are missing: create the repository's key with scripts/fdroid-new-keystore.sh"
             exit 1
           fi
-          scripts/fdroid-repo.sh -o dist-fdroid | tee "$RUNNER_TEMP/repo.txt"
+          # The release's call names its tag: the page offers that release, and its APK has to be
+          # in the repository (the releases are listed anew by the script).
+          if [ -n "$RELEASE_TAG" ]; then
+            scripts/fdroid-repo.sh -o dist-fdroid -r "$RELEASE_TAG" | tee "$RUNNER_TEMP/repo.txt"
+            if [ ! -s "dist-fdroid/repo/brulion-${RELEASE_TAG#v}-arm64-v8a.apk" ]; then
+              echo "::error::The repository has no APK of $RELEASE_TAG: is the release published? Run this workflow again by hand once it is."
+              exit 1
+            fi
+          else
+            scripts/fdroid-repo.sh -o dist-fdroid | tee "$RUNNER_TEMP/repo.txt"
+          fi
           {
             echo "### F-Droid repository"
             echo
@@ -103,6 +174,23 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # The whole site goes up at once (a deployment replaces what is there): the page, the
+      # repository, the browser version and the privacy policy all have to be in it.
+      - name: Verify the site before deployment
+        run: |
+          for f in dist-fdroid/index.html dist-fdroid/privacy.html dist-fdroid/logo.svg \
+            dist-fdroid/repo/index-v2.json dist-fdroid/repo/entry.jar dist-fdroid/repo/index-v1.jar \
+            dist-fdroid/repo/index.png dist-fdroid/app/index.html dist-fdroid/app/404.html \
+            dist-fdroid/app/sw.js dist-fdroid/app/wasm/brulion_wasm.js \
+            dist-fdroid/app/wasm/brulion_wasm_bg.wasm; do
+            test -s "$f" || { echo "::error::The site has no $f"; exit 1; }
+          done
+          test -f dist-fdroid/.nojekyll
+          if grep -nE '@[A-Z0-9_]+@' dist-fdroid/index.html dist-fdroid/privacy.html; then
+            echo "::error::A placeholder is left in the page"
+            exit 1
+          fi
+
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist-fdroid/
@@ -111,6 +199,7 @@ jobs:
   deploy:
     name: Deploy to GitHub Pages
     needs: build
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

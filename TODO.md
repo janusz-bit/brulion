@@ -39,34 +39,6 @@ no open items left.
     (`scripts/desktop-test.sh`) and Android emulator E2E (`e2e-android` PR label) verifying startup
     and recording cold-start timing before/after.
 
-* **Restore and automate Brulion's own F-Droid repository on GitHub Pages for Tauri v2 releases**
-  *(proposed by user, 2026-12-13)*
-  * **Problem:** `scripts/fdroid-repo.sh` and `.github/workflows/fdroid.yml` still target the
-    deleted Qt/Emscripten release pipeline and have been skipped on every release since v0.39.0:
-    (1) `.github/workflows/tauri-release.yml` never calls `.github/workflows/fdroid.yml`, and
-    `fdroid.yml:61` skips `Release v…` pushes expecting the removed `release.yml` caller;
-    (2) `scripts/fdroid-repo.sh:166-191` expects removed Qt asset names
-    (`Brulion-<ver>-x86_64.AppImage`, `Brulion-<ver>-windows-x86_64-setup.exe`,
-    `brulion-web-<ver>.html`, `brulion-web-<ver>.zip`) and asserts removed Emscripten files
-    (`brulion.js`, `brulion.wasm`, `qtloader.js`) instead of current Tauri v2 release assets
-    (`Brulion_<ver>_amd64.AppImage`, `Brulion_<ver>_aarch64.AppImage`,
-    `Brulion_<ver>_x64-setup.exe`, `brulion-<ver>-windows-x86_64-tauri.zip`,
-    `Brulion_<ver>_aarch64.dmg`, `brulion-web-wasm-<ver>.zip`, `brulion-<ver>-arm64-v8a.apk`,
-    `brulion-<ver>-armeabi-v7a.apk`); (3) `.github/workflows/wasm-pages.yml` also deploys to the
-    `github-pages` environment, risking overwriting the F-Droid `repo/` and landing page unless
-    coordinated.
-  * **Done when:** `scripts/fdroid-repo.sh` and `packaging/fdroid-repo/index.html` match current
-    Tauri v2 + WASM release assets (including Android APKs and `brulion-web-wasm-<ver>.zip`
-    unpacked into `app/` with Tauri WASM assertions instead of `qtloader.js`),
-    `.github/workflows/tauri-release.yml` calls `.github/workflows/fdroid.yml` on non-prerelease
-    releases, GitHub Pages deployments between `fdroid.yml` and `wasm-pages.yml` are coordinated so
-    `repo/` and `app/` never clobber each other, and `docs/ANDROID.md` / `docs/RELEASE_TAURI.md`
-    document the current F-Droid pipeline.
-  * **Tests:** `bash -n scripts/fdroid-repo.sh`, local fixture test of `scripts/fdroid-repo.sh`
-    with a test APK and ephemeral keystore verifying `repo/index-v2.json`, `repo/entry.jar`,
-    `index.html` (no unreplaced `@...@` placeholders), `privacy.html`, and `app/` WASM assets, plus
-    workflow YAML validation.
-
 * **Add exercise videos and photos to the Gym (`silownia`) extension and view** *(proposed by user,
   2026-12-13)*
   * **Problem:** `rust/crates/brulion-extensions/builtin/exercises.json` already ships
@@ -447,3 +419,40 @@ no open items left.
     removed.
   * **Tests:** `node --check` and `bash -n` on all `scripts/ux-bench/*` files, plus a smoke run of
     `scripts/ux-bench/run-round.sh` against the built Tauri app.
+
+* **Give each Android ABI its own `versionCode` so the F-Droid repository can carry the 32-bit APK**
+  *(proposed by Fable 5.2 while restoring the F-Droid repository, 2026-12-14)*
+  * **Problem:** `scripts/tauri-android-helpers.py` (`compute_version_code`) gives
+    `brulion-<ver>-arm64-v8a.apk` and `brulion-<ver>-armeabi-v7a.apk` the same `versionCode`
+    (verified on v0.48.0: both 48000). `fdroid update` lists two such APKs under one `versionCode`
+    without complaint, so `scripts/fdroid-repo.sh` keeps only `arm64-v8a` in Brulion's own F-Droid
+    repository and 32-bit phones get no updates through F-Droid (the APK is only linked from the
+    download page).
+  * **Done when:** Per-ABI APKs get distinct `versionCode`s that never lower an installed
+    `arm64-v8a` or Google Play `.aab` install's code (e.g. an ABI digit appended, with the upgrade
+    path from today's codes checked), `scripts/release.sh` / `scripts/check-fastlane-metadata.sh`
+    and the `changelogs/<versionCode>.txt` naming follow, `scripts/fdroid-repo.sh` puts both ABIs
+    of each release into `repo/` (a `Builds:` entry and changelog each) and its index check accepts
+    exactly one APK per `versionCode`, and `docs/ANDROID.md` / `packaging/fdroid-repo/index.html`
+    say so.
+  * **Tests:** `tests/scripts/tst_tauri_android_helpers.sh` for the new codes,
+    `tests/scripts/tst_fdroid_repo.sh` (stand-ins and the real `fdroid update` on fixture APKs of
+    both ABIs: two versions per release in `index-v2.json`, each with its `nativecode` and
+    "what's new"), `tests/scripts/tst_release.sh`, and the `e2e-android` lane for an upgrade
+    install over the previous release.
+
+* **Rewrite the Qt-era `docs/ANDROID.md`, `docs/WEB.md` and `docs/RELEASE.md` for Tauri v2**
+  *(proposed by Fable 5.2 while restoring the F-Droid repository, 2026-12-14)*
+  * **Problem:** Outside its "Brulion's own F-Droid repository" section, `docs/ANDROID.md` still
+    describes the removed C++/Qt app (`android/src/…`, JNI bridge, `scripts/android-build.sh`,
+    CMake options, Qt 6.12 build instructions); `docs/WEB.md` describes the removed Qt for
+    WebAssembly build (single HTML file, `brulion-web-<version>.zip`, `qtloader.js`) and
+    `docs/RELEASE.md` the removed `release.yml` / `ci.yml` / `wasm.yml` workflows, while
+    `README.md`, `docs/ARCHITECTURE.md`, `docs/CLI.md` and other documents still link them.
+  * **Done when:** `docs/ANDROID.md` documents the Tauri v2 Android shell (`src-tauri/`,
+    `plugins/brulion-android`, `scripts/tauri-android-build.sh`) with every user-facing section
+    checked against the current app, `docs/WEB.md` and `docs/RELEASE.md` are folded into
+    `docs/WASM.md` / `docs/RELEASE_TAURI.md` and deleted, and no document, script comment or
+    workflow links a removed file (`grep -rn "docs/WEB.md\|docs/RELEASE.md"` is empty).
+  * **Tests:** A link check over `docs/`, `README.md`, `CLAUDE.md`, `scripts/` and
+    `.github/workflows/` for references to deleted paths.
