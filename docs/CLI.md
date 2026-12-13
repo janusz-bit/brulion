@@ -229,7 +229,7 @@ Never compute a hash yourself.
 | `info` | | the notebook: folder, settings (`configFromObsidian`: those taken from `.obsidian/`), counts, scan state, `gui.running`, how the index was loaded (`index`: `notes`, `attachments`, `fromCache`, `parsed`, `workers`, `ms`, `cache` — `absent`, `used`, `disabled`, `invalid: …`, `none` without a state folder) | |
 | `page list` | `[--folder F] [--sort title\|path\|modified] [--limit N]` | the pages | |
 | `page read <ref>` | `[--blocks] [--backlinks]` | text, `hash`, frontmatter, tags, aliases, mode; blocks with refs | |
-| `page create <title>` | `[--folder F] [--mode outline\|document] [--content T \| --stdin]` | a new page; a name differing only in letter case is that page (`existing`) | yes |
+| `page create <title>` | `[--folder F] [--mode outline\|document] [--content T \| --stdin]` | a new page; a name differing only in letter case is that page (`existing`), a name that is taken as it is gets ` 2` (warning `name_taken`; `--dry-run` names that page too) | yes |
 | `page append <ref> <text>` | `[--under "## Heading" \| ^id] [--stdin]` | a block at the end, of a section, or as a block's last child | yes |
 | `page write <ref>` | `--expect-hash H (--content T \| --stdin)` | replace the whole text (H from `page read`) | destructive |
 | `page rename <ref> <title>` | | rename in its folder; links, tags and the ```query filters naming it follow (`{links, tags, queries, notes}`, `rewritten`: the notes changed). A note that is not UTF-8 is left as it is — its links are not rewritten —, named in `notUtf8` and in the warning `not_utf8` (so for every move and rename below) | destructive |

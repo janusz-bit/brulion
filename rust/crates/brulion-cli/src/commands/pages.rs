@@ -505,12 +505,33 @@ pub(super) fn page_create(call: &mut Call<'_>) -> CommandResult {
         let Some(nb) = call.nb() else {
             return call.failed();
         };
-        let text = new_page_text(nb.vault(), &planned.path, mode, &content);
+        let vault = nb.vault();
+        // The page the run would make (create_page): its folders as the notebook spells them,
+        // and " 2", " 3", … when the name is taken.
+        let wanted = vault.existing_case(&planned.path);
+        let path = paths::unique_path(&wanted, |candidate| {
+            let spelled = vault.existing_case(candidate);
+            vault.exists(&spelled)
+                || vault
+                    .fs()
+                    .metadata(&vault.absolute_path(&spelled))
+                    .is_some()
+        });
+        let text = new_page_text(vault, &path, mode, &content);
         let mut o = Object::new();
-        o.insert("path", planned.path.as_str());
+        o.insert("path", path.as_str());
         o.insert("created", false);
         o.insert("dryRun", true);
-        o.insert("diff", unified_diff("", &text, &planned.path, ""));
+        o.insert("diff", unified_diff("", &text, &path, ""));
+        if path != wanted {
+            let message = tr!(
+                "brulion::cli",
+                "%1 exists: the new page is %2",
+                wanted,
+                path
+            );
+            call.warn("name_taken", &message, Object::new());
+        }
         return call.ok(o, "");
     }
     if !call.lock() {
@@ -519,6 +540,9 @@ pub(super) fn page_create(call: &mut Call<'_>) -> CommandResult {
     let Some(nb) = call.nb() else {
         return call.failed();
     };
+    // Where the page goes when its name is free: its folders as the notebook spells them (a
+    // folder typed in another letter case takes no name).
+    let wanted = nb.vault().existing_case(&planned.path);
     let page = create_page(
         nb.vault(),
         &title,
@@ -531,11 +555,11 @@ pub(super) fn page_create(call: &mut Call<'_>) -> CommandResult {
         return CommandResult::failure(problem_error(&page.problem));
     }
     let hash = nb.read(&page.path).hash;
-    if page.path != planned.path {
+    if page.path != wanted {
         let message = tr!(
             "brulion::cli",
             "%1 exists: the new page is %2",
-            planned.path,
+            wanted,
             page.path
         );
         call.warn("name_taken", &message, Object::new());

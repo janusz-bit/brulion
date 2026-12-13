@@ -1041,6 +1041,45 @@ fn folders_and_settings() {
     assert!(!exists(&dir, "Archiwum"));
 }
 
+/// `page create --dry-run` names the page the run makes — "Dom 2.md" for a taken name, with the
+/// run's warning —, and a folder typed in another letter case takes no name.
+#[test]
+fn page_create_dry_run_names_the_page_it_would_make() {
+    let mut sandbox = Sandbox::new("create-dry");
+    let dir = sandbox.vault(&[("Dom.md", "dom\n"), ("Projekty/Plan.md", "plan\n")]);
+    let dry = sandbox.run(
+        &dir,
+        &["--dry-run", "page", "create", "Dom", "--content", "nowy"],
+    );
+    assert_eq!(dry.code, 0, "{}", dry.describe());
+    assert_eq!(dry.text("path"), "Dom 2.md", "{}", dry.describe());
+    assert_eq!(
+        dry.text("diff"),
+        "--- a/Dom 2.md\n+++ b/Dom 2.md\n@@ -0,0 +1,1 @@\n+nowy\n"
+    );
+    assert!(dry.warned("name_taken"), "{}", dry.describe());
+    assert!(!exists(&dir, "Dom 2.md"));
+    let real = sandbox.run(&dir, &["page", "create", "Dom", "--content", "nowy"]);
+    assert_eq!(real.text("path"), "Dom 2.md", "{}", real.describe());
+    assert!(real.warned("name_taken"), "{}", real.describe());
+    assert_eq!(read_text(&dir, "Dom.md"), "dom\n");
+    // The next one, as the run would number it.
+    let dry = sandbox.run(&dir, &["--dry-run", "page", "create", "Dom"]);
+    assert_eq!(dry.text("path"), "Dom 3.md", "{}", dry.describe());
+    // A folder spelled in another letter case takes no name: the notebook's spelling, no warning.
+    let dry = sandbox.run(&dir, &["--dry-run", "page", "create", "projekty/Ogród"]);
+    assert_eq!(dry.text("path"), "Projekty/Ogród.md", "{}", dry.describe());
+    assert!(!dry.warned("name_taken"), "{}", dry.describe());
+    let real = sandbox.run(&dir, &["page", "create", "projekty/Ogród"]);
+    assert_eq!(
+        real.text("path"),
+        "Projekty/Ogród.md",
+        "{}",
+        real.describe()
+    );
+    assert!(!real.warned("name_taken"), "{}", real.describe());
+}
+
 /// `folder create --dry-run` refuses what the run refuses and names the folder the run makes.
 #[test]
 fn folder_create_dry_run_checks_as_the_real_run() {
