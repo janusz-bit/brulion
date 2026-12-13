@@ -5524,8 +5524,10 @@ A page is edited as a list of **blocks** (Logseq model), backed by `BlockDocumen
   repeater). A calendar entry that is another date of a recurring series (`CalendarModel` entry
   `occurrence`; `spec` is the token as written) offers "Change the whole series…" instead of moving one
   date, and a reminder's time that has rung offers An hour later / Tomorrow at this time, a snooze of
-  that one time (`PlanningActions.snoozeReminder`: a one-off child reminder, as the notification's
-  "Snooze"); a time still to come offers no snooze (it would ring as well). The 🔁 rule changes only
+  that one time (`PlanningActions.snoozeReminder`: a one-off child reminder — after a paragraph, a
+  heading or a callout, which have no children, a one-off bullet that repeats the reminder's
+  text —, as the notification's "Snooze"); a time still to come offers no snooze (it would ring
+  as well). The 🔁 rule changes only
   in its own text (`markdown::setBlockRecurrence`: words after it stay; the same rule in another
   phrasing — the reminder dialog with only the time changed — stays as written). The tokens are named across the copies of a block by
   `markdown::TokenRef` (kind, value, which of the equal ones; markdown/tokenedit.h); the edit is
