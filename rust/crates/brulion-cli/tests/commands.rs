@@ -1946,6 +1946,15 @@ fn polish_argv_and_standard_input() {
     );
     assert_eq!(r.code, 0, "{}", r.describe());
     assert!(r.warned("stdin_invalid_utf8"));
+    // A byte order mark in front (PowerShell, Notepad) goes, and is no invalid text.
+    let r = sandbox.run_with(
+        &dir,
+        &["page", "create", "Nota", "--stdin"],
+        b"\xef\xbb\xbfza\xc5\xbc\xc3\xb3\xc5\x82\xc4\x87 g\xc4\x99\xc5\x9bl\xc4\x85\n",
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(!r.warned("stdin_invalid_utf8"), "{}", r.describe());
+    assert_eq!(read_text(&dir, "Nota.md"), "zażółć gęślą\n");
     // A large text on stdin (5 MB).
     let mut big = vec![b'a'; 5 * 1024 * 1024];
     big.push(b'\n');
