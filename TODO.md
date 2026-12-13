@@ -39,6 +39,141 @@ no open items left.
     (`scripts/desktop-test.sh`) and Android emulator E2E (`e2e-android` PR label) verifying startup
     and recording cold-start timing before/after.
 
+* **Browser build: never overwrite an unread or unrestorable notebook snapshot, and guard against
+  two tabs** *(proposed by Fable 5.2 audit, 2026-12-13)*
+  * **Problem:** In the WASM build the whole notebook is one IndexedDB snapshot.
+    `createIndexedDbStorage().load()` (`web/src/rpc/wasmPersistence.ts:288-309`) swallows IndexedDB
+    open/read errors and returns `null`, which `attachWasmSnapshotPersistence` (`:456-479`) treats
+    as "empty"; a snapshot that `import_snapshot_json` rejects (`src-wasm/src/bridge.rs:372-381`,
+    e.g. any `SNAPSHOT_VERSION` mismatch) becomes `restoreStatus = 'corrupt'` (`:475`). In both
+    cases the app boots the demo notebook, nobody reads `restoreStatus`
+    (`web/src/rpc/wasmLoader.ts:189-190`), and the first edit saves the demo notebook over the
+    user's stored one. `wasmPersistence.test.ts:602-618` pins this ("still persists later edits").
+    There is also no cross-tab coordination (no `BroadcastChannel`, Web Locks or `storage` listener
+    in `web/src`): two tabs each hold a full in-memory vault and the last one to save silently
+    discards the other's edits.
+  * **Done when:** A failed load or a rejected import blocks all saving until the user chooses;
+    the stored snapshot is kept under a separate key and offered as a download; the shell shows a
+    localized (en/pl/de) recovery dialog with "Download the stored notebook", "Retry" and "Start
+    fresh"; `load()` distinguishes "nothing stored" from "could not read"; a second tab is either
+    read-only with a notice or takes over through a Web Lock with the first tab reloading its
+    snapshot, so no tab saves a vault older than the stored one; `docs/WASM.md` describes it.
+  * **Tests:** Vitest in `wasmPersistence.test.ts` (failing IndexedDB open/read, unsupported
+    version, corrupt JSON: the stored value is unchanged after later edits; the pinned test
+    replaced); a `src-wasm` test that a rejected import leaves the in-memory vault untouched;
+    Playwright in `tests/web/wasm-app.e2e.mjs` with two pages in one context editing different
+    notes, then a reload showing both edits, and a seeded unsupported snapshot showing the dialog.
+
+* **Guard whole-page writes against stale content (`page.write` compare-and-swap, AI "Apply",
+  Android share)** *(proposed by Fable 5.2 audit, 2026-12-13)*
+  * **Problem:** Block edits are protected by `baseText`, but `page.write` replaces the file
+    unconditionally (`PageWriteParams`, `rust/crates/brulion-app-shell/src/protocol.rs:1111-1116`;
+    `shell.rs:4163`). Callers write content computed from an old read: (1) AI proposals keep
+    `before` (`src-tauri/src/ai.rs:1974-1991`) but `ApplyProposedChangeArgs` (`:2526-2534`) drops
+    it and `apply_proposed_change_on_backend` (`:2610-2614`) overwrites the note with `after`, as
+    does the browser path (`web/src/store/appStore.ts:4905-4921`), so applying a proposal after
+    the note changed reverts those changes; (2) Android share to "current page" appends to
+    `activePage.content` from the store (`web/src/shell/AndroidPlatformBridge.tsx:346-354`), which
+    is re-read only while the page view is showing (`appStore.ts:2744-2755`); (3) share to the
+    journal turns a failed `page.read` into `existingContent = ''` and then writes only the new
+    bullet over an existing day (`AndroidPlatformBridge.tsx:383-399`); (4) the share toast's Undo
+    writes the old full content back (`:432-437`), dropping anything typed since.
+  * **Done when:** `page.write` accepts an optional `baseContent` (or content hash) and returns a
+    typed `conflict` error with the current content when the note differs; `protocol.generated.ts`
+    is regenerated; AI Apply sends `before` and on conflict shows a localized "the note changed"
+    state with a re-diff instead of writing; share-to-page and share-to-journal append through a
+    Rust-side operation (a new `page.append`, or `quick_capture`, `shell.rs:963`) that reads and
+    writes under the backend lock and fails rather than writing when the read fails; Undo removes
+    only the appended text; `docs/TAURI.md` documents the contract.
+  * **Tests:** `brulion-app-shell` tests for `page.write` with matching, mismatching and absent
+    base (Polish text, CRLF, encrypted notes); `src-tauri` tests that
+    `apply_proposed_change_on_backend` refuses a changed note; Vitest for the AI conflict state and
+    the Android share paths (stale store page, failing `page.read`, Undo after a later edit);
+    desktop E2E: propose, edit the note, apply, expect a conflict and intact text.
+
+* **Fix browser WebDAV sync: keep folders, list every directory, propagate deletions, resolve
+  conflicts** *(proposed by Fable 5.2 audit, 2026-12-13)*
+  * **Problem:** `browserRunWebdavSync` (`web/src/rpc/browserParity.ts:494-760`) is a separate
+    TypeScript sync engine with data-damaging gaps: (1) a remote-only `Projekty/Plan.md` is created
+    with `page.create({ title })` and no folder (`:697-717`), landing at the vault root; the next
+    run uploads that root copy as a new remote file and tries to create the nested note again;
+    (2) listing stops after `MAX_DIRS = 64` directories (`:377-379`), so notes beyond that count as
+    "not on the server" and are uploaded without `If-Match` (`:674-676`), overwriting newer remote
+    versions; (3) deletions never propagate (`deleted: 0`), so deleted notes come back from the
+    other side; (4) a both-sides-changed note only increments `conflicts` (`:645`) on every run
+    with no merge or conflict copy; (5) only `.md` files sync (`:335`), so attachments never
+    arrive. The only test covers the E2EE refusal (`deepAuditRpcRegression.test.ts:50`).
+  * **Done when:** Browser sync either drives the Rust `brulion-sync` engine through a fetch-based
+    transport or the TypeScript engine is fixed so that: remote paths map to the same vault paths
+    (folders and journals included, Polish names), listing has no silent cap (an explicit error
+    past a limit), uploads of files believed new use `If-None-Match: *`, deletions are tracked
+    with a base listing and confirmed through the existing deletion-guard dialog, conflicts
+    produce a merge or a `sync-conflict` copy, and attachments sync or are reported as skipped.
+    Two consecutive runs with no changes transfer nothing.
+  * **Tests:** Vitest against an in-memory fake WebDAV `fetch` (nested folders, more than 64
+    directories, delete on each side, both-sides edit, `412`, idempotent second run, `ąćęłńóśźż`
+    names); Playwright in `tests/web/` against a small Node WebDAV fixture server, checking the
+    tree after two runs and after a remote delete.
+
+* **Stop the RPC storm and the whole-vault word count after every editor command** *(proposed by
+  Fable 5.2 audit, 2026-12-13)*
+  * **Problem:** One editor command on a page (Enter, Tab, a task toggle, a blur that saves a
+    draft) costs about 25 RPCs through the single `Mutex<AppBackend>`: `runEditorCommand` issues 8
+    derived calls (`web/src/store/appStore.ts:3635-3651`), and the `vault.changed` event the same
+    command emits triggers an uncoalesced `refreshCoreData()` (`:2194-2198`) with 9 more
+    (`:2680-2712`) plus 7 for the open page including a second `page.read` (`:2744-2755`). Two of
+    them are `stats.summary`, whose vault half runs `count_markdown` over every Markdown file
+    (`rust/crates/brulion-app-shell/src/lifecycle.rs:867-884`), so each command costs time
+    proportional to the whole notebook. This is worst on Android and in the WASM build.
+  * **Done when:** Vault totals are kept incrementally (per-file counts cached by content key and
+    updated in `sync_vault_events`), or page stats and vault stats are split so editing asks only
+    for page stats; `refreshCoreData` is coalesced (one in flight, one queued) and skips what the
+    originating command already refreshed; one editor command on a page causes at most one
+    `stats.summary` and no duplicate `tree.list`/`tasks.list`/`tags.list`; the frontend keeps its
+    "no roll-back while typing" guarantees (`derivedRefreshSeq`, `ownCommandsRef`).
+  * **Tests:** A `brulion-app-shell` test with a counting hook showing that `stats.summary` after
+    one edit recounts only the changed file, with totals equal to a full recount (Polish text,
+    rename, delete, external change); Vitest counting RPCs per `runEditorCommand` and per burst of
+    `vault.changed` events; before/after timings on a generated 5,000-note vault in the PR.
+
+* **Contain render errors: React error boundaries around the app and each view** *(proposed by
+  Fable 5.2 audit, 2026-12-13)*
+  * **Problem:** `web/src` has no error boundary (`createRoot(rootEl).render(...)` in
+    `web/src/main.tsx:47`; no `componentDidCatch`, `getDerivedStateFromError` or
+    `onUncaughtError`). In React 19 any exception during render unmounts the whole tree, leaving a
+    blank window and losing unsaved block drafts. `src-tauri/src/webview_recovery.rs:1-16` only
+    handles a terminated WebView process (Linux). No concrete trigger is known; the gap is the
+    missing containment.
+  * **Done when:** A root boundary shows a Nocny 2 recovery screen (localized en/pl/de: what
+    happened, "Reload", "Copy details") and records the error through `diag_log_event`; each
+    destination view, the Inspector, modals and extension views have their own boundary, so a
+    failing view shows an inline error with "Try again" while the rail, tabs and editor keep
+    working; unsaved block drafts are flushed before the tree is replaced; `createRoot` gets
+    `onUncaughtError`/`onCaughtError` hooks that log.
+  * **Tests:** Vitest with a component that throws on render (root and per-view boundaries, the
+    draft flush, the diagnostics call, recovery after "Try again"); a desktop E2E test that
+    injects a throwing view through the `e2e` remote control and checks the rest of the shell
+    still answers; before/after screenshots (desktop and phone width) of the recovery screen.
+
+* **PWA: stop serving the previous release's WASM to the new frontend** *(proposed by Fable 5.2
+  audit, 2026-12-13)*
+  * **Problem:** The service worker serves navigations network-first but everything else
+    cache-first (`web/public/sw.js:81-94`), and the WASM pair has fixed names
+    (`./wasm/brulion_wasm.js`, `./wasm/brulion_wasm_bg.wasm`, `sw.js:12-15`;
+    `web/src/rpc/wasmAutoBoot.ts:84-93`, no version in the URL). On the first visit after a
+    release the user gets the new `index.html` and hashed JS bundle with the old cached WASM
+    backend until the new worker takes over. Nothing checks that the two match, so RPC methods
+    added in the release fail and changed payloads render wrongly.
+  * **Done when:** The WASM URLs carry the build id (content hash or `?v=<version+commit>` stamped
+    by `scripts/wasm-web-pack.sh`, as it already stamps `CACHE_VERSION` at `:273-275`), or the
+    frontend compares its build id with one reported by the WASM shell at boot and on mismatch
+    fetches fresh, activates the waiting worker and reloads once (no loop); offline start still
+    works from cache; `docs/WASM.md` describes it.
+  * **Tests:** Vitest for the specifier and handshake logic (match, mismatch, offline); Playwright
+    in `tests/web/`: serve build A, load it, swap the served directory to build B with a different
+    build id, reload once and assert the page reports matching ids and a working RPC; offline
+    reload still boots.
+
 * **Fix `brulion-markdown` lone-`\r` block property removal joining two lines** *(existing TODO,
   verified by Opus 5.5 & Sonnet 5.5)*
   * **Problem:** `set_block_property` (`rust/crates/brulion-markdown/src/blockprops.rs:161-168`)
