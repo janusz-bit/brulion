@@ -1,10 +1,11 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '@/App';
 import { BrulionClient, createMockTransport } from '@/rpc';
+import { installNativeAppFeel } from '@/shell/nativeFeel';
 import { useAppStore } from '@/store/appStore';
 
 const stylesDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'styles');
@@ -114,6 +115,158 @@ describe('Desktop Rail hover geometry (M2)', () => {
     expect(structure()).toEqual(collapsed);
     expect(rail.querySelectorAll('.shell-rail__divider')).toHaveLength(3);
     fireEvent.pointerLeave(rail);
+  });
+});
+
+describe('Desktop Rail focus tooltip, footer divider & extension slot regressions', () => {
+  const rules = readdirSync(stylesDir)
+    .filter((name) => name.endsWith('.css'))
+    .flatMap((name) => parseRules(name, readFileSync(join(stylesDir, name), 'utf8')));
+
+  let cleanupNativeFeel: (() => void) | null = null;
+
+  afterEach(() => {
+    cleanupNativeFeel?.();
+    cleanupNativeFeel = null;
+    delete document.documentElement.dataset.inputModality;
+    delete document.documentElement.dataset.nativeApp;
+  });
+
+  it('guards CSS against truncated focus-tip, curved footer border, and empty extension title gap', () => {
+    const focusTipDecls = rules
+      .filter((rule) => rule.selector === '.shell-rail__focus-tip')
+      .flatMap((rule) => rule.declarations);
+    expect(focusTipDecls.find((d) => d.property === 'position')?.value).toBe('fixed');
+    expect(focusTipDecls.some((d) => d.property === 'right')).toBe(false);
+    expect(focusTipDecls.some((d) => d.property === 'text-overflow')).toBe(false);
+
+    // `.shell-rail__footer` inherits rounded corners from `.shell-rail__group`, so a `border-top`
+    // draws a curved arch above the footer icons; the separator must be a dedicated straight divider.
+    const footerBorderTops = rules
+      .filter((rule) => rule.selector.endsWith('.shell-rail__footer'))
+      .flatMap((rule) => rule.declarations)
+      .filter((d) => d.property === 'border-top');
+    expect(footerBorderTops).toEqual([]);
+    expect(rules.some((rule) => rule.selector === '.shell-rail__footer-divider')).toBe(true);
+
+    // Extension contributions in the rail must not reserve an empty pseudo-element gap for a hidden title.
+    const emptyTitleSpacer = rules.filter((rule) =>
+      rule.selector.includes('m9b-contrib-section:not(:has(.m9b-contrib-section__title))::before'),
+    );
+    expect(emptyTitleSpacer).toEqual([]);
+  });
+
+  it('never shows a focus tooltip after a pointer click and pointer leave', async () => {
+    setViewportWidth(1280);
+    cleanupNativeFeel = installNativeAppFeel({ nativeApp: true });
+    render(<App client={new BrulionClient(createMockTransport({ language: 'pl' }))} />);
+    await screen.findByTestId('journal-view');
+
+    const rail = screen.getByTestId('desktop-rail');
+    const habitsBtn = within(rail).getByRole('button', { name: 'Nawyki' });
+
+    fireEvent.pointerEnter(rail);
+    fireEvent.pointerDown(habitsBtn);
+    fireEvent.mouseDown(habitsBtn);
+    habitsBtn.focus();
+    fireEvent.pointerUp(habitsBtn);
+    fireEvent.mouseUp(habitsBtn);
+    fireEvent.click(habitsBtn);
+    await screen.findByTestId('habits-view');
+    fireEvent.pointerLeave(rail);
+
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  it('renders keyboard focus tooltips in a full-text portal outside overflow:hidden rail and dismisses on Escape or pointer click', async () => {
+    setViewportWidth(1280);
+    cleanupNativeFeel = installNativeAppFeel({ nativeApp: true });
+    render(<App client={new BrulionClient(createMockTransport({ language: 'pl' }))} />);
+    await screen.findByTestId('journal-view');
+
+    const rail = screen.getByTestId('desktop-rail');
+    const habitsBtn = within(rail).getByRole('button', { name: 'Nawyki' });
+
+    // Switch to keyboard modality (Tab) and focus Nawyki on the collapsed rail.
+    fireEvent.keyDown(window, { key: 'Tab' });
+    act(() => {
+      habitsBtn.focus();
+    });
+
+    const tip = screen.getByRole('tooltip');
+    expect(tip).toHaveTextContent('Nawyki');
+    expect(rail.contains(tip)).toBe(false);
+    expect(habitsBtn).toHaveAttribute('aria-describedby', tip.id);
+
+    // Escape dismisses the keyboard tooltip.
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+
+    // Bottom footer item (Ustawienia) also renders cleanly outside the clipped rail.
+    const settingsBtn = within(rail).getByRole('button', { name: 'Ustawienia' });
+    fireEvent.keyDown(window, { key: 'Tab' });
+    act(() => {
+      settingsBtn.focus();
+    });
+    const settingsTip = screen.getByRole('tooltip');
+    expect(settingsTip).toHaveTextContent('Ustawienia');
+    expect(rail.contains(settingsTip)).toBe(false);
+
+    // Pointer interaction anywhere clears the keyboard tooltip immediately.
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  it('renders the sidebar extension slot and footer divider with unified rail structure', async () => {
+    setViewportWidth(1280);
+    render(<App client={new BrulionClient(createMockTransport({ language: 'pl' }))} />);
+    await screen.findByTestId('journal-view');
+
+    const rail = screen.getByTestId('desktop-rail');
+    expect(rail.querySelector('.shell-rail__footer-divider')).not.toBeNull();
+
+    const contribSection = await screen.findByTestId('ext-contrib-sidebar');
+    expect(contribSection).toHaveClass('m9b-contrib-section--rail');
+    expect(contribSection.querySelector('.m9b-contrib-section__title')).toBeNull();
+    expect(contribSection.querySelector('.m9b-contrib-section__divider')).not.toBeNull();
+    const contribBtn = screen.getByTestId('ext-contrib-sidebar-quick-log-set');
+    expect(contribBtn).toHaveClass('shell-rail__item');
+    expect(contribBtn.querySelector('.shell-rail__icon')).not.toBeNull();
+    expect(contribBtn.querySelector('.shell-rail__label')).not.toBeNull();
+  });
+
+  it('shows hover tooltip without sticking on click when railExpands is disabled', async () => {
+    setViewportWidth(1280);
+    cleanupNativeFeel = installNativeAppFeel({ nativeApp: true });
+    render(<App client={new BrulionClient(createMockTransport({ language: 'pl' }))} />);
+    await screen.findByTestId('journal-view');
+
+    act(() => {
+      const current = useAppStore.getState().uiLayout;
+      useAppStore.setState({
+        uiLayout: current ? { ...current, railExpands: false } : null,
+      });
+    });
+
+    const rail = screen.getByTestId('desktop-rail');
+    const habitsBtn = within(rail).getByRole('button', { name: 'Nawyki' });
+
+    fireEvent.pointerEnter(rail);
+    expect(rail).not.toHaveClass('shell-rail--hovered');
+    fireEvent.pointerEnter(habitsBtn);
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Nawyki');
+
+    fireEvent.pointerDown(habitsBtn);
+    fireEvent.mouseDown(habitsBtn);
+    habitsBtn.focus();
+    fireEvent.pointerUp(habitsBtn);
+    fireEvent.mouseUp(habitsBtn);
+    fireEvent.click(habitsBtn);
+    await screen.findByTestId('habits-view');
+    fireEvent.pointerLeave(habitsBtn);
+    fireEvent.pointerLeave(rail);
+
+    expect(screen.queryByRole('tooltip')).toBeNull();
   });
 });
 
