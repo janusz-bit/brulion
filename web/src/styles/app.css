@@ -6688,8 +6688,17 @@ input[type='checkbox'].b-switch:focus-visible {
 
 .reading-task {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: var(--brulion-space-2);
+}
+
+/* A task's chips follow its text and go on to a next line as a whole (docs/REDESIGN.md "Tasks"). */
+.reading-task__chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 
 .reading-task__icon {

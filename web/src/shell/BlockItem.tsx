@@ -358,6 +358,143 @@ export function hasRecurrenceToken(text: string, rules: readonly string[]): bool
   });
 }
 
+/** The 🔁 rule a block's chip names: the canonical rule and its words in the UI's language. */
+export function taskRecurrenceRules(block: EditorBlock): string[] {
+  return block.recurrenceLabel ? [block.recurrence ?? '', block.recurrenceLabel] : [];
+}
+
+/**
+ * A task's text without the tokens its chips stand for — what a view that shows the chips
+ * (the outliner, reading mode) shows of the text. The block's own text stays as written.
+ */
+export function taskDisplayText(block: EditorBlock, text: string = block.text): string {
+  const priority = (block.priority ?? '').toLowerCase();
+  const rules = taskRecurrenceRules(block);
+  return stripRenderedTaskMetadata(text, {
+    reminder: Boolean(block.reminder),
+    due: Boolean(block.due),
+    scheduled: Boolean(block.scheduled),
+    start: Boolean(block.start),
+    priority: priority === 'a' || priority === 'b' || priority === 'c',
+    recurrence: rules.length > 0 && hasRecurrenceToken(text, rules) ? rules : undefined,
+    done: Boolean(block.doneLabel),
+    cancelled: Boolean(block.cancelledLabel),
+  });
+}
+
+/**
+ * A task's chips for a view that only shows the note (reading mode, a printed page): the same
+ * chips as the outliner's, drawn with their icons, not buttons.
+ */
+export function ReadOnlyTaskChips({ block }: { block: EditorBlock }) {
+  const { t } = useI18n();
+  const priority = (block.priority ?? '').toLowerCase();
+  const rules = taskRecurrenceRules(block);
+  const chips: ReactNode[] = [];
+  if (priority === 'a' || priority === 'b' || priority === 'c') {
+    const label =
+      priority === 'a'
+        ? t('tasksPriorityHigh')
+        : priority === 'b'
+          ? t('tasksPriorityMedium')
+          : t('tasksPriorityLow');
+    chips.push(
+      <span key="priority" className="b-chip b-chip--neutral block-chip" title={label}>
+        {priority === 'a' ? (
+          <ArrowUp size={13} aria-hidden="true" />
+        ) : priority === 'b' ? (
+          <ArrowRight size={13} aria-hidden="true" />
+        ) : (
+          <ArrowDown size={13} aria-hidden="true" />
+        )}
+        <span>{label}</span>
+      </span>,
+    );
+  }
+  if (block.reminder) {
+    chips.push(
+      <span
+        key="reminder"
+        className="b-chip b-chip--reminder block-chip"
+        title={block.reminderAlarm ? t('dateChipKindAlarm') : t('dateChipKindReminder')}
+      >
+        {block.reminderAlarm ? (
+          <BellRing size={13} aria-hidden="true" />
+        ) : (
+          <AlarmClock size={13} aria-hidden="true" />
+        )}
+        <span className="voice-meta">{block.reminder}</span>
+      </span>,
+    );
+  }
+  if (block.due) {
+    chips.push(
+      <span
+        key="due"
+        className={`b-chip ${block.overdue ? 'b-chip--overdue' : 'b-chip--due'} block-chip`}
+        title={t('dateChipKindDue')}
+      >
+        {block.overdue ? (
+          <AlertCircle size={13} aria-hidden="true" />
+        ) : (
+          <Calendar size={13} aria-hidden="true" />
+        )}
+        <span>{block.due}</span>
+      </span>,
+    );
+  }
+  if (block.scheduled) {
+    chips.push(
+      <span key="scheduled" className="b-chip b-chip--scheduled block-chip" title={t('dateChipKindScheduled')}>
+        <Hourglass size={13} aria-hidden="true" />
+        <span>{block.scheduled}</span>
+      </span>,
+    );
+  }
+  if (block.start) {
+    chips.push(
+      <span key="start" className="b-chip b-chip--neutral block-chip" title={t('dateChipKindStart')}>
+        <PlaneTakeoff size={13} aria-hidden="true" />
+        <span>{block.start}</span>
+      </span>,
+    );
+  }
+  if (rules.length > 0 && hasRecurrenceToken(block.text, rules)) {
+    chips.push(
+      <span key="recurrence" className="b-chip b-chip--recurrence block-chip" title={t('tasksDetailRecurrence')}>
+        <Repeat size={13} aria-hidden="true" />
+        <span>{block.recurrenceLabel}</span>
+      </span>,
+    );
+  }
+  if (block.doneLabel) {
+    chips.push(
+      <span key="done" className="b-chip b-chip--done block-chip" title={`${t('taskStateDone')}: ${block.doneLabel}`}>
+        <Check size={13} aria-hidden="true" />
+        <span>{block.doneLabel}</span>
+      </span>,
+    );
+  }
+  if (block.cancelledLabel) {
+    chips.push(
+      <span
+        key="cancelled"
+        className="b-chip b-chip--done block-chip"
+        title={`${t('taskStateCancelled')}: ${block.cancelledLabel}`}
+      >
+        <X size={13} aria-hidden="true" />
+        <span>{block.cancelledLabel}</span>
+      </span>,
+    );
+  }
+  if (chips.length === 0) return null;
+  return (
+    <span className="reading-task__chips" data-testid={`reading-task-chips-${block.id}`}>
+      {chips}
+    </span>
+  );
+}
+
 function scrollToFootnoteCitation(fnId: string) {
   if (typeof document === 'undefined') return;
   const escaped =
@@ -1426,9 +1563,7 @@ export function BlockItem({
   const pageInlineCalcs = inlineCalcs ?? richBlocks?.inlineCalcs;
   // The 🔁 rule has a chip where the text writes it as the parser's rule or as its words in the
   // UI's language (the shell names both); the chip opens the menu of the date the rule repeats.
-  const recurrenceRules = block.recurrenceLabel
-    ? [block.recurrence ?? '', block.recurrenceLabel]
-    : [];
+  const recurrenceRules = taskRecurrenceRules(block);
   const showRecurrence =
     recurrenceRules.length > 0 && hasRecurrenceToken(block.text, recurrenceRules);
   const recurrenceChipKind: DateChipKind | null = block.due
@@ -1443,16 +1578,7 @@ export function BlockItem({
             : 'reminder'
           : null;
   // The chips below stand for these tokens, so the display text drops them (never the source).
-  const displayText = stripRenderedTaskMetadata(block.text, {
-    reminder: Boolean(block.reminder),
-    due: Boolean(block.due),
-    scheduled: Boolean(block.scheduled),
-    start: Boolean(block.start),
-    priority: showPriority,
-    recurrence: showRecurrence ? recurrenceRules : undefined,
-    done: Boolean(block.doneLabel),
-    cancelled: Boolean(block.cancelledLabel),
-  });
+  const displayText = taskDisplayText(block);
 
   const hasMirrorContent =
     isFocused &&

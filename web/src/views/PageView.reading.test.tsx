@@ -202,6 +202,40 @@ describe('PageView Reading mode rich blocks (M3)', () => {
     expect(reading.textContent).not.toContain('| A |');
   });
 
+  it("draws a task's dates, rule and done date as chips, never as the note's raw tokens", async () => {
+    const { pageView } = await openPageInApp('page-nocny2');
+    const reading = await showBlocksInReadingMode(pageView, [
+      block('t-rich', 'Opłacić czynsz 📅 2026-12-20 ⏰ 2026-12-19 09:00 🔁 every month #dom', {
+        isTask: true,
+        taskStatus: 'todo',
+        due: 'Dec 20',
+        reminder: 'Dec 19 09:00',
+        recurrence: 'every month',
+        recurrenceLabel: 'every month',
+      }),
+      block('t-closed', 'Zrobić zakupy ✅ 2026-12-12', {
+        isTask: true,
+        done: true,
+        taskStatus: 'done',
+        doneLabel: 'yesterday',
+      }),
+    ]);
+    const rich = within(reading).getByTestId('reading-task-t-rich');
+    expect(rich.textContent).not.toMatch(/📅|⏰|🔁|2026-12-20|2026-12-19/);
+    expect(rich).toHaveTextContent('Opłacić czynsz');
+    const chips = within(rich).getByTestId('reading-task-chips-t-rich');
+    expect(chips).toHaveTextContent('Dec 19 09:00');
+    expect(chips).toHaveTextContent('Dec 20');
+    expect(chips).toHaveTextContent('every month');
+    expect(chips.querySelectorAll('svg').length).toBe(3);
+
+    const closed = within(reading).getByTestId('reading-task-t-closed');
+    expect(closed.textContent).not.toMatch(/✅|2026-12-12/);
+    expect(within(closed).getByTestId('reading-task-chips-t-closed')).toHaveTextContent(
+      'yesterday',
+    );
+  });
+
   it('shows a doing task differently from an open one, with a readable state label', async () => {
     const { pageView } = await openPageInApp('page-nocny2');
     const reading = await showBlocksInReadingMode(pageView, [
