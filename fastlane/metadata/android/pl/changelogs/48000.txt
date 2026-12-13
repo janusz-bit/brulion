@@ -1,0 +1,7 @@
+Nowości w 0.48.0:
+• Szybka notatka czyta daty i nie gubi liter
+• Przypomnienia, zadania i pasek przegapionych przypomnień w dzienniku
+• Kopie zapasowe, rdzeń i CLI
+• Szlify Nocny 2
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.48.0

@@ -7,6 +7,20 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.48.0 — 13 grudnia 2026
+
+**Szybka notatka, przypomnienia i zadania**
+- **Szybka notatka czyta daty i nie gubi liter** — zapisana linia z datą staje się zadaniem: „jutro o 18” dostaje przypomnienie (⏰), „w piątek” termin (📅), przez nowe RPC `journal.capture` (ten sam parser co `brulion-cli capture`), a komunikat mówi, czym linia się stała; litery wpisane, zanim okno Szybkiej notatki się otworzy, zostają, a okno chowa się zamiast zamykać, więc każde następne pojawia się od razu; `Ctrl+N` → tytuł → `Enter` zachowuje kursor i tekst wpisany po zmianie nazwy.
+- **Pasek przegapionych przypomnień w dzienniku działa** — „Zrobione” kończy właściwe zadanie, „Odłóż” przesuwa właściwą linię o ustawiony czas, każda pozycja otwiera swoją notatkę, a „Odrzuć” zostaje zapamiętane (nowe RPC `reminders.dismissMissed`); punkty `- ⏰` pod zrobionymi zadaniami już się nie pokazują, powtarzane przypomnienia pokazują ostatnie przegapione wystąpienie, a alarmy są pierwsze.
+- **Zadania, kalendarz i przypomnienia na Androidzie** — edycja zadania zachowuje CRLF, kod w linii i znacznik alarmu `⏰!`, a przypomnienie z samą godziną dostaje datę zadania; okienko przypomnienia w Zadaniach ma datę, godzinę, alarm i „Zapisz”, a „+1 h” przechodzi przez północ; widok dnia w kalendarzu odhacza właściwe zadanie; przypomnienia na Androidzie mają stałe klucze, a aplikacja na Androidzie nie pada już przy starcie.
+
+**Kopie zapasowe, rdzeń i CLI**
+- **Kopie i ustawienia** — kopie nie zawierają już wszystkich wcześniejszych kopii (`.brulion-backups` jest pomijany, a własny folder kopii nie dokłada archiwów tego notatnika); ponownie otwarty notatnik zachowuje ustawienia urządzenia.
+- **Poprawki rdzenia i CLI** — zmiana nazwy i przeniesienie nie zapisują notatek spoza UTF-8 z U+FFFD, a odczyt nie wychodzi z notatnika przez dowiązania; `remind list` liczy w czasie lokalnym, „w pon. o 9” zachowuje godzinę, „o 24:00” jest rozumiane, a nazwy ulic i numery wersji nie są już czytane jako daty; kwoty nie gubią grosza przy połówkach; naprawiono szukanie `in:journals`/`in:pages`, ponowny import rozszerzeń `İ`/`ẞ`, długie tytuły polskie i CJK oraz `task depend` dla zadania czekającego na siebie.
+
+**Szlify Nocny 2**
+- **Znaczniki, stany i widoki** — znaczniki zadań mają ikony Lucide i daty w języku interfejsu zamiast emoji z notatki (także w trybie czytania i wynikach szukania), plus znaczniki reguł 🔁 i dat ✅/❌; stany zadań słowami („W trakcie”, „Anulowane”, „Oczekuje”), priorytety jako strzałki; równa siatka 3×2 zakładek Inspektora z „+N więcej”; kropki w wąskich komórkach miesiąca i „+N więcej” w jednej linii; przełączniki w Ustawieniach; komunikaty oznaczone ikoną; obliczenia w kolorze tekstu; ikony paska w palecie poleceń; „Kopiuj” bloku kodu, dostępne nazwy i cudzysłowy po polsku i niemiecku.
+
 ## 0.47.0 — 13 grudnia 2026
 
 **Agenci, czat AI i zgodność z Obsidianem / Logseq**

@@ -7,6 +7,20 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.48.0 — 13. Dezember 2026
+
+**Schnellnotiz, Erinnerungen & Aufgaben**
+- **Die Schnellnotiz liest Daten und verliert keinen Tastendruck** — eine erfasste Zeile mit Datum wird zur Aufgabe: „jutro o 18“ bekommt eine Erinnerung (⏰), „w piątek“ ein Fälligkeitsdatum (📅), über den neuen RPC `journal.capture` (derselbe Parser wie `brulion-cli capture`), und die Meldung sagt, was aus der Zeile wurde; was getippt wird, während sich das Schnellnotiz-Fenster öffnet, bleibt erhalten, und das Fenster wird versteckt statt geschlossen, sodass jede weitere Notiz sofort erscheint; `Strg+N` → Titel → `Enter` behält den Cursor und den nach dem Umbenennen getippten Text.
+- **Das Banner verpasster Erinnerungen im Journal funktioniert** — „Erledigt“ schließt die richtige Aufgabe ab, „Zurückstellen“ verschiebt die richtige Zeile um die eingestellte Zeit, jeder Eintrag öffnet seine Notiz, und „Verwerfen“ bleibt gespeichert (neuer RPC `reminders.dismissMissed`); `- ⏰`-Punkte unter erledigten Aufgaben erscheinen nicht mehr, wiederkehrende Erinnerungen zeigen ihr letztes verpasstes Vorkommen, Alarme zuerst.
+- **Aufgaben, Kalender & Android-Erinnerungen** — das Bearbeiten einer Aufgabe behält CRLF, Inline-Code und das Alarm-Kennzeichen `⏰!`, und eine Erinnerung nur mit Uhrzeit bekommt das Datum der Aufgabe; das Erinnerungs-Popover in Aufgaben hat Datum, Uhrzeit, Alarm und Speichern, und „+1 h“ geht über Mitternacht; die Tagesansicht des Kalenders hakt die richtige Aufgabe ab; Android-Erinnerungen haben stabile Schlüssel, und die Android-App stürzt beim Start nicht mehr ab.
+
+**Sicherungen, Kern & CLI**
+- **Sicherungen und Einstellungen** — Sicherungen enthalten nicht mehr alle früheren Sicherungen (`.brulion-backups` wird ignoriert, und ein eigener Sicherungsordner lässt die Archive dieses Notizbuchs aus); ein erneut geöffnetes Notizbuch behält seine Geräteeinstellungen.
+- **Kern- und CLI-Korrekturen** — Umbenennen und Verschieben schreiben Notizen, die kein UTF-8 sind, nie mit U+FFFD neu, und Lesen folgt keinen symbolischen Links aus dem Notizbuch hinaus; `remind list` rechnet in Ortszeit, „w pon. o 9“ behält die Uhrzeit, „o 24:00“ wird verstanden, und Straßennamen sowie Versionsnummern werden nicht mehr als Daten gelesen; Geldbeträge verlieren bei halben Groschen keinen Groschen mehr; behoben: Suche mit `in:journals`/`in:pages`, erneuter Import von `İ`/`ẞ`-Endungen, lange polnische und CJK-Titel sowie `task depend` für eine Aufgabe, die auf sich selbst wartet.
+
+**Nocny-2-Feinschliff**
+- **Chips, Zustände und Ansichten** — Aufgaben-Chips zeigen Lucide-Symbole und Daten in der Sprache der Oberfläche statt der Emoji der Notiz (auch im Lesemodus und in Suchergebnissen), dazu Chips für 🔁-Regeln und ✅/❌-Daten; Aufgabenzustände in Worten („In Arbeit“, „Abgebrochen“, „Wartet“) und Prioritäten als Pfeile; ein gleichmäßiges 3×2-Raster der Inspektor-Tabs mit „+N weitere“; Punkte in schmalen Monatszellen des Kalenders und „+N weitere“ in einer Zeile; Schalter in den Einstellungen; Meldungen mit einem Symbol markiert; Berechnungen in Textfarbe; die Symbole der Leiste in der Befehlspalette; „Kopieren“ im Codeblock, barrierefreie Namen und Anführungszeichen auf Polnisch und Deutsch.
+
 ## 0.47.0 — 13. Dezember 2026
 
 **Agenten, KI-Chat & Obsidian-/Logseq-Parität**

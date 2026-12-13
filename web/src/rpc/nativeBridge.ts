@@ -6573,7 +6573,7 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettingsDto = {
   detailedLog: false,
   onboardingCompleted: false,
   trayLanguage: '',
-  appVersion: '0.47.0',
+  appVersion: '0.48.0',
   sourceUrl: 'https://github.com/janusz-bit/brulion',
   licenseUrl: 'https://github.com/janusz-bit/brulion/blob/main/LICENSE',
   defaultShortcut: 'CommandOrControl+Shift+Space',
