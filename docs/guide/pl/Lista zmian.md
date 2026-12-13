@@ -7,6 +7,17 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.46.2 — 13 grudnia 2026
+
+**Rozszerzenia, modułowość i bezpieczeństwo**
+- **Wyłączone rozszerzenia znikają ze wszystkich menu i pamiętają swój stan** — wyłączenie wbudowanych rozszerzeń (`Siłownia`, `Nawyki`, `Fiszki`, a w przeglądarce także `Asystent`) zachowuje stan po przeładowaniu w przeglądarkowym WASM i na desktopie, natychmiast usuwa je z szyny desktopowej, szuflady i pigułki mobilnej, przełącznika `Agenci ▾`, Palety poleceń oraz Ustawień → Układ i blokuje dostęp centralnie w nawigacji i RPC Rusta.
+- **Modułowy runtime rozszerzeń i twarde zatwierdzenia** — dodano wspólny rejestr destynacji, generyczne sloty `<ExtensionSlot>`, `ExtensionHostView` i `replaceView` (z trwałą ochroną Ustawień i Rozszerzeń w Ruście i w Web); `extensions_vm` oraz `brulion-app-shell` uruchamiają rozszerzenia z notatnika (`page:`, `wasm:`, `file:`) i nadpisania wbudowanych dopiero po włączeniu i jawnym zatwierdzeniu (obejmującym także hash towarzyszącej binarki `.wasm`), wyładowują wyłączone rozszerzenia i nie instancjują niezatwierdzonych plików WASM podczas listowania.
+
+**Trwałość danych, powłoka i poprawki UI/UX**
+- **Strukturalny zapis w WASM i na desktopie** — zastąpiono ręczną listę zapisu WASM monotoniczną rewizją `TrackingFs` (`persistenceRevision()`), dzięki czemu każda mutacja RPC zapisuje się w IndexedDB; otwieranie/zamykanie dokumentacji offline nie kasuje już notatnika użytkownika, produkcyjny WASM nie spada po cichu do atrapy, desktopowy `shell-state.json` zachowuje wszystkie 6 sekcji automatyzacji (sekrety w keychainie) oraz nieznane klucze, `TrackingFs` tłumi własne echa watchera dla wszystkich RPC, a usunięte nawyki `#nawyk` z Markdowna dostają tombstones.
+- **Klawiatura powłoki, stos nakładek, karty i tablet** — terminal trybu Code przejmuje skróty (`Ctrl+W`, `Ctrl+N`, `Ctrl+K`, `?`, `Alt+strzałki`), ekrany Intro/Start blokują skróty w tle, wspólny stos nakładek zamyka na `Escape` tylko wierzchni modal z poszanowaniem `preventDefault()` pól wewnątrz i pułapką `Tab` w szufladach mobilnych, zamknięcie aktywnej karty lub usunięcie strony wybiera sąsiada bez nadpisywania `tabs[0]`, a tablet (`720–899 px`) zyskuje wysuwany prawy arkusz Inspektora (`Ctrl+\`).
+- **Edytor, kalendarz i szlify Nocny 2** — ograniczono fiszki `::` do talii, naprawiono lokalne daty w `{{date}}`/Szybkim przechwytywaniu/„za godzinę” o północy, poprawiono podpowiedzi dat, kompozycję IME, Backspace za zwiniętym blokiem, pozycjonowanie popoverów, deduplikację kalendarza (z zachowaniem alarmów i wielu godzin) oraz komunikat CalDAV w przeglądarce; wdrożono regułę One Warm Light w Inspektorze i Palecie, naprawiono przepełnienie w Rozszerzeniach, usunięto podwójny nagłówek „Motyw”, przywrócono uczciwe „To urządzenie” w szufladzie telefonu i usunięto monospace z komunikatów tekstowych.
+
 ## 0.46.1 — 12 grudnia 2026
 
 **Poprawki edytora, widoków i interfejsu**
