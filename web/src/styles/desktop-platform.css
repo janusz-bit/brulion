@@ -1498,6 +1498,11 @@ button.logs-row__main:hover {
   flex: 1;
 }
 
+/* While the notebook loads: the field alone, where the window's field will stand. */
+.capture--loading {
+  padding: var(--brulion-space-4);
+}
+
 .capture__head {
   min-height: 40px;
   display: flex;

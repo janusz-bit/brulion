@@ -67,11 +67,15 @@ function isMacOs(): boolean {
   return typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent);
 }
 
+/**
+ * The capture window hides instead of closing: made again it would load the page and the
+ * notebook anew, and what the user types in that time is lost — kept, it shows at once.
+ */
 async function closeOrHideWindow(): Promise<void> {
   if (!isTauriRuntime()) return;
   try {
     const { getCurrentWindow } = await import('@tauri-apps/api/window');
-    await getCurrentWindow().close();
+    await getCurrentWindow().hide();
   } catch {
     window.close();
   }
@@ -141,7 +145,14 @@ export function QuickCaptureBody({
     const focusArea = () => {
       textareaRef.current?.focus();
     };
-    const raf = requestAnimationFrame(focusArea);
+    // The first focus puts the caret after the text: what was typed while the window loaded
+    // goes on where it ended.
+    const raf = requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    });
     if (host === 'window') {
       window.addEventListener('focus', focusArea);
     }
@@ -623,15 +634,37 @@ export function QuickCaptureModal({ compact = false }: { compact?: boolean }) {
 
 export function QuickCaptureWindow({ initialText = '' }: { initialText?: string }) {
   const ready = useAppStore((s) => s.ready);
+  // A text handed to the window while it was open (a capture link, the tray).
+  const handedText = useAppStore((s) => s.quickCaptureInitialText);
   const { t } = useI18n();
+  // What is typed while the notebook loads — the window opens with the keyboard's shortcut, and
+  // a quick hand types at once — is kept and becomes the capture's text.
+  const [earlyText, setEarlyText] = useState('');
 
   if (!ready) {
     return (
       <div className="window-root window-root--quick-capture" data-testid="window-root" data-window="quick-capture">
-        <div className="shell-lazy-fallback">{t('loading')}</div>
+        <div className="capture capture--loading">
+          <textarea
+            className="capture__text"
+            data-testid="capture-early-textarea"
+            aria-label={t('captureTitle')}
+            placeholder={t('loading')}
+            autoFocus
+            value={earlyText}
+            onChange={(e) => setEarlyText(e.target.value)}
+          />
+        </div>
       </div>
     );
   }
+
+  const given = handedText.trim() ? handedText : initialText;
+  const startText = earlyText.trim()
+    ? given.trim()
+      ? `${given} ${earlyText}`
+      : earlyText
+    : given;
 
   return (
     <div
@@ -639,7 +672,7 @@ export function QuickCaptureWindow({ initialText = '' }: { initialText?: string 
       data-testid="window-root"
       data-window="quick-capture"
     >
-      <QuickCaptureBody host="window" initialText={initialText} />
+      <QuickCaptureBody host="window" initialText={startText} />
     </div>
   );
 }

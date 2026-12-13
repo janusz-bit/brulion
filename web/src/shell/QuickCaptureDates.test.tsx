@@ -112,3 +112,36 @@ describe('quick capture reads the date written into the line', () => {
     expect(screen.queryByTestId('capture-hint-time')).toBeNull();
   }, 20_000);
 });
+
+describe('the quick capture window', () => {
+  it('keeps what is typed while the notebook loads and goes on after it', async () => {
+    const { act } = await import('@testing-library/react');
+    const base = createMockTransport();
+    let release: (() => void) | null = null;
+    const transport: RpcTransport = {
+      kind: base.kind,
+      async call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
+        if (method === 'app.bootstrap') {
+          // The notebook takes its time to load.
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        }
+        return base.call(method, params);
+      },
+      subscribe: (listener) => base.subscribe(listener),
+    };
+    render(<App client={new BrulionClient(transport)} windowKindOverride="quick-capture" />);
+    const early = await screen.findByTestId<HTMLTextAreaElement>('capture-early-textarea');
+    expect(early).toHaveFocus();
+    fireEvent.change(early, { target: { value: 'Kupić chleb żytni' } });
+
+    await waitFor(() => expect(release).not.toBeNull());
+    await act(async () => {
+      release?.();
+    });
+    const field = await screen.findByTestId<HTMLTextAreaElement>('capture-textarea');
+    expect(field.value).toBe('Kupić chleb żytni');
+    expect(screen.queryByTestId('capture-early-textarea')).toBeNull();
+  }, 20_000);
+});
