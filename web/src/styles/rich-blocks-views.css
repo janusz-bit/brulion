@@ -2712,3 +2712,215 @@
   display: inline;
   white-space: nowrap;
 }
+
+/* 6. Wave 3 — Obsidian Bases Inline Power Toolbar & Grouped Table Rows */
+
+.bv-power-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-2) var(--brulion-space-3);
+  border-bottom: 1px solid var(--brulion-border-subtle);
+  background: var(--brulion-bg-sunken);
+}
+
+.bv-power-bar__search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 180px;
+  min-width: 150px;
+  max-width: 320px;
+}
+
+.bv-power-bar__search-icon {
+  position: absolute;
+  left: var(--brulion-space-2);
+  color: var(--brulion-fg-faint);
+  pointer-events: none;
+}
+
+.bv-power-bar__search-input {
+  width: 100%;
+  height: 28px;
+  padding-left: calc(var(--brulion-space-6) + 2px);
+  padding-right: var(--brulion-space-6);
+  font-size: var(--brulion-text-label);
+}
+
+.bv-power-bar__clear {
+  position: absolute;
+  right: var(--brulion-space-1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--brulion-radius-xs);
+  background: transparent;
+  color: var(--brulion-fg-muted);
+  cursor: pointer;
+}
+
+.bv-power-bar__clear:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.bv-power-bar__controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--brulion-space-2);
+}
+
+.bv-power-bar__control {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brulion-space-1);
+  height: 28px;
+  padding: 0 var(--brulion-space-1) 0 var(--brulion-space-2);
+  border-radius: var(--brulion-radius-sm);
+  border: 1px solid var(--brulion-border);
+  background: var(--brulion-bg-elevated);
+  color: var(--brulion-fg-muted);
+}
+
+.bv-power-bar__ctrl-icon {
+  flex-shrink: 0;
+  color: var(--brulion-fg-faint);
+}
+
+.bv-power-bar__select {
+  height: 24px;
+  border: 0;
+  background: transparent;
+  color: var(--brulion-fg);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
+  cursor: pointer;
+  outline: none;
+}
+
+.bv-power-bar__select:focus-visible {
+  outline: 2px solid var(--brulion-focus);
+  outline-offset: 1px;
+  border-radius: var(--brulion-radius-xs);
+}
+
+.bv-power-bar__sort-dir {
+  width: 22px;
+  height: 22px;
+}
+
+.bv-power-bar__new-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brulion-space-1);
+  height: 28px;
+}
+
+.bv-new-row-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-2) var(--brulion-space-3);
+  border-bottom: 1px solid var(--brulion-border-subtle);
+  background: var(--brulion-bg-elevated);
+}
+
+.bv-new-row-bar__input {
+  flex: 1 1 200px;
+  min-width: 160px;
+  height: 30px;
+  font-size: var(--brulion-text-body);
+}
+
+.bv-new-row-bar__tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--brulion-space-1);
+}
+
+.base-table__group-row td {
+  padding: var(--brulion-space-1) var(--brulion-space-3);
+  background: var(--brulion-bg-sunken);
+  border-bottom: 1px solid var(--brulion-border);
+}
+
+.base-table__group-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  width: 100%;
+  padding: var(--brulion-space-1) 0;
+  border: 0;
+  background: transparent;
+  color: var(--brulion-fg);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.base-table__group-toggle:hover {
+  color: var(--brulion-accent-text);
+}
+
+.base-table__group-toggle:focus-visible {
+  outline: 2px solid var(--brulion-focus);
+  outline-offset: 2px;
+  border-radius: var(--brulion-radius-xs);
+}
+
+.base-table__group-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.base-table__group-count {
+  height: 18px;
+  padding: 0 var(--brulion-space-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 7. Wave 3 — Logseq-style PDF Citation-to-Journal Bar */
+
+.pdf-cite-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-2) var(--brulion-space-3);
+  margin-bottom: var(--brulion-space-3);
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-sunken);
+  border: 1px solid var(--brulion-border-subtle);
+}
+
+.pdf-cite-bar__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brulion-space-1);
+  padding: 2px var(--brulion-space-2);
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-chip-neutral-bg);
+  color: var(--brulion-fg-muted);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.pdf-cite-bar__input {
+  flex: 1 1 220px;
+  min-width: 160px;
+  height: 30px;
+  font-size: var(--brulion-text-body);
+}

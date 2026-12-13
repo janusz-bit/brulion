@@ -403,3 +403,252 @@
   background: var(--brulion-bg-hover);
   color: var(--brulion-link);
 }
+
+/* ==========================================================================
+   9. Logseq-Style Right-Sidebar Stacked Pages (Inspector)
+   ========================================================================== */
+
+.shell-inspector__tabs.b-segmented {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
+.inspector-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+}
+
+.inspector-stack__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+}
+
+.inspector-stack__hint {
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-faint);
+  line-height: 1.35;
+}
+
+.inspector-stack__clear {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: var(--brulion-radius-sm);
+  background: transparent;
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
+  font-weight: 500;
+  transition:
+    background var(--brulion-duration-fast) var(--brulion-ease-enter),
+    color var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.inspector-stack__clear:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-danger-text);
+}
+
+.inspector-stack__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+}
+
+.inspector-stack__card {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-elevated);
+  border: 1px solid var(--brulion-border);
+  overflow: hidden;
+}
+
+.inspector-stack__card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-1);
+  padding: 6px 8px;
+  background: var(--brulion-bg-elevated);
+}
+
+.inspector-stack__card-head--expanded {
+  border-bottom: 1px solid var(--brulion-border-subtle);
+}
+
+.inspector-stack__toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border-radius: var(--brulion-radius-xs);
+  color: var(--brulion-fg-muted);
+  transition:
+    background var(--brulion-duration-fast) var(--brulion-ease-enter),
+    color var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.inspector-stack__toggle:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.inspector-stack__title {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-margin);
+  font-weight: 600;
+  color: var(--brulion-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.inspector-stack__title:hover {
+  color: var(--brulion-accent-text);
+}
+
+.inspector-stack__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.inspector-stack__action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--brulion-radius-xs);
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-body);
+  line-height: 1;
+  transition:
+    background var(--brulion-duration-fast) var(--brulion-ease-enter),
+    color var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.inspector-stack__action:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.inspector-stack__action--remove:hover {
+  color: var(--brulion-danger-text);
+}
+
+.inspector-stack__body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px 10px;
+  font-family: var(--brulion-font-reading);
+  font-size: var(--brulion-text-margin);
+  line-height: 1.5;
+  color: var(--brulion-fg-muted);
+}
+
+.inspector-stack__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--brulion-space-1);
+}
+
+.inspector-stack__tag {
+  padding: 1px 6px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-tag-bg);
+  color: var(--brulion-tag-fg);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-meta);
+  font-weight: 500;
+  transition: background var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.inspector-stack__tag:hover {
+  background: var(--brulion-bg-hover);
+}
+
+.inspector-stack__lines {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.inspector-stack__heading {
+  font-family: var(--brulion-font-ui);
+  font-weight: 600;
+  color: var(--brulion-fg);
+  margin-top: 2px;
+}
+
+.inspector-stack__heading--h1 {
+  font-size: var(--brulion-text-body);
+}
+
+.inspector-stack__heading--h2,
+.inspector-stack__heading--h3 {
+  font-size: var(--brulion-text-margin);
+}
+
+.inspector-stack__bullet {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.inspector-stack__bullet-dot {
+  flex-shrink: 0;
+  color: var(--brulion-fg-faint);
+  font-size: var(--brulion-text-meta);
+}
+
+.inspector-stack__line {
+  min-width: 0;
+  word-break: break-word;
+}
+
+.inspector-stack__loading {
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-faint);
+}
+
+/* ==========================================================================
+   10. Logseq-Style Parent-Block Breadcrumbs (SearchView)
+   ========================================================================== */
+
+.search-result__breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-faint);
+  line-height: 1.35;
+}
+
+.search-result__crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.search-result__crumb-sep {
+  color: var(--brulion-fg-faint);
+  opacity: 0.7;
+  user-select: none;
+}

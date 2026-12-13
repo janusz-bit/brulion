@@ -4,6 +4,7 @@ import { BrulionIcon } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { isSafeExternalUrl, isTauriRuntime, openExternalUrl, type SpellMarkDto } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { resolvePageByWikilink, wikiLinkPagePart } from './fuzzy';
 import { LinkHoverPreview } from './LinkHoverPreview';
 import { MathRenderer } from './MathRenderer';
 import { dispatchBrulionDeepLinkUrl } from './useNativeAppEvents';
@@ -292,6 +293,31 @@ function handleExternalLinkClick(event: MouseEvent<HTMLAnchorElement>, href: str
     event.preventDefault();
     void openExternalUrl(href);
   }
+}
+
+function resolveTargetPageIdForSplit(rawTarget: string): string {
+  const cleaned = wikiLinkPagePart(rawTarget) || rawTarget.trim();
+  const pages = useAppStore.getState().tree?.folders.flatMap((folder) => folder.pages) ?? [];
+  const exact = pages.find((p) => p.id === rawTarget || p.id === cleaned);
+  if (exact) return exact.id;
+  return resolvePageByWikilink(pages, cleaned)?.id ?? cleaned;
+}
+
+function handleModifierWikiClick(event: MouseEvent<HTMLElement>, target: string): boolean {
+  if (event.shiftKey) {
+    event.preventDefault();
+    event.stopPropagation();
+    void useAppStore.getState().pushToSidebarStack(target);
+    return true;
+  }
+  if (event.altKey) {
+    event.preventDefault();
+    event.stopPropagation();
+    const resolvedId = resolveTargetPageIdForSplit(target);
+    void useAppStore.getState().openInSplitPane(resolvedId);
+    return true;
+  }
+  return false;
 }
 
 function stripTrailingPunctuation(url: string): { cleanUrl: string; trailing: string } {
@@ -670,6 +696,7 @@ function renderEmbedElement(
       className="ofm-embed ofm-embed--note"
       data-testid="ofm-embed-note"
       onClick={(e) => {
+        if (handleModifierWikiClick(e, rawTarget)) return;
         e.stopPropagation();
         ctx.onOpenLink?.(rawTarget);
       }}
@@ -755,12 +782,22 @@ function parseInlineNodes(
       const target = (pipe >= 0 ? raw.slice(0, pipe) : raw).replace(/\\$/, '').trim();
       const label = (pipe >= 0 ? raw.slice(pipe + 1) : raw).trim();
       nodes.push(
-        <LinkHoverPreview
+        <span
           key={key}
-          target={target}
-          label={label || target}
-          onOpenLink={ctx.onOpenLink}
-        />,
+          className="inline-wiki-link-wrap"
+          onClickCapture={(e) => {
+            if (!(e.target instanceof Element) || !e.target.closest('.wiki-link')) {
+              return;
+            }
+            handleModifierWikiClick(e, target);
+          }}
+        >
+          <LinkHoverPreview
+            target={target}
+            label={label || target}
+            onOpenLink={ctx.onOpenLink}
+          />
+        </span>,
       );
     } else if (token.startsWith('!((') && token.endsWith('))')) {
       const blockRefId = token.slice(3, -2).trim();
@@ -939,6 +976,7 @@ function parseInlineNodes(
               className="inline-link inline-link--internal"
               data-testid="inline-md-link"
               onClick={(e) => {
+                if (handleModifierWikiClick(e, relTarget)) return;
                 e.stopPropagation();
                 ctx.onOpenLink?.(relTarget);
               }}

@@ -26,16 +26,18 @@ use brulion_backup::{EntryPath, check_entry_path};
 use brulion_dataview::English;
 use brulion_dates::{Date, iso_date};
 use brulion_index::VaultIndex;
-use brulion_index::vaultindex::FileMove;
+use brulion_index::textutil::{EXCERPT_LENGTH, excerpt_start, line_excerpt};
+use brulion_index::vaultindex::{FileMove, SearchHit};
 use brulion_io::zip::{ZipReadOptions, read_zip};
 use brulion_markdown::{
-    NoteMode as MdNoteMode, PropertyEditStatus, PropertySource, PropertyType, TaskStatus,
-    Value as MdValue, fixed_property_type, is_encrypted_note_path, journal_date_from_path,
-    parse_property_type, property_type_name, read_page_properties, remove_page_property,
-    resolve_note_mode, set_page_property,
+    BlockKind, NoteMode as MdNoteMode, ParsedNote, PropertyEditStatus, PropertySource,
+    PropertyType, TaskStatus, Value as MdValue, fixed_property_type, is_encrypted_note_path,
+    journal_date_from_path, mask_encrypted_fragments, parse_property_type, property_type_name,
+    read_page_properties, remove_page_property, resolve_note_mode, set_page_property,
+    strip_inline_markup,
 };
 use brulion_notebook::{create_page, delete_path, dialect_config};
-use brulion_text::{compare_names, fold_key};
+use brulion_text::{compare_names, fold_key, fold_key_with_map};
 use brulion_util::paths;
 use brulion_util::unicode::{nfc, to_lower};
 use brulion_vault::{ChangeSource, Vault, VaultFs};
@@ -2736,6 +2738,205 @@ fn explain_branches(branches: &[Vec<SearchAtom>], case_sensitive: bool) -> Strin
     format!("{} ({mode})", branch_strs.join(" OR "))
 }
 
+const SEARCH_BREADCRUMB_MAX_CHARS: usize = 48;
+const SEARCH_BREADCRUMB_MAX_DEPTH: usize = 2;
+
+fn format_breadcrumb_label(raw: &str) -> String {
+    let stripped = strip_inline_markup(raw);
+    let single_line = stripped
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    if single_line.is_empty() {
+        return String::new();
+    }
+    if single_line.chars().count() <= SEARCH_BREADCRUMB_MAX_CHARS {
+        single_line.to_owned()
+    } else {
+        let mut out: String = single_line
+            .chars()
+            .take(SEARCH_BREADCRUMB_MAX_CHARS - 1)
+            .collect();
+        let trimmed_len = out.trim_end().len();
+        out.truncate(trimmed_len);
+        out.push('…');
+        out
+    }
+}
+
+/// Walks up the matched block's `parent` chain (up to 2 non-empty, non-frontmatter ancestors)
+/// and prepends Logseq-style `"Ancestor › Parent › {snippet}"` breadcrumbs when distinct from
+/// `snippet`.
+fn prepend_parent_block_breadcrumbs(note: &ParsedNote, line: usize, snippet: String) -> String {
+    let snippet_trimmed = snippet.trim();
+    if snippet_trimmed.is_empty() {
+        return snippet;
+    }
+    let Some(block_idx) = note
+        .blocks
+        .iter()
+        .rposition(|b| b.line <= line && line <= b.own_end_line)
+    else {
+        return snippet;
+    };
+
+    let mut ancestors: Vec<String> = Vec::with_capacity(SEARCH_BREADCRUMB_MAX_DEPTH);
+    let mut current = note.blocks[block_idx].parent;
+    let mut steps = 0usize;
+    while let Some(parent_idx) = current {
+        if ancestors.len() >= SEARCH_BREADCRUMB_MAX_DEPTH || steps >= note.blocks.len() {
+            break;
+        }
+        steps += 1;
+        let Some(parent_block) = note.blocks.get(parent_idx) else {
+            break;
+        };
+        current = parent_block.parent;
+        if parent_block.kind == BlockKind::Frontmatter {
+            continue;
+        }
+        let label = format_breadcrumb_label(parent_block.text.as_str());
+        if !label.is_empty() {
+            ancestors.push(label);
+        }
+    }
+
+    if ancestors.is_empty() {
+        return snippet;
+    }
+
+    ancestors.reverse();
+    let snippet_plain = strip_inline_markup(snippet_trimmed);
+    let snippet_plain_trimmed = snippet_plain.trim();
+    ancestors.retain(|label| {
+        !label.is_empty()
+            && !label.eq_ignore_ascii_case(snippet_trimmed)
+            && !label.eq_ignore_ascii_case(snippet_plain_trimmed)
+    });
+
+    if ancestors.is_empty() {
+        snippet
+    } else {
+        format!("{} › {}", ancestors.join(" › "), snippet_trimmed)
+    }
+}
+
+fn find_folded_term_offset(folded_haystack: &str, term: &str) -> Option<usize> {
+    if term.is_empty() {
+        return None;
+    }
+    if term.chars().count() >= 3 {
+        folded_haystack.find(term)
+    } else {
+        let mut start = 0;
+        while let Some(rel) = folded_haystack[start..].find(term) {
+            let pos = start + rel;
+            let at_word_start = pos == 0
+                || !folded_haystack[..pos]
+                    .chars()
+                    .next_back()
+                    .is_some_and(char::is_alphanumeric);
+            if at_word_start {
+                return Some(pos);
+            }
+            start = pos + term.len();
+        }
+        None
+    }
+}
+
+fn find_folded_substring_hit(
+    title: &str,
+    content: &str,
+    note: Option<&ParsedNote>,
+    folded_terms: &[String],
+) -> Option<(bool, Option<usize>, String)> {
+    if folded_terms.is_empty() {
+        return None;
+    }
+    let masked;
+    let body_src = if content.contains('\u{1F510}') {
+        masked = mask_encrypted_fragments(content);
+        masked.as_str()
+    } else {
+        content
+    };
+
+    let folded_title = fold_key(title);
+    let folded_body = fold_key(body_src);
+
+    let mut title_matched = false;
+    for term in folded_terms {
+        let in_title = find_folded_term_offset(&folded_title, term).is_some();
+        let in_note = in_title || find_folded_term_offset(&folded_body, term).is_some();
+        if !in_note {
+            return None;
+        }
+        if in_title {
+            title_matched = true;
+        }
+    }
+
+    let lines: Vec<&str> = body_src.lines().collect();
+    let body_start = note
+        .and_then(|n| {
+            n.blocks
+                .iter()
+                .find(|b| b.kind == BlockKind::Frontmatter)
+                .map(|b| b.end_line + 1)
+        })
+        .unwrap_or(0)
+        .min(lines.len());
+
+    let scan_range = |from: usize, to: usize| -> Option<(usize, String)> {
+        let mut best_line: Option<(usize, usize, String)> = None;
+        for (idx, line) in lines.iter().enumerate().take(to).skip(from) {
+            let folded = fold_key_with_map(line);
+            let mut count = 0usize;
+            let mut earliest: Option<(usize, usize)> = None;
+            for term in folded_terms {
+                if let Some(pos) = find_folded_term_offset(&folded.text, term) {
+                    count += 1;
+                    if earliest.is_none_or(|(b, _)| pos < b) {
+                        earliest = Some((pos, term.len()));
+                    }
+                }
+            }
+            if count == 0 {
+                continue;
+            }
+            if best_line.as_ref().is_none_or(|(bc, _, _)| count > *bc) {
+                let (pos, len) = earliest.expect("matched");
+                let start = folded.to_original(pos);
+                let end = folded.to_original(pos + len);
+                let excerpt = line_excerpt(line, start, end, EXCERPT_LENGTH);
+                best_line = Some((count, idx, excerpt));
+                if count == folded_terms.len() {
+                    break;
+                }
+            }
+        }
+        best_line.map(|(_, idx, excerpt)| (idx, excerpt))
+    };
+
+    if let Some((line_idx, excerpt)) =
+        scan_range(body_start, lines.len()).or_else(|| scan_range(0, body_start))
+    {
+        return Some((title_matched, Some(line_idx), excerpt));
+    }
+
+    let fallback_excerpt = note
+        .and_then(|n| {
+            n.blocks
+                .iter()
+                .find(|b| b.kind != BlockKind::Frontmatter && !b.text.trim().is_empty())
+                .map(|b| excerpt_start(b.text.as_str(), EXCERPT_LENGTH))
+        })
+        .unwrap_or_else(|| title.to_owned());
+    Some((title_matched, None, fallback_excerpt))
+}
+
 pub fn run_obsidian_search(
     vault: &mut Vault,
     index: &VaultIndex,
@@ -2766,9 +2967,71 @@ pub fn run_obsidian_search(
 
     if !use_operator_engine {
         // Fast BM25+ / prefix / fuzzy path via VaultIndex::search
-        let hits = index.search(trimmed, limit);
+        let raw_hits = index.search(trimmed, limit);
         let query_terms: Vec<String> = trimmed.split_whitespace().map(str::to_owned).collect();
-        let folded_terms: Vec<String> = query_terms.iter().map(|t| fold_key(t)).collect();
+        let folded_terms: Vec<String> = query_terms
+            .iter()
+            .map(|t| fold_key(t))
+            .filter(|t| !t.is_empty())
+            .collect();
+
+        // Keep genuine non-fuzzy hits (exact, diacritic-folded, or prefix token matches).
+        let mut precise_hits: Vec<SearchHit> =
+            raw_hits.iter().filter(|h| h.literal > 0).cloned().collect();
+        let mut seen_paths: HashSet<String> =
+            precise_hits.iter().map(|h| h.path.to_string()).collect();
+
+        // Augment with diacritic-folded substring matches (e.g. "zolc" in "zażółć") that
+        // word-prefix tokenization does not expand, without admitting fuzzy-only false positives
+        // (e.g. "Żółw" matching "zolc" via 1-edit Levenshtein distance).
+        if !folded_terms.is_empty() && folded_terms.iter().any(|t| t.chars().count() >= 3) {
+            let mut substring_hits: Vec<(bool, SearchHit)> = Vec::new();
+            for path_arc in index.paths().iter() {
+                let path = path_arc.as_ref();
+                if seen_paths.contains(path) {
+                    continue;
+                }
+                let Some(content) = index.content(path) else {
+                    continue;
+                };
+                let note = index.note(path);
+                let title = note
+                    .map(|n| n.title.clone())
+                    .unwrap_or_else(|| paths::page_title(path).to_string());
+                if let Some((title_matched, line, excerpt)) =
+                    find_folded_substring_hit(&title, &content, note, &folded_terms)
+                {
+                    seen_paths.insert(path.to_string());
+                    substring_hits.push((
+                        title_matched,
+                        SearchHit {
+                            path: path_arc.clone(),
+                            title,
+                            score: 0.0,
+                            line,
+                            excerpt,
+                            literal: folded_terms.len(),
+                        },
+                    ));
+                }
+            }
+            substring_hits.sort_by(|a, b| {
+                b.0.cmp(&a.0)
+                    .then_with(|| compare_names(&a.1.title, &b.1.title))
+                    .then_with(|| a.1.path.as_ref().cmp(b.1.path.as_ref()))
+            });
+            precise_hits.extend(substring_hits.into_iter().map(|(_, h)| h));
+        }
+
+        // If any genuine literal/substring hit exists, drop fuzzy-only hits (`literal == 0`).
+        // If zero genuine hits exist (e.g. genuine typo "remnot" -> "Remont domu"), keep all
+        // fuzzy hits so typo-tolerant search still works.
+        let hits = if !precise_hits.is_empty() {
+            precise_hits
+        } else {
+            raw_hits
+        };
+
         for hit in hits {
             let path = hit.path.as_ref();
             let note = index.note(path);
@@ -2801,10 +3064,14 @@ pub fn run_obsidian_search(
                     })
                     .count()
             });
-            let snippet = if hit.excerpt.trim().is_empty() {
+            let base_snippet = if hit.excerpt.trim().is_empty() {
                 hit.title.clone()
             } else {
                 hit.excerpt
+            };
+            let snippet = match (note, hit.line) {
+                (Some(n), Some(li)) => prepend_parent_block_breadcrumbs(n, li, base_snippet),
+                _ => base_snippet,
             };
             let mtime = vault.stat(path).map_or(0, |s| s.mtime);
             results.push((
@@ -3060,7 +3327,7 @@ pub fn run_obsidian_search(
             } else {
                 SearchResultKind::Page
             };
-            let snippet = matched_line
+            let base_snippet = matched_line
                 .and_then(|li| lines_vec.get(li).copied())
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
@@ -3068,6 +3335,10 @@ pub fn run_obsidian_search(
                 .chars()
                 .take(180)
                 .collect::<String>();
+            let snippet = match (note, matched_line) {
+                (Some(n), Some(li)) => prepend_parent_block_breadcrumbs(n, li, base_snippet),
+                _ => base_snippet,
+            };
             let mtime = vault.stat(path).map_or(0, |s| s.mtime);
             results.push((
                 SearchResult {

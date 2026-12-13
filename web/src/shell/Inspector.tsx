@@ -1,4 +1,4 @@
-import { AlarmClock, Bell, Link2, Plus } from 'lucide-react';
+import { AlarmClock, Bell, ChevronDown, ChevronRight, Link2, Plus } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Badge, Button, EmptyState, SegmentedControl } from '@/components';
 import { normalizePolishCountdown } from '@/i18n';
@@ -13,6 +13,7 @@ import type {
 import { destinationOwnsPrimaryAction } from '@/shell/destinations';
 import { useAppStore, type InspectorTab } from '@/store/appStore';
 import { CommentsPanel } from './CommentsPanel';
+import { InlineMarkdown } from './InlineMarkdown';
 import { slugifyHeading } from './OfmBlocks';
 import { markdownToPreviewText } from './plainText';
 
@@ -99,6 +100,76 @@ function scrollToHeading(headingId: string, headingText: string) {
 const EMPTY_OUTLINE: OutlineHeading[] = [];
 const EMPTY_BACKLINKS: PageBacklinksResult = { linked: [], unlinked: [] };
 const EMPTY_GRAPH: GraphDataResult = { nodes: [], edges: [] };
+const MAX_STACK_PREVIEW_LINES = 18;
+
+interface StackPreviewLine {
+  kind: 'heading' | 'bullet' | 'line';
+  level?: number;
+  indent: number;
+  text: string;
+  taskState?: 'open' | 'done';
+}
+
+function stripYamlFrontmatter(content: string): string {
+  const normalized = content.replace(/^\uFEFF/, '');
+  const fmMatch = /^---\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)(?:\r?\n|$)/.exec(normalized);
+  return fmMatch ? normalized.slice(fmMatch[0].length) : normalized;
+}
+
+function parseStackPreviewLines(content: string): StackPreviewLine[] {
+  const body = stripYamlFrontmatter(content);
+  const rawLines = body.split(/\r?\n/);
+  const result: StackPreviewLine[] = [];
+  let inFence = false;
+
+  for (const rawLine of rawLines) {
+    if (result.length >= MAX_STACK_PREVIEW_LINES) break;
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    if (trimmed.startsWith('```')) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) {
+      result.push({ kind: 'line', indent: 0, text: trimmed });
+      continue;
+    }
+    if (/^(?:---+|\*\*\*+|___+)$/.test(trimmed)) {
+      continue;
+    }
+
+    const headingMatch = /^(#{1,6})\s+(.+)$/.exec(trimmed);
+    if (headingMatch) {
+      result.push({
+        kind: 'heading',
+        level: headingMatch[1]!.length,
+        indent: 0,
+        text: headingMatch[2]!.trim(),
+      });
+      continue;
+    }
+
+    const bulletMatch = /^([ \t]*)(?:[-*+]|\d+\.)\s+(?:\[([ xX-])\]\s+)?(.*)$/.exec(rawLine);
+    if (bulletMatch) {
+      const leading = (bulletMatch[1] ?? '').replaceAll('\t', '  ');
+      const indent = Math.min(4, Math.floor(leading.length / 2));
+      const checkbox = bulletMatch[2];
+      const text = (bulletMatch[3] ?? '').trim();
+      if (!text) continue;
+      result.push({
+        kind: 'bullet',
+        indent,
+        text,
+        taskState: checkbox ? (checkbox.toLowerCase() === 'x' ? 'done' : 'open') : undefined,
+      });
+      continue;
+    }
+
+    result.push({ kind: 'line', indent: 0, text: trimmed });
+  }
+
+  return result;
+}
 
 export function Inspector() {
   const { t, language } = useI18n();
@@ -124,8 +195,15 @@ export function Inspector() {
   const graph = useAppStore((s) => s.graph);
   const outlineStyle = useAppStore((s) => s.outlineStyle);
   const openPage = useAppStore((s) => s.openPage);
+  const followLink = useAppStore((s) => s.followLink);
+  const openInSplitPane = useAppStore((s) => s.openInSplitPane);
+  const setActiveTag = useAppStore((s) => s.setActiveTag);
   const navigate = useAppStore((s) => s.navigate);
   const pushToast = useAppStore((s) => s.pushToast);
+  const stackedPages = useAppStore((s) => s.stackedPages);
+  const toggleStackCard = useAppStore((s) => s.toggleStackCard);
+  const removeFromSidebarStack = useAppStore((s) => s.removeFromSidebarStack);
+  const clearSidebarStack = useAppStore((s) => s.clearSidebarStack);
 
   const [localDepth, setLocalDepth] = useState(1);
   const [localIncoming, setLocalIncoming] = useState(true);
@@ -209,12 +287,23 @@ export function Inspector() {
   const tomorrowIso = useMemo(() => addIsoDays(todayIso, 1), [todayIso]);
   const weekDays = useMemo(() => buildInspectorWeekDays(todayIso, language), [todayIso, language]);
 
+  const stackTabBaseLabel = t('inspectorTabStack') || 'Stack';
+  const stackTabLabel =
+    stackedPages.length > 0 ? `${stackTabBaseLabel} (${stackedPages.length})` : stackTabBaseLabel;
+  const stackHintLabel = t('inspectorStackHint') || 'Shift+Click links to stack';
+  const stackClearLabel = t('inspectorStackClear') || 'Clear stack';
+  const stackEmptyLabel =
+    t('inspectorStackEmpty') || 'Shift+Click any page or [[link]] to stack it here.';
+  const stackOpenMainLabel = t('inspectorStackOpenMain') || 'Open as main page';
+  const stackRemoveLabel = t('inspectorStackRemove') || 'Remove from stack';
+
   const tabs: Array<{ value: InspectorTab; label: string }> = [
     { value: 'outline', label: t('inspectorOutline') },
     { value: 'links', label: t('inspectorLinks') },
     { value: 'comments', label: t('inspectorComments') },
     { value: 'day', label: t('inspectorDay') },
     { value: 'graph', label: t('inspectorGraph') },
+    { value: 'stack', label: stackTabLabel },
   ];
 
   const { overdueItems, todayItems, tomorrowItems } = useMemo(() => {
@@ -693,6 +782,190 @@ export function Inspector() {
                 );
               })}
             </svg>
+          )}
+        </div>
+      ) : null}
+
+      {inspectorTab === 'stack' ? (
+        <div className="inspector-stack" data-testid="inspector-stack-panel">
+          <div className="inspector-stack__header">
+            <span className="inspector-stack__hint">{stackHintLabel}</span>
+            {stackedPages.length > 0 ? (
+              <button
+                type="button"
+                className="inspector-stack__clear"
+                data-testid="inspector-stack-clear"
+                onClick={clearSidebarStack}
+              >
+                {stackClearLabel}
+              </button>
+            ) : null}
+          </div>
+
+          {stackedPages.length === 0 ? (
+            <EmptyState message={stackEmptyLabel} />
+          ) : (
+            <div className="inspector-stack__list">
+              {stackedPages.map((card) => {
+                const previewLines = card.collapsed ? [] : parseStackPreviewLines(card.content);
+                return (
+                  <article
+                    key={card.id}
+                    className={`inspector-stack__card${card.collapsed ? ' inspector-stack__card--collapsed' : ''}`}
+                    data-testid={`inspector-stack-card-${card.id}`}
+                  >
+                    <div
+                      className={`inspector-stack__card-head${card.collapsed ? '' : ' inspector-stack__card-head--expanded'}`}
+                    >
+                      <button
+                        type="button"
+                        className="inspector-stack__toggle"
+                        data-testid={`inspector-stack-toggle-${card.id}`}
+                        aria-expanded={!card.collapsed}
+                        aria-label={card.collapsed ? `Expand ${card.title}` : `Collapse ${card.title}`}
+                        onClick={() => toggleStackCard(card.id)}
+                      >
+                        {card.collapsed ? (
+                          <ChevronRight size={14} aria-hidden="true" />
+                        ) : (
+                          <ChevronDown size={14} aria-hidden="true" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        className="inspector-stack__title"
+                        title={card.title}
+                        onClick={(e) => {
+                          if (e.altKey) {
+                            e.preventDefault();
+                            void openInSplitPane(card.id);
+                            return;
+                          }
+                          void openPage(card.id);
+                        }}
+                      >
+                        {card.title}
+                      </button>
+                      <div className="inspector-stack__actions">
+                        <button
+                          type="button"
+                          className="inspector-stack__action"
+                          data-testid={`inspector-stack-open-${card.id}`}
+                          title={stackOpenMainLabel}
+                          aria-label={stackOpenMainLabel}
+                          onClick={() => void openPage(card.id)}
+                        >
+                          ↗
+                        </button>
+                        <button
+                          type="button"
+                          className="inspector-stack__action inspector-stack__action--remove"
+                          data-testid={`inspector-stack-remove-${card.id}`}
+                          title={stackRemoveLabel}
+                          aria-label={stackRemoveLabel}
+                          onClick={() => removeFromSidebarStack(card.id)}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    </div>
+
+                    {!card.collapsed ? (
+                      <div className="inspector-stack__body">
+                        {card.tags.length > 0 ? (
+                          <div className="inspector-stack__tags">
+                            {card.tags.map((tag) => (
+                              <button
+                                key={tag}
+                                type="button"
+                                className="inspector-stack__tag"
+                                onClick={() => {
+                                  setActiveTag(tag);
+                                  void navigate({ destination: 'tags', tag });
+                                }}
+                              >
+                                #{tag}
+                              </button>
+                            ))}
+                          </div>
+                        ) : null}
+
+                        {card.loading && previewLines.length === 0 ? (
+                          <span className="inspector-stack__loading">…</span>
+                        ) : previewLines.length > 0 ? (
+                          <div className="inspector-stack__lines">
+                            {previewLines.map((line, idx) => {
+                              const openLink = (target: string) => {
+                                void followLink(target, { fromPageId: card.id });
+                              };
+                              const clickTag = (tag: string) => {
+                                setActiveTag(tag);
+                                void navigate({ destination: 'tags', tag });
+                              };
+                              if (line.kind === 'heading') {
+                                const headingLevel = Math.min(3, Math.max(1, line.level ?? 1));
+                                return (
+                                  <div
+                                    key={`${card.id}-h-${idx}`}
+                                    className={`inspector-stack__heading inspector-stack__heading--h${headingLevel}`}
+                                  >
+                                    <InlineMarkdown
+                                      text={line.text}
+                                      onOpenLink={openLink}
+                                      onClickTag={clickTag}
+                                    />
+                                  </div>
+                                );
+                              }
+                              if (line.kind === 'bullet') {
+                                return (
+                                  <div
+                                    key={`${card.id}-b-${idx}`}
+                                    className="inspector-stack__bullet"
+                                    style={
+                                      line.indent > 0
+                                        ? { paddingLeft: line.indent * 14 }
+                                        : undefined
+                                    }
+                                  >
+                                    <span
+                                      className="inspector-stack__bullet-dot"
+                                      aria-hidden="true"
+                                    >
+                                      {line.taskState === 'done'
+                                        ? '☑'
+                                        : line.taskState === 'open'
+                                          ? '☐'
+                                          : '•'}
+                                    </span>
+                                    <span className="inspector-stack__line">
+                                      <InlineMarkdown
+                                        text={line.text}
+                                        onOpenLink={openLink}
+                                        onClickTag={clickTag}
+                                      />
+                                    </span>
+                                  </div>
+                                );
+                              }
+                              return (
+                                <div key={`${card.id}-l-${idx}`} className="inspector-stack__line">
+                                  <InlineMarkdown
+                                    text={line.text}
+                                    onOpenLink={openLink}
+                                    onClickTag={clickTag}
+                                  />
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </article>
+                );
+              })}
+            </div>
           )}
         </div>
       ) : null}

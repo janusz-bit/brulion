@@ -149,6 +149,44 @@ export function highlightText(snippet: string, terms: string[]): ReactNode {
   return nodes;
 }
 
+export function splitSnippetBreadcrumb(snippet: string): { ancestors: string[]; body: string } {
+  if (!snippet.includes(' › ')) {
+    return { ancestors: [], body: snippet };
+  }
+  const parts = snippet
+    .split(' › ')
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+  if (parts.length <= 1) {
+    return { ancestors: [], body: snippet };
+  }
+  return {
+    ancestors: parts.slice(0, -1),
+    body: parts[parts.length - 1]!,
+  };
+}
+
+function renderSnippetBreadcrumb(ancestors: string[]): ReactNode {
+  if (ancestors.length === 0) return null;
+  return (
+    <div className="search-result__breadcrumb" data-testid="search-result-breadcrumb">
+      {ancestors.map((crumb, idx) => (
+        <span key={`${idx}-${crumb}`} className="search-result__crumb">
+          {idx > 0 ? (
+            <span className="search-result__crumb-sep" aria-hidden="true">
+              ›
+            </span>
+          ) : null}
+          <span>{crumb}</span>
+        </span>
+      ))}
+      <span className="search-result__crumb-sep" aria-hidden="true">
+        ›
+      </span>
+    </div>
+  );
+}
+
 function toPercent(value: number): number {
   const clamped = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0));
   return Math.round(clamped * 100);
@@ -508,10 +546,11 @@ export function SearchView() {
         return terms.every((term) => hay.includes(term));
       });
       // Exclude the first snippet already rendered above (if it matches one of the blocks)
+      const primaryBody = splitSnippetBreadcrumb(res.snippet).body;
       let skippedPrimary = false;
       const extras: ExtraMatchLine[] = [];
       for (const block of matchingBlocks) {
-        if (!skippedPrimary && block.text === res.snippet) {
+        if (!skippedPrimary && (block.text === res.snippet || block.text === primaryBody)) {
           skippedPrimary = true;
           continue;
         }
@@ -522,7 +561,10 @@ export function SearchView() {
         extras.length > 0
           ? extras
           : page.blocks
-              .filter((b) => b.text.trim().length > 0 && b.text !== res.snippet)
+              .filter(
+                (b) =>
+                  b.text.trim().length > 0 && b.text !== res.snippet && b.text !== primaryBody,
+              )
               .slice(0, Math.max(1, res.extraMatches))
               .map((b) => ({ id: b.id, text: b.text }));
       setExtraLinesByPage((prev) => ({ ...prev, [res.pageId]: finalLines }));
@@ -1114,35 +1156,39 @@ export function SearchView() {
           <EmptyState message={t('searchNoResults', { query })} />
         ) : (
           <div className="sheet-list" data-testid="search-hybrid-results">
-            {hybridHits.map((hit) => (
-              <button
-                key={hit.pageId}
-                type="button"
-                className="search-result"
-                data-testid={`semantic-hit-${hit.pageId}`}
-                onClick={() => void openPage(hit.pageId)}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <Sparkles size={15} style={{ color: 'var(--brulion-accent)' }} />
-                  <span style={{ fontWeight: 600 }}>{hit.title}</span>
-                  <span className="voice-meta search-result__meta">{hit.path}</span>
-                </div>
-                <div className="voice-reading" style={{ fontSize: 15, color: 'var(--brulion-fg-muted)' }}>
-                  {highlightText(hit.snippet, queryTerms)}
-                </div>
-                <div className="search-semantic-scores">
-                  <Badge kind="accent">
-                    {t('searchSemanticScoreLabel', { score: toPercent(hit.score) })}
-                  </Badge>
-                  <span className="voice-meta search-result__meta">
-                    {t('searchSemanticBreakdown', {
-                      semantic: toPercent(hit.semanticScore),
-                      lexical: toPercent(hit.lexicalScore),
-                    })}
-                  </span>
-                </div>
-              </button>
-            ))}
+            {hybridHits.map((hit) => {
+              const { ancestors, body } = splitSnippetBreadcrumb(hit.snippet);
+              return (
+                <button
+                  key={hit.pageId}
+                  type="button"
+                  className="search-result"
+                  data-testid={`semantic-hit-${hit.pageId}`}
+                  onClick={() => void openPage(hit.pageId)}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <Sparkles size={15} style={{ color: 'var(--brulion-accent)' }} />
+                    <span style={{ fontWeight: 600 }}>{hit.title}</span>
+                    <span className="voice-meta search-result__meta">{hit.path}</span>
+                  </div>
+                  {renderSnippetBreadcrumb(ancestors)}
+                  <div className="voice-reading" style={{ fontSize: 15, color: 'var(--brulion-fg-muted)' }}>
+                    {highlightText(body, queryTerms)}
+                  </div>
+                  <div className="search-semantic-scores">
+                    <Badge kind="accent">
+                      {t('searchSemanticScoreLabel', { score: toPercent(hit.score) })}
+                    </Badge>
+                    <span className="voice-meta search-result__meta">
+                      {t('searchSemanticBreakdown', {
+                        semantic: toPercent(hit.semanticScore),
+                        lexical: toPercent(hit.lexicalScore),
+                      })}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         )
       ) : results.length === 0 ? (
@@ -1153,6 +1199,7 @@ export function SearchView() {
             const isExpanded = Boolean(expandedPages[res.pageId]);
             const isLoadingExtra = Boolean(loadingExtraPages[res.pageId]);
             const extraLines = extraLinesByPage[res.pageId] ?? [];
+            const { ancestors, body } = splitSnippetBreadcrumb(res.snippet);
             return (
               <div
                 key={res.id}
@@ -1177,11 +1224,12 @@ export function SearchView() {
                     <span style={{ fontWeight: 600 }}>{res.pageTitle}</span>
                     <span className="voice-meta search-result__meta">{res.folderName}</span>
                   </div>
+                  {renderSnippetBreadcrumb(ancestors)}
                   <div
                     className="voice-reading"
                     style={{ fontSize: 15, color: 'var(--brulion-fg-muted)' }}
                   >
-                    {highlightText(res.snippet, res.matchedTerms)}
+                    {highlightText(body, res.matchedTerms)}
                   </div>
                   {res.tags.length > 0 ? (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>

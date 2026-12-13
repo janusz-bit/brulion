@@ -238,7 +238,16 @@ import {
 } from '@/rpc';
 import { applyEditorSettingsToDom, applyThemeCssVars, systemPrefersDark } from '@/styles/theme';
 
-export type InspectorTab = 'outline' | 'links' | 'comments' | 'day' | 'graph';
+export type InspectorTab = 'outline' | 'links' | 'comments' | 'day' | 'graph' | 'stack';
+
+export interface StackedSidebarPage {
+  id: string;
+  title: string;
+  content: string;
+  tags: string[];
+  collapsed: boolean;
+  loading?: boolean;
+}
 
 export type MaintenanceTab = 'backups' | 'trash' | 'cleanup' | 'stats';
 
@@ -386,6 +395,7 @@ export interface AppState {
   sidebarOpen: boolean;
   inspectorOpen: boolean;
   inspectorTab: InspectorTab;
+  stackedPages: StackedSidebarPage[];
   focusMode: boolean;
   stackedTabs: boolean;
   splitDirection: 'vertical' | 'horizontal';
@@ -977,6 +987,11 @@ export interface AppState {
   setAppLockModalOpen: (open: boolean) => void;
   openInSplitPane: (pageId: string) => Promise<void>;
   closeSplitPane: () => void;
+  swapSplitPane: () => Promise<void>;
+  pushToSidebarStack: (pageIdOrTitle: string) => Promise<void>;
+  toggleStackCard: (pageId: string) => void;
+  removeFromSidebarStack: (pageId: string) => void;
+  clearSidebarStack: () => void;
   parseNaturalDate: (phrase: string, locale?: UiLanguage) => Promise<DatesParseResult | null>;
   toggleVimMode: (enabled?: boolean) => Promise<void>;
   feedVimKey: (params: VimFeedParams) => Promise<VimFeedResult | null>;
@@ -1423,6 +1438,7 @@ function createVaultScopedResetState() {
     pendingJumpLine: null as { pageId: string; line: number } | null,
     splitPageId: null as string | null,
     splitPage: null as PageDetail | null,
+    stackedPages: [] as StackedSidebarPage[],
     activeThreadId: null as string | null,
     activeProjectFilter: null as string | null,
     activeTag: null as string | null,
@@ -1821,6 +1837,7 @@ const INITIAL_DATA_STATE = {
   sidebarOpen: true,
   inspectorOpen: true,
   inspectorTab: 'day' as InspectorTab,
+  stackedPages: [] as StackedSidebarPage[],
   focusMode: false,
   stackedTabs: false,
   splitDirection: 'vertical' as 'vertical' | 'horizontal',
@@ -2797,10 +2814,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       recordHistory && !sameSpot ? [...state.historyBack.slice(-19), prev] : state.historyBack;
 
     let nextInspectorTab: InspectorTab = state.inspectorTab;
-    if (target.destination === 'journal') {
-      nextInspectorTab = 'day';
-    } else if (target.destination === 'page') {
-      nextInspectorTab = target.originTitle ? 'links' : 'outline';
+    if (state.inspectorTab !== 'stack') {
+      if (target.destination === 'journal') {
+        nextInspectorTab = 'day';
+      } else if (target.destination === 'page') {
+        nextInspectorTab = target.originTitle ? 'links' : 'outline';
+      }
     }
 
     let nextActiveThreadId = target.threadId ?? state.activeThreadId;
@@ -3312,6 +3331,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       splitPage:
         state.splitPage && state.splitPage.id === pageId ? updated : state.splitPage,
       splitPageId: state.splitPageId === pageId ? updated.id : state.splitPageId,
+      stackedPages: state.stackedPages.map((card) =>
+        card.id === pageId
+          ? {
+              ...card,
+              id: updated.id,
+              title: updated.title,
+              content: updated.content,
+              tags: updated.tags ?? card.tags,
+            }
+          : card,
+      ),
     }));
     await get().refreshCoreData();
   },
@@ -3332,6 +3362,17 @@ export const useAppStore = create<AppState>((set, get) => ({
             ? updated
             : state.splitPage,
         splitPageId: state.splitPageId === pageId ? updated.id : state.splitPageId,
+        stackedPages: state.stackedPages.map((card) =>
+          card.id === pageId
+            ? {
+                ...card,
+                id: updated.id,
+                title: updated.title,
+                content: updated.content,
+                tags: updated.tags ?? card.tags,
+              }
+            : card,
+        ),
       }));
       await get().refreshCoreData();
       get().pushToast({
@@ -3435,11 +3476,33 @@ export const useAppStore = create<AppState>((set, get) => ({
         activePageEncryption: encStatus,
         splitPage:
           state.splitPage && state.splitPage.id === pageId ? updated : state.splitPage,
+        stackedPages: state.stackedPages.map((card) =>
+          card.id === pageId
+            ? {
+                ...card,
+                id: updated.id,
+                title: updated.title,
+                content: updated.content,
+                tags: updated.tags ?? card.tags,
+              }
+            : card,
+        ),
       }));
     } else {
       set((state) => ({
         splitPage:
           state.splitPage && state.splitPage.id === pageId ? updated : state.splitPage,
+        stackedPages: state.stackedPages.map((card) =>
+          card.id === pageId
+            ? {
+                ...card,
+                id: updated.id,
+                title: updated.title,
+                content: updated.content,
+                tags: updated.tags ?? card.tags,
+              }
+            : card,
+        ),
       }));
     }
   },
@@ -3450,6 +3513,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     await client.call('page.delete', { pageId });
     set((state) => ({
       ...(state.splitPageId === pageId ? { splitPageId: null, splitPage: null } : {}),
+      stackedPages: state.stackedPages.filter((card) => card.id !== pageId),
       historyBack: state.historyBack.filter(
         (entry) => !(entry.destination === 'page' && entry.pageId === pageId),
       ),
@@ -6769,6 +6833,112 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
   closeSplitPane: () => set({ splitPageId: null, splitPage: null }),
+
+  swapSplitPane: async () => {
+    const { activePage, splitPageId } = get();
+    if (!activePage?.id || !splitPageId || activePage.id === splitPageId) return;
+    const oldMainPage = activePage;
+    const oldMainId = activePage.id;
+    const oldSplitId = splitPageId;
+    set({ splitPageId: oldMainId, splitPage: oldMainPage });
+    await get().openPage(oldSplitId);
+  },
+
+  pushToSidebarStack: async (pageIdOrTitle) => {
+    const { client, tree, vaultPath: expectedVaultPath } = get();
+    const raw = pageIdOrTitle.trim();
+    if (!client || !raw) return;
+
+    const cleanedTarget = wikiLinkPagePart(raw) || raw;
+    const pages = tree?.folders.flatMap((folder) => folder.pages) ?? [];
+    const lowerRaw = raw.toLowerCase();
+    const lowerTarget = cleanedTarget.toLowerCase();
+    const normalizedTarget = cleanedTarget
+      .replace(/\.md$/i, '')
+      .replaceAll('\\', '/')
+      .toLowerCase();
+
+    const matched =
+      pages.find((p) => p.id === raw || p.id === cleanedTarget) ??
+      pages.find(
+        (p) => p.title.toLowerCase() === lowerTarget || p.title.toLowerCase() === lowerRaw,
+      ) ??
+      pages.find((p) => {
+        const normId = p.id.replace(/\.md$/i, '').replaceAll('\\', '/').toLowerCase();
+        return normId === normalizedTarget || normId.endsWith(`/${normalizedTarget}`);
+      }) ??
+      resolvePageByWikilink(pages, cleanedTarget);
+
+    const resolvedPageId = matched?.id ?? cleanedTarget;
+    const existing = get().stackedPages.find((card) => card.id === resolvedPageId);
+
+    set((state) => {
+      const placeholder: StackedSidebarPage = existing
+        ? { ...existing, collapsed: false, loading: true }
+        : {
+            id: resolvedPageId,
+            title: matched?.title ?? cleanedTarget,
+            content: '',
+            tags: [],
+            collapsed: false,
+            loading: true,
+          };
+      const rest = state.stackedPages.filter((card) => card.id !== resolvedPageId);
+      return {
+        inspectorOpen: true,
+        inspectorTab: 'stack' as InspectorTab,
+        stackedPages: [placeholder, ...rest].slice(0, 8),
+      };
+    });
+
+    try {
+      const page = await client.call('page.read', { pageId: resolvedPageId });
+      if (get().vaultPath !== expectedVaultPath) return;
+      const loadedCard: StackedSidebarPage = {
+        id: page.id,
+        title: page.title,
+        content: page.content,
+        tags: page.tags ?? [],
+        collapsed: false,
+        loading: false,
+      };
+      set((state) => ({
+        inspectorOpen: true,
+        inspectorTab: 'stack' as InspectorTab,
+        stackedPages: [
+          loadedCard,
+          ...state.stackedPages.filter(
+            (card) => card.id !== page.id && card.id !== resolvedPageId,
+          ),
+        ].slice(0, 8),
+      }));
+    } catch {
+      if (get().vaultPath !== expectedVaultPath) return;
+      set((state) => ({
+        stackedPages: existing
+          ? state.stackedPages.map((card) =>
+              card.id === resolvedPageId ? { ...existing, collapsed: false, loading: false } : card,
+            )
+          : state.stackedPages.filter(
+              (card) => !(card.id === resolvedPageId && card.loading),
+            ),
+      }));
+    }
+  },
+
+  toggleStackCard: (pageId) =>
+    set((state) => ({
+      stackedPages: state.stackedPages.map((card) =>
+        card.id === pageId ? { ...card, collapsed: !card.collapsed } : card,
+      ),
+    })),
+
+  removeFromSidebarStack: (pageId) =>
+    set((state) => ({
+      stackedPages: state.stackedPages.filter((card) => card.id !== pageId),
+    })),
+
+  clearSidebarStack: () => set({ stackedPages: [] }),
 
   parseNaturalDate: async (phrase, locale) => {
     const { client, language } = get();

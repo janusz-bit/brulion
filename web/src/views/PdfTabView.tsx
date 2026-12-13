@@ -1,5 +1,5 @@
-import { FileText } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { FileText, Quote } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
@@ -18,6 +18,16 @@ import { PdfViewer } from '@/views/m10a/pdf/PdfViewer';
 const EMPTY_OUTLINE: PdfOutlineEntryDto[] = [];
 const EMPTY_ANNOTATIONS: PdfAnnotationDto[] = [];
 
+export function formatPdfJournalCitation(
+  filePath: string,
+  pageNumber: number,
+  excerpt = '',
+): string {
+  const deepLink = `![[${filePath}#page=${Math.max(1, pageNumber)}]]`;
+  const trimmed = excerpt.trim();
+  return trimmed ? `> ${trimmed} — ${deepLink}` : deepLink;
+}
+
 export function PdfTabView() {
   const { t } = useI18n();
   const client = useAppStore((s) => s.client);
@@ -25,6 +35,9 @@ export function PdfTabView() {
   const activeTabId = useAppStore((s) => s.activeTabId);
   const tabs = useAppStore((s) => s.tabs);
   const openPage = useAppStore((s) => s.openPage);
+  const journalDays = useAppStore((s) => s.journalDays);
+  const captureToToday = useAppStore((s) => s.captureToToday);
+  const pushToast = useAppStore((s) => s.pushToast);
 
   const activeTab = useMemo(() => tabs.find((tb) => tb.id === activeTabId), [tabs, activeTabId]);
   const parsePdfTarget = (raw: string | undefined): { path: string; page: number | null } => {
@@ -42,6 +55,8 @@ export function PdfTabView() {
   const [pageNumber, setPageNumber] = useState<number>(initialTarget.page ?? 1);
   const [zoom, setZoom] = useState<number | 'fit-width'>(100);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [citeExcerpt, setCiteExcerpt] = useState('');
+  const [citing, setCiting] = useState(false);
   const [pdfInfo, setPdfInfo] = useState<PdfInspectResultDto | null>(null);
   const prevVaultPathRef = useRef<string | undefined>(vaultPath);
 
@@ -124,6 +139,40 @@ export function PdfTabView() {
     window.setTimeout(() => setCopiedLink(false), 1600);
   };
 
+  const handleCiteToJournal = async (e?: FormEvent) => {
+    e?.preventDefault();
+    if (!selectedPath || citing) return;
+    const citation = formatPdfJournalCitation(selectedPath, pageNumber, citeExcerpt);
+    setCiting(true);
+    try {
+      if (journalDays.length > 0) {
+        await captureToToday(citation);
+      } else if (client) {
+        const now = new Date();
+        const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        const day = await client.call('journal.dayPage', { date: todayIso });
+        await client.call('editor.command', {
+          pageId: day.pageId,
+          command: { type: 'appendBlock', text: citation },
+        });
+      }
+      setCiteExcerpt('');
+      pushToast({
+        id: `pdf-cite-${Date.now()}`,
+        message: t('pdfCitedToast'),
+        tone: 'success',
+      });
+    } catch (err) {
+      pushToast({
+        id: `pdf-cite-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    } finally {
+      setCiting(false);
+    }
+  };
+
   const pageCount = Math.max(1, activePdf?.pageCount ?? 1);
   const outline = pdfInfo?.outline ?? EMPTY_OUTLINE;
   const annotations = pdfInfo?.annotations ?? EMPTY_ANNOTATIONS;
@@ -150,6 +199,39 @@ export function PdfTabView() {
           </div>
         ) : null}
       </header>
+
+      {selectedPath ? (
+        <form
+          className="pdf-cite-bar"
+          data-testid="pdf-cite-bar"
+          onSubmit={(e) => void handleCiteToJournal(e)}
+        >
+          <span className="pdf-cite-bar__badge voice-meta" aria-hidden="true">
+            <Quote size={13} />
+            <span>#{pageNumber}</span>
+          </span>
+          <input
+            type="text"
+            className="b-field pdf-cite-bar__input"
+            data-testid="pdf-cite-input"
+            aria-label={t('pdfCitePlaceholder')}
+            placeholder={t('pdfCitePlaceholder')}
+            value={citeExcerpt}
+            disabled={citing}
+            onChange={(e) => setCiteExcerpt(e.target.value)}
+          />
+          <Button
+            type="submit"
+            variant="secondary"
+            size="sm"
+            loading={citing}
+            icon={<Quote size={13} />}
+            data-testid="pdf-cite-to-journal-btn"
+          >
+            {t('pdfCiteToJournal')}
+          </Button>
+        </form>
+      ) : null}
 
       <div className="pdf-stage">
         {selectedPath ? (

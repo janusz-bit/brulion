@@ -1,6 +1,7 @@
 import {
   AlertCircle,
   AppWindow,
+  ArrowLeftRight,
   BarChart3,
   BookmarkPlus,
   Check,
@@ -21,6 +22,7 @@ import {
   Printer,
   QrCode,
   Redo2,
+  Rows2,
   ScanLine,
   Search,
   ShieldCheck,
@@ -43,6 +45,7 @@ import {
   useState,
   type FormEvent,
   type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
 import { Badge, BrulionIcon, Button, Chip, SegmentedControl } from '@/components';
@@ -118,6 +121,7 @@ import {
   TransclusionCard,
 } from '@/shell/RichPageBlocks';
 import { SlidesModal } from '@/shell/SlidesModal';
+import { countFullDocumentWords } from '@/shell/StatusBar';
 import { TableEditorModal } from '@/shell/TableEditorModal';
 import {
   applySelectionFormat,
@@ -139,6 +143,30 @@ export interface PageViewProps {
   isStandaloneWindow?: boolean;
   onCloseSplitPane?: () => void;
   onPromoteSplitPane?: () => void;
+  onSwapSplitPane?: () => void | Promise<void>;
+}
+
+const DESKTOP_PROPS_OPEN_KEY = 'brulion.desktopPropsOpen';
+
+function readDesktopPropsOpen(): boolean {
+  try {
+    if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
+      return window.localStorage.getItem(DESKTOP_PROPS_OPEN_KEY) === 'true';
+    }
+  } catch {
+    // Ignore restricted or private-mode storage.
+  }
+  return false;
+}
+
+function writeDesktopPropsOpen(open: boolean): void {
+  try {
+    if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
+      window.localStorage.setItem(DESKTOP_PROPS_OPEN_KEY, open ? 'true' : 'false');
+    }
+  } catch {
+    // Ignore storage quota or private-mode restrictions.
+  }
 }
 
 const ICON_PRESETS = ['📝', '🚀', '🌙', '📚', '💡', '🎯', '🎨', '🔬', '🌿', '⚡'];
@@ -416,6 +444,7 @@ export function PageView({
   isStandaloneWindow = false,
   onCloseSplitPane,
   onPromoteSplitPane,
+  onSwapSplitPane,
 }: PageViewProps) {
   const { t } = useI18n();
   const platform = useAppStore((s) => s.platform);
@@ -474,6 +503,9 @@ export function PageView({
   const activePageEncryption = isSplitPane ? splitPageEncryption : storePageEncryption;
   const activePageComments = isSplitPane ? splitPageComments : storePageComments;
   const splitPageId = useAppStore((s) => s.splitPageId);
+  const splitDirection = useAppStore((s) => s.splitDirection);
+  const toggleSplitDirection = useAppStore((s) => s.toggleSplitDirection);
+  const swapSplitPane = useAppStore((s) => s.swapSplitPane);
   const inspectorOpen = useAppStore((s) => s.inspectorOpen);
   const vimModeEnabled = useAppStore((s) => s.vimModeEnabled);
   const vimMode = useAppStore((s) => s.vimMode);
@@ -525,6 +557,8 @@ export function PageView({
   const loadSpellConfig = useAppStore((s) => s.loadSpellConfig);
   const pushToast = useAppStore((s) => s.pushToast);
 
+  const articleRef = useRef<HTMLElement>(null);
+  const splitDragCleanupRef = useRef<(() => void) | null>(null);
   const sourceTextareaRef = useRef<HTMLTextAreaElement>(null);
   const sourceHighlightRef = useRef<HTMLPreElement>(null);
   const readingBodyRef = useRef<HTMLDivElement>(null);
@@ -697,10 +731,12 @@ export function PageView({
   const [mobileActionsOpen, setMobileActionsOpen] = useState(false);
   const mobileActionsRef = useRef<HTMLDivElement>(null);
   // Desktop: the secondary page actions live behind one grouped "more" menu, and the properties
-  // panel stays folded until asked for.
+  // panel stays folded until asked for (remembering the user's open/closed choice in localStorage).
   const [desktopMoreOpen, setDesktopMoreOpen] = useState(false);
   const desktopMoreRef = useRef<HTMLDivElement>(null);
-  const [desktopPropsOpen, setDesktopPropsOpen] = useState(false);
+  const [desktopPropsOpen, setDesktopPropsOpen] = useState<boolean>(readDesktopPropsOpen);
+  const [splitRatioPct, setSplitRatioPct] = useState<number>(50);
+  const [isResizingSplit, setIsResizingSplit] = useState(false);
 
   useAndroidBackHandler(mobileActionsOpen, BACK_PRIORITY.POPOVER, () => {
     setMobileActionsOpen(false);
@@ -738,8 +774,75 @@ export function PageView({
 
   useEffect(() => {
     setDesktopMoreOpen(false);
-    setDesktopPropsOpen(false);
   }, [page?.id]);
+
+  useEffect(() => {
+    if (!isSplitPane) return;
+    const container = articleRef.current?.closest('.shell-sheet-wrap--split') as HTMLElement | null;
+    if (!container) return;
+    container.style.setProperty('--split-primary-pct', `${splitRatioPct}%`);
+    return () => {
+      container.style.removeProperty('--split-primary-pct');
+    };
+  }, [isSplitPane, splitRatioPct]);
+
+  useEffect(() => {
+    return () => {
+      splitDragCleanupRef.current?.();
+      splitDragCleanupRef.current = null;
+    };
+  }, []);
+
+  const handleSplitResizePointerDown = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      if (compact || (typeof window !== 'undefined' && window.innerWidth < 768)) return;
+      e.preventDefault();
+      splitDragCleanupRef.current?.();
+      const container = articleRef.current?.closest('.shell-sheet-wrap--split') as HTMLElement | null;
+      const rect = container ? container.getBoundingClientRect() : null;
+      const isVerticalStack = splitDirection === 'horizontal';
+
+      const onMove = (ev: PointerEvent) => {
+        const coord = isVerticalStack ? ev.clientY : ev.clientX;
+        if (!Number.isFinite(coord)) return;
+        const width = rect && rect.width > 0 ? rect.width : window.innerWidth || 1000;
+        const height = rect && rect.height > 0 ? rect.height : window.innerHeight || 800;
+        const left = rect ? rect.left : 0;
+        const top = rect ? rect.top : 0;
+        const rawPct = isVerticalStack
+          ? ((coord - top) / Math.max(1, height)) * 100
+          : ((coord - left) / Math.max(1, width)) * 100;
+        const clamped = Math.round(Math.min(75, Math.max(25, rawPct)));
+        setSplitRatioPct(clamped);
+      };
+
+      const cleanupDrag = () => {
+        setIsResizingSplit(false);
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', cleanupDrag);
+        window.removeEventListener('pointercancel', cleanupDrag);
+        splitDragCleanupRef.current = null;
+      };
+
+      splitDragCleanupRef.current = cleanupDrag;
+      setIsResizingSplit(true);
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', cleanupDrag);
+      window.addEventListener('pointercancel', cleanupDrag);
+    },
+    [compact, splitDirection],
+  );
+
+  const pageStatsTooltip = useMemo(() => {
+    if (!page || !activePageStats || activePageStats.pageId !== page.id) return undefined;
+    const contentForCount = editorView === 'source' ? sourceDraft : (page.content ?? '');
+    const total = Math.max(activePageStats.words, countFullDocumentWords(contentForCount));
+    return t('statsBreakdownTooltip', {
+      prose: activePageStats.words,
+      total,
+      noSpaces: activePageStats.charactersNoSpaces,
+    });
+  }, [page, activePageStats, editorView, sourceDraft, t]);
 
   useEffect(() => {
     const activePageId = page?.id ?? null;
@@ -1990,12 +2093,78 @@ export function PageView({
     }
   };
 
+  const splitLayoutOrientation = splitDirection === 'horizontal' ? 'vertical' : 'horizontal';
+
   return (
-    <article className={canvasClass} data-testid={isSplitPane ? 'split-view-pane' : 'page-view'}>
+    <article
+      ref={articleRef}
+      className={canvasClass}
+      data-testid={isSplitPane ? 'split-view-pane' : 'page-view'}
+      data-split-orientation={isSplitPane ? splitLayoutOrientation : undefined}
+    >
+      {isSplitPane && !compact ? (
+        <div
+          role="separator"
+          tabIndex={0}
+          data-testid="split-resize-handle"
+          data-split-ratio={splitRatioPct}
+          data-resizing={isResizingSplit ? 'true' : 'false'}
+          aria-label={t('splitOrientationToggle')}
+          aria-orientation={splitDirection === 'horizontal' ? 'horizontal' : 'vertical'}
+          aria-valuemin={25}
+          aria-valuemax={75}
+          aria-valuenow={splitRatioPct}
+          className={`split-resize-handle ${splitDirection === 'horizontal' ? 'split-resize-handle--vertical' : 'split-resize-handle--horizontal'}${isResizingSplit ? ' split-resize-handle--active' : ''}`}
+          onPointerDown={handleSplitResizePointerDown}
+          onDoubleClick={() => setSplitRatioPct(50)}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+              e.preventDefault();
+              setSplitRatioPct((prev) => Math.max(25, prev - 5));
+            } else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+              e.preventDefault();
+              setSplitRatioPct((prev) => Math.min(75, prev + 5));
+            } else if (e.key === 'Home') {
+              e.preventDefault();
+              setSplitRatioPct(25);
+            } else if (e.key === 'End') {
+              e.preventDefault();
+              setSplitRatioPct(75);
+            } else if (e.key === 'Enter' || e.key === '0') {
+              e.preventDefault();
+              setSplitRatioPct(50);
+            }
+          }}
+        />
+      ) : null}
       {isSplitPane ? (
         <div className="split-pane-bar">
           <span className="split-pane-bar__label voice-meta">{t('splitPaneBadge')}</span>
           <div className="split-pane-bar__actions">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              icon={splitDirection === 'vertical' ? <Rows2 size={14} /> : <Columns2 size={14} />}
+              aria-label={t('splitOrientationToggle')}
+              title={t('splitOrientationToggle')}
+              data-testid="split-orientation-btn"
+              data-split-orientation={splitLayoutOrientation}
+              onClick={toggleSplitDirection}
+            />
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              icon={<ArrowLeftRight size={14} />}
+              aria-label={t('splitSwapPanes')}
+              title={t('splitSwapPanes')}
+              data-testid="split-swap-btn"
+              onClick={() => {
+                const fn = onSwapSplitPane ?? swapSplitPane;
+                void fn?.();
+              }}
+            />
             {onPromoteSplitPane ? (
               <Button
                 type="button"
@@ -2437,6 +2606,7 @@ export function PageView({
                               role="menuitem"
                               className="page-mobile-menu__item page-mobile-menu__item--meta"
                               data-testid="page-stats-pill"
+                              title={pageStatsTooltip}
                               onClick={() => {
                                 setMobileActionsOpen(false);
                                 void openMaintenanceTab('stats');
@@ -2845,6 +3015,7 @@ export function PageView({
                     type="button"
                     className="page-stats-pill voice-meta"
                     data-testid="page-stats-pill"
+                    title={pageStatsTooltip}
                     onClick={() => void openMaintenanceTab('stats')}
                   >
                     <BarChart3 size={13} aria-hidden="true" />
@@ -2871,7 +3042,9 @@ export function PageView({
                 data-testid="page-properties-toggle"
                 aria-expanded={desktopPropsVisible}
                 onClick={() => {
-                  setDesktopPropsOpen(!desktopPropsVisible);
+                  const next = !desktopPropsVisible;
+                  setDesktopPropsOpen(next);
+                  writeDesktopPropsOpen(next);
                   setAddingProp(false);
                 }}
               >

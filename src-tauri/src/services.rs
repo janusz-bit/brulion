@@ -116,6 +116,7 @@ fn default_hook_base_url(
     format!("http://127.0.0.1:{}", cfg.port)
 }
 
+#[cfg(any(not(any(target_os = "android", target_os = "ios")), test))]
 fn parse_tailscale_status_self(json_bytes: &[u8]) -> (String, Option<IpAddr>) {
     let Ok(parsed) = serde_json::from_slice::<JsonValue>(json_bytes) else {
         return (String::new(), None);

@@ -2133,3 +2133,129 @@
   color: var(--brulion-link-hover);
   outline: none;
 }
+
+/* ------------------------------------------------------------------------------------------ */
+/* Wave 3 — Obsidian-grade inline Properties card & Resizable Split Workspace                 */
+/* ------------------------------------------------------------------------------------------ */
+
+.page-props {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-3);
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-sunken);
+  border: 1px solid var(--brulion-border-subtle);
+}
+
+.page-props .tp-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-1);
+}
+
+.page-props .tp-row {
+  border-radius: var(--brulion-radius-sm);
+  padding: 2px var(--brulion-space-1);
+  transition: background var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.page-props .tp-row:hover {
+  background: var(--brulion-bg-hover);
+}
+
+.shell-sheet-wrap--split {
+  position: relative;
+  display: grid;
+  grid-template-columns:
+    minmax(0, var(--split-primary-pct, 50%))
+    minmax(0, calc(100% - var(--split-primary-pct, 50%)));
+  grid-template-rows: minmax(0, 1fr);
+  gap: 0;
+  align-items: stretch;
+}
+
+.shell-sheet-wrap--split.shell-sheet-wrap--split-horizontal {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows:
+    minmax(0, var(--split-primary-pct, 50%))
+    minmax(0, calc(100% - var(--split-primary-pct, 50%)));
+}
+
+.shell-sheet-wrap--split .shell-sheet--split {
+  border-left: 1px solid var(--brulion-border-subtle);
+}
+
+.shell-sheet-wrap--split.shell-sheet-wrap--split-horizontal .shell-sheet--split {
+  border-left: none;
+  border-top: 1px solid var(--brulion-border-subtle);
+}
+
+.split-resize-handle {
+  position: absolute;
+  z-index: 15;
+  touch-action: none;
+  user-select: none;
+  background: transparent;
+  transition: background var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.split-resize-handle::after {
+  content: '';
+  position: absolute;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-border-strong);
+  opacity: 0;
+  transition:
+    opacity var(--brulion-duration-fast) var(--brulion-ease-enter),
+    background var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.split-resize-handle:hover::after,
+.split-resize-handle:focus-visible::after,
+.split-resize-handle--active::after {
+  opacity: 1;
+  background: var(--brulion-accent);
+}
+
+.split-resize-handle:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: -2px;
+}
+
+.split-resize-handle--horizontal {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 8px;
+  cursor: col-resize;
+}
+
+.split-resize-handle--horizontal::after {
+  top: var(--brulion-space-4);
+  bottom: var(--brulion-space-4);
+  left: 2px;
+  width: 3px;
+}
+
+.split-resize-handle--vertical {
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 8px;
+  cursor: row-resize;
+}
+
+.split-resize-handle--vertical::after {
+  left: var(--brulion-space-4);
+  right: var(--brulion-space-4);
+  top: 2px;
+  height: 3px;
+}
+
+@media (max-width: 767px) {
+  .split-resize-handle {
+    display: none;
+  }
+}
