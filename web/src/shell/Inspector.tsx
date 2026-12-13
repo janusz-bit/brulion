@@ -371,12 +371,12 @@ export function Inspector() {
   }, [taskSections, todayIso, tomorrowIso]);
 
   return (
-    <aside className="shell-inspector" aria-label="Inspector" data-testid="inspector">
+    <aside className="shell-inspector" aria-label={t('a11yInspector')} data-testid="inspector">
       <SegmentedControl
         options={tabs}
         value={inspectorTab}
         onChange={setInspectorTab}
-        ariaLabel="Inspector"
+        ariaLabel={t('a11yInspector')}
         block
         className="shell-inspector__tabs"
         data-testid="inspector-tabs"

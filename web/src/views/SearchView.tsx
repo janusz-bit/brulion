@@ -1046,7 +1046,7 @@ export function SearchView() {
           </Button>
           <select
             className="bases-select"
-            aria-label="Sort search results"
+            aria-label={t('a11ySortSearchResults')}
             value={sortOrder}
             onChange={(e) =>
               triggerSearchWithOpts(

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { ToastStack } from '@/components';
 import { CommandPalette } from '@/shell/CommandPalette';
+import { CodeBlockView } from '@/shell/OfmBlocks';
 import { QuickSwitcher } from '@/shell/QuickSwitcher';
 import { BrulionClient, createMockTransport } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
@@ -147,6 +148,16 @@ describe('the palette and the switcher', () => {
     expect(create).toHaveTextContent('Nowa strona „żółw którego nie ma”');
     expect(create).not.toHaveTextContent('“');
     expect(document.querySelector('.palette-footer')).toHaveTextContent('nowa karta');
+  });
+});
+
+describe('words of the interface', () => {
+  it("offers a code block's copy in the UI's language", () => {
+    useAppStore.setState({ language: 'pl' });
+    render(<CodeBlockView language="rust" code={'fn żółw() {}'} />);
+    const copy = screen.getByRole('button', { name: 'Kopiuj kod' });
+    expect(copy).toHaveTextContent('Kopiuj');
+    expect(copy).not.toHaveTextContent('Copy');
   });
 });
 

@@ -401,7 +401,7 @@ export function SlidesModal({
             type="button"
             className="ofm-lightbox__nav ofm-lightbox__nav--prev"
             disabled={index === 0}
-            aria-label="Previous slide"
+            aria-label={t('a11yPrevSlide')}
             onClick={() => setIndex((i) => Math.max(0, i - 1))}
           >
             <ChevronLeft size={22} />
@@ -579,7 +579,7 @@ export function SlidesModal({
             type="button"
             className="ofm-lightbox__nav ofm-lightbox__nav--next"
             disabled={index >= slides.length - 1}
-            aria-label="Next slide"
+            aria-label={t('a11yNextSlide')}
             onClick={() => setIndex((i) => Math.min(slides.length - 1, i + 1))}
           >
             <ChevronRight size={22} />

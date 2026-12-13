@@ -405,7 +405,7 @@ export function DiagramBlockCard({
         type="button"
         className="rich-diagram-zoom-btn"
         onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.25).toFixed(2)))}
-        aria-label="Zoom out diagram"
+        aria-label={t('a11yDiagramZoomOut')}
       >
         −
       </button>
@@ -413,7 +413,7 @@ export function DiagramBlockCard({
         type="button"
         className="rich-diagram-zoom-btn"
         onClick={() => setZoom(1)}
-        aria-label="Reset diagram zoom"
+        aria-label={t('a11yDiagramZoomReset')}
       >
         {Math.round(zoom * 100)}%
       </button>
@@ -421,7 +421,7 @@ export function DiagramBlockCard({
         type="button"
         className="rich-diagram-zoom-btn"
         onClick={() => setZoom((z) => Math.min(3, +(z + 0.25).toFixed(2)))}
-        aria-label="Zoom in diagram"
+        aria-label={t('a11yDiagramZoomIn')}
       >
         +
       </button>

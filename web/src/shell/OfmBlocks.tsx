@@ -21,6 +21,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { useI18n } from '@/i18n/useI18n';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 
 // ---- Obsidian Embed Dimensions (`![[img.png|300]]`, `|300x200`, `|Alt|300x200`) ----------------
@@ -396,6 +397,7 @@ export interface CodeBlockViewProps {
 }
 
 export function CodeBlockView({ language, code, showLineNumbers = false }: CodeBlockViewProps) {
+  const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   const lines = code.split('\n');
 
@@ -415,10 +417,10 @@ export function CodeBlockView({ language, code, showLineNumbers = false }: CodeB
           type="button"
           className="ofm-codeblock__copy"
           onClick={handleCopy}
-          aria-label={copied ? 'Copied' : 'Copy code'}
+          aria-label={copied ? t('richInlineCopied') : t('a11yCopyCode')}
         >
           {copied ? <Check size={13} /> : <Copy size={13} />}
-          <span>{copied ? 'Copied' : 'Copy'}</span>
+          <span>{copied ? t('richInlineCopied') : t('richInlineCopy')}</span>
         </button>
       </div>
       <pre className="ofm-codeblock__pre">
@@ -464,6 +466,7 @@ export interface ImageLightboxProps {
 }
 
 export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxProps) {
+  const { t } = useI18n();
   const [index, setIndex] = useState(() =>
     Math.max(0, Math.min(initialIndex, Math.max(0, images.length - 1))),
   );
@@ -492,7 +495,7 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
       data-testid="ofm-image-lightbox"
       role="dialog"
       aria-modal="true"
-      aria-label={current.alt || 'Image viewer'}
+      aria-label={current.alt || t('a11yImageViewer')}
       onClick={onClose}
       onKeyDown={(e) => {
         if (e.key === 'Escape') onClose();
@@ -513,7 +516,7 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
             type="button"
             className="ofm-lightbox__btn"
             onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.25).toFixed(2)))}
-            aria-label="Zoom out"
+            aria-label={t('canvasZoomOut')}
           >
             <ZoomOut size={16} />
           </button>
@@ -522,7 +525,7 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
             type="button"
             className="ofm-lightbox__btn"
             onClick={() => setZoom((z) => Math.min(4, +(z + 0.25).toFixed(2)))}
-            aria-label="Zoom in"
+            aria-label={t('canvasZoomIn')}
           >
             <ZoomIn size={16} />
           </button>
@@ -530,7 +533,7 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
             type="button"
             className="ofm-lightbox__btn"
             onClick={onClose}
-            aria-label="Close"
+            aria-label={t('close')}
           >
             <X size={16} />
           </button>
@@ -543,7 +546,7 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
             type="button"
             className="ofm-lightbox__nav ofm-lightbox__nav--prev"
             onClick={prev}
-            aria-label="Previous image"
+            aria-label={t('a11yPrevImage')}
           >
             <ChevronLeft size={22} />
           </button>
@@ -559,7 +562,7 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
             type="button"
             className="ofm-lightbox__nav ofm-lightbox__nav--next"
             onClick={next}
-            aria-label="Next image"
+            aria-label={t('a11yNextImage')}
           >
             <ChevronRight size={22} />
           </button>
