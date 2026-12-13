@@ -189,6 +189,7 @@ import {
   type PeriodicKind,
   type PeriodicListResult,
   type PlatformKind,
+  type QuickCaptureResult,
   type RecentVault,
   type ReplaceApplyResult,
   type ReplacePreviewResult,
@@ -568,6 +569,12 @@ export interface AppState {
   pendingAgentPrompt: string | null;
   pendingInlineEncrypt: { pageId: string; text: string } | null;
   pendingJumpLine: { pageId: string; line: number } | null;
+  /**
+   * The last rename of a page: its id before and after (a page's id is its path). A view showing
+   * the page under its old id keeps what the user does in it — the caret, a block being typed —
+   * when the id it is handed next is this one's `to`.
+   */
+  lastPageRename: { from: string; to: string } | null;
 
   // Actions
   bootstrap: (client?: BrulionClient) => Promise<void>;
@@ -634,6 +641,12 @@ export interface AppState {
   deletePage: (pageId: string) => Promise<void>;
   runEditorCommand: (pageId: string, command: EditorCommand) => Promise<EditorStateResult | null>;
   captureToToday: (text: string) => Promise<void>;
+  /**
+   * Quick capture: `text` goes to today's journal as the shell reads it — a date phrase in it
+   * ("jutro o 18", "w piątek") makes the line a task with a reminder or a due date. Answers with
+   * what the line became, `null` without a notebook or a text.
+   */
+  quickCapture: (text: string) => Promise<QuickCaptureResult | null>;
   loadTasks: (filter?: TaskFilter, query?: string, extra?: Partial<TasksListParams>) => Promise<void>;
   toggleTask: (taskId: string) => Promise<void>;
   updateTask: (params: TasksUpdateParams) => Promise<TaskItem | null>;
@@ -2002,6 +2015,7 @@ const INITIAL_DATA_STATE = {
   pendingAgentPrompt: null as string | null,
   pendingInlineEncrypt: null as { pageId: string; text: string } | null,
   pendingJumpLine: null as { pageId: string; line: number } | null,
+  lastPageRename: null as { from: string; to: string } | null,
   activeAiStream: null as ActiveAiStreamState | null,
   chatSidePaneOpen: false,
   aiReportTarget: null as AiReportTarget | null,
@@ -2819,6 +2833,14 @@ export const useAppStore = create<AppState>((set, get) => ({
         nextInspectorTab = 'day';
       } else if (target.destination === 'page') {
         nextInspectorTab = target.originTitle ? 'links' : 'outline';
+      } else if (
+        state.inspectorTab === 'outline' ||
+        state.inspectorTab === 'links' ||
+        state.inspectorTab === 'comments'
+      ) {
+        // A view without a page — Tasks, Calendar, Search — has no outline, links or comments
+        // to show: the day's plan stands there instead of "Open a page…".
+        nextInspectorTab = 'day';
       }
     }
 
@@ -3325,6 +3347,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) return;
     const updated = await client.call('page.rename', { pageId, title });
     set((state) => ({
+      // In the same update as the page's new id, so the views that show it see both at once.
+      lastPageRename:
+        updated.id !== pageId ? { from: pageId, to: updated.id } : state.lastPageRename,
       activePage:
         state.activePage && state.activePage.id === pageId ? updated : state.activePage,
       activePageId: state.activePageId === pageId ? updated.id : state.activePageId,
@@ -3623,6 +3648,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       command: { type: 'appendBlock', text: trimmed },
     });
     await get().refreshCoreData();
+  },
+
+  quickCapture: async (text) => {
+    const { client } = get();
+    const trimmed = text.trim();
+    if (!client || trimmed.length === 0) return null;
+    const captured = await client.call('journal.capture', { text: trimmed });
+    await get().refreshCoreData();
+    return captured;
   },
 
   loadTasks: async (filter, query, extra) => {

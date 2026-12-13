@@ -1,5 +1,7 @@
 import {
+  AlarmClock,
   AtSign,
+  BellRing,
   Braces,
   Calendar,
   CheckSquare,
@@ -8,9 +10,11 @@ import {
   Hash,
   Heading,
   Heading2,
+  Hourglass,
   Link2,
   MessageSquareQuote,
   Minus,
+  PlaneTakeoff,
   Plus,
   Puzzle,
   SlidersHorizontal,
@@ -715,7 +719,6 @@ export function buildAutocompleteOptions({
       id: 'slash-date-picker',
       label: t('slashDatePickerTitle'),
       description: t('slashDatePickerDesc'),
-      badge: '⏰',
       kind: 'slash',
       action: 'date-picker',
       keywords: [
@@ -873,7 +876,21 @@ function iconForOption(option: AutocompleteOption): ReactNode {
   if (option.kind === 'heading') return <Heading size={14} />;
   if (option.kind === 'blockref') return <Link2 size={14} />;
   if (option.kind === 'macro') return <Braces size={14} />;
-  if (option.kind === 'date') return <span aria-hidden="true">{option.glyph ?? '📅'}</span>;
+  if (option.kind === 'date') {
+    // The token's own emoji stays in the note; the list draws its icon (DESIGN.md "Shapes").
+    switch (option.glyph) {
+      case '⏰':
+        return <AlarmClock size={14} />;
+      case '⏰!':
+        return <BellRing size={14} />;
+      case '⏳':
+        return <Hourglass size={14} />;
+      case '🛫':
+        return <PlaneTakeoff size={14} />;
+      default:
+        return <Calendar size={14} />;
+    }
+  }
   if (option.kind === 'mention') {
     return option.group === 'dates' ? <Calendar size={14} /> : <AtSign size={14} />;
   }
@@ -893,6 +910,8 @@ function iconForOption(option: AutocompleteOption): ReactNode {
       return <MessageSquareQuote size={14} />;
     case 'today':
       return <Calendar size={14} />;
+    case 'date-picker':
+      return <AlarmClock size={14} />;
     case 'separator':
       return <Minus size={14} />;
     case 'extension':

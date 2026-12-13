@@ -90,9 +90,43 @@ fn is_within(inner: &str, outer: &str) -> bool {
                 .is_some_and(|rest| rest.starts_with('/')))
 }
 
+/// Does the file at `path` hold UTF-8, so that writing `text` — its decoded content, edited —
+/// keeps every byte the edit does not touch? The vault reads every byte of a broken character as
+/// one U+FFFD: a text without one was decoded without loss; with one, the bytes say whether the
+/// character is the note's own. A file that cannot be read does not hold it (nothing is written
+/// over what could not be checked).
+pub fn holds_utf8(vault: &mut Vault, path: &str, text: &str) -> bool {
+    if !text.contains('\u{FFFD}') {
+        return true;
+    }
+    vault
+        .read_binary(path)
+        .is_some_and(|bytes| std::str::from_utf8(&bytes).is_ok())
+}
+
 /// A folder name the vault would hide: a leading '.' or an ignored folder (logseq, .git, …).
 fn hidden_name(segment: &str) -> bool {
     segment.starts_with('.') || paths::is_ignored(segment)
+}
+
+/// File systems take 255 bytes a name (ext4, F2FS, exFAT): a page's or folder's name keeps room
+/// for ".md", the " 2" of a taken name and a sync conflict's marker (as the importers'
+/// `page_segment`).
+const MAX_NAME_BYTES: usize = 200;
+
+/// One segment of a typed name as a page's or folder's name: `paths::sanitize_file_name`, then at
+/// most [`MAX_NAME_BYTES`] of UTF-8, cut at a whole character. The sanitiser limits UTF-16 units
+/// (180): that many Polish or Cyrillic letters are 360 bytes, CJK ones 540 — "File name too long".
+fn segment_name(segment: &str) -> String {
+    let name = paths::sanitize_file_name(segment);
+    if name.len() <= MAX_NAME_BYTES {
+        return name;
+    }
+    let mut end = MAX_NAME_BYTES;
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    name[..end].trim_end().to_owned()
 }
 
 /// The segments of a typed name sanitised like file names; blank ones dropped.
@@ -101,7 +135,7 @@ fn sanitized_segments<'a>(segments: impl IntoIterator<Item = &'a str>) -> Vec<St
         .into_iter()
         .map(trimmed)
         .filter(|s| !s.is_empty())
-        .map(paths::sanitize_file_name)
+        .map(segment_name)
         .collect()
 }
 
@@ -341,7 +375,7 @@ pub fn planned_folder(vault: &mut Vault, raw_path: &str) -> CreatedFolder {
         }
         // Hidden as typed (".notatki": the leading dot would be dropped) or once sanitised
         // ("logseq?" becomes "logseq").
-        let clean = paths::sanitize_file_name(&segment);
+        let clean = segment_name(&segment);
         if hidden_name(&segment) || hidden_name(&clean) {
             let shown = if hidden_name(&segment) {
                 &segment
@@ -499,6 +533,30 @@ pub fn spelled_folders(vault: &Vault, path: &str) -> VaultPath {
     paths::join(&folder, paths::basename(path))
 }
 
+/// A folder something is created in or moved into, typed by the user (a command's argument, a
+/// `brulion://` address), as it will be made: every segment of a folder that is not there yet
+/// sanitised like a page title (docs/SYNTAX.md §1 "Folders": `a:b?` → `a b`), as
+/// [`create_folder`] names a new folder. Folders that exist stay as given — a notebook can hold
+/// names this would change —, and so does a new segment with a hidden name (a leading '.'): the
+/// callers refuse it, it is never renamed into a visible one. Never for a folder a setting names:
+/// that one is made as the setting spells it.
+pub fn destination_folder(vault: &mut Vault, folder: &str) -> VaultPath {
+    let mut out = String::new();
+    for segment in paths::normalize(folder)
+        .split('/')
+        .filter(|s| !s.is_empty())
+    {
+        let given = paths::join(&out, segment);
+        let spelled = vault.existing_case(&given);
+        out = if vault.stat(&spelled).is_some() || segment.starts_with('.') {
+            given
+        } else {
+            paths::join(&out, &segment_name(segment))
+        };
+    }
+    out
+}
+
 /// A folder name typed in a rename that the vault would hide, else "" (see [`renamed_path`]).
 pub fn hidden_typed_segment(new_name: &str, is_dir: bool, slash_moves: bool) -> String {
     let unified = new_name.replace('\\', "/");
@@ -631,7 +689,20 @@ pub fn relocation_problem(
         parent = paths::dirname(&parent).to_owned();
     }
     if eq_ignore_case(from, to) {
-        return PathProblem::default(); // only the letter case changes
+        // Only the letter case changes — unless that spelling is another file already (twins
+        // "Dom.md" and "dom.md", which storage that tells letter case apart can hold): the
+        // rename would hit it, and the vault refuses.
+        if to != from && vault.exists(to) {
+            let name = paths::basename(to);
+            if source.is_dir {
+                return problem(PathProblemKind::FolderExists, name, "");
+            }
+            if paths::is_markdown(from) {
+                return problem(PathProblemKind::PageExists, paths::page_title(name), "");
+            }
+            return problem(PathProblemKind::FileExists, name, "");
+        }
+        return PathProblem::default();
     }
     // The name taken, also in another letter case ("dom" next to "Dom": one file on
     // case-insensitive storage, and links do not tell them apart).
@@ -715,6 +786,9 @@ pub struct RelocationImpact {
     pub specials: Vec<String>,
     /// The notes rewritten, with their texts (with an index).
     pub rewrites: Vec<PlannedRewrite>,
+    /// Notes whose links or tags name a moved file but that stay as they are, because they are
+    /// not UTF-8 (where they are after the move; counted nowhere above).
+    pub not_utf8: Vec<VaultPath>,
 }
 
 /// [`relocation_impact`] in two parts, for a caller that plans a few notes at a time
@@ -771,6 +845,29 @@ pub fn add_relocation_plan(impact: &mut RelocationImpact, plan: &RelocationPlan)
         .collect();
 }
 
+/// … without the planned notes that are not UTF-8: [`relocate`] leaves them as they are (their
+/// decoded text written back would lose every byte of a broken character), so they leave the
+/// counts and the rewrites [`add_relocation_plan`] added and are listed in `not_utf8`.
+pub fn leave_notes_not_utf8(
+    vault: &mut Vault,
+    impact: &mut RelocationImpact,
+    plan: &RelocationPlan,
+) {
+    for f in plan.files() {
+        if holds_utf8(vault, &f.path, &f.before) {
+            continue;
+        }
+        // (As `RelocationPlan::links`, `tags` and `queries` count a note.)
+        let links = (f.links + f.queries).saturating_sub(f.query_tags);
+        impact.links = impact.links.saturating_sub(links);
+        impact.tags = impact.tags.saturating_sub(f.tags + f.query_tags);
+        impact.queries = impact.queries.saturating_sub(f.queries);
+        impact.notes = impact.notes.saturating_sub(1);
+        impact.rewrites.retain(|r| r.path != f.path);
+        impact.not_utf8.push(f.new_path.clone());
+    }
+}
+
 /// What `relocate(from, to)` would do. `index` must hold every note (the CLI builds it whole, the
 /// app finishes indexing first).
 pub fn relocation_impact(
@@ -784,7 +881,9 @@ pub fn relocation_impact(
         && out.ok
         && !out.same
     {
-        add_relocation_plan(&mut out, &index.plan_relocation(&moves));
+        let plan = index.plan_relocation(&moves);
+        add_relocation_plan(&mut out, &plan);
+        leave_notes_not_utf8(vault, &mut out, &plan);
     }
     out
 }
@@ -811,6 +910,10 @@ pub struct Relocation {
     pub moving: bool,
     /// Notes whose links or tags were rewritten (their new paths).
     pub rewritten: Vec<VaultPath>,
+    /// Notes left as they are although their links or tags name a moved file (their new paths):
+    /// they are not UTF-8, and their decoded text written back would lose every byte of a broken
+    /// character.
+    pub not_utf8: Vec<VaultPath>,
     /// Settings that followed the move.
     pub rebased: Vec<RebasedSetting>,
     /// The settings could not be saved (`Vault::error_string`).
@@ -870,6 +973,13 @@ pub fn relocate(
         };
         let rewritten = plan.rewrite(&f.path, &content);
         if rewritten == content {
+            continue;
+        }
+        // A note that is not UTF-8 is never rewritten (docs/CLI.md "Writing safely"): its text
+        // was read with a U+FFFD for every byte of a broken character, and those would be
+        // written. It keeps its bytes and is reported; every other note still follows the move.
+        if !holds_utf8(vault, &f.new_path, &content) {
+            out.not_utf8.push(f.new_path.clone());
             continue;
         }
         let written = match write.as_mut() {

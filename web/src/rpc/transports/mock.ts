@@ -9577,6 +9577,49 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         });
       }
 
+      case 'journal.capture': {
+        // Quick capture as the shell reads it, in small: "jutro" / "tomorrow" / "morgen" (with
+        // "o 18", "at 9", "um 18 Uhr") makes the line a task with a due date or a reminder; any
+        // other line is a note of today's journal (the mock's today: 2026-12-07).
+        const p = params as RpcParams<'journal.capture'>;
+        const raw = p.text.trim();
+        if (!raw) throw new Error('capture requires non-empty text');
+        const phrase =
+          /(?:^|\s)(?:jutro|tomorrow|morgen)(?:\s+(?:o|at|um)\s+(\d{1,2})(?::(\d{2}))?(?:\s+Uhr)?)?(?=\s|$)/iu.exec(
+            raw,
+          );
+        const time =
+          phrase?.[1] !== undefined
+            ? `${phrase[1].padStart(2, '0')}:${phrase[2] ?? '00'}`
+            : '';
+        const kind = phrase ? (time ? 'reminder' : 'due') : 'note';
+        const text = phrase
+          ? `${raw.slice(0, phrase.index)} ${raw.slice(phrase.index + phrase[0].length)}`
+              .replace(/\s+/g, ' ')
+              .trim()
+          : raw;
+        const when = phrase ? (time ? `2026-12-08 ${time}` : '2026-12-08') : '';
+        const journal = getPageOrUnwrittenDay('journal-2026-12-07');
+        const line = journal.blocks.length;
+        await call('editor.command', {
+          pageId: journal.id,
+          command: {
+            type: 'appendBlock',
+            text: kind === 'reminder' ? `${text} ⏰ ${when}` : kind === 'due' ? `${text} 📅 ${when}` : text,
+            isTask: kind !== 'note',
+          },
+        });
+        return reply<'journal.capture'>({
+          kind,
+          text,
+          date: phrase ? '2026-12-08' : '2026-12-07',
+          time,
+          when,
+          line,
+          path: journal.id,
+        });
+      }
+
       case 'journal.dayContext': {
         const p = (params ?? {}) as RpcParams<'journal.dayContext'>;
         const date = p.date || '2026-12-07';

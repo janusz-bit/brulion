@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { EditorBlock, RichTableBlock } from '@/rpc';
-import { BlockItem, stripRenderedTaskMetadata } from './BlockItem';
+import { BlockItem, hasRecurrenceToken, stripRenderedTaskMetadata } from './BlockItem';
 import { InlineMarkdown } from './InlineMarkdown';
 import { InteractiveTableBlock } from './InteractiveTableBlock';
 import { MathRenderer } from './MathRenderer';
@@ -148,6 +148,31 @@ describe('stripRenderedTaskMetadata', () => {
     expect(stripRenderedTaskMetadata(noChip)).toBe(noChip);
   });
 
+  it('drops the rule and the done and cancelled dates only when they have chips', () => {
+    const text = 'Podlać kwiaty 🔁 every week on Monday, Friday ✅ 2026-12-01 #dom';
+    expect(
+      stripRenderedTaskMetadata(text, {
+        recurrence: ['every week on Monday, Friday', 'co tydzień w poniedziałek, piątek'],
+        done: true,
+      }),
+    ).toBe('Podlać kwiaty #dom');
+    // The words of the UI's language, any letter case, blanks between the words.
+    expect(
+      stripRenderedTaskMetadata('Bieganie 🔁  Co  Tydzień ❌ 2026-12-01', {
+        recurrence: ['every week', 'co tydzień'],
+        cancelled: true,
+      }),
+    ).toBe('Bieganie');
+    // Not the start of a longer word, not inside code, and never a rule the text does not write.
+    expect(hasRecurrenceToken('🔁 every weekday', ['every week'])).toBe(false);
+    expect(hasRecurrenceToken('`🔁 every week`', ['every week'])).toBe(false);
+    expect(hasRecurrenceToken('🔁 co 2 tygodnie', ['every 2 weeks', ''])).toBe(false);
+    expect(hasRecurrenceToken('🔁 every 2 weeks', ['every 2 weeks', ''])).toBe(true);
+    expect(stripRenderedTaskMetadata('🔁 every weekday', { recurrence: ['every week'] })).toBe(
+      '🔁 every weekday',
+    );
+  });
+
   it('leaves inline code, bare emoji and untouched text byte-for-byte', () => {
     const code = 'Składnia: `📅 2026-12-10` i  dwie spacje';
     expect(stripRenderedTaskMetadata(code)).toBe(code);
@@ -169,9 +194,96 @@ describe('BlockItem display text', () => {
     expect(text).not.toHaveTextContent('⏫');
     expect(text).not.toHaveTextContent('2026-12-10');
 
-    expect(screen.getByTestId('date-chip-due-blk-task')).toHaveTextContent('📅 today');
-    expect(screen.getByTestId('date-chip-alarm-blk-task')).toHaveTextContent('⏰! 18:00');
-    expect(screen.getByTestId('task-priority-blk-task')).toHaveTextContent('A');
+    // The chips draw their icons: the note's own emoji are never the interface's (DESIGN.md).
+    const due = screen.getByTestId('date-chip-due-blk-task');
+    expect(due).toHaveTextContent(/^today$/);
+    expect(due.querySelector('svg')).not.toBeNull();
+    const alarm = screen.getByTestId('date-chip-alarm-blk-task');
+    expect(alarm).toHaveTextContent(/^18:00$/);
+    expect(alarm.querySelector('svg')).not.toBeNull();
+    const priority = screen.getByTestId('task-priority-blk-task');
+    expect(priority).toHaveAccessibleName('Priorytet Wysoki');
+    expect(priority).toHaveTextContent(/^$/);
+    expect(priority.querySelector('svg')).not.toBeNull();
+  });
+
+  it('draws the rule and the done date as chips where the shell names them', () => {
+    const recurring = taskBlock({
+      id: 'blk-rule',
+      text: 'Opłacić czynsz 📅 2026-12-20 🔁 every month on the 10th #dom',
+      due: 'nd 20 gru',
+      reminder: undefined,
+      reminderAlarm: undefined,
+      priority: undefined,
+      recurrence: 'every month on the 10th',
+      recurrenceLabel: 'co miesiąc 10.',
+      tags: ['dom'],
+    });
+    const { unmount } = render(<BlockItem block={recurring} editable />);
+    const text = document.querySelector('.block-text')!;
+    expect(text).toHaveTextContent(/^Opłacić czynsz #dom$/);
+    const rule = screen.getByTestId('recurrence-chip-blk-rule');
+    expect(rule).toHaveTextContent(/^co miesiąc 10\.$/);
+    expect(rule.querySelector('svg')).not.toBeNull();
+    expect(rule).toHaveAccessibleName('Powtarzanie: co miesiąc 10.. Zmień');
+    unmount();
+
+    const done = taskBlock({
+      id: 'blk-done',
+      text: 'Zrobić zakupy na święta ✅ 2026-12-12',
+      done: true,
+      taskStatus: 'done',
+      due: undefined,
+      reminder: undefined,
+      reminderAlarm: undefined,
+      priority: undefined,
+      tags: undefined,
+      doneLabel: 'wczoraj',
+    });
+    const view = render(<BlockItem block={done} editable />);
+    expect(document.querySelector('.block-text')).toHaveTextContent(/^Zrobić zakupy na święta$/);
+    const doneChip = screen.getByTestId('done-chip-blk-done');
+    expect(doneChip).toHaveTextContent(/^wczoraj$/);
+    expect(doneChip).toHaveAttribute('title', 'Zrobione: wczoraj');
+    // The source keeps every token.
+    view.rerender(<BlockItem block={done} editable isFocused />);
+    expect(document.querySelector('textarea')).toHaveValue(done.text);
+    view.unmount();
+
+    const cancelled = taskBlock({
+      id: 'blk-cancelled',
+      text: 'Kupić okap wyspowy ❌ 2026-12-01',
+      taskStatus: 'cancelled',
+      due: undefined,
+      reminder: undefined,
+      reminderAlarm: undefined,
+      priority: undefined,
+      tags: undefined,
+      cancelledLabel: 'wt 1 gru',
+    });
+    render(<BlockItem block={cancelled} editable />);
+    expect(screen.getByTestId('cancelled-chip-blk-cancelled')).toHaveTextContent(/^wt 1 gru$/);
+    expect(screen.getByTestId('task-state-badge-blk-cancelled')).toHaveTextContent(/^Anulowane$/);
+  });
+
+  it('leaves a rule written in other words as typed, with no chip', () => {
+    // The parser reads "co tydzień" out of the line; where its rule ends only the parser knows.
+    const block = taskBlock({
+      id: 'blk-own-words',
+      text: 'Podlać kwiaty 🔁 co tydzień kupić nawóz',
+      due: undefined,
+      reminder: undefined,
+      reminderAlarm: undefined,
+      priority: undefined,
+      tags: undefined,
+      recurrence: 'every week',
+      recurrenceLabel: 'every week',
+    });
+    render(<BlockItem block={block} editable />);
+    expect(document.querySelector('.block-text')).toHaveTextContent(
+      'Podlać kwiaty 🔁 co tydzień kupić nawóz',
+    );
+    expect(screen.queryByTestId('recurrence-chip-blk-own-words')).toBeNull();
   });
 
   it('keeps a token whose chip is not rendered', () => {
@@ -247,8 +359,11 @@ describe('BlockItem display text', () => {
       reminder: undefined,
     });
     const { rerender } = render(<BlockItem block={logseqTask} editable />);
-    expect(screen.getByTestId('task-state-badge-blk-prio-logseq')).toHaveTextContent('DOING');
-    expect(screen.getByTestId('task-priority-blk-prio-logseq')).toHaveTextContent('B');
+    // The state in the UI's words, sentence case; the priority an arrow with its name.
+    expect(screen.getByTestId('task-state-badge-blk-prio-logseq')).toHaveTextContent(/^W trakcie$/);
+    expect(screen.getByTestId('task-priority-blk-prio-logseq')).toHaveAccessibleName(
+      'Priorytet Średni',
+    );
     const textEl = document.querySelector('.block-text')!;
     expect(textEl).toHaveTextContent('Porównać oferty wykonawców');
     expect(textEl).not.toHaveTextContent('[#B]');

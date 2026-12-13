@@ -605,6 +605,30 @@ fn views_and_bases() {
     assert_eq!(r.array("groups").len(), 2);
     let r = sandbox.run(&dir, &["base", "Projekty.base", "--view", "2"]);
     assert_eq!(r.int("view"), 1);
+    let r = sandbox.run(&dir, &["base", "Projekty.base", "--view", "DROGIE"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.int("view"), 0);
+    // A view the base does not have is an error with the views there are, never the first
+    // view's rows under the name that was asked for.
+    let r = sandbox.run(&dir, &["base", "Projekty.base", "--view", "Nie ma"]);
+    assert_eq!(r.code, 3, "{}", r.describe());
+    assert_eq!(r.error_code(), "view_not_found");
+    let details = r.json.value("error").get("details");
+    assert_eq!(details.get("view").to_qstring(), "Nie ma");
+    let names: Vec<String> = details
+        .get("views")
+        .as_array()
+        .map(|views| views.iter().map(Value::to_qstring).collect())
+        .unwrap_or_default();
+    assert_eq!(names, ["Drogie", "Stan"], "{}", r.describe());
+    let r = sandbox.run(&dir, &["base", "Projekty.base", "--view", "3"]);
+    assert_eq!(r.code, 3, "{}", r.describe());
+    assert_eq!(r.error_code(), "view_not_found");
+    // A page's block has one view, without a name.
+    let r = sandbox.run(&dir, &["base", "Strona z bazą", "--view", "1"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    let r = sandbox.run(&dir, &["base", "Strona z bazą", "--view", "Żółw"]);
+    assert_eq!(r.code, 3, "{}", r.describe());
     let r = sandbox.run(&dir, &["base", "Strona z bazą"]);
     assert_eq!(r.code, 0, "{}", r.describe());
     assert_eq!(r.text("kind"), "list");
@@ -733,6 +757,45 @@ fn task_dependencies_and_clock() {
     );
 }
 
+/// `task set` / `task done` on a line that can never be a task — a heading, a table row, a line of
+/// code, a rule — is refused: it used to answer ok, "done" and "it is one now" with nothing
+/// changed. A plain line still becomes a task, with the warning.
+#[test]
+fn a_line_that_cannot_be_a_task_is_refused() {
+    let mut sandbox = Sandbox::new("not-a-task");
+    let text = "# Plan dnia\n\n| co | kiedy |\n|---|---|\n| pranie | dziś |\n\n```\nkod\n```\n\n---\n\nZażółć gęślą jaźń\n";
+    let dir = sandbox.vault(&[("Plan.md", text)]);
+    for line in ["Plan.md#L1", "Plan.md#L5", "Plan.md#L8", "Plan.md#L11"] {
+        let r = sandbox.run(&dir, &["task", "done", line]);
+        assert_eq!(
+            (r.code, r.error_code()),
+            (2, "not_a_task".to_owned()),
+            "{line}: {}",
+            r.describe()
+        );
+        assert_eq!(
+            r.json.value("error").get("details").get("ref").to_qstring(),
+            line
+        );
+        let r = sandbox.run(&dir, &["task", "set", line, "w toku"]);
+        assert_eq!(r.error_code(), "not_a_task", "{line}: {}", r.describe());
+    }
+    assert_eq!(read_text(&dir, "Plan.md"), text);
+    // "No status" for such a line changes nothing and is no error, as before.
+    let r = sandbox.run(&dir, &["task", "set", "Plan.md#L1", "none"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(r.warnings().is_empty(), "{}", r.describe());
+    // A plain line still becomes a task, with the warning.
+    let r = sandbox.run(&dir, &["task", "done", "Plan.md#L13"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(r.warned("became_a_task"), "{}", r.describe());
+    assert!(
+        read_text(&dir, "Plan.md").ends_with("\n- [x] Zażółć gęślą jaźń ✅ 2026-10-14\n"),
+        "{}",
+        read_text(&dir, "Plan.md")
+    );
+}
+
 #[test]
 fn reminders() {
     let mut sandbox = Sandbox::new("remind");
@@ -776,6 +839,198 @@ fn reminders() {
     assert!(
         read_text(&dir, "journals/2026-10-14.md").contains("- [ ] Pobudka ⏰! 2026-10-14 11:00")
     );
+}
+
+/// `task depend X --on X` is refused before anything is written (it used to give the task an id
+/// and make it wait for that id — its own —, which `task list` then flagged as an id no task
+/// carries); any line of the task names it. A dependency on itself that someone wrote by hand can
+/// still be removed.
+#[test]
+fn a_task_cannot_wait_for_itself() {
+    let mut sandbox = Sandbox::new("self-dependency");
+    let text = "- [ ] Zażółć gęślą jaźń\n  dalszy ciąg\n- [ ] Drugie\n- [ ] Sam 🆔 sam ⛔ sam\n";
+    let dir = sandbox.vault(&[("Dom.md", text)]);
+    for on in ["Dom.md#L1", "Dom.md#L2"] {
+        let r = sandbox.run(&dir, &["task", "depend", "Dom.md#L1", "--on", on]);
+        assert_eq!(
+            (r.code, r.error_code()),
+            (2, "self_dependency".to_owned()),
+            "{on}: {}",
+            r.describe()
+        );
+    }
+    assert_eq!(read_text(&dir, "Dom.md"), text);
+    // Removing one that is there, and waiting for another task, work as before.
+    let r = sandbox.run(
+        &dir,
+        &[
+            "task",
+            "depend",
+            "Dom.md#L4",
+            "--on",
+            "Dom.md#L4",
+            "--remove",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    let r = sandbox.run(&dir, &["task", "depend", "Dom.md#L1", "--on", "Dom.md#L3"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    let id = r.text("id");
+    assert_eq!(
+        read_text(&dir, "Dom.md"),
+        format!(
+            "- [ ] Zażółć gęślą jaźń ⛔ {id}\n  dalszy ciąg\n- [ ] Drugie 🆔 {id}\n- [ ] Sam 🆔 sam\n"
+        )
+    );
+}
+
+/// A reminder without a time rings at the notebook's default reminder time, so "today" after that
+/// time is in the past as "today 9:00" is: `remind add --at dziś` and `task add --remind / --alarm
+/// dziś` warn. A due day is not past before it ends, and the notebook's own time counts.
+#[test]
+fn a_reminder_for_today_after_the_default_time_is_past() {
+    let mut sandbox = Sandbox::new("remind-today");
+    let dir = sandbox.vault(&[("Dom.md", "# Dom\n")]);
+    // Now is 10:30; the default reminder time is 09:00.
+    let r = sandbox.run(
+        &dir,
+        &["remind", "add", "Leki", "--at", "dziś", "--page", "Dom"],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.text("written"), "- Leki ⏰ 2026-10-14");
+    assert!(r.warned("date_in_past"), "{}", r.describe());
+    for option in ["--remind", "--alarm"] {
+        let r = sandbox.run(
+            &dir,
+            &["task", "add", "Leki", option, "dziś", "--page", "Dom"],
+        );
+        assert_eq!(r.code, 0, "{}", r.describe());
+        assert!(r.warned("date_in_past"), "{option}: {}", r.describe());
+    }
+    // A reminder for tomorrow, and a due day that has not ended: no warning.
+    let r = sandbox.run(
+        &dir,
+        &["remind", "add", "Leki", "--at", "jutro", "--page", "Dom"],
+    );
+    assert!(!r.warned("date_in_past"), "{}", r.describe());
+    let r = sandbox.run(
+        &dir,
+        &["task", "add", "Leki", "--due", "dziś", "--page", "Dom"],
+    );
+    assert!(!r.warned("date_in_past"), "{}", r.describe());
+    // Before the default time today's reminder is still ahead…
+    let r = sandbox.spawn(
+        &[
+            "--vault",
+            &dir,
+            "--now",
+            "2026-10-14 08:00",
+            "remind",
+            "add",
+            "Leki",
+            "--at",
+            "dziś",
+            "--page",
+            "Dom",
+        ],
+        b"",
+        &[],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(!r.warned("date_in_past"), "{}", r.describe());
+    // …and so it is at 10:30 in a notebook whose reminders ring at noon.
+    let noon = sandbox.vault(&[
+        ("Dom.md", "# Dom\n"),
+        (
+            ".brulion/config.json",
+            "{\"defaultReminderTime\": \"12:00\"}",
+        ),
+    ]);
+    let r = sandbox.run(
+        &noon,
+        &["remind", "add", "Leki", "--at", "dziś", "--page", "Dom"],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(!r.warned("date_in_past"), "{}", r.describe());
+}
+
+/// `remind list` cuts its window in the machine's local time, whatever its zone is — on the
+/// command line and through the MCP server: the reminders of the local day asked for, and the
+/// ones ahead of the local "now" (cut in UTC, a zone east of it would list the evening before and
+/// reminders already past; a zone west of it would lose the first hours of the day).
+#[test]
+fn remind_list_cuts_its_window_in_local_time() {
+    let mut sandbox = Sandbox::new("remind-zone");
+    let dir = sandbox.vault(&[(
+        "Przypomnienia.md",
+        "- [ ] Wczoraj późno ⏰ 2026-10-14 23:00\n- [ ] Tuż po północy ⏰ 2026-10-15 00:30\n- [ ] Rano ⏰ 2026-10-15 08:00\n- [ ] Późnym wieczorem ⏰ 2026-10-15 22:30\n- [ ] Już minęło ⏰ 2026-10-14 09:00\n- [ ] Jutro przed południem ⏰ 2026-10-15 10:15\n",
+    )]);
+    let titles = |items: &[Value]| -> Vec<String> {
+        items.iter().map(|i| i.get("title").to_qstring()).collect()
+    };
+    let the_day = [
+        "Tuż po północy",
+        "Rano",
+        "Jutro przed południem",
+        "Późnym wieczorem",
+    ];
+    for zone in ["Europe/Warsaw", "America/New_York", "UTC"] {
+        let run = |args: &[&str]| {
+            let mut all = vec!["--vault", dir.as_str(), "--now", NOW];
+            all.extend_from_slice(args);
+            sandbox.spawn(&all, b"", &[("TZ", zone)])
+        };
+        let r = run(&[
+            "remind",
+            "list",
+            "--from",
+            "2026-10-15",
+            "--to",
+            "2026-10-15",
+        ]);
+        assert_eq!(r.code, 0, "{zone}: {}", r.describe());
+        assert_eq!(
+            titles(&r.array("items")),
+            the_day,
+            "{zone}: {}",
+            r.describe()
+        );
+        // Now is 10:30: a day ahead ends at 10:30 tomorrow, and 09:00 today is over.
+        let r = run(&["remind", "list", "--upcoming", "1"]);
+        assert_eq!(
+            titles(&r.array("items")),
+            [
+                "Wczoraj późno",
+                "Tuż po północy",
+                "Rano",
+                "Jutro przed południem"
+            ],
+            "{zone}: {}",
+            r.describe()
+        );
+    }
+    // The MCP server's tool runs the same command over the same notebook.
+    let input = concat!(
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"brulion_remind_list\",\"arguments\":{\"from\":\"2026-10-15\",\"to\":\"2026-10-15\"}}}\n",
+    );
+    let r = sandbox.spawn(
+        &["--vault", &dir, "--now", NOW, "mcp"],
+        input.as_bytes(),
+        &[("TZ", "Europe/Warsaw")],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    let last = r.out.trim().lines().last().unwrap_or_default();
+    let answer = parse(last.as_bytes()).expect("the tool's answer");
+    let items = answer
+        .get("result")
+        .get("structuredContent")
+        .get("result")
+        .get("items")
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(titles(&items), the_day, "{}", r.out);
 }
 
 #[test]
@@ -1041,6 +1296,367 @@ fn folders_and_settings() {
     assert!(!exists(&dir, "Archiwum"));
 }
 
+/// `page create --dry-run` names the page the run makes — "Dom 2.md" for a taken name, with the
+/// run's warning —, and a folder typed in another letter case takes no name.
+#[test]
+fn page_create_dry_run_names_the_page_it_would_make() {
+    let mut sandbox = Sandbox::new("create-dry");
+    let dir = sandbox.vault(&[("Dom.md", "dom\n"), ("Projekty/Plan.md", "plan\n")]);
+    let dry = sandbox.run(
+        &dir,
+        &["--dry-run", "page", "create", "Dom", "--content", "nowy"],
+    );
+    assert_eq!(dry.code, 0, "{}", dry.describe());
+    assert_eq!(dry.text("path"), "Dom 2.md", "{}", dry.describe());
+    assert_eq!(
+        dry.text("diff"),
+        "--- a/Dom 2.md\n+++ b/Dom 2.md\n@@ -0,0 +1,1 @@\n+nowy\n"
+    );
+    assert!(dry.warned("name_taken"), "{}", dry.describe());
+    assert!(!exists(&dir, "Dom 2.md"));
+    let real = sandbox.run(&dir, &["page", "create", "Dom", "--content", "nowy"]);
+    assert_eq!(real.text("path"), "Dom 2.md", "{}", real.describe());
+    assert!(real.warned("name_taken"), "{}", real.describe());
+    assert_eq!(read_text(&dir, "Dom.md"), "dom\n");
+    // The next one, as the run would number it.
+    let dry = sandbox.run(&dir, &["--dry-run", "page", "create", "Dom"]);
+    assert_eq!(dry.text("path"), "Dom 3.md", "{}", dry.describe());
+    // A folder spelled in another letter case takes no name: the notebook's spelling, no warning.
+    let dry = sandbox.run(&dir, &["--dry-run", "page", "create", "projekty/Ogród"]);
+    assert_eq!(dry.text("path"), "Projekty/Ogród.md", "{}", dry.describe());
+    assert!(!dry.warned("name_taken"), "{}", dry.describe());
+    let real = sandbox.run(&dir, &["page", "create", "projekty/Ogród"]);
+    assert_eq!(
+        real.text("path"),
+        "Projekty/Ogród.md",
+        "{}",
+        real.describe()
+    );
+    assert!(!real.warned("name_taken"), "{}", real.describe());
+}
+
+/// `folder create --dry-run` refuses what the run refuses and names the folder the run makes.
+#[test]
+fn folder_create_dry_run_checks_as_the_real_run() {
+    let mut sandbox = Sandbox::new("folder-dry");
+    let dir = sandbox.vault(&[("Projekty/Dom.md", "dom\n"), ("plik", "x\n")]);
+    for (typed, code) in [
+        (".ukryty", "hidden_name"),
+        ("logseq?", "hidden_name"),
+        ("plik", "not_a_folder"),
+    ] {
+        let dry = sandbox.run(&dir, &["--dry-run", "folder", "create", typed]);
+        assert_eq!(
+            (dry.code, dry.error_code()),
+            (2, code.to_owned()),
+            "{typed}: {}",
+            dry.describe()
+        );
+        let real = sandbox.run(&dir, &["folder", "create", typed]);
+        assert_eq!(real.error_code(), code, "{typed}: {}", real.describe());
+    }
+    let typed = "projekty/Ważne: plan?";
+    let dry = sandbox.run(&dir, &["--dry-run", "folder", "create", typed]);
+    assert_eq!(dry.code, 0, "{}", dry.describe());
+    assert!(dry.flag("dryRun"));
+    assert_eq!(dry.text("path"), "Projekty/Ważne plan");
+    assert!(!exists(&dir, "Projekty/Ważne plan"));
+    let real = sandbox.run(&dir, &["folder", "create", typed]);
+    assert_eq!(real.code, 0, "{}", real.describe());
+    assert_eq!(real.text("path"), dry.text("path"));
+    assert!(Path::new(&dir).join("Projekty/Ważne plan").is_dir());
+    // A folder that is there: the dry run names it as it is spelled, as the run.
+    let dry = sandbox.run(&dir, &["--dry-run", "folder", "create", "PROJEKTY"]);
+    assert_eq!(dry.text("path"), "Projekty", "{}", dry.describe());
+}
+
+/// A long title of letters beyond ASCII still names a file: 255 bytes a name is what ext4, F2FS
+/// and exFAT take, and 130 Polish letters are 260.
+#[test]
+fn long_titles_fit_a_file_name() {
+    let mut sandbox = Sandbox::new("long-names");
+    let dir = sandbox.vault(&[("A.md", "a\n")]);
+    for (letter, kept) in [("ż", 100), ("漢", 66)] {
+        let title = letter.repeat(130);
+        let r = sandbox.run(&dir, &["page", "create", &title, "--content", "x"]);
+        assert_eq!(r.code, 0, "{letter}: {}", r.describe());
+        let path = format!("{}.md", letter.repeat(kept));
+        assert_eq!(r.text("path"), path, "{}", r.describe());
+        assert!(exists(&dir, &path), "{letter}");
+    }
+    let cyrillic = "я".repeat(180);
+    let r = sandbox.run(
+        &dir,
+        &["--allow-destructive", "page", "rename", "A", &cyrillic],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.text("path"), format!("{}.md", "я".repeat(100)));
+    assert!(!exists(&dir, "A.md"));
+}
+
+/// A folder a command makes is named as `folder create` names one (docs/SYNTAX.md §1: `a:b?` →
+/// `a b`, per segment), wherever the folder is typed.
+#[test]
+fn folders_made_by_a_move_or_a_new_page_are_sanitised() {
+    let mut sandbox = Sandbox::new("folder-names");
+    let dir = sandbox.vault(&[("Dom.md", "dom\n"), ("Projekty/Plan.md", "- [[Dom]]\n")]);
+    let dry = sandbox.run(
+        &dir,
+        &[
+            "--allow-destructive",
+            "--dry-run",
+            "page",
+            "move",
+            "Dom",
+            "Ważne: 2026?/a*b",
+        ],
+    );
+    assert_eq!(
+        dry.text("path"),
+        "Ważne 2026/a b/Dom.md",
+        "{}",
+        dry.describe()
+    );
+    let r = sandbox.run(
+        &dir,
+        &[
+            "--allow-destructive",
+            "page",
+            "move",
+            "Dom",
+            "Ważne: 2026?/a*b",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.text("path"), "Ważne 2026/a b/Dom.md");
+    assert!(exists(&dir, "Ważne 2026/a b/Dom.md"));
+    assert_eq!(read_text(&dir, "Projekty/Plan.md"), "- [[Dom]]\n");
+    // In a folder that is there (spelled in another letter case): only the new part is named.
+    let r = sandbox.run(
+        &dir,
+        &[
+            "page",
+            "create",
+            "Nowa",
+            "--folder",
+            "projekty/Pod: folder?",
+        ],
+    );
+    assert_eq!(
+        r.text("path"),
+        "Projekty/Pod folder/Nowa.md",
+        "{}",
+        r.describe()
+    );
+    let r = sandbox.run(
+        &dir,
+        &[
+            "uri",
+            "run",
+            "brulion://new?title=Z%20linku&folder=Teczka%3A%20a%3Fb&text=x",
+        ],
+    );
+    assert_eq!(r.text("path"), "Teczka a b/Z linku.md", "{}", r.describe());
+    let r = sandbox.run(
+        &dir,
+        &[
+            "clip",
+            "save",
+            "--url",
+            "https://example.com/a",
+            "--title",
+            "Klip",
+            "--html",
+            "<p>żółw</p>",
+            "--no-pictures",
+            "--folder",
+            "Czytelnia: 2026?",
+        ],
+    );
+    assert_eq!(r.text("path"), "Czytelnia 2026/Klip.md", "{}", r.describe());
+    let r = sandbox.run(
+        &dir,
+        &[
+            "extension",
+            "write",
+            "Moje",
+            "--folder",
+            "Ext: a?",
+            "--code",
+            "return 1",
+        ],
+    );
+    assert_eq!(r.text("path"), "Ext a/Moje.md", "{}", r.describe());
+    let source = sandbox.root.join("źródło");
+    write_file(&source.join("Notatka.md"), "notatka\n".as_bytes());
+    let source = source.to_string_lossy().into_owned();
+    let r = sandbox.run(
+        &dir,
+        &[
+            "import",
+            &source,
+            "--from",
+            "markdown",
+            "--folder",
+            "Import: stary?",
+        ],
+    );
+    assert_eq!(r.text("folder"), "Import stary", "{}", r.describe());
+    assert!(exists(&dir, "Import stary/Notatka.md"), "{}", r.describe());
+    let r = sandbox.run(
+        &dir,
+        &["--allow-destructive", "folder", "move", "Projekty", "x<y>z"],
+    );
+    assert_eq!(r.text("path"), "x y z/Projekty", "{}", r.describe());
+    // A hidden name is still refused, never renamed into a visible one.
+    let r = sandbox.run(
+        &dir,
+        &["--allow-destructive", "page", "move", "Nowa", ".ukryty"],
+    );
+    assert_eq!(r.error_code(), "hidden_name", "{}", r.describe());
+    // No folder was made as it was typed.
+    for typed in [
+        "Ważne: 2026?",
+        "Projekty/Pod: folder?",
+        "Teczka: a?b",
+        "Czytelnia: 2026?",
+        "Ext: a?",
+        "Import: stary?",
+        "x<y>z",
+        ".ukryty",
+    ] {
+        assert!(!exists(&dir, typed), "{typed}");
+    }
+}
+
+/// A rename rewrites the links of the notes that are UTF-8; a note that is not keeps every byte
+/// and is named in the result (docs/CLI.md "Writing safely").
+#[test]
+fn a_rename_leaves_notes_that_are_not_utf8() {
+    let mut sandbox = Sandbox::new("rename-not-utf8");
+    let dir = sandbox.vault(&[
+        ("Dom.md", "dom\n"),
+        ("Dobra.md", "\u{FEFF}- [[Dom]] zażółć\r\n- gęślą #Dom\r\n"),
+        ("Inna.md", "- nic\n"),
+    ]);
+    // "Zażółć gęślą jaźń [[Dom]] #Dom" as old Notepad saved it on Polish Windows (windows-1250).
+    let cp1250: &[u8] = b"Za\xbf\xf3\xb3\xe6 g\xea\x9cl\xb9 ja\x9f\xf1 [[Dom]] #Dom\r\n";
+    write_file(&Path::new(&dir).join("Stara.md"), cp1250);
+    let names = |list: Vec<Value>| -> Vec<String> { list.iter().map(Value::to_qstring).collect() };
+    let dry = sandbox.run(
+        &dir,
+        &[
+            "--dry-run",
+            "--allow-destructive",
+            "page",
+            "rename",
+            "Dom",
+            "Chata",
+        ],
+    );
+    assert_eq!(dry.code, 0, "{}", dry.describe());
+    assert_eq!(dry.int("notes"), 1, "{}", dry.describe());
+    let changes = dry.array("changes");
+    assert_eq!(changes.len(), 1, "{}", dry.describe());
+    assert_eq!(changes[0].get("path").to_qstring(), "Dobra.md");
+    assert_eq!(names(dry.array("notUtf8")), ["Stara.md"]);
+    assert!(dry.warned("not_utf8"), "{}", dry.describe());
+    let r = sandbox.run(
+        &dir,
+        &["--allow-destructive", "page", "rename", "Dom", "Chata"],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.text("path"), "Chata.md");
+    assert_eq!(names(r.array("rewritten")), ["Dobra.md"]);
+    assert_eq!(names(r.array("notUtf8")), ["Stara.md"]);
+    assert_eq!((r.int("notes"), r.int("links"), r.int("tags")), (1, 1, 1));
+    assert!(r.warned("not_utf8"), "{}", r.describe());
+    // Not a byte of the windows-1250 note changed; the UTF-8 one follows, its BOM and CRLF kept.
+    assert_eq!(read(&dir, "Stara.md"), cp1250);
+    assert_eq!(
+        read(&dir, "Dobra.md"),
+        "\u{FEFF}- [[Chata]] zażółć\r\n- gęślą #Chata\r\n".as_bytes()
+    );
+    // A rename that leaves no note out says nothing of the kind.
+    let r = sandbox.run(
+        &dir,
+        &[
+            "--allow-destructive",
+            "page",
+            "rename",
+            "Inna",
+            "Jeszcze inna",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(r.array("notUtf8").is_empty(), "{}", r.describe());
+    assert!(!r.warned("not_utf8"), "{}", r.describe());
+}
+
+/// A link out of the notebook — to a file, or a folder the app does not follow — is not read
+/// (docs/CLI.md "The notebook"); a notebook that is itself reached through a link is.
+#[cfg(unix)]
+#[test]
+fn links_out_of_the_notebook_are_not_read() {
+    use std::os::unix::fs::symlink;
+
+    let mut sandbox = Sandbox::new("links-out");
+    let dir = sandbox.vault(&[("Dom.md", "dom\n")]);
+    let notebook = Path::new(&dir);
+    let outside = sandbox.root.join("poza");
+    let secret = "zażółć gęślą jaźń\n";
+    write_file(&outside.join("sekret.md"), secret.as_bytes());
+    symlink(outside.join("sekret.md"), notebook.join("link.md")).expect("a link to a file");
+    symlink(&outside, notebook.join("teczka")).expect("a link to a folder");
+    // Today's daily note (NOW is 2026-10-14) as a link out too.
+    std::fs::create_dir_all(notebook.join("journals")).expect("the journal folder");
+    symlink(
+        outside.join("sekret.md"),
+        notebook.join("journals/2026-10-14.md"),
+    )
+    .expect("a linked day");
+    let r = sandbox.run(&dir, &["page", "list"]);
+    assert_eq!(r.int("total"), 1, "{}", r.describe());
+    for reference in ["link.md", "link", "teczka/sekret.md", "teczka/sekret"] {
+        let r = sandbox.run(&dir, &["page", "read", reference]);
+        assert_eq!(r.code, 3, "{reference}: {}", r.describe());
+        assert!(!r.out.contains("zażółć"), "{reference}: {}", r.describe());
+    }
+    // A day whose note is not the notebook's reads as a day without one.
+    let r = sandbox.run(&dir, &["journal", "read"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(!r.flag("exists"), "{}", r.describe());
+    assert_eq!(r.text("content"), "");
+    assert!(!r.out.contains("zażółć"), "{}", r.describe());
+    // Nothing is written through the link, and a dry run shows nothing of what it leads to.
+    let writes: [&[&str]; 3] = [
+        &["--dry-run", "journal", "append", "wpis"],
+        &["journal", "append", "wpis"],
+        &["--dry-run", "capture", "wpis"],
+    ];
+    for args in writes {
+        let r = sandbox.run(&dir, args);
+        assert_ne!(r.code, 0, "{args:?}: {}", r.describe());
+        assert!(!r.out.contains("zażółć"), "{args:?}: {}", r.describe());
+    }
+    assert_eq!(
+        std::fs::read_to_string(outside.join("sekret.md")).expect("the file outside"),
+        secret
+    );
+    // The notebook reached through a link: its pages are read and written as ever.
+    let linked = sandbox.root.join("skrót do notatnika");
+    symlink(notebook, &linked).expect("a link to the notebook");
+    let linked = linked.to_string_lossy().into_owned();
+    let r = sandbox.run(&linked, &["page", "read", "Dom"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.text("content"), "dom\n");
+    let r = sandbox.run(&linked, &["page", "append", "Dom", "żółw"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(read_text(&dir, "Dom.md"), "dom\n- żółw\n");
+    let r = sandbox.run(&linked, &["page", "read", "link.md"]);
+    assert_eq!(r.code, 3, "{}", r.describe());
+}
+
 #[test]
 fn the_index_commands() {
     let mut sandbox = Sandbox::new("index");
@@ -1102,6 +1718,60 @@ fn the_index_commands() {
     assert_eq!(r.code, 0, "{}", r.describe());
     assert_eq!(r.result("counts").get("tags").to_integer(), 1);
     assert!(!r.result("gui").get("running").to_bool());
+}
+
+/// `in:journals` / `in:pages` filter the hits after the search: the notes of the other kind that
+/// rank above must not use the list up.
+#[test]
+fn search_filters_do_not_lose_hits_behind_other_notes() {
+    let mut sandbox = Sandbox::new("search-filters");
+    // Thirty pages that rank above the daily notes for "żółw" (the word is their title).
+    let mut files: Vec<(String, String)> = (1..=30)
+        .map(|i| {
+            (
+                format!("Strony/Żółw {i:02}.md"),
+                format!("żółw żółw żółw strona {i}\n"),
+            )
+        })
+        .collect();
+    for day in 1..=5 {
+        files.push((
+            format!("journals/2026-10-{day:02}.md"),
+            "- długi wpis o zakupach, pracy i domu, na końcu żółw\n".to_owned(),
+        ));
+    }
+    let borrowed: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let dir = sandbox.vault(&borrowed);
+    let r = sandbox.run(&dir, &["search", "in:journals zolw", "--limit", "5"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    let hits = r.array("hits");
+    assert_eq!(hits.len(), 5, "{}", r.describe());
+    for hit in &hits {
+        assert!(
+            hit.get("path").to_qstring().starts_with("journals/"),
+            "{}",
+            r.describe()
+        );
+    }
+    // The Polish filter, and a list shorter than the hits.
+    let r = sandbox.run(&dir, &["search", "w:dziennik żółw", "--limit", "3"]);
+    assert_eq!(r.array("hits").len(), 3, "{}", r.describe());
+    // Pages only: every page, no daily note.
+    let r = sandbox.run(&dir, &["search", "in:pages żółw", "--limit", "40"]);
+    let hits = r.array("hits");
+    assert_eq!(hits.len(), 30, "{}", r.describe());
+    assert!(
+        hits.iter()
+            .all(|hit| hit.get("path").to_qstring().starts_with("Strony/")),
+        "{}",
+        r.describe()
+    );
+    // Without a filter the list is the best hits of both kinds, as ever.
+    let r = sandbox.run(&dir, &["search", "żółw", "--limit", "40"]);
+    assert_eq!(r.array("hits").len(), 35, "{}", r.describe());
 }
 
 #[test]
@@ -1531,6 +2201,15 @@ fn polish_argv_and_standard_input() {
     );
     assert_eq!(r.code, 0, "{}", r.describe());
     assert!(r.warned("stdin_invalid_utf8"));
+    // A byte order mark in front (PowerShell, Notepad) goes, and is no invalid text.
+    let r = sandbox.run_with(
+        &dir,
+        &["page", "create", "Nota", "--stdin"],
+        b"\xef\xbb\xbfza\xc5\xbc\xc3\xb3\xc5\x82\xc4\x87 g\xc4\x99\xc5\x9bl\xc4\x85\n",
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(!r.warned("stdin_invalid_utf8"), "{}", r.describe());
+    assert_eq!(read_text(&dir, "Nota.md"), "zażółć gęślą\n");
     // A large text on stdin (5 MB).
     let mut big = vec![b'a'; 5 * 1024 * 1024];
     big.push(b'\n');
@@ -1894,6 +2573,30 @@ fn calc_page_blocks_and_inline_calculations() {
     assert_eq!(r.code, 3, "{}", r.describe());
 }
 
+/// `calc page`: a code span inside fenced code is no inline calculation of the page.
+#[test]
+fn calc_page_leaves_fenced_code_alone() {
+    let mut sandbox = Sandbox::new("calcfence");
+    let dir = sandbox.vault(&[(
+        "Budżet.md",
+        "cena:: 12,50 zł\n\nRazem: `= cena * 2`\n\n```markdown\nPrzykład: `= nieznana * 2`\n```\n\n~~~\n`= 1 + 1`\n~~~\n\n- ```\n  `= 2 + 2`\n  ````\n\nPo: `= cena * 4`\n",
+    )]);
+    let r = sandbox.run(&dir, &["--lang", "pl", "calc", "page", "Budżet"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    let inline = r.array("inline");
+    let lines: Vec<i64> = inline.iter().map(|i| i.get("line").to_integer()).collect();
+    assert_eq!(lines, [2, 16], "{}", r.describe());
+    assert_eq!(inline[0].get("value").to_qstring(), "25 zł");
+    assert_eq!(inline[1].get("value").to_qstring(), "50 zł");
+    // An unclosed fence is code to the end of the page.
+    let open = sandbox.vault(&[("Otwarty.md", "`= 1 + 1`\n```\n`= 2 + 2`\n")]);
+    let r = sandbox.run(&open, &["calc", "page", "Otwarty"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    let inline = r.array("inline");
+    assert_eq!(inline.len(), 1, "{}", r.describe());
+    assert_eq!(inline[0].get("value").to_qstring(), "2");
+}
+
 #[test]
 fn block_links_and_the_history() {
     let mut sandbox = Sandbox::new("history");
@@ -2054,6 +2757,98 @@ fn block_links_and_the_history() {
         "{}",
         r.describe()
     );
+}
+
+/// `history restore` writes the bytes a version recorded — also when they are not UTF-8 (their
+/// decoded text has U+FFFD where the letters were), and over a page that is not UTF-8.
+#[test]
+fn history_restore_brings_back_the_bytes_of_a_version_that_is_not_utf8() {
+    let mut sandbox = Sandbox::new("restore-bytes");
+    // "- wpis: zażółć gęślą jaźń" in windows-1250 (an old Notepad file) is what the device's
+    // history kept; the page holds what a rewrite of its decoded text left of it.
+    let cp1250: &[u8] = b"- wpis: za\xbf\xf3\xb3\xe6 g\xea\x9cl\xb9 ja\x9f\xf1\r\n";
+    let lossy = "- wpis: za\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD} g\u{FFFD}\u{FFFD}l\u{FFFD} ja\u{FFFD}\u{FFFD}\r\n";
+    let dir = sandbox.vault(&[("Stara.md", lossy)]);
+    let state = sandbox.root.join("stan").to_string_lossy().into_owned();
+    let history = brulion_vault::History::new(
+        std::sync::Arc::new(brulion_vault::StdFs::new()),
+        std::sync::Arc::new(brulion_vault::SystemClock),
+        &format!("{state}/history"),
+    );
+    // (Recorded the day before NOW: 2026-10-13 12:00 UTC.)
+    assert!(
+        history.snapshot_bytes_at("Stara.md", cp1250, "sync", 1_791_892_800_000),
+        "{}",
+        history.error_string()
+    );
+    drop(history);
+    let r = sandbox.run(
+        &dir,
+        &["--state-dir", &state, "history", "list", "Stara.md"],
+    );
+    let versions = r.array("versions");
+    assert_eq!(versions.len(), 1, "{}", r.describe());
+    let id = versions[0].get("id").to_qstring();
+    // A dry run writes nothing.
+    let dry = sandbox.run(
+        &dir,
+        &[
+            "--state-dir",
+            &state,
+            "--allow-destructive",
+            "--dry-run",
+            "history",
+            "restore",
+            "Stara.md",
+            &id,
+        ],
+    );
+    assert_eq!(dry.code, 0, "{}", dry.describe());
+    assert!(
+        dry.flag("dryRun") && !dry.flag("changed"),
+        "{}",
+        dry.describe()
+    );
+    assert_eq!(read(&dir, "Stara.md"), lossy.as_bytes());
+    let restore = |id: &str| {
+        sandbox.run(
+            &dir,
+            &[
+                "--state-dir",
+                &state,
+                "--allow-destructive",
+                "history",
+                "restore",
+                "Stara.md",
+                id,
+            ],
+        )
+    };
+    let r = restore(&id);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(r.flag("changed"), "{}", r.describe());
+    assert_eq!(r.text("restored"), id);
+    assert!(r.warned("invalid_utf8"), "{}", r.describe());
+    assert_eq!(read(&dir, "Stara.md"), cp1250);
+    // What the restore replaced is a version too…
+    let r = sandbox.run(
+        &dir,
+        &["--state-dir", &state, "history", "list", "Stara.md"],
+    );
+    let versions = r.array("versions");
+    assert_eq!(versions.len(), 2, "{}", r.describe());
+    let replaced = versions[0].get("id").to_qstring();
+    assert_ne!(replaced, id);
+    // …and the page goes back to it, although an edit of a page that is not UTF-8 is refused.
+    let r = restore(&replaced);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(r.flag("changed"), "{}", r.describe());
+    assert_eq!(read(&dir, "Stara.md"), lossy.as_bytes());
+    // The version the page holds already: nothing to write.
+    let r = restore(&replaced);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(!r.flag("changed"), "{}", r.describe());
+    assert_eq!(read(&dir, "Stara.md"), lossy.as_bytes());
 }
 
 /// "2026-10-14 10:30:00".

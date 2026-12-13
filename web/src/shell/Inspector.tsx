@@ -171,6 +171,11 @@ function parseStackPreviewLines(content: string): StackPreviewLine[] {
   return result;
 }
 
+/** How many tasks each list of the Day tab shows before "+N more" (the Tasks view has them all). */
+const DAY_LIST_OVERDUE = 3;
+const DAY_LIST_TODAY = 3;
+const DAY_LIST_TOMORROW = 2;
+
 export function Inspector() {
   const { t, language } = useI18n();
   const client = useAppStore((s) => s.client);
@@ -283,6 +288,25 @@ export function Inspector() {
     }
   };
 
+  // A task of the day's lists opens where it is written: its page, at its line (a task's id is
+  // `<page>#L<line>`). The lists are short on purpose — the panel is 300 px wide — and say how
+  // many more the Tasks view holds.
+  const openTaskSource = (item: TaskItem) => {
+    const line = /#L(\d+)$/.exec(item.id);
+    void openPage(item.pageId, line ? { line: Number(line[1]) } : undefined);
+  };
+  const moreTasksRow = (hidden: number, testId: string) =>
+    hidden > 0 ? (
+      <button
+        type="button"
+        className="inspector-more-btn"
+        data-testid={testId}
+        onClick={() => void navigate({ destination: 'tasks' })}
+      >
+        {t('calendarMore', { count: hidden })}
+      </button>
+    ) : null;
+
   const todayIso = todaySummary?.date ?? calendarToday ?? formatLocalIsoDate(new Date());
   const tomorrowIso = useMemo(() => addIsoDays(todayIso, 1), [todayIso]);
   const weekDays = useMemo(() => buildInspectorWeekDays(todayIso, language), [todayIso, language]);
@@ -347,12 +371,12 @@ export function Inspector() {
   }, [taskSections, todayIso, tomorrowIso]);
 
   return (
-    <aside className="shell-inspector" aria-label="Inspector" data-testid="inspector">
+    <aside className="shell-inspector" aria-label={t('a11yInspector')} data-testid="inspector">
       <SegmentedControl
         options={tabs}
         value={inspectorTab}
         onChange={setInspectorTab}
-        ariaLabel="Inspector"
+        ariaLabel={t('a11yInspector')}
         block
         className="shell-inspector__tabs"
         data-testid="inspector-tabs"
@@ -588,12 +612,13 @@ export function Inspector() {
                 <span>{t('tasksSectionOverdue')}</span>
                 <Badge kind="danger">{overdueItems.length}</Badge>
               </div>
-              {overdueItems.slice(0, 3).map((item) => (
+              {overdueItems.slice(0, DAY_LIST_OVERDUE).map((item) => (
                 <button
                   key={item.id}
                   type="button"
                   className="inspector-link-card"
-                  onClick={() => void navigate({ destination: 'tasks' })}
+                  title={item.pageTitle}
+                  onClick={() => openTaskSource(item)}
                 >
                   <span style={{ fontSize: 13 }}>{markdownToPreviewText(item.text)}</span>
                   <span className="voice-meta" style={{ fontSize: 11, color: 'var(--brulion-danger-text)' }}>
@@ -601,6 +626,7 @@ export function Inspector() {
                   </span>
                 </button>
               ))}
+              {moreTasksRow(overdueItems.length - DAY_LIST_OVERDUE, 'inspector-day-overdue-more')}
             </div>
           ) : null}
 
@@ -609,12 +635,13 @@ export function Inspector() {
               <span>{t('tasksSectionToday')}</span>
               <Badge>{todayItems.length}</Badge>
             </div>
-            {todayItems.slice(0, 3).map((item) => (
+            {todayItems.slice(0, DAY_LIST_TODAY).map((item) => (
               <button
                 key={item.id}
                 type="button"
                 className="inspector-link-card"
-                onClick={() => void navigate({ destination: 'tasks' })}
+                title={item.pageTitle}
+                onClick={() => openTaskSource(item)}
               >
                 <span style={{ fontSize: 13 }}>{markdownToPreviewText(item.text)}</span>
                 {item.reminderLabel ? (
@@ -624,6 +651,7 @@ export function Inspector() {
                 ) : null}
               </button>
             ))}
+            {moreTasksRow(todayItems.length - DAY_LIST_TODAY, 'inspector-day-today-more')}
           </div>
 
           {tomorrowItems.length > 0 ? (
@@ -632,16 +660,18 @@ export function Inspector() {
                 <span>{t('tasksSectionTomorrow')}</span>
                 <Badge>{tomorrowItems.length}</Badge>
               </div>
-              {tomorrowItems.slice(0, 2).map((item) => (
+              {tomorrowItems.slice(0, DAY_LIST_TOMORROW).map((item) => (
                 <button
                   key={item.id}
                   type="button"
                   className="inspector-link-card"
-                  onClick={() => void navigate({ destination: 'tasks' })}
+                  title={item.pageTitle}
+                  onClick={() => openTaskSource(item)}
                 >
                   <span style={{ fontSize: 13 }}>{markdownToPreviewText(item.text)}</span>
                 </button>
               ))}
+              {moreTasksRow(tomorrowItems.length - DAY_LIST_TOMORROW, 'inspector-day-tomorrow-more')}
             </div>
           ) : null}
 

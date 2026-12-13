@@ -1551,6 +1551,9 @@ fn open_agent_notebook(ctx: &mut Context) -> Result<AgentNotebook, String> {
     vault.open()?;
     let config = dialect_config(vault.config());
     let mut index = VaultIndex::new(config);
+    // Before any note is read: reminders and task clocks are local wall-clock times (the zone
+    // of both clocks above).
+    index.set_time_zone(TimeZone::system());
     for file in vault.files() {
         let text = if brulion_index::reads_text(&file.path) {
             vault.read_text(&file.path).unwrap_or_default()

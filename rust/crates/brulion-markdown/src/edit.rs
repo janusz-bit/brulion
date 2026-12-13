@@ -672,7 +672,11 @@ fn next_instance(
                     edits.push(e);
                 }
             }
-            TokenKind::Done | TokenKind::Cancelled => edits.push(removal(text, k.from, k.to)),
+            // No ✅ / ❌ of the completed one — and no 🆔: an id is one task's, and a second open
+            // task with it would keep everything that waits for it blocked (as Obsidian Tasks).
+            TokenKind::Done | TokenKind::Cancelled | TokenKind::TaskId => {
+                edits.push(removal(text, k.from, k.to));
+            }
             TokenKind::Created => {
                 if let (Some(from), Some(to)) = (k.value_from, k.value_to) {
                     edits.push(Edit {
@@ -764,8 +768,9 @@ fn apply_status(
 /// on the line is rewritten in canonical English. Completing a recurring task (`🔁` or a Logseq
 /// repeater on a SCHEDULED/DEADLINE line) inserts its next occurrence directly above it — same
 /// indentation, status todo, dates shifted by the rule from the due (else scheduled, start,
-/// reminder) date or from `today` for "when done" rules, ➕ set to today, no ✅/❌/block id — like
-/// Obsidian Tasks. A non-task line becomes a task (`[ ] ` after its list marker, or a `- [ ] `
+/// reminder) date or from `today` for "when done" rules, ➕ set to today, no ✅/❌/block id and no
+/// 🆔 (the id stays the completed task's: what waits for it is released) — like Obsidian Tasks. A
+/// non-task line becomes a task (`[ ] ` after its list marker, or a `- [ ] `
 /// prefix). Lines in code, frontmatter, tables, headings, rules, callout headers, hidden
 /// comments, a line that is only `$$` and out-of-range lines leave the content unchanged.
 pub fn set_task_status(content: &str, line: usize, status: TaskStatus, today: Date) -> String {

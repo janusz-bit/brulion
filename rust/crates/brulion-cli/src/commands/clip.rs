@@ -401,14 +401,17 @@ fn page_link(v: &Vault, path: &str) -> String {
     format!("[[{target}]]")
 }
 
+/// The folder a clip's page goes to, as it will be made: a new folder's name sanitised like a
+/// page title (docs/SYNTAX.md §1 "Folders"); `None`: the notebook's folder for new pages.
+fn clip_folder(v: &mut Vault, place: &ClipPlace) -> Option<String> {
+    (!place.default_folder).then(|| brulion_notebook::pages::destination_folder(v, &place.folder))
+}
+
 /// The page a clip of `title` becomes in `folder`: never an existing page (a name differing only
 /// in letter case is one), never a daily note (a title that is a date).
 fn planned_clip_page(v: &mut Vault, title: &str, place: &ClipPlace, suffix: &str) -> CreatedPage {
-    let folder = if place.default_folder {
-        None
-    } else {
-        Some(place.folder.as_str())
-    };
+    let folder = clip_folder(v, place);
+    let folder = folder.as_deref();
     let mut name = page_name(title);
     let mut n = 1i32;
     while n <= 50 {
@@ -1187,19 +1190,15 @@ fn run_clip(
         if !call.lock() {
             return call.failed();
         }
-        let folder = if r.place.default_folder {
-            None
-        } else {
-            Some(r.place.folder.as_str())
-        };
         let page = {
             let Some(nb) = call.nb() else {
                 return call.failed();
             };
+            let folder = clip_folder(nb.vault(), &r.place);
             create_page(
                 nb.vault(),
                 paths::page_title(&planned.path),
-                folder,
+                folder.as_deref(),
                 None,
                 &text,
                 ChangeSource::User,

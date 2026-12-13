@@ -69,6 +69,10 @@ The folder must exist: `brulion-cli init <folder>` is the only command that crea
 mistyped path never becomes an empty notebook). Folder links that point outside the notebook are
 followed only as the app on this device follows them (`vaults/followOutsideLinks` of `Brulion.ini`,
 read only, off by default: Settings → Notebook), so a command sees and writes the files the app does.
+A link to a file, and a file in a linked folder that is not followed, is no page of the notebook:
+it is never read (`page read`: `page_not_found`, a daily note: `exists: false`) nor written
+through — a notebook that arrived by sync, from a repository or an archive can carry such a link
+to any file of the computer. The notebook's own folder may be reached through a link.
 Device state — the version history and the lock —
 lives where the app keeps it for that folder (`~/.local/share/Brulion/Brulion/vaults/<id>`), so on
 one computer the app's history shows the command line's changes; `--state-dir` chooses another,
@@ -89,7 +93,7 @@ clamp(cores − 1, 1, 4)).
 | `--no-history` | no version history, no device state |
 | `--format json\|text` | output; JSON by default. On a terminal the control characters a note's text or a file's name may carry (escape sequences, a lone carriage return) are shown as symbols (`␛`, `␍`); a pipe or a file gets every byte unchanged |
 | `--compact` | JSON on one line |
-| `--dry-run` | compute changes, write nothing; the result has a unified `diff` (a daily note that does not exist yet: with its template). `page create`: the new page's text; `page rename`/`move`, `folder rename`/`move`: `changes` — `{path, newPath, diff}` of every note whose links or tags would be rewritten; `page`/`file`/`folder delete`: the `files` that would go to the trash (a page: its text as a diff) |
+| `--dry-run` | compute changes, write nothing; the result has a unified `diff` (a daily note that does not exist yet: with its template). `page create`: the new page's text; `page rename`/`move`, `folder rename`/`move`: `changes` — `{path, newPath, diff}` of every note whose links or tags would be rewritten (and `notUtf8`, as the run gives it); `page`/`file`/`folder delete`: the `files` that would go to the trash (a page: its text as a diff) |
 | `--diff` | also give the diff of written changes |
 | `--read-only` | refuse every command that writes (exit 7); the device's index cache (device state, not the notebook) may still be updated |
 | `--allow-destructive` | allow the destructive commands (see the table) |
@@ -149,6 +153,9 @@ command.
 * Paths are relative to the notebook, NFC, with `/`.
 * Dates are local wall-clock `YYYY-MM-DD` and `YYYY-MM-DD HH:mm` — never UTC.
 * `line` fields are 0-based (as in the JSON export); `#L<n>` in refs is 1-based, as editors count.
+  Two built-in plugins give the extension API's `line`, counted from 1 (docs/EXTENSIONS.md),
+  unchanged: the cards of `card list|due|show` and what `card review` answers (go by the card's
+  `ref`), and the entries of `gym weights`. `gym weigh`'s `line` is the text of the line it wrote.
 * Writes return `{path, changed, created, hashBefore, hashAfter}` (+ `dryRun`, `diff`).
 * Tasks, blocks and query items have the keys of the app's query results and of the JSON export
   "brulion-export v1": `{path, title, folder, line, depth, text, raw, blockId?, task: {status,
@@ -225,11 +232,11 @@ Never compute a hash yourself.
 | `info` | | the notebook: folder, settings (`configFromObsidian`: those taken from `.obsidian/`), counts, scan state, `gui.running`, how the index was loaded (`index`: `notes`, `attachments`, `fromCache`, `parsed`, `workers`, `ms`, `cache` — `absent`, `used`, `disabled`, `invalid: …`, `none` without a state folder) | |
 | `page list` | `[--folder F] [--sort title\|path\|modified] [--limit N]` | the pages | |
 | `page read <ref>` | `[--blocks] [--backlinks]` | text, `hash`, frontmatter, tags, aliases, mode; blocks with refs | |
-| `page create <title>` | `[--folder F] [--mode outline\|document] [--content T \| --stdin]` | a new page; a name differing only in letter case is that page (`existing`) | yes |
+| `page create <title>` | `[--folder F] [--mode outline\|document] [--content T \| --stdin]` | a new page; a name differing only in letter case is that page (`existing`), a name that is taken as it is gets ` 2` (warning `name_taken`; `--dry-run` names that page too) | yes |
 | `page append <ref> <text>` | `[--under "## Heading" \| ^id] [--stdin]` | a block at the end, of a section, or as a block's last child | yes |
 | `page write <ref>` | `--expect-hash H (--content T \| --stdin)` | replace the whole text (H from `page read`) | destructive |
-| `page rename <ref> <title>` | | rename in its folder; links, tags and the ```query filters naming it follow (`{links, tags, queries, notes}`) | destructive |
-| `page move <ref> <folder>` | `. = root` | move; links, tags and query filters follow | destructive |
+| `page rename <ref> <title>` | | rename in its folder; links, tags and the ```query filters naming it follow (`{links, tags, queries, notes}`, `rewritten`: the notes changed). A note that is not UTF-8 is left as it is — its links are not rewritten —, named in `notUtf8` and in the warning `not_utf8` (so for every move and rename below) | destructive |
+| `page move <ref> <folder>` | `. = root` | move; links, tags and query filters follow. A folder that is not there yet is made, named as `folder create` names it (here and for `folder move`, `--folder` of `page create`, `import`, `clip save`, `extension write`) | destructive |
 | `page delete <ref>` | | to `.trash/` | destructive |
 | `file delete <path>` | | any file of the notebook, an attachment too, to `.trash/` | destructive |
 | `folder list [<folder>]` | | folders with page / attachment counts and special roles | |
@@ -249,11 +256,11 @@ Never compute a hash yourself.
 | `capture <text>` | `[--stdin]` | the app's quick capture into today's note: a date makes a task with ⏰ (time) or 📅 | yes |
 | `task list` | `[--status S] [--due E] [--tag T] [--page P] [--blocked] [--limit N] \| --query Q` | tasks (open by default) with refs; a task also has `blocked`, `blocking`, `cycle`, `blockedBy` (the open tasks it waits for), `missingIds` and `subtasks {done, total}` (docs/SYNTAX.md §5); the text form marks a blocked task `⛔` and shows `3/5` | |
 | `task add <text>` | `[--due D] [--scheduled D] [--start D] [--remind D \| --alarm D] [--every R] [--priority P] [--page P \| --date D]` | a task with canonical tokens | yes |
-| `task set <ref> <status>` | todo, doing, done, cancelled, deferred, none (Polish words too); `[--history]` | a recurring task done → its next occurrence; `--history` logs the change in the task's `:LOGBOOK:` (doing starts its clock, leaving doing stops it) as the app's "Log task status changes" setting does | yes |
+| `task set <ref> <status>` | todo, doing, done, cancelled, deferred, none (Polish words too); `[--history]` | a recurring task done → its next occurrence; a line that is no task becomes one (warning `became_a_task`), a line that cannot be one — a heading, a table row, a rule, code, frontmatter — is refused (`not_a_task`, exit 2); `--history` logs the change in the task's `:LOGBOOK:` (doing starts its clock, leaving doing stops it) as the app's "Log task status changes" setting does | yes |
 | `task start <ref>` | | start the task's clock: `CLOCK: [2026-11-03 Tue 10:00:00]` in its `:LOGBOOK:` (local time); a clock running elsewhere is stopped first (`stopped`) — one at a time | yes |
 | `task stop [<ref>]` | | stop the task's clock (`--[…] =>  00:25:00`); without a ref every running one | yes |
 | `task time` | `[--by day\|page\|tag\|task] [--from D] [--to D] [--query Q]` | time clocked: `{rows [{key, label, seconds, duration, tasks, path?, ref?}], total, tasks}`; entries crossing midnight are split, overlapping ones of a task count once, a running clock counts up to now (at most 366 days, docs/SYNTAX.md §5) | |
-| `task depend <ref>` | `--on <ref> [--remove]` | the task waits for the other (`⛔ id` after its `🆔`, Obsidian Tasks' order); the other gets a `🆔` (6 characters) when it has none | yes |
+| `task depend <ref>` | `--on <ref> [--remove]` | the task waits for the other (`⛔ id` after its `🆔`, Obsidian Tasks' order); the other gets a `🆔` (6 characters) when it has none; a task cannot wait for itself (`self_dependency`, exit 2, nothing written) | yes |
 | `task done <ref>` | | `task set <ref> done` | yes |
 | `task doing <ref>` | | in progress | yes |
 | `task todo <ref>` | | open again | yes |
@@ -285,11 +292,11 @@ Never compute a hash yourself.
 | `gym weigh <weight>` | `82.5`, `82,5 kg`, `181 lb`; `[--fat P] [--note TEXT] [--date D] [--unit kg\|lb]` | writes `- 82,5 kg 18 % rano #waga` (`- 82.5 kg 18% morning #weight` with `--lang en`) at the end of the day's note (made from the journal template when missing): `{date, line, writes}` | yes |
 | `gym exercises [<query>]` | `[--muscle M] [--equipment E] [--kind K] [--limit N]` | the exercise catalog (Brulion's and free-exercise-db's): `{total, exercises: [{id, name, pl, en, aliases, primary, secondary, muscles, secondaryMuscles, equipment, equipmentName, category, categoryName, level, source}]}`, the best first; the filters take an id or a name in either language (`chest`, `klatka piersiowa`) | |
 | `gym exercise <id>` | | one exercise of the catalog with its `instructions` (English) | |
-| `remind add <text>` | `--at D [--alarm] [--every R] [--task] [--page P \| --date D]` | a reminder ⏰ / alarm ⏰! | yes |
+| `remind add <text>` | `--at D [--alarm] [--every R] [--task] [--page P \| --date D]` | a reminder ⏰ / alarm ⏰!; a time already past is written with the warning `date_in_past` — also a day without a time whose default reminder time has passed (`--at today` in the afternoon) | yes |
 | `remind list` | `[--upcoming DAYS] [--from D --to D] [--limit N]` | reminders due, recurring ones expanded; no state kept | |
-| `remind snooze <ref>` | `--minutes N \| --to D` | move a reminder (a recurring one gets a one-off child) | yes |
+| `remind snooze <ref>` | `--minutes N \| --to D` | move a reminder (a recurring one gets a one-off child; one of a paragraph, heading or callout a one-off bullet with its text after it) | yes |
 | `query <query>` | `[--page P] [--month D]` | a query (docs/SYNTAX.md §10), results as a ```` ```query ```` block shows them; a query with `view:` gives its view (notebook/views.h: `{kind, columns, rows [{path, cells [{markdown, text, value}]…}], groups, total, …}`; the text form is a table — groups as headings, summaries under it; `--month`: a calendar's month) | |
-| `base <ref>` | `[--view NAME\|N] [--month D]` | an Obsidian base (docs/SYNTAX.md §10 "Obsidian Bases"): a `.base` file, or the first ```` ```base ```` block of a page; its view (default the first) as `query` gives a view, plus `views [{name, type, kind}]` and `problems` (each also a `base_problem` warning) | |
+| `base <ref>` | `[--view NAME\|N] [--month D]` | an Obsidian base (docs/SYNTAX.md §10 "Obsidian Bases"): a `.base` file, or the first ```` ```base ```` block of a page; its view (default the first; `--view` takes a view's name, any letter case, or its number from 1 — one the base does not have is exit 3 `view_not_found` with the `views` there are) as `query` gives a view, plus `views [{name, type, kind}]` and `problems` (each also a `base_problem` warning) | |
 | `search <text>` | `[--limit N] [--attachments] [--semantic]` | full text, diacritic-insensitive (`zolw` finds `żółw`); the search field's filters (`in:notes`, `in:pages`, `in:journals`, `in:pdf`, `in:documents`, `in:pictures`, `in:attachments`, Polish `w:…`) narrow it; `--attachments` (or a filter naming only attachments) adds `attachments [{path, kind: pdf \| picture \| document \| presentation, page, pageCount, matchedPages, ocr, excerpt, find}]` — the text of PDFs, documents (DOCX, ODT, EPUB: `document`; PPTX: `presentation`, `page` a slide) and pictures the app has read on this device (docs/UI.md "Searching attachments": its cache, read-only; a file changed since is left out; the command line reads no PDF and recognizes no text itself); `--semantic` also by meaning, as the app's search (docs/UI.md "Search by meaning"): the hits fused with the notes closest in meaning, each with `byMeaning` (found by meaning alone; `≈` in the text output), and `semantic {used, notes, changedSince}` — it reads the vectors the app keeps for the notebook on this device and loads the model's plugin to embed the query (a second or so); a note changed since the app read it is found by its words alone. Without the plugin (a build without the model on the device), the model or the app's vectors for the notebook: the full-text hits with the warning `semantic_unavailable`, `semantic_no_model` or `semantic_not_indexed` (`semantic.used` false) | |
 | `tags` | `[--prefix P]` | every tag with its count and the page it names | |
 | `tag <name>` | | a tag: its page, sub-tags, the blocks carrying it | |
@@ -299,11 +306,11 @@ Never compute a hash yourself.
 | `calendar` | `[--from D] [--to D]` | daily notes, task dates, reminders (a week by default, at most 400 days) | |
 | `date parse <phrase>` | | how Brulion reads a date phrase: `{date, time, spec, human, past, matched, rest}` | |
 | `calc <expression>` | `[--stdin]` | Brulion's calculator (units, percent, Polish decimal comma) | |
-| `calc page <ref>` | | the results of a page's calc blocks and inline `= …` | |
+| `calc page <ref>` | | the results of a page's calc blocks and inline `= …` (a code span inside fenced code is code, not a calculation) | |
 | `block link <ref>` | | `{id, ref ((id)), wikiLink [[Page#^id]], embed, headingLink}` — the app's "Copy link" (the same page name: the shortest unique target, a daily note's file name), adding the id | yes |
 | `history list <ref>` | | versions of a page on this device (also a deleted one) | |
 | `history show <id>` | | a version's text | |
-| `history restore <ref> <id>` | | write a version back (the current text is kept as one) | destructive |
+| `history restore <ref> <id>` | | write a version back (the current text is kept as one); a version that is not UTF-8 — or any version over a page that is not UTF-8 now — comes back as the bytes it recorded (warning `invalid_utf8`) | destructive |
 | `extension docs [<section>]` | | the reference for writing extensions (docs/EXTENSIONS.md as built in): `{sections, text}`; a section's words give only the sections whose heading has them (`extension docs views`) | |
 | `extension list` | | the extension pages `{id, title, path, hash, codeHash, permissions, description, overrides?, problems, state}` — state on this device: `approved`, `approval` (waits for the user), `off`, `problem`, `duplicate` — and the built-ins | |
 | `extension show <name>` | | an extension's page and code (a built-in's source, and `overridePage`: the page that replaces it) | |
@@ -593,7 +600,9 @@ The command line is meant to run next to the app, Syncthing and Nextcloud:
   process that died is taken over); parallel `brulion-cli` calls queue.
 * **Atomic, byte-preserving.** Files are replaced atomically; line endings (CRLF), a BOM and every
   line the edit does not touch keep their bytes. A file that is not UTF-8 is refused rather than
-  rewritten.
+  rewritten (`unsupported_encoding`, exit 4); a rename or a move, which rewrites the links of
+  other notes, is not refused for such a note: it leaves the note as it is, byte for byte, and
+  names it in `notUtf8` with the warning `not_utf8`.
 * **History.** The text a write replaces is kept in the device's version history with the reason
   `cli` — `history restore` brings it back, and the app on the same computer shows it as
   "Replaced from the command line (agent)" and can restore it. An agent on another device (the Pi

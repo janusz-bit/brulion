@@ -210,6 +210,7 @@ pub fn is_skipped_folder(name: &str) -> bool {
             | ".stfolder"
             | "__MACOSX"
             | ".brulion"
+            | ".brulion-backups"
             | ".cache"
     ) || name.starts_with(".Trash-")
 }

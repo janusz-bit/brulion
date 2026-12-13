@@ -1,4 +1,19 @@
-import { Check, Hourglass, Lock, MoreHorizontal, X } from 'lucide-react';
+import {
+  AlarmClock,
+  AlertCircle,
+  ArrowDown,
+  ArrowRight,
+  ArrowUp,
+  BellRing,
+  Calendar,
+  Check,
+  Hourglass,
+  Lock,
+  MoreHorizontal,
+  PlaneTakeoff,
+  Repeat,
+  X,
+} from 'lucide-react';
 import {
   useEffect,
   useLayoutEffect,
@@ -288,6 +303,13 @@ export interface RenderedTaskMetadata {
   scheduled?: boolean;
   start?: boolean;
   priority?: boolean;
+  /**
+   * The `🔁` rule as the note may write it — the canonical rule, its words in the UI's language:
+   * the token is dropped where the text writes one of them right after the mark.
+   */
+  recurrence?: readonly string[];
+  done?: boolean;
+  cancelled?: boolean;
 }
 
 const ALL_RENDERED_TASK_METADATA: RenderedTaskMetadata = {
@@ -301,6 +323,177 @@ const ALL_RENDERED_TASK_METADATA: RenderedTaskMetadata = {
 const REMINDER_TOKEN_RE =
   /⏰\uFE0F?!?[ \t]*(?:\d{4}-\d{2}-\d{2}(?:[ \t]+\d{1,2}:\d{2})?|\d{1,2}:\d{2})/gu;
 const PRIORITY_TOKEN_RE = /(?:[⏫🔼🔽⏬]\uFE0F?|\[#[A-Ca-c]\])/gu;
+const DONE_TOKEN_RE = /✅\uFE0F?[ \t]*\d{4}-\d{2}-\d{2}/gu;
+const CANCELLED_TOKEN_RE = /❌\uFE0F?[ \t]*\d{4}-\d{2}-\d{2}/gu;
+
+/**
+ * `🔁 <rule>` for the rules given, the longest first ("every week on Monday" before "every
+ * week"): the words apart by blanks, in any letter case, and not the start of a longer word.
+ * A rule written otherwise — another language, the user's own phrasing — is not matched: only
+ * the parser knows where such a rule ends, so it stays as typed.
+ */
+function recurrenceTokenRe(rules: readonly string[]): RegExp | null {
+  const alternatives = rules
+    .map((rule) => rule.trim())
+    .filter((rule) => rule.length > 0)
+    .sort((a, b) => b.length - a.length)
+    .map((rule) =>
+      rule
+        .split(/\s+/)
+        .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+        .join('[ \\t]+'),
+    );
+  if (alternatives.length === 0) return null;
+  return new RegExp(`🔁\\uFE0F?[ \\t]*(?:${alternatives.join('|')})(?![\\p{L}\\p{N}])`, 'giu');
+}
+
+/** Whether `text` writes its `🔁` rule as one of `rules`, outside inline code. */
+export function hasRecurrenceToken(text: string, rules: readonly string[]): boolean {
+  const re = recurrenceTokenRe(rules);
+  if (!re) return false;
+  return text.split(/(`[^`\n]+`)/).some((part, idx) => {
+    if (idx % 2 === 1) return false;
+    re.lastIndex = 0;
+    return re.test(part);
+  });
+}
+
+/** The 🔁 rule a block's chip names: the canonical rule and its words in the UI's language. */
+export function taskRecurrenceRules(block: EditorBlock): string[] {
+  return block.recurrenceLabel ? [block.recurrence ?? '', block.recurrenceLabel] : [];
+}
+
+/**
+ * A task's text without the tokens its chips stand for — what a view that shows the chips
+ * (the outliner, reading mode) shows of the text. The block's own text stays as written.
+ */
+export function taskDisplayText(block: EditorBlock, text: string = block.text): string {
+  const priority = (block.priority ?? '').toLowerCase();
+  const rules = taskRecurrenceRules(block);
+  return stripRenderedTaskMetadata(text, {
+    reminder: Boolean(block.reminder),
+    due: Boolean(block.due),
+    scheduled: Boolean(block.scheduled),
+    start: Boolean(block.start),
+    priority: priority === 'a' || priority === 'b' || priority === 'c',
+    recurrence: rules.length > 0 && hasRecurrenceToken(text, rules) ? rules : undefined,
+    done: Boolean(block.doneLabel),
+    cancelled: Boolean(block.cancelledLabel),
+  });
+}
+
+/**
+ * A task's chips for a view that only shows the note (reading mode, a printed page): the same
+ * chips as the outliner's, drawn with their icons, not buttons.
+ */
+export function ReadOnlyTaskChips({ block }: { block: EditorBlock }) {
+  const { t } = useI18n();
+  const priority = (block.priority ?? '').toLowerCase();
+  const rules = taskRecurrenceRules(block);
+  const chips: ReactNode[] = [];
+  if (priority === 'a' || priority === 'b' || priority === 'c') {
+    const label =
+      priority === 'a'
+        ? t('tasksPriorityHigh')
+        : priority === 'b'
+          ? t('tasksPriorityMedium')
+          : t('tasksPriorityLow');
+    chips.push(
+      <span key="priority" className="b-chip b-chip--neutral block-chip" title={label}>
+        {priority === 'a' ? (
+          <ArrowUp size={13} aria-hidden="true" />
+        ) : priority === 'b' ? (
+          <ArrowRight size={13} aria-hidden="true" />
+        ) : (
+          <ArrowDown size={13} aria-hidden="true" />
+        )}
+        <span>{label}</span>
+      </span>,
+    );
+  }
+  if (block.reminder) {
+    chips.push(
+      <span
+        key="reminder"
+        className="b-chip b-chip--reminder block-chip"
+        title={block.reminderAlarm ? t('dateChipKindAlarm') : t('dateChipKindReminder')}
+      >
+        {block.reminderAlarm ? (
+          <BellRing size={13} aria-hidden="true" />
+        ) : (
+          <AlarmClock size={13} aria-hidden="true" />
+        )}
+        <span className="voice-meta">{block.reminder}</span>
+      </span>,
+    );
+  }
+  if (block.due) {
+    chips.push(
+      <span
+        key="due"
+        className={`b-chip ${block.overdue ? 'b-chip--overdue' : 'b-chip--due'} block-chip`}
+        title={t('dateChipKindDue')}
+      >
+        {block.overdue ? (
+          <AlertCircle size={13} aria-hidden="true" />
+        ) : (
+          <Calendar size={13} aria-hidden="true" />
+        )}
+        <span>{block.due}</span>
+      </span>,
+    );
+  }
+  if (block.scheduled) {
+    chips.push(
+      <span key="scheduled" className="b-chip b-chip--scheduled block-chip" title={t('dateChipKindScheduled')}>
+        <Hourglass size={13} aria-hidden="true" />
+        <span>{block.scheduled}</span>
+      </span>,
+    );
+  }
+  if (block.start) {
+    chips.push(
+      <span key="start" className="b-chip b-chip--neutral block-chip" title={t('dateChipKindStart')}>
+        <PlaneTakeoff size={13} aria-hidden="true" />
+        <span>{block.start}</span>
+      </span>,
+    );
+  }
+  if (rules.length > 0 && hasRecurrenceToken(block.text, rules)) {
+    chips.push(
+      <span key="recurrence" className="b-chip b-chip--recurrence block-chip" title={t('tasksDetailRecurrence')}>
+        <Repeat size={13} aria-hidden="true" />
+        <span>{block.recurrenceLabel}</span>
+      </span>,
+    );
+  }
+  if (block.doneLabel) {
+    chips.push(
+      <span key="done" className="b-chip b-chip--done block-chip" title={`${t('taskStateDone')}: ${block.doneLabel}`}>
+        <Check size={13} aria-hidden="true" />
+        <span>{block.doneLabel}</span>
+      </span>,
+    );
+  }
+  if (block.cancelledLabel) {
+    chips.push(
+      <span
+        key="cancelled"
+        className="b-chip b-chip--done block-chip"
+        title={`${t('taskStateCancelled')}: ${block.cancelledLabel}`}
+      >
+        <X size={13} aria-hidden="true" />
+        <span>{block.cancelledLabel}</span>
+      </span>,
+    );
+  }
+  if (chips.length === 0) return null;
+  return (
+    <span className="reading-task__chips" data-testid={`reading-task-chips-${block.id}`}>
+      {chips}
+    </span>
+  );
+}
 
 function scrollToFootnoteCitation(fnId: string) {
   if (typeof document === 'undefined') return;
@@ -321,9 +514,10 @@ function dateTokenRe(emoji: string): RegExp {
 
 /**
  * Removes from a block's display text the metadata tokens that `BlockItem` already shows as
- * chips (reminder/alarm, due, scheduled and start dates, the priority emoji), so they are not
- * shown twice. Display only: the block's text and the edit-mode textarea keep the raw Markdown.
- * Tokens without a chip (`✅` done date, `🔁` recurrence) and inline code spans stay as typed.
+ * chips (reminder/alarm, due, scheduled and start dates, the priority emoji, and — when the
+ * block carries their labels — the `🔁` rule and the `✅` / `❌` dates), so they are not shown
+ * twice. Display only: the block's text and the edit-mode textarea keep the raw Markdown.
+ * Tokens without a chip and inline code spans stay as typed.
  */
 export function stripRenderedTaskMetadata(
   text: string,
@@ -335,6 +529,10 @@ export function stripRenderedTaskMetadata(
   if (rendered.scheduled) patterns.push(dateTokenRe('⏳'));
   if (rendered.start) patterns.push(dateTokenRe('🛫'));
   if (rendered.priority) patterns.push(PRIORITY_TOKEN_RE);
+  if (rendered.done) patterns.push(DONE_TOKEN_RE);
+  if (rendered.cancelled) patterns.push(CANCELLED_TOKEN_RE);
+  const recurrenceRe = rendered.recurrence ? recurrenceTokenRe(rendered.recurrence) : null;
+  if (recurrenceRe) patterns.push(recurrenceRe);
   if (patterns.length === 0) return text;
 
   let changed = false;
@@ -1341,18 +1539,46 @@ export function BlockItem({
   const taskState = normalizeTaskState(block);
   const showStateBadge =
     Boolean(block.isTask) && taskState !== 'todo' && taskState !== 'done';
+  const taskStateLabel =
+    taskState === 'doing'
+      ? t('taskStateDoing')
+      : taskState === 'now'
+        ? t('taskStateNow')
+        : taskState === 'waiting'
+          ? t('taskStateWaiting')
+          : taskState === 'later'
+            ? t('taskStateLater')
+            : taskState === 'cancelled'
+              ? t('taskStateCancelled')
+              : '';
   const priorityLower = (block.priority ?? '').toLowerCase();
   const showPriority = priorityLower === 'a' || priorityLower === 'b' || priorityLower === 'c';
+  const priorityLabel =
+    priorityLower === 'a'
+      ? t('tasksPriorityHigh')
+      : priorityLower === 'b'
+        ? t('tasksPriorityMedium')
+        : t('tasksPriorityLow');
   const blockerCount = block.dependsOn?.length ?? 0;
   const pageInlineCalcs = inlineCalcs ?? richBlocks?.inlineCalcs;
+  // The 🔁 rule has a chip where the text writes it as the parser's rule or as its words in the
+  // UI's language (the shell names both); the chip opens the menu of the date the rule repeats.
+  const recurrenceRules = taskRecurrenceRules(block);
+  const showRecurrence =
+    recurrenceRules.length > 0 && hasRecurrenceToken(block.text, recurrenceRules);
+  const recurrenceChipKind: DateChipKind | null = block.due
+    ? 'due'
+    : block.scheduled
+      ? 'scheduled'
+      : block.start
+        ? 'start'
+        : block.reminder
+          ? block.reminderAlarm
+            ? 'alarm'
+            : 'reminder'
+          : null;
   // The chips below stand for these tokens, so the display text drops them (never the source).
-  const displayText = stripRenderedTaskMetadata(block.text, {
-    reminder: Boolean(block.reminder),
-    due: Boolean(block.due),
-    scheduled: Boolean(block.scheduled),
-    start: Boolean(block.start),
-    priority: showPriority,
-  });
+  const displayText = taskDisplayText(block);
 
   const hasMirrorContent =
     isFocused &&
@@ -1785,7 +2011,7 @@ export function BlockItem({
                     onOpenTaskStatusMenu?.(block.id, { x: rect.left, y: rect.bottom + 4 });
                   }}
                 >
-                  {taskState.toUpperCase()}
+                  {taskStateLabel}
                 </button>
               ) : null}
               {showPriority ? (
@@ -1794,16 +2020,21 @@ export function BlockItem({
                   className={`task-priority task-priority--${priorityLower}`}
                   data-testid={`task-priority-${block.id}`}
                   aria-haspopup="menu"
-                  aria-label={t('taskPriorityOptionAria', {
-                    priority: priorityLower.toUpperCase(),
-                  })}
+                  aria-label={t('taskPriorityOptionAria', { priority: priorityLabel })}
+                  title={t('taskPriorityOptionAria', { priority: priorityLabel })}
                   onClick={(e) => {
                     e.stopPropagation();
                     const rect = e.currentTarget.getBoundingClientRect();
                     onOpenTaskStatusMenu?.(block.id, { x: rect.left, y: rect.bottom + 4 });
                   }}
                 >
-                  {priorityLower.toUpperCase()}
+                  {priorityLower === 'a' ? (
+                    <ArrowUp size={13} aria-hidden="true" />
+                  ) : priorityLower === 'b' ? (
+                    <ArrowRight size={13} aria-hidden="true" />
+                  ) : (
+                    <ArrowDown size={13} aria-hidden="true" />
+                  )}
                 </button>
               ) : null}
               <span className="block-text">
@@ -1877,7 +2108,7 @@ export function BlockItem({
                   {' '}
                   <button
                     type="button"
-                    className="b-chip b-chip--reminder b-chip--interactive"
+                    className="b-chip b-chip--reminder b-chip--interactive block-chip"
                     aria-haspopup="dialog"
                     aria-label={t('dateChipAria', {
                       kind: block.reminderAlarm ? t('dateChipKindAlarm') : t('dateChipKindReminder'),
@@ -1886,7 +2117,12 @@ export function BlockItem({
                     data-testid={`date-chip-${block.reminderAlarm ? 'alarm' : 'reminder'}-${block.id}`}
                     onClick={(e) => openDateChip(block.reminderAlarm ? 'alarm' : 'reminder', e)}
                   >
-                    {block.reminderAlarm ? '⏰!' : '⏰'} {block.reminder}
+                    {block.reminderAlarm ? (
+                      <BellRing size={13} aria-hidden="true" />
+                    ) : (
+                      <AlarmClock size={13} aria-hidden="true" />
+                    )}
+                    <span className="voice-meta">{block.reminder}</span>
                   </button>
                 </>
               ) : null}
@@ -1895,7 +2131,7 @@ export function BlockItem({
                   {' '}
                   <button
                     type="button"
-                    className={`b-chip ${block.overdue ? 'b-chip--overdue' : 'b-chip--due'} b-chip--interactive`}
+                    className={`b-chip ${block.overdue ? 'b-chip--overdue' : 'b-chip--due'} b-chip--interactive block-chip`}
                     aria-haspopup="dialog"
                     aria-label={t('dateChipAria', {
                       kind: t('dateChipKindDue'),
@@ -1904,7 +2140,12 @@ export function BlockItem({
                     data-testid={`date-chip-due-${block.id}`}
                     onClick={(e) => openDateChip('due', e)}
                   >
-                    📅 {block.due}
+                    {block.overdue ? (
+                      <AlertCircle size={13} aria-hidden="true" />
+                    ) : (
+                      <Calendar size={13} aria-hidden="true" />
+                    )}
+                    <span>{block.due}</span>
                   </button>
                 </>
               ) : null}
@@ -1913,7 +2154,7 @@ export function BlockItem({
                   {' '}
                   <button
                     type="button"
-                    className="b-chip b-chip--scheduled b-chip--interactive"
+                    className="b-chip b-chip--scheduled b-chip--interactive block-chip"
                     aria-haspopup="dialog"
                     aria-label={t('dateChipAria', {
                       kind: t('dateChipKindScheduled'),
@@ -1922,7 +2163,8 @@ export function BlockItem({
                     data-testid={`date-chip-scheduled-${block.id}`}
                     onClick={(e) => openDateChip('scheduled', e)}
                   >
-                    ⏳ {block.scheduled}
+                    <Hourglass size={13} aria-hidden="true" />
+                    <span>{block.scheduled}</span>
                   </button>
                 </>
               ) : null}
@@ -1931,7 +2173,7 @@ export function BlockItem({
                   {' '}
                   <button
                     type="button"
-                    className="b-chip b-chip--neutral b-chip--interactive"
+                    className="b-chip b-chip--neutral b-chip--interactive block-chip"
                     aria-haspopup="dialog"
                     aria-label={t('dateChipAria', {
                       kind: t('dateChipKindStart'),
@@ -1940,8 +2182,65 @@ export function BlockItem({
                     data-testid={`date-chip-start-${block.id}`}
                     onClick={(e) => openDateChip('start', e)}
                   >
-                    🛫 {block.start}
+                    <PlaneTakeoff size={13} aria-hidden="true" />
+                    <span>{block.start}</span>
                   </button>
+                </>
+              ) : null}
+              {showRecurrence ? (
+                <>
+                  {' '}
+                  {recurrenceChipKind && editable ? (
+                    <button
+                      type="button"
+                      className="b-chip b-chip--recurrence b-chip--interactive block-chip"
+                      aria-haspopup="dialog"
+                      aria-label={t('dateChipAria', {
+                        kind: t('tasksDetailRecurrence'),
+                        value: block.recurrenceLabel ?? '',
+                      })}
+                      data-testid={`recurrence-chip-${block.id}`}
+                      onClick={(e) => openDateChip(recurrenceChipKind, e)}
+                    >
+                      <Repeat size={13} aria-hidden="true" />
+                      <span>{block.recurrenceLabel}</span>
+                    </button>
+                  ) : (
+                    <span
+                      className="b-chip b-chip--recurrence block-chip"
+                      title={t('tasksDetailRecurrence')}
+                      data-testid={`recurrence-chip-${block.id}`}
+                    >
+                      <Repeat size={13} aria-hidden="true" />
+                      <span>{block.recurrenceLabel}</span>
+                    </span>
+                  )}
+                </>
+              ) : null}
+              {block.doneLabel ? (
+                <>
+                  {' '}
+                  <span
+                    className="b-chip b-chip--done block-chip"
+                    title={`${t('taskStateDone')}: ${block.doneLabel}`}
+                    data-testid={`done-chip-${block.id}`}
+                  >
+                    <Check size={13} aria-hidden="true" />
+                    <span>{block.doneLabel}</span>
+                  </span>
+                </>
+              ) : null}
+              {block.cancelledLabel ? (
+                <>
+                  {' '}
+                  <span
+                    className="b-chip b-chip--done block-chip"
+                    title={`${t('taskStateCancelled')}: ${block.cancelledLabel}`}
+                    data-testid={`cancelled-chip-${block.id}`}
+                  >
+                    <X size={13} aria-hidden="true" />
+                    <span>{block.cancelledLabel}</span>
+                  </span>
                 </>
               ) : null}
               {block.collapsed && (block.hiddenCount ?? 0) > 0 ? (

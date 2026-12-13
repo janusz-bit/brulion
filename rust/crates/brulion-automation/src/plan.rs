@@ -17,6 +17,7 @@ use brulion_dates::{Date, DateSpec, Now, UiLocale, Weekday, iso_date, parse_iso_
 use brulion_index::VaultIndex;
 use brulion_markdown::journal_date_from_path;
 use brulion_markdown::types::{NoteMode, VaultPath};
+use brulion_notebook::pages::destination_folder;
 use brulion_notebook::{
     CaptureKind, Edit, Notebook, WriteOptions, WriteResult, WriteStatus, block_from_text,
     build_capture_line, dialect_config, journal_file_for, new_journal_text, new_page_path,
@@ -181,12 +182,20 @@ struct Resolved {
     detail: String,
 }
 
-/// `QFileInfo(vault.absolutePath(path)).isFile()`.
-fn file_on_disk(vault: &Vault, path: &str) -> bool {
+/// `QFileInfo(vault.absolutePath(path)).isFile()`: a file is there, also through a link (what a
+/// new page must not be created over).
+fn file_there(vault: &Vault, path: &str) -> bool {
     vault
         .fs()
         .metadata(&vault.absolute_path(path))
         .is_some_and(|m| m.is_file())
+}
+
+/// A file of the notebook at `path` on disk, listed by the vault or not. Never a link to a file
+/// or a file in a linked folder the vault does not follow (`Vault::reaches`): those are not the
+/// notebook's pages.
+fn file_on_disk(vault: &Vault, path: &str) -> bool {
+    vault.reaches(path) && file_there(vault, path)
 }
 
 fn week_start_of(vault: &Vault) -> Weekday {
@@ -869,7 +878,8 @@ fn plan_new(
     if title.is_empty() {
         return failed(out, "missing_title", "title");
     }
-    let folder_value = trimmed(&request.value(&["folder"])).to_owned();
+    // A folder the address makes is named as a new folder is (docs/SYNTAX.md §1 "Folders").
+    let folder_value = destination_folder(vault, trimmed(&request.value(&["folder"])));
     // (An empty `folder=` is the notebook's root, as the C++'s non-null empty string.)
     let folder = request.has(&["folder"]).then_some(folder_value.as_str());
     let planned = planned_page(vault, &title, folder);
@@ -877,7 +887,7 @@ fn plan_new(
         return failed(out, "not_a_page", left(&title, 200));
     }
     out.path = planned.path.clone();
-    if planned.existing || vault.exists(&out.path) || file_on_disk(vault, &out.path) {
+    if planned.existing || vault.exists(&out.path) || file_there(vault, &out.path) {
         out.exists = true;
         out.route = page_route(&out.path, None);
         let path = out.path.clone();

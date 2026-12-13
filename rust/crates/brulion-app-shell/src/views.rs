@@ -5,8 +5,8 @@ use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Write};
 
 use brulion_backup::backup::{
-    Decision, Interval, ScheduleState, Settings as BackupScheduleSettings, decide as decide_backup,
-    fingerprint as backup_fingerprint, manifest_of_tail,
+    Decision, Interval, ScheduleState, Settings as BackupScheduleSettings, Sources,
+    decide as decide_backup, fingerprint as backup_fingerprint, manifest_of_tail,
 };
 use brulion_backup::{
     DEFAULT_KEEP, ZipOptions, ZipWriter, backup_file_name, backup_file_time, backup_manifest,
@@ -1235,7 +1235,7 @@ pub fn run_scheduled_vault_backup(
         });
     };
 
-    let sources = collect_sources(vault);
+    let sources = sources_without_backups(collect_sources(vault), ctx.folder, ctx.vault_name);
     let fp = backup_fingerprint(&sources);
     let last_backup = cfg
         .last_backup_at
@@ -1297,6 +1297,25 @@ pub fn run_scheduled_vault_backup(
     }
 }
 
+/// What a backup holds, without the notebook's own backup archives in the backups' folder. The
+/// default folder (`.brulion-backups`) is one the vault does not track; a folder the user chose
+/// inside the notebook is tracked like any other, and without this every backup would hold the
+/// backups before it — and no scheduled run would find the notebook unchanged, each one having
+/// added a file. Whatever else lies in that folder (the user's notes) is backed up as before.
+fn sources_without_backups(mut sources: Sources, folder: &str, vault_name: &str) -> Sources {
+    let inside = format!("{}/", folder.trim_end_matches('/'));
+    let before = sources.files.len();
+    sources.files.retain(|file| {
+        file.absolute_path
+            .strip_prefix(&inside)
+            .is_none_or(|name| backup_file_time(name, vault_name).is_none())
+    });
+    if sources.files.len() != before {
+        sources.total_bytes = sources.files.iter().map(|file| file.size).sum();
+    }
+    sources
+}
+
 /// Parameters for creating one vault ZIP backup through `VaultFs`.
 #[derive(Debug, Clone, Copy)]
 pub struct BackupCreateContext<'a> {
@@ -1315,7 +1334,7 @@ pub fn create_vault_backup(
     vault: &mut Vault,
     ctx: BackupCreateContext<'_>,
 ) -> Result<BackupsCreateResult, RpcError> {
-    let sources = collect_sources(vault);
+    let sources = sources_without_backups(collect_sources(vault), ctx.folder, ctx.vault_name);
     if !fs.create_dir_all(ctx.folder) {
         return Err(RpcError::io(format!(
             "Could not create backups folder: {}",

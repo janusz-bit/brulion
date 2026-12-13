@@ -119,12 +119,21 @@ fn append_line(call: &mut Call<'_>, path: &str, line: &str) -> CommandResult {
 
 fn warn_if_past(call: &mut Call<'_>, spec: &DateSpec, arg: &str) {
     let now = call.ctx.now();
-    let past = match spec.time {
-        Some(time) => DateTime::from_parts(spec.date, time) < now.datetime,
-        None => spec.date < now.date(),
+    // A reminder without a time rings at the notebook's default reminder time (docs/SYNTAX.md
+    // §6): "today" after that time has passed already. A due, scheduled or start day is not past
+    // before it ends.
+    let mut at = *spec;
+    if at.time.is_none() && matches!(arg, "remind" | "alarm" | "at") {
+        at.time = call
+            .nb()
+            .map(|nb| nb.vault().config().default_reminder_time);
+    }
+    let past = match at.time {
+        Some(time) => DateTime::from_parts(at.date, time) < now.datetime,
+        None => at.date < now.date(),
     };
     if past {
-        let shown = spec.to_string();
+        let shown = at.to_string();
         let mut details = Object::new();
         details.insert("argument", arg);
         details.insert("date", shown.as_str());
@@ -558,6 +567,23 @@ pub(super) fn task_set(call: &mut Call<'_>) -> CommandResult {
                 Some(status) => set_task_status_logged(content, line, status, &log, &env.zone),
                 None => remove_task_marker(content, line),
             };
+            // A heading, a table row, a rule, a line of code or of the frontmatter never becomes
+            // a task: nothing changed, so the answer must not say "done" (or "it is one now").
+            if !was_task && wanted.status.is_some() && next == content {
+                let mut details = Object::new();
+                details.insert("ref", format_ref(&target.item));
+                diag.set_error(
+                    EXIT_USAGE,
+                    "not_a_task",
+                    &tr!(
+                        "brulion::cli",
+                        "The line is no task: %1",
+                        line_text(content, int(line))
+                    ),
+                    details,
+                );
+                return None;
+            }
             inserted = int(split_lines(&next).len()) - int(split_lines(content).len());
             Some(next)
         },
@@ -944,6 +970,34 @@ pub(super) fn task_depend(call: &mut Call<'_>) -> CommandResult {
     let Some(env) = task_env(call) else {
         return call.failed();
     };
+    // A task never waits for itself (the app's "Add dependency…" refuses it as well): refused
+    // before anything is written. (Removing such a dependency someone wrote by hand stays
+    // possible; a stale ref or a line that is no task gets its own error below.)
+    if !remove && target.path == on.path {
+        let Some(nb) = call.nb() else {
+            return call.failed();
+        };
+        let page = nb.read(&on.path).text;
+        let task_of = |item: &ItemRef| {
+            let found = resolve(&page, item, &env.dialect, &env.zone);
+            match found.status {
+                ResolvedStatus::Ok | ResolvedStatus::Moved => {
+                    found.line.and_then(|line| task_block_line(&page, line))
+                }
+                ResolvedStatus::Stale | ResolvedStatus::NotFound => None,
+            }
+        };
+        if let (Some(waiting), Some(waited_for)) = (task_of(&target.item), task_of(&on.item))
+            && waiting == waited_for
+        {
+            return call.fail(
+                EXIT_USAGE,
+                "self_dependency",
+                &tr!("brulion::cli", "A task cannot wait for itself"),
+                Object::new(),
+            );
+        }
+    }
     // The id a new dependency would write to the task depended on: one the index and the page
     // do not hold (the edit below cannot ask the index: it holds the notebook).
     let fresh_id = {

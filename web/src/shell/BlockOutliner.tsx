@@ -403,8 +403,16 @@ export function BlockOutliner({
     return () => window.removeEventListener('brulion:toggle-mobile-select', onToggleMobileSelect);
   }, []);
 
-  // Reset zoom, focus, selection, and overlays when switching pages
+  // Reset zoom, focus, selection, and overlays when switching pages. A page that only got a new
+  // name is the same page under a new id (its path): what is typed into it — the title's Enter
+  // puts the caret into the first block while the rename is still on its way — stays.
+  const shownPageIdRef = useRef(pageId);
   useEffect(() => {
+    const previousPageId = shownPageIdRef.current;
+    shownPageIdRef.current = pageId;
+    if (previousPageId === pageId) return;
+    const renamed = useAppStore.getState().lastPageRename;
+    if (renamed && renamed.from === previousPageId && renamed.to === pageId) return;
     setZoomBlockId(null);
     setFocusedBlockId(null);
     setPendingCaret(null);

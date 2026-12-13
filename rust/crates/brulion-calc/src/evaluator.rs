@@ -288,23 +288,20 @@ fn map_magnitude(v: &Value, f: impl Fn(f64) -> f64) -> Value {
     out
 }
 
-/// Decimal rounding, half away from zero, on the shortest decimal representation of `value` (so
-/// round(2.345, 2) is 2.35 although 2.345 is stored as 2.34499…).
-pub(crate) fn round_decimal(value: f64, digits: i32) -> f64 {
-    if !value.is_finite() || value == 0.0 {
-        return value;
-    }
-    let s = format!("{:e}", value.abs()); // "2.345e0": the shortest digits that read back
+/// `magnitude` (finite, above zero) rounded half up to `digits` decimals on its shortest decimal
+/// digits, the fewest that read back; `None` when they end before that place (nothing to round).
+fn round_shortest(magnitude: f64, digits: i32) -> Option<f64> {
+    let s = format!("{magnitude:e}"); // "2.345e0"
     let (mantissa, exp) = s.split_once('e').unwrap_or((&s, "0"));
     let mantissa: Vec<u8> = mantissa.bytes().filter(|&b| b != b'.').collect();
     let exponent: i64 = exp.parse().unwrap_or(0);
     let point_pos = exponent + 1; // digits before the decimal point
     let keep = point_pos + i64::from(digits);
     if keep >= mantissa.len() as i64 {
-        return value;
+        return None;
     }
     if keep < 0 {
-        return 0.0;
+        return Some(0.0);
     }
     let keep = keep as usize;
     let mut kept = mantissa[..keep].to_vec();
@@ -325,13 +322,37 @@ pub(crate) fn round_decimal(value: f64, digits: i32) -> f64 {
         }
     }
     if kept.is_empty() {
-        return 0.0;
+        return Some(0.0);
     }
     let shift = point_pos - keep as i64;
-    let rounded: f64 = format!("{}e{shift}", String::from_utf8_lossy(&kept))
+    format!("{}e{shift}", String::from_utf8_lossy(&kept))
         .parse()
-        .unwrap_or(value);
-    if value < 0.0 { -rounded } else { rounded }
+        .ok()
+}
+
+/// Decimal rounding, half away from zero, on the decimal digits of `value` — its 15 significant
+/// ones, what a double holds for sure: round(2.345, 2) is 2.35 although 2.345 is stored as
+/// 2.34499…, and a result a unit in the last place off its decimal value (0.75 · 0.3 =
+/// 0.22499999999999998, shown as 0,225) rounds as the number shown does. Where those 15 digits
+/// end before the place asked for, the shortest digits that read back are rounded
+/// (0.1 + 0.2 = 0.30000000000000004 at 2 decimals is 0.3).
+pub(crate) fn round_decimal(value: f64, digits: i32) -> f64 {
+    if !value.is_finite() || value == 0.0 {
+        return value;
+    }
+    let magnitude = value.abs();
+    let decimal = format!("{magnitude:.14e}")
+        .parse::<f64>()
+        .ok()
+        .filter(|d| d.is_finite())
+        .unwrap_or(magnitude);
+    let rounded = round_shortest(decimal, digits).or_else(|| round_shortest(magnitude, digits));
+    match rounded {
+        None => value,
+        // (What rounds to nothing is 0, never -0.)
+        Some(r) if value < 0.0 && r != 0.0 => -r,
+        Some(r) => r,
+    }
 }
 
 // --- builtin functions ----------------------------------------------------------------------

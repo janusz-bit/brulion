@@ -28,6 +28,7 @@ import {
   type SemanticHitDto,
   type SemanticStatusDto,
 } from '@/rpc';
+import { renderTaskTokens } from '@/shell/taskTokens';
 import { useViewport } from '@/shell/useViewport';
 import { useAppStore } from '@/store/appStore';
 
@@ -242,7 +243,7 @@ function formatFilterToken(key: BuilderFilterKind, value: string, negated: boole
 }
 
 export function SearchView() {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const client = useAppStore((s) => s.client);
   const vaultPath = useAppStore((s) => s.vaultPath);
   const query = useAppStore((s) => s.searchQuery);
@@ -1046,7 +1047,7 @@ export function SearchView() {
           </Button>
           <select
             className="bases-select"
-            aria-label="Sort search results"
+            aria-label={t('a11ySortSearchResults')}
             value={sortOrder}
             onChange={(e) =>
               triggerSearchWithOpts(
@@ -1095,14 +1096,19 @@ export function SearchView() {
         <div className="search-semantic-strip" data-testid="search-semantic-strip">
           <div className="search-semantic-strip__meta">
             <span data-testid="search-semantic-status-badge">
-              <Badge kind={semStatus.indexedChunks > 0 ? 'accent' : 'neutral'}>
-                {semStatus.indexedChunks > 0
-                  ? t('searchSemanticChunksBadge', {
-                      chunks: semStatus.indexedChunks,
-                      notes: semStatus.indexedNotes,
-                    })
-                  : t('searchSemanticEmptyIndex')}
-              </Badge>
+              {semStatus.indexedChunks > 0 ? (
+                <Badge kind="accent">
+                  {t('searchSemanticChunksBadge', {
+                    chunks: semStatus.indexedChunks,
+                    notes: semStatus.indexedNotes,
+                  })}
+                </Badge>
+              ) : (
+                // A sentence, not a count: the interface's font, not a badge's mono.
+                <span className="search-semantic-strip__empty">
+                  {t('searchSemanticEmptyIndex')}
+                </span>
+              )}
             </span>
             {semStatus.lastIndexedAt ? (
               <span className="voice-meta">{semStatus.lastIndexedAt}</span>
@@ -1173,6 +1179,7 @@ export function SearchView() {
                   <Chip
                     key={tag.name}
                     kind="tag"
+                    title={`#${tag.name}`}
                     onClick={() => handleQueryChange(`#${tag.name}`)}
                   >
                     #{tag.name} <span className="voice-meta">{tag.count}</span>
@@ -1210,7 +1217,7 @@ export function SearchView() {
                   </div>
                   {renderSnippetBreadcrumb(ancestors)}
                   <div className="voice-reading" style={{ fontSize: 15, color: 'var(--brulion-fg-muted)' }}>
-                    {highlightText(body, queryTerms)}
+                    {renderTaskTokens(body, language, (part) => highlightText(part, queryTerms))}
                   </div>
                   <div className="search-semantic-scores">
                     <Badge kind="accent">
@@ -1266,7 +1273,8 @@ export function SearchView() {
                     className="voice-reading"
                     style={{ fontSize: 15, color: 'var(--brulion-fg-muted)' }}
                   >
-                    {highlightText(body, res.matchedTerms)}
+                    {/* A task's tokens drawn as the chips draw them, never the raw emoji. */}
+                    {renderTaskTokens(body, language, (part) => highlightText(part, res.matchedTerms))}
                   </div>
                   {res.tags.length > 0 ? (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>
@@ -1311,7 +1319,9 @@ export function SearchView() {
                               className="search-extra-match-row"
                               onClick={() => void openPage(res.pageId)}
                             >
-                              {highlightText(line.text, res.matchedTerms)}
+                              {renderTaskTokens(line.text, language, (part) =>
+                                highlightText(part, res.matchedTerms),
+                              )}
                             </button>
                           ))
                         )}

@@ -183,7 +183,7 @@ export function SelectionToolbar({
             <span className="selection-toolbar__glyph">==</span>
           </button>
 
-          <span className="selection-toolbar__swatches" role="group" aria-label="Highlight colors">
+          <span className="selection-toolbar__swatches" role="group" aria-label={t('a11yHighlightColors')}>
             {HIGHLIGHT_SWATCHES.map((swatch) => (
               <button
                 key={swatch.action}

@@ -1,6 +1,8 @@
 import {
   ChevronDown,
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Edit2,
   FileText,
   Hash,
@@ -479,21 +481,27 @@ export function TagsView() {
           <div className="sheet-list tags-layout__list" data-testid="tags-list">
             {allParentPaths.length > 0 ? (
               <div className="tg-tree-tools">
+                {/* Two icon buttons in one row, as the page tree's: the words did not fit the
+                    list's column side by side and stood one under the other. */}
                 <button
                   type="button"
-                  className="b-btn b-btn--ghost b-btn--sm"
+                  className="b-btn b-btn--icon b-btn--sm"
                   data-testid="tags-expand-all"
+                  aria-label={t('tagsTreeExpandAll')}
+                  title={t('tagsTreeExpandAll')}
                   onClick={() => setExpandedPaths(new Set(allParentPaths))}
                 >
-                  {t('tagsTreeExpandAll')}
+                  <ChevronsUpDown size={16} aria-hidden="true" />
                 </button>
                 <button
                   type="button"
-                  className="b-btn b-btn--ghost b-btn--sm"
+                  className="b-btn b-btn--icon b-btn--sm"
                   data-testid="tags-collapse-all"
+                  aria-label={t('tagsTreeCollapseAll')}
+                  title={t('tagsTreeCollapseAll')}
                   onClick={() => setExpandedPaths(new Set())}
                 >
-                  {t('tagsTreeCollapseAll')}
+                  <ChevronsDownUp size={16} aria-hidden="true" />
                 </button>
               </div>
             ) : null}

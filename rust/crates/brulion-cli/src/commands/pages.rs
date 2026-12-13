@@ -7,8 +7,8 @@ use brulion_notebook::{
     PathProblem, PathProblemKind, RelocationImpact, ResolvedStatus, WriteOptions, append_block,
     block_from_text, block_json, create_folder, create_page, delete_path as notebook_delete,
     dialect_config, folder_info, folder_paths, format_block_ref, hidden_typed_segment, move_path,
-    new_page_text, planned_page, relocation_impact, rename_folder, rename_page, renamed_path,
-    resolve,
+    new_page_text, planned_folder, planned_page, relocation_impact, rename_folder, rename_page,
+    renamed_path, resolve,
 };
 use brulion_qtjson::{Object, Value};
 use brulion_text::compare_names;
@@ -99,9 +99,15 @@ fn relocation_json(
         o.insert("dryRun", true);
         o.insert("changes", changes);
         o.insert("diff", diff);
+        if !impact.not_utf8.is_empty() {
+            o.insert("notUtf8", strings(&impact.not_utf8));
+        }
         return o;
     };
     o.insert("rewritten", strings(&moved.rewritten));
+    if !moved.not_utf8.is_empty() {
+        o.insert("notUtf8", strings(&moved.not_utf8));
+    }
     let mut rebased = Vec::new();
     for r in &moved.rebased {
         let mut setting = Object::new();
@@ -114,6 +120,25 @@ fn relocation_json(
         o.insert("configError", moved.config_error.as_str());
     }
     o
+}
+
+/// The warning of a relocation that leaves notes as they are: `paths` name a moved file but are
+/// not UTF-8, so rewriting their links would lose bytes (docs/CLI.md "Writing safely").
+fn warn_not_utf8(call: &mut Call<'_>, paths: &[String]) {
+    if paths.is_empty() {
+        return;
+    }
+    let mut details = Object::new();
+    details.insert("paths", strings(paths));
+    call.warn(
+        "not_utf8",
+        &tr!(
+            "brulion::cli",
+            "Not UTF-8, so left as they are (their links and tags are not rewritten): %1",
+            paths.join(", ")
+        ),
+        details,
+    );
 }
 
 /// Move or rename `from` to `to` (a relocation the core plans), dry-run aware.
@@ -131,6 +156,7 @@ fn relocate(call: &mut Call<'_>, from: &str, to: &str, run: &Run) -> CommandResu
         return CommandResult::failure(problem_error(&impact.problem));
     }
     if dry {
+        warn_not_utf8(call, &impact.not_utf8);
         return call.ok(relocation_json(from, &impact, None), "");
     }
     let moved = match run {
@@ -170,6 +196,7 @@ fn relocate(call: &mut Call<'_>, from: &str, to: &str, run: &Run) -> CommandResu
             Object::new(),
         );
     }
+    warn_not_utf8(call, &moved.not_utf8);
     call.ok(relocation_json(from, &impact, Some(&moved)), "")
 }
 
@@ -217,7 +244,10 @@ fn destination_folder(call: &mut Call<'_>, arg: &str) -> Option<String> {
     if raw == "." || raw == "/" {
         return Some(String::new());
     }
-    call.vault_path(raw)
+    let path = call.vault_path(raw)?;
+    // A folder the command makes is named as `folder create` names it (docs/SYNTAX.md §1).
+    let vault = call.nb()?.vault();
+    Some(brulion_notebook::pages::destination_folder(vault, &path))
 }
 
 /// Move `from` into the folder argument `arg`.
@@ -475,12 +505,33 @@ pub(super) fn page_create(call: &mut Call<'_>) -> CommandResult {
         let Some(nb) = call.nb() else {
             return call.failed();
         };
-        let text = new_page_text(nb.vault(), &planned.path, mode, &content);
+        let vault = nb.vault();
+        // The page the run would make (create_page): its folders as the notebook spells them,
+        // and " 2", " 3", … when the name is taken.
+        let wanted = vault.existing_case(&planned.path);
+        let path = paths::unique_path(&wanted, |candidate| {
+            let spelled = vault.existing_case(candidate);
+            vault.exists(&spelled)
+                || vault
+                    .fs()
+                    .metadata(&vault.absolute_path(&spelled))
+                    .is_some()
+        });
+        let text = new_page_text(vault, &path, mode, &content);
         let mut o = Object::new();
-        o.insert("path", planned.path.as_str());
+        o.insert("path", path.as_str());
         o.insert("created", false);
         o.insert("dryRun", true);
-        o.insert("diff", unified_diff("", &text, &planned.path, ""));
+        o.insert("diff", unified_diff("", &text, &path, ""));
+        if path != wanted {
+            let message = tr!(
+                "brulion::cli",
+                "%1 exists: the new page is %2",
+                wanted,
+                path
+            );
+            call.warn("name_taken", &message, Object::new());
+        }
         return call.ok(o, "");
     }
     if !call.lock() {
@@ -489,6 +540,9 @@ pub(super) fn page_create(call: &mut Call<'_>) -> CommandResult {
     let Some(nb) = call.nb() else {
         return call.failed();
     };
+    // Where the page goes when its name is free: its folders as the notebook spells them (a
+    // folder typed in another letter case takes no name).
+    let wanted = nb.vault().existing_case(&planned.path);
     let page = create_page(
         nb.vault(),
         &title,
@@ -501,11 +555,11 @@ pub(super) fn page_create(call: &mut Call<'_>) -> CommandResult {
         return CommandResult::failure(problem_error(&page.problem));
     }
     let hash = nb.read(&page.path).hash;
-    if page.path != planned.path {
+    if page.path != wanted {
         let message = tr!(
             "brulion::cli",
             "%1 exists: the new page is %2",
-            planned.path,
+            wanted,
             page.path
         );
         call.warn("name_taken", &message, Object::new());
@@ -741,8 +795,17 @@ pub(super) fn folder_create(call: &mut Call<'_>) -> CommandResult {
         return call.failed();
     };
     if call.dry_run() {
+        // The run's checks and the folder it makes: its name sanitised, spelled as the notebook
+        // spells the folders it is in.
+        let Some(nb) = call.nb() else {
+            return call.failed();
+        };
+        let planned = planned_folder(nb.vault(), &path);
+        if planned.path.is_empty() {
+            return CommandResult::failure(problem_error(&planned.problem));
+        }
         let mut o = Object::new();
-        o.insert("path", path.as_str());
+        o.insert("path", planned.path.as_str());
         o.insert("dryRun", true);
         return call.ok(o, "");
     }

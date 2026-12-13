@@ -293,10 +293,10 @@ export function QuickSwitcher() {
                   <span className="palette-row__main">
                     <FilePlus2 size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
                     <span className="palette-row__text">
+                      {/* The palette's words and quotation marks, in the UI's language. */}
                       <span className="palette-row__title">
-                        {t('create')}: “{trimmedQuery}”
+                        {t('paletteCreateNamed', { title: trimmedQuery })}
                       </span>
-                      <span className="palette-row__desc">{t('newPage')}</span>
                     </span>
                   </span>
                 </button>
@@ -316,7 +316,7 @@ export function QuickSwitcher() {
             <Kbd>↵</Kbd> {t('paletteFooterOpen')}
           </span>
           <span>
-            <Kbd>Ctrl+↵</Kbd> Tab
+            <Kbd>Ctrl+↵</Kbd> {t('switcherFooterNewTab')}
           </span>
         </span>
       </div>

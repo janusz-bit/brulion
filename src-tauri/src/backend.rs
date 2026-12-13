@@ -906,6 +906,12 @@ impl AppBackend {
                 }
                 self.record_own_write(".brulion", true);
             }
+            "journal.capture" => {
+                if let Some(path) = value.get("path").and_then(Value::as_str) {
+                    self.record_own_write_with_ancestors(path);
+                }
+                self.record_own_write(".brulion", true);
+            }
             "trash.restore" => {
                 if let Some(path) = value.get("restoredPath").and_then(Value::as_str) {
                     self.record_own_write_with_ancestors(path);

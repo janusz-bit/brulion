@@ -134,6 +134,58 @@ fn lazy_index_follows_the_vault() {
     assert_eq!(nb.index().search("zolw", 50).len(), 1);
 }
 
+/// A clock in Warsaw's zone (the tests' `TestClock` is in UTC).
+#[derive(Debug)]
+struct WarsawClock;
+
+impl brulion_vault::VaultClock for WarsawClock {
+    fn now_ms(&self) -> i64 {
+        1_791_972_672_000
+    }
+    fn time_zone(&self) -> jiff::tz::TimeZone {
+        jiff::tz::TimeZone::get("Europe/Warsaw").expect("the bundled zones")
+    }
+}
+
+/// The index of a headless notebook reads reminders in the zone of the host's clock, so a window
+/// of local time holds the reminders of that local time (in UTC it would be cut two hours off).
+#[test]
+fn the_index_reads_reminders_in_the_clocks_zone() {
+    let env = Env::new(&[(
+        "Przypomnienia.md",
+        "- [ ] Wczoraj późno ⏰ 2026-10-14 23:00\n- [ ] Rano ⏰ 2026-10-15 08:00\n- [ ] Późnym wieczorem ⏰ 2026-10-15 22:30\n"
+            .as_bytes(),
+    )]);
+    let mut nb = Notebook::open(
+        &env.root,
+        env.options(),
+        Arc::new(env.fs.clone()),
+        Arc::new(WarsawClock),
+    )
+    .map_err(|(_, e)| e)
+    .expect("the notebook opens");
+    assert_eq!(nb.index().time_zone().iana_name(), Some("Europe/Warsaw"));
+    // The reminders of one local day: both of the 15th, not the one of the evening before.
+    let zone = jiff::tz::TimeZone::get("Europe/Warsaw").expect("the bundled zones");
+    let day = jiff::civil::date(2026, 10, 15);
+    let from = zone
+        .to_zoned_datetime(day.at(0, 0, 0, 0))
+        .expect("a local time");
+    let to = zone
+        .to_zoned_datetime(day.at(23, 59, 59, 0))
+        .expect("a local time");
+    let titles: Vec<String> = brulion_reminders::notifications_between(
+        nb.index(),
+        &from,
+        &to,
+        brulion_dates::UiLocale::Polish,
+    )
+    .into_iter()
+    .map(|n| n.title)
+    .collect();
+    assert_eq!(titles, ["Rano", "Późnym wieczorem"]);
+}
+
 /// The index cache in the state folder: written when the notebook closes after a load that
 /// parsed, used by the next process; a note changed on disk meanwhile is parsed; without a state
 /// folder or with the cache off, no file.
@@ -335,6 +387,82 @@ fn refusals() {
         nb.edit("a.md", &mut |_, _| None, &plain()).status,
         WriteStatus::Refused
     );
+}
+
+#[test]
+fn reading_never_follows_a_link_out_of_the_notebook() {
+    let env = Env::new(&[("Dom.md", "dom\n".as_bytes())]);
+    // A file and a folder outside the notebook, linked into it (a synced or cloned notebook, an
+    // unpacked archive can carry such links), and a link to one of its own files.
+    let outside = format!("{TMP}/poza");
+    let secret = "zażółć gęślą jaźń\n".as_bytes();
+    assert!(env.fs.mkdir_p(&outside));
+    assert!(
+        env.fs
+            .write_file(&format!("{outside}/sekret.md"), secret, None)
+    );
+    assert!(
+        env.fs
+            .symlink(&format!("{outside}/sekret.md"), &env.abs("link.md"))
+    );
+    assert!(env.fs.symlink(&outside, &env.abs("teczka")));
+    assert!(env.fs.symlink(&env.abs("Dom.md"), &env.abs("skrót.md")));
+    let mut nb = env.open(env.options());
+    assert_eq!(nb.read("Dom.md").text, "dom\n");
+    for path in ["link.md", "teczka/sekret.md", "skrót.md"] {
+        let through = nb.read(path);
+        assert!(!through.exists, "{path}");
+        assert!(
+            through.text.is_empty() && through.bytes.is_empty() && through.hash.is_empty(),
+            "{path}"
+        );
+        // Nothing is appended through the link, nothing created over it, and a dry run shows
+        // nothing of what it leads to.
+        assert_eq!(
+            append(&mut nb, path, "- x", &plain()).status,
+            WriteStatus::NotFound,
+            "{path}"
+        );
+        for dry_run in [true, false] {
+            let r = append(&mut nb, path, "- x", &opts("", dry_run, true, 3));
+            assert_eq!(r.status, WriteStatus::Failed, "{path}");
+            assert!(r.error.contains("links are not followed"), "{}", r.error);
+            assert!(r.before.is_empty() && r.after.is_empty(), "{path}");
+        }
+    }
+    assert_eq!(
+        env.fs
+            .file(&format!("{outside}/sekret.md"))
+            .unwrap_or_default(),
+        secret
+    );
+    assert_eq!(env.raw("Dom.md"), b"dom\n");
+    // With the links followed (the app's device setting) the linked folder is the notebook's.
+    let following = env.open(NotebookOptions {
+        follow_outside_links: true,
+        ..env.options()
+    });
+    assert_eq!(following.read("teczka/sekret.md").bytes, secret);
+    assert!(!following.read("link.md").exists); // a link to a file never is
+    drop(following);
+    // A notebook that itself is reached through a link is read as ever: what is refused is
+    // leaving its folder.
+    assert!(env.fs.symlink(&env.root, &format!("{TMP}/skrót")));
+    let linked = Env {
+        fs: env.fs.clone(),
+        root: format!("{TMP}/skrót"),
+    };
+    env.write("Projekty/Plan.md", "plan\n".as_bytes());
+    let mut nb = linked.open(linked.options());
+    assert_eq!(nb.read("Dom.md").text, "dom\n");
+    assert_eq!(nb.read("Projekty/Plan.md").text, "plan\n");
+    let r = append(&mut nb, "Projekty/Plan.md", "- x", &plain());
+    assert_eq!(r.status, WriteStatus::Written);
+    assert_eq!(env.raw("Projekty/Plan.md"), "plan\n- x\n".as_bytes());
+    let r = append(&mut nb, "Nowa.md", "- żółw", &opts("", false, true, 3));
+    assert_eq!((r.status, r.created), (WriteStatus::Written, true));
+    assert_eq!(env.raw("Nowa.md"), "- żółw\n".as_bytes());
+    assert!(!nb.read("link.md").exists);
 }
 
 #[test]

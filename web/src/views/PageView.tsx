@@ -65,6 +65,7 @@ import {
   type RichInlineCalc,
 } from '@/rpc';
 import { resolveNoteAssetUrl } from '@/shell/assetUrls';
+import { ReadOnlyTaskChips, taskDisplayText } from '@/shell/BlockItem';
 import { BlockOutliner } from '@/shell/BlockOutliner';
 import { FindBar } from '@/shell/FindBar';
 import { foldText } from '@/shell/fuzzy';
@@ -4002,8 +4003,10 @@ export function PageView({
                                 : undefined
                             }
                           >
+                            {/* The tokens the chips stand for are not shown twice (as the
+                                outliner's), never as the note's raw emoji and dates. */}
                             <InlineMarkdown
-                              text={trimmed}
+                              text={taskDisplayText(block, trimmed)}
                               flashcardDeck={pageIsFlashcardDeck}
                               onOpenLink={openLinkedTitle}
                               onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
@@ -4016,9 +4019,7 @@ export function PageView({
                           findOptions={activeSearchOptions}
                             />
                           </span>
-                          {block.due ? (
-                            <Chip kind={block.overdue ? 'overdue' : 'due'}>{block.due}</Chip>
-                          ) : null}
+                          <ReadOnlyTaskChips block={block} />
                         </div>,
                       );
                       idx += 1;

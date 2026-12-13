@@ -33,20 +33,25 @@ fn reminder_token(line: &str, on_line: &[Reminder]) -> Option<Token> {
     compat
 }
 
-/// Recurring reminder: a one-off `- ⏰ at` bullet as the first child of the block at `line` (or
-/// a top-level item after a non-list block).
-fn insert_one_off(content: &str, line: usize, at: &DateSpec, alarm: bool) -> String {
+/// Recurring reminder: a one-off `- ⏰ at` bullet as the first child of the block at `line`, or
+/// — after a block that is no list item (a paragraph, a heading, a quote or callout) — a
+/// top-level `- label ⏰ at` item: a bullet without a parent item has nothing to take its title
+/// from, so it carries the reminder's text (`label`) itself.
+fn insert_one_off(content: &str, line: usize, at: &DateSpec, alarm: bool, label: &str) -> String {
     let mut doc = BlockDocument::new(content);
     let Some(i) = doc.index_at_line(line) else {
         return content.to_owned();
     };
     let entry = doc.at(i);
-    let depth = if entry.kind == BlockKind::ListItem {
-        entry.depth + 1
+    let child = entry.kind == BlockKind::ListItem;
+    let depth = if child { entry.depth + 1 } else { 0 };
+    let token = format_reminder_token(at, alarm);
+    // A child bullet shows its parent item's text (`source_of`).
+    let body = if child || label.is_empty() {
+        token
     } else {
-        0
+        format!("{label} {token}")
     };
-    let body = format_reminder_token(at, alarm);
     if doc.insert_after(Some(i), &body, depth, true).changed() {
         doc.text()
     } else {
@@ -86,7 +91,16 @@ pub fn snooze_reminder(
         Some(Time::constant(local.hour(), local.minute(), 0, 0)),
     );
     if rule_of(&on_line[0].recurrence).is_some() {
-        return insert_one_off(content, line, &at, token.alarm);
+        // The block's text on one line (a table's or a code block's source is no title).
+        let label = match note.blocks[b].kind {
+            BlockKind::Table
+            | BlockKind::Code
+            | BlockKind::Html
+            | BlockKind::Frontmatter
+            | BlockKind::Rule => String::new(),
+            _ => brulion_qt::simplified(&on_line[0].text),
+        };
+        return insert_one_off(content, line, &at, token.alarm, &label);
     }
     let replacement = if token.kind == TokenKind::Reminder {
         format_reminder_token(&at, token.alarm)

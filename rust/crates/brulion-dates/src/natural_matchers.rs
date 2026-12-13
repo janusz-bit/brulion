@@ -867,7 +867,8 @@ fn period_end(word: &str, next: bool, ctx: &Ctx<'_>) -> Option<Date> {
     }
 }
 
-/// Hour + optional minutes + optional am/pm (empty = absent). None when out of range.
+/// Hour + optional minutes + optional am/pm (empty = absent). None when out of range; "24" and
+/// "24:00" are the midnight that ends the day.
 fn time_spec(hour: &str, minute: &str, meridiem: &str) -> Option<TimeSpec> {
     let h: i64 = hour.parse().ok()?;
     let min = if minute.is_empty() { 0 } else { int(minute) };
@@ -888,10 +889,26 @@ fn time_spec(hour: &str, minute: &str, meridiem: &str) -> Option<TimeSpec> {
         } else {
             Meridiem::Pm
         });
+    } else if h == 24 && min == 0 {
+        // "o 24:00", "jutro 24:00", "24 Uhr": the midnight that ends the day, as "o północy"
+        // (with a named day `night_after` moves it to the day after).
+        spec.hour = Some(0);
+        spec.midnight = true;
     } else if h > 23 {
         return None;
     }
     Some(spec)
+}
+
+/// How weak an hour is that stands without minutes or a unit: "o 9" needs a time-ish context;
+/// "o 24" — more often an amount ("wzrosło o 24") — is midnight only as the whole phrase or next
+/// to a day ("jutro o 24").
+fn hour_weakness(bare: bool, spec: &TimeSpec) -> Weakness {
+    match (bare, spec.midnight) {
+        (false, _) => Weakness::None,
+        (true, true) => Weakness::Alone,
+        (true, false) => Weakness::Hour,
+    }
 }
 
 // =============================================================================================
@@ -965,6 +982,149 @@ fn month_word_collides(m: &Caps<'_>, ctx: &Ctx<'_>) -> bool {
     preceded_by_hour_preposition(ctx, start(m)) && followed_by_word(ctx, end(m))
 }
 
+/// The word before `pos` on its line of the folded text, where it starts, and whether a "."
+/// closes it ("ul. 3 Maja": "ul", dotted).
+fn word_before_dotted(text: &str, pos: usize) -> (&str, usize, bool) {
+    let head = text[..pos].trim_end_matches([' ', '\t', '\u{a0}']);
+    let (head, dotted) = match head.strip_suffix('.') {
+        Some(word) => (word, true),
+        None => (head, false),
+    };
+    let from = head
+        .char_indices()
+        .rev()
+        .take_while(|&(_, c)| is_letter(c))
+        .last()
+        .map_or(head.len(), |(i, _)| i);
+    (&head[from..], from, dotted)
+}
+
+/// A day and a month right after a word for a street or a square are its name, not a date (taken
+/// out, the address would lose it): "ul. 3 Maja 12", "na placu 1 Maja", "rondo 11 Listopada";
+/// in German the name's article stands between ("Straße des 17. Juni"). The short abbreviations
+/// count only with their dot ("al.", "pl.", "os.": "Al", "PL" and "OS" are words too), a whole
+/// word only without one (there the sentence ends: "Zamknięta ulica. 3 maja otwarcie").
+fn after_street_word(ctx: &Ctx<'_>, start: usize) -> bool {
+    let (word, at, dotted) = word_before_dotted(ctx.text(), start);
+    match word {
+        "ul" => true,
+        "al" | "pl" | "os" => dotted,
+        "ulica" | "ulicy" | "ulice" | "aleja" | "alei" | "aleje" | "plac" | "placu" | "placem"
+        | "osiedle" | "osiedlu" | "osiedla" | "rondo" | "rondzie" | "ronda" | "rondem" => !dotted,
+        "des" if !dotted => {
+            let (street, _, abbreviated) = word_before_dotted(ctx.text(), at);
+            match street {
+                "str" => true,
+                "straße" | "strasse" | "platz" | "allee" => !abbreviated,
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
+/// "12 May Street", "3 March Road": a house number and a street named after a month. The
+/// street's word follows the month and is written with a capital (the "road" of "5 May road
+/// trip" is not).
+fn before_street_word(ctx: &Ctx<'_>, end: usize) -> bool {
+    let rest = &ctx.text()[end..];
+    let word = rest.trim_start_matches([' ', '\t', '\u{a0}']);
+    if word.len() == rest.len() {
+        return false;
+    }
+    let from = end + (rest.len() - word.len());
+    let len: usize = word
+        .chars()
+        .take_while(|&c| is_letter(c))
+        .map(char::len_utf8)
+        .sum();
+    matches!(
+        &word[..len],
+        "street" | "road" | "avenue" | "lane" | "boulevard" | "rd" | "ave" | "blvd"
+    ) && ctx
+        .original_slice(from, from + len)
+        .starts_with(char::is_uppercase)
+}
+
+/// Whether a "day + month name" match is the name of a street: a day and a month with nothing
+/// before the day in the phrase (a date's preposition — "plac od 1 maja zamknięty" — makes it a
+/// date) and no year after the month.
+fn names_a_street(m: &Caps<'_>, ctx: &Ctx<'_>) -> bool {
+    if has(m, 3) || m.get(1).is_none_or(|day| day.start() != start(m)) {
+        return false;
+    }
+    after_street_word(ctx, start(m)) || before_street_word(ctx, end(m))
+}
+
+/// The word right after `pos` on its line of the folded text ("" when none follows the blanks
+/// there).
+fn word_after(text: &str, pos: usize) -> &str {
+    let word = text[pos..].trim_start_matches([' ', '\t', '\u{a0}']);
+    let len: usize = word
+        .chars()
+        .take_while(|&c| is_letter(c))
+        .map(char::len_utf8)
+        .sum();
+    &word[..len]
+}
+
+/// "koniec roku szkolnego", "do końca roku podatkowego", "koniec tygodnia roboczego": the period
+/// is another one than the calendar's — a school, a tax or a working one —, so it does not end on
+/// the day the phrase would give. ("Kalendarzowego" and any other word leave it a date.)
+fn other_period_follows(ctx: &Ctx<'_>, end: usize) -> bool {
+    matches!(
+        word_after(ctx.text(), end),
+        "szkolnego"
+            | "akademickiego"
+            | "podatkowego"
+            | "obrotowego"
+            | "budzetowego"
+            | "rozliczeniowego"
+            | "sprawozdawczego"
+            | "finansowego"
+            | "fiskalnego"
+            | "liturgicznego"
+            | "roboczego"
+    )
+}
+
+/// "wersja 2.11", "rozdział 3.10", "chapter 3.10", "Kapitel 3.10", "pkt. 3.10": the number of a
+/// version, a chapter or a point right after its word, not a day and a month.
+fn after_numbering_word(ctx: &Ctx<'_>, start: usize) -> bool {
+    matches!(
+        word_before_dotted(ctx.text(), start).0,
+        "wersja"
+            | "wersji"
+            | "wersje"
+            | "version"
+            | "ver"
+            | "v"
+            | "rozdzial"
+            | "rozdzialu"
+            | "rozdziale"
+            | "rozdz"
+            | "chapter"
+            | "kapitel"
+            | "punkt"
+            | "punktu"
+            | "punkcie"
+            | "pkt"
+            | "sekcja"
+            | "sekcji"
+            | "sekcje"
+            | "section"
+            | "abschnitt"
+    )
+}
+
+/// Whether a "day.month" match numbers a version, a chapter or a point: the two numbers alone
+/// (a date's preposition — "wersję do 15.11" — or a year makes it a date) after such a word.
+fn numbers_a_thing(m: &Caps<'_>, ctx: &Ctx<'_>) -> bool {
+    !has(m, 4)
+        && m.get(1).is_some_and(|day| day.start() == start(m))
+        && after_numbering_word(ctx, start(m))
+}
+
 // =============================================================================================
 // Token builders (group numbers refer to the matchers' patterns)
 // =============================================================================================
@@ -1000,14 +1160,16 @@ fn build_weekday(m: &Caps<'_>, ctx: &Ctx<'_>) -> Option<TokenValue> {
         .get(&cap_key(m, 2))
         .unwrap_or(WeekdayMode::Next);
     let weak = word.abbr && !has(m, 1) && !has(m, 2);
-    Some(date_token(
+    let mut token = date_token(
         weekday_date(word.day, mode, ctx),
         if weak {
             Weakness::Alone
         } else {
             Weakness::None
         },
-    ))
+    );
+    token.abbr = word.abbr;
+    Some(token)
 }
 
 fn build_period_start_in(m: &Caps<'_>, ctx: &Ctx<'_>) -> Option<TokenValue> {
@@ -1030,6 +1192,9 @@ fn german_next(word: &str) -> bool {
 }
 
 fn build_period_end(m: &Caps<'_>, ctx: &Ctx<'_>) -> Option<TokenValue> {
+    if other_period_follows(ctx, end(m)) {
+        return None;
+    }
     let which = cap(m, 1);
     let next = matches!(which, "przyszlego" | "nastepnego" | "next") || german_next(which);
     Some(date_token(
@@ -1096,7 +1261,7 @@ fn build_iso_date(m: &Caps<'_>, _: &Ctx<'_>) -> Option<TokenValue> {
 }
 
 fn build_day_month_numeric(m: &Caps<'_>, ctx: &Ctx<'_>) -> Option<TokenValue> {
-    if !numeric_date_ok(m, ctx) {
+    if !numeric_date_ok(m, ctx) || numbers_a_thing(m, ctx) {
         return None;
     }
     let (a, b) = (cap(m, 1), cap(m, 3));
@@ -1134,10 +1299,13 @@ fn build_dash_date(m: &Caps<'_>, ctx: &Ctx<'_>) -> Option<TokenValue> {
 
 fn build_day_month_name(m: &Caps<'_>, ctx: &Ctx<'_>) -> Option<TokenValue> {
     let word = lookup_month(cap(m, 2), crate::vocabulary::ALL_LANGS)?;
-    if month_word_collides(m, ctx) {
+    if month_word_collides(m, ctx) || names_a_street(m, ctx) {
         return None;
     }
-    day_month_token(m, 3, i64::from(word.month), int(cap(m, 1)), ctx)
+    let mut token = day_month_token(m, 3, i64::from(word.month), int(cap(m, 1)), ctx)?;
+    // (With a year the pattern has taken the dot already: "15 paź. 2026".)
+    token.abbr = word.abbr && !has(m, 3);
+    Some(token)
 }
 
 fn build_month_day(m: &Caps<'_>, ctx: &Ctx<'_>) -> Option<TokenValue> {
@@ -1151,7 +1319,7 @@ fn build_ordinal_day(m: &Caps<'_>, ctx: &Ctx<'_>) -> Option<TokenValue> {
     optional_date_token(next_month_day(day, ctx), Weakness::Ordinal)
 }
 
-fn build_at_hour(m: &Caps<'_>, _: &Ctx<'_>) -> Option<TokenValue> {
+fn build_at_hour(m: &Caps<'_>, ctx: &Ctx<'_>) -> Option<TokenValue> {
     // "9h30": minutes after the "h" (never together with "9:30h15").
     let suffix = cap(m, 6);
     let h_minutes = if suffix.len() == 3 && suffix.starts_with('h') {
@@ -1167,11 +1335,12 @@ fn build_at_hour(m: &Caps<'_>, _: &Ctx<'_>) -> Option<TokenValue> {
         if has(m, 4) { cap(m, 4) } else { h_minutes },
         cap(m, 5),
     )?;
+    // "podwyżka o 24.00 zł": an amount, as it was before 24:00 was read as midnight.
+    if spec.midnight && followed_by_quantity(ctx, end(m)) {
+        return None;
+    }
     let bare = !has(m, 2) && !has(m, 4) && !has(m, 5) && !has(m, 6);
-    Some(time_token(
-        spec,
-        if bare { Weakness::Hour } else { Weakness::None },
-    ))
+    Some(time_token(spec, hour_weakness(bare, &spec)))
 }
 
 fn build_hour_daypart(m: &Caps<'_>, _: &Ctx<'_>) -> Option<TokenValue> {
@@ -1181,7 +1350,10 @@ fn build_hour_daypart(m: &Caps<'_>, _: &Ctx<'_>) -> Option<TokenValue> {
     }
     let mut spec = time_spec(cap(m, 2), cap(m, 4), "")?;
     let part = dayparts().get(&cap_key(m, 5))?.spec.daypart?;
-    if matches!(part, Daypart::Morning | Daypart::Forenoon) && spec.hour.unwrap_or(0) > 12 {
+    // "13 rano" and "24 rano" are no times.
+    if matches!(part, Daypart::Morning | Daypart::Forenoon)
+        && (spec.midnight || spec.hour.unwrap_or(0) > 12)
+    {
         return None;
     }
     spec.daypart = Some(part);
@@ -1207,10 +1379,7 @@ fn build_daypart(m: &Caps<'_>, ctx: &Ctx<'_>) -> Option<TokenValue> {
 fn build_german_hour(m: &Caps<'_>, _: &Ctx<'_>) -> Option<TokenValue> {
     let spec = time_spec(cap(m, 2), cap(m, 3), "")?;
     let bare = !has(m, 3) && !has(m, 4);
-    Some(time_token(
-        spec,
-        if bare { Weakness::Hour } else { Weakness::None },
-    ))
+    Some(time_token(spec, hour_weakness(bare, &spec)))
 }
 
 /// German "halb 8" = 7:30 ("um halb 8"): 1 = the preposition, 2 = hour.

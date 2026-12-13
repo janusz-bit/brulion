@@ -408,9 +408,22 @@
    9. Logseq-Style Right-Sidebar Stacked Pages (Inspector)
    ========================================================================== */
 
+/* Six tabs do not fit one row of the 300-px panel in any of the three languages: two even rows
+   of three, as the phone's drawer draws them, instead of five and an orphan under them. */
 .shell-inspector__tabs.b-segmented {
-  flex-wrap: wrap;
-  row-gap: 2px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.shell-inspector__tabs .b-segmented__item {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.shell-inspector__tabs .b-segmented__item > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .inspector-stack {

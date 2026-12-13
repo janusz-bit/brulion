@@ -36,8 +36,16 @@ cache (docs/ARCHITECTURE.md); `tst_markdown_model`'s golden digest fails until y
   macOS) they are one file, and links do not tell them apart. Brulion never creates such a twin:
   a new page with that name opens the existing one, a rename to it is refused, an imported page
   gets ` 2`, and new files go into the folder as it is spelled.
+* **Length**: a page or folder Brulion names (a new page, a rename, a new folder) gets at most
+  180 characters and 200 bytes of UTF-8 — a longer title is cut at a whole character: file
+  systems take 255 bytes a name, and the rest is room for `.md`, the ` 2` of a taken name and a
+  sync conflict's marker (180 Polish or Cyrillic letters would be 360 bytes, CJK ones 540).
 * **Folders** are created with their names sanitised like page titles (`a:b?` → `a b`, per
-  segment) and as the vault spells existing ones (`projekty/Nowy` goes into `Projekty/`); a name
+  segment) and as the vault spells existing ones (`projekty/Nowy` goes into `Projekty/`) —
+  "New folder", and a folder typed where something is moved or created (brulion-cli's
+  `page move`, `folder move`, `--folder`; `brulion://new?folder=`); a folder that is there is
+  used as it is named, and one a setting names (`newPagesFolder` …) is made as the setting spells
+  it; a name
   the vault would hide — a leading `.` or one of the ignored folders below (`logseq`,
   `node_modules`, …), also once sanitised (`logseq?`) — is refused ("A folder named “…” would be
   hidden"). Nothing is ever moved into an ignored folder.
@@ -55,7 +63,9 @@ cache (docs/ARCHITECTURE.md); `tst_markdown_model`'s golden digest fails until y
 * Device-local state (sync bookkeeping, merge bases, history snapshots, caches) is **never**
   stored inside the vault — it lives in the app data directory on the device (`QStandardPaths::AppDataLocation`). This keeps Syncthing /
   Nextcloud from syncing machine-specific data.
-* Ignored when indexing: `.brulion/`, `.trash/`, `.git/`, `.obsidian/`, `logseq/`,
+* Ignored when indexing: `.brulion/`, `.brulion-backups/` (the app's own backup archives: no
+  files of the notebook, so a backup never holds the backups before it and they are neither
+  listed as attachments nor synced), `.trash/`, `.git/`, `.obsidian/`, `logseq/`,
   `.stfolder`, `.stversions/`, `node_modules/`, temp files (`~syncthing~*.tmp`,
   `.syncthing.*.tmp`, `.~lock.*#`, `*.part`). Syncthing conflict copies
   (`Name.sync-conflict-20261014-101010-ABCDEF.md`) are **not** indexed as pages but are
@@ -272,7 +282,11 @@ naming the same file; only its target changes (`|alias`, `#Heading`, `#^id`, `!`
   rename and move dialogs.
 Links that were unresolved stay so. Each rewritten note is written once (one history step).
 Attachments inside a moved folder are covered too (`![[Projekty/plan.png]]`,
-`![](Projekty/plan.png)`).
+`![](Projekty/plan.png)`). A note that is not UTF-8 (a file an old editor saved as windows-1250, a
+broken byte) is never rewritten — its text is read with U+FFFD for every byte of a broken
+character, and writing that back would lose them: the move happens, every other note follows, and
+that note keeps every byte, links as written (`Relocation::not_utf8`; the previews do not count
+it).
 
 **Pictures:** an attachment whose extension is `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`,
 `.bmp`, `.avif` or `.ico` (any case; `paths::pictureExtensions()`, the one list the editor, the
@@ -1237,7 +1251,9 @@ Logseq planning lines inside the block are understood too:
 
 **Completing a recurring task** inserts the next occurrence as a new task line directly
 above the completed one (dates shifted by the rule), exactly like Obsidian Tasks, and the
-completed line gets `✅ <today>`.
+completed line gets `✅ <today>`. The new line is a task of its own: `➕` is today, and the
+completed one's `✅` / `❌`, block id and `🆔` are not copied — the id stays with the completed
+task, so what waited for it (`⛔`, "Dependencies" below) is released.
 
 ### Ignoring a page's tasks
 
@@ -1652,7 +1668,18 @@ token menu.
 The date picker / slash commands accept Polish and English phrases and insert canonical
 tokens: `dziś`, `jutro`, `pojutrze`, `w piątek`, `w przyszły poniedziałek`, `za 2 dni`,
 `za 3 godziny`, `za tydzień`, `15 października`, `15.10`, `15.10.2026 18:30`, `o 9`,
-`jutro o 7:30`, `today`, `tomorrow`, `next friday`, `in 2 hours`, `Oct 15 6pm`. With the
+`jutro o 7:30`, `today`, `tomorrow`, `next friday`, `in 2 hours`, `Oct 15 6pm`. `24:00`
+(`jutro o 24:00`, `24 Uhr`) is the midnight that ends the day, as `o północy` is. An abbreviated
+weekday or month may carry its dot — `w pon. o 9`, `15 paź. o 10`, `Fri. at 5pm`, `am Do. um 9` —:
+the dot is part of the phrase, so the time after it still belongs to that day. A day and a
+month in a street's name are no date: `ul. 3 Maja 12`, `na placu 1 Maja`, `rondo 11 Listopada`
+(right after a word for a street or a square; `al.`, `pl.` and `os.` with their dot), German
+`Straße des 17. Juni`, English `12 May Street` (the street's word capitalised) — with a date's
+preposition or a year it is a date again (`plac od 1 maja zamknięty`). Likewise `koniec roku
+szkolnego` (a school, academic, tax, financial or working period: not the calendar's) and the
+number of a version, a chapter or a point right after its word (`wersji 2.11`, `rozdział 3.10`,
+`chapter 3.10`, `Kapitel 3.10`, `pkt. 3.10`) are no dates; `wersję do 15.11` and
+`wersja 15.10.2026` are. With the
 German UI German and English ones (not Polish: German's "Do", "am", "um" would collide with
 Polish "do 18" and English "6 am"): `heute`, `morgen`, `übermorgen`, `am Freitag`,
 `nächsten Montag` (next week's, as "next Monday"), `kommenden Freitag`, `letzten Dienstag`,
@@ -1723,6 +1750,11 @@ sum                   → 139
   `5 km` again): plain numbers up to 10 significant digits; **quantities with a unit at most
   2 decimals** (`3,11 mi`, `3,33 h`; magnitudes below 1 keep two significant digits:
   `0,0042 km`); money exactly 2 decimals when not whole (`12,50 zł`, `17 zł`).
+* Halves: `round(x[, n])` and the cents of money round half away from zero on the number's
+  decimal digits (its 15 significant ones), not on the binary value behind them — so
+  `20,70 zł * 5%` (1,035 zł) shows `1,04 zł`, `-1,035 zł` shows `-1,04 zł`, and
+  `round(0,75 * 0,3; 2)` is `0,23` as the `0,225` shown rounds. A quantity with a unit is still
+  cut on its binary value (`2,005 kg` shows `2 kg`); `round(…; 2)` rounds it as written.
 
 ### Inline calculations
 Inline code starting with `=`: `` `= cena * 2` `` renders as the result — in any block text,

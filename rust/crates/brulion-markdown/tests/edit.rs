@@ -261,6 +261,66 @@ fn next_occurrence_above() {
     );
 }
 
+/// The next occurrence is another task: it does not take the completed one's 🆔 (two open tasks
+/// with one id would keep everything that waits for it blocked for ever) — as Obsidian Tasks. Its
+/// own ⛔ stays.
+#[test]
+fn next_occurrence_has_no_task_id() {
+    assert_eq!(
+        status(
+            "- [ ] Podlać kwiaty 🆔 kwiaty ⛔ nawoz ⏫ 🔁 every week 📅 2026-10-14",
+            0,
+            TaskStatus::Done
+        ),
+        "- [ ] Podlać kwiaty ⛔ nawoz ⏫ 🔁 every week 📅 2026-10-21\n- [x] Podlać kwiaty 🆔 kwiaty ⛔ nawoz ⏫ 🔁 every week 📅 2026-10-14 ✅ 2026-10-14"
+    );
+    // Right after the checkbox or a Logseq keyword, right after the rule, written twice.
+    let rows: &[(&str, &str)] = &[
+        (
+            "- [ ] 🆔 abc Zażółć gęślą jaźń 🔁 every day ⏰ 2026-10-14 08:00\n",
+            "- [ ] Zażółć gęślą jaźń 🔁 every day ⏰ 2026-10-15 08:00\n- [x] 🆔 abc Zażółć gęślą jaźń 🔁 every day ⏰ 2026-10-14 08:00 ✅ 2026-10-14\n",
+        ),
+        (
+            "- TODO 🆔 abc Zażółć gęślą jaźń 🔁 co tydzień 📅 2026-10-14 ^blk\n",
+            "- TODO Zażółć gęślą jaźń 🔁 every week 📅 2026-10-21\n- DONE 🆔 abc Zażółć gęślą jaźń 🔁 every week 📅 2026-10-14 ✅ 2026-10-14 ^blk\n",
+        ),
+        (
+            "- [ ] Leki 🔁 co tydzień 🆔 leki 📅 2026-10-14",
+            "- [ ] Leki 🔁 every week 📅 2026-10-21\n- [x] Leki 🔁 every week 🆔 leki 📅 2026-10-14 ✅ 2026-10-14",
+        ),
+        (
+            "- [ ] Dwa 🆔 a 🆔 b 🔁 every day 📅 2026-10-14\n",
+            "- [ ] Dwa 🔁 every day 📅 2026-10-15\n- [x] Dwa 🆔 a 🆔 b 🔁 every day 📅 2026-10-14 ✅ 2026-10-14\n",
+        ),
+    ];
+    for (src, expected) in rows {
+        assert_eq!(status(src, 0, TaskStatus::Done), *expected, "{src}");
+    }
+    // In a quote with CRLF, the id last: what waited for the task waits for a done one now.
+    let done = status(
+        "> - [ ] Leki 🔁 every day 📅 2026-10-14 🆔 leki-1\r\n> - [ ] Popić ⛔ leki-1\r\n",
+        0,
+        TaskStatus::Done,
+    );
+    assert_eq!(
+        done,
+        "> - [ ] Leki 🔁 every day 📅 2026-10-15\r\n> - [x] Leki 🔁 every day 📅 2026-10-14 🆔 leki-1 ✅ 2026-10-14\r\n> - [ ] Popić ⛔ leki-1\r\n"
+    );
+    let tasks: Vec<(TaskStatus, String)> = parse(&done)
+        .tasks
+        .iter()
+        .map(|t| (t.status, t.id.clone()))
+        .collect();
+    assert_eq!(
+        tasks,
+        [
+            (TaskStatus::Todo, String::new()),
+            (TaskStatus::Done, "leki-1".to_owned()),
+            (TaskStatus::Todo, String::new()),
+        ]
+    );
+}
+
 #[test]
 fn when_done_from_today() {
     assert_eq!(

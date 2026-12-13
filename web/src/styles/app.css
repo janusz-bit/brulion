@@ -62,6 +62,33 @@ select {
   color: inherit;
 }
 
+/* A drop-down list looks the same on every platform: the toolkit's own arrow goes (WebKitGTK
+   draws a black triangle in a raised frame, Chromium a thin chevron) and a small caret in ink
+   muted stands in its place, with room kept for it. Each list keeps its class's size, fill and
+   frame. `!important`: the classes set `background` and `padding` as shorthands, which would
+   take the caret and its room away again. */
+select:not([multiple]) {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--brulion-fg-muted) 50%),
+    linear-gradient(135deg, var(--brulion-fg-muted) 50%, transparent 50%) !important;
+  background-repeat: no-repeat !important;
+  background-size:
+    5px 5px,
+    5px 5px !important;
+  background-position:
+    right 12px top 50%,
+    right 7px top 50% !important;
+  padding-right: 24px !important;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+select:not([multiple]):disabled {
+  cursor: not-allowed;
+}
+
 input,
 textarea,
 [contenteditable='true'] {
@@ -620,16 +647,22 @@ input[type='radio'] {
   font-size: var(--brulion-text-body);
 }
 
-.b-toast--success {
-  border-left: 3px solid var(--brulion-success);
+/* A toast's tone is its leading mark (ToastStack): green done, amber heed, crimson failed. */
+.b-toast__mark {
+  flex-shrink: 0;
+  margin-left: -4px;
 }
 
-.b-toast--warning {
-  border-left: 3px solid var(--brulion-reminder);
+.b-toast--success .b-toast__mark {
+  color: var(--brulion-success);
 }
 
-.b-toast--danger {
-  border-left: 3px solid var(--brulion-danger);
+.b-toast--warning .b-toast__mark {
+  color: var(--brulion-reminder);
+}
+
+.b-toast--danger .b-toast__mark {
+  color: var(--brulion-danger-text);
 }
 
 /* --- Desktop / Tablet / Phone AppShell ------------------------------------------------------- */
@@ -1456,6 +1489,26 @@ input[type='radio'] {
 
 .inspector-link-card:hover {
   background: var(--brulion-bg-elevated2);
+}
+
+/* "+N more" under a list of the Day tab: a quiet row that opens the Tasks view. */
+.inspector-more-btn {
+  align-self: flex-start;
+  padding: 2px 8px;
+  border-radius: var(--brulion-radius-sm);
+  font-size: var(--brulion-text-label);
+  font-weight: 500;
+  color: var(--brulion-fg-muted);
+}
+
+.inspector-more-btn:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.inspector-more-btn:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: 1px;
 }
 
 /* Status Bar (Layer 0, 26px) */
@@ -2404,6 +2457,12 @@ input[type='radio'] {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+}
+
+/* A row's chips are one size: a tag is a button, and a button's chip took the row's 14 px. */
+.task-row__chips .b-chip {
+  font-size: var(--brulion-text-label);
+  font-weight: 500;
 }
 
 /* Calendar */
@@ -5867,6 +5926,14 @@ input[type='checkbox'].b-switch:focus-visible {
   margin-bottom: var(--brulion-space-5);
 }
 
+/* The kinds' chips of a filter strip stand apart, and go on to a next line on a narrow view. */
+.filter-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
 .attachments-search-wrap {
   position: relative;
   width: 100%;
@@ -6621,8 +6688,17 @@ input[type='checkbox'].b-switch:focus-visible {
 
 .reading-task {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: var(--brulion-space-2);
+}
+
+/* A task's chips follow its text and go on to a next line as a whole (docs/REDESIGN.md "Tasks"). */
+.reading-task__chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 
 .reading-task__icon {
@@ -10493,6 +10569,11 @@ input[type='checkbox'].b-switch:focus-visible {
   margin-top: 4px;
 }
 
+.search-semantic-strip__empty {
+  font-size: var(--brulion-text-margin);
+  color: var(--brulion-fg-muted);
+}
+
 .search-semantic-status-note {
   margin: 0 0 var(--brulion-space-3);
   padding: var(--brulion-space-2) var(--brulion-space-3);
@@ -11349,11 +11430,60 @@ input[type='checkbox'].b-switch:focus-visible {
   color: var(--brulion-fg-muted);
 }
 
+.task-token {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin: 0 2px;
+  padding: 0 6px 0 5px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-chip-neutral-bg);
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-ui);
+  font-size: 0.82em;
+  font-weight: 500;
+  line-height: 1.5;
+  vertical-align: baseline;
+  white-space: nowrap;
+}
+
+.task-token--mark {
+  padding: 0 3px;
+}
+
+.task-token[data-token='⏰'],
+.task-token[data-token='⏰!'] {
+  background: var(--brulion-chip-reminder-bg);
+  color: var(--brulion-chip-reminder-fg);
+}
+
 .search-discovery-row__main {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+
+/* A title that wraps does not squeeze its icon. */
+.search-discovery-row__main > svg {
+  flex-shrink: 0;
+}
+
+.search-discovery-row__main > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+/* A long tag stays inside the view: it is cut at its end, whole in its tooltip. */
+.search-discovery-tags > * {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.search-discovery-tags .b-chip > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .search-discovery-tags {

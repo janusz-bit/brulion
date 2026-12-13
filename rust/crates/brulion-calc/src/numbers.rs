@@ -8,6 +8,7 @@
 use brulion_dates::decimal_comma;
 
 use crate::CalcLocale;
+use crate::evaluator::round_decimal;
 use crate::util::to_nfc;
 use crate::util::utf16_len;
 
@@ -162,12 +163,6 @@ fn is_zero_text(plain: &str) -> bool {
     plain.bytes().all(|b| matches!(b, b'0' | b'.' | b'-'))
 }
 
-/// JavaScript's Math.round: halves round towards +infinity.
-pub(crate) fn round_half_up(x: f64) -> f64 {
-    let f = x.floor();
-    if x - f >= 0.5 { f + 1.0 } else { f }
-}
-
 /// A number for display: up to 10 significant digits (integers below 1e15 never rounded), trailing
 /// zeros trimmed, "-0" shown as "0", NaN as "NaN", infinities as "∞"/"-∞". Magnitudes ≥ 1e15 or
 /// < 1e-6 use exponent notation ("1,5e21", "1e-7").
@@ -245,14 +240,16 @@ pub fn format_fixed(
 }
 
 /// An amount of money: rounded to cents, integers without decimals, otherwise exactly two ("17
-/// zł", "12,50 zł", "$17", "-$5.50", "1,234.50 €").
+/// zł", "12,50 zł", "$17", "-$5.50", "1,234.50 €"). Half a cent rounds away from zero on the
+/// amount's decimal digits, as round() rounds: 20,70 zł · 5 % is 1,035 zł and shows as "1,04 zł"
+/// although the double is a hair below it.
 pub fn format_money(
     value: f64,
     currency: &Currency,
     locale: CalcLocale,
     options: NumberFormatOptions,
 ) -> String {
-    let rounded = round_half_up(value * 100.0) / 100.0;
+    let rounded = round_decimal(value, 2);
     let body = if rounded == rounded.trunc() {
         format_number(rounded, locale, options)
     } else {

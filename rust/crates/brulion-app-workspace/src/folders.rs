@@ -8,8 +8,8 @@ use brulion_index::relocate::RelocationPlanner;
 use brulion_markdown::Value;
 use brulion_notebook::pages::{
     PathProblem, PathProblemKind, RelocationImpact, add_relocation_plan, create_folder,
-    folder_info, folder_paths, hidden_typed_segment, planned_folder, relocate, relocation_checks,
-    relocation_impact, renamed_path,
+    folder_info, folder_paths, hidden_typed_segment, leave_notes_not_utf8, planned_folder,
+    relocate, relocation_checks, relocation_impact, renamed_path,
 };
 use brulion_text::compare_names;
 use brulion_tr::tr;
@@ -467,6 +467,10 @@ impl Workspace {
         }
         let plan = pending.planner.as_ref().unwrap().plan();
         add_relocation_plan(&mut pending.impact, &plan);
+        // As `relocation_impact`: notes that are not UTF-8 are never rewritten, so not counted.
+        if let Some(vault) = self.vault.as_mut() {
+            leave_notes_not_utf8(vault, &mut pending.impact, &plan);
+        }
         let map = self.impact_map(&pending.impact);
         self.store_impact(&pending.from, &pending.to, &map);
         self.emit(WorkspaceEvent::StopImpactTimer);

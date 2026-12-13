@@ -9,13 +9,13 @@ use brulion_calc::{
 };
 use brulion_dates::{clock_time, format_human, iso_date, parse_natural_date, strip_natural_date};
 use brulion_notebook::{
-    ResolvedStatus, WriteOptions, block_links, content_hash, dialect_config, format_ref,
-    looks_like_item_ref, page_link_target_in, resolve,
+    ResolvedStatus, WriteOptions, block_links, content_hash, decode_text, dialect_config,
+    format_ref, looks_like_item_ref, page_link_target_in, resolve,
 };
 use brulion_qtjson::{Object, Value};
 use brulion_text_offsets::utf16_offset;
 use brulion_tr::tr;
-use brulion_vault::History;
+use brulion_vault::{ChangeSource, History};
 use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
@@ -23,8 +23,10 @@ use jiff::tz::TimeZone;
 use crate::commands::common::{int, parts};
 use crate::context::Call;
 use crate::notes::trimmed;
+use crate::output::unified_diff;
 use crate::types::{
-    CommandResult, EXIT_CONFLICT, EXIT_NOT_FOUND, EXIT_PARSE, EXIT_UNAVAILABLE, EXIT_USAGE,
+    CommandResult, EXIT_CONFLICT, EXIT_INTERNAL, EXIT_NOT_FOUND, EXIT_PARSE, EXIT_UNAVAILABLE,
+    EXIT_USAGE,
 };
 
 fn calc_line_json(r: &CalcLineResult, line_offset: i64) -> Value {
@@ -187,6 +189,41 @@ fn inline_calculations(line: &str) -> Vec<&str> {
     found
 }
 
+/// The code fence a line opens — its character and length — read as brulion-calc reads a page's
+/// fences (`find_calc_blocks`): after indentation and an optional list marker, three or more
+/// backticks or tildes; a backtick fence's info string has no backtick (docs/SYNTAX.md §4).
+fn fence_open(line: &str) -> Option<(char, usize)> {
+    let mut text = line.trim_start();
+    let bytes = text.as_bytes();
+    let marker = match bytes.first() {
+        Some(b'-' | b'*' | b'+') => 1,
+        _ => {
+            let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
+            let ends = bytes.get(digits).is_some_and(|&b| b == b'.' || b == b')');
+            if (1..=1000).contains(&digits) && ends {
+                digits + 1
+            } else {
+                0
+            }
+        }
+    };
+    if marker > 0 && text[marker..].starts_with(char::is_whitespace) {
+        text = text[marker..].trim_start();
+    }
+    let fence = text.chars().next().filter(|&c| c == '`' || c == '~')?;
+    let length = text.chars().take_while(|&c| c == fence).count();
+    if length < 3 || (fence == '`' && text[length..].contains('`')) {
+        return None;
+    }
+    Some((fence, length))
+}
+
+/// `line` closes the fence: only its character, at least as many.
+fn fence_close(line: &str, (fence, length): (char, usize)) -> bool {
+    let text = line.trim();
+    text.len() >= length && text.chars().all(|c| c == fence)
+}
+
 /// `calc page <ref>`: the results of a page's calc blocks and inline `= …` calculations.
 pub fn calc_page(call: &mut Call<'_>) -> CommandResult {
     let raw = call.str("ref");
@@ -212,10 +249,22 @@ pub fn calc_page(call: &mut Call<'_>) -> CommandResult {
         o.insert("lines", lines);
         blocks.push(Value::Object(o));
     }
-    // Inline calculations: `= expression` code spans.
+    // Inline calculations: `= expression` code spans. One inside fenced code is code, as the app
+    // shows it, not a calculation of the page.
     let mut inlines: Vec<Value> = Vec::new();
     let unified = content.replace("\r\n", "\n");
+    let mut fence: Option<(char, usize)> = None;
     for (i, line) in unified.split('\n').enumerate() {
+        if let Some(open) = fence {
+            if fence_close(line, open) {
+                fence = None;
+            }
+            continue;
+        }
+        fence = fence_open(line);
+        if fence.is_some() {
+            continue;
+        }
         for expression in inline_calculations(line) {
             let r = evaluate_inline(expression, &page_scope(&content, Some(i), locale), locale);
             let mut o = Object::new();
@@ -447,7 +496,7 @@ pub fn history_restore(call: &mut Call<'_>) -> CommandResult {
         return call.failed();
     };
     let id = trimmed(&call.str("id")).to_owned();
-    let Some(text) = h.read(&id) else {
+    let Some(bytes) = h.read_bytes(&id) else {
         return version_not_found(call, &id);
     };
     // The version must belong to the page (ids are unique, so this is cheap to check).
@@ -464,6 +513,17 @@ pub fn history_restore(call: &mut Call<'_>) -> CommandResult {
             Object::new(),
         );
     }
+    // A version that is not UTF-8 comes back byte for byte: its decoded text has a U+FFFD for
+    // every byte of a broken character, and the edit below would write those. So does any version
+    // over a page that is not UTF-8 now, which an edit of its text refuses to touch.
+    let page_is_utf8 = match call.nb() {
+        Some(nb) => nb.read(&target).valid_utf8,
+        None => return call.failed(),
+    };
+    if std::str::from_utf8(&bytes).is_err() || !page_is_utf8 {
+        return restore_bytes(call, &target, &id, &bytes);
+    }
+    let text = h.read(&id).unwrap_or_default();
     let options = WriteOptions {
         may_create: true, // a deleted page comes back
         ..WriteOptions::default()
@@ -476,6 +536,73 @@ pub fn history_restore(call: &mut Call<'_>) -> CommandResult {
     };
     let mut o = call.write_json(&written);
     o.insert("restored", id.as_str());
+    call.ok(o, "")
+}
+
+/// `history restore` of a version as the bytes it recorded (see there): written through the
+/// vault, which keeps the content it replaces as a version first. The result is the one of an
+/// edit (`Call::write_json`); its diff shows the texts as they are read.
+fn restore_bytes(call: &mut Call<'_>, target: &str, id: &str, bytes: &[u8]) -> CommandResult {
+    if !call.lock() {
+        return call.failed();
+    }
+    let dry = call.dry_run();
+    let with_diff = call.ctx.globals.diff;
+    let Some(nb) = call.nb() else {
+        return call.failed();
+    };
+    let before = nb.read(target);
+    let same = before.exists && before.bytes.as_slice() == bytes;
+    let write = !dry && !same;
+    let mut error = String::new();
+    if write {
+        if nb.vault().write_binary(target, bytes, ChangeSource::User) {
+            nb.sync();
+        } else {
+            error = nb.vault().error_string().to_owned();
+        }
+    }
+    if !error.is_empty() {
+        let mut details = Object::new();
+        details.insert("path", target);
+        return call.fail(
+            EXIT_INTERNAL,
+            "io_error",
+            &tr!("brulion::cli", "Could not write %1: %2", target, error),
+            details,
+        );
+    }
+    let hash_after = if same {
+        before.hash.clone()
+    } else if dry {
+        String::new()
+    } else {
+        content_hash(bytes)
+    };
+    let mut o = Object::new();
+    o.insert("path", target);
+    o.insert("changed", write);
+    o.insert("created", !before.exists);
+    o.insert("hashBefore", before.hash.as_str());
+    o.insert("hashAfter", hash_after);
+    if dry && !same {
+        o.insert("dryRun", true);
+    }
+    if !same && (dry || with_diff) {
+        let after = decode_text(bytes);
+        o.insert("diff", unified_diff(&before.text, &after, target, ""));
+    }
+    o.insert("restored", id);
+    if !same {
+        call.warn(
+            "invalid_utf8",
+            &tr!(
+                "brulion::cli",
+                "Not valid UTF-8: the bytes of the version are restored as they were recorded"
+            ),
+            Object::new(),
+        );
+    }
     call.ok(o, "")
 }
 
@@ -500,6 +627,26 @@ mod tests {
         for (line, want) in rows {
             assert_eq!(inline_calculations(line), want, "{line:?}");
         }
+    }
+
+    #[test]
+    fn fences_open_and_close() {
+        assert_eq!(fence_open("```calc"), Some(('`', 3)));
+        assert_eq!(fence_open("  - ~~~~python"), Some(('~', 4)));
+        assert_eq!(fence_open("\t12. ```"), Some(('`', 3)));
+        assert_eq!(fence_open("~~~ zażółć `kod`"), Some(('~', 3)));
+        assert_eq!(fence_open("``kod``"), None);
+        assert_eq!(fence_open("```a`b"), None);
+        assert_eq!(fence_open("zażółć ```"), None);
+        assert_eq!(fence_open("-```"), None);
+        assert_eq!(fence_open(""), None);
+        assert!(fence_close("  ```` ", ('`', 3)));
+        assert!(fence_close("~~~", ('~', 3)));
+        assert!(!fence_close("``", ('`', 3)));
+        assert!(!fence_close("```", ('`', 4)));
+        assert!(!fence_close("~~~", ('`', 3)));
+        assert!(!fence_close("``` x", ('`', 3)));
+        assert!(!fence_close("", ('`', 3)));
     }
 
     #[test]

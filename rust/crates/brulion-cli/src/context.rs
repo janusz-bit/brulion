@@ -898,7 +898,11 @@ impl Context {
         }
         let bytes = (self.stdin_source)();
         let mut text = from_utf8(&bytes);
-        self.stdin_invalid_utf8 = text.as_bytes() != bytes.as_slice();
+        // `from_utf8` drops a leading byte order mark: that is no invalid text.
+        let body = bytes
+            .strip_prefix(b"\xef\xbb\xbf")
+            .unwrap_or(bytes.as_slice());
+        self.stdin_invalid_utf8 = text.as_bytes() != body;
         if let Some(rest) = text.strip_prefix('\u{feff}') {
             text = rest.to_owned();
         }
@@ -1351,6 +1355,14 @@ mod tests {
         let mut ctx = Context::new().with_environment(no_env());
         ctx.set_stdin("żółw");
         assert_eq!(ctx.read_stdin(), "żółw");
+        assert!(!ctx.stdin_invalid_utf8);
+        // A byte order mark alone is no invalid text (PowerShell and Notepad write one).
+        let mut ctx = Context::new()
+            .with_environment(no_env())
+            .with_stdin_source(Box::new(|| {
+                b"\xEF\xBB\xBFza\xC5\xBC\xC3\xB3\xC5\x82\xC4\x87\n".to_vec()
+            }));
+        assert_eq!(ctx.read_stdin(), "zażółć\n");
         assert!(!ctx.stdin_invalid_utf8);
     }
 

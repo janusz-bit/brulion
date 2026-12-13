@@ -294,6 +294,110 @@ fn recurring_in_callout() {
     assert!(note.reminders[1].recurrence.is_empty());
 }
 
+/// A recurring reminder of a paragraph, a heading or a task in a callout has no list item to hang
+/// a child bullet on: the one-off bullet written after the block repeats the reminder's text, so
+/// its notification is titled as the snoozed one is — not with the page's title.
+#[test]
+fn recurring_outside_a_list_keeps_its_text() {
+    // (name, content, line, snoozed, the notification's title)
+    let rows: &[(&str, &str, usize, &str, &str)] = &[
+        (
+            "paragraph",
+            "Wynieść śmieci 🔁 every week ⏰ 2026-10-15 19:00\n\nInny akapit\n",
+            0,
+            "Wynieść śmieci 🔁 every week ⏰ 2026-10-15 19:00\n\n- Wynieść śmieci ⏰ 2026-10-15 19:10\n\nInny akapit\n",
+            "Wynieść śmieci",
+        ),
+        (
+            "heading",
+            "# Zażółć gęślą jaźń ⏰ 2026-10-15 19:00 🔁 every day\ntekst\n",
+            0,
+            "# Zażółć gęślą jaźń ⏰ 2026-10-15 19:00 🔁 every day\n- Zażółć gęślą jaźń ⏰ 2026-10-15 19:10\n\ntekst\n",
+            "Zażółć gęślą jaźń",
+        ),
+        (
+            "task in a callout",
+            "> [!todo] Codziennie\n> - [ ] Leki 🔁 every day ⏰ 2026-10-15 19:00\n\nDalej\n",
+            1,
+            "> [!todo] Codziennie\n> - [ ] Leki 🔁 every day ⏰ 2026-10-15 19:00\n\n- Leki ⏰ 2026-10-15 19:10\n\nDalej\n",
+            "Leki",
+        ),
+        (
+            "a paragraph of several lines, no final newline",
+            "Pierwsza linia\ndruga ⏰ 2026-10-15 19:00 🔁 every day\ntrzecia linia",
+            1,
+            "Pierwsza linia\ndruga ⏰ 2026-10-15 19:00 🔁 every day\ntrzecia linia\n\n- Pierwsza linia druga trzecia linia ⏰ 2026-10-15 19:10",
+            "Pierwsza linia druga trzecia linia",
+        ),
+    ];
+    for (name, content, line, expected, title) in rows {
+        let snoozed = snooze(content, *line, &dt(2026, 10, 15, 19, 10));
+        assert_eq!(snoozed, *expected, "{name}");
+        let index = index_of(&files(&[("Dom.md", &snoozed)]));
+        let list = notifications_between(
+            &index,
+            &dt(2026, 10, 15, 19, 5),
+            &dt(2026, 10, 15, 19, 15),
+            UiLocale::Polish,
+        );
+        assert_eq!(
+            keys(&list),
+            [format!("2026-10-15 19:10 {title}")],
+            "{name}: {snoozed}"
+        );
+    }
+    // Nothing to repeat (the paragraph is its tokens): a bare bullet, as before.
+    assert_eq!(
+        snooze(
+            "⏰ 2026-10-15 19:00 🔁 every day\n",
+            0,
+            &dt(2026, 10, 15, 19, 10)
+        ),
+        "⏰ 2026-10-15 19:00 🔁 every day\n\n- ⏰ 2026-10-15 19:10\n"
+    );
+}
+
+/// The one-off bullet of a quote: the note's line endings, the alarm and the text's own markup
+/// are kept; the quote's block id stays the quote's alone, and a token inside a code span stays
+/// inside it (the bullet has one reminder).
+#[test]
+fn recurring_quote_keeps_its_markup_and_its_block_id() {
+    let quote = "> Pamiętaj o **lekach** dla [[Babcia|babci]] #zdrowie ⏰! 2026-10-15 19:00 🔁 every day ^abc123\r\n";
+    let content = format!("{quote}\r\nDalej\r\n");
+    let out = snooze(&content, 0, &dt(2026, 10, 15, 19, 10));
+    assert_eq!(
+        out,
+        format!(
+            "{quote}\r\n- Pamiętaj o **lekach** dla [[Babcia|babci]] #zdrowie ⏰! 2026-10-15 19:10\r\n\r\nDalej\r\n"
+        )
+    );
+    let index = index_of(&files(&[("Zdrowie.md", &out)]));
+    let list = notifications_between(
+        &index,
+        &dt(2026, 10, 15, 19, 5),
+        &dt(2026, 10, 15, 19, 15),
+        UiLocale::Polish,
+    );
+    assert_eq!(
+        keys(&list),
+        ["2026-10-15 19:10 Pamiętaj o lekach dla babci #zdrowie"]
+    );
+    assert!(list[0].alarm);
+
+    let code = "Akapit z `⏰ 2026-10-01 00:00` w kodzie ⏰ 2026-10-15 19:00 🔁 every day\n";
+    let out = snooze(code, 0, &dt(2026, 10, 15, 19, 10));
+    assert_eq!(
+        out,
+        format!("{code}\n- Akapit z `⏰ 2026-10-01 00:00` w kodzie ⏰ 2026-10-15 19:10\n")
+    );
+    let note = parse(&out);
+    assert_eq!(note.reminders.len(), 2, "{out}");
+    assert_eq!(
+        note.reminders[1].at,
+        DateSpec::new(date(2026, 10, 15), Some(time(19, 10, 0, 0)))
+    );
+}
+
 #[test]
 fn snoozed_occurrence_is_one_off() {
     let content = "- [ ] Leki 🔁 every day ⏰ 2026-10-15 08:00\n- inne\n";

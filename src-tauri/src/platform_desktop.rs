@@ -575,7 +575,17 @@ pub fn open_quick_capture_window<R: Runtime>(
         ),
         None => "index.html?window=quick-capture".to_owned(),
     };
-    let builder = tauri::WebviewWindowBuilder::new(
+    let win = build_quick_capture_window(app, url_path)?;
+    let _ = win.set_focus();
+    Ok(())
+}
+
+#[cfg(desktop)]
+fn build_quick_capture_window<R: Runtime>(
+    app: &AppHandle<R>,
+    url_path: String,
+) -> Result<tauri::WebviewWindow<R>, String> {
+    tauri::WebviewWindowBuilder::new(
         app,
         QUICK_CAPTURE_WINDOW,
         tauri::WebviewUrl::App(PathBuf::from(url_path)),
@@ -586,12 +596,9 @@ pub fn open_quick_capture_window<R: Runtime>(
     .center()
     .always_on_top(true)
     .resizable(true)
-    .disable_drag_drop_handler();
-    let win = builder
-        .build()
-        .map_err(|e| format!("cannot open Quick Capture window: {e}"))?;
-    let _ = win.set_focus();
-    Ok(())
+    .disable_drag_drop_handler()
+    .build()
+    .map_err(|e| format!("cannot open Quick Capture window: {e}"))
 }
 
 #[cfg(desktop)]

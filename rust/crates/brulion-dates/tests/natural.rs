@@ -793,6 +793,61 @@ fn combination_edges() {
     assert_eq!(r.spec.to_string(), "2026-10-15");
     assert_eq!(matched("jutro 20.10"), "jutro"); // two different dates are not merged
 }
+/// "pon.", "wt.", "paź.", "Fri.", "Do.": an abbreviation is written with its dot. The dot is part
+/// of the phrase — a time after it still joins the day, and no stray dot stays in the text.
+#[test]
+fn a_dot_after_an_abbreviation_belongs_to_the_phrase() {
+    check_rows3(
+        &[
+            ("Spotkanie w pon. o 9", "2026-10-19 09:00", "w pon. o 9"),
+            ("Zebranie we wt. 17:00", "2026-10-20 17:00", "we wt. 17:00"),
+            (
+                "Zażółcić gęślą jaźń w śr. o 7:30",
+                "2026-10-21 07:30",
+                "w śr. o 7:30",
+            ),
+            ("Wizyta 15 paź. o 10", "2026-10-15 10:00", "15 paź. o 10"),
+            ("Pt. 18:00 kino", "2026-10-16 18:00", "Pt. 18:00"),
+            (
+                "Meeting on Fri. at 5pm",
+                "2026-10-16 17:00",
+                "on Fri. at 5pm",
+            ),
+            ("Dentist 3 Nov. at 5pm", "2026-11-03 17:00", "3 Nov. at 5pm"),
+            // With a year the dot was the phrase's already.
+            (
+                "Wizyta 15 paź. 2026 o 10",
+                "2026-10-15 10:00",
+                "15 paź. 2026 o 10",
+            ),
+            ("pt.", "2026-10-16", "pt."),
+        ],
+        |s| (when(s), matched(s)),
+    );
+    check_rows3(
+        &[
+            ("Treffen am Do. um 9", "2026-10-15 09:00", "am Do. um 9"),
+            ("15. Okt. um 9", "2026-10-15 09:00", "15. Okt. um 9"),
+            ("So. 18 Uhr Kino", "2026-10-18 18:00", "So. 18 Uhr"),
+        ],
+        |s| (when_de(s), matched_de(s)),
+    );
+    check_rows(
+        &[
+            ("Spotkanie w pon. o 9", "Spotkanie"),
+            ("Zadzwonić do Żanety w śr.", "Zadzwonić do Żanety"),
+            ("Odebrać w niedz. o 8:30 paczkę", "Odebrać paczkę"),
+            ("Pt. 18:00 kino", "kino"),
+            // A whole word keeps the sentence's full stop.
+            ("Zadzwoń w piątek.", "Zadzwoń."),
+        ],
+        strip,
+    );
+    // An abbreviation alone in a sentence stays a word, with or without its dot.
+    assert_eq!(when("Pt. Pan Tadeusz"), "null");
+    assert_eq!(when("Fri. was fun"), "null");
+    assert_eq!(when_de("So. geht das"), "null");
+}
 #[test]
 fn periods() {
     check_rows(
@@ -957,6 +1012,119 @@ fn sie_and_maja() {
     assert_eq!(when("Pamiętaj o 5 maja"), "2027-05-05");
     assert_eq!(when("urodziny 3 maja"), "2027-05-03");
 }
+/// "ul. 3 Maja", "plac 1 Maja", "rondo 11 Listopada", "Straße des 17. Juni", "12 May Street": a
+/// day and a month in a street's name are no date (a capture would lose a part of the address
+/// and gain a due date months away). A real date next to such words stays one.
+#[test]
+fn street_names_are_no_dates() {
+    check_rows(
+        &[
+            ("Odebrać paczkę z ul. 3 Maja 12", "null"),
+            ("Spotkanie na placu 1 Maja", "null"),
+            ("Dojechać na Rondo 11 Listopada", "null"),
+            ("ulica 11 Listopada 5", "null"),
+            ("ul 3-go Maja 7", "null"),
+            ("os. 1 Maja, klatka B", "null"),
+            ("Przesiadka: pl. 3 Maja", "null"),
+            // The rest of the line is read as before.
+            ("al. 3 Maja 5, jutro o 9", "2026-10-15 09:00"),
+            ("ul. 3 Maja 12 w piątek o 18", "2026-10-16 18:00"),
+            // Dates: no street word before the day,
+            ("Urodziny Ani 3 maja", "2027-05-03"),
+            ("Zażółć gęślą jaźń 11 listopada", "2026-11-11"),
+            ("3 Maja", "2027-05-03"),
+            // a date's preposition or a year,
+            ("Plac od 1 maja zamknięty", "2027-05-01"),
+            ("Remont ulicy 3 maja 2027", "2027-05-03"),
+            // the end of a sentence, and words that only look like the abbreviations.
+            ("Zamknięta ulica. 3 maja otwarcie", "2027-05-03"),
+            ("Mecz PL 3 maja", "2027-05-03"),
+            ("Call Al 3 May", "2027-05-03"),
+        ],
+        when,
+    );
+    assert_eq!(
+        strip("ul. 3 Maja 12 w piątek o 18"),
+        "ul. 3 Maja 12",
+        "the address stays whole"
+    );
+    // German: the name's article stands between the street's word and the day.
+    check_rows(
+        &[
+            ("Treffen Straße des 17. Juni 135", "null"),
+            ("Demo am Platz des 18. März", "null"),
+            ("Str. des 17. Juni, Ecke Bachstraße", "null"),
+            ("Feier des 3. Oktober", "2027-10-03"),
+            ("Straße bis 17. Juni gesperrt", "2027-06-17"),
+        ],
+        when_de,
+    );
+    // English: a house number and a street named after a month, the street's word capitalised.
+    check_rows(
+        &[
+            ("Pick up the parcel from 12 May Street", "null"),
+            ("Send flowers to 5 August Avenue", "null"),
+            ("Viewing at 3 March Road, flat 2", "null"),
+            ("Odebrać paczkę z ul. 3 Maja 12", "null"),
+            ("Meet at 12 May Street at 5pm", "2026-10-14 17:00"),
+            ("5 May road trip", "2027-05-05"),
+            ("17 March St Patrick's parade", "2027-03-17"),
+            ("Party on 4 July", "2027-07-04"),
+        ],
+        |s| when_at(s, &now(), Weekday::Monday, UiLocale::English),
+    );
+}
+/// "Koniec roku szkolnego" is not 31 December, and the number after "wersji", "chapter" or
+/// "Kapitel" is no day and month: such a line is a note, not a task with a date. The calendar's
+/// periods and plain numeric dates are read as before.
+#[test]
+fn other_years_and_numbered_things_are_no_dates() {
+    check_rows(
+        &[
+            ("Koniec roku szkolnego", "null"),
+            ("Akademia na koniec roku szkolnego", "null"),
+            ("do końca roku podatkowego", "null"),
+            ("do końca miesiąca rozliczeniowego", "null"),
+            ("koniec tygodnia roboczego", "null"),
+            ("koniec roku", "2026-12-31"),
+            ("do końca roku oddać raport", "2026-12-31"),
+            ("koniec roku kalendarzowego", "2026-12-31"),
+            ("koniec roku, szkolnego balu nie będzie", "2026-12-31"),
+            ("Bug w wersji 2.11", "null"),
+            ("ver. 2.11 gotowa", "null"),
+            ("pkt 3.10 regulaminu", "null"),
+            ("Przeczytać rozdział 3.10", "null"),
+            ("Spotkanie 2.11", "2026-11-02"),
+            // A date's preposition or a year: a date again.
+            ("Wydać nową wersję do 15.11", "2026-11-15"),
+            ("wersja 15.10.2026", "2026-10-15"),
+            ("wersja z 15.10", "2026-10-15"),
+        ],
+        when,
+    );
+    check_rows(
+        &[
+            ("Read chapter 3.10", "null"),
+            ("Release notes for version 2.11", "null"),
+            ("end of the school year", "null"),
+            ("Section 3.10 review tomorrow", "2026-10-15"),
+            ("end of the year", "2026-12-31"),
+            ("Meeting 2.11", "2026-11-02"),
+        ],
+        |s| when_at(s, &now(), Weekday::Monday, UiLocale::English),
+    );
+    check_rows(
+        &[
+            ("Lies Kapitel 3.10", "null"),
+            ("Version 2.11 testen", "null"),
+            ("Punkt 3.10 der Tagesordnung", "null"),
+            ("Ende des Schuljahres", "null"),
+            ("Abgabe bis Ende des Jahres", "2026-12-31"),
+            ("Treffen 2.11", "2026-11-02"),
+        ],
+        when_de,
+    );
+}
 #[test]
 fn hour_with_daypart() {
     check_rows3(
@@ -1024,6 +1192,47 @@ fn following_night() {
         when,
     );
 }
+/// "24:00" is the midnight that ends the day, as "o północy" is: with a named day the day after
+/// it. A bare "o 24" is one only as the whole phrase or next to a day — in a sentence it is an
+/// amount, as "o 25" is.
+#[test]
+fn twenty_four_is_the_midnight_that_ends_the_day() {
+    check_rows(
+        &[
+            ("o 24:00", "2026-10-15 00:00"),
+            ("24:00", "2026-10-15 00:00"),
+            ("dziś o 24:00", "2026-10-15 00:00"),
+            ("jutro o 24:00", "2026-10-16 00:00"),
+            ("w piątek 24:00", "2026-10-17 00:00"),
+            ("jutro o północy", "2026-10-16 00:00"),
+            ("godz. 24", "2026-10-15 00:00"),
+            ("o 24", "2026-10-15 00:00"),
+            ("jutro o 24", "2026-10-16 00:00"),
+            ("tomorrow at 24:00", "2026-10-16 00:00"),
+            ("o 24:30", "null"),
+            ("o 25:00", "null"),
+            ("24:01", "null"),
+            // (No midnight in the morning: "rano" alone is read, as before.)
+            ("24 rano", "2026-10-15 08:00"),
+            ("Cena wzrosła o 24.", "null"),
+            ("Przesunąć o 24 i sprawdzić", "null"),
+            ("Podwyżka o 24.00 zł", "null"),
+        ],
+        when,
+    );
+    assert_eq!(strip("Oddać raport jutro o 24:00"), "Oddać raport");
+    assert_eq!(matched("Oddać raport jutro o 24:00"), "jutro o 24:00");
+    check_rows(
+        &[
+            ("24 Uhr", "2026-10-15 00:00"),
+            ("heute um 24 Uhr", "2026-10-15 00:00"),
+            ("morgen um 24:00", "2026-10-16 00:00"),
+            ("Der Preis stieg um 24.", "null"),
+        ],
+        when_de,
+    );
+}
+
 #[test]
 fn end_of_supported_range() {
     let last_day = at(9999, 12, 31, 10, 0, 0);

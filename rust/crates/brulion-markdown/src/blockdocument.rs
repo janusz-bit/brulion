@@ -1471,6 +1471,21 @@ impl BlockDocument {
         self.touch(i);
     }
 
+    /// `edited` — block `i`'s own text after an [`edit`] function ran on it alone — with the line
+    /// breaks that function added written as the block's are. A one-line block has no terminator
+    /// for the function to copy (it falls back to "\n"): they take the one after the block, else
+    /// the document's.
+    fn with_own_eol(&self, i: usize, edited: String) -> String {
+        let item = &self.items[i];
+        if item.own.contains(['\n', '\r']) {
+            return edited;
+        }
+        match lines_eol(&item.own, item.eol, self.eol) {
+            Eol::Lf | Eol::None => edited,
+            eol => edited.replace('\n', eol.as_str()),
+        }
+    }
+
     fn touch(&mut self, i: usize) {
         self.items[i].version += 1;
         self.epoch += 1;
@@ -2822,6 +2837,7 @@ impl BlockDocument {
             return EditResult::default();
         }
         let own = edit::toggle_task(&self.items[i].own, line_in_block, today);
+        let own = self.with_own_eol(i, own);
         self.apply_task_edit(i, line_in_block, &own)
     }
 
@@ -2838,6 +2854,7 @@ impl BlockDocument {
             return EditResult::default();
         }
         let own = edit::set_task_status(&self.items[i].own, line_in_block, status, today);
+        let own = self.with_own_eol(i, own);
         self.apply_task_edit(i, line_in_block, &own)
     }
 
@@ -2864,7 +2881,8 @@ impl BlockDocument {
                 used.contains(id) || is_taken.is_some_and(|f| f(id))
             })
         };
-        self.apply_block_id(i, r.id, &r.content)
+        let content = self.with_own_eol(i, r.content);
+        self.apply_block_id(i, r.id, &content)
     }
 
     /// Internal: the rest of `toggleTask` / `setTaskStatus` once `edit.h` has written block `i`'s

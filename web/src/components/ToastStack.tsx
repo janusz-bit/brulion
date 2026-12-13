@@ -1,4 +1,4 @@
-import { X } from 'lucide-react';
+import { AlertCircle, AlertTriangle, CheckCircle2, X } from 'lucide-react';
 import { Button } from './Button';
 
 export interface ToastItem {
@@ -30,6 +30,16 @@ export function ToastStack({ toasts, onDismiss, closeLabel }: ToastStackProps) {
           role="status"
           className={`b-toast ${toast.tone ? `b-toast--${toast.tone}` : ''}`.trim()}
         >
+          {/* The tone is a drawn mark in its colour and the message's own words — never a
+              coloured edge on the capsule (DESIGN.md: no side stripes; colour is not the only
+              cue). */}
+          {toast.tone === 'success' ? (
+            <CheckCircle2 size={16} className="b-toast__mark" aria-hidden="true" />
+          ) : toast.tone === 'warning' ? (
+            <AlertTriangle size={16} className="b-toast__mark" aria-hidden="true" />
+          ) : toast.tone === 'danger' ? (
+            <AlertCircle size={16} className="b-toast__mark" aria-hidden="true" />
+          ) : null}
           <span>{toast.message}</span>
           {toast.actionLabel && toast.onAction ? (
             <Button variant="ghost" size="sm" onClick={toast.onAction}>

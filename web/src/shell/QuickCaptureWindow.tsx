@@ -51,15 +51,31 @@ function saveStoredDraft(text: string): void {
   }
 }
 
+/** "pon., 14 gru, 18:00": the day and the time a captured line was given, in the UI's language. */
+function formatCapturedWhen(date: string, time: string, language: string): string {
+  const [year, month, day] = date.split('-').map(Number);
+  if (!year || !month || !day) return time ? `${date} ${time}` : date;
+  // A local date: a reminder's day is wall-clock time and never goes through UTC.
+  const label = new Intl.DateTimeFormat(
+    language === 'pl' ? 'pl-PL' : language === 'de' ? 'de-DE' : 'en-GB',
+    { weekday: 'short', day: 'numeric', month: 'short' },
+  ).format(new Date(year, month - 1, day));
+  return time ? `${label}, ${time}` : label;
+}
+
 function isMacOs(): boolean {
   return typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent);
 }
 
+/**
+ * The capture window hides instead of closing: made again it would load the page and the
+ * notebook anew, and what the user types in that time is lost — kept, it shows at once.
+ */
 async function closeOrHideWindow(): Promise<void> {
   if (!isTauriRuntime()) return;
   try {
     const { getCurrentWindow } = await import('@tauri-apps/api/window');
-    await getCurrentWindow().close();
+    await getCurrentWindow().hide();
   } catch {
     window.close();
   }
@@ -80,7 +96,7 @@ export function QuickCaptureBody({
 }: QuickCaptureBodyProps) {
   const { t, language } = useI18n();
   const client = useAppStore((s) => s.client);
-  const captureToToday = useAppStore((s) => s.captureToToday);
+  const quickCapture = useAppStore((s) => s.quickCapture);
   const createPage = useAppStore((s) => s.createPage);
   const savePageContent = useAppStore((s) => s.savePageContent);
   const addTask = useAppStore((s) => s.addTask);
@@ -129,7 +145,14 @@ export function QuickCaptureBody({
     const focusArea = () => {
       textareaRef.current?.focus();
     };
-    const raf = requestAnimationFrame(focusArea);
+    // The first focus puts the caret after the text: what was typed while the window loaded
+    // goes on where it ended.
+    const raf = requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    });
     if (host === 'window') {
       window.addEventListener('focus', focusArea);
     }
@@ -234,6 +257,8 @@ export function QuickCaptureBody({
     setSaveError(null);
     try {
       let createdPageId: string | null = null;
+      // What a line of the journal became when a date was written into it (docs/SYNTAX.md §8).
+      let understood: string | null = null;
       if (target === 'journal') {
         let body = trimmed;
         if (recorded) {
@@ -243,7 +268,13 @@ export function QuickCaptureBody({
           );
           if (embed) body = body ? `${body}\n${embed}` : embed;
         }
-        await captureToToday(body);
+        const captured = await quickCapture(body);
+        if (captured && (captured.kind === 'reminder' || captured.kind === 'due')) {
+          understood = t(
+            captured.kind === 'reminder' ? 'captureSavedReminderToast' : 'captureSavedDueToast',
+            { when: formatCapturedWhen(captured.date, captured.time, language) },
+          );
+        }
       } else if (target === 'page') {
         const page = await createPage(resolvedPageTitle);
         if (page) {
@@ -286,7 +317,9 @@ export function QuickCaptureBody({
 
       pushToast({
         id: `capture-saved-${Date.now()}`,
-        message: t('captureSavedToast', { destination: destinationLabel.replace(/^→\s*/, '') }),
+        message:
+          understood ??
+          t('captureSavedToast', { destination: destinationLabel.replace(/^→\s*/, '') }),
         tone: 'success',
         actionLabel: t('captureSavedOpen'),
         onAction: () => {
@@ -307,10 +340,11 @@ export function QuickCaptureBody({
     }
   }, [
     addTask,
-    captureToToday,
+    quickCapture,
     createPage,
     destinationLabel,
     finishClose,
+    language,
     navigate,
     openPage,
     pushToast,
@@ -463,24 +497,30 @@ export function QuickCaptureBody({
           >
             {t('captureHintTag')}
           </button>
-          <button
-            type="button"
-            className="capture__hint-sample"
-            aria-label={t('captureHintInsertAria', { sample: t('captureHintDate') })}
-            data-testid="capture-hint-date"
-            onClick={() => insertHintToken(t('captureHintDate'))}
-          >
-            {t('captureHintDate')}
-          </button>
-          <button
-            type="button"
-            className="capture__hint-sample"
-            aria-label={t('captureHintInsertAria', { sample: t('captureHintTime') })}
-            data-testid="capture-hint-time"
-            onClick={() => insertHintToken(t('captureHintTime'))}
-          >
-            {t('captureHintTime')}
-          </button>
+          {/* A date in the words of the text makes the line a task: only today's journal reads
+              them (a new page keeps its text, a task of the list gets today). */}
+          {target === 'journal' ? (
+            <>
+              <button
+                type="button"
+                className="capture__hint-sample"
+                aria-label={t('captureHintInsertAria', { sample: t('captureHintDate') })}
+                data-testid="capture-hint-date"
+                onClick={() => insertHintToken(t('captureHintDate'))}
+              >
+                {t('captureHintDate')}
+              </button>
+              <button
+                type="button"
+                className="capture__hint-sample"
+                aria-label={t('captureHintInsertAria', { sample: t('captureHintTime') })}
+                data-testid="capture-hint-time"
+                onClick={() => insertHintToken(t('captureHintTime'))}
+              >
+                {t('captureHintTime')}
+              </button>
+            </>
+          ) : null}
         </div>
 
         <VoiceNoteStrip
@@ -594,15 +634,37 @@ export function QuickCaptureModal({ compact = false }: { compact?: boolean }) {
 
 export function QuickCaptureWindow({ initialText = '' }: { initialText?: string }) {
   const ready = useAppStore((s) => s.ready);
+  // A text handed to the window while it was open (a capture link, the tray).
+  const handedText = useAppStore((s) => s.quickCaptureInitialText);
   const { t } = useI18n();
+  // What is typed while the notebook loads — the window opens with the keyboard's shortcut, and
+  // a quick hand types at once — is kept and becomes the capture's text.
+  const [earlyText, setEarlyText] = useState('');
 
   if (!ready) {
     return (
       <div className="window-root window-root--quick-capture" data-testid="window-root" data-window="quick-capture">
-        <div className="shell-lazy-fallback">{t('loading')}</div>
+        <div className="capture capture--loading">
+          <textarea
+            className="capture__text"
+            data-testid="capture-early-textarea"
+            aria-label={t('captureTitle')}
+            placeholder={t('loading')}
+            autoFocus
+            value={earlyText}
+            onChange={(e) => setEarlyText(e.target.value)}
+          />
+        </div>
       </div>
     );
   }
+
+  const given = handedText.trim() ? handedText : initialText;
+  const startText = earlyText.trim()
+    ? given.trim()
+      ? `${given} ${earlyText}`
+      : earlyText
+    : given;
 
   return (
     <div
@@ -610,7 +672,7 @@ export function QuickCaptureWindow({ initialText = '' }: { initialText?: string 
       data-testid="window-root"
       data-window="quick-capture"
     >
-      <QuickCaptureBody host="window" initialText={initialText} />
+      <QuickCaptureBody host="window" initialText={startText} />
     </div>
   );
 }

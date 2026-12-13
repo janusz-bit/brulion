@@ -1479,6 +1479,8 @@ pub(crate) fn extension_write(call: &mut Call<'_>) -> CommandResult {
         let Some(nb) = call.nb() else {
             return call.failed();
         };
+        // A folder the command makes is named as `folder create` names it (docs/SYNTAX.md §1).
+        let folder = brulion_notebook::pages::destination_folder(nb.vault(), &folder);
         let planned = planned_page(nb.vault(), &name, Some(folder.as_str()));
         if planned.path.is_empty() {
             return fail_with(problem_error(&planned.problem));

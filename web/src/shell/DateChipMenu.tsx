@@ -1,4 +1,12 @@
-import { AlertCircle, Trash2 } from 'lucide-react';
+import {
+  AlarmClock,
+  AlertCircle,
+  BellRing,
+  Calendar,
+  Hourglass,
+  PlaneTakeoff,
+  Trash2,
+} from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Button, Chip } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
@@ -217,18 +225,19 @@ export function DateChipMenu({
     }
   };
 
-  const kindGlyph = (): string => {
+  // The kind's icon is drawn: the note's own emoji are never the interface's (DESIGN.md).
+  const kindIcon = () => {
     switch (kind) {
       case 'due':
-        return '📅';
+        return <Calendar size={14} aria-hidden="true" />;
       case 'scheduled':
-        return '⏳';
+        return <Hourglass size={14} aria-hidden="true" />;
       case 'start':
-        return '🛫';
+        return <PlaneTakeoff size={14} aria-hidden="true" />;
       case 'alarm':
-        return '⏰!';
+        return <BellRing size={14} aria-hidden="true" />;
       default:
-        return '⏰';
+        return <AlarmClock size={14} aria-hidden="true" />;
     }
   };
 
@@ -267,8 +276,9 @@ export function DateChipMenu({
       {isMobile ? <div className="eo-sheet__grabber" aria-hidden="true" /> : null}
 
       <div className="date-chip-menu__head">
-        <span>
-          {kindGlyph()} {kindLabel()}
+        <span className="date-chip-menu__head-kind">
+          {kindIcon()}
+          <span>{kindLabel()}</span>
         </span>
         <span className="date-chip-menu__head-value">
           {date}
@@ -362,7 +372,7 @@ export function DateChipMenu({
           <div>
             <div className="date-chip-menu__alarm-title">
               <span>{t('dateChipAlarmLabel')}</span>
-              <span className="eo-menu__hint">⏰!</span>
+              <BellRing size={14} className="eo-menu__hint" aria-hidden="true" />
             </div>
             <div className="date-chip-menu__alarm-desc">{t('dateChipAlarmDesc')}</div>
           </div>

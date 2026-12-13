@@ -437,6 +437,261 @@ fn rename_keeps_targets() {
 }
 
 #[test]
+fn rename_onto_a_letter_case_twin_is_refused() {
+    // Twins a sync from storage that tells letter case apart can leave: two files, two pages.
+    let files = [
+        ("Dom.md", "DUŻY\n"),
+        ("dom.md", "mały\n"),
+        ("Lista.md", "- [[Dom]] [[dom]]\n"),
+        ("Zdjęcia/Plan.PNG", "png"),
+        ("Zdjęcia/plan.png", "png"),
+    ];
+    // (name, the item, its new name, the problem)
+    let rows = [
+        ("page", "Dom.md", "dom", "pageExists:dom"),
+        (
+            "attachment",
+            "Zdjęcia/Plan.PNG",
+            "plan.png",
+            "fileExists:plan.png",
+        ),
+    ];
+    for (name, path, new_name, expected) in rows {
+        let mut env = Env::open(&files);
+        let to = renamed_path(path, new_name, false, false);
+        // The preview refuses what the rename refuses, and nothing is touched.
+        let impact = relocation_impact(&mut env.fixture.vault, Some(&env.index), path, &to);
+        assert!(!impact.ok, "{name}");
+        assert_eq!(problem_string(&impact.problem), expected, "{name}");
+        let moved = rename_page(
+            &mut env.fixture.vault,
+            Some(&env.index),
+            path,
+            new_name,
+            false,
+            USER,
+            None,
+        );
+        assert_eq!(moved.path, "", "{name}");
+        assert_eq!(problem_string(&moved.problem), expected, "{name}");
+        for (file, content) in files {
+            assert_eq!(
+                env.fixture.read_raw(file),
+                content.as_bytes(),
+                "{name}: {file}"
+            );
+        }
+    }
+    // A rename that changes only the letter case of one page still works.
+    let mut env = Env::open(&[("Dom.md", "dom\n"), ("Lista.md", "- [[Dom]]\n")]);
+    let moved = rename_page(
+        &mut env.fixture.vault,
+        Some(&env.index),
+        "Dom.md",
+        "DOM",
+        false,
+        USER,
+        None,
+    );
+    assert_eq!(moved.path, "DOM.md");
+    assert!(moved.problem.is_ok());
+    assert_eq!(env.fixture.read_raw("DOM.md"), "dom\n".as_bytes());
+    assert!(!env.fixture.exists_behind("Dom.md"));
+}
+
+#[test]
+fn long_names_fit_a_file_system() {
+    // File systems take 255 bytes a name: Polish and Cyrillic letters are two bytes, CJK ones
+    // three, an emoji four — 180 of them (what the sanitiser lets through) do not fit.
+    let rows = [
+        ("ż", "ż".repeat(100)),
+        ("я", "я".repeat(100)),
+        ("漢", "漢".repeat(66)),
+        ("😀", "😀".repeat(50)),
+    ];
+    for (letter, name) in rows {
+        let title = letter.repeat(180);
+        let mut env = Env::open(&[("Dom.md", "dom\n")]);
+        // (Room for ".md", the " 2" of a taken name and a sync conflict's marker.)
+        assert!(format!("{name} 99.md").len() <= 255, "{letter}");
+        // The same name wherever a page or a folder is named.
+        let path = format!("{name}.md");
+        assert_eq!(new_page_path(&env.fixture.vault, &title), path, "{letter}");
+        assert_eq!(
+            renamed_path("Dom.md", &title, false, false),
+            path,
+            "{letter}"
+        );
+        assert_eq!(planned_folder(env.vault(), &title).path, name, "{letter}");
+        assert_eq!(destination_folder(env.vault(), &title), name, "{letter}");
+        let page = create_page(env.vault(), &title, Some(""), None, "x\n", USER);
+        assert_eq!(page.path, path, "{letter}");
+        assert!(env.fixture.exists_behind(&path), "{letter}");
+    }
+    // Mixed text is cut at a whole letter and trimmed; each segment of a path on its own.
+    let long = "zażółć gęślą jaźń ".repeat(15);
+    let mut env = Env::open(&[]);
+    let page = create_page(
+        env.vault(),
+        &format!("Projekty/{long}"),
+        Some(""),
+        None,
+        "",
+        USER,
+    );
+    let name = paths::page_title(&page.path);
+    assert!(page.path.starts_with("Projekty/"), "{}", page.path);
+    assert!(
+        name.len() <= 200 && name.len() > 190 && long.starts_with(name) && !name.ends_with(' '),
+        "{name}"
+    );
+    // Names that fit stay as they were: 180 UTF-16 units at most, as ever.
+    let page = create_page(env.vault(), &"a".repeat(200), Some(""), None, "", USER);
+    assert_eq!(page.path, format!("{}.md", "a".repeat(180)));
+    let page = create_page(env.vault(), &"ż".repeat(100), Some(""), None, "", USER);
+    assert_eq!(page.path, format!("{}.md", "ż".repeat(100)));
+}
+
+#[test]
+fn destination_folders() {
+    // (name, the folder as typed, as it will be made)
+    let rows = [
+        ("there already", "Projekty", "Projekty"),
+        ("new and clean", "Nowy/Głęboki", "Nowy/Głęboki"),
+        (
+            "new: sanitised per segment",
+            "Ważne: 2026?/a*b",
+            "Ważne 2026/a b",
+        ),
+        (
+            "new in a folder spelled in another case",
+            "projekty/Pod: folder?",
+            "projekty/Pod folder",
+        ),
+        (
+            "a name that is there stays, whatever it holds",
+            "Stare: 2025?/Nowy: x?",
+            "Stare: 2025?/Nowy x",
+        ),
+        (
+            "a hidden name stays for the caller to refuse",
+            ".ukryty/a?",
+            ".ukryty/a",
+        ),
+        ("the root", "", ""),
+        ("slashes and dots", "/./Projekty//Nowy?/", "Projekty/Nowy"),
+        (
+            "nothing left of a name",
+            "Projekty/???",
+            "Projekty/Untitled",
+        ),
+    ];
+    for (name, typed, made) in rows {
+        let mut env = Env::open(&[("Projekty/Dom.md", "x"), ("Stare: 2025?/Notatka.md", "y")]);
+        assert_eq!(destination_folder(env.vault(), typed), made, "{name}");
+        // (Nothing is made by asking.)
+        assert!(!env.fixture.exists_behind("Nowy"), "{name}");
+    }
+}
+
+#[test]
+fn rename_leaves_notes_that_are_not_utf8() {
+    // "Zażółć gęślą jaźń [[Dom]] #Dom" as old Notepad saved it on Polish Windows (windows-1250).
+    let cp1250: &[u8] = b"Za\xbf\xf3\xb3\xe6 g\xea\x9cl\xb9 ja\x9f\xf1 [[Dom]] #Dom\r\n";
+    // UTF-8 with one broken byte.
+    let broken: &[u8] = b"\xc5\xbc\xc3\xb3\xc5\x82w \xff [[Dom]]\n";
+    let mut env = Env::open_bytes(&[
+        ("Dom.md", "dom\n".as_bytes()),
+        ("Stara.md", cp1250),
+        ("Zepsuta.md", broken),
+        ("Dobra.md", "- [[Dom]] zażółć\n".as_bytes()),
+        // Notes that are UTF-8 follow the rename as ever, byte for byte around their links: one
+        // with a BOM and CRLF…
+        (
+            "Łąka.md",
+            "\u{FEFF}- [[Dom]] gęślą\r\n- jaźń #Dom\r\n".as_bytes(),
+        ),
+        // …and one whose U+FFFD is its own character, not a byte that did not decode.
+        ("Znak.md", "- znak \u{FFFD} [[Dom]]\n".as_bytes()),
+    ]);
+    let impact = relocation_impact(
+        &mut env.fixture.vault,
+        Some(&env.index),
+        "Dom.md",
+        "Chata.md",
+    );
+    assert!(impact.ok);
+    // The preview counts what the move writes: the three notes that are UTF-8.
+    assert_eq!(impact.notes, 3);
+    assert_eq!(impact.links, 3);
+    assert_eq!(impact.tags, 1);
+    let planned: Vec<&str> = impact.rewrites.iter().map(|r| r.path.as_str()).collect();
+    assert_eq!(planned, ["Dobra.md", "Znak.md", "Łąka.md"]);
+    assert_eq!(impact.not_utf8, ["Stara.md", "Zepsuta.md"]);
+    let moved = rename_page(
+        &mut env.fixture.vault,
+        Some(&env.index),
+        "Dom.md",
+        "Chata",
+        false,
+        USER,
+        None,
+    );
+    assert_eq!(moved.path, "Chata.md");
+    assert!(moved.problem.is_ok());
+    assert_eq!(moved.rewritten, ["Dobra.md", "Znak.md", "Łąka.md"]);
+    assert_eq!(moved.not_utf8, ["Stara.md", "Zepsuta.md"]);
+    // Not a byte of them changed.
+    assert_eq!(env.fixture.read_raw("Stara.md"), cp1250);
+    assert_eq!(env.fixture.read_raw("Zepsuta.md"), broken);
+    // Every other note names the page by its new name, its other bytes as they were.
+    assert_eq!(env.fixture.read_str("Dobra.md"), "- [[Chata]] zażółć\n");
+    assert_eq!(
+        env.fixture.read_raw("Łąka.md"),
+        "\u{FEFF}- [[Chata]] gęślą\r\n- jaźń #Chata\r\n".as_bytes()
+    );
+    assert_eq!(
+        env.fixture.read_raw("Znak.md"),
+        "- znak \u{FFFD} [[Chata]]\n".as_bytes()
+    );
+}
+
+#[test]
+fn a_moved_note_that_is_not_utf8_keeps_its_bytes() {
+    // The moved note's own links are rewritten too ("moved page's relative links" above): not
+    // when it is windows-1250 ("zażółć [[B]]").
+    let cp1250: &[u8] = b"za\xbf\xf3\xb3\xe6 [[B]]\r\n";
+    let mut env = Env::open_bytes(&[
+        ("Projekty/B.md", "x".as_bytes()),
+        ("Xy/B.md", "x".as_bytes()),
+        ("Projekty/A.md", cp1250),
+    ]);
+    let impact = relocation_impact(
+        &mut env.fixture.vault,
+        Some(&env.index),
+        "Projekty/A.md",
+        "Archiwum/A.md",
+    );
+    assert!(impact.ok);
+    assert_eq!((impact.notes, impact.links), (0, 0));
+    assert!(impact.rewrites.is_empty());
+    assert_eq!(impact.not_utf8, ["Archiwum/A.md"]);
+    let moved = move_path(
+        &mut env.fixture.vault,
+        Some(&env.index),
+        "Projekty/A.md",
+        "Archiwum",
+        USER,
+        None,
+    );
+    assert_eq!(moved.path, "Archiwum/A.md");
+    assert!(moved.rewritten.is_empty());
+    assert_eq!(moved.not_utf8, ["Archiwum/A.md"]);
+    assert_eq!(env.fixture.read_raw("Archiwum/A.md"), cp1250);
+    assert!(!env.fixture.exists_behind("Projekty/A.md"));
+}
+
+#[test]
 fn move_problems() {
     // (name, path, folder, expected, problem)
     let rows: Vec<(&str, &str, &str, &str, &str)> = vec![

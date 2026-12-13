@@ -683,7 +683,11 @@ pub(super) fn import_command(call: &mut Call<'_>) -> CommandResult {
         let Some(clean) = call.vault_path(&folder) else {
             return call.failed();
         };
-        folder = clean;
+        let Some(nb) = call.nb() else {
+            return call.failed();
+        };
+        // A folder the import makes is named as `folder create` names it (docs/SYNTAX.md §1).
+        folder = brulion_notebook::pages::destination_folder(nb.vault(), &clean);
     }
     let (config, existing) = {
         let Some(nb) = call.nb() else {

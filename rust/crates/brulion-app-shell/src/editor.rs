@@ -8,7 +8,9 @@ use std::collections::HashSet;
 
 use brulion_app_editor::blockmove::{BlockPlace, apply_move_step, plan_block_move};
 use brulion_app_editor::model::{block_sources, match_blocks};
-use brulion_dates::{Date, clock_time, format_human, iso_date};
+use brulion_dates::{
+    Date, DateSpec, clock_time, format_human, format_recurrence, iso_date, parse_recurrence,
+};
 use brulion_markdown::{
     BlockDocument, BlockKind, Delta, LinkKind, ParsedNote, Priority, TaskStatus, TokenKind,
     extract_inline, set_note_mode_key,
@@ -804,6 +806,9 @@ impl PageEditorSession {
             let mut start = None;
             let mut start_iso = None;
             let mut recurrence = None;
+            let mut recurrence_label = None;
+            let mut done_label = None;
+            let mut cancelled_label = None;
             let mut priority = None;
             let mut reminder = None;
             let mut reminder_iso = None;
@@ -843,7 +848,18 @@ impl PageEditorSession {
                     }
                     if !task.recurrence.is_empty() {
                         recurrence = Some(task.recurrence.clone());
+                        // A rule the parser does not know stays as written.
+                        recurrence_label = Some(parse_recurrence(&task.recurrence).map_or_else(
+                            || task.recurrence.clone(),
+                            |rule| format_recurrence(&rule, locale),
+                        ));
                     }
+                    done_label = task
+                        .done_date
+                        .map(|date| format_human(&DateSpec::day(date), locale, Some(today)));
+                    cancelled_label = task
+                        .cancelled_date
+                        .map(|date| format_human(&DateSpec::day(date), locale, Some(today)));
                     priority = match task.priority {
                         Priority::Highest | Priority::High => Some("a".to_string()),
                         Priority::Medium => Some("b".to_string()),
@@ -920,6 +936,9 @@ impl PageEditorSession {
                 start,
                 start_iso,
                 recurrence,
+                recurrence_label,
+                done_label,
+                cancelled_label,
                 reminder_iso,
                 reminder_time,
                 reminder_alarm,
@@ -1131,6 +1150,43 @@ fn overdue_label(language: UiLanguage) -> &'static str {
 mod tests {
     use super::*;
     use brulion_markdown::{VaultConfig, parse_note};
+
+    #[test]
+    fn a_task_block_names_its_rule_and_its_done_date_in_the_ui_language() {
+        let today = Date::new(2026, 12, 13).expect("valid date");
+        let session = PageEditorSession::from_source(
+            "- [ ] Opłacić czynsz 📅 2026-12-20 🔁 every month on the 10th\n\
+             - [x] Zrobić zakupy na święta ✅ 2026-12-12\n\
+             - [-] Kupić okap ❌ 2026-12-01\n\
+             - zwykły blok: zażółć gęślą jaźń\n",
+        );
+        let cfg = VaultConfig::default();
+        let parsed = parse_note(
+            "test.md",
+            &session.doc.text(),
+            &cfg,
+            &brulion_dates::TimeZone::UTC,
+        );
+
+        let pl = session.to_editor_blocks(Some(&parsed), today, UiLanguage::Pl);
+        // The rule stays canonical for the editors of the token; its label is the UI's.
+        assert_eq!(pl[0].recurrence.as_deref(), Some("every month on the 10th"));
+        assert_eq!(pl[0].recurrence_label.as_deref(), Some("co miesiąc 10."));
+        assert_eq!(pl[0].done_label, None);
+        assert_eq!(pl[0].cancelled_label, None);
+        assert_eq!(pl[1].done_label.as_deref(), Some("wczoraj"));
+        assert_eq!(pl[1].recurrence_label, None);
+        assert_eq!(pl[2].cancelled_label.as_deref(), Some("wt 1 gru"));
+        assert_eq!(pl[3].recurrence_label, None);
+        assert_eq!(pl[3].done_label, None);
+
+        let en = session.to_editor_blocks(Some(&parsed), today, UiLanguage::En);
+        assert_eq!(
+            en[0].recurrence_label.as_deref(),
+            Some("every month on the 10th")
+        );
+        assert_eq!(en[1].done_label.as_deref(), Some("yesterday"));
+    }
 
     #[test]
     fn a_change_from_outside_keeps_the_ids_of_the_blocks_it_left_alone() {

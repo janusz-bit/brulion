@@ -3117,6 +3117,63 @@ fn ensure_block_ids() {
 }
 
 #[test]
+fn an_id_on_its_own_line_takes_the_documents_line_ending() {
+    // A rule and a line of HTML are one line: nothing in their own text says CRLF.
+    let mut rule = BlockDocument::new("Zażółć\r\n\r\n---\r\n\r\ngęślą\r\n");
+    let r = rule.ensure_block_id(1, None);
+    assert_eq!(r.id.len(), 6);
+    assert_eq!(
+        rule.to_string(),
+        format!("Zażółć\r\n\r\n---\r\n^{}\r\n\r\ngęślą\r\n", r.id)
+    );
+    assert_eq!(rule.at(1).kind, BlockKind::Rule);
+    assert_eq!(rule.at(1).block_id, r.id);
+    let mut html = BlockDocument::new("a\r\n\r\n<div>jaźń</div>\r\n\r\nb\r\n");
+    let h = html.ensure_block_id(1, None);
+    assert_eq!(
+        html.to_string(),
+        format!("a\r\n\r\n<div>jaźń</div>\r\n\r\n^{}\r\n\r\nb\r\n", h.id)
+    );
+    // The last block of a note without a final line break: the document's terminator.
+    let mut last = BlockDocument::new("a\r\n\r\n---");
+    let l = last.ensure_block_id(1, None);
+    assert_eq!(last.to_string(), format!("a\r\n\r\n---\r\n^{}", l.id));
+    // Old Mac line endings.
+    let mut mac = BlockDocument::new("a\r\r---\r\rb\r");
+    let m = mac.ensure_block_id(1, None);
+    assert_eq!(mac.to_string(), format!("a\r\r---\r^{}\r\rb\r", m.id));
+    // A block that has line breaks of its own keeps them (a table in a note that mixes them).
+    let mut table = BlockDocument::new("a\r\n\r\n| x |\n|---|\n| 1 |\r\n\r\nb\r\n");
+    let t = table.ensure_block_id(1, None);
+    assert_eq!(
+        table.to_string(),
+        format!("a\r\n\r\n| x |\n|---|\n| 1 |\n^{}\r\n\r\nb\r\n", t.id)
+    );
+}
+
+#[test]
+fn a_recurring_task_in_a_one_line_quote_takes_the_documents_line_ending() {
+    // The next occurrence stays in the quote: its line break is the document's, not a bare LF.
+    let source = "Zażółć\r\n\r\n> - [ ] gęślą 🔁 every day 📅 2026-10-14\r\n\r\nkoniec\r\n";
+    let expected = "Zażółć\r\n\r\n> - [ ] gęślą 🔁 every day 📅 2026-10-15\r\n> - [x] gęślą 🔁 every day 📅 2026-10-14 ✅ 2026-10-14\r\n\r\nkoniec\r\n";
+    let mut doc = BlockDocument::new(source);
+    assert_eq!(doc.at(1).kind, BlockKind::Quote);
+    doc.toggle_task(1, today(), 0);
+    assert_eq!(doc.to_string(), expected);
+    assert_eq!(doc.count(), 3);
+    let mut set = BlockDocument::new(source);
+    set.set_task_status(1, TaskStatus::Done, today(), 0);
+    assert_eq!(set.to_string(), expected);
+    // Old Mac line endings, the quote the note's last block without a final line break.
+    let mut mac = BlockDocument::new("a\r\r> - [ ] x 🔁 every day 📅 2026-10-14");
+    mac.toggle_task(1, today(), 0);
+    assert_eq!(
+        mac.to_string(),
+        "a\r\r> - [ ] x 🔁 every day 📅 2026-10-15\r> - [x] x 🔁 every day 📅 2026-10-14 ✅ 2026-10-14"
+    );
+}
+
+#[test]
 fn convert_to_list() {
     let mut doc = BlockDocument::new("Akapit\ndruga\n");
     let r = doc.convert_to_list(0);
