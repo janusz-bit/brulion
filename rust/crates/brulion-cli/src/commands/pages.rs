@@ -7,8 +7,8 @@ use brulion_notebook::{
     PathProblem, PathProblemKind, RelocationImpact, ResolvedStatus, WriteOptions, append_block,
     block_from_text, block_json, create_folder, create_page, delete_path as notebook_delete,
     dialect_config, folder_info, folder_paths, format_block_ref, hidden_typed_segment, move_path,
-    new_page_text, planned_page, relocation_impact, rename_folder, rename_page, renamed_path,
-    resolve,
+    new_page_text, planned_folder, planned_page, relocation_impact, rename_folder, rename_page,
+    renamed_path, resolve,
 };
 use brulion_qtjson::{Object, Value};
 use brulion_text::compare_names;
@@ -771,8 +771,17 @@ pub(super) fn folder_create(call: &mut Call<'_>) -> CommandResult {
         return call.failed();
     };
     if call.dry_run() {
+        // The run's checks and the folder it makes: its name sanitised, spelled as the notebook
+        // spells the folders it is in.
+        let Some(nb) = call.nb() else {
+            return call.failed();
+        };
+        let planned = planned_folder(nb.vault(), &path);
+        if planned.path.is_empty() {
+            return CommandResult::failure(problem_error(&planned.problem));
+        }
         let mut o = Object::new();
-        o.insert("path", path.as_str());
+        o.insert("path", planned.path.as_str());
         o.insert("dryRun", true);
         return call.ok(o, "");
     }

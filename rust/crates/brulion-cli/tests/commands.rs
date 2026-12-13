@@ -1041,6 +1041,41 @@ fn folders_and_settings() {
     assert!(!exists(&dir, "Archiwum"));
 }
 
+/// `folder create --dry-run` refuses what the run refuses and names the folder the run makes.
+#[test]
+fn folder_create_dry_run_checks_as_the_real_run() {
+    let mut sandbox = Sandbox::new("folder-dry");
+    let dir = sandbox.vault(&[("Projekty/Dom.md", "dom\n"), ("plik", "x\n")]);
+    for (typed, code) in [
+        (".ukryty", "hidden_name"),
+        ("logseq?", "hidden_name"),
+        ("plik", "not_a_folder"),
+    ] {
+        let dry = sandbox.run(&dir, &["--dry-run", "folder", "create", typed]);
+        assert_eq!(
+            (dry.code, dry.error_code()),
+            (2, code.to_owned()),
+            "{typed}: {}",
+            dry.describe()
+        );
+        let real = sandbox.run(&dir, &["folder", "create", typed]);
+        assert_eq!(real.error_code(), code, "{typed}: {}", real.describe());
+    }
+    let typed = "projekty/Ważne: plan?";
+    let dry = sandbox.run(&dir, &["--dry-run", "folder", "create", typed]);
+    assert_eq!(dry.code, 0, "{}", dry.describe());
+    assert!(dry.flag("dryRun"));
+    assert_eq!(dry.text("path"), "Projekty/Ważne plan");
+    assert!(!exists(&dir, "Projekty/Ważne plan"));
+    let real = sandbox.run(&dir, &["folder", "create", typed]);
+    assert_eq!(real.code, 0, "{}", real.describe());
+    assert_eq!(real.text("path"), dry.text("path"));
+    assert!(Path::new(&dir).join("Projekty/Ważne plan").is_dir());
+    // A folder that is there: the dry run names it as it is spelled, as the run.
+    let dry = sandbox.run(&dir, &["--dry-run", "folder", "create", "PROJEKTY"]);
+    assert_eq!(dry.text("path"), "Projekty", "{}", dry.describe());
+}
+
 /// A long title of letters beyond ASCII still names a file: 255 bytes a name is what ext4, F2FS
 /// and exFAT take, and 130 Polish letters are 260.
 #[test]
