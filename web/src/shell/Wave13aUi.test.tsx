@@ -153,7 +153,7 @@ describe('Wave 13A: Original Brulion SVG Icons, Borderless Nocny 2 & Editor/Jour
     await screen.findByTestId('settings-view');
 
     const toggleBtn = screen.getByTestId('settings-borderless-sheet-toggle');
-    expect(toggleBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(toggleBtn).toHaveAttribute('aria-checked', 'true');
     fireEvent.click(toggleBtn);
 
     expect(useAppStore.getState().borderlessSheet).toBe(false);

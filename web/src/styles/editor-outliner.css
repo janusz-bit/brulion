@@ -587,6 +587,13 @@
 /* The editing textarea soft-wraps exactly like the mirror layer below, so a long block keeps
    every line visible (BlockItem syncs its height to the wrapped content) and never scrolls
    sideways, on the desktop and at phone width. */
+/* The block being written is marked by its caret, its wash and the coral dot in the margin
+   (DESIGN.md "The margin"), never by a focus rectangle around the line: Enter and the arrow
+   keys — the outliner's own keys — would otherwise box every block the caret enters. */
+:root[data-input-modality='keyboard'] .block-input:focus-visible {
+  outline: none;
+}
+
 .block-input {
   box-sizing: border-box;
   min-width: 0;
@@ -2014,12 +2021,15 @@
 
 /* ── Inline calculation result in Outline display mode ────────────────────── */
 
+/* A result is a number on a well, in ink: coral marks today, the place and the one primary
+   action — on a value it read as an error (DESIGN.md "The One Warm Light Rule"). */
 .eo-inline-calc {
   display: inline-block;
   padding: 0 6px;
   border-radius: var(--brulion-radius-xs);
-  background: var(--brulion-accent-bg);
-  color: var(--brulion-accent-text);
+  background: var(--brulion-chip-neutral-bg);
+  color: var(--brulion-fg);
+  font-weight: 500;
   font-family: var(--brulion-font-mono);
   font-size: 0.9em;
   font-variant-numeric: tabular-nums;

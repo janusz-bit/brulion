@@ -3568,16 +3568,19 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                     <div className="settings-field-title">{t('settingsBorderlessSheetTitle')}</div>
                     <div className="settings-field-desc">{t('settingsBorderlessSheetDesc')}</div>
                   </div>
-                  <Button
+                  <button
                     type="button"
-                    variant={borderlessSheet ? 'primary' : 'secondary'}
-                    size="sm"
+                    role="switch"
+                    aria-checked={borderlessSheet}
+                    aria-label={t('settingsBorderlessSheetTitle')}
+                    className={`b-switch ${borderlessSheet ? 'b-switch--on' : ''}`.trim()}
                     data-testid="settings-borderless-sheet-toggle"
-                    aria-pressed={borderlessSheet}
                     onClick={handleToggleBorderlessSheet}
                   >
-                    {borderlessSheet ? t('settingsToggleOn') : t('settingsToggleOff')}
-                  </Button>
+                    <span className="b-switch__track" aria-hidden="true">
+                      <span className="b-switch__thumb" />
+                    </span>
+                  </button>
                 </div>
               </>
             ) : null}
@@ -3592,18 +3595,22 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                     <div className="settings-field-title">{t('settingsReduceMotion')}</div>
                     <div className="settings-field-desc">{t('settingsReduceMotionDesc')}</div>
                   </div>
-                  <Button
-                    variant={reduceMotion ? 'primary' : 'secondary'}
-                    size="sm"
-                    aria-pressed={reduceMotion}
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={reduceMotion}
+                    aria-label={t('settingsReduceMotion')}
+                    className={`b-switch ${reduceMotion ? 'b-switch--on' : ''}`.trim()}
                     onClick={() =>
                       void setAppearance({ reduceMotion: !reduceMotion }).catch((err) =>
                         reportSettingsError(err, 'appearance-err'),
                       )
                     }
                   >
-                    {reduceMotion ? t('settingsToggleOn') : t('settingsToggleOff')}
-                  </Button>
+                    <span className="b-switch__track" aria-hidden="true">
+                      <span className="b-switch__thumb" />
+                    </span>
+                  </button>
                 </div>
               </>
             ) : null}
@@ -3616,18 +3623,22 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                   <div className="settings-field-title">{t('settingsNewLook')}</div>
                   <div className="settings-field-desc">{t('settingsNewLookDesc')}</div>
                 </div>
-                <Button
-                  variant={newLook ? 'primary' : 'secondary'}
-                  size="sm"
-                  aria-pressed={newLook}
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={newLook}
+                  aria-label={t('settingsNewLook')}
+                  className={`b-switch ${newLook ? 'b-switch--on' : ''}`.trim()}
                   onClick={() =>
                     void setAppearance({ newLook: !newLook }).catch((err) =>
                       reportSettingsError(err, 'appearance-err'),
                     )
                   }
                 >
-                  {newLook ? t('settingsToggleOn') : t('settingsToggleOff')}
-                </Button>
+                  <span className="b-switch__track" aria-hidden="true">
+                    <span className="b-switch__thumb" />
+                  </span>
+                </button>
               </div>
             ) : null}
 
@@ -3722,8 +3733,10 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                     </span>
                   </div>
                 </div>
+                {/* Coral is for work waiting (DESIGN.md "Buttons"): a notebook that stays on
+                    this device has nothing to send. */}
                 <Button
-                  variant="primary"
+                  variant={syncStatus.state === 'local' ? 'secondary' : 'primary'}
                   loading={syncStatus.state === 'syncing'}
                   icon={<RefreshCw size={15} />}
                   onClick={() => void triggerSync()}
@@ -3930,19 +3943,22 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                           </div>
                           <div className="settings-field-desc">{t('settingsSyncE2eDesc')}</div>
                         </div>
-                        <Button
+                        <button
                           type="button"
-                          variant={syncE2eEnabled ? 'primary' : 'secondary'}
-                          size="sm"
+                          role="switch"
+                          aria-checked={syncE2eEnabled}
+                          aria-label={t('settingsSyncE2eTitle')}
+                          className={`b-switch ${syncE2eEnabled ? 'b-switch--on' : ''}`.trim()}
                           data-testid="sync-e2e-toggle"
-                          aria-pressed={syncE2eEnabled}
                           onClick={() => {
                             setSyncE2eEnabled((prev) => !prev);
                             setSyncTestResult(null);
                           }}
                         >
-                          {syncE2eEnabled ? t('settingsToggleOn') : t('settingsToggleOff')}
-                        </Button>
+                          <span className="b-switch__track" aria-hidden="true">
+                            <span className="b-switch__thumb" />
+                          </span>
+                        </button>
                       </div>
 
                       {syncE2eEnabled ? (
@@ -4086,7 +4102,9 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                     </Button>
                     <Button
                       type="button"
-                      variant="primary"
+                      // One coral button on the view: saving the first configuration, then
+                      // "Sync now" above once there is somewhere to sync with.
+                      variant={syncStatus.state === 'local' ? 'primary' : 'secondary'}
                       size="sm"
                       data-testid="sync-save-btn"
                       loading={savingSync}
@@ -4640,7 +4658,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                   <div className="settings-sync-actions">
                     <Button
                       type="button"
-                      variant="primary"
+                      variant="secondary"
                       size="sm"
                       data-testid="syncthing-check-btn"
                       icon={<RefreshCw size={14} />}
@@ -5015,7 +5033,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                       </Button>
                       <Button
                         type="button"
-                        variant="primary"
+                        variant="secondary"
                         size="sm"
                         icon={<Plus size={13} />}
                         data-testid="schedule-add-btn"
@@ -5379,7 +5397,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                     </div>
                     <Button
                       type="button"
-                      variant={webhookListenerRunning ? 'secondary' : 'primary'}
+                      variant="secondary"
                       size="sm"
                       loading={togglingWebhookListener}
                       data-testid="webhook-listener-toggle-btn"
@@ -6530,21 +6548,22 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                           {t('settingsIoPublishIncludeAttachmentsDesc')}
                         </div>
                       </div>
-                      <Button
+                      <button
                         type="button"
-                        variant={publishIncludeAttachments ? 'primary' : 'secondary'}
-                        size="sm"
-                        aria-pressed={publishIncludeAttachments}
+                        role="switch"
+                        aria-checked={publishIncludeAttachments}
+                        aria-label={t('settingsIoPublishIncludeAttachmentsLabel')}
+                        className={`b-switch ${publishIncludeAttachments ? 'b-switch--on' : ''}`.trim()}
                         data-testid="io-publish-attachments-toggle"
                         onClick={() => {
                           setPublishIncludeAttachments((prev) => !prev);
                           setPublishPreviewResult(null);
                         }}
                       >
-                        {publishIncludeAttachments
-                          ? t('settingsToggleOn')
-                          : t('settingsToggleOff')}
-                      </Button>
+                        <span className="b-switch__track" aria-hidden="true">
+                          <span className="b-switch__thumb" />
+                        </span>
+                      </button>
                     </div>
 
                     <div className="io-protect-box" data-testid="io-publish-protect-box">
@@ -6558,11 +6577,12 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                             {t('settingsIoPublishProtectDesc')}
                           </div>
                         </div>
-                        <Button
+                        <button
                           type="button"
-                          variant={publishProtect ? 'primary' : 'secondary'}
-                          size="sm"
-                          aria-pressed={publishProtect}
+                          role="switch"
+                          aria-checked={publishProtect}
+                          aria-label={t('settingsIoPublishProtectTitle')}
+                          className={`b-switch ${publishProtect ? 'b-switch--on' : ''}`.trim()}
                           data-testid="io-publish-protect-toggle"
                           onClick={() => {
                             setPublishProtect((prev) => {
@@ -6576,8 +6596,10 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                             setPublishError(null);
                           }}
                         >
-                          {publishProtect ? t('settingsToggleOn') : t('settingsToggleOff')}
-                        </Button>
+                          <span className="b-switch__track" aria-hidden="true">
+                            <span className="b-switch__thumb" />
+                          </span>
+                        </button>
                       </div>
 
                       {publishProtect ? (
@@ -6940,15 +6962,19 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                     <div className="settings-field-title">{t('settingsCloseToTrayTitle')}</div>
                     <div className="settings-field-desc">{t('settingsCloseToTrayDesc')}</div>
                   </div>
-                  <Button
-                    variant={closeToTray ? 'primary' : 'secondary'}
-                    size="sm"
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={closeToTray}
+                    aria-label={t('settingsCloseToTrayTitle')}
+                    className={`b-switch ${closeToTray ? 'b-switch--on' : ''}`.trim()}
                     data-testid="settings-close-to-tray-toggle"
-                    aria-pressed={closeToTray}
                     onClick={() => void handleToggleCloseToTray()}
                   >
-                    {closeToTray ? t('settingsToggleOn') : t('settingsToggleOff')}
-                  </Button>
+                    <span className="b-switch__track" aria-hidden="true">
+                      <span className="b-switch__thumb" />
+                    </span>
+                  </button>
                 </div>
               </>
             ) : null}
@@ -7122,7 +7148,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
               <div className="settings-conflicts-actions">
                 <Button
                   type="button"
-                  variant="primary"
+                  variant="secondary"
                   size="sm"
                   icon={<KeyRound size={14} />}
                   data-testid="settings-security-configure-btn"
@@ -7233,7 +7259,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
               </div>
               <Button
                 type="button"
-                variant="primary"
+                variant="secondary"
                 size="sm"
                 data-testid="settings-about-docs-btn"
                 icon={isDocsVault ? <ArrowLeft size={14} /> : <BookOpen size={14} />}

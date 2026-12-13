@@ -1172,44 +1172,50 @@
   padding: 28px 20px;
 }
 
+/* A new thread's start is calm and centred — its question, a sentence and the actions as one
+   group on the page's ground, no box around them and no icon tile above (DESIGN.md "Thread
+   start", "Empty states", "Composer": a new thread). */
 .agents-empty-canvas__card {
   width: 100%;
-  max-width: 440px;
+  max-width: 600px;
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
   gap: 12px;
   padding: 28px 24px;
-  border-radius: var(--brulion-radius-lg);
-  background: var(--brulion-bg-pane);
-  border: 1px solid var(--brulion-border-subtle);
 }
 
 .agents-empty-canvas__icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 48px;
-  height: 48px;
-  border-radius: var(--brulion-radius-full);
-  background: var(--brulion-agent-bg);
-  color: var(--brulion-agent);
+  display: none;
 }
 
+/* Thread start: Inter 600, 24 px (25 px on touch), −0.2 px — an agent's place speaks in the
+   interface's voice, not the note's serif (DESIGN.md "The Three Voices Rule"). */
 .agents-empty-canvas__title {
   margin: 0;
-  font-family: var(--brulion-font-reading);
-  font-size: 20px;
-  font-weight: 700;
+  font-family: var(--brulion-font-ui);
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.2px;
   color: var(--brulion-fg);
 }
 
+:root[data-mobile-shell='true'] .agents-empty-canvas__title {
+  font-size: 25px;
+}
+
+/* Its explanation at Transcript size in ink muted. */
 .agents-empty-canvas__desc {
   margin: 0;
-  font-size: 13.5px;
+  font-size: 15px;
   line-height: 1.5;
   color: var(--brulion-fg-muted);
+}
+
+:root[data-mobile-shell='true'] .agents-empty-canvas__desc {
+  font-size: 16px;
 }
 
 .agents-empty-canvas__actions {

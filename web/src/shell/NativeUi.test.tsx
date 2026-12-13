@@ -140,14 +140,15 @@ describe('Native Tauri UI integration (VaultSwitcherModal & SettingsView)', () =
     fireEvent.click(within(settings).getByRole('button', { name: 'Brulion' }));
 
     const toggle = await within(settings).findByTestId('settings-close-to-tray-toggle');
-    expect(toggle).toHaveTextContent('Wł.');
-    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    // A switch as the settings' other toggles are, named by its row.
+    expect(toggle).toHaveAttribute('role', 'switch');
+    expect(toggle).toHaveAccessibleName('Zamykaj do zasobnika systemowego');
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
 
     fireEvent.click(toggle);
 
     await waitFor(() => {
-      expect(toggle).toHaveTextContent('Wył.');
-      expect(toggle).toHaveAttribute('aria-pressed', 'false');
+      expect(toggle).toHaveAttribute('aria-checked', 'false');
     });
     expect(window.localStorage.getItem(CLOSE_TO_TRAY_STORAGE_KEY)).toBe('false');
     expect(invoke).toHaveBeenCalledWith('set_close_to_tray', { enabled: false }, undefined);
@@ -503,14 +504,13 @@ describe('Native Tauri UI integration (VaultSwitcherModal & SettingsView)', () =
     const e2eSection = await within(syncConfigCard).findByTestId('settings-sync-e2e');
     const e2eToggle = within(e2eSection).getByTestId('sync-e2e-toggle');
 
-    expect(e2eToggle).toHaveTextContent('Wył.');
-    expect(e2eToggle).toHaveAttribute('aria-pressed', 'false');
+    expect(e2eToggle).toHaveAttribute('role', 'switch');
+    expect(e2eToggle).toHaveAttribute('aria-checked', 'false');
     expect(within(e2eSection).queryByTestId('sync-e2e-passphrase-input')).not.toBeInTheDocument();
 
     // Enable E2E encryption, type passphrase, and save
     fireEvent.click(e2eToggle);
-    expect(e2eToggle).toHaveTextContent('Wł.');
-    expect(e2eToggle).toHaveAttribute('aria-pressed', 'true');
+    expect(e2eToggle).toHaveAttribute('aria-checked', 'true');
 
     const passphraseInput = within(e2eSection).getByTestId('sync-e2e-passphrase-input');
     fireEvent.change(passphraseInput, {

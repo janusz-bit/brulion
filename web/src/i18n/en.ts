@@ -80,6 +80,7 @@ export const en: TranslationDict = {
   switcherEmpty: 'No matching pages found',
   paletteFooterNavigate: 'navigate',
   paletteFooterOpen: 'open',
+  switcherFooterNewTab: 'new tab',
   paletteFooterClose: 'close',
   paletteFooterHint: 'Type to search every command',
   paletteCreateNamed: 'New page “{title}”',

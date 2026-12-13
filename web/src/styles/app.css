@@ -647,16 +647,22 @@ input[type='radio'] {
   font-size: var(--brulion-text-body);
 }
 
-.b-toast--success {
-  border-left: 3px solid var(--brulion-success);
+/* A toast's tone is its leading mark (ToastStack): green done, amber heed, crimson failed. */
+.b-toast__mark {
+  flex-shrink: 0;
+  margin-left: -4px;
 }
 
-.b-toast--warning {
-  border-left: 3px solid var(--brulion-reminder);
+.b-toast--success .b-toast__mark {
+  color: var(--brulion-success);
 }
 
-.b-toast--danger {
-  border-left: 3px solid var(--brulion-danger);
+.b-toast--warning .b-toast__mark {
+  color: var(--brulion-reminder);
+}
+
+.b-toast--danger .b-toast__mark {
+  color: var(--brulion-danger-text);
 }
 
 /* --- Desktop / Tablet / Phone AppShell ------------------------------------------------------- */
