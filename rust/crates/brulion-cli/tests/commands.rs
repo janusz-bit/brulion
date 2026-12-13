@@ -757,6 +757,45 @@ fn task_dependencies_and_clock() {
     );
 }
 
+/// `task set` / `task done` on a line that can never be a task — a heading, a table row, a line of
+/// code, a rule — is refused: it used to answer ok, "done" and "it is one now" with nothing
+/// changed. A plain line still becomes a task, with the warning.
+#[test]
+fn a_line_that_cannot_be_a_task_is_refused() {
+    let mut sandbox = Sandbox::new("not-a-task");
+    let text = "# Plan dnia\n\n| co | kiedy |\n|---|---|\n| pranie | dziś |\n\n```\nkod\n```\n\n---\n\nZażółć gęślą jaźń\n";
+    let dir = sandbox.vault(&[("Plan.md", text)]);
+    for line in ["Plan.md#L1", "Plan.md#L5", "Plan.md#L8", "Plan.md#L11"] {
+        let r = sandbox.run(&dir, &["task", "done", line]);
+        assert_eq!(
+            (r.code, r.error_code()),
+            (2, "not_a_task".to_owned()),
+            "{line}: {}",
+            r.describe()
+        );
+        assert_eq!(
+            r.json.value("error").get("details").get("ref").to_qstring(),
+            line
+        );
+        let r = sandbox.run(&dir, &["task", "set", line, "w toku"]);
+        assert_eq!(r.error_code(), "not_a_task", "{line}: {}", r.describe());
+    }
+    assert_eq!(read_text(&dir, "Plan.md"), text);
+    // "No status" for such a line changes nothing and is no error, as before.
+    let r = sandbox.run(&dir, &["task", "set", "Plan.md#L1", "none"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(r.warnings().is_empty(), "{}", r.describe());
+    // A plain line still becomes a task, with the warning.
+    let r = sandbox.run(&dir, &["task", "done", "Plan.md#L13"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(r.warned("became_a_task"), "{}", r.describe());
+    assert!(
+        read_text(&dir, "Plan.md").ends_with("\n- [x] Zażółć gęślą jaźń ✅ 2026-10-14\n"),
+        "{}",
+        read_text(&dir, "Plan.md")
+    );
+}
+
 #[test]
 fn reminders() {
     let mut sandbox = Sandbox::new("remind");

@@ -558,6 +558,23 @@ pub(super) fn task_set(call: &mut Call<'_>) -> CommandResult {
                 Some(status) => set_task_status_logged(content, line, status, &log, &env.zone),
                 None => remove_task_marker(content, line),
             };
+            // A heading, a table row, a rule, a line of code or of the frontmatter never becomes
+            // a task: nothing changed, so the answer must not say "done" (or "it is one now").
+            if !was_task && wanted.status.is_some() && next == content {
+                let mut details = Object::new();
+                details.insert("ref", format_ref(&target.item));
+                diag.set_error(
+                    EXIT_USAGE,
+                    "not_a_task",
+                    &tr!(
+                        "brulion::cli",
+                        "The line is no task: %1",
+                        line_text(content, int(line))
+                    ),
+                    details,
+                );
+                return None;
+            }
             inserted = int(split_lines(&next).len()) - int(split_lines(content).len());
             Some(next)
         },
