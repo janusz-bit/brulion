@@ -122,20 +122,6 @@ no open items left.
   * **Tests:** Rust tests in `brulion-spell` for bundled resource discovery on Unicode/Polish paths
     and desktop E2E verification on Linux/Windows/macOS in `desktop-e2e.yml`.
 
-* **Update UX-bench harness, `PRODUCT.md`, `docs/CODE.md`, and `docs/TAURI.md` for Tauri v2 and
-  remove stale `atrament-rs-windows.yml`** *(proposed by Opus 5.5 & Sonnet 5.5)*
-  * **Problem:** `scripts/ux-bench/run-round.sh:44,81` still invokes deleted `build-clang` and
-    `scripts/dev-build.sh`, `PRODUCT.md` still describes Qt Quick and Atrament, `docs/CODE.md:823`
-    still references Qt WebEngine, `docs/TAURI.md:579` still lists two already-fixed desktop E2E
-    gaps as `todo`, and `.github/workflows/atrament-rs-windows.yml` still sits in `.github/workflows/`
-    for the superseded `atrament-rs` crate.
-  * **Done when:** `scripts/ux-bench/` drives the Tauri desktop binary via `scripts/app-control.sh`
-    and `brulion-cli app …`, `PRODUCT.md` / `docs/CODE.md` / `docs/TAURI.md` accurately reflect the
-    pure-Rust + Tauri v2 + React + WASM stack, and `.github/workflows/atrament-rs-windows.yml` is
-    removed.
-  * **Tests:** `node --check` and `bash -n` on all `scripts/ux-bench/*` files, plus a smoke run of
-    `scripts/ux-bench/run-round.sh` against the built Tauri app.
-
 * **Rewrite the Qt-era `docs/ANDROID.md`, `docs/WEB.md` and `docs/RELEASE.md` for Tauri v2**
   *(proposed by Fable 5.2 while restoring the F-Droid repository, 2026-12-14)*
   * **Problem:** Outside its "Brulion's own F-Droid repository" section, `docs/ANDROID.md` still
@@ -373,20 +359,6 @@ no open items left.
     a page) ends on that view; `tests/desktop/recovery.test.mjs` and `render-errors.test.mjs`:
     after the reload `state.currentRoute` matches the selected tab.
 
-* **Fix leaked post-unmount save-status timeout in `web/src/views/SettingsEditorSection.tsx`**
-  *(proposed by Gemini 4 Neon in PR #293, 2026-12-14)*
-  * **Problem:** `savePatch` (`web/src/views/SettingsEditorSection.tsx:62-76`) awaits
-    `updateSettings(patch)` and then calls `setSaveStatus('saved')` and schedules
-    `timerRef.current = setTimeout(() => setSaveStatus('idle'), 2000)` without checking whether the
-    component is still mounted. If the component unmounts while `updateSettings` is in flight, the
-    unmount cleanup runs before the timeout is created and the timer fires after unmount/jsdom
-    teardown (causing intermittent `ReferenceError: window is not defined` in
-    `SettingsParityM7.test.tsx`).
-  * **Done when:** Post-await state updates and `setTimeout` in `savePatch` are guarded with a
-    `mountedRef` cleared in the unmount effect.
-  * **Tests:** Vitest unmount-during-in-flight-`updateSettings` regression test in
-    `web/src/views/SettingsParityM7.test.tsx` (verified failing before the fix).
-
 * **Handle follow-up `ClientAction::Connect` in `AppSocketBridge::pump` (`brulion-cli`)**
   *(proposed by Opus 5.5 in PR #289, 2026-12-14)*
   * **Problem:** `AppSocketBridge::pump` (`rust/crates/brulion-cli/src/commands/serve_runtime.rs:269`)
@@ -400,7 +372,7 @@ no open items left.
 * **Sync docs after recent PRs (Todoist guide, Windows loopback IPC, `journal.capture` write guard,
   `brulion-markdown` lone-`\r`, per-ABI Android `versionCode`, backup/GitHub sync, German parity
   guides/store texts, and four-workspace `cargo-deny` policy)** *(harvested from merged PRs #287,
-  #289, #290, #291, #292, #295, #302, #303, #305, 2026-12-14)*
+  #289, #290, #291, #292, #295, #302, #303, #305, #316, 2026-12-14)*
   * **Problem:** Several docs lag behind recently merged changes: `docs/guide/{en,pl,de}/Import*.md`
     (line 54) does not mention that Todoist token import carries completed tasks (`- [x] … ✅ date`)
     and archived projects; `docs/TAURI.md` and `docs/CLI.md` ("Live changes", `BRULION_APP_SOCKET`)
@@ -408,7 +380,9 @@ no open items left.
     ("Writing a whole note") does not mention that `journal.capture` fails with `io_error` on
     unreadable journal files and writes via compare-and-swap; `docs/RUST.md`
     ("Found while porting `markdown`", ~line 2322) still says the lone-`\r` block-property merge is
-    "kept as the C++ has it", and P14/R13 (~lines 199, 239) plus `CLAUDE.md` still reference
+    "kept as the C++ has it", P16 (~line 240) and Phase 8's Windows row (~line 2102) still mention
+    removed `.github/workflows/atrament-rs-windows.yml`, and P14/R13 (~lines 199, 239) plus
+    `CLAUDE.md` still reference
     `ctest`/`rust_deny` and single-workspace `cargo deny check licenses bans sources` without
     recording `CDLA-Permissive-2.0` (`webpki-roots`), `advisories`, all four workspaces, or
     `.github/workflows/fastlane-metadata.yml`; `docs/GOOGLE_PLAY.md` (§4) and
@@ -646,3 +620,98 @@ no open items left.
     diacritics).
   * **Tests:** Unit tests in `brulion-tr` and `brulion-app-io` verifying English, Polish, and
     German formatting of those warnings.
+
+* **Guard post-unmount save-status and one-shot timers across remaining Settings views** *(proposed
+  by Fable 5.2 in PR #304, 2026-12-14)*
+  * **Problem:** Four sibling Settings components (`SettingsMediaSection.tsx:137-150`,
+    `SettingsLayoutSection.tsx:114-127`, `SettingsFlashcardsCard.tsx:93-108`,
+    `SettingsVaultStructure.tsx:87-102`) still set `saved` and schedule `setTimeout(..., 2000)`
+    after an `await` without a mounted check, and five Settings files
+    (`SettingsMcpSupervisorCard.tsx:139`, `SettingsAutomationM9b.tsx:135`,
+    `SettingsRemindersSection.tsx:397,400`, `SettingsView.tsx:6788`, `SettingsCalDavCard.tsx:355`)
+    fire one-shot `window.setTimeout` calls without storing or clearing the timer ID on unmount.
+  * **Done when:** A shared guarded `useSaveStatus` hook (e.g. beside `SettingsSaveStatus` in
+    `web/src/views/SettingsM7Primitives.tsx`) is adopted by `SettingsEditorSection` and the four
+    sibling Settings sections, and all five one-shot Settings timers are cleared on unmount.
+  * **Tests:** Vitest fake-timer unmount-during-in-flight and unmount-before-timer tests covering
+    all affected Settings components.
+
+* **Make Settings › Editor "Try again" retry failed spellcheck saves (or hide when not retryable)**
+  *(proposed by Fable 5.2 in PR #304, 2026-12-14)*
+  * **Problem:** `SettingsEditorSection.tsx` shares one "Try again" button across settings patches
+    and spellcheck actions (`spell.setConfig`, `spell.addWord`, `spell.removeWord`), but only
+    settings patches are stored for retry, so clicking "Try again" after a failed spellcheck call
+    does nothing.
+  * **Done when:** Clicking "Try again" after a failed spellcheck mutation retries the failed
+    spellcheck operation (or the button is omitted for non-retryable spellcheck failures).
+  * **Tests:** Vitest tests in `web/src/views/SettingsParityM7.test.tsx` covering failed spellcheck
+    save and retry behavior.
+
+* **Place editor caret at click position in `BlockItem.tsx` instead of block start** *(proposed by
+  Opus 5.5 in PR #316, 2026-12-14)*
+  * **Problem:** Clicking a rendered block's text in `web/src/shell/BlockItem.tsx` focuses the block
+    without setting `pendingCaretOffset`, so `selectionStart` lands at `0` (the start of the block)
+    instead of where the user clicked.
+  * **Done when:** Clicking rendered block text computes the clicked character offset (e.g. via
+    `caretPositionFromPoint` / `caretRangeFromPoint` mapped back to markdown source offset) and
+    places the caret there (including Polish diacritics and inline formatting).
+  * **Tests:** Vitest tests for `BlockItem` click-to-caret mapping and a desktop E2E test in
+    `tests/desktop/` verifying clicking the end/middle of a block and typing inserts at that point.
+
+* **Close wiki-link suggestion listbox after selection and support `Alt+Enter` to follow link at
+  caret** *(proposed by Opus 5.5 in PR #316, 2026-12-14)*
+  * **Problem:** In the block editor, typing `[[Rec` and pressing `Enter` inserts `[[Recipes]]` but
+    leaves the "Link page" suggestion listbox open with the stale query until `Escape` is pressed;
+    meanwhile `Alt+Enter` inside a `[[Link]]` splits the block instead of opening the linked page,
+    leaving keyboard-only users with no shortcut to follow links from the editor.
+  * **Done when:** Picking a wiki-link suggestion closes the suggestion listbox immediately, and
+    pressing `Alt+Enter` while the caret is inside a `[[Page]]` link opens that page (preserving
+    normal block-split behavior elsewhere).
+  * **Tests:** Vitest editor keyboard/autocomplete tests and a desktop E2E test in `tests/desktop/`
+    verifying both picking a suggestion and following a link via `Alt+Enter`.
+
+* **Fix `brulion-cli app type` losing auto-paired brackets (`[[`) when typing in one command**
+  *(proposed by Opus 5.5 in PR #316, 2026-12-14)*
+  * **Problem:** `brulion-cli app type "Shopping for [[Rec"` into an editor block produces
+    `"Shopping for Rec"` because the editor's `[` → `[]` auto-pairing moves the caret while
+    `web/src/shell/ipcDomBridge.ts` dispatches subsequent characters in a tight burst before React
+    commits the paired update.
+  * **Done when:** `ipcDomBridge.ts` lets editor state/caret updates settle between typed characters
+    so `app type "Shopping for [[Rec"` produces the exact expected text with brackets intact.
+  * **Tests:** Desktop E2E regression case in `tests/desktop/remote-control.test.mjs` typing
+    `"Shopping for [[Rec"` (and Polish text) via `app type`.
+
+* **Honor selected language (e.g. English) when creating the first-run welcome journal** *(proposed
+  by Opus 5.5 in PR #316, 2026-12-14)*
+  * **Problem:** Picking English in the first-run setup (even with `LANG=en_US.UTF-8`) still writes
+    the Polish welcome starter content ("Witaj w Brulionie — to Twój dzisiejszy dziennik") into
+    today's journal because `welcome_starter_content(language)` in `src-tauri/src/backend.rs`
+    receives the wrong language.
+  * **Done when:** First-run setup passes the user's chosen language (`en`/`pl`/`de`) through to
+    `welcome_starter_content` so today's starter journal is written in the selected language.
+  * **Tests:** Rust test in `src-tauri` for `welcome_starter_content` across `en`/`pl`/`de` and a
+    desktop E2E case in `tests/desktop/first-run.test.mjs` completing setup in English.
+
+* **Avoid exposing host Tailscale tailnet identity in isolated/fresh profiles (`Agents → Devices`)**
+  *(proposed by Opus 5.5 in PR #316, 2026-12-14)*
+  * **Problem:** An isolated profile (`scripts/app-control.sh` or fresh profile where remote device
+    pairing has never been enabled) probes host `tailscaled` and displays
+    `"Tailscale running · <tailnet>"` in Agents → Devices, leaking host network identity into
+    isolated instances and screenshots.
+  * **Done when:** Host `tailscaled` probing is gated behind an explicit user opt-in / remote-device
+    setting (or disabled when an isolated profile flag / env is set), without breaking normal paired
+    device discovery when enabled.
+  * **Tests:** Rust unit tests in `src-tauri` / `brulion-cli-serve` verifying isolated/unenabled
+    profiles do not probe or surface host tailnet names, plus Vitest for `AgentsView` Devices panel.
+
+* **Port the six UX-bench agent scenarios to the Agents view, fix `app chat start --project`, and
+  wire `tst_ux_bench.sh` into CI** *(proposed by Opus 5.5 in PR #316, 2026-12-14)*
+  * **Problem:** The six agent scenarios in `scripts/ux-bench/brulion.mjs` are currently skipped
+    because `brulion-cli app chat start --project` returns `ok` without creating a visible thread in
+    the Agents view (`chat list` stays empty), and `tests/scripts/tst_ux_bench.sh` is not yet wired
+    into any GitHub Actions workflow.
+  * **Done when:** `app chat start --project` creates a visible thread in the Agents view, the six
+    agent scenarios run cleanly against the Tauri Agents view using a scripted ACP command, and CI
+    runs `tests/scripts/tst_ux_bench.sh` on `scripts/ux-bench/**` changes.
+  * **Tests:** `tests/scripts/tst_ux_bench.sh`, desktop E2E verifying `app chat start --project`
+    creates a listed thread, and a UX-bench smoke run covering the agent scenarios.
