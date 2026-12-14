@@ -4190,6 +4190,8 @@ export const pl = {
   androidShareSavedPage: 'Zapisano w: {title}',
   androidShareOpenAction: 'Otwórz',
   androidShareUndone: 'Usunięto z powrotem',
+  androidShareUndoChanged: 'Nie cofnięto: udostępniony tekst został w międzyczasie zmieniony',
+  androidShareUndoFailed: 'Nie udało się cofnąć udostępnienia',
   androidShareSaveFailed: 'Nie udało się zapisać: {error}',
   androidShareDiscardPrompt: 'Odrzucić zmiany?',
   androidShareDiscardConfirm: 'Odrzuć',
@@ -4302,7 +4304,11 @@ export const pl = {
   aiChatChangesStatAria: 'Dodane linie: {added}, usunięte: {removed}',
   aiChatChangesShowMore: 'Pokaż pozostałe linie ({count})',
   aiChatChangesSummary: 'Zastosowano: {applied} · odrzucono: {rejected}',
-  aiChatChangesConflict: 'Notatka zmieniła się od czasu tej propozycji.',
+  aiChatChangesConflict: 'Notatka zmieniła się od czasu tej propozycji. Niczego nie zapisano.',
+  aiChatChangesConflictDiff: 'Porównanie z notatką w obecnej postaci: linie oznaczone jako usunięte obejmują Twoje nowsze zmiany, które zastosowanie by zastąpiło.',
+  aiChatChangesApplyToCurrent: 'Zastosuj do obecnej notatki',
+  aiChatChangesRefresh: 'Odśwież',
+  aiChatChangesApplyFailed: 'Nie udało się zastosować zmiany.',
 
   // Chat: question card
   aiChatQuestionAria: 'Pytanie asystenta',

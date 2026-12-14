@@ -89,6 +89,8 @@ rpc_methods! {
     "journal.dayPage" => JournalDayPage(JournalDayPageParams) -> JournalDayPageResult;
     "page.read" => PageRead(PageIdParams) -> PageDetail;
     "page.write" => PageWrite(PageWriteParams) -> PageDetail;
+    "page.append" => PageAppend(PageAppendParams) -> PageAppendResult;
+    "page.unappend" => PageUnappend(PageAppendUndo) -> PageUnappendResult;
     "page.create" => PageCreate(PageCreateParams) -> PageDetail;
     "page.followLink" => PageFollowLink(PageFollowLinkParams) -> PageFollowLinkResult;
     "page.rename" => PageRename(PageRenameParams) -> PageDetail;

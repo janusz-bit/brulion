@@ -4171,6 +4171,8 @@ export const de: TranslationDict = {
   androidShareSavedPage: 'Gespeichert in: {title}',
   androidShareOpenAction: 'Öffnen',
   androidShareUndone: 'Wieder entfernt',
+  androidShareUndoChanged: 'Nicht rückgängig gemacht: Der geteilte Text wurde inzwischen geändert',
+  androidShareUndoFailed: 'Teilen konnte nicht rückgängig gemacht werden',
   androidShareSaveFailed: 'Speichern fehlgeschlagen: {error}',
   androidShareDiscardPrompt: 'Änderungen verwerfen?',
   androidShareDiscardConfirm: 'Verwerfen',
@@ -4283,7 +4285,11 @@ export const de: TranslationDict = {
   aiChatChangesStatAria: '{added} Zeilen hinzugefügt, {removed} entfernt',
   aiChatChangesShowMore: '{count} weitere Zeilen anzeigen',
   aiChatChangesSummary: '{applied} angewendet · {rejected} abgelehnt',
-  aiChatChangesConflict: 'Die Notiz wurde seit diesem Vorschlag geändert.',
+  aiChatChangesConflict: 'Die Notiz wurde seit diesem Vorschlag geändert. Es wurde nichts geschrieben.',
+  aiChatChangesConflictDiff: 'Verglichen mit der Notiz in ihrer jetzigen Form: Als entfernt markierte Zeilen enthalten deine neueren Änderungen, die das Anwenden ersetzen würde.',
+  aiChatChangesApplyToCurrent: 'Auf aktuelle Notiz anwenden',
+  aiChatChangesRefresh: 'Aktualisieren',
+  aiChatChangesApplyFailed: 'Die Änderung konnte nicht angewendet werden.',
 
   // Chat: question card
   aiChatQuestionAria: 'Frage des Assistenten',

@@ -1,7 +1,7 @@
 # Brulion Tauri v2 Shell & IPC Contract
 
 `src-tauri/` is Brulion's standalone Tauri v2 desktop (Linux, Windows, macOS) and Android shell.
-It delegates the full 219-method typed JSON-RPC and `ShellEvent` contract directly to the shared
+It delegates the full 221-method typed JSON-RPC and `ShellEvent` contract directly to the shared
 pure-Rust `brulion-app-shell` crate (`../rust/crates/brulion-app-shell`), layering native desktop
 and Android host capabilities beside it (OS filesystem `StdFs`, system clock, persisted
 `recentVaults` / `lastVault`, recursive filesystem watching, asset-protocol scoping, desktop tray,
@@ -282,7 +282,7 @@ and the `brulion-android` plugin).
 
 ## Typed RPC Methods (`invoke('rpc', { method, params })`)
 
-All 219 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
+All 221 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
 `brulion-wasm`. Every text position exchanged over this JSON-RPC contract (offsets, cursors,
 columns, and ranges) is measured in **UTF-16 code units** (JavaScript string indices) of the string
 the web frontend holds; `brulion-app-shell` converts to and from internal UTF-8 byte offsets at the
@@ -297,7 +297,8 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `journal.list` | Daily journal notes + today's state strip (overdue count, next alarm/reminder); today is listed before it has a note, as what it starts with |
 | `journal.capture` | `{ text }` → `{ kind, text, date, time, when, line, path }`: quick capture into today's journal, as `brulion-cli capture` and the remote control's `app capture --text` take a line down. The first date phrase of the line ("jutro o 18", "w piątek", "tomorrow at 9"; docs/SYNTAX.md §8, the UI's language) is taken out of the text and makes it a task: with a time a `⏰` reminder (`kind: "reminder"`), without one a `📅` due date (`"due"`); a line without a date is a plain block (`"note"`). The quick capture window's journal target calls it; a new page's text and the tray's note are never read for dates |
 | `journal.dayPage` | `{ date }` → `{ date, pageId, exists }`: where a day's note is (also under another name the journal folder accepts) or will be. Never writes — see "Days without a note" below |
-| `page.read` / `page.write` / `page.create` / `page.rename` / `page.delete` | Note CRUD with link-preserving rename and trash; `page.read` of a journal day without a note answers with what the day starts with, marked `unwritten` |
+| `page.read` / `page.write` / `page.create` / `page.rename` / `page.delete` | Note CRUD with link-preserving rename and trash; `page.read` of a journal day without a note answers with what the day starts with, marked `unwritten`; `page.write` with `baseContent` writes only over that text, otherwise it fails with a `conflict` error carrying the note's current text (see "Writing a whole note") |
+| `page.append` / `page.unappend` | `{ pageId, text, separator: "blankLine" \| "line" }` → `{ page, created, undo }`: appends to the note as it is in the backend (read and written in one step), in the note's own line ending; a journal day without a note starts from its template and `created` says so; a note that cannot be read is never written. `page.unappend` takes the `undo` back and removes only that text, keeping what was typed since (see "Writing a whole note") |
 | `page.followLink` | The note a clicked `[[link]]` opens: the one it resolves to (path, relative path, base name, alias), otherwise a new empty page where the unresolved link points (`newPagesFolder`). A link to a day without a note opens that day and makes nothing — docs/SYNTAX.md §2 |
 | `page.backlinks` / `page.outline` / `page.richBlocks` | Incoming links, unlinked mentions, parsed Markdown headings, and live rich note blocks (calc, inline `{=}`, formula tables, Dataview queries, Mermaid SVG, charts, transclusions) |
 | `page.toggleFavorite` / `page.setProperty` / `page.deleteProperty` | Persistent favorites and YAML/Logseq page properties |
@@ -392,6 +393,50 @@ to take typed text away without a word, and no longer do:
 
 Not covered: text typed since the last blur when the app's process ends (a crash, a kill) —
 docs/TAURI.md "When the page's process ends".
+
+### Writing a whole note
+
+`page.write` replaces a note's text. A caller that computed the new text from an earlier read
+(an AI proposal, a share, an Undo) must not write it over a note changed since, so whole-note
+writes are guarded like block edits are (`baseText`, above):
+
+* **Compare-and-swap** — `page.write`'s optional `baseContent` is the text the new `content` was
+  made from, as `page.read` gave it (for an encrypted note its decrypted text, for a journal day
+  without a note what it starts with). When the note no longer reads as that — line endings
+  aside — nothing is written and the call fails with code `conflict`; the error carries
+  `conflict: { pageId, currentContent }` (`RpcError::page_conflict`, `PageConflict`), so the
+  caller can show the note as it is and diff again. Without `baseContent` the write stays
+  unconditional (the editor's own saves, `table.mutate`, bulk actions, which read and write in
+  one step of the backend). The web client's `RpcCallError` keeps the payload
+  (`error.conflict`, `rpcConflictOf`).
+* **Appending** — `page.append` reads the note and writes it back with the text added, in one
+  step under the backend's lock: nothing typed in the meantime is lost and no stale copy from
+  the window is involved. Trailing blank lines go; `separator: "blankLine"` puts a blank line
+  before the text, `"line"` one line break and fills a template's empty last bullet. A journal
+  day without a note is started from its template (`created: true`); a note that is there but
+  cannot be read fails (`io_error`) and nothing is written — it is never taken for an empty one.
+* **Undoing an append** — the result's `undo` (`PageAppendUndo`: `appended`, the exact text
+  added; `replaced`, what was taken off the note's end for it; `deleteIfRestoredTo`, set for a
+  note the append made) goes back to `page.unappend`, which removes the last occurrence of
+  `appended` and puts `replaced` back. Text typed above or below it since stays. When the
+  appended text was changed or removed, it fails with `conflict` and writes nothing. A note made
+  for the appended text is deleted again when nothing else is left in it (a journal day goes back
+  to having no note).
+
+Who uses it:
+
+* **AI "Apply"** (`ai_apply_proposed_change`, `src-tauri/src/ai.rs`; the browser build calls
+  `page.write` itself) sends the proposal's `before` as `baseContent` (a new note is created with
+  `page.create`, nothing to guard). On a conflict the command answers
+  `{ ok: false, conflict: true, currentContent }`; the proposal's card (`ChatChanges`) then says
+  the note changed and nothing was written, diffs the proposal against the note as it is now
+  (lines typed since show as what applying would remove), and offers "Refresh" (reads the note
+  again) and "Apply to current note" (writes with the shown text as the base, so a further change
+  is a conflict again); "Reject" dismisses it.
+* **Android share** (`web/src/shell/androidShareSave.ts`) appends to the current note and to
+  today's journal with `page.append` (a new note is written with its fresh text as
+  `baseContent`); the toast's Undo is `page.unappend`, and says so when the shared text was
+  changed since and nothing was undone.
 
 ### The RPC contract
 
@@ -673,6 +718,9 @@ Each file starts the app with a new profile and notebook and stops it at its end
   in it; a day without a note starts from the journal template, written with its first change;
   this week's note opens from the palette without being made, and starts from its template.
 - `undo.test.mjs` — Ctrl+Z and Ctrl+Shift+Z in a block, in the window and in the file.
+- `ai-apply-conflict.test.mjs` — an AI proposal applied after its note was changed by another
+  program is not written: the proposal's card shows the conflict and diffs against the note as it
+  is now, the file keeps the newer text, and "Apply to current note" then writes the proposal.
 - `disk-changes.test.mjs` — a page's file changed by another program while one of its blocks is
   typed into: the change shows, the block stays open with what was typed, and both are saved;
   when the very block typed into changed, both texts are kept (the block as it was changed, the

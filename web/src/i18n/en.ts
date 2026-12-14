@@ -4161,6 +4161,8 @@ export const en: TranslationDict = {
   androidShareSavedPage: 'Saved to {title}',
   androidShareOpenAction: 'Open',
   androidShareUndone: 'Removed again',
+  androidShareUndoChanged: 'Not undone: the shared text was changed since',
+  androidShareUndoFailed: 'Could not undo the share',
   androidShareSaveFailed: 'Could not save: {error}',
   androidShareDiscardPrompt: 'Discard your changes?',
   androidShareDiscardConfirm: 'Discard',
@@ -4273,7 +4275,11 @@ export const en: TranslationDict = {
   aiChatChangesStatAria: '{added} lines added, {removed} removed',
   aiChatChangesShowMore: 'Show {count} more lines',
   aiChatChangesSummary: '{applied} applied · {rejected} rejected',
-  aiChatChangesConflict: 'The note changed since this was proposed.',
+  aiChatChangesConflict: 'The note changed since this was proposed. Nothing was written.',
+  aiChatChangesConflictDiff: 'Compared with the note as it is now: lines marked as removed include your newer edits, which applying would replace.',
+  aiChatChangesApplyToCurrent: 'Apply to current note',
+  aiChatChangesRefresh: 'Refresh',
+  aiChatChangesApplyFailed: 'The change could not be applied.',
 
   // Chat: question card
   aiChatQuestionAria: 'Question from the assistant',

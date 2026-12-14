@@ -40,6 +40,7 @@ pub mod io_bridge;
 mod lifecycle;
 mod methods;
 mod obsidian_features;
+mod page_append;
 pub mod paper_pdf;
 mod planning;
 pub mod protocol;

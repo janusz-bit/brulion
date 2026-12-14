@@ -2696,6 +2696,74 @@ export interface OutlineHeading {
 
 export type OutlineStyle = 'dots' | 'lines';
 
+/**
+ * `page.append`: adds `text` at the end of the note, reading and writing it in one step of the
+ * backend, so nothing typed into the note in the meantime is lost.
+ */
+export interface PageAppendParams {
+  pageId: string;
+  /** @default "blankLine" */
+  separator?: PageAppendSeparator;
+  text: string;
+}
+
+export interface PageAppendResult {
+  /** The note had no file and the append made it (a journal day's first note). */
+  created: boolean;
+  page: PageDetail;
+  /** Pass to `page.unappend` to take the appended text out again. */
+  undo: PageAppendUndo;
+}
+
+/** How `page.append` separates the appended text from the note's last line. */
+export type PageAppendSeparator = 'blankLine' | 'line';
+
+/** What `page.unappend` needs to take one `page.append` back. */
+export interface PageAppendUndo {
+  /**
+   * The exact text the append added at the end of the note (separator and line endings
+   * included).
+   */
+  appended: string;
+  /**
+   * When the note was made for the appended text: its text before, so that the undo deletes
+   * the note again when that is all that is left (a journal day goes back to having no
+   * note). Left out, the undo only takes the text out.
+   */
+  deleteIfRestoredTo?: string;
+  pageId: string;
+  /**
+   * What the append took off the end of the note to put it there (trailing blank lines, a
+   * template's empty last bullet).
+   */
+  replaced: string;
+}
+
+/**
+ * What `page.unappend` needs to take one `page.append` back.
+ *
+ * What Rust reads as `PageAppendUndo` (keys with a default may be left out).
+ */
+export interface PageAppendUndoInput {
+  /**
+   * The exact text the append added at the end of the note (separator and line endings
+   * included).
+   */
+  appended: string;
+  /**
+   * When the note was made for the appended text: its text before, so that the undo deletes
+   * the note again when that is all that is left (a journal day goes back to having no
+   * note). Left out, the undo only takes the text out.
+   */
+  deleteIfRestoredTo?: string;
+  pageId: string;
+  /**
+   * What the append took off the end of the note to put it there (trailing blank lines, a
+   * template's empty last bullet).
+   */
+  replaced?: string;
+}
+
 export interface PageBacklinksResult {
   linked: BacklinkItem[];
   outgoing?: BacklinkItem[];
@@ -2928,7 +2996,22 @@ export interface PageToggleFavoriteResult {
   pageId: string;
 }
 
+export interface PageUnappendResult {
+  /** The note was made for the appended text and nothing else was left: it is deleted. */
+  deleted: boolean;
+  /** The note after the appended text was taken out (absent when it was deleted). */
+  page?: PageDetail;
+  pageId: string;
+}
+
 export interface PageWriteParams {
+  /**
+   * Compare-and-swap: the note's text the new `content` was made from (as `page.read` gave
+   * it). When the note no longer reads as this (line endings aside), nothing is written and
+   * the call fails with code `conflict`, carrying the current text. Left out, the write is
+   * unconditional.
+   */
+  baseContent?: string;
   content: string;
   pageId: string;
   title?: string;
@@ -4369,6 +4452,7 @@ export interface RpcMethods {
   'media.modelsStatus': { params: NoParams; result: MediaModelsStatusResult };
   'notifications.list': { params: NoParams; result: NotificationsListResult };
   'notifications.markAllRead': { params: NoParams; result: NotificationsMarkAllReadResult };
+  'page.append': { params: PageAppendParams; result: PageAppendResult };
   'page.backlinks': { params: PageIdParams; result: PageBacklinksResult };
   'page.create': { params: PageCreateParams; result: PageDetail };
   'page.createUnique': { params: PageCreateUniqueParams; result: PageDetail };
@@ -4388,6 +4472,7 @@ export interface RpcMethods {
   'page.saveAttachment': { params: PageSaveAttachmentParams; result: PageSaveAttachmentResult };
   'page.setProperty': { params: PageSetPropertyParams; result: PagePropertiesResult };
   'page.toggleFavorite': { params: PageIdParams; result: PageToggleFavoriteResult };
+  'page.unappend': { params: PageAppendUndoInput; result: PageUnappendResult };
   'page.write': { params: PageWriteParams; result: PageDetail };
   'pages.bulkAction': { params: PagesBulkActionParams; result: PagesBulkActionResult };
   'pages.listMeta': { params: PagesListMetaParams; result: PagesListMetaResult };
@@ -4592,6 +4677,7 @@ export const RPC_METHOD_NAMES = [
   'media.modelsStatus',
   'notifications.list',
   'notifications.markAllRead',
+  'page.append',
   'page.backlinks',
   'page.create',
   'page.createUnique',
@@ -4611,6 +4697,7 @@ export const RPC_METHOD_NAMES = [
   'page.saveAttachment',
   'page.setProperty',
   'page.toggleFavorite',
+  'page.unappend',
   'page.write',
   'pages.bulkAction',
   'pages.listMeta',

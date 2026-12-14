@@ -344,7 +344,7 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
                   <ChatChanges
                     changes={msg.proposedChanges}
                     onOpenPage={(pid) => void openPage(pid)}
-                    onApply={(c) => applyAiProposedChange(currentThread.id, msg.id, c)}
+                    onApply={(c, o) => applyAiProposedChange(currentThread.id, msg.id, c, o)}
                     onReject={(cid) => rejectAiProposedChange(currentThread.id, msg.id, cid)}
                     onApplyAll={async () => {
                       for (const c of msg.proposedChanges ?? []) {
@@ -456,8 +456,8 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
                   changes={activeAiStream.proposedChanges}
                   streaming={true}
                   onOpenPage={(pid) => void openPage(pid)}
-                  onApply={(c) =>
-                    applyAiProposedChange(currentThread.id, activeAiStream.messageId, c)
+                  onApply={(c, o) =>
+                    applyAiProposedChange(currentThread.id, activeAiStream.messageId, c, o)
                   }
                   onReject={(cid) =>
                     rejectAiProposedChange(currentThread.id, activeAiStream.messageId, cid)

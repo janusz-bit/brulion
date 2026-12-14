@@ -19,33 +19,6 @@ no open items left.
 
 ## Backlog
 
-* **Guard whole-page writes against stale content (`page.write` compare-and-swap, AI "Apply",
-  Android share)** *(proposed by Fable 5.2 audit, 2026-12-13)*
-  * **Problem:** Block edits are protected by `baseText`, but `page.write` replaces the file
-    unconditionally (`PageWriteParams`, `rust/crates/brulion-app-shell/src/protocol.rs:1111-1116`;
-    `shell.rs:4163`). Callers write content computed from an old read: (1) AI proposals keep
-    `before` (`src-tauri/src/ai.rs:1974-1991`) but `ApplyProposedChangeArgs` (`:2526-2534`) drops
-    it and `apply_proposed_change_on_backend` (`:2610-2614`) overwrites the note with `after`, as
-    does the browser path (`web/src/store/appStore.ts:4905-4921`), so applying a proposal after
-    the note changed reverts those changes; (2) Android share to "current page" appends to
-    `activePage.content` from the store (`web/src/shell/AndroidPlatformBridge.tsx:346-354`), which
-    is re-read only while the page view is showing (`appStore.ts:2744-2755`); (3) share to the
-    journal turns a failed `page.read` into `existingContent = ''` and then writes only the new
-    bullet over an existing day (`AndroidPlatformBridge.tsx:383-399`); (4) the share toast's Undo
-    writes the old full content back (`:432-437`), dropping anything typed since.
-  * **Done when:** `page.write` accepts an optional `baseContent` (or content hash) and returns a
-    typed `conflict` error with the current content when the note differs; `protocol.generated.ts`
-    is regenerated; AI Apply sends `before` and on conflict shows a localized "the note changed"
-    state with a re-diff instead of writing; share-to-page and share-to-journal append through a
-    Rust-side operation (a new `page.append`, or `quick_capture`, `shell.rs:963`) that reads and
-    writes under the backend lock and fails rather than writing when the read fails; Undo removes
-    only the appended text; `docs/TAURI.md` documents the contract.
-  * **Tests:** `brulion-app-shell` tests for `page.write` with matching, mismatching and absent
-    base (Polish text, CRLF, encrypted notes); `src-tauri` tests that
-    `apply_proposed_change_on_backend` refuses a changed note; Vitest for the AI conflict state and
-    the Android share paths (stale store page, failing `page.read`, Undo after a later edit);
-    desktop E2E: propose, edit the note, apply, expect a conflict and intact text.
-
 * **Contain render errors: React error boundaries around the app and each view** *(proposed by
   Fable 5.2 audit, 2026-12-13)*
   * **Problem:** `web/src` has no error boundary (`createRoot(rootEl).render(...)` in
