@@ -33,22 +33,6 @@ no open items left.
     (including Polish diacritics), Vitest tests for `SearchView`, and a desktop E2E test in
     `tests/desktop/finding.test.mjs`.
 
-* **Expose block-level comments in RPC and show inline block comment indicators** *(existing TODO,
-  verified by Sonnet 5.5 & Opus 5.5)*
-  * **Problem:** `brulion-comments` supports `block:` targets (`lib.rs:86-87`), but
-    `brulion-app-shell/src/editor_extras.rs:572` hardcodes `""` for `block`, `CommentsAddParams`
-    (`protocol.rs:4809-4818`) and `CommentItemDto` (`protocol.rs:4775-4786`) omit `block`, and the
-    two-step quote write (`editor_extras.rs:574-582`) is non-atomic. `web/` shows no comment
-    indicator on the block itself.
-  * **Done when:** `CommentsAddParams` and `CommentItemDto` include optional `blockId`, block and
-    quote are written in a single `CommentStore` write, `protocol.generated.ts` is regenerated,
-    "Comment on selection" passes the block ID, `BlockItem.tsx` displays a compact comment badge
-    (respecting Nocny 2 tokens in `DESIGN.md`) opening Inspector → Comments filtered to that block,
-    and `CommentsPanel.tsx` shows the block label.
-  * **Tests:** Rust round-trip tests in `brulion-app-shell/tests/editor_extras.rs` (including Polish
-    text and quotes containing `"` and `\`), Vitest tests for `BlockOutliner`/`CommentsPanel`,
-    desktop E2E, and before/after desktop+mobile screenshots via `scripts/app-control.sh`.
-
 * **Complete German parity in query keywords, automation priorities, Web Clipper, and Fastlane store
   metadata** *(existing TODO, verified by Opus 5.5 & Sonnet 5.5)*
   * **Problem:** Query status/priority/type/sort/group/view aliases (`brulion-index/src/query.rs:540-620`,
@@ -580,3 +564,38 @@ no open items left.
     --locked check advisories licenses bans sources` across all four workspaces, `cargo test -p
     brulion-agentusage -p brulion-wasm-plugins` (including `builtin_freshness`), and workspace
     `cargo clippy` / `cargo test` in `rust/`, `src-tauri/`, `src-wasm/`, `plugins/`.
+
+* **Preserve `blockId` in `web/src/rpc/transports/mock.ts` (`comments.add`) and seed a block comment**
+  *(proposed by Fable 5.2 in PR #294, 2026-12-14)*
+  * **Problem:** `web/src/rpc/transports/mock.ts` (`case 'comments.add'`) constructs the mock
+    comment without `p.blockId`, so the plain mock transport never surfaces a block's comment badge
+    and `web/src/shell/BlockComments.test.tsx` has to wrap the transport to remember `blockId`.
+  * **Done when:** The mock transport preserves `blockId` on `comments.add` (and seeds at least one
+    block comment), and the workaround wrapper in `web/src/shell/BlockComments.test.tsx` is removed.
+  * **Tests:** `npm --prefix web run check` including `web/src/shell/BlockComments.test.tsx`.
+
+* **Keep same-second replies attached to their parent thread in `brulion-comments`** *(proposed by
+  Fable 5.2 in PR #294, 2026-12-14)*
+  * **Problem:** `brulion_comments::threads_of` (`rust/crates/brulion-comments/src/lib.rs`) orders
+    comments with equal timestamps by filename and treats a reply referencing a comment not yet
+    seen as a new root thread; when a reply filename sorts before its parent within the same second
+    (e.g. `…-jan-…` replying to `…-zaneta-…`), it splits into a separate thread.
+  * **Done when:** A reply whose `reply-to` names a comment with the same timestamp joins that
+    comment's thread regardless of filename order.
+  * **Tests:** Unit/integration tests in `rust/crates/brulion-comments/tests/comments.rs` covering
+    same-second replies sorting before and after their parent (with Polish diacritics).
+
+* **Block comments polish: reading-view selection, block menu action, scroll-to-block, and guide
+  (`en`/`pl`/`de`)** *(proposed by Fable 5.2 in PR #294, 2026-12-14)*
+  * **Problem:** `handleSelectionComment` in `web/src/views/PageView.tsx` passes only the quote text
+    in reading/source view (creating a page comment instead of targeting the block), `BlockMenu` has
+    no "Comment on block" action without selecting text, clicking a comment thread's block label
+    only filters without scrolling to the block, and `docs/guide/{en,pl,de}/` has no section
+    covering page/block comments.
+  * **Done when:** Reading-view "Comment on selection" passes the containing block's ID (ensuring
+    `^id` on send as the outliner does), `BlockMenu` includes "Comment on block", clicking the
+    block label scrolls the note to that block, `web/src/i18n/{en,pl,de}.ts` and
+    `docs/guide/{en,pl,de}/` are updated.
+  * **Tests:** Vitest tests in `web/src/shell/BlockComments.test.tsx` / `PageView`, desktop E2E in
+    `tests/desktop/block-comments.test.mjs`, and before/after desktop+mobile screenshots via
+    `scripts/app-control.sh`.
