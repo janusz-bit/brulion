@@ -68,7 +68,7 @@ test("an exercise note's photos and videos show in the workout and the catalog",
   // explicit consent while notebook media shows immediately.
   assert.ok(await app.exists({ objectName: `${gallery}-web-off`, within }), 'web pictures consent gate');
   assert.equal(await app.exists({ objectName: `${gallery}-frames`, within }), false);
-  await app.click({ objectName: `${gallery}-web-load`, within });
+  await app.click({ objectName: `${gallery}-web-load` });
   await app.waitFor({ objectName: `${gallery}-frames` });
   await until(
     async () =>
@@ -101,7 +101,7 @@ test("an exercise note's photos and videos show in the workout and the catalog",
     await app.exists({ objectName: 'gym-catalog-media-back-squat-frames', within: detail }),
     false,
   );
-  await app.click({ objectName: 'gym-catalog-media-back-squat-web-load', within: detail });
+  await app.click({ objectName: 'gym-catalog-media-back-squat-web-load' });
   await app.waitFor({ objectName: 'gym-catalog-media-back-squat-frames' });
   assert.ok(await app.exists({ objectName: 'gym-catalog-media-back-squat-video-0', within: detail }));
   if (await app.exists({ objectName: 'gym-catalog-media-back-squat-frame-1', within: detail })) {
