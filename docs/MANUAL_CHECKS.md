@@ -22,7 +22,9 @@ third-party accounts. Delete an entry once verified by hand.
 * **Live app tools over ACP on a real phone** — `brulion_app_*` calls when asleep for long,
   screenshot over a mobile network, and with `services.brulion-acp`.
 * **Other Brulions' devices and threads** — real phone in a real tailnet steered from a laptop and
-  vice versa; browser build publishing; whether a remote device's agent is signed out.
+  vice versa; Windows desktop agent sharing (`acp_share_start` loopback grant) driving live desktop
+  threads (`chats`, `chatSend`, `chatAnswer`) from a paired phone; browser build publishing; whether
+  a remote device's agent is signed out.
 * **AI chat and writing assistant on real devices** —
   * real phone: photo from camera app for a message, dictation with Google's recognizer and with
     none (GrapheneOS, `docs/ANDROID.md`), chat notifications (including `brulion_app_chat_notify`)
@@ -119,8 +121,9 @@ third-party accounts. Delete an entry once verified by hand.
 * **Reminder chips on a real phone** — long press on an edited ⏰ chip with Android / GrapheneOS
   text selection handles.
 * **Cloud imports with real accounts and data** — OneNote (throttling of large notebook, real HTML
-  with ink/math/positioned outlines), Todoist real account, Airtable real tokens/attachments,
-  recent macOS `NoteStore.sqlite` schemas.
+  with ink/math/positioned outlines), Todoist real account (including completed tasks older than
+  3 months, archived projects, and confirming `limit=200` on `tasks/completed/by_completion_date`),
+  Airtable real tokens/attachments, recent macOS `NoteStore.sqlite` schemas.
 * **Attachment search & OCR on real data** — Windows with UB Mannheim Tesseract installer, AppImage
   on Ubuntu/Fedora with system `tesseract-ocr`, real lecture scans (hundreds of MB) on a slower
   laptop, "Make searchable" output checked in external PDF apps, real Word/LibreOffice/Calibre/
@@ -158,9 +161,11 @@ third-party accounts. Delete an entry once verified by hand.
   repository") — after the first GitHub Pages deployment by `fdroid.yml`: add the repository in
   F-Droid (and Droid-ify or Neo Store) from the page's button and from its QR code, install Brulion
   from it over an APK installed from GitHub Releases (same signature, no uninstall), and check that
-  the client offers the next release as an update with its "what's new"; open the download page on
-  an Android phone, Windows, an Apple Silicon Mac, an Intel Mac and an iPad and check which
-  download button each gets.
+  the client offers the next release as an update with its "what's new"; test per-ABI `versionCode`
+  upgrade install over released `v0.48.0` (`48000`) with the release key on 64-bit (`arm64-v8a`) and
+  32-bit (`armeabi-v7a`, confirming F-Droid offers the 32-bit APK and `adb install -r` of the older
+  APK fails with `INSTALL_FAILED_VERSION_DOWNGRADE`); open the download page on an Android phone,
+  Windows, an Apple Silicon Mac, an Intel Mac and an iPad and check which download button each gets.
 * **Signed Windows builds & tester feedback** — code-signing certificate for installer/binaries to
   remove SmartScreen warning and "(test version)" label (`docs/WINDOWS.md`); collect desktop
   feedback from tester.

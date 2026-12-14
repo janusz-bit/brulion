@@ -19,40 +19,6 @@ no open items left.
 
 ## Backlog
 
-* **PWA: stop serving the previous release's WASM to the new frontend** *(proposed by Fable 5.2
-  audit, 2026-12-13)*
-  * **Problem:** The service worker serves navigations network-first but everything else
-    cache-first (`web/public/sw.js:81-94`), and the WASM pair has fixed names
-    (`./wasm/brulion_wasm.js`, `./wasm/brulion_wasm_bg.wasm`, `sw.js:12-15`;
-    `web/src/rpc/wasmAutoBoot.ts:84-93`, no version in the URL). On the first visit after a
-    release the user gets the new `index.html` and hashed JS bundle with the old cached WASM
-    backend until the new worker takes over. Nothing checks that the two match, so RPC methods
-    added in the release fail and changed payloads render wrongly.
-  * **Done when:** The WASM URLs carry the build id (content hash or `?v=<version+commit>` stamped
-    by `scripts/wasm-web-pack.sh`, as it already stamps `CACHE_VERSION` at `:273-275`), or the
-    frontend compares its build id with one reported by the WASM shell at boot and on mismatch
-    fetches fresh, activates the waiting worker and reloads once (no loop); offline start still
-    works from cache; `docs/WASM.md` describes it.
-  * **Tests:** Vitest for the specifier and handshake logic (match, mismatch, offline); Playwright
-    in `tests/web/`: serve build A, load it, swap the served directory to build B with a different
-    build id, reload once and assert the page reports matching ids and a working RPC; offline
-    reload still boots.
-
-* **Fix `brulion-markdown` lone-`\r` block property removal joining two lines** *(existing TODO,
-  verified by Opus 5.5 & Sonnet 5.5)*
-  * **Problem:** `set_block_property` (`rust/crates/brulion-markdown/src/blockprops.rs:161-168`)
-    removes a property line sitting between a line ending in a lone `\r` and an empty line ending
-    in `\n` by writing `\r\n`, merging the two lines on re-read. `tests/proptests_tokens.rs:294-302`
-    currently skips this case with `prop_assume!(!merges)` and `:375-384`
-    (`removed_line_between_cr_and_empty_line_joins_them`) pins the buggy output with stale C++
-    parity comments.
-  * **Done when:** Removing a property line next to a lone `\r` preserves the line boundary and line
-    count under `split_lines`, `prop_assume!(!merges)` and the stale C++ comments are removed, and
-    the pinned test asserts the non-merging output.
-  * **Tests:** `cargo test -p brulion-markdown` including the unrestricted
-    `set_block_property_keeps_other_bytes` proptest plus unit tests for `\r`, `\r\n`, `\n`, and
-    last-line removal.
-
 * **Include `.brulion/dictionary.txt` and `.brulion/comments/*.md` in backups and GitHub sync**
   *(existing TODO, expanded by Sonnet 5.5 & Opus 5.5)*
   * **Problem:** Because `.brulion` is in `IGNORED_DIRS` (`brulion-util/src/paths.rs:149-150`),
@@ -97,19 +63,6 @@ no open items left.
   * **Tests:** Rust round-trip tests in `brulion-app-shell/tests/editor_extras.rs` (including Polish
     text and quotes containing `"` and `\`), Vitest tests for `BlockOutliner`/`CommentsPanel`,
     desktop E2E, and before/after desktop+mobile screenshots via `scripts/app-control.sh`.
-
-* **Add CI workflow for `plugins/` and WASM blob source-hash verification** *(proposed by Sonnet
-  5.5)*
-  * **Problem:** No workflow in `.github/workflows/` builds, lints, or tests the `plugins/` Cargo
-    workspace, and nothing verifies that the committed built-in `.wasm` blobs in
-    `rust/crates/brulion-wasm-plugins/builtin/` match current `plugins/**` sources.
-  * **Done when:** `scripts/build-wasm-plugins.sh` writes a deterministic `builtin/SOURCE_SHA256`
-    manifest, a Rust test in `brulion-wasm-plugins` verifies the manifest against `plugins/**`, and
-    a GitHub Actions workflow triggered on `plugins/**` and `rust/crates/brulion-wasm-plugins/builtin/**`
-    runs `cargo fmt --check`, `cargo clippy --target wasm32-unknown-unknown -- -D warnings`,
-    `cargo test`, and the freshness check.
-  * **Tests:** Verify the freshness test fails when a source file is modified without rebuilding the
-    blobs, then passes cleanly with rebuilt blobs.
 
 * **Run `cargo-deny` (including advisories) across all four Cargo workspaces and wire
   `check-fastlane-metadata.sh` into CI** *(proposed by Sonnet 5.5)*
@@ -159,16 +112,6 @@ no open items left.
     calendar and `CalendarView` with Undo, while preserving existing keyboard move controls.
   * **Tests:** Vitest pointer-event tests, Playwright Mobile touch E2E (`tests/web/wasm-app.e2e.mjs`),
     and Android E2E (`e2e-android`).
-
-* **Import completed tasks in Todoist cloud import** *(existing TODO, verified by Sonnet 5.5)*
-  * **Problem:** `rust/crates/brulion-cloudimport/src/todoist.rs:56-136` calls only the Sync API
-    active resources and omits completed/archived tasks.
-  * **Done when:** Todoist import fetches paginated completed tasks via Todoist's completed-tasks
-    endpoint within the existing `core.fits` memory budget, maps them to `- [x]` tasks with
-    completion dates in `brulion-app-io/src/tokenimport.rs`, degrades to a non-fatal warning if the
-    completed endpoint fails, and updates `docs/IMPORT.md`.
-  * **Tests:** Fake-server unit/integration tests in `brulion-cloudimport` and `brulion-app-io`
-    covering pagination, Polish text, completion dates, and graceful warning on endpoint failure.
 
 * **Open Code mode `previewUrl` in an in-app Tauri webview window** *(existing TODO, verified by
   Opus 5.5 & Sonnet 5.5)*
@@ -263,27 +206,6 @@ no open items left.
   * **Tests:** `node --check` and `bash -n` on all `scripts/ux-bench/*` files, plus a smoke run of
     `scripts/ux-bench/run-round.sh` against the built Tauri app.
 
-* **Give each Android ABI its own `versionCode` so the F-Droid repository can carry the 32-bit APK**
-  *(proposed by Fable 5.2 while restoring the F-Droid repository, 2026-12-14)*
-  * **Problem:** `scripts/tauri-android-helpers.py` (`compute_version_code`) gives
-    `brulion-<ver>-arm64-v8a.apk` and `brulion-<ver>-armeabi-v7a.apk` the same `versionCode`
-    (verified on v0.48.0: both 48000). `fdroid update` lists two such APKs under one `versionCode`
-    without complaint, so `scripts/fdroid-repo.sh` keeps only `arm64-v8a` in Brulion's own F-Droid
-    repository and 32-bit phones get no updates through F-Droid (the APK is only linked from the
-    download page).
-  * **Done when:** Per-ABI APKs get distinct `versionCode`s that never lower an installed
-    `arm64-v8a` or Google Play `.aab` install's code (e.g. an ABI digit appended, with the upgrade
-    path from today's codes checked), `scripts/release.sh` / `scripts/check-fastlane-metadata.sh`
-    and the `changelogs/<versionCode>.txt` naming follow, `scripts/fdroid-repo.sh` puts both ABIs
-    of each release into `repo/` (a `Builds:` entry and changelog each) and its index check accepts
-    exactly one APK per `versionCode`, and `docs/ANDROID.md` / `packaging/fdroid-repo/index.html`
-    say so.
-  * **Tests:** `tests/scripts/tst_tauri_android_helpers.sh` for the new codes,
-    `tests/scripts/tst_fdroid_repo.sh` (stand-ins and the real `fdroid update` on fixture APKs of
-    both ABIs: two versions per release in `index-v2.json`, each with its `nativecode` and
-    "what's new"), `tests/scripts/tst_release.sh`, and the `e2e-android` lane for an upgrade
-    install over the previous release.
-
 * **Rewrite the Qt-era `docs/ANDROID.md`, `docs/WEB.md` and `docs/RELEASE.md` for Tauri v2**
   *(proposed by Fable 5.2 while restoring the F-Droid repository, 2026-12-14)*
   * **Problem:** Outside its "Brulion's own F-Droid repository" section, `docs/ANDROID.md` still
@@ -334,18 +256,6 @@ no open items left.
     through `chats/send`, and the remote transcript shows them.
   * **Tests:** `brulion-cli-serve` tests (accepted and refused uploads), `src-tauri` request-shape
     tests, and Vitest for the composer and the transcript.
-
-* **Add Windows local IPC transport for `IpcRuntime::issue_share_grant`** *(proposed by Gemini 4
-  Neon in PR #277, 2026-12-14)*
-  * **Problem:** `src-tauri/src/ipc_server.rs:405` and `src-tauri/src/acp_agents.rs:5724` pass
-    `BRULION_APP_SOCKET` + a scoped `BRULION_APP_SHARE_TOKEN` to `brulion-cli acp serve` over Unix
-    domain sockets on Linux/macOS only (`#[cfg(all(unix, …))]`), leaving Windows without the
-    equivalent local named-pipe or loopback IPC bridge for live desktop thread sharing.
-  * **Done when:** Windows `acp_share_start` issues a scoped loopback or named-pipe grant that
-    `brulion-cli acp serve` (`rust/crates/brulion-cli/src/commands/serve_runtime.rs`) understands,
-    with the same scope and expiry rules as the Unix socket.
-  * **Tests:** Cross-platform unit tests for the grant and its transport, verified in the Windows
-    CI job (`desktop-e2e.yml` on Windows).
 
 * **Load the full exercise catalog (and its photos) in the browser build's Gym view** *(proposed by
   Opus 5.5 while adding exercise photos and videos, 2026-12-14)*
@@ -569,3 +479,70 @@ no open items left.
   * **Tests:** Vitest: `bootstrap` with a `tabs.list` whose active tab is Tasks (and one that is
     a page) ends on that view; `tests/desktop/recovery.test.mjs` and `render-errors.test.mjs`:
     after the reload `state.currentRoute` matches the selected tab.
+
+* **Sync `plugins/Cargo.toml`, `plugins/Cargo.lock`, and `builtin/SOURCE_SHA256` in
+  `scripts/sync-versions.py` and `scripts/release.sh`** *(proposed by Gemini 4 Neon in PR #286,
+  2026-12-14)*
+  * **Problem:** `scripts/sync-versions.py` (`MANAGED_FILES`, lines 36–46) manages only `rust/`,
+    `src-tauri/`, `src-wasm/`, and `web/`, omitting `plugins/Cargo.toml` and `plugins/Cargo.lock`.
+    Because `rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256` hashes `plugins/Cargo.toml`
+    and `plugins/Cargo.lock`, bumping `plugins/` manually without running
+    `scripts/build-wasm-plugins.sh` fails the `builtin_freshness` check.
+  * **Done when:** `scripts/sync-versions.py` includes `plugins/Cargo.toml` and
+    `plugins/Cargo.lock`, `scripts/release.sh` refreshes or verifies `builtin/SOURCE_SHA256`
+    (via `scripts/build-wasm-plugins.sh` or `builtin_freshness`) after version bumps, and
+    `CLAUDE.md` lists `.github/workflows/plugins.yml`.
+  * **Tests:** Extend `tests/scripts/tst_release.sh` and `scripts/sync-versions.py` tests and
+    verify `cargo test -p brulion-wasm-plugins --test builtin_freshness` passes after a dry-run
+    bump.
+
+* **Fix leaked post-unmount save-status timeout in `web/src/views/SettingsEditorSection.tsx`**
+  *(proposed by Gemini 4 Neon in PR #293, 2026-12-14)*
+  * **Problem:** `savePatch` (`web/src/views/SettingsEditorSection.tsx:62-76`) awaits
+    `updateSettings(patch)` and then calls `setSaveStatus('saved')` and schedules
+    `timerRef.current = setTimeout(() => setSaveStatus('idle'), 2000)` without checking whether the
+    component is still mounted. If the component unmounts while `updateSettings` is in flight, the
+    unmount cleanup runs before the timeout is created and the timer fires after unmount/jsdom
+    teardown (causing intermittent `ReferenceError: window is not defined` in
+    `SettingsParityM7.test.tsx`).
+  * **Done when:** Post-await state updates and `setTimeout` in `savePatch` are guarded with a
+    `mountedRef` cleared in the unmount effect.
+  * **Tests:** Vitest unmount-during-in-flight-`updateSettings` regression test in
+    `web/src/views/SettingsParityM7.test.tsx` (verified failing before the fix).
+
+* **Handle follow-up `ClientAction::Connect` in `AppSocketBridge::pump` (`brulion-cli`)**
+  *(proposed by Opus 5.5 in PR #289, 2026-12-14)*
+  * **Problem:** `AppSocketBridge::pump` (`rust/crates/brulion-cli/src/commands/serve_runtime.rs:269`)
+    silently ignores `ClientAction::Connect` emitted among follow-up actions (`ClientAction::Connect
+    => {}`), which would stall the app socket link if a zero retry delay is ever returned.
+  * **Done when:** Follow-up `ClientAction::Connect` actions are recorded and trigger a reconnect on
+    the next pump instead of being dropped.
+  * **Tests:** Unit test in `brulion-cli` `serve_runtime::app_bridge_tests` verifying a follow-up
+    `ClientAction::Connect` reconnects cleanly.
+
+* **Fetch comments of completed tasks in Todoist cloud import** *(proposed by Opus 5.5 in PR #287,
+  2026-12-14)*
+  * **Problem:** `TodoistDownload` (`rust/crates/brulion-cloudimport/src/todoist.rs`) now imports
+    completed tasks and archived projects, but Sync API `notes` only covers active tasks, leaving
+    comments/attachments on completed tasks out of the imported pages.
+  * **Done when:** Completed tasks' comments are fetched via Todoist's paginated comments endpoint
+    (`GET /api/v1/comments?task_id=…`) within the existing `FileBudget` (degrading to a non-fatal
+    warning on failure) and rendered in imported task pages; `docs/IMPORT.md` documents it.
+  * **Tests:** Fake-server tests in `brulion-cloudimport` and `brulion-app-io` covering pagination,
+    Polish diacritics, budget cap, and graceful warning on endpoint failure.
+
+* **Sync docs after recent PRs (Todoist guide, Windows loopback IPC, `brulion-markdown` lone-`\r`,
+  and per-ABI Android `versionCode`)** *(harvested from merged PRs #287, #289, #290, #291,
+  2026-12-14)*
+  * **Problem:** Several docs lag behind recently merged changes: `docs/guide/{en,pl,de}/Import*.md`
+    (line 54) does not mention that Todoist token import carries completed tasks (`- [x] … ✅ date`)
+    and archived projects; `docs/TAURI.md` and `docs/CLI.md` ("Live changes", `BRULION_APP_SOCKET`)
+    do not document Windows' `tcp://127.0.0.1:<port>` share-grant transport; `docs/RUST.md`
+    ("Found while porting `markdown`", ~line 2322) still says the lone-`\r` block-property merge is
+    "kept as the C++ has it"; and `docs/GOOGLE_PLAY.md` (§4) and `docs/RELEASE_TAURI.md` (line 332)
+    still state the old `major·1000000 + minor·1000 + patch` `versionCode` formula instead of the
+    per-ABI `(major·1000000 + minor·1000 + patch)·10 + abi_digit` formula.
+  * **Done when:** All four doc groups accurately reflect the merged behavior on `main` across
+    `en`/`pl`/`de` where applicable.
+  * **Tests:** Verify cross-document links and that no outdated formula/claim remains in the touched
+    sections.
