@@ -49,18 +49,6 @@ no open items left.
     text and quotes containing `"` and `\`), Vitest tests for `BlockOutliner`/`CommentsPanel`,
     desktop E2E, and before/after desktop+mobile screenshots via `scripts/app-control.sh`.
 
-* **Run `cargo-deny` (including advisories) across all four Cargo workspaces and wire
-  `check-fastlane-metadata.sh` into CI** *(proposed by Sonnet 5.5)*
-  * **Problem:** `rust.yml:106-110` runs `cargo deny check licenses bans sources` only on `rust/`
-    (omitting `src-tauri/`, `src-wasm/`, `plugins/`), never runs `advisories` despite `rust/deny.toml`
-    claiming it does, and `scripts/check-fastlane-metadata.sh` is not run by any workflow.
-  * **Done when:** All four workspaces (`rust/`, `src-tauri/`, `src-wasm/`, `plugins/`) are checked
-    by `cargo deny check advisories licenses bans sources` in CI (with clean, non-stale `deny.toml`
-    config and `scripts/rust-bridge-check.py` verifying coverage), and `scripts/check-fastlane-metadata.sh`
-    runs in CI on metadata changes.
-  * **Tests:** Local `cargo deny` runs across all four workspaces plus `scripts/rust-bridge-check.py`
-    and `tests/scripts/tst_check_fastlane_metadata.sh`.
-
 * **Complete German parity in query keywords, automation priorities, Web Clipper, and Fastlane store
   metadata** *(existing TODO, verified by Opus 5.5 & Sonnet 5.5)*
   * **Problem:** Query status/priority/type/sort/group/view aliases (`brulion-index/src/query.rs:540-620`,
@@ -497,21 +485,24 @@ no open items left.
     Polish diacritics, budget cap, and graceful warning on endpoint failure.
 
 * **Sync docs after recent PRs (Todoist guide, Windows loopback IPC, `brulion-markdown` lone-`\r`,
-  per-ABI Android `versionCode`, and backup/GitHub sync of dictionary & comments)** *(harvested
-  from merged PRs #287, #289, #290, #291, #292, 2026-12-14)*
+  per-ABI Android `versionCode`, backup/GitHub sync, and four-workspace `cargo-deny` policy)**
+  *(harvested from merged PRs #287, #289, #290, #291, #292, #295, 2026-12-14)*
   * **Problem:** Several docs lag behind recently merged changes: `docs/guide/{en,pl,de}/Import*.md`
     (line 54) does not mention that Todoist token import carries completed tasks (`- [x] … ✅ date`)
     and archived projects; `docs/TAURI.md` and `docs/CLI.md` ("Live changes", `BRULION_APP_SOCKET`)
     do not document Windows' `tcp://127.0.0.1:<port>` share-grant transport; `docs/RUST.md`
     ("Found while porting `markdown`", ~line 2322) still says the lone-`\r` block-property merge is
-    "kept as the C++ has it"; `docs/GOOGLE_PLAY.md` (§4) and `docs/RELEASE_TAURI.md` (line 332)
-    still state the old `major·1000000 + minor·1000 + patch` `versionCode` formula instead of the
-    per-ABI `(major·1000000 + minor·1000 + patch)·10 + abi_digit` formula; and
-    `docs/SYNTAX.md:1213-1215`, `docs/guide/{en,pl,de}/Backups.md`, and
+    "kept as the C++ has it", and P14/R13 (~lines 199, 239) plus `CLAUDE.md` still reference
+    `ctest`/`rust_deny` and single-workspace `cargo deny check licenses bans sources` without
+    recording `CDLA-Permissive-2.0` (`webpki-roots`), `advisories`, all four workspaces, or
+    `.github/workflows/fastlane-metadata.yml`; `docs/GOOGLE_PLAY.md` (§4) and
+    `docs/RELEASE_TAURI.md` (line 332) still state the old `major·1000000 + minor·1000 + patch`
+    `versionCode` formula instead of the per-ABI `(major·1000000 + minor·1000 + patch)·10 +
+    abi_digit` formula; and `docs/SYNTAX.md:1213-1215`, `docs/guide/{en,pl,de}/Backups.md`, and
     `docs/guide/{en,pl,de}/Spell checking.md` still claim GitHub sync skips comments and backups
     only carry `.brulion/config.json` (instead of `.brulion/dictionary.txt` and
     `.brulion/comments/*.md`, never trashed on restore).
-  * **Done when:** All five doc groups accurately reflect the merged behavior on `main` across
+  * **Done when:** All six doc groups accurately reflect the merged behavior on `main` across
     `en`/`pl`/`de` where applicable.
   * **Tests:** Verify cross-document links and that no outdated formula/claim remains in the touched
     sections.
@@ -568,3 +559,24 @@ no open items left.
     inside the locked section still cannot deadlock.
   * **Tests:** Multi-threaded unit test in `src-tauri/src/diagnostics.rs` logging from N threads
     while another thread holds/reads `GLOBAL_DIAG`, asserting zero lost records and no deadlock.
+
+* **Upgrade lockfiles to resolve audited `ruzstd`, `serde_json`, and yanked `serde 1.0.229` ignores
+  in `rust/deny.toml`** *(proposed by Gemini 4 Neon in PR #295, 2026-12-14)*
+  * **Problem:** Enabling `cargo deny check advisories` across all four workspaces uncovered
+    lockfile issues currently behind temporary audited ignores in `rust/deny.toml`: `ruzstd 0.8.3`
+    (`RUSTSEC-2026-0344`, pinned to `"0.8"` in `rust/Cargo.toml:77`, present in `rust/Cargo.lock`
+    and `src-tauri/Cargo.lock`), `serde_json 1.0.154` in `rust/Cargo.lock` (`RUSTSEC-2026-0649`,
+    `0650`, `0659`; fixed in `>=1.0.157`), and MSRV-yanked `serde`/`serde_core`/`serde_derive
+    1.0.229` across all four lockfiles (`rust/`, `src-tauri/`, `src-wasm/`, `plugins/` where
+    `plugins/Cargo.lock` is hashed by `rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256`).
+  * **Done when:** `rust/Cargo.toml` upgrades `ruzstd` to `>=0.9.1` (updating
+    `rust/crates/brulion-agentusage/src/logstream.rs` if the 0.9 API differs), `rust/Cargo.lock`
+    updates `serde_json` to `>=1.0.157`, all four lockfiles update `serde*` to `>=1.0.230`,
+    `scripts/build-wasm-plugins.sh` rebuilds the built-in `.wasm` blobs and refreshes
+    `rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256`, and the temporary `RUSTSEC-2026-0344`,
+    `RUSTSEC-2026-0649`/`0650`/`0659`, and `serde*@1.0.229` ignores are removed from
+    `rust/deny.toml`.
+  * **Tests:** `cargo deny --manifest-path <ws>/Cargo.toml --config rust/deny.toml --workspace
+    --locked check advisories licenses bans sources` across all four workspaces, `cargo test -p
+    brulion-agentusage -p brulion-wasm-plugins` (including `builtin_freshness`), and workspace
+    `cargo clippy` / `cargo test` in `rust/`, `src-tauri/`, `src-wasm/`, `plugins/`.
