@@ -27,6 +27,7 @@
 #![forbid(unsafe_code)]
 
 mod agent_threads;
+mod conflict_host;
 pub mod docs_vault;
 mod editor;
 mod editor_extras;

@@ -27,7 +27,9 @@ use brulion_util::{paths, unicode};
 use brulion_vault::config::{COMMENTS_FOLDER, is_comment_path};
 use brulion_vault::{ChangeSource, FileStat, Vault, VaultFs};
 use fancy_regex::{Captures, Regex, RegexBuilder};
+use jiff::tz::TimeZone;
 
+use crate::conflict_host::{self, ConflictCopy};
 use crate::editor::PageEditorSession;
 use crate::planning::PlanningContext;
 use crate::protocol::{
@@ -422,6 +424,16 @@ struct ConflictDescriptor {
     stamped_time: Option<String>,
 }
 
+impl ConflictDescriptor {
+    fn as_copy(&self) -> ConflictCopy {
+        ConflictCopy {
+            original: self.original_path.clone(),
+            copy: self.conflict_path.clone(),
+            time: self.stamped_time.clone().unwrap_or_default(),
+        }
+    }
+}
+
 fn is_comment_file_path(path: &str) -> bool {
     path != COMMENTS_FOLDER && is_comment_path(path)
 }
@@ -456,7 +468,10 @@ pub fn count_conflict_copies(vault: &mut Vault) -> usize {
 
 /// List all detected sync conflict sibling files in `vault` (including `.brulion/comments/`
 /// copies) with real local and remote previews.
-pub fn list_conflicts(vault: &mut Vault, ctx: &ViewContext) -> ConflictsListResult {
+///
+/// The base of a regular file's conflict is the `History` version `ConflictResolver` merges over
+/// (`conflict_host::merge_base`); a comment's is its newest snapshot from before the copy.
+pub fn list_conflicts(vault: &mut Vault, ctx: &ViewContext, now_ms: i64) -> ConflictsListResult {
     let files = conflict_candidate_files(vault);
 
     let mut conflicts = Vec::new();
@@ -466,7 +481,11 @@ pub fn list_conflicts(vault: &mut Vault, ctx: &ViewContext) -> ConflictsListResu
         };
         let local_text = vault.read_text(&desc.original_path).unwrap_or_default();
         let remote_text = vault.read_text(&desc.conflict_path).unwrap_or_default();
-        let base_content = find_conflict_base_snapshot(vault, &desc.original_path, stat.mtime);
+        let base_content = if is_comment_file_path(&desc.original_path) {
+            find_conflict_base_snapshot(vault, &desc.original_path, stat.mtime)
+        } else {
+            conflict_host::merge_base(vault, &desc.as_copy(), now_ms, &ctx.tz)
+        };
         let hunks = build_conflict_hunks(base_content.as_deref(), &local_text, &remote_text);
         let local_updated_at = vault
             .stat(&desc.original_path)
@@ -497,14 +516,19 @@ pub fn list_conflicts(vault: &mut Vault, ctx: &ViewContext) -> ConflictsListResu
     ConflictsListResult { conflicts }
 }
 
-/// Resolve one sync conflict file directly on `vault` (`local`, `remote`, `both`, or `merged`),
-/// move the conflict sibling file to `.trash/`, sync `VaultIndex`, and refresh open editor
-/// sessions.
+/// Resolve one sync conflict file on `vault` (`local`, `remote`, `both`, or `merged`), move the
+/// conflict sibling file to `.trash/`, sync `VaultIndex`, and refresh open editor sessions.
+///
+/// Regular files go through `brulion-app-io`'s `ConflictResolver` (`conflict_host`): drawings and
+/// JSON Canvas boards are merged by element and node, text 3-way over a `History` base. Shared
+/// comments (`.brulion/comments/`) keep their field-wise comment merge.
 pub fn resolve_conflict(
     vault: &mut Vault,
     index: &mut VaultIndex,
     sessions: &mut HashMap<String, PageEditorSession>,
     params: &ConflictsResolveParams,
+    now_ms: i64,
+    tz: &TimeZone,
 ) -> Result<ConflictsResolveResult, RpcError> {
     let norm_id = paths::normalize(params.conflict_id.trim());
     let matched = conflict_candidate_files(vault)
@@ -527,6 +551,46 @@ pub fn resolve_conflict(
         });
     };
 
+    if is_comment_file_path(&desc.original_path) {
+        resolve_comment_conflict(vault, &desc, conflict_mtime, params)?;
+    } else {
+        conflict_host::resolve(
+            vault,
+            &desc.as_copy(),
+            params.choice,
+            params.merged_content.as_deref(),
+            now_ms,
+            tz,
+        )?;
+    }
+    // A drawing whose notes differ keeps its copy after its strokes were merged.
+    let resolved = !vault.exists(&desc.conflict_path);
+
+    let remaining = count_conflict_copies(vault);
+    sync_vault_events(vault, index);
+    index.flush_search();
+
+    sessions.remove(&desc.conflict_path);
+    if let Some(session) = sessions.get_mut(&desc.original_path)
+        && let Some(updated) = vault.read_text(&desc.original_path)
+    {
+        session.sync_from_source(&updated);
+    }
+
+    Ok(ConflictsResolveResult {
+        resolved,
+        remaining,
+    })
+}
+
+/// Resolve a conflict copy of a shared comment (`.brulion/comments/<id>.md`): "both" merges the
+/// two comments field by field; the copy goes to `.trash/`.
+fn resolve_comment_conflict(
+    vault: &mut Vault,
+    desc: &ConflictDescriptor,
+    conflict_mtime: i64,
+    params: &ConflictsResolveParams,
+) -> Result<(), RpcError> {
     match params.choice {
         ConflictResolutionChoice::Local => {
             if !vault.remove(&desc.conflict_path, ChangeSource::User) {
@@ -549,17 +613,13 @@ pub fn resolve_conflict(
             let Some(remote_text) = vault.read_text(&desc.conflict_path) else {
                 return Err(RpcError::io(vault.error_string().to_string()));
             };
-            let merged = if is_comment_file_path(&desc.original_path) {
-                let base = find_conflict_base_snapshot(vault, &desc.original_path, conflict_mtime);
-                merge_comment_versions(
-                    &desc.original_path,
-                    base.as_deref(),
-                    &local_text,
-                    &remote_text,
-                )
-            } else {
-                merge_both_versions(&local_text, &remote_text)
-            };
+            let base = find_conflict_base_snapshot(vault, &desc.original_path, conflict_mtime);
+            let merged = merge_comment_versions(
+                &desc.original_path,
+                base.as_deref(),
+                &local_text,
+                &remote_text,
+            );
             if !vault.write_text(&desc.original_path, &merged, ChangeSource::User) {
                 return Err(RpcError::io(vault.error_string().to_string()));
             }
@@ -582,21 +642,7 @@ pub fn resolve_conflict(
         }
     }
 
-    let remaining = count_conflict_copies(vault);
-    sync_vault_events(vault, index);
-    index.flush_search();
-
-    sessions.remove(&desc.conflict_path);
-    if let Some(session) = sessions.get_mut(&desc.original_path)
-        && let Some(updated) = vault.read_text(&desc.original_path)
-    {
-        session.sync_from_source(&updated);
-    }
-
-    Ok(ConflictsResolveResult {
-        resolved: true,
-        remaining,
-    })
+    Ok(())
 }
 
 fn find_conflict_base_snapshot(
@@ -731,7 +777,7 @@ fn parse_conflict_copy(path: &str) -> Option<ConflictDescriptor> {
     None
 }
 
-fn merge_both_versions(local_text: &str, remote_text: &str) -> String {
+pub(crate) fn merge_both_versions(local_text: &str, remote_text: &str) -> String {
     if local_text.is_empty() {
         return remote_text.to_string();
     }
@@ -1577,7 +1623,9 @@ pub fn build_notifications_list(
             tz: planning.tz.clone(),
             language: planning.language,
         };
-        let conflict_list = list_conflicts(vault, &view_ctx);
+        let now_ms = local(planning.now_local, &planning.tz)
+            .map_or(0, |now| now.timestamp().as_millisecond());
+        let conflict_list = list_conflicts(vault, &view_ctx, now_ms);
         for conflict in conflict_list.conflicts {
             let id = format!("notif-conflict-{}", fnv1a64_hex(conflict.id.as_bytes()));
             let title = match planning.language {
