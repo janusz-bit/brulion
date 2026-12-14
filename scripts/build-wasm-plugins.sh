@@ -1,16 +1,68 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Compiles Brulion's built-in Rust WebAssembly plugins (`plugins/`) for `wasm32-unknown-unknown`,
-# stages optimized `.wasm` binaries into `rust/crates/brulion-wasm-plugins/builtin/` (and the
+# stages the `.wasm` binaries into `rust/crates/brulion-wasm-plugins/builtin/` (and the
 # `example_hello.wasm` test fixture), and writes a deterministic `builtin/SOURCE_SHA256` manifest.
+#
+# The build is reproducible: the same sources and the pinned toolchain (plugins/rust-toolchain.toml)
+# give the same bytes on every machine, whatever the checkout's path and CARGO_HOME
+# (docs/WASM-PLUGINS.md, "Rebuilding the Built-in WASM Plugins"):
+#   * the checkout and CARGO_HOME are remapped (`--remap-path-prefix`) to `/brulion` and `/cargo`,
+#     so no builder's absolute path lands in a panic location; the flags are passed through
+#     CARGO_ENCODED_RUSTFLAGS, which also keeps a builder's RUSTFLAGS and `build.rustflags` out;
+#   * there is no post-processing: no `wasm-opt` (it is in neither `nix develop` nor CI, and running
+#     it only where it happens to be on PATH gave different bytes per machine);
+#   * a staged binary that still holds the checkout's, CARGO_HOME's or HOME's path fails the build.
+# tests/scripts/tst_build_wasm_plugins.sh builds twice, from two other paths with two other
+# CARGO_HOMEs, and compares the results with the committed files; .github/workflows/plugins.yml
+# runs both.
 set -euo pipefail
 
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 plugins_dir="$root/plugins"
 out_dir="$root/rust/crates/brulion-wasm-plugins/builtin"
 fixture_dir="$root/rust/crates/brulion-wasm-plugins/tests/fixtures"
 manifest_path="$out_dir/SOURCE_SHA256"
 mkdir -p "$out_dir" "$fixture_dir"
+
+# CARGO_HOME as cargo resolves it (a relative one is taken from the current directory).
+cargo_home=${CARGO_HOME:-${HOME:-}/.cargo}
+[[ $cargo_home == /* ]] || cargo_home="$PWD/$cargo_home"
+
+# rustc applies the last matching `--remap-path-prefix`, so CARGO_HOME (more specific when it lies
+# inside the checkout) comes after the checkout. Workspace members already compile with paths
+# relative to plugins/; the standard library's are rustc's own `/rustc/<commit>/`.
+rustflags=(
+  "--remap-path-prefix=$root=/brulion"
+  "--remap-path-prefix=$cargo_home=/cargo"
+)
+CARGO_ENCODED_RUSTFLAGS=$(
+  IFS=$'\x1f'
+  printf '%s' "${rustflags[*]}"
+)
+export CARGO_ENCODED_RUSTFLAGS
+unset RUSTFLAGS
+# The binaries are read from plugins/target, wherever a builder's CARGO_TARGET_DIR points.
+export CARGO_TARGET_DIR="$plugins_dir/target"
+
+# build_wasm <package>: a locked release build of one package of the plugins/ workspace.
+build_wasm() {
+  (cd "$plugins_dir" && cargo build --locked --release --target wasm32-unknown-unknown -p "$1")
+}
+
+# check_no_builder_paths <file.wasm>: fails when the binary holds the checkout's, CARGO_HOME's or
+# HOME's absolute path (a remap that missed something).
+check_no_builder_paths() {
+  local wasm=$1 path
+  for path in "$root" "$cargo_home" "${HOME:-}"; do
+    # A path of one or two characters ("/", "/a") would match anything.
+    [[ ${#path} -gt 2 ]] || continue
+    if LC_ALL=C grep -aqF -- "$path" "$wasm"; then
+      echo "[build-wasm-plugins] $wasm holds the builder's path '$path': the build is not reproducible" >&2
+      return 1
+    fi
+  done
+}
 
 sha256_file() {
   if command -v sha256sum >/dev/null 2>&1; then
@@ -74,21 +126,11 @@ BUILT_ANY=0
 for pkg in "${BUILTINS[@]}"; do
   if [[ -d "$plugins_dir/$pkg" ]]; then
     echo "[build-wasm-plugins] building $pkg (wasm32-unknown-unknown, release)"
-    (cd "$plugins_dir" && cargo build --release --target wasm32-unknown-unknown -p "$pkg")
+    build_wasm "$pkg"
     wasm_src="$plugins_dir/target/wasm32-unknown-unknown/release/${pkg//-/_}.wasm"
     wasm_dst="$out_dir/${pkg}.wasm"
     cp "$wasm_src" "$wasm_dst"
-    if [[ "${BRULION_WASM_OPT:-1}" != "0" ]] && command -v wasm-opt >/dev/null 2>&1; then
-      wasm-opt -Os \
-        --enable-bulk-memory \
-        --enable-nontrapping-float-to-int \
-        --enable-sign-ext \
-        --enable-mutable-globals \
-        --enable-reference-types \
-        --enable-multivalue \
-        -o "${wasm_dst}.opt" "$wasm_dst"
-      mv -f "${wasm_dst}.opt" "$wasm_dst"
-    fi
+    check_no_builder_paths "$wasm_dst"
     raw_size=$(wc -c <"$wasm_dst")
     gz_size=$(gzip -c "$wasm_dst" | wc -c)
     echo "[build-wasm-plugins]   -> $wasm_dst (${raw_size} B raw, ${gz_size} B gzip)"
@@ -98,9 +140,10 @@ done
 
 if [[ -d "$plugins_dir/example-hello" ]]; then
   echo "[build-wasm-plugins] building example-hello (test fixture)"
-  (cd "$plugins_dir" && cargo build --release --target wasm32-unknown-unknown -p example-hello)
+  build_wasm example-hello
   cp "$plugins_dir/target/wasm32-unknown-unknown/release/example_hello.wasm" \
     "$fixture_dir/example_hello.wasm"
+  check_no_builder_paths "$fixture_dir/example_hello.wasm"
   raw_size=$(wc -c <"$fixture_dir/example_hello.wasm")
   echo "[build-wasm-plugins]   -> $fixture_dir/example_hello.wasm (${raw_size} B raw)"
 fi
