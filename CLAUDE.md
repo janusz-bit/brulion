@@ -216,7 +216,7 @@ a full x86_64 workstation) run compilations and test suites.
   with `web/dist` and runs `tests/desktop/` against it through the remote control (Windows: the
   `e2e` feature's loopback port).
 * `wasm-shell.yml` — `src-wasm/` (native Clippy & tests, `wasm32-unknown-unknown` Clippy & cdylib).
-* `plugins.yml` — the `plugins/` workspace (`Cargo.lock`, `rustfmt`, native and
+* `plugins.yml` — the `plugins/` workspace (`Cargo.lock`, `rustfmt`, `cargo-deny`, native and
   `wasm32-unknown-unknown` `clippy -D warnings`, `cargo test`, release `wasm32` builds of the
   built-in plugins) and the freshness of the committed `.wasm` blobs and `builtin/SOURCE_SHA256`
   against `plugins/**` (`cargo test -p brulion-wasm-plugins --test builtin_freshness`).
