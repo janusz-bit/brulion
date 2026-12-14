@@ -481,6 +481,43 @@ fn capture_into_an_unreadable_day_writes_nothing() {
     assert_eq!(read(&dir, "journals/2026-10-14.md"), day.as_bytes());
 }
 
+/// Writes into a note that is there and cannot be read (`chmod 200`) fail with `io_error`, never
+/// `not_found` or `concurrent_change`, and leave every byte of it as it was.
+#[cfg(unix)]
+#[test]
+fn writes_into_an_unreadable_page_fail_and_change_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut sandbox = Sandbox::new("page-unreadable");
+    let page = "# Środa\r\n- [ ] Zażółć gęślą jaźń\r\n";
+    let dir = sandbox.vault(&[("Środa.md", page)]);
+    let file = Path::new(&dir).join("Środa.md");
+    let set_mode = |mode: u32| {
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).expect("chmod");
+    };
+    set_mode(0o200);
+    if std::fs::read(&file).is_ok() {
+        // (root reads it anyway: nothing to check)
+        set_mode(0o644);
+        return;
+    }
+    let runs = [
+        sandbox.run(&dir, &["page", "append", "Środa", "Dopisek źdźbła"]),
+        sandbox.run(&dir, &["task", "add", "Kupić żółty ser", "--page", "Środa"]),
+        sandbox.run(
+            &dir,
+            &["remind", "add", "Leki", "--at", "jutro", "--page", "Środa"],
+        ),
+    ];
+    set_mode(0o644);
+    for r in &runs {
+        assert_ne!(r.code, 0, "{}", r.describe());
+        assert_eq!(r.error_code(), "io_error", "{}", r.describe());
+        assert!(r.out.contains("Środa.md"), "{}", r.describe());
+    }
+    assert_eq!(read(&dir, "Środa.md"), page.as_bytes());
+}
+
 #[test]
 fn tasks() {
     let mut sandbox = Sandbox::new("tasks");

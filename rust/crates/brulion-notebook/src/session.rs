@@ -201,6 +201,10 @@ pub struct Current {
     /// `content_hash(bytes)`; "" when missing.
     pub hash: String,
     pub valid_utf8: bool,
+    /// Why a file that is there could not be read (permissions, an I/O error, over the read
+    /// limit): it is then not `exists` and has no text, yet it is not missing either — nothing
+    /// may be created or written over it. `None` for a file read and for one not there.
+    pub read_error: Option<String>,
 }
 
 impl Default for Current {
@@ -211,6 +215,7 @@ impl Default for Current {
             text: String::new(),
             hash: String::new(),
             valid_utf8: true,
+            read_error: None,
         }
     }
 }
@@ -657,7 +662,8 @@ impl Notebook {
 
     /// The file as it is on disk now. Never through a link: a link to a file, or a file in a
     /// linked folder the vault does not follow, is not the notebook's (`Vault::reaches`) — it may
-    /// lead anywhere on the disk — and is read as missing, as the vault itself reads it.
+    /// lead anywhere on the disk — and is read as missing, as the vault itself reads it. A file
+    /// that is there and cannot be read is not missing: `Current::read_error` says why.
     pub fn read(&self, raw_path: &str) -> Current {
         let path = paths::normalize(raw_path);
         let absolute = self.v().absolute_path(&path);
@@ -665,8 +671,16 @@ impl Notebook {
         if !self.v().reaches(&path) || !self.fs.metadata(&absolute).is_some_and(|m| m.is_file()) {
             return out;
         }
-        let Ok(Some(bytes)) = self.fs.read(&absolute, 1 << 31) else {
-            return out;
+        let bytes = match self.fs.read(&absolute, 1 << 31) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => {
+                out.read_error = Some("too large".into());
+                return out;
+            }
+            Err(error) => {
+                out.read_error = Some(error);
+                return out;
+            }
         };
         out.exists = true;
         out.text = decode_text(&bytes);
@@ -695,6 +709,13 @@ impl Notebook {
         let attempts = options.attempts.max(1);
         for attempt in 0..attempts {
             let current = self.read(&path);
+            // A note that is there and cannot be read is neither missing nor empty: nothing is
+            // created over it, written into it or compared with it.
+            if let Some(error) = &current.read_error {
+                out.status = WriteStatus::Failed;
+                out.error = format!("Cannot read {path}: {error}");
+                return out;
+            }
             if !current.exists && !options.may_create {
                 out.status = WriteStatus::NotFound;
                 return out;

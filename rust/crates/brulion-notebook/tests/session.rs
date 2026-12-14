@@ -389,6 +389,61 @@ fn refusals() {
     );
 }
 
+/// A note that is there and cannot be read (permissions, an I/O error, over the read limit) is
+/// neither missing nor empty: `read` says why, and an edit fails at once, naming the note, and
+/// writes nothing — never `NotFound`, never a new file over it, never a conflict.
+#[test]
+fn an_unreadable_note_is_not_a_missing_one() {
+    let note = "Zakupy/Środa — żółć.md";
+    let content = "# Środa\r\n- [ ] Kupić źdźbło i gęślą jaźń\r\n".as_bytes();
+    let env = Env::new(&[(note, content)]);
+    assert!(env.fs.set_permissions(&env.abs(note), false, true, false));
+    let mut nb = env.open(env.options());
+    let writes = Rc::new(Cell::new(0));
+    let seen = writes.clone();
+    nb.set_before_write(Some(Box::new(move |_, _| seen.set(seen.get() + 1))));
+    let current = nb.read(note);
+    assert!(!current.exists);
+    assert!(current.text.is_empty() && current.bytes.is_empty() && current.hash.is_empty());
+    let error = current
+        .read_error
+        .expect("a read error, not a missing note");
+    assert!(error.contains("Permission denied"), "{error}");
+    for (dry_run, may_create) in [(false, false), (false, true), (true, false), (true, true)] {
+        let r = append(&mut nb, note, "- żółw", &opts("", dry_run, may_create, 3));
+        assert_eq!(
+            r.status,
+            WriteStatus::Failed,
+            "dry {dry_run}, create {may_create}"
+        );
+        assert!(r.error.contains(note), "{}", r.error);
+        assert!(r.error.contains("Permission denied"), "{}", r.error);
+        assert!(!r.created && r.before.is_empty() && r.after.is_empty());
+        assert!(r.hash_before.is_empty() && r.hash_after.is_empty());
+    }
+    // An expected hash changes nothing: the note is not read, so it is not compared.
+    let hash = content_hash(content);
+    let r = append(&mut nb, note, "- żółw", &opts(&hash, false, true, 3));
+    assert_eq!(r.status, WriteStatus::Failed);
+    assert_eq!(writes.get(), 0, "no write was attempted");
+    assert_eq!(env.raw(note), content);
+    // Readable again, it is edited as ever.
+    assert!(env.fs.set_permissions(&env.abs(note), true, true, false));
+    assert!(nb.read(note).read_error.is_none());
+    let r = append(&mut nb, note, "- żółw", &plain());
+    assert_eq!(r.status, WriteStatus::Written);
+    // A missing note and a link are no read errors.
+    assert!(nb.read("brak.md").read_error.is_none());
+    // A note over the read limit (2 GiB) is one too.
+    assert!(env.fs.write_sparse(&env.abs("Wielki.md"), (1 << 31) + 1));
+    let big = nb.read("Wielki.md");
+    assert!(!big.exists);
+    assert!(big.read_error.is_some_and(|e| e.contains("too large")));
+    let r = append(&mut nb, "Wielki.md", "- x", &opts("", false, true, 3));
+    assert_eq!(r.status, WriteStatus::Failed);
+    assert!(r.error.contains("Wielki.md"), "{}", r.error);
+}
+
 #[test]
 fn reading_never_follows_a_link_out_of_the_notebook() {
     let env = Env::new(&[("Dom.md", "dom\n".as_bytes())]);
@@ -412,6 +467,7 @@ fn reading_never_follows_a_link_out_of_the_notebook() {
     for path in ["link.md", "teczka/sekret.md", "skrót.md"] {
         let through = nb.read(path);
         assert!(!through.exists, "{path}");
+        assert!(through.read_error.is_none(), "{path}");
         assert!(
             through.text.is_empty() && through.bytes.is_empty() && through.hash.is_empty(),
             "{path}"
