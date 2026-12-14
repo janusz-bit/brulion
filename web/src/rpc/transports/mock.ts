@@ -48,6 +48,7 @@ import type {
   JournalDay,
   LinkedDevice,
   LockStatus,
+  NavigateTarget,
   NoteMode,
   NotificationItem,
   OutlineHeading,
@@ -1308,6 +1309,35 @@ const mockQuestionCard = (q: AgentQuestionCardInput): AgentQuestionCard => ({
   options: q.options ?? [],
   allowCustom: q.allowCustom ?? false,
 });
+
+/** The fields of a tab's target that Rust `same_target` (brulion-app-shell) compares; `blockId`
+ * and the origin fields are not part of a tab's identity. */
+const TAB_TARGET_IDENTITY = [
+  'destination',
+  'pageId',
+  'threadId',
+  'project',
+  'tag',
+  'date',
+  'canvasId',
+  'baseId',
+  'filePath',
+  'url',
+  'extensionId',
+  'viewId',
+] as const satisfies ReadonlyArray<keyof NavigateTarget>;
+
+function sameTabTarget(a: NavigateTarget, b: NavigateTarget): boolean {
+  // `?? undefined` folds a JSON `null` into "absent", as serde reads both as `None`.
+  return TAB_TARGET_IDENTITY.every((key) => (a[key] ?? undefined) === (b[key] ?? undefined));
+}
+
+/** Rust `destination_label(DestinationKind::Journal, language)`: the fallback journal tab's title. */
+const JOURNAL_TAB_TITLE: Record<UiLanguage, string> = {
+  en: 'Journal',
+  pl: 'Dziennik',
+  de: 'Tagebuch',
+};
 
 export function createMockTransport(options: MockTransportOptions = {}): RpcTransport {
   const listeners = new Set<(event: ShellEvent) => void>();
@@ -6069,11 +6099,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'tabs.open': {
         const p = params as RpcParams<'tabs.open'>;
-        const existing = tabs.find(
-          (t) =>
-            t.target.destination === p.target.destination &&
-            t.target.pageId === p.target.pageId,
-        );
+        const existing = tabs.find((t) => sameTabTarget(t.target, p.target));
         if (existing) {
           if (p.activate !== false) {
             activeTabId = existing.id;
@@ -6112,10 +6138,17 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       case 'tabs.close': {
         const p = params as RpcParams<'tabs.close'>;
         const idx = tabs.findIndex((t) => t.id === p.tabId);
-        if (idx >= 0) {
+        // Rust `tabs_close`: a pinned tab is never closed; the state comes back unchanged.
+        if (idx >= 0 && !tabs[idx]!.pinned) {
           tabs = tabs.filter((t) => t.id !== p.tabId);
           if (tabs.length === 0) {
-            tabs = [{ id: 'tab-journal', title: 'Dziennik', target: { destination: 'journal' } }];
+            tabs = [
+              {
+                id: 'tab-journal',
+                title: JOURNAL_TAB_TITLE[settings.language],
+                target: { destination: 'journal' },
+              },
+            ];
           }
           if (activeTabId === p.tabId) {
             activeTabId = (tabs[Math.max(0, idx - 1)] ?? tabs[0])!.id;
