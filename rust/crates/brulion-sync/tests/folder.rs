@@ -1037,6 +1037,59 @@ fn comments_sync_with_a_device_folder() {
 }
 
 #[test]
+fn chat_threads_sync_with_a_device_folder() {
+    const FIRST: &str = ".brulion/chats/watek-1.json";
+    const SECOND: &str = ".brulion/chats/watek-2.json";
+    let first_v1 = "{\n  \"id\": \"watek-1\",\n  \"title\": \"Zażółć gęślą jaźń\"\n}";
+    let first_v2 = "{\n  \"id\": \"watek-1\",\n  \"title\": \"Źdźbło poprawione\"\n}";
+    let second = "{\n  \"id\": \"watek-2\",\n  \"title\": \"Z folderu: ąćęłńóśźż\"\n}";
+
+    let d = FolderDevice::new(
+        &[
+            ("Żółw.md", "- notatka\n".as_bytes()),
+            (FIRST, first_v1.as_bytes()),
+            (".brulion/chats/.watek-1.json.tmp", b"{}"),
+            (".brulion/chats/notatka.txt", b"tekst"),
+            (".brulion/chats/archiwum/stary.json", b"{}"),
+        ],
+        &[],
+    );
+    let first_sync = d.sync();
+    assert!(!first_sync.failed(), "{}", first_sync.failure_message());
+    assert_eq!(common::engine::counts(&first_sync), c(2, 0, 0, 0, 0, 0, 0));
+    assert_eq!(d.folder_text(FIRST), first_v1);
+    assert_eq!(d.folder_files(), strings(&[FIRST, "Żółw.md"]));
+
+    // The app's edit (behind the vault) reaches the folder, and a thread another device wrote
+    // into the folder reaches the vault.
+    d.clock.advance(60_000);
+    d.dev.write_behind(FIRST, first_v2.as_bytes());
+    d.write_in_folder(SECOND, second);
+    let second_sync = d.sync();
+    assert!(!second_sync.failed(), "{}", second_sync.failure_message());
+    assert_eq!(common::engine::counts(&second_sync), c(1, 1, 0, 0, 0, 0, 0));
+    assert_eq!(d.folder_text(FIRST), first_v2);
+    assert_eq!(d.dev.read(SECOND), second);
+
+    // Deletions propagate in both directions: the app deletes a thread behind the vault, another
+    // device deletes the other one in the folder.
+    assert!(brulion_vault::VaultFs::remove_file(
+        &d.dev.fs,
+        &format!("{}/{FIRST}", common::engine::ROOT)
+    ));
+    std::fs::remove_file(format!("{}/{SECOND}", d.folder_root)).expect("deleted");
+    let third_sync = d.sync();
+    assert!(!third_sync.failed(), "{}", third_sync.failure_message());
+    assert_eq!(common::engine::counts(&third_sync), c(0, 0, 1, 1, 0, 0, 0));
+    assert_eq!(d.folder_files(), strings(&["Żółw.md"]));
+    assert!(!d.dev.vault.borrow_mut().exists(FIRST));
+    assert!(!d.dev.vault.borrow_mut().exists(SECOND));
+    assert!(!d.dev.files().contains_key(SECOND));
+    assert!(d.dev.files().contains_key(".brulion/chats/notatka.txt"));
+    assert_eq!(common::engine::counts(&d.sync()), Counts::default());
+}
+
+#[test]
 fn renamed_folder_moves() {
     for (name, can_move) in [("the storage moves", true), ("copy and delete", false)] {
         let d = FolderDevice::new(&[("Stare/1.md", b"jeden"), ("Stare/2.md", b"dwa")], &[]);
