@@ -1705,6 +1705,115 @@ fn app_chats_relay_to_desktop_app() {
     let resp = h.take_response(conn).expect("chats answered");
     assert_eq!(resp.status, 200);
     assert_eq!(resp.json().value("revision").to_int(), 7);
+
+    // GET /acp/v1/chats/page falls back to IPC `chatRead` when the file is not in `AI/` on disk
+    // (e.g. threads persisted in `.brulion/chats/*.json` or live in-memory ACP sessions).
+    let page_conn = h.open_request(
+        "GET",
+        "/acp/v1/chats/page?path=AI/thread_42.md",
+        &[("Authorization", &auth)],
+        b"",
+    );
+    let page_acts = h.host.take_app_actions();
+    let page_line = page_acts
+        .iter()
+        .find_map(|a| match a {
+            ClientAction::Write(b) => Some(from_utf8(b)),
+            _ => None,
+        })
+        .expect("app IPC chatRead write");
+    let page_req = parse(page_line.as_bytes()).expect("valid json").to_object();
+    assert_eq!(page_req.value("method").to_qstring(), "chatRead");
+    assert_eq!(
+        page_req
+            .value("params")
+            .to_object()
+            .value("path")
+            .to_qstring(),
+        "AI/thread_42.md"
+    );
+    let page_ipc_id = page_req.value("id").to_int();
+    let page_reply = format!(
+        "{{\"id\":{page_ipc_id},\"ok\":true,\"result\":{{\"path\":\"AI/thread_42.md\",\"text\":\"- 🧑 Zażółć gęślą\\n- 🤖 Gotowe\\n\"}}}}\n"
+    );
+    h.host.app_received(page_reply.as_bytes());
+    let page_resp = h.take_response(page_conn).expect("page answered via IPC");
+    assert_eq!(page_resp.status, 200);
+    assert!(
+        page_resp
+            .json()
+            .value("text")
+            .to_qstring()
+            .contains("Zażółć gęślą")
+    );
+
+    // POST /acp/v1/chats/start works without `project` (Notes conversation on desktop).
+    let start_conn = h.open_request(
+        "POST",
+        "/acp/v1/chats/start",
+        &[
+            ("Authorization", &auth),
+            ("Content-Type", "application/json"),
+        ],
+        br#"{"text":"Podsumuj notatki z dzisiaj"}"#,
+    );
+    let start_acts = h.host.take_app_actions();
+    let start_line = start_acts
+        .iter()
+        .find_map(|a| match a {
+            ClientAction::Write(b) => Some(from_utf8(b)),
+            _ => None,
+        })
+        .expect("app IPC chatStart write");
+    let start_req = parse(start_line.as_bytes())
+        .expect("valid json")
+        .to_object();
+    assert_eq!(start_req.value("method").to_qstring(), "chatStart");
+    assert_eq!(
+        start_req
+            .value("params")
+            .to_object()
+            .value("text")
+            .to_qstring(),
+        "Podsumuj notatki z dzisiaj"
+    );
+    assert!(
+        start_req
+            .value("params")
+            .to_object()
+            .value("project")
+            .is_undefined()
+    );
+    let start_ipc_id = start_req.value("id").to_int();
+    let start_reply = format!(
+        "{{\"id\":{start_ipc_id},\"ok\":true,\"result\":{{\"path\":\"AI/thread--notes_1.md\"}}}}\n"
+    );
+    h.host.app_received(start_reply.as_bytes());
+    let start_resp = h.take_response(start_conn).expect("start answered via IPC");
+    assert_eq!(start_resp.status, 200);
+    assert_eq!(
+        start_resp.json().value("path").to_qstring(),
+        "AI/thread--notes_1.md"
+    );
+}
+
+#[test]
+fn app_linked_host_starts_without_cli_agents_configured() {
+    let mem = Rc::new(RefCell::new(MemStateFs::new()));
+    let clock = std::sync::Arc::new(FixedClock::new(
+        jiff::civil::date(2026, 12, 13).at(12, 0, 0, 0),
+        1_760_000_000_000,
+    ));
+    let opts = AcpHostOptions {
+        state_file: "/state/acp-remote.json".to_owned(),
+        app_socket: "/run/brulion-control.sock".to_owned(),
+        app_token: "share_token_123".to_owned(),
+        agents: Vec::new(),
+        ..AcpHostOptions::default()
+    };
+    let mut host = AcpHost::new("/vault", opts, mem, clock);
+    host.start(8790)
+        .expect("app-linked host should start even with no CLI agents");
 }
 
 #[test]

@@ -30,8 +30,8 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use brulion_app_shell::{AppSettingsPatch, RpcError};
@@ -41,7 +41,7 @@ use brulion_ipc::Platform;
 use brulion_ipc::protocol::{
     CONTROL_PROTOCOL_VERSION, ControlRequest, control_error, control_key_for,
 };
-use brulion_ipc::server::ControlReply;
+use brulion_ipc::server::{ControlReply, GrantScope};
 use brulion_ipc::{AppMessage, parse_message};
 use brulion_qtjson::{Object as QtObject, Value as QtValue, parse as parse_qt_json};
 use serde::{Deserialize, Serialize};
@@ -175,11 +175,23 @@ struct ChangeRecord {
     after: serde_json::Value,
 }
 
+enum GrantCommand {
+    Add {
+        client: String,
+        scope: GrantScope,
+        reply: mpsc::Sender<Result<(String, String), String>>,
+    },
+    Revoke {
+        token: String,
+    },
+}
+
 pub(crate) struct IpcShared {
     enabled: AtomicBool,
     running: AtomicBool,
     started_by_flag: AtomicBool,
     stop_requested: AtomicBool,
+    active_grants: AtomicUsize,
     next_ui_req_id: AtomicU64,
     next_change_id: AtomicU64,
     instance_key: Mutex<String>,
@@ -188,6 +200,8 @@ pub(crate) struct IpcShared {
     ui_state: Mutex<UiLiveState>,
     /// The window's answers not yet taken by the control loop.
     ui_replies: Mutex<Vec<IpcUiReplyPayload>>,
+    /// Scoped grant requests queued for the control transport (`acp serve`, etc.).
+    grant_commands: Mutex<Vec<GrantCommand>>,
     events: Mutex<VecDeque<serde_json::Value>>,
     changes: Mutex<VecDeque<ChangeRecord>>,
     live_theme_tokens: Mutex<Option<(String, serde_json::Value)>>,
@@ -200,6 +214,7 @@ impl IpcShared {
             running: AtomicBool::new(false),
             started_by_flag: AtomicBool::new(started_by_flag),
             stop_requested: AtomicBool::new(false),
+            active_grants: AtomicUsize::new(0),
             next_ui_req_id: AtomicU64::new(1),
             next_change_id: AtomicU64::new(1),
             instance_key: Mutex::new(instance_key),
@@ -210,6 +225,7 @@ impl IpcShared {
                 ..UiLiveState::default()
             }),
             ui_replies: Mutex::new(Vec::new()),
+            grant_commands: Mutex::new(Vec::new()),
             events: Mutex::new(VecDeque::with_capacity(MAX_EVENT_LOG)),
             changes: Mutex::new(VecDeque::with_capacity(MAX_CHANGE_LOG)),
             live_theme_tokens: Mutex::new(None),
@@ -383,6 +399,67 @@ impl IpcRuntime {
         self.shared.enabled.store(enabled, Ordering::Relaxed);
     }
 
+    /// Issues a scoped [`GrantScope::Share`] token on the local control socket (starting the
+    /// socket in closed/grant-only mode if general remote control is disabled) and returns
+    /// `(socket_path, token)` for `brulion-cli acp serve`.
+    pub fn issue_share_grant(&self, client: &str) -> Option<(String, String)> {
+        #[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
+        {
+            self.shared.active_grants.fetch_add(1, Ordering::SeqCst);
+            let (tx, rx) = mpsc::channel();
+            {
+                let mut cmds = self
+                    .shared
+                    .grant_commands
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                cmds.push(GrantCommand::Add {
+                    client: client.to_owned(),
+                    scope: GrantScope::Share,
+                    reply: tx,
+                });
+            }
+            match rx.recv_timeout(Duration::from_secs(2)) {
+                Ok(Ok(pair)) => Some(pair),
+                _ => {
+                    let _ = self.shared.active_grants.try_update(
+                        Ordering::SeqCst,
+                        Ordering::SeqCst,
+                        |n| Some(n.saturating_sub(1)),
+                    );
+                    None
+                }
+            }
+        }
+        #[cfg(not(all(unix, not(any(target_os = "android", target_os = "ios")))))]
+        {
+            let _ = client;
+            None
+        }
+    }
+
+    /// Revokes a previously issued share grant and drops the grant-only socket reference.
+    pub fn revoke_share_grant(&self, token: &str) {
+        let trimmed = token.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let _ = self
+            .shared
+            .active_grants
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+                Some(n.saturating_sub(1))
+            });
+        let mut cmds = self
+            .shared
+            .grant_commands
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        cmds.push(GrantCommand::Revoke {
+            token: trimmed.to_owned(),
+        });
+    }
+
     pub fn report_ui_state(&self, state: UiLiveState) {
         *self
             .shared
@@ -489,10 +566,15 @@ pub(crate) trait ControlTransport: Send {
     ) -> bool;
     /// The client of `reply` is still there.
     fn is_connected(&self, reply: &ControlReply) -> bool;
+    /// Updates open/closed status (general remote control vs grant-only) before/during listening.
+    fn sync_open(&mut self, _shared: &IpcShared) {}
+    /// Applies queued scoped grant add/revoke operations while listening.
+    fn process_grant_commands(&mut self, _shared: &IpcShared) {}
 }
 
 /// The remote control's socket in the user's runtime folder, open while the setting (or
-/// `--remote-control`) says so.
+/// `--remote-control`) says so, or listening in grant-only mode while scoped share grants are
+/// active.
 #[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
 struct UnixControl {
     server: brulion_ipc::transport::ControlSocketServer,
@@ -502,7 +584,7 @@ struct UnixControl {
 #[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
 impl ControlTransport for UnixControl {
     fn wanted(&self, shared: &IpcShared) -> bool {
-        shared.enabled.load(Ordering::Relaxed)
+        shared.enabled.load(Ordering::Relaxed) || shared.active_grants.load(Ordering::SeqCst) > 0
     }
 
     fn is_main(&self) -> bool {
@@ -510,8 +592,36 @@ impl ControlTransport for UnixControl {
     }
 
     fn listen(&mut self) -> bool {
-        self.server.set_open(true);
         self.server.listen(&self.key)
+    }
+
+    fn sync_open(&mut self, shared: &IpcShared) {
+        self.server.set_open(shared.enabled.load(Ordering::Relaxed));
+    }
+
+    fn process_grant_commands(&mut self, shared: &IpcShared) {
+        let cmds = std::mem::take(
+            &mut *shared
+                .grant_commands
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+        );
+        for cmd in cmds {
+            match cmd {
+                GrantCommand::Add {
+                    client,
+                    scope,
+                    reply,
+                } => {
+                    let token = self.server.add_grant(&client, scope);
+                    let sock = self.server.socket_path().to_owned();
+                    let _ = reply.send(Ok((sock, token)));
+                }
+                GrantCommand::Revoke { token } => {
+                    let _ = self.server.revoke_grant(&token);
+                }
+            }
+        }
     }
 
     fn close(&mut self) {
@@ -584,6 +694,20 @@ struct PendingUi {
     then: UiThen,
 }
 
+/// A `chatLive` long-poll request held until `chat_live_revision() > since` or its deadline.
+#[cfg(any(
+    all(unix, not(any(target_os = "android", target_os = "ios"))),
+    test,
+    feature = "e2e"
+))]
+struct PendingChatLive {
+    line: usize,
+    reply: ControlReply,
+    since: i64,
+    path: Option<String>,
+    deadline: Instant,
+}
+
 /// The control protocol's transports and the requests the window has not answered yet. One turn
 /// ([`ControlPump::tick`]) never waits for the window: a request for it is passed on and
 /// answered in a later turn, so a `waitFor` of two minutes does not hold up a `state`.
@@ -595,6 +719,7 @@ struct PendingUi {
 pub(crate) struct ControlPump {
     lines: Vec<ControlLine>,
     pending: HashMap<u64, PendingUi>,
+    pending_chat_live: Vec<PendingChatLive>,
     /// Tests: the longest the window is waited for, whatever the method allows.
     max_wait: Option<Duration>,
 }
@@ -609,6 +734,7 @@ impl ControlPump {
         Self {
             lines: Vec::new(),
             pending: HashMap::new(),
+            pending_chat_live: Vec::new(),
             max_wait: None,
         }
     }
@@ -655,6 +781,28 @@ impl ControlPump {
                             .answer_ok(&reply, &serde_to_qt(&value));
                     }
                     Dispatched::Ready(Err(failure)) => self.answer_fail(index, &reply, &failure),
+                    Dispatched::ChatLive {
+                        since,
+                        timeout,
+                        path,
+                    } => {
+                        let rev = crate::acp_agents::chat_live_revision() as i64;
+                        if timeout.is_zero() || rev > since {
+                            let val = crate::remote_threads::host_chat_live(app, path.as_deref());
+                            let _ = self.lines[index]
+                                .transport
+                                .answer_ok(&reply, &serde_to_qt(&val));
+                        } else {
+                            let capped = timeout.min(Duration::from_secs(30));
+                            self.pending_chat_live.push(PendingChatLive {
+                                line: index,
+                                reply,
+                                since,
+                                path,
+                                deadline: Instant::now() + capped,
+                            });
+                        }
+                    }
                     Dispatched::Window(call) => {
                         match emit_ui_request(app, shared, call.method, &call.params) {
                             Ok(req_id) => {
@@ -688,6 +836,26 @@ impl ControlPump {
         }
 
         let now = Instant::now();
+        let current_rev = crate::acp_agents::chat_live_revision() as i64;
+        let waiting_live = std::mem::take(&mut self.pending_chat_live);
+        for item in waiting_live {
+            let connected = self
+                .lines
+                .get(item.line)
+                .is_some_and(|l| l.listening && l.transport.is_connected(&item.reply));
+            if !connected {
+                continue;
+            }
+            if current_rev > item.since || now >= item.deadline {
+                let val = crate::remote_threads::host_chat_live(app, item.path.as_deref());
+                if let Some(line) = self.lines.get_mut(item.line) {
+                    let _ = line.transport.answer_ok(&item.reply, &serde_to_qt(&val));
+                }
+            } else {
+                self.pending_chat_live.push(item);
+            }
+        }
+
         let over: Vec<u64> = self
             .pending
             .iter()
@@ -718,12 +886,14 @@ impl ControlPump {
         let want = line.transport.wanted(shared);
         let main = line.transport.is_main();
         if want && !line.listening {
+            line.transport.sync_open(shared);
             if line.transport.listen() {
                 line.listening = true;
                 if main {
                     shared.running.store(true, Ordering::Relaxed);
                     *shared.last_error.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 }
+                line.transport.process_grant_commands(shared);
                 shared.record_event(
                     "ipc.started",
                     serde_json::json!({ "socketPath": line.transport.address() }),
@@ -731,11 +901,26 @@ impl ControlPump {
             } else {
                 if main {
                     shared.running.store(false, Ordering::Relaxed);
+                    let err_msg = line.transport.error();
                     *shared.last_error.lock().unwrap_or_else(|e| e.into_inner()) =
-                        Some(line.transport.error());
+                        Some(err_msg.clone());
+                    let cmds = std::mem::take(
+                        &mut *shared
+                            .grant_commands
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner()),
+                    );
+                    for cmd in cmds {
+                        if let GrantCommand::Add { reply, .. } = cmd {
+                            let _ = reply.send(Err(err_msg.clone()));
+                        }
+                    }
                 }
                 std::thread::sleep(Duration::from_millis(500));
             }
+        } else if want && line.listening {
+            line.transport.sync_open(shared);
+            line.transport.process_grant_commands(shared);
         } else if !want && line.listening {
             self.close_line(index, shared);
             shared.record_event("ipc.stopped", serde_json::json!({}));
@@ -789,6 +974,8 @@ impl ControlPump {
             shared.running.store(false, Ordering::Relaxed);
         }
         self.pending.retain(|_, waiting| waiting.line != index);
+        self.pending_chat_live
+            .retain(|waiting| waiting.line != index);
     }
 
     /// Stops every transport.
@@ -1886,10 +2073,16 @@ struct UiCall {
     then: UiThen,
 }
 
-/// What a control request leads to: its answer at once, or a request for the window.
+/// What a control request leads to: its answer at once, a long-poll `chatLive`, or a request for
+/// the window.
 #[derive(Debug)]
 enum Dispatched {
     Ready(Result<serde_json::Value, MethodFailure>),
+    ChatLive {
+        since: i64,
+        timeout: Duration,
+        path: Option<String>,
+    },
     Window(UiCall),
 }
 
@@ -2250,135 +2443,6 @@ fn method_allowed_when_locked(method: &str) -> bool {
     matches!(method, "hello" | "state" | "quit")
 }
 
-fn build_agents_send_params(
-    params: &serde_json::Value,
-    allow_thread_id: bool,
-) -> serde_json::Value {
-    let mut out = serde_json::Map::new();
-    if allow_thread_id
-        && let Some(tid) = params
-            .get("path")
-            .or_else(|| params.get("threadId"))
-            .or_else(|| params.get("id"))
-            .or_else(|| params.get("chat"))
-            .and_then(serde_json::Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-    {
-        out.insert(
-            "threadId".to_owned(),
-            serde_json::Value::String(tid.to_owned()),
-        );
-    }
-    if let Some(msg) = params
-        .get("text")
-        .or_else(|| params.get("message"))
-        .or_else(|| params.get("prompt"))
-        .and_then(serde_json::Value::as_str)
-    {
-        out.insert(
-            "message".to_owned(),
-            serde_json::Value::String(msg.to_owned()),
-        );
-    }
-    if let Some(project) = params
-        .get("project")
-        .and_then(serde_json::Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        out.insert(
-            "project".to_owned(),
-            serde_json::Value::String(project.to_owned()),
-        );
-    }
-    if let Some(model) = params
-        .get("model")
-        .or_else(|| params.get("partner"))
-        .and_then(serde_json::Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        out.insert(
-            "model".to_owned(),
-            serde_json::Value::String(model.to_owned()),
-        );
-    }
-    if let Some(mode) = params
-        .get("mode")
-        .and_then(serde_json::Value::as_str)
-        .filter(|m| matches!(*m, "notes" | "code"))
-    {
-        out.insert(
-            "mode".to_owned(),
-            serde_json::Value::String(mode.to_owned()),
-        );
-    }
-    if let Some(val) = params.get("approvalDecision")
-        && !val.is_null()
-    {
-        out.insert("approvalDecision".to_owned(), val.clone());
-    }
-    serde_json::Value::Object(out)
-}
-
-fn dispatch_chat_read<R: Runtime>(
-    app: &AppHandle<R>,
-    params: &serde_json::Value,
-) -> Result<serde_json::Value, (String, String)> {
-    let listed = dispatch_backend_rpc(app, "agents.list", serde_json::json!({}))?;
-    let threads = listed
-        .get("threads")
-        .and_then(serde_json::Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let requested_id = params
-        .get("path")
-        .or_else(|| params.get("threadId"))
-        .or_else(|| params.get("id"))
-        .or_else(|| params.get("chat"))
-        .and_then(serde_json::Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    if let Some(tid) = requested_id {
-        let found = threads.into_iter().find(|t| {
-            t.get("id")
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(|id| id == tid)
-        });
-        match found {
-            Some(thread) => {
-                let messages = thread
-                    .get("messages")
-                    .cloned()
-                    .unwrap_or_else(|| serde_json::Value::Array(Vec::new()));
-                Ok(serde_json::json!({
-                    "thread": thread,
-                    "messages": messages,
-                }))
-            }
-            None => Err((
-                control_error::NOT_FOUND.to_owned(),
-                format!("Chat thread '{tid}' not found"),
-            )),
-        }
-    } else if let Some(first) = threads.first().cloned() {
-        let messages = first
-            .get("messages")
-            .cloned()
-            .unwrap_or_else(|| serde_json::Value::Array(Vec::new()));
-        Ok(serde_json::json!({
-            "thread": first,
-            "messages": messages,
-        }))
-    } else {
-        Ok(serde_json::json!({
-            "thread": serde_json::Value::Null,
-            "messages": [],
-        }))
-    }
-}
-
 /// Answers a control request, or names the request for the window that answers it.
 #[cfg(any(
     all(unix, not(any(target_os = "android", target_os = "ios"))),
@@ -2401,6 +2465,28 @@ fn dispatch_control_method<R: Runtime>(
             "locked",
             "Brulion is locked; unlock the app before invoking IPC commands",
         )));
+    }
+    if method == "chatLive" {
+        let since = params
+            .get("since")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(-1);
+        let timeout_ms = params
+            .get("timeout")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0)
+            .min(30_000);
+        let path = params
+            .get("path")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        return Dispatched::ChatLive {
+            since,
+            timeout: Duration::from_millis(timeout_ms),
+            path,
+        };
     }
     if method == "state" {
         return Dispatched::Window(UiCall {
@@ -2989,17 +3075,25 @@ fn dispatch_sync_method<R: Runtime>(
             Ok(serde_json::json!({ "ok": true, "revertedId": rec.id, "method": rec.method }))
         }
 
-        // Chat / Agent methods backed by `brulion-app-shell` (`agents.list` / `agents.send`).
+        // Chat / Agent methods backed by `brulion-app-shell` + live ACP / AI runtime (`remote_threads`).
         "chats" => dispatch_backend_rpc(app, "agents.list", serde_json::json!({})),
-        "chatRead" => dispatch_chat_read(app, params),
-        "chatStart" => {
-            dispatch_backend_rpc(app, "agents.send", build_agents_send_params(params, false))
+        "chatRead" => crate::remote_threads::host_chat_read(app, params),
+        "chatStart" => crate::remote_threads::host_chat_start(app, params),
+        "chatSend" => crate::remote_threads::host_chat_send(app, params),
+        "chatStop" => crate::remote_threads::host_chat_stop(app, params),
+        "chatAnswer" => crate::remote_threads::host_chat_answer(app, params),
+        "chatOption" => crate::remote_threads::host_chat_option(app, params),
+        "chatResume" => crate::remote_threads::host_chat_resume(app, params),
+        "chatPartners" => crate::remote_threads::host_chat_partners(app),
+        "chatLive" => {
+            let path = params
+                .get("path")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            Ok(crate::remote_threads::host_chat_live(app, path))
         }
-        "chatSend" => {
-            dispatch_backend_rpc(app, "agents.send", build_agents_send_params(params, true))
-        }
-        "chatOption" | "chatResume" | "chatWait" | "chatStop" | "chatPartners" | "chatLive"
-        | "chatRequestSecret" | "chatNotify" | "chatAnswer" | "chatHook" => {
+        "chatWait" | "chatRequestSecret" | "chatNotify" | "chatHook" => {
             let _ = app.emit(
                 IPC_ACTION_EVENT,
                 serde_json::json!({ "action": method, "params": params }),
@@ -3973,6 +4067,92 @@ mod tests {
                 .expect("messages")
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn chat_live_and_remote_thread_steering_round_trip() {
+        let mut stage = Stage::new(Box::new(|_| None));
+
+        // 1. Start a thread with Polish diacritics; verify canonical `AI/thread--...md` path.
+        let started = stage.call(
+            "chatStart",
+            serde_json::json!({ "text": "Zażółć gęślą jaźń — podsumuj zadania" }),
+        );
+        assert!(started.ok, "chatStart failed: {}", started.message);
+        let canonical_path = started.result["path"]
+            .as_str()
+            .expect("canonical AI/*.md path")
+            .to_owned();
+        assert!(
+            brulion_acp::is_remote_chat_path(&canonical_path),
+            "expected valid remote chat path, got: {canonical_path}"
+        );
+
+        // 2. Query `chatLive` watching that path: verify valid `RemoteChats` payload with detail & agents.
+        let live = stage.call(
+            "chatLive",
+            serde_json::json!({ "since": -1, "timeout": 0, "path": canonical_path }),
+        );
+        assert!(live.ok, "chatLive failed: {}", live.message);
+        assert!(
+            live.result["revision"].as_i64().unwrap_or(0) >= 1,
+            "revision must be >= 1: {}",
+            live.result
+        );
+        let chats = live.result["chats"].as_array().expect("chats array");
+        assert!(
+            chats.iter().any(|c| c["path"] == canonical_path),
+            "created thread missing from chatLive: {chats:?}"
+        );
+        assert_eq!(live.result["detail"]["path"], canonical_path);
+        assert!(
+            !live.result["agents"]
+                .as_array()
+                .expect("agents array")
+                .is_empty()
+        );
+
+        // 3. Read canonical path via `chatRead` and verify `brulion-chat` Markdown transcript.
+        let page = stage.call("chatRead", serde_json::json!({ "path": canonical_path }));
+        assert!(page.ok, "chatRead failed: {}", page.message);
+        let md = page.result["text"].as_str().expect("markdown text");
+        let parsed = brulion_chat::parse(md);
+        assert!(
+            parsed
+                .messages
+                .iter()
+                .any(|m| m.text.contains("Zażółć gęślą jaźń")),
+            "parsed chat Markdown should preserve Polish text, got: {md}"
+        );
+
+        // 4. Send follow-up via canonical path and verify `chatLive` revision increments.
+        let rev_before = live.result["revision"].as_i64().unwrap_or(0);
+        let sent = stage.call(
+            "chatSend",
+            serde_json::json!({ "path": canonical_path, "text": "Dodaj priorytety" }),
+        );
+        assert!(sent.ok, "chatSend failed: {}", sent.message);
+        let live_after = stage.call(
+            "chatLive",
+            serde_json::json!({ "since": rev_before, "timeout": 0, "path": canonical_path }),
+        );
+        assert!(live_after.ok);
+        assert!(
+            live_after.result["revision"].as_i64().unwrap_or(0) > rev_before,
+            "chatSend must advance chatLive revision"
+        );
+
+        // 5. `chatPartners` and `chatStop` answer cleanly.
+        let partners = stage.call("chatPartners", serde_json::json!({}));
+        assert!(partners.ok, "chatPartners failed: {}", partners.message);
+        assert!(
+            !partners.result["partners"]
+                .as_array()
+                .expect("partners array")
+                .is_empty()
+        );
+        let stopped = stage.call("chatStop", serde_json::json!({ "path": canonical_path }));
+        assert!(stopped.ok, "chatStop failed: {}", stopped.message);
     }
 
     #[test]

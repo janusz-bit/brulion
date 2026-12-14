@@ -21,6 +21,15 @@ import { sanitizeSvgMarkup } from './ChatRichCards';
 import { InlineConfirm, SettingsCard, SettingsSwitchRow } from './SettingsM7Primitives';
 
 const SCOPES = ['notes', 'code', 'agents'] as const;
+const SCOPE_ALIAS: Record<(typeof SCOPES)[number], string> = {
+  notes: 'see',
+  code: 'steer',
+  agents: 'start',
+};
+
+function hasScope(scopes: string[], sc: (typeof SCOPES)[number]): boolean {
+  return scopes.includes(sc) || scopes.includes(SCOPE_ALIAS[sc]);
+}
 
 function formatExpiry(expiresAtMs: number, nowMs: number): { text: string; expired: boolean; urgent: boolean } {
   const remainingSec = Math.max(0, Math.ceil((expiresAtMs - nowMs) / 1000));
@@ -332,11 +341,16 @@ export function AcpSharePanel() {
     window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 2000);
   };
 
-  const handleToggleScope = async (deviceId: string, currentScopes: string[], scope: string) => {
-    const has = currentScopes.includes(scope);
+  const handleToggleScope = async (
+    deviceId: string,
+    currentScopes: string[],
+    scope: (typeof SCOPES)[number],
+  ) => {
+    const alias = SCOPE_ALIAS[scope];
+    const has = hasScope(currentScopes, scope);
     const next = has
-      ? currentScopes.filter((s) => s !== scope)
-      : [...currentScopes, scope];
+      ? currentScopes.filter((s) => s !== scope && s !== alias)
+      : [...currentScopes.filter((s) => s !== scope && s !== alias), alias];
     try {
       const res = await acpShareUpdateScopes(deviceId, next);
       setStatus(res);
@@ -665,7 +679,7 @@ export function AcpSharePanel() {
                         aria-label={t('acpShareScopesAria', { device: client.name })}
                       >
                         {SCOPES.map((sc) => {
-                          const pressed = client.scopes.includes(sc);
+                          const pressed = hasScope(client.scopes, sc);
                           const label =
                             sc === 'notes'
                               ? t('acpShareScopeNotes')

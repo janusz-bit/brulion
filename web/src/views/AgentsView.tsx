@@ -5,6 +5,7 @@ import { useI18n } from '@/i18n/useI18n';
 import {
   acpDevicesManage,
   acpDiscoverAgents,
+  acpRemoteOverview,
   acpSessionPoll,
   acpSessionRespondPermission,
   acpSessionSend,
@@ -32,6 +33,8 @@ import {
   type AgentLimitsStatusDto,
   type AgentThread,
   type AgentUsageSummaryDto,
+  type RemoteHostStateDto,
+  type RemoteThreadSummaryDto,
   type SecretDropInfoDto,
 } from '@/rpc';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
@@ -61,6 +64,7 @@ import {
   useCodeWorkspace,
 } from './CodeView';
 import { AcpSharePanel, AcpTargetPicker } from './AcpSharePanel';
+import { RemoteNewThreadComposer, RemoteThreadCanvas } from './RemoteThreadCanvas';
 import {
   ChatChanges,
   ChatDrawingPreview,
@@ -486,6 +490,18 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const [devicesBusy, setDevicesBusy] = useState(false);
   const [devicesError, setDevicesError] = useState<string | null>(null);
 
+  // Cross-device live remote threads & remote projects state
+  const [remoteHosts, setRemoteHosts] = useState<RemoteHostStateDto[]>([]);
+  const [remoteRefreshing, setRemoteRefreshing] = useState(false);
+  const [activeRemoteThread, setActiveRemoteThread] = useState<{
+    deviceId: string;
+    path: string;
+  } | null>(null);
+  const [newRemoteDraft, setNewRemoteDraft] = useState<{
+    deviceId: string;
+    project?: string;
+  } | null>(null);
+
   // Wave 13B: unified Agents + Code Mode (T3 Code layout) state
   const [scope, setScope] = useState<AgentsScope>(initialScope);
   const [mainView, setMainView] = useState<AgentsMainView>(
@@ -603,13 +619,35 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     }
   }, [nativeTauri]);
 
+  const refreshRemoteOverview = useCallback(async () => {
+    if (!nativeTauri) return;
+    setRemoteRefreshing(true);
+    try {
+      const res = await acpRemoteOverview(
+        activeRemoteThread
+          ? { watchDeviceId: activeRemoteThread.deviceId, watchPath: activeRemoteThread.path }
+          : undefined,
+      );
+      setRemoteHosts(res.devices);
+    } catch {
+      // keep previous remote host state on transient poll failure
+    } finally {
+      setRemoteRefreshing(false);
+    }
+  }, [nativeTauri, activeRemoteThread]);
+
   useEffect(() => {
-    if (!pendingAgentPrompt) return;
-    setMainView('thread');
-    setActiveTab('chat');
-    setDraft(pendingAgentPrompt);
-    setPendingAgentPrompt(null);
-  }, [pendingAgentPrompt, setPendingAgentPrompt]);
+    if (!nativeTauri) return;
+    if (devicesState.devices.length === 0) {
+      setRemoteHosts([]);
+      return;
+    }
+    void refreshRemoteOverview();
+    const timer = window.setInterval(() => {
+      void refreshRemoteOverview();
+    }, 8000);
+    return () => window.clearInterval(timer);
+  }, [nativeTauri, devicesState.devices.length, refreshRemoteOverview]);
 
   useEffect(() => {
     const onInsert = (ev: Event) => {
@@ -884,6 +922,8 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   };
 
   const startNewThread = async () => {
+    setActiveRemoteThread(null);
+    setNewRemoteDraft(null);
     await sendAgentMessage({
       message: '',
       project: activeProjectFilter ?? t('agentsUnifiedSectionNotes'),
@@ -1120,6 +1160,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           message: res.message || t('acpDevicePairedToast'),
           tone: 'success',
         });
+        void refreshRemoteOverview();
       }
     } catch (err) {
       setDevicesError(err instanceof Error ? err.message : String(err));
@@ -1183,35 +1224,97 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const currentWorktreePath = codeWs.activeProject?.rootPath ?? '';
 
   const tailscalePeers = devicesState.tailscale.peers ?? [];
+  const remoteHostMap = new Map(remoteHosts.map((h) => [h.deviceId, h]));
   const storeDeviceIds = new Set(devices.map((d) => d.id));
   const sidebarDevices: SidebarDevice[] = [
-    ...devices.map((dev) => ({
-      id: dev.id,
-      name: dev.name,
-      icon: (dev.kind === 'phone' ? 'smartphone' : dev.kind === 'desktop' ? 'monitor' : 'laptop') as SidebarDevice['icon'],
-      online: dev.online,
-      detail:
-        dev.runningCount > 0 || dev.waitingCount > 0
-          ? t('agentsUnifiedDeviceActivity', { running: dev.runningCount, waiting: dev.waitingCount })
-          : '',
-    })),
+    ...devices.map((dev) => {
+      const rh = remoteHostMap.get(dev.id);
+      const running = rh
+        ? rh.chats.filter((c) => c.state === 'running' || c.state === 'queued').length
+        : dev.runningCount;
+      const waiting = rh
+        ? rh.chats.filter((c) => c.state === 'asking').length
+        : dev.waitingCount;
+      return {
+        id: dev.id,
+        name: dev.name,
+        icon: (dev.kind === 'phone' ? 'smartphone' : dev.kind === 'desktop' ? 'monitor' : 'laptop') as SidebarDevice['icon'],
+        online: rh ? rh.online : dev.online,
+        detail:
+          running > 0 || waiting > 0
+            ? t('agentsUnifiedDeviceActivity', { running, waiting })
+            : '',
+      };
+    }),
     ...devicesState.devices
       .filter((dev) => !storeDeviceIds.has(dev.id))
       .map((dev) => {
+        const rh = remoteHostMap.get(dev.id);
         const peer = tailscalePeers.find(
           (candidate) =>
             candidate.hostName === dev.host || candidate.dnsName.replace(/\.$/, '') === dev.host,
         );
+        const running = rh
+          ? rh.chats.filter((c) => c.state === 'running' || c.state === 'queued').length
+          : 0;
+        const waiting = rh
+          ? rh.chats.filter((c) => c.state === 'asking').length
+          : 0;
         return {
           id: dev.id,
           name: dev.name,
           icon: 'server' as SidebarDevice['icon'],
-          online: peer ? peer.online : false,
-          detail: dev.host,
+          online: rh ? rh.online : peer ? peer.online : false,
+          detail:
+            running > 0 || waiting > 0
+              ? t('agentsUnifiedDeviceActivity', { running, waiting })
+              : dev.host,
         };
       }),
   ];
   const targetDevice = sidebarDevices.find((dev) => dev.id === targetDeviceId) ?? null;
+
+  const remoteProjectsList = remoteHosts.flatMap((host) =>
+    host.online
+      ? host.projects.map((proj) => ({
+          host,
+          project: proj,
+        }))
+      : [],
+  );
+
+  const remoteActiveCount = remoteHosts.reduce(
+    (sum, h) =>
+      sum +
+      h.chats.filter((c) => c.state === 'running' || c.state === 'queued' || c.state === 'asking')
+        .length,
+    0,
+  );
+
+  const activeRemoteHost = activeRemoteThread
+    ? (remoteHostMap.get(activeRemoteThread.deviceId) ?? null)
+    : null;
+  const activeRemoteSummary =
+    activeRemoteThread && activeRemoteHost
+      ? (activeRemoteHost.chats.find((c) => c.path === activeRemoteThread.path) ?? null)
+      : null;
+  const newRemoteHost = newRemoteDraft ? (remoteHostMap.get(newRemoteDraft.deviceId) ?? null) : null;
+
+  const openRemoteThread = (deviceId: string, path: string) => {
+    setActiveRemoteThread({ deviceId, path });
+    setNewRemoteDraft(null);
+    setMainView('thread');
+    setActiveTab('chat');
+    setMobileThreadsOpen(false);
+  };
+
+  const openNewRemoteThread = (deviceId: string, project?: string) => {
+    setNewRemoteDraft({ deviceId, ...(project ? { project } : {}) });
+    setActiveRemoteThread(null);
+    setMainView('thread');
+    setActiveTab('chat');
+    setMobileThreadsOpen(false);
+  };
 
   const breadcrumbScope: AgentsScope = activeThread
     ? threadHasVaultAccess(activeThread)
@@ -1255,6 +1358,8 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   };
 
   const handleSelectThread = (thread: AgentThread) => {
+    setActiveRemoteThread(null);
+    setNewRemoteDraft(null);
     selectAgentThread(thread.id);
     setActiveTab('chat');
     setMainView('thread');
@@ -1273,17 +1378,23 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   };
 
   const handleOpenProject = (projectId: string) => {
+    setActiveRemoteThread(null);
+    setNewRemoteDraft(null);
     handleSelectProject(projectId);
     setScope('projects');
     setMainView('code');
   };
 
   const handleOpenCodeWorkspace = () => {
+    setActiveRemoteThread(null);
+    setNewRemoteDraft(null);
     setScope('projects');
     setMainView('code');
   };
 
   const startNewProjectThread = async () => {
+    setActiveRemoteThread(null);
+    setNewRemoteDraft(null);
     await sendAgentMessage({
       message: '',
       project: activeSidebarProject?.name ?? activeProjectFilter ?? t('agentsUnifiedSectionNotes'),
@@ -1341,6 +1452,54 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const formatProjectLabel = (project: string) =>
     // 'Notatki' is the legacy default project name stored on older note threads.
     project === 'notes' || project === 'Notatki' ? t('agentsUnifiedSectionNotes') : project;
+
+  const renderRemoteThreadRow = (
+    host: RemoteHostStateDto,
+    chat: RemoteThreadSummaryDto,
+    idx: number,
+  ) => {
+    const active =
+      activeRemoteThread?.deviceId === host.deviceId && activeRemoteThread?.path === chat.path;
+    const isRunning = chat.state === 'running' || chat.state === 'queued';
+    const isAsking = chat.state === 'asking';
+    const isFailed = chat.state === 'failed';
+    return (
+      <button
+        key={`${host.deviceId}:${chat.path}`}
+        type="button"
+        className={`agents-thread-row agents-remote-thread-row ${active ? 'agents-thread-row--active' : ''}`.trim()}
+        data-testid={`agents-remote-thread-${host.deviceId}-${idx}`}
+        aria-current={active ? 'true' : undefined}
+        onClick={() => openRemoteThread(host.deviceId, chat.path)}
+      >
+        <div className="agents-unified-thread__top">
+          <span className="agents-unified-thread__title">
+            {isRunning ? (
+              <Spinner size={11} />
+            ) : (
+              <BrulionIcon
+                name={chat.project ? 'terminal' : 'sparkles'}
+                size={12}
+                className="agents-unified-thread__icon"
+              />
+            )}
+            <span>{chat.name}</span>
+          </span>
+        </div>
+        <div className="agents-unified-thread__meta">
+          <span>{chat.project || t('agentsUnifiedSectionNotes')}</span>
+          {chat.branch ? (
+            <span className="agents-unified-thread__branch voice-meta">
+              <BrulionIcon name="git-branch" size={11} />
+              {chat.branch}
+            </span>
+          ) : null}
+          {isAsking ? <Chip kind="agent">{t('agentsRemoteStateAsking')}</Chip> : null}
+          {isFailed ? <Chip kind="overdue">{t('agentsRemoteStateFailed')}</Chip> : null}
+        </div>
+      </button>
+    );
+  };
 
   const renderThreadRow = (thread: AgentThread) => {
     const active = thread.id === activeThread?.id;
@@ -1563,7 +1722,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               id="projects"
               title={t('agentsUnifiedSectionProjects')}
               icon="code"
-              count={projectThreads.length}
+              count={projectThreads.length + remoteProjectsList.length}
               action={
                 <button
                   type="button"
@@ -1631,7 +1790,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                     </select>
                   ) : null}
                 </div>
-              ) : projectThreads.length === 0 ? (
+              ) : projectThreads.length === 0 && remoteProjectsList.length === 0 ? (
                 <p
                   className="agents-unified-empty"
                   data-testid="agents-projects-empty"
@@ -1662,6 +1821,23 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 );
               })}
 
+              {remoteProjectsList.map(({ host, project }) => (
+                <button
+                  key={`remote-proj-${host.deviceId}-${project.id}`}
+                  type="button"
+                  className="agents-unified-project-row agents-remote-project-row"
+                  data-testid={`agents-remote-project-${host.deviceId}-${project.id}`}
+                  title={project.path || host.name}
+                  onClick={() => openNewRemoteThread(host.deviceId, project.id)}
+                >
+                  <BrulionIcon name="folder" size={14} />
+                  <span className="agents-unified-project-row__name">{project.name}</span>
+                  <span className="agents-remote-project-row__host voice-meta">
+                    {t('agentsRemoteProjectTag', { device: host.name })}
+                  </span>
+                </button>
+              ))}
+
               {projectThreads.map(renderThreadRow)}
 
               <button
@@ -1681,16 +1857,31 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               icon="server"
               count={sidebarDevices.filter((dev) => dev.online).length}
               action={
-                <button
-                  type="button"
-                  className="agents-unified-icon-btn"
-                  data-testid="agents-manage-devices-btn"
-                  aria-label={t('agentsUnifiedManageDevices')}
-                  title={t('agentsUnifiedManageDevices')}
-                  onClick={() => openAgentsTab('security')}
-                >
-                  <BrulionIcon name="sliders-horizontal" size={14} />
-                </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+                  {nativeTauri && devicesState.devices.length > 0 ? (
+                    <button
+                      type="button"
+                      className="agents-unified-icon-btn"
+                      data-testid="agents-refresh-devices-btn"
+                      aria-label={t('agentsRemoteRefresh')}
+                      title={t('agentsRemoteRefresh')}
+                      disabled={remoteRefreshing}
+                      onClick={() => void refreshRemoteOverview()}
+                    >
+                      <BrulionIcon name="refresh-cw" size={13} />
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="agents-unified-icon-btn"
+                    data-testid="agents-manage-devices-btn"
+                    aria-label={t('agentsUnifiedManageDevices')}
+                    title={t('agentsUnifiedManageDevices')}
+                    onClick={() => openAgentsTab('security')}
+                  >
+                    <BrulionIcon name="sliders-horizontal" size={14} />
+                  </button>
+                </div>
               }
             >
               {devicesState.tailscale.running ? (
@@ -1707,26 +1898,64 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               ) : (
                 sidebarDevices.map((dev) => {
                   const selected = dev.id === targetDeviceId;
+                  const remoteHost = remoteHostMap.get(dev.id) ?? null;
                   return (
-                    <button
-                      key={dev.id}
-                      type="button"
-                      className={`agents-unified-device-row ${selected ? 'agents-unified-device-row--active' : ''}`.trim()}
-                      data-testid={`agents-device-${dev.id}`}
-                      aria-pressed={selected}
-                      title={dev.detail || undefined}
-                      onClick={() => setTargetDeviceId((prev) => (prev === dev.id ? null : dev.id))}
-                    >
-                      <BrulionIcon name={dev.icon} size={14} />
-                      <span className="agents-unified-device-row__name">{dev.name}</span>
-                      <span className="agents-unified-device-row__status">
-                        <span
-                          className={`status-dot ${dev.online ? '' : 'status-dot--offline'}`.trim()}
-                          aria-hidden="true"
-                        />
-                        <span>{dev.online ? t('agentsDeviceOnline') : t('agentsDeviceOffline')}</span>
-                      </span>
-                    </button>
+                    <div key={dev.id} className="agents-device-group">
+                      <button
+                        type="button"
+                        className={`agents-unified-device-row ${selected ? 'agents-unified-device-row--active' : ''}`.trim()}
+                        data-testid={`agents-device-${dev.id}`}
+                        aria-pressed={selected}
+                        title={dev.detail || undefined}
+                        onClick={() => setTargetDeviceId((prev) => (prev === dev.id ? null : dev.id))}
+                      >
+                        <BrulionIcon name={dev.icon} size={14} />
+                        <span className="agents-unified-device-row__name">{dev.name}</span>
+                        <span className="agents-unified-device-row__status">
+                          <span
+                            className={`status-dot ${dev.online ? '' : 'status-dot--offline'}`.trim()}
+                            aria-hidden="true"
+                          />
+                          <span>{dev.online ? t('agentsDeviceOnline') : t('agentsDeviceOffline')}</span>
+                        </span>
+                      </button>
+                      {remoteHost && remoteHost.online ? (
+                        <div
+                          className="agents-remote-device-threads"
+                          data-testid={`agents-remote-threads-${dev.id}`}
+                        >
+                          {!remoteHost.appAvailable ? (
+                            <p
+                              className="agents-unified-empty"
+                              data-testid={`agents-remote-app-closed-${dev.id}`}
+                            >
+                              {t('agentsRemoteAppClosed', { device: remoteHost.name })}
+                            </p>
+                          ) : (
+                            <>
+                              {remoteHost.chats.length === 0 ? (
+                                <p className="agents-unified-empty">
+                                  {t('agentsRemoteNoThreads', { device: remoteHost.name })}
+                                </p>
+                              ) : (
+                                remoteHost.chats.map((chat, idx) =>
+                                  renderRemoteThreadRow(remoteHost, chat, idx),
+                                )
+                              )}
+                              <button
+                                type="button"
+                                className="agents-unified-new-row"
+                                data-testid={`agents-remote-new-${dev.id}`}
+                                onClick={() => openNewRemoteThread(dev.id)}
+                              >
+                                <BrulionIcon name="plus" size={12} />
+                                <span>{t('agentsRemoteNewThread', { device: remoteHost.name })}</span>
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      ) : null}
+                    </div>
                   );
                 })
               )}
@@ -1802,8 +2031,13 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               >
                 <BrulionIcon name="panel-left" size={16} />
                 <span className="agents-mobile-bar__thread-title">
-                  {activeThread?.title ?? t('agentsMobileThreadsBtn')}
+                  {activeRemoteHost && activeRemoteThread
+                    ? `${activeRemoteHost.name} · ${activeRemoteSummary?.name || activeRemoteThread.path.split('/').pop()?.replace(/\.md$/i, '')}`
+                    : newRemoteHost
+                      ? t('agentsRemoteStartTitle', { device: newRemoteHost.name })
+                      : (activeThread?.title ?? t('agentsMobileThreadsBtn'))}
                 </span>
+                {remoteActiveCount > 0 ? <Badge kind="info">{remoteActiveCount}</Badge> : null}
                 <BrulionIcon name="chevron-down" size={14} className="agents-mobile-bar__chev" />
               </button>
               <button
@@ -1844,27 +2078,53 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
             aria-label={t('agentsUnifiedBreadcrumbAria')}
             data-testid="agents-breadcrumb"
           >
-            <span className="agents-unified-crumbs__scope">
-              {breadcrumbScope === 'projects'
-                ? t('agentsUnifiedSectionProjects')
-                : t('agentsUnifiedSectionNotes')}
-            </span>
-            {breadcrumbProject ? (
+            {activeRemoteHost && activeRemoteThread ? (
               <>
+                <span className="agents-unified-crumbs__scope">{activeRemoteHost.name}</span>
+                {activeRemoteSummary?.project ? (
+                  <>
+                    <span className="agents-unified-crumbs__sep" aria-hidden="true">/</span>
+                    <span className="agents-unified-crumbs__project">{activeRemoteSummary.project}</span>
+                  </>
+                ) : null}
                 <span className="agents-unified-crumbs__sep" aria-hidden="true">/</span>
-                <span className="agents-unified-crumbs__project">{breadcrumbProject}</span>
+                <strong className="agents-unified-crumbs__title">
+                  {activeRemoteSummary?.name ?? activeRemoteThread.path}
+                </strong>
               </>
-            ) : null}
-            <span className="agents-unified-crumbs__sep" aria-hidden="true">/</span>
-            <strong className="agents-unified-crumbs__title">
-              {activeThread?.title ?? t('agentsUnifiedNoThread')}
-            </strong>
-            {breadcrumbBranch ? (
-              <span className="agents-unified-branch-badge" data-testid="agents-branch-pill">
-                <BrulionIcon name="git-branch" size={12} />
-                <span>{breadcrumbBranch}</span>
-              </span>
-            ) : null}
+            ) : newRemoteHost ? (
+              <>
+                <span className="agents-unified-crumbs__scope">{newRemoteHost.name}</span>
+                <span className="agents-unified-crumbs__sep" aria-hidden="true">/</span>
+                <strong className="agents-unified-crumbs__title">
+                  {t('agentsRemoteStartTitle', { device: newRemoteHost.name })}
+                </strong>
+              </>
+            ) : (
+              <>
+                <span className="agents-unified-crumbs__scope">
+                  {breadcrumbScope === 'projects'
+                    ? t('agentsUnifiedSectionProjects')
+                    : t('agentsUnifiedSectionNotes')}
+                </span>
+                {breadcrumbProject ? (
+                  <>
+                    <span className="agents-unified-crumbs__sep" aria-hidden="true">/</span>
+                    <span className="agents-unified-crumbs__project">{breadcrumbProject}</span>
+                  </>
+                ) : null}
+                <span className="agents-unified-crumbs__sep" aria-hidden="true">/</span>
+                <strong className="agents-unified-crumbs__title">
+                  {activeThread?.title ?? t('agentsUnifiedNoThread')}
+                </strong>
+                {breadcrumbBranch ? (
+                  <span className="agents-unified-branch-badge" data-testid="agents-branch-pill">
+                    <BrulionIcon name="git-branch" size={12} />
+                    <span>{breadcrumbBranch}</span>
+                  </span>
+                ) : null}
+              </>
+            )}
           </nav>
           <div className="agents-unified-head__actions agents-thread-head__meta">
             {nativeTauri ? (
@@ -1947,7 +2207,41 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           ) : null}
         </div>
 
-        {activeTab === 'chat' && activeThread ? (
+        {activeTab === 'chat' && newRemoteHost && newRemoteDraft ? (
+          <RemoteNewThreadComposer
+            host={newRemoteHost}
+            initialProject={newRemoteDraft.project}
+            onCancel={() => setNewRemoteDraft(null)}
+            onStarted={(deviceId, path) => {
+              setNewRemoteDraft(null);
+              setActiveRemoteThread({ deviceId, path });
+              void refreshRemoteOverview();
+            }}
+            onNotify={(message, tone) =>
+              pushToast({
+                id: `remote-start-${Date.now()}`,
+                message,
+                tone,
+              })
+            }
+          />
+        ) : activeTab === 'chat' && activeRemoteHost && activeRemoteThread ? (
+          <RemoteThreadCanvas
+            host={activeRemoteHost}
+            path={activeRemoteThread.path}
+            initialSummary={activeRemoteSummary}
+            compact={compact}
+            onBack={() => setActiveRemoteThread(null)}
+            onRefreshOverview={() => void refreshRemoteOverview()}
+            onNotify={(message, tone) =>
+              pushToast({
+                id: `remote-thread-${Date.now()}`,
+                message,
+                tone,
+              })
+            }
+          />
+        ) : activeTab === 'chat' && activeThread ? (
           <>
             {nativeTauri && !compact ? (
               <div className="agents-automations-strip" data-testid="agents-automations-strip">
@@ -3582,9 +3876,26 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               <div className="agents-mobile-threads-sheet__section">
                 <div className="agents-mobile-threads-sheet__label">
                   <span>{t('agentsUnifiedSectionProjects')}</span>
-                  <span className="voice-meta">{projectThreads.length}</span>
+                  <span className="voice-meta">
+                    {projectThreads.length + remoteProjectsList.length}
+                  </span>
                 </div>
                 <div className="agents-mobile-threads-sheet__card">
+                  {remoteProjectsList.map(({ host, project }) => (
+                    <button
+                      key={`mobile-remote-proj-${host.deviceId}-${project.id}`}
+                      type="button"
+                      className="agents-unified-project-row agents-remote-project-row"
+                      data-testid={`agents-mobile-remote-project-${host.deviceId}-${project.id}`}
+                      onClick={() => openNewRemoteThread(host.deviceId, project.id)}
+                    >
+                      <BrulionIcon name="folder" size={14} />
+                      <span className="agents-unified-project-row__name">{project.name}</span>
+                      <span className="agents-remote-project-row__host voice-meta">
+                        {t('agentsRemoteProjectTag', { device: host.name })}
+                      </span>
+                    </button>
+                  ))}
                   {projectThreads.map(renderThreadRow)}
                   <button
                     type="button"
@@ -3611,29 +3922,63 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                   <div className="agents-mobile-threads-sheet__card">
                     {sidebarDevices.map((dev) => {
                       const selected = dev.id === targetDeviceId;
+                      const remoteHost = remoteHostMap.get(dev.id) ?? null;
                       return (
-                        <button
-                          key={dev.id}
-                          type="button"
-                          className={`agents-unified-device-row ${selected ? 'agents-unified-device-row--active' : ''}`.trim()}
-                          aria-pressed={selected}
-                          onClick={() => {
-                            setTargetDeviceId((prev) => (prev === dev.id ? null : dev.id));
-                            setMobileThreadsOpen(false);
-                          }}
-                        >
-                          <BrulionIcon name={dev.icon} size={14} />
-                          <span className="agents-unified-device-row__name">{dev.name}</span>
-                          <span className="agents-unified-device-row__status">
-                            <span
-                              className={`status-dot ${dev.online ? '' : 'status-dot--offline'}`.trim()}
-                              aria-hidden="true"
-                            />
-                            <span>
-                              {dev.online ? t('agentsDeviceOnline') : t('agentsDeviceOffline')}
+                        <div key={dev.id} className="agents-device-group">
+                          <button
+                            type="button"
+                            className={`agents-unified-device-row ${selected ? 'agents-unified-device-row--active' : ''}`.trim()}
+                            data-testid={`agents-mobile-device-${dev.id}`}
+                            aria-pressed={selected}
+                            onClick={() => {
+                              setTargetDeviceId((prev) => (prev === dev.id ? null : dev.id));
+                              if (!remoteHost?.online) {
+                                setMobileThreadsOpen(false);
+                              }
+                            }}
+                          >
+                            <BrulionIcon name={dev.icon} size={14} />
+                            <span className="agents-unified-device-row__name">{dev.name}</span>
+                            <span className="agents-unified-device-row__status">
+                              <span
+                                className={`status-dot ${dev.online ? '' : 'status-dot--offline'}`.trim()}
+                                aria-hidden="true"
+                              />
+                              <span>
+                                {dev.online ? t('agentsDeviceOnline') : t('agentsDeviceOffline')}
+                              </span>
                             </span>
-                          </span>
-                        </button>
+                          </button>
+                          {remoteHost && remoteHost.online ? (
+                            <div
+                              className="agents-remote-device-threads"
+                              data-testid={`agents-mobile-remote-threads-${dev.id}`}
+                            >
+                              {!remoteHost.appAvailable ? (
+                                <p className="agents-unified-empty">
+                                  {t('agentsRemoteAppClosed', { device: remoteHost.name })}
+                                </p>
+                              ) : (
+                                <>
+                                  {remoteHost.chats.map((chat, idx) =>
+                                    renderRemoteThreadRow(remoteHost, chat, idx),
+                                  )}
+                                  <button
+                                    type="button"
+                                    className="agents-unified-new-row"
+                                    data-testid={`agents-mobile-remote-new-${dev.id}`}
+                                    onClick={() => openNewRemoteThread(dev.id)}
+                                  >
+                                    <BrulionIcon name="plus" size={13} />
+                                    <span>
+                                      {t('agentsRemoteNewThread', { device: remoteHost.name })}
+                                    </span>
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          ) : null}
+                        </div>
                       );
                     })}
                   </div>

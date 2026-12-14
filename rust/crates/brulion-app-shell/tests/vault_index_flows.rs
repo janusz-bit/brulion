@@ -1164,3 +1164,80 @@ fn page_follow_link_opens_the_linked_note_or_creates_an_empty_one() {
     assert_eq!(fs.files_below("/vault").len(), before);
     assert!(fs.file("/vault/skan.pdf.md").is_none());
 }
+
+#[test]
+fn vault_refresh_reloads_synced_agent_threads_without_reopening() {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault");
+    let mut shell = AppShell::new(
+        Arc::new(fs.clone()),
+        make_clock(),
+        ShellConfig {
+            platform: PlatformKind::Android,
+            language: UiLanguage::Pl,
+            vault_path: Some("/vault".to_string()),
+            ..ShellConfig::default()
+        },
+    );
+
+    let initial: brulion_app_shell::AgentsListResult =
+        serde_json::from_value(shell.handle_rpc("agents.list", json!({})).unwrap()).unwrap();
+    assert!(initial.threads.is_empty());
+
+    // Simulate a desktop-authored thread arriving in `.brulion/chats/` via sync.
+    fs.mkdir_p("/vault/.brulion/chats");
+    let synced_thread = json!({
+        "id": "thread-desktop-1",
+        "title": "Refaktoryzacja żółwia",
+        "project": "brulion",
+        "branch": "brulion/refaktor",
+        "model": "Claude Opus",
+        "mode": "build",
+        "state": "idle",
+        "updatedAgo": "14:20",
+        "changedFilesCount": 2,
+        "messages": [
+            {
+                "id": "m1",
+                "role": "user",
+                "text": "Sprawdź testy ąćęłńóśźż",
+                "timestamp": "14:19"
+            },
+            {
+                "id": "m2",
+                "role": "assistant",
+                "text": "Gotowe — wszystkie przechodzą.",
+                "timestamp": "14:20"
+            }
+        ],
+        "updatedAtMs": 1_796_902_920_000_i64
+    });
+    fs.write_file(
+        "/vault/.brulion/chats/thread-desktop-1.json",
+        synced_thread.to_string().as_bytes(),
+        None,
+    );
+
+    // Same-vault refresh (as triggered by watcher / sync via `open_vault` on the active root)
+    // must merge the new thread immediately without closing/reopening the vault.
+    let _ = shell
+        .handle_rpc("vault.open", json!({ "path": "/vault" }))
+        .unwrap();
+    let after_sync: brulion_app_shell::AgentsListResult =
+        serde_json::from_value(shell.handle_rpc("agents.list", json!({})).unwrap()).unwrap();
+    assert_eq!(after_sync.threads.len(), 1);
+    assert_eq!(after_sync.threads[0].id, "thread-desktop-1");
+    assert_eq!(after_sync.threads[0].title, "Refaktoryzacja żółwia");
+    assert_eq!(after_sync.threads[0].messages.len(), 2);
+
+    // And `.brulion/chats/*.json` must NOT leak into pages/tree.
+    let tree: TreeListResult =
+        serde_json::from_value(shell.handle_rpc("tree.list", json!({})).unwrap()).unwrap();
+    assert!(
+        !tree
+            .folders
+            .iter()
+            .any(|f| f.id.contains(".brulion") || f.id.contains("chats")),
+        "chat thread folder must stay out of page tree"
+    );
+}

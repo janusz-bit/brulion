@@ -7,7 +7,7 @@ use std::io::Read;
 
 use brulion_util::paths;
 
-use crate::config::{is_comment_path, is_notebook_settings_file};
+use crate::config::{is_chat_thread_path, is_comment_path, is_notebook_settings_file};
 use crate::fs::{FsWriter, Replaced, VaultFs};
 use crate::types::VaultPath;
 
@@ -190,10 +190,13 @@ pub fn is_text_path(path: &str) -> bool {
 }
 
 /// Paths the vault tracks: everything `paths::is_ignored()` lets through, plus the notebook's
-/// settings files and its comments.
+/// settings files, comments, and persisted AI chat threads.
 pub fn is_tracked(path: &str) -> bool {
     !path.is_empty()
-        && (is_notebook_settings_file(path) || is_comment_path(path) || !paths::is_ignored(path))
+        && (is_notebook_settings_file(path)
+            || is_comment_path(path)
+            || is_chat_thread_path(path)
+            || !paths::is_ignored(path))
 }
 
 /// UTF-8 bytes to text with a leading byte order mark removed (`QString::fromUtf8()` drops a

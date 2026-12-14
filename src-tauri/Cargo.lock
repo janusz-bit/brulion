@@ -414,6 +414,7 @@ dependencies = [
  "brulion-attachments",
  "brulion-automation",
  "brulion-caldav",
+ "brulion-chat",
  "brulion-clipper",
  "brulion-cloudimport",
  "brulion-codeai",

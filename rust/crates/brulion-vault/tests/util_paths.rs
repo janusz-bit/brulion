@@ -204,6 +204,21 @@ fn is_tracked() {
         ),
         ("not a comment", ".brulion/comments/a/b.md", false),
         ("only the extension", ".brulion/comments/.md", false),
+        // Persisted AI chat threads are tracked so sync transfers them across devices.
+        ("chats folder", ".brulion/chats", true),
+        (
+            "chat thread json",
+            ".brulion/chats/thread_1_abcd.json",
+            true,
+        ),
+        (
+            "chat temp dotfile",
+            ".brulion/chats/.thread_1.json.tmp",
+            false,
+        ),
+        ("chat non-json", ".brulion/chats/notes.txt", false),
+        ("chat nested", ".brulion/chats/sub/thread.json", false),
+        ("chat only ext", ".brulion/chats/.json", false),
     ];
     for (name, path, tracked) in rows {
         assert_eq!(util::is_tracked(path), tracked, "{name}");
