@@ -33,6 +33,7 @@ mod editor_views_m6b;
 mod ext_overlay;
 pub mod ext_registry;
 mod extensions_m9b;
+pub mod external_changes;
 mod gym;
 mod gym_media;
 mod index_cache;
@@ -65,6 +66,9 @@ pub use docs_vault::{
     docs_vault_path, docs_welcome_page_for, embedded_guide_pages, is_docs_vault_path,
 };
 pub use extensions_m9b::{approval_fingerprint_bytes, source_fingerprint};
+pub use external_changes::{
+    ExternalChange, ExternalChangeKind, ExternalChangesApplied, FullReloadReason,
+};
 pub use gym_media::picture_urls as gym_picture_urls;
 pub use index_cache::{INDEX_CACHE_FILE, IndexCacheConfig, IndexCacheStep, index_cache_path};
 pub use paper_pdf::{PaperPdfOptions, PaperPdfRenderer, render_paper_document_to_pdf};

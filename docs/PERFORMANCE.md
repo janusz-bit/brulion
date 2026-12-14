@@ -5233,8 +5233,56 @@ one does.
 
 What is left is per-note work on one thread (read, hash, decode or parse, the entry): about
 150 ms of the 188 and 190 ms of the 235. `IndexLoader` can run it on a host's threads (L1); the
-app shell does not lend it any yet (TODO.md). A reload after another program changed a file
-still loads the whole notebook again, now mostly from the cache (TODO.md).
+app shell does not lend it any yet (TODO.md). A change by another program no longer loads the
+whole notebook again: see the next section.
+
+### Another program's change: one note, not the notebook (2026-12-14)
+
+The desktop backend answered every watcher batch that was not the echo of its own write with
+`AppShell::open_vault`: the folder listed, every note read and hashed, its index entry taken from
+the cache or parsed, all while the backend's lock was held — one note saved by Syncthing or an
+external editor cost a whole open. `AppBackend::on_watcher_events` now hands the batch's paths to
+`AppShell::apply_external_changes` (`brulion-app-shell/src/external_changes.rs`): the vault
+compares only the named paths with the disk (`Vault::on_watcher_event` +
+`process_pending_events`: a named file is stat-ed and read when it changed; a path that is gone or
+a folder has its folder listed, which finds removed, renamed and new folders with everything in
+them; a file named as changed but found at the size and time the vault knows is read once more, so
+another content behind the same stamp is still found) and `brulion_notebook::follow_events`
+applies the vault's changes to the index, the full-text index included. The statistics, the
+index cache's save, the personal dictionary (`.brulion/dictionary.txt`), the agents' threads
+(`.brulion/chats/`, `AI/`), comments (`.brulion/comments/`, read through the vault) and the app
+lock follow; the views get the same `VaultChanged` (`pages`) and `ExtensionsChanged` events. The
+notebook is still loaded again for a `rescan` (events may have been lost), a batch without paths,
+the notebook's settings (`.brulion/config.json`, the settings note, `.obsidian/`), any other app
+file in `.brulion/`, and when the vault cannot compare the paths with the disk. A batch of this
+device's own state alone (`.brulion/state/`: History, the local store) changes nothing.
+`brulion-app-shell/tests/external_changes.rs` checks with a counting file system that a changed
+note is the only file read, and that every answer (search, backlinks, tasks, calendar, page
+lists, tree, tags, statistics, attachments, graph, comments, page reads, sync status) is the one a
+reload gives, for created, changed, removed and renamed notes and attachments, new, renamed and
+removed folders, and a changed content behind an unchanged stamp.
+
+**How long the backend is held** for one note changed by another program (release build of
+`src-tauri`, x86_64 with 16 threads, a quiet machine; the notebook of `scripts/bench-notebook.py`,
+3,000 notes of 20 blocks; the backend as the desktop app makes it, the index cache written and the
+full-text index built before the measurement; nine changes of each kind, median [range]; three
+runs each). "Before" is the same batch with `rescan` set, which loads the notebook again exactly
+as every batch did before; `backend::tests::one_external_note_change_in_a_large_notebook` (an
+ignored test, `BRULION_BENCH_NOTEBOOK=<folder> cargo test --release --locked --manifest-path
+src-tauri/Cargo.toml --lib -- --ignored --nocapture
+backend::tests::one_external_note_change_in_a_large_notebook`):
+
+| the notebook on | before: loaded again | after: the note followed |
+| --- | --- | --- |
+| tmpfs (`/dev/shm`) | 209–212 ms [200–223] | **0.39–0.50 ms** [0.35–0.69] |
+| btrfs on an SSD | 210–219 ms [203–289] | **2.0–10.4 ms** [1.7–14.4] |
+
+On a real disk most of what is left is History: the vault keeps the version the other program
+replaced (`ChangeSource::External`, two durable writes in `.brulion/state/history/`) — a reload
+never did, so the note's history now holds the text before such a change. On tmpfs, where those
+writes cost next to nothing, the following itself is under half a millisecond. The index cache
+file is no longer read again for every change either; the change is saved into it by its keeper
+like an edit in the app.
 
 ### Cold start: the entry chunk and stylesheet leave out what a start does not use (2026-12-14)
 

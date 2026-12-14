@@ -17,11 +17,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use brulion_app_shell::{
-    AppSettingsSnapshot, AppShell, ExtensionAppOverlayDto, IndexCacheStep, IndexLoadStats,
-    JournalListResult, NotificationKind, PlatformKind, QuickCaptureResult, RecentVault,
-    ResolvedOpenRef, RpcError, ShellConfig, ShellEvent, SyncStateKind, SyncStatus, ThemeResponse,
-    UiLanguage, UpcomingReminder, VaultChangeReason, VaultDeleteResult, VaultDocsResult,
-    VaultStatus, is_docs_vault_path,
+    AppSettingsSnapshot, AppShell, ExtensionAppOverlayDto, ExternalChange, ExternalChangeKind,
+    ExternalChangesApplied, IndexCacheStep, IndexLoadStats, JournalListResult, NotificationKind,
+    PlatformKind, QuickCaptureResult, RecentVault, ResolvedOpenRef, RpcError, ShellConfig,
+    ShellEvent, SyncStateKind, SyncStatus, ThemeResponse, UiLanguage, UpcomingReminder,
+    VaultChangeReason, VaultDeleteResult, VaultDocsResult, VaultStatus, is_docs_vault_path,
 };
 use brulion_extensions::appapi::ThemeLayer;
 use brulion_host::Clock;
@@ -35,7 +35,7 @@ use crate::paths::{
     PersistedAiConfig, PersistedSyncConfig, PersistedVaultState, SyncProviderKind,
     load_vault_state, normalize_root_str, save_vault_state,
 };
-use crate::watch::FsEventDto;
+use crate::watch::{FsEventDto, FsEventType};
 
 /// Maximum time after an RPC write during which a matching watcher event for the exact written
 /// path is treated as an echo of our own atomic save rather than an external modification.
@@ -234,6 +234,19 @@ pub struct AppBackend {
     native_sync_status: Option<SyncStatus>,
     pending_events: Vec<ShellEvent>,
     own_write_echoes: Vec<OwnWriteEcho>,
+    external_refreshes: ExternalRefreshCounts,
+}
+
+/// How the watcher's batches of other programs' changes were followed (see
+/// [`AppBackend::on_watcher_events`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ExternalRefreshCounts {
+    /// Only the paths a batch named were followed ([`AppShell::apply_external_changes`]).
+    pub incremental: u64,
+    /// The notebook was loaded again ([`AppShell::open_vault`]).
+    pub reloaded: u64,
+    /// The batch held only this device's state of the notebook: nothing to follow.
+    pub ignored: u64,
 }
 
 impl fmt::Debug for AppBackend {
@@ -483,6 +496,7 @@ impl AppBackend {
             native_sync_status: None,
             pending_events: Vec::new(),
             own_write_echoes: Vec::new(),
+            external_refreshes: ExternalRefreshCounts::default(),
         };
         if should_persist_state {
             backend.persist_state();
@@ -850,8 +864,9 @@ impl AppBackend {
     }
 
     /// Refreshes the currently open vault in [`AppShell`] after external filesystem changes under
-    /// `root` and queues a [`ShellEvent::VaultChanged`] notification so the frontend refreshes
-    /// live.
+    /// `root` by loading it again, and queues a [`ShellEvent::VaultChanged`] notification so the
+    /// frontend refreshes live. A watcher batch that names its paths is followed path by path
+    /// instead ([`Self::on_watcher_events`]).
     pub fn on_external_change(&mut self, root: &str) {
         let Some(active) = self.active_vault_path.clone() else {
             return;
@@ -863,6 +878,66 @@ impl AppBackend {
             log::warn!("cannot refresh vault after external change ({active}): {e}");
             return;
         }
+        self.external_refreshes.reloaded += 1;
+        self.queue_refresh_events();
+    }
+
+    /// Handles a debounced batch from [`crate::watch`].
+    ///
+    /// Ignores batches that consist solely of echoes of our own recent RPC writes so per-page
+    /// editor undo/redo history stays intact. Genuine external changes are followed path by path
+    /// ([`AppShell::apply_external_changes`]: only the named files are read, and the shell loads
+    /// the notebook again itself when a path needs it — its settings, other app files in
+    /// `.brulion/`); a `rescan` (events may have been lost) or a batch without paths loads the
+    /// notebook again ([`Self::on_external_change`]).
+    pub fn on_watcher_events(&mut self, root: &str, events: &[FsEventDto], rescan: bool) {
+        let Some(active) = self.active_vault_path.as_deref() else {
+            return;
+        };
+        if normalize_root_str(active) != normalize_root_str(root) {
+            return;
+        }
+        if !rescan && !events.is_empty() && self.consume_own_write_echoes(events) {
+            return;
+        }
+        if rescan || events.is_empty() {
+            self.on_external_change(root);
+            return;
+        }
+        let changes: Vec<ExternalChange> = events.iter().map(external_change).collect();
+        let started = Instant::now();
+        let applied = match self.shell.apply_external_changes(&changes) {
+            Ok(applied) => applied,
+            Err(e) => {
+                log::warn!("cannot follow external changes ({root}): {e}");
+                return;
+            }
+        };
+        log::debug!(
+            "external changes ({} paths): {applied:?} in {:.1} ms",
+            changes.len(),
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+        match applied {
+            ExternalChangesApplied::Ignored => {
+                self.external_refreshes.ignored += 1;
+                return;
+            }
+            ExternalChangesApplied::Incremental => self.external_refreshes.incremental += 1,
+            ExternalChangesApplied::Reloaded(_) => self.external_refreshes.reloaded += 1,
+        }
+        self.queue_refresh_events();
+    }
+
+    /// How the watcher's batches were followed since the backend started.
+    pub fn external_refreshes(&self) -> ExternalRefreshCounts {
+        self.external_refreshes
+    }
+
+    /// Queues the shell's events of a refresh after external changes: every notebook change is
+    /// reported as [`VaultChangeReason::Pages`] (a reload's `Opened` too), so the views refresh
+    /// in place.
+    fn queue_refresh_events(&mut self) {
         crate::acp_agents::bump_chat_live_revision();
         for ev in self.shell.drain_events() {
             let ev = match ev {
@@ -874,24 +949,6 @@ impl AppBackend {
             };
             self.pending_events.push(ev);
         }
-    }
-
-    /// Handles a debounced batch from [`crate::watch`].
-    ///
-    /// Ignores batches that consist solely of echoes of our own recent RPC writes so per-page
-    /// editor undo/redo history stays intact; delegates genuine external changes (or `rescan`)
-    /// to [`Self::on_external_change`].
-    pub fn on_watcher_events(&mut self, root: &str, events: &[FsEventDto], rescan: bool) {
-        let Some(active) = self.active_vault_path.as_deref() else {
-            return;
-        };
-        if normalize_root_str(active) != normalize_root_str(root) {
-            return;
-        }
-        if !rescan && !events.is_empty() && self.consume_own_write_echoes(events) {
-            return;
-        }
-        self.on_external_change(root);
     }
 
     fn after_rpc_success(&mut self, method: &str, params: Option<&Value>, value: &mut Value) {
@@ -1462,6 +1519,26 @@ fn expand_tilde_path_with_home(
 // ---------------------------------------------------------------------------
 // Integration & unit tests
 // ---------------------------------------------------------------------------
+
+/// A watcher event as the shell's [`ExternalChange`].
+fn external_change(event: &FsEventDto) -> ExternalChange {
+    let kind = match event.kind {
+        FsEventType::Create => ExternalChangeKind::Created,
+        FsEventType::Modify => ExternalChangeKind::Modified,
+        FsEventType::Delete => ExternalChangeKind::Removed,
+        FsEventType::Rename => ExternalChangeKind::Renamed,
+    };
+    match (&event.old_path, kind) {
+        (Some(from), ExternalChangeKind::Renamed) => {
+            ExternalChange::renamed(from.as_str(), event.path.as_str())
+        }
+        // A rename without its old path: the new path appeared.
+        (None, ExternalChangeKind::Renamed) => {
+            ExternalChange::new(ExternalChangeKind::Created, event.path.as_str())
+        }
+        _ => ExternalChange::new(kind, event.path.as_str()),
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -4801,6 +4878,15 @@ mod tests {
             "an externally synced .brulion/dictionary.txt must reload the notebook even right after a local write"
         );
 
+        assert_eq!(
+            backend.external_refreshes(),
+            ExternalRefreshCounts {
+                incremental: 1,
+                ..ExternalRefreshCounts::default()
+            },
+            "the dictionary is read again without loading the notebook again"
+        );
+
         let config = backend.dispatch("spell.getConfig", json!({})).unwrap();
         assert_eq!(config["dictionaryWords"], json!(["gęślą", "źdźbło"]));
     }
@@ -4864,6 +4950,329 @@ mod tests {
         assert!(
             threads.iter().any(|t| t["id"] == "synced-phone"),
             "reloaded agents.list must include synced-phone, got: {threads:?}"
+        );
+    }
+
+    fn ev(kind: FsEventType, path: &str) -> FsEventDto {
+        FsEventDto::new(kind, path)
+    }
+
+    /// A backend with a notebook of `notes` notes (Polish names and text) open.
+    fn backend_with_notes(notes: usize) -> (tempfile::TempDir, std::path::PathBuf, AppBackend) {
+        let dir = tempfile::tempdir().unwrap();
+        let vault_dir = dir.path().join("vault");
+        std::fs::create_dir_all(&vault_dir).unwrap();
+        for i in 0..notes {
+            std::fs::write(
+                vault_dir.join(format!("Notatka {i:02} żółw.md")),
+                format!(
+                    "# Notatka {i}\n- TODO zadanie znacznik{i:03} [[Notatka {:02} żółw]] #pilne\n",
+                    (i + 1) % notes
+                ),
+            )
+            .unwrap();
+        }
+        let backend = AppBackend::with_paths(
+            Some(dir.path().join("shell-state.json")),
+            Some(vault_dir.clone()),
+            None,
+        );
+        (dir, vault_dir, backend)
+    }
+
+    fn found_pages(backend: &mut AppBackend, query: &str) -> Vec<String> {
+        let res = backend
+            .dispatch("search.query", json!({ "query": query, "limit": 100 }))
+            .unwrap();
+        res["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["pageId"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn an_external_note_edit_is_followed_without_loading_the_notebook_again() {
+        let (_dir, vault_dir, mut backend) = backend_with_notes(30);
+        let root = backend.active_vault_path().unwrap().to_owned();
+        let _ = backend.drain_events();
+        assert_eq!(
+            found_pages(&mut backend, "znacznik007"),
+            ["Notatka 07 żółw.md"]
+        );
+
+        std::fs::write(
+            vault_dir.join("Notatka 07 żółw.md"),
+            "# Zmieniona\n- świerszcz z innego programu\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(vault_dir.join("Łąka")).unwrap();
+        std::fs::write(
+            vault_dir.join("Łąka").join("Nowa.md"),
+            "# Nowa\n- kaczeńce [[Notatka 01 żółw]]\n",
+        )
+        .unwrap();
+        backend.on_watcher_events(
+            &root,
+            &[
+                ev(FsEventType::Modify, "Notatka 07 żółw.md"),
+                ev(FsEventType::Create, "Łąka"),
+                ev(FsEventType::Create, "Łąka/Nowa.md"),
+            ],
+            false,
+        );
+        assert_eq!(
+            backend.external_refreshes(),
+            ExternalRefreshCounts {
+                incremental: 1,
+                ..ExternalRefreshCounts::default()
+            }
+        );
+        let events = backend.drain_events();
+        assert!(
+            events.iter().any(|e| matches!(
+                e,
+                ShellEvent::VaultChanged {
+                    reason: VaultChangeReason::Pages,
+                    ..
+                }
+            )),
+            "the views are told: {events:?}"
+        );
+        // (Search is fuzzy: the other notes' "znacznikNNN" are near hits.)
+        assert!(
+            !found_pages(&mut backend, "znacznik007").contains(&"Notatka 07 żółw.md".to_owned())
+        );
+        assert_eq!(
+            found_pages(&mut backend, "świerszcz"),
+            ["Notatka 07 żółw.md"]
+        );
+        assert_eq!(found_pages(&mut backend, "kaczeńce"), ["Łąka/Nowa.md"]);
+        let backlinks = backend
+            .dispatch("page.backlinks", json!({ "pageId": "Notatka 01 żółw.md" }))
+            .unwrap();
+        assert!(
+            backlinks.to_string().contains("Łąka/Nowa.md"),
+            "the new note links back: {backlinks}"
+        );
+
+        // A rename and a removal.
+        std::fs::rename(
+            vault_dir.join("Notatka 03 żółw.md"),
+            vault_dir.join("Łąka").join("Przeniesiona.md"),
+        )
+        .unwrap();
+        std::fs::remove_file(vault_dir.join("Notatka 04 żółw.md")).unwrap();
+        backend.on_watcher_events(
+            &root,
+            &[
+                FsEventDto::rename("Notatka 03 żółw.md", "Łąka/Przeniesiona.md"),
+                ev(FsEventType::Delete, "Notatka 04 żółw.md"),
+            ],
+            false,
+        );
+        assert_eq!(backend.external_refreshes().incremental, 2);
+        assert_eq!(backend.external_refreshes().reloaded, 0);
+        let moved = found_pages(&mut backend, "znacznik003");
+        assert_eq!(
+            moved.first().map(String::as_str),
+            Some("Łąka/Przeniesiona.md")
+        );
+        assert!(!moved.contains(&"Notatka 03 żółw.md".to_owned()));
+        assert!(
+            !found_pages(&mut backend, "znacznik004").contains(&"Notatka 04 żółw.md".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_rescan_an_empty_batch_and_the_notebook_settings_load_the_notebook_again() {
+        let (_dir, vault_dir, mut backend) = backend_with_notes(5);
+        let root = backend.active_vault_path().unwrap().to_owned();
+        let _ = backend.drain_events();
+
+        backend.on_watcher_events(&root, &[], true);
+        assert_eq!(backend.external_refreshes().reloaded, 1);
+        assert!(!backend.drain_events().is_empty());
+
+        backend.on_watcher_events(
+            &root,
+            &[ev(FsEventType::Modify, "Notatka 01 żółw.md")],
+            true,
+        );
+        assert_eq!(backend.external_refreshes().reloaded, 2);
+
+        backend.on_watcher_events(&root, &[], false);
+        assert_eq!(backend.external_refreshes().reloaded, 3);
+
+        std::fs::create_dir_all(vault_dir.join(".brulion")).unwrap();
+        std::fs::write(vault_dir.join(".brulion").join("config.json"), "{}").unwrap();
+        backend.on_watcher_events(
+            &root,
+            &[ev(FsEventType::Modify, ".brulion/config.json")],
+            false,
+        );
+        assert_eq!(
+            backend.external_refreshes(),
+            ExternalRefreshCounts {
+                reloaded: 4,
+                ..ExternalRefreshCounts::default()
+            }
+        );
+        let events = backend.drain_events();
+        assert!(
+            events.iter().all(|e| !matches!(
+                e,
+                ShellEvent::VaultChanged {
+                    reason: VaultChangeReason::Opened,
+                    ..
+                }
+            )),
+            "a reload is reported as a change of the pages: {events:?}"
+        );
+    }
+
+    #[test]
+    fn the_echo_of_an_own_write_is_still_ignored() {
+        let (_dir, _vault_dir, mut backend) = backend_with_notes(5);
+        let root = backend.active_vault_path().unwrap().to_owned();
+        let _ = backend.drain_events();
+
+        // The app's own device state alone (History, the local store) changes nothing.
+        backend.on_watcher_events(
+            &root,
+            &[ev(FsEventType::Modify, ".brulion/state/store.json")],
+            false,
+        );
+        assert!(backend.drain_events().is_empty());
+        assert_eq!(
+            backend.external_refreshes(),
+            ExternalRefreshCounts {
+                ignored: 1,
+                ..ExternalRefreshCounts::default()
+            }
+        );
+
+        let created = backend
+            .dispatch(
+                "page.create",
+                json!({ "title": "Własna", "mode": "outline" }),
+            )
+            .unwrap();
+        let _ = backend.drain_events();
+        let id = created["id"]
+            .as_str()
+            .or_else(|| created["pageId"].as_str())
+            .or_else(|| created["page"]["id"].as_str())
+            .unwrap_or("Własna.md")
+            .to_owned();
+        backend.on_watcher_events(&root, &[ev(FsEventType::Create, &id)], false);
+        assert!(
+            backend.drain_events().is_empty(),
+            "the echo of {id} is ignored"
+        );
+        assert_eq!(
+            backend.external_refreshes(),
+            ExternalRefreshCounts {
+                ignored: 1,
+                ..ExternalRefreshCounts::default()
+            },
+            "an echo is neither followed nor loaded again"
+        );
+    }
+
+    /// How long the backend is held when another program changes one note (docs/PERFORMANCE.md
+    /// "Another program's change: one note, not the notebook"): the batch loaded the notebook
+    /// again (what every batch did before; still what a `rescan` does) against the batch
+    /// followed path by path. A release build, on the notebook of `scripts/bench-notebook.py`:
+    ///
+    /// ```sh
+    /// scripts/bench-notebook.py /tmp/bench-notatnik
+    /// BRULION_BENCH_NOTEBOOK=/tmp/bench-notatnik cargo test --release --locked \
+    ///     --manifest-path src-tauri/Cargo.toml --lib -- --ignored --nocapture \
+    ///     backend::tests::one_external_note_change_in_a_large_notebook
+    /// ```
+    #[test]
+    #[ignore = "a measurement: needs BRULION_BENCH_NOTEBOOK and a release build"]
+    fn one_external_note_change_in_a_large_notebook() {
+        const RUNS: usize = 9;
+        let Some(notebook) = std::env::var_os("BRULION_BENCH_NOTEBOOK") else {
+            eprintln!("BRULION_BENCH_NOTEBOOK is not set: nothing measured");
+            return;
+        };
+        let notebook = std::path::PathBuf::from(notebook);
+        let state = tempfile::tempdir().unwrap();
+        let mut backend = AppBackend::with_paths(
+            Some(state.path().join("shell-state.json")),
+            Some(notebook.clone()),
+            None,
+        );
+        let root = backend
+            .active_vault_path()
+            .expect("the notebook")
+            .to_owned();
+        // As after a start: the full-text index built, the index cache written.
+        while backend.warm_search_index(1_000) {}
+        let _ = backend.save_index_cache();
+        crate::index_cache::wait_for_writes();
+        let _ = backend.drain_events();
+
+        let note = std::fs::read_dir(&notebook)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".md"))
+            .min()
+            .expect("a note");
+        let path = notebook.join(&note);
+        let original = std::fs::read_to_string(&path).unwrap();
+        let mut edit = 0usize;
+        let mut change = || {
+            edit += 1;
+            std::fs::write(
+                &path,
+                format!("{original}- zmiana z innego programu {edit}\n"),
+            )
+            .unwrap();
+        };
+        let batch = [ev(FsEventType::Modify, &note)];
+        let measure = |backend: &mut AppBackend, rescan: bool| {
+            let started = Instant::now();
+            backend.on_watcher_events(&root, &batch, rescan);
+            let ms = started.elapsed().as_secs_f64() * 1000.0;
+            assert!(!backend.drain_events().is_empty());
+            ms
+        };
+        let mut reload = Vec::new();
+        let mut follow = Vec::new();
+        for _ in 0..RUNS {
+            change();
+            reload.push(measure(&mut backend, true));
+            change();
+            follow.push(measure(&mut backend, false));
+        }
+        std::fs::write(&path, &original).unwrap();
+        assert_eq!(backend.external_refreshes().incremental, RUNS as u64);
+        assert_eq!(backend.external_refreshes().reloaded, RUNS as u64);
+
+        let summary = |mut ms: Vec<f64>| {
+            ms.sort_by(f64::total_cmp);
+            format!(
+                "{:.2} ms [{:.2}–{:.2}]",
+                ms[ms.len() / 2],
+                ms[0],
+                ms[ms.len() - 1]
+            )
+        };
+        let files = backend
+            .shell
+            .index_load_stats()
+            .map_or(0, |stats| stats.total);
+        eprintln!(
+            "{files} files, one note changed, {RUNS} runs, median [min–max]:\n  \
+             loaded again: {}\n  followed: {}",
+            summary(reload),
+            summary(follow)
         );
     }
 }
