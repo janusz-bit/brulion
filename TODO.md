@@ -185,25 +185,6 @@ no open items left.
     loads; `src-tauri`: a notebook opened with the pool; the cold and warm open measured before
     and after with `scripts/bench-notebook.py` (release build), recorded in docs/PERFORMANCE.md.
 
-* **Apply file changes of other programs to the open notebook instead of loading it again**
-  *(proposed by Fable 5.2 while wiring the index cache, 2026-12-14)*
-  * **Problem:** `AppBackend::on_external_change` (`src-tauri/src/backend.rs`) answers every
-    watcher batch that is not an echo of the app's own write with `AppShell::open_vault`, which
-    mounts the notebook again: the folder is scanned, every note read and hashed and its index
-    entry rebuilt (from the index cache where its record still matches) while the backend is
-    held — one note saved by Syncthing or an editor costs a whole open (about 190 ms for 3,000
-    notes in a release build, more on a phone), and every reload re-reads the cache file.
-    `brulion_notebook::follow` (`follow_events`, `apply_changes`, `index_file`) already applies a
-    list of changed paths to a `Vault` and its `VaultIndex`.
-  * **Done when:** A watcher batch without `rescan` updates only the paths it names (created,
-    changed, removed, renamed notes and attachments, `.brulion/config.json` still reloading what
-    depends on it), open editor sessions keep following their files as now, and a full reload
-    remains for `rescan` and for a changed configuration.
-  * **Tests:** `brulion-app-shell`: after an external change of one note in a notebook of many,
-    only that file is read (counted through `VaultFs`) and search, backlinks and tasks answer as
-    after a full reload; rename, delete and a new folder; `tests/desktop/notebook-files.test.mjs`
-    still passes; the time the backend is held measured before and after (docs/PERFORMANCE.md).
-
 * **One device state folder for the app and `brulion-cli`, and documents that say where it is**
   *(proposed by Fable 5.2 while wiring the index cache, 2026-12-14)*
   * **Problem:** The Tauri app keeps a notebook's device state (version history, the local store,
@@ -498,7 +479,7 @@ no open items left.
     outline.
 
 * **Stabilize Windows restart idle wait in `tests/desktop/block-comments.test.mjs:149`** *(observed
-  twice on Windows CI runners in PR #304 and PR #325, 2026-12-14)*
+  three times on Windows CI runners in PR #304, PR #325, and PR #359, 2026-12-14)*
   * **Problem:** `after a restart the badges and the block's comments are read from the files`
     (`tests/desktop/block-comments.test.mjs:149`) intermittently fails on GitHub Actions Windows
     runners with `Error [ControlError]: waitFor: timeout: The condition did not hold within 15000 ms`
@@ -718,3 +699,69 @@ no open items left.
     desktop dictionary verification script and test.
   * **Tests:** `python3 tests/scripts/tst_pages_workflows.py .` and PyYAML validation of
     `.github/workflows/tauri-release.yml`.
+
+* **Match Rust `tabs.open` target identity and `tabs.close` pinned/localized semantics in
+  `web/src/rpc/transports/mock.ts`** *(proposed by Gemini 4 Neon in PR #366, 2026-12-14)*
+  * **Problem:** `tabs.open` (`web/src/rpc/transports/mock.ts:6072-6076`) deduplicates tabs only by
+    `destination` and `pageId`, ignoring `extensionId`, `viewId`, `baseId`, `canvasId`, `filePath`,
+    and `url` (unlike Rust `same_target` in `rust/crates/brulion-app-shell/src/shell.rs`), so
+    opening two distinct custom extension views or PDFs in mock transport collapses them into one
+    tab; `tabs.close` (`:6112-6125`) does not refuse closing pinned tabs and hardcodes `'Dziennik'`
+    as the last-tab fallback title regardless of `settings.language`.
+  * **Done when:** `mock.ts`'s `tabs.open` matches Rust `same_target` target identity and
+    `tabs.close` refuses closing pinned tabs and localizes the fallback journal tab title across
+    `en`/`pl`/`de`.
+  * **Tests:** Unit tests in `web/src/rpc/client.test.ts` covering distinct extension/PDF tabs,
+    pinned tab close refusal, and localized fallback journal titles (`en`/`pl`/`de`).
+
+* **Reload agent threads after in-app sync updates `.brulion/chats/*.json` and guard
+  `persist_agent_thread` against clobbering newer disk state** *(proposed by Opus 5.5 in PR #359,
+  2026-12-14)*
+  * **Problem:** `merge_refreshed_agent_threads` in `rust/crates/brulion-app-shell/src/shell.rs`
+    only runs on vault mount/refresh and external file-watcher batches — not after in-app sync
+    writes `.brulion/chats/*.json` through the vault — and `persist_agent_thread` unconditionally
+    rewrites the whole file from memory, so a synced thread can remain hidden until reload or be
+    overwritten by stale in-memory state.
+  * **Done when:** Sync-driven vault changes under `.brulion/chats/` merge into `agent_threads` via
+    `merge_refreshed_agent_threads`, and `persist_agent_thread` avoids clobbering a newer disk
+    version.
+  * **Tests:** `brulion-app-shell` tests writing a `.brulion/chats/*.json` thread (including Polish
+    diacritics), triggering sync-source change application, checking `agents.list`, and verifying
+    persist does not clobber a newer on-disk revision.
+
+* **Handle `.brulion/chats/*.conflict-*.json` conflict copies in `brulion-app-shell`** *(proposed
+  by Opus 5.5 in PR #359, 2026-12-14)*
+  * **Problem:** `load_persisted_agent_threads` (`rust/crates/brulion-app-shell/src/shell.rs:6026`)
+    deduplicates `.brulion/chats/*.json` by `thread.id` in arbitrary `read_dir` order, so a
+    `<id>.conflict-<device>-<stamp>.json` copy carrying the same `thread.id` can either hide the
+    original thread or disappear silently.
+  * **Done when:** Original chat files deterministically win over `.conflict-*.json` copies, and
+    chat conflict copies are preserved/surfaced (as separate entries and/or counted in conflict
+    status) so neither version is lost.
+  * **Tests:** `brulion-app-shell` tests with both `x.json` and
+    `x.conflict-telefon-20261214-101010.json` (with Polish content) verifying deterministic primary
+    selection and visibility of both versions.
+
+* **Apply editor input rules (`->` → `→`, `--`, `...`) reliably during fast typing and
+  `brulion-cli app type`** *(proposed by Fable 5.2 in PR #369, 2026-12-14)*
+  * **Problem:** `handleDraftChange` (`web/src/shell/BlockItem.tsx:1131-1135`) evaluates input rules
+    asynchronously (`evaluateInputRule`) and drops the replacement whenever `cur !== val`, so
+    typing `a -> b` rapidly or via `brulion-cli app type "a -> b"` misses the replacement once the
+    following character arrives before the RPC resolves.
+  * **Done when:** `BlockItem.tsx` applies a resolved input rule at its original range even when
+    only trailing text was typed after the trigger (adjusting the caret cleanly without corrupting
+    edits made at or before the matched span).
+  * **Tests:** Vitest tests in `web/src/shell/` simulating fast typing during an in-flight
+    `evaluateInputRule` promise and a desktop E2E case typing `a -> b`, `--`, and `...` via
+    `app type`.
+
+* **Preserve keystrokes typed immediately after `Enter` while a block split focuses the new block**
+  *(proposed by Fable 5.2 in PR #369, 2026-12-14)*
+  * **Problem:** Pressing `Enter` in a block (`BlockOutliner.tsx` `handleSplitBlock` /
+    `BlockItem.tsx` focus effect) leaves the old block mounted for ~40–55 ms until `editor.command`
+    and refresh complete and the passive effect focuses the new block, causing fast real typing
+    (≤30 ms between keys) right after `Enter` to lose leading characters of the new block.
+  * **Done when:** Keystrokes typed between `Enter` and the new block's focus are preserved and
+    land in the new block cleanly (including Polish diacritics).
+  * **Tests:** Vitest tests in `web/src/shell/` typing characters into `BlockOutliner` while
+    `splitBlock` is still pending and verifying all characters appear in the newly created block.
