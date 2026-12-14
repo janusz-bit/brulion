@@ -443,6 +443,16 @@ impl CodeModeRuntime {
         }
     }
 
+    /// Builds the runtime from an already loaded section (`crate::paths::StartupShellState`).
+    pub fn from_persisted(state_path: Option<PathBuf>, persisted: PersistedCodeModeState) -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(CodeModeState {
+                state_path,
+                persisted,
+            })),
+        }
+    }
+
     pub fn state_arc(&self) -> Arc<Mutex<CodeModeState>> {
         Arc::clone(&self.inner)
     }

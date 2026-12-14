@@ -19,26 +19,6 @@ no open items left.
 
 ## Backlog
 
-* **Speed up Android cold startup** *(proposed by user, 2026-12-13)*
-  * **Problem:** Cold launch on Android is noticeably slow. In `src-tauri/src/lib.rs:390-486`,
-    `.setup(...)` runs synchronous work before releasing `StartupGate` (`src-tauri/src/startup.rs`),
-    blocking early WebView IPC (`app.bootstrap`): it parses `shell-state.json` multiple times across
-    `load_desktop_config`, `IntegrationsState`, `AutomationRuntime`, `ServicesRuntime`,
-    `CodeModeRuntime`, `AcpAgentsRuntime`, and `AppBackend::with_paths_and_legacy`, opens/indexes
-    the active notebook synchronously, and initializes subsystems not needed for first paint. On the
-    frontend (`web/src/main.tsx`, `web/vite.config.ts`), 20 CSS files and all 3 i18n dictionaries
-    (`pl`, `en`, `de`) load eagerly and React does not mount until `initWebRuntime()` finishes.
-  * **Done when:** Startup phases are timed and logged (Rust `.setup()` breakdown + WebView mount
-    to interactive), `shell-state.json` is loaded once and shared across runtimes, non-critical
-    subsystems (legacy Qt scan, background integrations/services, full secondary index/WASM plugin
-    warmup) are deferred off the critical first-paint path without regressing `StartupGate` safety
-    or initial view state, and `web/` only loads the active locale dictionary eagerly and renders
-    the shell frame immediately while bootstrap completes.
-  * **Tests:** Unit tests in `src-tauri` for single-pass startup state loading and deferred
-    subsystem readiness; Vitest tests for lazy locale loading and immediate shell mount; desktop E2E
-    (`scripts/desktop-test.sh`) and Android emulator E2E (`e2e-android` PR label) verifying startup
-    and recording cold-start timing before/after.
-
 * **Add exercise videos and photos to the Gym (`silownia`) extension and view** *(proposed by user,
   2026-12-13)*
   * **Problem:** `rust/crates/brulion-extensions/builtin/exercises.json` already ships
@@ -59,6 +39,42 @@ no open items left.
     verifying `pictures` and custom `video`/`media` properties; Vitest tests for `GymView`
     photo/video rendering, offline/missing-image fallback, and start↔end toggle; desktop E2E plus
     before/after desktop and phone (412×915) screenshots via `scripts/app-control.sh`.
+
+* **Use the index cache when a notebook opens (cold start)** *(proposed by Opus 5.5 while speeding
+  up the cold start, 2026-12-14)*
+  * **Problem:** `AppShell::mount_vault` (`rust/crates/brulion-app-shell/src/shell.rs`) parses every
+    note at every start with `brulion_notebook::build_index` (`brulion-notebook/src/pages.rs`):
+    2.4 s of a 3.3 s notebook open for 3,000 notes in a debug build (docs/PERFORMANCE.md "Cold
+    start: the notebook opens beside the window"), more on a phone. The ported index cache
+    (`brulion-index/src/indexcache.rs`, `brulion-notebook/src/indexloader.rs`,
+    `indexcachekeeper.rs`; `<device state folder>/index-cache.bin`) re-parses only notes whose size,
+    mtime or content key changed, but the app shell never uses it.
+  * **Done when:** Opening a notebook loads `index-cache.bin` when it matches (parse fingerprint,
+    vault id) and parses only changed, new or removed notes; the cache is written off the RPC path
+    (on close, going to the background, or at most every 10 minutes as in L2); a corrupt or stale
+    cache falls back to a full parse; the full-text section is used when present.
+  * **Tests:** `brulion-app-shell` tests: a second open of an unchanged notebook parses 0 notes
+    (counted through `VaultFs` reads), a changed note is re-parsed, a corrupt cache file is ignored,
+    search results identical with and without the cache; the `startup: setup:` `backend` phase
+    measured before/after with 3,000 notes (`scripts/app-control.sh`), recorded in
+    docs/PERFORMANCE.md.
+
+* **Split the browser-only parity layer and the remote control's DOM bridge out of the Tauri entry
+  chunk** *(proposed by Opus 5.5 while speeding up the cold start, 2026-12-14)*
+  * **Problem:** The Vite entry chunk (`index-*.js`, 1.21 MB) carries
+    `web/src/rpc/browserParity.ts` (~65 kB of source: WebDAV/AI/GitHub/CalDAV over `fetch`, TF-IDF
+    search, PDF parsing for the browser build), re-exported by `web/src/rpc/index.ts` and imported by
+    `nativeBridge.ts`, and `web/src/shell/ipcDomBridge.ts` + `ipcDomInput.ts` (~87 kB, used only when
+    the desktop remote control is on), imported statically by `shell/useNativeAppEvents.ts`. A
+    Tauri start (Android especially) parses them without using them. The single 774 kB stylesheet
+    (`web/src/main.tsx` imports 20 CSS files) is render-blocking as well.
+  * **Done when:** The browser parity layer is loaded with `import()` only on the WASM/browser path
+    and the DOM bridge only when the remote control starts; the entry chunk shrinks accordingly
+    (sizes before/after in docs/PERFORMANCE.md); view-specific CSS (Settings, Agents, PDF/gym,
+    automation) moves to the lazy chunks that use it where the selectors allow.
+  * **Tests:** Vitest: the remote-control bridge starts after its dynamic import, browser parity
+    calls still work in the WASM transport tests; `npm --prefix web run build` sizes; desktop E2E
+    `remote-control.test.mjs`; Playwright `scripts/web-test.sh` for the browser build.
 
 * **Browser build: never overwrite an unread or unrestorable notebook snapshot, and guard against
   two tabs** *(proposed by Fable 5.2 audit, 2026-12-13)*

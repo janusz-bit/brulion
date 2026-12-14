@@ -186,12 +186,28 @@ e2e('a journal entry typed with real input shows and is saved to the notebook', 
   await app.screenshot('journal-entry');
 });
 
-e2e('the entry survives a force-stop and relaunch', async () => {
+e2e('the entry survives a force-stop and relaunch', async (t) => {
   const before = await app.rpc('vault.status');
   await app.forceStop();
   assert.equal(await adb.pidOf(), null, 'the process is gone');
+  const coldStart = Date.now();
   await app.launch();
   await app.waitForSelector(tid('journal-day-today'), { timeoutMs: 60_000 });
+  // Cold-start timing, recorded in the job log (docs/PERFORMANCE.md "Cold start"): from
+  // `am start` to today's journal on screen, and the WebView's own marks (web/src/shell/startupTiming.ts).
+  const journalMs = Date.now() - coldStart;
+  const marks = await app.evaluate(() =>
+    Object.fromEntries(
+      ['boot', 'runtime', 'interactive'].map((name) => [
+        name,
+        Math.round(performance.getEntriesByName(`brulion:${name}`, 'mark')[0]?.startTime ?? -1),
+      ]),
+    ),
+  );
+  const timing = `cold start: journal on screen ${journalMs} ms after am start; WebView marks (ms after navigation start): script ${marks.boot}, runtime ${marks.runtime}, interactive ${marks.interactive}`;
+  t.diagnostic(timing);
+  console.log(timing);
+  assert.ok(marks.interactive >= 0, 'the WebView marks itself interactive');
   assert.equal(await app.exists(tid('intro-view')), false, 'no onboarding on the second launch');
   await app.waitFor((sel, text) => document.querySelector(sel)?.innerText.includes(text), {
     args: [tid('journal-day-today'), ENTRY],

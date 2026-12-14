@@ -39,8 +39,8 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 use crate::automation::{AutomationRuntime, current_now, write_automation_output_to_vault};
 use crate::backend::AppBackend;
 use crate::paths::{
-    AutomationTargetMode, PersistedHookServerConfig, PersistedMcpServerConfig,
-    load_automation_state, save_automation_state,
+    AutomationTargetMode, PersistedAutomationState, PersistedHookServerConfig,
+    PersistedMcpServerConfig, load_automation_state, save_automation_state,
 };
 
 /// Tauri event emitted whenever the Remote MCP Server Supervisor changes state or appends a log.
@@ -389,6 +389,10 @@ impl ServicesInner {
             .as_deref()
             .map(load_automation_state)
             .unwrap_or_default();
+        Self::from_persisted(state_path, persisted)
+    }
+
+    fn from_persisted(state_path: Option<PathBuf>, persisted: PersistedAutomationState) -> Self {
         let mut mcp_config = persisted.mcp_server;
         mcp_config.normalize();
         let mut hook_config = persisted.hook_server;
@@ -525,8 +529,21 @@ impl Default for ServicesRuntime {
 
 impl ServicesRuntime {
     pub fn with_state_path(state_path: Option<PathBuf>) -> Self {
+        Self::from_inner(ServicesInner::with_state_path(state_path))
+    }
+
+    /// Builds the runtime from the already loaded automation section (`mcpServer`,
+    /// `hookServer`; `crate::paths::StartupShellState`).
+    pub fn from_persisted(
+        state_path: Option<PathBuf>,
+        persisted: PersistedAutomationState,
+    ) -> Self {
+        Self::from_inner(ServicesInner::from_persisted(state_path, persisted))
+    }
+
+    fn from_inner(inner: ServicesInner) -> Self {
         Self {
-            inner: Arc::new(Mutex::new(ServicesInner::with_state_path(state_path))),
+            inner: Arc::new(Mutex::new(inner)),
             mcp_handle: Mutex::new(None),
             hook_handle: Mutex::new(None),
         }

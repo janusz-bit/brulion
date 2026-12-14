@@ -44,9 +44,11 @@ export default defineConfig({
           if (normalizedId.includes('node_modules/@tauri-apps/')) {
             return 'vendor-tauri';
           }
-          // Pure leaf data modules: large but dependency-free, safe to isolate.
-          if (/\/src\/i18n\/(pl|en|de)\.ts$/.test(normalizedId)) {
-            return 'i18n-dicts';
+          // Pure leaf data modules, loaded on demand (`loadLanguage`): one chunk per language,
+          // so a start fetches and evaluates only the dictionary it shows.
+          const dictionary = /\/src\/i18n\/(pl|en|de)\.ts$/.exec(normalizedId);
+          if (dictionary) {
+            return `i18n-${dictionary[1]}`;
           }
           if (normalizedId.endsWith('/src/components/brulionIconsData.ts')) {
             return 'brulion-icons';

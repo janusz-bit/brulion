@@ -1,18 +1,22 @@
-//! Startup synchronization gate for Tauri commands that depend on `.setup(...)`-managed state.
+//! Startup synchronization gate and cold-start timing.
 //!
-//! In Tauri v2, windows declared in `tauri.conf.json` can start loading the WebView and invoking
-//! IPC commands (especially `app.bootstrap` on Android) concurrently while `.setup(...)` is still
-//! opening and indexing the active notebook before calling `app.manage(Mutex<AppBackend>)`.
+//! `.setup(...)` opens (and indexes) the active notebook on a background thread while the window
+//! and its WebView load, then manages every runtime state on the main thread (`lib.rs`,
+//! `finish_setup`). Until then no command may run: [`StartupGate`] is registered on
+//! `tauri::Builder` before `.setup(...)`, and the app's invoke handler queues every IPC command
+//! that arrives early ([`StartupGate::run_when_ready`]); the queue runs in order on the main thread
+//! as the gate opens. Async code that needs the state can also [`wait_ready`].
 //!
-//! [`StartupGate`] is registered on `tauri::Builder` before `.setup(...)`. Early commands await
-//! [`wait_ready`] until `.setup(...)` finishes managing every runtime state (or fails/exits).
+//! [`StartupTimeline`] times the phases of the setup and [`log_first_bootstrap`] the first
+//! `app.bootstrap`; both log one line (docs/TAURI.md "The cold start").
 
 #![forbid(unsafe_code)]
 
 use std::future::poll_fn;
-use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::task::{Poll, Waker};
+use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Manager, Runtime};
 
@@ -27,9 +31,15 @@ enum GateState {
     Failed(String),
 }
 
+/// Work queued by [`StartupGate::run_when_ready`], run in order once the gate opens or fails.
+type Deferred = Box<dyn FnOnce(Result<(), String>) + Send + 'static>;
+
 struct GateInner {
     state: GateState,
     wakers: Vec<Waker>,
+    deferred: Vec<Deferred>,
+    /// When the first work was queued, for the startup log.
+    first_deferred_at: Option<Instant>,
 }
 
 /// Async barrier coordinating `.setup(...)` state registration with incoming Tauri IPC commands.
@@ -53,6 +63,8 @@ impl StartupGate {
             inner: Arc::new(Mutex::new(GateInner {
                 state: GateState::Pending,
                 wakers: Vec::new(),
+                deferred: Vec::new(),
+                first_deferred_at: None,
             })),
         }
     }
@@ -68,37 +80,75 @@ impl StartupGate {
         }
     }
 
-    /// Marks startup ready and wakes every waiting command.
+    /// Marks startup ready, wakes every waiting command and runs the queued
+    /// [`StartupGate::run_when_ready`] work in the order it was queued, on this thread.
     pub fn mark_ready(&self) {
-        let wakers = {
+        self.finish(GateState::Ready, PHASE_READY);
+    }
+
+    /// Marks startup failed, wakes every waiting command with `reason` and hands it to the queued
+    /// [`StartupGate::run_when_ready`] work.
+    pub fn mark_failed(&self, reason: impl Into<String>) {
+        self.finish(GateState::Failed(reason.into()), PHASE_FAILED);
+    }
+
+    fn finish(&self, state: GateState, phase: u8) {
+        let result = match &state {
+            GateState::Failed(reason) => Err(reason.clone()),
+            _ => Ok(()),
+        };
+        let (wakers, deferred, first_deferred_at) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if !matches!(inner.state, GateState::Pending) {
                 return;
             }
-            inner.state = GateState::Ready;
-            self.phase.store(PHASE_READY, Ordering::Release);
-            std::mem::take(&mut inner.wakers)
+            inner.state = state;
+            self.phase.store(phase, Ordering::Release);
+            (
+                std::mem::take(&mut inner.wakers),
+                std::mem::take(&mut inner.deferred),
+                inner.first_deferred_at.take(),
+            )
         };
+        if let Some(first) = first_deferred_at {
+            emit(&format!(
+                "startup: {} command(s) arrived before the notebook was open; the first waited {}",
+                deferred.len(),
+                format_ms(first.elapsed())
+            ));
+        }
         for waker in wakers {
             waker.wake();
+        }
+        for work in deferred {
+            work(result.clone());
         }
     }
 
-    /// Marks startup failed and wakes every waiting command with `reason`.
-    pub fn mark_failed(&self, reason: impl Into<String>) {
-        let reason = reason.into();
-        let wakers = {
+    /// Whether `.setup(...)` has finished managing every runtime state.
+    pub fn is_ready(&self) -> bool {
+        self.phase.load(Ordering::Acquire) == PHASE_READY
+    }
+
+    /// Runs `work` at once when the gate has opened (or failed), otherwise queues it to run, in
+    /// the order queued, on the thread that opens the gate. `work` gets the gate's outcome.
+    ///
+    /// The app's invoke handler queues every IPC command that arrives while the notebook is still
+    /// being opened in the background (see `lib.rs`), so no command meets unmanaged state.
+    pub fn run_when_ready(&self, work: impl FnOnce(Result<(), String>) + Send + 'static) {
+        let result = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if !matches!(inner.state, GateState::Pending) {
-                return;
+            match &inner.state {
+                GateState::Pending => {
+                    inner.first_deferred_at.get_or_insert_with(Instant::now);
+                    inner.deferred.push(Box::new(work));
+                    return;
+                }
+                GateState::Ready => Ok(()),
+                GateState::Failed(reason) => Err(reason.clone()),
             }
-            inner.state = GateState::Failed(reason);
-            self.phase.store(PHASE_FAILED, Ordering::Release);
-            std::mem::take(&mut inner.wakers)
         };
-        for waker in wakers {
-            waker.wake();
-        }
+        work(result);
     }
 
     /// Waits until `.setup(...)` finishes managing state.
@@ -149,6 +199,45 @@ impl Drop for StartupGuard {
     }
 }
 
+/// Wraps the app's invoke handler so that a command arriving before `.setup(...)` has managed
+/// every runtime state is queued on the [`StartupGate`] and run, in arrival order, on the main
+/// thread as the gate opens (or rejected with the reason when the setup failed). Once the gate is
+/// open a command goes straight to `handler`, as before.
+pub fn gated_handler<R, F>(
+    handler: F,
+) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static
+where
+    R: Runtime,
+    F: Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
+{
+    let handler = Arc::new(handler);
+    move |invoke| {
+        let gate = invoke
+            .message
+            .webview()
+            .state::<StartupGate>()
+            .inner()
+            .clone();
+        if gate.is_ready() {
+            return handler(invoke);
+        }
+        let handler = Arc::clone(&handler);
+        gate.run_when_ready(move |outcome| {
+            let resolver = invoke.resolver.clone();
+            match outcome {
+                Ok(()) => {
+                    let command = invoke.message.command().to_owned();
+                    if !handler(invoke) {
+                        resolver.reject(format!("Command {command} not found"));
+                    }
+                }
+                Err(reason) => resolver.reject(reason),
+            }
+        });
+        true
+    }
+}
+
 /// Awaits [`StartupGate`] when managed on `app`.
 ///
 /// If no gate is managed (for example in isolated unit tests), returns `Ok(())` immediately.
@@ -158,6 +247,125 @@ pub async fn wait_ready<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
         gate.wait_ready().await?;
     }
     Ok(())
+}
+
+/// Time the process started its Tauri run, set by [`mark_process_start`] at the top of `run()`.
+static PROCESS_START: OnceLock<Instant> = OnceLock::new();
+
+/// Set once the first `app.bootstrap` RPC has been answered, so only the cold start is logged.
+static FIRST_BOOTSTRAP_LOGGED: AtomicBool = AtomicBool::new(false);
+
+/// Records when the app process started (idempotent; the first call wins).
+pub fn mark_process_start() -> Instant {
+    *PROCESS_START.get_or_init(Instant::now)
+}
+
+/// Time since [`mark_process_start`] (or since the first call of this function, if never marked).
+pub fn since_process_start() -> Duration {
+    mark_process_start().elapsed()
+}
+
+/// Named phases of `.setup(...)`, timed one after another and logged as one line, so a slow cold
+/// start (Android especially) shows which step took the time (docs/PERFORMANCE.md, "Cold start").
+#[derive(Debug)]
+pub struct StartupTimeline {
+    started: Instant,
+    last: Instant,
+    phases: Vec<(&'static str, Duration)>,
+    offset: Option<Duration>,
+}
+
+impl Default for StartupTimeline {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl StartupTimeline {
+    /// Starts timing now.
+    pub fn new() -> Self {
+        let now = Instant::now();
+        Self {
+            started: now,
+            last: now,
+            phases: Vec::new(),
+            offset: None,
+        }
+    }
+
+    /// Notes how long after the process start the timeline began (shown in the summary).
+    pub fn set_offset(&mut self, offset: Duration) {
+        self.offset = Some(offset);
+    }
+
+    /// Ends the current phase as `name` (the time since the previous mark or the start).
+    pub fn mark(&mut self, name: &'static str) {
+        let now = Instant::now();
+        self.phases
+            .push((name, now.saturating_duration_since(self.last)));
+        self.last = now;
+    }
+
+    /// The phases recorded so far, in order.
+    pub fn phases(&self) -> &[(&'static str, Duration)] {
+        &self.phases
+    }
+
+    /// Total time since [`StartupTimeline::new`] up to the last mark.
+    pub fn total(&self) -> Duration {
+        self.last.saturating_duration_since(self.started)
+    }
+
+    /// One line: `label: phase 12.3 ms, other 0.4 ms; total 12.7 ms`.
+    pub fn summary(&self, label: &str) -> String {
+        let parts: Vec<String> = self
+            .phases
+            .iter()
+            .map(|(name, d)| format!("{name} {}", format_ms(*d)))
+            .collect();
+        let started = self
+            .offset
+            .map(|d| format!(" (began {} after start)", format_ms(d)))
+            .unwrap_or_default();
+        format!(
+            "{label}: {}; total {}{started}",
+            parts.join(", "),
+            format_ms(self.total())
+        )
+    }
+
+    /// Logs [`StartupTimeline::summary`] (diagnostics log and stderr).
+    pub fn log(&self, label: &str) {
+        emit(&self.summary(label));
+    }
+}
+
+/// A startup timing line goes to the diagnostics log (Settings → Logs, exported logs) and, once
+/// per start, to stderr, where info lines otherwise do not go (a terminal, the journal, CI logs).
+pub fn emit(line: &str) {
+    log::info!("{line}");
+    eprintln!("[brulion INFO startup] {line}");
+}
+
+fn format_ms(d: Duration) -> String {
+    format!("{:.1} ms", d.as_secs_f64() * 1000.0)
+}
+
+/// Logs how long the first `app.bootstrap` took: since the process started, waiting for the
+/// startup gate and the dispatch itself. Later bootstraps (a reload) are not logged. Returns the
+/// line when it was logged.
+pub fn log_first_bootstrap(gate_wait: Duration, dispatch: Duration) -> Option<String> {
+    if FIRST_BOOTSTRAP_LOGGED.swap(true, Ordering::AcqRel) {
+        return None;
+    }
+    let line = format!(
+        "startup: first app.bootstrap answered {} after start (waited for setup {}, dispatch {})",
+        format_ms(since_process_start()),
+        format_ms(gate_wait),
+        format_ms(dispatch)
+    );
+    emit(&line);
+    Some(line)
 }
 
 #[cfg(test)]
@@ -215,5 +423,87 @@ mod tests {
             res.is_err(),
             "dropping setup guard early must wake waiters with an error instead of deadlocking"
         );
+    }
+
+    #[test]
+    fn timeline_records_phases_in_order_and_sums_them() {
+        let mut timeline = StartupTimeline::new();
+        std::thread::sleep(Duration::from_millis(3));
+        timeline.mark("config");
+        timeline.mark("backend");
+        let names: Vec<&str> = timeline.phases().iter().map(|(n, _)| *n).collect();
+        assert_eq!(names, ["config", "backend"]);
+        assert!(timeline.phases()[0].1 >= Duration::from_millis(3));
+        let sum: Duration = timeline.phases().iter().map(|(_, d)| *d).sum();
+        assert_eq!(sum, timeline.total());
+        let line = timeline.summary("startup: setup");
+        assert!(line.starts_with("startup: setup: config "), "{line}");
+        assert!(line.contains(", backend "), "{line}");
+        assert!(line.contains("; total "), "{line}");
+        assert!(line.ends_with(" ms"), "{line}");
+        timeline.set_offset(Duration::from_millis(250));
+        assert!(
+            timeline
+                .summary("startup: setup")
+                .ends_with("(began 250.0 ms after start)")
+        );
+    }
+
+    #[test]
+    fn only_the_first_bootstrap_is_logged() {
+        mark_process_start();
+        let first = log_first_bootstrap(Duration::from_millis(5), Duration::from_millis(7));
+        let line = first.expect("the first bootstrap is logged");
+        assert!(line.contains("waited for setup 5.0 ms"), "{line}");
+        assert!(line.contains("dispatch 7.0 ms"), "{line}");
+        assert_eq!(
+            log_first_bootstrap(Duration::ZERO, Duration::ZERO),
+            None,
+            "a reload's bootstrap is not a cold start"
+        );
+    }
+
+    #[test]
+    fn work_queued_before_ready_runs_in_order_when_the_gate_opens() {
+        let gate = StartupGate::new();
+        let guard = gate.begin_setup();
+        let log = Arc::new(Mutex::new(Vec::new()));
+        for n in 0..3 {
+            let log = Arc::clone(&log);
+            gate.run_when_ready(move |res| log.lock().unwrap().push((n, res)));
+        }
+        assert!(!gate.is_ready());
+        assert!(
+            log.lock().unwrap().is_empty(),
+            "nothing may run while setup still manages state"
+        );
+        guard.mark_ready();
+        assert!(gate.is_ready());
+        assert_eq!(
+            *log.lock().unwrap(),
+            vec![(0, Ok(())), (1, Ok(())), (2, Ok(()))]
+        );
+
+        // Once open, work runs at once.
+        let ran = Arc::new(AtomicBool::new(false));
+        let ran2 = Arc::clone(&ran);
+        gate.run_when_ready(move |res| {
+            assert_eq!(res, Ok(()));
+            ran2.store(true, Ordering::Release);
+        });
+        assert!(ran.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn queued_work_learns_that_setup_failed() {
+        let gate = StartupGate::new();
+        let guard = gate.begin_setup();
+        let seen = Arc::new(Mutex::new(None));
+        let seen2 = Arc::clone(&seen);
+        gate.run_when_ready(move |res| *seen2.lock().unwrap() = Some(res));
+        drop(guard);
+        let res = seen.lock().unwrap().clone().expect("queued work ran");
+        assert!(res.is_err());
+        assert!(!gate.is_ready());
     }
 }

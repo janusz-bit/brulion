@@ -1,7 +1,18 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup, configure } from '@testing-library/react';
 import { afterEach } from 'vitest';
+import { registerDictionary } from '@/i18n';
+import { de } from '@/i18n/de';
+import { en } from '@/i18n/en';
+import { pl } from '@/i18n/pl';
 import { useAppStore } from '@/store/appStore';
+
+// The app loads one dictionary at a time (`loadLanguage`); tests render in every language
+// without waiting, so all three are there from the start (src/i18n/lazyLocale.test.ts tests the
+// loading itself on a fresh module).
+registerDictionary('pl', pl);
+registerDictionary('en', en);
+registerDictionary('de', de);
 
 // Allow lazily loaded view chunks enough headroom on slower 2-vCPU CI runners. A slower machine
 // still (a Raspberry Pi transforms a lazy view's chunk for longer than that) raises it for a run:

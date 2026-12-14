@@ -26,9 +26,12 @@ pub async fn rpc<R: Runtime>(
     method: String,
     params: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, RpcError> {
+    let gate_started = std::time::Instant::now();
     crate::startup::wait_ready(&app)
         .await
         .map_err(RpcError::internal)?;
+    let gate_wait = gate_started.elapsed();
+    let is_bootstrap = method == "app.bootstrap";
 
     let app_for_work = app.clone();
     let params = params.unwrap_or(serde_json::Value::Null);
@@ -71,6 +74,9 @@ pub async fn rpc<R: Runtime>(
     })
     .await
     .map_err(|e| RpcError::internal(format!("RPC worker task failed: {e}")))?;
+    if is_bootstrap {
+        crate::startup::log_first_bootstrap(gate_wait, gate_started.elapsed() - gate_wait);
+    }
 
     let mut watcher = outcome.watcher;
     if outcome.result.is_err()

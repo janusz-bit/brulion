@@ -85,6 +85,7 @@ static LOGGER: StderrLogger = StderrLogger;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    startup::mark_process_start();
     if log::set_logger(&LOGGER).is_ok() {
         log::set_max_level(log::LevelFilter::Debug);
     }
@@ -162,7 +163,9 @@ pub fn run() {
         .manage(local_ai::LocalLlamaRuntime::default())
         .manage(ai::AiStreamRuntime::default())
         .manage(speech::SpeechDictationRuntime::default())
-        .invoke_handler(tauri::generate_handler![
+        // Every IPC command waits for `.setup(...)` (`startup::gated_handler`): the notebook is
+        // opened on a background thread while the WebView loads.
+        .invoke_handler(startup::gated_handler(tauri::generate_handler![
             commands::rpc,
             commands::backup_reveal_file,
             shell::default_vault_dir,
@@ -397,9 +400,12 @@ pub fn run() {
             scan_pdf::pdf_render_page,
             scan_pdf::pdf_search_text,
             scan_pdf::pdf_add_visual_annotation,
-        ])
+        ]))
         .setup(move |app| {
             let startup_guard = app.state::<startup::StartupGate>().begin_setup();
+            let mut timeline = startup::StartupTimeline::new();
+            timeline.set_offset(startup::since_process_start());
+            tray::show_main_window_at_start(app.handle());
             #[cfg(target_os = "android")]
             if let Ok(data_dir) = app.path().app_data_dir() {
                 keychain::set_android_data_dir(data_dir);
@@ -410,10 +416,9 @@ pub fn run() {
                 .or_else(|_| app.path().app_data_dir())
                 .ok()
                 .map(|dir| paths::vault_state_path(&dir));
-            let desktop_cfg = state_path
-                .as_deref()
-                .map(paths::load_desktop_config)
-                .unwrap_or_default();
+            // `shell-state.json` is read and parsed once; each runtime gets its own section.
+            let startup_state = paths::StartupShellState::load(state_path.as_deref());
+            let desktop_cfg = startup_state.desktop.clone();
             let log_dir = app
                 .path()
                 .app_data_dir()
@@ -421,13 +426,24 @@ pub fn run() {
                 .ok()
                 .map(|dir| dir.join("logs"));
             diagnostics::init_global(log_dir, state_path.clone(), desktop_cfg.detailed_log);
+            timeline.mark("config");
 
-            let integrations_state =
-                integrations::IntegrationsState::with_state_path(state_path.clone());
-            let automation_runtime =
-                automation::AutomationRuntime::with_state_path(state_path.clone());
-            let services_runtime = services::ServicesRuntime::with_state_path(state_path.clone());
-            let code_mode_runtime = code_mode::CodeModeRuntime::with_state_path(state_path.clone());
+            let integrations_state = integrations::IntegrationsState::from_persisted(
+                state_path.clone(),
+                startup_state.integrations,
+            );
+            let automation_runtime = automation::AutomationRuntime::from_persisted(
+                state_path.clone(),
+                startup_state.automation.clone(),
+            );
+            let services_runtime = services::ServicesRuntime::from_persisted(
+                state_path.clone(),
+                startup_state.automation,
+            );
+            let code_mode_runtime = code_mode::CodeModeRuntime::from_persisted(
+                state_path.clone(),
+                startup_state.code_mode,
+            );
             let acp_base_dir = app
                 .path()
                 .app_data_dir()
@@ -458,125 +474,238 @@ pub fn run() {
                 .app_data_dir()
                 .or_else(|_| app.path().app_config_dir())
                 .ok();
-            let backend = AppBackend::with_paths_and_legacy(
-                state_path,
-                default_vault,
-                docs_base_dir,
-                Some(legacy_qt_source),
-            );
-            app.state::<tray::CloseToTray>()
-                .set_enabled(backend.close_to_tray());
-            let initial_vault = backend.active_vault_path().map(str::to_owned);
-            app.manage(Mutex::new(backend));
-            app.manage(Mutex::new(integrations_state));
-            let reminder_runtime =
-                reminders::ReminderRuntime::start(app.handle().clone(), reminders_store_dir);
-            app.manage(reminder_runtime);
-            let (webhook_enabled, webhook_port) = automation_runtime.persisted_listener_config();
-            if webhook_enabled
-                && webhook_port >= 1024
-                && let Err(e) =
-                    automation_runtime.start_listener_for_app(app.handle().clone(), webhook_port)
-            {
-                log::warn!(
-                    "cannot auto-start local webhook listener on 127.0.0.1:{webhook_port}: {e}"
-                );
-            }
-            automation_runtime.set_background_loop_active(true);
-            app.manage(automation_runtime);
-            let (mcp_auto_start, hooks_auto_start) = services_runtime.persisted_enabled_flags();
-            if mcp_auto_start {
-                let _ = services_runtime.apply_mcp(app.handle());
-            }
-            if hooks_auto_start {
-                let _ = services_runtime.apply_hook_server(app.handle(), None);
-            }
-            app.manage(services_runtime);
-            app.manage(code_mode_runtime);
-            app.manage(acp_runtime);
-            startup_guard.mark_ready();
+            timeline.mark("runtimes");
 
-            if let Some(root) = initial_vault {
-                let handle = app.handle().clone();
-                if let Err(e) = shell::allow_vault_assets_sync(&handle, &root) {
-                    log::warn!("cannot allow vault assets for {root}: {e}");
-                }
-                tauri::async_runtime::spawn(async move {
-                    if let Err(e) = watch::start_for_root(handle, root.clone()).await {
-                        log::warn!("cannot start watcher for {root}: {e}");
-                    }
-                });
-            }
-
-            // Periodic background sync + scheduled AI conversations + scheduled backup loop.
-            let bg_handle = app.handle().clone();
-            let _ = std::thread::Builder::new()
-                .name("brulion-bg-sync".to_string())
+            // Opening (and indexing) the notebook is most of a cold start. It runs on its own
+            // thread so the main thread goes on to show the window and load the WebView at the
+            // same time; the rest of the setup follows on the main thread once it is open.
+            let handle = app.handle().clone();
+            let ipc_runtime = ipc_runtime.clone();
+            let vault_state = startup_state.vault;
+            let spawned = std::thread::Builder::new()
+                .name("brulion-startup".to_owned())
                 .spawn(move || {
-                    use tauri::Emitter;
-                    // Fire `app_start` reactive vault rules once shortly after startup.
-                    std::thread::sleep(std::time::Duration::from_secs(2));
-                    tauri::async_runtime::block_on(automation::dispatch_vault_event_for_app(
-                        bg_handle.clone(),
-                        automation::VaultEventInput {
-                            trigger: paths::VaultRuleTriggerKind::AppStart,
-                            ..automation::VaultEventInput::default()
-                        },
-                    ));
-                    let mut tick: u64 = 0;
-                    loop {
-                        std::thread::sleep(std::time::Duration::from_secs(30));
-                        tick = tick.wrapping_add(1);
-                        tauri::async_runtime::block_on(sync::run_scheduled_sync_if_due(
-                            bg_handle.clone(),
-                        ));
-                        tauri::async_runtime::block_on(automation::run_due_schedules_background(
-                            bg_handle.clone(),
-                        ));
-                        if tick.is_multiple_of(2) {
-                            let state = bg_handle.state::<Mutex<AppBackend>>();
-                            let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-                            if backend.active_vault_path().is_some()
-                                && backend
-                                    .dispatch("backups.runScheduled", serde_json::json!({}))
-                                    .is_ok()
-                            {
-                                for ev in backend.drain_events() {
-                                    let _ = bg_handle.emit(rpc::SHELL_EVENT, ev);
-                                }
-                            }
-                        }
+                    let backend = AppBackend::with_persisted_and_legacy(
+                        state_path,
+                        vault_state,
+                        default_vault,
+                        docs_base_dir,
+                        Some(legacy_qt_source),
+                    );
+                    timeline.mark("backend");
+                    let main_handle = handle.clone();
+                    let dispatched = handle.run_on_main_thread(move || {
+                        finish_setup(
+                            &main_handle,
+                            startup_guard,
+                            timeline,
+                            backend,
+                            SetupRuntimes {
+                                integrations: integrations_state,
+                                automation: automation_runtime,
+                                services: services_runtime,
+                                code_mode: code_mode_runtime,
+                                acp: acp_runtime,
+                            },
+                            reminders_store_dir,
+                            &ipc_runtime,
+                            desktop_cfg.remote_control,
+                        );
+                    });
+                    if let Err(e) = dispatched {
+                        // The closure (and with it the startup guard) is dropped: every queued
+                        // command is told that startup failed instead of waiting for ever.
+                        log::error!("cannot finish startup on the main thread: {e}");
                     }
                 });
-
-            tray::setup(app);
-            platform_desktop::setup(app.handle());
-            webview_recovery::setup(app.handle());
-            ipc_runtime.start_if_desktop(app.handle().clone(), desktop_cfg.remote_control);
-
-            // Register deep-link listener (`brulion://open`, `new`, `capture`, `pair`, `today`).
-            {
-                use tauri_plugin_deep_link::DeepLinkExt;
-                let dl_handle = app.handle().clone();
-                if let Ok(Some(initial)) = app.deep_link().get_current() {
-                    let urls: Vec<String> = initial.into_iter().map(|u| u.to_string()).collect();
-                    if !urls.is_empty() {
-                        platform_desktop::handle_incoming_urls(&dl_handle, &urls);
-                    }
-                }
-                let dl_cb_handle = app.handle().clone();
-                app.deep_link().on_open_url(move |event| {
-                    let urls: Vec<String> =
-                        event.urls().into_iter().map(|u| u.to_string()).collect();
-                    if !urls.is_empty() {
-                        platform_desktop::handle_incoming_urls(&dl_cb_handle, &urls);
-                    }
-                });
+            if let Err(e) = spawned {
+                return Err(format!("cannot start the startup thread: {e}").into());
             }
             Ok(())
         })
         .run(tauri::generate_context!())
         .expect("error while running Brulion");
+}
+
+/// The runtimes `.setup(...)` builds before the notebook is open, managed by [`finish_setup`].
+struct SetupRuntimes {
+    integrations: integrations::IntegrationsState,
+    automation: automation::AutomationRuntime,
+    services: services::ServicesRuntime,
+    code_mode: code_mode::CodeModeRuntime,
+    acp: acp_agents::AcpAgentsRuntime,
+}
+
+/// The second half of `.setup(...)`, on the main thread once the notebook is open: manages every
+/// runtime state in the order the setup always did, opens the startup gate (running the commands
+/// that arrived meanwhile) and starts what needs the open notebook.
+#[allow(clippy::too_many_arguments)]
+fn finish_setup<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    startup_guard: startup::StartupGuard,
+    mut timeline: startup::StartupTimeline,
+    backend: AppBackend,
+    runtimes: SetupRuntimes,
+    reminders_store_dir: Option<std::path::PathBuf>,
+    ipc_runtime: &ipc_server::IpcRuntime,
+    remote_control: bool,
+) {
+    let SetupRuntimes {
+        integrations: integrations_state,
+        automation: automation_runtime,
+        services: services_runtime,
+        code_mode: code_mode_runtime,
+        acp: acp_runtime,
+    } = runtimes;
+    app.state::<tray::CloseToTray>()
+        .set_enabled(backend.close_to_tray());
+    let initial_vault = backend.active_vault_path().map(str::to_owned);
+    app.manage(Mutex::new(backend));
+    app.manage(Mutex::new(integrations_state));
+    let reminder_runtime = reminders::ReminderRuntime::start(app.clone(), reminders_store_dir);
+    app.manage(reminder_runtime);
+    timeline.mark("reminders");
+    let (webhook_enabled, webhook_port) = automation_runtime.persisted_listener_config();
+    if webhook_enabled
+        && webhook_port >= 1024
+        && let Err(e) = automation_runtime.start_listener_for_app(app.clone(), webhook_port)
+    {
+        log::warn!("cannot auto-start local webhook listener on 127.0.0.1:{webhook_port}: {e}");
+    }
+    automation_runtime.set_background_loop_active(true);
+    app.manage(automation_runtime);
+    let (mcp_auto_start, hooks_auto_start) = services_runtime.persisted_enabled_flags();
+    if mcp_auto_start {
+        let _ = services_runtime.apply_mcp(app);
+    }
+    if hooks_auto_start {
+        let _ = services_runtime.apply_hook_server(app, None);
+    }
+    app.manage(services_runtime);
+    app.manage(code_mode_runtime);
+    app.manage(acp_runtime);
+    timeline.mark("services");
+    startup_guard.mark_ready();
+    timeline.mark("queued-commands");
+
+    if let Some(root) = initial_vault {
+        let handle = app.clone();
+        if let Err(e) = shell::allow_vault_assets_sync(&handle, &root) {
+            log::warn!("cannot allow vault assets for {root}: {e}");
+        }
+        tauri::async_runtime::spawn(async move {
+            if let Err(e) = watch::start_for_root(handle, root.clone()).await {
+                log::warn!("cannot start watcher for {root}: {e}");
+            }
+        });
+    }
+
+    spawn_search_warmup(app.clone());
+
+    // Periodic background sync + scheduled AI conversations + scheduled backup loop.
+    let bg_handle = app.clone();
+    let _ = std::thread::Builder::new()
+        .name("brulion-bg-sync".to_string())
+        .spawn(move || {
+            use tauri::Emitter;
+            // Fire `app_start` reactive vault rules once shortly after startup.
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            tauri::async_runtime::block_on(automation::dispatch_vault_event_for_app(
+                bg_handle.clone(),
+                automation::VaultEventInput {
+                    trigger: paths::VaultRuleTriggerKind::AppStart,
+                    ..automation::VaultEventInput::default()
+                },
+            ));
+            let mut tick: u64 = 0;
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(30));
+                tick = tick.wrapping_add(1);
+                tauri::async_runtime::block_on(sync::run_scheduled_sync_if_due(bg_handle.clone()));
+                tauri::async_runtime::block_on(automation::run_due_schedules_background(
+                    bg_handle.clone(),
+                ));
+                if tick.is_multiple_of(2) {
+                    let state = bg_handle.state::<Mutex<AppBackend>>();
+                    let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                    if backend.active_vault_path().is_some()
+                        && backend
+                            .dispatch("backups.runScheduled", serde_json::json!({}))
+                            .is_ok()
+                    {
+                        for ev in backend.drain_events() {
+                            let _ = bg_handle.emit(rpc::SHELL_EVENT, ev);
+                        }
+                    }
+                }
+            }
+        });
+
+    tray::setup(app);
+    platform_desktop::setup(app);
+    webview_recovery::setup(app);
+    ipc_runtime.start_if_desktop(app.clone(), remote_control);
+
+    // Register deep-link listener (`brulion://open`, `new`, `capture`, `pair`, `today`).
+    {
+        use tauri_plugin_deep_link::DeepLinkExt;
+        if let Ok(Some(initial)) = app.deep_link().get_current() {
+            let urls: Vec<String> = initial.into_iter().map(|u| u.to_string()).collect();
+            if !urls.is_empty() {
+                platform_desktop::handle_incoming_urls(app, &urls);
+            }
+        }
+        let dl_cb_handle = app.clone();
+        app.deep_link().on_open_url(move |event| {
+            let urls: Vec<String> = event.urls().into_iter().map(|u| u.to_string()).collect();
+            if !urls.is_empty() {
+                platform_desktop::handle_incoming_urls(&dl_cb_handle, &urls);
+            }
+        });
+    }
+    timeline.mark("after-ready");
+    timeline.log("startup: setup");
+}
+
+/// How long one step of the full-text index warm-up holds the backend (commands wait at most
+/// this long behind it) and the pause between steps.
+const SEARCH_WARMUP_STEP_MS: u64 = 8;
+const SEARCH_WARMUP_PAUSE: std::time::Duration = std::time::Duration::from_millis(4);
+/// The warm-up starts after the first paint has had its turn at the backend.
+const SEARCH_WARMUP_DELAY: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// Builds the full-text index the notebook's open left for later
+/// ([`AppBackend::warm_search_index`]) in short steps on a thread of its own, so it is complete
+/// before the first search without holding up the start. A search before then builds what is
+/// missing itself.
+fn spawn_search_warmup<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
+    let _ = std::thread::Builder::new()
+        .name("brulion-search-warmup".to_owned())
+        .spawn(move || {
+            std::thread::sleep(SEARCH_WARMUP_DELAY);
+            let started = std::time::Instant::now();
+            let mut steps = 0_u32;
+            loop {
+                let Some(state) = app.try_state::<Mutex<AppBackend>>() else {
+                    return;
+                };
+                let more = state
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .warm_search_index(SEARCH_WARMUP_STEP_MS);
+                steps += 1;
+                if !more {
+                    break;
+                }
+                std::thread::sleep(SEARCH_WARMUP_PAUSE);
+            }
+            if steps > 1 {
+                startup::emit(&format!(
+                    "startup: full-text index built in the background in {steps} steps ({:.0} ms)",
+                    started.elapsed().as_secs_f64() * 1000.0
+                ));
+            }
+        });
 }
 
 /// Sanity checks of `tauri.conf.json`, capabilities, and `docs/TAURI.md` against the IPC contract.

@@ -182,32 +182,48 @@ pub fn reveal_main_window<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// Creates the tray (desktop) and shows the main window unless started with `--hidden`.
-pub fn setup<R: Runtime>(app: &tauri::App<R>) {
+/// Shows the main window as the app starts (unless started with `--hidden`, e.g. by autostart),
+/// at the size `--size WxH` asks for. Called at the top of `.setup(...)`, before the notebook is
+/// opened, so the window and its loading frame appear at once instead of after the notebook is
+/// indexed.
+pub fn show_main_window_at_start<R: Runtime>(app: &AppHandle<R>) {
     #[cfg(desktop)]
     {
-        let handle = app.handle();
-        let tray_ok = match create_tray(handle) {
+        let args: Vec<String> = std::env::args().collect();
+        if let Some((width, height)) = start_size(&args)
+            && let Some(window) = app.get_webview_window(MAIN_WINDOW)
+        {
+            let _ = window.set_size(tauri::LogicalSize::new(width, height));
+        }
+        if !start_hidden(&args) {
+            reveal_main_window(app);
+        }
+    }
+    #[cfg(mobile)]
+    reveal_main_window(app);
+}
+
+/// Creates the tray (desktop) once the notebook is open. A window started with `--hidden` is
+/// shown after all when there is no tray to bring it back.
+pub fn setup<R: Runtime>(app: &AppHandle<R>) {
+    #[cfg(desktop)]
+    {
+        let tray_ok = match create_tray(app) {
             Ok(()) => true,
             Err(e) => {
                 log::warn!("tray icon unavailable, closing the window quits Brulion: {e}");
                 false
             }
         };
-        handle.state::<CloseToTray>().set_tray_available(tray_ok);
+        app.state::<CloseToTray>().set_tray_available(tray_ok);
         let args: Vec<String> = std::env::args().collect();
-        if let Some((width, height)) = start_size(&args)
-            && let Some(window) = handle.get_webview_window(MAIN_WINDOW)
-        {
-            let _ = window.set_size(tauri::LogicalSize::new(width, height));
-        }
-        // Never start invisible without a tray to bring the window back.
-        if !(tray_ok && start_hidden(&args)) {
-            reveal_main_window(handle);
+        // Never stay invisible without a tray to bring the window back.
+        if !tray_ok && start_hidden(&args) {
+            reveal_main_window(app);
         }
     }
     #[cfg(mobile)]
-    reveal_main_window(app.handle());
+    let _ = app;
 }
 
 /// Shared libraries libappindicator-sys (Tauri's Linux tray backend) tries, in its order

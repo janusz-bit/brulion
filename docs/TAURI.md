@@ -509,6 +509,43 @@ Brulion `<= v0.38.x` (C++/Qt):
 - **Run-once guarantee:** records `"legacyQtImported": true` in `shell-state.json` so the migration
   never runs twice and never overrides a later user choice.
 
+## The cold start
+
+`.setup(...)` (`src-tauri/src/lib.rs`) is kept short so the window and its WebView load while the
+notebook opens:
+
+1. `shell-state.json` is read and parsed once (`paths::StartupShellState`); the vault history,
+   integrations, automation (with the MCP and Chat Hooks servers), Code mode and desktop sections
+   each go to their runtime from that one read (it used to be read six times).
+2. The main window is shown at once (unless `--hidden`), with the frame `index.html` paints
+   before any script runs (`web/src/shell/BootFrame.tsx`).
+3. Opening and indexing the notebook (`AppBackend::with_persisted_and_legacy`, the legacy Qt
+   import when it is due) runs on the `brulion-startup` thread. The rest of the setup — managing
+   every runtime state in the order it always had, the reminders, the webhook, MCP and hook
+   servers, the tray, the remote control and the deep links — follows on the main thread once the
+   notebook is open (`finish_setup`).
+4. The startup gate (`src-tauri/src/startup.rs`) holds **every** IPC command that arrives before
+   then: the app's invoke handler (`startup::gated_handler`) queues it and runs the queue in
+   order on the main thread as the gate opens, so no command meets state that is not managed yet.
+   If the setup fails, each queued command is rejected with the reason instead of waiting.
+5. Opening the notebook no longer builds the full-text index (about a quarter of the open): a
+   search builds what is missing on the spot, and the `brulion-search-warmup` thread builds the
+   rest in 8 ms steps 1.5 s after the start (`AppShell::warm_search_index`).
+
+Each start logs its timeline to the diagnostics log (Settings → Logs) and to stderr:
+
+```text
+startup: setup: config 0.4 ms, runtimes 0.1 ms, backend 2530.9 ms, reminders 0.2 ms, services 0.0 ms, queued-commands 0.3 ms, after-ready 55.3 ms; total 2587.1 ms (began 306.1 ms after start)
+startup: 1 command(s) arrived before the notebook was open; the first waited 2324.1 ms
+startup: first app.bootstrap answered 2909.8 ms after start (waited for setup 0.0 ms, dispatch 71.8 ms)
+startup: full-text index built in the background in <n> steps (<ms> ms)
+```
+
+The WebView adds its side once the app is interactive (`web/src/shell/startupTiming.ts`:
+`startup: webview interactive … ms after navigation start (script …, runtime …)`) and leaves the
+marks `brulion:boot`, `brulion:runtime` and `brulion:interactive` on the Performance timeline,
+which the Android E2E lane reads and prints with its cold-start time.
+
 ## When the page's process ends
 
 A WebView draws its page in a process of its own. When that process crashes, or the WebView ends
@@ -569,6 +606,10 @@ Each file starts the app with a new profile and notebook and stops it at its end
   rewrites the links elsewhere (aliases, headings and every other byte kept).
 - `finding.test.mjs` — the quick switcher finds `Żółw` by `zolw`; Search, shown from the rail,
   takes the keys at once and opens the page of a block's hit.
+- `cold-start.test.mjs` — a restart with 120 notes in the notebook logs each phase of the setup
+  and when the first `app.bootstrap` was answered (see "The cold start"), reopens the same
+  notebook, and Search finds a word of any note at once although the full-text index is no
+  longer built before the window shows.
 - `dates.test.mjs` — the app runs 14 hours from UTC (`TZ`, Linux and macOS): a reminder is on its
   day of the calendar and is the side panel's next alarm at the wall-clock time written.
 - `journal-days.test.mjs` — a day gone to and written in gets its own file and no other day one;
@@ -700,7 +741,9 @@ the previous one left:
 2. **A journal entry** typed with trusted input (a touch tap on `outliner-append-trigger`,
    `Input.insertText`, Enter as `Input.dispatchKeyEvent`) shows in today's journal and is saved as
    one block in the day's file (`journal.list` + `page.read`).
-3. **Persistence**: `am force-stop`, relaunch, no wizard, the same notebook and the entry.
+3. **Persistence**: `am force-stop`, relaunch, no wizard, the same notebook and the entry. The
+   relaunch is a cold start: the job log records the time from `am start` to today's journal on
+   screen and the WebView's startup marks ("The cold start").
 4. **Share**: `am start -a android.intent.action.SEND … ShareActivity` opens the share sheet with the
    text; Save appends it to today's journal.
 5. **System Back** (`input keyevent KEYCODE_BACK`) closes an open share sheet without saving and
