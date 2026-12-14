@@ -54,28 +54,72 @@ export function SettingsEditorSection({
   const [spellMinWarn, setSpellMinWarn] = useState(false);
   /** The engine's last answer: what the next spellcheck change is worked out from. */
   const spellKnownRef = useRef<SpellSettings>(SPELL_DEFAULTS);
-  /** Settles once the spellcheck saves on their way have; `null` while none is. */
+  /** Settles once the spellcheck requests on their way have; `null` while none is. */
   const spellQueueRef = useRef<Promise<void> | null>(null);
+  /** The client whose spellcheck settings are shown: answers of any other one are dropped. */
+  const spellClientRef = useRef<BrulionClient | null>(null);
   const fontSizeInputRef = useRef<HTMLInputElement | null>(null);
   const lineSpacingInputRef = useRef<HTMLInputElement | null>(null);
 
+  /**
+   * Runs `turn` after the spellcheck requests on their way: they go one at a time, so no answer
+   * arrives after the answer of a later request and puts older settings back.
+   *
+   * When the last of them has settled, everything is shown as the engine last answered it. A
+   * refresh only notes the engine's answer, so it cannot take back what a save behind it shows
+   * ahead; what it read of the other settings is shown here.
+   */
+  const queueSpell = useCallback(
+    (turn: () => Promise<void>): Promise<void> => {
+      const before = spellQueueRef.current;
+      const done = before ? before.then(turn) : turn();
+      const settled: Promise<void> = done
+        .catch(() => {})
+        .then(() => {
+          if (spellQueueRef.current !== settled) return;
+          spellQueueRef.current = null;
+          if (!isMounted()) return;
+          const known = spellKnownRef.current;
+          setSpellEnabled(known.enabled);
+          setSpellLanguages(known.languages);
+          setSpellDictionary(known.dictionaryWords);
+        });
+      spellQueueRef.current = settled;
+      return done;
+    },
+    [isMounted],
+  );
+
+  // Reads the spellcheck settings when the section opens and whenever the notebook changes: the
+  // personal dictionary is a file of the notebook, which another device, a restore or an editor
+  // changes while the section stays open (the engine then reads it again and says
+  // `vault.changed`).
   useEffect(() => {
     if (!client) return;
+    spellClientRef.current = client;
     let active = true;
-    void client
-      .call('spell.getConfig', {})
-      .then((res) => {
+    /** A read that has not been sent yet answers every change reported until it is. */
+    let waiting = false;
+    const refresh = () => {
+      if (waiting) return;
+      waiting = true;
+      void queueSpell(async () => {
+        waiting = false;
         if (!active) return;
-        spellKnownRef.current = res;
-        setSpellEnabled(res.enabled);
-        setSpellLanguages(res.languages);
-        setSpellDictionary(res.dictionaryWords);
-      })
-      .catch(() => {});
+        const answer = await client.call('spell.getConfig', {});
+        if (active) spellKnownRef.current = answer;
+      }).catch(() => {});
+    };
+    refresh();
+    const unsubscribe = client.on('vault.changed', refresh);
     return () => {
       active = false;
+      unsubscribe();
+      spellClientRef.current = null;
+      // The next client's requests (or the next mount's) do not wait for this one's answers.
+      spellQueueRef.current = null;
     };
-  }, [client]);
+  }, [client, queueSpell]);
 
   const savePatch = useCallback(
     (patch: Partial<AppSettingsSnapshot>) => runPatch(patch, updateSettings),
@@ -160,36 +204,38 @@ export function SettingsEditorSection({
    * Spellcheck saves go one at a time, and `send` works its request out from the engine's last
    * answer when the change's turn comes: the languages and the dictionary travel as whole lists,
    * so a list worked out earlier — before a neighbouring save was answered, or before the attempt
-   * that failed — would undo what the engine has saved since. `showAhead` shows the change before
-   * the answer; a failed save shows the engine's last answer again.
+   * that failed — would undo what the engine has saved since. With `readFirst` the turn asks the
+   * engine for its settings before it sends, for a list that something else than this section
+   * changes too. `showAhead` shows the change before the answer; a failed save shows the engine's
+   * last answer again.
    */
   const saveSpell = (
     field: keyof SpellSettings,
     send: (rpc: BrulionClient, known: SpellSettings) => Promise<SpellSettings>,
-    showAhead?: () => void,
+    { showAhead, readFirst = false }: { showAhead?: () => void; readFirst?: boolean } = {},
   ) => {
     if (!client) return;
+    /** The section still shows this client's settings: its answers count. */
+    const shown = () => spellClientRef.current === client;
     const turn = async () => {
       try {
-        const answer = await send(client, spellKnownRef.current);
+        let known = spellKnownRef.current;
+        if (readFirst) {
+          known = await client.call('spell.getConfig', {});
+          if (shown()) spellKnownRef.current = known;
+        }
+        const answer = await send(client, known);
+        if (!shown()) return;
         spellKnownRef.current = answer;
         showSpell(field, answer);
       } catch (error) {
-        showSpell(field, spellKnownRef.current);
+        if (shown()) showSpell(field, spellKnownRef.current);
         throw error;
       }
     };
     void runAction(() => {
       showAhead?.();
-      const before = spellQueueRef.current;
-      const saved = before ? before.then(turn) : turn();
-      const settled: Promise<void> = saved
-        .catch(() => {})
-        .then(() => {
-          if (spellQueueRef.current === settled) spellQueueRef.current = null;
-        });
-      spellQueueRef.current = settled;
-      return saved;
+      return queueSpell(turn);
     });
   };
 
@@ -205,7 +251,7 @@ export function SettingsEditorSection({
       'languages',
       (rpc, known) =>
         rpc.call('spell.setConfig', { languages: withLanguage(known.languages, code, on) }),
-      () => setSpellLanguages((shown) => withLanguage(shown, code, on)),
+      { showAhead: () => setSpellLanguages((shown) => withLanguage(shown, code, on)) },
     );
   };
 
@@ -214,22 +260,28 @@ export function SettingsEditorSection({
       setSpellEnabled(next);
       return;
     }
-    saveSpell(
-      'enabled',
-      (rpc) => rpc.call('spell.setConfig', { enabled: next }),
-      () => setSpellEnabled(next),
-    );
+    saveSpell('enabled', (rpc) => rpc.call('spell.setConfig', { enabled: next }), {
+      showAhead: () => setSpellEnabled(next),
+    });
   };
 
   const handleAddDictWord = (word: string) => {
     saveSpell('dictionaryWords', (rpc) => rpc.call('spell.addWord', { word }));
   };
 
+  /**
+   * The dictionary is saved as a whole list, so the word is taken out of the list the engine has
+   * when the removal's turn comes, read then: a word that another device, a restore or the editor
+   * added since the section last heard of the dictionary stays in it.
+   */
   const handleRemoveDictWord = (word: string) => {
-    saveSpell('dictionaryWords', (rpc, known) =>
-      rpc.call('spell.setConfig', {
-        dictionaryWords: known.dictionaryWords.filter((w) => w !== word),
-      }),
+    saveSpell(
+      'dictionaryWords',
+      (rpc, known) =>
+        rpc.call('spell.setConfig', {
+          dictionaryWords: known.dictionaryWords.filter((w) => w !== word),
+        }),
+      { readFirst: true },
     );
   };
 

@@ -521,6 +521,8 @@ describe('Settings › Editor: the save status after an unmount and with overlap
   let spellCalls: { method: string; params: unknown; save: Save<SpellConfig> }[];
   /** What `spell.getConfig` answers when the section mounts. */
   let spellAtStart: SpellConfig;
+  /** What the engine has saved since (`answer`): `spell.getConfig` answers it from then on. */
+  let spellSaved: SpellConfig | null;
   let consoleError: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
@@ -530,14 +532,16 @@ describe('Settings › Editor: the save status after an unmount and with overlap
     spellSaves = [];
     spellCalls = [];
     spellAtStart = SPELL;
+    spellSaved = null;
     const client = {
       call: vi.fn((method: string, params: unknown) => {
-        if (method === 'spell.getConfig') return Promise.resolve(spellAtStart);
+        if (method === 'spell.getConfig') return Promise.resolve(spellSaved ?? spellAtStart);
         const save = deferred<SpellConfig>();
         spellSaves.push(save);
         spellCalls.push({ method, params, save });
         return save.promise;
       }),
+      on: vi.fn(() => () => {}), // no `vault.changed` in these tests
       dispose: vi.fn(),
     } as unknown as BrulionClient;
     useAppStore.setState({
@@ -583,6 +587,7 @@ describe('Settings › Editor: the save status after an unmount and with overlap
   /** The engine's answer to a spellcheck save: the settings as they are after it. */
   async function answer(save: Save<SpellConfig>, config: SpellConfig) {
     await act(async () => {
+      spellSaved = config;
       save.resolve(config);
       await settle();
     });
@@ -786,6 +791,7 @@ describe('Settings › Editor: the save status after an unmount and with overlap
       expect(spellChange.took()).toBe(false);
 
       spellChange.change();
+      await act(settle); // a removal reads the dictionary before it sends the list
       expect(spellCalls).toHaveLength(1);
       expect(spellCalls[0]).toMatchObject(spellChange.request);
 
@@ -796,6 +802,8 @@ describe('Settings › Editor: the save status after an unmount and with overlap
         expect(vi.getTimerCount()).toBe(0);
 
         tryAgain();
+        expect(status()).toBe('saving');
+        await act(settle);
         expect(spellCalls).toHaveLength(attempt + 2);
         expect(spellCalls[attempt + 1]).toMatchObject(spellChange.request);
         expect(status()).toBe('saving');
@@ -926,6 +934,7 @@ describe('Settings › Editor: the save status after an unmount and with overlap
     await mountEditor();
     fireEvent.click(screen.getByTestId('settings-spell-dict-remove-gęś'));
     fireEvent.click(screen.getByTestId('settings-spell-dict-remove-kot'));
+    await act(settle); // the first removal has read the dictionary and sent its list
 
     // One list at a time: a second list worked out before the first answer would put "gęś" back.
     expect(spellCalls.map((c) => c.params)).toEqual([{ dictionaryWords: ['kot', 'zażółć'] }]);
@@ -938,6 +947,7 @@ describe('Settings › Editor: the save status after an unmount and with overlap
 
     tryAgain();
     expect(status()).toBe('saving');
+    await act(settle);
     expect(spellCalls).toHaveLength(3);
     expect(spellCalls[2]!.params).toEqual({ dictionaryWords: ['kot', 'zażółć'] });
     await answer(spellCalls[2]!.save, { ...SPELL, dictionaryWords: ['kot', 'zażółć'] });
@@ -956,6 +966,7 @@ describe('Settings › Editor: the save status after an unmount and with overlap
     await mountEditor();
     fireEvent.click(screen.getByTestId('settings-spell-dict-remove-kot'));
     addWord('zażółć');
+    await act(settle);
     expect(spellCalls.map((c) => c.params)).toEqual([{ dictionaryWords: [] }]);
 
     await finish(spellCalls[0]!.save, 'rejects');
@@ -966,6 +977,7 @@ describe('Settings › Editor: the save status after an unmount and with overlap
 
     // The list that failed was `[]`: sent again as it was, it would take "zażółć" out as well.
     tryAgain();
+    await act(settle);
     expect(spellCalls).toHaveLength(3);
     expect(spellCalls[2]!.params).toEqual({ dictionaryWords: ['zażółć'] });
     await answer(spellCalls[2]!.save, { ...SPELL, dictionaryWords: ['zażółć'] });
