@@ -62,6 +62,38 @@ const MAX_PREVIEW_URL_BYTES: usize = 2048;
 
 /// Project repository & license links shown in Settings → Application / About.
 pub const SOURCE_CODE_URL: &str = "https://github.com/janusz-bit/brulion";
+
+/// The compile-time `BRULION_UPDATE_CHECK` switch. Store builds set it to `0` (F-Droid, Flathub,
+/// and every Google Play build through `scripts/tauri-android-build.sh`): the store updates the
+/// app, so it never asks GitHub for a newer release. Unset (or `1`) keeps the check.
+const BUILD_UPDATE_CHECK: Option<&str> = option_env!("BRULION_UPDATE_CHECK");
+
+/// What [`app_check_update`] answers, without a network call, in a build that has no update check.
+pub const UPDATE_CHECK_DISABLED_MESSAGE: &str =
+    "This build does not check for updates; the store that installed it updates the app.";
+
+/// Whether a `BRULION_UPDATE_CHECK` value leaves the update check on: `0`, `false`, `off` and
+/// `no` (any case, surrounding spaces ignored) turn it off; unset, empty or anything else keeps it.
+fn update_check_flag_enabled(value: Option<&str>) -> bool {
+    let Some(value) = value else {
+        return true;
+    };
+    !matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "0" | "false" | "off" | "no"
+    )
+}
+
+/// Whether this build may ask GitHub for a newer release (the compile-time `BRULION_UPDATE_CHECK`).
+pub fn update_check_enabled() -> bool {
+    update_check_flag_enabled(BUILD_UPDATE_CHECK)
+}
+
+/// The `checkUpdates` setting the frontend sees: the user's choice, and never on in a build
+/// without the update check (so no start of the app probes for an update either).
+fn effective_check_updates(user_choice: bool, build_enabled: bool) -> bool {
+    user_choice && build_enabled
+}
 pub const LICENSE_URL: &str = "https://github.com/janusz-bit/brulion/blob/main/LICENSE";
 
 // ---------------------------------------------------------------------------
@@ -937,7 +969,7 @@ fn build_settings_dto<R: Runtime>(app: &AppHandle<R>) -> DesktopSettingsDto {
         shortcut_registered: registered,
         shortcut_error: sc_err,
         remote_control: cfg.remote_control,
-        check_updates: cfg.check_updates,
+        check_updates: effective_check_updates(cfg.check_updates, update_check_enabled()),
         dismissed_update_version: cfg.dismissed_update_version,
         detailed_log: cfg.detailed_log || is_detailed_verbosity(),
         onboarding_completed: cfg.onboarding_completed,
@@ -1158,42 +1190,50 @@ pub async fn app_check_update<R: Runtime>(app: AppHandle<R>) -> Result<AppUpdate
         .map(|p| load_desktop_config(&p).dismissed_update_version)
         .unwrap_or_default();
 
-    let mut checker = UpdateChecker::new(latest_release_api_url());
-    let req = checker
-        .check()
-        .ok_or_else(|| "Update check already in progress".to_owned())?;
+    let status = check_update_status(
+        update_check_enabled(),
+        current_version,
+        dismissed,
+        fetch_latest_release,
+    )
+    .await?;
 
-    let client = build_http_client()?;
-    let handle = tauri::async_runtime::handle();
-    let max_bytes = i64::try_from(brulion_appupdate::MAX_BYTES).unwrap_or(2 * 1024 * 1024);
+    if let Some(rt) = app.try_state::<DesktopRuntime>() {
+        rt.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .last_update_check = Some(status.clone());
+    }
+    Ok(status)
+}
 
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        let resp = handle.block_on(execute_http_request(
-            client,
-            "GET".to_owned(),
-            req.url,
-            req.headers,
-            Vec::new(),
-            i32::try_from(req.timeout_ms).unwrap_or(30_000),
-            max_bytes,
-        ));
-        let reply = Reply {
-            status: u16::try_from(resp.status).unwrap_or(0),
-            error: if resp.network_error.is_empty() {
-                None
-            } else {
-                Some(resp.network_error)
-            },
-            too_large: checker.exceeds_limit(resp.body.len() as u64),
-            body: resp.body,
-        };
-        checker.finish(&reply)
-    })
-    .await
-    .map_err(|e| format!("Update check task failed: {e}"))?;
+/// The update status for `current_version`. A build without the update check (`enabled` false)
+/// answers at once and never calls `fetch`; otherwise `fetch` asks for the latest release
+/// (outer `Err`: the check could not start; inner `Err`: it failed, reported in the status).
+async fn check_update_status<F>(
+    enabled: bool,
+    current_version: String,
+    dismissed: String,
+    fetch: F,
+) -> Result<AppUpdateStatusDto, String>
+where
+    F: AsyncFnOnce() -> Result<Result<String, String>, String>,
+{
+    if !enabled {
+        return Ok(AppUpdateStatusDto {
+            current_version,
+            latest_version: String::new(),
+            update_available: false,
+            release_url: String::new(),
+            dismissed_version: dismissed,
+            checked_at: String::new(),
+            error: Some(UPDATE_CHECK_DISABLED_MESSAGE.to_owned()),
+        });
+    }
 
+    let result = fetch().await?;
     let checked_at = Timestamp::now().to_string();
-    let status = match result {
+    Ok(match result {
         Ok(latest_version) => {
             let update_available = is_newer_version(&latest_version, &current_version);
             let release_url = release_page_url(&latest_version);
@@ -1216,15 +1256,44 @@ pub async fn app_check_update<R: Runtime>(app: AppHandle<R>) -> Result<AppUpdate
             checked_at,
             error: Some(err),
         },
-    };
+    })
+}
 
-    if let Some(rt) = app.try_state::<DesktopRuntime>() {
-        rt.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .last_update_check = Some(status.clone());
-    }
-    Ok(status)
+/// Asks GitHub's `releases/latest` endpoint for the newest release version.
+async fn fetch_latest_release() -> Result<Result<String, String>, String> {
+    let mut checker = UpdateChecker::new(latest_release_api_url());
+    let req = checker
+        .check()
+        .ok_or_else(|| "Update check already in progress".to_owned())?;
+
+    let client = build_http_client()?;
+    let handle = tauri::async_runtime::handle();
+    let max_bytes = i64::try_from(brulion_appupdate::MAX_BYTES).unwrap_or(2 * 1024 * 1024);
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let resp = handle.block_on(execute_http_request(
+            client,
+            "GET".to_owned(),
+            req.url,
+            req.headers,
+            Vec::new(),
+            i32::try_from(req.timeout_ms).unwrap_or(30_000),
+            max_bytes,
+        ));
+        let reply = Reply {
+            status: u16::try_from(resp.status).unwrap_or(0),
+            error: if resp.network_error.is_empty() {
+                None
+            } else {
+                Some(resp.network_error)
+            },
+            too_large: checker.exceeds_limit(resp.body.len() as u64),
+            body: resp.body,
+        };
+        checker.finish(&reply)
+    })
+    .await
+    .map_err(|e| format!("Update check task failed: {e}"))
 }
 
 #[tauri::command]
@@ -1466,5 +1535,105 @@ mod tests {
         assert!(is_code_preview_window_label(&l1));
         assert!(!is_code_preview_window_label("main"));
         assert!(!is_code_preview_window_label("page-000000000001"));
+    }
+
+    #[test]
+    fn update_check_flag_defaults_to_enabled() {
+        assert!(update_check_flag_enabled(None));
+        assert!(update_check_flag_enabled(Some("")));
+        assert!(update_check_flag_enabled(Some("1")));
+        assert!(update_check_flag_enabled(Some("true")));
+        assert!(update_check_flag_enabled(Some("ON")));
+    }
+
+    #[test]
+    fn update_check_flag_disables_on_store_values() {
+        for value in ["0", "false", "off", "no", "OFF", " Off ", "FALSE", "No"] {
+            assert!(
+                !update_check_flag_enabled(Some(value)),
+                "BRULION_UPDATE_CHECK={value:?} must disable the update check"
+            );
+        }
+    }
+
+    #[test]
+    fn update_check_enabled_follows_build_env() {
+        // Cargo builds and runs the test with the same environment, so the compile-time value
+        // must match what the test process sees (it also proves the rebuild on a changed value).
+        let runtime = std::env::var("BRULION_UPDATE_CHECK").ok();
+        assert_eq!(BUILD_UPDATE_CHECK, runtime.as_deref());
+        assert_eq!(
+            update_check_enabled(),
+            update_check_flag_enabled(runtime.as_deref())
+        );
+    }
+
+    #[test]
+    fn settings_report_update_check_off_when_build_disables_it() {
+        assert!(effective_check_updates(true, true));
+        assert!(!effective_check_updates(false, true));
+        assert!(!effective_check_updates(true, false));
+        assert!(!effective_check_updates(false, false));
+    }
+
+    #[test]
+    fn disabled_update_check_makes_no_network_call() {
+        let fetched = std::cell::Cell::new(0u32);
+        let status = futures_lite::future::block_on(check_update_status(
+            false,
+            "0.48.0".to_owned(),
+            "0.49.0".to_owned(),
+            async || {
+                fetched.set(fetched.get() + 1);
+                Ok(Ok("9.9.9".to_owned()))
+            },
+        ))
+        .expect("a disabled check answers cleanly");
+        assert_eq!(fetched.get(), 0, "a disabled update check must not fetch");
+        assert_eq!(status.current_version, "0.48.0");
+        assert_eq!(status.dismissed_version, "0.49.0");
+        assert!(!status.update_available);
+        assert!(status.latest_version.is_empty());
+        assert!(status.release_url.is_empty());
+        assert!(status.checked_at.is_empty());
+        assert_eq!(status.error.as_deref(), Some(UPDATE_CHECK_DISABLED_MESSAGE));
+    }
+
+    #[test]
+    fn enabled_update_check_fetches_once() {
+        let fetched = std::cell::Cell::new(0u32);
+        let status = futures_lite::future::block_on(check_update_status(
+            true,
+            "0.48.0".to_owned(),
+            String::new(),
+            async || {
+                fetched.set(fetched.get() + 1);
+                Ok(Ok("0.49.0".to_owned()))
+            },
+        ))
+        .unwrap();
+        assert_eq!(fetched.get(), 1);
+        assert!(status.update_available);
+        assert_eq!(status.latest_version, "0.49.0");
+        assert!(status.error.is_none());
+        assert!(!status.checked_at.is_empty());
+
+        let failed = futures_lite::future::block_on(check_update_status(
+            true,
+            "0.48.0".to_owned(),
+            String::new(),
+            async || Ok(Err("Network error: żółć".to_owned())),
+        ))
+        .unwrap();
+        assert!(!failed.update_available);
+        assert_eq!(failed.error.as_deref(), Some("Network error: żółć"));
+
+        let busy = futures_lite::future::block_on(check_update_status(
+            true,
+            "0.48.0".to_owned(),
+            String::new(),
+            async || Err("Update check already in progress".to_owned()),
+        ));
+        assert_eq!(busy.unwrap_err(), "Update check already in progress");
     }
 }

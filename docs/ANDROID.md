@@ -384,6 +384,14 @@ GitHub's `releases/latest` endpoint (`brulion-appupdate`, `app_check_update` / `
 in `src-tauri/src/platform_desktop.rs`), skipping drafts and `-rc` pre-releases, and shows a
 dismissible notice when a newer `vX.Y.Z` release is available.
 
+Store builds have no such check: the store updates the app. The compile-time switch
+`BRULION_UPDATE_CHECK=0` (also `false`, `off` or `no`; unset or `1` keeps the check) builds the
+library without it — `app_check_update` then answers at once without a network call and the
+settings report `checkUpdates: false`. The F-Droid recipe exports it, and
+`scripts/tauri-android-build.sh` exports `BRULION_UPDATE_CHECK=0` for every Google Play build
+(`BRULION_ANDROID_PLAY=1`), overriding any other value with a warning. The variable must reach the
+`rust` stage, where the library is compiled.
+
 Installing a newer APK signed with the same release key upgrades Brulion in place and preserves all
 app-private data. If you install via Brulion's own F-Droid repository below, F-Droid notifies and
 updates the same signed APK automatically.

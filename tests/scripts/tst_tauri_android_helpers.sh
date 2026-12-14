@@ -520,6 +520,7 @@ def run_build_fn(
         "BRULION_ANDROID_LABEL",
         "BRULION_ANDROID_E2E",
         "BRULION_ANDROID_AAB",
+        "BRULION_UPDATE_CHECK",
         "ANDROID_HOME",
         "ANDROID_SDK_ROOT",
     ):
@@ -603,6 +604,38 @@ rc, _, err = resolve_flavor({"BRULION_ANDROID_ID_SUFFIX": '.dev"; evil()'})
 check("shell/Kotlin injection in BRULION_ANDROID_ID_SUFFIX is refused", rc != 0 and "BRULION_ANDROID_ID_SUFFIX" in err)
 rc, _, err = resolve_flavor({"BRULION_ANDROID_PLAY": "yes"})
 check("invalid BRULION_ANDROID_PLAY value is refused", rc != 0 and "BRULION_ANDROID_PLAY" in err)
+
+
+# 10b. Google Play builds never ask GitHub for a newer release: resolve_flavor_config exports
+#      BRULION_UPDATE_CHECK=0 (read at compile time by src-tauri/src/platform_desktop.rs) whenever
+#      BRULION_ANDROID_PLAY=1, even over a value that would turn it on; other builds keep theirs.
+def resolve_update_check(env_extra: dict[str, str] | None = None) -> tuple[int, str, str]:
+    res = run_build_fn(
+        'APP_IDENTIFIER="io.github.januszbit.brulion"\n'
+        'APP_PRODUCT_NAME="Brulion"\n'
+        'resolve_flavor_config\n'
+        # A child process sees only exported variables: the Cargo build is one.
+        'bash -c \'printf "%s" "${BRULION_UPDATE_CHECK-<unset>}"\'\n',
+        env_extra=env_extra,
+    )
+    return res.returncode, res.stdout, res.stderr
+
+
+rc, out, _ = resolve_update_check({"BRULION_ANDROID_PLAY": "1"})
+check("BRULION_ANDROID_PLAY=1 exports BRULION_UPDATE_CHECK=0 to the Cargo build", rc == 0 and out == "0")
+rc, out, err = resolve_update_check({"BRULION_ANDROID_PLAY": "1", "BRULION_UPDATE_CHECK": "1"})
+check(
+    "BRULION_ANDROID_PLAY=1 forces BRULION_UPDATE_CHECK=0 over an explicit 1 (and says so)",
+    rc == 0 and out == "0" and "BRULION_UPDATE_CHECK" in err,
+)
+rc, out, _ = resolve_update_check({"BRULION_ANDROID_PLAY": "1", "BRULION_UPDATE_CHECK": "0"})
+check("BRULION_ANDROID_PLAY=1 keeps an explicit BRULION_UPDATE_CHECK=0", rc == 0 and out == "0")
+rc, out, _ = resolve_update_check({})
+check("a GitHub build leaves BRULION_UPDATE_CHECK unset (update check on)", rc == 0 and out == "<unset>")
+rc, out, _ = resolve_update_check({"BRULION_ANDROID_PLAY": "0", "BRULION_UPDATE_CHECK": "0"})
+check("a non-Play store build (F-Droid) keeps its BRULION_UPDATE_CHECK=0", rc == 0 and out == "0")
+rc, out, _ = resolve_update_check({"BRULION_ANDROID_ID_SUFFIX": ".dev"})
+check("a side-by-side .dev build leaves BRULION_UPDATE_CHECK unset", rc == 0 and out == "<unset>")
 
 # 11. Gradle flavor transitions (.dev -> none -> .play -> .dev -> none), label updates, legacy
 #     sticky suffix cleanup, and release manifest overlay transitions.

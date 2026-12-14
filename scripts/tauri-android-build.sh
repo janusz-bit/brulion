@@ -33,7 +33,8 @@
 #                                           defaults BRULION_ANDROID_ID_SUFFIX=.play
 #                                           (io.github.januszbit.brulion.play) and BRULION_ANDROID_LABEL=Brulion,
 #                                           prefers PLAY_UPLOAD_KEYSTORE_*, and verifies built APKs/AABs have
-#                                           the .play package ID and no Play-restricted permissions
+#                                           the .play package ID and no Play-restricted permissions;
+#                                           always exports BRULION_UPDATE_CHECK=0 (no GitHub update check)
 #     PLAY_UPLOAD_KEYSTORE_BASE64 (or _PATH/_FILE), PLAY_UPLOAD_KEYSTORE_STORE_PASS,
 #     PLAY_UPLOAD_KEYSTORE_KEY_PASS (default: store pass), PLAY_UPLOAD_KEYSTORE_ALIAS
 #   BRULION_ANDROID_ID_SUFFIX               optional Android applicationIdSuffix (e.g. .dev for side-by-side
@@ -205,6 +206,20 @@ resolve_flavor_config() {
 
   if [[ $label == *$'\n'* || $label == *$'\r'* ]]; then
     die "BRULION_ANDROID_LABEL must be a single line"
+  fi
+
+  # Google Play updates the app itself and the privacy policy says the Play app never asks GitHub
+  # for a newer release: compile the Play library without the update check (read at compile time
+  # by src-tauri/src/platform_desktop.rs). Other builds keep their own value (F-Droid sets 0).
+  if [[ $play == 1 ]]; then
+    case ${BRULION_UPDATE_CHECK:-0} in
+      0 | [Ff][Aa][Ll][Ss][Ee] | [Oo][Ff][Ff] | [Nn][Oo]) ;;
+      *)
+        warn "BRULION_UPDATE_CHECK=$BRULION_UPDATE_CHECK ignored" \
+          "BRULION_ANDROID_PLAY=1 builds never check GitHub for updates; using BRULION_UPDATE_CHECK=0"
+        ;;
+    esac
+    export BRULION_UPDATE_CHECK=0
   fi
 
   PLAY_MODE=$play
