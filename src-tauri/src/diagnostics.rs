@@ -6,12 +6,15 @@
 
 #![forbid(unsafe_code)]
 
+use std::cell::{Cell, RefCell};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
+use std::ops::{Deref, DerefMut};
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use brulion_app_diag::controller::{DETAILED_FILE_BYTES, NORMAL_FILE_BYTES};
@@ -343,6 +346,11 @@ impl DiagState {
         self.logger.append(level, &cat, message, now);
     }
 
+    /// Makes this state's verbosity what [`is_detailed_verbosity`] answers.
+    fn publish_verbosity(&self) {
+        DETAILED.store(self.verbosity == Verbosity::Detailed, Ordering::Relaxed);
+    }
+
     /// Switches "detailed" and saves the choice to `shell-state.json`, when known.
     fn set_detailed(&mut self, enabled: bool) {
         self.verbosity = verbosity_of(enabled);
@@ -360,12 +368,135 @@ impl DiagState {
 /// first `log` call of the process (even one filtered out — `StderrLogger::enabled` asks for the
 /// verbosity) creates it in memory, so what it recorded until now goes into the file too.
 pub fn init_global(log_dir: Option<PathBuf>, state_path: Option<PathBuf>, detailed: bool) {
-    let mut state = global_state().lock().unwrap_or_else(|e| e.into_inner());
+    let mut state = lock_state();
     state.attach(logger_options(detailed), log_dir, state_path, detailed);
+    state.publish_verbosity();
 }
 
 fn global_state() -> &'static Mutex<DiagState> {
-    GLOBAL_DIAG.get_or_init(|| Mutex::new(DiagState::in_memory(logger_options(false), now_ms())))
+    GLOBAL_DIAG.get_or_init(|| {
+        // A `log` line made while the logger is being created (by this thread — others wait
+        // for `get_or_init`) is deferred: going back into `get_or_init` would deadlock.
+        let _inside = InsideDiag::enter();
+        Mutex::new(DiagState::in_memory(logger_options(false), now_ms()))
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Locking: no record is dropped, no thread deadlocks on itself
+// ---------------------------------------------------------------------------
+//
+// Other threads wait for `GLOBAL_DIAG` (a reader of the ring buffer or of the files holds it only
+// briefly), so their records keep the order in which they got the lock. A record made by the
+// thread that is inside the diagnostics state already — a `log` line from the logger's own file
+// I/O, from `init_global`, a command or the logger's creation — cannot wait for the lock it holds:
+// it goes into that thread's queue, which the thread writes while it still holds the lock (when it
+// lets go, or at the next lock if it was creating the logger), before any other thread's record.
+
+/// A record made by a thread while it was inside the diagnostics state, written when it leaves.
+struct DeferredRecord {
+    category: String,
+    level: Level,
+    message: String,
+    time: i64,
+}
+
+thread_local! {
+    /// This thread holds `GLOBAL_DIAG` or is creating it.
+    static INSIDE_DIAG: Cell<bool> = const { Cell::new(false) };
+    /// Records this thread made while [`INSIDE_DIAG`], oldest first.
+    static DEFERRED: RefCell<Vec<DeferredRecord>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Mirrors the global state's verbosity, so [`is_detailed_verbosity`] (asked by every `log`
+/// call) never needs the lock.
+static DETAILED: AtomicBool = AtomicBool::new(false);
+
+fn inside_diag() -> bool {
+    // During the thread's teardown the flag is gone; that thread holds no guard any more.
+    INSIDE_DIAG.try_with(Cell::get).unwrap_or(false)
+}
+
+/// Marks this thread as inside the diagnostics state until dropped (restoring the old mark).
+struct InsideDiag {
+    was: bool,
+}
+
+impl InsideDiag {
+    fn enter() -> Self {
+        let was = INSIDE_DIAG.try_with(|c| c.replace(true)).unwrap_or(false);
+        InsideDiag { was }
+    }
+}
+
+impl Drop for InsideDiag {
+    fn drop(&mut self) {
+        let _ = INSIDE_DIAG.try_with(|c| c.set(self.was));
+    }
+}
+
+/// `GLOBAL_DIAG` held by this thread. Writes the thread's deferred records on taking and before
+/// giving back the lock.
+struct DiagGuard {
+    // Dropped in this order: the lock is given back, then the thread leaves the state.
+    state: MutexGuard<'static, DiagState>,
+    _inside: InsideDiag,
+}
+
+/// Takes `GLOBAL_DIAG` (a poisoned lock is taken over: the log is still worth keeping).
+fn lock_state() -> DiagGuard {
+    debug_assert!(
+        !inside_diag(),
+        "GLOBAL_DIAG taken again by the thread that holds it"
+    );
+    let state = global_state()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let mut guard = DiagGuard {
+        state,
+        _inside: InsideDiag::enter(),
+    };
+    guard.write_deferred();
+    guard
+}
+
+impl DiagGuard {
+    /// Writes this thread's deferred records, also those their writing defers in turn.
+    fn write_deferred(&mut self) {
+        loop {
+            let batch = DEFERRED
+                .try_with(|q| std::mem::take(&mut *q.borrow_mut()))
+                .unwrap_or_default();
+            if batch.is_empty() {
+                break;
+            }
+            for r in batch {
+                self.state.record(&r.category, r.level, &r.message, r.time);
+            }
+        }
+    }
+}
+
+impl Deref for DiagGuard {
+    type Target = DiagState;
+    fn deref(&self) -> &DiagState {
+        &self.state
+    }
+}
+
+impl DerefMut for DiagGuard {
+    fn deref_mut(&mut self) -> &mut DiagState {
+        &mut self.state
+    }
+}
+
+impl Drop for DiagGuard {
+    fn drop(&mut self) {
+        // While unwinding the queue stays for the thread's next lock: a second panic would abort.
+        if !std::thread::panicking() {
+            self.write_deferred();
+        }
+    }
 }
 
 /// Records a Rust `log::Record` into the global redacted diagnostics buffer.
@@ -380,12 +511,22 @@ pub fn record_rust_log(level: log::Level, target: &str, message: &str) {
     record_event(&category, mapped, message);
 }
 
-/// Records a structured event directly into the global diagnostics buffer.
+/// Records a structured event directly into the global diagnostics buffer. Never dropped: it
+/// waits for another thread holding the lock, and is deferred when this thread holds it.
 pub fn record_event(category: &str, level: Level, message: &str) {
-    let Ok(mut state) = global_state().try_lock() else {
+    if inside_diag() {
+        let record = DeferredRecord {
+            category: category.to_owned(),
+            level,
+            message: message.to_owned(),
+            time: now_ms(),
+        };
+        let _ = DEFERRED.try_with(|q| q.borrow_mut().push(record));
         return;
-    };
-    state.record(category, level, message, now_ms());
+    }
+    let mut state = lock_state();
+    let now = now_ms();
+    state.record(category, level, message, now);
 }
 
 // ---------------------------------------------------------------------------
@@ -538,13 +679,18 @@ fn filter_entries(
 }
 
 pub fn set_detailed_verbosity(enabled: bool) {
-    let mut state = global_state().lock().unwrap_or_else(|e| e.into_inner());
+    let mut state = lock_state();
     state.set_detailed(enabled);
+    state.publish_verbosity();
 }
 
+/// Whether "detailed" is on. Takes no lock (every `log` call asks, also one made while this
+/// thread holds `GLOBAL_DIAG`); the first call of the process creates the in-memory logger.
 pub fn is_detailed_verbosity() -> bool {
-    let state = global_state().lock().unwrap_or_else(|e| e.into_inner());
-    state.verbosity == Verbosity::Detailed
+    if !inside_diag() {
+        global_state();
+    }
+    DETAILED.load(Ordering::Relaxed)
 }
 
 // ---------------------------------------------------------------------------
@@ -556,8 +702,12 @@ pub fn diag_get_logs(
     _rt: State<'_, DiagnosticsRuntime>,
     request: Option<DiagGetLogsRequest>,
 ) -> Result<DiagLogsSnapshotDto, String> {
-    let req = request.unwrap_or_default();
-    let mut state = global_state().lock().unwrap_or_else(|e| e.into_inner());
+    Ok(logs_snapshot(&request.unwrap_or_default()))
+}
+
+/// What `diag_get_logs` answers.
+fn logs_snapshot(req: &DiagGetLogsRequest) -> DiagLogsSnapshotDto {
+    let mut state = lock_state();
     let now = now_ms();
     state.logger.tick(now);
 
@@ -573,14 +723,14 @@ pub fn diag_get_logs(
 
     let total_count = combined.len();
     let zone = local_tz();
-    let entries = filter_entries(combined, &req, &zone);
+    let entries = filter_entries(combined, req, &zone);
     let log_dir = state
         .log_dir
         .as_ref()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default();
 
-    Ok(DiagLogsSnapshotDto {
+    DiagLogsSnapshotDto {
         entries,
         problem_count: state.logger.problem_count(),
         total_count,
@@ -588,7 +738,7 @@ pub fn diag_get_logs(
         detailed: state.verbosity == Verbosity::Detailed,
         log_dir,
         categories: category_groups().iter().map(|s| (*s).to_owned()).collect(),
-    })
+    }
 }
 
 #[tauri::command]
@@ -622,7 +772,7 @@ pub fn diag_set_detailed<R: Runtime>(
 #[tauri::command]
 pub fn diag_clear_logs(rt: State<'_, DiagnosticsRuntime>) -> Result<DiagLogsSnapshotDto, String> {
     {
-        let mut state = global_state().lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = lock_state();
         state.logger.clear(now_ms());
     }
     diag_get_logs(rt, None)
@@ -633,13 +783,17 @@ pub fn diag_export_logs(
     _rt: State<'_, DiagnosticsRuntime>,
     request: Option<DiagExportRequest>,
 ) -> Result<DiagExportResultDto, String> {
-    let req = request.unwrap_or_default();
+    export_logs(&request.unwrap_or_default())
+}
+
+/// What `diag_export_logs` does: the redacted export text, saved where asked.
+fn export_logs(req: &DiagExportRequest) -> Result<DiagExportResultDto, String> {
     let now = now_ms();
     let zone = local_tz();
     let local = LocalTime::from_timestamp_ms(now, &zone);
     let file_name = suggested_file_name(local.date_time);
 
-    let mut state = global_state().lock().unwrap_or_else(|e| e.into_inner());
+    let mut state = lock_state();
     state.logger.tick(now);
     let header_lines = export_header(&ExportInfo {
         version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -721,8 +875,9 @@ mod tests {
         state_path
     }
 
-    /// The only test of the process-wide logger (`GLOBAL_DIAG`): what `lib.rs` does at start —
-    /// a `log` record arrives before `setup` calls `init_global` with the folder.
+    /// What `lib.rs` does at start — a `log` record arrives before `setup` calls `init_global`
+    /// with the folder. The only test of the process-wide logger that changes its folder or
+    /// verbosity (the others below record warnings and errors, which every verbosity keeps).
     #[test]
     fn init_global_after_an_earlier_record_writes_the_file_and_honours_detailed() {
         let tmp = tempfile::tempdir().unwrap();
@@ -745,7 +900,7 @@ mod tests {
         assert!(is_detailed_verbosity(), "detailed from shell-state.json");
         record_event("brulion.vault", Level::Debug, "po starcie: źdźbło (debug)");
         record_event("brulion.sync", Level::Error, "błąd synchronizacji: łódź");
-        global_state().lock().unwrap().logger.flush();
+        lock_state().logger.flush();
 
         let text = fs::read_to_string(log_dir.join("brulion.log")).expect("brulion.log exists");
         let start = text
@@ -766,13 +921,175 @@ mod tests {
         // The state path is known: switching "detailed" off is saved to shell-state.json.
         set_detailed_verbosity(false);
         assert!(!load_desktop_config(&state_path).detailed_log);
-        let snapshot_dir = global_state()
-            .lock()
-            .unwrap()
-            .log_dir
-            .clone()
-            .expect("the dialog's folder");
+        let snapshot_dir = lock_state().log_dir.clone().expect("the dialog's folder");
         assert_eq!(snapshot_dir, log_dir);
+    }
+
+    /// The messages of the process-wide log containing `tag`, oldest first.
+    fn global_messages_with(tag: &str) -> Vec<String> {
+        lock_state()
+            .logger
+            .entries(0)
+            .into_iter()
+            .map(|e| e.message)
+            .filter(|m| m.contains(tag))
+            .collect()
+    }
+
+    /// Writers on `threads` threads, `per_thread` warnings each (`record_event` and
+    /// `record_rust_log` in turn; warnings are never rate-limited), tagged with `tag`.
+    fn spawn_writers(
+        tag: &'static str,
+        threads: usize,
+        per_thread: usize,
+    ) -> Vec<std::thread::JoinHandle<()>> {
+        (0..threads)
+            .map(|t| {
+                std::thread::spawn(move || {
+                    for i in 0..per_thread {
+                        let message =
+                            format!("{tag} wątek {t} wpis {i} zażółć gęślą jaźń ąćęłńóśźż");
+                        if i % 2 == 0 {
+                            record_event("brulion.vault", Level::Warning, &message);
+                        } else {
+                            record_rust_log(log::Level::Warn, "brulion_lib::sync", &message);
+                        }
+                    }
+                })
+            })
+            .collect()
+    }
+
+    /// Every writer's records are there, each thread's in the order it made them.
+    fn assert_all_recorded(tag: &str, threads: usize, per_thread: usize) {
+        let messages = global_messages_with(tag);
+        assert_eq!(
+            messages.len(),
+            threads * per_thread,
+            "records lost under contention: {} of {}",
+            threads * per_thread - messages.len().min(threads * per_thread),
+            threads * per_thread
+        );
+        for t in 0..threads {
+            let prefix = format!("{tag} wątek {t} wpis ");
+            let order: Vec<usize> = messages
+                .iter()
+                .filter_map(|m| m.strip_prefix(&prefix))
+                .map(|rest| rest.split(' ').next().unwrap().parse().unwrap())
+                .collect();
+            assert_eq!(order, (0..per_thread).collect::<Vec<_>>(), "thread {t}");
+        }
+    }
+
+    #[test]
+    fn records_from_other_threads_wait_while_the_lock_is_held() {
+        const TAG: &str = "[trzymany zamek]";
+        let guard = lock_state();
+        let writers = spawn_writers(TAG, 4, 50);
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        drop(guard);
+        for w in writers {
+            w.join().unwrap();
+        }
+        assert_all_recorded(TAG, 4, 50);
+    }
+
+    #[test]
+    fn records_are_kept_while_the_log_is_read_and_exported() {
+        const TAG: &str = "[czytanie i eksport]";
+        let done = std::sync::Arc::new(AtomicBool::new(false));
+        let reader = {
+            let done = done.clone();
+            std::thread::spawn(move || {
+                let mut rounds = 0;
+                while !done.load(Ordering::Relaxed) || rounds < 5 {
+                    let _ = logs_snapshot(&DiagGetLogsRequest {
+                        search: Some("łódź".to_owned()),
+                        ..DiagGetLogsRequest::default()
+                    });
+                    let _ = export_logs(&DiagExportRequest::default()).unwrap();
+                    rounds += 1;
+                }
+            })
+        };
+        let writers = spawn_writers(TAG, 4, 150);
+        for w in writers {
+            w.join().unwrap();
+        }
+        done.store(true, Ordering::Relaxed);
+        reader.join().unwrap();
+        assert_all_recorded(TAG, 4, 150);
+    }
+
+    /// A `log` line made by the thread holding the lock (the logger's file I/O, `init_global`,
+    /// a command) returns at once and is written before the lock is given back.
+    #[test]
+    fn a_record_made_while_this_thread_holds_the_lock_does_not_deadlock_and_is_kept() {
+        const TAG: &str = "[ten sam wątek]";
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let guard = lock_state();
+            record_event(
+                "brulion.app",
+                Level::Error,
+                &format!("{TAG} pierwszy: źdźbło ąćęłńóśźż"),
+            );
+            record_rust_log(
+                log::Level::Warn,
+                "brulion_lib::vault",
+                &format!("{TAG} drugi: gęślą jaźń"),
+            );
+            // `StderrLogger::enabled` asks this for every `log` call.
+            let _ = is_detailed_verbosity();
+            let written_while_held = guard
+                .logger
+                .entries(0)
+                .iter()
+                .any(|e| e.message.contains(TAG));
+            drop(guard);
+            sender.send(written_while_held).unwrap();
+        });
+        let written_while_held = receiver
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("a record made while holding GLOBAL_DIAG deadlocked");
+        assert!(!written_while_held, "deferred until the lock is given back");
+        assert_eq!(
+            global_messages_with(TAG),
+            [
+                format!("{TAG} pierwszy: źdźbło ąćęłńóśźż"),
+                format!("{TAG} drugi: gęślą jaźń"),
+            ]
+        );
+    }
+
+    /// A record deferred while the lock was held goes in before the records of threads that
+    /// waited for that lock.
+    #[test]
+    fn a_deferred_record_comes_before_the_records_that_waited_for_the_lock() {
+        const TAG: &str = "[kolejność]";
+        let guard = lock_state();
+        let waiting = std::thread::spawn(|| {
+            record_event(
+                "brulion.sync",
+                Level::Warning,
+                &format!("{TAG} czekał: łódź"),
+            );
+        });
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        record_event(
+            "brulion.sync",
+            Level::Warning,
+            &format!("{TAG} odroczony: żółw"),
+        );
+        drop(guard);
+        waiting.join().unwrap();
+        assert_eq!(
+            global_messages_with(TAG),
+            [
+                format!("{TAG} odroczony: żółw"),
+                format!("{TAG} czekał: łódź"),
+            ]
+        );
     }
 
     #[test]
