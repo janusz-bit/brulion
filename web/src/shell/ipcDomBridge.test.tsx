@@ -539,12 +539,45 @@ describe('type', () => {
     expect(block.value).toBe('Przepis [[Żurek]]');
   });
 
+  /**
+   * Runs `job` in the turn just before the bridge's next look at the page, with nothing between
+   * the two: a machine too busy to give the page's thread to anything meanwhile. Both are overdue
+   * once the thread is free again, and of two timers that are due nothing else of the page — not
+   * React's commit of what `job` set off — runs between.
+   */
+  function justBeforeTheBridgeLooksAgain(job: () => void): Promise<void> {
+    return new Promise((resolve) => {
+      const setTimer = window.setTimeout.bind(window) as (handler: () => void, ms?: number) => number;
+      const timers = vi.spyOn(window, 'setTimeout');
+      timers.mockImplementation(((handler: () => void, ms?: number) => {
+        const id = setTimer(handler, ms);
+        // The bridge sleeps until its next look (not the longest wait for a frame, nor a turn).
+        if (ms !== undefined && ms > 1 && ms !== bridgeTimings.frame) {
+          timers.mockRestore();
+          setTimer(() => {
+            job();
+            resolve();
+          }, 0);
+          for (const until = performance.now() + ms + 5; performance.now() < until; ) {
+            // The page's thread is held past both.
+          }
+        }
+        return id;
+      }) as typeof window.setTimeout);
+    });
+  }
+
   it('waits for what a key the page took asked of the backend, once when no answer comes', async () => {
     const asked: ((value: unknown) => void)[] = [];
+    let heard = () => {};
     const answer = () => asked.splice(0).forEach((resolve) => resolve({}));
     const client = new BrulionClient({
       kind: 'mock',
-      call: () => new Promise((resolve) => asked.push(resolve)) as never,
+      call: () =>
+        new Promise((resolve) => {
+          asked.push(resolve);
+          heard();
+        }) as never,
       subscribe: () => () => undefined,
     });
     const calls: Promise<unknown>[] = [];
@@ -573,21 +606,34 @@ describe('type', () => {
     byId('line0').focus();
     try {
       bridgeTimings.settleMax = 5000;
+      const enterAsked = new Promise<void>((resolve) => {
+        heard = resolve;
+      });
       const typing = askLive('type', { text: 'żółw\ngęś' });
+      // No clock decides when Enter has been played: the backend hears of it.
+      await enterAsked;
+      // Nothing is typed on while no answer comes. (However long this takes on a busy machine, it
+      // cannot fail a bridge that waits; it only gives one that does not the time to type on.)
       await new Promise((resolve) => window.setTimeout(resolve, 150));
       expect(byId<HTMLInputElement>('line0').value).toBe('żółw');
-      answer();
-      expect((await typing).focusedItem.objectName).toBe('line1');
+      // The answer comes in the very turn before the bridge looks again: the page has not drawn
+      // the next line yet, and it is as quiet as it was while it waited.
+      await justBeforeTheBridgeLooksAgain(answer);
+      const typed = await typing;
       expect(byId<HTMLInputElement>('line0').value).toBe('żółw');
       expect(byId<HTMLInputElement>('line1').value).toBe('gęś');
+      expect(typed.focusedItem.objectName).toBe('line1');
 
       // A call that outlasts the wait is waited for once in a command, not after every key.
+      const enters = 7;
       bridgeTimings.settleMax = 300;
       const started = performance.now();
       await askLive('type', { text: 'a\nb\nc\nd\ne\nf\ng\nh' });
       expect(byId<HTMLInputElement>('line1').value).toBe('gęśabcdefgh');
-      expect(performance.now() - started).toBeGreaterThanOrEqual(300);
-      expect(performance.now() - started).toBeLessThan(1500);
+      expect(performance.now() - started).toBeGreaterThanOrEqual(bridgeTimings.settleMax);
+      // (A wait after every Enter would take at least this long: the bound leaves a busy machine
+      // all the time there is between the two.)
+      expect(performance.now() - started).toBeLessThan(enters * bridgeTimings.settleMax);
     } finally {
       // (Unanswered, the calls would leave the page busy for the tests after this one.)
       answer();
