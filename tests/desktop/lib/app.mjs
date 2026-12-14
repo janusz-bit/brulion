@@ -92,6 +92,11 @@ export class Profile {
         path.join(process.env.LOCALAPPDATA ?? '', IDENTIFIER),
         path.join(this.home, 'Brulion'),
       ];
+      // The device state of the notebooks (their history, App Lock and index cache): the data
+      // folder the app shares with brulion-cli (docs/TAURI.md "Device state").
+      if (process.env.LOCALAPPDATA) {
+        this.folders.push(path.join(process.env.LOCALAPPDATA, 'Brulion'));
+      }
       this.folders.forEach(removeFolder);
     } else {
       this.home = path.join(this.base, 'home');

@@ -1,7 +1,9 @@
 // The notebook's index cache in the real app (docs/TAURI.md "The index cache"): a start that had
-// to parse the notes writes `.brulion/state/index-cache.bin` a few seconds later, from a thread
-// of its own; the next start takes every note and the full-text index from it; after that only
-// the notes another program changed meanwhile are parsed — and Search answers the same.
+// to parse the notes writes `index-cache.bin` a few seconds later, from a thread of its own, into
+// the notebook's device state folder — `<app data>/vaults/<id>`, the folder `brulion-cli` uses
+// too (docs/TAURI.md "Device state"), not the notebook; the next start takes every note and the
+// full-text index from it; after that only the notes another program changed meanwhile are
+// parsed — and Search answers the same.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,7 +16,34 @@ const session = useApp({ after, afterEach }, { setup: true });
 const NOTES = 220;
 const folder = 'Archiwum';
 const noteFile = (vault, i) => path.join(vault, folder, `Notatka ${i} zażółć.md`);
-const cacheFile = (vault) => path.join(vault, '.brulion', 'state', 'index-cache.bin');
+
+/**
+ * The app's data folder as the app and `brulion-cli` both compute it
+ * (`brulion_ipc::profile::app_data_dir`): each notebook's device state is in its `vaults/<id>`.
+ */
+function appDataDir(profile) {
+  const env = profile.environment();
+  const base =
+    env.XDG_DATA_HOME ||
+    (process.platform === 'win32'
+      ? env.LOCALAPPDATA || env.APPDATA
+      : process.platform === 'darwin'
+        ? path.join(env.HOME, 'Library', 'Application Support')
+        : path.join(env.HOME, '.local', 'share'));
+  return path.join(base, 'Brulion', 'Brulion');
+}
+
+/** Every index cache file of the profile: one per notebook that has one. */
+function cacheFiles(profile) {
+  const vaults = path.join(appDataDir(profile), 'vaults');
+  if (!fs.existsSync(vaults)) {
+    return [];
+  }
+  return fs
+    .readdirSync(vaults)
+    .map((id) => path.join(vaults, id, 'index-cache.bin'))
+    .filter((file) => fs.existsSync(file));
+}
 
 /** The start's line about the index: how many notes came from the cache, how many were parsed. */
 async function indexLine(app) {
@@ -65,7 +94,9 @@ test('a start that parsed the notes writes the index cache a few seconds later',
       `- TODO Wpis numer ${i} o gęślej jaźni #pilne\n- słowo-klucz-${i}-kaczeńce [[Notatka ${(i + 1) % NOTES} zażółć]]\n`,
     );
   }
-  fs.rmSync(cacheFile(vault), { force: true });
+  for (const file of cacheFiles(first.profile)) {
+    fs.rmSync(file, { force: true });
+  }
 
   const app = await session.restart();
   const index = await indexLine(app);
@@ -82,7 +113,11 @@ test('a start that parsed the notes writes the index cache a few seconds later',
     'the cache is written',
     60_000,
   );
-  assert.ok(fs.statSync(cacheFile(vault)).size > 0);
+  const caches = cacheFiles(app.profile);
+  assert.equal(caches.length, 1, JSON.stringify(caches));
+  assert.ok(fs.statSync(caches[0]).size > 0);
+  // The device's state is not among the notes.
+  assert.equal(fs.existsSync(path.join(vault, '.brulion', 'state', 'index-cache.bin')), false);
   // The app goes on as before: the notebook was not loaded again because of that file.
   assert.equal((await app.state()).ready, true);
 });

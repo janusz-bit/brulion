@@ -486,6 +486,8 @@ pub fn run() {
             let app_data_dir = app.path().app_data_dir().ok();
             let legacy_qt_source =
                 legacy_qt::LegacyQtSource::from_process(app_data_dir.as_deref(), &cli_args);
+            // On a computer the device state of a notebook lives where `brulion-cli` keeps it.
+            let device_state = backend::device_state_config(&ipc_data_dir);
             let docs_base_dir = app
                 .path()
                 .app_data_dir()
@@ -513,8 +515,12 @@ pub fn run() {
                         default_vault,
                         docs_base_dir,
                         Some(legacy_qt_source),
+                        device_state,
                     );
                     timeline.mark("backend");
+                    if let Some(dir) = backend.device_state_dir() {
+                        log::info!("device state: {dir}");
+                    }
                     if let Some(summary) = backend.index_load_summary() {
                         startup::emit(&format!("startup: index: {summary}"));
                     }

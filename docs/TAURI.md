@@ -182,8 +182,8 @@ and the `brulion-android` plugin).
 | `media_save_transcript` | `{ relativePath, pageId, transcriptText, timestampSeconds? }` | `{ ok, pageId }`; inserts a formatted transcript block under the recording embed in `pageId` via `brulion-media::transcript`, writes through `Vault`, refreshes `AppBackend`, and emits `vault.changed` |
 | `webpicture_download` | `{ url, targetName?, insertIntoPageId? }` | `{ ok, savedPath, sizeBytes, mimeType, markdownEmbed }`; validates URLs via `brulion-webpicture` (blocking private/loopback/SSRF hosts and unsafe redirects), enforces size & image signature checks, saves to `assets/`, optionally appends embed to `insertIntoPageId`, refreshes `AppBackend`, and emits `vault.changed` |
 | `docscan_to_pdf` | `{ sourceImagePaths, outputName?, insertIntoPageId? }` | `{ ok, savedPath, pageCount, sizeBytes, markdownEmbed }`; reads JPEG scan pages, verifies dimensions via `brulion-docscan::jpeg_info`, builds a multi-page PDF via `brulion-docscan::scan_pdf` into `assets/`, optionally links in `insertIntoPageId`, refreshes `AppBackend`, and emits `vault.changed` |
-| `semantic_status` | – | `{ indexedNotes, indexedChunks, lastIndexedAt?, vectorDim, available }`; inspects the active vault's local `brulion-semantic` vector index under `.brulion/state/` |
-| `semantic_reindex` | – | `{ ok, indexedNotes, indexedChunks, elapsedMs }`; chunks non-encrypted Markdown notes via `brulion-semantic::chunk_note`, builds normalized local bag-of-n-grams/TF-IDF embeddings (or optional OpenAI-compatible embeddings when configured), and persists `VectorIndex` under `.brulion/state/` |
+| `semantic_status` | – | `{ indexedNotes, indexedChunks, lastIndexedAt?, vectorDim, available }`; inspects the active vault's local `brulion-semantic` vector index under the notebook's `.brulion/state/` (this host's own files, read by the notebook's path; not in the device state folder of "Device state") |
+| `semantic_reindex` | – | `{ ok, indexedNotes, indexedChunks, elapsedMs }`; chunks non-encrypted Markdown notes via `brulion-semantic::chunk_note`, builds normalized local bag-of-n-grams/TF-IDF embeddings (or optional OpenAI-compatible embeddings when configured), and persists `VectorIndex` under the notebook's `.brulion/state/` |
 | `semantic_search` | `{ query, limit? }` | `{ query, hits: [{ pageId, path, title, snippet, score, semanticScore, lexicalScore }], indexedChunks }`; fuses local `brulion-semantic::VectorIndex` cosine similarity hits (calibrated PL↔EN E5 GGUF or fallback) with `brulion-index` BM25+ lexical hits via `brulion-semantic::fusion::hybrid_search` |
 | `semantic_models_status` | – | `SemanticModelsStatusDto`; lists `brulion-semantic` E5 GGUF models, download status, runtime availability, and PL↔EN calibration state |
 | `semantic_model_download` | `{ modelId? }` | `LocalModelProgressDto`; downloads or resumes the SHA-256-verified `multilingual-e5-small-q8_0.gguf` embedding model |
@@ -324,7 +324,7 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `conflicts.list` / `conflicts.resolve` | Sync conflict sibling discovery and resolution (`local`, `remote`, `both`) |
 | `replace.preview` / `replace.apply` | Global literal/regex search-and-replace across vault notes with live `VaultIndex` refresh |
 | `attachments.list` | Vault attachment gallery (image/PDF/audio/other) with backlinks, PDF page counts, and filters |
-| `lock.status` / `lock.lock` / `lock.unlock` / `lock.configure` / `lock.activity` | Real cryptographic App Lock (`brulion-applock` + `brulion-crypto` PBKDF2-SHA512 PIN/passphrase hashing, exponential backoff, idle & background auto-lock persisted in `.brulion/state/applock.json`) |
+| `lock.status` / `lock.lock` / `lock.unlock` / `lock.configure` / `lock.activity` | Real cryptographic App Lock (`brulion-applock` + `brulion-crypto` PBKDF2-SHA512 PIN/passphrase hashing, exponential backoff, idle & background auto-lock persisted in `<device state>/applock.json`, "Device state") |
 | `encryption.status` / `encryption.unlockNote` / `encryption.lockNote` / `encryption.encryptNote` / `encryption.decryptNotePermanently` / `encryption.encryptInline` / `encryption.decryptInline` | Real Meld Encrypt `.mdenc` full-note encryption and `%%🔐...🔐%%` inline encrypted fragments with session-only wiped `Keyring` via `brulion-encryption` |
 | `notifications.list` / `notifications.markAllRead` | Live notification center aggregating reminders, sync conflicts, agent threads, and backups |
 | `trash.list` / `trash.restore` / `trash.deletePermanent` / `trash.empty` | Vault trash inspection, one-click restore, permanent single-item deletion, and empty trash via `brulion-vault` |
@@ -600,6 +600,54 @@ Brulion `<= v0.38.x` (C++/Qt):
 - **Run-once guarantee:** records `"legacyQtImported": true` in `shell-state.json` so the migration
   never runs twice and never overrides a later user choice.
 
+## Device state
+
+A notebook's **device state** is what this device alone keeps of it, no part of the notes and
+never sent by Brulion's sync: the version history (`history/`), the local store (`store.json`: trash metadata, sync
+bookkeeping, the backups' folder), the App Lock's file (`applock.json`) and the index cache
+(`index-cache.bin`).
+
+* **On a computer: `<app data>/vaults/<id>`.** `brulion_notebook::device_state_path`, `<id>`
+  being the FNV-1a 64 of the notebook folder's canonical path (`Vault::id_for_path`). `<app data>`
+  is the data folder `brulion-cli` computes for the same profile
+  (`brulion_ipc::profile::app_data_dir`, not Tauri's own `app_data_dir`):
+  `~/.local/share/Brulion/Brulion/vaults/<id>` on Linux,
+  `%LOCALAPPDATA%\Brulion\Brulion\vaults\<id>` on Windows,
+  `~/Library/Application Support/Brulion/Brulion/vaults/<id>` on macOS (`$XDG_DATA_HOME` wins
+  where it is set; `Brulion-<name>` in a profile). The folder is the user's alone (`0700`,
+  `brulion_notebook::keep_device_state_private`), and it goes with the notebook when that is
+  deleted with its files (`vault.delete` with `deleteFiles`): a notebook made at that path later
+  inherits neither its history nor its App Lock. It follows the folder's path: a notebook moved
+  or renamed outside the app starts a new one.
+* **One folder with `brulion-cli`.** The app (`src-tauri/src/backend.rs` `device_state_config` →
+  `ShellConfig::device_state` → `brulion-app-shell`'s `device_state.rs`) and the command line
+  (docs/CLI.md "The notebook") resolve the same folder for a notebook, so a version saved by one
+  is listed by the other (`history.list`, `brulion-cli history list`), the local store is one, the
+  command line's write lock (`cli.lock`) is where the app's state is, and both read one
+  `index-cache.bin` — whose identity names the version and the time zone the same way in both
+  (`brulion_notebook::index_cache_app_identity`).
+* **On Android and in the browser: `<notebook>/.brulion/state`.** A host that names no data
+  folder (`ShellConfig::device_state: None`) keeps the state in the notebook's own
+  `.brulion/state/`: the browser build, whose notebook lives in memory; tests; and the phone,
+  which has no command line to share the state with — and moving it into the app's data there
+  would add the history and the index cache of every notebook on shared storage to what
+  Android's own backup carries (docs/PRIVACY.md; a 25 MB quota). Brulion's sync engine never
+  sends `.brulion/state/`, and the Syncthing ignore template lists it. On a computer
+  the app falls back to it as well when the folder cannot be made in the app's data (the
+  notebook's history must not fail with it) and for a notebook that holds the app's data folder.
+  This host's semantic search index (`.brulion/state/semantic-index.bin`, `semantic-meta.json`)
+  is read by the notebook's path and stays there on every platform.
+* **Upgrading.** Up to version 0.48 the desktop app kept the state in
+  `<notebook>/.brulion/state/` too. Opening a notebook moves it (`device_state.rs`
+  `adopt_notebook_state`), before anything is read from it: the version history is merged with
+  the one `brulion-cli` wrote there (`History::adopt`: each page's versions in the order of their
+  times), the local store's keys are added to the store there (a key both have keeps the value
+  there), `applock.json` and every other file or folder moves unless one of its name is there
+  already — such a file stays in the notebook, nothing in the app's data is ever replaced —, and
+  the old `index-cache.bin` is dropped (it is built again). What cannot be moved is logged and
+  tried again at the next open; `.brulion/state/` is removed once it is empty. `brulion-cli`
+  never moves that folder: an app of an earlier version may still be using it.
+
 ## The cold start
 
 `.setup(...)` (`src-tauri/src/lib.rs`) is kept short so the window and its WebView load while the
@@ -623,7 +671,7 @@ notebook opens:
    search builds what is missing on the spot, and the `brulion-search-warmup` thread builds the
    rest in 8 ms steps 1.5 s after the start (`AppShell::warm_search_index`).
 6. The index of the notebook comes from its **index cache**
-   (`<notebook>/.brulion/state/index-cache.bin`, `brulion-app-shell`'s `index_cache.rs` over
+   (`<device state>/index-cache.bin`, `brulion-app-shell`'s `index_cache.rs` over
    `brulion-notebook`'s `IndexLoader`): only the notes that changed, appeared or were rewritten
    since the cache was written are parsed, and the full-text index is taken from the cache's
    section, so the warm-up of step 5 has only those notes left ("The index cache" below).
@@ -648,8 +696,9 @@ which the Android E2E lane reads and prints with its cold-start time.
 
 `index-cache.bin` holds every note's parse and the full-text index (the format of
 `brulion-index`'s `indexcache.rs`, docs/PERFORMANCE.md "L2 — the index cache"). It lives in the
-notebook's device state folder, which Syncthing's ignore template leaves on the device, and can be
-deleted at any time: the next start parses everything and writes it again.
+notebook's device state folder ("Device state": on a computer outside the notebook and shared
+with `brulion-cli` — each reads the file the other wrote), and can be deleted at any time: the
+next start parses everything and writes it again.
 
 **Reading** (every open of a notebook, also when it is loaded again after another program changed
 its files). Each note is still read once — the cache holds a parse as offsets into the note's text
@@ -882,8 +931,9 @@ Each file starts the app with a new profile and notebook and stops it at its end
   notebook, and Search finds a word of any note at once although the full-text index is no
   longer built before the window shows.
 - `index-cache.test.mjs` — the notebook's index cache ("The index cache"): a start with 220 notes
-  and no cache parses them all and, nobody asking, writes `.brulion/state/index-cache.bin` a few
-  seconds later while the app goes on; the next start takes every note and the full-text index
+  and no cache parses them all and, nobody asking, writes `index-cache.bin` a few seconds later
+  into the notebook's device state folder in the app's data ("Device state"; nothing of it in
+  the notebook) while the app goes on; the next start takes every note and the full-text index
   from the cache (`0 parsed`) and Search finds a note's text; after another program changed one
   note, added one and deleted one while the app was closed, exactly two notes are parsed and
   Search finds both.

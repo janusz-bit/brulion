@@ -12,7 +12,7 @@
 use brulion_index::{VaultIndex, reads_text};
 use brulion_notebook::{
     IndexCacheKeeper, IndexLoader, KeeperEvent, KeeperPolicy, LoaderOptions, LoaderStats,
-    WorkerPool, dialect_config,
+    WorkerPool, dialect_config, index_cache_app_identity,
 };
 use brulion_vault::Vault;
 use jiff::tz::TimeZone;
@@ -37,7 +37,8 @@ pub struct IndexCacheConfig {
     pub first_save_quiet_ms: u64,
     /// Changes not saved yet are written at the latest this long after the first of them.
     pub max_dirty_ms: u64,
-    /// The app's version: a cache written by another version is parsed again.
+    /// The app's version: a cache written by another version is parsed again (`brulion-cli` of
+    /// the same version shares the file).
     pub app_version: String,
 }
 
@@ -57,15 +58,10 @@ impl Default for IndexCacheConfig {
 impl IndexCacheConfig {
     /// What the cache's identity holds of the app: its version and the time zone the notes were
     /// parsed in (`:LOGBOOK:` clocks are measured in local time, so a parse made in another zone
-    /// is not this one's).
+    /// is not this one's) — named as `brulion-cli` names itself, which reads and writes the same
+    /// file.
     fn identity_app(&self, zone: &TimeZone) -> String {
-        let zone_name = match zone.iana_name() {
-            Some(name) => name.to_owned(),
-            None => zone
-                .to_fixed_offset()
-                .map_or_else(|_| "local".to_owned(), |offset| offset.to_string()),
-        };
-        format!("{} {zone_name}", self.app_version)
+        index_cache_app_identity(&self.app_version, zone)
     }
 
     fn policy(&self, zone: &TimeZone) -> KeeperPolicy {

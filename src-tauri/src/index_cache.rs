@@ -1,8 +1,10 @@
 //! The host's part of the notebook's index cache (docs/TAURI.md "The cold start",
 //! docs/PERFORMANCE.md "Cold start: the index cache").
 //!
-//! `brulion-app-shell` reads `<notebook>/.brulion/state/index-cache.bin` when it opens a
-//! notebook and decides when the file is due, but owns no timer and starts no thread. Here are
+//! `brulion-app-shell` reads `index-cache.bin` in the notebook's device state folder (on a
+//! computer `<app data>/vaults/<vault id>`, shared with `brulion-cli`; on a phone the notebook's
+//! `.brulion/state`) when it opens a notebook and decides when the file is due, but owns no
+//! timer and starts no thread. Here are
 //! both: the `brulion-index-cache-keeper` thread asks the shell for its next step (a save a few
 //! seconds after an open that parsed notes; at the latest ten minutes after the first change not
 //! saved yet), and the encoding and the atomic write of the file run on a
@@ -282,6 +284,135 @@ mod tests {
             (1, NOTES - 1),
             "{changed:?}"
         );
+    }
+
+    /// The app keeps a notebook's device state where `brulion-cli` keeps it
+    /// (`<app data>/vaults/<vault id>`): each reads the index cache the other wrote and lists
+    /// the versions the other saved, what an earlier version of the app left in the notebook's
+    /// own `.brulion/state` is moved there, and nothing of it lies among the notes any more.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[test]
+    fn the_app_and_the_command_line_share_one_device_state_folder() {
+        use brulion_app_shell::HistoryListResult;
+        use brulion_notebook::{Notebook, NotebookOptions, WriteOptions, device_state_path};
+        use brulion_vault::{History, StdFs, SystemClock};
+        use serde_json::json;
+
+        const NOTES: usize = 230;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let vault = tmp.path().join("Notatnik zażółć");
+        write_notebook(&vault, NOTES);
+        let slashes = |path: &std::path::Path| path.to_string_lossy().replace('\\', "/");
+        let vault_str = slashes(&vault);
+        let app_data = slashes(&tmp.path().join("dane aplikacji/Brulion/Brulion"));
+        let state = tmp.path().join("shell-state.json");
+        let docs = tmp.path().join("docs");
+        let open_app = || {
+            AppBackend::with_persisted_and_legacy(
+                Some(state.clone()),
+                crate::paths::load_vault_state(&state),
+                Some(vault.clone()),
+                Some(docs.clone()),
+                None,
+                crate::backend::device_state_config(&app_data),
+            )
+        };
+        // `brulion-cli`'s session of the notebook, on the folder it computes for it.
+        let shared = device_state_path(&StdFs::new(), &app_data, &vault_str);
+        let open_cli = || {
+            Notebook::open(
+                &vault_str,
+                NotebookOptions {
+                    state_dir: shared.clone(),
+                    app_version: env!("CARGO_PKG_VERSION").to_owned(),
+                    ..NotebookOptions::default()
+                },
+                Arc::new(StdFs::new()),
+                Arc::new(SystemClock),
+            )
+            .map_err(|(_, error)| error)
+            .expect("the notebook opens")
+        };
+        let cache = std::path::Path::new(&shared).join(brulion_app_shell::INDEX_CACHE_FILE);
+        // What the app of an earlier version kept in the notebook itself.
+        let old_state = vault.join(".brulion/state");
+        let old_history = History::new(
+            Arc::new(StdFs::new()),
+            Arc::new(SystemClock),
+            &slashes(&old_state.join("history")),
+        );
+        assert!(old_history.snapshot("Notatka 1 zażółć.md", "- Dawna wersja: żółw\n", "edit"));
+        drop(old_history);
+
+        // The app: every note parsed, a page saved (its replaced text is a version), the cache
+        // written — all of it in the shared folder, the old folder moved into it.
+        let mut backend = open_app();
+        assert_eq!(backend.device_state_dir(), Some(shared.as_str()));
+        let cold = backend.index_load_stats().expect("notebook open").clone();
+        assert_eq!((cold.parsed, cold.from_cache), (NOTES, 0), "{cold:?}");
+        backend
+            .dispatch(
+                "page.write",
+                json!({
+                    "pageId": "Notatka 3 zażółć.md",
+                    "content": "# Notatka 3\n- Zapisane w aplikacji: źdźbło\n",
+                }),
+            )
+            .expect("page.write");
+        while backend.warm_search_index(1_000) {}
+        assert_eq!(backend.save_index_cache().failed, None);
+        wait_for_writes();
+        assert!(cache.is_file(), "{}", cache.display());
+        drop(backend);
+        assert!(!old_state.exists(), "no device state among the notes");
+
+        // The command line: the app's cache serves every note, the app's versions are listed,
+        // and its own edit is a version too.
+        {
+            let mut notebook = open_cli();
+            notebook.index();
+            let stats = notebook.index_stats();
+            assert_eq!((stats.parsed, stats.from_cache), (0, NOTES), "{stats:?}");
+            assert_eq!(stats.cache, "used");
+            let history = Arc::clone(notebook.vault().history().expect("a history"));
+            let reasons = |path: &str| -> Vec<String> {
+                history.list(path).into_iter().map(|e| e.reason).collect()
+            };
+            assert_eq!(reasons("Notatka 3 zażółć.md"), ["edit"]);
+            assert_eq!(reasons("Notatka 1 zażółć.md"), ["edit"]);
+            let written = notebook.edit(
+                "Notatka 5 zażółć.md",
+                &mut |text, _| Some(format!("{text}- Dopisane z wiersza poleceń: gęś\n")),
+                &WriteOptions::default(),
+            );
+            assert!(written.ok(), "{written:?}");
+        }
+
+        // The app again: the command line's version is in its history.
+        let mut backend = open_app();
+        let listed: HistoryListResult = serde_json::from_value(
+            backend
+                .dispatch("history.list", json!({ "pageId": "Notatka 5 zażółć.md" }))
+                .expect("history.list"),
+        )
+        .expect("the versions");
+        let reasons: Vec<&str> = listed.entries.iter().map(|e| e.reason.as_str()).collect();
+        assert_eq!(reasons, ["cli"]);
+        drop(backend);
+
+        // The command line's cache serves the app: written when its session closes after a load
+        // that parsed, read by the app's next start.
+        std::fs::remove_file(&cache).expect("the cache file");
+        {
+            let mut notebook = open_cli();
+            notebook.index();
+            assert_eq!(notebook.index_stats().parsed, NOTES);
+        }
+        assert!(cache.is_file(), "{}", cache.display());
+        let backend = open_app();
+        let warm = backend.index_load_stats().expect("notebook open").clone();
+        assert_eq!((warm.parsed, warm.from_cache), (0, NOTES), "{warm:?}");
+        assert_eq!(warm.cache, "used");
     }
 
     #[test]

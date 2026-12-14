@@ -512,3 +512,80 @@ fn removes_leftovers_of_interrupted_writes() {
     assert!(f.fs.file(&fresh).is_some());
     assert_eq!(f.history.list("a.md").len(), 1);
 }
+
+const ELSEWHERE: &str = "/tmp/t/gdzie indziej/history";
+
+/// The history another folder holds of the same vault is taken over: each path's versions are
+/// merged with the ones here in the order of their times, nothing here is replaced, and the
+/// other folder is left without them.
+#[test]
+fn adopts_the_history_kept_elsewhere() {
+    let f = Fixture::new();
+    let elsewhere = History::new(f.dynfs.clone(), f.clock.clone(), ELSEWHERE);
+    let t = ms_of(2026, 10, 14, 9, 0);
+    assert!(elsewhere.snapshot_bytes_at("Żółw.md", "tamta pierwsza".as_bytes(), "user", t));
+    assert!(f.history.snapshot_bytes_at(
+        "Żółw.md",
+        "tutejsza — gęślą".as_bytes(),
+        "cli",
+        t + 10 * MINUTE
+    ));
+    assert!(elsewhere.snapshot_bytes_at(
+        "Żółw.md",
+        "tamta druga — jaźń".as_bytes(),
+        "sync",
+        t + 20 * MINUTE
+    ));
+    assert!(elsewhere.snapshot_bytes_at("Tylko tam.md", b"x", "user", t));
+    assert!(f.history.snapshot_bytes_at("Tylko tu.md", b"y", "user", t));
+    let own = f.history.list("Żółw.md")[0].id.clone();
+
+    assert!(f.history.adopt(ELSEWHERE));
+
+    assert_eq!(
+        f.contents("Żółw.md"),
+        strings(&["tamta druga — jaźń", "tutejsza — gęślą", "tamta pierwsza"])
+    );
+    assert_eq!(f.reasons("Żółw.md"), strings(&["sync", "cli", "user"]));
+    assert_eq!(f.history.list("Żółw.md")[1].id, own);
+    assert_eq!(f.contents("Tylko tam.md"), strings(&["x"]));
+    assert_eq!(f.contents("Tylko tu.md"), strings(&["y"]));
+    let mut paths = f.history.paths();
+    paths.sort();
+    assert_eq!(paths, strings(&["Tylko tam.md", "Tylko tu.md", "Żółw.md"]));
+    // Moved, not copied.
+    assert_eq!(f.count_files(&format!("{ELSEWHERE}/index")), 0);
+    assert_eq!(f.count_files(&format!("{ELSEWHERE}/objects")), 0);
+    assert!(elsewhere.paths().is_empty());
+
+    // Nothing is left to take: a second call changes nothing.
+    assert!(f.history.adopt(ELSEWHERE));
+    assert_eq!(f.history.list("Żółw.md").len(), 3);
+    assert_eq!(f.count_files(&format!("{DIR}/objects")), 5);
+}
+
+/// A folder that is not there holds nothing to take, the history's own folder is never taken
+/// from itself, and a snapshot whose content is gone is no version.
+#[test]
+fn adopting_takes_only_what_is_there() {
+    let f = Fixture::new();
+    assert!(f.history.adopt("/tmp/t/nigdzie/history"));
+    assert!(f.history.snapshot("a.md", "tutaj", "sync"));
+    assert!(f.history.adopt(DIR));
+    assert_eq!(f.contents("a.md"), strings(&["tutaj"]));
+
+    let elsewhere = History::new(f.dynfs.clone(), f.clock.clone(), ELSEWHERE);
+    let t = ms_of(2026, 10, 14, 8, 0);
+    assert!(elsewhere.snapshot_bytes_at("a.md", b"jest", "sync", t));
+    assert!(elsewhere.snapshot_bytes_at("a.md", b"zgubiona", "sync", t + MINUTE));
+    let lost = elsewhere.list("a.md")[0].id.clone();
+    assert!(
+        f.dynfs
+            .remove_file(&format!("{ELSEWHERE}/objects/{lost}.txt"))
+    );
+
+    assert!(f.history.adopt(ELSEWHERE));
+    assert_eq!(f.contents("a.md"), strings(&["tutaj", "jest"]));
+    assert_eq!(f.count_files(&format!("{ELSEWHERE}/index")), 0);
+    assert_eq!(f.count_files(&format!("{ELSEWHERE}/objects")), 0);
+}

@@ -74,11 +74,17 @@ it is never read (`page read`: `page_not_found`, a daily note: `exists: false`) 
 through — a notebook that arrived by sync, from a repository or an archive can carry such a link
 to any file of the computer. The notebook's own folder may be reached through a link.
 Device state — the version history and the lock —
-lives where the app keeps it for that folder (`~/.local/share/Brulion/Brulion/vaults/<id>`), so on
-one computer the app's history shows the command line's changes; `--state-dir` chooses another,
-`--no-history` none. The index cache lives there too (`index-cache.bin`, docs/PERFORMANCE.md L2):
+lives where the app keeps it for that folder (`~/.local/share/Brulion/Brulion/vaults/<id>` on
+Linux; `<app data>/vaults/<id>` with the app data of "Profiles" below, `<id>` the FNV-1a 64 of
+the folder's canonical path: `brulion_notebook::device_state_path`, which the app calls too —
+docs/TAURI.md "Device state"), so on one computer the app's history shows the command line's
+changes and `history list` the app's; `--state-dir` chooses another, `--no-history` none. Only the
+app moves what its versions up to 0.48 left in the notebook's own `.brulion/state` there (at its
+next open of the notebook): until then `history list` shows the command line's versions alone.
+The index cache lives there too (`index-cache.bin`, docs/PERFORMANCE.md L2):
 a command that needs the index still reads every note (to compare its size and content key) but
-parses only the notes changed since the cache was written (by the app or an earlier command), on
+parses only the notes changed since the cache was written (by the app or an earlier command of
+the same version in the same time zone: both are in the cache's identity), on
 worker threads; a command that had to parse many notes (no usable cache, or ≥ max(50, 2 %) of
 them) writes the cache when it exits — notebooks of 200 notes or more only. Environment: `BRULION_NO_INDEX_CACHE=1` neither reads nor writes it,
 `BRULION_INDEX_THREADS=<n>` sets the parse workers (`0`: on the main thread; default
@@ -113,7 +119,11 @@ organisation name: "Brulion", or "Brulion-<name>" for a separate profile, chosen
 (letters, digits, `-`, `_`, at most 32; another `--profile` is a usage error, exit 2 `bad_profile`,
 and the app refuses to start). A profile keeps everything of its own: on Linux
 `~/.config/Brulion-<name>/Brulion.ini`, `~/.local/share/Brulion-<name>/…`; on Windows
-`%APPDATA%\Brulion-<name>\…` (docs/WINDOWS.md). For anything that should not touch the user's own
+`%APPDATA%\Brulion-<name>\…` (docs/WINDOWS.md). The app data — where the device state of each
+notebook lives, `<app data>/vaults/<id>` — is `~/.local/share/Brulion/Brulion` on Linux,
+`%LOCALAPPDATA%\Brulion\Brulion` on Windows and `~/Library/Application Support/Brulion/Brulion` on
+macOS (`$XDG_DATA_HOME/Brulion/Brulion` wherever that variable is set), with `Brulion-<name>` as
+the first `Brulion` in a profile. For anything that should not touch the user's own
 Brulion — trying things out, screenshots, an agent driving its own app run:
 
 ```sh

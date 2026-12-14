@@ -28,6 +28,7 @@
 
 mod agent_threads;
 mod conflict_host;
+mod device_state;
 pub mod docs_vault;
 mod editor;
 mod editor_extras;
@@ -63,6 +64,7 @@ mod widgets_bridge;
 mod workspace_tools;
 
 pub use brulion_notebook::{Job as WorkerJob, LoaderStats as IndexLoadStats, WorkerPool};
+pub use device_state::DeviceStateConfig;
 pub use docs_vault::{
     DEFAULT_DOCS_BASE_DIR, DocsSyncOutcome, EmbeddedGuidePage, docs_notebook_folder_for,
     docs_vault_path, docs_welcome_page_for, embedded_guide_pages, is_docs_vault_path,

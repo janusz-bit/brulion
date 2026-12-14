@@ -43,6 +43,10 @@ use serde::de::DeserializeOwned;
 use serde_json::Value as JsonValue;
 
 use crate::agent_threads::{THREAD_FILE_LIMIT, ThreadBase, ThreadFile, merge_thread};
+use crate::device_state::{
+    DeviceStateConfig, adopt_notebook_state, remove_state_of_deleted_notebook,
+    resolve_device_state_dir, state_of_notebook_to_delete,
+};
 use crate::docs_vault::{
     DEFAULT_DOCS_BASE_DIR, docs_notebook_folder_for, docs_vault_path, docs_welcome_page_for,
     embedded_guide_pages, is_docs_vault_path, sync_docs_vault,
@@ -73,7 +77,7 @@ use crate::lifecycle::{
     build_stats_summary, build_templates_list, build_trash_list, create_page_from_template,
     delete_trash_permanently, empty_vault_trash, load_verified_snapshot, open_periodic_note,
     read_history_snapshot, restore_from_trash, save_template_from_page, scan_vault_cleanup,
-    trash_cleanup_paths, vault_device_state_dir,
+    trash_cleanup_paths,
 };
 use crate::methods::{RpcMethod, rpc_method};
 use crate::obsidian_features::{
@@ -223,11 +227,18 @@ pub struct ShellConfig {
     /// Persisted explicit spelling languages (`None` = default from UI language).
     pub spell_languages: Option<Vec<String>>,
     /// Keep the index cache of each notebook in its device state folder
-    /// (`<notebook>/.brulion/state/index-cache.bin`): an open then parses only the notes that
-    /// changed since the cache was written, and the host drives the writes off the RPC path
+    /// (`<device state>/index-cache.bin`): an open then parses only the notes that changed since
+    /// the cache was written, and the host drives the writes off the RPC path
     /// ([`AppShell::index_cache_step`], [`AppShell::save_index_cache`]). `None` (the default)
     /// keeps none and reads none: the browser build and tests.
     pub index_cache: Option<IndexCacheConfig>,
+    /// The host's data folder for the device state of its notebooks (version history, the local
+    /// store, the App Lock's file, the index cache): `<app data>/vaults/<vault id>`, the folder
+    /// `brulion-cli` uses for the same notebook, so the two share it. A notebook's own
+    /// `.brulion/state` — where earlier versions kept it — is moved there when the notebook is
+    /// opened. `None` (the default) keeps the state in that `.brulion/state`: the browser build,
+    /// whose notebook lives in memory, and tests.
+    pub device_state: Option<DeviceStateConfig>,
 }
 
 impl fmt::Debug for ShellConfig {
@@ -250,6 +261,7 @@ impl fmt::Debug for ShellConfig {
             .field("spell_enabled", &self.spell_enabled)
             .field("spell_languages", &self.spell_languages)
             .field("index_cache", &self.index_cache)
+            .field("device_state", &self.device_state)
             .finish()
     }
 }
@@ -272,6 +284,7 @@ impl Default for ShellConfig {
             spell_enabled: None,
             spell_languages: None,
             index_cache: None,
+            device_state: None,
         }
     }
 }
@@ -358,6 +371,7 @@ pub struct AppShell {
     id_counter: u64,
     state_revision: u64,
     index_cache: Option<IndexCacheConfig>,
+    device_state: Option<DeviceStateConfig>,
     /// Cumulative number of `brulion_stats::count_markdown` invocations performed by
     /// `stats.summary` across the shell's lifetime (used by tests/diagnostics to verify
     /// incremental vault statistics never recount unchanged notes).
@@ -543,6 +557,7 @@ impl AppShell {
             id_counter: 1,
             state_revision: 0,
             index_cache: config.index_cache,
+            device_state: config.device_state,
             stats_markdown_count_calls: 0,
         };
 
@@ -655,10 +670,15 @@ impl AppShell {
         &mut self,
         changes: &[ExternalChange],
     ) -> Result<ExternalChangesApplied, RpcError> {
-        let root = self
+        let (root, state_dir) = self
             .open
             .as_ref()
-            .map(|open| open.vault.root_path().to_string())
+            .map(|open| {
+                (
+                    open.vault.root_path().to_string(),
+                    open.vault.device_state_path().to_string(),
+                )
+            })
             .ok_or_else(RpcError::vault_not_open)?;
         let plan = external_changes::plan(changes);
         if let Some(reason) = plan.full_reload {
@@ -727,7 +747,7 @@ impl AppShell {
         if plan.applock {
             let mono_now = self.mono_now();
             self.security
-                .on_vault_mounted(self.fs.as_ref(), &root, mono_now, true);
+                .on_vault_mounted(self.fs.as_ref(), &state_dir, mono_now, true);
         }
         if plan.chats {
             let (disk_threads, files) = self.load_persisted_agent_threads(&root);
@@ -829,10 +849,16 @@ impl AppShell {
 
         let mut files_deleted = false;
         if delete_files && self.fs.metadata(&clean).is_some_and(|m| m.is_dir()) {
+            // The device state kept of it in the app's data goes with its files.
+            let state_dir =
+                state_of_notebook_to_delete(self.fs.as_ref(), self.device_state.as_ref(), &clean);
             if !self.fs.remove_dir_all(&clean) {
                 return Err(RpcError::io(format!(
                     "Cannot delete notebook folder: {clean}"
                 )));
+            }
+            if let Some(state_dir) = state_dir {
+                remove_state_of_deleted_notebook(self.fs.as_ref(), &state_dir);
             }
             files_deleted = true;
         }
@@ -1198,9 +1224,16 @@ impl AppShell {
     pub fn index_cache_file(&self) -> Option<String> {
         let open = self.open.as_ref()?;
         open.index_cache.as_ref()?;
-        Some(index_cache_path(&vault_device_state_dir(
-            open.vault.root_path(),
-        )))
+        Some(index_cache_path(open.vault.device_state_path()))
+    }
+
+    /// The open notebook's device state folder (version history, the local store, the App
+    /// Lock's file, the index cache): `<app data>/vaults/<vault id>` with
+    /// `ShellConfig::device_state`, else the notebook's own `.brulion/state`.
+    pub fn device_state_dir(&self) -> Option<&str> {
+        self.open
+            .as_ref()
+            .map(|open| open.vault.device_state_path())
     }
 
     /// One step of keeping the index cache file up to date, for the host to call from a thread
@@ -3987,7 +4020,8 @@ impl AppShell {
             clock: Arc::clone(&self.clock),
             time_zone: self.time_zone.clone(),
         });
-        let state_dir = vault_device_state_dir(clean_path);
+        let state_dir =
+            resolve_device_state_dir(self.fs.as_ref(), self.device_state.as_ref(), clean_path);
         // The notebook open now writes its device state first: its store saves on a timer or
         // when it is dropped, and the vault made below reads that file before the old one is
         // dropped — the same notebook opened again (or its state dir shared) would come back
@@ -4010,6 +4044,11 @@ impl AppShell {
             let _ = self.save_index_cache();
             None
         };
+        // What an earlier version left in the notebook's own `.brulion/state` moves to the
+        // device state folder before anything is read from it (a no-op when that is the folder).
+        for problem in adopt_notebook_state(&self.fs, &vault_clock, clean_path, &state_dir) {
+            log::warn!("device state left in the notebook: {problem}");
+        }
         let mut vault = Vault::new(clean_path, &state_dir, Arc::clone(&self.fs), vault_clock);
         vault.open().map_err(RpcError::io)?;
         restore_vault_prefs_on_mount(self.fs.as_ref(), &mut vault);
@@ -4112,7 +4151,7 @@ impl AppShell {
             threads_changed: false,
         });
         self.security
-            .on_vault_mounted(self.fs.as_ref(), &root_path, mono_now, same_vault_refresh);
+            .on_vault_mounted(self.fs.as_ref(), &state_dir, mono_now, same_vault_refresh);
         let (disk_threads, files) = self.load_persisted_agent_threads(&root_path);
         if same_vault_refresh {
             self.merge_refreshed_agent_threads(disk_threads, files);
@@ -7437,6 +7476,8 @@ impl AppShell {
             (root, wp, bytes, hash)
         };
 
+        // The plugin's host writes the open notebook's own history and store.
+        let state_dir = self.device_state_dir().unwrap_or_default().to_string();
         let compiled = match self
             .ext_runtime
             .compile_or_cached(&page_info.id, &hash, &wasm_bytes)
@@ -7450,7 +7491,6 @@ impl AppShell {
             }
         };
 
-        let state_dir = vault_device_state_dir(&vault_root);
         let mut host_vault = Vault::new(
             &vault_root,
             &state_dir,
@@ -7765,8 +7805,8 @@ impl AppShell {
         let wall_now = self.wall_now();
         let mono_now = self.mono_now();
         let language = self.settings.language;
-        let root = self.open.as_ref().map(|o| o.vault.root_path().to_string());
-        let persist_ctx = root.as_deref().map(|r| (self.fs.as_ref(), r));
+        let state_dir = self.device_state_dir().map(str::to_string);
+        let persist_ctx = state_dir.as_deref().map(|dir| (self.fs.as_ref(), dir));
         if params.biometric_verified {
             // Only honor OS biometric verification on mobile platforms that bridge native
             // BiometricPrompt / FaceID hardware AND when `settings.biometric_unlock` is enabled.
@@ -7795,8 +7835,8 @@ impl AppShell {
         let wall_now = self.wall_now();
         let mono_now = self.mono_now();
         let language = self.settings.language;
-        let root = self.open.as_ref().map(|o| o.vault.root_path().to_string());
-        let persist_ctx = root.as_deref().map(|r| (self.fs.as_ref(), r));
+        let state_dir = self.device_state_dir().map(str::to_string);
+        let persist_ctx = state_dir.as_deref().map(|dir| (self.fs.as_ref(), dir));
         self.security
             .configure(params, wall_now, mono_now, language, persist_ctx)?;
         Ok(self.lock_status())
