@@ -244,19 +244,6 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
     `x.conflict-telefon-20261214-101010.json` deterministic primary selection, detection, and
     resolution (including Polish text).
 
-* **Catch async rejections from Tauri `unlisten()` teardown wrappers in `web/src/rpc/nativeBridge.ts`**
-  *(observed in CI `Web frontend` on PR #392, verified 2026-12-14)*
-  * **Problem:** Tauri's `listen(...)` returns an async `UnlistenFn` (`_unlisten` in
-    `@tauri-apps/api/event.js:100` reads `window.__TAURI_EVENT_PLUGIN_INTERNALS__.unregisterListener`),
-    so `try { unlisten?.(); } catch {}` in `web/src/rpc/nativeBridge.ts:4908` (and any sibling
-    `unlisten` wrappers) fails to catch async Promise rejections when internals are absent during
-    teardown, causing flaky `Unhandled Rejection: Cannot read properties of undefined (reading
-    'unregisterListener')` failures in Vitest (`Wave2WorkerBRegressions.test.tsx`).
-  * **Done when:** Every Tauri `unlisten` cleanup wrapper in `web/src/rpc/nativeBridge.ts` safely
-    handles Promise rejections (`void Promise.resolve(unlisten?.()).catch(() => {})` or equivalent).
-  * **Tests:** Vitest test in `web/src/rpc/` invoking the returned unsubscribe callback when
-    `window.__TAURI_EVENT_PLUGIN_INTERNALS__` is undefined and asserting zero unhandled rejections.
-
 * **Fix dead "Full policy" link in `web/src/views/SettingsM7Dialogs.tsx:798`** *(proposed by Fable
   5.2 in PR #391, verified 2026-12-14)*
   * **Problem:** `web/src/views/SettingsM7Dialogs.tsx:798` opens
