@@ -378,14 +378,18 @@ no open items left.
   * **Tests:** Repeated runs of `tests/desktop/block-comments.test.mjs` plus `Desktop E2E (Windows)`
     in CI.
 
-* **Wire `BRULION_UPDATE_CHECK=0` compile-time opt-out in `src-tauri/src/platform_desktop.rs`**
-  *(proposed by Gemini 4 Neon in PR #336, 2026-12-14)*
+* **Wire `BRULION_UPDATE_CHECK=0` compile-time opt-out in `src-tauri/src/platform_desktop.rs` (and
+  disable update checks in Play builds)** *(proposed by Gemini 4 Neon in PR #336, extended by Fable
+  5.2 in PR #391, 2026-12-14)*
   * **Problem:** `packaging/fdroid/io.github.januszbit.brulion.yml:37` and
     `scripts/store-manifests.py:89` pass `BRULION_UPDATE_CHECK=0` at build time for F-Droid and
-    Flathub store builds, but `app_check_update` (`src-tauri/src/platform_desktop.rs`) never reads
-    `option_env!("BRULION_UPDATE_CHECK")` to disable GitHub release checks.
-  * **Done when:** When compiled with `BRULION_UPDATE_CHECK=0`, `app_check_update` (and startup
-    update probing) is disabled without network calls, and `docs/ANDROID.md` / `docs/TAURI.md` match.
+    Flathub store builds, and `docs/PRIVACY.md` states Google Play builds do not check GitHub for
+    updates, but `app_check_update` (`src-tauri/src/platform_desktop.rs`) never reads
+    `option_env!("BRULION_UPDATE_CHECK")` and `scripts/tauri-android-build.sh` (`BRULION_ANDROID_PLAY=1`)
+    does not set it.
+  * **Done when:** When compiled with `BRULION_UPDATE_CHECK=0` (including Play builds),
+    `app_check_update` (and startup update probing) is disabled without network calls, and
+    `docs/ANDROID.md` / `docs/TAURI.md` match.
   * **Tests:** Rust unit tests in `src-tauri` covering default vs compile-time-disabled update check
     helper behavior.
 
@@ -400,21 +404,6 @@ no open items left.
   * **Done when:** All those user-facing strings and comments point to `docs/WASM.md` and
     `grep -rn "docs/WEB\.md" rust/ tests/` is empty.
   * **Tests:** `cargo test --locked -p brulion-app-io` and repo-wide grep check.
-
-* **Rewrite Qt-era `docs/GOOGLE_PLAY.md`, `packaging/fdroid/README.md`,
-  `scripts/android-new-keystore.sh`, and fix broken `tests/bench/` links in `docs/PERFORMANCE.md`**
-  *(proposed by Gemini 4 Neon in PR #336, 2026-12-14)*
-  * **Problem:** `docs/GOOGLE_PLAY.md` (§1, §2, §5, §7, §9) still references removed
-    `BRULION_PLAY` CMake options, `scripts/android-build.sh`, `.github/workflows/{release,android}.yml`,
-    `BRULION_AI_REPORT_EMAIL`, and Qt/OpenSSL/llama.cpp native libs (and omits German `de-DE` Play
-    Console listing guidance); `packaging/fdroid/README.md` still describes building Qt 6.12.0 &
-    OpenSSL 3.5; `scripts/android-new-keystore.sh` still prints
-    `.github/workflows/{android,release}.yml` and `scripts/android-build.sh`; and
-    `docs/PERFORMANCE.md:4941,4978` link to deleted `../tests/bench/{app,mobile}/README.md`.
-  * **Done when:** All four files reflect the current Tauri v2/Rust build and workflow setup with
-    zero broken links.
-  * **Tests:** `bash -n scripts/android-new-keystore.sh`, `shellcheck -S warning`, and markdown
-    link verification across the touched docs.
 
 * **Guard post-await copy timers in `RemotePublishPanel.tsx` and `SettingsAndroidSection.tsx` and
   adopt `useSaveStatus` in `SettingsAndroidSection.tsx`** *(proposed by Gemini 4 Neon in PR #326,
@@ -707,3 +696,81 @@ no open items left.
   * **Tests:** `brulion-vault`, `brulion-github`, `brulion-sync`, and `brulion-app-shell` tests
     covering `.brulion/config.conflict-GitHub-*.json` and `.brulion/chats/*.conflict-*.json`
     detection and resolution (including Polish text).
+
+* **Catch async rejections from Tauri `unlisten()` teardown wrappers in `web/src/rpc/nativeBridge.ts`**
+  *(observed in CI `Web frontend` on PR #392, verified 2026-12-14)*
+  * **Problem:** Tauri's `listen(...)` returns an async `UnlistenFn` (`_unlisten` in
+    `@tauri-apps/api/event.js:100` reads `window.__TAURI_EVENT_PLUGIN_INTERNALS__.unregisterListener`),
+    so `try { unlisten?.(); } catch {}` in `web/src/rpc/nativeBridge.ts:4908` (and any sibling
+    `unlisten` wrappers) fails to catch async Promise rejections when internals are absent during
+    teardown, causing flaky `Unhandled Rejection: Cannot read properties of undefined (reading
+    'unregisterListener')` failures in Vitest (`Wave2WorkerBRegressions.test.tsx`).
+  * **Done when:** Every Tauri `unlisten` cleanup wrapper in `web/src/rpc/nativeBridge.ts` safely
+    handles Promise rejections (`void Promise.resolve(unlisten?.()).catch(() => {})` or equivalent).
+  * **Tests:** Vitest test in `web/src/rpc/` invoking the returned unsubscribe callback when
+    `window.__TAURI_EVENT_PLUGIN_INTERNALS__` is undefined and asserting zero unhandled rejections.
+
+* **Fix Google Play package ID, manifest guard, and sticky `applicationIdSuffix` in
+  `scripts/tauri-android-build.sh` and `tauri-android.yml`** *(proposed by Fable 5.2 in PR #391,
+  verified 2026-12-14)*
+  * **Problem:** `BRULION_ANDROID_PLAY=1` (`scripts/tauri-android-build.sh:762`) copies
+    `android/play/AndroidManifest.xml` without applying `io.github.januszbit.brulion.play` (nor does
+    `.github/workflows/tauri-android.yml` expose an `id_suffix` / `.play` default on `play=true`),
+    and `scripts/tauri-android-build.sh:777` injects `applicationIdSuffix` only when absent, leaving
+    a sticky suffix in a reused `src-tauri/gen/android` directory when switching flavors.
+  * **Done when:** Play builds produce `io.github.januszbit.brulion.play` (label `"Brulion"`)
+    locally and in CI, `tauri-android-build.sh` replaces/removes `applicationIdSuffix` and label
+    cleanly on every run (`.dev` → none → `.play`), and Play packaging refuses bundles containing
+    `MANAGE_EXTERNAL_STORAGE`/`USE_EXACT_ALARM` or the wrong package ID.
+  * **Tests:** `tests/scripts/tst_tauri_android_helpers.sh` covering Gradle suffix transitions and
+    Play manifest/package validation.
+
+* **Fix dead "Full policy" link in `web/src/views/SettingsM7Dialogs.tsx:798`** *(proposed by Fable
+  5.2 in PR #391, verified 2026-12-14)*
+  * **Problem:** `web/src/views/SettingsM7Dialogs.tsx:798` opens
+    `https://github.com/janusz-bit/brulion/blob/main/PRIVACY.md` (404), whereas the file lives at
+    `docs/PRIVACY.md` (and is published at `https://janusz-bit.github.io/brulion/privacy.html`).
+  * **Done when:** The button opens the live privacy policy URL (`docs/PRIVACY.md` or
+    `https://janusz-bit.github.io/brulion/privacy.html`, matching `docs/GOOGLE_PLAY.md` /
+    `docs/PRIVACY.md`).
+  * **Tests:** Vitest test for the privacy dialog verifying the opened URL.
+
+* **Update Qt-era `nix/packages/android-sign.nix` to Tauri v2 signing env vars and docs** *(proposed
+  by Fable 5.2 in PR #391, verified 2026-12-14)*
+  * **Problem:** `nix/packages/android-sign.nix` still references removed `nix build
+    .#brulion-android` / `scripts/android-build.sh` and reads the keystore password only from
+    `QT_ANDROID_KEYSTORE_STORE_PASS` instead of `ANDROID_KEYSTORE_PASSWORD` /
+    `PLAY_UPLOAD_KEYSTORE_STORE_PASS`.
+  * **Done when:** `nix/packages/android-sign.nix` supports `ANDROID_KEYSTORE_PASSWORD` and
+    `PLAY_UPLOAD_KEYSTORE_STORE_PASS` (keeping optional fallback if helpful), updates its header and
+    usage text to Tauri v2, and passes `nix flake check --no-build` and `pre-commit` (`nixfmt`,
+    `statix`, `deadnix`).
+  * **Tests:** Shell/Nix test checking `nix build .#brulion-android-sign` and verifying `--help` /
+    env var resolution.
+
+* **Exclude Android keychain secrets from Android cloud backup and align `docs/PRIVACY.md` with
+  actual Android permissions** *(proposed by Fable 5.2 in PR #391, verified 2026-12-14)*
+  * **Problem:** `docs/PRIVACY.md` claims secrets are excluded from Android's automatic backup and
+    lists `RECORD_AUDIO` / `MODIFY_AUDIO_SETTINGS` + on-device models, whereas the shipped Android
+    manifest omits `android:allowBackup`/`dataExtractionRules`/`fullBackupContent` (leaving
+    `src-tauri/src/keychain.rs`'s secrets file eligible for default Android backup) and neither
+    requests audio recording permissions nor ships on-device models on Android.
+  * **Done when:** Android manifest/backup rules exclude secrets from cloud/device backup, and
+    `docs/PRIVACY.md` accurately matches the real Android manifest permissions and capabilities (or
+    adds the needed manifest declarations consistently).
+  * **Tests:** Android manifest/backup-rules check test in `tests/scripts/` (or `src-tauri` test)
+    verifying secrets exclusion and permission alignment with `docs/PRIVACY.md`.
+
+* **Keep `packaging/fdroid/io.github.januszbit.brulion.yml`, `targetSdkVersion` docs, and script
+  test inventories in sync** *(proposed by Fable 5.2 in PR #391, verified 2026-12-14)*
+  * **Problem:** `packaging/fdroid/io.github.januszbit.brulion.yml` is still pinned to `0.43.0` /
+    Rust `1.99.0` (while `src-tauri/rust-toolchain.toml` pins `1.100.0`), `docs/ANDROID.md` and
+    `src-tauri/plugins/brulion-android/build.gradle.kts` say API 36 while v0.48.0 packages report
+    `targetSdkVersion` 37, and `CLAUDE.md` / `docs/ANDROID.md` / `docs/RELEASE_TAURI.md` do not yet
+    list `tests/scripts/tst_android_new_keystore.sh`.
+  * **Done when:** `packaging/fdroid/io.github.januszbit.brulion.yml` is synchronized (with version
+    and toolchain checks in `scripts/sync-versions.py` or a script test), `compileSdk`/`targetSdk`
+    is consistent across Gradle config and `docs/ANDROID.md`, and `CLAUDE.md` / `docs/ANDROID.md` /
+    `docs/RELEASE_TAURI.md` list `tests/scripts/tst_android_new_keystore.sh`.
+  * **Tests:** `scripts/sync-versions.py --check`, `tests/scripts/tst_sync_versions.py`, and
+    `tests/scripts/tst_android_new_keystore.sh`.
