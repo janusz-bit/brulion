@@ -169,19 +169,6 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
     `x.conflict-telefon-20261214-101010.json` deterministic primary selection, detection, and
     resolution (including Polish text).
 
-* **Update Qt-era `nix/packages/android-sign.nix` to Tauri v2 signing env vars and docs** *(proposed
-  by Fable 5.2 in PR #391, verified 2026-12-14)*
-  * **Problem:** `nix/packages/android-sign.nix` still references removed `nix build
-    .#brulion-android` / `scripts/android-build.sh` and reads the keystore password only from
-    `QT_ANDROID_KEYSTORE_STORE_PASS` instead of `ANDROID_KEYSTORE_PASSWORD` /
-    `PLAY_UPLOAD_KEYSTORE_STORE_PASS`.
-  * **Done when:** `nix/packages/android-sign.nix` supports `ANDROID_KEYSTORE_PASSWORD` and
-    `PLAY_UPLOAD_KEYSTORE_STORE_PASS` (keeping optional fallback if helpful), updates its header and
-    usage text to Tauri v2, and passes `nix flake check --no-build` and `pre-commit` (`nixfmt`,
-    `statix`, `deadnix`).
-  * **Tests:** Shell/Nix test checking `nix build .#brulion-android-sign` and verifying `--help` /
-    env var resolution.
-
 * **Exclude Android keychain secrets from Android cloud backup and align `docs/PRIVACY.md` with
   actual Android permissions** *(proposed by Fable 5.2 in PR #391, verified 2026-12-14)*
   * **Problem:** `docs/PRIVACY.md` claims secrets are excluded from Android's automatic backup and
