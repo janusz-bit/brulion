@@ -291,7 +291,7 @@ no open items left.
   bundled Hunspell dictionaries, `brulion-markdown` lone-`\r`, per-ABI Android `versionCode`,
   backup/GitHub sync, German parity guides/store texts, and four-workspace `cargo-deny` policy)**
   *(harvested from merged PRs #287, #289, #290, #291, #292, #295, #298, #302, #303, #305, #316,
-  #318, 2026-12-14)*
+  #318, #337, 2026-12-14)*
   * **Problem:** Several docs lag behind recently merged changes: `docs/guide/{en,pl,de}/Import*.md`
     (line 54) does not mention that Todoist token import carries completed tasks (`- [x] … ✅ date`)
     and archived projects; `docs/TAURI.md` and `docs/CLI.md` ("Live changes", `BRULION_APP_SOCKET`)
@@ -312,7 +312,9 @@ no open items left.
     `docs/RELEASE_TAURI.md` (line 332 and "Cross-Manifest Version Synchronization") still state
     the old `major·1000000 + minor·1000 + patch` `versionCode` formula and 9 managed files instead
     of the per-ABI `(major·1000000 + minor·1000 + patch)·10 + abi_digit` formula and 11 managed
-    files (`plugins/Cargo.{toml,lock}` + `scripts/build-wasm-plugins.sh` rebuild in `release.sh`);
+    files (`plugins/Cargo.{toml,lock}` + `scripts/build-wasm-plugins.sh` rebuild in `release.sh`),
+    and `docs/RELEASE_TAURI.md` + `CLAUDE.md` do not mention the new `tauri-release.yml` preflight
+    checks (`tst_sync_versions.py`, `tst_release.sh`, `builtin/SOURCE_SHA256`) and paths;
     `docs/SYNTAX.md:1213-1215`, `docs/guide/{en,pl,de}/Backups.md`, and
     `docs/guide/{en,pl,de}/Spell checking.md` still claim GitHub sync skips comments, backups
     only carry `.brulion/config.json` (instead of `.brulion/dictionary.txt` and
@@ -395,19 +397,6 @@ no open items left.
   * **Tests:** Vitest tests in `web/src/shell/BlockComments.test.tsx` / `PageView`, desktop E2E in
     `tests/desktop/block-comments.test.mjs`, and before/after desktop+mobile screenshots via
     `scripts/app-control.sh`.
-
-* **Run `tst_release.sh`, `tst_sync_versions.py`, and `builtin/SOURCE_SHA256` freshness check in
-  `.github/workflows/tauri-release.yml` preflight** *(proposed by Fable 5.2 in PR #302,
-  2026-12-14)*
-  * **Problem:** No CI workflow currently runs `tests/scripts/tst_release.sh` or
-    `tests/scripts/tst_sync_versions.py`, and `plugins.yml` does not trigger on tags, so a manually
-    pushed release tag is not checked for built-in WASM blob freshness before release jobs run.
-  * **Done when:** `.github/workflows/tauri-release.yml`'s `preflight` job runs
-    `tests/scripts/tst_sync_versions.py`, `tests/scripts/tst_release.sh`, and
-    `sha256sum -c --quiet rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256`, and
-    `pull_request.paths` includes those test scripts and `scripts/build-wasm-plugins.sh`.
-  * **Tests:** `tests/scripts/tst_pages_workflows.py .`, PyYAML validation, and local runs of all
-    three preflight commands.
 
 * **Extend `scripts/syncthing-conflict-test.sh` with a `brulion-app-io` `ConflictResolver` live
   test (`.canvas` conflicts + `History` base auto-selection)** *(proposed by Gemini 4 Neon in PR
@@ -778,3 +767,15 @@ no open items left.
     zero broken links.
   * **Tests:** `bash -n scripts/android-new-keystore.sh`, `shellcheck -S warning`, and markdown
     link verification across the touched docs.
+
+* **Fix `awk` version parsing under `mawk 1.3.4-20240819` in `scripts/release.sh`,
+  `scripts/clipper-pack.sh`, and `tests/scripts/tst_release.sh`** *(proposed by Fable 5.2 in PR
+  #337, 2026-12-14)*
+  * **Problem:** `sub(/".*$/, "")` in `scripts/release.sh:149`, `scripts/clipper-pack.sh:50`, and
+    `tests/scripts/tst_release.sh:60` leaves a trailing `"` under `mawk 1.3.4-20240819` (nixpkgs),
+    causing `scripts/release.sh` and `tst_release.sh` to fail with `no [workspace.package] version =
+    "X.Y.Z" found in rust/Cargo.toml`.
+  * **Done when:** All three scripts use a portable awk form (e.g. `sub(/".*/, "")`) that produces
+    identical version output under `gawk`, `mawk 1.3.4-20240123`, and `mawk 1.3.4-20240819`.
+  * **Tests:** `tests/scripts/tst_release.sh` passing with both system `gawk` and `mawk
+    1.3.4-20240819` (`nix shell nixpkgs#mawk`, `awk -> mawk` first on `PATH`).
