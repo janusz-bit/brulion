@@ -19,7 +19,13 @@ import {
   Table2,
   X,
 } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from 'react';
 import { Button } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { DatesParseResult } from '@/rpc';
@@ -43,6 +49,8 @@ const DATE_PRESETS_BY_LANG: Record<string, string[]> = {
   en: ['tomorrow 9am', 'next friday 6pm', 'in 2 days'],
   de: ['morgen um 9', 'nächsten freitag 18:00', 'in 2 tagen'],
 };
+
+const DATE_SHORTCUT_PRESS_KEY = 'date-shortcut';
 
 function iconForSlashOption(option: AutocompleteOption): ReactNode {
   switch (option.action) {
@@ -81,6 +89,50 @@ function iconForSlashOption(option: AutocompleteOption): ReactNode {
   }
 }
 
+/**
+ * Lets a menu button act on mouse-down (so the block editor keeps its focus and caret) and still
+ * answer a bare `click` — keyboard Enter/Space, assistive technology, `element.click()` — while
+ * one pointer press (mousedown → mouseup → click) runs the action only once.
+ */
+function usePressOrClick() {
+  const pressedKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    let timer: number | undefined;
+    // A press released elsewhere gets no click of its own: forget it after the mouseup, so it
+    // cannot swallow a later click. The click of the same press is dispatched right after its
+    // mouseup, before any timer runs.
+    const forgetPress = () => {
+      const pressed = pressedKeyRef.current;
+      if (pressed === null) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (pressedKeyRef.current === pressed) pressedKeyRef.current = null;
+      }, 0);
+    };
+    window.addEventListener('mouseup', forgetPress);
+    return () => {
+      window.removeEventListener('mouseup', forgetPress);
+      window.clearTimeout(timer);
+    };
+  }, []);
+
+  return (key: string, activate: () => void) => ({
+    onMouseDown: (e: ReactMouseEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      pressedKeyRef.current = key;
+      activate();
+    },
+    onClick: () => {
+      if (pressedKeyRef.current === key) {
+        pressedKeyRef.current = null;
+        return;
+      }
+      activate();
+    },
+  });
+}
+
 export function SlashMenu({
   trigger,
   options,
@@ -100,6 +152,7 @@ export function SlashMenu({
   const [parsed, setParsed] = useState<DatesParseResult | null>(null);
   const [parsing, setParsing] = useState(false);
   const dateInputRef = useRef<HTMLInputElement>(null);
+  const pressOrClick = usePressOrClick();
 
   useEffect(() => {
     if (!datePickerOpen) return;
@@ -273,10 +326,7 @@ export function SlashMenu({
           type="button"
           className="slash-menu__date-shortcut"
           data-testid="slash-menu-open-date-picker"
-          onMouseDown={(e) => {
-            e.preventDefault();
-            onOpenDatePicker();
-          }}
+          {...pressOrClick(DATE_SHORTCUT_PRESS_KEY, onOpenDatePicker)}
         >
           <CalendarClock size={12} aria-hidden="true" />
           <span>{t('slashDateQuickBtn')}</span>
@@ -295,10 +345,7 @@ export function SlashMenu({
               aria-selected={active}
               className={`editor-autocomplete__item ${active ? 'editor-autocomplete__item--active' : ''}`.trim()}
               onMouseEnter={() => onHighlight(index)}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                onSelect(option);
-              }}
+              {...pressOrClick(`option:${option.id}`, () => onSelect(option))}
             >
               <span className="editor-autocomplete__main">
                 <span className="editor-autocomplete__icon">{iconForSlashOption(option)}</span>
