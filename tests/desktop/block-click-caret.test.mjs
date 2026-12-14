@@ -12,7 +12,7 @@ const session = useApp({ after, afterEach }, { setup: true });
 const PLAIN = 'Łączny budżet wynosi 100 zł';
 // One letter twenty times: each is as wide as the next, so the place of every caret is known.
 const ROW = 'ż'.repeat(20);
-const FORMATTED = 'Budżet **łączny** wynosi `100 zł` na święta';
+const FORMATTED = 'Budżet **łączny** `100 zł`.';
 const LINKED = 'Zobacz [[Cel kursora|tamże]] i resztę zdania';
 const NOTE = `- ${PLAIN}\n- ${ROW}\n- ${FORMATTED}\n- ${LINKED}\n`;
 
@@ -52,7 +52,7 @@ test('a click past the end of a block\'s text puts the caret at its end', async 
   const file = await openNote(app, 'Kursor na końcu');
   const box = await boxOf(app, PLAIN);
 
-  await app.click({ x: box.x + box.width + 48, y: box.y + Math.round(box.height / 2) });
+  await app.click({ x: box.x + box.width + 24, y: box.y + Math.round(box.height / 2) });
   assert.equal(await editedText(app), PLAIN, 'the click opened the block');
   await app.type(' — dopisane na końcu');
   assert.equal(await editedText(app), `${PLAIN} — dopisane na końcu`);
@@ -87,14 +87,14 @@ test('a click in formatted text counts the markers the source writes it with', a
   assert.equal(await editedText(app), FORMATTED, 'the click opened the block');
   await app.type('X');
   const typed = await editedText(app);
-  assert.match(typed, /^Budżet \*\*ł[ączn]*X[ączn]*y\*\* wynosi `100 zł` na święta$/);
+  assert.match(typed, /^Budżet \*\*ł[ączn]*X[ączn]*y\*\* `100 zł`\.$/);
   assert.equal(typed.replace('X', ''), FORMATTED);
   await app.key('Escape');
   await fileBecomes(file, NOTE.replace(FORMATTED, typed), 'the letter was put inside the bold word');
 
   // Past the end of the line: after everything, the code span's closing mark included.
   const line = await boxOf(app, typed.replaceAll('*', '').replaceAll('`', ''));
-  await app.click({ x: line.x + line.width + 48, y: line.y + Math.round(line.height / 2) });
+  await app.click({ x: line.x + line.width + 24, y: line.y + Math.round(line.height / 2) });
   assert.equal(await editedText(app), typed, 'the click opened the block again');
   await app.type('!');
   assert.equal(await editedText(app), `${typed}!`);
