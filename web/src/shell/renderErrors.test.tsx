@@ -3,6 +3,7 @@ import { Component, type ReactNode } from 'react';
 import { createRoot, type Root, type RootOptions } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startApp } from '@/boot';
+import { BrulionClient, createMockTransport, diagClearLogs, diagGetLogs } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { FLUSH_ACTIVE_EDIT_EVENT, flushActiveEdits, settleWithin } from './draftFlush';
 import {
@@ -12,6 +13,7 @@ import {
   renderErrorRootOptions,
   resetRenderErrorLogForTests,
 } from './renderErrors';
+import { clearInjectedRenderFaults, setInjectedRenderFault } from './renderFaults';
 import { RootErrorBoundary } from './RootErrorBoundary';
 
 // `createRoot`'s hooks (`onCaughtError`, `onUncaughtError`) write render errors into the event
@@ -260,6 +262,46 @@ describe('startApp', () => {
       expect(screen.getByRole('button')).toBeInTheDocument();
     } finally {
       el.remove();
+    }
+  });
+});
+
+describe('startApp with the app mounted', () => {
+  afterEach(() => {
+    clearInjectedRenderFaults();
+  });
+
+  it('shows the recovery screen when the app fails to render, and logs it once', async () => {
+    const el = document.createElement('div');
+    document.body.append(el);
+    let root!: Root;
+    try {
+      const client = new BrulionClient(createMockTransport());
+      await act(async () => {
+        await startApp(el, {
+          initRuntime: () => Promise.resolve({ client }),
+          createRootFn: (container, rootOptions) => {
+            root = createRoot(container, rootOptions);
+            return root;
+          },
+        });
+      });
+      await screen.findByTestId('journal-view');
+      await diagClearLogs();
+
+      // The whole app fails to render (the fault the remote control can make).
+      act(() => setInjectedRenderFault('root', true));
+      expect(screen.getByTestId('recovery-screen')).toHaveTextContent('Brulion napotkał błąd');
+      expect(screen.queryByTestId('app-shell')).toBeNull();
+      const lines = (await diagGetLogs()).entries.filter((entry) =>
+        entry.message.startsWith('render error'),
+      );
+      expect(lines).toHaveLength(1);
+      expect(lines[0]!.message).toContain('render error (caught) in root:');
+    } finally {
+      act(() => root?.unmount());
+      el.remove();
+      useAppStore.getState().dispose();
     }
   });
 });
