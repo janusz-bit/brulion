@@ -518,6 +518,74 @@ fn writes_into_an_unreadable_page_fail_and_change_nothing() {
     assert_eq!(read(&dir, "Środa.md"), page.as_bytes());
 }
 
+/// German query keys (`art:` = `type:`, any case, negated too) name the query's type, so
+/// `task list --query` adds no `type:tasks` of its own; German priority and status words work in
+/// `task add` / `task set`, and the errors list them.
+#[test]
+fn tasks_in_german() {
+    let mut sandbox = Sandbox::new("tasks-german");
+    let dir = sandbox.vault(&[(
+        "Haus.md",
+        "# Haus\n- [ ] Zaun streichen 📅 2026-10-20\n- [x] Blumen gießen ✅ 2026-10-01\n",
+    )]);
+    for query in [
+        "art:aufgaben status:offen",
+        "Art:Aufgaben status:offen",
+        "ART:aufgaben status:offen",
+    ] {
+        let r = sandbox.run(&dir, &["task", "list", "--query", query]);
+        assert_eq!(r.code, 0, "{query}: {}", r.describe());
+        assert_eq!(r.int("total"), 1, "{query}: {}", r.describe());
+    }
+    // A negated type is the parser's own error, not a second type the CLI put in front.
+    let r = sandbox.run(&dir, &["task", "list", "--query", "-art:aufgaben"]);
+    assert_eq!(r.code, 6, "{}", r.describe());
+    assert_eq!(r.error_code(), "query_error");
+    let error = r.json.value("error");
+    assert_eq!(
+        error.get("details").get("query").to_qstring(),
+        "-art:aufgaben"
+    );
+    let message = error.get("message").to_qstring();
+    assert!(message.contains("cannot be negated"), "{}", r.describe());
+    for (status, total) in [("offen", 1), ("erledigt", 1), ("alle", 2)] {
+        let r = sandbox.run(&dir, &["task", "list", "--status", status]);
+        assert_eq!(r.code, 0, "{status}: {}", r.describe());
+        assert_eq!(r.int("total"), total, "{status}: {}", r.describe());
+    }
+
+    for (word, emoji) in [("höchste", "🔺"), ("hoechste", "🔺"), ("Niedrigste", "⏬")] {
+        let r = sandbox.run(
+            &dir,
+            &[
+                "task",
+                "add",
+                "Fenster putzen",
+                "--priority",
+                word,
+                "--page",
+                "Haus",
+            ],
+        );
+        assert_eq!(r.code, 0, "{word}: {}", r.describe());
+        assert_eq!(r.text("written"), format!("- [ ] Fenster putzen {emoji}"));
+    }
+    let r = sandbox.run(&dir, &["task", "add", "x", "--priority", "dringend"]);
+    assert_eq!(r.code, 2, "{}", r.describe());
+    assert_eq!(r.error_code(), "bad_argument");
+    assert!(r.out.contains("höchste"), "{}", r.describe());
+
+    let r = sandbox.run(&dir, &["task", "set", "Haus.md#L2", "in Arbeit"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(read_text(&dir, "Haus.md").contains("- [/] Zaun streichen"));
+    let r = sandbox.run(&dir, &["task", "set", "Haus.md#L2", "keine"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(read_text(&dir, "Haus.md").contains("\n- Zaun streichen"));
+    let r = sandbox.run(&dir, &["task", "set", "Haus.md#L3", "vielleicht"]);
+    assert_eq!(r.code, 2, "{}", r.describe());
+    assert!(r.out.contains("zurückgestellt"), "{}", r.describe());
+}
+
 #[test]
 fn tasks() {
     let mut sandbox = Sandbox::new("tasks");
