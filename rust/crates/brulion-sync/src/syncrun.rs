@@ -24,7 +24,8 @@ use brulion_qtjson::{Object, Value, parse};
 use brulion_text::{Fnv1a64, content_hash, fnv1a64_hex};
 use brulion_util::strings::utf16_cmp;
 use brulion_vault::config::{
-    NOTEBOOK_SETTINGS_FILES, VAULT_CONFIG_PATH, VAULT_DICTIONARY_PATH, is_notebook_settings_file,
+    NOTEBOOK_SETTINGS_FILES, VAULT_CONFIG_PATH, VAULT_DICTIONARY_PATH, is_notebook_data_file,
+    is_notebook_settings_file,
 };
 use brulion_vault::fs::VaultFs;
 use brulion_vault::localstore::LocalStore;
@@ -738,19 +739,13 @@ fn list_local(rc: &RunRc) {
     if vault.is_watching() {
         vault.rescan();
     }
-    let files = vault.files();
+    let mut files = vault.files();
+    // files() omits .brulion/**; notebook_data_files() adds config, dictionary, and comments.
+    files.extend(vault.notebook_data_files());
     let mut r = rc.borrow_mut();
     for stat in files {
         if !stat.is_dir && is_syncable_path(&stat.path) {
             r.local.insert(stat.path.clone(), stat);
-        }
-    }
-    // files() does not list the settings folder's files.
-    for settings in NOTEBOOK_SETTINGS_FILES {
-        if let Some(file) = vault.stat(settings)
-            && !file.is_dir
-        {
-            r.local.insert(file.path.clone(), file);
         }
     }
 }
@@ -1545,7 +1540,11 @@ fn check_local_unchanged(rc: &RunRc, path: &str, snap: Option<&LocalSnap>) -> Op
             return Some(Outcome::Skipped);
         }
         if exists_on_disk(rc, path) {
-            let files = vault.borrow().files();
+            let files = if is_notebook_data_file(path) {
+                vault.borrow_mut().notebook_data_files()
+            } else {
+                vault.borrow().files()
+            };
             if let Some(other) = files
                 .iter()
                 .find(|f| f.path != path && brulion_util::unicode::eq_ignore_case(&f.path, path))
@@ -2483,7 +2482,11 @@ fn merge_text(
 }
 
 fn find_conflict_copy(rc: &RunRc, path: &str, size: i64, hash: &str) -> Option<VaultPath> {
-    let files = v(rc).borrow().files();
+    let files = if is_notebook_data_file(path) {
+        v(rc).borrow_mut().notebook_data_files()
+    } else {
+        v(rc).borrow().files()
+    };
     for file in files {
         if file.is_dir || file.size != size {
             continue;

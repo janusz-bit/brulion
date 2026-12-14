@@ -50,10 +50,8 @@ use brulion_sync::{
 use brulion_util::paths;
 use brulion_util::strings::utf16_cmp;
 use brulion_util::unicode::{nfc, to_lower};
-use brulion_vault::config::{
-    COMMENTS_FOLDER, NOTEBOOK_SETTINGS_FILES, VAULT_CONFIG_PATH, VAULT_DICTIONARY_PATH,
-    is_comment_path, is_notebook_settings_file,
-};
+pub use brulion_vault::config::is_notebook_data_file;
+use brulion_vault::config::{VAULT_CONFIG_PATH, VAULT_DICTIONARY_PATH};
 use brulion_vault::localstore::LocalStore;
 use brulion_vault::types::{ChangeSource, FileStat, VaultChange, VaultPath};
 use brulion_vault::util::decode_utf8;
@@ -125,18 +123,6 @@ impl RepoLink {
             folder: json.get("folder").to_qstring(),
         }
     }
-}
-
-/// A file of the settings folder (`.brulion`) that is the notebook's, not this device's: its
-/// settings and its personal dictionary ([`NOTEBOOK_SETTINGS_FILES`]) and a comment of a shared
-/// notebook — a `.md` file right in `.brulion/comments`, hidden names left out as the comments'
-/// store leaves them, never the folder's own name. Exactly these names: another letter case,
-/// another extension or a folder below is something else.
-pub fn is_notebook_data_file(path: &str) -> bool {
-    is_notebook_settings_file(path)
-        || (path != COMMENTS_FOLDER
-            && is_comment_path(path)
-            && !paths::basename(path).starts_with('.'))
 }
 
 /// The files of a repository folder that belong to the notebook: what the vault tracks and syncs
@@ -682,33 +668,6 @@ fn merge_dictionary(base: Option<&[u8]>, local: &str, remote: &[u8]) -> String {
     merge_word_set3(&base, local, &decode_utf8(remote))
 }
 
-/// A file of the settings folder as the vault knows it — after a look at the disk: the vault does
-/// not watch that folder, so a file another program put or changed there (a sync tool,
-/// `brulion-cli`) is read through the vault first, which takes it in as any change it finds (an
-/// External one, reported to the vault's listeners). A link is no file of the notebook.
-fn data_file(vault: &mut Vault, path: &str) -> Option<FileStat> {
-    let known = vault.stat(path).filter(|file| !file.is_dir);
-    let on_disk = vault
-        .fs()
-        .metadata(&vault.absolute_path(path))
-        .filter(|meta| !meta.is_symlink && meta.is_file())
-        .and_then(|meta| meta.target);
-    let Some(on_disk) = on_disk else {
-        return known; // (gone from the disk: the vault says so once it has seen that)
-    };
-    let current = known
-        .as_ref()
-        .is_some_and(|file| file.size == on_disk.size && file.mtime == on_disk.mtime_ms);
-    if current {
-        return known;
-    }
-    // (A read finds the file changed or created behind the vault's back, and the check it asks
-    // for is made now, not on the vault's next turn.)
-    let _read = vault.read_binary(path);
-    vault.process_pending_events();
-    vault.stat(path).filter(|file| !file.is_dir)
-}
-
 fn civil(t: brulion_qt::IsoDateTime) -> jiff::civil::DateTime {
     jiff::civil::DateTime::new(
         t.year as i16,
@@ -929,27 +888,14 @@ impl Core {
     }
 
     /// Every file the vault lists, and the notebook's own files of its settings folder, which
-    /// it does not list ([`is_notebook_data_file`]): the settings files, and the comments by the
-    /// names their folder holds ([`data_file`]).
+    /// it does not list ([`is_notebook_data_file`]: [`Vault::notebook_data_files`]).
     pub(crate) fn notebook_files(&self) -> Vec<FileStat> {
         let Some(vault) = self.vault() else {
             return Vec::new();
         };
         let mut vault = vault.borrow_mut();
         let mut files: Vec<FileStat> = vault.files();
-        for settings in NOTEBOOK_SETTINGS_FILES {
-            files.extend(data_file(&mut vault, settings));
-        }
-        let comments = vault.absolute_path(COMMENTS_FOLDER);
-        for name in vault.fs().read_dir(&comments).unwrap_or_default() {
-            if name.contains('\\') {
-                continue; // a separator to the vault: the name of another file there
-            }
-            let path = paths::join(COMMENTS_FOLDER, &name);
-            if is_notebook_data_file(&path) {
-                files.extend(data_file(&mut vault, &path));
-            }
-        }
+        files.extend(vault.notebook_data_files());
         files
     }
 

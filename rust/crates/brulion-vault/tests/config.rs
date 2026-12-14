@@ -984,6 +984,53 @@ fn config_path() {
 }
 
 #[test]
+fn notebook_data_file_predicate() {
+    for path in [
+        ".brulion/config.json",
+        ".brulion/dictionary.txt",
+        ".brulion/comments/20261129-101200-ania-k3f9.md",
+        ".brulion/comments/zażółć-gęślą-jaźń.md",
+        ".brulion/comments/20261129-101200-ania-k3f9.conflict-telefon-20261014-100000.md",
+    ] {
+        assert!(is_notebook_data_file(path), "expected true: {path:?}");
+        assert!(
+            brulion_vault::is_notebook_data_file(path),
+            "re-export true: {path:?}"
+        );
+    }
+    for path in [
+        "",
+        "Notatka.md",
+        ".brulion/comments",
+        ".brulion/comments/",
+        ".brulion/comments/.md",
+        ".brulion/comments/.ukryty.md",
+        ".brulion/comments/.brulion-tmp-0123456789abcdef.md",
+        ".brulion/comments/a.txt",
+        ".brulion/comments/a.MD",
+        ".brulion/comments/x/a.md",
+        ".brulion/comments/../../poza.md",
+        ".brulion/comments/../dictionary.txt",
+        ".brulion/comments/..\\..\\poza.md",
+        ".brulion/comments/a\\..\\..\\poza.md",
+        ".brulion/comments/a\\b.md",
+        ".brulion/comments\\a.md",
+        ".brulion/Comments/a.md",
+        ".Brulion/config.json",
+        ".Brulion/dictionary.txt",
+        ".BRULION/comments/a.md",
+        ".brulion/DICTIONARY.TXT",
+        ".brulion/dictionary.txt/x.md",
+        ".brulion/chats/wątek.json",
+        ".brulion/state.json",
+        "Dziennik/.brulion/config.json",
+        "Dziennik/.brulion/comments/a.md",
+    ] {
+        assert!(!is_notebook_data_file(path), "expected false: {path:?}");
+    }
+}
+
+#[test]
 fn dictionary() {
     // One word per line, trimmed, blank lines, duplicates and lines over 100 UTF-16 units left out,
     // sorted by code unit (letter case counts).

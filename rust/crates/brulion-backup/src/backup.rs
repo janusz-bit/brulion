@@ -14,9 +14,7 @@ use brulion_qtjson::{JsonFormat, Object, Value, parse, to_json};
 use brulion_util::paths;
 use brulion_util::unicode::{nfc, to_lower, to_upper};
 use brulion_vault::Vault;
-use brulion_vault::config::{
-    COMMENTS_FOLDER, NOTEBOOK_SETTINGS_FILES, is_comment_path, is_notebook_settings_file,
-};
+pub use brulion_vault::config::is_notebook_data_file;
 use brulion_vault::types::{FileStat, sort_by_path, sort_paths};
 use jiff::SignedDuration;
 use jiff::civil::DateTime;
@@ -529,60 +527,13 @@ impl Sources {
     }
 }
 
-/// A file of the settings folder (`.brulion`) that is the notebook's, not this device's: its
-/// settings and its personal dictionary ([`NOTEBOOK_SETTINGS_FILES`]) and a comment of a shared
-/// notebook — a `.md` file right in `.brulion/comments`, hidden and temporary names left out as
-/// the comments' store leaves them. A backup carries these and nothing else found there (caches,
-/// the device's state, AI chats), and never a folder under one of these names.
-pub fn is_notebook_data_file(path: &str) -> bool {
-    is_notebook_settings_file(path)
-        || (path != COMMENTS_FOLDER
-            && is_comment_path(path)
-            && !paths::basename(path).starts_with('.'))
-}
-
-/// A file of the settings folder as it is on disk now (a link is no file of the notebook). Not
-/// from the vault's cache: the vault does not watch that folder, so what another program put
-/// there — a sync tool, `brulion-cli` — it may not know yet, and the comments' store and the
-/// spelling read the disk too.
-fn data_file_on_disk(vault: &mut Vault, path: &str) -> Option<FileStat> {
-    // (A write of the vault's own that is on its way is waited for.)
-    let _known = vault.stat(path);
-    let meta = vault.fs().metadata(&vault.absolute_path(path))?;
-    if meta.is_symlink || !meta.is_file() {
-        return None;
-    }
-    let target = meta.target?;
-    Some(FileStat::new(path, false, target.size, target.mtime_ms))
-}
-
-/// The notebook's files of its settings folder, which [`Vault::files`] does not list: the
-/// settings files, and the comments by the names their folder holds.
-fn notebook_data_files(vault: &mut Vault) -> Vec<FileStat> {
-    let mut out = Vec::new();
-    for settings in NOTEBOOK_SETTINGS_FILES {
-        out.extend(data_file_on_disk(vault, settings));
-    }
-    let comments = vault.absolute_path(COMMENTS_FOLDER);
-    for name in vault.fs().read_dir(&comments).unwrap_or_default() {
-        if name.contains('\\') {
-            continue; // a separator to the vault: the name of another file there
-        }
-        let path = paths::join(COMMENTS_FOLDER, &name);
-        if is_notebook_data_file(&path) {
-            out.extend(data_file_on_disk(vault, &path));
-        }
-    }
-    out
-}
-
 /// What a backup of `vault` holds now, on its thread: the notebook's files from the vault's cache
 /// (no disk access), the few of its settings folder from the disk ([`is_notebook_data_file`]: the
 /// vault lists and watches none of them).
 pub fn collect_sources(vault: &mut Vault) -> Sources {
     let mut out = Sources::default();
     let mut files: Vec<FileStat> = vault.files();
-    files.extend(notebook_data_files(vault));
+    files.extend(vault.notebook_data_files());
     sort_by_path(&mut files);
     out.files.reserve(files.len());
     let mut non_empty: HashSet<String> = HashSet::new();

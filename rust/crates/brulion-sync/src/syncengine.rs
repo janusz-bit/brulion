@@ -13,7 +13,7 @@ use brulion_qtjson::{Object, Value};
 use brulion_util::paths;
 use brulion_util::unicode::to_lower;
 use brulion_vault::Vault;
-use brulion_vault::config::{is_chat_thread_path, is_comment_path, is_notebook_settings_file};
+use brulion_vault::config::{COMMENTS_FOLDER, is_chat_thread_path, is_notebook_data_file};
 use brulion_vault::localstore::LocalStore;
 use brulion_vault::types::{ChangeSource, ChangeType, VaultChange, VaultPath};
 
@@ -60,7 +60,7 @@ pub fn is_syncable_path(path: &str) -> bool {
     if p.is_empty() {
         return false;
     }
-    if is_notebook_settings_file(&p) || is_comment_path(&p) || is_chat_thread_path(&p) {
+    if is_notebook_data_file(&p) || p == COMMENTS_FOLDER || is_chat_thread_path(&p) {
         return true;
     }
     !is_ignored_any_case(&p)

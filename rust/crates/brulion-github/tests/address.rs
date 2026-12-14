@@ -358,6 +358,8 @@ fn notebook_paths() {
         (".brulion/comments/../../poza.md", false),
         (".brulion/comments/../dictionary.txt", false),
         (".brulion/comments/..\\..\\poza.md", false),
+        (".brulion/comments/a\\..\\..\\poza.md", false),
+        (".brulion/comments/a\\b.md", false),
         (".brulion/comments\\a.md", false),
         (".brulion\\dictionary.txt", false),
         (".brulion/Comments/a.md", false),

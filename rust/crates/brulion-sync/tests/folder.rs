@@ -993,6 +993,50 @@ fn deletions_travel() {
 }
 
 #[test]
+fn comments_sync_with_a_device_folder() {
+    const FIRST: &str = ".brulion/comments/20261129-101200-ania-k3f9.md";
+    const SECOND: &str = ".brulion/comments/20261130-080000-ola-zz11.md";
+    let first_v1 = "---\nnote: Żółw.md\nauthor: Ania\n---\nZażółć gęślą jaźń.\n";
+    let first_v2 = "---\nnote: Żółw.md\nauthor: Ania\nresolved: true\n---\nŹdźbło poprawione.\n";
+    let second = "---\nnote: Żółw.md\nauthor: Ola\n---\nKomentarz z folderu: ąćęłńóśźż.\n";
+
+    let d = FolderDevice::new(
+        &[
+            ("Żółw.md", "- notatka\n".as_bytes()),
+            (FIRST, first_v1.as_bytes()),
+            (".brulion/comments/.ukryty.md", b"ukryty"),
+        ],
+        &[],
+    );
+    let first_sync = d.sync();
+    assert!(!first_sync.failed(), "{}", first_sync.failure_message());
+    assert_eq!(common::engine::counts(&first_sync), c(2, 0, 0, 0, 0, 0, 0));
+    assert_eq!(d.folder_text(FIRST), first_v1);
+    assert!(!d.folder_files().iter().any(|p| p.contains(".ukryty")));
+
+    // Edit propagates from vault to folder, and a comment created in the folder reaches the vault.
+    d.clock.advance(60_000);
+    assert!(d.dev.write(FIRST, first_v2));
+    d.write_in_folder(SECOND, second);
+    let second_sync = d.sync();
+    assert!(!second_sync.failed(), "{}", second_sync.failure_message());
+    assert_eq!(common::engine::counts(&second_sync), c(1, 1, 0, 0, 0, 0, 0));
+    assert_eq!(d.folder_text(FIRST), first_v2);
+    assert_eq!(d.dev.read(SECOND), second);
+
+    // Deletions propagate in both directions.
+    assert!(d.dev.remove(FIRST));
+    std::fs::remove_file(format!("{}/{SECOND}", d.folder_root)).expect("deleted");
+    let third_sync = d.sync();
+    assert!(!third_sync.failed(), "{}", third_sync.failure_message());
+    assert_eq!(common::engine::counts(&third_sync), c(0, 0, 1, 1, 0, 0, 0));
+    assert_eq!(d.folder_files(), strings(&["Żółw.md"]));
+    assert!(!d.dev.vault.borrow_mut().exists(FIRST));
+    assert!(!d.dev.vault.borrow_mut().exists(SECOND));
+    assert_eq!(common::engine::counts(&d.sync()), Counts::default());
+}
+
+#[test]
 fn renamed_folder_moves() {
     for (name, can_move) in [("the storage moves", true), ("copy and delete", false)] {
         let d = FolderDevice::new(&[("Stare/1.md", b"jeden"), ("Stare/2.md", b"dwa")], &[]);

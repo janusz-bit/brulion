@@ -89,6 +89,7 @@ pub mod util;
 mod vault;
 mod writes;
 
+pub use config::is_notebook_data_file;
 pub use contentcache::ContentCache;
 pub use fs::{
     CreateError, FsWriter, Kind, Meta, RecordingWatcher, Replaced, SystemClock, Target, VaultClock,
