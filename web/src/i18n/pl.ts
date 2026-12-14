@@ -1207,6 +1207,8 @@ export const pl = {
   extensionsLiveSubmitBtn: 'Zatwierdź',
   extensionsLiveDecrement: 'Zmniejsz wartość',
   extensionsLiveIncrement: 'Zwiększ wartość',
+  extensionsLivePictureFrom: 'Obraz z {host}',
+  extensionsLiveShowPictures: 'Pokaż obrazy',
   extensionsExercisesToggleBtn: 'Encyklopedia ćwiczeń',
   extensionsExercisesTitle: 'Encyklopedia ćwiczeń (offline)',
   extensionsExercisesSubtitle: 'Katalog wbudowanych ćwiczeń z instrukcjami wykonania.',
