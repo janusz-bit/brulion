@@ -33,17 +33,6 @@ no open items left.
     (including Polish diacritics), Vitest tests for `SearchView`, and a desktop E2E test in
     `tests/desktop/finding.test.mjs`.
 
-* **Add full keyboard grid navigation, range selection, and TSV copy/paste/Delete to Bases table**
-  *(existing TODO, expanded by Opus 5.5)*
-  * **Problem:** `web/src/views/BasesView.tsx:1398-1520` only handles `Enter`/`Escape` while editing
-    a cell — there is no non-editing cell cursor, `Tab`/arrow navigation, multi-cell `Shift+Arrow`
-    selection, `Ctrl+C` TSV copy, `Ctrl+V` multi-cell paste with single Undo, or `Delete`.
-  * **Done when:** Bases table implements `role="grid"` with cell cursor, arrow/`Tab` navigation,
-    `Enter`/`F2` edit mode, `Shift+Arrow` range selection, `Ctrl+C` TSV copy, `Ctrl+V` TSV paste
-    applying as a single undoable batch, and `Delete` clearing selected cells.
-  * **Tests:** Vitest keyboard/clipboard/undo suite for `BasesView` and Playwright Desktop E2E in
-    `tests/web/wasm-app.e2e.mjs`.
-
 * **Add touch drag-and-drop (Pointer Events) to Bases board and Calendar views** *(proposed by Opus
   5.5)*
   * **Problem:** Bases board cards use HTML5 `draggable`/`onDragStart` (`web/src/views/BasesView.tsx:1083-1096`),
@@ -719,3 +708,37 @@ no open items left.
     at each platform's expected path.
   * **Tests:** `python3 tests/scripts/tst_pages_workflows.py .`, PyYAML validation of touched
     workflows, and CI run of `tauri-desktop.yml` verifying all four desktop package targets.
+
+* **Batch multi-cell Bases writes in one `bases.saveCells` RPC and wire `onCellsSave` to embedded
+  bases** *(proposed by Fable 5.2 in PR #314, 2026-12-14)*
+  * **Problem:** Multi-cell paste/cut/clear/undo in Bases still issues N separate `bases.save` RPC
+    calls (`rust/crates/brulion-app-shell/src/shell.rs`), each rewriting a note and emitting
+    `VaultChanged`; embedded bases in `web/src/shell/RichPageBlocks.tsx` and
+    `web/src/shell/InlineRichBlock.tsx` (`handleBaseCellSave`) also reload rich blocks after every
+    cell because they only pass `onCellSave`.
+  * **Done when:** A `bases.saveCells` RPC method (regenerating `protocol.generated.ts`) writes each
+    affected note once, emits one `VaultChanged`, and returns refused cells; BasesView and both
+    embedded base hosts use `onCellsSave`.
+  * **Tests:** Rust batch tests in `brulion-app-shell` (multiple cells per note, refused cells,
+    Polish diacritics) and Vitest call-count tests for `BasesView`, `RichPageBlocks`, and
+    `InlineRichBlock`.
+
+* **Document Bases table keyboard grid in guides (`en`/`pl`/`de`), `ShortcutsModal.tsx`, and
+  `DESIGN.md`** *(proposed by Fable 5.2 in PR #314, 2026-12-14)*
+  * **Problem:** The Bases pages in `docs/guide/{en,pl,de}/`, `web/src/shell/ShortcutsModal.tsx`,
+    and `DESIGN.md` do not document the new Bases table keyboard grid shortcuts (`Arrow`/`Tab`/
+    `Home`/`End`/`F2`/`Shift+Arrow`/`Ctrl+A`/`Ctrl+C`/`V`/`X`/`Delete`/`Ctrl+Z`) or cursor/range
+    visual states.
+  * **Done when:** All three guides, `ShortcutsModal.tsx` (with `en`/`pl`/`de` i18n), and
+    `DESIGN.md` accurately describe the Bases table keyboard grid.
+  * **Tests:** `npm --prefix web run check` and link/consistency check across `docs/guide/{en,pl,de}/`.
+
+* **Add touch range selection and Copy/Paste/Clear bar to Bases table** *(proposed by Fable 5.2 in
+  PR #314, 2026-12-14)*
+  * **Problem:** On touch devices, tapping a Bases table cell moves the cursor or enters edit mode,
+    while selecting a rectangular range requires a hardware `Shift` key.
+  * **Done when:** Long-press / drag selection handles let touch users select a rectangular cell
+    range in `BasesView.tsx` and show a compact Copy / Paste / Clear bar (en/pl/de) backed by the
+    existing undoable TSV actions.
+  * **Tests:** Vitest pointer-event range tests and a Mobile Playwright E2E test in
+    `tests/web/wasm-app.e2e.mjs`.

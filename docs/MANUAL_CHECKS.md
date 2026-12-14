@@ -115,6 +115,10 @@ third-party accounts. Delete an entry once verified by hand.
 * **Views on real touch devices** — Dataview `CALENDAR` with a finger on a real phone; Flashcards
   session and whole-note review on a real phone and tablet; Markdown table cell selection with a
   hardware keyboard on real desktop/tablet/browser.
+* **Bases table grid clipboard on macOS and Windows** — verify `Cmd+C`/`Cmd+V`/`Cmd+X` on macOS
+  (`WKWebView`) and `Ctrl+C`/`Ctrl+V`/`Ctrl+X` on Windows (`WebView2`) against the native system
+  clipboard (including multi-cell TSV paste and Polish diacritics; PR #314 verified Linux WebKitGTK
+  and headless Chromium).
 * **CalDAV against real servers** — Nextcloud, Fastmail, iCloud, Baïkal (Digest), interop with
   Thunderbird and DAVx⁵ / Tasks.org, Android background alarm arming, RFC 6638 free/busy against
   real servers, and Google CalDAV (needs OAuth).
