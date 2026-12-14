@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Synchronize and validate Brulion's canonical SemVer (X.Y.Z) across all manifests and lockfiles.
+"""Synchronize and validate Brulion's canonical SemVer (X.Y.Z) across all manifests, lockfiles, and the F-Droid recipe.
 
-Managed files (6 manifests + 5 lockfiles):
+Managed files (6 manifests + 5 lockfiles + 1 F-Droid recipe):
   1. rust/Cargo.toml            [workspace.package] version = "X.Y.Z" (canonical source)
      rust/Cargo.lock            local `brulion*` [[package]] entries (no `source =`)
   2. src-tauri/Cargo.toml       [package] version = "X.Y.Z"
@@ -17,6 +17,12 @@ Managed files (6 manifests + 5 lockfiles):
                                 registry packages and members with their own version stay)
   6. web/package.json           top-level `"version": "X.Y.Z"`
      web/package-lock.json      top-level `"version"` and `packages[""].version`
+  7. packaging/fdroid/io.github.januszbit.brulion.yml
+                                latest Builds entry (`versionName`, `versionCode`, `commit`),
+                                `CurrentVersion` / `CurrentVersionCode`, plus prebuild Rust
+                                toolchain (against `src-tauri/rust-toolchain.toml`) and Android
+                                SDK platform/build-tools (against
+                                `src-tauri/plugins/brulion-android/android/build.gradle.kts`)
 
 Not managed, but derived from plugins/Cargo.{toml,lock}: the built-in WASM plugins' manifest
 rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256 records the SHA-256 of both files. After
@@ -31,6 +37,7 @@ import json
 import os
 import posixpath
 import re
+import shlex
 import subprocess
 import sys
 from collections.abc import Callable
@@ -44,6 +51,11 @@ except ModuleNotFoundError:  # pragma: no cover - Python < 3.11 fallback
 
 SEMVER_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 
+FDROID_RECIPE = "packaging/fdroid/io.github.januszbit.brulion.yml"
+TAURI_RUST_TOOLCHAIN = "src-tauri/rust-toolchain.toml"
+ANDROID_PLUGIN_GRADLE = "src-tauri/plugins/brulion-android/android/build.gradle.kts"
+MAX_ANDROID_VERSION_CODE = 2_100_000_000
+
 MANAGED_FILES: tuple[str, ...] = (
     "rust/Cargo.toml",
     "rust/Cargo.lock",
@@ -56,6 +68,7 @@ MANAGED_FILES: tuple[str, ...] = (
     "plugins/Cargo.lock",
     "web/package.json",
     "web/package-lock.json",
+    FDROID_RECIPE,
 )
 
 PLUGINS_TOML = "plugins/Cargo.toml"
@@ -79,6 +92,33 @@ JSON_TOKEN_RE = re.compile(
     r'\s*(?:("(?:\\.|[^"\\])*")|([{\[\]}:,])|(-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null))'
 )
 
+GRADLE_COMPILE_SDK_RE = re.compile(
+    r"^[ \t]*compileSdk[ \t]*=[ \t]*([0-9]+)[ \t]*(?://.*)?$"
+)
+YAML_TOP_KEY_RE = re.compile(r"^([A-Za-z][A-Za-z0-9_]*):(.*)$")
+FDROID_LIST_ITEM_RE = re.compile(r"^([ \t]+)-(?:[ \t]+|$)")
+FDROID_VERSION_NAME_RE = re.compile(
+    r"""^([ \t]*(?:-[ \t]+)?versionName:[ \t]*['"]?)([^\s'"#]+)(['"]?[ \t]*(?:#.*)?)$"""
+)
+FDROID_VERSION_CODE_RE = re.compile(
+    r"""^([ \t]*(?:-[ \t]+)?versionCode:[ \t]*)([0-9]+)([ \t]*(?:#.*)?)$"""
+)
+FDROID_COMMIT_RE = re.compile(
+    r"""^([ \t]*(?:-[ \t]+)?commit:[ \t]*['"]?)([^\s'"#]+)(['"]?[ \t]*(?:#.*)?)$"""
+)
+FDROID_CURRENT_VERSION_RE = re.compile(
+    r"""^(CurrentVersion:[ \t]*['"]?)([^\s'"#]+)(['"]?[ \t]*(?:#.*)?)$"""
+)
+FDROID_CURRENT_VERSION_CODE_RE = re.compile(
+    r"""^(CurrentVersionCode:[ \t]*)([0-9]+)([ \t]*(?:#.*)?)$"""
+)
+FDROID_RUST_TOOLCHAIN_RE = re.compile(
+    r"""(--default-toolchain[ \t]+['"]?)([^\s'"]+)(['"]?)"""
+)
+FDROID_SDKMANAGER_LINE_RE = re.compile(r"^([ \t]*-[ \t]+sdkmanager[ \t]+)(.+)$")
+FDROID_SDK_PLATFORM_RE = re.compile(r"^platforms;android-([0-9]+)$")
+FDROID_SDK_BUILD_TOOLS_RE = re.compile(r"^build-tools;([0-9]+(?:\.[0-9]+)*)$")
+
 
 def is_tracked_local_crate(name: str) -> bool:
     """Return True for local Cargo packages whose version tracks the canonical release version."""
@@ -96,6 +136,31 @@ def validate_semver(version: str) -> str:
             f"invalid SemVer '{version}': expected canonical X.Y.Z without prefix or suffix"
         )
     return version
+
+
+def fdroid_version_code(version: str) -> int:
+    """Compute Tauri's default Android versionCode: major*1000000 + minor*1000 + patch.
+
+    The F-Droid recipe builds with plain `cargo tauri android build` (without
+    scripts/tauri-android-helpers.py's per-ABI suffix), so versionCode and CurrentVersionCode
+    follow Tauri's formula (packaging/fdroid/README.md).
+    """
+    m = SEMVER_RE.match(version)
+    if not m:
+        raise ValueError(
+            f"invalid SemVer '{version}': expected canonical X.Y.Z without prefix or suffix"
+        )
+    major, minor, patch = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    if minor >= 1000 or patch >= 1000:
+        raise ValueError(
+            f"cannot derive Android versionCode from '{version}': minor and patch must be below 1000"
+        )
+    code = major * 1_000_000 + minor * 1_000 + patch
+    if code < 1 or code > MAX_ANDROID_VERSION_CODE:
+        raise ValueError(
+            f"derived Android versionCode {code} from '{version}' is out of range (1..={MAX_ANDROID_VERSION_CODE})"
+        )
+    return code
 
 
 class SourceReader:
@@ -195,6 +260,312 @@ def _toml_section_version(
 def read_toml_version(text: str, section: str, rel_path: str) -> str:
     version, _ = _toml_section_version(text, section, rel_path)
     return version
+
+
+def read_toml_string(text: str, section: str, key: str, rel_path: str) -> str:
+    key_re = re.compile(rf'^[ \t]*{re.escape(key)}[ \t]*=[ \t]*"([^"]+)"[ \t]*(?:#.*)?$')
+    in_section = False
+    found: str | None = None
+    for line in text.splitlines():
+        sec = TOML_SECTION_RE.match(line)
+        if sec:
+            in_section = sec.group(1).strip() == section
+            continue
+        if in_section:
+            m = key_re.match(line)
+            if m:
+                if found is not None:
+                    raise ValueError(f"{rel_path}: duplicate {key} key in [{section}]")
+                found = m.group(1)
+    if found is None:
+        raise ValueError(f'{rel_path}: no {key} = "..." found under [{section}]')
+    if tomllib is not None:
+        parsed = tomllib.loads(text)
+        cursor: object = parsed
+        for part in section.split("."):
+            if not isinstance(cursor, dict) or part not in cursor:
+                raise ValueError(f"{rel_path}: section [{section}] missing in TOML parse")
+            cursor = cursor[part]
+        if not isinstance(cursor, dict) or cursor.get(key) != found:
+            raise ValueError(f"{rel_path}: TOML verification failed for [{section}].{key}")
+    return found
+
+
+def read_gradle_compile_sdk(text: str, rel_path: str) -> int:
+    found: int | None = None
+    for line in text.splitlines():
+        m = GRADLE_COMPILE_SDK_RE.match(line)
+        if m:
+            if found is not None:
+                raise ValueError(f"{rel_path}: duplicate compileSdk assignment")
+            found = int(m.group(1))
+    if found is None:
+        raise ValueError(f"{rel_path}: no compileSdk = <api> found")
+    return found
+
+
+@dataclass
+class FdroidRecipeReport:
+    version_name: str
+    version_code: int
+    commit: str
+    current_version: str
+    current_version_code: int
+    rust_toolchain: str
+    sdk_platforms: tuple[int, ...]
+    sdk_build_tools: tuple[str, ...]
+
+
+def _fdroid_recipe_process(
+    text: str,
+    rel_path: str,
+    *,
+    new_version: str | None = None,
+    new_rust_toolchain: str | None = None,
+    new_compile_sdk: int | None = None,
+) -> tuple[FdroidRecipeReport, str]:
+    lines = text.splitlines(keepends=True)
+
+    builds_start: int | None = None
+    builds_end = len(lines)
+    current_version_idx: int | None = None
+    current_version_val: str | None = None
+    current_version_code_idx: int | None = None
+    current_version_code_val: int | None = None
+
+    in_builds = False
+    for idx, line in enumerate(lines):
+        stripped = line.rstrip("\r\n")
+        top = YAML_TOP_KEY_RE.match(stripped)
+        if top:
+            key = top.group(1)
+            if in_builds:
+                builds_end = idx
+                in_builds = False
+            if key == "Builds":
+                if builds_start is not None:
+                    raise ValueError(f"{rel_path}: duplicate Builds: section")
+                builds_start = idx + 1
+                in_builds = True
+                continue
+            m_cv = FDROID_CURRENT_VERSION_RE.match(stripped)
+            if m_cv:
+                if current_version_idx is not None:
+                    raise ValueError(f"{rel_path}: duplicate CurrentVersion key")
+                current_version_idx = idx
+                current_version_val = m_cv.group(2)
+                continue
+            m_cvc = FDROID_CURRENT_VERSION_CODE_RE.match(stripped)
+            if m_cvc:
+                if current_version_code_idx is not None:
+                    raise ValueError(f"{rel_path}: duplicate CurrentVersionCode key")
+                current_version_code_idx = idx
+                current_version_code_val = int(m_cvc.group(2))
+                continue
+
+    if builds_start is None:
+        raise ValueError(f"{rel_path}: no Builds: section found")
+    if current_version_idx is None or current_version_val is None:
+        raise ValueError(f"{rel_path}: no CurrentVersion found")
+    if current_version_code_idx is None or current_version_code_val is None:
+        raise ValueError(f"{rel_path}: no CurrentVersionCode found")
+
+    item_indent: str | None = None
+    item_starts: list[int] = []
+    for idx in range(builds_start, builds_end):
+        stripped = lines[idx].rstrip("\r\n")
+        m_item = FDROID_LIST_ITEM_RE.match(stripped)
+        if m_item:
+            if item_indent is None:
+                item_indent = m_item.group(1)
+            if m_item.group(1) == item_indent:
+                item_starts.append(idx)
+
+    if not item_starts:
+        raise ValueError(f"{rel_path}: no entries found under Builds:")
+
+    entry_start = item_starts[-1]
+    entry_end = builds_end
+
+    version_name_idx: int | None = None
+    version_name_val: str | None = None
+    version_code_idx: int | None = None
+    version_code_val: int | None = None
+    commit_idx: int | None = None
+    commit_val: str | None = None
+    rust_idx: int | None = None
+    rust_val: str | None = None
+    sdk_idx: int | None = None
+    sdk_tokens: list[str] | None = None
+
+    for idx in range(entry_start, entry_end):
+        stripped = lines[idx].rstrip("\r\n")
+        if stripped.lstrip().startswith("#"):
+            continue
+
+        m_vn = FDROID_VERSION_NAME_RE.match(stripped)
+        if m_vn:
+            if version_name_idx is not None:
+                raise ValueError(f"{rel_path}: duplicate versionName in latest Builds entry")
+            version_name_idx = idx
+            version_name_val = m_vn.group(2)
+
+        m_vc = FDROID_VERSION_CODE_RE.match(stripped)
+        if m_vc:
+            if version_code_idx is not None:
+                raise ValueError(f"{rel_path}: duplicate versionCode in latest Builds entry")
+            version_code_idx = idx
+            version_code_val = int(m_vc.group(2))
+
+        m_cm = FDROID_COMMIT_RE.match(stripped)
+        if m_cm:
+            if commit_idx is not None:
+                raise ValueError(f"{rel_path}: duplicate commit in latest Builds entry")
+            commit_idx = idx
+            commit_val = m_cm.group(2)
+
+        rust_matches = list(FDROID_RUST_TOOLCHAIN_RE.finditer(stripped))
+        if rust_matches:
+            if len(rust_matches) > 1 or rust_idx is not None:
+                raise ValueError(
+                    f"{rel_path}: duplicate --default-toolchain in latest Builds entry"
+                )
+            rust_idx = idx
+            rust_val = rust_matches[0].group(2)
+
+        m_sdk = FDROID_SDKMANAGER_LINE_RE.match(stripped)
+        if m_sdk:
+            if sdk_idx is not None:
+                raise ValueError(f"{rel_path}: duplicate sdkmanager line in latest Builds entry")
+            sdk_idx = idx
+            try:
+                sdk_tokens = shlex.split(m_sdk.group(2))
+            except ValueError as err:
+                raise ValueError(f"{rel_path}: malformed sdkmanager line: {err}") from err
+
+    if version_name_idx is None or version_name_val is None:
+        raise ValueError(f"{rel_path}: no versionName found in latest Builds entry")
+    if version_code_idx is None or version_code_val is None:
+        raise ValueError(f"{rel_path}: no versionCode found in latest Builds entry")
+    if commit_idx is None or commit_val is None:
+        raise ValueError(f"{rel_path}: no commit found in latest Builds entry")
+    if rust_idx is None or rust_val is None:
+        raise ValueError(f"{rel_path}: no --default-toolchain found in latest Builds entry")
+    if sdk_idx is None or sdk_tokens is None:
+        raise ValueError(f"{rel_path}: no sdkmanager line found in latest Builds entry")
+
+    sdk_platforms = tuple(
+        int(m.group(1)) for token in sdk_tokens if (m := FDROID_SDK_PLATFORM_RE.match(token))
+    )
+    sdk_build_tools = tuple(
+        m.group(1) for token in sdk_tokens if (m := FDROID_SDK_BUILD_TOOLS_RE.match(token))
+    )
+    if not sdk_platforms:
+        raise ValueError(f"{rel_path}: no platforms;android-<api> argument in sdkmanager line")
+    if not sdk_build_tools:
+        raise ValueError(f"{rel_path}: no build-tools;<version> argument in sdkmanager line")
+
+    report = FdroidRecipeReport(
+        version_name=version_name_val,
+        version_code=version_code_val,
+        commit=commit_val,
+        current_version=current_version_val,
+        current_version_code=current_version_code_val,
+        rust_toolchain=rust_val,
+        sdk_platforms=sdk_platforms,
+        sdk_build_tools=sdk_build_tools,
+    )
+
+    if new_version is not None:
+        new_code = fdroid_version_code(new_version)
+        new_tag = f"v{new_version}"
+
+        def replace_line(line_idx: int, pattern: re.Pattern[str], value: str) -> None:
+            raw = lines[line_idx]
+            body = raw.rstrip("\r\n")
+            ending = raw[len(body) :]
+            m = pattern.match(body)
+            if not m:
+                raise ValueError(f"{rel_path}: failed to update line {line_idx + 1}")
+            lines[line_idx] = f"{m.group(1)}{value}{m.group(3)}{ending}"
+
+        replace_line(version_name_idx, FDROID_VERSION_NAME_RE, new_version)
+        replace_line(version_code_idx, FDROID_VERSION_CODE_RE, str(new_code))
+        replace_line(commit_idx, FDROID_COMMIT_RE, new_tag)
+        replace_line(current_version_idx, FDROID_CURRENT_VERSION_RE, new_version)
+        replace_line(current_version_code_idx, FDROID_CURRENT_VERSION_CODE_RE, str(new_code))
+
+    if new_rust_toolchain is not None:
+        raw = lines[rust_idx]
+        body = raw.rstrip("\r\n")
+        ending = raw[len(body) :]
+        updated_body, count = FDROID_RUST_TOOLCHAIN_RE.subn(
+            rf"\g<1>{new_rust_toolchain}\g<3>", body, count=1
+        )
+        if count != 1:
+            raise ValueError(f"{rel_path}: failed to update --default-toolchain")
+        lines[rust_idx] = f"{updated_body}{ending}"
+
+    if new_compile_sdk is not None:
+        has_platform = new_compile_sdk in sdk_platforms
+        has_bt = any(
+            bt == str(new_compile_sdk) or bt.startswith(f"{new_compile_sdk}.")
+            for bt in sdk_build_tools
+        )
+        if not (has_platform and has_bt):
+            raw = lines[sdk_idx]
+            body = raw.rstrip("\r\n")
+            ending = raw[len(body) :]
+            m_sdk = FDROID_SDKMANAGER_LINE_RE.match(body)
+            if not m_sdk:
+                raise ValueError(f"{rel_path}: failed to update sdkmanager line")
+            matching_bt = [
+                token
+                for token in sdk_tokens
+                if (m_bt := FDROID_SDK_BUILD_TOOLS_RE.match(token))
+                and (
+                    m_bt.group(1) == str(new_compile_sdk)
+                    or m_bt.group(1).startswith(f"{new_compile_sdk}.")
+                )
+            ]
+            new_tokens: list[str] = [f"platforms;android-{new_compile_sdk}"]
+            if matching_bt:
+                new_tokens.extend(matching_bt)
+            else:
+                new_tokens.append(f"build-tools;{new_compile_sdk}.0.0")
+            for token in sdk_tokens:
+                if token == f"platforms;android-{new_compile_sdk}":
+                    continue
+                if FDROID_SDK_BUILD_TOOLS_RE.match(token):
+                    continue
+                if token not in new_tokens:
+                    new_tokens.append(token)
+            new_args = " ".join(f"'{token}'" for token in new_tokens)
+            lines[sdk_idx] = f"{m_sdk.group(1)}{new_args}{ending}"
+
+    return report, "".join(lines)
+
+
+def inspect_fdroid_recipe(text: str, rel_path: str) -> FdroidRecipeReport:
+    report, _ = _fdroid_recipe_process(text, rel_path)
+    return report
+
+
+def update_fdroid_recipe(
+    text: str,
+    rel_path: str,
+    new_version: str,
+    new_rust_toolchain: str,
+    new_compile_sdk: int,
+) -> str:
+    _, updated = _fdroid_recipe_process(
+        text,
+        rel_path,
+        new_version=new_version,
+        new_rust_toolchain=new_rust_toolchain,
+        new_compile_sdk=new_compile_sdk,
+    )
+    return updated
 
 
 def update_toml_version(text: str, section: str, rel_path: str, new_version: str) -> str:
@@ -628,6 +999,55 @@ def run_check(reader: SourceReader, expected: str | None = None, quiet: bool = F
         )
     )
 
+    expected_fdroid_code = fdroid_version_code(canonical)
+    expected_fdroid_commit = f"v{canonical}"
+    expected_rust_toolchain = read_toml_string(
+        reader.read_text(TAURI_RUST_TOOLCHAIN), "toolchain", "channel", TAURI_RUST_TOOLCHAIN
+    )
+    expected_compile_sdk = read_gradle_compile_sdk(
+        reader.read_text(ANDROID_PLUGIN_GRADLE), ANDROID_PLUGIN_GRADLE
+    )
+    fdroid = inspect_fdroid_recipe(reader.read_text(FDROID_RECIPE), FDROID_RECIPE)
+    fdroid_details: list[str] = []
+    if fdroid.version_name != canonical:
+        fdroid_details.append(f"versionName={fdroid.version_name} (expected {canonical})")
+    if fdroid.version_code != expected_fdroid_code:
+        fdroid_details.append(
+            f"versionCode={fdroid.version_code} (expected {expected_fdroid_code})"
+        )
+    if fdroid.commit != expected_fdroid_commit:
+        fdroid_details.append(f"commit={fdroid.commit} (expected {expected_fdroid_commit})")
+    if fdroid.current_version != canonical:
+        fdroid_details.append(f"CurrentVersion={fdroid.current_version} (expected {canonical})")
+    if fdroid.current_version_code != expected_fdroid_code:
+        fdroid_details.append(
+            f"CurrentVersionCode={fdroid.current_version_code} (expected {expected_fdroid_code})"
+        )
+    if fdroid.rust_toolchain != expected_rust_toolchain:
+        fdroid_details.append(
+            f"rust={fdroid.rust_toolchain} (expected {expected_rust_toolchain})"
+        )
+    if expected_compile_sdk not in fdroid.sdk_platforms:
+        fdroid_details.append(f"sdk missing platforms;android-{expected_compile_sdk}")
+    if not any(
+        bt == str(expected_compile_sdk) or bt.startswith(f"{expected_compile_sdk}.")
+        for bt in fdroid.sdk_build_tools
+    ):
+        fdroid_details.append(f"sdk missing build-tools;{expected_compile_sdk}.*")
+    sdk_summary = "+".join(str(api) for api in fdroid.sdk_platforms)
+    rows.append(
+        CheckRow(
+            path=FDROID_RECIPE,
+            kind="recipe",
+            found=(
+                f"{fdroid.version_name} (code {fdroid.version_code}, "
+                f"rust {fdroid.rust_toolchain}, sdk {sdk_summary})"
+            ),
+            ok=(len(fdroid_details) == 0),
+            detail="; ".join(fdroid_details),
+        )
+    )
+
     # Order rows to match MANAGED_FILES consistently.
     order = {path: idx for idx, path in enumerate(MANAGED_FILES)}
     rows.sort(key=lambda r: order[r.path])
@@ -748,6 +1168,25 @@ def run_set(reader: SourceReader, target_version: str) -> int:
         )
     )
 
+    rust_toolchain = read_toml_string(
+        reader.read_text(TAURI_RUST_TOOLCHAIN), "toolchain", "channel", TAURI_RUST_TOOLCHAIN
+    )
+    compile_sdk = read_gradle_compile_sdk(
+        reader.read_text(ANDROID_PLUGIN_GRADLE), ANDROID_PLUGIN_GRADLE
+    )
+    updates.append(
+        (
+            FDROID_RECIPE,
+            update_fdroid_recipe(
+                reader.read_text(FDROID_RECIPE),
+                FDROID_RECIPE,
+                version,
+                rust_toolchain,
+                compile_sdk,
+            ),
+        )
+    )
+
     for rel_path, content in updates:
         if reader.write_text(rel_path, content):
             changed.append(rel_path)
@@ -774,18 +1213,18 @@ def run_set(reader: SourceReader, target_version: str) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Synchronize and validate Brulion's version across all manifests and lockfiles."
+        description="Synchronize and validate Brulion's version across all manifests, lockfiles, and the F-Droid recipe."
     )
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument(
         "--check",
         action="store_true",
-        help="Verify all 6 manifests and 5 lockfiles match a single canonical X.Y.Z version.",
+        help="Verify all 6 manifests, 5 lockfiles, and the F-Droid recipe match a single canonical X.Y.Z version.",
     )
     group.add_argument(
         "--set",
         metavar="X.Y.Z",
-        help="Set all 6 manifests and 5 lockfiles to canonical SemVer X.Y.Z.",
+        help="Set all 6 manifests, 5 lockfiles, and the F-Droid recipe to canonical SemVer X.Y.Z.",
     )
     group.add_argument(
         "--from-cargo",

@@ -1041,16 +1041,41 @@ lock() {                                                             # <version>
 synced() {
   local dir=$1 pkg
   cp -- "$scripts_dir/sync-versions.py" "$scripts_dir/build-wasm-plugins.sh" "$dir/scripts/"
-  mkdir -p "$dir/src-tauri" "$dir/src-wasm" "$dir/web" "$dir/plugins"
+  mkdir -p "$dir/src-tauri/plugins/brulion-android/android" "$dir/src-wasm" "$dir/web" "$dir/plugins" \
+    "$dir/packaging/fdroid"
   lock 0.3.5 brulion-core >"$dir/rust/Cargo.lock"
   printf '%s\n' '[package]' 'name = "brulion"' 'version = "0.3.5"' >"$dir/src-tauri/Cargo.toml"
   lock 0.3.5 brulion brulion-core >"$dir/src-tauri/Cargo.lock"
   printf '%s\n' '{' '  "productName": "Brulion",' '  "version": "0.3.5"' '}' >"$dir/src-tauri/tauri.conf.json"
+  printf '%s\n' '[toolchain]' 'channel = "1.100.0"' 'profile = "minimal"' >"$dir/src-tauri/rust-toolchain.toml"
+  printf '%s\n' 'android {' '    compileSdk = 37' '}' >"$dir/src-tauri/plugins/brulion-android/android/build.gradle.kts"
   printf '%s\n' '[package]' 'name = "brulion-wasm"' 'version = "0.3.5"' >"$dir/src-wasm/Cargo.toml"
   lock 0.3.5 brulion-core brulion-wasm >"$dir/src-wasm/Cargo.lock"
   printf '%s\n' '{' '  "name": "brulion-web",' '  "version": "0.3.5"' '}' >"$dir/web/package.json"
   printf '%s\n' '{' '  "name": "brulion-web",' '  "version": "0.3.5",' '  "packages": {' \
     '    "": { "name": "brulion-web", "version": "0.3.5" }' '  }' '}' >"$dir/web/package-lock.json"
+  cat >"$dir/packaging/fdroid/io.github.januszbit.brulion.yml" <<'EOF'
+Categories:
+  - Note
+License: AGPL-3.0-or-later
+AutoName: Brulion
+RepoType: git
+Repo: https://github.com/janusz-bit/brulion.git
+
+Builds:
+  - versionName: 0.3.5
+    versionCode: 3005
+    commit: v0.3.5
+    prebuild:
+      - sdkmanager 'platforms;android-37' 'build-tools;37.0.0' 'platforms;android-36'
+      - RUSTUP_VERSION=1.29.3 $$rustup$$/rustup-init.sh -y --no-modify-path --profile minimal --default-toolchain 1.100.0 --target aarch64-linux-android
+    ndk: r27c
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags ^v[0-9]+\.[0-9]+\.[0-9]+$
+CurrentVersion: 0.3.5
+CurrentVersionCode: 3005
+EOF
   printf '%s\n' '[workspace]' 'resolver = "3"' \
     'members = ["brulion-plugin-sdk", "example-hello", "nawyki", "silownia", "fiszki", "asystent"]' '' \
     '[workspace.package]' 'version = "0.3.5"' 'edition = "2024"' >"$dir/plugins/Cargo.toml"
@@ -1108,7 +1133,9 @@ expect "... its commit has every managed file, the manifest and the five .wasm f
 expect "... plugins/Cargo.toml has 0.3.6" test "$(file_on "$work" main plugins/Cargo.toml | grep -c '^version = "0\.3\.6"$')" = 1
 expect "... plugins/Cargo.lock has its six members at 0.3.6" test "$(file_on "$work" main plugins/Cargo.lock | grep -c '^version = "0\.3\.6"$')" = 6
 expect "... and the registry package where it was" test "$(file_on "$work" main plugins/Cargo.lock | grep -A1 '^name = "zazolc"$' | tail -n 1)" = 'version = "0.3.5"'
-expect "... every manifest and lockfile agrees on 0.3.6" agree "$work" main 0.3.6
+expect "... packaging/fdroid/io.github.januszbit.brulion.yml has 0.3.6 / 3006 / v0.3.6" test \
+  "$(file_on "$work" main packaging/fdroid/io.github.januszbit.brulion.yml | grep -cE '^(  - versionName: 0\.3\.6|    versionCode: 3006|    commit: v0\.3\.6|CurrentVersion: 0\.3\.6|CurrentVersionCode: 3006)$')" = 5
+expect "... every manifest, lockfile and F-Droid recipe agrees on 0.3.6" agree "$work" main 0.3.6
 expect "... the plugins are built from 0.3.6" test "$(file_on "$work" main "${blobs[2]}")" = "wasm nawyki 0.3.6 zażółć gęślą jaźń"
 expect "... the example too" test "$(file_on "$work" main "${blobs[4]}")" = "wasm example-hello 0.3.6 zażółć gęślą jaźń"
 expect "... and SOURCE_SHA256 is that of the commit's files" fresh "$work" main
