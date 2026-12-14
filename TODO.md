@@ -92,21 +92,6 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
     verifying switching UI language to `pl`/`de`/`en` updates `tr!` output live (including Todoist
     import warnings/errors).
 
-* **Wire `brulion-app-io`'s `ConflictResolver` into `brulion-app-shell`'s `conflicts.resolve`**
-  *(proposed by Fable 5.2 in PR #373, verified 2026-12-14)*
-  * **Problem:** `ConflictResolver` (`rust/crates/brulion-app-io/src/conflictresolver.rs`) is not
-    called by `brulion-app-shell`; `conflicts.resolve` in
-    `rust/crates/brulion-app-shell/src/workspace_tools.rs:410-545` treats every conflict as plain
-    text and deletes resolved conflict copies via `vault.remove_permanently` instead of supporting
-    drawing (`.svg`/`.excalidraw.md`) and `.canvas` merges with `History` base selection and moving
-    resolved copies to `.trash/`.
-  * **Done when:** `conflicts.list` and `conflicts.resolve` in `brulion-app-shell` delegate
-    drawing, canvas, and text conflict merging to `ConflictResolver` (or share its merge + `.trash/`
-    preservation behavior) without regressing comment conflict handling.
-  * **Tests:** `brulion-app-shell` RPC tests covering drawing, `.canvas`, and Markdown conflicts
-    (with Polish filenames/content), asserting merged output and `.trash/` preservation of the
-    conflict copy.
-
 * **Close autocomplete listbox cleanly and support `Alt+Enter` wiki-link follow in `BlockOutliner`'s
   append ghost row** *(proposed by Gemini 4 Neon in PR #376, verified 2026-12-14)*
   * **Problem:** `outliner-append-input` (`web/src/shell/BlockOutliner.tsx:2317-2450, 3045-3056`)
