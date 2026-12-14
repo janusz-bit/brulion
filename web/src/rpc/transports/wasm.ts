@@ -17,6 +17,16 @@ export interface WasmBridge {
   readBackupBytes?(backupName: string): Uint8Array;
   /** Monotonic revision covering filesystem writes and in-memory shell settings/state mutations. */
   persistenceRevision?(): number;
+  /** JSON array of `{ path, size, mtime }` for all syncable files in the active user vault. */
+  listVaultFiles?(): string;
+  /** Raw bytes of a syncable relative file in the active user vault (`null` if absent). */
+  readVaultFile?(relPath: string): Uint8Array | null;
+  /** Write raw bytes to an exact syncable relative path inside the active user vault. */
+  writeVaultFile?(relPath: string, bytes: Uint8Array): void;
+  /** Delete a syncable relative file from the active user vault (`true` if removed). */
+  deleteVaultFile?(relPath: string): boolean;
+  /** Re-open the active user vault so `VaultIndex` and event listeners observe batch writes. */
+  reloadVault?(): void;
 }
 
 /**

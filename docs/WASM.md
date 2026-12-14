@@ -237,6 +237,48 @@ refusal rare and tells the user which tab to use:
 After a takeover two tabs that edited different notes hold both edits: the second tab's notebook
 is the first tab's saved one plus its own changes.
 
+## Browser WebDAV / Nextcloud Sync
+
+Standalone browser builds support bidirectional WebDAV / Nextcloud synchronization over `fetch`
+(`web/src/rpc/browserWebdavSync.ts`, dynamically loaded through `web/src/rpc/browserParity.ts` so
+it stays out of the Tauri entry chunk):
+
+- **Exact 1:1 vault paths** — remote relative paths map directly to vault paths (multi-level nested
+  folders, journals such as `journals/YYYY_MM_DD.md`, templates, spaces, URL-encoded segments, and
+  Unicode / Polish diacritics `ąćęłńóśźż`) without flattening notes into the vault root.
+- **Complete directory traversal** — `PROPFIND` (`Depth: 1`) traverses every non-ignored remote
+  folder (no 64-directory truncation). A safety upper bound against redirect/symlink loops
+  (10,000 directories, depth 64, 500,000 entries) and any failing subdirectory `PROPFIND` abort the
+  sync with an explicit error and never proceed to upload or delete with a partial listing.
+- **Conditional transfers (`If-None-Match` / `If-Match`)** — uploads of new remote files send
+  `If-None-Match: *`; updates and remote deletions send `If-Match: "<etag>"` whenever an ETag is
+  known. HTTP `412 Precondition Failed` triggers a fresh `GET` and reconciliation (up to 3 retries)
+  instead of clobbering concurrent edits.
+- **Deletion tracking & safety guard** — a versioned per-vault / per-server base listing
+  (`brulion:browser-sync-state-v2`) propagates both local and remote deletions while keeping
+  modifications victorious over deletions. Mass deletions (≥ 10 files and > 25% of a side) or an
+  empty-side wipe (≥ 2 tracked files) pause before deleting anything and open the existing
+  `SyncDeletionGuardModal` (`syncGetPendingDeletions`, `syncResolveDeletionGuard` `'allow' |
+  'keep' | 'cancel'`, and `syncCancel` wired through `web/src/rpc/nativeBridge.ts`).
+- **Three-way merge & conflict copies** — when both sides edit a text note since its recorded base,
+  non-overlapping edits and concurrent appends (such as journal entries) merge automatically via
+  line-based 3-way merge. Overlapping edits, first-sync divergences, or binary conflicts keep the
+  local copy at the original path and save & upload the remote version as a deterministic
+  `.sync-conflict-YYYYMMDD-HHMMSS-BROWSER.<ext>` sibling copy (recognized by `conflicts.list` /
+  `conflicts.resolve`), so subsequent runs with no changes transfer nothing.
+- **Attachments** — `WasmAppShell` (`src-wasm/src/bridge.rs`, `src-wasm/src/lib.rs`) exposes
+  path-validated vault-file helpers (`listVaultFiles`, `readVaultFile`, `writeVaultFile`,
+  `deleteVaultFile`, `reloadVault`) on `window.__BRULION_WASM__`, enabling lossless byte-for-byte
+  sync of binary attachments (images, PDFs, audio, etc.) in the browser WASM build. When running
+  in an RPC-only fallback without direct vault-file access, non-Markdown attachments are explicitly
+  skipped and reported in the sync result (`skipped`, `skippedPaths`, and summary message).
+- **End-to-end encryption (E2EE)** — browser WebDAV sync refuses to run when E2EE is enabled so
+  plaintext notes are never uploaded to an encrypted remote; E2EE sync requires the native desktop
+  or Android app.
+- **CORS** — WebDAV / Nextcloud servers accessed from a browser origin must allow CORS for
+  `OPTIONS`, `PROPFIND`, `MKCOL`, `GET`, `HEAD`, `PUT`, and `DELETE` (including `Authorization`,
+  `Depth`, `If-Match`, `If-None-Match`, and exposing `ETag`).
+
 ## `wasm32-unknown-unknown` Target Configuration
 
 - **`getrandom 0.3`**: Enabled with `features = ["wasm_js"]` under

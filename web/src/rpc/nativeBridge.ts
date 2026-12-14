@@ -299,6 +299,8 @@ export interface SyncRunResult {
   recoveryKey?: string;
   needsConfirmation?: boolean;
   pendingDeletions?: SyncDeletionItemDto[];
+  skipped?: number;
+  skippedPaths?: string[];
 }
 
 export const DEFAULT_SYNC_CONFIG: SyncConfigDto = {
@@ -1985,6 +1987,11 @@ function normalizeSyncRunResult(res: Partial<SyncRunResult> | null | undefined):
           direction: item.direction === 'remote' ? 'remote' : 'local',
         }))
     : [];
+  const skippedPaths = Array.isArray(res?.skippedPaths)
+    ? res.skippedPaths.filter((p): p is string => typeof p === 'string')
+    : undefined;
+  const skipped =
+    typeof res?.skipped === 'number' ? res.skipped : skippedPaths ? skippedPaths.length : undefined;
   return {
     ok: Boolean(res?.ok),
     state: res?.state ?? 'offline',
@@ -1996,10 +2003,13 @@ function normalizeSyncRunResult(res: Partial<SyncRunResult> | null | undefined):
     merged: typeof res?.merged === 'number' ? res.merged : 0,
     conflicts: typeof res?.conflicts === 'number' ? res.conflicts : 0,
     message: typeof res?.message === 'string' ? res.message : '',
+    ...(typeof res?.error === 'string' ? { error: res.error } : {}),
     encrypted: Boolean(res?.encrypted),
     ...(recoveryKey ? { recoveryKey } : {}),
     needsConfirmation: Boolean(res?.needsConfirmation),
     pendingDeletions,
+    ...(typeof skipped === 'number' ? { skipped } : {}),
+    ...(skippedPaths ? { skippedPaths } : {}),
   };
 }
 
@@ -2009,7 +2019,7 @@ function normalizeSyncRunResult(res: Partial<SyncRunResult> | null | undefined):
 export async function runNativeSync(): Promise<SyncRunResult> {
   if (!isTauriRuntime()) {
     if (isWasmRuntime()) {
-      return (await loadBrowserParity()).browserRunWebdavSync();
+      return normalizeSyncRunResult(await (await loadBrowserParity()).browserRunWebdavSync());
     }
     return {
       ok: true,
@@ -2036,7 +2046,12 @@ export async function runNativeSync(): Promise<SyncRunResult> {
  * Requests cooperative cancellation of an active native sync pass (`sync_cancel`).
  */
 export async function syncCancel(): Promise<boolean> {
-  if (!isTauriRuntime()) return false;
+  if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      return (await loadBrowserParity()).browserCancelWebdavSync();
+    }
+    return false;
+  }
   try {
     return Boolean(await invoke<boolean>('sync_cancel'));
   } catch {
@@ -2048,7 +2063,12 @@ export async function syncCancel(): Promise<boolean> {
  * Returns pending deletions held back by the mass-deletion safety guard (`sync_get_pending_deletions`).
  */
 export async function syncGetPendingDeletions(): Promise<SyncDeletionItemDto[]> {
-  if (!isTauriRuntime()) return [];
+  if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      return (await loadBrowserParity()).browserGetPendingSyncDeletions();
+    }
+    return [];
+  }
   try {
     const raw = await invoke<SyncDeletionItemDto[]>('sync_get_pending_deletions');
     if (!Array.isArray(raw)) return [];
@@ -2070,6 +2090,11 @@ export async function syncResolveDeletionGuard(
   decision: 'allow' | 'keep' | 'cancel',
 ): Promise<SyncRunResult> {
   if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      return normalizeSyncRunResult(
+        await (await loadBrowserParity()).browserResolveSyncDeletionGuard(decision),
+      );
+    }
     return {
       ok: true,
       state: 'local',

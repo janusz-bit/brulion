@@ -46,30 +46,6 @@ no open items left.
     the Android share paths (stale store page, failing `page.read`, Undo after a later edit);
     desktop E2E: propose, edit the note, apply, expect a conflict and intact text.
 
-* **Fix browser WebDAV sync: keep folders, list every directory, propagate deletions, resolve
-  conflicts** *(proposed by Fable 5.2 audit, 2026-12-13)*
-  * **Problem:** `browserRunWebdavSync` (`web/src/rpc/browserParity.ts:494-760`) is a separate
-    TypeScript sync engine with data-damaging gaps: (1) a remote-only `Projekty/Plan.md` is created
-    with `page.create({ title })` and no folder (`:697-717`), landing at the vault root; the next
-    run uploads that root copy as a new remote file and tries to create the nested note again;
-    (2) listing stops after `MAX_DIRS = 64` directories (`:377-379`), so notes beyond that count as
-    "not on the server" and are uploaded without `If-Match` (`:674-676`), overwriting newer remote
-    versions; (3) deletions never propagate (`deleted: 0`), so deleted notes come back from the
-    other side; (4) a both-sides-changed note only increments `conflicts` (`:645`) on every run
-    with no merge or conflict copy; (5) only `.md` files sync (`:335`), so attachments never
-    arrive. The only test covers the E2EE refusal (`deepAuditRpcRegression.test.ts:50`).
-  * **Done when:** Browser sync either drives the Rust `brulion-sync` engine through a fetch-based
-    transport or the TypeScript engine is fixed so that: remote paths map to the same vault paths
-    (folders and journals included, Polish names), listing has no silent cap (an explicit error
-    past a limit), uploads of files believed new use `If-None-Match: *`, deletions are tracked
-    with a base listing and confirmed through the existing deletion-guard dialog, conflicts
-    produce a merge or a `sync-conflict` copy, and attachments sync or are reported as skipped.
-    Two consecutive runs with no changes transfer nothing.
-  * **Tests:** Vitest against an in-memory fake WebDAV `fetch` (nested folders, more than 64
-    directories, delete on each side, both-sides edit, `412`, idempotent second run, `ąćęłńóśźż`
-    names); Playwright in `tests/web/` against a small Node WebDAV fixture server, checking the
-    tree after two runs and after a remote delete.
-
 * **Contain render errors: React error boundaries around the app and each view** *(proposed by
   Fable 5.2 audit, 2026-12-13)*
   * **Problem:** `web/src` has no error boundary (`createRoot(rootEl).render(...)` in

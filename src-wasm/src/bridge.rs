@@ -11,6 +11,7 @@ use brulion_app_shell::{
     ShellConfig, VaultDeleteResult, VaultDocsResult, VaultStatus, is_docs_vault_path,
 };
 use brulion_host::Clock;
+use brulion_sync::syncengine::is_syncable_path;
 use brulion_vault::{MemFs, VaultFs};
 use serde::{Deserialize, Serialize};
 
@@ -30,6 +31,15 @@ pub const SNAPSHOT_VERSION: u32 = 1;
 pub enum SnapshotEntry {
     Utf8(String),
     Base64(String),
+}
+
+/// Metadata entry for a syncable file in the active browser vault (`MemFs`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultFileEntry {
+    pub path: String,
+    pub size: u64,
+    pub mtime: i64,
 }
 
 /// Complete JSON-serializable snapshot of the in-memory browser notebooks (`MemFs`).
@@ -262,6 +272,113 @@ impl BrowserShell {
         self.fs
             .file(&full_path)
             .ok_or_else(|| format!("Backup file not found: '{backup_name}'"))
+    }
+
+    fn active_user_vault_root(&self) -> Result<String, String> {
+        if self.shell.is_in_docs_vault() {
+            return Err("Cannot sync the read-only documentation notebook".to_string());
+        }
+        if self.vault_path.is_empty() {
+            return Err("No vault is currently open".to_string());
+        }
+        Ok(self.vault_path.clone())
+    }
+
+    /// List all syncable files in the active user vault (`MemFs`) as a JSON array of
+    /// [`VaultFileEntry`]. Ignores `.trash/`, `.git/`, `.brulion/state/`, and temp files using
+    /// `brulion_sync::syncengine::is_syncable_path`.
+    pub fn list_vault_files_json(&self) -> Result<String, String> {
+        let root = self.active_user_vault_root()?;
+        let mut entries = Vec::new();
+        for rel in self.fs.files_below(&root) {
+            if !is_syncable_path(&rel) {
+                continue;
+            }
+            let full = join_abs(&root, &rel);
+            let Some(meta) = self.fs.metadata(&full) else {
+                continue;
+            };
+            if meta.is_dir() {
+                continue;
+            }
+            let Some(target) = meta.target else {
+                continue;
+            };
+            entries.push(VaultFileEntry {
+                path: rel,
+                size: u64::try_from(target.size).unwrap_or(0),
+                mtime: target.mtime_ms,
+            });
+        }
+        serde_json::to_string(&entries)
+            .map_err(|err| format!("Failed to serialize vault file list: {err}"))
+    }
+
+    /// Read raw bytes of a syncable relative path inside the active user vault (`None` if absent).
+    pub fn read_vault_file_bytes(&self, rel_path: &str) -> Result<Option<Vec<u8>>, String> {
+        let root = self.active_user_vault_root()?;
+        validate_sync_relative_path(rel_path)?;
+        let full = join_abs(&root, rel_path);
+        Ok(self.fs.file(&full))
+    }
+
+    /// Write raw bytes to an exact syncable relative path inside the active user vault, creating
+    /// parent directories automatically. Call [`Self::reload_active_vault`] once after a batch of
+    /// sync writes/deletions so `AppShell` re-indexes the vault and emits `vault.changed`.
+    pub fn write_vault_file_bytes(&mut self, rel_path: &str, bytes: &[u8]) -> Result<(), String> {
+        let root = self.active_user_vault_root()?;
+        validate_sync_relative_path(rel_path)?;
+        let full = join_abs(&root, rel_path);
+        if self.fs.metadata(&full).is_some_and(|m| m.is_dir()) {
+            return Err(format!(
+                "Cannot overwrite directory with file: '{rel_path}'"
+            ));
+        }
+        for (slash, _) in rel_path.match_indices('/') {
+            let parent = join_abs(&root, &rel_path[..slash]);
+            if self.fs.metadata(&parent).is_some_and(|m| !m.is_dir()) {
+                return Err(format!(
+                    "Cannot create parent directory '{}' because a file exists there",
+                    &rel_path[..slash]
+                ));
+            }
+        }
+        self.fs.sync_clock_ns(clock_now_ns(&self.clock));
+        if !self.fs.write_file(&full, bytes, None) {
+            return Err(format!("Failed to write vault file: '{rel_path}'"));
+        }
+        Ok(())
+    }
+
+    /// Delete a syncable relative file from the active user vault. Returns `true` when a file was
+    /// removed, `false` when it was already absent.
+    pub fn delete_vault_file(&mut self, rel_path: &str) -> Result<bool, String> {
+        let root = self.active_user_vault_root()?;
+        validate_sync_relative_path(rel_path)?;
+        let full = join_abs(&root, rel_path);
+        let Some(meta) = self.fs.metadata(&full) else {
+            return Ok(false);
+        };
+        if meta.is_dir() {
+            return Err(format!("Cannot delete directory as file: '{rel_path}'"));
+        }
+        self.fs.sync_clock_ns(clock_now_ns(&self.clock));
+        if !self.fs.remove_file(&full) {
+            return Err(format!("Failed to delete vault file: '{rel_path}'"));
+        }
+        Ok(true)
+    }
+
+    /// Re-open the active user vault in [`AppShell`] after batch filesystem updates (such as
+    /// browser WebDAV sync) so `VaultIndex`, sidebar tree, attachments, conflicts, and IndexedDB
+    /// persistence all observe the updated files.
+    pub fn reload_active_vault(&mut self) -> Result<(), String> {
+        let root = self.active_user_vault_root()?;
+        self.fs.sync_clock_ns(clock_now_ns(&self.clock));
+        self.shell
+            .open_vault(&root)
+            .map(|_| ())
+            .map_err(|err| err.to_string())
     }
 
     /// Serialize every user notebook inside `MemFs` (the active user vault, any additional recent
@@ -551,6 +668,14 @@ fn normalize_vault_root(candidate: &str, fallback: &str) -> Result<String, Strin
         }
     }
     Ok(chosen.to_string())
+}
+
+fn validate_sync_relative_path(rel: &str) -> Result<(), String> {
+    validate_relative_path(rel)?;
+    if !is_syncable_path(rel) {
+        return Err(format!("Path is not syncable: '{rel}'"));
+    }
+    Ok(())
 }
 
 fn validate_relative_path(rel: &str) -> Result<(), String> {
@@ -1230,5 +1355,117 @@ mod tests {
                 .file("/brulion-web/Źródło ąćęłńóśźż.md")
                 .is_some()
         );
+    }
+
+    #[test]
+    fn vault_file_sync_helpers_round_trip_nested_notes_attachments_and_conflicts() {
+        let mut shell = BrowserShell::new_demo_with_clock("pl", fixed_clock());
+        let _ = shell.drain_events_json();
+
+        // Write nested note with Polish diacritics, a conflict copy, and a binary PNG attachment.
+        let note_path = "Projekty/2026/Żółć i Łódź.md";
+        let note_body = "# Plan\n- Zażółć gęślą jaźń\n".as_bytes();
+        shell.write_vault_file_bytes(note_path, note_body).unwrap();
+
+        let conflict_path = "Projekty/2026/Żółć i Łódź.sync-conflict-20261214-083000-BROWSER.md";
+        shell
+            .write_vault_file_bytes(conflict_path, "# Plan\n- Wersja zdalna\n".as_bytes())
+            .unwrap();
+
+        let png_path = "assets/diagram-łódź.png";
+        let png_bytes: &[u8] = &[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff];
+        shell.write_vault_file_bytes(png_path, png_bytes).unwrap();
+
+        // Ignored files written directly to MemFs must never appear in syncable listing.
+        shell
+            .fs()
+            .write_file("/brulion-web/.trash/old.md", b"trashed", None);
+        shell
+            .fs()
+            .write_file("/brulion-web/.brulion/state/cache.bin", b"state", None);
+
+        let listed: Vec<super::VaultFileEntry> =
+            serde_json::from_str(&shell.list_vault_files_json().unwrap()).unwrap();
+        let paths: Vec<&str> = listed.iter().map(|e| e.path.as_str()).collect();
+        assert!(paths.contains(&note_path), "{paths:?}");
+        assert!(paths.contains(&conflict_path), "{paths:?}");
+        assert!(paths.contains(&png_path), "{paths:?}");
+        assert!(!paths.iter().any(|p| p.starts_with(".trash/")));
+        assert!(!paths.iter().any(|p| p.starts_with(".brulion/state/")));
+
+        assert_eq!(
+            shell.read_vault_file_bytes(note_path).unwrap().as_deref(),
+            Some(note_body)
+        );
+        assert_eq!(
+            shell.read_vault_file_bytes(png_path).unwrap().as_deref(),
+            Some(png_bytes)
+        );
+        assert_eq!(shell.read_vault_file_bytes("missing.md").unwrap(), None);
+
+        // Path traversal and ignored paths are refused.
+        assert!(shell.write_vault_file_bytes("../escape.md", b"x").is_err());
+        assert!(shell.write_vault_file_bytes(".trash/x.md", b"x").is_err());
+        assert!(shell.read_vault_file_bytes(".git/config").is_err());
+        assert!(shell.delete_vault_file(".brulion/state/cache.bin").is_err());
+
+        // Reload updates VaultIndex, tree.list, attachments.list, conflicts.list, and emits VaultChanged.
+        shell.reload_active_vault().unwrap();
+        let events: Vec<ShellEvent> = shell
+            .drain_events_json()
+            .into_iter()
+            .map(|j| serde_json::from_str(&j).unwrap())
+            .collect();
+        assert!(events.iter().any(|ev| matches!(
+            ev,
+            ShellEvent::VaultChanged { reason, .. }
+                if *reason == brulion_app_shell::VaultChangeReason::Opened
+        )));
+
+        let tree: brulion_app_shell::TreeListResult =
+            serde_json::from_str(&shell.rpc_json("tree.list", "{}").unwrap()).unwrap();
+        let all_ids: Vec<&str> = tree
+            .folders
+            .iter()
+            .flat_map(|f| f.pages.iter().map(|p| p.id.as_str()))
+            .collect();
+        assert!(all_ids.contains(&note_path), "{all_ids:?}");
+
+        let attachments: brulion_app_shell::AttachmentsListResult =
+            serde_json::from_str(&shell.rpc_json("attachments.list", "{}").unwrap()).unwrap();
+        assert!(
+            attachments.items.iter().any(|a| a.path == png_path),
+            "{attachments:?}"
+        );
+
+        let conflicts: brulion_app_shell::ConflictsListResult =
+            serde_json::from_str(&shell.rpc_json("conflicts.list", "{}").unwrap()).unwrap();
+        assert!(
+            conflicts
+                .conflicts
+                .iter()
+                .any(|c| c.id == conflict_path && c.path == note_path),
+            "{conflicts:?}"
+        );
+
+        // Deleting a synced file removes it cleanly and reload reflects removal.
+        assert!(shell.delete_vault_file(note_path).unwrap());
+        assert!(!shell.delete_vault_file(note_path).unwrap());
+        shell.reload_active_vault().unwrap();
+        let tree_after: brulion_app_shell::TreeListResult =
+            serde_json::from_str(&shell.rpc_json("tree.list", "{}").unwrap()).unwrap();
+        let ids_after: Vec<&str> = tree_after
+            .folders
+            .iter()
+            .flat_map(|f| f.pages.iter().map(|p| p.id.as_str()))
+            .collect();
+        assert!(!ids_after.contains(&note_path));
+
+        // Read-only docs vault refuses vault file mutations.
+        shell
+            .rpc_json("vault.openDocs", r#"{"language":"pl"}"#)
+            .unwrap();
+        assert!(shell.list_vault_files_json().is_err());
+        assert!(shell.write_vault_file_bytes("X.md", b"x").is_err());
     }
 }

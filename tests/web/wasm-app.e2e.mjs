@@ -2127,3 +2127,382 @@ test('two tabs: the second is paused, takes over, and both notes survive a reloa
   errorsA.assertClean();
   errorsB.assertClean();
 });
+
+function createWebdavFixtureServer(basePath = '/dav/Brulion') {
+  const normBase = basePath.replace(/\/+$/, '');
+  const files = new Map();
+  const dirs = new Set(['']);
+  const requests = [];
+  let etagSeq = 1;
+
+  const nextEtag = () => `e2e-etag-${etagSeq++}`;
+  const ensureParents = (relPath) => {
+    const segs = relPath.split('/').filter(Boolean);
+    let acc = '';
+    for (let i = 0; i < segs.length - 1; i += 1) {
+      acc = acc ? `${acc}/${segs[i]}` : segs[i];
+      dirs.add(acc);
+    }
+  };
+  const putFile = (relPath, data, contentType = 'text/markdown; charset=utf-8') => {
+    const clean = relPath.replace(/^\/+|\/+$/g, '');
+    ensureParents(clean);
+    const bytes = Buffer.isBuffer(data)
+      ? Buffer.from(data)
+      : data instanceof Uint8Array
+        ? Buffer.from(data)
+        : Buffer.from(String(data), 'utf8');
+    const etag = nextEtag();
+    files.set(clean, {
+      bytes,
+      etag,
+      lastModified: new Date(1_760_000_000_000 + etagSeq * 1000).toUTCString(),
+      contentType,
+    });
+    return etag;
+  };
+  const encodeHref = (relPath, isDir) => {
+    if (!relPath) return `${normBase}/`;
+    const enc = relPath
+      .split('/')
+      .filter(Boolean)
+      .map((s) => encodeURIComponent(s))
+      .join('/');
+    return isDir ? `${normBase}/${enc}/` : `${normBase}/${enc}`;
+  };
+  const escXml = (s) =>
+    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const stripEtag = (raw) =>
+    String(raw || '')
+      .trim()
+      .replace(/^W\//i, '')
+      .replace(/^"(.*)"$/, '$1');
+
+  const corsHeaders = {
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'OPTIONS, PROPFIND, GET, HEAD, PUT, MKCOL, DELETE',
+    'Access-Control-Allow-Headers': 'Authorization, Content-Type, Depth, If-Match, If-None-Match',
+    'Access-Control-Expose-Headers': 'ETag, Last-Modified, Content-Length',
+  };
+
+  const davServer = http.createServer((req, res) => {
+    const method = (req.method || 'GET').toUpperCase();
+    if (method === 'OPTIONS') {
+      res.writeHead(204, corsHeaders);
+      res.end();
+      return;
+    }
+
+    const parsed = new URL(req.url || '/', 'http://127.0.0.1');
+    const decodedPath = parsed.pathname
+      .split('/')
+      .map((seg) => decodeURIComponent(seg))
+      .join('/')
+      .replace(/\/+$/, '');
+    let relPath = null;
+    if (decodedPath === normBase) {
+      relPath = '';
+    } else if (decodedPath.startsWith(`${normBase}/`)) {
+      relPath = decodedPath.slice(normBase.length + 1);
+    }
+    if (relPath === null) {
+      res.writeHead(404, corsHeaders);
+      res.end('Not Found');
+      return;
+    }
+
+    requests.push({
+      method,
+      path: relPath,
+      ifMatch: req.headers['if-match'] || null,
+      ifNoneMatch: req.headers['if-none-match'] || null,
+    });
+
+    const chunks = [];
+    req.on('data', (chunk) => chunks.push(chunk));
+    req.on('end', () => {
+      const body = Buffer.concat(chunks);
+
+      if (method === 'PROPFIND') {
+        if (!dirs.has(relPath)) {
+          res.writeHead(404, corsHeaders);
+          res.end('Not Found');
+          return;
+        }
+        const depth = String(req.headers.depth ?? '1');
+        const blocks = [
+          `<d:response><d:href>${escXml(encodeHref(relPath, true))}</d:href>` +
+            `<d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop>` +
+            `<d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`,
+        ];
+        if (depth !== '0') {
+          const prefix = relPath ? `${relPath}/` : '';
+          for (const dir of dirs) {
+            if (!dir || dir === relPath || !dir.startsWith(prefix)) continue;
+            if (dir.slice(prefix.length).includes('/')) continue;
+            blocks.push(
+              `<d:response><d:href>${escXml(encodeHref(dir, true))}</d:href>` +
+                `<d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop>` +
+                `<d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`,
+            );
+          }
+          for (const [fPath, file] of files) {
+            if (!fPath.startsWith(prefix)) continue;
+            if (fPath.slice(prefix.length).includes('/')) continue;
+            blocks.push(
+              `<d:response><d:href>${escXml(encodeHref(fPath, false))}</d:href>` +
+                `<d:propstat><d:prop><d:resourcetype/>` +
+                `<d:getetag>&quot;${escXml(file.etag)}&quot;</d:getetag>` +
+                `<d:getlastmodified>${escXml(file.lastModified)}</d:getlastmodified>` +
+                `<d:getcontentlength>${file.bytes.length}</d:getcontentlength>` +
+                `</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`,
+            );
+          }
+        }
+        res.writeHead(207, {
+          ...corsHeaders,
+          'Content-Type': 'application/xml; charset=utf-8',
+        });
+        res.end(
+          `<?xml version="1.0" encoding="utf-8"?><d:multistatus xmlns:d="DAV:">${blocks.join('')}</d:multistatus>`,
+        );
+        return;
+      }
+
+      if (method === 'MKCOL') {
+        if (dirs.has(relPath)) {
+          res.writeHead(405, corsHeaders);
+          res.end();
+          return;
+        }
+        const parent = relPath.includes('/') ? relPath.slice(0, relPath.lastIndexOf('/')) : '';
+        if (!dirs.has(parent)) {
+          res.writeHead(409, corsHeaders);
+          res.end();
+          return;
+        }
+        dirs.add(relPath);
+        res.writeHead(201, corsHeaders);
+        res.end();
+        return;
+      }
+
+      if (method === 'GET' || method === 'HEAD') {
+        const entry = files.get(relPath);
+        if (!entry) {
+          res.writeHead(404, corsHeaders);
+          res.end('Not Found');
+          return;
+        }
+        res.writeHead(200, {
+          ...corsHeaders,
+          'Content-Type': entry.contentType,
+          ETag: `"${entry.etag}"`,
+          'Last-Modified': entry.lastModified,
+          'Content-Length': String(entry.bytes.length),
+        });
+        res.end(method === 'HEAD' ? undefined : entry.bytes);
+        return;
+      }
+
+      if (method === 'PUT') {
+        const existing = files.get(relPath);
+        if (req.headers['if-none-match'] === '*' && existing) {
+          res.writeHead(412, corsHeaders);
+          res.end('Precondition Failed');
+          return;
+        }
+        if (req.headers['if-match']) {
+          const expected = stripEtag(req.headers['if-match']);
+          if (!existing || existing.etag !== expected) {
+            res.writeHead(412, corsHeaders);
+            res.end('Precondition Failed');
+            return;
+          }
+        }
+        const parent = relPath.includes('/') ? relPath.slice(0, relPath.lastIndexOf('/')) : '';
+        if (!dirs.has(parent)) {
+          res.writeHead(409, corsHeaders);
+          res.end('Conflict');
+          return;
+        }
+        const etag = nextEtag();
+        const lastModified = new Date(1_760_000_000_000 + etagSeq * 1000).toUTCString();
+        files.set(relPath, {
+          bytes: body,
+          etag,
+          lastModified,
+          contentType: String(req.headers['content-type'] || 'application/octet-stream'),
+        });
+        res.writeHead(existing ? 204 : 201, {
+          ...corsHeaders,
+          ETag: `"${etag}"`,
+          'Last-Modified': lastModified,
+        });
+        res.end();
+        return;
+      }
+
+      if (method === 'DELETE') {
+        const existing = files.get(relPath);
+        if (!existing) {
+          res.writeHead(404, corsHeaders);
+          res.end('Not Found');
+          return;
+        }
+        if (req.headers['if-match']) {
+          const expected = stripEtag(req.headers['if-match']);
+          if (existing.etag !== expected) {
+            res.writeHead(412, corsHeaders);
+            res.end('Precondition Failed');
+            return;
+          }
+        }
+        files.delete(relPath);
+        res.writeHead(204, corsHeaders);
+        res.end();
+        return;
+      }
+
+      res.writeHead(405, corsHeaders);
+      res.end();
+    });
+  });
+
+  return { server: davServer, files, dirs, requests, putFile };
+}
+
+test('browser WebDAV sync keeps nested Polish folders and binary attachments, is idempotent on run 2, and propagates remote deletion', async ({
+  page,
+}, testInfo) => {
+  const isMobile = testInfo.project.name === 'mobile';
+  const errors = attachErrorCollectors(page);
+
+  const fixture = createWebdavFixtureServer('/dav/Brulion');
+  const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01, 0xfe]);
+  fixture.putFile('Projekty/Plan.md', '# Plan projektu\n- Zadanie z serwera\n');
+  fixture.putFile(
+    'Projekty/2026/Żółć i Łódź.md',
+    '# Zażółć gęślą jaźń\n- Wielopoziomowy folder\n',
+  );
+  fixture.putFile('assets/schemat-łódź.png', pngBytes, 'image/png');
+
+  await new Promise((resolveListen) => fixture.server.listen(0, '127.0.0.1', resolveListen));
+  const davAddress = fixture.server.address();
+  const davServerUrl = `http://127.0.0.1:${davAddress.port}/dav`;
+
+  try {
+    await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+    await waitForWasmAppBoot(page);
+
+    const settingsDest = CORE_DESTINATIONS.find((d) => d.id === 'settings');
+    await navigateViaChrome(page, isMobile, settingsDest);
+    const settingsView = page.getByTestId('settings-view');
+    const syncNav = settingsView.getByTestId('settings-nav-sync');
+    if (await syncNav.isVisible()) {
+      await syncNav.click();
+    }
+    const syncSection = settingsView.getByTestId('settings-sync-section');
+    await expect(syncSection).toBeVisible();
+
+    // Configure WebDAV pointing to our local fixture server and save.
+    await syncSection.getByRole('tab', { name: 'WebDAV', exact: true }).click();
+    await syncSection.getByTestId('sync-server-url-input').fill(davServerUrl);
+    await syncSection.getByTestId('sync-remote-folder-input').fill('Brulion');
+    await syncSection.getByTestId('sync-save-btn').click();
+
+    const syncNowBtn = syncSection.getByRole('button', { name: 'Synchronizuj teraz' });
+    await expect(syncNowBtn).toBeVisible();
+
+    // Run #1: download nested Polish notes + binary attachment and upload starter vault notes.
+    await syncNowBtn.click();
+    await expect
+      .poll(async () => {
+        const tree = await page.evaluate(() =>
+          JSON.parse(window.__BRULION_WASM__.rpc('tree.list', '{}')),
+        );
+        const ids = tree.folders.flatMap((f) => f.pages.map((p) => p.id));
+        return ids.includes('Projekty/Plan.md') && ids.includes('Projekty/2026/Żółć i Łódź.md');
+      })
+      .toBe(true);
+
+    const afterRun1 = await page.evaluate(() => {
+      const tree = JSON.parse(window.__BRULION_WASM__.rpc('tree.list', '{}'));
+      const ids = tree.folders.flatMap((f) => f.pages.map((p) => p.id)).sort();
+      const attachments = JSON.parse(window.__BRULION_WASM__.rpc('attachments.list', '{}'));
+      const attBytes = Array.from(window.__BRULION_WASM__.readVaultFile('assets/schemat-łódź.png') ?? []);
+      return { ids, attachmentPaths: attachments.items.map((a) => a.path), attBytes };
+    });
+
+    expect(afterRun1.ids).toContain('Projekty/Plan.md');
+    expect(afterRun1.ids).toContain('Projekty/2026/Żółć i Łódź.md');
+    // Must never duplicate nested notes at vault root!
+    expect(afterRun1.ids).not.toContain('Plan.md');
+    expect(afterRun1.ids).not.toContain('Żółć i Łódź.md');
+    // Binary attachment arrived byte-for-byte.
+    expect(afterRun1.attachmentPaths).toContain('assets/schemat-łódź.png');
+    expect(afterRun1.attBytes).toEqual(Array.from(pngBytes));
+    // Starter notes were uploaded with If-None-Match: *.
+    expect(fixture.files.has('Witaj w Brulionie.md')).toBe(true);
+    const welcomePut = fixture.requests.find(
+      (r) => r.method === 'PUT' && r.path === 'Witaj w Brulionie.md',
+    );
+    expect(welcomePut?.ifNoneMatch).toBe('*');
+
+    // Run #2: consecutive run with no changes must transfer nothing and create zero duplicates.
+    fixture.requests.length = 0;
+    await syncNowBtn.click();
+    await expect
+      .poll(() => fixture.requests.some((r) => r.method === 'PROPFIND'))
+      .toBe(true);
+    await expect(syncNowBtn).toBeEnabled();
+    // Wait briefly for the sync pass to finish settling.
+    await expect
+      .poll(() => page.locator('.b-toast').filter({ hasText: /aktualny|up to date/i }).count())
+      .toBeGreaterThan(0);
+
+    const run2Mutations = fixture.requests.filter((r) =>
+      ['PUT', 'DELETE', 'GET'].includes(r.method),
+    );
+    expect(run2Mutations).toEqual([]);
+    const idsAfterRun2 = await page.evaluate(() => {
+      const tree = JSON.parse(window.__BRULION_WASM__.rpc('tree.list', '{}'));
+      return tree.folders.flatMap((f) => f.pages.map((p) => p.id)).sort();
+    });
+    expect(idsAfterRun2).toEqual(afterRun1.ids);
+
+    // Run #3: delete `Projekty/Plan.md` on the remote WebDAV server -> removed locally!
+    fixture.files.delete('Projekty/Plan.md');
+    fixture.requests.length = 0;
+    await syncNowBtn.click();
+    await expect
+      .poll(async () => {
+        const tree = await page.evaluate(() =>
+          JSON.parse(window.__BRULION_WASM__.rpc('tree.list', '{}')),
+        );
+        const ids = tree.folders.flatMap((f) => f.pages.map((p) => p.id));
+        return !ids.includes('Projekty/Plan.md');
+      })
+      .toBe(true);
+
+    // Deleted note must not be re-uploaded; sibling nested note and attachment stay intact.
+    expect(fixture.files.has('Projekty/Plan.md')).toBe(false);
+    const idsAfterRun3 = await page.evaluate(() => {
+      const tree = JSON.parse(window.__BRULION_WASM__.rpc('tree.list', '{}'));
+      return tree.folders.flatMap((f) => f.pages.map((p) => p.id)).sort();
+    });
+    expect(idsAfterRun3).toContain('Projekty/2026/Żółć i Łódź.md');
+    expect(idsAfterRun3).not.toContain('Projekty/Plan.md');
+
+    // Verify the live UI reflects the synced nested Polish note and removed remote-deleted note.
+    const allPagesDest = CORE_DESTINATIONS.find((d) => d.id === 'allPages');
+    await navigateViaChrome(page, isMobile, allPagesDest);
+    const allPagesView = page.getByTestId('all-pages-view');
+    await expect(allPagesView).toContainText('Żółć i Łódź');
+    await expect(allPagesView).not.toContainText('Projekty/Plan.md');
+
+    errors.assertClean();
+  } finally {
+    await new Promise((resolveClose) => fixture.server.close(resolveClose));
+  }
+});

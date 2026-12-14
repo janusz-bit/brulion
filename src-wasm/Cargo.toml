@@ -20,6 +20,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 brulion-app-shell = { path = "../rust/crates/brulion-app-shell" }
 brulion-host = { path = "../rust/crates/brulion-host" }
+brulion-sync = { path = "../rust/crates/brulion-sync" }
 brulion-vault = { path = "../rust/crates/brulion-vault" }
 jiff = { version = "1.1", default-features = false, features = ["std", "alloc"] }
 serde = { version = "1", features = ["derive"] }
