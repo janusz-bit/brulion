@@ -1228,8 +1228,8 @@ function openUrlInBrowser(url: string): void {
   }
 }
 
-function safeUnlisten(fn: UnlistenFn | null): void {
-  if (!fn || !isTauriRuntime()) {
+export function safeUnlisten(fn: UnlistenFn | null | undefined): void {
+  if (!fn) {
     return;
   }
   try {
@@ -1239,8 +1239,8 @@ function safeUnlisten(fn: UnlistenFn | null): void {
   }
 }
 
-function safeUnregister(handle: PluginListener | null): void {
-  if (!handle || !isTauriRuntime()) {
+function safeUnregister(handle: PluginListener | null | undefined): void {
+  if (!handle) {
     return;
   }
   try {
@@ -2169,7 +2169,7 @@ export function subscribeSyncProgress(
     return () => {};
   }
   let disposed = false;
-  let unlisten: (() => void) | null = null;
+  let unlisten: UnlistenFn | null = null;
   void listen<Partial<SyncProgressDto>>(SYNC_PROGRESS_EVENT, (event) => {
     if (disposed || !event.payload) return;
     const p = event.payload;
@@ -2197,8 +2197,9 @@ export function subscribeSyncProgress(
     });
   return () => {
     disposed = true;
-    safeUnlisten(unlisten);
+    const current = unlisten;
     unlisten = null;
+    safeUnlisten(current);
   };
 }
 
@@ -4893,10 +4894,11 @@ export async function subscribeAcpEvents(
   if (!isTauriRuntime()) {
     return () => {};
   }
+  let disposed = false;
   let unlisten: UnlistenFn | null = null;
   try {
     unlisten = await listen<AcpEventDto>(ACP_EVENT, (ev) => {
-      if (ev.payload && typeof ev.payload.sessionId === 'string') {
+      if (!disposed && ev.payload && typeof ev.payload.sessionId === 'string') {
         listener(ev.payload);
       }
     });
@@ -4904,11 +4906,10 @@ export async function subscribeAcpEvents(
     return () => {};
   }
   return () => {
-    try {
-      unlisten?.();
-    } catch {
-      // ignore teardown errors
-    }
+    disposed = true;
+    const current = unlisten;
+    unlisten = null;
+    safeUnlisten(current);
   };
 }
 
@@ -6893,8 +6894,9 @@ export function subscribeDeepLink(cb: (action: DeepLinkActionDto) => void): () =
     });
   return () => {
     cancelled = true;
-    safeUnlisten(unlisten);
+    const current = unlisten;
     unlisten = null;
+    safeUnlisten(current);
   };
 }
 
@@ -6914,8 +6916,9 @@ export function subscribeTrayAction(cb: (payload: { action: string }) => void): 
     });
   return () => {
     cancelled = true;
-    safeUnlisten(unlisten);
+    const current = unlisten;
     unlisten = null;
+    safeUnlisten(current);
   };
 }
 
@@ -6935,8 +6938,9 @@ export function subscribeIpcUiRequest(cb: (payload: IpcUiRequestPayload) => void
     });
   return () => {
     cancelled = true;
-    safeUnlisten(unlisten);
+    const current = unlisten;
     unlisten = null;
+    safeUnlisten(current);
   };
 }
 
@@ -6956,8 +6960,9 @@ export function subscribeIpcAction(cb: (payload: IpcActionPayload) => void): () 
     });
   return () => {
     cancelled = true;
-    safeUnlisten(unlisten);
+    const current = unlisten;
     unlisten = null;
+    safeUnlisten(current);
   };
 }
 
@@ -7436,14 +7441,6 @@ export async function isAndroidPlayBuild(): Promise<boolean> {
   }
 }
 
-function safeUnregisterPluginListener(handle: PluginListener): void {
-  try {
-    void Promise.resolve(handle.unregister()).catch(() => {});
-  } catch {
-    // Ignore teardown errors when the Tauri runtime has already been torn down.
-  }
-}
-
 export function subscribeAndroidShare(
   onShare: (payload: AndroidSharePayload) => void,
 ): () => void {
@@ -7461,7 +7458,7 @@ export function subscribeAndroidShare(
   )
     .then((handle) => {
       if (disposed) {
-        safeUnregisterPluginListener(handle);
+        safeUnregister(handle);
       } else {
         listener = handle;
       }
@@ -7469,11 +7466,9 @@ export function subscribeAndroidShare(
     .catch(() => {});
   return () => {
     disposed = true;
-    if (listener) {
-      const active = listener;
-      listener = null;
-      safeUnregisterPluginListener(active);
-    }
+    const active = listener;
+    listener = null;
+    safeUnregister(active);
   };
 }
 
@@ -7492,7 +7487,7 @@ export function subscribeAndroidAutomationUri(onUri: (uri: string) => void): () 
   )
     .then((handle) => {
       if (disposed) {
-        safeUnregisterPluginListener(handle);
+        safeUnregister(handle);
       } else {
         listener = handle;
       }
@@ -7500,11 +7495,9 @@ export function subscribeAndroidAutomationUri(onUri: (uri: string) => void): () 
     .catch(() => {});
   return () => {
     disposed = true;
-    if (listener) {
-      const active = listener;
-      listener = null;
-      safeUnregisterPluginListener(active);
-    }
+    const active = listener;
+    listener = null;
+    safeUnregister(active);
   };
 }
 
@@ -7521,7 +7514,7 @@ export function subscribeAndroidWidgetInbox(onUpdated: () => void): () => void {
   )
     .then((handle) => {
       if (disposed) {
-        safeUnregisterPluginListener(handle);
+        safeUnregister(handle);
       } else {
         listener = handle;
       }
@@ -7529,11 +7522,9 @@ export function subscribeAndroidWidgetInbox(onUpdated: () => void): () => void {
     .catch(() => {});
   return () => {
     disposed = true;
-    if (listener) {
-      const active = listener;
-      listener = null;
-      safeUnregisterPluginListener(active);
-    }
+    const active = listener;
+    listener = null;
+    safeUnregister(active);
   };
 }
 
@@ -8708,8 +8699,9 @@ export function subscribeLocalModelProgress(
     .catch(() => {});
   return () => {
     cancelled = true;
-    safeUnlisten(unlisten);
+    const current = unlisten;
     unlisten = null;
+    safeUnlisten(current);
   };
 }
 
@@ -8727,8 +8719,9 @@ export function subscribeAiStream(cb: (ev: AiStreamEventDto) => void): () => voi
     .catch(() => {});
   return () => {
     cancelled = true;
-    safeUnlisten(unlisten);
+    const current = unlisten;
     unlisten = null;
+    safeUnlisten(current);
   };
 }
 
@@ -8746,8 +8739,9 @@ export function subscribeSpeechProgress(cb: (ev: SpeechProgressEventDto) => void
     .catch(() => {});
   return () => {
     cancelled = true;
-    safeUnlisten(unlisten);
+    const current = unlisten;
     unlisten = null;
+    safeUnlisten(current);
   };
 }
 
@@ -8765,8 +8759,9 @@ export function subscribeDictationUpdate(cb: (ev: DictationUpdateDto) => void): 
     .catch(() => {});
   return () => {
     cancelled = true;
-    safeUnlisten(unlisten);
+    const current = unlisten;
     unlisten = null;
+    safeUnlisten(current);
   };
 }
 
@@ -9412,8 +9407,9 @@ export function subscribeAutomationRuleFired(
     .catch(() => {});
   return () => {
     cancelled = true;
-    safeUnlisten(unlisten);
+    const current = unlisten;
     unlisten = null;
+    safeUnlisten(current);
   };
 }
 
@@ -9436,8 +9432,9 @@ export function subscribeScheduleRan(
     .catch(() => {});
   return () => {
     cancelled = true;
-    safeUnlisten(unlisten);
+    const current = unlisten;
     unlisten = null;
+    safeUnlisten(current);
   };
 }
 
@@ -9455,8 +9452,9 @@ export function subscribeMcpStatus(cb: (ev: McpSupervisorStatusDto) => void): ()
     .catch(() => {});
   return () => {
     cancelled = true;
-    safeUnlisten(unlisten);
+    const current = unlisten;
     unlisten = null;
+    safeUnlisten(current);
   };
 }
 
@@ -9474,8 +9472,9 @@ export function subscribeHookServerStatus(cb: (ev: HookServerStatusDto) => void)
     .catch(() => {});
   return () => {
     cancelled = true;
-    safeUnlisten(unlisten);
+    const current = unlisten;
     unlisten = null;
+    safeUnlisten(current);
   };
 }
 
@@ -9924,8 +9923,9 @@ export function subscribeTerminalOutput(cb: (snap: PtyScreenSnapshotDto) => void
     .catch(() => {});
   return () => {
     cancelled = true;
-    safeUnlisten(unlisten);
+    const current = unlisten;
     unlisten = null;
+    safeUnlisten(current);
   };
 }
 
