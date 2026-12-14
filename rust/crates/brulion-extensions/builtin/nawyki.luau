@@ -120,7 +120,7 @@ local INTERFACE = {
         open = "Otwórz",
         whichHabit = "Który nawyk dziś zrobiony?",
         allDone = "Wszystkie nawyki na dziś zrobione",
-        stateWords = "Stan to zrobione, pominięte albo brak (też: done, skipped, open)",
+        stateWords = "Stan to zrobione, pominięte albo brak (też: done, skipped, open; erledigt, übersprungen, offen)",
         noSuchHabit = "Nie ma nawyku „%s”",
         badName = "Tej nazwy nie da się zapisać jako odhaczenia",
         badDate = "Niepoprawna data: %s",
@@ -189,7 +189,7 @@ local INTERFACE = {
         open = "Open",
         whichHabit = "Which habit is done today?",
         allDone = "Every habit is done for today",
-        stateWords = "The state is done, skipped or open (also: zrobione, pominięte, brak)",
+        stateWords = "The state is done, skipped or open (also: zrobione, pominięte, brak; erledigt, übersprungen, offen)",
         noSuchHabit = "No habit named %s",
         badName = "The habit's name cannot be written as a check",
         badDate = "Not a date: %s",
@@ -258,7 +258,7 @@ local INTERFACE = {
         open = "Öffnen",
         whichHabit = "Welche Gewohnheit ist heute erledigt?",
         allDone = "Alle Gewohnheiten sind für heute erledigt",
-        stateWords = "Der Stand ist done, skipped oder open (auch: zrobione, pominięte, brak)",
+        stateWords = "Der Stand ist erledigt, übersprungen oder offen (auch: done, skipped, open; zrobione, pominięte, brak)",
         noSuchHabit = "Keine Gewohnheit namens %s",
         badName = "Der Name der Gewohnheit lässt sich nicht als Häkchen schreiben",
         badDate = "Kein Datum: %s",
@@ -1169,13 +1169,17 @@ local function setCheck(name: string, isPage: boolean, date: string, state: stri
     return result
 end
 
--- The words a state is given in (habits' "done", "zrobione" …).
+-- The words a state is given in (habits' "done", "zrobione", "erledigt" …).
 local STATE_WORDS: { [string]: string } = {
     done = "done", x = "done", zrobione = "done", zrobiony = "done", zrobiono = "done", tak = "done", yes = "done",
+    erledigt = "done", fertig = "done", ja = "done",
     skipped = "skipped", skip = "skipped", cancelled = "skipped", ["pominięte"] = "skipped",
     pominiete = "skipped", ["pominięty"] = "skipped", pominiety = "skipped", ["pomiń"] = "skipped",
-    pomin = "skipped", open = "open", none = "open", todo = "open", undo = "open", brak = "open", nie = "open",
-    no = "open", otwarte = "open",
+    pomin = "skipped", ["übersprungen"] = "skipped", uebersprungen = "skipped", ubersprungen = "skipped",
+    ["überspringen"] = "skipped", ueberspringen = "skipped", uberspringen = "skipped", abgebrochen = "skipped",
+    open = "open", none = "open", todo = "open", undo = "open", brak = "open", nie = "open",
+    no = "open", otwarte = "open", offen = "open", keine = "open", kein = "open", nein = "open",
+    ["rückgängig"] = "open", rueckgaengig = "open", ruckgangig = "open",
 }
 
 local function stateOf(word: any): string?

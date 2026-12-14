@@ -3476,6 +3476,107 @@ fn habits() {
 }
 
 #[test]
+fn habits_german_state_words() {
+    // NOW is Wednesday 2026-10-14.
+    let mut sandbox = Sandbox::new("habits-de");
+    let dir = sandbox.vault(&[
+        (
+            "Gewohnheiten.md",
+            "- Ćwiczenia für Rücken\n  habit:: täglich\n- Lesen & Medytacja\n  habit:: codziennie\n",
+        ),
+        ("templates/journal.md", "# Tag\n- \n"),
+    ]);
+
+    // German words with umlauts (NFC and NFD), digraphs, stripped diacritics, and mixed case on
+    // mixed Polish/German habit names.
+    let cases = [
+        ("Übersprungen", "skipped", "- [-]"),
+        ("Erledigt", "done", "- [x]"),
+        ("offen", "open", "- [ ]"),
+        ("uebersprungen", "skipped", "- [-]"),
+        ("fertig", "done", "- [x]"),
+        ("keine", "open", "- [ ]"),
+        ("U\u{0308}BERSPRUNGEN", "skipped", "- [-]"),
+        ("JA", "done", "- [x]"),
+        ("Rückgängig", "open", "- [ ]"),
+        ("abgebrochen", "skipped", "- [-]"),
+        ("erledigt", "done", "- [x]"),
+        ("kein", "open", "- [ ]"),
+        ("ubersprungen", "skipped", "- [-]"),
+        ("nein", "open", "- [ ]"),
+        ("Überspringen", "skipped", "- [-]"),
+        ("rueckgaengig", "open", "- [ ]"),
+    ];
+    for (word, want_mark, want_prefix) in cases {
+        let r = sandbox.run(
+            &dir,
+            &["--lang", "de", "habit", "set", "Ćwiczenia für Rücken", word],
+        );
+        assert_eq!(r.code, 0, "{word}: {}", r.describe());
+        assert_eq!(r.text("mark"), want_mark, "{word}");
+        assert!(
+            read_text(&dir, "journals/2026-10-14.md")
+                .contains(&format!("{want_prefix} Ćwiczenia für Rücken #habit")),
+            "{word}: {}",
+            read_text(&dir, "journals/2026-10-14.md")
+        );
+    }
+
+    // German date phrase alongside German state word on a second mixed-language habit.
+    let r = sandbox.run(
+        &dir,
+        &[
+            "--lang",
+            "de",
+            "habit",
+            "set",
+            "Lesen & Medytacja",
+            "übersprungen",
+            "--date",
+            "gestern",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.text("date"), "2026-10-13");
+    assert_eq!(r.text("mark"), "skipped");
+    assert_eq!(
+        read_text(&dir, "journals/2026-10-13.md"),
+        "# Tag\n- [-] Lesen & Medytacja #habit ❌ 2026-10-14\n"
+    );
+
+    // Invalid state word reports German words beside English and Polish.
+    let r = sandbox.run(
+        &dir,
+        &[
+            "--lang",
+            "de",
+            "habit",
+            "set",
+            "Ćwiczenia für Rücken",
+            "vielleicht",
+        ],
+    );
+    assert_eq!((r.code, r.error_code()), (2, "bad_argument".to_owned()));
+    let message = r.json.value("error").get("message").to_qstring();
+    for word in [
+        "done",
+        "skipped",
+        "open",
+        "zrobione",
+        "pominięte",
+        "brak",
+        "erledigt",
+        "übersprungen",
+        "offen",
+    ] {
+        assert!(
+            message.contains(word),
+            "bad_argument message lacks {word:?}: {message}"
+        );
+    }
+}
+
+#[test]
 fn gym() {
     // NOW is Wednesday 2026-10-14: the weeks of 2026-10-05 and 2026-10-12.
     let mut sandbox = Sandbox::new("gym");

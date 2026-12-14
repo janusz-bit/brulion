@@ -797,3 +797,25 @@ fn date_and_recurrence_help_name_german() {
         );
     }
 }
+
+/// `habit set` help names German state words beside English and Polish.
+#[test]
+fn habit_set_help_names_german_words() {
+    let help = help_text("brulion-cli", Some(command("habit.set")));
+    for word in [
+        "done",
+        "skipped",
+        "open",
+        "zrobione",
+        "pominięte",
+        "brak",
+        "erledigt",
+        "übersprungen",
+        "offen",
+    ] {
+        assert!(
+            help.contains(word),
+            "habit.set help lacks {word:?}:\n{help}"
+        );
+    }
+}

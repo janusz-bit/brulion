@@ -1477,7 +1477,7 @@ pub(super) static COMMANDS: &[CommandDef] = &[
             ArgDef {
                 name: "state",
                 ty: ArgType::String,
-                help: "done, skipped, open — or zrobione, pominięte, brak",
+                help: "done, skipped, open — or zrobione, pominięte, brak; erledigt, übersprungen, offen",
                 required: true,
                 positional: true,
                 rest: false,

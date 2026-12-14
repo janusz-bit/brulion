@@ -42,10 +42,14 @@ impl Mark {
 
     pub fn from_word(lower_trimmed: &str) -> Option<Self> {
         match lower_trimmed {
-            "done" | "x" | "zrobione" | "zrobiony" | "zrobiono" | "tak" | "yes" => Some(Self::Done),
+            "done" | "x" | "zrobione" | "zrobiony" | "zrobiono" | "tak" | "yes" | "erledigt"
+            | "fertig" | "ja" => Some(Self::Done),
             "skipped" | "skip" | "cancelled" | "pominięte" | "pominiete" | "pominięty"
-            | "pominiety" | "pomiń" | "pomin" => Some(Self::Skipped),
-            "open" | "none" | "todo" | "undo" | "brak" | "nie" | "no" | "otwarte" => {
+            | "pominiety" | "pomiń" | "pomin" | "übersprungen" | "uebersprungen"
+            | "ubersprungen" | "überspringen" | "ueberspringen" | "uberspringen"
+            | "abgebrochen" => Some(Self::Skipped),
+            "open" | "none" | "todo" | "undo" | "brak" | "nie" | "no" | "otwarte" | "offen"
+            | "keine" | "kein" | "nein" | "rückgängig" | "rueckgaengig" | "ruckgangig" => {
                 Some(Self::Open)
             }
             _ => None,
@@ -425,4 +429,67 @@ pub fn days_of(
         out.push(state);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Mark;
+
+    #[test]
+    fn from_word_accepts_english_polish_and_german_state_words() {
+        let cases = [
+            // English
+            ("done", Some(Mark::Done)),
+            ("x", Some(Mark::Done)),
+            ("yes", Some(Mark::Done)),
+            ("skipped", Some(Mark::Skipped)),
+            ("skip", Some(Mark::Skipped)),
+            ("cancelled", Some(Mark::Skipped)),
+            ("open", Some(Mark::Open)),
+            ("none", Some(Mark::Open)),
+            ("todo", Some(Mark::Open)),
+            ("undo", Some(Mark::Open)),
+            ("no", Some(Mark::Open)),
+            // Polish
+            ("zrobione", Some(Mark::Done)),
+            ("zrobiony", Some(Mark::Done)),
+            ("zrobiono", Some(Mark::Done)),
+            ("tak", Some(Mark::Done)),
+            ("pominięte", Some(Mark::Skipped)),
+            ("pominiete", Some(Mark::Skipped)),
+            ("pominięty", Some(Mark::Skipped)),
+            ("pominiety", Some(Mark::Skipped)),
+            ("pomiń", Some(Mark::Skipped)),
+            ("pomin", Some(Mark::Skipped)),
+            ("brak", Some(Mark::Open)),
+            ("nie", Some(Mark::Open)),
+            ("otwarte", Some(Mark::Open)),
+            // German (with umlauts, ASCII digraphs, and stripped diacritics)
+            ("erledigt", Some(Mark::Done)),
+            ("fertig", Some(Mark::Done)),
+            ("ja", Some(Mark::Done)),
+            ("übersprungen", Some(Mark::Skipped)),
+            ("uebersprungen", Some(Mark::Skipped)),
+            ("ubersprungen", Some(Mark::Skipped)),
+            ("überspringen", Some(Mark::Skipped)),
+            ("ueberspringen", Some(Mark::Skipped)),
+            ("uberspringen", Some(Mark::Skipped)),
+            ("abgebrochen", Some(Mark::Skipped)),
+            ("offen", Some(Mark::Open)),
+            ("keine", Some(Mark::Open)),
+            ("kein", Some(Mark::Open)),
+            ("nein", Some(Mark::Open)),
+            ("rückgängig", Some(Mark::Open)),
+            ("rueckgaengig", Some(Mark::Open)),
+            ("ruckgangig", Some(Mark::Open)),
+            // Rejected inputs
+            ("", None),
+            ("może", None),
+            ("vielleicht", None),
+            ("erledigt ", None),
+        ];
+        for (word, want) in cases {
+            assert_eq!(Mark::from_word(word), want, "word: {word:?}");
+        }
+    }
 }
