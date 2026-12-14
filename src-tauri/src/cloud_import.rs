@@ -2,6 +2,13 @@
 //! the pure-Rust [`brulion_mstodo`] and [`brulion_cloudimport`] crates and imported into the
 //! active vault through [`brulion_io`].
 //!
+//! Every text a command answers with — an error, a note beside a check, an account's label — is
+//! a `tr!` in the context `"brulion::cloud_import"` with its Polish and German row in
+//! `brulion-tr`'s built-in catalog, so it follows the interface's language (the shell sets the
+//! translator: docs/RUST.md R12). The downloads' own errors and warnings come translated from
+//! [`brulion_mstodo`] and [`brulion_cloudimport`]; the default folder names are the services'
+//! names and stay.
+//!
 //! Security:
 //! - Access tokens and personal API tokens stay strictly in RAM for the duration of one import
 //!   session and are NEVER persisted to disk, logged, or echoed back to the webview.
@@ -29,6 +36,7 @@ use brulion_mstodo::{
     DEFAULT_AUTHORITY, DeviceCodeLogin, DownloadEvent, LoginEvent, NOTES_SCOPE, SCOPE,
     TodoDownload, validate_authority, validate_client_id,
 };
+use brulion_tr::tr;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
@@ -41,6 +49,13 @@ use crate::rpc::SHELL_EVENT;
 use crate::sync::{SyncEventLoop, build_http_client, execute_http_request};
 
 const MAX_CLOUD_HTTP_BYTES: i64 = 64 * 1024 * 1024;
+
+/// The folders an import goes to when the request names none: the services' names, the same in
+/// every language.
+const MSTODO_FOLDER: &str = "Microsoft To Do";
+const ONENOTE_FOLDER: &str = "OneNote";
+const TODOIST_FOLDER: &str = "Todoist";
+const AIRTABLE_FOLDER: &str = "Airtable";
 const SESSION_TTL_SECS: u64 = 3600;
 
 type AsyncSlot<T> = Rc<RefCell<Option<Result<T, String>>>>;
@@ -103,14 +118,22 @@ impl CloudImportRuntime {
 
     fn take_token(&self, session_id: &str) -> Result<String, String> {
         let map = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-        let session = map
-            .get(session_id.trim())
-            .ok_or_else(|| "Microsoft sign-in session not found or expired".to_owned())?;
+        let session = map.get(session_id.trim()).ok_or_else(|| {
+            tr!(
+                "brulion::cloud_import",
+                "Microsoft sign-in session not found or expired"
+            )
+        })?;
         let snap = session.snapshot.lock().unwrap_or_else(|e| e.into_inner());
         snap.access_token
             .clone()
             .filter(|t| !t.is_empty())
-            .ok_or_else(|| "Microsoft sign-in has not completed yet".to_owned())
+            .ok_or_else(|| {
+                tr!(
+                    "brulion::cloud_import",
+                    "Microsoft sign-in has not completed yet"
+                )
+            })
     }
 
     pub fn cancel_session(&self, session_id: &str) -> bool {
@@ -400,7 +423,7 @@ fn active_vault_root<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
     backend
         .active_vault_path()
         .map(str::to_owned)
-        .ok_or_else(|| "No vault is currently open".to_owned())
+        .ok_or_else(|| tr!("brulion::cloud_import", "No vault is currently open"))
 }
 
 // ---------------------------------------------------------------------------
@@ -510,7 +533,7 @@ pub async fn cloud_mstodo_start_auth<R: Runtime>(
                         LoginEvent::SignedIn { access_token } => {
                             let mut st = thread_snap.lock().unwrap_or_else(|e| e.into_inner());
                             st.status = "signed_in".to_owned();
-                            st.account = Some("Microsoft Account".to_owned());
+                            st.account = Some(tr!("brulion::cloud_import", "Microsoft Account"));
                             st.access_token = Some(access_token);
                             st.message = None;
                             return;
@@ -537,8 +560,10 @@ pub async fn cloud_mstodo_start_auth<R: Runtime>(
 
                 if !login.active() {
                     if !ready_sent {
-                        let _ =
-                            ready_tx.send(Err("Microsoft sign-in ended unexpectedly".to_owned()));
+                        let _ = ready_tx.send(Err(tr!(
+                            "brulion::cloud_import",
+                            "Microsoft sign-in ended unexpectedly"
+                        )));
                     }
                     return;
                 }
@@ -559,15 +584,26 @@ pub async fn cloud_mstodo_start_auth<R: Runtime>(
                 }
             }
         })
-        .map_err(|e| format!("Failed to start Microsoft auth thread: {e}"))?;
+        .map_err(|e| {
+            tr!(
+                "brulion::cloud_import",
+                "Failed to start Microsoft auth thread: %1",
+                e
+            )
+        })?;
 
     let start_res = tauri::async_runtime::spawn_blocking(move || {
         ready_rx
             .recv_timeout(Duration::from_secs(35))
-            .map_err(|_| "Timed out waiting for Microsoft device code".to_owned())?
+            .map_err(|_| {
+                tr!(
+                    "brulion::cloud_import",
+                    "Timed out waiting for Microsoft device code"
+                )
+            })?
     })
     .await
-    .map_err(|e| format!("Microsoft auth task failed: {e}"))??;
+    .map_err(|e| tr!("brulion::cloud_import", "Microsoft auth task failed: %1", e))??;
 
     {
         let runtime = app.state::<CloudImportRuntime>();
@@ -594,7 +630,7 @@ pub fn cloud_mstodo_poll_auth<R: Runtime>(
     let sessions = runtime.sessions.lock().unwrap_or_else(|e| e.into_inner());
     let session = sessions
         .get(session_id.trim())
-        .ok_or_else(|| "Sign-in session not found".to_owned())?;
+        .ok_or_else(|| tr!("brulion::cloud_import", "Sign-in session not found"))?;
     let snap = session.snapshot.lock().unwrap_or_else(|e| e.into_inner());
     let remaining = snap
         .expires_at
@@ -632,7 +668,7 @@ pub async fn cloud_mstodo_import<R: Runtime>(
     let target_folder = request
         .target_folder
         .clone()
-        .unwrap_or_else(|| "Microsoft To Do".to_owned());
+        .unwrap_or_else(|| MSTODO_FOLDER.to_owned());
     let dry_run = request.dry_run;
 
     let vault_for_work = vault_root.clone();
@@ -666,8 +702,12 @@ pub async fn cloud_mstodo_import<R: Runtime>(
                 download.timer_fired(timer.ticket);
             }
         }
-        let bundle =
-            bundle_bytes.ok_or_else(|| "Microsoft To Do download returned no data".to_owned())?;
+        let bundle = bundle_bytes.ok_or_else(|| {
+            tr!(
+                "brulion::cloud_import",
+                "Microsoft To Do download returned no data"
+            )
+        })?;
         let inputs = vec![InputFile::new("mstodo.json", bundle)];
         let mut res = import_entries_into_vault_blocking(
             &vault_for_work,
@@ -681,7 +721,13 @@ pub async fn cloud_mstodo_import<R: Runtime>(
         Ok::<ImportRunResult, String>(res)
     })
     .await
-    .map_err(|e| format!("Microsoft To Do import task failed: {e}"))??;
+    .map_err(|e| {
+        tr!(
+            "brulion::cloud_import",
+            "Microsoft To Do import task failed: %1",
+            e
+        )
+    })??;
 
     if !dry_run {
         refresh_vault_after_import(&app, vault_root);
@@ -724,7 +770,10 @@ pub async fn cloud_onenote_list_notebooks<R: Runtime>(
         lp.run_until(|| result.borrow().is_some());
 
         let notebooks = result.borrow_mut().take().unwrap_or_else(|| {
-            Err("OneNote notebook listing ended without a response".to_owned())
+            Err(tr!(
+                "brulion::cloud_import",
+                "OneNote notebook listing ended without a response"
+            ))
         })?;
         Ok(notebooks
             .into_iter()
@@ -735,7 +784,7 @@ pub async fn cloud_onenote_list_notebooks<R: Runtime>(
             .collect())
     })
     .await
-    .map_err(|e| format!("OneNote list task failed: {e}"))?
+    .map_err(|e| tr!("brulion::cloud_import", "OneNote list task failed: %1", e))?
 }
 
 #[tauri::command]
@@ -753,7 +802,7 @@ pub async fn cloud_onenote_import<R: Runtime>(
     let target_folder = request
         .target_folder
         .clone()
-        .unwrap_or_else(|| "OneNote".to_owned());
+        .unwrap_or_else(|| ONENOTE_FOLDER.to_owned());
     let notebook_ids = request.notebook_ids.clone();
     let dry_run = request.dry_run;
     let vault_for_work = vault_root.clone();
@@ -776,10 +825,12 @@ pub async fn cloud_onenote_import<R: Runtime>(
         dl.start(&token, &notebook_ids);
         lp.run_until(|| outcome.borrow().is_some());
 
-        let (files, dl_warnings) = outcome
-            .borrow_mut()
-            .take()
-            .unwrap_or_else(|| Err("OneNote download ended without a response".to_owned()))?;
+        let (files, dl_warnings) = outcome.borrow_mut().take().unwrap_or_else(|| {
+            Err(tr!(
+                "brulion::cloud_import",
+                "OneNote download ended without a response"
+            ))
+        })?;
         let mut res = import_entries_into_vault_blocking(
             &vault_for_work,
             "onenote",
@@ -792,7 +843,7 @@ pub async fn cloud_onenote_import<R: Runtime>(
         Ok::<ImportRunResult, String>(res)
     })
     .await
-    .map_err(|e| format!("OneNote import task failed: {e}"))??;
+    .map_err(|e| tr!("brulion::cloud_import", "OneNote import task failed: %1", e))??;
 
     if !dry_run {
         refresh_vault_after_import(&app, vault_root);
@@ -810,7 +861,10 @@ pub async fn cloud_todoist_verify(request: CloudTokenRequest) -> Result<CloudVer
     if token.is_empty() {
         return Ok(CloudVerifyResult {
             ok: false,
-            message: "Enter the Todoist API token first.".to_owned(),
+            message: tr!(
+                "brulion::cloud_import",
+                "Enter the Todoist API token first."
+            ),
         });
     }
     let handle = tauri::async_runtime::handle();
@@ -836,18 +890,21 @@ pub async fn cloud_todoist_verify(request: CloudTokenRequest) -> Result<CloudVer
         if (200..300).contains(&resp.status) {
             Ok(CloudVerifyResult {
                 ok: true,
-                message: "Todoist token accepted".to_owned(),
+                message: tr!("brulion::cloud_import", "Todoist token accepted"),
             })
         } else if resp.status == 401 || resp.status == 403 {
             Ok(CloudVerifyResult {
                 ok: false,
-                message: "Todoist rejected the API token (401/403)".to_owned(),
+                message: tr!(
+                    "brulion::cloud_import",
+                    "Todoist rejected the API token (401/403)"
+                ),
             })
         } else if resp.status == 0 {
             Ok(CloudVerifyResult {
                 ok: false,
                 message: if resp.network_error.is_empty() {
-                    "Could not reach Todoist".to_owned()
+                    tr!("brulion::cloud_import", "Could not reach Todoist")
                 } else {
                     resp.network_error
                 },
@@ -855,12 +912,46 @@ pub async fn cloud_todoist_verify(request: CloudTokenRequest) -> Result<CloudVer
         } else {
             Ok(CloudVerifyResult {
                 ok: false,
-                message: format!("Todoist returned HTTP {}", resp.status),
+                message: tr!(
+                    "brulion::cloud_import",
+                    "Todoist returned HTTP %1",
+                    resp.status
+                ),
             })
         }
     })
     .await
-    .map_err(|e| format!("Todoist verify task failed: {e}"))?
+    .map_err(|e| tr!("brulion::cloud_import", "Todoist verify task failed: %1", e))?
+}
+
+/// Runs a Todoist download over `host` to its end on `lp`: the files to import and the
+/// download's warnings, or why it failed — each text in the interface's language.
+fn download_todoist(
+    host: CloudHost,
+    lp: &SyncEventLoop,
+    token: &str,
+) -> Result<DownloadedFiles, String> {
+    let dl = TodoistDownload::new(host);
+
+    let outcome: AsyncSlot<DownloadedFiles> = Rc::new(RefCell::new(None));
+    let ok_out = Rc::clone(&outcome);
+    dl.on_finished(move |files, warnings| {
+        *ok_out.borrow_mut() = Some(Ok((files.to_vec(), warnings.to_vec())));
+    });
+    let err_out = Rc::clone(&outcome);
+    dl.on_failed(move |_code, msg| {
+        *err_out.borrow_mut() = Some(Err(msg.to_owned()));
+    });
+
+    dl.start(token);
+    lp.run_until(|| outcome.borrow().is_some());
+
+    outcome.borrow_mut().take().unwrap_or_else(|| {
+        Err(tr!(
+            "brulion::cloud_import",
+            "Todoist download ended without a response"
+        ))
+    })
 }
 
 #[tauri::command]
@@ -871,39 +962,24 @@ pub async fn cloud_todoist_import<R: Runtime>(
     let vault_root = active_vault_root(&app)?;
     let token = request.token.trim().to_owned();
     if token.is_empty() {
-        return Err("Enter the Todoist API token first.".to_owned());
+        return Err(tr!(
+            "brulion::cloud_import",
+            "Enter the Todoist API token first."
+        ));
     }
     let handle = tauri::async_runtime::handle();
     let client = build_http_client()?;
     let target_folder = request
         .target_folder
         .clone()
-        .unwrap_or_else(|| "Todoist".to_owned());
+        .unwrap_or_else(|| TODOIST_FOLDER.to_owned());
     let dry_run = request.dry_run;
     let vault_for_work = vault_root.clone();
 
     let result = tauri::async_runtime::spawn_blocking(move || {
         let lp = SyncEventLoop::new();
         let host = build_cloud_host(client, Rc::new(handle), &lp);
-        let dl = TodoistDownload::new(host);
-
-        let outcome: AsyncSlot<DownloadedFiles> = Rc::new(RefCell::new(None));
-        let ok_out = Rc::clone(&outcome);
-        dl.on_finished(move |files, warnings| {
-            *ok_out.borrow_mut() = Some(Ok((files.to_vec(), warnings.to_vec())));
-        });
-        let err_out = Rc::clone(&outcome);
-        dl.on_failed(move |_code, msg| {
-            *err_out.borrow_mut() = Some(Err(msg.to_owned()));
-        });
-
-        dl.start(&token);
-        lp.run_until(|| outcome.borrow().is_some());
-
-        let (files, dl_warnings) = outcome
-            .borrow_mut()
-            .take()
-            .unwrap_or_else(|| Err("Todoist download ended without a response".to_owned()))?;
+        let (files, dl_warnings) = download_todoist(host, &lp, &token)?;
         let mut res = import_entries_into_vault_blocking(
             &vault_for_work,
             "todoist",
@@ -916,7 +992,7 @@ pub async fn cloud_todoist_import<R: Runtime>(
         Ok::<ImportRunResult, String>(res)
     })
     .await
-    .map_err(|e| format!("Todoist import task failed: {e}"))??;
+    .map_err(|e| tr!("brulion::cloud_import", "Todoist import task failed: %1", e))??;
 
     if !dry_run {
         refresh_vault_after_import(&app, vault_root);
@@ -934,7 +1010,10 @@ pub async fn cloud_airtable_list_bases(
 ) -> Result<Vec<CloudAirtableBaseDto>, String> {
     let token = request.token.trim().to_owned();
     if token.is_empty() {
-        return Err("Enter your Airtable personal access token first.".to_owned());
+        return Err(tr!(
+            "brulion::cloud_import",
+            "Enter your Airtable personal access token first."
+        ));
     }
     let handle = tauri::async_runtime::handle();
     let client = build_http_client()?;
@@ -957,10 +1036,12 @@ pub async fn cloud_airtable_list_bases(
         dl.list_bases(&token);
         lp.run_until(|| result.borrow().is_some());
 
-        let bases = result
-            .borrow_mut()
-            .take()
-            .unwrap_or_else(|| Err("Airtable base listing ended without a response".to_owned()))?;
+        let bases = result.borrow_mut().take().unwrap_or_else(|| {
+            Err(tr!(
+                "brulion::cloud_import",
+                "Airtable base listing ended without a response"
+            ))
+        })?;
         Ok(bases
             .into_iter()
             .map(|b| CloudAirtableBaseDto {
@@ -970,7 +1051,7 @@ pub async fn cloud_airtable_list_bases(
             .collect())
     })
     .await
-    .map_err(|e| format!("Airtable bases task failed: {e}"))?
+    .map_err(|e| tr!("brulion::cloud_import", "Airtable bases task failed: %1", e))?
 }
 
 #[tauri::command]
@@ -980,7 +1061,10 @@ pub async fn cloud_airtable_list_tables(
     let token = request.token.trim().to_owned();
     let base_id = request.base_id.trim().to_owned();
     if token.is_empty() || base_id.is_empty() {
-        return Err("Airtable token and base ID are required.".to_owned());
+        return Err(tr!(
+            "brulion::cloud_import",
+            "Airtable token and base ID are required."
+        ));
     }
     let handle = tauri::async_runtime::handle();
     let client = build_http_client()?;
@@ -1003,10 +1087,12 @@ pub async fn cloud_airtable_list_tables(
         dl.list_tables(&token, &base_id);
         lp.run_until(|| result.borrow().is_some());
 
-        let tables = result
-            .borrow_mut()
-            .take()
-            .unwrap_or_else(|| Err("Airtable table listing ended without a response".to_owned()))?;
+        let tables = result.borrow_mut().take().unwrap_or_else(|| {
+            Err(tr!(
+                "brulion::cloud_import",
+                "Airtable table listing ended without a response"
+            ))
+        })?;
         Ok(tables
             .into_iter()
             .map(|t| CloudAirtableTableDto {
@@ -1017,7 +1103,13 @@ pub async fn cloud_airtable_list_tables(
             .collect())
     })
     .await
-    .map_err(|e| format!("Airtable tables task failed: {e}"))?
+    .map_err(|e| {
+        tr!(
+            "brulion::cloud_import",
+            "Airtable tables task failed: %1",
+            e
+        )
+    })?
 }
 
 #[tauri::command]
@@ -1029,7 +1121,10 @@ pub async fn cloud_airtable_import<R: Runtime>(
     let token = request.token.trim().to_owned();
     let base_id = request.base_id.trim().to_owned();
     if token.is_empty() || base_id.is_empty() {
-        return Err("Airtable token and base ID are required.".to_owned());
+        return Err(tr!(
+            "brulion::cloud_import",
+            "Airtable token and base ID are required."
+        ));
     }
     let handle = tauri::async_runtime::handle();
     let client = build_http_client()?;
@@ -1042,7 +1137,7 @@ pub async fn cloud_airtable_import<R: Runtime>(
     let target_folder = request
         .target_folder
         .clone()
-        .unwrap_or_else(|| "Airtable".to_owned());
+        .unwrap_or_else(|| AIRTABLE_FOLDER.to_owned());
     let dry_run = request.dry_run;
     let vault_for_work = vault_root.clone();
 
@@ -1064,10 +1159,12 @@ pub async fn cloud_airtable_import<R: Runtime>(
         dl.start(&token, &base_id, &base_name, &table_ids);
         lp.run_until(|| outcome.borrow().is_some());
 
-        let (files, dl_warnings) = outcome
-            .borrow_mut()
-            .take()
-            .unwrap_or_else(|| Err("Airtable download ended without a response".to_owned()))?;
+        let (files, dl_warnings) = outcome.borrow_mut().take().unwrap_or_else(|| {
+            Err(tr!(
+                "brulion::cloud_import",
+                "Airtable download ended without a response"
+            ))
+        })?;
         let mut res = import_entries_into_vault_blocking(
             &vault_for_work,
             "airtable",
@@ -1080,7 +1177,13 @@ pub async fn cloud_airtable_import<R: Runtime>(
         Ok::<ImportRunResult, String>(res)
     })
     .await
-    .map_err(|e| format!("Airtable import task failed: {e}"))??;
+    .map_err(|e| {
+        tr!(
+            "brulion::cloud_import",
+            "Airtable import task failed: %1",
+            e
+        )
+    })??;
 
     if !dry_run {
         refresh_vault_after_import(&app, vault_root);
@@ -1090,6 +1193,17 @@ pub async fn cloud_airtable_import<R: Runtime>(
 
 #[cfg(test)]
 mod tests {
+    use std::future::Future;
+    use std::task::{Context, Poll, Waker};
+
+    use brulion_app_shell::{PlatformKind, ShellConfig, UiLanguage};
+    use brulion_host::testing::FixedClock;
+    use brulion_sync::Callback;
+    use brulion_sync::http::{HttpTransport, TransportRequest, TransportResponse};
+    use brulion_tr::CatalogLanguage;
+    use brulion_vault::MemFs;
+    use serde_json::json;
+
     use super::*;
 
     #[test]
@@ -1129,5 +1243,304 @@ mod tests {
         let dbg = format!("{req:?}");
         assert!(!dbg.contains("pat-super-secret"));
         assert!(dbg.contains("has_token: true"));
+    }
+
+    // -----------------------------------------------------------------------
+    // The texts follow the interface's language (docs/RUST.md R12)
+    // -----------------------------------------------------------------------
+
+    /// Every `tr!` of this file has its Polish and German row in the built-in catalog, and every
+    /// text a command answers with goes through `tr!` — a text changed here without its row
+    /// would be English in every language.
+    #[test]
+    fn every_text_of_this_file_is_in_the_catalog() {
+        let source = include_str!("cloud_import.rs");
+        let keys = brulion_tr::source_keys(source);
+        assert!(
+            keys.len() >= 30,
+            "the commands' texts go through tr!: {keys:#?}"
+        );
+        for key in &keys {
+            assert_eq!(key.context, "brulion::cloud_import", "{key:?}");
+            for language in CatalogLanguage::ALL {
+                let translated = key.translation(language);
+                assert!(
+                    translated.is_some_and(|t| !t.is_empty() && t != key.text),
+                    "{}: no translation of {:?} in rust/crates/brulion-tr/src/catalog.rs",
+                    language.code(),
+                    key.text
+                );
+            }
+        }
+        // No command answers with a text written the ways an untranslated one was.
+        let commands = source.split("#[cfg(test)]").next().expect("the commands");
+        for plain in [
+            "Err(\"",
+            "Err(format!(",
+            "message: \"",
+            "message: format!(",
+            "|| \"",
+            "|_| \"",
+            "| format!(",
+            "Some(\"",
+        ] {
+            let at = commands.find(plain).map(|at| {
+                let line = commands[..at].lines().count();
+                format!(
+                    "line {line}: {}",
+                    commands[at..].lines().next().unwrap_or("")
+                )
+            });
+            assert_eq!(at, None, "a text outside tr!");
+        }
+    }
+
+    /// The value of a command that needs nothing to wait for (a refused request).
+    fn at_once<T>(command: impl Future<Output = T>) -> T {
+        let mut command = std::pin::pin!(command);
+        match command
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+        {
+            Poll::Ready(value) => value,
+            Poll::Pending => panic!("the command waited for something"),
+        }
+    }
+
+    /// Todoist answered by `answer`, on `lp`.
+    struct FakeTodoist {
+        post: brulion_sync::Post,
+        answer: fn(&TransportRequest) -> TransportResponse,
+    }
+
+    impl HttpTransport for FakeTodoist {
+        fn send(&self, request: TransportRequest, done: Callback<TransportResponse>) {
+            let response = (self.answer)(&request);
+            (self.post)(Box::new(move || done(response)));
+        }
+    }
+
+    fn todoist_download(
+        token: &str,
+        answer: fn(&TransportRequest) -> TransportResponse,
+    ) -> Result<DownloadedFiles, String> {
+        let lp = SyncEventLoop::new();
+        let post = lp.post();
+        let host = CloudHost {
+            transport: Rc::new(FakeTodoist {
+                post: lp.post(),
+                answer,
+            }),
+            // No waiting between a failed request and its retry.
+            post_after: Rc::new(move |_delay_ms, task| post(task)),
+            now_ms: Rc::new(|| 1_797_244_200_000),
+        };
+        download_todoist(host, &lp, token)
+    }
+
+    fn answer(status: i32, body: &str) -> TransportResponse {
+        TransportResponse {
+            status,
+            body: body.as_bytes().to_vec(),
+            ..TransportResponse::default()
+        }
+    }
+
+    /// What the commands and a Todoist download say right now, in the order of [`Texts`].
+    fn texts_now() -> Texts {
+        let runtime = CloudImportRuntime::new();
+        runtime.sessions.lock().unwrap().insert(
+            "ms-pending".to_owned(),
+            ManagedSession {
+                snapshot: Arc::new(Mutex::new(SessionSnapshot {
+                    status: "pending".to_owned(),
+                    user_code: "ABCD-1234".to_owned(),
+                    verification_uri: "https://microsoft.com/devicelogin".to_owned(),
+                    expires_at: Instant::now() + Duration::from_secs(600),
+                    account: None,
+                    message: None,
+                    access_token: None,
+                    created_at: Instant::now(),
+                })),
+                cancelled: Arc::new(AtomicBool::new(false)),
+            },
+        );
+        let verify = at_once(cloud_todoist_verify(CloudTokenRequest {
+            token: " \t".to_owned(),
+        }))
+        .expect("an empty token is answered, not failed");
+        assert!(!verify.ok);
+
+        // Todoist answers the first request with a page of an error, then (another download)
+        // with an account's tasks while its lists of archived projects and completed tasks are
+        // forbidden: the import finishes with warnings.
+        let not_json = todoist_download("tok", |_| answer(200, "<html>Błąd bramy</html>"))
+            .expect_err("no JSON is no export");
+        let (files, warnings) = todoist_download("tok", |request| {
+            if request.method == "POST" {
+                answer(
+                    200,
+                    r#"{"user": {"joined_at": "2026-06-01T10:00:00.000000Z"},
+                        "projects": [{"id": "p1", "name": "Zakupy"}],
+                        "items": [{"id": "a1", "project_id": "p1", "content": "Żurek"}]}"#,
+                )
+            } else {
+                answer(403, "Forbidden")
+            }
+        })
+        .expect("the active tasks are imported all the same");
+        assert_eq!(files.len(), 1, "todoist.json");
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+
+        Texts {
+            no_session: runtime.take_token("ms-gone").expect_err("no such session"),
+            not_signed_in: runtime
+                .take_token(" ms-pending ")
+                .expect_err("not signed in"),
+            todoist_verify_without_token: verify.message,
+            airtable_bases_without_token: at_once(cloud_airtable_list_bases(CloudTokenRequest {
+                token: String::new(),
+            }))
+            .expect_err("no token"),
+            airtable_tables_without_base: at_once(cloud_airtable_list_tables(
+                CloudAirtableTablesRequest {
+                    token: "pat".to_owned(),
+                    base_id: "  ".to_owned(),
+                },
+            ))
+            .expect_err("no base"),
+            todoist_without_token: todoist_download("", |_| unreachable!("nothing is sent"))
+                .expect_err("no token"),
+            todoist_not_json: not_json,
+            todoist_warnings: warnings,
+        }
+    }
+
+    #[derive(Debug, PartialEq)]
+    struct Texts {
+        no_session: String,
+        not_signed_in: String,
+        todoist_verify_without_token: String,
+        airtable_bases_without_token: String,
+        airtable_tables_without_base: String,
+        todoist_without_token: String,
+        todoist_not_json: String,
+        todoist_warnings: Vec<String>,
+    }
+
+    fn texts_in(language: UiLanguage) -> Texts {
+        let all = |texts: [&str; 9]| Texts {
+            no_session: texts[0].to_owned(),
+            not_signed_in: texts[1].to_owned(),
+            todoist_verify_without_token: texts[2].to_owned(),
+            airtable_bases_without_token: texts[3].to_owned(),
+            airtable_tables_without_base: texts[4].to_owned(),
+            todoist_without_token: texts[5].to_owned(),
+            todoist_not_json: texts[6].to_owned(),
+            todoist_warnings: vec![texts[7].to_owned(), texts[8].to_owned()],
+        };
+        match language {
+            UiLanguage::Pl => all([
+                "Nie znaleziono sesji logowania do Microsoft albo już wygasła",
+                "Logowanie do Microsoft jeszcze się nie zakończyło",
+                "Najpierw wpisz token API Todoist.",
+                "Najpierw wpisz osobisty token dostępu Airtable.",
+                "Potrzebny jest token Airtable i identyfikator bazy.",
+                "Najpierw wpisz token API Todoist.",
+                "Brulion nie rozumie odpowiedzi, którą przysłał serwis Todoist.",
+                "Nie udało się pobrać zarchiwizowanych projektów z Todoist: ich ukończone zadania zostały pominięte.",
+                "Nie udało się pobrać ukończonych zadań z Todoist: zaimportowano tylko aktywne zadania.",
+            ]),
+            UiLanguage::De => all([
+                "Die Microsoft-Anmeldesitzung wurde nicht gefunden oder ist abgelaufen",
+                "Die Microsoft-Anmeldung ist noch nicht abgeschlossen",
+                "Gib zuerst das API-Token von Todoist ein.",
+                "Gib zuerst dein persönliches Zugriffstoken von Airtable ein.",
+                "Das Airtable-Token und die Basis-ID werden benötigt.",
+                "Gib zuerst das API-Token von Todoist ein.",
+                "Todoist hat eine Antwort gesendet, die Brulion nicht versteht.",
+                "Die archivierten Projekte aus Todoist ließen sich nicht herunterladen: Deren erledigte Aufgaben wurden ausgelassen.",
+                "Die erledigten Aufgaben aus Todoist ließen sich nicht herunterladen: Nur die aktiven Aufgaben wurden importiert.",
+            ]),
+            UiLanguage::En => all([
+                "Microsoft sign-in session not found or expired",
+                "Microsoft sign-in has not completed yet",
+                "Enter the Todoist API token first.",
+                "Enter your Airtable personal access token first.",
+                "Airtable token and base ID are required.",
+                "Enter the Todoist API token first.",
+                "Todoist sent an answer Brulion does not understand.",
+                "Todoist's archived projects could not be downloaded: their completed tasks were left out.",
+                "Todoist's completed tasks could not be downloaded: only the active tasks were imported.",
+            ]),
+        }
+    }
+
+    fn backend_in(language: UiLanguage) -> AppBackend {
+        let fs = MemFs::new();
+        fs.mkdir_p("/vault");
+        fs.write_file("/vault/Zażółć.md", "- Zażółć gęślą jaźń\n".as_bytes(), None);
+        AppBackend::with_shell_config(
+            Arc::new(fs),
+            Arc::new(FixedClock::new(
+                jiff::civil::date(2026, 12, 14).at(10, 30, 0, 0),
+                1_797_244_200_000,
+            )),
+            ShellConfig {
+                platform: PlatformKind::Linux,
+                language,
+                vault_path: Some("/vault".to_owned()),
+                lock_enabled: false,
+                ..ShellConfig::default()
+            },
+            None,
+        )
+    }
+
+    /// The commands' errors and a Todoist download's errors and warnings are in the language the
+    /// app started in, and change with `settings.set` at once — pl, de and en, each from the
+    /// others.
+    #[test]
+    fn errors_and_warnings_follow_the_interface_language_live() {
+        // The translator is the process's and every backend of this binary's other tests sets
+        // it: this thread asks one of its own.
+        let _isolated = brulion_tr::isolate_thread();
+        assert_eq!(texts_now(), texts_in(UiLanguage::En), "before any backend");
+
+        let all = [
+            (UiLanguage::Pl, "pl"),
+            (UiLanguage::De, "de"),
+            (UiLanguage::En, "en"),
+        ];
+        for (language, _) in all {
+            brulion_tr::set_translator(None);
+            let _backend = backend_in(language);
+            assert_eq!(texts_now(), texts_in(language), "started in {language:?}");
+        }
+
+        let mut backend = backend_in(UiLanguage::En);
+        for (from, from_code) in all {
+            for (to, to_code) in all {
+                backend
+                    .dispatch(
+                        "settings.set",
+                        json!({ "patch": { "language": from_code } }),
+                    )
+                    .unwrap();
+                assert_eq!(texts_now(), texts_in(from), "set to {from:?}");
+                backend
+                    .dispatch("settings.set", json!({ "patch": { "language": to_code } }))
+                    .unwrap();
+                assert_eq!(texts_now(), texts_in(to), "set to {to:?} after {from:?}");
+            }
+        }
+        // A language the app does not have is refused and changes nothing.
+        backend
+            .dispatch("settings.set", json!({ "patch": { "language": "de" } }))
+            .unwrap();
+        backend
+            .dispatch("settings.set", json!({ "patch": { "language": "żółw" } }))
+            .expect_err("no such language");
+        assert_eq!(texts_now(), texts_in(UiLanguage::De), "after a refused one");
     }
 }

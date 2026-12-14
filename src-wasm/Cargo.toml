@@ -39,6 +39,11 @@ jiff = { version = "1.1", default-features = false, features = ["std", "alloc", 
 # Setting `external` skips `mlua-sys`'s `luau0-src` C++ build script on freestanding wasm32.
 mlua-sys = { version = "0.14", features = ["external"] }
 
+[dev-dependencies]
+# The native tests ask `tr!` which language the shell has set (`brulion-app-shell` sets the
+# process's translator; nothing here calls it outside the tests).
+brulion-tr = { path = "../rust/crates/brulion-tr" }
+
 [lints.rust]
 unsafe_code = "forbid"
 missing_debug_implementations = "warn"

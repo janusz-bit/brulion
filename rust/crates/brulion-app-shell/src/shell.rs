@@ -440,6 +440,15 @@ fn append_capture_to_journal(
     ))
 }
 
+/// The language's tag, as plugins and `brulion-tr`'s catalog take it: `pl`, `en` or `de`.
+fn ui_language_tag(language: UiLanguage) -> &'static str {
+    match language {
+        UiLanguage::Pl => "pl",
+        UiLanguage::En => "en",
+        UiLanguage::De => "de",
+    }
+}
+
 impl fmt::Debug for AppShell {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AppShell")
@@ -537,6 +546,7 @@ impl AppShell {
             stats_markdown_count_calls: 0,
         };
 
+        shell.sync_translator();
         shell.set_recent_vaults(config.recent_vaults);
 
         if let Some(path) = config.vault_path.as_deref()
@@ -546,6 +556,19 @@ impl AppShell {
             shell.events.clear();
         }
         shell
+    }
+
+    /// Sets `tr!`'s translator — one for the whole process — to the interface's language
+    /// (`brulion-tr`'s built-in catalog; none for English), so the texts Rust makes outside this
+    /// shell's own tables, on any thread (an import's errors and warnings), are in the language
+    /// shown. Called when the shell starts, when its settings are restored and when
+    /// `settings.set` changes the language; `app.bootstrap` and every notebook mounted (opened,
+    /// switched to, created, loaded again) set it again, so a page that reloads or a notebook
+    /// that changes never keeps a translator something else in the process left.
+    fn sync_translator(&self) {
+        brulion_tr::set_translator(brulion_tr::catalog_translator(ui_language_tag(
+            self.settings.language,
+        )));
     }
 
     /// Replace the shell's recent user notebooks list (sanitizing paths, deduplicating, and
@@ -1089,6 +1112,7 @@ impl AppShell {
         self.security
             .set_keyring_timeout_minutes(settings.encryption_key_timeout_minutes);
         self.settings = settings;
+        self.sync_translator();
         self.spell.sync_ui_language(self.settings.language);
         self.relocalize_tabs();
     }
@@ -3958,6 +3982,7 @@ impl AppShell {
         reason: VaultChangeReason,
         record_recent: bool,
     ) -> Result<VaultStatus, RpcError> {
+        self.sync_translator();
         let vault_clock: Arc<dyn VaultClock> = Arc::new(HostVaultClock {
             clock: Arc::clone(&self.clock),
             time_zone: self.time_zone.clone(),
@@ -4107,6 +4132,7 @@ impl AppShell {
     }
 
     fn bootstrap(&mut self) -> BootstrapResult {
+        self.sync_translator();
         let (vault_path, vault_name) = match &self.open {
             Some(open) => (open.vault.root_path().to_string(), open.name.clone()),
             None => (String::new(), String::new()),
@@ -6838,6 +6864,7 @@ impl AppShell {
         let patch = params.patch;
         if let Some(language) = patch.language {
             self.settings.language = language;
+            self.sync_translator();
             self.spell.sync_ui_language(language);
             if language != prev_language {
                 self.relocalize_tabs();
@@ -7358,11 +7385,7 @@ impl AppShell {
         ext_name: &str,
         command_id: &str,
     ) -> Result<ExtensionsRunCommandResult, RpcError> {
-        let lang_code = match self.settings.language {
-            UiLanguage::Pl => "pl",
-            UiLanguage::En => "en",
-            UiLanguage::De => "de",
-        };
+        let lang_code = ui_language_tag(self.settings.language);
         let now_local = self.clock.now_local();
         let fs = Arc::clone(&self.fs);
         let clock = Arc::clone(&self.clock);

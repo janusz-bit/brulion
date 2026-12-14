@@ -43,6 +43,7 @@ brulion-spell.workspace = true
 brulion-stats.workspace = true
 brulion-sync.workspace = true
 brulion-text.workspace = true
+brulion-tr.workspace = true
 brulion-uilayout.workspace = true
 brulion-util.workspace = true
 brulion-vault.workspace = true

@@ -1,14 +1,15 @@
 //! The built-in catalog: Polish and German translations of `tr!` texts, compiled into the binary.
 //!
-//! Qt's `.ts` catalogs (R12) left with Qt, so a text that should be translated in the pure-Rust
-//! app gets its row here: the exact context, text and disambiguation of its `tr!` (a row that
-//! differs by one byte is never found) and its Polish and German translations, with the same
-//! `%1` … `%99` and `%n` markers as the English text. [`catalog_translator`] makes a
-//! [`Translator`] of one language's rows for [`crate::set_translator`].
+//! A text that should be translated in the app gets its row here: the exact context, text and
+//! disambiguation of its `tr!` (a row that differs by one byte is never found) and its Polish
+//! and German translations, with the same `%1` … `%99` and `%n` markers as the English text.
+//! [`catalog_translator`] makes a [`Translator`] of one language's rows for
+//! [`crate::set_translator`], which `brulion-app-shell` calls with the interface's language.
 //!
 //! `tests/catalog.rs` checks every row: both translations present, different from the English
 //! text, the same markers, no row twice, and every row's text found in a `tr!` of the sources it
-//! covers (and every `tr!` of those sources found in the catalog).
+//! covers (and every `tr!` of those sources found in the catalog). A covered source outside the
+//! `rust/` workspace has the same check among its own tests ([`crate::source_keys`]).
 
 use std::sync::Arc;
 
@@ -185,6 +186,225 @@ pub static CATALOG: &[CatalogEntry] = &[
         disambiguation: "",
         pl: "Nie udało się pobrać niektórych plików z komentarzy.",
         de: "Einige Dateien aus Kommentaren ließen sich nicht herunterladen.",
+    },
+    // src-tauri/src/cloud_import.rs — the desktop and Android app's cloud import commands
+    // (Microsoft To Do, OneNote, Todoist, Airtable).
+    CatalogEntry {
+        context: "brulion::cloud_import",
+        text: "Microsoft sign-in session not found or expired",
+        disambiguation: "",
+        pl: "Nie znaleziono sesji logowania do Microsoft albo już wygasła",
+        de: "Die Microsoft-Anmeldesitzung wurde nicht gefunden oder ist abgelaufen",
+    },
+    CatalogEntry {
+        context: "brulion::cloud_import",
+        text: "Microsoft sign-in has not completed yet",
+        disambiguation: "",
+        pl: "Logowanie do Microsoft jeszcze się nie zakończyło",
+        de: "Die Microsoft-Anmeldung ist noch nicht abgeschlossen",
+    },
+    CatalogEntry {
+        context: "brulion::cloud_import",
+        text: "No vault is currently open",
+        disambiguation: "",
+        pl: "Żaden notatnik nie jest teraz otwarty",
+        de: "Zurzeit ist kein Notizbuch geöffnet",
+    },
+    CatalogEntry {
+        context: "brulion::cloud_import",
+        text: "Microsoft Account",
+        disambiguation: "",
+        pl: "Konto Microsoft",
+        de: "Microsoft-Konto",
+    },
+    CatalogEntry {
+        context: "brulion::cloud_import",
+        text: "Microsoft sign-in ended unexpectedly",
+        disambiguation: "",
+        pl: "Logowanie do Microsoft nieoczekiwanie się zakończyło",
+        de: "Die Microsoft-Anmeldung wurde unerwartet beendet",
+    },
+    CatalogEntry {
+        context: "brulion::cloud_import",
+        text: "Failed to start Microsoft auth thread: %1",
+        disambiguation: "",
+        pl: "Nie udało się rozpocząć logowania do Microsoft: %1",
+        de: "Die Microsoft-Anmeldung ließ sich nicht starten: %1",
+    },
+    CatalogEntry {
+        context: "brulion::cloud_import",
+        text: "Timed out waiting for Microsoft device code",
+        disambiguation: "",
+        pl: "Upłynął czas oczekiwania na kod urządzenia od Microsoft",
+        de: "Zeitüberschreitung beim Warten auf den Gerätecode von Microsoft",
+    },
+    CatalogEntry {
+        context: "brulion::cloud_import",
+        text: "Microsoft auth task failed: %1",
+        disambiguation: "",
+        pl: "Logowanie do Microsoft nie powiodło się: %1",
+        de: "Die Microsoft-Anmeldung ist fehlgeschlagen: %1",
+    },
+    CatalogEntry {
+        context: "brulion::cloud_import",
+        text: "Sign-in session not found",
+        disambiguation: "",
+        pl: "Nie znaleziono sesji logowania",
+        de: "Die Anmeldesitzung wurde nicht gefunden",
+    },
+    CatalogEntry {
+        context: "brulion::cloud_import",
+        text: "Microsoft To Do download returned no data",
+        disambiguation: "",
+        pl: "Pobieranie z Microsoft To Do nie zwróciło żadnych danych",
+        de: "Der Download aus Microsoft To Do hat keine Daten geliefert",
+    },
+    CatalogEntry {
+        context: "brulion::cloud_import",
+        text: "Microsoft To Do import task failed: %1",
+        disambiguation: "",
+        pl: "Import z Microsoft To Do nie powiódł się: %1",
+        de: "Der Import aus Microsoft To Do ist fehlgeschlagen: %1",
+    },
+    CatalogEntry {
+        context: "brulion::cloud_import",
+        text: "OneNote notebook listing ended without a response",
+        disambiguation: "",
+        pl: "Pobieranie listy notesów OneNote zakończyło się bez odpowiedzi",
+        de: "Das Abrufen der OneNote-Notizbücher endete ohne Antwort",
+    },
+    CatalogEntry {
+        context: "brulion::cloud_import",
+        text: "OneNote list task failed: %1",
+        disambiguation: "",
+        pl: "Nie udało się pobrać listy notesów OneNote: %1",
+        de: "Die OneNote-Notizbücher ließen sich nicht abrufen: %1",
+    },
+    CatalogEntry {
+        context: "brulion::cloud_import",
+        text: "OneNote download ended without a response",
+        disambiguation: "",
+        pl: "Pobieranie z OneNote zakończyło się bez odpowiedzi",
+        de: "Der Download aus OneNote endete ohne Antwort",
+    },
+    CatalogEntry {
+        context: "brulion::cloud_import",
+        text: "OneNote import task failed: %1",
+        disambiguation: "",
+        pl: "Import z OneNote nie powiódł się: %1",
+        de: "Der Import aus OneNote ist fehlgeschlagen: %1",
+    },
+    CatalogEntry {
+        context: "brulion::cloud_import",
+        text: "Enter the Todoist API token first.",
+        disambiguation: "",
+        pl: "Najpierw wpisz token API Todoist.",
+        de: "Gib zuerst das API-Token von Todoist ein.",
+    },
+    CatalogEntry {
+        context: "brulion::cloud_import",
+        text: "Todoist token accepted",
+        disambiguation: "",
+        pl: "Todoist przyjął token",
+        de: "Todoist hat das Token akzeptiert",
+    },
+    CatalogEntry {
+        context: "brulion::cloud_import",
+        text: "Todoist rejected the API token (401/403)",
+        disambiguation: "",
+        pl: "Todoist odrzucił token API (401/403)",
+        de: "Todoist hat das API-Token abgelehnt (401/403)",
+    },
+    CatalogEntry {
+        context: "brulion::cloud_import",
+        text: "Could not reach Todoist",
+        disambiguation: "",
+        pl: "Nie udało się połączyć z Todoist",
+        de: "Todoist ist nicht erreichbar",
+    },
+    CatalogEntry {
+        context: "brulion::cloud_import",
+        text: "Todoist returned HTTP %1",
+        disambiguation: "",
+        pl: "Todoist odpowiedział kodem HTTP %1",
+        de: "Todoist hat mit HTTP %1 geantwortet",
+    },
+    CatalogEntry {
+        context: "brulion::cloud_import",
+        text: "Todoist verify task failed: %1",
+        disambiguation: "",
+        pl: "Nie udało się sprawdzić tokenu Todoist: %1",
+        de: "Das Todoist-Token ließ sich nicht prüfen: %1",
+    },
+    CatalogEntry {
+        context: "brulion::cloud_import",
+        text: "Todoist download ended without a response",
+        disambiguation: "",
+        pl: "Pobieranie z Todoist zakończyło się bez odpowiedzi",
+        de: "Der Download aus Todoist endete ohne Antwort",
+    },
+    CatalogEntry {
+        context: "brulion::cloud_import",
+        text: "Todoist import task failed: %1",
+        disambiguation: "",
+        pl: "Import z Todoist nie powiódł się: %1",
+        de: "Der Import aus Todoist ist fehlgeschlagen: %1",
+    },
+    CatalogEntry {
+        context: "brulion::cloud_import",
+        text: "Enter your Airtable personal access token first.",
+        disambiguation: "",
+        pl: "Najpierw wpisz osobisty token dostępu Airtable.",
+        de: "Gib zuerst dein persönliches Zugriffstoken von Airtable ein.",
+    },
+    CatalogEntry {
+        context: "brulion::cloud_import",
+        text: "Airtable base listing ended without a response",
+        disambiguation: "",
+        pl: "Pobieranie listy baz Airtable zakończyło się bez odpowiedzi",
+        de: "Das Abrufen der Airtable-Basen endete ohne Antwort",
+    },
+    CatalogEntry {
+        context: "brulion::cloud_import",
+        text: "Airtable bases task failed: %1",
+        disambiguation: "",
+        pl: "Nie udało się pobrać listy baz Airtable: %1",
+        de: "Die Airtable-Basen ließen sich nicht abrufen: %1",
+    },
+    CatalogEntry {
+        context: "brulion::cloud_import",
+        text: "Airtable token and base ID are required.",
+        disambiguation: "",
+        pl: "Potrzebny jest token Airtable i identyfikator bazy.",
+        de: "Das Airtable-Token und die Basis-ID werden benötigt.",
+    },
+    CatalogEntry {
+        context: "brulion::cloud_import",
+        text: "Airtable table listing ended without a response",
+        disambiguation: "",
+        pl: "Pobieranie listy tabel Airtable zakończyło się bez odpowiedzi",
+        de: "Das Abrufen der Airtable-Tabellen endete ohne Antwort",
+    },
+    CatalogEntry {
+        context: "brulion::cloud_import",
+        text: "Airtable tables task failed: %1",
+        disambiguation: "",
+        pl: "Nie udało się pobrać listy tabel Airtable: %1",
+        de: "Die Airtable-Tabellen ließen sich nicht abrufen: %1",
+    },
+    CatalogEntry {
+        context: "brulion::cloud_import",
+        text: "Airtable download ended without a response",
+        disambiguation: "",
+        pl: "Pobieranie z Airtable zakończyło się bez odpowiedzi",
+        de: "Der Download aus Airtable endete ohne Antwort",
+    },
+    CatalogEntry {
+        context: "brulion::cloud_import",
+        text: "Airtable import task failed: %1",
+        disambiguation: "",
+        pl: "Import z Airtable nie powiódł się: %1",
+        de: "Der Import aus Airtable ist fehlgeschlagen: %1",
     },
 ];
 

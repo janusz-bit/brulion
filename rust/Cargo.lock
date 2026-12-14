@@ -762,6 +762,7 @@ dependencies = [
  "brulion-stats",
  "brulion-sync",
  "brulion-text",
+ "brulion-tr",
  "brulion-uilayout",
  "brulion-util",
  "brulion-vault",
