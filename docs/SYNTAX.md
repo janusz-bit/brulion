@@ -24,8 +24,9 @@ cache (docs/ARCHITECTURE.md); `tst_markdown_model`'s golden digest fails until y
   assets/                    attachments (images, pdf, ...)
   templates/                 templates (journal.md / weekly.md / monthly.md = templates for new
                              daily / weekly / monthly notes)
-  .brulion/config.json       vault settings shared between devices (synced)
-  .brulion/comments/         a shared notebook's comments, one file each (§4 "Comments"; synced)
+  .brulion/config.json       vault settings shared between devices (synced, backed up)
+  .brulion/dictionary.txt    notebook personal spell-check dictionary (synced, backed up)
+  .brulion/comments/         a shared notebook's comments, one file each (§4 "Comments"; synced, backed up)
   .trash/                    deleted files (restorable)
 ```
 
@@ -1210,9 +1211,13 @@ Czy **parter** zostaje na wiosnę?
   search, links, tasks or views.
 * Renaming or moving a page rewrites its comments' `note` (one file each); deleting a page leaves
   them (restoring it brings them back).
-* Synced like `.brulion/config.json`: Nextcloud and a device folder carry `.brulion/comments/` (its
-  `.md` files, no deeper folder), Syncthing the whole folder; a GitHub notebook leaves hidden files
-  alone, so there comments stay on the device.
+* Synced and backed up like `.brulion/config.json` and `.brulion/dictionary.txt`
+  (`is_notebook_data_file` / `Vault::notebook_data_files()`): Nextcloud (WebDAV), a device folder,
+  Syncthing, GitHub/GitLab/Forgejo repository sync, and ZIP backups all carry `.brulion/comments/`
+  (its `.md` files directly inside the folder, excluding dotfiles and deeper subfolders; other hidden
+  files in a Git repository, such as `.gitignore` and `.github/…`, stay untouched). On backup
+  restore, `.brulion/config.json`, `.brulion/dictionary.txt`, and `.brulion/comments/*.md` are
+  restored when present and never moved to the trash when absent from an older backup.
 
 ## 5. Tasks (Obsidian Tasks compatible)
 

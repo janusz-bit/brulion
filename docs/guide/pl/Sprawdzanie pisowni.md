@@ -4,7 +4,7 @@ brulion: document
 ---
 # Sprawdzanie pisowni
 
-Brulion podkreśla na czerwono słowa, których nie zna słownik — po polsku i po angielsku, także oba języki naraz. Sprawdza blok, który właśnie edytujesz, i źródło Markdown (Ctrl+E); reszta strony zostaje czysta, dopóki nie włączysz **Podkreślaj na całej stronie** (zob. Ustawienia niżej). Notatka pisana w innym języku może to powiedzieć właściwością `lang` (np. `lang: es`): bez słownika tego języka Brulion niczego w niej nie podkreśla.
+Brulion podkreśla na czerwono słowa, których nie zna słownik — po polsku, po angielsku i po niemiecku, także w kilku językach naraz. Sprawdza blok, który właśnie edytujesz, i źródło Markdown (Ctrl+E); reszta strony zostaje czysta, dopóki nie włączysz **Podkreślaj na całej stronie** (zob. Ustawienia niżej). Notatka pisana w innym języku może to powiedzieć właściwością `lang` (np. `lang: es`): bez słownika tego języka Brulion niczego w niej nie podkreśla.
 
 ## Poprawianie
 - **Na komputerze** kliknij podkreślone słowo prawym przyciskiem myszy. Na górze menu są podpowiedzi — kliknięcie wstawia poprawione słowo (Ctrl+Z je cofa). Pod nimi:
@@ -31,14 +31,14 @@ Słowa z łącznikiem (`biało-czerwony`) i z apostrofem (`don't`) są sprawdzan
 **Ustawienia → Edytor**:
 - **Sprawdzaj pisownię** — włącza i wyłącza podkreślanie.
 - **Podkreślaj na całej stronie** — podkreśla także w blokach, których nie edytujesz. Domyślnie wyłączone (na Androidzie każde słowo z ekranu trafiałoby też do systemowego sprawdzania pisowni).
-- **Języki pisowni** — *Automatycznie* (język aplikacji, język systemu i angielski: przy polskim interfejsie polski i angielski), *Polski*, *Angielski* albo *Oba*. Słowo jest poprawne, jeśli zna je którykolwiek z wybranych języków.
+- **Języki pisowni** — wybierz *Angielski*, *Polski*, *Niemiecki* albo kilka naraz (domyślnie Brulion sprawdza język aplikacji razem z angielskim). Słowo jest poprawne, jeśli zna je którykolwiek z wybranych języków.
 - **Słownik użytkownika** — lista dodanych słów: tu je dopiszesz albo usuniesz.
 
-Słownik użytkownika należy do notatnika: jest zapisany w notatniku (plik `.brulion/dictionary.txt`, jedno słowo w wierszu) i przechodzi z nim przez synchronizację — przez Nextcloud i przez Syncthing —, więc słowo dodane w telefonie zna też komputer. Słowa dodane na dwóch urządzeniach w tym samym czasie zostają oba, a słowo usunięte na jednym urządzeniu znika także na drugim. Notatnik otwarty pierwszy raz w tej wersji zaczyna od słów, które to urządzenie miało wcześniej (były ustawieniem urządzenia, wspólnym dla wszystkich notatników).
+Słownik użytkownika należy do notatnika: jest zapisany w notatniku (plik `.brulion/dictionary.txt`, jedno słowo w wierszu) i przechodzi z nim przez synchronizację — przez Nextcloud, synchronizowany folder, Syncthing oraz GitHuba/GitLaba/Forgejo — a także trafia do kopii zapasowych (po przywróceniu kopii, synchronizacji lub zmianie z zewnątrz wczytuje się od nowa automatycznie, a starsza kopia bez niego nigdy go nie usuwa), więc słowo dodane w telefonie zna też komputer. Słowa dodane na dwóch urządzeniach w tym samym czasie zostają oba, a słowo usunięte na jednym urządzeniu znika także na drugim. Notatnik otwarty pierwszy raz w tej wersji zaczyna od słów, które to urządzenie miało wcześniej (były ustawieniem urządzenia, wspólnym dla wszystkich notatników).
 
 Słowo dodane jako `Kraków` jest poprawne także jako `KRAKÓW`, ale nie jako `kraków`. Słowo dodane małymi literami (`brulion`) jest poprawne także na początku zdania (`Brulion`).
 
 ## Na różnych urządzeniach
-- **Komputer (Linux, Windows, macOS)** — Brulion wczytuje prawdziwe słowniki Hunspell (`.aff`/`.dic`) z systemu (`DICPATH`, `$XDG_DATA_DIRS/hunspell`, `/usr/share/hunspell`, `/usr/share/myspell`, na NixOS `/run/current-system/sw/share/hunspell` i `~/.nix-profile/share/hunspell`, słowniki LibreOffice oraz `/Library/Spelling` na macOS). Gdy dla wybranych języków nie ma zainstalowanego słownika, własny korektor Brulionu pozostaje domyślnie wyłączony i oddaje sprawdzanie natywnemu korektorowi WebView — Brulion nigdy nie podkreśla słów bez prawdziwego słownika.
+- **Komputer (Linux, Windows, macOS)** — pakiety na komputer zawierają wbudowane słowniki Hunspell (`.aff`/`.dic`) dla angielskiego (`en_US`), polskiego (`pl_PL`) i niemieckiego (`de_DE`), więc sprawdzanie pisowni działa od razu bez instalowania słowników w systemie. Brulion sprawdza najpierw foldery użytkownika (`DICPATH`, `BRULION_SPELL_DICTIONARY_DIRS`) — można nimi nadpisać wbudowany słownik — potem słowniki dołączone do aplikacji, a dla pozostałych języków także słowniki systemowe i LibreOffice (`$XDG_DATA_HOME`/`$XDG_DATA_DIRS`, `/usr/share/hunspell`, `/usr/share/myspell`, na NixOS `/run/current-system/sw/share/hunspell` i `~/.nix-profile/share/hunspell`, na macOS `~/Library/Spelling` i `/Library/Spelling`, na Windows `%APPDATA%`/`%LOCALAPPDATA%\hunspell`, rozszerzenia LibreOffice). Gdy dla wybranego języka nie ma słownika, Brulion nigdy nie podkreśla słów bez prawdziwego słownika.
 - **Android** — własny korektor aplikacji jest domyślnie wyłączony, dzięki czemu podkreślaniem zajmuje się natywne sprawdzanie pisowni Androida i klawiatury.
 - **Przeglądarka** — bez lokalnych słowników Hunspell własny korektor Brulionu pozostaje domyślnie wyłączony, a edytowany tekst sprawdza wbudowany korektor przeglądarki.

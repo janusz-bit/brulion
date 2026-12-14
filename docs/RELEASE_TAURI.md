@@ -20,7 +20,7 @@ Five GitHub Actions workflows form the release pipeline:
 | `.github/workflows/tauri-android.yml` | Builds signed per-ABI Android APKs (`arm64-v8a` + `armeabi-v7a`, or `arm64-v8a` on PRs) with compressed `.so` + optional universal 4-ABI `.aab` via `scripts/tauri-android-build.sh` in parallel (`prepare` → per-ABI `rust` matrix with dependency-keyed pruned Cargo caches → Gradle `apk` packaging, `brulion-android` Kotlin unit tests, and Android lint); also builds the `x86_64` E2E APK when `e2e: true` | `workflow_call`, `workflow_dispatch`, PRs touching Android packaging/plugin files | `brulion-tauri-android` (`brulion-<ver>-arm64-v8a.apk`, `brulion-<ver>-armeabi-v7a.apk`, optional `brulion-<ver>-tauri.aab`) or `brulion-tauri-android-e2e`; outputs `version`, `signing` (`release` or `throwaway`), `artifact` |
 | `.github/workflows/wasm-pages.yml` | Builds the relocatable (`BRULION_BASE=./`) Rust+WASM browser edition (`src-wasm/` + `wasm-bindgen` + `web/` Vite) via `scripts/wasm-web-pack.sh` so the same bundle works at `/`, any subpath, and GitHub Pages `app/`; verifies it with a Node 22 ESM smoke test. Its `deploy` input is only for a site without the F-Droid repository (see [GitHub Pages](#github-pages-download-page-f-droid-repository-browser-edition)) | `workflow_call`, `workflow_dispatch`, PRs touching WASM/bundler files | `brulion-wasm-web` (`brulion-web-wasm-<ver>.zip` and unpacked `site/`) |
 | `.github/workflows/fdroid.yml` | The only workflow that deploys GitHub Pages: `scripts/fdroid-repo.sh` builds the download page, Brulion's own F-Droid repository (`repo/`, the last three releases' `arm64-v8a` and `armeabi-v7a` APKs with per-ABI `versionCode`s — `arm64-v8a` only for releases ≤ `0.48.0`), the browser edition (`app/`, the newest release's `brulion-web-wasm-<ver>.zip` unpacked) and `privacy.html` from the **published** releases, and deploys them together | `workflow_call` from `tauri-release.yml` after publishing, `workflow_dispatch`, pushes to `main` touching the site's sources; PRs touching them run `tests/scripts/tst_fdroid_repo.sh` only | the `github-pages` deployment |
-| `.github/workflows/tauri-release.yml` | Unified release orchestrator: hands `v*` tag pushes over to `main` for warm caches (`handoff`), runs `preflight`, builds desktop + Android + WASM + standalone `brulion-cli-rs` (4 targets) + source tarball & Web Clipper, aggregates all release assets with `SHA256SUMS.txt`, publishes the GitHub Release, and then calls `fdroid.yml` to rebuild GitHub Pages | `push` of `v*` tags (`handoff` → `workflow_dispatch`), `workflow_dispatch`, PRs touching release scripts/workflows/docs (`preflight` only) | `brulion-cli-<target>` (`brulion-cli-<ver>-<target>.tar.gz`/`.zip`), `brulion-tauri-source` (`brulion-<ver>-source.tar.gz`, `brulion-clipper-<ver>-chrome.zip`, `brulion-clipper-<ver>-firefox.xpi`), `brulion-tauri-release-bundle` (all release files + `SHA256SUMS.txt`, excluding unpacked WASM `site/`) |
+| `.github/workflows/tauri-release.yml` | Unified release orchestrator: hands `v*` tag pushes over to `main` for warm caches (`handoff`), runs `preflight` (version sync, `builtin/SOURCE_SHA256`, `release.sh` syntax, workflow YAML, `tst_pages_workflows.py`, plus `tst_sync_versions.py`, `tst_release.sh`, and `release.sh --dry-run` on PRs), builds desktop + Android + WASM + standalone `brulion-cli-rs` (4 targets) + source tarball & Web Clipper, aggregates all release assets with `SHA256SUMS.txt`, publishes the GitHub Release, and then calls `fdroid.yml` to rebuild GitHub Pages | `push` of `v*` tags (`handoff` → `workflow_dispatch`), `workflow_dispatch`, PRs touching release scripts, `builtin/SOURCE_SHA256`, release/Pages tests, workflows, or `docs/RELEASE_TAURI.md` (`preflight` only) | `brulion-cli-<target>` (`brulion-cli-<ver>-<target>.tar.gz`/`.zip`), `brulion-tauri-source` (`brulion-<ver>-source.tar.gz`, `brulion-clipper-<ver>-chrome.zip`, `brulion-clipper-<ver>-firefox.xpi`), `brulion-tauri-release-bundle` (all release files + `SHA256SUMS.txt`, excluding unpacked WASM `site/`) |
 
 ### Continuous Integration Workflows
 
@@ -28,13 +28,14 @@ All other workflows under `.github/workflows/` verify code, packages, metadata, 
 
 | Workflow | What it checks |
 |---|---|
-| `.github/workflows/rust.yml` | `rust/` workspace (`Cargo.lock`, `rustfmt`, `clippy -D warnings`, `cargo test`, `cargo-deny`, `scripts/rust-bridge-check.py`, generated RPC TypeScript freshness) |
+| `.github/workflows/rust.yml` | `rust/` workspace (`Cargo.lock`, `rustfmt`, `clippy -D warnings`, `cargo test`, `cargo-deny` checking `advisories licenses bans sources` via `rust/deny.toml`, `scripts/rust-bridge-check.py`, generated RPC TypeScript freshness) |
 | `.github/workflows/web.yml` | `web/` frontend (`tsc --noEmit`, `oxlint --deny-warnings`, `vitest run`, Vite production build) |
-| `.github/workflows/tauri.yml` | `src-tauri/` + `web/dist` (Linux `brulion` binary, workspace tests, `e2e` feature Clippy/tests, Android `aarch64-linux-android` Clippy & `libbrulion_lib.so`) |
+| `.github/workflows/tauri.yml` | `src-tauri/` + `web/dist` (Linux `brulion` binary, workspace tests, `cargo-deny` checking `advisories licenses bans sources` via `../rust/deny.toml`, `e2e` feature Clippy/tests, Android `aarch64-linux-android` Clippy & `libbrulion_lib.so`) |
 | `.github/workflows/desktop-e2e.yml` | Real Tauri desktop app on Linux (Xvfb), macOS, and Windows driven by `tests/desktop/` ([docs/TAURI.md](TAURI.md#desktop-end-to-end-tests)) |
-| `.github/workflows/wasm-shell.yml` | `src-wasm/` (`Cargo.lock`, `rustfmt`, `cargo-deny`, native Clippy/tests, `wasm32-unknown-unknown` Clippy & cdylib) |
-| `.github/workflows/plugins.yml` | `plugins/` WASM workspace (`Cargo.lock`, `rustfmt`, `cargo-deny`, native + `wasm32` Clippy/tests/builds, built-in `.wasm` + `SOURCE_SHA256` freshness) |
+| `.github/workflows/wasm-shell.yml` | `src-wasm/` (`Cargo.lock`, `rustfmt`, `cargo-deny` checking `advisories licenses bans sources` via `../rust/deny.toml`, native Clippy/tests, `wasm32-unknown-unknown` Clippy & cdylib) |
+| `.github/workflows/plugins.yml` | `plugins/` WASM workspace (`Cargo.lock`, `rustfmt`, `cargo-deny` checking `advisories licenses bans sources` via `../rust/deny.toml`, native + `wasm32` Clippy/tests/builds, built-in `.wasm` + `SOURCE_SHA256` freshness) |
 | `.github/workflows/web-e2e.yml` | Headless Chromium Playwright E2E suite (`tests/web/wasm-app.e2e.mjs`, Desktop + Mobile) against the built Rust+WASM bundle ([docs/WASM.md](WASM.md#headless-chromium-playwright-e2e-suite)) |
+| `.github/workflows/clipper.yml` | Web Clipper browser extension (`clipper/` unit tests + Chromium E2E with `brulion-cli` in English, Polish, and German via `scripts/web-test.sh --clipper`) |
 | `.github/workflows/android-e2e.yml` | Real Tauri Android app on an API 34 `x86_64` emulator (`tests/android/` over adb + CDP; nightly, `workflow_dispatch`, PRs labelled `e2e-android`; [docs/TAURI.md](TAURI.md#android-end-to-end-tests)) |
 | `.github/workflows/fastlane-metadata.yml` | `scripts/check-fastlane-metadata.sh` and `tests/scripts/tst_check_fastlane_metadata.sh` against `fastlane/metadata/android/` |
 | `.github/workflows/nix-rust.yml` | Nix `pre-commit` (`nixfmt`, `statix`, `deadnix`, `gitleaks`), `nix flake check --no-build`, `.#brulion-cli`, `.#brulion`, and `.#checks.x86_64-linux.nixos-module` |
@@ -52,6 +53,19 @@ public repositories.
   stable releases (`false` for pre-releases containing `-`), `desktop_targets=all`,
   `android_universal=true`, and `android_aab=true`. All other jobs skip `push` events; the
   dispatched run shares the `tauri-release-<tag>` concurrency group and starts once `handoff` ends.
+
+- **Pull request preflight (`pull_request`, `preflight` job only):** runs on PRs touching
+  `scripts/sync-versions.py`, `scripts/release.sh`, `scripts/build-wasm-plugins.sh`,
+  `rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256`, `tests/scripts/tst_sync_versions.py`,
+  `tests/scripts/tst_release.sh`, `.github/workflows/tauri-release.yml`,
+  `.github/workflows/fdroid.yml`, `.github/workflows/wasm-pages.yml`,
+  `tests/scripts/tst_pages_workflows.py`, or `docs/RELEASE_TAURI.md`. Every non-push `preflight`
+  run checks `python3 scripts/sync-versions.py --check`, `sha256sum -c --quiet
+  rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256` (so stale built-in WASM plugins fail
+  before any release job builds), `bash -n scripts/release.sh`, YAML syntax of the five release
+  workflows, and `python3 tests/scripts/tst_pages_workflows.py`; pull requests additionally run
+  `python3 tests/scripts/tst_sync_versions.py`, `bash tests/scripts/tst_release.sh`, and
+  `scripts/release.sh <version> --dry-run`.
 
 - **Dry-run (default, `publish=false`):** runs every platform build and uploads the complete
   combined asset bundle as the `brulion-tauri-release-bundle` workflow artifact without creating or
@@ -196,8 +210,9 @@ What a real run of `scripts/release.sh` does (on `main` with a clean working tre
    - Generates `fastlane/metadata/android/<locale>/changelogs/<versionCode>.txt` (≤ 500 characters,
      under the universal `versionCode` = `(major·1000000 + minor·1000 + patch)·10`, e.g.
      `480010.txt` for `0.48.1`; releases ≤ `0.48.0` kept names without the ABI digit such as
-     `48000.txt`) from `.github/release-notes.md` (English news for `en-US` and non-Polish locales,
-     Polish news for `pl*`, with a link to the full release notes).
+     `48000.txt`) from `.github/release-notes.md` (English **What's new in …** for `en-US` and
+     other locales, Polish **Nowości w …** for `pl*`, and German **Neu in …** for `de*`, each with
+     a link to the full release notes).
    - Commits the updated files on `main` as `"Release vX.Y.Z"`.
 3. **Fast-forward `release` & tag:** moves `release` to `main`'s HEAD and creates annotated tag
    `vX.Y.Z`.
@@ -303,7 +318,12 @@ Gradle with `-x rustBuild...` so AAB/APK packaging runs with full multi-core par
 CI compiles all ABIs concurrently (`BRULION_ANDROID_STAGE=prepare|rust|package`). Sideloaded APKs
 compress `.so` libraries via `useLegacyPackaging = true`, while `.aab` bundles keep uncompressed
 page-aligned `.so` libraries (with 16 KB ELF alignment on 64-bit targets) for Google Play delivery
-and Android 15/16 devices. See [docs/ANDROID.md](ANDROID.md#building-the-apk--aab) for full details.
+and Android 15/16 devices. Each ABI package receives its own `versionCode` =
+`(major·1000000 + minor·1000 + patch)·10 + abi_digit` (`0` for the universal `.aab` and multi-ABI
+`-tauri.apk`, `1` for `armeabi-v7a`, `2` for `arm64-v8a`, `3` for `x86`, `4` for `x86_64`; releases
+≤ `0.48.0` used `major·1000000 + minor·1000 + patch`), written by `scripts/tauri-android-helpers.py`
+(`write-metadata` / `patch-version-codes`) and checked against each built APK's manifest during the
+`package` stage. See [docs/ANDROID.md](ANDROID.md#building-the-apk--aab) for full details.
 
 ### Browser WASM Bundle & Node 22 Smoke Test
 

@@ -68,7 +68,7 @@ and the `brulion-android` plugin).
 | `cloud_onenote_list_notebooks` | `{ sessionId }` | `{ id, name }[]`; lists Microsoft OneNote notebooks for an authenticated RAM-only `Notes.Read` session via `brulion-cloudimport::OneNoteDownload` |
 | `cloud_onenote_import` | `{ request: { sessionId, notebookIds, targetFolder?, dryRun? } }` | `ImportRunResult`; downloads selected OneNote notebooks/sections/pages/resources via `OneNoteDownload` and imports into the active vault |
 | `cloud_todoist_verify` | `{ request: { token } }` | `{ ok, message }`; verifies a RAM-only Todoist personal API token against Todoist Sync API |
-| `cloud_todoist_import` | `{ request: { token, targetFolder?, dryRun? } }` | `ImportRunResult`; downloads Todoist projects, tasks, labels, comments, and attachments via `brulion-cloudimport::TodoistDownload` and imports into the active vault |
+| `cloud_todoist_import` | `{ request: { token, targetFolder?, dryRun? } }` | `ImportRunResult`; downloads Todoist active and archived projects, active and completed tasks (`- [x] … ✅ date`), labels, comments (including on completed tasks), and attachments via `brulion-cloudimport::TodoistDownload` and imports into the active vault |
 | `cloud_airtable_list_bases` | `{ request: { token } }` | `{ id, name }[]`; lists accessible Airtable bases for a RAM-only personal access token via `brulion-cloudimport::AirtableDownload` |
 | `cloud_airtable_list_tables` | `{ request: { token, baseId } }` | `{ id, name, fields }[]`; lists tables and field counts in an Airtable base |
 | `cloud_airtable_import` | `{ request: { token, baseId, baseName?, tableIds?, targetFolder?, dryRun? } }` | `ImportRunResult`; downloads selected Airtable tables and attachments via `AirtableDownload` and imports into the active vault |
@@ -161,7 +161,7 @@ and the `brulion-android` plugin).
 | `secret_drop_list_or_discard` | `{ action, owner? }` (`action`: `"list" \| "discard" \| "discardAll"`) | `{ drops, discardedCount }`; sweeps expired secret files via `SecretDrop::tick`, lists active metadata only, or discards drops immediately |
 | `acp_devices_manage` | `{ action, offerOrUrl?, deviceId?, name? }` (`action`: `"status" \| "pair" \| "remove" \| "inspectOffer"`) | `{ ok, action, tailscale, devices, notebookOffers, inspectedOffer?, message? }`; inspects Tailscale status via `brulion-tailscale`, evaluates trust plans for `brulion://` / tailnet / `HostOffer` remote hosts via `brulion-acp`, and persists masked remote device pairings in `shell-state.json` (`0600` on Unix) |
 | `acp_share_status` | – | `AcpShareStatusDto`; inspects GUI Host Sharing (`acpShare`) state, LAN/Tailscale URLs, active pairing code/QR SVG, and paired clients with scopes |
-| `acp_share_start` | `{ port?, useTailscale?, trustTailnet? }` | Updated `AcpShareStatusDto`; starts sharing local ACP agents (`brulion-cli acp serve` when present + vault `.brulion/config.json` host offer publication) |
+| `acp_share_start` | `{ port?, useTailscale?, trustTailnet? }` | Updated `AcpShareStatusDto`; starts sharing local ACP agents (`brulion-cli acp serve` when present + vault `.brulion/config.json` host offer publication) with a scoped `GrantScope::Share` token passed via `BRULION_APP_SOCKET` and `BRULION_APP_SHARE_TOKEN` (control Unix socket path on Unix; on Windows, `tcp://127.0.0.1:<port>` served by `LoopbackShareControl` only while a grant is held) |
 | `acp_share_stop` | – | Updated `AcpShareStatusDto`; stops host sharing and removes this host's offer from the vault |
 | `acp_share_create_pairing_code` | – | Updated `AcpShareStatusDto`; generates a 10-minute 8-character pairing code, `brulion://pair` URI, and QR SVG via `brulion-qr` |
 | `acp_share_revoke_device` | `{ deviceId }` | Updated `AcpShareStatusDto`; revokes a paired client device's access |
@@ -215,7 +215,7 @@ and the `brulion-android` plugin).
 | `desktop_return_to_main` | `{ pageId?, closeWindowLabel? }` | `null`; reveals the `main` window, optionally navigates to `pageId`, and closes the auxiliary OS window |
 | `app_check_update` | – | `{ currentVersion, latestVersion, updateAvailable, releaseUrl, dismissedVersion, checkedAt, error? }`; checks GitHub Releases via `brulion-appupdate::UpdateChecker` without cookies or telemetry |
 | `app_dismiss_update` | `{ version }` | Updated `DesktopSettingsDto`; remembers `dismissedUpdateVersion` in `shell-state.json` |
-| `ipc_get_status` | – | `{ enabled, running, startedByFlag, instanceKey, socketPath, platform, protocolVersion, error? }`; reports `brulion-ipc` GUI↔CLI server status |
+| `ipc_get_status` | – | `{ enabled, running, startedByFlag, instanceKey, socketPath, platform, protocolVersion, error? }`; reports `brulion-ipc` GUI↔CLI server status (Unix domain control socket on Linux/macOS; on Windows, general remote control is unavailable and only scoped agent-sharing grants listen on `tcp://127.0.0.1:<port>` via `LoopbackShareControl` while held) |
 | `ipc_set_enabled` | `{ enabled }` | Updated `IpcStatusDto`; starts or stops the `brulion-ipc` remote-control server and persists `remoteControl` |
 | `ipc_ui_reply` | `{ reply: { reqId, ok, result, errorCode?, errorMessage?, errorDetails? } }` | `null`; the window's answer to a `brulion://ipc-ui-request`, which the control socket's loop passes on to the waiting `brulion-cli app ...` client (the error's code, message and details are the control protocol's) |
 | `ipc_report_ui_state` | `{ state: { destination, pageId, pageTitle, focused } }` | `null`; updates the live UI state snapshot served by `brulion-ipc` `state` requests |
@@ -239,9 +239,10 @@ and the `brulion-android` plugin).
 | `code_file_highlight` | `{ projectId, relativePath }` | `CodeHighlightedFileDto`; reads a project file and returns per-line syntax tokens via `brulion-codefiles::lex_code_line` + `brulion-app-code::diffrows::language_of` |
 | `code_threads_list` | `{ projectFilter? }` | `CodeThreadsListDto`; lists code threads classified via `brulion-codethreads` into `pinned`/`active`/`snoozed`/`settled`/`archived` |
 | `code_threads_action` | `{ threadPath, action, preset?, customUntil?, never? }` | `CodeThreadItemDto`; settles, unsettles, snoozes, wakes, or toggles `auto-settle: never` on a code thread frontmatter via `brulion-codethreads` |
-| `code_scripts_load` | `{ projectId }` | `CodeScriptsResultDto`; loads `.brulion/scripts.json` merged with discovered `package.json` / `Cargo.toml` scripts |
+| `code_scripts_load` | `{ projectId }` | `CodeScriptsResultDto`; loads `.brulion/scripts.json` merged with discovered `t3.json` / `.brulion/code.json` / `package.json` / `Cargo.toml` scripts (including `previewUrl` and `autoOpenPreview`) |
 | `code_scripts_save` | `{ projectId, scripts }` | `CodeScriptsResultDto`; persists editable project scripts to `.brulion/scripts.json` |
 | `code_open_in_ide` | `{ projectId, ide?, relativePath?, line? }` | `CodeOpenIdeResultDto`; detects available IDEs (`code`, `cursor`, `zed`, `idea`, `system`) and opens the project or `file:line` |
+| `code_open_preview_window` | `{ url, title? }` | `CodeOpenPreviewResultDto` (`{ openedInApp, fallbackToExternal, url, windowLabel? }`); validates `url` as an external `http://` or `https://` address with a non-empty non-internal host (rejecting `javascript:`, `file:`, `data:`, `tauri:`, `asset:`, control characters, and internal `*.localhost` pseudo-hosts). On desktop (`#[cfg(desktop)]`), opens or focuses and navigates an origin-scoped, IPC-isolated in-app `WebviewWindow` (`code-preview-*`, omitted from `capabilities/*.json`, blocked from all app commands by `preview_isolated_handler` in `src-tauri/src/lib.rs`, restricted to valid external `http(s)` navigations by `on_navigation`, with popups and drag-drop disabled); on mobile (`#[cfg(mobile)]`), returns `fallbackToExternal: true` so the frontend opens it externally (`docs/CODE.md` "Scripts") |
 | `docscan_detect_corners` | `{ rgbaBase64, width, height }` | `DocScanCornersDto`; detects normalized 4-corner document quadrilateral via `brulion-app-scan` + `brulion-docscan::detect_document` |
 | `docscan_process_page` | `{ rgbaBase64, width, height, corners?, look?, rotationSteps? }` | `DocScanProcessedPageDto`; straightens perspective (`brulion-docscan::straighten`), applies look filter (`original`/`document`/`bw`), rotates 90°, and encodes PNG data URL |
 | `docscan_save_pages_pdf` | `{ jpegDataUrls, outputName?, insertIntoPageId? }` | `DocScanToPdfResultDto`; converts captured/processed JPEG pages into a multi-page scanned PDF under `assets/` via `brulion-docscan::scan_pdf` |
@@ -295,7 +296,7 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `vault.open` / `vault.create` / `vault.close` / `vault.delete` / `vault.openDocs` / `vault.status` | Open/create/close/delete/inspect user vaults (list-only or permanent folder removal) persisted in `<config_dir>/shell-state.json`, and open/toggle the embedded offline Brulion Documentation notebook (`en`/`pl`/`de`) without polluting recent vaults |
 | `tree.list` | Folders, pages, task/overdue counts, favorites, recent pages |
 | `journal.list` | Daily journal notes + today's state strip (overdue count, next alarm/reminder); today is listed before it has a note, as what it starts with |
-| `journal.capture` | `{ text }` → `{ kind, text, date, time, when, line, path }`: quick capture into today's journal, as `brulion-cli capture` and the remote control's `app capture --text` take a line down. The first date phrase of the line ("jutro o 18", "w piątek", "tomorrow at 9"; docs/SYNTAX.md §8, the UI's language) is taken out of the text and makes it a task: with a time a `⏰` reminder (`kind: "reminder"`), without one a `📅` due date (`"due"`); a line without a date is a plain block (`"note"`). The quick capture window's journal target calls it; a new page's text and the tray's note are never read for dates |
+| `journal.capture` | `{ text }` → `{ kind, text, date, time, when, line, path }`: quick capture into today's journal, as `brulion-cli capture` and the remote control's `app capture --text` take a line down. The first date phrase of the line ("jutro o 18", "w piątek", "tomorrow at 9"; docs/SYNTAX.md §8, the UI's language) is taken out of the text and makes it a task: with a time a `⏰` reminder (`kind: "reminder"`), without one a `📅` due date (`"due"`); a line without a date is a plain block (`"note"`). Fails with `io_error` without writing if today's journal file exists and cannot be read, and appends via compare-and-swap (see "Writing a whole note"). The quick capture window's journal target calls it; a new page's text and the tray's note are never read for dates |
 | `journal.dayPage` | `{ date }` → `{ date, pageId, exists }`: where a day's note is (also under another name the journal folder accepts) or will be. Never writes — see "Days without a note" below |
 | `page.read` / `page.write` / `page.create` / `page.rename` / `page.delete` | Note CRUD with link-preserving rename and trash; `page.read` of a journal day without a note answers with what the day starts with, marked `unwritten`; `page.write` with `baseContent` writes only over that text, otherwise it fails with a `conflict` error carrying the note's current text (see "Writing a whole note") |
 | `page.append` / `page.unappend` | `{ pageId, text, separator: "blankLine" \| "line" }` → `{ page, created, undo }`: appends to the note as it is in the backend (read and written in one step), in the note's own line ending; a journal day without a note starts from its template and `created` says so; a note that cannot be read is never written. `page.unappend` takes the `undo` back and removes only that text, keeping what was typed since (see "Writing a whole note") |
@@ -415,6 +416,7 @@ writes are guarded like block edits are (`baseText`, above):
   before the text, `"line"` one line break and fills a template's empty last bullet. A journal
   day without a note is started from its template (`created: true`); a note that is there but
   cannot be read fails (`io_error`) and nothing is written — it is never taken for an empty one.
+* **Quick capture (`journal.capture`)** — `append_capture_to_journal` (`rust/crates/brulion-app-shell/src/shell.rs`) reads today's journal and appends the captured block via compare-and-swap (`Vault::write_text_if_unchanged`, up to 3 attempts): if another program changed the journal meanwhile, the block is appended after the newer text instead of overwriting it, and if the file keeps changing it fails with `conflict` (`PageConflict`) without writing. If today's journal file exists and cannot be read, `journal.capture` fails with `io_error` and writes nothing — an unreadable file is never treated as an empty day.
 * **Undoing an append** — the result's `undo` (`PageAppendUndo`: `appended`, the exact text
   added; `replaced`, what was taken off the note's end for it; `deleteIfRestoredTo`, set for a
   note the append made) goes back to `page.unappend`, which removes the last occurrence of
@@ -527,6 +529,49 @@ neutral values (`granted: true`, `scheduled: 0`, empty activation).
 
 The plugin also emits the events `notification-activated` `{ path, line }`, `share-received` `{ json }`, `automation-uri` `{ uri }`, and `widget-inbox-updated` `{ pendingCount }` (listen with
 `addPluginListener('brulion-android', '<event>', cb)`).
+
+## Desktop spell-check dictionaries
+
+Desktop packages (Linux, Windows, macOS) bundle three Hunspell `.aff`/`.dic` dictionaries in
+`src-tauri/resources/dictionaries/` (`en_US`, `pl_PL`, and `de_DE`, copied into Tauri's resource
+directory as `dictionaries/` via `bundle.resources` in `src-tauri/tauri.conf.json`), so spell
+checking works out of the box without installing system dictionaries. On Android and iOS,
+`desktop_spell_dictionary_dirs()` (`src-tauri/src/backend.rs`) returns an empty list and spelling is
+handled by the WebView / `brulion-android`'s `native_spell_check`.
+
+`brulion_spell::system_dictionary_dirs` (`rust/crates/brulion-spell/src/dictionaries.rs`) searches
+directories in the following priority order (deduplicated; `:`-separated on Unix, `;`-separated on
+Windows):
+
+1. `DICPATH`
+2. `BRULION_SPELL_DICTIONARY_DIRS`
+3. Bundled dictionary folders relative to the running executable (`bundled_dictionary_dirs`:
+   `<app_dir>/dictionaries`, `<app_dir>/resources/dictionaries`, `<app_dir>/../Resources/dictionaries`
+   on macOS, `<app_dir>/../lib/{Brulion,brulion}/dictionaries` on Linux `.deb`/`.rpm`/AppImage/Nix,
+   and `<app_dir>/../share/brulion/dictionaries`), followed by `<app_dir>/../share/hunspell`
+4. `$XDG_DATA_HOME` (default `~/.local/share`) and `$XDG_DATA_DIRS` (`hunspell/`, `myspell/`,
+   `myspell/dicts/`)
+5. Platform system locations and LibreOffice `dict-*` extension folders (Linux/BSD NixOS profiles
+   `/run/current-system/sw/share/{hunspell,myspell}`, `~/.nix-profile/share/…`,
+   `/etc/profiles/per-user/$USER/share/…`, `/nix/var/nix/profiles/default/share/hunspell`,
+   `/usr/share/{hunspell,myspell,myspell/dicts}`, `/usr/local/share/{hunspell,myspell}`,
+   `/usr/lib/{Brulion,brulion}/dictionaries`, `/usr/share/brulion/dictionaries`, and LibreOffice;
+   macOS `~/Library/Spelling`, `/Library/Spelling`, and LibreOffice; Windows
+   `%APPDATA%`/`%LOCALAPPDATA%\hunspell` and LibreOffice).
+
+For each primary language subtag, `find_dictionaries` chooses the best-ranked dictionary name
+(`pl_PL` for `pl`; `en_US` > `en_GB` > `en_CA` > `en_AU` for `en`; `de_DE` > `de_AT` > `de_CH` for
+`de`) and breaks ties by the earliest directory — so user overrides (`DICPATH` /
+`BRULION_SPELL_DICTIONARY_DIRS`) win over bundled dictionaries, bundled `en_US`/`pl_PL`/`de_DE` win
+over system copies of those same dictionaries, and system dictionaries for other languages are still
+discovered. At startup `src-tauri/src/backend.rs` logs the discovered dictionaries (or every folder
+inspected when none are found) on a `spell: …` diagnostics line.
+
+Setting `BRULION_SPELL_BUNDLED_ONLY` to `1`, `true`, or `yes` (case-insensitive) restricts
+`system_dictionary_dirs` strictly to `bundled_dictionary_dirs`, ignoring `DICPATH`,
+`BRULION_SPELL_DICTIONARY_DIRS`, XDG, and system directories. `tests/desktop/spell-dictionaries.test.mjs`
+uses it to verify that the packaged `en_US`/`pl_PL`/`de_DE` dictionaries alone underline
+misspellings (even when the binary lives in a folder containing Polish diacritics).
 
 ## Upgrading from the Qt app
 
@@ -648,7 +693,12 @@ notebook, sync, reminders) runs on. `src-tauri/src/webview_recovery.rs` loads th
 new process — on Linux, where WebKitGTK tells of it (`web-process-terminated`) and does nothing
 by itself. The new page asks `webview_recovery_take` when it starts and tells the user in a toast
 that the view was loaded again: what was being typed into a block at that moment is gone, the
-notes on disk are as they were.
+notes on disk are as they were. Because the Rust shell (`brulion-app-shell`) outlives the WebView
+page, its open tabs and `activeTabId` stay intact across the reload; `bootstrap`
+(`web/src/store/appStore.ts`) restores and renders the selected tab's view (destination, page —
+including paths with non-ASCII letters — or extension view) immediately in the same startup turn
+without flashing the journal underneath or adding a back step to it (falling back to the journal
+only if the selected tab's extension is disabled).
 
 A page that keeps dying is not loaded forever: after three reloads within a minute the window is
 left as it is and the log says so (`MAX_RELOADS`, `RELOAD_WINDOW`).
@@ -690,7 +740,9 @@ cannot be drawn must not be closable into the notes.
   event the app's clean shutdown uses too): every block editor on screen and the "add a block"
   row hand their text to the shell — the editors of the very content being replaced as well,
   which is saved once (their clean-up finds it handed over). The recovery screen's "Reload" waits
-  for those saves, a second at most.
+  for those saves, a second at most. When the reloaded page starts, `bootstrap` restores and
+  renders the selected tab's view directly (destination, page, or extension view) rather than
+  falling back to the journal underneath (`tests/desktop/render-errors.test.mjs`).
 - **The event log** gets one line per failure through `diag_log_event`:
   `render error (caught) in view:tasks: TypeError: … || stack: … || components: …`. The root is
   created with `onCaughtError` and `onUncaughtError` (`renderErrorRootOptions`,
@@ -789,7 +841,17 @@ Each file starts the app with a new profile and notebook and stops it at its end
   palette and the remote control answer, the event log names the error, and "Spróbuj ponownie"
   brings the view back once the fault is over; the side panel failing leaves the edited block
   open with its caret; the app failing as a whole shows the recovery screen, whose "Odśwież"
-  loads the page again with the notes as they were.
+  loads the page again directly onto the selected tab's view (including Tasks and pages with Polish
+  letters) with the notes as they were.
+- `recovery.test.mjs` (Linux) — ends the WebView's web process (`SIGKILL`), checks that the shell
+  reloads it with the toast notice once, restores the selected tab's view rather than the journal
+  underneath, and stops reloading after three crashes in 60 s while keeping the app responsive to
+  `quit`.
+- `spell-dictionaries.test.mjs` — copies the built app and its bundled `dictionaries/` folder into a
+  path with Polish diacritics, runs with `BRULION_SPELL_BUNDLED_ONLY=1`, and checks that the bundled
+  `en_US`, `pl_PL`, and `de_DE` dictionaries underline misspellings and leave valid words unmarked.
+- `code-preview.test.mjs` — exercises `code_open_preview_window` in Code mode (dedicated IPC-isolated
+  desktop preview window, origin-scoped reuse, URL validation).
 - `block-comments.test.mjs` — a comment file that names a block (`block: k3f9ab`, as another
   device of the notebook wrote it) puts the comment badge on that block and on no other; the
   badge opens the side panel's Comments with that block's threads alone, "Pokaż wszystkie"
@@ -820,7 +882,9 @@ profile, starting and stopping the app, `find` / `click` / `type` / `key` / `wai
 - **Linux, macOS** — the binary as shipped, started with `--remote-control`: the tests connect to
   its socket. The profile is a temporary folder the app is pointed at through its environment
   (`HOME`, `XDG_*`; `BRULION_APP_INSTANCE` names the socket).
-- **Windows** — the app has no control socket there yet. A build with the Cargo feature `e2e`
+- **Windows** — the app has no general remote-control socket there yet (its `LoopbackShareControl`
+  on `tcp://127.0.0.1:<port>` listens only while a scoped agent-sharing grant is active and never
+  serves general remote control). A build with the Cargo feature `e2e`
   serves the same protocol on a loopback port (`src-tauri/src/e2e_control.rs`): started with
   `BRULION_E2E_CONTROL=<file>`, it listens on `127.0.0.1:<a free port>`, writes
   `{"port", "token", "pid"}` into the file and answers nothing before `hello {token}` shows the

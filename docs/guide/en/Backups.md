@@ -7,7 +7,7 @@ brulion: document
 Brulion can back up your notebook by itself: ordinary ZIP archives with your files. Version history helps when you break one note; a backup helps when more things break at once. You set everything up in **Settings → Backups** (or “backups” in the command palette).
 
 ## What a backup contains
-All notes and attachments byte for byte, the notebook settings (`.brulion/config.json`) and empty folders. It doesn't contain the trash, `.git`, temporary files or other folders that Brulion skips (for example `.obsidian` and `logseq`). You can unpack a backup with any program — you don't need Brulion for that.
+All notes and attachments byte for byte, the notebook's own data files in `.brulion/` — notebook settings (`.brulion/config.json`), personal spell-check dictionary (`.brulion/dictionary.txt`) and shared-notebook comments (`.brulion/comments/*.md`) — and empty folders. It doesn't contain the trash, `.git`, temporary files or other folders that Brulion skips (for example `.obsidian` and `logseq`). You can unpack a backup with any program — you don't need Brulion for that.
 
 ## Schedule
 - **Automatic backups** are on by default; in the browser they are off by default (see below).
@@ -35,11 +35,11 @@ Next to a backup in the list choose **Restore**. Brulion first checks the whole 
 1. It saves the open notes and waits for a running Nextcloud sync to finish; no new one starts until the restore is done.
 2. It makes a **safety backup** of the current state. If that fails or doesn't cover a file the restore would change, it restores nothing.
 3. It writes the files from the backup; replaced notes stay in the version history, other files only in the safety backup. It doesn't overwrite a file it can't read.
-4. It moves surplus files to the trash — only if all the writes succeeded. With an incomplete backup, surplus files stay where they are.
+4. It moves surplus files to the trash — only if all the writes succeeded. With an incomplete backup, surplus files stay where they are. `.brulion/config.json`, `.brulion/dictionary.txt` and `.brulion/comments/*.md` are restored when present in the backup and are never moved to the trash when an older backup doesn't have them (after restoring, the personal dictionary reloads automatically).
 
 When closing the notebook or the app interrupts a restore, the notebook is only partly restored. Brulion tells you so the next time it opens and points you to the safety backup; until you confirm that you have dealt with it, it makes no automatic backups. Many deleted files don't disappear from the server right away: Nextcloud, as always, asks for confirmation in the Sync center. Brulion can't pause Syncthing. You can restore a backup from the list in the chosen folder or one you pick as a file (see below); importing any other ZIP file is a separate feature — see [[Import and export|Import and export]].
 
-Brulion won't restore a backup with only a folder or only settings, because it would just empty the notebook. On a phone (and other drives that don't tell letter case apart) it also refuses a backup with names that differ only in letter case, for example `Plan.md` and `plan.md` — unpack such a backup by hand.
+Brulion won't restore a backup with only a folder or only `.brulion/` data files (settings, dictionary or comments), because it would just empty the notebook. On a phone (and other drives that don't tell letter case apart) it also refuses a backup with names that differ only in letter case, for example `Plan.md` and `plan.md` — unpack such a backup by hand.
 
 A file of any size is backed up and restored: Brulion reads and writes a large file in pieces, so even several gigabytes don't have to fit in memory (it only needs room on the disk).
 

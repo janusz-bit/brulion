@@ -8,6 +8,6 @@ Brulion trzyma notatki jako zwykłe pliki Markdown w wybranym folderze. Piszesz 
 • Synchronizacja przez Syncthing (zwykły folder) albo Nextcloud (WebDAV)
 • Notatki z repozytorium na GitHubie jako notatnik: nowe wersje pobierane, twoje zmiany zatwierdzane albo proponowane jako pull requesty
 • Widżety na ekranie głównym i „Udostępnij → Brulion”
-• Interfejs po polsku i po angielsku
+• Interfejs po polsku, angielsku i niemiecku
 
 Folder Syncthinga na pamięci współdzielonej wymaga uprawnienia „Dostęp do wszystkich plików”; notatnik w prywatnym folderze aplikacji, synchronizowany z Nextcloudem, nie potrzebuje żadnego.
