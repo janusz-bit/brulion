@@ -165,9 +165,11 @@ third-party accounts. Delete an entry once verified by hand.
 
 * **Stores and repositories (owner actions)** — submit Flathub, winget PR, AUR package, Homebrew
   tap, and verify on real Windows, Arch, and macOS; Google Play Console setup (developer account,
-  12-tester 14-day closed test, foreground-service video declaration, first upload) and Android
-  developer verification; Web Clipper store listings (Chrome Web Store, Edge Add-ons, signed AMO)
-  and checks on Brave/macOS/Windows/Flatpak browsers.
+  12-tester 14-day closed test, foreground-service video declaration, first upload), Android
+  developer verification, and deciding the owner-owned e-mail address (or dropping the e-mail
+  button) for AI response reports (`src-tauri/src/ai.rs` currently falls back to
+  `security@brulion.app`, PR #391); Web Clipper store listings (Chrome Web Store, Edge Add-ons,
+  signed AMO) and checks on Brave/macOS/Windows/Flatpak browsers.
 * **Brulion's own F-Droid repository on a real phone** (`docs/ANDROID.md`, "Brulion's own F-Droid
   repository") — after the first GitHub Pages deployment by `fdroid.yml`: add the repository in
   F-Droid (and Droid-ify or Neo Store) from the page's button and from its QR code, install Brulion
