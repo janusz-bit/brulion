@@ -8,6 +8,9 @@
 //!
 //! * Line numbers are `usize` (the C++'s `int`; a negative line gave nullopt, a negative
 //!   `own_end_line` was clamped up to `line`, as a smaller one still is).
+//! * A removed property line between a lone "\r" ending and an empty line ending in "\n" gives
+//!   its ending to the line before (`remove_line`); the C++ wrote the lone "\r" before the
+//!   empty line's "\n", which reads back as one "\r\n" ending (two lines joined).
 
 use std::borrow::Cow;
 
@@ -98,6 +101,25 @@ struct EditLine<'a> {
     eol: Eol,
 }
 
+/// Removes line `i`. Its text and its line ending go, except where that would join its
+/// neighbours: a lone "\r" ending before it met by an empty line ending in "\n" after it reads
+/// back as one "\r\n" ending (one line fewer). There, and for the last line, the line before it
+/// takes over the removed line's ending instead — the removed bytes are still one run, from the
+/// line before's ending up to this line's ending, and no ending is made that was not there.
+fn remove_line(lines: &mut Vec<EditLine<'_>>, i: usize) {
+    let joins_neighbours = |lines: &[EditLine<'_>]| {
+        i > 0
+            && lines[i - 1].eol == Eol::Cr
+            && lines
+                .get(i + 1)
+                .is_some_and(|next| next.text.is_empty() && next.eol == Eol::Lf)
+    };
+    if i > 0 && (i == lines.len() - 1 || joins_neighbours(lines)) {
+        lines[i - 1].eol = lines[i].eol;
+    }
+    lines.remove(i);
+}
+
 fn join(lines: &[EditLine<'_>]) -> String {
     let mut out = String::new();
     for l in lines {
@@ -160,10 +182,7 @@ pub fn set_block_property(
         .collect();
     if new_value.is_empty() {
         for &i in matching.iter().rev() {
-            if i == lines.len() - 1 && i > 0 {
-                lines[i - 1].eol = lines[i].eol;
-            }
-            lines.remove(i);
+            remove_line(&mut lines, i);
         }
         return Some(join(&lines));
     }
@@ -171,7 +190,7 @@ pub fn set_block_property(
         let m = match_property(split[i].text)?;
         lines[i].text = Cow::Owned(format!("{}:: {new_value}", &split[i].text[..m.key_end]));
         for &k in matching[1..].iter().rev() {
-            lines.remove(k); // a key given twice: one value now
+            remove_line(&mut lines, k); // a key given twice: one value now
         }
         return Some(join(&lines));
     }
