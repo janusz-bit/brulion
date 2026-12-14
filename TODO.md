@@ -84,23 +84,6 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
     `x.conflict-telefon-20261214-101010.json` deterministic primary selection, detection, and
     resolution (including Polish text).
 
-* **Render cloze answers in deck note headings/callout titles/footnote definitions and avoid
-  splitting inline Markdown in `outline_headings`** *(proposed by Fable 5.2 in PR #384, verified
-  2026-12-14)*
-  * **Problem:** In a flashcard deck note (`#fiszki`), `web/src/shell/BlockItem.tsx` only passes
-    `flashcardDeck` to `<InlineMarkdown>` on plain blocks (`:2324`), omitting it on headings
-    (`:2173`), footnote definitions (`:2204`), and callout titles (`:2263`), and reading-mode
-    headings in `web/src/views/PageView.tsx` also omit it; additionally,
-    `EditorSession::outline_headings` (`rust/crates/brulion-app-shell/src/editor.rs:1010`)
-    truncates raw fallback lines at 64 chars (`truncate_chars(clean, 64)`), which can cut through
-    `{{c1::…}}` / `[[…]]` syntax mid-token.
-  * **Done when:** Headings, footnote definitions, and callout titles in both the outliner and
-    reading view render cloze answers cleanly when in a deck note (respecting `foldersAsDecks` if
-    available), and `outline_headings` does not slice inline Markdown tokens in half.
-  * **Tests:** Vitest tests for deck-note heading/callout/footnote cloze rendering in outliner and
-    reading view, plus Rust unit tests in `brulion-app-shell` for long Polish cloze lines in
-    `outline_headings`.
-
 ## Deferred Features (paused — bug-fix-only mode)
 
 Feature, enhancement, performance-optimization, and non-bug polish items intentionally paused
