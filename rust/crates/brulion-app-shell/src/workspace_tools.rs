@@ -12,16 +12,19 @@ use brulion_canvas::{
     Canvas, Edge, FILE_TYPE, GROUP_TYPE, LINK_TYPE, Node, TEXT_TYPE, canvas_title, is_canvas_path,
     read_canvas, write_canvas,
 };
+use brulion_comments::{Comment, parse_comment, serialize_comment};
 use brulion_dates::{clock_time, format_date_short};
 use brulion_index::VaultIndex;
 use brulion_markdown::{find_encrypted_fragments, is_encrypted_note_path, may_contain_encrypted};
 use brulion_notebook::is_replaceable_note;
 use brulion_qtjson::{JsonString, Value as QtJsonValue};
 use brulion_reminders::{local, upcoming_notifications};
+use brulion_sync::conflicts::parse_brulion_conflict;
 use brulion_sync::diff::{DIFF_BUDGET, diff_comm};
 use brulion_sync::merge::{MergeHunk, merge3};
 use brulion_text::{BACKTRACK_LIMIT, fnv1a64_hex, fold_key, split_lines};
-use brulion_util::paths;
+use brulion_util::{paths, unicode};
+use brulion_vault::config::{COMMENTS_FOLDER, is_comment_path};
 use brulion_vault::{ChangeSource, FileStat, Vault, VaultFs};
 use fancy_regex::{Captures, Regex, RegexBuilder};
 
@@ -409,11 +412,32 @@ fn save_canvas_title(vault: &mut Vault, vault_path: &str, title: &str) {
 
 // ---- Sync Conflicts (`conflicts.list`, `conflicts.resolve`) -------------------------------------
 
+const COMMENT_KNOWN_KEYS: [&str; 6] =
+    ["note", "block", "author", "created", "reply-to", "resolved"];
+
 #[derive(Debug, Clone)]
 struct ConflictDescriptor {
     conflict_path: String,
     original_path: String,
     stamped_time: Option<String>,
+}
+
+fn is_comment_file_path(path: &str) -> bool {
+    path != COMMENTS_FOLDER && is_comment_path(path)
+}
+
+/// All files in `vault` that may hold sync conflict copies: tracked regular notebook files
+/// (`Vault::files`) plus comment files under `.brulion/comments/` (`Vault::notebook_data_files`).
+fn conflict_candidate_files(vault: &mut Vault) -> Vec<FileStat> {
+    let mut files = vault.files();
+    files.extend(
+        vault
+            .notebook_data_files()
+            .into_iter()
+            .filter(|f| !f.is_dir && is_comment_file_path(&f.path)),
+    );
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    files
 }
 
 /// True when `path` is a Syncthing (`*.sync-conflict-*`), Brulion (`*.conflict-*`), or generic
@@ -422,19 +446,18 @@ pub fn is_any_conflict_copy(path: &str) -> bool {
     paths::is_conflict_copy(path) || parse_conflict_copy(path).is_some()
 }
 
-/// Count real conflict sibling files in `vault`.
-pub fn count_conflict_copies(vault: &Vault) -> usize {
-    vault
-        .files()
+/// Count real conflict sibling files in `vault` (including `.brulion/comments/` copies).
+pub fn count_conflict_copies(vault: &mut Vault) -> usize {
+    conflict_candidate_files(vault)
         .iter()
-        .filter(|f| is_any_conflict_copy(&f.path))
+        .filter(|f| parse_conflict_copy(&f.path).is_some())
         .count()
 }
 
-/// List all detected sync conflict sibling files in `vault` with real local and remote previews.
+/// List all detected sync conflict sibling files in `vault` (including `.brulion/comments/`
+/// copies) with real local and remote previews.
 pub fn list_conflicts(vault: &mut Vault, ctx: &ViewContext) -> ConflictsListResult {
-    let mut files = vault.files();
-    files.sort_by(|a, b| a.path.cmp(&b.path));
+    let files = conflict_candidate_files(vault);
 
     let mut conflicts = Vec::new();
     for stat in files {
@@ -474,8 +497,9 @@ pub fn list_conflicts(vault: &mut Vault, ctx: &ViewContext) -> ConflictsListResu
     ConflictsListResult { conflicts }
 }
 
-/// Resolve one sync conflict file directly on `vault` (`local`, `remote`, or `both`), remove the
-/// conflict sibling file, sync `VaultIndex`, and refresh open editor sessions.
+/// Resolve one sync conflict file directly on `vault` (`local`, `remote`, `both`, or `merged`),
+/// move the conflict sibling file to `.trash/`, sync `VaultIndex`, and refresh open editor
+/// sessions.
 pub fn resolve_conflict(
     vault: &mut Vault,
     index: &mut VaultIndex,
@@ -483,45 +507,63 @@ pub fn resolve_conflict(
     params: &ConflictsResolveParams,
 ) -> Result<ConflictsResolveResult, RpcError> {
     let norm_id = paths::normalize(params.conflict_id.trim());
-    let matched = vault.files().into_iter().find_map(|stat| {
-        let desc = parse_conflict_copy(&stat.path)?;
-        if desc.conflict_path == params.conflict_id || desc.conflict_path == norm_id {
-            Some(desc)
-        } else {
-            None
-        }
-    });
+    let matched = conflict_candidate_files(vault)
+        .into_iter()
+        .find_map(|stat| {
+            let desc = parse_conflict_copy(&stat.path)?;
+            if desc.conflict_path == params.conflict_id || desc.conflict_path == norm_id {
+                Some((desc, stat.mtime))
+            } else {
+                None
+            }
+        });
 
-    let Some(desc) = matched else {
+    let Some((desc, conflict_mtime)) = matched else {
+        let remaining = count_conflict_copies(vault);
+        sync_vault_events(vault, index);
         return Ok(ConflictsResolveResult {
             resolved: false,
-            remaining: count_conflict_copies(vault),
+            remaining,
         });
     };
 
     match params.choice {
         ConflictResolutionChoice::Local => {
-            if !vault.remove_permanently(&desc.conflict_path, ChangeSource::User) {
+            if !vault.remove(&desc.conflict_path, ChangeSource::User) {
                 return Err(RpcError::io(vault.error_string().to_string()));
             }
         }
         ConflictResolutionChoice::Remote => {
-            let remote = vault.read_text(&desc.conflict_path).unwrap_or_default();
+            let Some(remote) = vault.read_text(&desc.conflict_path) else {
+                return Err(RpcError::io(vault.error_string().to_string()));
+            };
             if !vault.write_text(&desc.original_path, &remote, ChangeSource::User) {
                 return Err(RpcError::io(vault.error_string().to_string()));
             }
-            if !vault.remove_permanently(&desc.conflict_path, ChangeSource::User) {
+            if !vault.remove(&desc.conflict_path, ChangeSource::User) {
                 return Err(RpcError::io(vault.error_string().to_string()));
             }
         }
         ConflictResolutionChoice::Both => {
             let local_text = vault.read_text(&desc.original_path).unwrap_or_default();
-            let remote_text = vault.read_text(&desc.conflict_path).unwrap_or_default();
-            let merged = merge_both_versions(&local_text, &remote_text);
+            let Some(remote_text) = vault.read_text(&desc.conflict_path) else {
+                return Err(RpcError::io(vault.error_string().to_string()));
+            };
+            let merged = if is_comment_file_path(&desc.original_path) {
+                let base = find_conflict_base_snapshot(vault, &desc.original_path, conflict_mtime);
+                merge_comment_versions(
+                    &desc.original_path,
+                    base.as_deref(),
+                    &local_text,
+                    &remote_text,
+                )
+            } else {
+                merge_both_versions(&local_text, &remote_text)
+            };
             if !vault.write_text(&desc.original_path, &merged, ChangeSource::User) {
                 return Err(RpcError::io(vault.error_string().to_string()));
             }
-            if !vault.remove_permanently(&desc.conflict_path, ChangeSource::User) {
+            if !vault.remove(&desc.conflict_path, ChangeSource::User) {
                 return Err(RpcError::io(vault.error_string().to_string()));
             }
         }
@@ -534,12 +576,13 @@ pub fn resolve_conflict(
             if !vault.write_text(&desc.original_path, merged, ChangeSource::User) {
                 return Err(RpcError::io(vault.error_string().to_string()));
             }
-            if !vault.remove_permanently(&desc.conflict_path, ChangeSource::User) {
+            if !vault.remove(&desc.conflict_path, ChangeSource::User) {
                 return Err(RpcError::io(vault.error_string().to_string()));
             }
         }
     }
 
+    let remaining = count_conflict_copies(vault);
     sync_vault_events(vault, index);
     index.flush_search();
 
@@ -552,7 +595,7 @@ pub fn resolve_conflict(
 
     Ok(ConflictsResolveResult {
         resolved: true,
-        remaining: count_conflict_copies(vault),
+        remaining,
     })
 }
 
@@ -641,6 +684,13 @@ fn parse_conflict_copy(path: &str) -> Option<ConflictDescriptor> {
             stamped_time: Some(sc.time),
         });
     }
+    if let Some(bc) = parse_brulion_conflict(path) {
+        return Some(ConflictDescriptor {
+            conflict_path: path.to_string(),
+            original_path: bc.original,
+            stamped_time: Some(bc.time),
+        });
+    }
 
     let base = paths::basename(path);
     let lower = base.to_ascii_lowercase();
@@ -694,6 +744,269 @@ fn merge_both_versions(local_text: &str, remote_text: &str) -> String {
         "\n\n"
     };
     format!("{local_text}{sep}---\n\n{remote_text}")
+}
+
+/// Merge two versions of a `.brulion/comments/<id>.md` file cleanly without duplicating or
+/// corrupting YAML frontmatter or `reply-to` links, using a 3-way field/body merge whenever a
+/// `History` base snapshot is available.
+fn merge_comment_versions(
+    original_path: &str,
+    base: Option<&str>,
+    local: &str,
+    remote: &str,
+) -> String {
+    let comment_id = paths::strip_markdown_extension(paths::basename(original_path));
+    let local_parsed = parse_comment(comment_id, local);
+    let remote_parsed = parse_comment(comment_id, remote);
+
+    match (local_parsed, remote_parsed) {
+        (Some(local_c), Some(remote_c)) => {
+            let effective_base =
+                base.filter(|b| b.trim() != local.trim() && b.trim() != remote.trim());
+            let base_parsed = effective_base.and_then(|b| parse_comment(comment_id, b));
+            let base_ref = base_parsed.as_ref();
+
+            let (created, created_offset) = if (local_c.created, local_c.created_offset)
+                == (remote_c.created, remote_c.created_offset)
+            {
+                (local_c.created, local_c.created_offset)
+            } else if let Some(b) = base_ref {
+                if (local_c.created, local_c.created_offset) == (b.created, b.created_offset) {
+                    (remote_c.created, remote_c.created_offset)
+                } else {
+                    (local_c.created, local_c.created_offset)
+                }
+            } else if local_c.created.is_some() {
+                (local_c.created, local_c.created_offset)
+            } else {
+                (remote_c.created, remote_c.created_offset)
+            };
+
+            let resolved = if local_c.resolved == remote_c.resolved {
+                local_c.resolved
+            } else if let Some(b) = base_ref {
+                if local_c.resolved == b.resolved {
+                    remote_c.resolved
+                } else {
+                    local_c.resolved
+                }
+            } else {
+                local_c.resolved || remote_c.resolved
+            };
+
+            let merged = Comment {
+                id: comment_id.to_string(),
+                note: merge_comment_field(
+                    base_ref.map(|b| b.note.as_str()),
+                    &local_c.note,
+                    &remote_c.note,
+                ),
+                block: merge_comment_field(
+                    base_ref.map(|b| b.block.as_str()),
+                    &local_c.block,
+                    &remote_c.block,
+                ),
+                author: merge_comment_field(
+                    base_ref.map(|b| b.author.as_str()),
+                    &local_c.author,
+                    &remote_c.author,
+                ),
+                created,
+                created_offset,
+                reply_to: merge_comment_field(
+                    base_ref.map(|b| b.reply_to.as_str()),
+                    &local_c.reply_to,
+                    &remote_c.reply_to,
+                ),
+                resolved,
+                text: merge_comment_body(
+                    base_ref.map(|b| b.text.as_str()),
+                    &local_c.text,
+                    &remote_c.text,
+                ),
+            };
+            let extra_base = base_ref.and(effective_base);
+            let extra_previous = merge_comment_extra_frontmatter(extra_base, local, remote);
+            serialize_comment(&merged, &extra_previous)
+        }
+        (Some(mut local_c), None) => {
+            let remote_trimmed = remote.trim();
+            if !remote_trimmed.is_empty() && remote_trimmed != local_c.text.trim() {
+                local_c.text = merge_both_versions(
+                    local_c.text.trim_end_matches(['\r', '\n']),
+                    remote.trim_end_matches(['\r', '\n']),
+                );
+            }
+            serialize_comment(&local_c, local)
+        }
+        (None, Some(mut remote_c)) => {
+            let local_trimmed = local.trim();
+            if !local_trimmed.is_empty() && local_trimmed != remote_c.text.trim() {
+                remote_c.text = merge_both_versions(
+                    local.trim_end_matches(['\r', '\n']),
+                    remote_c.text.trim_end_matches(['\r', '\n']),
+                );
+            }
+            serialize_comment(&remote_c, remote)
+        }
+        (None, None) => merge_both_versions(local, remote),
+    }
+}
+
+fn merge_comment_field(base: Option<&str>, local: &str, remote: &str) -> String {
+    if local == remote {
+        return local.to_string();
+    }
+    if let Some(b) = base {
+        if local == b {
+            return remote.to_string();
+        }
+        if remote == b {
+            return local.to_string();
+        }
+    }
+    if !local.is_empty() {
+        local.to_string()
+    } else {
+        remote.to_string()
+    }
+}
+
+fn merge_comment_body(base: Option<&str>, local: &str, remote: &str) -> String {
+    let local_trimmed = local.trim();
+    let remote_trimmed = remote.trim();
+    if local_trimmed == remote_trimmed {
+        return local.to_string();
+    }
+    if local_trimmed.is_empty() {
+        return remote.to_string();
+    }
+    if remote_trimmed.is_empty() {
+        return local.to_string();
+    }
+    if let Some(b) = base {
+        let base_trimmed = b.trim();
+        if local_trimmed == base_trimmed {
+            return remote.to_string();
+        }
+        if remote_trimmed == base_trimmed {
+            return local.to_string();
+        }
+        let merged = merge3(b, local, remote);
+        if !merged
+            .hunks
+            .iter()
+            .any(|h| matches!(h, MergeHunk::Conflict { .. }))
+        {
+            return merged.text;
+        }
+    }
+    merge_both_versions(
+        local.trim_end_matches(['\r', '\n']),
+        remote.trim_end_matches(['\r', '\n']),
+    )
+}
+
+fn extract_comment_extra_frontmatter(text: &str) -> Vec<(String, String)> {
+    if !text.starts_with("---\n") && !text.starts_with("---\r\n") {
+        return Vec::new();
+    }
+    let Some(first_nl) = text.find('\n') else {
+        return Vec::new();
+    };
+    let start = first_nl + 1;
+    let mut at = start;
+    while at < text.len() {
+        let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
+        if text[at..end].trim() == "---" {
+            let mut out = Vec::new();
+            for raw in text[start..at].split('\n') {
+                let line = raw.trim();
+                if line.is_empty() {
+                    continue;
+                }
+                let key = match line.find(':') {
+                    Some(colon) if colon > 0 => unicode::to_lower(line[..colon].trim()),
+                    _ => String::new(),
+                };
+                if !COMMENT_KNOWN_KEYS.contains(&key.as_str()) {
+                    out.push((key, line.to_string()));
+                }
+            }
+            return out;
+        }
+        at = end + 1;
+    }
+    Vec::new()
+}
+
+fn find_extra_key<'a>(entries: &'a [(String, String)], key: &str) -> Option<&'a str> {
+    entries
+        .iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, line)| line.as_str())
+}
+
+fn merge_comment_extra_frontmatter(base: Option<&str>, local: &str, remote: &str) -> String {
+    let base_extra = base
+        .map(extract_comment_extra_frontmatter)
+        .unwrap_or_default();
+    let local_extra = extract_comment_extra_frontmatter(local);
+    let remote_extra = extract_comment_extra_frontmatter(remote);
+
+    let mut merged_lines: Vec<String> = Vec::new();
+    let mut seen_keys: HashSet<String> = HashSet::new();
+
+    for (key, local_line) in &local_extra {
+        if key.is_empty() {
+            if !merged_lines.contains(local_line) {
+                merged_lines.push(local_line.clone());
+            }
+            continue;
+        }
+        if !seen_keys.insert(key.clone()) {
+            continue;
+        }
+        let base_line = find_extra_key(&base_extra, key);
+        match find_extra_key(&remote_extra, key) {
+            Some(remote_line) => {
+                if local_line == remote_line {
+                    merged_lines.push(local_line.clone());
+                } else if base_line.is_some_and(|b| b == local_line) {
+                    merged_lines.push(remote_line.to_string());
+                } else {
+                    merged_lines.push(local_line.clone());
+                }
+            }
+            None => {
+                if !base_line.is_some_and(|b| b == local_line) {
+                    merged_lines.push(local_line.clone());
+                }
+            }
+        }
+    }
+
+    for (key, remote_line) in &remote_extra {
+        if key.is_empty() {
+            if !merged_lines.contains(remote_line) {
+                merged_lines.push(remote_line.clone());
+            }
+            continue;
+        }
+        if !seen_keys.insert(key.clone()) {
+            continue;
+        }
+        let base_line = find_extra_key(&base_extra, key);
+        if !base_line.is_some_and(|b| b == remote_line) {
+            merged_lines.push(remote_line.clone());
+        }
+    }
+
+    if merged_lines.is_empty() {
+        String::new()
+    } else {
+        format!("---\n{}\n---\n", merged_lines.join("\n"))
+    }
 }
 
 fn truncate_preview(text: &str) -> String {
@@ -1283,6 +1596,11 @@ pub fn build_notifications_list(
                 conflict.remote_updated_at
             };
             let read = feed.read_ids.contains(&id);
+            let target = if is_comment_file_path(&conflict.path) {
+                NavigateTarget::destination(DestinationKind::Settings)
+            } else {
+                NavigateTarget::page(conflict.path)
+            };
             items.push(NotificationItem {
                 id,
                 kind: NotificationKind::Sync,
@@ -1290,7 +1608,7 @@ pub fn build_notifications_list(
                 body,
                 timestamp,
                 read,
-                target: Some(NavigateTarget::page(conflict.path)),
+                target: Some(target),
             });
         }
     }

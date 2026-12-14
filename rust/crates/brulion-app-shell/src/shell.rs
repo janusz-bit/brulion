@@ -2597,7 +2597,9 @@ impl AppShell {
             "conflicts.list" => {
                 let ctx = self.view_context();
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                reply::<rpc_method::ConflictsList>(method, list_conflicts(&mut open.vault, &ctx))
+                let result = list_conflicts(&mut open.vault, &ctx);
+                open.sync_events();
+                reply::<rpc_method::ConflictsList>(method, result)
             }
             "conflicts.resolve" => {
                 let p: ConflictsResolveParams =
@@ -8429,8 +8431,14 @@ impl AppShell {
             runtime_notifications: &self.runtime_notifications,
             read_ids: &self.read_notification_ids,
         };
-        let open_vault = self.open.as_mut().map(|o| (&mut o.vault, &o.index));
-        build_notifications_list(open_vault, &feed)
+        let result = {
+            let open_vault = self.open.as_mut().map(|o| (&mut o.vault, &o.index));
+            build_notifications_list(open_vault, &feed)
+        };
+        if let Some(open) = self.open.as_mut() {
+            open.sync_events();
+        }
+        result
     }
 
     fn notifications_mark_all_read(&mut self) -> NotificationsMarkAllReadResult {
@@ -8688,13 +8696,16 @@ impl AppShell {
     }
 
     fn refresh_conflict_count(&mut self) {
-        let count = self
-            .open
-            .as_ref()
-            .map_or(0, |o| count_conflict_copies(&o.vault));
+        let count = self.open.as_mut().map_or(0, |o| {
+            let n = count_conflict_copies(&mut o.vault);
+            o.sync_events();
+            n
+        });
         self.sync_status.conflict_count = count;
         if count > 0 {
             self.sync_status.state = SyncStateKind::Conflict;
+        } else if self.sync_status.state == SyncStateKind::Conflict {
+            self.sync_status.state = SyncStateKind::Local;
         }
     }
 
