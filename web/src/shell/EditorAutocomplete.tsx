@@ -20,7 +20,7 @@ import {
   SlidersHorizontal,
   Sparkles,
 } from 'lucide-react';
-import type { CSSProperties, ReactNode } from 'react';
+import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { Kbd } from '@/components';
 import type { TranslationKey } from '@/i18n/pl';
 import { useI18n } from '@/i18n/useI18n';
@@ -128,8 +128,8 @@ export function detectAutocompleteTrigger(text: string, caret: number): Autocomp
   const safeCaret = Math.max(0, Math.min(text.length, caret));
   const before = text.slice(0, safeCaret);
 
-  // `[[Page#Heading`
-  const headingMatch = /\[\[([^\]#\n]+)#([^\]\n]*)$/.exec(before);
+  // `[[Page#Heading` (stop once `|` begins a custom display alias)
+  const headingMatch = /\[\[([^\]#|\n]+)#([^\]|\n]*)$/.exec(before);
   if (headingMatch) {
     return {
       kind: 'heading',
@@ -140,8 +140,8 @@ export function detectAutocompleteTrigger(text: string, caret: number): Autocomp
     };
   }
 
-  // `[[Page`
-  const wikiMatch = /\[\[([^\]\n]*)$/.exec(before);
+  // `[[Page` (stop once `|` begins a custom display alias)
+  const wikiMatch = /\[\[([^\]|\n]*)$/.exec(before);
   if (wikiMatch) {
     return {
       kind: 'wikilink',
@@ -185,7 +185,11 @@ export function detectAutocompleteTrigger(text: string, caret: number): Autocomp
     const complete = isReminderGlyph
       ? /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}$/.test(query)
       : /^\d{4}-\d{2}-\d{2}$/.test(query);
-    if (!complete && !/^\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?\s+/.test(query)) {
+    if (
+      !complete &&
+      !/^\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?\s+/.test(query) &&
+      !/[[\]#@({]/.test(query)
+    ) {
       return {
         kind: 'date',
         dateGlyph: glyph,
@@ -946,6 +950,18 @@ export function EditorAutocomplete({
 }: EditorAutocompleteProps) {
   const { t } = useI18n();
   const openMacroManager = useAppStore((s) => s.openMacroManager);
+  const handledMouseDownIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const clearHandled = () => {
+      queueMicrotask(() => {
+        handledMouseDownIdRef.current = null;
+      });
+    };
+    window.addEventListener('mouseup', clearHandled);
+    return () => window.removeEventListener('mouseup', clearHandled);
+  }, []);
 
   const headerTitle = (() => {
     switch (trigger.kind) {
@@ -1009,6 +1025,15 @@ export function EditorAutocomplete({
         onMouseEnter={() => onHighlight(index)}
         onMouseDown={(e) => {
           // Keep focus on the block editor input while applying completion
+          e.preventDefault();
+          handledMouseDownIdRef.current = option.id;
+          onSelect(option);
+        }}
+        onClick={(e) => {
+          if (handledMouseDownIdRef.current === option.id) {
+            handledMouseDownIdRef.current = null;
+            return;
+          }
           e.preventDefault();
           onSelect(option);
         }}

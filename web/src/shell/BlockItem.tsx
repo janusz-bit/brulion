@@ -54,6 +54,7 @@ import {
   type AutocompleteOption,
 } from './EditorAutocomplete';
 import { sourceOffsetAtPoint, type RenderedSource } from './clickCaretOffset';
+import { resolvePageByWikilink } from './fuzzy';
 import { InlineMarkdown } from './InlineMarkdown';
 import { isFlashcardDeckTags, textHasFlashcardTag } from './plainText';
 import { detectInlineRichBlock, InlineRichBlock } from './InlineRichBlock';
@@ -87,6 +88,78 @@ function isInsideInlineCodeOrMath(text: string, pos: number): boolean {
   const dollars = (before.match(/\$/g) ?? []).length;
   if (dollars % 2 === 1) return true;
   return false;
+}
+
+export interface WikiLinkAtCaret {
+  /** Target passed to `onOpenLink` (`Page`, `Page#Heading`, `Page^block`; alias stripped). */
+  target: string;
+  /** Start offset of `[[` in `text`. */
+  start: number;
+  /** End offset right after `]]` in `text`. */
+  end: number;
+}
+
+/**
+ * Finds a `[[Target]]`, `[[Target|Alias]]`, or `[[Target#Heading]]` wiki-link at `offset`
+ * (strictly inside or on its `[[` / `]]` boundaries), ignoring inline code spans, embeds
+ * (`![[...]]`), and tag-links (`#[[...]]`).
+ */
+export function findWikiLinkAtCaret(text: string, offset: number): WikiLinkAtCaret | null {
+  if (!text) return null;
+  const safeOffset = Math.max(0, Math.min(text.length, offset));
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i]!;
+    if (ch === '\\' && i + 1 < text.length) {
+      i += 2;
+      continue;
+    }
+    if (ch === '`') {
+      const closeTick = text.indexOf('`', i + 1);
+      if (closeTick > i && !text.slice(i + 1, closeTick).includes('\n')) {
+        i = closeTick + 1;
+        continue;
+      }
+      i += 1;
+      continue;
+    }
+    if (text.startsWith('![[', i) || text.startsWith('#[[', i)) {
+      const close = text.indexOf(']]', i + 3);
+      if (close > i + 3 && !text.slice(i + 3, close).includes('\n')) {
+        i = close + 2;
+        continue;
+      }
+      i += 3;
+      continue;
+    }
+    if (text.startsWith('[[', i)) {
+      const close = text.indexOf(']]', i + 2);
+      if (close < 0) break;
+      const raw = text.slice(i + 2, close);
+      const newlineIdx = raw.indexOf('\n');
+      if (newlineIdx >= 0) {
+        i = i + 2 + newlineIdx + 1;
+        continue;
+      }
+      const nestedOpen = raw.indexOf('[[');
+      if (nestedOpen >= 0) {
+        i = i + 2 + nestedOpen;
+        continue;
+      }
+      const end = close + 2;
+      if (!raw.includes(']')) {
+        const pipe = raw.indexOf('|');
+        const target = (pipe >= 0 ? raw.slice(0, pipe) : raw).replace(/\\$/, '').trim();
+        if (target.length > 0 && safeOffset >= i && safeOffset <= end) {
+          return { target, start: i, end };
+        }
+      }
+      i = end;
+      continue;
+    }
+    i += 1;
+  }
+  return null;
 }
 
 function renderMirrorSpans(
@@ -681,6 +754,7 @@ export function BlockItem({
   const [draft, setDraft] = useState(block.text);
   const [caret, setCaret] = useState(block.text.length);
   const [selectionRange, setSelectionRange] = useState<{ start: number; end: number } | null>(null);
+  const [selectionSyncSeq, setSelectionSyncSeq] = useState(0);
   const [acIndex, setAcIndex] = useState(0);
   const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(null);
   const [datePickerOpen, setDatePickerOpen] = useState(false);
@@ -700,6 +774,12 @@ export function BlockItem({
   const editorWrapRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const skipBlurCommitRef = useRef(false);
+  const pendingProgrammaticSelectionRef = useRef<{
+    expectedDraft: string;
+    start: number;
+    end: number;
+    focus?: boolean;
+  } | null>(null);
   // Where in the source the click that opens the editor fell (`clickCaretOffset.ts`); the focus
   // effect below puts the caret there. Null for every other way into the block.
   const clickCaretRef = useRef<number | null>(null);
@@ -742,6 +822,7 @@ export function BlockItem({
       onDraftBaseRef.current?.(block.id, block.text);
       setDraft(block.text);
       if (forceSync) {
+        pendingProgrammaticSelectionRef.current = null;
         setCaret(block.text.length);
       }
     }
@@ -807,6 +888,7 @@ export function BlockItem({
   useEffect(() => {
     if (!isFocused) {
       clickCaretRef.current = null;
+      pendingProgrammaticSelectionRef.current = null;
       setDismissedTriggerKey(null);
       setDatePickerOpen(false);
       setSelectionRange(null);
@@ -825,6 +907,7 @@ export function BlockItem({
       clickCaretTimerRef.current = null;
     }
     if (pendingCaretOffset !== null && pendingCaretOffset !== undefined) {
+      pendingProgrammaticSelectionRef.current = null;
       const clamped = Math.max(0, Math.min(el.value.length, pendingCaretOffset));
       el.setSelectionRange(clamped, clamped);
       setCaret(clamped);
@@ -957,10 +1040,34 @@ export function BlockItem({
     setAcIndex(0);
   }, [triggerKey]);
 
+  const commitProgrammaticDraft = (
+    nextText: string,
+    nextStart: number,
+    nextEnd: number = nextStart,
+    options?: { focus?: boolean },
+  ) => {
+    const clampedStart = Math.max(0, Math.min(nextText.length, nextStart));
+    const clampedEnd = Math.max(clampedStart, Math.min(nextText.length, nextEnd));
+    pendingProgrammaticSelectionRef.current = {
+      expectedDraft: nextText,
+      start: clampedStart,
+      end: clampedEnd,
+      focus: options?.focus,
+    };
+    setDraft(nextText);
+    setCaret(clampedStart);
+    onCaretPositionChangeRef.current?.(block.id, clampedStart);
+    setSelectionRange(
+      clampedStart < clampedEnd ? { start: clampedStart, end: clampedEnd } : null,
+    );
+    setSelectionSyncSeq((n) => n + 1);
+  };
+
   const applyAutocompleteOption = async (option: AutocompleteOption) => {
     if (!activeTrigger) return;
-    const before = draft.slice(0, activeTrigger.start);
-    let after = draft.slice(activeTrigger.end);
+    const initialDraft = draft;
+    const before = initialDraft.slice(0, activeTrigger.start);
+    let after = initialDraft.slice(activeTrigger.end);
 
     if ((option.kind === 'wikilink' || option.kind === 'heading') && after.startsWith(']]')) {
       after = after.slice(2);
@@ -974,12 +1081,13 @@ export function BlockItem({
 
     if (option.action === 'todo') {
       const cleaned = `${before}${after}`.replace(/^\s+/, '');
-      setDraft(cleaned);
-      setCaret(before.length);
+      const nextCaret = Math.min(before.length, cleaned.length);
+      commitProgrammaticDraft(cleaned, nextCaret, nextCaret, { focus: true });
       setDismissedTriggerKey(null);
       if (!block.isTask) {
         void onToggleTask?.(block.id, cleaned);
       } else {
+        lastCommittedRef.current = cleaned;
         void onCommitText?.(block.id, cleaned);
       }
       return;
@@ -987,10 +1095,11 @@ export function BlockItem({
 
     if (option.action === 'ai-writing') {
       const cleaned = `${before}${after}`.trimEnd();
-      setDraft(cleaned);
-      setCaret(Math.min(before.length, cleaned.length));
+      const nextCaret = Math.min(before.length, cleaned.length);
+      commitProgrammaticDraft(cleaned, nextCaret, nextCaret);
       setDismissedTriggerKey(null);
       if (cleaned !== block.text) {
+        lastCommittedRef.current = cleaned;
         void onCommitText?.(block.id, cleaned);
       }
       onOpenAiWriting?.(block.id, cleaned, 'block');
@@ -999,10 +1108,11 @@ export function BlockItem({
 
     if (option.action === 'extension' && option.extensionId && option.commandId) {
       const cleaned = `${before}${after}`.trimEnd();
-      setDraft(cleaned);
-      setCaret(Math.min(before.length, cleaned.length));
+      const nextCaret = Math.min(before.length, cleaned.length);
+      commitProgrammaticDraft(cleaned, nextCaret, nextCaret);
       setDismissedTriggerKey(null);
       if (cleaned !== block.text) {
+        lastCommittedRef.current = cleaned;
         void onCommitText?.(block.id, cleaned);
       }
       void onRunExtensionCommand?.(option.extensionId, option.commandId);
@@ -1016,11 +1126,12 @@ export function BlockItem({
 
     if (option.action === 'drawing') {
       const cleaned = `${before}${after}`.trimEnd();
-      setDraft(cleaned);
-      setCaret(Math.min(before.length, cleaned.length));
+      const nextCaret = Math.min(before.length, cleaned.length);
+      commitProgrammaticDraft(cleaned, nextCaret, nextCaret);
       setDismissedTriggerKey(null);
       setDatePickerOpen(false);
       if (cleaned !== block.text) {
+        lastCommittedRef.current = cleaned;
         void onCommitText?.(block.id, cleaned);
       }
       onOpenDrawingBoard?.();
@@ -1036,6 +1147,7 @@ export function BlockItem({
       onEnsureBlockRefId
     ) {
       const ensured = await onEnsureBlockRefId(option.blockRefPageId, option.blockRefBlockId);
+      if (draftRef.current !== initialDraft) return;
       if (ensured) {
         insert = `((${ensured}))`;
       }
@@ -1049,19 +1161,11 @@ export function BlockItem({
           ? before.length + 8
           : before.length + insert.length;
 
-    setDraft(nextText);
-    setCaret(nextCaret);
+    lastCommittedRef.current = nextText;
+    commitProgrammaticDraft(nextText, nextCaret, nextCaret, { focus: true });
     setDismissedTriggerKey(null);
     setDatePickerOpen(false);
     void onCommitText?.(block.id, nextText);
-
-    requestAnimationFrame(() => {
-      const el = textareaRef.current;
-      if (el) {
-        el.focus();
-        el.setSelectionRange(nextCaret, nextCaret);
-      }
-    });
   };
 
   const insertDateTokenFromSlash = (token: string) => {
@@ -1071,21 +1175,18 @@ export function BlockItem({
     const spacer = after.startsWith(' ') || after.length === 0 ? '' : ' ';
     const nextText = `${before}${token}${spacer}${after}`;
     const nextCaret = before.length + token.length + spacer.length;
-    setDraft(nextText);
-    setCaret(nextCaret);
+    lastCommittedRef.current = nextText;
+    commitProgrammaticDraft(nextText, nextCaret, nextCaret, { focus: true });
     setDatePickerOpen(false);
     setDismissedTriggerKey(null);
     void onCommitText?.(block.id, nextText);
-    requestAnimationFrame(() => {
-      const el = textareaRef.current;
-      if (el) {
-        el.focus();
-        el.setSelectionRange(nextCaret, nextCaret);
-      }
-    });
   };
 
   const syncTextareaSelection = (el: HTMLTextAreaElement) => {
+    // Do not let a keyup/select fired before React commits a programmatic edit clobber the caret.
+    if (pendingProgrammaticSelectionRef.current !== null) {
+      return;
+    }
     const start = el.selectionStart ?? el.value.length;
     const end = el.selectionEnd ?? start;
     setCaret(start);
@@ -1120,6 +1221,7 @@ export function BlockItem({
   const handleDraftChange = (val: string, el: HTMLTextAreaElement) => {
     skipBlurCommitRef.current = false;
     lastCommittedRef.current = null;
+    pendingProgrammaticSelectionRef.current = null;
     const cursor = el.selectionStart ?? val.length;
     setDraft(val);
     syncTextareaSelection(el);
@@ -1179,7 +1281,12 @@ export function BlockItem({
         );
         return;
       }
-      if ((event.key === 'Enter' || event.key === 'Tab') && autocompleteOptions.length > 0) {
+      if (
+        !event.altKey &&
+        !mod &&
+        (event.key === 'Enter' || event.key === 'Tab') &&
+        autocompleteOptions.length > 0
+      ) {
         event.preventDefault();
         event.stopPropagation();
         const chosen = autocompleteOptions[acIndex] ?? autocompleteOptions[0];
@@ -1210,6 +1317,44 @@ export function BlockItem({
         onOpenBlockMenu?.(block.id, anchor);
       }
       return;
+    }
+
+    // Alt+Enter inside (or on the boundary of) a [[wiki-link]] follows the target page
+    if (event.altKey && !mod && !event.shiftKey && event.key === 'Enter') {
+      const pos = event.currentTarget.selectionStart ?? caret;
+      const wikiLink = findWikiLinkAtCaret(draft, pos);
+      if (wikiLink) {
+        const openTarget = onOpenLink
+          ? () => onOpenLink(wikiLink.target)
+          : onOpenPage
+            ? (() => {
+                const resolved = resolvePageByWikilink(pages, wikiLink.target);
+                return resolved ? () => onOpenPage(resolved.id) : null;
+              })()
+            : null;
+        if (openTarget) {
+          event.preventDefault();
+          event.stopPropagation();
+          const isDirty = draft !== block.text || draft !== baseRef.current;
+          if (isDirty) {
+            skipBlurCommitRef.current = true;
+            lastCommittedRef.current = draft;
+          }
+          const finish = () => {
+            openTarget();
+            if (textareaRef.current && document.activeElement === textareaRef.current) {
+              skipBlurCommitRef.current = false;
+            }
+          };
+          const commit = isDirty ? onCommitText?.(block.id, draft) : undefined;
+          if (commit && typeof (commit as PromiseLike<unknown>).then === 'function') {
+            void Promise.resolve(commit).finally(finish);
+          } else {
+            finish();
+          }
+          return;
+        }
+      }
     }
 
     // Alt+Enter on a task block opens TaskStatusMenu
@@ -1324,14 +1469,7 @@ export function BlockItem({
         const nextText = `${draft.slice(0, start)}${event.key}${inner}${closeChar}${draft.slice(end)}`;
         const nextStart = start + 1;
         const nextEnd = nextStart + inner.length;
-        setDraft(nextText);
-        setCaret(nextStart);
-        requestAnimationFrame(() => {
-          const el = textareaRef.current;
-          if (el) {
-            el.setSelectionRange(nextStart, nextEnd);
-          }
-        });
+        commitProgrammaticDraft(nextText, nextStart, nextEnd);
         return;
       }
     }
@@ -1555,6 +1693,26 @@ export function BlockItem({
   // mode, on every draft change and whenever the editor's width changes (viewport resize,
   // sidebar toggle, on-screen keyboard).
   const editing = isFocused && editable;
+  // Apply programmatic caret/selection updates (autocomplete completion, auto-closing pairs)
+  // synchronously right after React writes `draft` to the textarea, before paint or keyup.
+  useLayoutEffect(() => {
+    if (!editing) return;
+    const pending = pendingProgrammaticSelectionRef.current;
+    if (!pending) return;
+    const el = textareaRef.current;
+    if (!el || el.value !== pending.expectedDraft) return;
+    pendingProgrammaticSelectionRef.current = null;
+    if (pending.focus && document.activeElement !== el) {
+      el.focus();
+    }
+    el.setSelectionRange(pending.start, pending.end);
+    setCaret(pending.start);
+    onCaretPositionChangeRef.current?.(block.id, pending.start);
+    setSelectionRange(
+      pending.start < pending.end ? { start: pending.start, end: pending.end } : null,
+    );
+  }, [editing, draft, selectionSyncSeq, block.id]);
+
   useLayoutEffect(() => {
     if (!editing) return;
     const el = textareaRef.current;

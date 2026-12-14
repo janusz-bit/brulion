@@ -78,3 +78,124 @@ test('a page renamed in its title renames the file and rewrites the links elsewh
   await app.waitFor({ route: 'journal' });
   await app.waitFor({ text: 'Żółw morski', exact: true });
 });
+
+test('picking a wiki-link suggestion closes the listbox immediately and Alt+Enter follows links at caret', async () => {
+  const app = await session.app();
+  await app.writeNote('Przepisy śniadaniowe.md', '- Owsianka z borówkami\n');
+  await app.writeNote('Cel kursora.md', '- Tu prowadzi Alt+Enter\n');
+  const noteFile = await app.writeNote(
+    'Edycja linków.md',
+    '- Zakupy: \n- Zobacz [[Cel kursora|tamże]] oraz tekst\n',
+  );
+  await app.control.call('open', { ref: 'Edycja linków' });
+  await app.waitFor({ route: { view: 'page', path: 'Edycja linków.md' } });
+  await app.waitFor({ text: 'Zakupy:' });
+
+  // Open the first block for editing and type `[[Przep` one character at a time so `[` auto-pairs.
+  const [firstBlock] = await app.find({ text: 'Zakupy:', type: 'span' });
+  assert.ok(firstBlock, 'first block is visible');
+  await app.click({
+    x: firstBlock.geometry.x + firstBlock.geometry.width + 24,
+    y: firstBlock.geometry.y + Math.round(firstBlock.geometry.height / 2),
+  });
+  await app.key('End');
+  for (const ch of '[[Przep') {
+    await app.type(ch);
+  }
+
+  await app.waitFor({ objectName: 'editor-autocomplete' });
+  const acHandle = await app.handleOf('editor-autocomplete');
+  await until(
+    async () => (await app.find({ text: 'Przepisy śniadaniowe', within: acHandle })).length > 0,
+    'Przepisy śniadaniowe suggestion appears in listbox',
+  );
+
+  // Press Enter: inserts [[Przepisy śniadaniowe]] cleanly and closes the listbox immediately.
+  await app.key('Return');
+  assert.equal(
+    await app.exists({ objectName: 'editor-autocomplete' }),
+    false,
+    'suggestion listbox closes immediately after Enter selection',
+  );
+  assert.equal(
+    (await app.state()).openPopups.some((p) => p.type === 'listbox'),
+    false,
+    'no open listbox popup remains after Enter selection',
+  );
+  assert.equal((await app.state()).focusedItem?.text, 'Zakupy: [[Przepisy śniadaniowe]]');
+
+  // Press Alt+Enter right after `]]` (boundary): follows the link without splitting the block.
+  await app.key('Alt+Return');
+  await app.waitFor({ route: { view: 'page', path: 'Przepisy śniadaniowe.md' } });
+  await app.waitFor({ text: 'Owsianka z borówkami', exact: true });
+  await until(
+    () => fs.readFileSync(noteFile, 'utf8').includes('- Zakupy: [[Przepisy śniadaniowe]]\n'),
+    'the edited block was saved intact without splitting',
+  );
+
+  // Return to the note and press Alt+Enter with the caret inside an aliased link.
+  await app.control.call('open', { ref: 'Edycja linków' });
+  await app.waitFor({ route: { view: 'page', path: 'Edycja linków.md' } });
+  await app.waitFor({ text: 'tamże', exact: true });
+
+  const [prefix] = await app.find({ text: 'Zobacz', type: 'span' });
+  assert.ok(prefix, 'second block is visible');
+  await app.click({
+    x: prefix.geometry.x + 8,
+    y: prefix.geometry.y + Math.round(prefix.geometry.height / 2),
+  });
+  await app.key('Home');
+  await app.key('Right', 12); // Inside `[[Cel kursora|tamże]]`
+  await app.key('Alt+Return');
+
+  await app.waitFor({ route: { view: 'page', path: 'Cel kursora.md' } });
+  await app.waitFor({ text: 'Tu prowadzi Alt+Enter', exact: true });
+  assert.equal(
+    fs.readFileSync(noteFile, 'utf8').includes('- Zobacz [[Cel kursora|tamże]] oraz tekst\n'),
+    true,
+    'the aliased link block was not split by Alt+Enter',
+  );
+
+  // Return again and verify clicking a suggestion option also inserts cleanly and closes listbox.
+  await app.control.call('open', { ref: 'Edycja linków' });
+  await app.waitFor({ route: { view: 'page', path: 'Edycja linków.md' } });
+  await app.waitFor({ text: 'Przepisy śniadaniowe', exact: true });
+
+  const pageHandle = await app.handleOf('page-view');
+  const [linkBtn] = await app.find({
+    text: 'Przepisy śniadaniowe',
+    exact: true,
+    type: 'button',
+    within: pageHandle,
+  });
+  assert.ok(linkBtn, 'inserted link is rendered in page-view');
+  await app.click({
+    x: linkBtn.geometry.x + linkBtn.geometry.width + 20,
+    y: linkBtn.geometry.y + Math.round(linkBtn.geometry.height / 2),
+  });
+  assert.equal((await app.state()).focusedItem?.text, 'Zakupy: [[Przepisy śniadaniowe]]');
+  await app.key('End');
+  await app.type(' i ');
+  for (const ch of '[[Cel') {
+    await app.type(ch);
+  }
+  await app.waitFor({ objectName: 'editor-autocomplete' });
+  const acHandle2 = await app.handleOf('editor-autocomplete');
+  const [celOption] = await until(
+    async () => {
+      const hits = await app.find({ text: 'Cel kursora', type: 'option', within: acHandle2 });
+      return hits.length > 0 ? hits : null;
+    },
+    'Cel kursora option appears in listbox',
+  );
+  await app.click({ handle: celOption.handle });
+  assert.equal(
+    await app.exists({ objectName: 'editor-autocomplete' }),
+    false,
+    'suggestion listbox closes immediately after clicking an option',
+  );
+  assert.equal(
+    (await app.state()).focusedItem?.text,
+    'Zakupy: [[Przepisy śniadaniowe]] i [[Cel kursora]]',
+  );
+});
