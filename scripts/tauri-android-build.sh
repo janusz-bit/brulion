@@ -65,6 +65,13 @@
 # Output: dist-android-tauri/brulion-<version>-<abi>.apk (or -tauri.apk when SPLIT_ABI=0)
 # (+ brulion-<version>-tauri.aab when BRULION_ANDROID_AAB=1; -e2e.apk when BRULION_ANDROID_E2E=1). On GitHub Actions the paths
 # and metadata are also written to $GITHUB_OUTPUT as `version`, `apk`, `apks`, `aab` and `signing`.
+#
+# versionCode: every ABI's APK has its own, (major*1000000 + minor*1000 + patch) * 10 + the ABI's
+# digit (1 armeabi-v7a, 2 arm64-v8a, 3 x86, 4 x86_64; 0 the multi-ABI -tauri.apk and the .aab), so
+# the APKs of one release can stand side by side in an F-Droid repository (scripts/fdroid-repo.sh)
+# and each updates any earlier release. scripts/tauri-android-helpers.py derives the codes
+# (write-metadata, in the prepare stage) and gives them to the Gradle project's ABI flavors
+# (patch-version-codes); the package stage checks each APK's manifest against them.
 set -euo pipefail
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -747,6 +754,8 @@ run_package() {
   python3 "$HELPERS" restore-local-plugins --gen-dir "$GEN" --repo-root "$ROOT"
   stage_jnilibs
   configure_signing
+  # Each ABI flavor takes its versionCode from tauri.properties (written by the prepare stage).
+  python3 "$HELPERS" patch-version-codes --gradle "$GEN/app/build.gradle.kts"
 
   # Apply Play / Beside manifest overlays into AGP's real `src/release/AndroidManifest.xml` sourceSet.
   rm -f "$GEN/app/src/main/AndroidManifest.beside.xml"
@@ -968,7 +977,7 @@ PY
   fi
 
   rm -f "$OUT_DIR"/brulion-"$VERSION"-*.apk
-  local final_apks=() primary_apk="" apk certs abi_tag dest
+  local final_apks=() final_codes=() primary_apk="" apk certs abi_tag dest code_abi expected_code actual_code
   for apk in "${release_apks[@]}"; do
     if [[ -n $apksigner ]]; then
       info "Verifying the APK signature ($apk)"
@@ -989,12 +998,24 @@ PY
       die "BRULION_ANDROID_SPLIT_ABI=1 expected single-ABI APKs, but $apk contains multiple ABIs"
     fi
 
+    # The APK's versionCode is its ABI's (the multi-ABI APK's: the universal one), as the helper
+    # derives it from the same config; an Android project prepared before the ABI flavors had
+    # codes of their own gives every APK the universal one.
+    code_abi=universal
+    [[ $split_abi != 1 ]] || code_abi=$abi_tag
+    expected_code=$(python3 "$HELPERS" version-code --abi "$code_abi" \
+      ${config_overlay_args[@]+"${config_overlay_args[@]}"}) || die "no versionCode for the ABI $code_abi"
+    actual_code=$(python3 "$HELPERS" apk-version-code "$apk") || die "cannot read the versionCode of $apk"
+    [[ $actual_code == "$expected_code" ]] ||
+      die "$apk has versionCode $actual_code, expected $expected_code ($code_abi): run the prepare stage again (it writes the per-ABI codes into $GEN/app/tauri.properties)"
+
     dest=$OUT_DIR/brulion-$VERSION-$abi_tag$apk_suffix.apk
     if [[ -e $dest ]]; then
       die "duplicate APK output $dest (from $apk)"
     fi
     cp "$apk" "$dest"
     final_apks+=("$dest")
+    final_codes+=("$actual_code")
     if [[ $abi_tag == "arm64-v8a" || -z $primary_apk ]]; then
       primary_apk=$dest
     fi
@@ -1021,8 +1042,9 @@ PY
   done
   [[ -n $final_aab ]] && sum_files+=("$(basename -- "$final_aab")")
   (cd "$OUT_DIR" && sha256sum -- "${sum_files[@]}")
-  for f in "${final_apks[@]}"; do
-    echo "APK: $ROOT/$f"
+  local i
+  for i in "${!final_apks[@]}"; do
+    echo "APK: $ROOT/${final_apks[$i]} (versionCode ${final_codes[$i]})"
   done
   [[ -z $final_aab ]] || echo "AAB: $ROOT/$final_aab"
 }

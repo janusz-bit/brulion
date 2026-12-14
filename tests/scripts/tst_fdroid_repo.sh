@@ -5,16 +5,20 @@
 # own F-Droid repository") in two parts.
 #
 # With stand-ins for fdroid, keytool, gh, curl and unzip on PATH — what the script itself decides:
-# the APKs of the last releases (one per versionCode: arm64-v8a), fdroid's config (the site's
-# address, the passwords only as {env: …}, readable by its owner only), a build entry per APK so
-# each version gets its changelog (sorted, the newest current), the texts and icon from fastlane,
+# the APKs of the last releases (both ABIs of a release whose APKs have a versionCode each; only
+# arm64-v8a of an older one, whose APKs share a code — the script reads the code from each APK's
+# manifest, so the stand-in APKs are fixture packages too), fdroid's config (the site's
+# address, the passwords only as {env: …}, readable by its owner only), a build entry per APK and
+# the version's changelog under each APK's own versionCode, so each gets its "what's new" (sorted,
+# the newest current), the texts and icon from fastlane,
 # the signed index checked against the APKs, the landing page (the release it offers for download:
 # direct links to the Tauri v2 files the release has, their sizes and date; address, fingerprint =
 # SHA-256 of the certificate, the "Add to F-Droid" link), the same release's browser version in
 # app/ (its brulion-web-wasm zip unpacked, "Open in the browser") and what it refuses.
 #
 # With the real fdroid, keytool, apksigner and unzip (only gh and curl stay stand-ins: nothing is
-# downloaded) — a fixture APK (tests/scripts/fdroid-fixture-apk.py) signed with a key made here,
+# downloaded) — fixture APKs (tests/scripts/fdroid-fixture-apk.py) of both ABIs of two releases,
+# one with a versionCode per ABI and an older one with a shared code, signed with a key made here,
 # a repository key made here and a real zip: the signed index (index-v2.json, entry.jar,
 # index-v1.jar), the QR code, the page, the privacy policy and app/. This part is skipped when the
 # tools are missing, unless BRULION_FDROID_REAL=1 asks for it (CI: .github/workflows/fdroid.yml).
@@ -60,16 +64,21 @@ cp config.yml metadata/io.github.januszbit.brulion.yml "$STUB_LOG/"
 stat -c %a config.yml >"$STUB_LOG/config.mode"
 ls metadata/io.github.januszbit.brulion >"$STUB_LOG/locales.txt"
 ls repo >"$STUB_LOG/repo.txt"
+for d in metadata/io.github.januszbit.brulion/*/changelogs; do
+  locale=${d%/changelogs}
+  mkdir -p "$STUB_LOG/changelogs/${locale##*/}"
+  cp "$d"/*.txt "$STUB_LOG/changelogs/${locale##*/}/"
+done
 cmp -s repo/icons/icon.png "$STUB_ICON" && cmp -s icon.png "$STUB_ICON" && touch "$STUB_LOG/icon"
 [[ $FDROID_KEYSTORE_PASS == 'hasło-ząb 123' && -s keystore.p12 ]] && touch "$STUB_LOG/key"
 for f in index-v1.jar entry.jar index.png; do echo signed >"repo/$f"; done
-# index-v2.json: a version per APK, its versionCode from the file name (STUB_INDEX_CODES: these
-# versionCodes instead, as if the APKs said something else than their names).
+# index-v2.json: a version per APK, with the versionCode the fixture APK was made with (make-apk
+# below notes it under the file's checksum; STUB_INDEX_CODES: these versionCodes instead, as if
+# fdroid read something else or left an APK out).
 codes=${STUB_INDEX_CODES:-}
 if [[ -z $codes ]]; then
   for f in repo/*.apk; do
-    [[ $f =~ brulion-([0-9]+)\.([0-9]+)\.([0-9]+)- ]] &&
-      codes+=" $((BASH_REMATCH[1] * 1000000 + BASH_REMATCH[2] * 1000 + BASH_REMATCH[3]))"
+    codes+=" $(cat "$STUB_FIXTURES/by-sum/$(sha256sum "$f" | cut -d' ' -f1)")" || exit 11
   done
 fi
 {
@@ -88,6 +97,22 @@ EOF
 {
   printf '#!%s\n' "$BASH"
   cat <<'EOF'
+# make-apk <out.apk> <version> <abi> <versionCode>: a fixture package with that manifest (each made
+# once), its versionCode noted under its checksum for the fdroid stand-in.
+set -e
+out=$1 version=$2 abi=$3 code=$4
+made=$STUB_FIXTURES/$code/brulion-$version-$abi.apk
+if [[ ! -f $made ]]; then
+  mkdir -p "$STUB_FIXTURES/$code" "$STUB_FIXTURES/by-sum"
+  PATH=$STUB_ORIG_PATH python3 -I "$STUB_FIXTURE_APK" "$made" io.github.januszbit.brulion "$code" "$version" "$abi"
+  echo "$code" >"$STUB_FIXTURES/by-sum/$(sha256sum "$made" | cut -d' ' -f1)"
+fi
+cp -- "$made" "$out"
+EOF
+} >"$bin/make-apk"
+{
+  printf '#!%s\n' "$BASH"
+  cat <<'EOF'
 # -exportcert … -alias <alias> -storepass:env FDROID_KEYSTORE_PASS: the certificate of that alias.
 args=" $* "
 [[ $args == *" -exportcert "* && $args == *" -storepass:env FDROID_KEYSTORE_PASS "* ]] || exit 3
@@ -102,7 +127,7 @@ echo "gh $*" >>"$STUB_LOG/gh.txt"
 case "$1 $2" in
   "release list") printf '%s\n' ${STUB_TAGS:-v0.10.0 v0.9.1 v0.9.0} ;;
   "release download")
-    # <tag> --pattern <pattern> --dir <dir>
+    # <tag> --pattern <pattern> [--pattern <pattern>] --dir <dir>
     tag=$3 pattern=$5 dir=${@: -1}
     if [[ $pattern == brulion-web-* ]]; then
       # The browser version: a stand-in zip for the unzip below, one entry per line.
@@ -115,8 +140,22 @@ case "$1 $2" in
       } >"$dir/$pattern"
       exit 0
     fi
+    # The APKs: both ABIs of the release, each with its own versionCode — (major*1000000 +
+    # minor*1000 + patch) * 10 + 1 (armeabi-v7a) or 2 (arm64-v8a) — but with one shared code, without
+    # the digit, in the releases of STUB_SHARED_CODE (as up to 0.48.0). STUB_NO_ABI="<tag>:<abi> …":
+    # those releases have no APK of that ABI.
     [[ $tag == "$STUB_NO_APK" ]] && exit 1
-    echo "apk $tag" >"$dir/brulion-${tag#v}-arm64-v8a.apk" ;;
+    [[ "$5 $7" == 'brulion-*-arm64-v8a.apk brulion-*-armeabi-v7a.apk' && $6 == --pattern ]] || exit 8
+    IFS=. read -r major minor patch <<<"${tag#v}"
+    base=$((major * 1000000 + minor * 1000 + patch)) found=0
+    for abi in arm64-v8a:2 armeabi-v7a:1; do
+      [[ " ${STUB_NO_ABI:-} " == *" $tag:${abi%:*} "* ]] && continue
+      code=$((base * 10 + ${abi#*:}))
+      [[ " ${STUB_SHARED_CODE-v0.9.0 v0.9.1} " == *" $tag "* ]] && code=$base
+      make-apk "$dir/brulion-${tag#v}-${abi%:*}.apk" "${tag#v}" "${abi%:*}" "$code" || exit 12
+      found=1
+    done
+    ((found)) ;;
   "release view")
     # [tag] --json … --jq …: the first line "tag publishedAt isDraft isPrerelease", then "size name".
     # The files and sizes of the Tauri v2 release v0.48.0.
@@ -177,6 +216,7 @@ EOF
 chmod +x "$bin"/*
 
 export STUB_LOG=$log STUB_ICON=$root/fastlane/metadata/android/en-US/images/icon.png
+export STUB_FIXTURES=$tmp/fixtures STUB_FIXTURE_APK=$here/fdroid-fixture-apk.py STUB_ORIG_PATH=$orig_path
 export PATH="$bin:$PATH"
 printf 'p12' >"$tmp/key.p12"
 fingerprint=$(printf 'certificate of Brulion' | sha256sum | cut -d' ' -f1 | tr a-f A-F)
@@ -189,7 +229,7 @@ run() {
   rm -rf "${log:?}"/* "$tmp/site"
   status=0
   out=$(env -u GH_REPO -u FDROID_KEYSTORE_BASE64 -u FDROID_KEY_ALIAS FDROID_KEYSTORE="$tmp/key.p12" \
-    FDROID_KEYSTORE_PASS='hasło-ząb 123' ${envs[@]+"${envs[@]}"} bash "$script" -o "$tmp/site" "$@" 2>&1) || status=$?
+    FDROID_KEYSTORE_PASS='hasło-ząb 123' ${envs[@]+"${envs[@]}"} bash "${run_script:-$script}" -o "$tmp/site" "$@" 2>&1) || status=$?
   printf '%s\n' "$out" | sed 's/^/        | /'
 }
 has() { grep -qF -- "$1" <<<"$out"; }
@@ -199,11 +239,17 @@ run --
 expect "builds the site (exit 0)" test "$status" -eq 0
 expect "asks for the last three published releases" \
   grep -qF 'gh release list --exclude-drafts --exclude-pre-releases --limit 3 --json tagName --jq .[].tagName' "$log/gh.txt"
-expect "downloads each release's APK" \
-  test "$(grep -c -- '--pattern brulion-\*-arm64-v8a\.apk ' "$log/gh.txt")" -eq 3
-expect "the APKs reach fdroid" grep -qx 'brulion-0.10.0-arm64-v8a.apk' "$log/repo.txt"
-expect "one APK per release: arm64-v8a only (armeabi-v7a has the same versionCode)" \
-  test "$(grep -c '\.apk$' "$log/repo.txt")" -eq 3 -a "$(grep -c 'arm64-v8a\.apk$' "$log/repo.txt")" -eq 3
+# v0.10.0 has a versionCode per ABI (100002 and 100001); v0.9.1 and v0.9.0 are releases from before:
+# both their APKs say 9001 and 9000.
+expect "downloads each release's APKs, both ABIs" \
+  test "$(grep -c -- '--pattern brulion-\*-arm64-v8a\.apk --pattern brulion-\*-armeabi-v7a\.apk --dir ' "$log/gh.txt")" -eq 3
+expect "both ABIs of the release with a versionCode per ABI reach fdroid, arm64-v8a of the older ones" \
+  test "$(grep '\.apk$' "$log/repo.txt" | sort | tr '\n' ' ')" = \
+  "brulion-0.10.0-arm64-v8a.apk brulion-0.10.0-armeabi-v7a.apk brulion-0.9.0-arm64-v8a.apk brulion-0.9.1-arm64-v8a.apk "
+expect "it says which APKs it left out, and why" bash -c '
+  grep -qF "brulion-0.9.1-armeabi-v7a.apk is left out: it shares the versionCode 9001 with brulion-0.9.1-arm64-v8a.apk" <<<"$1" &&
+  grep -qF "brulion-0.9.0-armeabi-v7a.apk is left out: it shares the versionCode 9000 with brulion-0.9.0-arm64-v8a.apk" <<<"$1" &&
+  ! grep -q "0\.10\.0.*left out" <<<"$1"' _ "$out"
 config=$log/config.yml
 expect "the repository's address from the default GitHub repository" \
   grep -qx 'repo_url: https://janusz-bit.github.io/brulion/repo' "$config"
@@ -221,13 +267,27 @@ meta=$log/io.github.januszbit.brulion.yml
 expect "the metadata start with packaging/fdroid-repo's" \
   bash -c "head -n \"\$(wc -l <'$root/packaging/fdroid-repo/io.github.januszbit.brulion.yml')\" '$meta' | cmp -s - '$root/packaging/fdroid-repo/io.github.januszbit.brulion.yml'"
 codes=$(grep -oE 'versionCode: [0-9]+' "$meta" | cut -d' ' -f2 | tr '\n' ' ')
-expect "a build entry per APK, oldest first, versionCode from the name ($codes)" test "$codes" = "9000 9001 10000 "
-expect "a build entry's name and tag" bash -c "grep -qx '  - versionName: 0.10.0' '$meta' && grep -qx '    commit: v0.10.0' '$meta'"
-expect "the newest is the current version" \
-  bash -c "grep -qx 'CurrentVersion: 0.10.0' '$meta' && grep -qx 'CurrentVersionCode: 10000' '$meta'"
+expect "a build entry per APK, lowest versionCode first, each APK's own ($codes)" test "$codes" = "9000 9001 100001 100002 "
+expect "a build entry's name and tag, one for each ABI of 0.10.0" \
+  test "$(grep -cx '  - versionName: 0.10.0' "$meta")/$(grep -cx '    commit: v0.10.0' "$meta")" = 2/2
+expect "the newest version's highest versionCode (arm64-v8a) is the current one" \
+  bash -c "grep -qx 'CurrentVersion: 0.10.0' '$meta' && grep -qx 'CurrentVersionCode: 100002' '$meta'"
 if python3 -c 'import yaml' 2>/dev/null; then
-  expect "the metadata are valid YAML" python3 -c 'import sys, yaml; d = yaml.safe_load(open(sys.argv[1])); assert len(d["Builds"]) == 3' "$meta"
+  expect "the metadata are valid YAML" python3 -c 'import sys, yaml; d = yaml.safe_load(open(sys.argv[1])); assert len(d["Builds"]) == 4' "$meta"
 fi
+# The "what's new": fastlane has one text per version (0.10.0: 10000.txt, a release from before the
+# ABI digit); fdroid takes changelogs/<versionCode>.txt of each build, so each APK gets the text
+# under its own versionCode.
+fastlane=$root/fastlane/metadata/android
+for locale in en-US pl; do
+  expect "$locale: both ABIs of 0.10.0 have the version's changelog under their own versionCode" bash -c "
+    cmp -s '$log/changelogs/$locale/100001.txt' '$fastlane/$locale/changelogs/10000.txt' &&
+    cmp -s '$log/changelogs/$locale/100002.txt' '$fastlane/$locale/changelogs/10000.txt'"
+  expect "$locale: fastlane's own changelogs reach fdroid as they are" bash -c '
+    for f in "$1"/*.txt; do cmp -s "$f" "$2/${f##*/}" || exit 1; done' _ "$fastlane/$locale/changelogs" "$log/changelogs/$locale"
+  expect "$locale: nothing else is added" \
+    test "$(ls "$log/changelogs/$locale" | wc -l)" -eq $(($(ls "$fastlane/$locale/changelogs" | wc -l) + 2))
+done
 
 page=$tmp/site/index.html
 expect "the landing page" test -s "$page"
@@ -313,25 +373,94 @@ expect "the downloads from the other GitHub repository" \
   grep -qF 'href="https://github.com/Someone/notes/releases/download/v0.10.0/brulion-0.10.0-arm64-v8a.apk"' "$tmp/site/index.html"
 
 mkdir -p "$tmp/apks"
-echo apk >"$tmp/apks/brulion-1.2.3-arm64-v8a.apk"
+make-apk "$tmp/apks/brulion-1.2.3-arm64-v8a.apk" 1.2.3 arm64-v8a 10020032
 run -- -a "$tmp/apks" -u https://example.org/brulion/
 expect "-a and -u: APKs from a folder, another address (exit 0)" test "$status" -eq 0
 expect "-a downloads no APK" bash -c "! grep -q -- '--pattern brulion-\*-arm64-v8a\.apk' '$log/gh.txt'"
+expect "-a: the folder's APK reaches fdroid" test "$(grep '\.apk$' "$log/repo.txt")" = brulion-1.2.3-arm64-v8a.apk
 expect "-a: the page offers the latest published release" grep -qF 'gh release view --json ' "$log/gh.txt"
 expect "-a: app/ holds that release's browser version" \
   bash -c "grep -qF 'gh release download v0.10.0 --pattern brulion-web-wasm-0.10.0.zip ' '$log/gh.txt' &&
   grep -qx 'index.html of brulion-web-wasm-0.10.0.zip' '$tmp/site/app/index.html'"
 expect "-u sets the repository's address" grep -qx 'repo_url: https://example.org/brulion/repo' "$log/config.yml"
-expect "1.2.3 is versionCode 1002003" grep -qx 'CurrentVersionCode: 1002003' "$log/io.github.januszbit.brulion.yml"
+expect "the arm64-v8a APK of 1.2.3 is versionCode 10020032" grep -qx 'CurrentVersionCode: 10020032' "$log/io.github.januszbit.brulion.yml"
 
-# dist-android-tauri/ as scripts/tauri-android-build.sh leaves it: both ABIs of one version, with
-# one versionCode. Only arm64-v8a goes into the repository.
-echo apk >"$tmp/apks/brulion-1.2.3-armeabi-v7a.apk"
+# dist-android-tauri/ as scripts/tauri-android-build.sh leaves it: both ABIs of one version, each
+# with its versionCode. Both go into the repository.
+make-apk "$tmp/apks/brulion-1.2.3-armeabi-v7a.apk" 1.2.3 armeabi-v7a 10020031
 run -- -a "$tmp/apks"
 expect "-a with both ABIs of a version (exit 0)" test "$status" -eq 0
+expect "-a: both APKs are in the repository" \
+  test "$(grep '\.apk$' "$log/repo.txt" | tr '\n' ' ')" = "brulion-1.2.3-arm64-v8a.apk brulion-1.2.3-armeabi-v7a.apk "
+expect "-a: nothing is left out" bash -c '! grep -q "left out" <<<"$1"' _ "$out"
+expect "-a: a build entry each, armeabi-v7a (…1) below arm64-v8a (…2)" \
+  test "$(grep -oE 'versionCode: [0-9]+' "$log/io.github.januszbit.brulion.yml" | cut -d' ' -f2 | tr '\n' ' ')" = "10020031 10020032 "
+expect "-a: arm64-v8a is the current versionCode" grep -qx 'CurrentVersionCode: 10020032' "$log/io.github.januszbit.brulion.yml"
+
+# The same folder from a build before the ABI digit: both APKs say 1002003. Only arm64-v8a goes in.
+make-apk "$tmp/apks/brulion-1.2.3-arm64-v8a.apk" 1.2.3 arm64-v8a 1002003
+make-apk "$tmp/apks/brulion-1.2.3-armeabi-v7a.apk" 1.2.3 armeabi-v7a 1002003
+run -- -a "$tmp/apks"
+expect "-a with both ABIs of a version under one versionCode (exit 0)" test "$status" -eq 0
 expect "-a: the armeabi-v7a APK stays out of the repository" \
-  bash -c "grep -qx 'brulion-1.2.3-arm64-v8a.apk' '$log/repo.txt' && ! grep -q armeabi '$log/repo.txt'"
-expect "-a: it says which APK it left out" has 'brulion-1.2.3-armeabi-v7a.apk is left out'
+  test "$(grep '\.apk$' "$log/repo.txt")" = brulion-1.2.3-arm64-v8a.apk
+expect "-a: it says which APK it left out" \
+  has 'brulion-1.2.3-armeabi-v7a.apk is left out: it shares the versionCode 1002003 with brulion-1.2.3-arm64-v8a.apk'
+expect "-a: one build entry, the shared versionCode" \
+  test "$(grep -oE 'versionCode: [0-9]+' "$log/io.github.januszbit.brulion.yml" | tr '\n' ' ')" = "versionCode: 1002003 "
+
+# An armeabi-v7a APK alone is a repository for 32-bit phones.
+rm "$tmp/apks/brulion-1.2.3-arm64-v8a.apk"
+make-apk "$tmp/apks/brulion-1.2.3-armeabi-v7a.apk" 1.2.3 armeabi-v7a 10020031
+run -- -a "$tmp/apks"
+expect "-a with the armeabi-v7a APK only (exit 0)" test "$status" -eq 0
+expect "-a: it is the current version" grep -qx 'CurrentVersionCode: 10020031' "$log/io.github.januszbit.brulion.yml"
+rm "$tmp/apks/brulion-1.2.3-armeabi-v7a.apk"
+make-apk "$tmp/apks/brulion-1.2.3-arm64-v8a.apk" 1.2.3 arm64-v8a 10020032
+
+# A release without the 32-bit APK: its arm64-v8a APK alone.
+run STUB_NO_ABI='v0.10.0:armeabi-v7a' --
+expect "a release without the armeabi-v7a APK (exit 0)" test "$status" -eq 0
+expect "... has its arm64-v8a APK in the repository" \
+  test "$(grep -c '^brulion-0\.10\.0-' "$log/repo.txt")/$(grep -c '^brulion-0.10.0-arm64-v8a.apk$' "$log/repo.txt")" = 1/1
+# Every release with a versionCode per ABI: six APKs.
+run STUB_SHARED_CODE= --
+expect "three releases with a versionCode per ABI (exit 0)" test "$status" -eq 0
+expect "... six APKs in the repository" test "$(grep -c '\.apk$' "$log/repo.txt")" -eq 6
+expect "... six build entries, each version's armeabi-v7a below its arm64-v8a, each version above the one before" \
+  test "$(grep -oE 'versionCode: [0-9]+' "$log/io.github.januszbit.brulion.yml" | cut -d' ' -f2 | tr '\n' ' ')" = "90001 90002 90011 90012 100001 100002 "
+
+# The changelog's name. A root of its own (the script's files linked, fastlane copied — its files,
+# not a link to it: the changelogs below must not land in the repository's own fastlane) with
+# changelogs of 1.2.3 under the universal versionCode (10020030.txt, as scripts/release.sh names
+# them now) and under the old one (1002003.txt); the APKs' own are 10020031.txt and 10020032.txt.
+root2=$tmp/root2
+mkdir -p "$root2"
+for d in scripts packaging assets docs; do ln -s "$root/$d" "$root2/$d"; done
+cp -rL "$root/fastlane" "$root2/fastlane"
+logs2=$root2/fastlane/metadata/android
+make-apk "$tmp/apks/brulion-1.2.3-armeabi-v7a.apk" 1.2.3 armeabi-v7a 10020031
+printf 'Nowości 1.2.3: zażółć gęślą jaźń\n' >"$logs2/pl/changelogs/10020030.txt"
+printf 'stara nazwa\n' >"$logs2/pl/changelogs/1002003.txt"
+printf 'old name only\n' >"$logs2/en-US/changelogs/1002003.txt"
+run_script=$root2/scripts/fdroid-repo.sh
+run -- -a "$tmp/apks"
+expect "changelogs: a root of its own builds the site (exit 0)" test "$status" -eq 0
+expect "... each ABI gets the changelog of the universal versionCode (10020030.txt)" bash -c "
+  cmp -s '$log/changelogs/pl/10020031.txt' '$logs2/pl/changelogs/10020030.txt' &&
+  cmp -s '$log/changelogs/pl/10020032.txt' '$logs2/pl/changelogs/10020030.txt'"
+expect "... or, where there is none, the one under the old name (1002003.txt)" bash -c "
+  cmp -s '$log/changelogs/en-US/10020031.txt' '$logs2/en-US/changelogs/1002003.txt' &&
+  cmp -s '$log/changelogs/en-US/10020032.txt' '$logs2/en-US/changelogs/1002003.txt'"
+printf 'własny tekst 32-bit\n' >"$logs2/pl/changelogs/10020031.txt"
+rm "$logs2/en-US/changelogs/1002003.txt"
+run -- -a "$tmp/apks"
+expect "... a changelog under the APK's own versionCode is kept" bash -c "
+  grep -qx 'własny tekst 32-bit' '$log/changelogs/pl/10020031.txt' &&
+  cmp -s '$log/changelogs/pl/10020032.txt' '$logs2/pl/changelogs/10020030.txt'"
+expect "... a locale without the version's changelog gets none" \
+  test ! -e "$log/changelogs/en-US/10020031.txt" -a ! -e "$log/changelogs/en-US/10020032.txt"
+unset run_script
 rm "$tmp/apks/brulion-1.2.3-armeabi-v7a.apk"
 
 run STUB_PUBLISHED=2026-01-31T23:59:59Z -- -a "$tmp/apks" -r v0.9.1
@@ -359,6 +488,8 @@ refused "an http:// address" 'must be https://' -- -u http://example.org/
 refused "an address without the final /" 'must be https://' -- -u https://example.org/brulion
 refused "-n 0" '-n needs a positive number' -- -n 0
 refused "a release without an APK" 'no APK in the release v0.9.1' STUB_NO_APK=v0.9.1 --
+refused "a release without the arm64-v8a APK" 'the release v0.9.1 has no brulion-0.9.1-arm64-v8a.apk' \
+  STUB_NO_ABI=v0.9.1:arm64-v8a --
 refused "no published release" 'no published release' STUB_TAGS=' ' --
 for name in brulion-0.10.0-armeabi-v7a.apk Brulion_0.10.0_amd64.AppImage Brulion_0.10.0_aarch64.AppImage \
   Brulion_0.10.0_x64-setup.exe brulion-0.10.0-windows-x86_64-tauri.zip Brulion_0.10.0_aarch64.dmg \
@@ -379,18 +510,35 @@ refused "a zip of the removed Qt browser build" 'brulion-web-wasm-0.10.0.zip is 
   STUB_WEB_FILES='index.html sw.js manifest.webmanifest brulion.js brulion.wasm qtloader.js' --
 refused "a symbolic link in the browser version" \
   'brulion-web-wasm-0.10.0.zip holds something other than files and folders: icons/hostname' STUB_WEB_LINK=icons/hostname --
-refused "two APKs with one versionCode in the signed index" 'two APKs share the versionCode 10000' \
-  STUB_INDEX_CODES='9000 9001 10000 10000' --
-refused "an APK whose versionCode is not its name's" \
-  'the signed index lists the versionCodes 9000 9001 48000, the APK names say 9000 9001 10000' \
-  STUB_INDEX_CODES='9000 9001 48000' --
+refused "two APKs with one versionCode in the signed index" 'two APKs share the versionCode 100002' \
+  STUB_INDEX_CODES='9000 9001 100002 100002' --
+refused "an APK that fdroid read another versionCode of" \
+  'the signed index lists the versionCodes 9000 9001 100001 480012, the APKs say 9000 9001 100001 100002' \
+  STUB_INDEX_CODES='9000 9001 100001 480012' --
 refused "an APK that fdroid left out of the index" \
-  'the signed index lists the versionCodes 9001 10000, the APK names say 9000 9001 10000' STUB_INDEX_CODES='9001 10000' --
-echo apk >"$tmp/apks/brulion-debug.apk"
+  'the signed index lists the versionCodes 9001 100001 100002, the APKs say 9000 9001 100001 100002' \
+  STUB_INDEX_CODES='9001 100001 100002' --
+make-apk "$tmp/apks/brulion-debug.apk" 1.2.3 arm64-v8a 10020032
 refused "an APK name without the version" 'unexpected APK name brulion-debug.apk' -- -a "$tmp/apks"
 rm "$tmp/apks"/*
-echo apk >"$tmp/apks/brulion-1.2.3-armeabi-v7a.apk"
-refused "a folder with the armeabi-v7a APK only" 'no brulion-X.Y.Z-arm64-v8a.apk in' -- -a "$tmp/apks"
+make-apk "$tmp/apks/brulion-1.2.3-arm64-v8a-e2e.apk" 1.2.3 arm64-v8a 10020032
+refused "an end-to-end test APK" 'unexpected APK name brulion-1.2.3-arm64-v8a-e2e.apk' -- -a "$tmp/apks"
+rm "$tmp/apks"/*
+make-apk "$tmp/apks/brulion-1.2.3-arm64-v8a.apk" 1.2.3 arm64-v8a 48000
+refused "an APK whose versionCode is not its name's" \
+  'brulion-1.2.3-arm64-v8a.apk has the versionCode 48000, its name says 10020032 (or 1002003, the one code of' -- -a "$tmp/apks"
+make-apk "$tmp/apks/brulion-1.2.3-arm64-v8a.apk" 1.2.3 arm64-v8a 10020032
+make-apk "$tmp/apks/brulion-1.2.3-armeabi-v7a.apk" 1.2.3 armeabi-v7a 10020032
+refused "an armeabi-v7a APK with the arm64-v8a versionCode" \
+  'brulion-1.2.3-armeabi-v7a.apk has the versionCode 10020032, its name says 10020031' -- -a "$tmp/apks"
+rm "$tmp/apks"/*
+make-apk "$tmp/apks/brulion-1.2.3-armeabi-v7a.apk" 1.2.3 armeabi-v7a 1002003
+make-apk "$tmp/apks/brulion-1.2.3-x86.apk" 1.2.3 x86 1002003
+refused "two APKs with one versionCode, neither of them arm64-v8a" \
+  'brulion-1.2.3-armeabi-v7a.apk and brulion-1.2.3-x86.apk share the versionCode 1002003' -- -a "$tmp/apks"
+rm "$tmp/apks"/*
+echo 'zażółć gęślą jaźń' >"$tmp/apks/brulion-1.2.3-arm64-v8a.apk"
+refused "a file that is no APK" 'brulion-1.2.3-arm64-v8a.apk: no APK with an AndroidManifest.xml' -- -a "$tmp/apks"
 rm "$tmp/apks"/*
 refused "an empty APK folder" 'no .apk in' -- -a "$tmp/apks"
 
@@ -422,9 +570,14 @@ else
 case "$1 $2" in
   "release list") printf '%s\n' $REAL_TAGS ;;
   "release download")
-    tag=$3 pattern=$5 dir=${@: -1} found=0
-    for f in "$REAL_ASSETS/$tag"/$pattern; do
-      [[ -f $f ]] && cp -- "$f" "$dir/" && found=1
+    # <tag> --pattern <pattern> [--pattern <pattern>] --dir <dir>
+    tag=$3 dir=${@: -1} found=0
+    shift 3
+    while [[ ${1:-} == --pattern ]]; do
+      for f in "$REAL_ASSETS/$tag"/$2; do
+        [[ -f $f ]] && cp -- "$f" "$dir/" && found=1
+      done
+      shift 2
     done
     ((found)) ;;
   "release view")
@@ -441,9 +594,14 @@ EOF
   real_path="$real/bin:$(dirname -- "$apksigner"):$orig_path"
 
   # The newest version is the one fastlane has the newest changelog of (so the index must carry its
-  # "what's new" in both languages); 0.9.0 stands for an older release.
-  code=$(find "$root/fastlane/metadata/android/en-US/changelogs" -name '*.txt' -printf '%f\n' | sed 's/\.txt$//' | sort -n | tail -n 1)
-  version=$((code / 1000000)).$((code / 1000 % 1000)).$((code % 1000))
+  # "what's new" in both languages, for each ABI); 0.9.0 stands for a release from before each ABI
+  # had its versionCode. A changelog's name is the versionCode of the version's universal package
+  # (ABI digit 0), up to 0.48.0 (48000.txt) the one code without the digit.
+  changelog=$(find "$root/fastlane/metadata/android/en-US/changelogs" -name '*.txt' -printf '%f\n' | sed 's/\.txt$//' | sort -n | tail -n 1)
+  base=$changelog
+  ((base <= 48000)) || base=$((base / 10))
+  version=$((base / 1000000)).$((base / 1000 % 1000)).$((base % 1000))
+  code32=$((base * 10 + 1)) code64=$((base * 10 + 2))
   export REAL_ASSETS=$real/assets REAL_TAGS="v$version v0.9.0" REAL_PASS=brulion-test-123
   mkdir -p "$REAL_ASSETS/v$version" "$REAL_ASSETS/v0.9.0"
 
@@ -467,18 +625,22 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
 PY
 
   # The keys (made here, thrown away with $tmp) and the APKs: both ABIs of each release, as in a
-  # real one, with one versionCode.
+  # real one — of the newest with a versionCode each, of 0.9.0 with one (9000).
   make_fixtures() {
-    local v abi major minor patch PATH=$real_path
+    local v abi code PATH=$real_path
     keytool -genkeypair -keystore "$real/apk.p12" -storetype PKCS12 -alias apk -keyalg RSA -keysize 2048 \
       -validity 2 -dname 'CN=Brulion test APK' -storepass:env REAL_PASS >/dev/null 2>&1 || return 1
     keytool -genkeypair -keystore "$real/repo.p12" -storetype PKCS12 -alias brulion-fdroid -keyalg RSA \
       -keysize 2048 -validity 2 -dname 'CN=Brulion test repository' -storepass:env REAL_PASS >/dev/null 2>&1 || return 1
     for v in "$version" 0.9.0; do
-      IFS=. read -r major minor patch <<<"$v"
       for abi in arm64-v8a armeabi-v7a; do
+        code=9000
+        if [[ $v != 0.9.0 ]]; then
+          code=$code32
+          [[ $abi != arm64-v8a ]] || code=$code64
+        fi
         python3 -I "$here/fdroid-fixture-apk.py" "$real/unsigned.apk" io.github.januszbit.brulion \
-          $((major * 1000000 + minor * 1000 + patch)) "$v" "$abi" || return 1
+          "$code" "$v" "$abi" || return 1
         apksigner sign --ks "$real/apk.p12" --ks-key-alias apk --ks-pass env:REAL_PASS \
           --out "$REAL_ASSETS/v$v/brulion-$v-$abi.apk" "$real/unsigned.apk" || return 1
       done
@@ -502,22 +664,34 @@ PY
     -storepass:env REAL_PASS | sha256sum | cut -d' ' -f1 | tr a-f A-F)
   expect "real tools: the repository's address and the key's fingerprint printed" \
     has "repository: https://example.org/brulion/repo?fingerprint=$key_print"
-  expect "real tools: repo/index-v2.json lists both versions once, arm64-v8a, the newest with its changelog" \
-    python3 -I - "$site/repo/index-v2.json" "$code" "$version" <<'PY'
+  expect "real tools: it leaves the armeabi-v7a APK of 0.9.0 out (the versionCode of its arm64-v8a one)" \
+    has 'brulion-0.9.0-armeabi-v7a.apk is left out: it shares the versionCode 9000 with brulion-0.9.0-arm64-v8a.apk'
+  expect "real tools: repo/index-v2.json lists the newest release twice, each ABI with its versionCode, nativecode and what's new; 0.9.0 once" \
+    python3 -I - "$site/repo/index-v2.json" "$version" "$code32" "$code64" "$root/fastlane/metadata/android" "$changelog" <<'PY'
 import json
 import sys
 
-path, code, version = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+path, version, code32, code64, fastlane, changelog = sys.argv[1:]
+code32, code64 = int(code32), int(code64)
 index = json.load(open(path, encoding="utf-8"))
 package = index["packages"]["io.github.januszbit.brulion"]
 versions = sorted(package["versions"].values(), key=lambda v: v["manifest"]["versionCode"])
-assert [v["manifest"]["versionCode"] for v in versions] == [9000, code], versions
-assert [v["file"]["name"] for v in versions] == ["/brulion-0.9.0-arm64-v8a.apk", f"/brulion-{version}-arm64-v8a.apk"]
-for v in versions:
-    assert v["manifest"]["nativecode"] == ["arm64-v8a"], v["manifest"]
-newest = versions[-1]
-assert newest["manifest"]["versionName"] == version
-assert set(newest["whatsNew"]) >= {"en-US", "pl"}, newest.get("whatsNew")
+assert [v["manifest"]["versionCode"] for v in versions] == [9000, code32, code64], versions
+assert [v["file"]["name"] for v in versions] == [
+    "/brulion-0.9.0-arm64-v8a.apk",
+    f"/brulion-{version}-armeabi-v7a.apk",
+    f"/brulion-{version}-arm64-v8a.apk",
+], [v["file"]["name"] for v in versions]
+assert [v["manifest"]["nativecode"] for v in versions] == [["arm64-v8a"], ["armeabi-v7a"], ["arm64-v8a"]]
+for abi_version in versions[1:]:
+    assert abi_version["manifest"]["versionName"] == version
+    assert "releaseChannels" not in abi_version, abi_version  # not a beta: at most CurrentVersionCode
+    whats_new = abi_version.get("whatsNew", {})
+    assert set(whats_new) >= {"en-US", "pl"}, whats_new
+    for locale in ("en-US", "pl"):
+        text = open(f"{fastlane}/{locale}/changelogs/{changelog}.txt", encoding="utf-8").read()
+        assert whats_new[locale].strip() == text.strip(), (locale, whats_new[locale])
+assert versions[0]["whatsNew"]["pl"].strip() == open(f"{fastlane}/pl/changelogs/9000.txt", encoding="utf-8").read().strip()
 metadata = package["metadata"]
 assert metadata["name"]["en-US"] == "Brulion", metadata["name"]
 assert metadata["summary"]["pl"] and metadata["description"]["en-US"] and metadata["icon"]["en-US"]["name"]
@@ -527,12 +701,32 @@ PY
     PATH='$real_path' unzip -l '$site/repo/entry.jar' | grep -q 'entry\\.json' &&
     test \"\$(PATH='$real_path' keytool -printcert -jarfile '$site/repo/entry.jar' | sed -n 's/^[[:space:]]*SHA256: //p' | head -n 1 | tr -d ':')\" = '$key_print'"
   expect "real tools: repo/index-v1.jar for the older clients" bash -c "PATH='$real_path' unzip -l '$site/repo/index-v1.jar' | grep -q 'index-v1\\.json'"
+  expect "real tools: ... suggests the arm64-v8a versionCode (the highest: every ABI of the release is at most it), lists three APKs" \
+    python3 -I - "$site/repo/index-v1.jar" "$code32" "$code64" <<'PY'
+import json
+import sys
+import zipfile
+
+path, code32, code64 = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+with zipfile.ZipFile(path) as jar:
+    index = json.loads(jar.read("index-v1.json"))
+(app,) = index["apps"]
+assert int(app["suggestedVersionCode"]) == code64, app["suggestedVersionCode"]
+packages = index["packages"]["io.github.januszbit.brulion"]
+assert sorted((p["versionCode"], tuple(p["nativecode"])) for p in packages) == [
+    (9000, ("arm64-v8a",)),
+    (code32, ("armeabi-v7a",)),
+    (code64, ("arm64-v8a",)),
+], packages
+PY
   expect "real tools: repo/index.png is a picture (the QR code)" \
     test "$(head -c 8 "$site/repo/index.png" | od -An -tx1 | tr -d ' \n')" = 89504e470d0a1a0a
-  expect "real tools: the repository holds the arm64-v8a APKs only" \
-    test "$(cd "$site/repo" && printf '%s\n' *.apk | sort -V | tr '\n' ' ')" = "brulion-0.9.0-arm64-v8a.apk brulion-$version-arm64-v8a.apk "
-  expect "real tools: the APKs are the releases' own, byte for byte" \
-    cmp -s "$site/repo/brulion-$version-arm64-v8a.apk" "$REAL_ASSETS/v$version/brulion-$version-arm64-v8a.apk"
+  expect "real tools: the repository holds both APKs of the newest release and the arm64-v8a one of 0.9.0" \
+    test "$(cd "$site/repo" && printf '%s\n' *.apk | sort -V | tr '\n' ' ')" = \
+    "brulion-0.9.0-arm64-v8a.apk brulion-$version-arm64-v8a.apk brulion-$version-armeabi-v7a.apk "
+  expect "real tools: the APKs are the releases' own, byte for byte" bash -c "
+    cmp -s '$site/repo/brulion-$version-arm64-v8a.apk' '$REAL_ASSETS/v$version/brulion-$version-arm64-v8a.apk' &&
+    cmp -s '$site/repo/brulion-$version-armeabi-v7a.apk' '$REAL_ASSETS/v$version/brulion-$version-armeabi-v7a.apk'"
   expect "real tools: the landing page, nothing left to fill in" \
     bash -c "test -s '$site/index.html' && ! grep -qE '@[A-Z0-9_]+@' '$site/index.html'"
   expect "real tools: the page shows the key's fingerprint and the release" bash -c "

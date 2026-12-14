@@ -31,13 +31,17 @@
 #              on main would do.
 #
 # Updated files: rust/Cargo.toml ([workspace.package] version — the canonical version, with
-# Android versionCode = major*1000000 + minor*1000 + patch, so minor and patch stay below 1000),
+# Android versionCode = (major*1000000 + minor*1000 + patch) * 10 + the ABI's digit, so minor and
+# patch stay below 1000 and major below 210; scripts/tauri-android-helpers.py),
 # and — when scripts/sync-versions.py is present — all Rust/Tauri/WASM/web manifests and lockfiles
 # it manages (rust/Cargo.{toml,lock}, src-tauri/Cargo.{toml,lock}, src-tauri/tauri.conf.json,
 # src-wasm/Cargo.{toml,lock}, web/package{,-lock}.json), plus, when main has
 # fastlane/metadata/android (the store
 # texts of F-Droid and IzzyOnDroid), each locale's changelogs/<versionCode>.txt — the store's
-# "what's new" of the version, at most 500 characters: the news of .github/release-notes.md, from
+# "what's new" of the version, at most 500 characters, one file per locale under the versionCode
+# of the version's universal package (the .aab; ABI digit 0: 480010.txt for 0.48.1), which
+# scripts/fdroid-repo.sh hands to each ABI's APK under its own versionCode: the news of
+# .github/release-notes.md, from
 # its English "What's new in …" section (en-US and every other locale) or its Polish "Nowości w …"
 # one (pl*), with a link to the release notes. They are written from the notes on every release
 # of the version (also its pre-releases, which share the versionCode): change the notes, not the
@@ -151,8 +155,10 @@ esac
   die "not a version X.Y.Z[-pre]: $new"
 release=${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}
 ((BASH_REMATCH[2] < 1000 && BASH_REMATCH[3] < 1000)) ||
-  die "minor and patch must be below 1000 (Android versionCode = major*1000000 + minor*1000 + patch)"
-version_code=$((BASH_REMATCH[1] * 1000000 + BASH_REMATCH[2] * 1000 + BASH_REMATCH[3]))
+  die "minor and patch must be below 1000 (Android versionCode = (major*1000000 + minor*1000 + patch) * 10 + the ABI's digit)"
+((BASH_REMATCH[1] < 210)) || die "major must be below 210 (an Android versionCode is at most 2100000000)"
+# The versionCode of the version's universal package (ABI digit 0) names its changelogs.
+version_code=$(((BASH_REMATCH[1] * 1000000 + BASH_REMATCH[2] * 1000 + BASH_REMATCH[3]) * 10))
 newest=$(printf '%s\n%s\n' "$current" "$release" | sort -V | tail -n 1)
 [[ $newest == "$release" ]] || die "$release is older than the current version $current"
 tag=v$new final=v$release

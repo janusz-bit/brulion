@@ -8,8 +8,10 @@
 #     Google Play's limit, F-Droid's is 50), short_description.txt (at most 80) and
 #     full_description.txt (at most 4000), none of them empty, short_description.txt a single line;
 #   * every changelogs/<versionCode>.txt has at most 500 characters, and with -v X.Y.Z each locale
-#     has the changelog of that version (versionCode = major*1000000 + minor*1000 + patch, written
-#     by scripts/release.sh);
+#     has the changelog of that version, written by scripts/release.sh under the versionCode of the
+#     version's universal package: (major*1000000 + minor*1000 + patch) * 10, the ABI digit 0
+#     (480010.txt for 0.48.1; scripts/tauri-android-helpers.py). The releases up to 0.48.0 had one
+#     versionCode for every ABI, without the digit, and keep their names (48000.txt for 0.48.0);
 #   * en-US (the fallback of the other locales) has images/icon.png, a PNG of 512 × 512 pixels, and
 #     images/featureGraphic.png (Google Play's feature graphic, scripts/play-feature-graphic.sh),
 #     a PNG of 1024 × 500 pixels without alpha — so has any other locale that has a feature graphic;
@@ -94,6 +96,8 @@ if [[ -n $version ]]; then
     exit 2
   }
   code=$((10#${BASH_REMATCH[1]} * 1000000 + 10#${BASH_REMATCH[2]} * 1000 + 10#${BASH_REMATCH[3]}))
+  # 48000: 0.48.0, the last release whose packages shared one versionCode (see the header).
+  ((code <= 48000)) || code=$((code * 10))
 fi
 
 for locale in $locales; do

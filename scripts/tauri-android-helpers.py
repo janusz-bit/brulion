@@ -5,14 +5,30 @@
 Subcommands:
   deps-hash              SHA-256 of external Cargo.lock dependencies + toolchain + release profile
                          (ignores local workspace version bumps so release tags keep warm caches).
-  write-metadata         Generate app/tauri.properties and app/src/main/assets/tauri.conf.json
+  write-metadata         Generate app/tauri.properties (versionName, the universal versionCode and
+                         one versionCode per ABI flavor) and app/src/main/assets/tauri.conf.json
                          matching `tauri android build`.
+  version-code           Print the Android versionCode of a version (--version X.Y.Z, else the
+                         Tauri config's) for one ABI (--abi, default: universal).
+  apk-version-code       Print the versionCode an APK's manifest says (not for an .aab: its
+                         manifest is not binary XML).
+  apk-codes              For each brulion-X.Y.Z-<abi>.apk print "<versionCode> <version> <abi>
+                         <universal versionCode> <shared versionCode>"; fails when a name is
+                         another or an APK's versionCode is neither its ABI's nor the shared one
+                         of a release up to 0.48.0 (scripts/fdroid-repo.sh).
+  patch-version-codes    Make the generated app/build.gradle.kts give each ABI flavor its
+                         versionCode from tauri.properties. Idempotent.
   relocate-plugins       Make src-tauri/gen/android/tauri.settings.gradle portable across CI runners
                          by vendoring Cargo-registry Android plugin dirs into gen/android/tauri-plugins/.
   restore-local-plugins  Restore .tauri/tauri-api for repo-local Android plugins on the package runner.
   verify-package         Verify ABIs (and optional .so DEFLATE compression) inside a built APK or AAB,
                          and that WebView debugging is compiled in only where asked for
                          (--webview-debugging forbid|require; release builds forbid it).
+
+Android versionCode = (major*1000000 + minor*1000 + patch) * 10 + the ABI's digit: 0 the package
+with every ABI (the .aab, a multi-ABI APK), 1 armeabi-v7a, 2 arm64-v8a, 3 x86, 4 x86_64. So the
+APKs of one release have a versionCode each and a repository (Brulion's own F-Droid one,
+scripts/fdroid-repo.sh) lists them side by side; see ABI_VERSION_DIGITS below.
 """
 
 from __future__ import annotations
@@ -23,6 +39,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import sys
 import tempfile
 import tomllib
@@ -42,6 +59,22 @@ PROJECT_DIR_RE = re.compile(
     r"""^(?P<prefix>[ \t]*project\(\s*':(?P<name>[^']+)'\s*\)\.projectDir\s*=\s*new\s+File\()(?P<arg>.*)\)(?P<suffix>[ \t]*)$"""
 )
 SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$")
+
+# The last decimal digit of a versionCode names the ABI. On a device that runs two ABIs (arm64-v8a
+# and armeabi-v7a, x86_64 and x86) a client takes the highest versionCode it can install, so the
+# 64-bit ABI of each pair has the higher digit. "universal" is the package with every ABI.
+# Releases up to 0.48.0 gave all their packages one code, major*1000000 + minor*1000 + patch
+# (48000): the lowest code of any later version (0.48.1: 480010) is above every one of them, and
+# each version's codes are above all codes of the version before, so whatever is installed — any
+# ABI's APK or the .aab — is updated by any package of a later version.
+ABI_VERSION_DIGITS = {"universal": 0, "armeabi-v7a": 1, "arm64-v8a": 2, "x86": 3, "x86_64": 4}
+# The ABI product flavors of the generated Gradle project (buildSrc's RustPlugin.kt); its
+# "universal" flavor keeps defaultConfig's versionCode, tauri.android.versionCode.
+GRADLE_FLAVOR_ABIS = {"arm": "armeabi-v7a", "arm64": "arm64-v8a", "x86": "x86", "x86_64": "x86_64"}
+MAX_VERSION_CODE = 2_100_000_000  # Android's (and Google Play's) limit
+# tauri.properties: "<key>.<flavor>=<versionCode>", written by write-metadata and read by the block
+# patch-version-codes adds to app/build.gradle.kts.
+VERSION_CODE_KEY = "brulion.android.versionCode"
 
 
 def atomic_write(path: Path, data: str) -> None:
@@ -105,23 +138,84 @@ def compute_deps_hash(lock_path: Path, toolchain_path: Path, manifest_path: Path
     return hashlib.sha256(encoded).hexdigest()
 
 
-def compute_version_code(config: dict[str, Any]) -> int:
+def shared_version_code(version: str) -> int:
+    """major*1000000 + minor*1000 + patch: the versionCode of every package of a release up to 0.48.0."""
+    m = SEMVER_RE.match(version.strip())
+    if not m:
+        raise ValueError(f"cannot derive Android versionCode from version {version!r}")
+    major, minor, patch = (int(m.group(i)) for i in (1, 2, 3))
+    if minor >= 1000 or patch >= 1000:
+        raise ValueError(f"minor and patch of {version!r} must be below 1000 (they are three digits of the versionCode)")
+    return major * 1_000_000 + minor * 1_000 + patch
+
+
+def version_code(version: str, abi: str = "universal") -> int:
+    """The versionCode of the version's package for one ABI (see ABI_VERSION_DIGITS)."""
+    if abi not in ABI_VERSION_DIGITS:
+        raise ValueError(f"unknown Android ABI {abi!r} (expected one of: {', '.join(ABI_VERSION_DIGITS)})")
+    code = shared_version_code(version) * 10 + ABI_VERSION_DIGITS[abi]
+    if not (1 <= code <= MAX_VERSION_CODE):
+        raise ValueError(f"derived Android versionCode {code} from {version!r} is out of range (1..={MAX_VERSION_CODE})")
+    return code
+
+
+def compute_version_code(config: dict[str, Any], abi: str = "universal") -> int:
+    """The config's versionCode for one ABI; an explicit bundle.android.versionCode is taken as it is."""
+    if abi not in ABI_VERSION_DIGITS:
+        raise ValueError(f"unknown Android ABI {abi!r} (expected one of: {', '.join(ABI_VERSION_DIGITS)})")
     android_cfg = config.get("bundle", {}).get("android", {})
     explicit = android_cfg.get("versionCode")
     if explicit is not None:
         code = int(explicit)
-        if not (1 <= code <= 2_100_000_000):
-            raise ValueError(f"bundle.android.versionCode {code} is out of range (1..=2100000000)")
+        if not (1 <= code <= MAX_VERSION_CODE):
+            raise ValueError(f"bundle.android.versionCode {code} is out of range (1..={MAX_VERSION_CODE})")
         return code
-    version = str(config.get("version", "")).strip()
-    m = SEMVER_RE.match(version)
-    if not m:
-        raise ValueError(f"cannot derive Android versionCode from version {version!r}")
-    major, minor, patch = (int(m.group(i)) for i in (1, 2, 3))
-    code = major * 1_000_000 + minor * 1_000 + patch
-    if not (1 <= code <= 2_100_000_000):
-        raise ValueError(f"derived Android versionCode {code} from {version!r} is out of range")
-    return code
+    return version_code(str(config.get("version", "")), abi)
+
+
+# Binary XML (AndroidManifest.xml inside an APK): chunk types and the resource id of
+# android:versionCode. The resource map names the resource id of the string pool's first strings,
+# and an attribute's name is an index into that pool.
+AXML_FILE, AXML_RESOURCE_MAP, AXML_START_ELEMENT = 0x0003, 0x0180, 0x0102
+AXML_VERSION_CODE = 0x0101021B
+AXML_INT_TYPES = (0x10, 0x11)  # decimal and hexadecimal integers
+
+
+def apk_version_code(path: Path) -> int:
+    """The versionCode in the manifest of an APK: an attribute of its first element, <manifest>."""
+    try:
+        with zipfile.ZipFile(path) as zf:
+            data = zf.read("AndroidManifest.xml")
+    except (OSError, KeyError, zipfile.BadZipFile) as err:
+        raise ValueError(f"{path}: no APK with an AndroidManifest.xml ({err})") from err
+    try:
+        kind, header_size, _ = struct.unpack_from("<HHI", data, 0)
+        if kind != AXML_FILE:
+            raise ValueError(f"{path}: AndroidManifest.xml is not binary XML")
+        resource_ids: tuple[int, ...] = ()
+        pos = header_size
+        while pos < len(data):
+            kind, header_size, size = struct.unpack_from("<HHI", data, pos)
+            if size < 8 or pos + size > len(data):
+                break
+            if kind == AXML_RESOURCE_MAP:
+                resource_ids = struct.unpack_from(f"<{(size - header_size) // 4}I", data, pos + header_size)
+            elif kind == AXML_START_ELEMENT:
+                # After the node's header: namespace, name, then the attributes' offset (from here),
+                # size and count; an attribute is namespace, name, raw value, then a typed value.
+                attrs = pos + header_size
+                start, attr_size, count = struct.unpack_from("<HHH", data, attrs + 8)
+                for i in range(count):
+                    name, _, _, _, value_type, value = struct.unpack_from("<IIHBBI", data, attrs + start + i * attr_size + 4)
+                    if name < len(resource_ids) and resource_ids[name] == AXML_VERSION_CODE:
+                        if value_type not in AXML_INT_TYPES:
+                            raise ValueError(f"{path}: android:versionCode is not a number")
+                        return value
+                break
+            pos += size
+    except struct.error as err:
+        raise ValueError(f"{path}: AndroidManifest.xml is cut short or malformed ({err})") from err
+    raise ValueError(f"{path}: no android:versionCode in AndroidManifest.xml")
 
 
 def load_merged_config(
@@ -153,14 +247,24 @@ def cmd_write_metadata(args: argparse.Namespace) -> int:
     if not version:
         print("error: merged Tauri config has no version", file=sys.stderr)
         return 1
-    version_code = compute_version_code(merged)
+    try:
+        universal_code = compute_version_code(merged)
+        flavor_codes = {flavor: compute_version_code(merged, abi) for flavor, abi in GRADLE_FLAVOR_ABIS.items()}
+    except ValueError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 1
 
     gen_dir: Path = args.gen_dir
     props_path = gen_dir / "app" / "tauri.properties"
-    props_content = (
-        "// THIS IS AN AUTOGENERATED FILE. DO NOT EDIT THIS FILE DIRECTLY.\n"
-        f"tauri.android.versionName={version}\n"
-        f"tauri.android.versionCode={version_code}"
+    # The first three lines are the Tauri CLI's; the brulion.* ones are read by the block
+    # patch-version-codes adds to app/build.gradle.kts, one per ABI flavor.
+    props_content = "\n".join(
+        [
+            "// THIS IS AN AUTOGENERATED FILE. DO NOT EDIT THIS FILE DIRECTLY.",
+            f"tauri.android.versionName={version}",
+            f"tauri.android.versionCode={universal_code}",
+            *(f"{VERSION_CODE_KEY}.{flavor}={code}" for flavor, code in sorted(flavor_codes.items())),
+        ]
     )
     if not props_path.is_file() or props_path.read_text(encoding="utf-8") != props_content:
         atomic_write(props_path, props_content)
@@ -170,7 +274,109 @@ def cmd_write_metadata(args: argparse.Namespace) -> int:
     if not assets_conf_path.is_file() or assets_conf_path.read_text(encoding="utf-8") != assets_conf_content:
         atomic_write(assets_conf_path, assets_conf_content)
 
-    print(f"Wrote Android metadata: versionName={version} versionCode={version_code}")
+    per_abi = " ".join(f"{GRADLE_FLAVOR_ABIS[flavor]}={code}" for flavor, code in sorted(flavor_codes.items()))
+    print(f"Wrote Android metadata: versionName={version} versionCode={universal_code} ({per_abi})")
+    return 0
+
+
+def cmd_version_code(args: argparse.Namespace) -> int:
+    try:
+        if args.version is not None:
+            code = version_code(args.version, args.abi)
+        else:
+            merged, _ = load_merged_config(args.tauri_conf, args.android_conf, args.config or [])
+            code = compute_version_code(merged, args.abi)
+    except ValueError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 1
+    print(code)
+    return 0
+
+
+def cmd_apk_version_code(args: argparse.Namespace) -> int:
+    try:
+        print(apk_version_code(args.path))
+    except ValueError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 1
+    return 0
+
+
+# The APKs scripts/tauri-android-build.sh writes for single ABIs (not the multi-ABI -tauri.apk,
+# nor an end-to-end test's -e2e.apk).
+APK_NAME_RE = re.compile(r"^brulion-(\d+\.\d+\.\d+)-(arm64-v8a|armeabi-v7a|x86_64|x86)\.apk$")
+
+
+def cmd_apk_codes(args: argparse.Namespace) -> int:
+    lines = []
+    try:
+        for path in args.paths:
+            m = APK_NAME_RE.match(path.name)
+            if not m:
+                abis = ", ".join(abi for abi in ABI_VERSION_DIGITS if abi != "universal")
+                raise ValueError(f"unexpected APK name {path.name} (brulion-X.Y.Z-<abi>.apk, <abi> one of {abis})")
+            version, abi = m.groups()
+            own, shared = version_code(version, abi), shared_version_code(version)
+            code = apk_version_code(path)
+            if code not in (own, shared):
+                raise ValueError(
+                    f"{path.name} has the versionCode {code}, its name says {own} "
+                    f"(or {shared}, the one code of every ABI of a release up to 0.48.0)"
+                )
+            lines.append(f"{code} {version} {abi} {version_code(version)} {shared}")
+    except ValueError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 1
+    print("\n".join(lines))
+    return 0
+
+
+# Appended to the generated app/build.gradle.kts: the flavors exist by then (the "rust" plugin
+# creates them when it is applied), and a flavor's versionCode goes before defaultConfig's. The
+# block stands on its own — no import and no name of the template's: in a Gradle Kotlin script
+# `java.util.Properties` does not even resolve (`java` is the Java plugin's extension there).
+MARK_CODES_BEGIN = "// >>> brulion-abi-version-codes"
+MARK_CODES_END = "// <<< brulion-abi-version-codes"
+VERSION_CODES_BLOCK = (
+    MARK_CODES_BEGIN + ": a versionCode per ABI flavor from tauri.properties (scripts/tauri-android-helpers.py)",
+    "android {",
+    '    val brulionVersionCodes = file("tauri.properties").takeIf { it.exists() }?.readLines().orEmpty()',
+    f'        .filter {{ it.startsWith("{VERSION_CODE_KEY}.") }}',
+    '        .associate { it.substringBefore("=").trim() to it.substringAfter("=").trim() }',
+    "    productFlavors.configureEach {",
+    f'        brulionVersionCodes["{VERSION_CODE_KEY}.$name"]?.toIntOrNull()?.let {{ versionCode = it }}',
+    "    }",
+    "}",
+    MARK_CODES_END,
+)
+
+
+def cmd_patch_version_codes(args: argparse.Namespace) -> int:
+    gradle: Path = args.gradle
+    if not gradle.is_file():
+        print(f"error: {gradle} not found", file=sys.stderr)
+        return 1
+    # newline="" keeps the file's own line endings.
+    with open(gradle, encoding="utf-8", newline="") as fh:
+        src = fh.read()
+    eol = "\r\n" if "\r\n" in src else "\n"
+    block = eol.join(VERSION_CODES_BLOCK)
+    if MARK_CODES_BEGIN in src or MARK_CODES_END in src:
+        begin, end = src.find(MARK_CODES_BEGIN), src.find(MARK_CODES_END)
+        if src.count(MARK_CODES_BEGIN) != 1 or src.count(MARK_CODES_END) != 1 or begin > end:
+            print(f"error: {gradle} has a broken brulion-abi-version-codes block (regenerate the Android project)", file=sys.stderr)
+            return 1
+        # A block of an earlier version of this script is replaced by today's.
+        patched = src[:begin] + block + src[end + len(MARK_CODES_END) :]
+        if patched == src:
+            print(f"{gradle}: per-ABI versionCodes already patched in")
+            return 0
+    else:
+        if src and not src.endswith(("\n", "\r")):
+            src += eol
+        patched = src + eol + block + eol
+    atomic_write(gradle, patched)
+    print(f"{gradle}: patched per-ABI versionCodes in")
     return 0
 
 
@@ -430,6 +636,26 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--android-conf", type=Path, default=DEFAULT_ANDROID_CONF)
     p.add_argument("--config", action="append", default=[])
     p.set_defaults(func=cmd_write_metadata)
+
+    p = sub.add_parser("version-code")
+    p.add_argument("--version", help="X.Y.Z (default: the version of the Tauri config)")
+    p.add_argument("--abi", default="universal", help=f"one of: {', '.join(ABI_VERSION_DIGITS)}")
+    p.add_argument("--tauri-conf", type=Path, default=DEFAULT_TAURI_CONF)
+    p.add_argument("--android-conf", type=Path, default=DEFAULT_ANDROID_CONF)
+    p.add_argument("--config", action="append", default=[])
+    p.set_defaults(func=cmd_version_code)
+
+    p = sub.add_parser("apk-version-code")
+    p.add_argument("path", type=Path)
+    p.set_defaults(func=cmd_apk_version_code)
+
+    p = sub.add_parser("apk-codes")
+    p.add_argument("paths", type=Path, nargs="+")
+    p.set_defaults(func=cmd_apk_codes)
+
+    p = sub.add_parser("patch-version-codes")
+    p.add_argument("--gradle", type=Path, default=DEFAULT_GEN_DIR / "app" / "build.gradle.kts")
+    p.set_defaults(func=cmd_patch_version_codes)
 
     p = sub.add_parser("merge-overlays")
     p.add_argument("--tauri-conf", type=Path, default=DEFAULT_TAURI_CONF)
