@@ -313,16 +313,6 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
   * **Tests:** Vitest tests covering `canPlayEmbeddedMedia` gating on the remaining media
     components and `.webm` video rendering in `InlineMarkdown.tsx`.
 
-* **Stabilize flaky timing test in `web/src/shell/ipcDomBridge.test.tsx:581`** *(observed locally
-  in PR #398 and in CI `Web frontend` on PR #406, verified 2026-12-14)*
-  * **Problem:** `type > waits for what a key the page took asked of the backend, once when no
-    answer comes` (`web/src/shell/ipcDomBridge.test.tsx:581`) relies on a 150 ms real-time wait and
-    flakily fails under CPU load with `AssertionError: expected 'żółwgęś' to be 'żółw'`.
-  * **Done when:** Diagnose the race/timeout in `ipcDomBridge.ts` or `ipcDomBridge.test.tsx` so the
-    test passes deterministically under load without real-time wall-clock flakiness.
-  * **Tests:** Repeated runs of `web/src/shell/ipcDomBridge.test.tsx` and full
-    `npm --prefix web run check`.
-
 ## Deferred Features (paused — bug-fix-only mode)
 
 Feature, enhancement, performance-optimization, and non-bug polish items intentionally paused
