@@ -222,19 +222,6 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
     diacritics), triggering sync-source change application, checking `agents.list`, and verifying
     persist does not clobber a newer on-disk revision.
 
-* **Apply editor input rules (`->` → `→`, `--`, `...`) reliably during fast typing and
-  `brulion-cli app type`** *(proposed by Fable 5.2 in PR #369, 2026-12-14)*
-  * **Problem:** `handleDraftChange` (`web/src/shell/BlockItem.tsx:1131-1135`) evaluates input rules
-    asynchronously (`evaluateInputRule`) and drops the replacement whenever `cur !== val`, so
-    typing `a -> b` rapidly or via `brulion-cli app type "a -> b"` misses the replacement once the
-    following character arrives before the RPC resolves.
-  * **Done when:** `BlockItem.tsx` applies a resolved input rule at its original range even when
-    only trailing text was typed after the trigger (adjusting the caret cleanly without corrupting
-    edits made at or before the matched span).
-  * **Tests:** Vitest tests in `web/src/shell/` simulating fast typing during an in-flight
-    `evaluateInputRule` promise and a desktop E2E case typing `a -> b`, `--`, and `...` via
-    `app type`.
-
 * **Preserve keystrokes typed immediately after `Enter` while a block split focuses the new block**
   *(proposed by Fable 5.2 in PR #369, 2026-12-14)*
   * **Problem:** Pressing `Enter` in a block (`BlockOutliner.tsx` `handleSplitBlock` /
