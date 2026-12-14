@@ -65,27 +65,6 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
     `x.conflict-telefon-20261214-101010.json` deterministic primary selection, detection, and
     resolution (including Polish text).
 
-* **Android: keep device state in private app storage instead of the synced notebook folder**
-  *(proposed by Fable 5.2 in PR #462, verified in `src-tauri/src/backend.rs:188`, 2026-12-15)*
-  * **Problem:** On Android, `backend::device_state_config` (`src-tauri/src/backend.rs:188`)
-    returns `None`, leaving each notebook's device state — `applock.json` (PIN hash and failed
-    attempts), `store.json` (device-local sync bookkeeping and trash metadata), version history,
-    and `index-cache.bin` — inside `<notebook>/.brulion/state`. For any notebook stored in a
-    Syncthing or other synced folder without the optional `.stignore` template, this exposes
-    per-device App Lock state and device-local bookkeeping to sync across other devices.
-  * **Done when:** Android resolves each notebook's device state to `<app data>/vaults/<vault id>`
-    inside the app's private storage (adopting any existing `<notebook>/.brulion/state` cleanly on
-    open as on desktop), `brulion_backup_rules.xml` and `brulion_data_extraction_rules.xml` (plus
-    `src-tauri/plugins/brulion-android/src/lib.rs`, `scripts/tauri-android-build.sh`, and
-    `docs/PRIVACY.md`) exclude `vaults` from Android Auto Backup and device-to-device transfer,
-    and `docs/ANDROID.md`, `docs/TAURI.md`, and `docs/guide/{en,pl,de}/{File format.md,Sync.md}`
-    reflect the unified private app-data location.
-  * **Tests:** Unit tests in `src-tauri` and `brulion-android` verifying Android
-    `device_state_config` resolution and `vaults` backup-rule exclusion, `tests/scripts/` check for
-    `scripts/tauri-android-build.sh`, and an Android E2E test in `tests/android/` (run via the
-    `e2e-android` PR label) verifying adoption of an existing `<notebook>/.brulion/state` into
-    private app storage.
-
 ## Deferred Features (paused — bug-fix-only mode)
 
 Feature, enhancement, performance-optimization, and non-bug polish items intentionally paused
