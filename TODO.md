@@ -23,25 +23,6 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
 
 ## Backlog
 
-* **One device state folder for the app and `brulion-cli`, and documents that say where it is**
-  *(proposed by Fable 5.2 while wiring the index cache, 2026-12-14)*
-  * **Problem:** The Tauri app keeps a notebook's device state (version history, the local store,
-    now `index-cache.bin`) in `<notebook>/.brulion/state` (`vault_device_state_dir`,
-    `rust/crates/brulion-app-shell/src/lifecycle.rs`), while `brulion-cli` uses
-    `<app data>/vaults/<vault id>` (`brulion_notebook::device_state_path`,
-    `rust/crates/brulion-cli/src/context.rs`). So the two do not share history, the write lock or
-    the index cache, although docs/CLI.md says they do ("shared with the app"), and
-    `docs/guide/{en,pl,de}/File format.md` and docs/ANDROID.md tell users the device's working
-    data "lives outside the folder".
-  * **Done when:** The app and `brulion-cli` resolve the same device state folder for a notebook
-    (history written by the app is listed by `brulion-cli history list`, both read one
-    `index-cache.bin` — the identity of the cache then has to agree too: the app adds its time
-    zone to it), an existing state folder of the other place is moved or still read once, and the
-    guide (three languages), docs/CLI.md, docs/TAURI.md and docs/ANDROID.md name the real place.
-  * **Tests:** `brulion-cli` and `brulion-app-shell` tests over one notebook on `MemFs`/a temp
-    folder: a version saved by one is listed by the other, the upgrade path from each old
-    location; a doc check that the guide's sentence matches the path the code returns.
-
 * **Unify remaining German "Lernkarten" wording and built-in assistant titles across web, plugins,
   and demo vault** *(proposed by Fable 5.2 in PR #305, 2026-12-14)*
   * **Problem:** Several files outside PR #305 still say "Karteikarten" instead of "Lernkarten"
@@ -83,6 +64,27 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
     covering `.brulion/config.conflict-GitHub-*.json` and `.brulion/chats/x.json` +
     `x.conflict-telefon-20261214-101010.json` deterministic primary selection, detection, and
     resolution (including Polish text).
+
+* **Android: keep device state in private app storage instead of the synced notebook folder**
+  *(proposed by Fable 5.2 in PR #462, verified in `src-tauri/src/backend.rs:188`, 2026-12-15)*
+  * **Problem:** On Android, `backend::device_state_config` (`src-tauri/src/backend.rs:188`)
+    returns `None`, leaving each notebook's device state — `applock.json` (PIN hash and failed
+    attempts), `store.json` (device-local sync bookkeeping and trash metadata), version history,
+    and `index-cache.bin` — inside `<notebook>/.brulion/state`. For any notebook stored in a
+    Syncthing or other synced folder without the optional `.stignore` template, this exposes
+    per-device App Lock state and device-local bookkeeping to sync across other devices.
+  * **Done when:** Android resolves each notebook's device state to `<app data>/vaults/<vault id>`
+    inside the app's private storage (adopting any existing `<notebook>/.brulion/state` cleanly on
+    open as on desktop), `brulion_backup_rules.xml` and `brulion_data_extraction_rules.xml` (plus
+    `src-tauri/plugins/brulion-android/src/lib.rs`, `scripts/tauri-android-build.sh`, and
+    `docs/PRIVACY.md`) exclude `vaults` from Android Auto Backup and device-to-device transfer,
+    and `docs/ANDROID.md`, `docs/TAURI.md`, and `docs/guide/{en,pl,de}/{File format.md,Sync.md}`
+    reflect the unified private app-data location.
+  * **Tests:** Unit tests in `src-tauri` and `brulion-android` verifying Android
+    `device_state_config` resolution and `vaults` backup-rule exclusion, `tests/scripts/` check for
+    `scripts/tauri-android-build.sh`, and an Android E2E test in `tests/android/` (run via the
+    `e2e-android` PR label) verifying adoption of an existing `<notebook>/.brulion/state` into
+    private app storage.
 
 ## Deferred Features (paused — bug-fix-only mode)
 
