@@ -395,17 +395,6 @@ no open items left.
   * **Tests:** Vitest pointer-event range tests and a Mobile Playwright E2E test in
     `tests/web/wasm-app.e2e.mjs`.
 
-* **Keep tab strip and shown view aligned when selecting a tab of a disabled extension** *(proposed
-  by Fable 5.2 in PR #318, 2026-12-14)*
-  * **Problem:** When an extension is switched off while its tab remains open, calling `selectTab`
-    (`web/src/store/appStore.ts`) runs `navigate(tab.target, { openTab: false })` whose gate falls
-    back to `'journal'` while leaving the disabled extension's tab selected.
-  * **Done when:** Selecting a tab whose extension is disabled either closes/retargets that tab to
-    the journal (matching `bootstrap`'s behavior) or disables/closes open tabs of an extension when
-    it is switched off, so the selected tab and displayed view always agree.
-  * **Tests:** Vitest test in `web/src/store/` toggling an extension off and invoking `selectTab`,
-    asserting selected tab and `activeDestination` match.
-
 * **List and resolve `.brulion/comments/` conflict copies in Sync Center** *(proposed by Fable 5.2
   in PR #320, 2026-12-14)*
   * **Problem:** `conflicts.list` and `conflicts.resolve`
