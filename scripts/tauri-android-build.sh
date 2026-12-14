@@ -29,9 +29,19 @@
 #   BRULION_ANDROID_PREBUILT_LIBS           (package stage) dir containing <abi>/*.so files
 #                                           (default: dist-android-libs)
 #   BRULION_ANDROID_GRADLE_NO_DAEMON=1      pass --no-daemon to ./gradlew (default: reuse daemon)
-#   BRULION_ANDROID_PLAY=1                  prefer Google Play upload key (PLAY_UPLOAD_KEYSTORE_*)
+#   BRULION_ANDROID_PLAY=1                  Google Play flavor: applies android/play/AndroidManifest.xml,
+#                                           defaults BRULION_ANDROID_ID_SUFFIX=.play
+#                                           (io.github.januszbit.brulion.play) and BRULION_ANDROID_LABEL=Brulion,
+#                                           prefers PLAY_UPLOAD_KEYSTORE_*, and verifies built APKs/AABs have
+#                                           the .play package ID and no Play-restricted permissions
 #     PLAY_UPLOAD_KEYSTORE_BASE64 (or _PATH/_FILE), PLAY_UPLOAD_KEYSTORE_STORE_PASS,
 #     PLAY_UPLOAD_KEYSTORE_KEY_PASS (default: store pass), PLAY_UPLOAD_KEYSTORE_ALIAS
+#   BRULION_ANDROID_ID_SUFFIX               optional Android applicationIdSuffix (e.g. .dev for side-by-side
+#                                           install; defaults to .play when BRULION_ANDROID_PLAY=1; replaced
+#                                           or removed cleanly on every run)
+#   BRULION_ANDROID_LABEL                   optional Android launcher label override (defaults to Brulion
+#                                           when BRULION_ANDROID_PLAY=1, Brulion Dev when a non-Play
+#                                           BRULION_ANDROID_ID_SUFFIX is set)
 #   ANDROID_KEYSTORE_BASE64                 release keystore, base64 (CI secret), or
 #   ANDROID_KEYSTORE_FILE                   path to the release keystore (local builds)
 #   ANDROID_KEYSTORE_PASSWORD               store password (required with ANDROID_KEYSTORE_*)
@@ -64,7 +74,7 @@
 #
 # Output: dist-android-tauri/brulion-<version>-<abi>.apk (or -tauri.apk when SPLIT_ABI=0)
 # (+ brulion-<version>-tauri.aab when BRULION_ANDROID_AAB=1; -e2e.apk when BRULION_ANDROID_E2E=1). On GitHub Actions the paths
-# and metadata are also written to $GITHUB_OUTPUT as `version`, `apk`, `apks`, `aab` and `signing`.
+# and metadata are also written to $GITHUB_OUTPUT as `version`, `apk`, `apks`, `aab`, `signing`, and `package_id`.
 #
 # versionCode: every ABI's APK has its own, (major*1000000 + minor*1000 + patch) * 10 + the ABI's
 # digit (1 armeabi-v7a, 2 arm64-v8a, 3 x86, 4 x86_64; 0 the multi-ABI -tauri.apk and the .aab), so
@@ -74,24 +84,12 @@
 # (patch-version-codes); the package stage checks each APK's manifest against them.
 set -euo pipefail
 
-ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-cd "$ROOT"
-
-GEN=src-tauri/gen/android
-OUT_DIR=dist-android-tauri
-LIBS_OUT=${BRULION_ANDROID_LIBS_OUT:-dist-android-libs}
-PREBUILT_LIBS=${BRULION_ANDROID_PREBUILT_LIBS:-dist-android-libs}
-KS_PROPS=$GEN/keystore.properties
-THROWAWAY_KS=$GEN/brulion-throwaway.jks
-HELPERS=scripts/tauri-android-helpers.py
-
 work=""
 cleanup() {
   if [[ -n $work && -d $work ]]; then
     rm -rf "$work"
   fi
 }
-trap cleanup EXIT
 
 info() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 warn() {
@@ -104,34 +102,6 @@ die() {
   printf '\033[1;31merror:\033[0m %s\n' "$*" >&2
   exit 1
 }
-
-config_overlays=()
-while (($# > 0)); do
-  case $1 in
-    -h | --help)
-      awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "${BASH_SOURCE[0]}"
-      exit 0
-      ;;
-    -c | --config)
-      (($# >= 2)) || die "$1 requires a JSON string or file path"
-      config_overlays+=("$2")
-      shift 2
-      ;;
-    --config=*)
-      config_overlays+=("${1#--config=}")
-      shift
-      ;;
-    *)
-      die "unknown argument '$1' (supported: --config FILE|JSON)"
-      ;;
-  esac
-done
-
-STAGE=${BRULION_ANDROID_STAGE:-all}
-case $STAGE in
-  all | prepare | rust | package) ;;
-  *) die "unknown BRULION_ANDROID_STAGE '$STAGE' (expected: all, prepare, rust, package)" ;;
-esac
 
 # --- target mapping (matching cargo-mobile2 / Tauri v2) --------------------------------------
 
@@ -202,85 +172,734 @@ join_by() {
   echo "$*"
 }
 
-# --- metadata & prerequisites ----------------------------------------------------------------
+# --- flavor, Gradle suffix/label & manifest verification helpers -----------------------------
 
-command -v python3 >/dev/null || die "python3 is not installed"
+resolve_flavor_config() {
+  local play=${BRULION_ANDROID_PLAY:-0}
+  case $play in
+    0 | 1) ;;
+    *) die "BRULION_ANDROID_PLAY must be 0 or 1, not '$play'" ;;
+  esac
 
-eval "$(python3 - <<'PY'
-import json, shlex, tomllib
-conf = json.load(open("src-tauri/tauri.conf.json", encoding="utf-8"))
-cargo = tomllib.load(open("src-tauri/Cargo.toml", "rb"))
-version = conf.get("version", "")
-identifier = conf.get("identifier", "")
-min_sdk = conf.get("bundle", {}).get("android", {}).get("minSdkVersion", 24)
-lib_name = cargo.get("lib", {}).get("name", "brulion_lib")
-print(f"VERSION={shlex.quote(str(version))}")
-print(f"APP_IDENTIFIER={shlex.quote(str(identifier))}")
-print(f"MIN_SDK={shlex.quote(str(min_sdk))}")
-print(f"LIB_NAME={shlex.quote(str(lib_name))}")
-PY
-)"
-[[ -n $VERSION ]] || die "could not read version from src-tauri/tauri.conf.json"
-[[ -n $APP_IDENTIFIER ]] || die "could not read identifier from src-tauri/tauri.conf.json"
+  local suffix=${BRULION_ANDROID_ID_SUFFIX:-}
+  local label=${BRULION_ANDROID_LABEL:-}
+  local default_product=${APP_PRODUCT_NAME:-Brulion}
 
-split_abi=${BRULION_ANDROID_SPLIT_ABI:-1}
-build_aab=${BRULION_ANDROID_AAB:-0}
-e2e=${BRULION_ANDROID_E2E:-0}
-case $e2e in
-  0 | 1) ;;
-  *) die "BRULION_ANDROID_E2E must be 0 or 1, not '$e2e'" ;;
-esac
-if [[ $e2e == 1 ]]; then
-  [[ $build_aab != 1 ]] || die "BRULION_ANDROID_E2E=1 builds test APKs only (unset BRULION_ANDROID_AAB)"
-  [[ ${BRULION_ANDROID_PLAY:-0} != 1 ]] || die "BRULION_ANDROID_E2E=1 cannot be combined with BRULION_ANDROID_PLAY=1"
-fi
-# Cargo features of the Android library: the E2E build adds tauri/devtools (WebView debugging).
-cargo_features=tauri/custom-protocol
-webview_debugging=forbid
-apk_suffix=""
-if [[ $e2e == 1 ]]; then
-  cargo_features+=,tauri/devtools
-  webview_debugging=require
-  apk_suffix=-e2e
-fi
-
-aab_targets=()
-apk_targets=()
-if [[ -n ${BRULION_ANDROID_TARGETS:-} ]]; then
-  read -r -a aab_targets <<<"$BRULION_ANDROID_TARGETS"
-  apk_targets=("${aab_targets[@]}")
-else
-  aab_targets=(aarch64 armv7 i686 x86_64)
-  if [[ $split_abi == 1 ]]; then
-    apk_targets=(aarch64 armv7)
-  else
-    apk_targets=(aarch64 armv7 i686 x86_64)
+  if [[ $play == 1 ]]; then
+    if [[ -z $suffix ]]; then
+      suffix=".play"
+    elif [[ $suffix != ".play" ]]; then
+      die "BRULION_ANDROID_PLAY=1 requires BRULION_ANDROID_ID_SUFFIX=.play (got '$suffix')"
+    fi
+    if [[ -z $label ]]; then
+      label=$default_product
+    fi
+  elif [[ -n $suffix ]]; then
+    if [[ ! $suffix =~ ^\.[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*$ ]]; then
+      die "invalid BRULION_ANDROID_ID_SUFFIX '$suffix' (expected dot-prefixed package suffix like .dev or .play)"
+    fi
+    if [[ -z $label ]]; then
+      label="$default_product Dev"
+    fi
   fi
-fi
 
-if [[ -n ${BRULION_ANDROID_APK_TARGETS:-} ]]; then
-  read -r -a apk_targets <<<"$BRULION_ANDROID_APK_TARGETS"
-fi
+  if [[ $label == *$'\n'* || $label == *$'\r'* ]]; then
+    die "BRULION_ANDROID_LABEL must be a single line"
+  fi
 
-compile_targets=()
-add_unique_target() {
-  local t=$1
-  target_triple "$t" >/dev/null
-  local existing
-  for existing in "${compile_targets[@]}"; do
-    [[ $existing == "$t" ]] && return 0
-  done
-  compile_targets+=("$t")
+  PLAY_MODE=$play
+  EFFECTIVE_ID_SUFFIX=$suffix
+  EFFECTIVE_LABEL=$label
+  EXPECTED_PACKAGE_ID="${APP_IDENTIFIER}${suffix}"
 }
 
-for target in "${apk_targets[@]}"; do
-  add_unique_target "$target"
-done
-if [[ $build_aab == 1 ]]; then
-  for target in "${aab_targets[@]}"; do
-    add_unique_target "$target"
-  done
-fi
+patch_gradle_flavor() {
+  local gradle_path=$1
+  local suffix=$2
+  local label=$3
+  python3 - "$gradle_path" "$suffix" "$label" <<'PY'
+import os
+import re
+import sys
+import tempfile
+from pathlib import Path
+
+MARK_BEGIN = "// >>> brulion-flavor"
+MARK_END = "// <<< brulion-flavor"
+SUFFIX_RE = re.compile(r"^\.[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*$")
+LEGACY_SUFFIX_LINE_RE = re.compile(r'^[ \t]*applicationIdSuffix[ \t]*=[ \t]*"(?:\\.|[^"\\])*"[ \t]*(?://.*)?$')
+LEGACY_LABEL_LINE_RE = re.compile(
+    r'^[ \t]*manifestPlaceholders\[[ \t]*"brulionLabel"[ \t]*\][ \t]*=[ \t]*"(?:\\.|[^"\\])*"[ \t]*(?://.*)?$'
+)
+
+
+def code_mask(src: str) -> list[bool]:
+    n = len(src)
+    code = [True] * n
+    i = 0
+
+    def blank(start: int, end: int) -> None:
+        for k in range(start, min(end, n)):
+            code[k] = False
+
+    while i < n:
+        if src.startswith("//", i):
+            end = src.find("\n", i)
+            end = n if end < 0 else end
+            blank(i, end)
+            i = end
+        elif src.startswith("/*", i):
+            depth, j = 1, i + 2
+            while j < n and depth:
+                if src.startswith("/*", j):
+                    depth, j = depth + 1, j + 2
+                elif src.startswith("*/", j):
+                    depth, j = depth - 1, j + 2
+                else:
+                    j += 1
+            blank(i, j)
+            i = j
+        elif src.startswith('"""', i):
+            end = src.find('"""', i + 3)
+            end = n if end < 0 else end + 3
+            while end < n and src[end] == '"':
+                end += 1
+            blank(i, end)
+            i = end
+        elif src[i] == '"':
+            j = i + 1
+            while j < n and src[j] not in '"\n':
+                j += 2 if src[j] == "\\" else 1
+            blank(i, j + 1)
+            i = j + 1
+        elif src[i] == "'":
+            m = re.match(r"'(?:\\u[0-9a-fA-F]{4}|\\.|[^'\\\n])'", src[i : i + 8])
+            if m:
+                blank(i, i + m.end())
+                i += m.end()
+            else:
+                i += 1
+        else:
+            i += 1
+    return code
+
+
+def matching_brace(src: str, code: list[bool], open_idx: int) -> int:
+    depth = 0
+    for k in range(open_idx, len(src)):
+        if not code[k]:
+            continue
+        if src[k] == "{":
+            depth += 1
+        elif src[k] == "}":
+            depth -= 1
+            if depth == 0:
+                return k
+    raise ValueError(f"unbalanced braces starting at offset {open_idx}")
+
+
+def find_block(pattern: str, src: str, code: list[bool], start: int = 0, end: int | None = None):
+    end = len(src) if end is None else end
+    for m in re.compile(pattern, re.M).finditer(src, start, end):
+        text = m.group(0)
+        first = m.start() + len(text) - len(text.lstrip())
+        if text.strip() and code[first] and code[m.end() - 1]:
+            open_idx = m.end() - 1
+            return m, open_idx, matching_brace(src, code, open_idx)
+    return None
+
+
+def locate_default_config(text: str):
+    code = code_mask(text)
+    android = find_block(r"^[ \t]*android\s*\{", text, code)
+    if android is None:
+        raise ValueError("no top-level `android { ... }` block found")
+    _, a_open, a_close = android
+    dc = find_block(r"^[ \t]*defaultConfig\s*\{", text, code, a_open, a_close)
+    if dc is None:
+        raise ValueError("no `defaultConfig { ... }` block inside `android { ... }`")
+    return dc, code
+
+
+def kt_str(val: str) -> str:
+    return '"' + val.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$") + '"'
+
+
+def atomic_write(path: Path, data: str) -> None:
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+            fh.write(data)
+        mode = path.stat().st_mode & 0o7777 if path.exists() else 0o644
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+gradle_path, suffix, label = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+if suffix and not SUFFIX_RE.match(suffix):
+    print(f"error: invalid applicationIdSuffix {suffix!r} (expected dot-prefixed package suffix like .dev or .play)", file=sys.stderr)
+    sys.exit(1)
+if any(ch in label for ch in ("\r", "\n", "\x00")):
+    print("error: brulionLabel must be a single line without control characters", file=sys.stderr)
+    sys.exit(1)
+if not gradle_path.is_file():
+    print(f"error: {gradle_path} not found", file=sys.stderr)
+    sys.exit(1)
+
+with open(gradle_path, encoding="utf-8", newline="") as fh:
+    raw_src = fh.read()
+eol = "\r\n" if "\r\n" in raw_src else "\n"
+text = raw_src.replace("\r\n", "\n")
+
+has_begin, has_end = MARK_BEGIN in text, MARK_END in text
+if has_begin != has_end or text.count(MARK_BEGIN) > 1 or text.count(MARK_END) > 1:
+    print(f"error: {gradle_path} has a broken brulion-flavor block (regenerate the Android project)", file=sys.stderr)
+    sys.exit(1)
+
+try:
+    (dc_match, dc_open, dc_close), _ = locate_default_config(text)
+except ValueError as err:
+    print(f"error: {gradle_path}: {err}", file=sys.stderr)
+    sys.exit(1)
+
+# 1. Remove any existing managed brulion-flavor block.
+if has_begin:
+    b_idx = text.find(MARK_BEGIN)
+    e_idx = text.find(MARK_END)
+    if not (dc_open < b_idx < e_idx < dc_close):
+        print(f"error: {gradle_path} has a broken brulion-flavor block outside defaultConfig", file=sys.stderr)
+        sys.exit(1)
+    b_line = text.rfind("\n", 0, b_idx) + 1
+    e_nl = text.find("\n", e_idx)
+    e_end = e_nl + 1 if e_nl >= 0 else len(text)
+    text = text[:b_line] + text[e_end:]
+
+# 2. Remove any legacy unmarked applicationIdSuffix / brulionLabel lines inside defaultConfig.
+try:
+    (dc_match, dc_open, dc_close), code = locate_default_config(text)
+except ValueError as err:
+    print(f"error: {gradle_path}: {err}", file=sys.stderr)
+    sys.exit(1)
+
+spans_to_remove: list[tuple[int, int]] = []
+pos = text.find("\n", dc_open)
+if pos >= 0:
+    pos += 1
+    while pos < dc_close:
+        nl = text.find("\n", pos)
+        line_end = nl if (nl >= 0 and nl < dc_close) else dc_close
+        line_str = text[pos:line_end]
+        stripped = line_str.lstrip(" \t")
+        first_idx = pos + (len(line_str) - len(stripped))
+        if stripped and first_idx < len(code) and code[first_idx]:
+            if LEGACY_SUFFIX_LINE_RE.match(line_str) or LEGACY_LABEL_LINE_RE.match(line_str):
+                rm_end = line_end + 1 if (nl >= 0 and nl < dc_close) else line_end
+                spans_to_remove.append((pos, rm_end))
+        if nl < 0 or nl >= dc_close:
+            break
+        pos = nl + 1
+
+for start, end in reversed(spans_to_remove):
+    text = text[:start] + text[end:]
+
+# 3. Insert the fresh brulion-flavor block inside defaultConfig when suffix or label is set.
+if suffix or label:
+    try:
+        (dc_match, dc_open, dc_close), _ = locate_default_config(text)
+    except ValueError as err:
+        print(f"error: {gradle_path}: {err}", file=sys.stderr)
+        sys.exit(1)
+    dc_line_start = text.rfind("\n", 0, dc_match.start()) + 1
+    dc_indent = re.match(r"[ \t]*", text[dc_line_start:]).group(0)
+    body_indent = dc_indent + "    "
+    for line in text[dc_open + 1 : dc_close].splitlines():
+        if line.strip():
+            ind = re.match(r"[ \t]*", line).group(0)
+            if ind.startswith(dc_indent) and len(ind) > len(dc_indent):
+                body_indent = ind
+            break
+    block_lines = [f"{body_indent}{MARK_BEGIN}: managed by scripts/tauri-android-build.sh"]
+    if suffix:
+        block_lines.append(f"{body_indent}applicationIdSuffix = {kt_str(suffix)}")
+    if label:
+        block_lines.append(f'{body_indent}manifestPlaceholders["brulionLabel"] = {kt_str(label)}')
+    block_lines.append(f"{body_indent}{MARK_END}")
+    if text[dc_open + 1 : dc_open + 2] == "\n":
+        text = text[: dc_open + 2] + "\n".join(block_lines) + "\n" + text[dc_open + 2 :]
+    else:
+        text = text[: dc_open + 1] + "\n" + "\n".join(block_lines) + "\n" + dc_indent + text[dc_open + 1 :]
+
+out = text.replace("\n", eol)
+if out != raw_src:
+    atomic_write(gradle_path, out)
+PY
+}
+
+apply_release_manifest_overlays() {
+  local gen_dir=$1
+  local play=$2
+  local label=$3
+  local play_manifest=${4:-android/play/AndroidManifest.xml}
+  local beside_manifest=${5:-android/beside/AndroidManifest.xml}
+  local release_manifest=$gen_dir/app/src/release/AndroidManifest.xml
+
+  rm -f "$gen_dir/app/src/main/AndroidManifest.beside.xml" "$release_manifest"
+
+  if [[ $play == 1 ]]; then
+    [[ -f $play_manifest ]] || die "$play_manifest not found (required for BRULION_ANDROID_PLAY=1)"
+    info "Applying Google Play manifest overlay ($play_manifest)"
+    mkdir -p "$gen_dir/app/src/release"
+    cp "$play_manifest" "$release_manifest"
+  fi
+
+  if [[ -n $label ]]; then
+    [[ -f $beside_manifest ]] || die "$beside_manifest not found (required for launcher label override)"
+    info "Applying launcher label manifest overlay ($beside_manifest, label=$label)"
+    mkdir -p "$gen_dir/app/src/release"
+    if [[ -f $release_manifest ]]; then
+      python3 - "$release_manifest" "$beside_manifest" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+ANDROID_NS = "http://schemas.android.com/apk/res/android"
+TOOLS_NS = "http://schemas.android.com/tools"
+ET.register_namespace("android", ANDROID_NS)
+ET.register_namespace("tools", TOOLS_NS)
+
+base_path, overlay_path = Path(sys.argv[1]), Path(sys.argv[2])
+base_tree = ET.parse(base_path)
+base_root = base_tree.getroot()
+overlay_root = ET.parse(overlay_path).getroot()
+
+TOOLS_LIST_ATTRS = {
+    f"{{{TOOLS_NS}}}replace",
+    f"{{{TOOLS_NS}}}remove",
+    f"{{{TOOLS_NS}}}ignore",
+}
+
+
+def merge_attrs(dst, src):
+    for key, val in src.attrib.items():
+        if key in TOOLS_LIST_ATTRS and key in dst.attrib:
+            parts = [p.strip() for p in dst.attrib[key].split(",") if p.strip()]
+            for item in (p.strip() for p in val.split(",") if p.strip()):
+                if item not in parts:
+                    parts.append(item)
+            dst.attrib[key] = ",".join(parts)
+        else:
+            dst.attrib[key] = val
+
+
+for child in overlay_root:
+    if child.tag == "application":
+        base_app = base_root.find("application")
+        if base_app is None:
+            base_root.append(child)
+        else:
+            merge_attrs(base_app, child)
+            for grand in child:
+                base_app.append(grand)
+    else:
+        base_root.append(child)
+
+base_tree.write(base_path, encoding="utf-8", xml_declaration=True)
+PY
+    else
+      cp "$beside_manifest" "$release_manifest"
+    fi
+  fi
+}
+
+verify_package_manifest() {
+  python3 - "$@" <<'PY'
+import argparse
+import struct
+import sys
+import zipfile
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ANDROID_NS = "http://schemas.android.com/apk/res/android"
+AXML_FILE = 0x0003
+AXML_STRING_POOL = 0x0001
+AXML_RESOURCE_MAP = 0x0180
+AXML_START_ELEMENT = 0x0102
+AXML_END_ELEMENT = 0x0103
+AXML_NONE = 0xFFFFFFFF
+AXML_UTF8_FLAG = 0x0100
+AXML_TYPE_REFERENCE = 0x01
+AXML_TYPE_STRING = 0x03
+AXML_TYPE_BOOLEAN = 0x12
+
+RES_ATTR_LABEL = 0x01010001
+RES_ATTR_NAME = 0x01010003
+
+PLAY_FORBIDDEN_PERMISSIONS = (
+    "android.permission.MANAGE_EXTERNAL_STORAGE",
+    "android.permission.READ_EXTERNAL_STORAGE",
+    "android.permission.WRITE_EXTERNAL_STORAGE",
+    "android.permission.USE_EXACT_ALARM",
+)
+
+
+@dataclass
+class ManifestInfo:
+    package: str | None = None
+    permissions: list[str] = field(default_factory=list)
+    request_legacy_external_storage: bool | None = None
+    app_label: str | None = None
+    app_label_is_ref: bool = False
+
+
+def decode_utf8_len(data: bytes, off: int, limit: int) -> tuple[int, int]:
+    if off >= limit:
+        raise ValueError("truncated UTF-8 string length in AXML")
+    b0 = data[off]
+    if b0 & 0x80:
+        if off + 1 >= limit:
+            raise ValueError("truncated 2-byte UTF-8 string length in AXML")
+        return ((b0 & 0x7F) << 8) | data[off + 1], off + 2
+    return b0, off + 1
+
+
+def decode_utf16_len(data: bytes, off: int, limit: int) -> tuple[int, int]:
+    if off + 2 > limit:
+        raise ValueError("truncated UTF-16 string length in AXML")
+    u0 = struct.unpack_from("<H", data, off)[0]
+    if u0 & 0x8000:
+        if off + 4 > limit:
+            raise ValueError("truncated 4-byte UTF-16 string length in AXML")
+        u1 = struct.unpack_from("<H", data, off + 2)[0]
+        return ((u0 & 0x7FFF) << 16) | u1, off + 4
+    return u0, off + 2
+
+
+def parse_axml_manifest(data: bytes) -> ManifestInfo:
+    if len(data) < 8:
+        raise ValueError("malformed binary AndroidManifest.xml (too short)")
+    kind, header_size, total_size = struct.unpack_from("<HHI", data, 0)
+    if kind != AXML_FILE or header_size < 8 or total_size < header_size or total_size > len(data):
+        raise ValueError("malformed binary AndroidManifest.xml header")
+
+    strings: list[str] = []
+    resource_ids: tuple[int, ...] = ()
+    info = ManifestInfo()
+    stack: list[str] = []
+
+    def get_str(idx: int) -> str:
+        if idx == AXML_NONE:
+            return ""
+        if idx >= len(strings):
+            raise ValueError(f"malformed AXML string index {idx}")
+        return strings[idx]
+
+    pos = header_size
+    while pos < total_size:
+        if pos + 8 > total_size:
+            raise ValueError("malformed truncated AXML chunk header")
+        ckind, chdr, csize = struct.unpack_from("<HHI", data, pos)
+        if csize < 8 or chdr < 8 or chdr > csize or pos + csize > total_size:
+            raise ValueError("malformed AXML chunk bounds")
+        cend = pos + csize
+
+        if ckind == AXML_STRING_POOL:
+            if chdr < 28 or csize < 28:
+                raise ValueError("malformed AXML string pool header")
+            string_count, _, flags, strings_start, _ = struct.unpack_from("<IIIII", data, pos + 8)
+            if pos + chdr + string_count * 4 > cend or pos + strings_start > cend:
+                raise ValueError("malformed AXML string pool offsets")
+            is_utf8 = bool(flags & AXML_UTF8_FLAG)
+            sbase = pos + strings_start
+            strings = []
+            for i in range(string_count):
+                rel = struct.unpack_from("<I", data, pos + chdr + i * 4)[0]
+                off = sbase + rel
+                if off > cend:
+                    raise ValueError("malformed AXML string entry offset")
+                if is_utf8:
+                    _, off = decode_utf8_len(data, off, cend)
+                    byte_len, off = decode_utf8_len(data, off, cend)
+                    if off + byte_len > cend:
+                        raise ValueError("malformed truncated UTF-8 string in AXML")
+                    strings.append(data[off : off + byte_len].decode("utf-8", errors="replace"))
+                else:
+                    char_len, off = decode_utf16_len(data, off, cend)
+                    byte_len = char_len * 2
+                    if off + byte_len > cend:
+                        raise ValueError("malformed truncated UTF-16 string in AXML")
+                    strings.append(data[off : off + byte_len].decode("utf-16-le", errors="replace"))
+        elif ckind == AXML_RESOURCE_MAP:
+            resource_ids = struct.unpack_from(f"<{(csize - chdr) // 4}I", data, pos + chdr)
+        elif ckind == AXML_START_ELEMENT:
+            body = pos + chdr
+            if body + 20 > cend:
+                raise ValueError("malformed AXML start element")
+            _, name_idx, attr_start, attr_size, attr_count = struct.unpack_from("<IIHHH", data, body)
+            if attr_count > 0 and (attr_size < 20 or body + attr_start + attr_count * attr_size > cend):
+                raise ValueError("malformed AXML element attributes")
+            tag = get_str(name_idx)
+            depth = len(stack)
+            for i in range(attr_count):
+                aoff = body + attr_start + i * attr_size
+                a_ns, a_name, a_raw, _, _, tv_type, tv_data = struct.unpack_from("<IIIHBBI", data, aoff)
+                ns_str = get_str(a_ns)
+                name_str = get_str(a_name)
+                res_id = resource_ids[a_name] if a_name < len(resource_ids) else 0
+
+                def attr_str_val() -> str | None:
+                    if tv_type == AXML_TYPE_STRING:
+                        return get_str(tv_data)
+                    if a_raw != AXML_NONE:
+                        return get_str(a_raw)
+                    return None
+
+                if depth == 0 and tag == "manifest":
+                    if not ns_str and name_str == "package":
+                        info.package = attr_str_val()
+                elif depth == 1 and stack[0] == "manifest":
+                    if tag in ("uses-permission", "uses-permission-sdk-23"):
+                        if res_id == RES_ATTR_NAME or (ns_str == ANDROID_NS and name_str == "name"):
+                            perm = attr_str_val()
+                            if perm:
+                                info.permissions.append(perm)
+                    elif tag == "application":
+                        if res_id == RES_ATTR_LABEL or (ns_str == ANDROID_NS and name_str == "label"):
+                            if tv_type == AXML_TYPE_REFERENCE:
+                                info.app_label_is_ref = True
+                            else:
+                                info.app_label = attr_str_val()
+                        elif ns_str == ANDROID_NS and name_str == "requestLegacyExternalStorage":
+                            if tv_type == AXML_TYPE_BOOLEAN:
+                                info.request_legacy_external_storage = tv_data != 0
+                            else:
+                                sv = attr_str_val()
+                                if sv is not None:
+                                    info.request_legacy_external_storage = sv.lower() == "true"
+            stack.append(tag)
+        elif ckind == AXML_END_ELEMENT:
+            if stack:
+                stack.pop()
+        pos = cend
+
+    return info
+
+
+def pb_read_varint(buf: bytes, pos: int) -> tuple[int, int]:
+    shift = 0
+    val = 0
+    while True:
+        if pos >= len(buf) or shift >= 70:
+            raise ValueError("malformed protobuf varint")
+        b = buf[pos]
+        pos += 1
+        val |= (b & 0x7F) << shift
+        if not (b & 0x80):
+            return val, pos
+        shift += 7
+
+
+def pb_iter_fields(buf: bytes):
+    pos = 0
+    n = len(buf)
+    while pos < n:
+        tag, pos = pb_read_varint(buf, pos)
+        field_no = tag >> 3
+        wire_type = tag & 7
+        if field_no == 0:
+            raise ValueError("malformed protobuf field number 0")
+        if wire_type == 0:
+            val, pos = pb_read_varint(buf, pos)
+            yield field_no, wire_type, val
+        elif wire_type == 1:
+            if pos + 8 > n:
+                raise ValueError("malformed truncated protobuf fixed64")
+            yield field_no, wire_type, buf[pos : pos + 8]
+            pos += 8
+        elif wire_type == 2:
+            length, pos = pb_read_varint(buf, pos)
+            if pos + length > n:
+                raise ValueError("malformed truncated protobuf length-delimited field")
+            yield field_no, wire_type, buf[pos : pos + length]
+            pos += length
+        elif wire_type == 5:
+            if pos + 4 > n:
+                raise ValueError("malformed truncated protobuf fixed32")
+            yield field_no, wire_type, buf[pos : pos + 4]
+            pos += 4
+        else:
+            raise ValueError(f"malformed protobuf wire type {wire_type}")
+
+
+def pb_parse_item(buf: bytes) -> tuple[bool, str | None, bool | None]:
+    is_ref = False
+    str_val: str | None = None
+    bool_val: bool | None = None
+    for fno, wtype, val in pb_iter_fields(buf):
+        if fno == 1 and wtype == 2:
+            is_ref = True
+        elif fno in (2, 3) and wtype == 2:
+            for sfno, swtype, sval in pb_iter_fields(val):
+                if sfno == 1 and swtype == 2:
+                    str_val = sval.decode("utf-8", errors="replace")
+        elif fno == 7 and wtype == 2:
+            for pfno, pwtype, pval in pb_iter_fields(val):
+                if pfno == 8 and pwtype == 0:
+                    bool_val = pval != 0
+    return is_ref, str_val, bool_val
+
+
+def pb_parse_attr(buf: bytes) -> tuple[str, str, str, int, bool, str | None, bool | None]:
+    ns = ""
+    name = ""
+    raw_val = ""
+    res_id = 0
+    is_ref = False
+    item_str: str | None = None
+    item_bool: bool | None = None
+    for fno, wtype, val in pb_iter_fields(buf):
+        if fno == 1 and wtype == 2:
+            ns = val.decode("utf-8", errors="replace")
+        elif fno == 2 and wtype == 2:
+            name = val.decode("utf-8", errors="replace")
+        elif fno == 3 and wtype == 2:
+            raw_val = val.decode("utf-8", errors="replace")
+        elif fno == 5 and wtype == 0:
+            res_id = val
+        elif fno == 6 and wtype == 2:
+            is_ref, item_str, item_bool = pb_parse_item(val)
+    return ns, name, raw_val, res_id, is_ref, item_str, item_bool
+
+
+def pb_parse_element(buf: bytes) -> tuple[str, list[tuple], list[bytes]]:
+    tag = ""
+    attrs: list[tuple] = []
+    children: list[bytes] = []
+    for fno, wtype, val in pb_iter_fields(buf):
+        if fno == 3 and wtype == 2:
+            tag = val.decode("utf-8", errors="replace")
+        elif fno == 4 and wtype == 2:
+            attrs.append(pb_parse_attr(val))
+        elif fno == 5 and wtype == 2:
+            for cfno, cwtype, cval in pb_iter_fields(val):
+                if cfno == 1 and cwtype == 2:
+                    children.append(cval)
+    return tag, attrs, children
+
+
+def parse_pb_manifest(data: bytes) -> ManifestInfo:
+    if not data:
+        raise ValueError("malformed empty protobuf AndroidManifest.xml")
+    root_el: bytes | None = None
+    for fno, wtype, val in pb_iter_fields(data):
+        if fno == 1 and wtype == 2:
+            root_el = val
+    if root_el is None:
+        raise ValueError("malformed protobuf AndroidManifest.xml: missing root XmlElement")
+
+    tag, attrs, children = pb_parse_element(root_el)
+    if tag != "manifest":
+        raise ValueError(f"malformed protobuf AndroidManifest.xml: expected <manifest>, got <{tag}>")
+
+    info = ManifestInfo()
+    for ns, name, raw_val, _, _, item_str, _ in attrs:
+        if not ns and name == "package":
+            val = raw_val or item_str
+            if val:
+                info.package = val
+
+    for child_buf in children:
+        ctag, cattrs, _ = pb_parse_element(child_buf)
+        if ctag in ("uses-permission", "uses-permission-sdk-23"):
+            for ns, name, raw_val, res_id, _, item_str, _ in cattrs:
+                if res_id == RES_ATTR_NAME or (ns == ANDROID_NS and name == "name"):
+                    perm = raw_val or item_str
+                    if perm:
+                        info.permissions.append(perm)
+        elif ctag == "application":
+            for ns, name, raw_val, res_id, is_ref, item_str, item_bool in cattrs:
+                if res_id == RES_ATTR_LABEL or (ns == ANDROID_NS and name == "label"):
+                    if is_ref:
+                        info.app_label_is_ref = True
+                    else:
+                        val = raw_val or item_str
+                        if val is not None and val != "":
+                            info.app_label = val
+                elif ns == ANDROID_NS and name == "requestLegacyExternalStorage":
+                    if item_bool is not None:
+                        info.request_legacy_external_storage = item_bool
+                    elif raw_val:
+                        info.request_legacy_external_storage = raw_val.lower() == "true"
+    return info
+
+
+parser = argparse.ArgumentParser(description="Verify APK/AAB AndroidManifest.xml package ID, label, and Play rules")
+parser.add_argument("--kind", choices=("apk", "aab"), required=True)
+parser.add_argument("--path", type=Path, required=True)
+parser.add_argument("--expected-package", required=True)
+parser.add_argument("--expected-label", default="")
+parser.add_argument("--play", action="store_true")
+args = parser.parse_args()
+
+member = "base/manifest/AndroidManifest.xml" if args.kind == "aab" else "AndroidManifest.xml"
+try:
+    with zipfile.ZipFile(args.path) as zf:
+        raw = zf.read(member)
+except (OSError, KeyError, zipfile.BadZipFile) as err:
+    print(f"error: {args.path}: cannot read {member} ({err})", file=sys.stderr)
+    sys.exit(1)
+
+try:
+    info = parse_pb_manifest(raw) if args.kind == "aab" else parse_axml_manifest(raw)
+except ValueError as err:
+    print(f"error: {args.path}: {err}", file=sys.stderr)
+    sys.exit(1)
+
+if not info.package:
+    print(f"error: {args.path}: AndroidManifest.xml is missing manifest package attribute", file=sys.stderr)
+    sys.exit(1)
+if info.package != args.expected_package:
+    print(
+        f"error: {args.path}: manifest package ID is {info.package!r}, expected {args.expected_package!r}",
+        file=sys.stderr,
+    )
+    sys.exit(1)
+
+if args.expected_label:
+    if info.app_label_is_ref or info.app_label is None:
+        print(
+            f"error: {args.path}: application android:label is not an explicit string literal "
+            f"(expected {args.expected_label!r})",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    if info.app_label != args.expected_label:
+        print(
+            f"error: {args.path}: application android:label is {info.app_label!r}, expected {args.expected_label!r}",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+if args.play:
+    forbidden = sorted(set(info.permissions) & set(PLAY_FORBIDDEN_PERMISSIONS))
+    if forbidden:
+        print(
+            f"error: {args.path}: Google Play package declares forbidden permission(s): {', '.join(forbidden)}",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    if info.request_legacy_external_storage is True:
+        print(
+            f"error: {args.path}: Google Play package sets android:requestLegacyExternalStorage=true",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+PY
+}
 
 resolve_android_home() {
   export ANDROID_HOME=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
@@ -311,13 +930,6 @@ resolve_ndk_home() {
   LLVM_READELF=$NDK_BIN/llvm-readelf
   [[ -x $LLVM_READELF ]] || die "llvm-readelf not found at $LLVM_READELF"
 }
-
-config_overlay_args=()
-if ((${#config_overlays[@]} > 0)); then
-  for ov in "${config_overlays[@]}"; do
-    config_overlay_args+=(--config "$ov")
-  done
-fi
 
 # --- stage: prepare --------------------------------------------------------------------------
 
@@ -749,7 +1361,7 @@ run_package() {
   [[ -f $GEN/app/build.gradle.kts ]] || die "$GEN/app/build.gradle.kts not found"
   [[ -f $GEN/tauri.settings.gradle ]] || die "$GEN/tauri.settings.gradle not found (Rust build.rs codegen missing)"
 
-  info "Brulion $VERSION for Android / Tauri v2 — package (SDK $ANDROID_HOME)"
+  info "Brulion $VERSION for Android / Tauri v2 — package ($EXPECTED_PACKAGE_ID, SDK $ANDROID_HOME)"
 
   python3 "$HELPERS" restore-local-plugins --gen-dir "$GEN" --repo-root "$ROOT"
   stage_jnilibs
@@ -757,84 +1369,13 @@ run_package() {
   # Each ABI flavor takes its versionCode from tauri.properties (written by the prepare stage).
   python3 "$HELPERS" patch-version-codes --gradle "$GEN/app/build.gradle.kts"
 
-  # Apply Play / Beside manifest overlays into AGP's real `src/release/AndroidManifest.xml` sourceSet.
-  rm -f "$GEN/app/src/main/AndroidManifest.beside.xml"
-  if [[ ${BRULION_ANDROID_PLAY:-0} == 1 && -f android/play/AndroidManifest.xml ]]; then
-    info "Applying Google Play manifest overlay (android/play/AndroidManifest.xml)"
-    mkdir -p "$GEN/app/src/release"
-    cp android/play/AndroidManifest.xml "$GEN/app/src/release/AndroidManifest.xml"
-  else
-    rm -f "$GEN/app/src/release/AndroidManifest.xml"
+  # Replace or remove applicationIdSuffix and brulionLabel on every run so a reused
+  # src-tauri/gen/android never keeps a stale suffix/label across flavor switches.
+  if [[ -n $EFFECTIVE_ID_SUFFIX || -n $EFFECTIVE_LABEL ]]; then
+    info "Configuring Android flavor (package=$EXPECTED_PACKAGE_ID, label=${EFFECTIVE_LABEL:-default})"
   fi
-
-  if [[ -n ${BRULION_ANDROID_ID_SUFFIX:-} && -f android/beside/AndroidManifest.xml ]]; then
-    info "Applying side-by-side manifest overlay (BRULION_ANDROID_ID_SUFFIX=$BRULION_ANDROID_ID_SUFFIX)"
-    python3 - "$GEN/app/build.gradle.kts" "$BRULION_ANDROID_ID_SUFFIX" "${BRULION_ANDROID_LABEL:-Brulion Dev}" <<'PY'
-import re, sys
-from pathlib import Path
-gradle_path, suffix, label = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
-src = gradle_path.read_text(encoding="utf-8")
-if "applicationIdSuffix" not in src:
-    src = re.sub(
-        r'(defaultConfig\s*\{)',
-        rf'\1\n        applicationIdSuffix = "{suffix}"\n        manifestPlaceholders["brulionLabel"] = "{label}"',
-        src,
-        count=1,
-    )
-    gradle_path.write_text(src, encoding="utf-8")
-PY
-    mkdir -p "$GEN/app/src/release"
-    if [[ -f $GEN/app/src/release/AndroidManifest.xml ]]; then
-      python3 - "$GEN/app/src/release/AndroidManifest.xml" android/beside/AndroidManifest.xml <<'PY'
-import sys
-import xml.etree.ElementTree as ET
-from pathlib import Path
-
-ANDROID_NS = "http://schemas.android.com/apk/res/android"
-TOOLS_NS = "http://schemas.android.com/tools"
-ET.register_namespace("android", ANDROID_NS)
-ET.register_namespace("tools", TOOLS_NS)
-
-base_path, overlay_path = Path(sys.argv[1]), Path(sys.argv[2])
-base_tree = ET.parse(base_path)
-base_root = base_tree.getroot()
-overlay_root = ET.parse(overlay_path).getroot()
-
-TOOLS_LIST_ATTRS = {
-    f"{{{TOOLS_NS}}}replace",
-    f"{{{TOOLS_NS}}}remove",
-    f"{{{TOOLS_NS}}}ignore",
-}
-
-def merge_attrs(dst, src):
-    for key, val in src.attrib.items():
-        if key in TOOLS_LIST_ATTRS and key in dst.attrib:
-            parts = [p.strip() for p in dst.attrib[key].split(",") if p.strip()]
-            for item in (p.strip() for p in val.split(",") if p.strip()):
-                if item not in parts:
-                    parts.append(item)
-            dst.attrib[key] = ",".join(parts)
-        else:
-            dst.attrib[key] = val
-
-for child in overlay_root:
-    if child.tag == "application":
-        base_app = base_root.find("application")
-        if base_app is None:
-            base_root.append(child)
-        else:
-            merge_attrs(base_app, child)
-            for grand in child:
-                base_app.append(grand)
-    else:
-        base_root.append(child)
-
-base_tree.write(base_path, encoding="utf-8", xml_declaration=True)
-PY
-    else
-      cp android/beside/AndroidManifest.xml "$GEN/app/src/release/AndroidManifest.xml"
-    fi
-  fi
+  patch_gradle_flavor "$GEN/app/build.gradle.kts" "$EFFECTIVE_ID_SUFFIX" "$EFFECTIVE_LABEL"
+  apply_release_manifest_overlays "$GEN" "$PLAY_MODE" "$EFFECTIVE_LABEL"
 
   # Remove any legacy `org.gradle.workers.max=1` throttle left in an existing local gen/android:
   # Rust libraries are prebuilt before Gradle runs, so the tauri-api copy race cannot occur.
@@ -910,6 +1451,19 @@ PY
       --lib-name "$LIB_NAME" \
       --expected-abis "$abi_csv" \
       --webview-debugging "$webview_debugging"
+
+    local aab_manifest_args=(
+      --kind aab
+      --path "$aab"
+      --expected-package "$EXPECTED_PACKAGE_ID"
+    )
+    if [[ -n $EFFECTIVE_LABEL ]]; then
+      aab_manifest_args+=(--expected-label "$EFFECTIVE_LABEL")
+    fi
+    if [[ $PLAY_MODE == 1 ]]; then
+      aab_manifest_args+=(--play)
+    fi
+    verify_package_manifest "${aab_manifest_args[@]}" || die "AAB manifest verification failed for $aab"
 
     final_aab=$OUT_DIR/brulion-$VERSION-tauri.aab
     cp "$aab" "$final_aab"
@@ -1009,6 +1563,19 @@ PY
     [[ $actual_code == "$expected_code" ]] ||
       die "$apk has versionCode $actual_code, expected $expected_code ($code_abi): run the prepare stage again (it writes the per-ABI codes into $GEN/app/tauri.properties)"
 
+    local apk_manifest_args=(
+      --kind apk
+      --path "$apk"
+      --expected-package "$EXPECTED_PACKAGE_ID"
+    )
+    if [[ -n $EFFECTIVE_LABEL ]]; then
+      apk_manifest_args+=(--expected-label "$EFFECTIVE_LABEL")
+    fi
+    if [[ $PLAY_MODE == 1 ]]; then
+      apk_manifest_args+=(--play)
+    fi
+    verify_package_manifest "${apk_manifest_args[@]}" || die "APK manifest verification failed for $apk"
+
     dest=$OUT_DIR/brulion-$VERSION-$abi_tag$apk_suffix.apk
     if [[ -e $dest ]]; then
       die "duplicate APK output $dest (from $apk)"
@@ -1021,7 +1588,7 @@ PY
     fi
   done
 
-  if [[ $split_abi == 1 && ${#final_apks[@]} != ${#apk_targets[@]} ]]; then
+  if [[ $split_abi == 1 && ${#final_apks[@]} != "${#apk_targets[@]}" ]]; then
     die "expected ${#apk_targets[@]} split APK(s) for (${apk_targets[*]}), produced ${#final_apks[@]}: ${final_apks[*]}"
   fi
 
@@ -1032,6 +1599,7 @@ PY
       echo "apks=${final_apks[*]}"
       echo "aab=$final_aab"
       echo "signing=$SIGNING"
+      echo "package_id=$EXPECTED_PACKAGE_ID"
     } >>"$GITHUB_OUTPUT"
   fi
 
@@ -1042,6 +1610,7 @@ PY
   done
   [[ -n $final_aab ]] && sum_files+=("$(basename -- "$final_aab")")
   (cd "$OUT_DIR" && sha256sum -- "${sum_files[@]}")
+  echo "Package ID: $EXPECTED_PACKAGE_ID"
   local i
   for i in "${!final_apks[@]}"; do
     echo "APK: $ROOT/${final_apks[$i]} (versionCode ${final_codes[$i]})"
@@ -1049,19 +1618,156 @@ PY
   [[ -z $final_aab ]] || echo "AAB: $ROOT/$final_aab"
 }
 
-case $STAGE in
-  all)
-    run_prepare
-    run_rust
-    run_package
-    ;;
-  prepare)
-    run_prepare
-    ;;
-  rust)
-    run_rust
-    ;;
-  package)
-    run_package
-    ;;
-esac
+main() {
+  ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+  cd "$ROOT"
+
+  GEN=src-tauri/gen/android
+  OUT_DIR=dist-android-tauri
+  LIBS_OUT=${BRULION_ANDROID_LIBS_OUT:-dist-android-libs}
+  PREBUILT_LIBS=${BRULION_ANDROID_PREBUILT_LIBS:-dist-android-libs}
+  KS_PROPS=$GEN/keystore.properties
+  THROWAWAY_KS=$GEN/brulion-throwaway.jks
+  HELPERS=scripts/tauri-android-helpers.py
+
+  trap cleanup EXIT
+
+  config_overlays=()
+  while (($# > 0)); do
+    case $1 in
+      -h | --help)
+        awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "${BASH_SOURCE[0]}"
+        exit 0
+        ;;
+      -c | --config)
+        (($# >= 2)) || die "$1 requires a JSON string or file path"
+        config_overlays+=("$2")
+        shift 2
+        ;;
+      --config=*)
+        config_overlays+=("${1#--config=}")
+        shift
+        ;;
+      *)
+        die "unknown argument '$1' (supported: --config FILE|JSON)"
+        ;;
+    esac
+  done
+
+  STAGE=${BRULION_ANDROID_STAGE:-all}
+  case $STAGE in
+    all | prepare | rust | package) ;;
+    *) die "unknown BRULION_ANDROID_STAGE '$STAGE' (expected: all, prepare, rust, package)" ;;
+  esac
+
+  command -v python3 >/dev/null || die "python3 is not installed"
+
+  eval "$(python3 - <<'PY'
+import json, shlex, tomllib
+conf = json.load(open("src-tauri/tauri.conf.json", encoding="utf-8"))
+cargo = tomllib.load(open("src-tauri/Cargo.toml", "rb"))
+version = conf.get("version", "")
+identifier = conf.get("identifier", "")
+product_name = conf.get("productName", "Brulion")
+min_sdk = conf.get("bundle", {}).get("android", {}).get("minSdkVersion", 24)
+lib_name = cargo.get("lib", {}).get("name", "brulion_lib")
+print(f"VERSION={shlex.quote(str(version))}")
+print(f"APP_IDENTIFIER={shlex.quote(str(identifier))}")
+print(f"APP_PRODUCT_NAME={shlex.quote(str(product_name))}")
+print(f"MIN_SDK={shlex.quote(str(min_sdk))}")
+print(f"LIB_NAME={shlex.quote(str(lib_name))}")
+PY
+  )"
+  [[ -n $VERSION ]] || die "could not read version from src-tauri/tauri.conf.json"
+  [[ -n $APP_IDENTIFIER ]] || die "could not read identifier from src-tauri/tauri.conf.json"
+
+  split_abi=${BRULION_ANDROID_SPLIT_ABI:-1}
+  build_aab=${BRULION_ANDROID_AAB:-0}
+  e2e=${BRULION_ANDROID_E2E:-0}
+  case $e2e in
+    0 | 1) ;;
+    *) die "BRULION_ANDROID_E2E must be 0 or 1, not '$e2e'" ;;
+  esac
+  resolve_flavor_config
+  if [[ $e2e == 1 ]]; then
+    [[ $build_aab != 1 ]] || die "BRULION_ANDROID_E2E=1 builds test APKs only (unset BRULION_ANDROID_AAB)"
+    [[ $PLAY_MODE != 1 ]] || die "BRULION_ANDROID_E2E=1 cannot be combined with BRULION_ANDROID_PLAY=1"
+  fi
+  # Cargo features of the Android library: the E2E build adds tauri/devtools (WebView debugging).
+  cargo_features=tauri/custom-protocol
+  webview_debugging=forbid
+  apk_suffix=""
+  if [[ $e2e == 1 ]]; then
+    cargo_features+=,tauri/devtools
+    webview_debugging=require
+    apk_suffix=-e2e
+  fi
+
+  aab_targets=()
+  apk_targets=()
+  if [[ -n ${BRULION_ANDROID_TARGETS:-} ]]; then
+    read -r -a aab_targets <<<"$BRULION_ANDROID_TARGETS"
+    apk_targets=("${aab_targets[@]}")
+  else
+    aab_targets=(aarch64 armv7 i686 x86_64)
+    if [[ $split_abi == 1 ]]; then
+      apk_targets=(aarch64 armv7)
+    else
+      apk_targets=(aarch64 armv7 i686 x86_64)
+    fi
+  fi
+
+  if [[ -n ${BRULION_ANDROID_APK_TARGETS:-} ]]; then
+    read -r -a apk_targets <<<"$BRULION_ANDROID_APK_TARGETS"
+  fi
+
+  compile_targets=()
+  add_unique_target() {
+    local t=$1
+    target_triple "$t" >/dev/null
+    local existing
+    for existing in "${compile_targets[@]}"; do
+      [[ $existing == "$t" ]] && return 0
+    done
+    compile_targets+=("$t")
+  }
+
+  local target
+  for target in "${apk_targets[@]}"; do
+    add_unique_target "$target"
+  done
+  if [[ $build_aab == 1 ]]; then
+    for target in "${aab_targets[@]}"; do
+      add_unique_target "$target"
+    done
+  fi
+
+  config_overlay_args=()
+  if ((${#config_overlays[@]} > 0)); then
+    local ov
+    for ov in "${config_overlays[@]}"; do
+      config_overlay_args+=(--config "$ov")
+    done
+  fi
+
+  case $STAGE in
+    all)
+      run_prepare
+      run_rust
+      run_package
+      ;;
+    prepare)
+      run_prepare
+      ;;
+    rust)
+      run_rust
+      ;;
+    package)
+      run_package
+      ;;
+  esac
+}
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+  main "$@"
+fi
