@@ -357,20 +357,6 @@ no open items left.
   * **Tests:** Vitest pointer-event range tests and a Mobile Playwright E2E test in
     `tests/web/wasm-app.e2e.mjs`.
 
-* **List and resolve `.brulion/comments/` conflict copies in Sync Center** *(proposed by Fable 5.2
-  in PR #320, 2026-12-14)*
-  * **Problem:** `conflicts.list` and `conflicts.resolve`
-    (`rust/crates/brulion-app-shell/src/workspace_tools.rs`, `list_conflicts`,
-    `count_conflict_copies`) walk `Vault::files()`, which excludes `.brulion/**`. After PR #320
-    excluded conflict copies from `CommentStore::all`, a comment's conflict copy
-    (`.brulion/comments/<id>.conflict-GitHub-<stamp>.md` or Syncthing copy) is no longer visible
-    anywhere in the UI even though GitHub sync waits for its merge.
-  * **Done when:** Conflict copies under `.brulion/comments/` appear in `conflicts.list` and the
-    conflict count, and `conflicts.resolve` merges comment fields (or keeps either side) cleanly
-    and moves the resolved conflict copy to `.trash/`.
-  * **Tests:** `brulion-app-shell` RPC tests covering GitHub and Syncthing comment conflict copies
-    with Polish text.
-
 * **Expose resolved note links (`brulion.links`) to plugins so `fiszki` PageRank avoids full-vault
   reads** *(proposed by Opus 5.5 in PR #324, 2026-12-14)*
   * **Problem:** `plugins/fiszki/src/notegraph.rs` reads every note through the plugin host on each
@@ -729,3 +715,23 @@ no open items left.
     stripping `Tablice/`.
   * **Tests:** `scripts/syncthing-conflict-test.sh` locally and `.github/workflows/integration-sync.yml`
     in CI.
+
+* **List and resolve `.brulion/config.conflict-*.json` (and `.brulion/chats/*.conflict-*.json`)
+  conflict copies in Sync Center and sync conflict detectors** *(proposed by Gemini 4 Neon in PR
+  #378, verified 2026-12-14)*
+  * **Problem:** When `.brulion/config.json` has a conflicting edit on the same JSON key,
+    `brulion-github` (`reposync.rs`) and `brulion-sync` (`syncrun.rs`) write
+    `.brulion/config.conflict-<device>-<stamp>.json` (and Syncthing writes
+    `.brulion/config.sync-conflict-*.json`). Because `Vault::files()` excludes `.brulion/**` and
+    `Vault::notebook_data_files()` (`rust/crates/brulion-vault/src/vault.rs:2089`) only lists
+    exact paths in `NOTEBOOK_SETTINGS_FILES` plus `.brulion/comments/*.md`, conflict copies of
+    `.brulion/config.json` (and `.brulion/chats/*.json`) remain invisible to `conflicts.list`,
+    `count_conflict_copies`, `brulion-github`'s `has_conflict_copy`/`conflicts_pending`, and
+    `brulion-sync`'s `find_conflict_copy`.
+  * **Done when:** `brulion-vault` surfaces conflict copies of `.brulion/config.json` and
+    `.brulion/chats/*.json` so `conflicts.list`, `conflicts.resolve` (reloading vault config/chat
+    threads cleanly after resolution and trashing the resolved copy), `brulion-github`, and
+    `brulion-sync` all detect and resolve them without duplicate copies.
+  * **Tests:** `brulion-vault`, `brulion-github`, `brulion-sync`, and `brulion-app-shell` tests
+    covering `.brulion/config.conflict-GitHub-*.json` and `.brulion/chats/*.conflict-*.json`
+    detection and resolution (including Polish text).
