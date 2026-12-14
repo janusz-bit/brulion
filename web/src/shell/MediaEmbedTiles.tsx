@@ -18,6 +18,7 @@ import {
   useState,
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
+  type SyntheticEvent,
 } from 'react';
 import { Button } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
@@ -474,6 +475,55 @@ export function formatSecondsLabel(sec: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+/** What {@link canPlayEmbeddedMedia} found, once asked. */
+let mediaBackendWorks: boolean | null = null;
+
+/**
+ * Whether this WebView can play media at all. The desktop app's Linux WebView (WebKitGTK) plays
+ * through GStreamer, and when GStreamer's plugins are not installed (or not on its plugin path)
+ * the first `<audio>` or `<video>` that starts to load ends the whole page's process: WebKit
+ * builds its audio output unconditionally and aborts without it (docs/TAURI.md "Embedded audio
+ * and video on Linux"). Asking what the engine can play is safe, so the tile asks first: PCM in a
+ * WAV file needs no codec and every engine with a working media backend plays it — on Linux it
+ * comes from the same plugin set as that audio output.
+ *
+ * Only asked in the app's own WebView: a browser's media backend is always there (and jsdom,
+ * which the unit tests run in, answers "" to everything).
+ */
+export function canPlayEmbeddedMedia(): boolean {
+  if (!isTauriRuntime() || typeof document === 'undefined') return true;
+  if (mediaBackendWorks === null) {
+    try {
+      const probe = document.createElement('audio');
+      mediaBackendWorks =
+        typeof probe.canPlayType !== 'function' ||
+        ['audio/wav', 'audio/x-wav'].some((type) => probe.canPlayType(type) !== '');
+    } catch {
+      mediaBackendWorks = true;
+    }
+  }
+  return mediaBackendWorks;
+}
+
+/** Forgets what {@link canPlayEmbeddedMedia} found (unit tests). */
+export function resetEmbeddedMediaSupport(): void {
+  mediaBackendWorks = null;
+}
+
+/**
+ * What the tile's player is doing, as `data-state` on the tile: `unsupported` (this WebView has
+ * no media backend; no player is made), `loading`, `ready` (the file's metadata was read),
+ * `playing`, `paused`, `ended`, or `error` (the file is missing or cannot be decoded here).
+ */
+export type MediaEmbedState =
+  | 'unsupported'
+  | 'loading'
+  | 'ready'
+  | 'playing'
+  | 'paused'
+  | 'ended'
+  | 'error';
+
 export interface MediaEmbedTileProps {
   index: number;
   kind: 'audio' | 'video';
@@ -495,6 +545,9 @@ export function MediaEmbedTile({
   const [transcriptOpen, setTranscriptOpen] = useState(transcript.length > 0);
   const [currentTime, setCurrentTime] = useState(0);
   const [detectedDuration, setDetectedDuration] = useState<string>(durationLabel ?? '');
+  const [state, setState] = useState<MediaEmbedState>(() =>
+    canPlayEmbeddedMedia() ? 'loading' : 'unsupported',
+  );
   const rootRef = useRef<HTMLDivElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -517,6 +570,14 @@ export function MediaEmbedTile({
     },
     [kind],
   );
+
+  // Another file in the same tile starts over (a tile that cannot play at all stays so).
+  const shownSrcRef = useRef(src);
+  useEffect(() => {
+    if (shownSrcRef.current === src) return;
+    shownSrcRef.current = src;
+    setState((prev) => (prev === 'unsupported' ? prev : 'loading'));
+  }, [src]);
 
   useEffect(() => {
     const onGlobalSeek = (ev: Event) => {
@@ -546,6 +607,25 @@ export function MediaEmbedTile({
     return () => window.removeEventListener('brulion:media-seek', onGlobalSeek);
   }, [seekTo, src, name, index]);
 
+  const playerProps = {
+    'data-testid': `media-embed-player-${index}`,
+    onTimeUpdate: (e: SyntheticEvent<HTMLMediaElement>) =>
+      setCurrentTime(e.currentTarget.currentTime),
+    onLoadedMetadata: (e: SyntheticEvent<HTMLMediaElement>) => {
+      if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
+        setDetectedDuration(formatSecondsLabel(e.currentTarget.duration));
+      }
+      setState((prev) => (prev === 'loading' ? 'ready' : prev));
+    },
+    onPlaying: () => setState('playing'),
+    onPause: (e: SyntheticEvent<HTMLMediaElement>) =>
+      setState(e.currentTarget.ended ? 'ended' : 'paused'),
+    onEnded: () => setState('ended'),
+    // A missing file, a format this WebView has no decoder for, a broken stream: the tile says
+    // so instead of showing a dead player.
+    onError: () => setState('error'),
+  };
+
   const activeLineIdx = transcript.reduce((acc, line, idx) => {
     if (currentTime >= line.seconds) return idx;
     return acc;
@@ -557,6 +637,7 @@ export function MediaEmbedTile({
       className="met-media"
       data-kind={kind}
       data-media-src={src}
+      data-state={state}
       role="group"
       aria-label={kind === 'audio' ? t('mediaAudioAria', { name }) : t('mediaVideoAria', { name })}
       data-testid={`media-embed-${index}`}
@@ -574,36 +655,14 @@ export function MediaEmbedTile({
         ) : null}
       </div>
 
-      {kind === 'audio' ? (
-        <audio
-          ref={audioRef}
-          className="met-media__player"
-          controls
-          preload="metadata"
-          src={src}
-          data-testid={`media-embed-player-${index}`}
-          onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-          onLoadedMetadata={(e) => {
-            if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
-              setDetectedDuration(formatSecondsLabel(e.currentTarget.duration));
-            }
-          }}
-        />
+      {state === 'unsupported' || state === 'error' ? (
+        <span className="rich-error-inline" role="alert" data-testid={`media-embed-error-${index}`}>
+          {t('mediaNpError')}
+        </span>
+      ) : kind === 'audio' ? (
+        <audio ref={audioRef} className="met-media__player" controls preload="metadata" src={src} {...playerProps} />
       ) : (
-        <video
-          ref={videoRef}
-          className="met-media__player"
-          controls
-          preload="metadata"
-          src={src}
-          data-testid={`media-embed-player-${index}`}
-          onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-          onLoadedMetadata={(e) => {
-            if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
-              setDetectedDuration(formatSecondsLabel(e.currentTarget.duration));
-            }
-          }}
-        />
+        <video ref={videoRef} className="met-media__player" controls preload="metadata" src={src} {...playerProps} />
       )}
 
       <div>

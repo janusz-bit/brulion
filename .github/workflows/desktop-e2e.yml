@@ -80,15 +80,38 @@ jobs:
 
       - uses: actions/checkout@v7
 
-      - name: Install Linux Tauri dependencies, Xvfb, a session bus and xclip
+      - name: Install Linux Tauri dependencies, Xvfb, a session bus, xclip and GStreamer's plugins
         if: runner.os == 'Linux'
         shell: bash
         run: |
+          # GStreamer: what WebKitGTK plays a note's audio and video with
+          # (tests/desktop/video-embed.test.mjs; docs/TAURI.md "Embedded audio and video on
+          # Linux"). -base and -good come with libwebkit2gtk-4.1-0 already; -libav has H.264
+          # and AAC.
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev libsoup-3.0-dev libayatana-appindicator3-dev \
             librsvg2-dev libssl-dev build-essential pkg-config \
-            xvfb dbus-daemon xclip
+            xvfb dbus-daemon xclip \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
+
+      # GStreamer's source for `asset://` addresses: the file Tauri's bundler puts into the
+      # .deb and the .rpm (the same release and checksum as @tauri-apps/cli 2.13.0 pins). A
+      # plain `cargo build` has none, so the tests get it through GST_PLUGIN_PATH.
+      - name: Fetch the asset GStreamer plugin
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          PLUGIN_URL: https://github.com/tauri-apps/tauri-gstreamer-plugin/releases/download/gst-plugin-tauri-v0.0.2/libgsttauriasset-x86_64.so
+          PLUGIN_SHA256: 7e94585bd146e20022df4fee574f10967840bae9ded3b5099a13b182cdb0d2f8
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/gstreamer-1.0"
+          mkdir -p "$dir"
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "$dir/libgsttauriasset.so" "$PLUGIN_URL"
+          echo "$PLUGIN_SHA256  $dir/libgsttauriasset.so" | sha256sum --check -
+          echo "GST_PLUGIN_PATH=$dir" >> "$GITHUB_ENV"
 
       - name: Set up Node.js
         uses: actions/setup-node@v7

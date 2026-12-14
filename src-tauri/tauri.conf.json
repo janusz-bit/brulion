@@ -95,7 +95,11 @@
     "copyright": "© 2026 Brulion contributors, AGPL-3.0-or-later",
     "linux": {
       "deb": {
-        "section": "editors"
+        "section": "editors",
+        "recommends": ["gstreamer1.0-libav"]
+      },
+      "rpm": {
+        "recommends": ["gstreamer1-plugin-libav"]
       },
       "appimage": {
         "bundleMediaFramework": false
