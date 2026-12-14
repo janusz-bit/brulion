@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Synchronize and validate Brulion's canonical SemVer (X.Y.Z) across all manifests and lockfiles.
 
-Managed files (5 manifests + 4 lockfiles):
+Managed files (6 manifests + 5 lockfiles):
   1. rust/Cargo.toml            [workspace.package] version = "X.Y.Z" (canonical source)
      rust/Cargo.lock            local `brulion*` [[package]] entries (no `source =`)
   2. src-tauri/Cargo.toml       [package] version = "X.Y.Z"
@@ -11,8 +11,17 @@ Managed files (5 manifests + 4 lockfiles):
   3. src-tauri/tauri.conf.json  top-level `"version": "X.Y.Z"`
   4. src-wasm/Cargo.toml        [package] version = "X.Y.Z"
      src-wasm/Cargo.lock        local `brulion-wasm` / `brulion-*` [[package]] entries
-  5. web/package.json           top-level `"version": "X.Y.Z"`
+  5. plugins/Cargo.toml         [workspace.package] version = "X.Y.Z"
+     plugins/Cargo.lock         the workspace members that take that version
+                                (`version.workspace = true` in plugins/<member>/Cargo.toml;
+                                registry packages and members with their own version stay)
+  6. web/package.json           top-level `"version": "X.Y.Z"`
      web/package-lock.json      top-level `"version"` and `packages[""].version`
+
+Not managed, but derived from plugins/Cargo.{toml,lock}: the built-in WASM plugins' manifest
+rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256 records the SHA-256 of both files. After
+`--set` changed them, run scripts/build-wasm-plugins.sh and commit its output, or the
+`builtin_freshness` test of `brulion-wasm-plugins` fails (scripts/release.sh does both).
 """
 
 from __future__ import annotations
@@ -23,6 +32,7 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -41,9 +51,16 @@ MANAGED_FILES: tuple[str, ...] = (
     "src-tauri/tauri.conf.json",
     "src-wasm/Cargo.toml",
     "src-wasm/Cargo.lock",
+    "plugins/Cargo.toml",
+    "plugins/Cargo.lock",
     "web/package.json",
     "web/package-lock.json",
 )
+
+PLUGINS_TOML = "plugins/Cargo.toml"
+PLUGINS_LOCK = "plugins/Cargo.lock"
+# What scripts/build-wasm-plugins.sh derives from the plugins/ workspace (see the module docstring).
+PLUGINS_SOURCE_MANIFEST = "rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256"
 
 TOML_SECTION_RE = re.compile(r"^[ \t]*\[([^\]]+)\][ \t]*(?:#.*)?$")
 TOML_VERSION_RE = re.compile(r'^([ \t]*version[ \t]*=[ \t]*")([^"]+)(".*)$')
@@ -65,6 +82,11 @@ JSON_TOKEN_RE = re.compile(
 def is_tracked_local_crate(name: str) -> bool:
     """Return True for local Cargo packages whose version tracks the canonical release version."""
     return name == "brulion" or name == "brulion-wasm" or name.startswith("brulion-")
+
+
+def is_path_package(name: str) -> bool:
+    """Every lockfile package without a `source =` (the caller filters on that)."""
+    return True
 
 
 def validate_semver(version: str) -> str:
@@ -319,7 +341,12 @@ class CargoLockReport:
     untouched_local: dict[str, str]
 
 
-def inspect_cargo_lock(text: str, rel_path: str, expected_version: str | None = None) -> CargoLockReport:
+def inspect_cargo_lock(
+    text: str,
+    rel_path: str,
+    expected_version: str | None = None,
+    is_tracked: Callable[[str], bool] = is_tracked_local_crate,
+) -> CargoLockReport:
     segments = CARGO_LOCK_SPLIT_RE.split(text)
     local_versions: dict[str, str] = {}
     untouched_local: dict[str, str] = {}
@@ -337,13 +364,13 @@ def inspect_cargo_lock(text: str, rel_path: str, expected_version: str | None = 
         parsed_blocks.append((name, seg))
         has_source = bool(CARGO_LOCK_SOURCE_RE.search(seg))
         if not has_source:
-            if is_tracked_local_crate(name):
+            if is_tracked(name):
                 local_versions[name] = ver
             else:
                 untouched_local[name] = ver
 
     if not local_versions:
-        raise ValueError(f"{rel_path}: no tracked local brulion* [[package]] entries found")
+        raise ValueError(f"{rel_path}: no tracked local [[package]] entries found")
 
     tracked_names = set(local_versions)
     dep_mismatches: list[tuple[str, str, str]] = []
@@ -362,8 +389,13 @@ def inspect_cargo_lock(text: str, rel_path: str, expected_version: str | None = 
     )
 
 
-def update_cargo_lock(text: str, rel_path: str, new_version: str) -> tuple[str, int]:
-    report = inspect_cargo_lock(text, rel_path)
+def update_cargo_lock(
+    text: str,
+    rel_path: str,
+    new_version: str,
+    is_tracked: Callable[[str], bool] = is_tracked_local_crate,
+) -> tuple[str, int]:
+    report = inspect_cargo_lock(text, rel_path, is_tracked=is_tracked)
     tracked_names = set(report.local_versions)
     segments = CARGO_LOCK_SPLIT_RE.split(text)
     updated_segments: list[str] = []
@@ -387,7 +419,7 @@ def update_cargo_lock(text: str, rel_path: str, new_version: str) -> tuple[str, 
         m_name = CARGO_LOCK_NAME_RE.search(seg)
         has_source = bool(CARGO_LOCK_SOURCE_RE.search(seg))
         new_seg = seg
-        if m_name and not has_source and is_tracked_local_crate(m_name.group(1)):
+        if m_name and not has_source and is_tracked(m_name.group(1)):
             new_seg, count = CARGO_LOCK_VERSION_RE.subn(
                 rf"\g<1>{new_version}\g<3>", new_seg, count=1
             )
@@ -403,6 +435,55 @@ def update_cargo_lock(text: str, rel_path: str, new_version: str) -> tuple[str, 
     if tomllib is not None:
         tomllib.loads(updated)
     return updated, updated_pkgs
+
+
+# --- The plugins/ workspace ----------------------------------------------------------------------
+
+
+def plugins_member_names(reader: SourceReader) -> frozenset[str] | None:
+    """Names of the plugins/ workspace members whose version is the workspace's.
+
+    These are the packages of plugins/Cargo.lock that follow [workspace.package].version: the
+    members listed in plugins/Cargo.toml whose own manifest says `version.workspace = true`. A
+    member with a version of its own, a path package outside the workspace and every registry
+    package keep theirs. Returns None without tomllib (Python < 3.11): the lockfile's packages
+    without a `source =` are then taken as the members.
+    """
+    if tomllib is None:
+        return None
+    workspace = tomllib.loads(reader.read_text(PLUGINS_TOML)).get("workspace")
+    members = workspace.get("members") if isinstance(workspace, dict) else None
+    if not isinstance(members, list) or not members:
+        raise ValueError(f"{PLUGINS_TOML}: no [workspace] members = [...] found")
+    names: set[str] = set()
+    for member in members:
+        if not isinstance(member, str) or not member or any(ch in member for ch in "*?["):
+            raise ValueError(
+                f"{PLUGINS_TOML}: [workspace] members entry {member!r} is not a plain directory"
+                " (glob patterns are not supported)"
+            )
+        member_toml = f"plugins/{member.strip('/')}/Cargo.toml"
+        package = tomllib.loads(reader.read_text(member_toml)).get("package")
+        if not isinstance(package, dict) or not isinstance(package.get("name"), str):
+            raise ValueError(f"{member_toml}: no [package] name found")
+        version = package.get("version")
+        if isinstance(version, dict) and version.get("workspace") is True:
+            names.add(package["name"])
+    if not names:
+        raise ValueError(f"{PLUGINS_TOML}: no member takes its version from [workspace.package]")
+    return frozenset(names)
+
+
+def plugins_lock_tracker(members: frozenset[str] | None) -> Callable[[str], bool]:
+    return is_path_package if members is None else members.__contains__
+
+
+def plugins_members_missing(members: frozenset[str] | None, lock_text: str) -> list[str]:
+    """Members the lockfile has no path package for (a lockfile older than the workspace)."""
+    if members is None:
+        return []
+    report = inspect_cargo_lock(lock_text, PLUGINS_LOCK, is_tracked=plugins_lock_tracker(members))
+    return sorted(members - set(report.local_versions))
 
 
 # --- Check & set orchestration -------------------------------------------------------------------
@@ -439,6 +520,7 @@ def run_check(reader: SourceReader, expected: str | None = None, quiet: bool = F
     for rel_path, section in (
         ("src-tauri/Cargo.toml", "package"),
         ("src-wasm/Cargo.toml", "package"),
+        (PLUGINS_TOML, "workspace.package"),
     ):
         ver = read_toml_version(reader.read_text(rel_path), section, rel_path)
         rows.append(
@@ -478,8 +560,17 @@ def run_check(reader: SourceReader, expected: str | None = None, quiet: bool = F
         )
     )
 
-    for rel_path in ("rust/Cargo.lock", "src-tauri/Cargo.lock", "src-wasm/Cargo.lock"):
-        report = inspect_cargo_lock(reader.read_text(rel_path), rel_path, expected_version=canonical)
+    plugins_members = plugins_member_names(reader)
+    for rel_path, is_tracked in (
+        ("rust/Cargo.lock", is_tracked_local_crate),
+        ("src-tauri/Cargo.lock", is_tracked_local_crate),
+        ("src-wasm/Cargo.lock", is_tracked_local_crate),
+        (PLUGINS_LOCK, plugins_lock_tracker(plugins_members)),
+    ):
+        lock_text = reader.read_text(rel_path)
+        report = inspect_cargo_lock(
+            lock_text, rel_path, expected_version=canonical, is_tracked=is_tracked
+        )
         distinct = sorted(set(report.local_versions.values()))
         count = len(report.local_versions)
         mismatched_pkgs = [
@@ -487,7 +578,8 @@ def run_check(reader: SourceReader, expected: str | None = None, quiet: bool = F
             for name, ver in sorted(report.local_versions.items())
             if ver != canonical
         ]
-        ok = (len(mismatched_pkgs) == 0) and (len(report.dep_mismatches) == 0)
+        missing = plugins_members_missing(plugins_members, lock_text) if rel_path == PLUGINS_LOCK else []
+        ok = (len(mismatched_pkgs) == 0) and (len(report.dep_mismatches) == 0) and not missing
         found_str = (
             f"{distinct[0]} ({count} local)"
             if len(distinct) == 1
@@ -504,6 +596,8 @@ def run_check(reader: SourceReader, expected: str | None = None, quiet: bool = F
                 f"{owner}->{dep} {ver}" for owner, dep, ver in report.dep_mismatches[:3]
             )
             details.append(f"deps: {dep_preview}")
+        if missing:
+            details.append(f"not in the lockfile: {', '.join(missing)}")
         rows.append(
             CheckRow(
                 path=rel_path,
@@ -613,6 +707,25 @@ def run_set(reader: SourceReader, target_version: str) -> int:
 
     updates.append(
         (
+            PLUGINS_TOML,
+            update_toml_version(reader.read_text(PLUGINS_TOML), "workspace.package", PLUGINS_TOML, version),
+        )
+    )
+    plugins_members = plugins_member_names(reader)
+    plugins_lock_text = reader.read_text(PLUGINS_LOCK)
+    missing = plugins_members_missing(plugins_members, plugins_lock_text)
+    if missing:
+        raise ValueError(
+            f"{PLUGINS_LOCK}: no entry for the workspace member(s) {', '.join(missing)}"
+            " (update the lockfile first: cargo metadata in plugins/)"
+        )
+    plugins_lock_updated, _ = update_cargo_lock(
+        plugins_lock_text, PLUGINS_LOCK, version, is_tracked=plugins_lock_tracker(plugins_members)
+    )
+    updates.append((PLUGINS_LOCK, plugins_lock_updated))
+
+    updates.append(
+        (
             "web/package.json",
             update_json_paths(
                 reader.read_text("web/package.json"),
@@ -647,6 +760,12 @@ def run_set(reader: SourceReader, target_version: str) -> int:
         print(f"Updated {len(changed)} file(s) to {version}:")
         for rel_path in changed:
             print(f"  {rel_path}")
+        if PLUGINS_TOML in changed or PLUGINS_LOCK in changed:
+            print(
+                f"The plugins/ workspace changed: {PLUGINS_SOURCE_MANIFEST} records the SHA-256 of\n"
+                f"{PLUGINS_TOML} and {PLUGINS_LOCK}. Run scripts/build-wasm-plugins.sh and commit its\n"
+                "output with this change (scripts/release.sh does both for a release)."
+            )
     else:
         print(f"All {len(MANAGED_FILES)} managed files are already at {version}.")
     return 0
@@ -660,12 +779,12 @@ def build_parser() -> argparse.ArgumentParser:
     group.add_argument(
         "--check",
         action="store_true",
-        help="Verify all 5 manifests and 4 lockfiles match a single canonical X.Y.Z version.",
+        help="Verify all 6 manifests and 5 lockfiles match a single canonical X.Y.Z version.",
     )
     group.add_argument(
         "--set",
         metavar="X.Y.Z",
-        help="Set all 5 manifests and 4 lockfiles to canonical SemVer X.Y.Z.",
+        help="Set all 6 manifests and 5 lockfiles to canonical SemVer X.Y.Z.",
     )
     group.add_argument(
         "--from-cargo",
@@ -675,7 +794,7 @@ def build_parser() -> argparse.ArgumentParser:
     group.add_argument(
         "--list-files",
         action="store_true",
-        help="Print newline-separated relative paths of all 9 managed files.",
+        help=f"Print newline-separated relative paths of all {len(MANAGED_FILES)} managed files.",
     )
     parser.add_argument(
         "--root",

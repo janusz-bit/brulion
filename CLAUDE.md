@@ -34,7 +34,10 @@ Read before changing code:
   `Erweiterungen/`), ABI v1, and `brulion-cli wasm` commands.
 * `docs/NOTEBOOK-SETTINGS.md` — the notebook's settings in a note and the interface layout as text.
 * `docs/RELEASE_TAURI.md` — unified Tauri v2 desktop, Android, browser WASM, and `brulion-cli`
-  release packaging, cross-manifest version syncing (`scripts/sync-versions.py`), and signing.
+  release packaging, cross-manifest version syncing (`scripts/sync-versions.py`: 6 manifests and
+  5 lockfiles — `rust/`, `src-tauri/`, `src-wasm/`, `plugins/`, `web/`; a version commit by
+  `scripts/release.sh` also rebuilds the built-in WASM plugins and their `builtin/SOURCE_SHA256`),
+  and signing.
 * `TODO.md` — the live, agent-executable engineering backlog worked through sequentially by the
   hourly orchestrator loop until empty. Any AI agent that discovers a verified bug, regression,
   missing test, or concrete improvement outside its current PR scope should append a concise,
@@ -213,6 +216,10 @@ a full x86_64 workstation) run compilations and test suites.
   with `web/dist` and runs `tests/desktop/` against it through the remote control (Windows: the
   `e2e` feature's loopback port).
 * `wasm-shell.yml` — `src-wasm/` (native Clippy & tests, `wasm32-unknown-unknown` Clippy & cdylib).
+* `plugins.yml` — the `plugins/` workspace (`Cargo.lock`, `rustfmt`, native and
+  `wasm32-unknown-unknown` `clippy -D warnings`, `cargo test`, release `wasm32` builds of the
+  built-in plugins) and the freshness of the committed `.wasm` blobs and `builtin/SOURCE_SHA256`
+  against `plugins/**` (`cargo test -p brulion-wasm-plugins --test builtin_freshness`).
 * `wasm-pages.yml` — `scripts/wasm-web-pack.sh` and a Node 22 WASM runtime smoke test (its `deploy`
   input is refused on a Pages site that holds the F-Droid repository).
 * `fdroid.yml` — the only deployer of GitHub Pages: `scripts/fdroid-repo.sh` builds the download

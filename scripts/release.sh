@@ -33,10 +33,17 @@
 # Updated files: rust/Cargo.toml ([workspace.package] version — the canonical version, with
 # Android versionCode = (major*1000000 + minor*1000 + patch) * 10 + the ABI's digit, so minor and
 # patch stay below 1000 and major below 210; scripts/tauri-android-helpers.py),
-# and — when scripts/sync-versions.py is present — all Rust/Tauri/WASM/web manifests and lockfiles
-# it manages (rust/Cargo.{toml,lock}, src-tauri/Cargo.{toml,lock}, src-tauri/tauri.conf.json,
-# src-wasm/Cargo.{toml,lock}, web/package{,-lock}.json), plus, when main has
-# fastlane/metadata/android (the store
+# and — when scripts/sync-versions.py is present — all Rust/Tauri/WASM/plugin/web manifests and
+# lockfiles it manages (rust/Cargo.{toml,lock}, src-tauri/Cargo.{toml,lock},
+# src-tauri/tauri.conf.json, src-wasm/Cargo.{toml,lock}, plugins/Cargo.{toml,lock},
+# web/package{,-lock}.json). The built-in WASM plugins are built from plugins/, and
+# rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256 records the SHA-256 of every file there
+# (plugins/Cargo.toml and plugins/Cargo.lock among them) and of the built .wasm files: the
+# version commit therefore rebuilds them with scripts/build-wasm-plugins.sh and carries that
+# manifest and the .wasm files it names (builtin/*.wasm, tests/fixtures/example_hello.wasm), so
+# that the `builtin_freshness` test of brulion-wasm-plugins holds for the release. This needs
+# cargo with the wasm32-unknown-unknown target (nix develop); a dry run builds nothing. Plus,
+# when main has fastlane/metadata/android (the store
 # texts of F-Droid and IzzyOnDroid), each locale's changelogs/<versionCode>.txt — the store's
 # "what's new" of the version, at most 500 characters, one file per locale under the versionCode
 # of the version's universal package (the .aab; ABI digit 0: 480010.txt for 0.48.1), which
@@ -117,6 +124,9 @@ fi
 
 cargo_file=rust/Cargo.toml
 sync_script=scripts/sync-versions.py
+# The built-in WASM plugins (see the header): their build script and the manifest it writes.
+wasm_build=scripts/build-wasm-plugins.sh
+wasm_manifest=rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256
 has_sync=0
 synced_files=()
 if [[ -f $sync_script ]] && command -v python3 >/dev/null 2>&1; then
@@ -401,7 +411,17 @@ if ((has_sync)); then
 elif [[ $release != "$current" ]]; then
   version_files=("$cargo_file")
 fi
-files=("${version_files[@]}" "${changelogs[@]}")
+# A version commit that reaches the plugins/ workspace rebuilds the built-in WASM plugins: the
+# manifest and the .wasm files it names (every entry outside plugins/) go into the commit.
+wasm_files=()
+if [[ " ${version_files[*]} " == *" plugins/Cargo.toml "* ]] && git cat-file -e "$main_head:$wasm_build" 2>/dev/null &&
+  wasm_listed=$(git show "$main_head:$wasm_manifest" 2>/dev/null); then
+  mapfile -t wasm_files < <(awk '!/^#/ && sub(/^[0-9a-f]+  /, "") && !/^plugins\// { print }' <<<"$wasm_listed")
+  wasm_files=("$wasm_manifest" "${wasm_files[@]}")
+  command -v cargo >/dev/null 2>&1 ||
+    refuse "the version commit rebuilds the built-in WASM plugins ($wasm_build): cargo is not on PATH (it needs cargo with the wasm32-unknown-unknown target: nix develop)"
+fi
+files=("${version_files[@]}" "${wasm_files[@]}" "${changelogs[@]}")
 # Release moves to main's head (the version commit, or main as it is). Without a version commit
 # main may bring nothing new: then release is there already (e.g. the final release of what the
 # last pre-release had), and its commit only gets the tag.
@@ -415,6 +435,7 @@ push_cmd=(git push --atomic origin main release "refs/tags/$tag")
 echo "Brulion $current -> $new (tag $tag, from $from)"
 if ((${#version_files[@]})); then
   what="updates ${version_files[*]} to $release"
+  ((${#wasm_files[@]} == 0)) || what+=", rebuilds the built-in WASM plugins ($wasm_build)"
   ((${#changelogs[@]} == 0)) || what+=", writes the fastlane changelogs"
   echo "  main:    $what and commits \"Release $tag\""
 elif ((${#changelogs[@]})); then
@@ -472,8 +493,10 @@ undo() {
     # Back to main's files: all version files and the changelogs main had, the new ones out of the index and the tree.
     local restore=("$cargo_file") added=() file dir
     if ((${#version_files[@]})); then
-      restore=("${version_files[@]}")
+      restore=("${version_files[@]}" "${wasm_files[@]}")
     fi
+    # What an interrupted build of the plugins leaves next to their manifest.
+    ((${#wasm_files[@]} == 0)) || rm -f -- "$wasm_manifest".tmp.* "$wasm_manifest".list.*
     for file in "${changelogs[@]}"; do
       if git cat-file -e "$orig_main:$file" 2>/dev/null; then restore+=("$file"); else added+=("$file"); fi
     done
@@ -487,6 +510,23 @@ undo() {
   echo "The repository is as it was before; fix the cause and run release.sh again." >&2
   exit "$((status ? status : 1))"
 }
+sha256() { # the SHA-256 of standard input
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi | awk '{ print $1 }'
+}
+# The plugins' manifest against what is staged for the commit: every file it names is there,
+# with that SHA-256. (The build script hashes the files on disk: one under plugins/ that git
+# does not track would be in the manifest and not in the commit.)
+check_wasm_manifest() {
+  local digest path
+  while read -r digest path; do
+    [[ $digest != \#* && -n $path ]] || continue
+    git cat-file -e ":$path" 2>/dev/null ||
+      die "$wasm_manifest names $path, which git does not track (commit or remove it first)"
+    [[ $(git cat-file blob ":$path" | sha256) == "$digest" ]] ||
+      die "$wasm_manifest does not have the SHA-256 of $path as it is committed"
+  done <"$wasm_manifest"
+}
+
 trap undo EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -522,6 +562,11 @@ if ((${#files[@]})); then
       mv -- "$cargo_file.tmp" "$cargo_file"
     fi
   fi
+  if ((${#wasm_files[@]})); then
+    step="rebuilding the built-in WASM plugins ($wasm_build)"
+    bash "$wasm_build" || die "could not rebuild the built-in WASM plugins with $wasm_build"
+    step="committing \"Release $tag\" on main"
+  fi
   for file in "${changelogs[@]}"; do
     dir=$(dirname -- "$file")
     if [[ ! -d $dir ]]; then
@@ -531,6 +576,7 @@ if ((${#files[@]})); then
     printf '%s\n' "${changelog_text[$file]}" >"$file" || die "could not write $file"
   done
   git add -- "${files[@]}"
+  ((${#wasm_files[@]} == 0)) || check_wasm_manifest
   git --no-pager diff --cached --stat -- "${files[@]}"
   git commit -q -m "Release $tag" -- "${files[@]}"
 fi
