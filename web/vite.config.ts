@@ -1,19 +1,43 @@
 import { fileURLToPath, URL } from 'node:url';
 import react from '@vitejs/plugin-react';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 
 const isTauri = Boolean(process.env.TAURI_ENV_PLATFORM);
 const enableSourcemap = process.env.BRULION_SOURCEMAP === '1';
 const base = process.env.BRULION_BASE ?? '/';
+const wasmBuildId = (
+  process.env.VITE_WASM_BUILD_ID ??
+  process.env.BRULION_WASM_BUILD_ID ??
+  ''
+).trim();
 const webRoot = fileURLToPath(new URL('.', import.meta.url));
 const fontsDir = fileURLToPath(new URL('../assets/fonts/ui', import.meta.url));
+
+function brulionBuildIdMetaPlugin(buildId: string): Plugin {
+  return {
+    name: 'brulion-build-id-meta',
+    transformIndexHtml() {
+      if (!buildId) {
+        return [];
+      }
+      return [
+        {
+          tag: 'meta',
+          attrs: { name: 'brulion-build-id', content: buildId },
+          injectTo: 'head',
+        },
+      ];
+    },
+  };
+}
 
 export default defineConfig({
   base,
   clearScreen: false,
-  plugins: [react()],
+  plugins: [react(), brulionBuildIdMetaPlugin(wasmBuildId)],
   define: {
     __BRULION_TAURI_BUILD__: JSON.stringify(isTauri),
+    __BRULION_WASM_BUILD_ID__: JSON.stringify(wasmBuildId),
   },
   resolve: {
     alias: {

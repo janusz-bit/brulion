@@ -23,7 +23,8 @@ isolated from `rust/Cargo.lock` (main pure-Rust workspace & Nix CLI builds) and
   properties, tasks with due dates and alarms, nested `#tags`, `[[wikilinks]]`, and a daily
   template.
 - **`src-wasm/src/lib.rs`** — Thin `#[cfg(target_arch = "wasm32")]` `#[wasm_bindgen]` bindings
-  exposing `WasmAppShell` and `install_global_bridge`.
+  exposing `WasmAppShell`, `install_global_bridge`, and the compile-time build identifier
+  `wasm_build_id()` / `WasmAppShell::build_id()` / `window.__BRULION_WASM__.buildId`.
 
 ### Re-entrant `Fn` Bridge (`install_global_bridge`)
 
@@ -99,6 +100,55 @@ window.__BRULION_WASM__ = {
   },
 };
 ```
+
+### PWA Build-ID Versioning, Handshake & Offline Caching
+
+To ensure a newly deployed frontend never runs against the previous release's cached WASM backend
+on the first visit after a release (while keeping offline starts fast and reliable),
+`scripts/wasm-web-pack.sh` stamps a single build identifier (`<version>-<git-sha>`, or
+`BRULION_WASM_BUILD_ID` when overridden) across all three artifacts of a browser release:
+
+1. **WASM binary (`src-wasm/src/lib.rs`)** — `BRULION_WASM_BUILD_ID` is baked at compile time into
+   `BUILD_ID` (falling back to `CARGO_PKG_VERSION`) and exposed via `wasm_build_id()`,
+   `WasmAppShell::build_id()`, and `window.__BRULION_WASM__.buildId`.
+2. **Frontend bundle (`web/vite.config.ts`, `web/src/rpc/wasmAutoBoot.ts`, `web/src/rpc/wasmLoader.ts`)** —
+   `VITE_WASM_BUILD_ID` is embedded into the Vite bundle (`__BRULION_WASM_BUILD_ID__`) and emitted
+   as `<meta name="brulion-build-id" content="…">` in `index.html`. At boot,
+   `resolveWasmModuleSpecifiers` appends `?v=<buildId>` to `<base>wasm/brulion_wasm.js` and
+   `resolveWasmBinaryUrl` forwards the matching `<base>wasm/brulion_wasm_bg.wasm?v=<buildId>` via
+   `mod.default({ module_or_path })` so `wasm-bindgen`'s default `new URL(…, import.meta.url)` does
+   not strip the query string.
+3. **Service Worker (`web/public/sw.js`)** — `scripts/wasm-web-pack.sh` stamps
+   `CACHE_VERSION = 'brulion-pwa-v<buildId>'`, `WASM_BUILD_ID = '<buildId>'`, and
+   `APP_ASSETS_PRECACHE` (the build's hashed entry chunks, `browserParity`, `wasmTabs`,
+   `WasmPersistenceDialog` JS/CSS, and `i18n-{en,pl,de}` chunks), and precaches
+   `./wasm/brulion_wasm.js?v=<buildId>` and `./wasm/brulion_wasm_bg.wasm?v=<buildId>`.
+   - Navigations remain network-first with an offline fallback to cached `./index.html`.
+   - Versioned `?v=<buildId>` requests and content-hashed `assets/*` files are served cache-first
+     by exact URL+query match (so a new release's `?v=<buildB>` misses the previous worker's
+     `?v=<buildA>` cache and fetches fresh from the network on the very first visit, while offline
+     reloads boot directly from cache with zero redundant background refetches).
+   - Unversioned `wasm/brulion_wasm*.{js,wasm}` requests are served network-first (offline cache
+     fallback), and explicit `?fresh=<nonce>` requests bypass cache with `{ cache: 'reload' }` and
+     update the canonical `?v=<buildId>` cache entry.
+
+**Boot-time handshake & recovery (`web/src/rpc/wasmAutoBoot.ts`):** immediately after
+`mod.default(…)` initializes the WASM binary — and before `WasmAppShell` is instantiated or
+attached to `window.__BRULION_WASM__` — `tryAutoBootWasm` compares `mod.wasm_build_id()` against
+the frontend's expected build id and records the result on `window.__BRULION_BUILD__` and
+`document.documentElement.dataset` (`brulionFrontendBuildId`, `brulionWasmBuildId`,
+`brulionBuildMatched`):
+
+- **Match (online or offline):** clears any previous reload guard and boots normally.
+- **Mismatch while online:** retries once with a cache-busting `&fresh=<nonce>` query on both
+  `brulion_wasm.js` and `brulion_wasm_bg.wasm`. If the mismatch persists (for example, a stale
+  proxy or worker), calls `activateWaitingServiceWorker()` (`web/src/rpc/pwaRuntime.ts`, posting
+  `SKIP_WAITING` and waiting briefly for `controllerchange`, or clearing `brulion-pwa-*` caches if
+  no waiting worker exists) and reloads **at most once** per target build id (guarded by
+  `sessionStorage` key `brulion:wasm-build-reload` so recovery can never loop).
+- **Mismatch while offline or after the one-shot reload:** does not reload again and rejects with
+  `WasmBuildMismatchError` so the shell shows the startup error card instead of silently running a
+  mismatched backend.
 
 ## Snapshot Persistence Format
 
@@ -367,6 +417,11 @@ The suite starts an ephemeral local HTTP server (`127.0.0.1:0`) serving `$BRULIO
 5. **Two tabs** — a second page of the same browser context is paused with the notice, takes over,
    and edits another note; both notes are in the stored snapshot and on screen after a reload, and
    the paused tab's own changes never reach the storage.
+6. **PWA build-id upgrade, mismatch handshake & offline reload** — serves Build A until its Service
+   Worker activates, swaps the served directory to Build B with a different build id, reloads once,
+   and verifies matching Build B frontend/WASM build ids and working RPC; verifies offline reloads
+   still boot both before and after Build B's Service Worker takes over and prunes Build A's cache;
+   and verifies stale WASM responses recover via `?fresh=…` or at most one reload with no loop.
 
 Running locally via `scripts/web-test.sh` (which also handles NixOS `nix-ld` browser libraries
 automatically):

@@ -368,6 +368,118 @@ export function applyPwaUpdate(): void {
   }
 }
 
+export interface ActivateWaitingServiceWorkerOptions {
+  /** Maximum milliseconds to wait for an installing worker or `controllerchange`. Default: `3000`. */
+  timeoutMs?: number;
+  /** Clear `brulion-pwa-*` caches when no waiting worker exists to replace them. Default: `true`. */
+  clearCachesIfNoWaiting?: boolean;
+}
+
+function waitForInstalledWorker(worker: ServiceWorker, timeoutMs: number): Promise<boolean> {
+  if (worker.state === 'installed' || worker.state === 'activated') {
+    return Promise.resolve(true);
+  }
+  if (worker.state === 'redundant') {
+    return Promise.resolve(false);
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      worker.removeEventListener('statechange', onStateChange);
+      resolve(ok);
+    };
+    const onStateChange = () => {
+      if (worker.state === 'installed' || worker.state === 'activated') {
+        finish(true);
+      } else if (worker.state === 'redundant') {
+        finish(false);
+      }
+    };
+    const timer = window.setTimeout(() => finish(false), timeoutMs);
+    worker.addEventListener('statechange', onStateChange);
+  });
+}
+
+function waitForControllerChange(timeoutMs: number): Promise<void> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      navigator.serviceWorker.removeEventListener('controllerchange', finish);
+      resolve();
+    };
+    const timer = window.setTimeout(finish, timeoutMs);
+    navigator.serviceWorker.addEventListener('controllerchange', finish, { once: true });
+  });
+}
+
+/**
+ * Checks for an updated Service Worker, activates any waiting worker via `SKIP_WAITING`,
+ * and waits briefly for it to take control (`controllerchange`). Used during WASM build-id
+ * mismatch recovery before a one-shot reload.
+ */
+export async function activateWaitingServiceWorker(
+  options?: ActivateWaitingServiceWorkerOptions,
+): Promise<boolean> {
+  const timeoutMs = options?.timeoutMs ?? 3000;
+  const clearCachesIfNoWaiting = options?.clearCachesIfNoWaiting ?? true;
+
+  if (!detectSwSupported() || isJsdomEnvironment()) {
+    return false;
+  }
+
+  let reg: ServiceWorkerRegistration | null = swRegistration;
+  if (!reg) {
+    try {
+      reg = (await navigator.serviceWorker.getRegistration()) ?? null;
+      if (reg) {
+        swRegistration = reg;
+      }
+    } catch {
+      reg = null;
+    }
+  }
+
+  if (reg) {
+    try {
+      await reg.update();
+    } catch {
+      // Ignore update errors (e.g. transient network failure) and inspect existing workers.
+    }
+
+    let waiting = reg.waiting;
+    if (!waiting && reg.installing) {
+      await waitForInstalledWorker(reg.installing, timeoutMs);
+      waiting = reg.waiting;
+    }
+
+    if (waiting) {
+      const controllerChanged = waitForControllerChange(timeoutMs);
+      waiting.postMessage({ type: 'SKIP_WAITING' });
+      await controllerChanged;
+      setState({ updateWaiting: false, dismissedUpdate: false });
+      return true;
+    }
+  }
+
+  if (clearCachesIfNoWaiting && typeof caches !== 'undefined') {
+    try {
+      const keys = await caches.keys();
+      await Promise.all(
+        keys.filter((key) => key.startsWith('brulion-pwa-')).map((key) => caches.delete(key)),
+      );
+    } catch {
+      // Best-effort cache cleanup
+    }
+  }
+  return false;
+}
+
 export async function refreshPwaCache(): Promise<PwaActionOutcome> {
   if (!currentState.supported && typeof caches === 'undefined') {
     return { ok: false, error: 'Offline cache is not supported in this browser.' };

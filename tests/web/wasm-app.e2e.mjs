@@ -12,8 +12,19 @@
 //      persistence (`brulion-wasm` / `vault-snapshots` / `brulion:wasm:snapshot:v1`), and survival
 //      across a full `page.reload()`.
 import { test, expect } from '@playwright/test';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import http from 'node:http';
+import { tmpdir } from 'node:os';
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -42,6 +53,7 @@ const MIME_TYPES = {
   '.ttf': 'font/ttf',
   '.otf': 'font/otf',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.map': 'application/json; charset=utf-8',
 };
 
@@ -2504,5 +2516,516 @@ test('browser WebDAV sync keeps nested Polish folders and binary attachments, is
     errors.assertClean();
   } finally {
     await new Promise((resolveClose) => fixture.server.close(resolveClose));
+  }
+});
+
+function readSiteBuildId(dir) {
+  const html = readFileSync(join(dir, 'index.html'), 'utf8');
+  const match = html.match(/<meta\s+name="brulion-build-id"\s+content="([^"]+)"/i);
+  return match ? match[1].trim() : '';
+}
+
+function deriveAlternateBuildId(sourceId) {
+  const chars = Array.from(sourceId);
+  const flipCount = Math.min(6, chars.length);
+  for (let i = chars.length - flipCount; i < chars.length; i += 1) {
+    const ch = chars[i];
+    if (ch >= '0' && ch <= '9') {
+      chars[i] = ch === '0' ? '1' : '0';
+    } else if (ch >= 'a' && ch <= 'z') {
+      chars[i] = ch === 'a' ? 'b' : 'a';
+    } else if (ch >= 'A' && ch <= 'Z') {
+      chars[i] = ch === 'A' ? 'B' : 'A';
+    }
+  }
+  const alt = chars.join('');
+  if (alt === sourceId) {
+    throw new Error(`Failed to derive a distinct same-length build id from "${sourceId}"`);
+  }
+  return alt;
+}
+
+function replaceExactBytes(buffer, needleStr, replacementStr) {
+  const needle = Buffer.from(needleStr, 'utf8');
+  const replacement = Buffer.from(replacementStr, 'utf8');
+  if (needle.length !== replacement.length) {
+    throw new Error(
+      `Exact-length byte replacement requires equal lengths (${needle.length} vs ${replacement.length})`,
+    );
+  }
+  const copy = Buffer.from(buffer);
+  let offset = 0;
+  let count = 0;
+  while (offset <= copy.length - needle.length) {
+    const idx = copy.indexOf(needle, offset);
+    if (idx === -1) break;
+    replacement.copy(copy, idx);
+    count += 1;
+    offset = idx + needle.length;
+  }
+  return { buffer: copy, count };
+}
+
+function cloneSiteWithBuildId(srcDir, destDir, sourceBuildId, targetBuildId) {
+  cpSync(srcDir, destDir, { recursive: true });
+
+  const replaceTextFile = (filePath) => {
+    if (!existsSync(filePath)) return false;
+    const raw = readFileSync(filePath, 'utf8');
+    if (raw.includes(sourceBuildId)) {
+      writeFileSync(filePath, raw.replaceAll(sourceBuildId, targetBuildId), 'utf8');
+      return true;
+    }
+    return false;
+  };
+
+  replaceTextFile(join(destDir, 'index.html'));
+  replaceTextFile(join(destDir, '404.html'));
+  replaceTextFile(join(destDir, 'sw.js'));
+  replaceTextFile(join(destDir, 'wasm', 'brulion_wasm.js'));
+
+  const assetsDir = join(destDir, 'assets');
+  const jsFiles = readdirSync(assetsDir).filter((name) => name.endsWith('.js'));
+  const renames = new Map();
+
+  for (const name of jsFiles) {
+    const full = join(assetsDir, name);
+    const modified = replaceTextFile(full);
+    if (modified) {
+      renames.set(name, name.replace(/-[^-./]+\.js$/, '-buildA00.js'));
+    }
+  }
+
+  // Keep Vite's content-addressing invariant: any chunk whose contents change (including chunks
+  // importing a renamed chunk) gets its own Build A filename hash, so Build A's SW cache never
+  // serves a mutated chunk under Build B's filename.
+  let expanded = true;
+  while (expanded) {
+    expanded = false;
+    for (const name of jsFiles) {
+      if (renames.has(name)) continue;
+      const src = readFileSync(join(assetsDir, name), 'utf8');
+      for (const oldName of renames.keys()) {
+        if (src.includes(oldName)) {
+          renames.set(name, name.replace(/-[^-./]+\.js$/, '-buildA00.js'));
+          expanded = true;
+          break;
+        }
+      }
+    }
+  }
+
+  for (const [oldName, newName] of renames) {
+    if (oldName !== newName) {
+      renameSync(join(assetsDir, oldName), join(assetsDir, newName));
+    }
+  }
+
+  const applyRenames = (filePath) => {
+    if (!existsSync(filePath)) return;
+    let src = readFileSync(filePath, 'utf8');
+    let changed = false;
+    for (const [oldName, newName] of renames) {
+      if (oldName !== newName && src.includes(oldName)) {
+        src = src.replaceAll(oldName, newName);
+        changed = true;
+      }
+    }
+    if (changed) {
+      writeFileSync(filePath, src, 'utf8');
+    }
+  };
+
+  applyRenames(join(destDir, 'index.html'));
+  applyRenames(join(destDir, '404.html'));
+  applyRenames(join(destDir, 'sw.js'));
+  for (const name of readdirSync(assetsDir)) {
+    if (name.endsWith('.js')) {
+      applyRenames(join(assetsDir, name));
+    }
+  }
+
+  const wasmBinPath = join(destDir, 'wasm', 'brulion_wasm_bg.wasm');
+  const { buffer: patchedWasm, count } = replaceExactBytes(
+    readFileSync(wasmBinPath),
+    sourceBuildId,
+    targetBuildId,
+  );
+  if (count < 1) {
+    throw new Error(
+      `Expected build id "${sourceBuildId}" to be embedded inside ${wasmBinPath} (found 0 occurrences)`,
+    );
+  }
+  writeFileSync(wasmBinPath, patchedWasm);
+}
+
+function createSwappableStaticSiteServer(initialRootDir, options = {}) {
+  let currentRoot = resolve(initialRootDir);
+  const requests = [];
+
+  const srv = http.createServer((req, res) => {
+    const method = req.method || 'GET';
+    if (method !== 'GET' && method !== 'HEAD') {
+      res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8', Connection: 'close' });
+      res.end('Method Not Allowed');
+      return;
+    }
+
+    const parsed = new URL(req.url || '/', 'http://127.0.0.1');
+    let pathname;
+    try {
+      pathname = decodeURIComponent(parsed.pathname);
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8', Connection: 'close' });
+      res.end('Bad Request');
+      return;
+    }
+
+    requests.push({
+      pathname,
+      search: parsed.search,
+      url: req.url || '/',
+      isNavigate:
+        req.headers['sec-fetch-mode'] === 'navigate' ||
+        req.headers['sec-fetch-dest'] === 'document',
+    });
+
+    const override = options.resolveOverride?.(pathname, parsed.searchParams, req) ?? null;
+    const rootForReq = override?.rootDir ? resolve(override.rootDir) : currentRoot;
+    const indexHtmlPath = join(rootForReq, 'index.html');
+
+    let filePath = normalize(join(rootForReq, pathname));
+    if (!filePath.startsWith(rootForReq + sep) && filePath !== rootForReq) {
+      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8', Connection: 'close' });
+      res.end('Forbidden');
+      return;
+    }
+
+    let servedPath = null;
+    if (existsSync(filePath)) {
+      const st = statSync(filePath);
+      if (st.isDirectory()) {
+        const dirIndex = join(filePath, 'index.html');
+        if (existsSync(dirIndex) && statSync(dirIndex).isFile()) {
+          servedPath = dirIndex;
+        }
+      } else if (st.isFile()) {
+        servedPath = filePath;
+      }
+    }
+
+    if (!servedPath) {
+      if (pathname === '/favicon.ico') {
+        res.writeHead(204, { Connection: 'close' });
+        res.end();
+        return;
+      }
+      if (!extname(pathname)) {
+        servedPath = indexHtmlPath;
+      } else {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', Connection: 'close' });
+        res.end('Not Found');
+        return;
+      }
+    }
+
+    try {
+      const data = readFileSync(servedPath);
+      const contentType = MIME_TYPES[extname(servedPath).toLowerCase()] || 'application/octet-stream';
+      res.writeHead(200, {
+        'Content-Type': contentType,
+        'Content-Length': data.byteLength,
+        'Cache-Control': 'no-store',
+        Connection: 'close',
+      });
+      if (method === 'HEAD') {
+        res.end();
+      } else {
+        res.end(data);
+      }
+    } catch {
+      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8', Connection: 'close' });
+      res.end('Internal Server Error');
+    }
+  });
+
+  return {
+    server: srv,
+    requests,
+    setRootDir(nextDir) {
+      currentRoot = resolve(nextDir);
+    },
+  };
+}
+
+test('PWA upgrade: swapping Build A to Build B serves matching WASM on first reload and offline reload still boots', async ({
+  page,
+}) => {
+  const buildIdB = readSiteBuildId(siteDir);
+  expect(
+    buildIdB.length,
+    'Expected dist-wasm-web/site/index.html to carry a non-empty <meta name="brulion-build-id">',
+  ).toBeGreaterThan(0);
+
+  const buildIdA = deriveAlternateBuildId(buildIdB);
+  const workDir = mkdtempSync(join(tmpdir(), 'brulion-pwa-swap-'));
+  const siteA = join(workDir, 'site-a');
+  cloneSiteWithBuildId(siteDir, siteA, buildIdB, buildIdA);
+
+  const swappable = createSwappableStaticSiteServer(siteA);
+  await new Promise((ok) => swappable.server.listen(0, '127.0.0.1', ok));
+  const { port } = swappable.server.address();
+  const swapBaseUrl = `http://127.0.0.1:${port}`;
+
+  const pageErrors = [];
+  page.on('pageerror', (err) => pageErrors.push(err?.stack || String(err)));
+
+  try {
+    // 1. Load Build A and wait until its Service Worker activates and controls the page.
+    await page.goto(`${swapBaseUrl}/`, { waitUntil: 'domcontentloaded' });
+    await waitForWasmAppBoot(page);
+
+    await expect
+      .poll(
+        async () =>
+          page.evaluate(async () => {
+            if (!('serviceWorker' in navigator)) return null;
+            const reg = await navigator.serviceWorker.ready;
+            const keys = await caches.keys();
+            return {
+              controlled: Boolean(navigator.serviceWorker.controller),
+              active: Boolean(reg.active),
+              caches: keys,
+            };
+          }),
+        { timeout: 15_000 },
+      )
+      .toEqual(
+        expect.objectContaining({
+          controlled: true,
+          active: true,
+          caches: expect.arrayContaining([`brulion-pwa-v${buildIdA}`]),
+        }),
+      );
+
+    const buildInfoA = await page.evaluate(() => ({
+      handshake: window.__BRULION_BUILD__,
+      bridgeBuildId: window.__BRULION_WASM__?.buildId ?? null,
+      status: JSON.parse(window.__BRULION_WASM__.rpc('vault.status', '{}')),
+    }));
+    expect(buildInfoA.handshake).toEqual(
+      expect.objectContaining({
+        frontendBuildId: buildIdA,
+        wasmBuildId: buildIdA,
+        matched: true,
+      }),
+    );
+    expect(buildInfoA.bridgeBuildId).toBe(buildIdA);
+    expect(buildInfoA.status.open).toBe(true);
+
+    // 2. Swap the served directory from Build A to Build B and reload ONCE.
+    swappable.setRootDir(siteDir);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await waitForWasmAppBoot(page);
+
+    const buildInfoB = await page.evaluate(() => ({
+      handshake: window.__BRULION_BUILD__,
+      bridgeBuildId: window.__BRULION_WASM__?.buildId ?? null,
+      datasetFrontend: document.documentElement.dataset.brulionFrontendBuildId ?? null,
+      datasetWasm: document.documentElement.dataset.brulionWasmBuildId ?? null,
+      status: JSON.parse(window.__BRULION_WASM__.rpc('vault.status', '{}')),
+      bootstrap: JSON.parse(window.__BRULION_WASM__.rpc('app.bootstrap', '{}')),
+    }));
+
+    expect(buildInfoB.handshake).toEqual(
+      expect.objectContaining({
+        frontendBuildId: buildIdB,
+        wasmBuildId: buildIdB,
+        matched: true,
+      }),
+    );
+    expect(buildInfoB.bridgeBuildId).toBe(buildIdB);
+    expect(buildInfoB.datasetFrontend).toBe(buildIdB);
+    expect(buildInfoB.datasetWasm).toBe(buildIdB);
+    expect(buildInfoB.status.open).toBe(true);
+    expect(buildInfoB.status.pageCount).toBeGreaterThan(0);
+    expect(buildInfoB.bootstrap.platform).toBe('web');
+
+    // Wait until Build B's versioned WASM is present in Cache Storage so offline reload is deterministic.
+    await expect
+      .poll(
+        async () =>
+          page.evaluate(async (id) => {
+            const match = await caches.match(`./wasm/brulion_wasm_bg.wasm?v=${encodeURIComponent(id)}`);
+            return Boolean(match);
+          }, buildIdB),
+        { timeout: 15_000 },
+      )
+      .toBe(true);
+
+    // 3. Go offline and reload: app must still boot cleanly from cache with matching Build B ids & working RPC.
+    await page.context().setOffline(true);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await waitForWasmAppBoot(page);
+
+    const offlineInfo = await page.evaluate(() => ({
+      onLine: navigator.onLine,
+      handshake: window.__BRULION_BUILD__,
+      bridgeBuildId: window.__BRULION_WASM__?.buildId ?? null,
+      status: JSON.parse(window.__BRULION_WASM__.rpc('vault.status', '{}')),
+    }));
+    expect(offlineInfo.onLine).toBe(false);
+    expect(offlineInfo.handshake).toEqual(
+      expect.objectContaining({
+        frontendBuildId: buildIdB,
+        wasmBuildId: buildIdB,
+        matched: true,
+      }),
+    );
+    expect(offlineInfo.bridgeBuildId).toBe(buildIdB);
+    expect(offlineInfo.status.open).toBe(true);
+
+    // 4. Go back online, activate Build B's waiting Service Worker so Build A's cache is pruned,
+    //    then go offline again and verify Build B's own precache still boots cleanly.
+    await page.context().setOffline(false);
+    await page.evaluate(async () => {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (!reg) return;
+      await reg.update().catch(() => {});
+      const target = reg.waiting || reg.installing;
+      if (target && target.state !== 'installed' && target.state !== 'activated') {
+        await new Promise((done) => {
+          const onChange = () => {
+            if (target.state === 'installed' || target.state === 'activated' || target.state === 'redundant') {
+              target.removeEventListener('statechange', onChange);
+              done();
+            }
+          };
+          target.addEventListener('statechange', onChange);
+        });
+      }
+      if (reg.waiting) {
+        const changed = new Promise((done) =>
+          navigator.serviceWorker.addEventListener('controllerchange', () => done(), { once: true }),
+        );
+        reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+        await changed;
+      }
+    });
+
+    await expect
+      .poll(async () => page.evaluate(() => caches.keys()), { timeout: 15_000 })
+      .toEqual([`brulion-pwa-v${buildIdB}`]);
+
+    await page.context().setOffline(true);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await waitForWasmAppBoot(page);
+
+    const postPruneOfflineInfo = await page.evaluate(() => ({
+      onLine: navigator.onLine,
+      handshake: window.__BRULION_BUILD__,
+      bridgeBuildId: window.__BRULION_WASM__?.buildId ?? null,
+      status: JSON.parse(window.__BRULION_WASM__.rpc('vault.status', '{}')),
+    }));
+    expect(postPruneOfflineInfo.onLine).toBe(false);
+    expect(postPruneOfflineInfo.handshake).toEqual(
+      expect.objectContaining({
+        frontendBuildId: buildIdB,
+        wasmBuildId: buildIdB,
+        matched: true,
+      }),
+    );
+    expect(postPruneOfflineInfo.bridgeBuildId).toBe(buildIdB);
+    expect(postPruneOfflineInfo.status.open).toBe(true);
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await page.context().setOffline(false).catch(() => {});
+    await new Promise((ok) => swappable.server.close(ok));
+    rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
+test('PWA mismatch handshake: stale WASM recovers via fresh fetch and one-shot reload never loops', async ({
+  browser,
+}, testInfo) => {
+  const buildIdB = readSiteBuildId(siteDir);
+  expect(buildIdB.length).toBeGreaterThan(0);
+
+  const buildIdA = deriveAlternateBuildId(buildIdB);
+  const workDir = mkdtempSync(join(tmpdir(), 'brulion-pwa-mismatch-'));
+  const siteA = join(workDir, 'site-a');
+  cloneSiteWithBuildId(siteDir, siteA, buildIdB, buildIdA);
+
+  // Part A: stale WASM on initial ?v=B request, fresh WASM on ?v=B&fresh=... -> recovers without reload.
+  const freshServer = createSwappableStaticSiteServer(siteDir, {
+    resolveOverride(pathname, searchParams) {
+      if (pathname.startsWith('/wasm/') && !searchParams.has('fresh')) {
+        return { rootDir: siteA };
+      }
+      return null;
+    },
+  });
+  await new Promise((ok) => freshServer.server.listen(0, '127.0.0.1', ok));
+  const freshUrl = `http://127.0.0.1:${freshServer.server.address().port}`;
+
+  // Part B: stubborn stale WASM on ALL requests -> activates waiting SW and reloads at most ONCE (no loop).
+  const stuckServer = createSwappableStaticSiteServer(siteDir, {
+    resolveOverride(pathname) {
+      if (pathname.startsWith('/wasm/')) {
+        return { rootDir: siteA };
+      }
+      return null;
+    },
+  });
+  await new Promise((ok) => stuckServer.server.listen(0, '127.0.0.1', ok));
+  const stuckUrl = `http://127.0.0.1:${stuckServer.server.address().port}`;
+
+  const contextOpts = testInfo.project.use;
+  const ctxA = await browser.newContext(contextOpts);
+  const ctxB = await browser.newContext(contextOpts);
+
+  try {
+    // Part A check
+    const pageA = await ctxA.newPage();
+    const errorsA = attachErrorCollectors(pageA);
+    await pageA.goto(`${freshUrl}/`, { waitUntil: 'domcontentloaded' });
+    await waitForWasmAppBoot(pageA);
+
+    const recovered = await pageA.evaluate(() => ({
+      handshake: window.__BRULION_BUILD__,
+      bridgeBuildId: window.__BRULION_WASM__?.buildId ?? null,
+      status: JSON.parse(window.__BRULION_WASM__.rpc('vault.status', '{}')),
+    }));
+    expect(recovered.handshake).toEqual({
+      frontendBuildId: buildIdB,
+      wasmBuildId: buildIdB,
+      matched: true,
+      status: 'recovered_fresh',
+    });
+    expect(recovered.bridgeBuildId).toBe(buildIdB);
+    expect(recovered.status.open).toBe(true);
+    expect(
+      freshServer.requests.some((r) => r.pathname === '/wasm/brulion_wasm.js' && r.search.includes('fresh=')),
+    ).toBe(true);
+    expect(freshServer.requests.filter((r) => r.pathname === '/' && r.isNavigate)).toHaveLength(1);
+    errorsA.assertClean();
+
+    // Part B check: must reload at most once and stop with boot-error (no infinite reload loop)
+    const pageB = await ctxB.newPage();
+    await pageB.goto(`${stuckUrl}/`, { waitUntil: 'domcontentloaded' });
+    await expect(pageB.getByTestId('boot-error')).toBeVisible({ timeout: 20_000 });
+    await pageB.waitForTimeout(500);
+
+    const docNavigations = stuckServer.requests.filter((r) => r.pathname === '/' && r.isNavigate);
+    expect(docNavigations.length).toBe(2);
+    const guardVal = await pageB.evaluate(() => sessionStorage.getItem('brulion:wasm-build-reload'));
+    expect(guardVal).toBe(buildIdB);
+    await expect(pageB.getByTestId('boot-error')).toContainText(/mismatch/i);
+  } finally {
+    await ctxA.close().catch(() => {});
+    await ctxB.close().catch(() => {});
+    await new Promise((ok) => freshServer.server.close(ok));
+    await new Promise((ok) => stuckServer.server.close(ok));
+    rmSync(workDir, { recursive: true, force: true });
   }
 });

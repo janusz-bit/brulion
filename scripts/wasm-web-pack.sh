@@ -14,10 +14,11 @@
 #
 # Environment:
 #   BRULION_BASE                  Vite public base path (default: './', relocatable under any URL path)
+#   BRULION_WASM_BUILD_ID         Override stamped frontend/WASM/SW build id (default: <version>-<git-sha>)
 #   BRULION_WASM_OPT              Set to 0 to skip wasm-opt even when installed (default: 1)
 #   OUT_DIR                       Default staging directory when --out-dir is not passed (default: dist-wasm-web)
-#   GITHUB_OUTPUT                 When set, writes version, zip, site_dir, wasm_bytes, wasm_gzip_bytes,
-#                                 site_bytes, and zip_bytes outputs for GitHub Actions
+#   GITHUB_OUTPUT                 When set, writes version, build_id, zip, site_dir, wasm_bytes,
+#                                 wasm_gzip_bytes, site_bytes, and zip_bytes outputs for GitHub Actions
 #
 # Outputs (under OUT_DIR):
 #   <OUT_DIR>/site/                         Deployable static site (with 404.html, .nojekyll, wasm/)
@@ -164,9 +165,72 @@ cd "$root"
 wasm_src_dir="$root/web/src/wasm"
 wasm_src_js="$wasm_src_dir/brulion_wasm.js"
 wasm_src_bg="$wasm_src_dir/brulion_wasm_bg.wasm"
+wasm_build_id_file="$wasm_src_dir/.build-id"
+
+command -v node >/dev/null 2>&1 || die "node not found on PATH (Node.js 22+ is required)"
+command -v npm >/dev/null 2>&1 || die "npm not found on PATH (Node.js 22+ is required)"
+command -v python3 >/dev/null 2>&1 || die "python3 not found on PATH (required for deterministic zip packaging)"
+
+resolve_build_id() {
+  if [[ -n "${BRULION_WASM_BUILD_ID:-}" ]]; then
+    if [[ ! "$BRULION_WASM_BUILD_ID" =~ ^[A-Za-z0-9._+-]+$ ]]; then
+      die "invalid BRULION_WASM_BUILD_ID '${BRULION_WASM_BUILD_ID}': expected [A-Za-z0-9._+-]+"
+    fi
+    printf '%s\n' "$BRULION_WASM_BUILD_ID"
+    return
+  fi
+
+  if ((skip_wasm)); then
+    if [[ -s "$wasm_build_id_file" ]]; then
+      local saved_id
+      saved_id=$(tr -d '[:space:]' < "$wasm_build_id_file")
+      if [[ -n "$saved_id" ]]; then
+        printf '%s\n' "$saved_id"
+        return
+      fi
+    fi
+    if [[ -s "$wasm_src_js" && -s "$wasm_src_bg" ]]; then
+      local probed_id
+      probed_id=$(node --input-type=module -e '
+        import { readFileSync } from "node:fs";
+        import { pathToFileURL } from "node:url";
+        const mod = await import(pathToFileURL(process.argv[1]).href);
+        const bytes = readFileSync(process.argv[2]);
+        const wasmModule = await WebAssembly.compile(bytes);
+        if (typeof mod.initSync === "function") mod.initSync({ module: wasmModule });
+        else await mod.default({ module_or_path: wasmModule });
+        if (typeof mod.wasm_build_id === "function") process.stdout.write(String(mod.wasm_build_id()).trim());
+      ' "$wasm_src_js" "$wasm_src_bg" 2>/dev/null || true)
+      if [[ -n "$probed_id" ]]; then
+        printf '%s\n' "$probed_id"
+        return
+      fi
+    fi
+  fi
+
+  if command -v git >/dev/null 2>&1 && git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    local git_sha
+    git_sha=$(git -C "$root" rev-parse --short=12 HEAD 2>/dev/null || true)
+    if [[ -n "$git_sha" ]]; then
+      if [[ -n "$(git -C "$root" status --porcelain --untracked-files=no 2>/dev/null || true)" ]]; then
+        local dirty_hash
+        dirty_hash=$(git -C "$root" diff HEAD 2>/dev/null | python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest()[:8])')
+        printf '%s-%s-d%s\n' "$version" "$git_sha" "$dirty_hash"
+      else
+        printf '%s-%s\n' "$version" "$git_sha"
+      fi
+      return
+    fi
+  fi
+
+  printf '%s\n' "$version"
+}
+
+build_id=$(resolve_build_id)
+[[ -n "$build_id" ]] || die "failed to determine WASM build id"
 
 if ((skip_wasm)); then
-  log "skipping Rust/wasm-bindgen build (--skip-wasm)"
+  log "skipping Rust/wasm-bindgen build (--skip-wasm, build_id=${build_id})"
   [[ -s "$wasm_src_js" && -s "$wasm_src_bg" ]] || \
     die "--skip-wasm requires existing web/src/wasm/brulion_wasm.js and brulion_wasm_bg.wasm"
 else
@@ -188,12 +252,13 @@ Install the matching CLI version:
   cargo install --locked wasm-bindgen-cli --version ${wbg_version}"
   fi
 
-  log "building brulion-wasm v${version} (wasm32-unknown-unknown, release, wasm-bindgen ${wbg_version})"
+  log "building brulion-wasm v${version} (build_id=${build_id}, wasm32-unknown-unknown, release, wasm-bindgen ${wbg_version})"
   # Run inside src-wasm/ so rustup picks up src-wasm/rust-toolchain.toml and Cargo loads
   # src-wasm/.cargo/config.toml (rustflags = ['--cfg', 'getrandom_backend="wasm_js"']).
   (
     cd "$root/src-wasm"
-    cargo build --manifest-path Cargo.toml --locked --release --target wasm32-unknown-unknown --lib
+    BRULION_WASM_BUILD_ID="$build_id" \
+      cargo build --manifest-path Cargo.toml --locked --release --target wasm32-unknown-unknown --lib
   )
 
   wasm_release_bin="$root/src-wasm/target/wasm32-unknown-unknown/release/brulion_wasm.wasm"
@@ -203,6 +268,7 @@ Install the matching CLI version:
   rm -rf "$wasm_src_dir"
   mkdir -p "$wasm_src_dir"
   wasm-bindgen --target web --out-dir "$wasm_src_dir" "$wasm_release_bin"
+  printf '%s\n' "$build_id" > "$wasm_build_id_file"
 
   [[ -s "$wasm_src_js" && -s "$wasm_src_bg" ]] || \
     die "wasm-bindgen did not emit expected brulion_wasm.js and brulion_wasm_bg.wasm in $wasm_src_dir"
@@ -239,22 +305,19 @@ Install the matching CLI version:
   fi
 fi
 
-command -v node >/dev/null 2>&1 || die "node not found on PATH (Node.js 22+ is required)"
-command -v npm >/dev/null 2>&1 || die "npm not found on PATH (Node.js 22+ is required)"
-command -v python3 >/dev/null 2>&1 || die "python3 not found on PATH (required for deterministic zip packaging)"
-
 if [[ ! -d "$root/web/node_modules" ]]; then
   log "installing web dependencies (npm --prefix web ci)"
   npm --prefix "$root/web" ci
 fi
 
-log "building web frontend (VITE_ENABLE_WASM_AUTOBOOT=true, BRULION_BASE=${brulion_base})"
-VITE_ENABLE_WASM_AUTOBOOT=true BRULION_BASE="$brulion_base" npm --prefix "$root/web" run build
+log "building web frontend (VITE_ENABLE_WASM_AUTOBOOT=true, VITE_WASM_BUILD_ID=${build_id}, BRULION_BASE=${brulion_base})"
+VITE_ENABLE_WASM_AUTOBOOT=true VITE_WASM_BUILD_ID="$build_id" BRULION_BASE="$brulion_base" \
+  npm --prefix "$root/web" run build
 
 log "verifying and staging WASM bindings into web/dist/wasm"
 node "$root/web/scripts/wasm-verify.mjs" --strict --copy-to-dist
 
-log "adding GitHub Pages / SPA fallback files (404.html, .nojekyll) and stamping PWA Service Worker version"
+log "adding GitHub Pages / SPA fallback files (404.html, .nojekyll) and stamping PWA Service Worker build id (${build_id})"
 cp "$root/web/dist/index.html" "$root/web/dist/404.html"
 touch "$root/web/dist/.nojekyll"
 
@@ -271,7 +334,64 @@ dist_icon_512="$dist_dir/icons/icon-512.png"
 dist_icon_apple="$dist_dir/icons/apple-touch-icon.png"
 
 if [[ -f "$dist_sw" ]]; then
-  sed -i "s/brulion-pwa-v[^']*/brulion-pwa-v${version}/" "$dist_sw"
+  python3 - "$dist_sw" "$dist_index" "$dist_dir/assets" "$build_id" <<'PY'
+import json
+import os
+import re
+import sys
+
+sw_path, index_path, assets_dir, build_id = sys.argv[1:5]
+
+with open(index_path, "r", encoding="utf-8") as fh:
+    index_html = fh.read()
+
+precache = set()
+for match in re.finditer(r'(?:src|href)="[^"]*(assets/[^"?#]+)"', index_html):
+    precache.add(f"./{match.group(1)}")
+
+if os.path.isdir(assets_dir):
+    for name in sorted(os.listdir(assets_dir)):
+        if re.match(
+            r'^(?:browserParity|wasmTabs|WasmPersistenceDialog|i18n-(?:en|pl|de))-[^.]+\.(?:js|css)$',
+            name,
+        ):
+            precache.add(f"./assets/{name}")
+
+precache_list = sorted(precache)
+
+with open(sw_path, "r", encoding="utf-8") as fh:
+    sw_src = fh.read()
+
+sw_src, n_cache = re.subn(
+    r"const CACHE_VERSION = 'brulion-pwa-v[^']*';",
+    lambda _: f"const CACHE_VERSION = 'brulion-pwa-v{build_id}';",
+    sw_src,
+    count=1,
+)
+if n_cache != 1:
+    raise SystemExit(f"failed to stamp CACHE_VERSION in {sw_path}")
+
+sw_src, n_build = re.subn(
+    r"const WASM_BUILD_ID = '[^']*';",
+    lambda _: f"const WASM_BUILD_ID = '{build_id}';",
+    sw_src,
+    count=1,
+)
+if n_build != 1:
+    raise SystemExit(f"failed to stamp WASM_BUILD_ID in {sw_path}")
+
+sw_src, n_assets = re.subn(
+    r"const APP_ASSETS_PRECACHE = \[[^\]]*\];",
+    lambda _: f"const APP_ASSETS_PRECACHE = {json.dumps(precache_list)};",
+    sw_src,
+    count=1,
+)
+if n_assets != 1:
+    raise SystemExit(f"failed to stamp APP_ASSETS_PRECACHE in {sw_path}")
+
+with open(sw_path, "w", encoding="utf-8") as fh:
+    fh.write(sw_src)
+PY
 fi
 
 for required_file in \
@@ -362,7 +482,7 @@ PY
 }
 
 printf '\n'
-printf 'Brulion Browser WASM Bundle v%s (base: %s)\n' "$version" "$brulion_base"
+printf 'Brulion Browser WASM Bundle v%s (build: %s, base: %s)\n' "$version" "$build_id" "$brulion_base"
 printf '  WASM raw:     %s\n' "$(format_size "$wasm_bytes")"
 printf '  WASM gzip:    %s\n' "$(format_size "$wasm_gzip_bytes")"
 printf '  Site total:   %s -> %s\n' "$(format_size "$site_bytes")" "$site_dir"
@@ -372,6 +492,7 @@ printf '\n'
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   {
     printf 'version=%s\n' "$version"
+    printf 'build_id=%s\n' "$build_id"
     printf 'zip=%s\n' "$zip_path"
     printf 'site_dir=%s\n' "$site_dir"
     printf 'wasm_bytes=%s\n' "$wasm_bytes"

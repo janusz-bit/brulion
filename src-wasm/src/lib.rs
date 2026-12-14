@@ -16,6 +16,19 @@ pub use bridge::{BrowserShell, SNAPSHOT_VERSION, SnapshotEntry, VaultFileEntry, 
 pub use clock::BrowserClock;
 pub use demo::{DEFAULT_BACKUPS_FOLDER, DEFAULT_VAULT_PATH, parse_language, seed_demo_vault};
 
+/// Build identifier baked into this `brulion-wasm` binary at compile time
+/// (`BRULION_WASM_BUILD_ID`, falling back to `CARGO_PKG_VERSION`). Used by the browser frontend
+/// at boot to confirm that the loaded WASM shell matches the active frontend build.
+pub const BUILD_ID: &str = match option_env!("BRULION_WASM_BUILD_ID") {
+    Some(id) if !id.is_empty() => id,
+    _ => env!("CARGO_PKG_VERSION"),
+};
+
+/// Returns the compile-time build identifier embedded in this `brulion-wasm` binary.
+pub const fn build_id() -> &'static str {
+    BUILD_ID
+}
+
 #[cfg(target_arch = "wasm32")]
 mod wasm_api {
     use std::cell::RefCell;
@@ -153,12 +166,24 @@ mod wasm_api {
             self.inner.persistence_revision() as f64
         }
 
+        /// Return the compile-time build identifier baked into this WASM shell binary.
+        pub fn build_id(&self) -> String {
+            crate::BUILD_ID.to_string()
+        }
+
         /// Clear all event listeners and close the active in-memory vault.
         pub fn dispose(&mut self) {
             self.listeners.clear();
             let _ = self.inner.rpc_json("vault.close", "{}");
             let _ = self.inner.drain_events_json();
         }
+    }
+
+    /// Return the compile-time build identifier baked into this WASM shell binary so the frontend
+    /// can verify compatibility before instantiating [`WasmAppShell`].
+    #[wasm_bindgen]
+    pub fn wasm_build_id() -> String {
+        crate::BUILD_ID.to_string()
     }
 
     impl WasmAppShell {
@@ -451,6 +476,11 @@ mod wasm_api {
             &JsValue::from_str("reloadVault"),
             &reload_vault_closure.into_js_value(),
         )?;
+        js_sys::Reflect::set(
+            &bridge,
+            &JsValue::from_str("buildId"),
+            &JsValue::from_str(crate::BUILD_ID),
+        )?;
 
         let global = js_sys::global();
         js_sys::Reflect::set(&global, &JsValue::from_str("__BRULION_WASM__"), &bridge)?;
@@ -459,4 +489,18 @@ mod wasm_api {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub use wasm_api::{WasmAppShell, install_global_bridge};
+pub use wasm_api::{WasmAppShell, install_global_bridge, wasm_build_id};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_id_is_non_empty_and_matches_const() {
+        assert!(!BUILD_ID.is_empty());
+        assert_eq!(build_id(), BUILD_ID);
+        if option_env!("BRULION_WASM_BUILD_ID").is_none_or(str::is_empty) {
+            assert_eq!(BUILD_ID, env!("CARGO_PKG_VERSION"));
+        }
+    }
+}
