@@ -319,22 +319,6 @@ no open items left.
     (`web/src/views/BackupsBrowserWasm.test.tsx`); Playwright: start fresh over a seeded
     unsupported snapshot, then find, download and delete it in Backups.
 
-* **After the page is loaded again the active tab and the view shown disagree** *(proposed by
-  Fable 5.2 while containing render errors, 2026-12-14)*
-  * **Problem:** When the page is loaded again within one run of the app — the WebView recovery
-    (docs/TAURI.md "When the page's process ends") or the recovery screen's "Reload"
-    (docs/TAURI.md "When a view fails to render") — `bootstrap` (`web/src/store/appStore.ts`,
-    around `:2568-2578`) takes `tabs` and `activeTabId` from the shell, which kept them, but
-    leaves `activeDestination` at its initial `journal`. Seen in the real app: on the Tasks view,
-    the page's process ended, and the reloaded window has the tab "Zadania" selected over the
-    journal (`app state` says `view: journal`, `app find --type tab` says "Zadania").
-  * **Done when:** after a reload the view shown is the active tab's (its destination, page,
-    extension view), or the tab strip follows the view shown — one of the two, the same on
-    desktop and in the browser build; a new start of the app behaves as today.
-  * **Tests:** Vitest: `bootstrap` with a `tabs.list` whose active tab is Tasks (and one that is
-    a page) ends on that view; `tests/desktop/recovery.test.mjs` and `render-errors.test.mjs`:
-    after the reload `state.currentRoute` matches the selected tab.
-
 * **Handle follow-up `ClientAction::Connect` in `AppSocketBridge::pump` (`brulion-cli`)**
   *(proposed by Opus 5.5 in PR #289, 2026-12-14)*
   * **Problem:** `AppSocketBridge::pump` (`rust/crates/brulion-cli/src/commands/serve_runtime.rs:269`)
@@ -349,7 +333,7 @@ no open items left.
   bundled Hunspell dictionaries, `brulion-markdown` lone-`\r`, per-ABI Android `versionCode`,
   backup/GitHub sync, German parity guides/store texts, and four-workspace `cargo-deny` policy)**
   *(harvested from merged PRs #287, #289, #290, #291, #292, #295, #298, #302, #303, #305, #316,
-  2026-12-14)*
+  #318, 2026-12-14)*
   * **Problem:** Several docs lag behind recently merged changes: `docs/guide/{en,pl,de}/Import*.md`
     (line 54) does not mention that Todoist token import carries completed tasks (`- [x] … ✅ date`)
     and archived projects; `docs/TAURI.md` and `docs/CLI.md` ("Live changes", `BRULION_APP_SOCKET`)
@@ -357,7 +341,9 @@ no open items left.
     ("Writing a whole note") does not mention that `journal.capture` fails with `io_error` on
     unreadable journal files and writes via compare-and-swap, nor does `docs/TAURI.md` document the
     bundled desktop Hunspell dictionaries (`en_US`/`pl_PL`/`de_DE`), search order, and
-    `BRULION_SPELL_BUNDLED_ONLY`; `docs/RUST.md`
+    `BRULION_SPELL_BUNDLED_ONLY`, or that "When the page's process ends" / "When a view fails to
+    render" reloads onto the selected tab's view (`tests/desktop/{recovery,render-errors}.test.mjs`);
+    `docs/RUST.md`
     ("Found while porting `markdown`", ~line 2322) still says the lone-`\r` block-property merge is
     "kept as the C++ has it", P16 (~line 240) and Phase 8's Windows row (~line 2102) still mention
     removed `.github/workflows/atrament-rs-windows.yml`, and P14/R13 (~lines 199, 239) plus
@@ -741,3 +727,14 @@ no open items left.
     `.brulion/chats/*.json` creations, edits, and deletions between devices.
   * **Tests:** Two-device sync tests in `rust/crates/brulion-sync/tests/devices.rs` and
     `tests/folder.rs` covering `.brulion/chats/*.json` sync (including Polish content).
+
+* **Keep tab strip and shown view aligned when selecting a tab of a disabled extension** *(proposed
+  by Fable 5.2 in PR #318, 2026-12-14)*
+  * **Problem:** When an extension is switched off while its tab remains open, calling `selectTab`
+    (`web/src/store/appStore.ts`) runs `navigate(tab.target, { openTab: false })` whose gate falls
+    back to `'journal'` while leaving the disabled extension's tab selected.
+  * **Done when:** Selecting a tab whose extension is disabled either closes/retargets that tab to
+    the journal (matching `bootstrap`'s behavior) or disables/closes open tabs of an extension when
+    it is switched off, so the selected tab and displayed view always agree.
+  * **Tests:** Vitest test in `web/src/store/` toggling an extension off and invoking `selectTab`,
+    asserting selected tab and `activeDestination` match.
