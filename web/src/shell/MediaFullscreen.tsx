@@ -17,6 +17,7 @@ import { useI18n } from '@/i18n/useI18n';
 import { speechTranscribeFile } from '@/rpc';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { useAppStore } from '@/store/appStore';
+import { canPlayEmbeddedMedia } from './MediaEmbedTiles';
 import { formatMediaTime } from './MediaNowPlaying';
 
 const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2] as const;
@@ -47,6 +48,9 @@ export function MediaFullscreen() {
   const [nativeFs, setNativeFs] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [announcement, setAnnouncement] = useState('');
+  // A WebView without a media backend gets no `<video>` at all: loading a file there ends the
+  // page's process (`canPlayEmbeddedMedia`). The stage says that the file cannot be played.
+  const canPlay = canPlayEmbeddedMedia();
 
   const rate = PLAYBACK_RATES[rateIdx] ?? 1;
   const segments = track?.transcript ?? [];
@@ -325,22 +329,28 @@ export function MediaFullscreen() {
           <Kbd>Esc</Kbd>
         </header>
 
-        <video
-          ref={videoRef}
-          src={track.src}
-          data-testid="media-fs-video"
-          onClick={togglePlay}
-          onDoubleClick={toggleNativeFullscreen}
-          onLoadedMetadata={(e) => {
-            setDuration(e.currentTarget.duration || 0);
-            if (track.startSeconds && track.startSeconds > 0) {
-              e.currentTarget.currentTime = track.startSeconds;
-            }
-          }}
-          onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime || 0)}
-          onPlay={() => setPlaying(true)}
-          onPause={() => setPlaying(false)}
-        />
+        {canPlay ? (
+          <video
+            ref={videoRef}
+            src={track.src}
+            data-testid="media-fs-video"
+            onClick={togglePlay}
+            onDoubleClick={toggleNativeFullscreen}
+            onLoadedMetadata={(e) => {
+              setDuration(e.currentTarget.duration || 0);
+              if (track.startSeconds && track.startSeconds > 0) {
+                e.currentTarget.currentTime = track.startSeconds;
+              }
+            }}
+            onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime || 0)}
+            onPlay={() => setPlaying(true)}
+            onPause={() => setPlaying(false)}
+          />
+        ) : (
+          <span className="rich-error-inline" role="alert" data-testid="media-fs-error">
+            {t('mediaNpError')}
+          </span>
+        )}
 
         <footer className="media-fs__hud">
           <input
@@ -373,6 +383,7 @@ export function MediaFullscreen() {
               aria-label={playing ? t('mediaNpPause') : t('mediaNpPlay')}
               aria-pressed={playing}
               data-testid="media-fs-play"
+              disabled={!canPlay}
               onClick={togglePlay}
             >
               {playing ? <Pause size={20} /> : <Play size={20} />}

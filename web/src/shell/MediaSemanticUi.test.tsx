@@ -10,6 +10,7 @@ import {
   type RpcResult,
   type RpcTransport,
 } from '@/rpc';
+import { resetEmbeddedMediaSupport } from '@/shell/MediaEmbedTiles';
 import { useAppStore } from '@/store/appStore';
 
 function setViewportWidth(width: number) {
@@ -91,6 +92,7 @@ afterEach(() => {
   delete (window as { __TAURI_EVENT_PLUGIN_INTERNALS__?: unknown })
     .__TAURI_EVENT_PLUGIN_INTERNALS__;
   vi.restoreAllMocks();
+  resetEmbeddedMediaSupport();
 });
 
 describe('Wave 12C: PDF Inspector, Media #t=, Web Picture, DocScan & Hybrid Semantic Search UI', () => {
@@ -204,6 +206,12 @@ describe('Wave 12C: PDF Inspector, Media #t=, Web Picture, DocScan & Hybrid Sema
       }
       return undefined;
     });
+    // The app's WebView has a media backend: it plays PCM in a WAV file (jsdom's own answer is
+    // "" to everything, which is a WebView that gets no player — MediaPlayersGuard.test.tsx).
+    resetEmbeddedMediaSupport();
+    vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation((type: string) =>
+      type === 'audio/wav' ? 'maybe' : '',
+    );
 
     const client = new BrulionClient(createTauriMockTransport());
     render(<App client={client} />);

@@ -510,6 +510,42 @@ export function resetEmbeddedMediaSupport(): void {
   mediaBackendWorks = null;
 }
 
+const AUDIO_EXT_RE = /\.(?:mp3|m4a|wav|ogg|opus|flac|3gp)$/i;
+const VIDEO_EXT_RE = /\.(?:mp4|webm|mov|mkv|ogv|m4v)$/i;
+const WEBM_EXT_RE = /\.webm$/i;
+/**
+ * `recording-2026-12-14T09-05-00.webm`: the name the app's own recorders give a voice note
+ * (`VoiceNoteStrip`, `AudioRecorderModal`), with whatever a second file of that name gets added.
+ */
+const VOICE_NOTE_RE = /(?:^|[\\/])recording-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}[^\\/]*\.webm$/i;
+
+/**
+ * Whether a file is played as a sound (`<audio>`) or as a video (`<video>`), by its name; `null`
+ * for a file that is neither. The one rule of a note's embeds (`InlineMarkdown`) and the
+ * Attachments view's preview (docs/SYNTAX.md "Audio and video"):
+ *
+ * - `.mp3`, `.m4a`, `.wav`, `.ogg`, `.opus`, `.flac`, `.3gp` are sounds;
+ * - `.mp4`, `.webm`, `.mov`, `.mkv`, `.ogv`, `.m4v` are videos. A `.webm` holds either, and only
+ *   a `<video>` shows a picture, so it is a video as in Obsidian — in an `<audio>` a film would
+ *   play without its picture;
+ * - the app's own voice notes, `recording-<date>T<time>.webm`, are known to be sounds and are
+ *   sounds from the start.
+ *
+ * Any other `.webm` that turns out to have no picture becomes a sound once its player has read
+ * it: {@link MediaEmbedTileProps.soundWithoutPicture}, which {@link mayBeSoundOnly} is for.
+ */
+export function embeddedMediaKind(path: string): 'audio' | 'video' | null {
+  const name = path.trim();
+  if (VOICE_NOTE_RE.test(name) || AUDIO_EXT_RE.test(name)) return 'audio';
+  if (VIDEO_EXT_RE.test(name)) return 'video';
+  return null;
+}
+
+/** A video by its name whose file is often a sound alone: a `.webm`. */
+export function mayBeSoundOnly(path: string): boolean {
+  return WEBM_EXT_RE.test(path.trim()) && embeddedMediaKind(path) === 'video';
+}
+
 /**
  * What the tile's player is doing, as `data-state` on the tile: `unsupported` (this WebView has
  * no media backend; no player is made), `loading`, `ready` (the file's metadata was read),
@@ -531,6 +567,14 @@ export interface MediaEmbedTileProps {
   name: string;
   durationLabel?: string;
   transcript?: TranscriptLine[];
+  /**
+   * For a `kind="video"` whose file may hold a sound alone (a `.webm`, {@link mayBeSoundOnly}):
+   * when the player has read the file and found no picture in it (0 × 0), the tile becomes a
+   * sound — `data-kind="audio"` and an `<audio>`, which goes on where the `<video>` was. Videos
+   * of other formats are not asked: a player that does not know the picture's size yet must not
+   * cost a film its picture.
+   */
+  soundWithoutPicture?: boolean;
 }
 
 export function MediaEmbedTile({
@@ -540,6 +584,7 @@ export function MediaEmbedTile({
   name,
   durationLabel,
   transcript = [],
+  soundWithoutPicture = false,
 }: MediaEmbedTileProps) {
   const { t } = useI18n();
   const [transcriptOpen, setTranscriptOpen] = useState(transcript.length > 0);
@@ -548,6 +593,11 @@ export function MediaEmbedTile({
   const [state, setState] = useState<MediaEmbedState>(() =>
     canPlayEmbeddedMedia() ? 'loading' : 'unsupported',
   );
+  // The `<video>` found no picture in the file (`soundWithoutPicture`): the tile is a sound.
+  const [noPicture, setNoPicture] = useState(false);
+  const shownKind = kind === 'video' && noPicture ? 'audio' : kind;
+  // Where the `<video>` was when the `<audio>` took over, for the `<audio>` to go on from.
+  const handoverRef = useRef<{ seconds: number; playing: boolean } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -555,7 +605,7 @@ export function MediaEmbedTile({
 
   const seekTo = useCallback(
     (seconds: number) => {
-      const el = kind === 'audio' ? audioRef.current : videoRef.current;
+      const el = shownKind === 'audio' ? audioRef.current : videoRef.current;
       if (!el) return;
       try {
         el.currentTime = seconds;
@@ -568,7 +618,7 @@ export function MediaEmbedTile({
       }
       setCurrentTime(seconds);
     },
-    [kind],
+    [shownKind],
   );
 
   // Another file in the same tile starts over (a tile that cannot play at all stays so).
@@ -576,6 +626,8 @@ export function MediaEmbedTile({
   useEffect(() => {
     if (shownSrcRef.current === src) return;
     shownSrcRef.current = src;
+    handoverRef.current = null;
+    setNoPicture(false);
     setState((prev) => (prev === 'unsupported' ? prev : 'loading'));
   }, [src]);
 
@@ -612,10 +664,39 @@ export function MediaEmbedTile({
     onTimeUpdate: (e: SyntheticEvent<HTMLMediaElement>) =>
       setCurrentTime(e.currentTarget.currentTime),
     onLoadedMetadata: (e: SyntheticEvent<HTMLMediaElement>) => {
-      if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
-        setDetectedDuration(formatSecondsLabel(e.currentTarget.duration));
+      const el = e.currentTarget;
+      if (
+        soundWithoutPicture &&
+        el instanceof HTMLVideoElement &&
+        el.videoWidth === 0 &&
+        el.videoHeight === 0
+      ) {
+        // A sound in a video's file: the `<audio>` made instead reads it again and goes on from
+        // here (a timestamp of the note may have asked for a moment and for Play already).
+        handoverRef.current = { seconds: el.currentTime, playing: !el.paused };
+        setNoPicture(true);
+        setState('loading');
+        return;
+      }
+      if (Number.isFinite(el.duration) && el.duration > 0) {
+        setDetectedDuration(formatSecondsLabel(el.duration));
       }
       setState((prev) => (prev === 'loading' ? 'ready' : prev));
+      const handover = handoverRef.current;
+      handoverRef.current = null;
+      if (handover) {
+        try {
+          if (handover.seconds > 0) el.currentTime = handover.seconds;
+          if (handover.playing) {
+            const p = el.play();
+            if (p && typeof p.catch === 'function') {
+              void p.catch(() => {});
+            }
+          }
+        } catch {
+          // Ignore jsdom media stub limits.
+        }
+      }
     },
     onPlaying: () => setState('playing'),
     onPause: (e: SyntheticEvent<HTMLMediaElement>) =>
@@ -635,16 +716,18 @@ export function MediaEmbedTile({
     <div
       ref={rootRef}
       className="met-media"
-      data-kind={kind}
+      data-kind={shownKind}
       data-media-src={src}
       data-state={state}
       role="group"
-      aria-label={kind === 'audio' ? t('mediaAudioAria', { name }) : t('mediaVideoAria', { name })}
+      aria-label={
+        shownKind === 'audio' ? t('mediaAudioAria', { name }) : t('mediaVideoAria', { name })
+      }
       data-testid={`media-embed-${index}`}
       onClick={(e) => e.stopPropagation()}
     >
       <div className="met-media__head">
-        {kind === 'audio' ? (
+        {shownKind === 'audio' ? (
           <Music size={14} aria-hidden="true" />
         ) : (
           <Film size={14} aria-hidden="true" />
@@ -659,7 +742,7 @@ export function MediaEmbedTile({
         <span className="rich-error-inline" role="alert" data-testid={`media-embed-error-${index}`}>
           {t('mediaNpError')}
         </span>
-      ) : kind === 'audio' ? (
+      ) : shownKind === 'audio' ? (
         <audio ref={audioRef} className="met-media__player" controls preload="metadata" src={src} {...playerProps} />
       ) : (
         <video ref={videoRef} className="met-media__player" controls preload="metadata" src={src} {...playerProps} />

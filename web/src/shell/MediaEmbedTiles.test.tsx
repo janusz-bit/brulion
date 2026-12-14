@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   MediaEmbedTile,
   canPlayEmbeddedMedia,
+  embeddedMediaKind,
   resetEmbeddedMediaSupport,
 } from '@/shell/MediaEmbedTiles';
 
@@ -149,5 +150,163 @@ describe('MediaEmbedTile: a recording that cannot play never takes the page down
       throw new Error('not implemented');
     });
     expect(canPlayEmbeddedMedia()).toBe(true);
+  });
+});
+
+describe('embeddedMediaKind: a sound or a video, by the file\'s name', () => {
+  it.each([
+    ['Wykład.MP3', 'audio'],
+    ['assets/notatka-głosowa.m4a', 'audio'],
+    ['szum.wav', 'audio'],
+    ['ptaki.ogg', 'audio'],
+    ['żaba.opus', 'audio'],
+    ['koncert.flac', 'audio'],
+    ['stare.3gp', 'audio'],
+    ['film.mp4', 'video'],
+    ['assets/klip-żółw.webm', 'video'],
+    ['ZAĆMIENIE.WEBM', 'video'],
+    ['spacer.mov', 'video'],
+    ['łąka.mkv', 'video'],
+    ['klip.ogv', 'video'],
+    ['klip.m4v', 'video'],
+    // The names the app's own recorders give a voice note: a sound from the start.
+    ['recording-2026-12-14T09-05-00.webm', 'audio'],
+    ['assets/Recording-2026-12-14T09-05-00.webm', 'audio'],
+    ['Dziennik\\recording-2026-12-14T09-05-00 2.webm', 'audio'],
+    // Anything else named alike is a video like every other `.webm`.
+    ['recording-of-a-żółw.webm', 'video'],
+    ['screen-recording-2026-12-14T09-05-00.webm', 'video'],
+    ['recording-2026-12-14T09-05-00.webm/klip.webm', 'video'],
+    ['notatka.md', null],
+    ['zdjęcie.webp', null],
+    ['webm', null],
+    ['', null],
+  ])('%s → %s', (path, kind) => {
+    expect(embeddedMediaKind(path)).toBe(kind);
+  });
+});
+
+describe('MediaEmbedTile: a .webm is a video, and a sound once it turns out to have no picture', () => {
+  const WEBM_URL = '/vault/assets/wyk%C5%82ad-%C5%BC%C3%B3%C5%82wie.webm';
+
+  /** What the player found in the file: jsdom itself knows no picture. */
+  function pictureIs(player: HTMLElement, width: number, height: number) {
+    Object.defineProperty(player, 'videoWidth', { value: width, configurable: true });
+    Object.defineProperty(player, 'videoHeight', { value: height, configurable: true });
+  }
+
+  beforeEach(() => {
+    resetEmbeddedMediaSupport();
+    inTauri(false);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    resetEmbeddedMediaSupport();
+    inTauri(false);
+  });
+
+  it('stays a <video> when the file has a picture', () => {
+    render(
+      <MediaEmbedTile index={0} kind="video" soundWithoutPicture src={WEBM_URL} name="wykład-żółwie.webm" />,
+    );
+    const tile = screen.getByTestId('media-embed-0');
+    const player = screen.getByTestId('media-embed-player-0');
+    expect(player.tagName).toBe('VIDEO');
+    expect(tile).toHaveAttribute('data-kind', 'video');
+    expect(tile).toHaveAccessibleName('Wideo: wykład-żółwie.webm');
+
+    pictureIs(player, 64, 64);
+    Object.defineProperty(player, 'duration', { value: 1, configurable: true });
+    fireEvent.loadedMetadata(player);
+    expect(screen.getByTestId('media-embed-player-0')).toBe(player);
+    expect(tile).toHaveAttribute('data-kind', 'video');
+    expect(tile).toHaveAttribute('data-state', 'ready');
+    expect(document.querySelector('audio')).toBeNull();
+  });
+
+  it('becomes a sound, in an <audio>, when the file has no picture', () => {
+    render(
+      <MediaEmbedTile index={0} kind="video" soundWithoutPicture src={WEBM_URL} name="wykład-żółwie.webm" />,
+    );
+    const tile = screen.getByTestId('media-embed-0');
+    const video = screen.getByTestId('media-embed-player-0');
+    expect(video.tagName).toBe('VIDEO');
+
+    pictureIs(video, 0, 0);
+    fireEvent.loadedMetadata(video);
+    const audio = screen.getByTestId('media-embed-player-0');
+    expect(audio.tagName).toBe('AUDIO');
+    expect(audio).toHaveAttribute('src', WEBM_URL);
+    expect(document.querySelector('video')).toBeNull();
+    expect(tile).toHaveAttribute('data-kind', 'audio');
+    expect(tile).toHaveAccessibleName('Dźwięk: wykład-żółwie.webm');
+    // The sound player reads the file itself.
+    expect(tile).toHaveAttribute('data-state', 'loading');
+    Object.defineProperty(audio, 'duration', { value: 65, configurable: true });
+    fireEvent.loadedMetadata(audio);
+    expect(tile).toHaveAttribute('data-state', 'ready');
+    expect(tile).toHaveTextContent('01:05');
+    expect(screen.getByTestId('media-embed-player-0')).toBe(audio);
+  });
+
+  it('keeps a moment asked for before the picture was known: the sound player goes there and plays', () => {
+    const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    render(
+      <MediaEmbedTile index={0} kind="video" soundWithoutPicture src={WEBM_URL} name="wykład-żółwie.webm" />,
+    );
+    const video = screen.getByTestId('media-embed-player-0') as HTMLVideoElement;
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent('brulion:media-seek', { detail: { seconds: 83, src: WEBM_URL } }),
+      );
+    });
+    expect(play).toHaveBeenCalledTimes(1);
+    // (A player asked to play is no longer paused; jsdom's never plays.)
+    Object.defineProperty(video, 'currentTime', { value: 83, configurable: true });
+    Object.defineProperty(video, 'paused', { value: false, configurable: true });
+    pictureIs(video, 0, 0);
+    fireEvent.loadedMetadata(video);
+
+    const audio = screen.getByTestId('media-embed-player-0') as HTMLAudioElement;
+    expect(audio.tagName).toBe('AUDIO');
+    expect(play).toHaveBeenCalledTimes(1);
+    fireEvent.loadedMetadata(audio);
+    expect(audio.currentTime).toBe(83);
+    expect(play).toHaveBeenCalledTimes(2);
+    expect(play.mock.contexts[1]).toBe(audio);
+  });
+
+  it('asks only where told to: another video without a known picture stays a <video>', () => {
+    render(<MediaEmbedTile index={0} kind="video" src="/vault/film.mp4" name="film.mp4" />);
+    const player = screen.getByTestId('media-embed-player-0');
+    pictureIs(player, 0, 0);
+    fireEvent.loadedMetadata(player);
+    expect(screen.getByTestId('media-embed-player-0')).toBe(player);
+    expect(screen.getByTestId('media-embed-0')).toHaveAttribute('data-kind', 'video');
+  });
+
+  it('starts over as a video when the tile is given another file', () => {
+    const { rerender } = render(
+      <MediaEmbedTile index={0} kind="video" soundWithoutPicture src={WEBM_URL} name="wykład-żółwie.webm" />,
+    );
+    fireEvent.loadedMetadata(screen.getByTestId('media-embed-player-0'));
+    expect(screen.getByTestId('media-embed-player-0').tagName).toBe('AUDIO');
+    rerender(
+      <MediaEmbedTile index={0} kind="video" soundWithoutPicture src="/vault/klip.webm" name="klip.webm" />,
+    );
+    expect(screen.getByTestId('media-embed-player-0').tagName).toBe('VIDEO');
+    expect(screen.getByTestId('media-embed-0')).toHaveAttribute('data-kind', 'video');
+  });
+
+  it("makes no player for a .webm in the app's WebView without a media backend", () => {
+    inTauri(true);
+    webViewPlays({});
+    render(
+      <MediaEmbedTile index={0} kind="video" soundWithoutPicture src={WEBM_URL} name="wykład-żółwie.webm" />,
+    );
+    expect(screen.getByTestId('media-embed-0')).toHaveAttribute('data-state', 'unsupported');
+    expect(document.querySelector('audio, video')).toBeNull();
+    expect(screen.getByTestId('media-embed-error-0')).toHaveTextContent('Nie można odtworzyć tego pliku.');
   });
 });

@@ -5,9 +5,9 @@
 // GStreamer, and without GStreamer's plugins the first player that loaded a file used to end the
 // page's process: the tile now asks first and says "this file cannot be played".
 //
-// The clips (fixtures/, 4 and 6 kB): one second of a test pattern with a tone — a recording with
-// no sound track never ends in the sound player a `.webm` gets. No sound card is needed: GStreamer
-// plays into nothing where there is none. Made with:
+// The clips (fixtures/, 4 and 6 kB): one second of a test pattern with a tone — a picture, so the
+// `.webm` stays the video its name says it is (one without a picture becomes a sound once it is
+// read). No sound card is needed: GStreamer plays into nothing where there is none. Made with:
 //   ffmpeg -f lavfi -i testsrc2=size=64x64:rate=5 -f lavfi -i sine=frequency=440:sample_rate=48000 \
 //     -t 1 -pix_fmt yuv420p -c:v libvpx-vp9 -b:v 0 -crf 50 -c:a libopus -b:a 12k -ac 1 clip.webm
 //   ffmpeg -f lavfi -i testsrc2=size=64x64:rate=5 -f lavfi -i sine=frequency=440:sample_rate=48000 \
@@ -23,9 +23,9 @@ import { App, Profile, sleep, until } from './lib/app.mjs';
 const linux = process.platform === 'linux';
 const fixtures = path.join(import.meta.dirname, 'fixtures');
 
-// (`.webm` embeds as a sound recording, `.mp4` as a film: web/src/shell/InlineMarkdown.tsx.)
+// (Both embed as a video: `embeddedMediaKind` in web/src/shell/MediaEmbedTiles.tsx.)
 const CLIPS = [
-  { file: 'klip-żółw.webm', fixture: 'clip.webm', kind: 'audio' },
+  { file: 'klip-żółw.webm', fixture: 'clip.webm', kind: 'video' },
   { file: 'klip-łąka.mp4', fixture: 'clip.mp4', kind: 'video' },
 ];
 // The timestamp after an embed is its play button: it seeks the recording before it and plays.
@@ -138,6 +138,15 @@ test('embedded WebM and MP4 recordings load and play without ending the page', a
     const loaded =
       (await settled(app, linux ? ['ready'] : ['ready', 'error'], 'the recordings are read').catch(elsewhere)) ?? [];
     await seesNoCrash(app);
+    // A `.webm` whose player found a picture in it is still a video: only one without a picture
+    // becomes a sound.
+    if (loaded.every((state) => state === 'ready')) {
+      assert.deepEqual(
+        (await tiles(app)).map((tile) => tile.kind),
+        CLIPS.map((clip) => clip.kind),
+        'both recordings are still videos once read',
+      );
+    }
 
     // Play: each recording's timestamp, one after the other.
     const pills = await app.find({ objectName: 'media-timestamp-inline-0' });

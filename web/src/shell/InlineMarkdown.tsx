@@ -13,6 +13,8 @@ import {
   InlineTimestampPill,
   MediaEmbedTile,
   PdfEmbedTile,
+  embeddedMediaKind,
+  mayBeSoundOnly,
   type TranscriptLine,
 } from './MediaEmbedTiles';
 import {
@@ -114,8 +116,6 @@ interface ParsedFlashcard {
 }
 
 const IMAGE_EXT_RE = /\.(?:png|jpe?g|gif|webp|svg|bmp|avif|ico)$/i;
-const AUDIO_EXT_RE = /\.(?:mp3|m4a|wav|ogg|opus|flac|webm|3gp)$/i;
-const VIDEO_EXT_RE = /\.(?:mp4|mov|mkv|ogv|m4v)$/i;
 const PDF_EXT_RE = /\.pdf$/i;
 
 const BUILTIN_DIRECTIVE_HEADS = new Set(['embed', 'query', 'renderer', 'cards', 'video']);
@@ -692,7 +692,10 @@ function renderEmbedElement(
     );
   }
 
-  if (AUDIO_EXT_RE.test(filePart) && resolvedUrl) {
+  // A sound or a video by the file's name; a `.webm` is a video (`embeddedMediaKind` has the rule).
+  const mediaKind = embeddedMediaKind(filePart);
+
+  if (mediaKind === 'audio' && resolvedUrl) {
     return (
       <span key={key} className="ofm-embed ofm-embed--audio" data-testid="ofm-embed-audio">
         <MediaEmbedTile
@@ -706,12 +709,13 @@ function renderEmbedElement(
     );
   }
 
-  if (VIDEO_EXT_RE.test(filePart) && resolvedUrl) {
+  if (mediaKind === 'video' && resolvedUrl) {
     return (
       <span key={key} className="ofm-embed ofm-embed--video" data-testid="ofm-embed-video">
         <MediaEmbedTile
           index={embedIdx}
           kind="video"
+          soundWithoutPicture={mayBeSoundOnly(filePart)}
           src={fragPart ? `${resolvedUrl}#${fragPart}` : resolvedUrl}
           name={alt}
           transcript={ctx.mediaTranscript}
