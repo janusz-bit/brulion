@@ -291,38 +291,45 @@ proptest! {
             return Ok(());
         };
         let before = brulion_text::split_lines(&content);
-        // A line removed between a line ending in a lone "\r" and an empty line ending in "\n"
-        // leaves "\r\n": the two lines read back as one. The C++ does the same (blockprops.cpp,
-        // the same line list and join); left out here until both change (TODO.md).
-        let merges = (1..before.len().saturating_sub(1)).any(|i| {
-            before[i - 1].eol.as_str() == "\r"
-                && before[i + 1].text.is_empty()
-                && before[i + 1].eol.as_str().starts_with('\n')
-        });
-        prop_assume!(!merges);
         let after = brulion_text::split_lines(&out);
         // The block's first line keeps its text, and the bytes after the block stay as they were
-        // at the end. Bytes, not lines read again: a line removed between a lone "\r" ending and
-        // an empty line ending in "\n" leaves "\r\n" behind, which reads as one ending, so that
-        // empty line is gone when the result is split again (the C++ does the same, docs/RUST.md
-        // "Found while porting").
+        // at the end.
         prop_assert_eq!(before[0].text, after[0].text);
         let end = own_end.min(before.len() - 1);
         if end + 1 < before.len() {
             let tail = &content[before[end + 1].start..];
             prop_assert!(out.ends_with(tail), "{:?} lost the tail {:?}", out, tail);
+            // ... and read back as the same lines: no line ending left next to the block joins
+            // another (a lone "\r" before an empty line ending in "\n" would read as one "\r\n").
+            let tail_lines = before.len() - end - 1;
+            prop_assert!(after.len() >= tail_lines, "{:?}", out);
+            let texts = |ls: &[brulion_text::Line<'_>]| {
+                ls.iter().map(|l| (l.text.to_string(), l.eol)).collect::<Vec<_>>()
+            };
+            prop_assert_eq!(
+                texts(&after[after.len() - tail_lines..]),
+                texts(&before[end + 1..]),
+                "{:?} -> {:?}",
+                content,
+                out
+            );
         }
-        // Only line endings the text already used (or "\n" when it had none); "\r\n" also where
-        // a lone "\r" met a "\n" (above).
+        // Only property lines come and go or change: every other line keeps its text and its
+        // place when the result is read again (no two lines read back as one).
+        let others = |ls: &[brulion_text::Line<'_>]| {
+            ls.iter()
+                .map(|l| l.text.to_string())
+                .filter(|t| !t.contains("::"))
+                .collect::<Vec<_>>()
+        };
+        prop_assert_eq!(others(&after), others(&before), "{:?} -> {:?}", content, out);
+        // Only line endings the text already used (or "\n" when it had none).
         let used: Vec<_> = before.iter().map(|l| l.eol).filter(|e| !e.is_none()).collect();
-        let used_str: Vec<&str> = used.iter().map(|e| e.as_str()).collect();
-        let joined = used_str.contains(&"\r") && used_str.contains(&"\n");
         for l in &after {
             prop_assert!(
                 l.eol.is_none()
                     || used.contains(&l.eol)
                     || (used.is_empty() && l.eol.as_str() == "\n")
-                    || (joined && l.eol.as_str() == "\r\n")
             );
         }
         // What was set reads back, and setting it again changes nothing.
@@ -372,13 +379,16 @@ proptest! {
     }
 }
 
-/// The case set_block_property_keeps_other_bytes leaves out, pinned as the C++ gives it: removing
-/// `key:: v` puts the lone "\r" before the empty line's "\n" (TODO.md).
+/// Removing `key:: v` between a lone "\r" ending and an empty line ending in "\n": the line before
+/// takes over the removed line's "\n", so the empty line stays a line of its own (writing the
+/// lone "\r" before the empty line's "\n" would read back as one "\r\n" ending, one line fewer).
 #[test]
-fn removed_line_between_cr_and_empty_line_joins_them() {
+fn removed_line_between_cr_and_empty_line_keeps_them_apart() {
     let content = "- zadanie żółw\rkey:: v\n\n  k:: 1";
+    let out = set_block_property(content, 0, 1, "key", "").unwrap();
+    assert_eq!(out, "- zadanie żółw\n\n  k:: 1");
     assert_eq!(
-        set_block_property(content, 0, 1, "key", "").as_deref(),
-        Some("- zadanie żółw\r\n  k:: 1")
+        brulion_text::split_lines(&out).len(),
+        brulion_text::split_lines(content).len() - 1
     );
 }

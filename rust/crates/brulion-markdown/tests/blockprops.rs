@@ -58,14 +58,15 @@ fn set_property_cases() {
             Some("- zadanie\r\n  ilość:: 3\r\n- inne\r\n"),
         ),
         (
-            // The C++ joins the lone "\r" and the empty line's "\n" into one "\r\n" (docs/RUST.md).
+            // The line before takes over the removed line's "\n": a lone "\r" before the empty
+            // line's "\n" would read back as one "\r\n" ending.
             "a removed line between a lone cr and an empty line",
             "- zadanie żółw\n  Key:: x\r  Key:: x\n\n",
             0,
             2,
             "key",
             "v",
-            Some("- zadanie żółw\n  Key:: v\r\n"),
+            Some("- zadanie żółw\n  Key:: v\n\n"),
         ),
         (
             "empty value between a lone cr and an empty line",
@@ -74,7 +75,7 @@ fn set_property_cases() {
             1,
             "k",
             "",
-            Some("- a\r\n- b"),
+            Some("- a\n\n- b"),
         ),
         (
             "added with the document's break",
@@ -209,4 +210,108 @@ fn property_keys() {
     assert!(!is_block_property_key(""));
     assert!(!is_block_property_key("ilość"));
     assert!(!is_block_property_key("a b"));
+}
+
+/// Removing a property line keeps every other line a line of its own, whatever the line endings:
+/// "\n", "\r\n", a lone "\r", and a removed last line. Where a lone "\r" ending would meet an
+/// empty line ending in "\n" (one "\r\n" when read again), the line before takes over the removed
+/// line's ending.
+#[test]
+fn removed_property_lines_keep_line_boundaries() {
+    // (name, content, own end line, key, value, expected)
+    let rows: &[(&str, &str, usize, &str, &str, &str)] = &[
+        (
+            "lf",
+            "- zażółć gęślą\n  jaźń:: ćma\n\n- inne\n",
+            1,
+            "jaźń",
+            "",
+            "- zażółć gęślą\n\n- inne\n",
+        ),
+        (
+            "crlf",
+            "- zażółć gęślą\r\n  jaźń:: ćma\r\n\r\n- inne\r\n",
+            1,
+            "jaźń",
+            "",
+            "- zażółć gęślą\r\n\r\n- inne\r\n",
+        ),
+        (
+            "lone cr before an empty lf line",
+            "- zażółć gęślą\r  jaźń:: ćma\n\n- inne\n",
+            1,
+            "jaźń",
+            "",
+            "- zażółć gęślą\n\n- inne\n",
+        ),
+        (
+            "lone cr before an empty crlf line (no join: kept as is)",
+            "- zażółć gęślą\r  jaźń:: ćma\r\n\r\n- inne",
+            1,
+            "jaźń",
+            "",
+            "- zażółć gęślą\r\r\n- inne",
+        ),
+        (
+            "lone cr before a non-empty line (no join: kept as is)",
+            "- zażółć gęślą\r  jaźń:: ćma\n- inne\n",
+            1,
+            "jaźń",
+            "",
+            "- zażółć gęślą\r- inne\n",
+        ),
+        (
+            "lone cr everywhere",
+            "- zażółć gęślą\r  jaźń:: ćma\r\r- inne",
+            1,
+            "jaźń",
+            "",
+            "- zażółć gęślą\r\r- inne",
+        ),
+        (
+            "last line",
+            "- zażółć gęślą\r  jaźń:: ćma",
+            1,
+            "jaźń",
+            "",
+            "- zażółć gęślą",
+        ),
+        (
+            "line before the final break (the empty last line keeps it apart)",
+            "- zażółć gęślą\r  jaźń:: ćma\n",
+            1,
+            "jaźń",
+            "",
+            "- zażółć gęślą\r",
+        ),
+        (
+            "two lines removed between a lone cr and an empty line",
+            "- ąćęłńóśźż\r  k:: 1\r  K:: 2\n\n  - dziecko",
+            2,
+            "k",
+            "",
+            "- ąćęłńóśźż\n\n  - dziecko",
+        ),
+        (
+            "a key given twice: the second line removed (docs/RUST.md's case)",
+            "- a\n  Key:: x\r  Key:: x\n\n",
+            2,
+            "key",
+            "v",
+            "- a\n  Key:: v\n\n",
+        ),
+    ];
+    for &(name, content, end, key, value, expected) in rows {
+        let out = set_block_property(content, 0, end, key, value);
+        assert_eq!(out.as_deref(), Some(expected), "{name}");
+        // Lines read again: only the removed ones are gone.
+        let texts = |s: &str| {
+            brulion_text::split_lines(s)
+                .iter()
+                .map(|l| l.text.to_string())
+                .filter(|t| !t.contains("::"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(texts(&out.unwrap()), texts(content), "{name}");
+    }
 }
