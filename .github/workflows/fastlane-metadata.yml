@@ -1,0 +1,49 @@
+# Fastlane Android store metadata (fastlane/metadata/android/, docs/ANDROID.md,
+# docs/GOOGLE_PLAY.md): syntax check, checker unit tests on synthetic metadata trees, and
+# validation of the repository's store texts, graphics, screenshots, and current release
+# changelog (from rust/Cargo.toml).
+name: Fastlane Metadata
+
+on:
+  push:
+    branches-ignore: [release]
+    paths:
+      - fastlane/**
+      - rust/Cargo.toml
+      - scripts/check-fastlane-metadata.sh
+      - tests/scripts/tst_check_fastlane_metadata.sh
+      - .github/workflows/fastlane-metadata.yml
+  pull_request:
+    paths:
+      - fastlane/**
+      - rust/Cargo.toml
+      - scripts/check-fastlane-metadata.sh
+      - tests/scripts/tst_check_fastlane_metadata.sh
+      - .github/workflows/fastlane-metadata.yml
+  workflow_dispatch:
+
+concurrency:
+  group: fastlane-metadata-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  fastlane-metadata:
+    name: Fastlane metadata (syntax, checker tests, repository metadata)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Script syntax
+        run: |
+          bash -n scripts/check-fastlane-metadata.sh
+          bash -n tests/scripts/tst_check_fastlane_metadata.sh
+
+      - name: Check repository Fastlane metadata
+        run: scripts/check-fastlane-metadata.sh
+
+      - name: Run Fastlane metadata checker tests
+        run: tests/scripts/tst_check_fastlane_metadata.sh

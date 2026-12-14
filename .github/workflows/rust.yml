@@ -11,6 +11,7 @@ on:
       - rust/**
       - scripts/rust-setup.sh
       - scripts/rust-bridge-check.py
+      - tests/scripts/tst_rust_bridge_check.py
       - web/src/rpc/protocol.generated.ts
       - .github/workflows/rust.yml
   workflow_dispatch:
@@ -103,11 +104,12 @@ jobs:
             exit 1
           }
 
-      - name: cargo-deny (licenses, bans, sources), workspace rules
+      - name: cargo-deny (advisories, licenses, bans, sources), workspace rules
         if: ${{ !cancelled() }}
         run: |
-          cargo deny check licenses bans sources
+          cargo deny --config deny.toml --workspace check advisories licenses bans sources
           python3 ../scripts/rust-bridge-check.py ..
+          python3 ../tests/scripts/tst_rust_bridge_check.py ..
 
       # main saves the cache every branch restores; a branch saves only when nothing matched.
       - name: Save Cargo's cache
