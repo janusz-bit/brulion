@@ -1798,16 +1798,19 @@ test('Bases table is a keyboard grid: cell cursor, Shift+Arrow range, TSV copy a
   await expect(editor).toHaveCount(0);
   await expect(cellAt(0, 1)).toBeFocused();
   expect(await rowTexts()).toEqual(original);
-  // F2 opens it too; typing a character opens it with that character.
+  // F2 opens it too; typing a character opens it with that character. (The first one is a key
+  // press; Playwright inserts letters outside its US keyboard as text, with no key event.)
   await page.keyboard.press('F2');
   await expect(editor).toHaveValue('W trakcie');
   await page.keyboard.press('Escape');
-  await page.keyboard.type('Ź');
-  await expect(editor).toHaveValue('Ź');
-  await page.keyboard.type('dźbło');
+  await page.keyboard.press('N');
+  await expect(editor).toHaveValue('N');
+  await page.keyboard.type('owe źdźbło');
   await page.keyboard.press('Enter');
   await expect(editor).toHaveCount(0);
-  await expect.poll(async () => (await rowTexts())[0]).toEqual(['Siatka A', 'Źdźbło', 'Wysoki']);
+  await expect
+    .poll(async () => (await rowTexts())[0])
+    .toEqual(['Siatka A', 'Nowe źdźbło', 'Wysoki']);
   await expect(cellAt(0, 1)).toBeFocused();
   await page.keyboard.press('Control+z');
   await expect.poll(rowTexts).toEqual(original);
