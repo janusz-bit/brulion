@@ -2587,12 +2587,21 @@ function cloneSiteWithBuildId(srcDir, destDir, sourceBuildId, targetBuildId) {
   const assetsDir = join(destDir, 'assets');
   const jsFiles = readdirSync(assetsDir).filter((name) => name.endsWith('.js'));
   const renames = new Map();
+  // Vite/Rollup base64url chunk hashes may contain or end with `-` (e.g. `index-BwX4Y9s-.js`).
+  // Appending `-buildA00` before `.js` guarantees a distinct, 1-to-1 Build A filename for every chunk.
+  const buildAChunkName = (name) => {
+    const renamed = name.replace(/\.js$/, '-buildA00.js');
+    if (renamed === name) {
+      throw new Error(`Expected .js asset name to produce a distinct Build A name: "${name}"`);
+    }
+    return renamed;
+  };
 
   for (const name of jsFiles) {
     const full = join(assetsDir, name);
     const modified = replaceTextFile(full);
     if (modified) {
-      renames.set(name, name.replace(/-[^-./]+\.js$/, '-buildA00.js'));
+      renames.set(name, buildAChunkName(name));
     }
   }
 
@@ -2607,7 +2616,7 @@ function cloneSiteWithBuildId(srcDir, destDir, sourceBuildId, targetBuildId) {
       const src = readFileSync(join(assetsDir, name), 'utf8');
       for (const oldName of renames.keys()) {
         if (src.includes(oldName)) {
-          renames.set(name, name.replace(/-[^-./]+\.js$/, '-buildA00.js'));
+          renames.set(name, buildAChunkName(name));
           expanded = true;
           break;
         }
@@ -2621,11 +2630,12 @@ function cloneSiteWithBuildId(srcDir, destDir, sourceBuildId, targetBuildId) {
     }
   }
 
+  const orderedRenames = [...renames.entries()].sort((a, b) => b[0].length - a[0].length);
   const applyRenames = (filePath) => {
     if (!existsSync(filePath)) return;
     let src = readFileSync(filePath, 'utf8');
     let changed = false;
-    for (const [oldName, newName] of renames) {
+    for (const [oldName, newName] of orderedRenames) {
       if (oldName !== newName && src.includes(oldName)) {
         src = src.replaceAll(oldName, newName);
         changed = true;
