@@ -75,7 +75,7 @@ Zwei Doppelpunkte filtern nach einer Eigenschaft — einer Seite (ihr Frontmatte
 - `kosten::>100`, `kosten::<=1200`, `kosten::100..200` — Zahlen als Zahlen,
 - `due::<today`, `due::this-week`, `due::today..+7d` (auch `frist::<heute`, `frist::diese-woche`, `frist::überfällig`) — Daten, wie bei den Datumsbedingungen oben,
 - `verantwortlich::[[Max Mustermann]]` — ein Link zu dieser Seite (ein Alias funktioniert auch),
-- `dringend::true` — ein Kontrollkästchen,
+- `dringend::ja`, `dringend::nein` (auch `wahr` / `falsch`, `true` / `false`, `yes` / `no`, `tak` / `nie`) — ein Kontrollkästchen,
 - `name::*haus*` — ein Muster,
 - `due::none` (`keine`, `leer`) — keine solche Eigenschaft (oder eine leere), `bewertung::any` (`beliebig`, `vorhanden`) — die Eigenschaft ist vorhanden; in Anführungszeichen ist es immer der Text selbst: `status::"keine"`,
 - `-status::erledigt` — alles andere; Werte nach einem Komma bedeuten „oder“: `status::geplant,"in Arbeit"`.

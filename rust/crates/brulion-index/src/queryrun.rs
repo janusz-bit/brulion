@@ -1005,8 +1005,8 @@ impl<'q> Runner<'q> {
             };
             v.number = parse_number_input(&plain).as_ref().and_then(number_of);
             match v.folded.as_str() {
-                "true" | "yes" | "tak" => v.boolean = Some(true),
-                "false" | "no" | "nie" => v.boolean = Some(false),
+                "true" | "yes" | "tak" | "ja" | "wahr" => v.boolean = Some(true),
+                "false" | "no" | "nie" | "nein" | "falsch" => v.boolean = Some(false),
                 _ => {}
             }
             if c.op == QueryPropertyOp::Range {
