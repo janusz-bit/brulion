@@ -56,7 +56,7 @@ use crate::commands::common::{
     appended_line, creating_journal, fail_with, insert_under, int, problem_error,
 };
 use crate::context::{Call, Context};
-use crate::notes::{line_ref, trimmed};
+use crate::notes::{line_ref, trimmed, unreadable_error};
 use crate::output::unified_diff;
 use crate::registry::find_command;
 use crate::types::{
@@ -214,7 +214,7 @@ fn template_text(call: &mut Call<'_>, r: &ClipRequest) -> Option<(String, String
     }
     if !r.templ.page.is_empty() {
         let path = call.vault_path(&r.templ.page)?;
-        let current = call.nb()?.read(&path);
+        let current = call.read_note(&path)?;
         if !current.exists {
             let mut details = Object::new();
             details.insert("path", path.as_str());
@@ -1028,8 +1028,10 @@ fn run_clip(
             let Some(path) = call.vault_path(&r.place.page) else {
                 return call.failed();
             };
-            let exists = call.nb().is_some_and(|nb| nb.read(&path).exists);
-            if !exists {
+            let Some(current) = call.read_note(&path) else {
+                return call.failed();
+            };
+            if !current.exists {
                 let mut details = Object::new();
                 details.insert("path", path.as_str());
                 return call.fail(
@@ -1910,6 +1912,10 @@ impl<'a> ClipHost<'a> {
             return error_message(id, "no_vault", "", &Object::new());
         };
         let current = nb.read(&path);
+        if let Some(reason) = &current.read_error {
+            let error = unreadable_error(&path, reason);
+            return error_message(id, &error.code, &error.message, &error.details);
+        }
         if !current.exists {
             return error_message(
                 id,

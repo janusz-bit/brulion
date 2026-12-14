@@ -12,8 +12,8 @@ use brulion_dates::{
 };
 use brulion_markdown::journal_date_from_path;
 use brulion_notebook::{
-    ItemRef, Notebook, WriteOptions, WriteResult, WriteStatus, dialect_config, format_line_ref,
-    journal_file_for, new_page_path, parse_item_ref, without_md_extension,
+    Current, ItemRef, Notebook, WriteOptions, WriteResult, WriteStatus, dialect_config,
+    format_line_ref, journal_file_for, new_page_path, parse_item_ref, without_md_extension,
 };
 use brulion_qtjson::{Object, Value};
 use brulion_text::split_lines;
@@ -423,6 +423,17 @@ pub(crate) fn line_ref(path: &str, content: &str, line: i64) -> String {
     }
 }
 
+/// The `io_error` of the note at `path` that is there and cannot be read, and why
+/// (`Current::read_error`).
+pub(crate) fn unreadable_error(path: &str, reason: &str) -> CliError {
+    CliError::new(
+        EXIT_INTERNAL,
+        "io_error",
+        tr!("brulion::cli", "Cannot read %1: %2", path, reason),
+    )
+    .detail("path", path)
+}
+
 impl Call<'_> {
     /// The notebook (opened on first use), or the error is recorded and nothing returned.
     pub(crate) fn nb(&mut self) -> Option<&mut Notebook> {
@@ -433,6 +444,19 @@ impl Call<'_> {
                 None
             }
         }
+    }
+
+    /// `Notebook::read` of `path`, or nothing with an `io_error` recorded for a note that is there
+    /// and cannot be read (`Current::read_error`: permissions, an I/O error, over the read limit).
+    /// Such a note is neither missing nor empty: no command reports `page_not_found` for it or
+    /// works on an empty text in its place (docs/TAURI.md "Writing a whole note").
+    pub(crate) fn read_note(&mut self, path: &str) -> Option<Current> {
+        let current = self.nb()?.read(path);
+        if let Some(reason) = &current.read_error {
+            self.error = Some(unreadable_error(path, reason));
+            return None;
+        }
+        Some(current)
     }
 
     /// What the call's helpers take over from an edit's function.

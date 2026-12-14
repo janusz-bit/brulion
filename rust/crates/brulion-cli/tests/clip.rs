@@ -546,6 +546,94 @@ fn into_journal_and_heading() {
     assert_eq!(r.code, 3, "{}", r.describe());
 }
 
+/// A page that is there and cannot be read (`chmod 200`) is no missing page and no empty one: a
+/// clip under its heading, a clip with it as the template, and the host's `headings` of it fail
+/// with `io_error` naming it, and nothing is written.
+#[cfg(unix)]
+#[test]
+fn unreadable_page_is_an_io_error() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut sandbox = Sandbox::new("unreadable");
+    let page = "# Czytelnia\r\n\r\n## Do przeczytania\r\n- Zażółć gęślą jaźń\r\n";
+    let template = "# {{title}}\r\nŹródło: {{url}}\r\n";
+    let dir = sandbox.vault(&[("Czytelnia.md", page), ("templates/Łąka.md", template)]);
+    let files = ["Czytelnia.md", "templates/Łąka.md"];
+    let set_mode = |mode: u32| {
+        for name in files {
+            let file = Path::new(&dir).join(name);
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).expect("chmod");
+        }
+    };
+    set_mode(0o200);
+    if std::fs::read(Path::new(&dir).join("Czytelnia.md")).is_ok() {
+        // (root reads it anyway: nothing to check)
+        set_mode(0o644);
+        return;
+    }
+    let under_heading = sandbox.run(
+        &dir,
+        &[
+            "clip",
+            "save",
+            "--page",
+            "Czytelnia",
+            "--heading",
+            "Do przeczytania",
+            "--url",
+            "https://przyroda.example/żółw",
+            "--title",
+            "Żółw",
+        ],
+    );
+    let with_template = sandbox.run(
+        &dir,
+        &[
+            "clip",
+            "save",
+            "--place",
+            "journal",
+            "--template",
+            "templates/Łąka",
+            "--url",
+            "https://przyroda.example/łąka",
+            "--title",
+            "Łąka",
+        ],
+    );
+    let mut host = HostProcess::spawn(&sandbox, &["clip", "host"], &[("BRULION_VAULT", &dir)]);
+    host.send(&json_obj(
+        r#"{"type":"headings","id":1,"page":"Czytelnia.md"}"#,
+    ));
+    let (host_code, replies) = host.finish_and_read_all();
+    set_mode(0o644);
+    for (path, r) in [
+        ("Czytelnia.md", &under_heading),
+        ("templates/Łąka.md", &with_template),
+    ] {
+        assert_ne!(r.code, 0, "{}", r.describe());
+        assert_eq!(r.error_code(), "io_error", "{}", r.describe());
+        let error = r.json.value("error");
+        assert_eq!(error.get("details").get("path").to_qstring(), path);
+        assert!(
+            error.get("message").to_qstring().contains(path),
+            "{}",
+            r.describe()
+        );
+    }
+    assert_eq!(host_code, 0);
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0].value("type").to_qstring(), "error");
+    assert_eq!(replies[0].value("code").to_qstring(), "io_error");
+    assert_eq!(
+        replies[0].value("details").get("path").to_qstring(),
+        "Czytelnia.md"
+    );
+    assert_eq!(read(&dir, "Czytelnia.md"), page.as_bytes());
+    assert_eq!(read(&dir, "templates/Łąka.md"), template.as_bytes());
+    assert!(!exists(&dir, "journals/2026-11-20.md"));
+}
+
 #[test]
 fn preview_and_dry_run_write_nothing() {
     let mut sandbox = Sandbox::new("preview-dry-run");
