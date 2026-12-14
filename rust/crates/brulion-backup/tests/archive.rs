@@ -68,6 +68,16 @@ fn sample_files() -> Vec<(String, Vec<u8>)> {
             ".brulion/config.json".into(),
             b"{\"journalsFolder\": \"dziennik\"}\n".to_vec(),
         ),
+        (
+            ".brulion/dictionary.txt".into(),
+            "gęślą\nzażółć\nŹdźbło\n".as_bytes().to_vec(),
+        ),
+        (
+            ".brulion/comments/20261129-101200-ania-k3f9.md".into(),
+            "---\nnote: Żółw.md\nauthor: Ania\n---\nZażółć gęślą jaźń?\r\n"
+                .as_bytes()
+                .to_vec(),
+        ),
     ];
     if cfg!(target_os = "linux") {
         // A notebook synced from Linux or Android may have it.
@@ -881,6 +891,114 @@ fn entry_paths() {
             Ignored,
         ),
         ("other device state", ".brulion/secret.json".into(), Ignored),
+        // The notebook's own files of its settings folder: the dictionary and the comments …
+        ("the dictionary", ".brulion/dictionary.txt".into(), Fine),
+        (
+            "a comment",
+            ".brulion/comments/20261129-101200-ania-k3f9.md".into(),
+            Fine,
+        ),
+        (
+            "a comment with Polish letters in its name",
+            ".brulion/comments/zażółć-gęślą-jaźń.md".into(),
+            Fine,
+        ),
+        // … and nothing else that only looks like them.
+        (
+            "a file where the comments folder is",
+            ".brulion/comments".into(),
+            Ignored,
+        ),
+        (
+            "no comment: another extension",
+            ".brulion/comments/a.txt".into(),
+            Ignored,
+        ),
+        (
+            "no comment: in a folder of the comments folder",
+            ".brulion/comments/x/a.md".into(),
+            Ignored,
+        ),
+        (
+            "no comment: a hidden file",
+            ".brulion/comments/.ukryty.md".into(),
+            Ignored,
+        ),
+        (
+            "no comment: a temporary file",
+            ".brulion/comments/.brulion-tmp-0123456789abcdef.md".into(),
+            Ignored,
+        ),
+        (
+            "no comment: only the extension",
+            ".brulion/comments/.md".into(),
+            Ignored,
+        ),
+        (
+            "out of the comments folder",
+            ".brulion/comments/../../poza.md".into(),
+            Unsafe,
+        ),
+        (
+            "out of the comments folder, into git",
+            ".brulion/comments/../../.git/config".into(),
+            Unsafe,
+        ),
+        (
+            "a backslash in a comment's name",
+            ".brulion/comments/..\\..\\poza.md".into(),
+            Unsafe,
+        ),
+        (
+            "a comment's name that is not NFC",
+            ".brulion/comments/z\u{307}o\u{301}\u{142}w.md".into(),
+            Unsafe,
+        ),
+        (
+            "a line break in a comment's name",
+            ".brulion/comments/a\nb.md".into(),
+            Unsafe,
+        ),
+        (
+            "below the dictionary",
+            ".brulion/dictionary.txt/x.md".into(),
+            Ignored,
+        ),
+        (
+            "the dictionary with a dot at its end",
+            ".brulion/dictionary.txt.".into(),
+            Ignored,
+        ),
+        (
+            "the dictionary in another case is no dictionary",
+            ".Brulion/dictionary.txt".into(),
+            Ignored,
+        ),
+        (
+            "the dictionary's name in upper case",
+            ".brulion/DICTIONARY.TXT".into(),
+            Ignored,
+        ),
+        (
+            "comments in another case are no comments",
+            ".BRULION/comments/a.md".into(),
+            Ignored,
+        ),
+        (
+            "the comments folder in another case",
+            ".brulion/Comments/a.md".into(),
+            Ignored,
+        ),
+        (
+            "the settings folder by its short name",
+            "BRULIO~1/dictionary.txt".into(),
+            Ignored,
+        ),
+        (
+            "an AI chat stays on its devices",
+            ".brulion/chats/wątek.json".into(),
+            Ignored,
+        ),
         ("temporary", "a/~syncthing~x.tmp".into(), Ignored),
         // The same folders under the other names storage has for them (`paths::is_ignored`): an
         // archive must not put a git hook or an Obsidian plugin where git and Obsidian look.
@@ -1029,6 +1147,87 @@ fn hostile_archives() {
             "into Obsidian's plugins with a dot at the end",
             zip(zip_entries![(b".obsidian./plugins/x/main.js", b"owned")]),
             P::IgnoredPath,
+        ),
+        // The settings folder holds the notebook's settings, dictionary and comments as files:
+        // a folder in the place of one, or anything else there, is nobody's backup.
+        (
+            "a folder where the dictionary goes",
+            zip(zip_entries![
+                (b"a.md", b"a"),
+                (b".brulion/dictionary.txt/", b"")
+            ]),
+            P::IgnoredPath,
+        ),
+        (
+            "a folder where the settings go",
+            zip(zip_entries![
+                (b"a.md", b"a"),
+                (b".brulion/config.json/", b"")
+            ]),
+            P::IgnoredPath,
+        ),
+        (
+            "a folder where a comment goes",
+            zip(zip_entries![
+                (b"a.md", b"a"),
+                (b".brulion/comments/k.md/", b"")
+            ]),
+            P::IgnoredPath,
+        ),
+        (
+            "the settings folder itself",
+            zip(zip_entries![(b"a.md", b"a"), (b".brulion/", b"")]),
+            P::IgnoredPath,
+        ),
+        (
+            "zip slip through the comments folder",
+            zip(zip_entries![(
+                b".brulion/comments/../../.config/autostart/x.desktop",
+                b"owned"
+            )]),
+            P::UnsafePath,
+        ),
+        (
+            "zip slip through the comments folder, backslash",
+            zip(zip_entries![(
+                b".brulion/comments/..\\..\\poza.md",
+                b"owned"
+            )]),
+            P::UnsafePath,
+        ),
+        (
+            "a script beside the comments",
+            zip(zip_entries![(b".brulion/comments/run.sh", b"owned")]),
+            P::IgnoredPath,
+        ),
+        (
+            "into the comments folder's own folder",
+            zip(zip_entries![(b".brulion/comments/x/k.md", b"owned")]),
+            P::IgnoredPath,
+        ),
+        (
+            "other device state beside the dictionary",
+            zip(zip_entries![
+                (b".brulion/dictionary.txt", b"ok\n"),
+                (b".brulion/state.json", b"owned")
+            ]),
+            P::IgnoredPath,
+        ),
+        (
+            "the dictionary used as a folder",
+            zip(zip_entries![
+                (b".brulion/dictionary.txt", b"ok\n"),
+                (b".brulion/dictionary.txt/x.md", b"owned")
+            ]),
+            P::IgnoredPath,
+        ),
+        (
+            "the dictionary twice",
+            zip(zip_entries![
+                (b".brulion/dictionary.txt", b"1\n"),
+                (b".brulion/dictionary.txt", b"2\n")
+            ]),
+            P::Duplicate,
         ),
         (
             "twice",

@@ -223,9 +223,9 @@ pub(crate) fn after_pull_for_commit(core: &Rc<Core>, run: &RunRc) {
 }
 
 fn select_targets(core: &Rc<Core>, run: &RunRc) -> bool {
-    let Some(vault) = core.vault() else {
+    if core.vault().is_none() {
         return false;
-    };
+    }
     let mut unknown = HashSet::new();
     let local = core.local_shas(Some(&mut unknown));
     let changes = core.local_changes();
@@ -249,8 +249,7 @@ fn select_targets(core: &Rc<Core>, run: &RunRc) -> bool {
     // Files whose GitHub version waits in a conflict copy: merged first, or the commit would
     // replace GitHub's change with this device's version.
     let mut waiting: HashSet<VaultPath> = HashSet::new();
-    let files = vault.borrow().files();
-    for file in files {
+    for file in core.notebook_files() {
         if let Some(copy) = parse_brulion_conflict(&file.path)
             && copy.device == CONFLICT_DEVICE
         {

@@ -11,14 +11,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use brulion_util::unicode::case_fold;
-use brulion_vault::config::VAULT_CONFIG_PATH;
 use brulion_vault::types::{ChangeSource, change_source_name, sort_paths};
 use brulion_vault::{FsWriter, Vault};
 
 use crate::archive::{
     ArchiveEntry, ArchiveLimits, ArchiveProblem, ArchiveReader, Extraction, Step, file_crc32,
 };
-use crate::backup::{BackupManifest, collect_sources, is_case_insensitive_folder};
+use crate::backup::{
+    BackupManifest, collect_sources, is_case_insensitive_folder, is_notebook_data_file,
+};
 use crate::task::{Clock, Task};
 
 /// The largest entry restored (the archive limit): a file above 4 MiB is inflated into a staging
@@ -167,8 +168,10 @@ fn case_collision(entries: &[ArchiveEntry]) -> Option<String> {
 }
 
 /// The plan (pure). `crc_of`: the CRC-32 of the notebook's files whose size equals their entry's
-/// (a file without one counts as different). .brulion/config.json is compared and written like a
-/// file, but never trashed: a backup without it leaves the settings alone. Names differing only
+/// (a file without one counts as different). The settings folder's files — .brulion/config.json,
+/// .brulion/dictionary.txt, the comments ([`is_notebook_data_file`]) — are compared and written
+/// like files, but never trashed: a backup without them (one made before they were in backups,
+/// or of a notebook that had none) leaves them alone. Names differing only
 /// in letter case are different files unless `case_insensitive` (the notebook's storage holds one
 /// file for both); then an entry takes the notebook's spelling, unless another entry has that
 /// very name.
@@ -258,7 +261,7 @@ pub fn plan_restore(
         }
     }
     for file in current {
-        if !kept.contains(file.path.as_str()) && file.path != VAULT_CONFIG_PATH {
+        if !kept.contains(file.path.as_str()) && !is_notebook_data_file(&file.path) {
             plan.to_trash.push(file.path.clone());
         }
     }
@@ -501,7 +504,7 @@ impl RestoreChecker {
         let has_files = self
             .entries
             .iter()
-            .any(|e| !e.folder && e.path != VAULT_CONFIG_PATH);
+            .any(|e| !e.folder && !is_notebook_data_file(&e.path));
         if !has_files {
             self.result.problem = ArchiveProblem::NoFiles;
             self.result.detail = "no files in the archive".to_owned();
