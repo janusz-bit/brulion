@@ -21,6 +21,7 @@ import {
   parseKeySequence,
   playKeyStrokes,
   pressAt,
+  pressKey,
   scrollAt,
   strokesForText,
   type Modifiers,
@@ -51,6 +52,8 @@ export const bridgeTimings = {
   poll: 50,
   /** Between the keys of `key` (a palette that opened takes the focus in between). */
   betweenKeys: 30,
+  /** The longest wait for the page's next frame (a window nobody sees draws none). */
+  frame: 100,
 };
 
 type Params = Record<string, unknown>;
@@ -983,6 +986,58 @@ async function drag(params: Params): Promise<Json> {
 
 // ---- Keys --------------------------------------------------------------------------------------
 
+/**
+ * Resolves once the page's next frame has run all of its callbacks, or after `bridgeTimings.frame`
+ * where no frame comes.
+ */
+function frameDone(): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(resolve, bridgeTimings.frame);
+    if (typeof window.requestAnimationFrame !== 'function') {
+      return;
+    }
+    window.requestAnimationFrame(() => {
+      // A task of its own: the callbacks the page asked for after this one have run by then.
+      window.setTimeout(() => {
+        window.clearTimeout(timer);
+        resolve();
+      }, 0);
+    });
+  });
+}
+
+/**
+ * Gives the page its time with a key it took for itself (`preventDefault()` on the `keydown`).
+ *
+ * The block editor closes a bracket that way: it hands React the text with the pair in it and
+ * asks the next frame to put the caret between the two. A character typed before that goes into
+ * the field as it stood before the key, and React then takes that text for the newest, without
+ * the pair. So the page gets React's commit and one frame.
+ *
+ * A key that left the backend something to answer (Enter there makes a block, which takes the
+ * keyboard once it is drawn) is waited for as a command of its own would be: the answers, and
+ * the page settled. False when `settleMax` was not enough for that — a call that takes long, a
+ * page that never rests: not this key's doing — and the caller, by passing the answer back as
+ * `patient`, gives the keys after it their frame only.
+ */
+async function pageTookKey(patient: boolean): Promise<boolean> {
+  // React's commit, and the handler's own promises up to what they ask of the backend.
+  await sleep(0);
+  const asked = pendingRpcCalls() > 0;
+  await frameDone();
+  if (!patient || (!asked && pendingRpcCalls() === 0)) {
+    return patient;
+  }
+  const started = now();
+  while (pendingRpcCalls() > 0 || !isQuiet(bridgeTimings.settleQuiet)) {
+    if (now() - started >= bridgeTimings.settleMax) {
+      return false;
+    }
+    await sleep(20);
+  }
+  return true;
+}
+
 async function typeText(params: Params, reqId: number): Promise<Json> {
   const text = str(params.text);
   if (text === '') {
@@ -991,11 +1046,25 @@ async function typeText(params: Params, reqId: number): Promise<Json> {
   if (Array.from(text).length > 20_000) {
     fail('bad_params', 'At most 20000 characters at once', { param: 'text' });
   }
-  const strokes = strokesForText(text);
-  // Typing stops when the client leaves (a command line interrupted).
-  const played = await playKeyStrokes(strokes, isShown, () => !cancelled.has(reqId));
+  let keys = 0;
+  let patient = true;
+  for (const stroke of strokesForText(text)) {
+    // Typing stops when the client leaves (a command line interrupted).
+    if (cancelled.has(reqId)) {
+      break;
+    }
+    const taken = pressKey(stroke, isShown);
+    keys += 1;
+    if (taken) {
+      // Also after the last key: the next command types where this one left the caret.
+      patient = await pageTookKey(patient);
+    } else if (keys % inputTimings.typeBatch === 0) {
+      // Keys the page left alone come as fast typing does: it gets a turn every few of them.
+      await sleep(0);
+    }
+  }
   cancelled.delete(reqId);
-  return settled(() => ({ keys: played.length, focusedItem: describeFocus() }));
+  return settled(() => ({ keys, focusedItem: describeFocus() }));
 }
 
 async function pressKeys(params: Params, reqId: number): Promise<Json> {

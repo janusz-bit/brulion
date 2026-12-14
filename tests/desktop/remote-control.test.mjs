@@ -1,15 +1,46 @@
 // The remote control itself, against the real window: what `brulion-cli app …` and the MCP tools
 // of an AI agent rely on (docs/CLI.md "Remote control").
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
-import { canScreenshot, until, useApp } from './lib/app.mjs';
+import { canScreenshot, until, useApp, usesPort } from './lib/app.mjs';
 import { ControlError } from './lib/control.mjs';
 import { readPng } from './lib/png.mjs';
 
 const session = useApp({ after, afterEach }, { setup: true });
+
+/** brulion-cli, where it reaches the app (its socket; scripts/desktop-test.sh --cli). */
+const cli = usesPort ? '' : (process.env.BRULION_CLI ?? '');
+
+/**
+ * Types `text` in one command and gives the command's answer: `brulion-cli app type` where there
+ * is a command line for it, the same request without it elsewhere.
+ */
+async function typeAtOnce(app, text) {
+  if (!cli) {
+    return app.type(text);
+  }
+  const done = spawnSync(cli, ['app', 'type', text], {
+    env: session.profile().environment(),
+    encoding: 'utf8',
+  });
+  assert.equal(done.status, 0, done.stdout + done.stderr);
+  return JSON.parse(done.stdout).result;
+}
+
+/** Escape until no block is being edited (the first one closes a list that typing opened). */
+async function leaveBlock(app) {
+  await until(async () => {
+    if ((await app.state()).focusedItem?.tag !== 'textarea') {
+      return true;
+    }
+    await app.key('Escape');
+    return false;
+  }, 'the block is left');
+}
 
 /** The error a request is expected to fail with. */
 async function failure(promise) {
@@ -124,6 +155,56 @@ test('an item far down a long page is scrolled to before it is clicked', async (
   // The wheel moves what is under the pointer and says how far.
   const up = await app.control.call('scroll', { text: 'Wiersz numer 150', exact: true, dy: -400 });
   assert.equal(up.scrolled.dy, -400);
+});
+
+test('text typed in one command is what the same keys give by hand, closed brackets and all', async () => {
+  const app = await session.app();
+  const file = await app.writeNote('Pary.md', '- pierwszy\n- drugi\n- trzeci\n- czwarty\n- ostatni\n');
+  await app.control.call('open', { ref: 'Pary' });
+  await app.waitFor({ route: { view: 'page', path: 'Pary.md' } });
+  await app.waitFor({ text: 'pierwszy', exact: true });
+
+  // The block editor takes `(`, `[`, `"` and a backtick for itself: it writes the closing one
+  // too and puts the caret between them, and steps over a closing one typed where it stands.
+  // Each row: the block, the keys, and what a keyboard gives for them (pressed for real with
+  // xdotool when this was written). Typed in one go the brackets used to be lost altogether:
+  // "Shopping for Rec".
+  const typed = [
+    ['pierwszy', 'Shopping for [[Rec', 'Shopping for [[Rec]]'],
+    [
+      'drugi',
+      'Zażółć (gęślą) jaźń: "ąćęłńóśźż" i `kod` [[Żółw',
+      'Zażółć (gęślą) jaźń: "ąćęłńóśźż" i `kod` [[Żółw]]',
+    ],
+    [
+      'trzeci',
+      'x (a) [b] "c" [[d]] ((e)) **koniec** 12" Blok ((odno',
+      'x (a) [b] "c" [[d]] ((e)) **koniec** 12" Blok ((odno))',
+    ],
+  ];
+  for (const [block, text, expected] of typed) {
+    await app.click({ text: block, exact: true });
+    await app.key('Ctrl+A');
+    const answer = await typeAtOnce(app, text);
+    assert.equal(answer.focusedItem.text, expected);
+    assert.equal(answer.keys, Array.from(text).length);
+    await leaveBlock(app);
+  }
+
+  // A line break is Enter: the editor makes the next block, and the rest is typed there.
+  await app.click({ text: 'czwarty', exact: true });
+  await app.key('Ctrl+A');
+  const second = await typeAtOnce(app, 'źdźbło\ngęś [[żuraw');
+  assert.equal(second.focusedItem.text, 'gęś [[żuraw]]');
+  await leaveBlock(app);
+  await app.idle();
+
+  const expected = `${[...typed.map((row) => `- ${row[2]}`), '- źdźbło', '- gęś [[żuraw]]', '- ostatni'].join('\n')}\n`;
+  try {
+    await until(() => fs.readFileSync(file, 'utf8') === expected, 'the file holds what was typed');
+  } finally {
+    assert.equal(fs.readFileSync(file, 'utf8'), expected);
+  }
 });
 
 test('a long wait does not hold up other requests', async () => {
