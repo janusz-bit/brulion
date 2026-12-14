@@ -129,16 +129,6 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
   * **Tests:** `plugins/nawyki` unit tests, `brulion-wasm-plugins` `builtin_freshness`, and
     `brulion-cli` `habit set` integration tests with German words (including umlauts).
 
-* **Validate `X.Y.Z` semver format in `scripts/clipper-pack.sh`** *(proposed by Fable 5.2 in PR
-  #355, 2026-12-14)*
-  * **Problem:** `scripts/clipper-pack.sh:53` only checks `[[ -n $version ]]`, so a malformed
-    version extracted from `rust/Cargo.toml` (such as `0.48.0"` under a broken `awk`) passes
-    silently into the zip filename and `manifest.json` instead of failing like `scripts/release.sh`.
-  * **Done when:** `scripts/clipper-pack.sh` rejects any `$version` that does not match
-    `^[0-9]+\.[0-9]+\.[0-9]+$` with a clear non-zero error.
-  * **Tests:** Shell regression test (in `tests/scripts/`) passing a bad version string and
-    verifying non-zero exit plus `bash -n` and `shellcheck -S warning scripts/clipper-pack.sh`.
-
 * **Support German checkbox property values (`ja`/`nein`, `wahr`/`falsch`) in `brulion-index`
   queries** *(proposed by Gemini 4 Neon in PR #346, verified 2026-12-14)*
   * **Problem:** `rust/crates/brulion-index/src/queryrun.rs:1007-1010` only parses English and
