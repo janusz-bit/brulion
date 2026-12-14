@@ -2865,10 +2865,12 @@ fn apply_proposed_change_on_backend(
         let written = match backend.dispatch("page.write", write_params) {
             Ok(written) => written,
             Err(e) if e.code == "conflict" => {
-                let conflict = e.conflict.unwrap_or_else(|| brulion_app_shell::PageConflict {
-                    page_id: args.page_id.trim().to_owned(),
-                    current_content: String::new(),
-                });
+                let conflict = e
+                    .conflict
+                    .unwrap_or_else(|| brulion_app_shell::PageConflict {
+                        page_id: args.page_id.trim().to_owned(),
+                        current_content: String::new(),
+                    });
                 return Ok(ApplyProposedChangeResultDto {
                     ok: false,
                     page_id: conflict.page_id,
