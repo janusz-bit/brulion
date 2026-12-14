@@ -5,14 +5,18 @@
 #
 # Real two-instance Syncthing conflict-merge integration test (via PATH or
 # `nix build nixpkgs#syncthing`) with pure-Rust `brulion-sync` + `brulion-drawing` +
-# `brulion-cli-rs`.
+# `brulion-cli-rs`, and `brulion-app-io`'s `ConflictResolver` over a real vault and its History.
 #
 # Starts two isolated Syncthing daemons over 127.0.0.1 (no discovery, no relays, no NAT, isolated
-# HOME/XDG dirs), syncs a Brulion SVG drawing, an Obsidian `.excalidraw.md` drawing, and a Polish
-# UTF-8 Markdown note (`ąćęłńóśźż` / `ĄĆĘŁŃÓŚŹŻ`), pauses both peers, mutates all three files on
-# both sides, resumes until real `*.sync-conflict-*` copies appear on both devices, verifies
-# `SyncthingClient` against the live REST API, and merges all three conflicts on both devices A
-# and B.
+# HOME/XDG dirs), syncs a Brulion SVG drawing, an Obsidian `.excalidraw.md` drawing, a Polish
+# UTF-8 Markdown note (`ąćęłńóśźż` / `ĄĆĘŁŃÓŚŹŻ`) and a JSON Canvas with Polish cards, pauses both
+# peers, edits all four files on both sides — through the real vault, so each device's on-disk
+# History (in its own state folder, never synced) records the version both started from — and
+# resumes until real `*.sync-conflict-*` copies appear on both devices. Then, on both devices A
+# and B, it verifies `SyncthingClient` against the live REST API, merges the drawing and note
+# conflicts with `brulion-sync` + `brulion-drawing` + `brulion-cli-rs`, and resolves all four
+# with `ConflictResolver`: it has to pick the common version out of History by itself, merge the
+# drawings, the canvas and the note keeping both devices' edits, and move the copies to `.trash/`.
 #
 # Usage:
 #   scripts/syncthing-conflict-test.sh
@@ -133,9 +137,25 @@ if [[ ! -x "$cli_bin" ]]; then
   exit 2
 fi
 
-echo "==> Compiling brulion-sync live test binary"
+echo "==> Compiling the brulion-sync and brulion-app-io live test binaries"
 cargo test --manifest-path "$repo_root/rust/Cargo.toml" --locked \
   -p brulion-sync --test syncthing_live --no-run
+cargo test --manifest-path "$repo_root/rust/Cargo.toml" --locked \
+  -p brulion-app-io --test conflicts --no-run
+
+# run_live_test <crate> <test binary> <exact test name> [VAR=value…]: runs that one `#[ignore]`
+# test with the given environment. A name that matches no test would pass with "0 passed", so the
+# run counts only when exactly one test passed.
+run_live_test() {
+  local crate="$1" binary="$2" name="$3" log="$work/live-test.log"
+  shift 3
+  env "$@" cargo test --manifest-path "$repo_root/rust/Cargo.toml" --locked \
+    -p "$crate" --test "$binary" "$name" -- --ignored --nocapture --exact 2>&1 | tee "$log"
+  if ! grep -q "^test result: ok\. 1 passed; 0 failed" "$log"; then
+    echo "syncthing-conflict-test: $crate's $name did not run" >&2
+    exit 1
+  fi
+}
 
 # Allocate four distinct free loopback ports simultaneously.
 read -r gui_a gui_b listen_a listen_b < <(python3 -I - <<'PY'
@@ -173,7 +193,12 @@ for d in a b; do
     "$work/home-$d/cache" "$work/home-$d/run"
   chmod 700 "$work/home-$d/run"
   run_st_env "$d" generate --home="$work/$d" --no-port-probing >/dev/null
-  mkdir -p "$work/vault-$d/assets" "$work/vault-$d/Excalidraw" "$work/vault-$d/Notatki"
+  mkdir -p "$work/vault-$d/assets" "$work/vault-$d/Excalidraw" "$work/vault-$d/Notatki" \
+    "$work/vault-$d/Tablice"
+  # What each device edits offline, and the device's own state folder (History): outside the
+  # folder Syncthing shares.
+  mkdir -p "$work/edits-$d/assets" "$work/edits-$d/Excalidraw" "$work/edits-$d/Notatki" \
+    "$work/edits-$d/Tablice" "$work/state-$d"
 done
 
 id_a="$(run_st_env a device-id --home="$work/a")"
@@ -292,10 +317,11 @@ wait_for "syncthing A" api a GET /rest/system/ping
 wait_for "syncthing B" api b GET /rest/system/ping
 wait_for "A and B to connect" connected a
 
-# Seed the initial drawings and Polish UTF-8 Markdown note on Device A.
+# Seed the initial drawings, Polish UTF-8 Markdown note and JSON Canvas on Device A.
 svg_rel="assets/Szkic ćwiczebny.svg"
 excalidraw_rel="Excalidraw/Szkic ogrodu łąka.excalidraw.md"
 note_rel="Notatki/Zażółć gęślą jaźń.md"
+canvas_rel="Tablice/Plan ogródka żółć.canvas"
 
 cp "$drawings/excalidraw_freedraw.svg" "$work/vault-a/$svg_rel"
 cp "$drawings/obsidian_json.excalidraw.md" "$work/vault-a/$excalidraw_rel"
@@ -307,16 +333,34 @@ cat > "$work/note-base.md" <<'MD'
 - [ ] Odebrać książkę od Łucji
 MD
 cp "$work/note-base.md" "$work/vault-a/$note_rel"
+# A canvas as Obsidian writes one: tab indentation, one card or connection per line.
+cat > "$work/canvas-base.canvas" <<'JSON'
+{
+	"nodes":[
+		{"id":"grzadka","type":"text","text":"Grządka warzywna: ąćęłńóśźż","x":0,"y":0,"width":260,"height":80},
+		{"id":"sciezka","type":"text","text":"Ścieżka żwirowa","x":320,"y":0,"width":260,"height":80},
+		{"id":"kompost","type":"text","text":"Kompostownik (do usunięcia)","x":0,"y":160,"width":260,"height":80},
+		{"id":"studnia","type":"text","text":"Studnia głębinowa","x":320,"y":160,"width":260,"height":80},
+		{"id":"altana","type":"text","text":"Altana pod jabłonią","x":640,"y":0,"width":260,"height":80}
+	],
+	"edges":[
+		{"id":"grzadka-sciezka","fromNode":"grzadka","fromSide":"right","toNode":"sciezka","toSide":"left"},
+		{"id":"sciezka-altana","fromNode":"sciezka","fromSide":"right","toNode":"altana","toSide":"left","label":"Dojście: żółć"}
+	]
+}
+JSON
+cp "$work/canvas-base.canvas" "$work/vault-a/$canvas_rel"
 
-echo "==> Syncing baseline drawings and Polish note A -> B"
+echo "==> Syncing baseline drawings, Polish note and canvas A -> B"
 scan a
 wait_for "SVG drawing to reach B" test -f "$work/vault-b/$svg_rel"
 wait_for "Excalidraw drawing to reach B" test -f "$work/vault-b/$excalidraw_rel"
 wait_for "Polish note to reach B" test -f "$work/vault-b/$note_rel"
+wait_for "canvas to reach B" test -f "$work/vault-b/$canvas_rel"
 wait_for "A and B in sync (baseline)" in_sync
 
-# Pause both devices so each mutates all three files offline.
-echo "==> Pausing peers and mutating SVG, Excalidraw MD, and Polish MD on both sides"
+# Pause both devices so each edits all four files offline.
+echo "==> Pausing peers and editing SVG, Excalidraw MD, Polish MD, and canvas on both sides"
 api a POST "/rest/system/pause?device=$id_b" >/dev/null
 api b POST "/rest/system/pause?device=$id_a" >/dev/null
 
@@ -342,10 +386,23 @@ open(path, "w", encoding="utf-8").write(text)
 PY
 }
 
-# Device A mutations.
-cp "$drawings/conflict_ours.svg" "$work/vault-a/$svg_rel"
-add_line "$work/vault-a/$excalidraw_rel" "kreska-z-laptopa-ąćęł"
-cat > "$work/vault-a/$note_rel" <<'MD'
+# A device's edits are staged in edits-<d>/ and then made in its Syncthing folder as the app makes
+# them — written through the real vault, whose on-disk History (state-<d>/history) keeps the
+# version each write replaces. That version, the one both devices had, is what `ConflictResolver`
+# later has to find by itself as the base of its merges.
+apply_offline_edits() { # apply_offline_edits a|b
+  run_live_test brulion-app-io conflicts syncthing_live::offline_edits_record_history \
+    BRULION_SYNCTHING_VAULT_DIR="$work/vault-$1" \
+    BRULION_SYNCTHING_STATE_DIR="$work/state-$1" \
+    BRULION_SYNCTHING_EDITS_DIR="$work/edits-$1"
+}
+
+# Device A (the laptop): another drawing, a new line, two note lines, and on the canvas a card's
+# text changed, a card deleted, a card and a connection added.
+cp "$drawings/conflict_ours.svg" "$work/edits-a/$svg_rel"
+cp "$work/vault-a/$excalidraw_rel" "$work/edits-a/$excalidraw_rel"
+add_line "$work/edits-a/$excalidraw_rel" "kreska-z-laptopa-ąćęł"
+cat > "$work/edits-a/$note_rel" <<'MD'
 # Zażółć gęślą jaźń — ąćęłńóśźż
 
 - [ ] Kupić żółty ser, ćwikłę i ogórki
@@ -353,14 +410,33 @@ cat > "$work/vault-a/$note_rel" <<'MD'
 - [ ] Odebrać książkę od Łucji
 - [ ] Dodać notatkę z laptopa: ąćęłńóśźż
 MD
+cat > "$work/edits-a/$canvas_rel" <<'JSON'
+{
+	"nodes":[
+		{"id":"szklarnia-laptop-ąćęł","type":"text","text":"Szklarnia z laptopa: ąćęłńóśźż","x":0,"y":320,"width":260,"height":80},
+		{"id":"grzadka","type":"text","text":"Grządka warzywna: ąćęłńóśźż + pomidory (laptop)","x":0,"y":0,"width":260,"height":80},
+		{"id":"sciezka","type":"text","text":"Ścieżka żwirowa","x":320,"y":0,"width":260,"height":80},
+		{"id":"studnia","type":"text","text":"Studnia głębinowa","x":320,"y":160,"width":260,"height":80},
+		{"id":"altana","type":"text","text":"Altana pod jabłonią","x":640,"y":0,"width":260,"height":80}
+	],
+	"edges":[
+		{"id":"grzadka-szklarnia","fromNode":"grzadka","fromSide":"bottom","toNode":"szklarnia-laptop-ąćęł","toSide":"top"},
+		{"id":"grzadka-sciezka","fromNode":"grzadka","fromSide":"right","toNode":"sciezka","toSide":"left"},
+		{"id":"sciezka-altana","fromNode":"sciezka","fromSide":"right","toNode":"altana","toSide":"left","label":"Dojście: żółć"}
+	]
+}
+JSON
+apply_offline_edits a
 
 # Ensure distinct mtimes so Syncthing deterministically produces conflict copies.
 sleep 1.2
 
-# Device B mutations.
-cp "$drawings/conflict_theirs.svg" "$work/vault-b/$svg_rel"
-add_line "$work/vault-b/$excalidraw_rel" "kreska-z-telefonu-ńóśźż"
-cat > "$work/vault-b/$note_rel" <<'MD'
+# Device B (the phone): another drawing, a new line, two note lines, and on the canvas the same
+# card moved, another card's text changed, a card and a connection added.
+cp "$drawings/conflict_theirs.svg" "$work/edits-b/$svg_rel"
+cp "$work/vault-b/$excalidraw_rel" "$work/edits-b/$excalidraw_rel"
+add_line "$work/edits-b/$excalidraw_rel" "kreska-z-telefonu-ńóśźż"
+cat > "$work/edits-b/$note_rel" <<'MD'
 # Zażółć gęślą jaźń — ąćęłńóśźż
 
 - [ ] Kupić żółty ser i ćwikłę
@@ -368,6 +444,24 @@ cat > "$work/vault-b/$note_rel" <<'MD'
 - [ ] Odebrać książkę od Łucji w środę
 - [ ] Dopisać z telefonu: ĄĆĘŁŃÓŚŹŻ
 MD
+cat > "$work/edits-b/$canvas_rel" <<'JSON'
+{
+	"nodes":[
+		{"id":"oczko-telefon-ńóśźż","type":"text","text":"Oczko wodne z telefonu: ĄĆĘŁŃÓŚŹŻ","x":640,"y":160,"width":260,"height":80},
+		{"id":"grzadka","type":"text","text":"Grządka warzywna: ąćęłńóśźż","x":-40,"y":-120,"width":260,"height":80},
+		{"id":"sciezka","type":"text","text":"Ścieżka żwirowa (poszerzyć w środę)","x":320,"y":0,"width":260,"height":80},
+		{"id":"kompost","type":"text","text":"Kompostownik (do usunięcia)","x":0,"y":160,"width":260,"height":80},
+		{"id":"studnia","type":"text","text":"Studnia głębinowa","x":320,"y":160,"width":260,"height":80},
+		{"id":"altana","type":"text","text":"Altana pod jabłonią","x":640,"y":0,"width":260,"height":80}
+	],
+	"edges":[
+		{"id":"altana-oczko","fromNode":"altana","fromSide":"bottom","toNode":"oczko-telefon-ńóśźż","toSide":"top"},
+		{"id":"grzadka-sciezka","fromNode":"grzadka","fromSide":"right","toNode":"sciezka","toSide":"left"},
+		{"id":"sciezka-altana","fromNode":"sciezka","fromSide":"right","toNode":"altana","toSide":"left","label":"Dojście: żółć"}
+	]
+}
+JSON
+apply_offline_edits b
 
 scan a
 scan b
@@ -379,29 +473,38 @@ api a POST "/rest/system/resume?device=$id_b" >/dev/null
 api b POST "/rest/system/resume?device=$id_a" >/dev/null
 wait_for "A and B to reconnect" connected a
 
-copies() { [[ "$(find "$work/vault-$1" -type f -name '*.sync-conflict-*' | wc -l)" -eq 3 ]]; }
-wait_for "3 conflict copies on A" copies a
-wait_for "3 conflict copies on B" copies b
+copies() { [[ "$(find "$work/vault-$1" -type f -name '*.sync-conflict-*' | wc -l)" -eq 4 ]]; }
+wait_for "4 conflict copies on A" copies a
+wait_for "4 conflict copies on B" copies b
 wait_for "A and B in sync (post-conflict)" in_sync
 
 echo "==> Verifying brulion-sync SyncthingClient against live Syncthing A REST API"
-BRULION_SYNCTHING_URL="http://127.0.0.1:$gui_a" \
+run_live_test brulion-sync syncthing_live syncthing_live_rest_api \
+  BRULION_SYNCTHING_URL="http://127.0.0.1:$gui_a" \
   BRULION_SYNCTHING_API_KEY="$key_a" \
   BRULION_SYNCTHING_FOLDER_ID="brulion" \
-  BRULION_SYNCTHING_VAULT_DIR="$work/vault-a" \
-  cargo test --manifest-path "$repo_root/rust/Cargo.toml" --locked \
-    -p brulion-sync --test syncthing_live syncthing_live_rest_api -- --ignored --nocapture --exact
+  BRULION_SYNCTHING_VAULT_DIR="$work/vault-a"
 
 for d in a b; do
   label="$(tr 'a-b' 'A-B' <<< "$d")"
   echo "==> Merging real Syncthing conflicts on device $label:"
   (cd "$work/vault-$d" && find . -type f -not -path './.st*' | sort | sed 's/^/    /')
-  BRULION_SYNCTHING_CONFLICT_DIR="$work/vault-$d" \
+  # brulion-sync's test knows the drawings and the note: it gets the folder without the canvas.
+  rm -rf "$work/sync-view"
+  cp -a "$work/vault-$d" "$work/sync-view"
+  rm -rf "$work/sync-view/Tablice"
+  run_live_test brulion-sync syncthing_live syncthing_live_conflict_merge_drawings_and_notes \
+    BRULION_SYNCTHING_CONFLICT_DIR="$work/sync-view" \
     BRULION_SYNCTHING_NOTE_BASE_FILE="$work/note-base.md" \
-    BRULION_CLI_BIN="$cli_bin" \
-    cargo test --manifest-path "$repo_root/rust/Cargo.toml" --locked \
-      -p brulion-sync --test syncthing_live syncthing_live_conflict_merge_drawings_and_notes \
-      -- --ignored --nocapture --exact
+    BRULION_CLI_BIN="$cli_bin"
+
+  echo "==> Resolving all four conflicts on device $label with ConflictResolver and its History"
+  run_live_test brulion-app-io conflicts \
+    syncthing_live::conflict_resolver_merges_with_history_base \
+    BRULION_SYNCTHING_CONFLICT_DIR="$work/vault-$d" \
+    BRULION_SYNCTHING_STATE_DIR="$work/state-$d" \
+    BRULION_SYNCTHING_NOTE_BASE_FILE="$work/note-base.md" \
+    BRULION_SYNCTHING_CANVAS_BASE_FILE="$work/canvas-base.canvas"
 done
 
 echo "==> syncthing-conflict-test: PASS"
