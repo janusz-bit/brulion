@@ -1181,6 +1181,8 @@ export const de: TranslationDict = {
   extensionsLiveSubmitBtn: 'Absenden',
   extensionsLiveDecrement: 'Wert verringern',
   extensionsLiveIncrement: 'Wert erhöhen',
+  extensionsLivePictureFrom: 'Bild von {host}',
+  extensionsLiveShowPictures: 'Bilder anzeigen',
   extensionsExercisesToggleBtn: 'Übungskatalog',
   extensionsExercisesTitle: 'Übungskatalog (offline)',
   extensionsExercisesSubtitle: 'Integrierter Übungskatalog mit Schritt-für-Schritt-Anleitungen.',

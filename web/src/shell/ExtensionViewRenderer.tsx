@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ExternalLink,
+  ImageOff,
   Minus,
   MoreHorizontal,
   Play,
@@ -15,12 +16,12 @@ import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from '
 import { Badge, Button, EmptyState, Kbd } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
-  isSafeExternalUrl,
   resolveVaultAssetUrl,
   type ExtMenuItemDto,
   type ExtNodeDto,
   type ExtTimerDto,
 } from '@/rpc';
+import { useAppStore } from '@/store/appStore';
 import { ViewErrorBoundary } from './ErrorBoundary';
 import { InlineMarkdown } from './InlineMarkdown';
 
@@ -501,6 +502,111 @@ function DeclarativeSvgChart({
   );
 }
 
+/** What a `pictures` item's `src` names: a picture on the internet or a file of the notebook. */
+type ExtPictureSource =
+  | { kind: 'web'; url: string; host: string }
+  | { kind: 'notebook'; path: string };
+
+/**
+ * Tells a `pictures` item's `src` by the address itself, never by the node's `web` / `host` (the
+ * tree is the extension's to get wrong): an `http://` / `https://` address, parsed, is a picture
+ * from the web — fetched only once the user allows its host; anything else with a scheme
+ * (`javascript:`, `data:`, `blob:`, `file:`…) is no picture; the rest is a path of the notebook.
+ */
+function extPictureSource(rawSrc: string): ExtPictureSource | null {
+  const src = rawSrc.trim();
+  if (!src) return null;
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(src)) return { kind: 'notebook', path: src };
+  if (!/^https?:\/\//i.test(src)) return null;
+  try {
+    const url = new URL(src);
+    if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !url.hostname) return null;
+    return { kind: 'web', url: url.href, host: url.host };
+  } catch {
+    return null;
+  }
+}
+
+interface ExtPicturesNodeProps {
+  label: string;
+  /** The node's `items` as they came: texts or `{ src, alt?, caption? }`. */
+  items: unknown;
+  vaultPath: string;
+  /** May this host's pictures be fetched: "Show pictures from the web", or allowed here. */
+  hostAllowed: (host: string) => boolean;
+  /** "Show the pictures": the user allows the hosts that wait in this node. */
+  onAllowHosts: (hosts: string[]) => void;
+}
+
+/**
+ * A `pictures` node. The notebook's pictures show at once; one from the web is not fetched until
+ * its host is allowed — loading it tells its server the device's IP address — and says "Picture
+ * from <host>" in its box meanwhile, with one "Show the pictures" under the node for them all.
+ */
+function ExtPicturesNode({
+  label,
+  items,
+  vaultPath,
+  hostAllowed,
+  onAllowHosts,
+}: ExtPicturesNodeProps) {
+  const { t } = useI18n();
+  const figures = (Array.isArray(items) ? items : []).flatMap((raw: unknown) => {
+    const item = typeof raw === 'string' ? { src: raw } : isPlainRecord(raw) ? raw : null;
+    if (!item) return [];
+    const source = extPictureSource(asString(item.src));
+    if (!source) return [];
+    const caption = asString(item.caption);
+    const alt = asString(item.alt) || caption;
+    if (source.kind === 'web') {
+      const waiting = !hostAllowed(source.host);
+      return [{ url: source.url, host: source.host, web: true, waiting, alt, caption }];
+    }
+    const url = resolveVaultAssetUrl(vaultPath, source.path);
+    return url ? [{ url, host: '', web: false, waiting: false, alt, caption }] : [];
+  });
+  const waitingHosts = [...new Set(figures.filter((f) => f.waiting).map((f) => f.host))];
+
+  return (
+    <div className="ext-pictures" data-testid="ext-pictures">
+      {label ? <div className="ext-pictures__label">{label}</div> : null}
+      <div className="ext-pictures__grid">
+        {figures.map((figure, idx) => (
+          <figure key={idx} className="ext-picture">
+            {figure.waiting ? (
+              <div className="ext-picture__waiting" data-testid="ext-picture-waiting">
+                <ImageOff size={16} aria-hidden="true" />
+                <span>{t('extensionsLivePictureFrom', { host: figure.host })}</span>
+              </div>
+            ) : (
+              <img
+                src={figure.url}
+                alt={figure.alt}
+                loading="lazy"
+                {...(figure.web ? { referrerPolicy: 'no-referrer' as const } : {})}
+              />
+            )}
+            {figure.caption ? <figcaption>{figure.caption}</figcaption> : null}
+          </figure>
+        ))}
+      </div>
+      {waitingHosts.length > 0 ? (
+        <div className="ext-pictures__web-off" data-testid="ext-pictures-web-off">
+          <span>{t('gymMediaWebOff')}</span>
+          <Button
+            type="button"
+            size="sm"
+            data-testid="ext-pictures-show"
+            onClick={() => onAllowHosts(waitingHosts)}
+          >
+            {t('extensionsLiveShowPictures')}
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 /**
  * An extension's view, drawn from the tree the extension returned. The tree is the extension's
  * to get wrong: one that cannot be drawn shows the inline error in the view's place (the host
@@ -530,6 +636,18 @@ function ExtensionViewTree({
   const baseId = useId();
   const [formValues, setFormValues] = useState<Record<string, string>>({});
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
+  // Settings → Editor → "Show pictures from the web"; not known yet counts as off. Without it the
+  // hosts the user allowed with "Show the pictures" are remembered per view, while this view is
+  // on the screen: the view drawn anew (another exercise) does not ask again, a new host does.
+  const webPicturesShown = useAppStore((s) => s.settings?.webPicturesShown === true);
+  const [allowedPictureHosts, setAllowedPictureHosts] = useState<Record<string, string[]>>({});
+  const pictureHostAllowed = (host: string) =>
+    webPicturesShown || (allowedPictureHosts[activeViewId] ?? []).includes(host);
+  const allowPictureHosts = (hosts: string[]) =>
+    setAllowedPictureHosts((prev) => ({
+      ...prev,
+      [activeViewId]: [...new Set([...(prev[activeViewId] ?? []), ...hosts])],
+    }));
 
   useEffect(() => {
     setOpenMenuKey(null);
@@ -1254,25 +1372,14 @@ function ExtensionViewTree({
 
       case 'pictures':
         return (
-          <div key={pathKey} className="ext-pictures">
-            {current.label ? <div className="ext-pictures__label">{current.label}</div> : null}
-            <div className="ext-pictures__grid">
-              {current.items.map((pic, idx) => {
-                const resolved = pic.web
-                  ? isSafeExternalUrl(pic.src)
-                    ? pic.src
-                    : undefined
-                  : resolveVaultAssetUrl(vaultPath, pic.src);
-                if (!resolved) return null;
-                return (
-                  <figure key={`${pathKey}-pic-${idx}`} className="ext-picture">
-                    <img src={resolved} alt={pic.alt || pic.caption || ''} loading="lazy" />
-                    {pic.caption ? <figcaption>{pic.caption}</figcaption> : null}
-                  </figure>
-                );
-              })}
-            </div>
-          </div>
+          <ExtPicturesNode
+            key={pathKey}
+            label={current.label}
+            items={current.items}
+            vaultPath={vaultPath}
+            hostAllowed={pictureHostAllowed}
+            onAllowHosts={allowPictureHosts}
+          />
         );
 
       case 'timer':

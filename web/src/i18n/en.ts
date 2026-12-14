@@ -1180,6 +1180,8 @@ export const en: TranslationDict = {
   extensionsLiveSubmitBtn: 'Submit',
   extensionsLiveDecrement: 'Decrease value',
   extensionsLiveIncrement: 'Increase value',
+  extensionsLivePictureFrom: 'Picture from {host}',
+  extensionsLiveShowPictures: 'Show the pictures',
   extensionsExercisesToggleBtn: 'Exercise Encyclopedia',
   extensionsExercisesTitle: 'Exercise Encyclopedia (offline)',
   extensionsExercisesSubtitle: 'Bundled exercise catalog with step-by-step form instructions.',

@@ -7696,6 +7696,31 @@ input[type='checkbox'].b-switch:focus-visible {
   color: var(--brulion-fg-muted);
 }
 
+/* A picture from the web that waits for "Show the pictures": its 3:2 box names the host. */
+.ext-picture__waiting {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--brulion-space-1);
+  aspect-ratio: 3 / 2;
+  padding: var(--brulion-space-2) var(--brulion-space-1);
+  font-size: var(--brulion-text-meta);
+  color: var(--brulion-fg-muted);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.ext-pictures__web-off {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  margin-top: var(--brulion-space-2);
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+}
+
 .ext-timer-banner {
   display: inline-flex;
   align-items: center;
