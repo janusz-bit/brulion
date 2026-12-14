@@ -43,14 +43,23 @@ else
   python=(nix shell nixpkgs#python3 --command python3)
 fi
 
+is_semver() {
+  local LC_ALL=C
+  [[ $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+}
+
 version=$(awk '
   /^[[:space:]]*\[workspace\.package\][[:space:]]*(#.*)?$/ { in_sec = 1; next }
   /^[[:space:]]*\[/ { in_sec = 0 }
-  in_sec && /^[[:space:]]*version[[:space:]]*=[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+"/ {
+  in_sec && /^[[:space:]]*version[[:space:]]*=[[:space:]]*"[^"]*"[[:space:]]*(#.*)?$/ {
     sub(/^[^"]*"/, ""); sub(/".*/, ""); print; exit
   }
 ' "$root/rust/Cargo.toml")
-[[ -n $version ]] || { log "no [workspace.package] version in rust/Cargo.toml"; exit 2; }
+[[ -n $version ]] || { log 'no [workspace.package] version = "X.Y.Z" in rust/Cargo.toml'; exit 2; }
+is_semver "$version" || {
+  log "invalid [workspace.package] version in rust/Cargo.toml: expected X.Y.Z, got '$version'"
+  exit 2
+}
 mkdir -p "$out"
 
 "${python[@]}" - "$root/clipper" "$out" "$version" "$store" <<'PY'

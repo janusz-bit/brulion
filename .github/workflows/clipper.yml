@@ -2,6 +2,8 @@
 #   - its unit tests (clipper/test/*.test.mjs with `node --test`): the clip request, settings,
 #     templates, the manifest's ids against the host's (rust/crates/brulion-clipper), and the
 #     English, Polish and German translations kept alike;
+#   - its packaging script tests (scripts/clipper-pack.sh via tests/scripts/tst_clipper_pack.sh):
+#     syntax, shellcheck, X.Y.Z semver validation, and reproducible archive generation;
 #   - the extension in a real Chromium with brulion-cli as its native messaging host
 #     (scripts/web-test.sh --clipper: tests/web/clipper.e2e.mjs), in each of the three languages.
 # Only changes to the extension, its tests and the host start it. brulion-cli is built without a
@@ -19,6 +21,8 @@ on:
       - tests/web/package.json
       - tests/web/package-lock.json
       - scripts/web-test.sh
+      - scripts/clipper-pack.sh
+      - tests/scripts/tst_clipper_pack.sh
       - rust/crates/brulion-clipper/**
       - rust/crates/brulion-cli/src/commands/clip.rs
       - .github/workflows/clipper.yml
@@ -31,6 +35,8 @@ on:
       - tests/web/package.json
       - tests/web/package-lock.json
       - scripts/web-test.sh
+      - scripts/clipper-pack.sh
+      - tests/scripts/tst_clipper_pack.sh
       - rust/crates/brulion-clipper/**
       - rust/crates/brulion-cli/src/commands/clip.rs
       - .github/workflows/clipper.yml
@@ -58,6 +64,21 @@ jobs:
       # The files are named: Node 22 no longer takes a folder for the tests in it.
       - name: Unit tests
         run: node --test clipper/test/*.test.mjs
+
+  pack:
+    name: Packaging script tests (clipper-pack.sh)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Script syntax and lint
+        run: |
+          bash -n scripts/clipper-pack.sh tests/scripts/tst_clipper_pack.sh
+          shellcheck -S warning scripts/clipper-pack.sh tests/scripts/tst_clipper_pack.sh
+
+      - name: Packaging script tests
+        run: bash tests/scripts/tst_clipper_pack.sh
 
   e2e:
     name: Chromium E2E (English, Polish, German)
