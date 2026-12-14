@@ -1015,10 +1015,10 @@ function frameDone(): Promise<void> {
  * the pair. So the page gets React's commit and one frame.
  *
  * A key that left the backend something to answer (Enter there makes a block, which takes the
- * keyboard once it is drawn) is waited for as a command of its own would be: the answers, and
- * the page settled. False when `settleMax` was not enough for that — a call that takes long, a
- * page that never rests: not this key's doing — and the caller, by passing the answer back as
- * `patient`, gives the keys after it their frame only.
+ * keyboard once it is drawn) is waited for as a command of its own would be: the answers, what
+ * the page makes of them, and the page settled. False when `settleMax` was not enough for that —
+ * a call that takes long, a page that never rests: not this key's doing — and the caller, by
+ * passing the answer back as `patient`, gives the keys after it their frame only.
  */
 async function pageTookKey(patient: boolean): Promise<boolean> {
   // React's commit, and the handler's own promises up to what they ask of the backend.
@@ -1029,13 +1029,29 @@ async function pageTookKey(patient: boolean): Promise<boolean> {
     return patient;
   }
   const started = now();
-  while (pendingRpcCalls() > 0 || !isQuiet(bridgeTimings.settleQuiet)) {
+  // Whether the page has had its turn with the answers that came.
+  let drawn = false;
+  for (;;) {
+    if (pendingRpcCalls() > 0) {
+      drawn = false;
+    } else if (!drawn) {
+      // The last answer may have come in the turn before this one (a busy machine runs the two
+      // back to back). What the page makes of it is still to come then — React commits the new
+      // block in a task of its own — and until it does the page is as quiet as it was while it
+      // waited: the next key would go where this one was typed. So, as after the key itself,
+      // the page gets React's commit and one frame before its quiet counts.
+      await sleep(0);
+      await frameDone();
+      drawn = true;
+      continue;
+    } else if (isQuiet(bridgeTimings.settleQuiet)) {
+      return true;
+    }
     if (now() - started >= bridgeTimings.settleMax) {
       return false;
     }
     await sleep(20);
   }
-  return true;
 }
 
 async function typeText(params: Params, reqId: number): Promise<Json> {
