@@ -4,7 +4,19 @@
 
 export const api = globalThis.browser ?? globalThis.chrome;
 
-/** The text `key` in the browser's language (English when there is no Polish one). */
+/** The languages of the translations (_locales/<language>/); the first is the fallback (`default_locale`). */
+export const LANGUAGES = Object.freeze(['en', 'pl', 'de']);
+
+/**
+ * The translation a browser shows for its UI language: `de`, `de-AT` and `de_CH` give `de`, `pl-PL`
+ * gives `pl`, every language without a translation gives `en`.
+ */
+export function languageOf(uiLanguage) {
+  const primary = String(uiLanguage ?? '').trim().toLowerCase().split(/[-_]/)[0];
+  return LANGUAGES.includes(primary) ? primary : LANGUAGES[0];
+}
+
+/** The text `key` in the browser's language (English when the extension has no such translation). */
 export function t(key, substitutions) {
   const text = api?.i18n?.getMessage(key, substitutions);
   return text || key;
@@ -22,8 +34,7 @@ export function localize(root) {
     element.setAttribute('title', t(element.dataset.i18nTitle));
   for (const element of root.querySelectorAll('[data-i18n-aria-label]'))
     element.setAttribute('aria-label', t(element.dataset.i18nAriaLabel));
-  const language = api?.i18n?.getUILanguage?.() ?? 'en';
-  root.documentElement?.setAttribute('lang', language.toLowerCase().startsWith('pl') ? 'pl' : 'en');
+  root.documentElement?.setAttribute('lang', languageOf(api?.i18n?.getUILanguage?.()));
 }
 
 /** Is this Firefox (no service worker, no notification buttons)? */

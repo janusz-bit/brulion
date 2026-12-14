@@ -8,7 +8,8 @@ a page you choose ("## To read"), filled into a **template** (Brulion's own, in 
 Obsidian's Web Clipper or Joplin, a page of your templates folder, or your own text).
 
 One code base for **Chrome, Chromium, Brave, Edge** (Manifest V3, version 121 or newer) and
-**Firefox** (140 or newer), in the browser's language: Polish or English.
+**Firefox** (140 or newer), in the browser's language: English, Polish or German (English in any
+other).
 
 There is no server and no account. The extension hands the clip to **`brulion-cli`** on the same
 computer — the browser starts it as a *native messaging host* — which converts the HTML with
@@ -100,9 +101,9 @@ Click the extension's button (**Alt+Shift+B** opens it), choose, **Clip**:
   (the title and the address — with the selection, when there is one). What a page does not have is
   greyed out.
 * **Title**: the new page's name (the page's own title by default).
-* **Save to**: *A new page* in a **folder** (`Clippings` — `Wycinki` in Polish — by default; empty:
-  the notebook's main folder; `Reading/Nature` makes the folders), optionally **also linked from
-  today's journal**; *Today's journal* (a block at its end, the journal template filling a new day);
+* **Save to**: *A new page* in a **folder** (`Clippings` — `Wycinki` in Polish, `Ausschnitte` in
+  German — by default; empty: the notebook's main folder; `Reading/Nature` makes the folders),
+  optionally **also linked from today's journal**; *Today's journal* (a block at its end, the journal template filling a new day);
   *Under a heading of a page*: type a page's name, pick its heading — the clip is the last block of
   that heading's section.
 * **Template**, **Tags** (comma-separated: `reading, recipes`), **Save the pictures into the
@@ -413,15 +414,24 @@ say so. The store package (`--store`) is not attached: it belongs to the store l
   browsers' arguments, `clip install` / `status` / `uninstall` / `manifest` in a private home.
 * `tst_io_html`: the converter's article rows and the math formulas of every source (KaTeX, MathJax 2
   and 3, Wikipedia, plain MathML, Pandoc; the MathML → TeX table; the text around a formula; limits).
-* `tst_clipper_extension`: `node --test clipper/test/` — the clip request, settings, templates, the
-  manifest's ids against the host's, the translations (both languages, every key used), the page
-  reader's `srcset` and its MathJax 2 script copies (skipped without node).
+* `node --test clipper/test/*.test.mjs` (the files named: Node 22 takes no folder) — the clip
+  request, settings, templates, the manifest's ids and the host's name against the host's
+  (`rust/crates/brulion-clipper/src/nativehost.rs`), which translation a browser's language gets
+  (`de-AT` → German, any other language → English), the translations (English, Polish and German:
+  the same keys and substitutions, every key used, each language's own letters, nothing left in
+  English by mistake), the page reader's `srcset` and its MathJax 2 script copies.
 * `scripts/web-test.sh --clipper` (`tests/web/clipper.e2e.mjs`, Playwright): the extension in a real
-  Chromium with brulion-cli as its host — the popup clipping an article into a page with its picture
-  (Polish texts, the preview), a selection and a link from the context menus into the journal, a
-  screenshot, the popup without a host. `BRULION_CLIPPER_SCREENSHOTS=<dir>` saves the popup and the
-  options page, light and dark. Firefox is checked by `web-ext lint` only (Playwright cannot load an
-  extension into Firefox).
+  Chromium with brulion-cli as its host, once in Polish, in English and in German — the popup
+  clipping an article into a page with its picture (the language's texts, the page's `lang`, the
+  preview), a selection and a link from the context menus into the journal, a screenshot, the popup
+  without a host, the options page. On Linux Chromium takes an extension's language from its
+  environment (`LANGUAGE`, then `LC_ALL`, `LC_MESSAGES`, `LANG`), not from Playwright's `locale`, so
+  the test gives each browser its own and the machine's language does not matter.
+  `BRULION_CLIPPER_SCREENSHOTS=<dir>` saves the popup and the options page of each language, light
+  and dark. Firefox is checked by `web-ext lint` only (Playwright cannot load an extension into
+  Firefox).
+* GitHub Actions runs both in `.github/workflows/clipper.yml`, for changes to the extension, these
+  tests or the host (`rust/crates/brulion-clipper`, brulion-cli's `clip`).
 
 ## Troubleshooting
 
