@@ -396,21 +396,6 @@ no open items left.
     followed by `spell.addWord` (including Polish diacritics), plus updated
     `tests/desktop/backup-dictionary.test.mjs`.
 
-* **Extract shared notebook-data listing into `brulion-vault` and fix `brulion-sync` not uploading
-  `.brulion/comments/*.md`** *(proposed by Fable 5.2 in PR #292, 2026-12-14)*
-  * **Problem:** `list_local` in `rust/crates/brulion-sync/src/syncrun.rs:735-755` reads
-    `vault.files()` (which omits `.brulion/**`) and adds only `NOTEBOOK_SETTINGS_FILES`, so WebDAV
-    and device-folder sync never upload `.brulion/comments/*.md` even though `is_syncable_path`
-    accepts them and `docs/SYNTAX.md` says they sync. Meanwhile `is_notebook_data_file` and the
-    disk listing of `.brulion/` data files are duplicated across `brulion-backup/src/backup.rs` and
-    `brulion-github/src/reposync.rs`.
-  * **Done when:** `brulion-vault` provides one shared `is_notebook_data_file` predicate and disk
-    listing used by `brulion-backup`, `brulion-github`, and `brulion-sync`, and WebDAV /
-    device-folder sync propagates comment creations, edits, and deletions between devices.
-  * **Tests:** Two-device sync test in `rust/crates/brulion-sync/tests/devices.rs` (comment created
-    on device A reaches device B and vice versa; removal follows; Polish text), plus existing
-    `brulion-backup` and `brulion-github` suites.
-
 * **Stop `CommentStore::all` from surfacing comment conflict copies as duplicate comments**
   *(proposed by Fable 5.2 in PR #292, 2026-12-14)*
   * **Problem:** `.brulion/comments/<id>.conflict-GitHub-<stamp>.md` (and Syncthing
@@ -742,3 +727,17 @@ no open items left.
     existing undoable TSV actions.
   * **Tests:** Vitest pointer-event range tests and a Mobile Playwright E2E test in
     `tests/web/wasm-app.e2e.mjs`.
+
+* **Sync `.brulion/chats/*.json` from local vaults in `brulion-sync`** *(proposed by Gemini 4 Neon
+  in PR #317, 2026-12-14)*
+  * **Problem:** `is_syncable_path` (`rust/crates/brulion-sync/src/syncengine.rs`) and `is_tracked`
+    (`rust/crates/brulion-vault/src/util.rs`) accept `.brulion/chats/*.json`, yet `list_local`
+    (`rust/crates/brulion-sync/src/syncrun.rs`) omits them because `Vault::files()` excludes
+    `.brulion/**` and `Vault::notebook_data_files()` intentionally excludes chats (matching
+    `brulion-backup` and `brulion-github`).
+  * **Done when:** `brulion-vault` provides a shared chat-thread listing helper (or `brulion-sync`
+    lists `.brulion/chats/*.json` alongside `notebook_data_files` in `list_local`,
+    `find_conflict_copy`, and `check_local_unchanged`), so WebDAV and device-folder sync propagate
+    `.brulion/chats/*.json` creations, edits, and deletions between devices.
+  * **Tests:** Two-device sync tests in `rust/crates/brulion-sync/tests/devices.rs` and
+    `tests/folder.rs` covering `.brulion/chats/*.json` sync (including Polish content).
