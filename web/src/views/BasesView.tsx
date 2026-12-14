@@ -31,17 +31,49 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
 } from 'react';
 import { Button, Chip } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { normalizeRpcError, type BaseFileSummaryDto, type RichBaseBlock } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import {
+  checkboxValueFromText,
+  clampGridPos,
+  encodeTsv,
+  gridRange,
+  gridRangeCellCount,
+  gridRangeContains,
+  isPrintableGridKey,
+  moveGridPos,
+  parseTsv,
+  planGridPaste,
+  tabGridPos,
+  type GridMoveKey,
+  type GridPos,
+  type GridRange,
+} from './basesGrid';
+
+/** One cell's new value, as `onCellSave` takes it. */
+export interface BaseCellChange {
+  rowPageId: string;
+  property: string;
+  value: string;
+  valueType?: string;
+}
 
 export interface BaseBlockRendererProps {
   block: RichBaseBlock;
   querySource?: string;
   onSelectView?: (viewIndex: number) => void;
   onCellSave?: (rowPageId: string, property: string, value: string, valueType?: string) => Promise<void>;
+  /**
+   * Several cells written as one step (a paste, a cleared range, an undo), so that the host
+   * re-evaluates the view once. It answers with one flag per change — `false` for a cell that was
+   * refused — or nothing when every change was written. Without it the table writes the cells one
+   * after another through `onCellSave`.
+   */
+  onCellsSave?: (changes: BaseCellChange[]) => Promise<boolean[] | void>;
   onCreateCard?: (title: string, groupProperty: string, groupValue: string) => Promise<void>;
   onCreateRow?: (title: string, inheritedTags: string[]) => Promise<void>;
   onRunQuery?: (source: string) => Promise<void>;
@@ -50,6 +82,47 @@ export interface BaseBlockRendererProps {
 
 const VIEW_KINDS = ['table', 'board', 'gallery', 'calendar', 'list'] as const;
 type BaseViewKind = (typeof VIEW_KINDS)[number];
+
+/** A cell of the table's grid: where it is drawn, and the row and column it belongs to — the
+ * cursor follows those when the rows are sorted or a column is hidden. */
+interface GridCellRef extends GridPos {
+  path: string;
+  colId: string;
+}
+
+/** The cell being edited and the text typed so far. */
+interface EditingCell {
+  rowPath: string;
+  colIdx: number;
+  draft: string;
+  original: string;
+  property: string;
+  valueType: string;
+}
+
+/** One cell's change inside an undoable step. */
+interface CellEdit {
+  rowPath: string;
+  property: string;
+  valueType: string;
+  before: string;
+  after: string;
+}
+
+const NO_CELL_KEYS: ReadonlySet<string> = new Set();
+const GRID_UNDO_LIMIT = 100;
+
+function cellStateKey(rowPath: string, property: string): string {
+  return `${rowPath}:${property}`;
+}
+
+/** A field that takes typed text — keys and the clipboard inside it are its own. */
+function isTextEntryTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true;
+  if (target instanceof HTMLInputElement) return target.type !== 'checkbox';
+  return target.isContentEditable;
+}
 
 function buildMonthGrid(year: number, monthIndex: number): Array<{ iso: string; day: number; outside: boolean }> {
   const first = new Date(year, monthIndex, 1);
@@ -170,6 +243,7 @@ export function BaseBlockRenderer({
   querySource = '',
   onSelectView,
   onCellSave,
+  onCellsSave,
   onCreateCard,
   onCreateRow,
   onRunQuery,
@@ -180,15 +254,34 @@ export function BaseBlockRenderer({
   const createPage = useAppStore((s) => s.createPage);
   const setPageProperty = useAppStore((s) => s.setPageProperty);
   const refreshCoreData = useAppStore((s) => s.refreshCoreData);
+  const pushToast = useAppStore((s) => s.pushToast);
 
   const [localKindOverride, setLocalKindOverride] = useState<BaseViewKind | null>(null);
-  const [editingCell, setEditingCell] = useState<{
-    rowPath: string;
-    colIdx: number;
-    draft: string;
-  } | null>(null);
-  const [savingKey, setSavingKey] = useState<string | null>(null);
-  const [cellErrorKey, setCellErrorKey] = useState<string | null>(null);
+  const [editingCell, setEditingCellState] = useState<EditingCell | null>(null);
+  const [savingKeys, setSavingKeys] = useState<ReadonlySet<string>>(NO_CELL_KEYS);
+  const [cellErrorKeys, setCellErrorKeys] = useState<ReadonlySet<string>>(NO_CELL_KEYS);
+
+  // The table as a keyboard grid: the cell cursor, the selection's other corner, and the steps
+  // Ctrl+Z takes back.
+  const [gridCursor, setGridCursor] = useState<GridCellRef | null>(null);
+  const [gridAnchor, setGridAnchor] = useState<GridCellRef | null>(null);
+  const [gridLiveMsg, setGridLiveMsg] = useState('');
+  const [, setGridFocusTick] = useState(0);
+  const tableRef = useRef<HTMLTableElement | null>(null);
+  const focusCursorRef = useRef(false);
+  const editingRef = useRef<EditingCell | null>(null);
+  const undoStackRef = useRef<CellEdit[][]>([]);
+  const redoStackRef = useRef<CellEdit[][]>([]);
+  const gridQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const cellSaversRef = useRef({ onCellSave, onCellsSave });
+  useEffect(() => {
+    cellSaversRef.current = { onCellSave, onCellsSave };
+  }, [onCellSave, onCellsSave]);
+
+  const setEditingCell = (next: EditingCell | null) => {
+    editingRef.current = next;
+    setEditingCellState(next);
+  };
   const [sortCol, setSortCol] = useState<number | null>(null);
   const [sortDesc, setSortDesc] = useState(false);
   const [quickSearch, setQuickSearch] = useState('');
@@ -440,19 +533,519 @@ export function BaseBlockRenderer({
   const effectiveGroupProp =
     block.groupProperty || block.columns[1]?.property || block.columns[1]?.id || 'status';
 
-  const commitCell = async (rowPageId: string, property: string, value: string, valueType: string) => {
-    setEditingCell(null);
-    if (!onCellSave) return;
-    const key = `${rowPageId}:${property}`;
-    setSavingKey(key);
-    setCellErrorKey(null);
-    try {
-      await onCellSave(rowPageId, property, value, valueType);
-    } catch {
-      setCellErrorKey(key);
-    } finally {
-      setSavingKey(null);
+  // ── The table as a keyboard grid ────────────────────────────────────────────────────────────
+  // The grid is the rows as drawn (sorted, filtered, collapsed groups left out) by the shown
+  // columns; group headings and the summary row are not part of it.
+  const gridRows = useMemo(
+    () =>
+      tableGroups
+        ? tableGroups.flatMap((group) => (collapsedGroups.has(group.key) ? [] : group.rows))
+        : sortedRows,
+    [tableGroups, collapsedGroups, sortedRows],
+  );
+  const gridRowIndex = useMemo(() => new Map(gridRows.map((row, idx) => [row, idx])), [gridRows]);
+  const gridSize = { rows: gridRows.length, cols: visibleColumns.length };
+  const hasGrid = effectiveKind === 'table' && gridSize.rows > 0 && gridSize.cols > 0;
+
+  const resolveGridRef = (ref: GridCellRef | null): GridPos | null => {
+    if (!ref) return null;
+    let row =
+      gridRows[ref.row]?.path === ref.path
+        ? ref.row
+        : gridRows.findIndex((r) => r.path === ref.path);
+    if (row < 0) row = ref.row;
+    let col =
+      visibleColumns[ref.col]?.col.id === ref.colId
+        ? ref.col
+        : visibleColumns.findIndex((c) => c.col.id === ref.colId);
+    if (col < 0) col = ref.col;
+    return clampGridPos({ row, col }, gridSize);
+  };
+  const cursorPos = resolveGridRef(gridCursor);
+  const anchorPos = resolveGridRef(gridAnchor) ?? cursorPos;
+  const gridSelection: GridRange | null =
+    cursorPos && anchorPos ? gridRange(anchorPos, cursorPos) : null;
+  const gridSelectionIsRange = gridSelection !== null && gridRangeCellCount(gridSelection) > 1;
+  // Roving tabindex: the cursor's cell is the grid's one tab stop, the first cell before any.
+  const gridTabStop: GridPos = cursorPos ?? { row: 0, col: 0 };
+
+  const makeGridRef = (pos: GridPos): GridCellRef | null => {
+    const row = gridRows[pos.row];
+    const shown = visibleColumns[pos.col];
+    return row && shown ? { row: pos.row, col: pos.col, path: row.path, colId: shown.col.id } : null;
+  };
+
+  const placeGridCursor = (pos: GridPos, opts: { extend?: boolean; focus?: boolean } = {}) => {
+    const ref = makeGridRef(pos);
+    if (!ref) return;
+    setGridCursor(ref);
+    if (!opts.extend) setGridAnchor(ref);
+    else if (!gridAnchor) setGridAnchor(cursorPos ? makeGridRef(cursorPos) : ref);
+    if (opts.focus !== false) focusCursorRef.current = true;
+  };
+
+  // The focus follows the cursor: after a key moved it, an edit closed, or a save redrew the rows.
+  useEffect(() => {
+    if (!focusCursorRef.current || editingCell) return;
+    focusCursorRef.current = false;
+    if (!cursorPos) return;
+    tableRef.current
+      ?.querySelector<HTMLElement>(
+        `[data-grid-row="${cursorPos.row}"][data-grid-col="${cursorPos.col}"]`,
+      )
+      ?.focus();
+  });
+
+  // A row that went away while its cell was open (a re-evaluation dropped it) takes the editor
+  // with it.
+  useEffect(() => {
+    if (editingCell && !gridRows.some((row) => row.path === editingCell.rowPath)) {
+      editingRef.current = null;
+      setEditingCellState(null);
     }
+  }, [editingCell, gridRows]);
+
+  // Another base has other rows: its steps are not this table's to undo.
+  const gridIdentity = `${block.path ?? ''}\u0000${block.title}`;
+  useEffect(() => {
+    undoStackRef.current = [];
+    redoStackRef.current = [];
+  }, [gridIdentity]);
+
+  /** What the grid knows of a cell: its value, and whether a key or a paste may write it. */
+  const gridCellAt = (pos: GridPos) => {
+    const row = gridRows[pos.row];
+    const shown = visibleColumns[pos.col];
+    if (!row || !shown) return null;
+    const { col, origIdx } = shown;
+    const cell = row.cells[origIdx];
+    const canSave = Boolean(onCellSave || onCellsSave) && col.editable;
+    const isCheckbox = canSave && col.typeName === 'checkbox';
+    // The first column's link opens its note; it is never a field.
+    const isLink = !isCheckbox && origIdx === 0 && Boolean(cell?.pageId);
+    return {
+      row,
+      col,
+      origIdx,
+      cell,
+      text: cell?.text ?? '',
+      propKey: col.property || col.id,
+      isCheckbox,
+      isLink,
+      writable: canSave && !isLink,
+    };
+  };
+
+  const saveCellEdits = async (edits: CellEdit[], backwards: boolean): Promise<CellEdit[]> => {
+    const savers = cellSaversRef.current;
+    if (edits.length === 0 || (!savers.onCellSave && !savers.onCellsSave)) return [];
+    const changes: BaseCellChange[] = edits.map((edit) => ({
+      rowPageId: edit.rowPath,
+      property: edit.property,
+      value: backwards ? edit.before : edit.after,
+      valueType: edit.valueType,
+    }));
+    const keys = edits.map((edit) => cellStateKey(edit.rowPath, edit.property));
+    setSavingKeys(new Set(keys));
+    setCellErrorKeys(NO_CELL_KEYS);
+    let ok: boolean[] = [];
+    try {
+      if (savers.onCellsSave) {
+        const flags = await savers.onCellsSave(changes);
+        ok = changes.map((_, idx) => flags?.[idx] ?? true);
+      } else if (savers.onCellSave) {
+        for (const change of changes) {
+          try {
+            await savers.onCellSave(
+              change.rowPageId,
+              change.property,
+              change.value,
+              change.valueType,
+            );
+            ok.push(true);
+          } catch {
+            ok.push(false);
+          }
+        }
+      }
+    } catch {
+      ok = changes.map(() => false);
+    } finally {
+      setSavingKeys(NO_CELL_KEYS);
+    }
+    const failed = keys.filter((_, idx) => !ok[idx]);
+    if (failed.length > 0) setCellErrorKeys(new Set(failed));
+    // The same array when nothing was refused: the step keeps its identity on the undo stack.
+    return failed.length === 0 ? edits : edits.filter((_, idx) => ok[idx]);
+  };
+
+  /** Saves run one after another, so that an undo pressed during a save waits for it. */
+  const enqueueGridStep = (step: () => Promise<void>) => {
+    gridQueueRef.current = gridQueueRef.current.then(step).catch(() => {});
+  };
+
+  /** Gives the focus back to the cursor's cell when a redraw of the rows dropped it. */
+  const restoreGridFocus = () => {
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    focusCursorRef.current = true;
+    setGridFocusTick((n) => n + 1);
+  };
+
+  const reportRefusedCells = (count: number, of: number) => {
+    if (count <= 0) return;
+    pushToast({
+      id: `base-grid-refused-${Date.now()}`,
+      message: of === 1 ? t('baseViewCellSaveError') : t('baseGridSaveFailed', { count }),
+      tone: 'danger',
+    });
+  };
+
+  /** Takes back the last step — every cell of it. With `only`, just when that step is the last. */
+  const undoGridStep = (only?: CellEdit[]) => {
+    enqueueGridStep(async () => {
+      const stack = undoStackRef.current;
+      const step = stack[stack.length - 1];
+      if (!step || (only && step !== only)) return;
+      stack.pop();
+      const done = await saveCellEdits(step, true);
+      if (done.length > 0) redoStackRef.current.push(done);
+      reportRefusedCells(step.length - done.length, step.length);
+      setGridLiveMsg(t('baseGridUndone', { count: done.length }));
+      restoreGridFocus();
+    });
+  };
+
+  const redoGridStep = () => {
+    enqueueGridStep(async () => {
+      const step = redoStackRef.current.pop();
+      if (!step) return;
+      const done = await saveCellEdits(step, false);
+      if (done.length > 0) undoStackRef.current.push(done);
+      reportRefusedCells(step.length - done.length, step.length);
+      setGridLiveMsg(t('baseGridRedone', { count: done.length }));
+      restoreGridFocus();
+    });
+  };
+
+  /** Writes the cells as one step: one entry on the undo stack however many cells it holds. */
+  const commitCellEdits = (
+    edits: CellEdit[],
+    opts: { announce?: 'baseGridPasted' | 'baseGridCleared'; refocus?: boolean } = {},
+  ) => {
+    if (edits.length === 0) return;
+    enqueueGridStep(async () => {
+      const done = await saveCellEdits(edits, false);
+      if (done.length > 0) {
+        undoStackRef.current.push(done);
+        if (undoStackRef.current.length > GRID_UNDO_LIMIT) undoStackRef.current.shift();
+        redoStackRef.current = [];
+      }
+      reportRefusedCells(edits.length - done.length, edits.length);
+      if (opts.announce && done.length > 0) {
+        const message = t(opts.announce, { count: done.length });
+        setGridLiveMsg(message);
+        if (done.length > 1) {
+          pushToast({
+            id: `base-grid-step-${Date.now()}`,
+            message,
+            actionLabel: t('baseGridUndo'),
+            onAction: () => undoGridStep(done),
+          });
+        }
+      }
+      if (opts.refocus !== false) restoreGridFocus();
+    });
+  };
+
+  /** The changes that writing `targets` makes: cells that are not editable, values a checkbox
+   * cannot take and cells that already hold the value are left out. */
+  const collectGridEdits = (targets: ReadonlyArray<GridPos & { value: string }>): CellEdit[] => {
+    const edits: CellEdit[] = [];
+    const seen = new Set<string>();
+    for (const target of targets) {
+      const info = gridCellAt(target);
+      if (!info?.writable) continue;
+      let after = target.value;
+      if (info.isCheckbox) {
+        const ticked = checkboxValueFromText(after);
+        if (ticked === null || ticked === checkboxValueFromText(info.text)) continue;
+        after = ticked;
+      } else if (after === info.text) {
+        continue;
+      }
+      const key = cellStateKey(info.row.path, info.propKey);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      edits.push({
+        rowPath: info.row.path,
+        property: info.propKey,
+        valueType: info.col.typeName,
+        before: info.text,
+        after,
+      });
+    }
+    return edits;
+  };
+
+  const startCellEdit = (pos: GridPos, typed?: string): boolean => {
+    const info = gridCellAt(pos);
+    if (!info || !info.writable || info.isCheckbox) return false;
+    placeGridCursor(pos, { focus: false });
+    setEditingCell({
+      rowPath: info.row.path,
+      colIdx: info.origIdx,
+      // A date field takes whole dates only: a typed character opens it on the date it has.
+      draft: typed !== undefined && info.col.typeName !== 'date' ? typed : info.text,
+      original: info.text,
+      property: info.propKey,
+      valueType: info.col.typeName,
+    });
+    return true;
+  };
+
+  /** Closes the cell editor. The cursor keeps its cell (or goes to `moveTo`) and takes the focus
+   * back, unless the editor lost it to something outside the grid (`refocus: false`). */
+  const finishCellEdit = (commit: boolean, opts: { refocus?: boolean; moveTo?: GridPos } = {}) => {
+    const editing = editingRef.current;
+    if (!editing) return;
+    setEditingCell(null);
+    if (opts.moveTo) placeGridCursor(opts.moveTo);
+    else if (opts.refocus !== false) focusCursorRef.current = true;
+    if (commit && editing.draft !== editing.original) {
+      commitCellEdits(
+        [
+          {
+            rowPath: editing.rowPath,
+            property: editing.property,
+            valueType: editing.valueType,
+            before: editing.original,
+            after: editing.draft,
+          },
+        ],
+        { refocus: opts.refocus !== false },
+      );
+    }
+  };
+
+  const toggleGridCheckbox = (pos: GridPos) => {
+    const info = gridCellAt(pos);
+    if (!info?.isCheckbox) return;
+    const ticked = info.text.toLowerCase() === 'true';
+    commitCellEdits(
+      collectGridEdits([{ ...pos, value: ticked ? 'false' : 'true' }]),
+    );
+  };
+
+  const gridSelectionCells = (): GridPos[] => {
+    if (!gridSelection) return [];
+    const cells: GridPos[] = [];
+    for (let row = gridSelection.top; row <= gridSelection.bottom; row += 1) {
+      for (let col = gridSelection.left; col <= gridSelection.right; col += 1) {
+        cells.push({ row, col });
+      }
+    }
+    return cells;
+  };
+
+  /** Delete: empties the selection's editable cells (a checkbox is unticked) as one step. */
+  const clearGridSelection = () => {
+    commitCellEdits(
+      collectGridEdits(gridSelectionCells().map((pos) => ({ ...pos, value: '' }))),
+      { announce: 'baseGridCleared' },
+    );
+  };
+
+  const gridSelectionText = (): string | null => {
+    if (!gridSelection) return null;
+    const rows: string[][] = [];
+    for (let row = gridSelection.top; row <= gridSelection.bottom; row += 1) {
+      const cells: string[] = [];
+      for (let col = gridSelection.left; col <= gridSelection.right; col += 1) {
+        const info = gridCellAt({ row, col });
+        cells.push(info ? info.text || (info.isLink ? info.row.title : '') : '');
+      }
+      rows.push(cells);
+    }
+    return encodeTsv(rows);
+  };
+
+  /** Paste: the block goes in from the selection's top-left cell, as one step. */
+  const pasteIntoGrid = (text: string) => {
+    if (!gridSelection) return;
+    const targets = planGridPaste(parseTsv(text), gridSelection, gridSize);
+    if (targets.length === 0) return;
+    // The pasted rectangle becomes the selection, the cursor at its first cell.
+    const first = makeGridRef({ row: gridSelection.top, col: gridSelection.left });
+    const last = makeGridRef({
+      row: targets.reduce((max, c) => Math.max(max, c.row), gridSelection.top),
+      col: targets.reduce((max, c) => Math.max(max, c.col), gridSelection.left),
+    });
+    if (first && last) {
+      setGridCursor(first);
+      setGridAnchor(last);
+      focusCursorRef.current = true;
+    }
+    const edits = collectGridEdits(targets);
+    if (edits.length === 0) {
+      setGridLiveMsg(t('baseGridNothingToPaste'));
+      return;
+    }
+    commitCellEdits(edits, { announce: 'baseGridPasted' });
+  };
+
+  // Copy, cut and paste. The browser sends these events to the element that holds the text
+  // selection — the body when a cell has the focus — so the grid listens on the document and
+  // answers while one of its cells is the focused element. The `before…` events are WebKit's
+  // question whether the command applies outside a text field.
+  const gridClipboardRef = useRef<(event: globalThis.ClipboardEvent) => void>(() => {});
+  useEffect(() => {
+    gridClipboardRef.current = (event) => {
+      const active = document.activeElement;
+      if (
+        !gridSelection ||
+        !(active instanceof HTMLElement) ||
+        isTextEntryTarget(active) ||
+        !tableRef.current?.contains(active) ||
+        !active.closest('[data-grid-row]')
+      ) {
+        return;
+      }
+      if (event.type.startsWith('before')) {
+        event.preventDefault();
+        return;
+      }
+      if (event.type === 'paste') {
+        const text = event.clipboardData?.getData('text/plain') ?? '';
+        event.preventDefault();
+        if (text) pasteIntoGrid(text);
+        return;
+      }
+      const text = gridSelectionText();
+      if (text === null || !event.clipboardData) return;
+      event.clipboardData.setData('text/plain', text);
+      event.preventDefault();
+      setGridLiveMsg(t('baseGridCopied', { count: gridRangeCellCount(gridSelection) }));
+      if (event.type === 'cut') clearGridSelection();
+    };
+  });
+  useEffect(() => {
+    if (!hasGrid) return;
+    const onClipboard = (event: Event) =>
+      gridClipboardRef.current(event as globalThis.ClipboardEvent);
+    const types = ['copy', 'cut', 'paste', 'beforecopy', 'beforecut', 'beforepaste'];
+    for (const type of types) document.addEventListener(type, onClipboard);
+    return () => {
+      for (const type of types) document.removeEventListener(type, onClipboard);
+    };
+  }, [hasGrid]);
+
+  const handleGridKeyDown = (e: KeyboardEvent<HTMLTableElement>) => {
+    if (isTextEntryTarget(e.target)) return;
+    const td = (e.target as HTMLElement).closest<HTMLElement>('[data-grid-row]');
+    if (!td) return;
+    const pos = cursorPos ?? {
+      row: Number(td.dataset.gridRow),
+      col: Number(td.dataset.gridCol),
+    };
+    const mod = e.ctrlKey || e.metaKey;
+    const take = () => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    const key = e.key;
+
+    if (key === 'Tab') {
+      if (mod || e.altKey) return;
+      // Past the last (before the first) cell the key stays the browser's: the focus leaves.
+      const next = tabGridPos(pos, e.shiftKey, gridSize);
+      if (!next) return;
+      take();
+      placeGridCursor(next);
+      return;
+    }
+
+    let move: GridMoveKey | null = null;
+    if (key === 'ArrowUp' || key === 'ArrowDown' || key === 'ArrowLeft' || key === 'ArrowRight') {
+      move = key;
+    } else if (key === 'Home') {
+      move = mod ? 'GridStart' : 'Home';
+    } else if (key === 'End') {
+      move = mod ? 'GridEnd' : 'End';
+    }
+    if (move) {
+      if (e.altKey) return;
+      take();
+      placeGridCursor(moveGridPos(pos, move, gridSize), { extend: e.shiftKey });
+      return;
+    }
+
+    if (mod && !e.altKey) {
+      const lower = key.toLowerCase();
+      if (lower === 'a') {
+        take();
+        const first = makeGridRef({ row: 0, col: 0 });
+        const last = makeGridRef({ row: gridSize.rows - 1, col: gridSize.cols - 1 });
+        if (first && last) {
+          setGridAnchor(first);
+          setGridCursor(last);
+          focusCursorRef.current = true;
+        }
+      } else if (lower === 'z') {
+        take();
+        if (e.shiftKey) redoGridStep();
+        else undoGridStep();
+      } else if (lower === 'y') {
+        take();
+        redoGridStep();
+      }
+      return;
+    }
+    if (e.altKey && !isPrintableGridKey(e)) return;
+
+    const info = gridCellAt(pos);
+    if (key === 'Enter') {
+      if (!info) return;
+      if (info.isCheckbox) {
+        take();
+        toggleGridCheckbox(pos);
+      } else if (info.isLink && info.cell?.pageId) {
+        take();
+        onOpenPage?.(info.cell.pageId);
+      } else if (startCellEdit(pos)) {
+        take();
+      }
+    } else if (key === 'F2') {
+      if (startCellEdit(pos)) take();
+    } else if (key === ' ') {
+      // On the checkbox itself the browser ticks it; on its cell the grid does.
+      if (info?.isCheckbox && !(e.target instanceof HTMLInputElement)) {
+        take();
+        toggleGridCheckbox(pos);
+      }
+    } else if (key === 'Escape') {
+      if (gridSelectionIsRange) {
+        take();
+        placeGridCursor(pos);
+      }
+    } else if (key === 'Delete' || key === 'Backspace') {
+      take();
+      clearGridSelection();
+    } else if (isPrintableGridKey(e)) {
+      if (startCellEdit(pos, key)) take();
+    }
+  };
+
+  const handleGridCellMouseDown = (e: ReactMouseEvent<HTMLTableCellElement>, pos: GridPos) => {
+    if (e.button !== 0 || isTextEntryTarget(e.target)) return;
+    if (e.shiftKey && cursorPos) {
+      // Shift+click stretches the selection; the click must not start an edit or a text
+      // selection.
+      e.preventDefault();
+      placeGridCursor(pos, { extend: true });
+      return;
+    }
+    placeGridCursor(pos, { focus: false });
   };
 
   const handleAddCardSubmit = async (groupValue: string) => {
@@ -1392,16 +1985,38 @@ export function BaseBlockRenderer({
         </div>
       ) : (
         <div className="base-table-wrap" data-testid="base-table-view">
+          <div className="rbv-sr-only" id={`base-grid-hint-${block.index}`}>
+            {t('baseGridHint')}
+          </div>
+          <div className="rbv-sr-only" aria-live="polite" data-testid="base-grid-live">
+            {gridLiveMsg}
+          </div>
           {sortedRows.length === 0 ? (
             <div className="rbv-empty">{t('baseViewEmpty')}</div>
           ) : (
-            <table className="base-table">
+            <table
+              ref={tableRef}
+              className="base-table"
+              role="grid"
+              aria-label={displayBlockTitle}
+              aria-describedby={`base-grid-hint-${block.index}`}
+              aria-multiselectable="true"
+              onKeyDown={handleGridKeyDown}
+            >
               <thead>
-                <tr>
+                <tr role="row">
                   {visibleColumns.map(({ col, origIdx }) => {
                     const isNum = col.typeName === 'number';
                     return (
-                      <th key={col.id} className={isNum ? 'base-table__col--num' : undefined}>
+                      <th
+                        key={col.id}
+                        role="columnheader"
+                        scope="col"
+                        aria-sort={
+                          sortCol === origIdx ? (sortDesc ? 'descending' : 'ascending') : 'none'
+                        }
+                        className={isNum ? 'base-table__col--num' : undefined}
+                      >
                         <button
                           type="button"
                           className="base-table__sort"
@@ -1424,42 +2039,72 @@ export function BaseBlockRenderer({
               </thead>
               <tbody>
                 {(() => {
-                  const renderDataRow = (row: (typeof sortedRows)[number], rIdx: number) => (
-                    <tr key={`${row.path}-${rIdx}`} data-testid={`base-table-row-${row.path}`}>
-                      {visibleColumns.map(({ col, origIdx }) => {
+                  const renderDataRow = (row: (typeof sortedRows)[number], rIdx: number) => {
+                    const gridRow = gridRowIndex.get(row) ?? -1;
+                    return (
+                    <tr
+                      key={`${row.path}-${rIdx}`}
+                      role="row"
+                      data-testid={`base-table-row-${row.path}`}
+                    >
+                      {visibleColumns.map(({ col, origIdx }, gridCol) => {
                         const cell = row.cells[origIdx];
                         const propKey = col.property || col.id;
-                        const cellStateKey = `${row.path}:${propKey}`;
+                        const stateKey = cellStateKey(row.path, propKey);
                         const isEditing =
                           editingCell?.rowPath === row.path && editingCell?.colIdx === origIdx;
-                        const isCheckbox = col.typeName === 'checkbox';
+                        const canSave = Boolean(onCellSave || onCellsSave) && col.editable;
+                        const isCheckbox = canSave && col.typeName === 'checkbox';
+                        const isLink = !isCheckbox && origIdx === 0 && Boolean(cell?.pageId);
                         const isDate = col.typeName === 'date';
                         const isNum = col.typeName === 'number';
                         const colLabel = localizeColumnLabel(col);
+                        const pos: GridPos = { row: gridRow, col: gridCol };
+                        const isCursor =
+                          cursorPos !== null && cursorPos.row === gridRow && cursorPos.col === gridCol;
+                        const isSelected =
+                          gridSelection !== null && gridRangeContains(gridSelection, pos);
                         const tdClass = [
+                          'bv-grid-cell',
+                          isSelected && gridSelectionIsRange ? 'bv-grid-cell--selected' : '',
                           isNum ? 'base-table__col--num' : '',
-                          savingKey === cellStateKey ? 'bv-cell--saving' : '',
-                          cellErrorKey === cellStateKey ? 'bv-cell--error' : '',
+                          savingKeys.has(stateKey) ? 'bv-cell--saving' : '',
+                          cellErrorKeys.has(stateKey) ? 'bv-cell--error' : '',
                         ]
                           .filter(Boolean)
                           .join(' ');
                         return (
                           <td
                             key={col.id}
-                            className={tdClass || undefined}
+                            role="gridcell"
+                            tabIndex={
+                              gridTabStop.row === gridRow && gridTabStop.col === gridCol ? 0 : -1
+                            }
+                            aria-selected={isSelected}
+                            aria-readonly={canSave && !isLink ? undefined : true}
+                            className={tdClass}
+                            data-grid-row={gridRow}
+                            data-grid-col={gridCol}
+                            data-cursor={isCursor ? 'true' : undefined}
                             data-testid={`base-cell-${row.path}-${col.id}`}
+                            onMouseDown={(e) => handleGridCellMouseDown(e, pos)}
+                            onFocus={(e) => {
+                              if (e.target === e.currentTarget && !isCursor) {
+                                placeGridCursor(pos, { focus: false });
+                              }
+                            }}
                           >
-                            {isCheckbox && col.editable && onCellSave ? (
+                            {isCheckbox ? (
                               <input
                                 type="checkbox"
+                                tabIndex={-1}
                                 aria-label={t('baseViewCellEditAria', { property: colLabel })}
                                 checked={(cell?.text ?? '').toLowerCase() === 'true'}
                                 onChange={(e) =>
-                                  void commitCell(
-                                    row.path,
-                                    propKey,
-                                    e.target.checked ? 'true' : 'false',
-                                    'checkbox',
+                                  commitCellEdits(
+                                    collectGridEdits([
+                                      { ...pos, value: e.target.checked ? 'true' : 'false' },
+                                    ]),
                                   )
                                 }
                               />
@@ -1471,55 +2116,53 @@ export function BaseBlockRenderer({
                                 aria-label={t('baseViewCellEditAria', { property: colLabel })}
                                 autoFocus
                                 value={editingCell.draft}
-                                onChange={(e) =>
-                                  setEditingCell({
-                                    rowPath: row.path,
-                                    colIdx: origIdx,
-                                    draft: e.target.value,
-                                  })
-                                }
-                                onBlur={() =>
-                                  void commitCell(
-                                    row.path,
-                                    propKey,
-                                    editingCell.draft,
-                                    col.typeName,
-                                  )
-                                }
+                                onChange={(e) => {
+                                  const editing = editingRef.current;
+                                  if (editing) setEditingCell({ ...editing, draft: e.target.value });
+                                }}
+                                onBlur={() => finishCellEdit(true, { refocus: false })}
                                 onKeyDown={(e) => {
                                   if (e.key === 'Enter') {
                                     e.preventDefault();
-                                    void commitCell(
-                                      row.path,
-                                      propKey,
-                                      editingCell.draft,
-                                      col.typeName,
-                                    );
+                                    e.stopPropagation();
+                                    finishCellEdit(true);
                                   } else if (e.key === 'Escape') {
-                                    setEditingCell(null);
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    finishCellEdit(false);
+                                  } else if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                                    // Tab saves and goes on to the next cell; past the grid's
+                                    // end it is the browser's, and the blur saves.
+                                    const next = tabGridPos(pos, e.shiftKey, gridSize);
+                                    if (!next) return;
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    finishCellEdit(true, { moveTo: next });
                                   }
                                 }}
                               />
-                            ) : cell?.pageId && origIdx === 0 ? (
+                            ) : isLink ? (
                               <button
                                 type="button"
+                                tabIndex={-1}
                                 className="base-list__link"
-                                onClick={() => onOpenPage?.(cell.pageId!)}
+                                onClick={(e) => {
+                                  if (e.shiftKey) return;
+                                  onOpenPage?.(cell!.pageId!);
+                                }}
                               >
-                                {cell.text || row.title}
+                                {cell?.text || row.title}
                               </button>
-                            ) : col.editable && onCellSave ? (
+                            ) : canSave ? (
                               <button
                                 type="button"
+                                tabIndex={-1}
                                 className="base-table__cell-btn"
                                 title={t('basesEditCellHint')}
-                                onClick={() =>
-                                  setEditingCell({
-                                    rowPath: row.path,
-                                    colIdx: origIdx,
-                                    draft: cell?.text ?? '',
-                                  })
-                                }
+                                onClick={(e) => {
+                                  if (e.shiftKey) return;
+                                  startCellEdit(pos);
+                                }}
                               >
                                 {cell?.text || <span className="voice-meta">—</span>}
                               </button>
@@ -1530,7 +2173,8 @@ export function BaseBlockRenderer({
                         );
                       })}
                     </tr>
-                  );
+                    );
+                  };
 
                   if (!tableGroups) {
                     return sortedRows.map((row, rIdx) => renderDataRow(row, rIdx));
@@ -1541,11 +2185,12 @@ export function BaseBlockRenderer({
                     return (
                       <Fragment key={group.key}>
                         <tr
+                          role="row"
                           className="base-table__group-row"
                           data-testid={`base-group-row-${group.key}`}
                           data-collapsed={isCollapsed ? 'true' : 'false'}
                         >
-                          <td colSpan={Math.max(1, visibleColumns.length)}>
+                          <td role="gridcell" colSpan={Math.max(1, visibleColumns.length)}>
                             <button
                               type="button"
                               className="base-table__group-toggle"
@@ -1575,12 +2220,14 @@ export function BaseBlockRenderer({
               </tbody>
               {hasSummaries ? (
                 <tfoot>
-                  <tr>
+                  <tr role="row">
                     {visibleColumns.map(({ col }) => {
                       const isNum = col.typeName === 'number';
                       return (
                         <td
                           key={col.id}
+                          role="gridcell"
+                          aria-readonly="true"
                           data-testid={`base-summary-${col.id}`}
                           className={`base-table__summary${isNum ? ' base-table__col--num' : ''}`}
                         >
@@ -1752,6 +2399,37 @@ export function BasesView() {
     setEvaluated(res.result);
   };
 
+  /** A step of several cells (a paste, a cleared range, an undo): each cell saved, the view
+   * evaluated once. The flags say which cells were written. */
+  const handleCellsSave = async (changes: BaseCellChange[]): Promise<boolean[]> => {
+    if (!client) return changes.map(() => false);
+    const written: boolean[] = [];
+    for (const change of changes) {
+      try {
+        await client.call('bases.save', {
+          rowPageId: change.rowPageId,
+          property: change.property,
+          value: change.value,
+          ...(change.valueType ? { valueType: change.valueType } : {}),
+        });
+        written.push(true);
+      } catch {
+        written.push(false);
+      }
+    }
+    try {
+      const res = await client.call('bases.evaluate', {
+        ...(activePath ? { path: activePath } : {}),
+        yaml,
+        viewIndex,
+      });
+      setEvaluated(res.result);
+    } catch (err) {
+      reportError(err);
+    }
+    return written;
+  };
+
   const handleRunQuery = async (source: string) => {
     if (!client) return;
     setYaml(source);
@@ -1886,6 +2564,7 @@ export function BasesView() {
           querySource={yaml}
           onSelectView={(idx) => void handleSelectView(idx)}
           onCellSave={handleCellSave}
+          onCellsSave={handleCellsSave}
           onCreateCard={handleCreateCard}
           onCreateRow={handleCreateRow}
           onRunQuery={handleRunQuery}

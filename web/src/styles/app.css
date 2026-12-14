@@ -10687,3 +10687,15 @@ input[type='checkbox'].b-switch:focus-visible {
     min-height: 44px;
   }
 }
+
+/* ── Bases table as a keyboard grid ─────────────────────────────────────────────────────────────
+   The cell cursor is the focus ring (Focus Blue, 2 px) drawn inside the cell, where the table's
+   scroll container cannot clip it; a selected range is filled with Selection. */
+.base-table td.bv-grid-cell:focus {
+  outline: 2px solid var(--brulion-focus);
+  outline-offset: -2px;
+}
+
+.base-table td.bv-grid-cell--selected {
+  background: var(--brulion-selection);
+}
