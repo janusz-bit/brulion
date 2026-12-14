@@ -12,6 +12,7 @@ import {
 import { useOverlay } from '@/shell/overlayStack';
 import { useAppStore, type SettingsSectionId } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
+import { ViewErrorBoundary } from './ErrorBoundary';
 import { Inspector } from './Inspector';
 
 const DRAWER_FOCUSABLE = [
@@ -1013,7 +1014,9 @@ export function MobileChrome({ title }: { title: string }) {
               />
             </div>
             <div className="mobile-inspector-drawer__body">
-              <Inspector />
+              <ViewErrorBoundary scope="inspector" layout="panel" frame="shell-inspector">
+                <Inspector />
+              </ViewErrorBoundary>
             </div>
           </div>
         </div>

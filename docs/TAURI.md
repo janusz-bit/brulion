@@ -672,9 +672,9 @@ such a failure where it happened:
 | Boundary | Around | What the user sees |
 |---|---|---|
 | `root` (`RootErrorBoundary`, mounted by `web/src/boot.tsx`) | the whole app, in every window | the **recovery screen**: what happened, the error's one line, "Reload", "Copy details" |
-| `view:<destination>` | the destination's view in the sheet (an extension's replacement view too, with "Use built-in view" as another way out) | the inline error in the sheet, "Try again" |
+| `view:<destination>` | the destination's view in the sheet (an extension's replacement view too, with "Use built-in view" as another way out); `view:page-window`: the page of a page window | the inline error in the sheet, "Try again" |
 | `split` | the split pane's page | the inline error, "Try again", "Close" (closes the pane) |
-| `inspector`, `page-tree` | the side panel (also in the tablet's sheet), the page tree | the inline error in the panel's own column |
+| `inspector`, `page-tree` | the side panel (also in the tablet's sheet and the phone's drawer), the page tree | the inline error in the panel's own column |
 | `overlay:<name>` (`OverlayErrorBoundary`) | each dialog, sheet and popover the shell mounts (palette, switcher, shortcuts, settings dialogs, quick capture, the chat pane, …) | a small dialog saying so, "Try again" and "Close" — closing clears the overlay's open flag in the store |
 | `dialog:<label>` | the content of every `Modal` (`web/src/components/Modal.tsx`) | the inline error inside the dialog's frame, which still closes |
 | `extension-view:<view>` | an extension's view tree (`ExtensionViewRenderer`) | the inline error in the view's place; the next tree the extension returns is tried anew |
