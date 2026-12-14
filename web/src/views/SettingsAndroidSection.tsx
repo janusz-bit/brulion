@@ -43,7 +43,7 @@ import {
   SettingsCard,
   SettingsSaveStatus,
   SettingsSwitchRow,
-  type SaveStatusState,
+  useSaveStatus,
 } from './SettingsM7Primitives';
 
 export interface AndroidPermissionRowItem {
@@ -193,7 +193,15 @@ export function SettingsAndroidSection({
   const agentThreads = useAppStore((s) => s.agentThreads);
   const refreshCoreData = useAppStore((s) => s.refreshCoreData);
 
-  const [saveStatus, setSaveStatus] = useState<SaveStatusState>('idle');
+  const {
+    status: saveStatus,
+    isMounted,
+    beginSave,
+    endSave,
+    runPatch,
+    runAction,
+    retryFailed,
+  } = useSaveStatus<Partial<AppSettingsSnapshot>>();
   const [announcement, setAnnouncement] = useState('');
   const [playBuild, setPlayBuild] = useState(false);
 
@@ -234,16 +242,14 @@ export function SettingsAndroidSection({
   const prevPermissionsRef = useRef<AndroidPermissionsState>(permissions);
 
   const savePatch = useCallback(
-    async (patch: Partial<AppSettingsSnapshot>) => {
-      setSaveStatus('saving');
-      try {
-        await updateSettings(patch);
-        setSaveStatus('saved');
-      } catch {
-        setSaveStatus('error');
-      }
-    },
-    [updateSettings],
+    (patch: Partial<AppSettingsSnapshot>) => runPatch(patch, updateSettings),
+    [runPatch, updateSettings],
+  );
+
+  /** "Try again": the failed settings patches and the failed ringtone resets alike. */
+  const retryFailedSaves = useCallback(
+    () => retryFailed(updateSettings),
+    [retryFailed, updateSettings],
   );
 
   useEffect(() => {
@@ -291,6 +297,7 @@ export function SettingsAndroidSection({
     return () => {
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
       }
     };
   }, []);
@@ -485,12 +492,17 @@ export function SettingsAndroidSection({
       } else {
         throw new Error('Clipboard API unavailable');
       }
+      // Unmounted while the clipboard was written: the cleanup has run, so no timer may start now.
+      if (!isMounted()) return;
       setCopiedId(id);
       setAnnouncement(t('commonCopied'));
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = window.setTimeout(() => setCopiedId(null), 1600);
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopiedId(null);
+      }, 1600);
     } catch {
-      setCopyError(true);
+      if (isMounted()) setCopyError(true);
     }
   };
 
@@ -580,30 +592,39 @@ export function SettingsAndroidSection({
         });
       }
     } catch {
-      setSaveStatus('error');
+      // The picker itself failed (`savePatch` never throws): nothing was sent, so the status line
+      // shows the failure with nothing of its own for "Try again" to send.
+      beginSave();
+      endSave(false);
     }
   };
 
   const handleResetRingtone = async (kind: 'reminder' | 'alarm') => {
-    try {
+    let reset = false;
+    // The native reset and the cleared setting are one save: "Try again" sends both again.
+    await runAction(async () => {
       await pickAndroidRingtone(kind, undefined, { reset: true });
-      if (kind === 'reminder') {
-        await savePatch({ androidReminderRingtoneUri: '', androidReminderRingtoneTitle: '' });
-        requestAnimationFrame(() => reminderRingtoneChooseRef.current?.focus());
-      } else {
-        await savePatch({ androidAlarmRingtoneUri: '', androidAlarmRingtoneTitle: '' });
-        requestAnimationFrame(() => alarmRingtoneChooseRef.current?.focus());
-      }
-    } catch {
-      setSaveStatus('error');
-    }
+      await updateSettings(
+        kind === 'reminder'
+          ? { androidReminderRingtoneUri: '', androidReminderRingtoneTitle: '' }
+          : { androidAlarmRingtoneUri: '', androidAlarmRingtoneTitle: '' },
+      );
+      reset = true;
+    });
+    if (!reset || !isMounted()) return;
+    const chooseRef = kind === 'reminder' ? reminderRingtoneChooseRef : alarmRingtoneChooseRef;
+    requestAnimationFrame(() => chooseRef.current?.focus());
   };
 
   return (
     <div className="sheet-list" data-testid="settings-android-section">
       <div className="sa-head-row">
         <h1 className="view-title settings-section-title">{t('settingsSectionAndroid')}</h1>
-        <SettingsSaveStatus status={saveStatus} testId="settings-android-save-status" />
+        <SettingsSaveStatus
+          status={saveStatus}
+          onRetry={retryFailedSaves}
+          testId="settings-android-save-status"
+        />
       </div>
       <p className="settings-intro">{t('settingsAndroidDesc')}</p>
 

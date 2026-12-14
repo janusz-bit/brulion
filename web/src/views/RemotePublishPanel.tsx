@@ -10,7 +10,7 @@ import {
   MoreHorizontal,
   Trash2,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Badge, Button, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
@@ -118,6 +118,20 @@ export function RemotePublishPanel({
   const [armedUnpublishId, setArmedUnpublishId] = useState<string | null>(null);
   const [unpublishBanner, setUnpublishBanner] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+  /** False once unmounted; set in an effect so StrictMode's trial unmount does not leave it false. */
+  const mountedRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const reloadTargets = async () => {
     if (!nativeTauri) return;
@@ -313,8 +327,13 @@ export function RemotePublishPanel({
   const copyUrl = async (id: string, url: string) => {
     try {
       await navigator.clipboard.writeText(url);
+      if (!mountedRef.current) return;
       setCopiedId(id);
-      window.setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 2000);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopiedId((prev) => (prev === id ? null : prev));
+      }, 2000);
     } catch {
       // clipboard unavailable
     }
