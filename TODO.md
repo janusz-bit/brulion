@@ -92,17 +92,6 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
     verifying switching UI language to `pl`/`de`/`en` updates `tr!` output live (including Todoist
     import warnings/errors).
 
-* **Preserve keystrokes typed immediately after `Enter` while a block split focuses the new block**
-  *(proposed by Fable 5.2 in PR #369, 2026-12-14)*
-  * **Problem:** Pressing `Enter` in a block (`BlockOutliner.tsx` `handleSplitBlock` /
-    `BlockItem.tsx` focus effect) leaves the old block mounted for ~40–55 ms until `editor.command`
-    and refresh complete and the passive effect focuses the new block, causing fast real typing
-    (≤30 ms between keys) right after `Enter` to lose leading characters of the new block.
-  * **Done when:** Keystrokes typed between `Enter` and the new block's focus are preserved and
-    land in the new block cleanly (including Polish diacritics).
-  * **Tests:** Vitest tests in `web/src/shell/` typing characters into `BlockOutliner` while
-    `splitBlock` is still pending and verifying all characters appear in the newly created block.
-
 * **Wire `brulion-app-io`'s `ConflictResolver` into `brulion-app-shell`'s `conflicts.resolve`**
   *(proposed by Fable 5.2 in PR #373, verified 2026-12-14)*
   * **Problem:** `ConflictResolver` (`rust/crates/brulion-app-io/src/conflictresolver.rs`) is not
