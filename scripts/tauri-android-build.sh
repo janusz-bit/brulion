@@ -573,7 +573,8 @@ class ManifestInfo:
     app_label: str | None = None
     app_label_is_ref: bool = False
     # Android's own backup: the plugin's manifest names res/xml rules that leave out the
-    # keychain's secrets (<dataDir>/.brulion-keystore) and downloaded models.
+    # keychain's secrets (<dataDir>/.brulion-keystore), downloaded models (<dataDir>/models),
+    # and per-notebook device state (<dataDir>/vaults).
     allow_backup: bool | None = None
     full_backup_content_is_ref: bool = False
     data_extraction_rules_is_ref: bool = False
@@ -932,7 +933,8 @@ if args.expected_label:
         sys.exit(1)
 
 # Every package, Play or not: Android's own backup and the transfer to a new phone follow the
-# plugin's res/xml rules, which leave out the keychain's secrets (<dataDir>/.brulion-keystore).
+# plugin's res/xml rules, which leave out the keychain's secrets (<dataDir>/.brulion-keystore),
+# downloaded models (<dataDir>/models), and per-notebook device state (<dataDir>/vaults).
 # Android 12+ reads dataExtractionRules and still transfers data between devices when
 # allowBackup="false", so it is required always; fullBackupContent (Android 11 and older) unless
 # backups are off altogether.
@@ -944,7 +946,7 @@ if info.allow_backup is not False and not info.full_backup_content_is_ref:
 if missing_rules:
     print(
         f"error: {args.path}: application lacks {' and '.join(missing_rules)} naming the res/xml backup rules: "
-        "Android's backup would take the keychain's secrets (.brulion-keystore)",
+        "Android's backup would take the keychain's secrets (.brulion-keystore) and per-notebook device state (vaults)",
         file=sys.stderr,
     )
     sys.exit(1)
@@ -963,6 +965,83 @@ if args.play:
             file=sys.stderr,
         )
         sys.exit(1)
+PY
+}
+
+verify_backup_rules() {
+  local xml_dir=${1:-src-tauri/plugins/brulion-android/android/src/main/res/xml}
+  python3 - "$xml_dir" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+REQUIRED_ROOT_EXCLUDES = (".brulion-keystore", "models", "vaults")
+
+xml_dir = Path(sys.argv[1])
+full_path = xml_dir / "brulion_backup_rules.xml"
+extract_path = xml_dir / "brulion_data_extraction_rules.xml"
+
+for path in (full_path, extract_path):
+    if not path.is_file():
+        print(f"error: missing Android backup rules file: {path}", file=sys.stderr)
+        sys.exit(1)
+
+
+def parse_xml(path: Path) -> ET.Element:
+    try:
+        return ET.parse(path).getroot()
+    except ET.ParseError as err:
+        print(f"error: malformed XML in {path}: {err}", file=sys.stderr)
+        sys.exit(1)
+
+
+def check_section(path: Path, section: ET.Element, label: str) -> None:
+    if section.find("include") is not None:
+        print(
+            f"error: {path}: {label} must not contain <include> rules (they override default exclusions)",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    excluded = {
+        (el.attrib.get("domain", ""), el.attrib.get("path", ""))
+        for el in section.findall("exclude")
+    }
+    missing = [p for p in REQUIRED_ROOT_EXCLUDES if ("root", p) not in excluded]
+    if missing:
+        print(
+            f"error: {path}: {label} must exclude domain=\"root\" path(s): {', '.join(missing)}",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+
+full_root = parse_xml(full_path)
+if full_root.tag != "full-backup-content":
+    print(f"error: {full_path}: expected <full-backup-content>, got <{full_root.tag}>", file=sys.stderr)
+    sys.exit(1)
+check_section(full_path, full_root, "<full-backup-content>")
+
+extract_root = parse_xml(extract_path)
+if extract_root.tag != "data-extraction-rules":
+    print(f"error: {extract_path}: expected <data-extraction-rules>, got <{extract_root.tag}>", file=sys.stderr)
+    sys.exit(1)
+cloud = extract_root.find("cloud-backup")
+if cloud is None:
+    print(f"error: {extract_path}: missing <cloud-backup> section", file=sys.stderr)
+    sys.exit(1)
+if cloud.attrib.get("disableIfNoEncryptionCapabilities") != "true":
+    print(
+        f'error: {extract_path}: <cloud-backup> must set disableIfNoEncryptionCapabilities="true"',
+        file=sys.stderr,
+    )
+    sys.exit(1)
+check_section(extract_path, cloud, "<cloud-backup>")
+
+transfer = extract_root.find("device-transfer")
+if transfer is None:
+    print(f"error: {extract_path}: missing <device-transfer> section", file=sys.stderr)
+    sys.exit(1)
+check_section(extract_path, transfer, "<device-transfer>")
 PY
 }
 
@@ -1441,6 +1520,7 @@ run_package() {
   fi
   patch_gradle_flavor "$GEN/app/build.gradle.kts" "$EFFECTIVE_ID_SUFFIX" "$EFFECTIVE_LABEL"
   apply_release_manifest_overlays "$GEN" "$PLAY_MODE" "$EFFECTIVE_LABEL"
+  verify_backup_rules || die "Android backup rules verification failed"
 
   # Remove any legacy `org.gradle.workers.max=1` throttle left in an existing local gen/android:
   # Rust libraries are prebuilt before Gradle runs, so the tauri-api copy race cannot occur.

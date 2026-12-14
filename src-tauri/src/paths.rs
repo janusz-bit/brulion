@@ -2776,8 +2776,9 @@ pub fn is_temp_name(name: &str) -> bool {
         || (name.starts_with(".syncthing.") && name.ends_with(".tmp"))
 }
 
-/// The index cache file of a notebook whose device state is in its own `.brulion/state` (a phone,
-/// or no app data folder to keep it in: `crate::backend::device_state_config`), relative to its
+/// The index cache file of a notebook whose device state is in its own `.brulion/state` (no app
+/// data folder to keep it in, or fallback when it cannot be created:
+/// `crate::backend::device_state_config`), relative to its
 /// root (`brulion_app_shell::index_cache_path`). The app writes it from a thread of its own,
 /// long after any IPC command: no change of the notebook, so the watcher must not answer it by
 /// loading the notebook again.

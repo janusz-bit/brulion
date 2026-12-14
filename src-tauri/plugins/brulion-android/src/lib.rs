@@ -185,11 +185,15 @@ mod contract_tests {
         include_str!("../android/src/main/java/io/github/januszbit/brulion/android/RingTimeout.kt");
     const MANIFEST: &str = include_str!("../android/src/main/AndroidManifest.xml");
     const PRIVACY_DOC: &str = include_str!("../../../../docs/PRIVACY.md");
-    /// Where the app keeps secrets and downloaded models (`src-tauri/src`): the backup rules must
-    /// name the folders this code writes to.
+    /// Where the app keeps secrets, downloaded models, and per-notebook device state
+    /// (`src-tauri/src` and `brulion-notebook`): the backup rules must name the folders this code
+    /// writes to.
     const KEYCHAIN_RS: &str = include_str!("../../../src/keychain.rs");
     const LOCAL_AI_RS: &str = include_str!("../../../src/local_ai.rs");
+    const BACKEND_RS: &str = include_str!("../../../src/backend.rs");
     const SHELL_LIB_RS: &str = include_str!("../../../src/lib.rs");
+    const NOTEBOOK_SESSION_RS: &str =
+        include_str!("../../../../rust/crates/brulion-notebook/src/session.rs");
 
     const LISTENER_COMMANDS: &[&str] = &["register_listener", "remove_listener"];
 
@@ -402,11 +406,13 @@ mod contract_tests {
 
     /// Folders of the app's data directory (`Context.getDataDir()`, the backup domain `root`)
     /// that Android's own backup and the transfer to a new phone leave out: the secrets
-    /// (`keychain.rs`) and downloaded models (`local_ai.rs`, over the cloud backup's 25 MB quota).
-    const LEFT_OUT_OF_BACKUP: &[&str] = &[".brulion-keystore", "models"];
+    /// (`keychain.rs`), downloaded models (`local_ai.rs`, over the cloud backup's 25 MB quota),
+    /// and per-notebook device state (`backend.rs` / `brulion_notebook::device_state_path`:
+    /// App Lock state, local store, version history, and index cache).
+    const LEFT_OUT_OF_BACKUP: &[&str] = &[".brulion-keystore", "models", "vaults"];
 
     #[test]
-    fn backup_rules_leave_out_the_keychain_and_downloaded_models() {
+    fn backup_rules_leave_out_keychain_models_and_vaults() {
         // The merged application element takes these from this library manifest (Tauri's
         // generated app manifest sets none of them); both rule files are needed: Android 12+
         // ignores fullBackupContent and still transfers data between devices with allowBackup=false.
@@ -424,14 +430,27 @@ mod contract_tests {
         let full = res_xml("brulion_backup_rules.xml");
         let extraction = res_xml("brulion_data_extraction_rules.xml");
         assert_eq!(full.matches("<full-backup-content>").count(), 1);
+        let cloud_tag = r#"<cloud-backup disableIfNoEncryptionCapabilities="true">"#;
         assert_eq!(
-            extraction
-                .matches(r#"<cloud-backup disableIfNoEncryptionCapabilities="true">"#)
-                .count(),
+            extraction.matches(cloud_tag).count(),
             1,
             "the cloud backup must only run when it is end-to-end encrypted"
         );
         assert_eq!(extraction.matches("<device-transfer>").count(), 1);
+        let cloud_start = extraction.find(cloud_tag).expect("cloud-backup block");
+        let cloud_end = extraction[cloud_start..]
+            .find("</cloud-backup>")
+            .expect("closing cloud-backup")
+            + cloud_start;
+        let cloud_block = &extraction[cloud_start..cloud_end];
+        let transfer_start = extraction
+            .find("<device-transfer>")
+            .expect("device-transfer block");
+        let transfer_end = extraction[transfer_start..]
+            .find("</device-transfer>")
+            .expect("closing device-transfer")
+            + transfer_start;
+        let transfer_block = &extraction[transfer_start..transfer_end];
         for dir in LEFT_OUT_OF_BACKUP {
             let rule = format!(r#"<exclude domain="root" path="{dir}" />"#);
             assert_eq!(
@@ -440,9 +459,14 @@ mod contract_tests {
                 "brulion_backup_rules.xml does not leave out {dir}"
             );
             assert_eq!(
-                extraction.matches(&rule).count(),
-                2,
-                "brulion_data_extraction_rules.xml must leave out {dir} in cloud-backup and device-transfer"
+                cloud_block.matches(&rule).count(),
+                1,
+                "brulion_data_extraction_rules.xml <cloud-backup> does not leave out {dir}"
+            );
+            assert_eq!(
+                transfer_block.matches(&rule).count(),
+                1,
+                "brulion_data_extraction_rules.xml <device-transfer> does not leave out {dir}"
             );
         }
         // An <include> would turn every exclusion into an exception to it.
@@ -463,6 +487,12 @@ mod contract_tests {
         assert!(SHELL_LIB_RS.contains("if let Ok(data_dir) = app.path().app_data_dir() {"));
         // local_ai.rs downloads models into <app_data_dir>/models/<kind>.
         assert!(LOCAL_AI_RS.contains(r#"let dir = base.join("models").join(kind.subdir());"#));
+        // backend.rs keeps per-notebook device state on Android in <app_data_dir>/vaults/<id>.
+        assert!(SHELL_LIB_RS.contains("let app_data_dir = app.path().app_data_dir().ok();"));
+        assert!(SHELL_LIB_RS
+            .contains("backend::device_state_config(&ipc_data_dir, app_data_dir.as_deref())"));
+        assert!(BACKEND_RS.contains("PlatformKind::Android => android_app_data_dir?.to_str()?"));
+        assert!(NOTEBOOK_SESSION_RS.contains(r#""{app_data_dir}/vaults/{}""#));
     }
 
     /// The permissions `tauri android init` puts into the generated app manifest itself.

@@ -486,8 +486,9 @@ pub fn run() {
             let app_data_dir = app.path().app_data_dir().ok();
             let legacy_qt_source =
                 legacy_qt::LegacyQtSource::from_process(app_data_dir.as_deref(), &cli_args);
-            // On a computer the device state of a notebook lives where `brulion-cli` keeps it.
-            let device_state = backend::device_state_config(&ipc_data_dir);
+            // On a computer the device state of a notebook lives where `brulion-cli` keeps it;
+            // on Android it lives in Tauri's private `app_data_dir` (`<app data>/vaults/<id>`).
+            let device_state = backend::device_state_config(&ipc_data_dir, app_data_dir.as_deref());
             let docs_base_dir = app
                 .path()
                 .app_data_dir()

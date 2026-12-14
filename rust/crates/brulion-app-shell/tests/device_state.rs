@@ -542,9 +542,9 @@ fn a_deleted_notebook_takes_its_device_state_with_it() {
     assert_eq!(reasons(&mut shell, "Żółw.md"), Vec::<String>::new());
 }
 
-/// The documents name the two folders the shell resolves: docs/TAURI.md both, docs/CLI.md the
-/// one in the app's data, docs/ANDROID.md the one in the notebook, and the guide's "File format"
-/// page (three languages) the notebook's `.brulion/state/` for Android and the browser. (The
+/// The documents name the two folders the shell resolves: docs/TAURI.md both, docs/CLI.md and
+/// docs/ANDROID.md the one in the app's data (`<app data>/vaults/<id>`), and the guide's "File
+/// format" page (three languages) `.brulion/state/` for the browser edition and migration. (The
 /// folder of each platform: `rust/crates/brulion-cli/tests/commands.rs`.)
 #[test]
 fn the_documents_name_the_folders_the_shell_resolves() {
@@ -577,15 +577,16 @@ fn the_documents_name_the_folders_the_shell_resolves() {
     names("docs/TAURI.md", &in_app_data_folder);
     names("docs/TAURI.md", &in_notebook);
     names("docs/CLI.md", &in_app_data_folder);
-    names("docs/ANDROID.md", &in_notebook);
+    names("docs/ANDROID.md", &in_app_data_folder);
     for page in [
         "docs/guide/en/File format.md",
         "docs/guide/pl/Format plików.md",
         "docs/guide/de/Dateiformat.md",
     ] {
+        names(page, &in_app_data_folder);
         names(page, ".brulion/state/");
         names(page, INDEX_CACHE_FILE);
     }
-    // The app on a computer no longer keeps the index cache among the notes.
+    // Neither desktop nor Android keeps the index cache among the notes any more.
     assert!(!read("docs/TAURI.md").contains("<notebook>/.brulion/state/index-cache.bin"));
 }

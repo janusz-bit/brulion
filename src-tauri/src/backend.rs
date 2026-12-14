@@ -171,31 +171,58 @@ fn spell_dictionaries_line(
     )
 }
 
-/// Where the app keeps the device state of its notebooks ([`ShellConfig::device_state`]) on a
-/// computer: `<app data>/vaults/<vault id>`, each folder the user's alone
-/// (`brulion_notebook::keep_device_state_private`).
+/// Resolves [`ShellConfig::device_state`] for `platform`: `<app data>/vaults/<vault id>`, each
+/// folder the user's alone (`brulion_notebook::keep_device_state_private`).
 ///
-/// `shared_app_data_dir` is the data folder `brulion-cli` computes for the same profile
-/// (`brulion_ipc::profile::app_data_dir`: `~/.local/share/Brulion/Brulion` on Linux) — not
-/// Tauri's own `app_data_dir` —, so the app and the command line use one folder for a notebook
-/// and share its version history, local store, index cache and write lock.
-///
-/// `None` — each notebook's state stays in its own `.brulion/state` — when that folder is not
-/// absolute, and on a phone: there is no command line to share the state with, and in the app's
-/// data the history and the index cache of every notebook on shared storage would join what
-/// Android's own backup carries to the user's account (`brulion_backup_rules.xml`; 25 MB).
-pub fn device_state_config(shared_app_data_dir: &str) -> Option<DeviceStateConfig> {
-    if cfg!(any(target_os = "android", target_os = "ios")) {
-        return None;
-    }
-    let app_data_dir = shared_app_data_dir.trim().replace('\\', "/");
-    if !Path::new(&app_data_dir).is_absolute() {
+/// * **Desktop** (`Linux`, `Macos`, `Windows`): uses `shared_app_data_dir` — the data folder
+///   `brulion-cli` computes for the same profile (`brulion_ipc::profile::app_data_dir`:
+///   `~/.local/share/Brulion/Brulion` on Linux), not Tauri's own `app_data_dir` — so the app and
+///   the command line use one folder for a notebook and share its version history, local store,
+///   App Lock file, index cache, and write lock.
+/// * **Android**: uses `android_app_data_dir` (`app.path().app_data_dir()`, i.e.
+///   `Context.getDataDir()`, backup domain `root`) so each notebook's device state
+///   (`applock.json`, `store.json`, version history, `index-cache.bin`) stays in private app
+///   storage rather than inside `<notebook>/.brulion/state` of a synced folder.
+///   `brulion_backup_rules.xml` and `brulion_data_extraction_rules.xml` exclude `vaults` from
+///   Android Auto Backup and device-to-device transfer.
+/// * **iOS / Web**, or when the selected folder is missing or not absolute: returns `None`,
+///   keeping each notebook's state in its own `.brulion/state`.
+pub fn device_state_config_for_platform(
+    platform: PlatformKind,
+    shared_app_data_dir: &str,
+    android_app_data_dir: Option<&Path>,
+) -> Option<DeviceStateConfig> {
+    let raw_dir = match platform {
+        PlatformKind::Ios | PlatformKind::Web => return None,
+        PlatformKind::Android => android_app_data_dir?.to_str()?,
+        PlatformKind::Linux | PlatformKind::Macos | PlatformKind::Windows => shared_app_data_dir,
+    };
+    let app_data_dir = raw_dir.trim().replace('\\', "/");
+    let is_absolute = Path::new(&app_data_dir).is_absolute()
+        || (platform == PlatformKind::Android && app_data_dir.starts_with('/'));
+    if !is_absolute {
         return None;
     }
     Some(DeviceStateConfig {
         app_data_dir,
         keep_private: Some(brulion_notebook::keep_device_state_private),
     })
+}
+
+/// Where the app keeps the device state of its notebooks ([`ShellConfig::device_state`]):
+/// `<app data>/vaults/<vault id>`, each folder the user's alone
+/// (`brulion_notebook::keep_device_state_private`).
+///
+/// See [`device_state_config_for_platform`] for how each platform selects `<app data>`.
+pub fn device_state_config(
+    shared_app_data_dir: &str,
+    android_app_data_dir: Option<&Path>,
+) -> Option<DeviceStateConfig> {
+    device_state_config_for_platform(
+        current_platform(),
+        shared_app_data_dir,
+        android_app_data_dir,
+    )
 }
 
 /// Detects the current native Tauri host platform for [`ShellConfig::platform`].
@@ -1663,11 +1690,244 @@ mod tests {
             .join("Brulion/Brulion")
             .to_string_lossy()
             .replace('\\', "/");
-        let config = device_state_config(&format!(" {dir} ")).expect("an absolute folder");
+        let config = device_state_config(&format!(" {dir} "), Some(Path::new("/android/ignored")))
+            .expect("an absolute folder");
         assert_eq!(config.app_data_dir, dir);
         assert!(config.keep_private.is_some());
-        assert!(device_state_config("").is_none());
-        assert!(device_state_config("Brulion/Brulion").is_none());
+        assert!(device_state_config("", Some(Path::new("/android/ignored"))).is_none());
+        assert!(device_state_config("Brulion/Brulion", None).is_none());
+    }
+
+    /// On Android the device state of every notebook resolves into Tauri's private `app_data_dir`
+    /// (`<app data>/vaults/<id>`), never into the desktop CLI folder and returning `None` when
+    /// missing or relative.
+    #[test]
+    fn android_device_state_config_uses_private_app_data_dir() {
+        let android_dir = Path::new(" /data/user/0/io.github.januszbit.brulion ");
+        let config = device_state_config_for_platform(
+            PlatformKind::Android,
+            "/desktop/should/be/ignored",
+            Some(android_dir),
+        )
+        .expect("absolute Android app_data_dir");
+        assert_eq!(
+            config.app_data_dir,
+            "/data/user/0/io.github.januszbit.brulion"
+        );
+        assert!(config.keep_private.is_some());
+
+        assert!(
+            device_state_config_for_platform(
+                PlatformKind::Android,
+                "/desktop/should/be/ignored",
+                None,
+            )
+            .is_none()
+        );
+        assert!(
+            device_state_config_for_platform(
+                PlatformKind::Android,
+                "/desktop/should/be/ignored",
+                Some(Path::new("")),
+            )
+            .is_none()
+        );
+        assert!(
+            device_state_config_for_platform(
+                PlatformKind::Android,
+                "/desktop/should/be/ignored",
+                Some(Path::new("relative/android/data")),
+            )
+            .is_none()
+        );
+        assert!(
+            device_state_config_for_platform(
+                PlatformKind::Ios,
+                "/desktop/data",
+                Some(Path::new("/ios/data")),
+            )
+            .is_none()
+        );
+        assert!(
+            device_state_config_for_platform(
+                PlatformKind::Web,
+                "/desktop/data",
+                Some(Path::new("/web/data")),
+            )
+            .is_none()
+        );
+    }
+
+    /// End-to-end Rust check of the Android private device-state path: opening a synced notebook
+    /// that still has `<notebook>/.brulion/state` (App Lock, `store.json`, version history with
+    /// Polish diacritics) adopts everything into `<app data>/vaults/<id>` and removes
+    /// `<notebook>/.brulion/state`; notebooks stored inside `<app data>/Brulion` or legacy
+    /// `<app data>/vault` also resolve to `<app data>/vaults/<id>` without overlapping their own
+    /// roots.
+    #[test]
+    fn android_device_state_adopts_legacy_state_and_handles_private_app_vaults() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let app_data = tmp.path().join("android-data");
+        fs::create_dir_all(&app_data).expect("app data dir");
+        let vault = tmp.path().join("shared-storage/Notatnik żółwia");
+        fs::create_dir_all(&vault).expect("vault dir");
+        fs::write(
+            vault.join("Żółw.md"),
+            "- Pierwsza wersja: zażółć gęślą jaźń ąćęłńóśźż\n",
+        )
+        .expect("seed note");
+        let docs = tmp.path().join("docs");
+        let slashes = |p: &Path| p.to_string_lossy().replace('\\', "/");
+        let old_state = vault.join(".brulion/state");
+        let old_state_str = slashes(&old_state);
+
+        // 1. Simulate pre-fix Android session (`device_state: None`) leaving state in the vault.
+        {
+            let mut legacy = AppBackend::with_persisted_and_legacy(
+                None,
+                PersistedVaultState::default(),
+                Some(vault.clone()),
+                Some(docs.clone()),
+                None,
+                None,
+            );
+            assert_eq!(legacy.device_state_dir(), Some(old_state_str.as_str()));
+            legacy
+                .dispatch(
+                    "page.write",
+                    json!({
+                        "pageId": "Żółw.md",
+                        "content": "- Druga wersja: źdźbło ąćęłńóśźż\n",
+                    }),
+                )
+                .expect("legacy page.write");
+            let lock: LockStatus = serde_json::from_value(
+                legacy
+                    .dispatch(
+                        "lock.configure",
+                        json!({ "newPassphrase": "4829", "hint": "Cztery cyfry" }),
+                    )
+                    .expect("legacy lock.configure"),
+            )
+            .expect("LockStatus");
+            assert!(lock.pin_configured);
+        }
+        fs::write(
+            old_state.join("store.json"),
+            r#"{"legacyKey":"zażółć ąćęłńóśźż"}"#,
+        )
+        .expect("legacy store.json");
+        assert!(old_state.join("applock.json").is_file());
+        assert!(old_state.join("store.json").is_file());
+
+        // 2. Reopen with Android's private `DeviceStateConfig`: state is adopted into
+        // `<app_data>/vaults/<id>` and removed from `<notebook>/.brulion/state`.
+        let android_cfg = device_state_config_for_platform(
+            PlatformKind::Android,
+            "/desktop/ignored",
+            Some(&app_data),
+        )
+        .expect("Android DeviceStateConfig");
+        let expected_state = brulion_notebook::device_state_path(
+            &StdFs::new(),
+            &slashes(&app_data),
+            &slashes(&vault),
+        );
+        {
+            let mut backend = AppBackend::with_persisted_and_legacy(
+                None,
+                PersistedVaultState::default(),
+                Some(vault.clone()),
+                Some(docs.clone()),
+                None,
+                Some(android_cfg.clone()),
+            );
+            assert_eq!(backend.device_state_dir(), Some(expected_state.as_str()));
+            let status: LockStatus = serde_json::from_value(
+                backend
+                    .dispatch("lock.status", json!({}))
+                    .expect("lock.status"),
+            )
+            .expect("LockStatus");
+            assert!(status.pin_configured && status.locked, "{status:?}");
+            assert_eq!(status.hint.as_deref(), Some("Cztery cyfry"));
+            let unlocked: LockUnlockResult = serde_json::from_value(
+                backend
+                    .dispatch("lock.unlock", json!({ "passphrase": "4829" }))
+                    .expect("lock.unlock"),
+            )
+            .expect("LockUnlockResult");
+            assert!(unlocked.unlocked);
+
+            let listed: HistoryListResult = serde_json::from_value(
+                backend
+                    .dispatch("history.list", json!({ "pageId": "Żółw.md" }))
+                    .expect("history.list"),
+            )
+            .expect("HistoryListResult");
+            assert_eq!(listed.entries.len(), 1, "{listed:?}");
+            let read: HistoryReadResult = serde_json::from_value(
+                backend
+                    .dispatch(
+                        "history.read",
+                        json!({ "pageId": "Żółw.md", "snapshotId": listed.entries[0].id }),
+                    )
+                    .expect("history.read"),
+            )
+            .expect("HistoryReadResult");
+            assert_eq!(
+                read.content,
+                "- Pierwsza wersja: zażółć gęślą jaźń ąćęłńóśźż\n"
+            );
+        }
+        assert!(
+            !old_state.exists(),
+            "adopted state must leave no .brulion/state in the synced notebook"
+        );
+        assert!(Path::new(&expected_state).join("applock.json").is_file());
+        let store: Value = serde_json::from_str(
+            &fs::read_to_string(Path::new(&expected_state).join("store.json"))
+                .expect("adopted store.json"),
+        )
+        .expect("store JSON");
+        assert_eq!(store["legacyKey"], "zażółć ąćęłńóśźż");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&expected_state)
+                .expect("state dir metadata")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o700);
+        }
+
+        // 3. Private notebooks under `<app_data>/Brulion` and legacy `<app_data>/vault` also
+        // resolve to `<app_data>/vaults/<id>` without tripping the "notebook holds app_data" guard.
+        for folder_name in ["Brulion", "vault"] {
+            let private_vault = app_data.join(folder_name);
+            fs::create_dir_all(&private_vault).expect("private vault dir");
+            fs::write(private_vault.join("Notatka.md"), "- Prywatny notatnik\n")
+                .expect("private note");
+            let expected_private_state = brulion_notebook::device_state_path(
+                &StdFs::new(),
+                &slashes(&app_data),
+                &slashes(&private_vault),
+            );
+            let backend = AppBackend::with_persisted_and_legacy(
+                None,
+                PersistedVaultState::default(),
+                Some(private_vault.clone()),
+                Some(docs.clone()),
+                None,
+                Some(android_cfg.clone()),
+            );
+            assert_eq!(
+                backend.device_state_dir(),
+                Some(expected_private_state.as_str())
+            );
+            assert!(!private_vault.join(".brulion/state").exists());
+        }
     }
 
     #[test]

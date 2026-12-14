@@ -1303,8 +1303,8 @@ with tempfile.TemporaryDirectory() as td:
                 path = write_pkg(root / f"backup-{flavor}-{backup}.{kind}", member, data)
                 r_bk = verify_manifest(kind, path, pkg, "Brulion", play=play)
                 check(
-                    f"verify_package_manifest refuses {flavor} {kind.upper()} whose backup would take the secrets ({backup})",
-                    r_bk.returncode != 0 and ".brulion-keystore" in r_bk.stderr,
+                    f"verify_package_manifest refuses {flavor} {kind.upper()} whose backup would take secrets or device state ({backup})",
+                    r_bk.returncode != 0 and ".brulion-keystore" in r_bk.stderr and "vaults" in r_bk.stderr,
                 )
             for backup in ("rules", "disabled-with-rules"):
                 data = (
@@ -1318,6 +1318,89 @@ with tempfile.TemporaryDirectory() as td:
                     f"verify_package_manifest accepts {flavor} {kind.upper()} with the backup rules ({backup})",
                     r_ok.returncode == 0,
                 )
+
+# 12b. Backup rules XML verification (verify_backup_rules): both XML files exclude
+#      `.brulion-keystore`, `models`, and `vaults` from domain="root" in Auto Backup,
+#      E2EE cloud backup, and device-to-device transfer, with no <include> rules.
+backup_xml_dir = repo_root / "src-tauri" / "plugins" / "brulion-android" / "android" / "src" / "main" / "res" / "xml"
+r_repo_xml = run_build_fn('verify_backup_rules "$1"', [str(backup_xml_dir)])
+check(
+    "verify_backup_rules accepts the repository backup rules XML files",
+    r_repo_xml.returncode == 0,
+)
+with tempfile.TemporaryDirectory() as td:
+    root = pathlib.Path(td)
+    full_xml_src = (backup_xml_dir / "brulion_backup_rules.xml").read_text(encoding="utf-8")
+    extract_xml_src = (backup_xml_dir / "brulion_data_extraction_rules.xml").read_text(encoding="utf-8")
+
+    def run_xml_case(name: str, full_text: str | None, extract_text: str | None) -> subprocess.CompletedProcess[str]:
+        case_dir = root / name
+        case_dir.mkdir(parents=True, exist_ok=True)
+        if full_text is not None:
+            (case_dir / "brulion_backup_rules.xml").write_text(full_text, encoding="utf-8")
+        if extract_text is not None:
+            (case_dir / "brulion_data_extraction_rules.xml").write_text(extract_text, encoding="utf-8")
+        return run_build_fn('verify_backup_rules "$1"', [str(case_dir)])
+
+    r_no_vaults_full = run_xml_case(
+        "no-vaults-full",
+        full_xml_src.replace('<exclude domain="root" path="vaults" />', ""),
+        extract_xml_src,
+    )
+    check(
+        "verify_backup_rules refuses brulion_backup_rules.xml without vaults exclusion",
+        r_no_vaults_full.returncode != 0 and "vaults" in r_no_vaults_full.stderr,
+    )
+    r_no_vaults_cloud = run_xml_case(
+        "no-vaults-cloud",
+        full_xml_src,
+        extract_xml_src.replace('<exclude domain="root" path="vaults" />', "", 1),
+    )
+    check(
+        "verify_backup_rules refuses <cloud-backup> without vaults exclusion",
+        r_no_vaults_cloud.returncode != 0 and "vaults" in r_no_vaults_cloud.stderr,
+    )
+    r_no_vaults_transfer = run_xml_case(
+        "no-vaults-transfer",
+        full_xml_src,
+        extract_xml_src[::-1].replace('<exclude domain="root" path="vaults" />'[::-1], "", 1)[::-1],
+    )
+    check(
+        "verify_backup_rules refuses <device-transfer> without vaults exclusion",
+        r_no_vaults_transfer.returncode != 0 and "vaults" in r_no_vaults_transfer.stderr,
+    )
+    r_wrong_domain = run_xml_case(
+        "wrong-domain",
+        full_xml_src.replace('domain="root" path="vaults"', 'domain="file" path="vaults"'),
+        extract_xml_src,
+    )
+    check(
+        "verify_backup_rules refuses vaults excluded under wrong domain (file instead of root)",
+        r_wrong_domain.returncode != 0 and "vaults" in r_wrong_domain.stderr,
+    )
+    r_no_e2e = run_xml_case(
+        "no-e2e",
+        full_xml_src,
+        extract_xml_src.replace(' disableIfNoEncryptionCapabilities="true"', ""),
+    )
+    check(
+        "verify_backup_rules refuses <cloud-backup> without disableIfNoEncryptionCapabilities=true",
+        r_no_e2e.returncode != 0 and "disableIfNoEncryptionCapabilities" in r_no_e2e.stderr,
+    )
+    r_include = run_xml_case(
+        "with-include",
+        full_xml_src.replace("</full-backup-content>", '    <include domain="root" path="." />\n</full-backup-content>'),
+        extract_xml_src,
+    )
+    check(
+        "verify_backup_rules refuses <include> rules",
+        r_include.returncode != 0 and "<include>" in r_include.stderr,
+    )
+    r_missing = run_xml_case("missing-file", full_xml_src, None)
+    check(
+        "verify_backup_rules refuses missing brulion_data_extraction_rules.xml",
+        r_missing.returncode != 0 and "brulion_data_extraction_rules.xml" in r_missing.stderr,
+    )
 
 # 13. .github/workflows/tauri-android.yml exposes id_suffix, app_label, and Play .play/Brulion
 #     defaults in both workflow_dispatch and workflow_call, and parses cleanly as YAML.

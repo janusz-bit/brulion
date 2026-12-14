@@ -7,6 +7,8 @@
        device that was given them; after a restore or a transfer Brulion asks for them again.
      * models: models downloaded to run on the device (src-tauri/src/local_ai.rs), see
        brulion_backup_rules.xml.
+     * vaults: per-notebook device state (<app data>/vaults/<id>: App Lock state, local store,
+       version history, index cache; src-tauri/src/backend.rs), see brulion_backup_rules.xml.
      * disableIfNoEncryptionCapabilities: notes go to the cloud only when the backup is
        end-to-end encrypted with the screen lock, never readable by the backup service.
 
@@ -16,9 +18,11 @@
     <cloud-backup disableIfNoEncryptionCapabilities="true">
         <exclude domain="root" path=".brulion-keystore" />
         <exclude domain="root" path="models" />
+        <exclude domain="root" path="vaults" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="root" path=".brulion-keystore" />
         <exclude domain="root" path="models" />
+        <exclude domain="root" path="vaults" />
     </device-transfer>
 </data-extraction-rules>
