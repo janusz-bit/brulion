@@ -15,7 +15,9 @@
 //   BRULION_E2E_PORT     local port for the forwarded DevTools socket (default: random 9300–9799)
 
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -638,3 +640,191 @@ e2e('rotation and window size changes keep the page usable', async () => {
 function shellQuote(s) {
   return `'${s.replaceAll("'", `'\\''`)}'`;
 }
+
+/** 64-bit FNV-1a lowercase hex digest (matches `brulion_text::fnv1a64_hex`). */
+function fnv1a64Hex(text) {
+  let hash = 0xcbf29ce484222325n;
+  for (const b of Buffer.from(text, 'utf8')) {
+    hash ^= BigInt(b);
+    hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn;
+  }
+  return hash.toString(16).padStart(16, '0');
+}
+
+e2e('opening a notebook adopts legacy .brulion/state into private app storage', async () => {
+  await app.launch();
+  await app.waitForSelector(tid('journal-day-today'));
+  const prevStatus = await app.rpc('vault.status');
+  const prevVault = prevStatus.path;
+
+  const legacyVault = '/storage/emulated/0/BrulionLegacyStateE2E';
+  const legacyStateDir = `${legacyVault}/.brulion/state`;
+  const noteName = 'Żółw.md';
+  const legacySnapshotText = '- Poprzednia wersja: zażółć gęślą jaźń ąćęłńóśźż\n';
+  const currentNoteText = '- Bieżąca wersja: źdźbło i łąka ąćęłńóśźż\n';
+  const updatedNoteText = '- Trzecia wersja: zapisana na Androidzie ąćęłńóśźż\n';
+  const snapshotTime = Date.now() - 3_600_000;
+  const snapshotId = `${snapshotTime.toString(36)}-0001abcd`;
+  const indexSha1 = createHash('sha1').update(noteName, 'utf8').digest('hex');
+  const legacyIndexJson = JSON.stringify({
+    entries: [
+      {
+        hash: fnv1a64Hex(legacySnapshotText),
+        id: snapshotId,
+        reason: 'edit',
+        size: Buffer.byteLength(legacySnapshotText, 'utf8'),
+        time: snapshotTime,
+      },
+    ],
+    path: noteName,
+  });
+  const legacyStoreJson = JSON.stringify({ legacyKey: 'zażółć gęślą jaźń ąćęłńóśźż' });
+
+  const localTmp = await mkdtemp(path.join(os.tmpdir(), 'brulion-android-state-'));
+  try {
+    // Stop before changing MANAGE_EXTERNAL_STORAGE so the relaunched process gets a fresh FUSE
+    // storage mount namespace on Android 14 (API 34).
+    await app.forceStop();
+    await adb.shell(`appops set ${PACKAGE} MANAGE_EXTERNAL_STORAGE allow`);
+
+    await adb.shell(`rm -rf ${shellQuote(legacyVault)}`);
+    await adb.shell(
+      `mkdir -p ${shellQuote(`${legacyStateDir}/history/index`)} ${shellQuote(`${legacyStateDir}/history/objects`)}`,
+    );
+
+    const localConfig = path.join(localTmp, 'config.json');
+    const localNote = path.join(localTmp, 'note.md');
+    const localStore = path.join(localTmp, 'store.json');
+    const localIndex = path.join(localTmp, 'index.json');
+    const localObject = path.join(localTmp, 'object.txt');
+    await writeFile(localConfig, '{}\n', 'utf8');
+    await writeFile(localNote, currentNoteText, 'utf8');
+    await writeFile(localStore, legacyStoreJson, 'utf8');
+    await writeFile(localIndex, legacyIndexJson, 'utf8');
+    await writeFile(localObject, legacySnapshotText, 'utf8');
+
+    await adb.run(['push', localConfig, `${legacyVault}/.brulion/config.json`]);
+    await adb.run(['push', localNote, `${legacyVault}/${noteName}`]);
+    await adb.run(['push', localStore, `${legacyStateDir}/store.json`]);
+    await adb.run(['push', localIndex, `${legacyStateDir}/history/index/${indexSha1}.json`]);
+    await adb.run(['push', localObject, `${legacyStateDir}/history/objects/${snapshotId}.txt`]);
+
+    const beforeState = (
+      await adb.shell(`if [ -d ${shellQuote(legacyStateDir)} ]; then echo present; else echo absent; fi`)
+    ).trim();
+    assert.equal(beforeState, 'present', 'legacy .brulion/state was seeded on shared storage');
+
+    await app.launch();
+    await app.waitForSelector(tid('journal-day-today'), { timeoutMs: 30_000 });
+    const access = await app.evaluate(() =>
+      window.__TAURI_INTERNALS__.invoke('plugin:brulion-android|has_all_files_access'),
+    );
+    assert.equal(access?.granted, true, `expected MANAGE_EXTERNAL_STORAGE grant, got ${JSON.stringify(access)}`);
+
+    // Open the shared-storage notebook: Brulion adopts .brulion/state into private app storage.
+    const opened = await app.rpc('vault.open', { path: legacyVault });
+    assert.equal(opened.open, true, 'legacy shared-storage notebook opened');
+    assert.equal(opened.path, legacyVault);
+
+    const afterOpenState = (
+      await adb.shell(`if [ -e ${shellQuote(legacyStateDir)} ]; then echo present; else echo absent; fi`)
+    ).trim();
+    assert.equal(
+      afterOpenState,
+      'absent',
+      'legacy .brulion/state must be moved out of the synced notebook folder on open',
+    );
+    const configKept = (
+      await adb.shell(
+        `if [ -f ${shellQuote(`${legacyVault}/.brulion/config.json`)} ]; then echo present; else echo absent; fi`,
+      )
+    ).trim();
+    assert.equal(configKept, 'present', '.brulion/config.json stays in the notebook');
+
+    // Adopted version history (with Polish diacritics) is readable through the app's RPC.
+    const adoptedHistory = await app.rpc('history.list', { pageId: noteName });
+    assert.ok(
+      adoptedHistory.entries.some((e) => e.id === snapshotId),
+      `expected adopted snapshot ${snapshotId} in ${JSON.stringify(adoptedHistory)}`,
+    );
+    const adoptedRead = await app.rpc('history.read', { pageId: noteName, snapshotId });
+    assert.equal(adoptedRead.content, legacySnapshotText, 'adopted Polish history text matches byte for byte');
+
+    // Writing a new edit and configuring App Lock must keep all new device state out of the notebook.
+    await app.rpc('page.write', { pageId: noteName, content: updatedNoteText });
+    const lockCfg = await app.rpc('lock.configure', {
+      newPassphrase: '4829',
+      hint: 'Cztery cyfry',
+    });
+    assert.equal(lockCfg.pinConfigured, true, 'App Lock configured');
+
+    const afterWritesState = (
+      await adb.shell(`if [ -e ${shellQuote(legacyStateDir)} ]; then echo present; else echo absent; fi`)
+    ).trim();
+    assert.equal(
+      afterWritesState,
+      'absent',
+      'new history snapshots and applock.json must not be written into <notebook>/.brulion/state',
+    );
+
+    // Force-stop and relaunch: startup logs the private device-state path under <app data>/vaults/<id>,
+    // App Lock starts locked from private storage, and both legacy + new history survive.
+    await app.forceStop();
+    await app.launch();
+
+    const lockBeforeUnlock = await app.rpc('lock.status');
+    assert.equal(lockBeforeUnlock.pinConfigured, true, 'App Lock persisted in private app storage');
+    assert.equal(lockBeforeUnlock.locked, true, 'App starts locked from private applock.json');
+    assert.equal(lockBeforeUnlock.hint, 'Cztery cyfry');
+
+    const unlocked = await app.rpc('lock.unlock', { passphrase: '4829' });
+    assert.equal(unlocked.unlocked, true, 'App Lock unlocks with configured PIN');
+
+    const logs = await app.evaluate(() =>
+      window.__TAURI_INTERNALS__.invoke('diag_get_logs', {
+        request: { search: 'device state:', limit: 20 },
+      }),
+    );
+    assert.ok(logs?.logDir, `diag_get_logs returned logDir: ${JSON.stringify(logs)}`);
+    const appDataDir = path.posix.dirname(logs.logDir);
+    const stateEntry = logs.entries?.find((e) => e.message?.startsWith('device state: '));
+    assert.ok(stateEntry, `expected "device state:" startup log entry in ${JSON.stringify(logs.entries)}`);
+    const resolvedStateDir = stateEntry.message.slice('device state: '.length);
+    assert.ok(
+      resolvedStateDir.startsWith(`${appDataDir}/vaults/`),
+      `expected device state under ${appDataDir}/vaults/, got ${resolvedStateDir}`,
+    );
+    assert.match(
+      resolvedStateDir,
+      /\/vaults\/[0-9a-f]{16}$/,
+      `expected 16-hex vault id suffix, got ${resolvedStateDir}`,
+    );
+    assert.ok(
+      !resolvedStateDir.startsWith(legacyVault),
+      `device state must live outside the synced notebook folder: ${resolvedStateDir}`,
+    );
+
+    const persistedHistory = await app.rpc('history.list', { pageId: noteName });
+    assert.ok(
+      persistedHistory.entries.length >= 2 && persistedHistory.entries.some((e) => e.id === snapshotId),
+      `expected adopted + new snapshots after relaunch: ${JSON.stringify(persistedHistory)}`,
+    );
+    const persistedRead = await app.rpc('history.read', { pageId: noteName, snapshotId });
+    assert.equal(persistedRead.content, legacySnapshotText);
+
+    const finalState = (
+      await adb.shell(`if [ -e ${shellQuote(legacyStateDir)} ]; then echo present; else echo absent; fi`)
+    ).trim();
+    assert.equal(finalState, 'absent', 'no .brulion/state reappeared in the synced notebook');
+    await app.screenshot('private-device-state-adopted');
+  } finally {
+    await app.rpc('lock.unlock', { passphrase: '4829' }).catch(() => {});
+    await app.rpc('lock.configure', { currentPassphrase: '4829', removePin: true }).catch(() => {});
+    if (prevVault) {
+      await app.rpc('vault.open', { path: prevVault }).catch(() => {});
+    }
+    await adb.shell(`rm -rf ${shellQuote(legacyVault)}`).catch(() => {});
+    await adb.shell(`appops set ${PACKAGE} MANAGE_EXTERNAL_STORAGE default`).catch(() => {});
+    await rm(localTmp, { recursive: true, force: true }).catch(() => {});
+  }
+});

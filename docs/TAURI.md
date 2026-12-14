@@ -607,46 +607,50 @@ never sent by Brulion's sync: the version history (`history/`), the local store 
 bookkeeping, the backups' folder), the App Lock's file (`applock.json`) and the index cache
 (`index-cache.bin`).
 
-* **On a computer: `<app data>/vaults/<id>`.** `brulion_notebook::device_state_path`, `<id>`
-  being the FNV-1a 64 of the notebook folder's canonical path (`Vault::id_for_path`). `<app data>`
-  is the data folder `brulion-cli` computes for the same profile
-  (`brulion_ipc::profile::app_data_dir`, not Tauri's own `app_data_dir`):
-  `~/.local/share/Brulion/Brulion/vaults/<id>` on Linux,
-  `%LOCALAPPDATA%\Brulion\Brulion\vaults\<id>` on Windows,
-  `~/Library/Application Support/Brulion/Brulion/vaults/<id>` on macOS (`$XDG_DATA_HOME` wins
-  where it is set; `Brulion-<name>` in a profile). The folder is the user's alone (`0700`,
-  `brulion_notebook::keep_device_state_private`), and it goes with the notebook when that is
-  deleted with its files (`vault.delete` with `deleteFiles`): a notebook made at that path later
-  inherits neither its history nor its App Lock. It follows the folder's path: a notebook moved
-  or renamed outside the app starts a new one.
-* **One folder with `brulion-cli`.** The app (`src-tauri/src/backend.rs` `device_state_config` →
-  `ShellConfig::device_state` → `brulion-app-shell`'s `device_state.rs`) and the command line
-  (docs/CLI.md "The notebook") resolve the same folder for a notebook, so a version saved by one
-  is listed by the other (`history.list`, `brulion-cli history list`), the local store is one, the
-  command line's write lock (`cli.lock`) is where the app's state is, and both read one
-  `index-cache.bin` — whose identity names the version and the time zone the same way in both
-  (`brulion_notebook::index_cache_app_identity`).
-* **On Android and in the browser: `<notebook>/.brulion/state`.** A host that names no data
+* **On a computer and Android: `<app data>/vaults/<id>`.** `brulion_notebook::device_state_path`, `<id>`
+  being the FNV-1a 64 of the notebook folder's canonical path (`Vault::id_for_path`).
+  * On a **computer**, `<app data>` is the data folder `brulion-cli` computes for the same profile
+    (`brulion_ipc::profile::app_data_dir`, not Tauri's own `app_data_dir`):
+    `~/.local/share/Brulion/Brulion/vaults/<id>` on Linux,
+    `%LOCALAPPDATA%\Brulion\Brulion\vaults\<id>` on Windows,
+    `~/Library/Application Support/Brulion/Brulion/vaults/<id>` on macOS (`$XDG_DATA_HOME` wins
+    where it is set; `Brulion-<name>` in a profile).
+  * On **Android**, `<app data>` is Tauri's private `app.path().app_data_dir()`
+    (`Context.getDataDir()`, backup domain `root`), keeping `applock.json`, `store.json`, version
+    history, and `index-cache.bin` in private app storage instead of inside a synced notebook
+    folder's `.brulion/state`. `brulion_backup_rules.xml` and
+    `brulion_data_extraction_rules.xml` exclude `vaults` from Android Auto Backup and
+    device-to-device transfer (docs/PRIVACY.md), keeping it on the device and out of the 25 MB
+    cloud backup quota.
+  * The folder is the user's alone (`0700`, `brulion_notebook::keep_device_state_private`), and it
+    goes with the notebook when that is deleted with its files (`vault.delete` with `deleteFiles`):
+    a notebook made at that path later inherits neither its history nor its App Lock. It follows
+    the folder's path: a notebook moved or renamed outside the app starts a new one.
+* **One folder with `brulion-cli` (desktop).** The app (`src-tauri/src/backend.rs`
+  `device_state_config` → `ShellConfig::device_state` → `brulion-app-shell`'s `device_state.rs`)
+  and the command line (docs/CLI.md "The notebook") resolve the same folder for a notebook, so a
+  version saved by one is listed by the other (`history.list`, `brulion-cli history list`), the
+  local store is one, the command line's write lock (`cli.lock`) is where the app's state is, and
+  both read one `index-cache.bin` — whose identity names the version and the time zone the same way
+  in both (`brulion_notebook::index_cache_app_identity`).
+* **In the browser (and fallback): `<notebook>/.brulion/state`.** A host that names no data
   folder (`ShellConfig::device_state: None`) keeps the state in the notebook's own
-  `.brulion/state/`: the browser build, whose notebook lives in memory; tests; and the phone,
-  which has no command line to share the state with — and moving it into the app's data there
-  would add the history and the index cache of every notebook on shared storage to what
-  Android's own backup carries (docs/PRIVACY.md; a 25 MB quota). Brulion's sync engine never
-  sends `.brulion/state/`, and the Syncthing ignore template lists it. On a computer
-  the app falls back to it as well when the folder cannot be made in the app's data (the
-  notebook's history must not fail with it) and for a notebook that holds the app's data folder.
-  This host's semantic search index (`.brulion/state/semantic-index.bin`, `semantic-meta.json`)
-  is read by the notebook's path and stays there on every platform.
-* **Upgrading.** Up to version 0.48 the desktop app kept the state in
-  `<notebook>/.brulion/state/` too. Opening a notebook moves it (`device_state.rs`
-  `adopt_notebook_state`), before anything is read from it: the version history is merged with
-  the one `brulion-cli` wrote there (`History::adopt`: each page's versions in the order of their
-  times), the local store's keys are added to the store there (a key both have keeps the value
-  there), `applock.json` and every other file or folder moves unless one of its name is there
-  already — such a file stays in the notebook, nothing in the app's data is ever replaced —, and
-  the old `index-cache.bin` is dropped (it is built again). What cannot be moved is logged and
-  tried again at the next open; `.brulion/state/` is removed once it is empty. `brulion-cli`
-  never moves that folder: an app of an earlier version may still be using it.
+  `.brulion/state/`: the browser build, whose notebook lives in memory; tests; and iOS. On desktop
+  and Android the app falls back to it as well when the folder cannot be made in the app's data
+  (the notebook's history must not fail with it) and for a notebook that holds the app's data
+  folder. Brulion's sync engine never sends `.brulion/state/`, and the Syncthing ignore template
+  lists it. This host's semantic search index (`.brulion/state/semantic-index.bin`,
+  `semantic-meta.json`) is read by the notebook's path and stays there on every platform.
+* **Upgrading.** Earlier versions kept the state in `<notebook>/.brulion/state/` (desktop up to
+  version 0.48, Android before private app-data storage). Opening a notebook on either desktop or
+  Android moves it (`device_state.rs` `adopt_notebook_state`), before anything is read from it: the
+  version history is merged with any existing history in app data (`History::adopt`: each page's
+  versions in the order of their times), the local store's keys are added to the store there (a key
+  both have keeps the value there), `applock.json` and every other file or folder moves unless one
+  of its name is there already — such a file stays in the notebook, nothing in the app's data is
+  ever replaced —, and the old `index-cache.bin` is dropped (it is built again). What cannot be
+  moved is logged and tried again at the next open; `.brulion/state/` is removed once it is empty.
+  `brulion-cli` never moves that folder: an app of an earlier version may still be using it.
 
 ## The cold start
 
@@ -696,8 +700,9 @@ which the Android E2E lane reads and prints with its cold-start time.
 
 `index-cache.bin` holds every note's parse and the full-text index (the format of
 `brulion-index`'s `indexcache.rs`, docs/PERFORMANCE.md "L2 — the index cache"). It lives in the
-notebook's device state folder ("Device state": on a computer outside the notebook and shared
-with `brulion-cli` — each reads the file the other wrote), and can be deleted at any time: the
+notebook's device state folder ("Device state": outside the notebook in `<app data>/vaults/<id>` on
+desktop and Android, and shared with `brulion-cli` on desktop — each reads the file the other
+wrote), and can be deleted at any time: the
 next start parses everything and writes it again.
 
 **Reading** (every open of a notebook, also when it is loaded again after another program changed
@@ -1123,6 +1128,10 @@ the previous one left:
 7. **Rotation and sizes**: landscape (`cmd window user-rotation lock 1`), then `wm size 720x1600` and `1800x1400`:
    no horizontal overflow (`scrollWidth <= clientWidth`), the entry visible, a tap still opens a new
    block.
+8. **Private device state & adoption**: opening a shared-storage notebook seeded with legacy
+   `<notebook>/.brulion/state` (Polish version history and `store.json`) adopts it into private
+   `<app data>/vaults/<id>`, removes `.brulion/state`, keeps new history and App Lock out of the
+   synced folder, and preserves both across `am force-stop` and relaunch.
 
 Typed and shared text is Polish with diacritics. Every step saves a screenshot (CDP
 `Page.captureScreenshot`, or `adb exec-out screencap` outside the app) to `dist-android-e2e/`;

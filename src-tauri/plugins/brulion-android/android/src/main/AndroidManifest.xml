@@ -37,9 +37,10 @@
     <!-- requestLegacyExternalStorage: Android 10 keeps the classic file API for shared storage.
          allowBackup, fullBackupContent (Android 11 and older) and dataExtractionRules
          (Android 12+): Android's own backup and the transfer to a new phone leave out the
-         keychain's secrets (<dataDir>/.brulion-keystore, src-tauri/src/keychain.rs) and
-         downloaded models (<dataDir>/models, src-tauri/src/local_ai.rs); a cloud backup on
-         Android 12+ runs only end-to-end encrypted. Tauri's generated app manifest sets none of
+         keychain's secrets (<dataDir>/.brulion-keystore, src-tauri/src/keychain.rs), downloaded
+         models (<dataDir>/models, src-tauri/src/local_ai.rs), and per-notebook device state
+         (<dataDir>/vaults, src-tauri/src/backend.rs); a cloud backup on Android 12+ runs only
+         end-to-end encrypted. Tauri's generated app manifest sets none of
          these attributes, so the merged <application> takes them from here; a manifest that
          sets other values fails the merge instead of shipping without the rules.
          scripts/tauri-android-build.sh checks every built APK/AAB for them. -->

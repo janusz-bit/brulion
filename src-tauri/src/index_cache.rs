@@ -1,9 +1,10 @@
 //! The host's part of the notebook's index cache (docs/TAURI.md "The cold start",
 //! docs/PERFORMANCE.md "Cold start: the index cache").
 //!
-//! `brulion-app-shell` reads `index-cache.bin` in the notebook's device state folder (on a
-//! computer `<app data>/vaults/<vault id>`, shared with `brulion-cli`; on a phone the notebook's
-//! `.brulion/state`) when it opens a notebook and decides when the file is due, but owns no
+//! `brulion-app-shell` reads `index-cache.bin` in the notebook's device state folder
+//! (`<app data>/vaults/<vault id>`: on a computer shared with `brulion-cli`, on Android in the
+//! app's private data directory) when it opens a notebook and decides when the file is due, but
+//! owns no
 //! timer and starts no thread. Here are
 //! both: the `brulion-index-cache-keeper` thread asks the shell for its next step (a save a few
 //! seconds after an open that parsed notes; at the latest ten minutes after the first change not
@@ -314,7 +315,7 @@ mod tests {
                 Some(vault.clone()),
                 Some(docs.clone()),
                 None,
-                crate::backend::device_state_config(&app_data),
+                crate::backend::device_state_config(&app_data, None),
             )
         };
         // `brulion-cli`'s session of the notebook, on the folder it computes for it.

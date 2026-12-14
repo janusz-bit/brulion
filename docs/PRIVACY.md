@@ -10,7 +10,7 @@
 
 # Brulion — privacy policy
 
-Effective date: 14 December 2026. [Polska wersja poniżej.](#polityka-prywatnosci)
+Effective date: 15 December 2026. [Polska wersja poniżej.](#polityka-prywatnosci)
 
 Brulion is a notes app that works offline: your notes are plain Markdown files on your device. It
 is free software (AGPL-3.0-or-later) made by an individual developer, janusz-bit
@@ -47,8 +47,10 @@ version.
   statement applies to that).
 * **Android's own backup**: Brulion allows Android to back up its data to your Google account and
   to move it to a new phone, under your system settings. On Android 12 and newer a cloud backup
-  includes your notes only when it is end-to-end encrypted; passwords, tokens and downloaded
-  models are always left out, and after a restore Brulion asks for the passwords and tokens again.
+  includes your notes only when it is end-to-end encrypted; passwords, tokens, downloaded models
+  and per-notebook device state (App Lock PIN hash, local sync bookkeeping, version history and
+  index cache) are always left out, and after a restore Brulion asks for the passwords, tokens and
+  App Lock PIN again.
 
 ## When Brulion connects to the internet
 
@@ -115,7 +117,8 @@ which stays on your device.
   error). It may contain server addresses, user names and note names, never passwords, tokens or
   the text of notes. It leaves the device only when you share or save it yourself.
 * Encrypted notes and the app lock (a PIN or the phone's own lock) are available if you want
-  them; the PIN is stored only as a hash on the device.
+  them; the PIN is stored only as a hash in the app's private storage on the device, outside your
+  notes, and is left out of sync, Android's backup and device-to-device transfer.
 
 ## Android permissions
 
@@ -143,8 +146,9 @@ Brulion is not directed at children under 13.
 ## Deleting your data
 
 The developer holds no data about you, so there is nothing to delete on the developer's side.
-Uninstalling Brulion deletes its private storage: the notebooks kept there, passwords and tokens,
-downloaded models and the event log. A folder you chose yourself stays where it is. Data you sent
+Uninstalling Brulion deletes its private storage: the notebooks kept there, per-notebook device
+state (version history, index cache, App Lock), passwords and tokens, downloaded models and the
+event log. A folder you chose yourself stays where it is. Data you sent
 to your own servers or to services you chose (your Nextcloud, GitHub, an AI provider) is deleted
 there, under their rules.
 
@@ -162,7 +166,7 @@ address shown on Brulion's page in Google Play.
 
 # Polityka prywatności
 
-Obowiązuje od 14 grudnia 2026 r.
+Obowiązuje od 15 grudnia 2026 r.
 
 Brulion to aplikacja do notatek, która działa offline: notatki są zwykłymi plikami Markdown na
 Twoim urządzeniu. To wolne oprogramowanie (AGPL-3.0-or-later) tworzone przez jedną osobę, janusz-bit
@@ -199,8 +203,10 @@ przeglądarce.
   o prywatności GitHuba).
 * **Kopia zapasowa Androida**: Brulion pozwala Androidowi kopiować swoje dane na Twoje konto
   Google i przenosić je na nowy telefon, zgodnie z ustawieniami systemu. Na Androidzie 12 i nowszym
-  kopia w chmurze obejmuje notatki tylko wtedy, gdy jest szyfrowana end-to-end; hasła, tokeny i
-  pobrane modele są zawsze pomijane, a po przywróceniu Brulion prosi o hasła i tokeny ponownie.
+  kopia w chmurze obejmuje notatki tylko wtedy, gdy jest szyfrowana end-to-end; hasła, tokeny,
+  pobrane modele oraz stan urządzenia notatników (skrót PIN-u blokady aplikacji, lokalne dane
+  synchronizacji, historia wersji i pamięć podręczna indeksu) są zawsze pomijane, a po
+  przywróceniu Brulion prosi o hasła, tokeny i PIN blokady aplikacji ponownie.
 
 ## Kiedy Brulion łączy się z internetem
 
@@ -268,7 +274,9 @@ Odpowiedź możesz też oznaczyć albo ukryć w aplikacji, co zostaje na Twoim u
   synchronizacji). Może zawierać adresy serwerów, nazwy użytkowników i nazwy notatek, nigdy hasła,
   tokeny ani treść notatek. Opuszcza urządzenie tylko wtedy, gdy go udostępnisz albo zapiszesz.
 * Szyfrowane notatki i blokada aplikacji (PIN albo blokada ekranu telefonu) są dostępne, jeśli ich
-  chcesz; PIN jest przechowywany na urządzeniu tylko jako skrót (hash).
+  chcesz; PIN jest przechowywany wyłącznie jako skrót (hash) w prywatnej pamięci aplikacji na
+  urządzeniu, poza notatkami, i jest pomijany przy synchronizacji, w kopii zapasowej Androida oraz
+  przy przenoszeniu na nowy telefon.
 
 ## Uprawnienia na Androidzie
 
@@ -297,8 +305,9 @@ Brulion nie jest przeznaczony dla dzieci poniżej 13 lat.
 ## Usuwanie danych
 
 Twórca nie przechowuje żadnych danych o Tobie, więc po jego stronie nie ma czego usuwać.
-Odinstalowanie Brulionu usuwa jego pamięć prywatną: notatniki w niej trzymane, hasła i tokeny,
-pobrane modele i rejestr zdarzeń. Wybrany przez Ciebie folder zostaje tam, gdzie jest. Dane wysłane na
+Odinstalowanie Brulionu usuwa jego pamięć prywatną: notatniki w niej trzymane, stan urządzenia
+notatników (historię wersji, pamięć podręczną indeksu, blokadę aplikacji), hasła i tokeny, pobrane
+modele i rejestr zdarzeń. Wybrany przez Ciebie folder zostaje tam, gdzie jest. Dane wysłane na
 Twoje serwery albo do wybranych usług (Twój Nextcloud, GitHub, dostawca AI) usuwa się u nich,
 według ich zasad.
 
