@@ -1,6 +1,6 @@
 # Standalone browser WebAssembly shell (src-wasm/, docs/WASM.md): Cargo.lock check, rustfmt,
-# native clippy (-D warnings) & integration tests, wasm32-unknown-unknown clippy (-D warnings),
-# and real `brulion_wasm.wasm` cdylib build.
+# cargo-deny (advisories, licenses, bans, sources), native clippy (-D warnings) & integration
+# tests, wasm32-unknown-unknown clippy (-D warnings), and real `brulion_wasm.wasm` cdylib build.
 # Kept separate from .github/workflows/wasm.yml (the Qt 6.12 Emscripten browser release workflow
 # called by release.yml).
 name: WASM Shell
@@ -12,14 +12,18 @@ on:
       - src-wasm/**
       - rust/crates/brulion-app-shell/**
       - rust/rust-toolchain.toml
+      - rust/deny.toml
       - scripts/rust-setup.sh
+      - scripts/rust-bridge-check.py
       - .github/workflows/wasm-shell.yml
   pull_request:
     paths:
       - src-wasm/**
       - rust/crates/brulion-app-shell/**
       - rust/rust-toolchain.toml
+      - rust/deny.toml
       - scripts/rust-setup.sh
+      - scripts/rust-bridge-check.py
       - .github/workflows/wasm-shell.yml
   workflow_dispatch:
 
@@ -38,7 +42,7 @@ env:
 
 jobs:
   wasm-shell:
-    name: WASM Shell (lock, fmt, native clippy/test, wasm32 clippy + cdylib)
+    name: WASM Shell (lock, fmt, cargo-deny, native clippy/test, wasm32 clippy + cdylib)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     defaults:
@@ -46,6 +50,14 @@ jobs:
         working-directory: src-wasm
     steps:
       - uses: actions/checkout@v7
+
+      - uses: DeterminateSystems/nix-installer-action@v23
+
+      - name: cargo-deny from the flake's nixpkgs
+        working-directory: .
+        run: |
+          path=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#cargo-deny)
+          echo "$path/bin" >> "$GITHUB_PATH"
 
       - name: Rust (host + wasm32-unknown-unknown)
         working-directory: .
@@ -68,6 +80,11 @@ jobs:
 
       - name: rustfmt
         run: cargo fmt --all --check
+
+      - name: cargo-deny (advisories, licenses, bans, sources)
+        run: |
+          cargo deny --config ../rust/deny.toml --workspace --locked check advisories licenses bans sources
+          python3 ../scripts/rust-bridge-check.py ..
 
       - name: clippy (native)
         run: cargo clippy --locked --all-targets -- -D warnings

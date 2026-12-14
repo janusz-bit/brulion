@@ -1,7 +1,8 @@
 # Built-in WebAssembly plugins workspace (plugins/, docs/WASM-PLUGINS.md): Cargo.lock check,
-# rustfmt, native clippy (-D warnings) & unit tests, wasm32-unknown-unknown clippy (-D warnings),
-# release wasm32 cdylib builds, and builtin/SOURCE_SHA256 freshness verification against plugins/**
-# and the committed .wasm blobs in rust/crates/brulion-wasm-plugins/.
+# rustfmt, cargo-deny (advisories, licenses, bans, sources), native clippy (-D warnings) & unit
+# tests, wasm32-unknown-unknown clippy (-D warnings), release wasm32 cdylib builds, and
+# builtin/SOURCE_SHA256 freshness verification against plugins/** and the committed .wasm blobs
+# in rust/crates/brulion-wasm-plugins/.
 name: WASM Plugins
 
 on:
@@ -11,7 +12,9 @@ on:
       - plugins/**
       - scripts/build-wasm-plugins.sh
       - scripts/rust-setup.sh
+      - scripts/rust-bridge-check.py
       - rust/rust-toolchain.toml
+      - rust/deny.toml
       - rust/crates/brulion-wasm-plugins/builtin/**
       - rust/crates/brulion-wasm-plugins/tests/fixtures/**
       - rust/crates/brulion-wasm-plugins/src/source_hash.rs
@@ -22,7 +25,9 @@ on:
       - plugins/**
       - scripts/build-wasm-plugins.sh
       - scripts/rust-setup.sh
+      - scripts/rust-bridge-check.py
       - rust/rust-toolchain.toml
+      - rust/deny.toml
       - rust/crates/brulion-wasm-plugins/builtin/**
       - rust/crates/brulion-wasm-plugins/tests/fixtures/**
       - rust/crates/brulion-wasm-plugins/src/source_hash.rs
@@ -45,7 +50,7 @@ env:
 
 jobs:
   plugins:
-    name: Plugins workspace (lock, fmt, clippy native + wasm32, test, release wasm)
+    name: Plugins workspace (lock, fmt, cargo-deny, clippy native + wasm32, test, release wasm)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
@@ -53,6 +58,14 @@ jobs:
         working-directory: plugins
     steps:
       - uses: actions/checkout@v7
+
+      - uses: DeterminateSystems/nix-installer-action@v23
+
+      - name: cargo-deny from the flake's nixpkgs
+        working-directory: .
+        run: |
+          path=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#cargo-deny)
+          echo "$path/bin" >> "$GITHUB_PATH"
 
       - name: Rust (host + wasm32-unknown-unknown)
         working-directory: .
@@ -87,6 +100,11 @@ jobs:
 
       - name: rustfmt
         run: cargo fmt --all --check
+
+      - name: cargo-deny (advisories, licenses, bans, sources)
+        run: |
+          cargo deny --config ../rust/deny.toml --workspace --locked check advisories licenses bans sources
+          python3 ../scripts/rust-bridge-check.py ..
 
       - name: clippy (native)
         run: cargo clippy --locked --workspace --all-targets -- -D warnings

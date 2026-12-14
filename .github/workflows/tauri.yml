@@ -1,7 +1,8 @@
 # Tauri v2 desktop + Android shell (src-tauri/, docs/TAURI.md): real Vite web/dist build,
-# Cargo.lock check, rustfmt, clippy (-D warnings) on Linux and aarch64-linux-android,
-# workspace unit/integration tests, real Linux desktop `brulion` binary (embedding web/dist),
-# and real Android `aarch64-linux-android` `libbrulion_lib.so` cdylib build.
+# Cargo.lock check, rustfmt, cargo-deny (advisories, licenses, bans, sources), clippy
+# (-D warnings) on Linux and aarch64-linux-android, workspace unit/integration tests, real Linux
+# desktop `brulion` binary (embedding web/dist), and real Android `aarch64-linux-android`
+# `libbrulion_lib.so` cdylib build.
 name: Tauri Shell
 
 on:
@@ -15,7 +16,9 @@ on:
       - web/index.html
       - web/vite.config.ts
       - rust/rust-toolchain.toml
+      - rust/deny.toml
       - scripts/rust-setup.sh
+      - scripts/rust-bridge-check.py
       - .github/workflows/tauri.yml
   pull_request:
     paths:
@@ -26,7 +29,9 @@ on:
       - web/index.html
       - web/vite.config.ts
       - rust/rust-toolchain.toml
+      - rust/deny.toml
       - scripts/rust-setup.sh
+      - scripts/rust-bridge-check.py
       - .github/workflows/tauri.yml
   workflow_dispatch:
 
@@ -45,7 +50,7 @@ env:
 
 jobs:
   tauri-linux:
-    name: Tauri Linux (web build, lock, fmt, clippy, test, binary)
+    name: Tauri Linux (web build, lock, fmt, cargo-deny, clippy, test, binary)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     defaults:
@@ -53,6 +58,14 @@ jobs:
         working-directory: src-tauri
     steps:
       - uses: actions/checkout@v7
+
+      - uses: DeterminateSystems/nix-installer-action@v23
+
+      - name: cargo-deny from the flake's nixpkgs
+        working-directory: .
+        run: |
+          path=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#cargo-deny)
+          echo "$path/bin" >> "$GITHUB_PATH"
 
       - name: Install Tauri system dependencies
         run: |
@@ -86,6 +99,11 @@ jobs:
       - name: Cargo.lock up to date
         id: lock
         run: cargo metadata --format-version 1 --locked > /dev/null
+
+      - name: cargo-deny (advisories, licenses, bans, sources)
+        run: |
+          cargo deny --config ../rust/deny.toml --workspace --locked check advisories licenses bans sources
+          python3 ../scripts/rust-bridge-check.py ..
 
       # Build the real React 19 + Vite frontend (including bundled UI fonts) so
       # tauri::generate_context!() embeds the actual web/dist/ bundle into the Linux binary.

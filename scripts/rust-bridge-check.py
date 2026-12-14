@@ -3,18 +3,596 @@
 
   R11  every core/app crate (rust/crates/brulion-*, not a platform crate) forbids unsafe code
        in its lib.rs, and takes the workspace's lints.
+  R13  every active Cargo workspace (rust/, src-tauri/, src-wasm/, plugins/) is checked in CI
+       with `cargo deny` (advisories, licenses, bans, sources) against the shared rust/deny.toml,
+       and edits to rust/deny.toml trigger those workflows.
 
 Usage: scripts/rust-bridge-check.py [<repository root>]   (exit 1 and a line per problem)
 """
+from __future__ import annotations
+
+import os
 import pathlib
+import posixpath
 import re
+import shlex
 import sys
+import tomllib
+
+# Active Cargo workspaces and the CI workflow responsible for checking each with cargo-deny.
+# Archived `rust/atrament` (docs/DECISIONS.md, 2026-12-07) is intentionally excluded.
+CARGO_DENY_WORKSPACES: tuple[tuple[str, str], ...] = (
+    ("rust", ".github/workflows/rust.yml"),
+    ("src-tauri", ".github/workflows/tauri.yml"),
+    ("src-wasm", ".github/workflows/wasm-shell.yml"),
+    ("plugins", ".github/workflows/plugins.yml"),
+)
+ARCHIVED_WORKSPACES: frozenset[str] = frozenset({"rust/atrament"})
+REQUIRED_DENY_CHECKS: tuple[str, ...] = ("advisories", "licenses", "bans", "sources")
+DENY_CONFIG_PATH = "rust/deny.toml"
+
+_PRUNE_DIRS: frozenset[str] = frozenset(
+    {".git", "target", "node_modules", "dist", "dist-wasm-web", "dist-fdroid", ".venv"}
+)
+_GLOBAL_VALUE_FLAGS: frozenset[str] = frozenset(
+    {
+        "-L",
+        "--log-level",
+        "-f",
+        "--format",
+        "-c",
+        "--color",
+        "--manifest-path",
+        "--metadata-path",
+        "--config",
+        "--exclude",
+        "-t",
+        "--target",
+        "--features",
+    }
+)
+_CHECK_VALUE_FLAGS: frozenset[str] = frozenset(
+    {"-g", "--graph", "-W", "--warn", "-A", "--allow", "-D", "--deny", "--feature-depth"}
+)
+_ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$")
 
 
-def main():
-    root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).resolve().parent.parent)
+def _strip_yaml_comment(line: str) -> str:
+    """Remove an unquoted `# ...` comment from a single YAML line."""
+    in_single = False
+    in_double = False
+    escaped = False
+    for idx, ch in enumerate(line):
+        if escaped:
+            escaped = False
+            continue
+        if in_double and ch == "\\":
+            escaped = True
+            continue
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+        elif ch == "#" and not in_single and not in_double:
+            if idx == 0 or line[idx - 1].isspace():
+                return line[:idx]
+    return line
+
+
+def _unquote_yaml_scalar(value: str) -> str:
+    value = _strip_yaml_comment(value).strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+        return value[1:-1]
+    return value
+
+
+def _extract_trigger_paths(text: str) -> dict[str, list[str]]:
+    """Extract `on.<event>.paths` lists from a GitHub Actions workflow without PyYAML."""
+    lines = text.splitlines()
+    triggers: dict[str, list[str]] = {}
+
+    on_idx = None
+    for idx, raw in enumerate(lines):
+        if not raw.startswith(" ") and re.match(r"^on\s*:", raw):
+            on_idx = idx
+            break
+    if on_idx is None:
+        return triggers
+
+    idx = on_idx + 1
+    current_event: str | None = None
+    event_indent: int | None = None
+    in_paths = False
+    paths_indent = 0
+
+    while idx < len(lines):
+        raw = lines[idx]
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            idx += 1
+            continue
+        indent = len(raw) - len(raw.lstrip(" "))
+        if indent == 0:
+            break
+
+        if in_paths:
+            if indent <= paths_indent:
+                in_paths = False
+            elif stripped.startswith("-"):
+                item = _unquote_yaml_scalar(stripped[1:])
+                if current_event is not None and item:
+                    triggers.setdefault(current_event, []).append(item)
+                idx += 1
+                continue
+
+        if event_indent is None or indent <= event_indent:
+            m = re.match(r"^([A-Za-z0-9_-]+)\s*:", stripped)
+            if m:
+                event_indent = indent
+                current_event = m.group(1)
+                in_paths = False
+            idx += 1
+            continue
+
+        if current_event is not None and re.match(r"^paths\s*:", stripped):
+            rest = _strip_yaml_comment(stripped.split(":", 1)[1]).strip()
+            triggers.setdefault(current_event, [])
+            if rest.startswith("[") and rest.endswith("]"):
+                for part in rest[1:-1].split(","):
+                    item = _unquote_yaml_scalar(part)
+                    if item:
+                        triggers[current_event].append(item)
+            else:
+                in_paths = True
+                paths_indent = indent
+        idx += 1
+
+    return triggers
+
+
+def _extract_job_steps(text: str) -> dict[str, list[dict[str, object]]]:
+    """Extract jobs and their steps (`working_dir`, `run`, `uses`) from a GitHub Actions workflow."""
+    lines = text.splitlines()
+    jobs: dict[str, list[dict[str, object]]] = {}
+
+    jobs_idx = None
+    for idx, raw in enumerate(lines):
+        if not raw.startswith(" ") and re.match(r"^jobs\s*:", raw):
+            jobs_idx = idx
+            break
+    if jobs_idx is None:
+        return jobs
+
+    idx = jobs_idx + 1
+    job_indent: int | None = None
+    current_job: str | None = None
+    job_default_wd: str | None = None
+    in_defaults = False
+    defaults_indent = 0
+    in_defaults_run = False
+    defaults_run_indent = 0
+    in_steps = False
+    steps_indent = 0
+    step_item_indent: int | None = None
+    current_step: dict[str, object] | None = None
+
+    def flush_step() -> None:
+        nonlocal current_step
+        if current_job is not None and current_step is not None:
+            if current_step["working_dir"] is None:
+                current_step["working_dir"] = job_default_wd
+            jobs.setdefault(current_job, []).append(current_step)
+            current_step = None
+
+    while idx < len(lines):
+        raw = lines[idx]
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            idx += 1
+            continue
+        indent = len(raw) - len(raw.lstrip(" "))
+        if indent == 0:
+            break
+
+        if job_indent is None or indent <= job_indent:
+            flush_step()
+            m = re.match(r"^([A-Za-z0-9_-]+)\s*:", stripped)
+            if m:
+                job_indent = indent
+                current_job = m.group(1)
+                jobs.setdefault(current_job, [])
+                job_default_wd = None
+                in_defaults = False
+                in_defaults_run = False
+                in_steps = False
+                step_item_indent = None
+            idx += 1
+            continue
+
+        if current_job is None:
+            idx += 1
+            continue
+
+        if in_defaults and indent <= defaults_indent:
+            in_defaults = False
+            in_defaults_run = False
+        if in_defaults_run and indent <= defaults_run_indent:
+            in_defaults_run = False
+        if in_steps and indent <= steps_indent:
+            flush_step()
+            in_steps = False
+            step_item_indent = None
+
+        if not in_steps:
+            if re.match(r"^defaults\s*:", stripped):
+                in_defaults = True
+                defaults_indent = indent
+            elif in_defaults and re.match(r"^run\s*:", stripped):
+                in_defaults_run = True
+                defaults_run_indent = indent
+            elif in_defaults_run and re.match(r"^working-directory\s*:", stripped):
+                job_default_wd = _unquote_yaml_scalar(stripped.split(":", 1)[1])
+            elif re.match(r"^steps\s*:", stripped):
+                in_steps = True
+                steps_indent = indent
+                step_item_indent = None
+            idx += 1
+            continue
+
+        # Inside `steps:`.
+        key_text = stripped
+        key_indent = indent
+        if stripped.startswith("- ") or stripped == "-":
+            if step_item_indent is None or indent <= step_item_indent:
+                flush_step()
+                step_item_indent = indent
+                current_step = {"working_dir": None, "run": "", "uses": ""}
+                after_dash = stripped[1:].lstrip(" ")
+                key_indent = indent + (len(stripped) - len(after_dash))
+                key_text = after_dash
+
+        if current_step is None:
+            idx += 1
+            continue
+
+        if re.match(r"^working-directory\s*:", key_text):
+            current_step["working_dir"] = _unquote_yaml_scalar(key_text.split(":", 1)[1])
+            idx += 1
+            continue
+
+        if re.match(r"^uses\s*:", key_text):
+            current_step["uses"] = _unquote_yaml_scalar(key_text.split(":", 1)[1])
+            idx += 1
+            continue
+
+        if re.match(r"^run\s*:", key_text):
+            rest = _strip_yaml_comment(key_text.split(":", 1)[1]).strip()
+            if rest and rest[0] in ("|", ">"):
+                block_lines: list[str] = []
+                block_indent: int | None = None
+                idx += 1
+                while idx < len(lines):
+                    braw = lines[idx]
+                    bstripped = braw.strip()
+                    if not bstripped:
+                        block_lines.append("")
+                        idx += 1
+                        continue
+                    bindent = len(braw) - len(braw.lstrip(" "))
+                    if bindent <= key_indent:
+                        break
+                    if block_indent is None:
+                        block_indent = bindent
+                    block_lines.append(braw[min(bindent, block_indent) :])
+                    idx += 1
+                if rest[0] == ">":
+                    current_step["run"] = " ".join(line.strip() for line in block_lines if line.strip())
+                else:
+                    current_step["run"] = "\n".join(block_lines)
+                continue
+            current_step["run"] = _unquote_yaml_scalar(rest)
+            idx += 1
+            continue
+
+        idx += 1
+
+    flush_step()
+    return jobs
+
+
+def _split_shell_commands(script: str) -> list[list[str]]:
+    """Split a shell script into individual command token lists, ignoring comments."""
+    # Join backslash-newline continuations first.
+    logical_lines: list[str] = []
+    buf = ""
+    for raw_line in script.splitlines():
+        if buf:
+            buf += raw_line.lstrip()
+        else:
+            buf = raw_line
+        if buf.endswith("\\") and not buf.endswith("\\\\"):
+            buf = buf[:-1]
+            continue
+        logical_lines.append(buf)
+        buf = ""
+    if buf:
+        logical_lines.append(buf)
+
+    commands: list[list[str]] = []
+    for line in logical_lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        lexer = shlex.shlex(stripped, posix=True, punctuation_chars=";&|")
+        lexer.whitespace_split = True
+        # In POSIX shell, `#` only starts a comment at the beginning of a word, not mid-word
+        # (e.g. `nixpkgs#cargo-deny`).
+        lexer.commenters = ""
+        try:
+            tokens = list(lexer)
+        except ValueError:
+            continue
+        cur: list[str] = []
+        for tok in tokens:
+            if tok.startswith("#"):
+                break
+            if tok in (";", "&&", "||", "|", "&"):
+                if cur:
+                    commands.append(cur)
+                    cur = []
+            else:
+                cur.append(tok)
+        if cur:
+            commands.append(cur)
+    return commands
+
+
+def _parse_cargo_deny_invocation(tokens: list[str], working_dir: str | None) -> dict[str, object] | None:
+    """Parse a `cargo deny ... check ...` command, or return None if not a cargo-deny check."""
+    idx = 0
+    while idx < len(tokens) and _ENV_ASSIGN_RE.match(tokens[idx]):
+        idx += 1
+    if idx + 1 >= len(tokens) or tokens[idx] != "cargo" or tokens[idx + 1] != "deny":
+        return None
+    idx += 2
+
+    manifest_path: str | None = None
+    config_path: str | None = None
+    has_workspace_flag = False
+    subcommand: str | None = None
+
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if tok == "--workspace":
+            has_workspace_flag = True
+            idx += 1
+            continue
+        if tok.startswith("--manifest-path="):
+            manifest_path = tok.split("=", 1)[1]
+            idx += 1
+            continue
+        if tok.startswith("--config="):
+            config_path = tok.split("=", 1)[1]
+            idx += 1
+            continue
+        if tok in _GLOBAL_VALUE_FLAGS:
+            val = tokens[idx + 1] if idx + 1 < len(tokens) else ""
+            if tok == "--manifest-path":
+                manifest_path = val
+            elif tok == "--config":
+                config_path = val
+            idx += 2
+            continue
+        if tok.startswith("-"):
+            idx += 1
+            continue
+        subcommand = tok
+        idx += 1
+        break
+
+    if subcommand != "check":
+        return None
+
+    checks: set[str] = set()
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if tok in _CHECK_VALUE_FLAGS:
+            idx += 2
+            continue
+        if tok.startswith("-"):
+            idx += 1
+            continue
+        checks.add(tok)
+        idx += 1
+
+    base = working_dir if working_dir not in (None, "", ".") else "."
+    if manifest_path is not None:
+        resolved_manifest = posixpath.normpath(posixpath.join(base, manifest_path))
+        workspace_dir = posixpath.dirname(resolved_manifest)
+    else:
+        workspace_dir = posixpath.normpath(base)
+        resolved_manifest = posixpath.normpath(posixpath.join(workspace_dir, "Cargo.toml"))
+
+    if config_path is not None:
+        resolved_config = posixpath.normpath(posixpath.join(base, config_path))
+    else:
+        resolved_config = posixpath.normpath(posixpath.join(base, "deny.toml"))
+
+    return {
+        "workspace_dir": workspace_dir,
+        "manifest_path": resolved_manifest,
+        "config_path": resolved_config,
+        "has_workspace_flag": has_workspace_flag,
+        "checks": checks,
+    }
+
+
+def _path_triggers_deny_toml(paths: list[str]) -> bool:
+    for pattern in paths:
+        norm = pattern.lstrip("./")
+        if norm in (DENY_CONFIG_PATH, "rust/**", "rust/*", "**"):
+            return True
+    return False
+
+
+def _discover_active_workspaces(root: pathlib.Path) -> set[str]:
+    """Find all directories containing a Cargo.toml with a `[workspace]` table."""
+    found: set[str] = set()
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in _PRUNE_DIRS)
+        if "Cargo.toml" not in filenames:
+            continue
+        manifest = pathlib.Path(dirpath) / "Cargo.toml"
+        rel_dir = manifest.parent.relative_to(root).as_posix()
+        if rel_dir in ARCHIVED_WORKSPACES:
+            continue
+        try:
+            data = tomllib.loads(manifest.read_text(encoding="utf-8"))
+        except (OSError, tomllib.TOMLDecodeError):
+            continue
+        if "workspace" in data:
+            found.add(rel_dir)
+    return found
+
+
+def _workspace_needs_workspace_flag(manifest_path: pathlib.Path) -> bool:
+    """Non-virtual workspaces with additional members need `--workspace` for cargo-deny."""
+    try:
+        data = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return False
+    workspace = data.get("workspace")
+    if not isinstance(workspace, dict):
+        return False
+    return "package" in data and bool(workspace.get("members"))
+
+
+def check_deny_config(root: pathlib.Path) -> list[str]:
+    problems: list[str] = []
+    deny_toml = root / DENY_CONFIG_PATH
+    if not deny_toml.is_file():
+        return [f"{DENY_CONFIG_PATH}: missing shared cargo-deny configuration (R13)"]
+    try:
+        cfg = tomllib.loads(deny_toml.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as exc:
+        return [f"{DENY_CONFIG_PATH}: invalid TOML ({exc})"]
+
+    advisories = cfg.get("advisories")
+    if not isinstance(advisories, dict):
+        problems.append(f"{DENY_CONFIG_PATH}: missing [advisories] section (R13)")
+    elif advisories.get("yanked") != "deny":
+        problems.append(f'{DENY_CONFIG_PATH}: [advisories].yanked must be "deny" (R13)')
+
+    licenses = cfg.get("licenses")
+    if not isinstance(licenses, dict) or not licenses.get("allow"):
+        problems.append(f"{DENY_CONFIG_PATH}: [licenses].allow must be a non-empty allowlist (R13)")
+
+    bans = cfg.get("bans")
+    if not isinstance(bans, dict) or bans.get("wildcards") != "deny":
+        problems.append(f'{DENY_CONFIG_PATH}: [bans].wildcards must be "deny" (R13)')
+
+    sources = cfg.get("sources")
+    if not isinstance(sources, dict):
+        problems.append(f"{DENY_CONFIG_PATH}: missing [sources] section (R13)")
+    else:
+        if sources.get("unknown-registry") != "deny":
+            problems.append(f'{DENY_CONFIG_PATH}: [sources].unknown-registry must be "deny" (R13)')
+        if sources.get("unknown-git") != "deny":
+            problems.append(f'{DENY_CONFIG_PATH}: [sources].unknown-git must be "deny" (R13)')
+
+    return problems
+
+
+def check_cargo_deny_coverage(root: pathlib.Path) -> list[str]:
+    problems = check_deny_config(root)
+
+    expected_workspaces = {ws for ws, _ in CARGO_DENY_WORKSPACES}
+    discovered = _discover_active_workspaces(root)
+    for extra in sorted(discovered - expected_workspaces):
+        problems.append(
+            f"{extra}/Cargo.toml: active Cargo workspace is not registered for CI cargo-deny checks "
+            f"in scripts/rust-bridge-check.py (R13)"
+        )
+
+    for ws, wf_rel in CARGO_DENY_WORKSPACES:
+        manifest = root / ws / "Cargo.toml"
+        if not manifest.is_file():
+            problems.append(f"{ws}/Cargo.toml: expected Cargo workspace manifest is missing (R13)")
+            continue
+        needs_ws_flag = _workspace_needs_workspace_flag(manifest)
+
+        wf_path = root / wf_rel
+        if not wf_path.is_file():
+            problems.append(f"{wf_rel}: missing CI workflow for cargo-deny on {ws}/ (R13)")
+            continue
+        wf_text = wf_path.read_text(encoding="utf-8")
+
+        triggers = _extract_trigger_paths(wf_text)
+        for event in ("push", "pull_request"):
+            if event in triggers and not _path_triggers_deny_toml(triggers[event]):
+                problems.append(
+                    f"{wf_rel}: on.{event}.paths does not include {DENY_CONFIG_PATH} "
+                    f"(changes to shared cargo-deny policy would skip {ws}/)"
+                )
+
+        jobs = _extract_job_steps(wf_text)
+        matching_invocations: list[tuple[str, dict[str, object]]] = []
+        jobs_with_install: set[str] = set()
+
+        for job_id, steps in jobs.items():
+            for step in steps:
+                run_text = str(step.get("run", ""))
+                uses_text = str(step.get("uses", ""))
+                wd = step.get("working_dir")
+                wd_str = str(wd) if isinstance(wd, str) else None
+                if "cargo-deny" in uses_text or any(
+                    "cargo-deny" in " ".join(cmd) for cmd in _split_shell_commands(run_text)
+                ):
+                    jobs_with_install.add(job_id)
+                for cmd in _split_shell_commands(run_text):
+                    parsed = _parse_cargo_deny_invocation(cmd, wd_str)
+                    if parsed is not None and parsed["workspace_dir"] == ws:
+                        matching_invocations.append((job_id, parsed))
+
+        if not matching_invocations:
+            problems.append(
+                f"{wf_rel}: missing `cargo deny check advisories licenses bans sources` for {ws}/ (R13)"
+            )
+            continue
+
+        valid_found = False
+        invocation_issues: list[str] = []
+        for job_id, inv in matching_invocations:
+            issues: list[str] = []
+            if job_id not in jobs_with_install:
+                issues.append(f"job `{job_id}` runs `cargo deny` without installing `cargo-deny`")
+            if inv["config_path"] != DENY_CONFIG_PATH:
+                issues.append(
+                    f"uses config `{inv['config_path']}` instead of `{DENY_CONFIG_PATH}`"
+                )
+            checks = inv["checks"]
+            assert isinstance(checks, set)
+            if "all" not in checks:
+                missing = [c for c in REQUIRED_DENY_CHECKS if c not in checks]
+                if missing:
+                    issues.append(f"omits cargo-deny check(s): {', '.join(missing)}")
+            if needs_ws_flag and not inv["has_workspace_flag"]:
+                issues.append(f"missing `--workspace` flag for multi-member workspace {ws}/")
+            if not issues:
+                valid_found = True
+                break
+            invocation_issues.extend(issues)
+
+        if not valid_found:
+            for issue in invocation_issues:
+                problems.append(f"{wf_rel} ({ws}/): {issue} (R13)")
+
+    return problems
+
+
+def check_workspace_crates(root: pathlib.Path) -> list[str]:
     crates = root / "rust" / "crates"
-    problems = []
+    problems: list[str] = []
     for crate in sorted(crates.glob("brulion-*")):
         name = crate.name
         if name.startswith("brulion-platform"):
@@ -23,9 +601,25 @@ def main():
         if lib.exists() and "#![forbid(unsafe_code)]" not in lib.read_text(encoding="utf-8"):
             problems.append(f"{lib.relative_to(root)}: no #![forbid(unsafe_code)] (R11: a core crate)")
         manifest = crate / "Cargo.toml"
-        if manifest.exists() and not re.search(r"^\[lints\]\s*\nworkspace\s*=\s*true",
-                                               manifest.read_text(encoding="utf-8"), re.M):
-            problems.append(f"{manifest.relative_to(root)}: takes not the workspace's lints ([lints] workspace = true)")
+        if manifest.exists() and not re.search(
+            r"^\[lints\]\s*\nworkspace\s*=\s*true",
+            manifest.read_text(encoding="utf-8"),
+            re.M,
+        ):
+            problems.append(
+                f"{manifest.relative_to(root)}: takes not the workspace's lints ([lints] workspace = true)"
+            )
+    return problems
+
+
+def check_repo(root: pathlib.Path) -> list[str]:
+    return check_workspace_crates(root) + check_cargo_deny_coverage(root)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    root = pathlib.Path(args[0] if args else pathlib.Path(__file__).resolve().parent.parent)
+    problems = check_repo(root)
     for problem in problems:
         print(problem)
     return 1 if problems else 0
