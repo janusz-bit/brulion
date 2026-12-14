@@ -53,6 +53,7 @@ import {
   EditorAutocomplete,
   type AutocompleteOption,
 } from './EditorAutocomplete';
+import { sourceOffsetAtPoint, type RenderedSource } from './clickCaretOffset';
 import { InlineMarkdown } from './InlineMarkdown';
 import { isFlashcardDeckTags, textHasFlashcardTag } from './plainText';
 import { detectInlineRichBlock, InlineRichBlock } from './InlineRichBlock';
@@ -699,6 +700,12 @@ export function BlockItem({
   const editorWrapRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const skipBlurCommitRef = useRef(false);
+  // Where in the source the click that opens the editor fell (`clickCaretOffset.ts`); the focus
+  // effect below puts the caret there. Null for every other way into the block.
+  const clickCaretRef = useRef<number | null>(null);
+  const clickCaretTimerRef = useRef<number | null>(null);
+  const isFocusedRef = useRef(isFocused);
+  isFocusedRef.current = isFocused;
 
   // What is typed is never thrown away for a text that arrives from elsewhere.
   //
@@ -789,7 +796,17 @@ export function BlockItem({
   onCaretPositionChangeRef.current = onCaretPositionChange;
 
   useEffect(() => {
+    return () => {
+      if (clickCaretTimerRef.current !== null) {
+        window.clearTimeout(clickCaretTimerRef.current);
+        clickCaretTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     if (!isFocused) {
+      clickCaretRef.current = null;
       setDismissedTriggerKey(null);
       setDatePickerOpen(false);
       setSelectionRange(null);
@@ -800,12 +817,24 @@ export function BlockItem({
     if (document.activeElement !== el) {
       el.focus();
     }
+    // A caret the outliner asks for (keys, a split, a merge) comes before the click's.
+    const clickCaret = clickCaretRef.current;
+    clickCaretRef.current = null;
+    if (clickCaretTimerRef.current !== null) {
+      window.clearTimeout(clickCaretTimerRef.current);
+      clickCaretTimerRef.current = null;
+    }
     if (pendingCaretOffset !== null && pendingCaretOffset !== undefined) {
       const clamped = Math.max(0, Math.min(el.value.length, pendingCaretOffset));
       el.setSelectionRange(clamped, clamped);
       setCaret(clamped);
       onCaretPositionChangeRef.current?.(block.id, clamped);
       onConsumePendingCaret?.();
+    } else if (clickCaret !== null) {
+      const clamped = Math.max(0, Math.min(el.value.length, clickCaret));
+      el.setSelectionRange(clamped, clamped);
+      setCaret(clamped);
+      onCaretPositionChangeRef.current?.(block.id, clamped);
     } else {
       const pos = el.selectionStart ?? el.value.length;
       setCaret(pos);
@@ -1651,6 +1680,53 @@ export function BlockItem({
       ? detectInlineRichBlock(block.text, richBlocks, richOccurrenceIndex)
       : null;
 
+  // The Markdown the rendered text (the `data-caret-root` element) is drawn from and where it
+  // starts in the block's text: the order of the branches below. A task's text is drawn without
+  // the tokens its chips stand for; the mapping lines the two up.
+  const renderedSource = (): RenderedSource | null => {
+    const text = block.text;
+    if (headingMatch) {
+      const shown = headingMatch[2] ?? '';
+      return { text: shown, base: text.length - shown.length };
+    }
+    if (isSeparator) return null;
+    if (footnoteDefMatch) {
+      const shown = footnoteDefMatch[2] ?? '';
+      return { text: shown, base: text.trimEnd().length - shown.length };
+    }
+    if (detectedRich) return null;
+    if (calloutMatch) {
+      const shown = calloutMatch[2] ?? '';
+      return { text: shown, base: text.length - shown.length };
+    }
+    return { text, base: 0 };
+  };
+
+  /**
+   * The source offset of a click on the rendered text, or null when the click says nothing about
+   * a place in it: it has no point in the block (made by a program: `element.click()`), the block
+   * draws no text of its own (a table, a separator), or the document cannot tell the caret under
+   * a point. Links, tags and chips keep their clicks to themselves and never get here.
+   */
+  const clickCaretOffset = (event: ReactMouseEvent<HTMLDivElement>): number | null => {
+    const content = event.currentTarget;
+    const box = content.getBoundingClientRect();
+    if (
+      box.width > 0 &&
+      box.height > 0 &&
+      (event.clientX < box.left ||
+        event.clientX > box.right ||
+        event.clientY < box.top ||
+        event.clientY > box.bottom)
+    ) {
+      return null;
+    }
+    const root = content.querySelector('[data-caret-root]');
+    const source = root ? renderedSource() : null;
+    if (!root || !source) return null;
+    return sourceOffsetAtPoint(root, source, event.clientX, event.clientY);
+  };
+
   // The badge counts what still wants an answer; with every thread resolved it says so.
   const commentsOpen = commentCount?.open ?? 0;
   const commentsTotal = commentCount?.total ?? 0;
@@ -1836,7 +1912,20 @@ export function BlockItem({
               return;
             }
             if (editable && !isFocused) {
+              clickCaretRef.current = clickCaretOffset(e);
               onFocusBlock?.(block.id);
+              // The editor opens within this click; a caret nobody took belongs to no later focus.
+              // Only drop it if the block did not become focused (WebKit can run a 0ms timer
+              // before React flushes passive `useEffect`).
+              if (clickCaretTimerRef.current !== null) {
+                window.clearTimeout(clickCaretTimerRef.current);
+              }
+              clickCaretTimerRef.current = window.setTimeout(() => {
+                clickCaretTimerRef.current = null;
+                if (!isFocusedRef.current) {
+                  clickCaretRef.current = null;
+                }
+              }, 0);
             }
           }}
         >
@@ -1919,6 +2008,7 @@ export function BlockItem({
           ) : headingMatch ? (
             <h3
               className={`block-heading block-heading--h${headingMatch[1]!.length}`}
+              data-caret-root=""
               id={`heading-${slugifyHeading(headingMatch[2] ?? '')}`}
               data-heading-slug={slugifyHeading(headingMatch[2] ?? '')}
             >
@@ -1952,7 +2042,7 @@ export function BlockItem({
               <span className="b-footnote-def__badge">
                 {footnotes?.get(footnoteDefMatch[1]!)?.index ?? footnoteDefMatch[1]}.
               </span>
-              <span className="b-footnote-def__body">
+              <span className="b-footnote-def__body" data-caret-root="">
                 <InlineMarkdown
                   text={footnoteDefMatch[2]!}
                   inlineCalcs={pageInlineCalcs}
@@ -2011,7 +2101,7 @@ export function BlockItem({
           ) : calloutMatch ? (
             <div className="block-callout">
               <span className="block-callout__kind voice-meta">{calloutMatch[1]}</span>
-              <span>
+              <span data-caret-root="">
                 <InlineMarkdown
                   text={calloutMatch[2] ?? ''}
                   inlineCalcs={pageInlineCalcs}
@@ -2071,7 +2161,7 @@ export function BlockItem({
                   )}
                 </button>
               ) : null}
-              <span className="block-text">
+              <span className="block-text" data-caret-root="">
                 {displayText.length > 0 ? (
                   <InlineMarkdown
                     text={displayText}
