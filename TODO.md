@@ -493,17 +493,6 @@ no open items left.
   * **Tests:** Unit/integration tests in `rust/crates/brulion-comments/tests/comments.rs` verifying
     conflict copies are ignored while valid comments round-trip intact.
 
-* **Stop dropping diagnostic event records under `GLOBAL_DIAG` lock contention** *(proposed by Opus
-  5.5 in PR #296, 2026-12-14)*
-  * **Problem:** `record_event` (`src-tauri/src/diagnostics.rs:384-388`) uses `try_lock()` and
-    silently drops records whenever another thread holds `GLOBAL_DIAG` (for example while
-    `diag_get_logs` or `diag_export_logs` reads the ring buffer or log file).
-  * **Done when:** Records emitted from other threads are never dropped under contention (e.g.
-    blocking lock or lock-free queue drained under the lock), while a re-entrant `log` call made
-    inside the locked section still cannot deadlock.
-  * **Tests:** Multi-threaded unit test in `src-tauri/src/diagnostics.rs` logging from N threads
-    while another thread holds/reads `GLOBAL_DIAG`, asserting zero lost records and no deadlock.
-
 * **Upgrade lockfiles to resolve audited `ruzstd`, `serde_json`, and yanked `serde 1.0.229` ignores
   in `rust/deny.toml`** *(proposed by Gemini 4 Neon in PR #295, 2026-12-14)*
   * **Problem:** Enabling `cargo deny check advisories` across all four workspaces uncovered
