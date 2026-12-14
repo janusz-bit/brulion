@@ -712,7 +712,7 @@ fn todoist() {
         assert_eq!(form.query_item_value("sync_token"), "*");
         assert_eq!(
             form.query_item_value_decoded("resource_types"),
-            r#"["projects","items","sections","labels","notes","project_notes","reminders"]"#
+            r#"["projects","items","sections","labels","notes","project_notes","reminders","user"]"#
         );
         assert_eq!(reqs[0].authorization(), "Bearer 0123abc");
         assert!(
@@ -749,6 +749,289 @@ fn todoist_bad_token() {
     assert!(out.borrow().finished.is_none());
     let (code, _) = out.borrow().failed.clone().expect("expected 401 failure");
     assert_eq!(code, "unauthorized");
+}
+
+const TODOIST_ARCHIVED: &str = "api.todoist.com/api/v1/projects/archived?limit=200";
+/// The two windows of the completed tasks for an account that joined on 2026-06-01 10:00 UTC,
+/// at the fake clock's 2026-10-21T07:27:30Z (12 weeks each, newest first, `until` exclusive).
+const TODOIST_DONE_NEW: &str = "api.todoist.com/api/v1/tasks/completed/by_completion_date?since=2026-07-29T07:27:31Z&until=2026-10-21T07:27:31Z&limit=200";
+const TODOIST_DONE_OLD: &str = "api.todoist.com/api/v1/tasks/completed/by_completion_date?since=2026-06-01T10:00:00Z&until=2026-07-29T07:27:31Z&limit=200";
+
+fn todoist_sync_joined(s: &FakeServer, items: &str) {
+    s.json(
+        "api.todoist.com/api/v1/sync",
+        &format!(
+            r#"{{
+                "sync_token": "tok",
+                "user": {{"email": "jan@example.com", "joined_at": "2026-06-01T10:00:00.000000Z"}},
+                "projects": [{{"id": "p1", "name": "Zakupy"}}],
+                "items": {items}
+            }}"#
+        ),
+        200,
+    );
+}
+
+fn exported_items(files: &[FileEntry]) -> Vec<Object> {
+    let exported = parse_json_obj(&file_by_path(files, "todoist.json").data);
+    exported
+        .value("items")
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|v| v.as_object().cloned().expect("item object"))
+        .collect()
+}
+
+#[test]
+fn todoist_completed_tasks_paged_archived_projects_and_polish_text() {
+    let s = FakeServer::new();
+    todoist_sync_joined(
+        &s,
+        r#"[{"id": "a1", "project_id": "p1", "content": "Podlać kwiaty", "checked": false}]"#,
+    );
+    s.json(
+        TODOIST_ARCHIVED,
+        r#"{"results": [{"id": "p9", "name": "Remont łazienki", "is_archived": true}, {"id": "p1", "name": "Zakupy"}], "next_cursor": "arch.2"}"#,
+        200,
+    );
+    s.json(
+        &format!("{TODOIST_ARCHIVED}&cursor=arch.2"),
+        r#"{"results": [{"id": "p8", "name": "Stary ogród"}], "next_cursor": null}"#,
+        200,
+    );
+    s.json(
+        TODOIST_DONE_NEW,
+        r#"{"items": [
+            {"id": "c1", "project_id": "p1", "content": "Kupić źdźbła i żółć — ąćęłńóśźż", "completed_at": "2026-10-20T08:15:00.000000Z"},
+            {"id": "a1", "project_id": "p1", "content": "Podlać kwiaty", "completed_at": "2026-10-19T07:00:00Z"}
+        ], "next_cursor": "done.2"}"#,
+        200,
+    );
+    s.json(
+        &format!("{TODOIST_DONE_NEW}&cursor=done.2"),
+        r#"{"items": [{"id": "c2", "project_id": "p9", "parent_id": null, "content": "Położyć płytki", "completed_at": "2026-08-02T18:45:00Z"}]}"#,
+        200,
+    );
+    s.json(
+        TODOIST_DONE_OLD,
+        r#"{"items": [{"id": "c3", "project_id": "p8", "content": "Ściąć gałęzie", "completed_at": "2026-06-03T09:00:00Z", "checked": false}], "next_cursor": null}"#,
+        200,
+    );
+
+    let d = TodoistDownload::new(s.host());
+    d.client().set_time_unit_ms(1);
+    let out = attach(&d);
+    d.start("tok-123");
+    s.drain();
+
+    assert!(out.borrow().failed.is_none());
+    let (files, warnings) = out.borrow().finished.clone().expect("should finish");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(file_paths(&files), ["todoist.json"]);
+
+    // Requests: sync, two pages of archived projects, two pages of the new window, the old one;
+    // the token on every one.
+    {
+        let reqs = s.requests();
+        let urls: Vec<String> = reqs.iter().map(|r| r.url.clone()).collect();
+        assert_eq!(
+            urls,
+            [
+                "https://api.todoist.com/api/v1/sync".to_owned(),
+                format!("https://{TODOIST_ARCHIVED}"),
+                format!("https://{TODOIST_ARCHIVED}&cursor=arch.2"),
+                format!("https://{TODOIST_DONE_NEW}"),
+                format!("https://{TODOIST_DONE_NEW}&cursor=done.2"),
+                format!("https://{TODOIST_DONE_OLD}"),
+            ]
+        );
+        assert!(reqs.iter().all(|r| r.authorization() == "Bearer tok-123"));
+    }
+
+    let json_text = std::str::from_utf8(&files[0].data).expect("utf-8 json");
+    assert!(!json_text.contains("jan@example.com"));
+    assert!(!json_text.contains("joined_at"));
+    let exported = parse_json_obj(&files[0].data);
+    assert_eq!(exported.value("brulion").to_qstring(), "todoist-export");
+    let project_names: Vec<String> = exported
+        .value("projects")
+        .as_array()
+        .expect("projects")
+        .iter()
+        .map(|p| p.get("name").to_qstring())
+        .collect();
+    assert_eq!(project_names, ["Zakupy", "Remont łazienki", "Stary ogród"]);
+
+    let items = exported_items(&files);
+    let summary: Vec<(String, bool, String)> = items
+        .iter()
+        .map(|i| {
+            (
+                i.value("content").to_qstring(),
+                i.value("checked").to_bool(),
+                i.value("completed_at").to_qstring(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("Podlać kwiaty".to_owned(), false, String::new()),
+            (
+                "Kupić źdźbła i żółć — ąćęłńóśźż".to_owned(),
+                true,
+                "2026-10-20T08:15:00.000000Z".to_owned()
+            ),
+            (
+                "Położyć płytki".to_owned(),
+                true,
+                "2026-08-02T18:45:00Z".to_owned()
+            ),
+            (
+                "Ściąć gałęzie".to_owned(),
+                true,
+                "2026-06-03T09:00:00Z".to_owned()
+            ),
+        ]
+    );
+    // The progress names the windows.
+    let progress = out.borrow().progress.clone();
+    assert_eq!(progress[0], (0, 1, "Todoist".to_owned()));
+    assert!(
+        progress.iter().any(|(done, total, what)| *done == 1
+            && *total == 2
+            && what.contains("completed tasks"))
+    );
+}
+
+#[test]
+fn todoist_completed_endpoint_failures_are_warnings() {
+    // The first window fails (HTTP 500), the archived projects are forbidden: the active tasks
+    // are imported all the same.
+    let s = FakeServer::new();
+    todoist_sync_joined(
+        &s,
+        r#"[{"id": "a1", "project_id": "p1", "content": "Żurek"}]"#,
+    );
+    s.push(TODOIST_ARCHIVED, Answer::status(403, b"Forbidden"));
+    s.push(TODOIST_DONE_NEW, Answer::status(500, b"boom"));
+    let d = TodoistDownload::new(s.host());
+    d.client().set_time_unit_ms(1);
+    let out = attach(&d);
+    d.start("tok");
+    s.drain();
+    assert!(out.borrow().failed.is_none());
+    let (files, warnings) = out.borrow().finished.clone().expect("should finish");
+    let items = exported_items(&files);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].value("content").to_qstring(), "Żurek");
+    let all = warnings.join("\n");
+    assert!(
+        all.contains("archived projects could not be downloaded"),
+        "{all}"
+    );
+    assert!(
+        all.contains("completed tasks could not be downloaded: only the active tasks"),
+        "{all}"
+    );
+    assert!(
+        !s.requests()
+            .iter()
+            .any(|r| r.url.contains("since=2026-06-01")),
+        "no window after a failure"
+    );
+
+    // The second window answers what is no JSON: the first window's tasks stay.
+    let s = FakeServer::new();
+    todoist_sync_joined(&s, "[]");
+    s.json(TODOIST_ARCHIVED, r#"{"results": []}"#, 200);
+    s.json(
+        TODOIST_DONE_NEW,
+        r#"{"items": [{"id": "c1", "project_id": "p1", "content": "Zapłacić rachunki", "completed_at": "2026-09-01T12:00:00Z"}]}"#,
+        200,
+    );
+    s.push(
+        TODOIST_DONE_OLD,
+        Answer::status(200, b"<html>nie JSON</html>"),
+    );
+    let d = TodoistDownload::new(s.host());
+    d.client().set_time_unit_ms(1);
+    let out = attach(&d);
+    d.start("tok");
+    s.drain();
+    let (files, warnings) = out.borrow().finished.clone().expect("should finish");
+    let items = exported_items(&files);
+    assert_eq!(items.len(), 1);
+    assert!(items[0].value("checked").to_bool());
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("older completed tasks could not be downloaded"));
+
+    // A token the completed endpoint refuses (401) is no failure of the whole import either.
+    let s = FakeServer::new();
+    todoist_sync_joined(
+        &s,
+        r#"[{"id": "a1", "project_id": "p1", "content": "Kawa"}]"#,
+    );
+    s.json(TODOIST_ARCHIVED, r#"{"results": []}"#, 200);
+    s.push(TODOIST_DONE_NEW, Answer::status(401, b"Unauthorized"));
+    let d = TodoistDownload::new(s.host());
+    d.client().set_time_unit_ms(1);
+    let out = attach(&d);
+    d.start("tok");
+    s.drain();
+    assert!(out.borrow().failed.is_none());
+    let (files, _) = out.borrow().finished.clone().expect("should finish");
+    assert_eq!(exported_items(&files).len(), 1);
+}
+
+#[test]
+fn todoist_completed_tasks_stay_within_the_budget() {
+    let s = FakeServer::new();
+    todoist_sync_joined(&s, "[]");
+    s.json(TODOIST_ARCHIVED, r#"{"results": []}"#, 200);
+    let long = "ż".repeat(300);
+    s.json(
+        TODOIST_DONE_NEW,
+        &format!(
+            r#"{{"items": [
+                {{"id": "c1", "project_id": "p1", "content": "Pierwsze {long}", "completed_at": "2026-10-01T10:00:00Z"}},
+                {{"id": "c2", "project_id": "p1", "content": "Drugie {long}", "completed_at": "2026-09-01T10:00:00Z"}}
+            ], "next_cursor": "done.2"}}"#
+        ),
+        200,
+    );
+    let d = TodoistDownload::new(s.host());
+    d.client().set_time_unit_ms(1);
+    // Room for the Sync answer and one long task, not two.
+    d.set_budget(FileBudget {
+        max_file_bytes: 1100,
+        max_total_bytes: 10_000,
+        max_files: 10,
+    });
+    let out = attach(&d);
+    d.start("tok");
+    s.drain();
+    assert!(out.borrow().failed.is_none());
+    let (files, warnings) = out.borrow().finished.clone().expect("should finish");
+    assert!(files[0].data.len() <= 1100, "{}", files[0].data.len());
+    let items = exported_items(&files);
+    assert_eq!(items.len(), 1);
+    assert!(
+        items[0]
+            .value("content")
+            .to_qstring()
+            .starts_with("Pierwsze")
+    );
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("too large"), "{warnings:?}");
+    // No page after the budget ran out.
+    assert!(!s.requests().iter().any(|r| r.url.contains("cursor=done.2")));
+    assert!(
+        !s.requests()
+            .iter()
+            .any(|r| r.url.contains("since=2026-06-01"))
+    );
 }
 
 #[test]

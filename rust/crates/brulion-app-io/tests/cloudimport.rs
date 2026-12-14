@@ -589,3 +589,116 @@ fn token_import_todoist_airtable_and_failures() {
         assert!(!t.error_text().contains("zly-tajny-token"));
     }
 }
+
+/// The Sync API's answer of an account that joined on 2026-09-01: at the fixed clock
+/// (2026-10-27T09:00:00Z) its completed tasks are one window of 12 weeks or less.
+const TODOIST_SYNC_JOINED: &str = r#"{"sync_token":"x","user":{"email":"ola@example.com","joined_at":"2026-09-01T00:00:00Z"},"projects":[{"id":"p","name":"Dom"}],"items":[{"id":"i","project_id":"p","content":"Wynieść śmieci","due":{"date":"2026-11-21","string":"every saturday","is_recurring":true}}]}"#;
+const TODOIST_DONE_URL: &str = "https://api.todoist.com/api/v1/tasks/completed/by_completion_date?since=2026-09-01T00:00:00Z&until=2026-10-27T09:00:01Z&limit=200";
+
+/// Runs a Todoist token import against `transport` to its hand-over and writes the pages.
+fn todoist_import(
+    transport: &Rc<FakeTransport>,
+    loop_: &ManualLoop,
+    clock: &Arc<FixedClock>,
+) -> (FakeWorkspace, Vec<String>) {
+    let mut ws = FakeWorkspace::new("Todoist");
+    let mut importer = ImportController::new();
+    let mut t = TokenImport::new(transport.cloud_host(loop_, clock));
+    t.set_time_unit_ms(1);
+    t.set_service(TokenService::Todoist);
+    t.set_token("todoist-secret-token-0123456789");
+    t.connect_service();
+    let mut downloaded = None;
+    for _ in 0..16 {
+        transport.run_pending();
+        loop_.run_all();
+        t.poll();
+        for e in t.take_events() {
+            if let TokenImportEvent::Downloaded(d) = e {
+                downloaded = Some(d);
+            }
+        }
+    }
+    assert_eq!(t.state(), TokenImportState::Idle, "{}", t.error_text());
+    let dl = downloaded.expect("todoist download");
+    let warnings = dl.warnings.clone();
+    hand_over_download(dl, &mut importer, Some(&ws));
+    assert_eq!(importer.effective_id(), "todoist");
+    importer.start_import(Some(&mut ws));
+    importer.write_to_completion(&mut ws);
+    assert_eq!(importer.state(), ImportState::Done);
+    (ws, warnings)
+}
+
+#[test]
+fn token_import_todoist_completed_tasks_become_done_tasks_with_dates() {
+    let clock = fixed_clock();
+    let loop_ = ManualLoop::new();
+    let transport = FakeTransport::new(|req| {
+        let body: &str = if req.url == "https://api.todoist.com/api/v1/sync" {
+            TODOIST_SYNC_JOINED
+        } else if req.url == "https://api.todoist.com/api/v1/projects/archived?limit=200" {
+            r#"{"results":[{"id":"arch","name":"Przeprowadzka","is_archived":true}],"next_cursor":null}"#
+        } else if req.url == TODOIST_DONE_URL {
+            r#"{"items":[{"id":"d1","project_id":"p","content":"Umyć okna — ąćęłńóśźż","completed_at":"2026-10-20T12:00:00.000000Z"}],"next_cursor":"strona.2"}"#
+        } else if req.url == format!("{TODOIST_DONE_URL}&cursor=strona.2") {
+            r#"{"items":[{"id":"d2","project_id":"arch","content":"Spakować książki","completed_at":"2026-09-15T12:30:00Z"}]}"#
+        } else {
+            return TransportResponse::with_status(404, b"");
+        };
+        TransportResponse::with_status(200, body.as_bytes())
+    });
+    let (ws, warnings) = todoist_import(&transport, &loop_, &clock);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(
+        ws.read_text("Import/Todoist/Dom.md").as_deref(),
+        Some(
+            "---\nsource: Todoist\n---\n- [ ] Wynieść śmieci 📅 2026-11-21 🔁 every week on Saturday\n- [x] Umyć okna — ąćęłńóśźż ✅ 2026-10-20\n"
+        )
+    );
+    // The completed task of an archived project gets that project's page.
+    assert_eq!(
+        ws.read_text("Import/Todoist/Przeprowadzka.md").as_deref(),
+        Some("---\nsource: Todoist\n---\n- [x] Spakować książki ✅ 2026-09-15\n")
+    );
+    for p in ws.files() {
+        let text = ws.read_text(&p).unwrap_or_default();
+        assert!(!text.contains("todoist-secret-token"));
+        assert!(!text.contains("ola@example.com"));
+    }
+    assert!(
+        transport
+            .sent()
+            .iter()
+            .all(|r| r.header("Authorization") == "Bearer todoist-secret-token-0123456789")
+    );
+}
+
+#[test]
+fn token_import_todoist_completed_endpoint_failure_is_a_warning() {
+    let clock = fixed_clock();
+    let loop_ = ManualLoop::new();
+    let transport = FakeTransport::new(|req| {
+        if req.url == "https://api.todoist.com/api/v1/sync" {
+            TransportResponse::with_status(200, TODOIST_SYNC_JOINED.as_bytes())
+        } else if req.url.contains("/projects/archived") {
+            TransportResponse::with_status(200, br#"{"results":[]}"#)
+        } else {
+            TransportResponse::with_status(500, b"Internal Server Error")
+        }
+    });
+    let (ws, warnings) = todoist_import(&transport, &loop_, &clock);
+    assert_eq!(
+        ws.read_text("Import/Todoist/Dom.md").as_deref(),
+        Some(
+            "---\nsource: Todoist\n---\n- [ ] Wynieść śmieci 📅 2026-11-21 🔁 every week on Saturday\n"
+        )
+    );
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].contains("completed tasks could not be downloaded"),
+        "{warnings:?}"
+    );
+    let sent: Vec<String> = transport.sent().iter().map(|r| r.url.clone()).collect();
+    assert!(sent.iter().any(|u| u == TODOIST_DONE_URL), "{sent:?}");
+}

@@ -412,8 +412,18 @@ Three ways in:
 
 * **API token** (Todoist: Settings → Integrations → Developer): Brulion asks the Sync API
   (`POST https://api.todoist.com/api/v1/sync`, every active project, section, task, label, comment
-  and reminder) and downloads the comments' files. Completed tasks are not part of it. The token
-  lives in memory until the download ends.
+  and reminder, and the account's join date), then the archived projects
+  (`GET /api/v1/projects/archived`) and the completed tasks
+  (`GET /api/v1/tasks/completed/by_completion_date`, 200 a page; the API answers for at most three
+  months at a time, so Brulion asks in 12-week windows, newest first, back to the day the account
+  joined Todoist), and downloads the comments' files. A completed task becomes `- [x] … ✅ date`
+  (the day it was completed, in the device's zone) on its project's page — an archived project's
+  too; a recurring task is written once, as its active occurrence. The completed tasks share the
+  download's size budget: when they would make it too large, the older ones are left out (a
+  warning). If the archived projects or the completed tasks cannot be downloaded (an error, a
+  refused token, an answer Brulion does not understand), the import goes on with what it has and
+  says so in a warning. Comments of completed tasks are not downloaded. The token lives in memory
+  until the download ends.
 * **A project's template** (••• → Export as a template → CSV): `TYPE,CONTENT,DESCRIPTION,PRIORITY,
   INDENT,…,DATE,DATE_LANG,…,DEADLINE`. Dates are Todoist's words in DATE_LANG ("every monday",
   "jutro o 9", "Nov 25"): Brulion reads them relative to the import's day and time.

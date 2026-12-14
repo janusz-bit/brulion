@@ -1,24 +1,52 @@
-//! Todoist's Sync API (`TodoistDownload`): `POST https://api.todoist.com/api/v1/sync` with
-//! `sync_token=*` and the resource types projects, items, sections, labels, notes, project_notes
-//! and reminders, with a personal API token (Todoist: Settings → Integrations → Developer), then
-//! the files of comments. The files: `todoist.json` (the answer, marked
-//! `{"brulion": "todoist-export"}`) and `_attachments/<hash>/<name>`.
+//! Todoist's API v1 (`TodoistDownload`) with a personal API token (Todoist: Settings →
+//! Integrations → Developer):
+//!
+//! 1. the Sync API: `POST https://api.todoist.com/api/v1/sync` with `sync_token=*` and the
+//!    resource types projects, items, sections, labels, notes, project_notes, reminders and user
+//!    (only the account's `joined_at` is read; the rest of it is dropped);
+//! 2. the archived projects: `GET /api/v1/projects/archived` (cursor pages of 200), so that the
+//!    completed tasks of an archived project have a page to go to;
+//! 3. the completed tasks: `GET /api/v1/tasks/completed/by_completion_date` (cursor pages of
+//!    200), which answers for at most 3 months at a time: windows of 12 weeks, newest first, back
+//!    to the day the account joined Todoist (2007 when that is unknown). Each becomes an item of
+//!    `items` with `checked: true` and its `completed_at` (the importer writes `- [x] … ✅ date`);
+//!    a task already among the active ones (a recurring task's completion) is not added twice;
+//! 4. the files of comments.
+//!
+//! Steps 2 and 3 are not needed for the active tasks: when either fails, the import goes on
+//! with a warning (what was downloaded before the failure is kept). The completed tasks stay
+//! within the download's [`crate::FileBudget`]: once `todoist.json` would outgrow it, the older
+//! ones are left out (a warning).
+//!
+//! The files: `todoist.json` (the answers, marked `{"brulion": "todoist-export"}`) and
+//! `_attachments/<hash>/<name>`.
 //!
 //! Only api.todoist.com and other *.todoist.com hosts are asked, with the token; a file stored
 //! elsewhere stays linked.
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
 
+use brulion_qt::date_time_from_iso;
 use brulion_qtjson::{JsonFormat, Object, Value, parse, to_json};
 use brulion_qurl::{ParsingMode, Url, UrlQuery};
 use brulion_tr::tr;
 
-use crate::apiclient::{ApiRequest, CloudHost, HostFn, is_https_domain};
-use crate::download::{Core, Download, attachment_input_path, object_of};
+use crate::apiclient::{ApiRequest, CloudHost, HostFn, NowMs, is_https_domain};
+use crate::download::{Core, Download, attachment_input_path, object_of, segment};
 
 const API_URL: &str = "https://api.todoist.com/api/v1/sync";
+const ARCHIVED_URL: &str = "https://api.todoist.com/api/v1/projects/archived";
+const COMPLETED_URL: &str = "https://api.todoist.com/api/v1/tasks/completed/by_completion_date";
+/// Items per page of the archived projects and the completed tasks (the API's largest).
+const PAGE_LIMIT: usize = 200;
+/// One request of the completed tasks spans at most 3 months: 12 weeks.
+const WINDOW_MS: i64 = 84 * 86_400_000;
+/// 2007-01-01T00:00:00Z: no Todoist account is older (the floor when `joined_at` is unknown).
+const EARLIEST_MS: i64 = 1_167_609_600_000;
+/// Pages of one listing at most (a server that keeps sending cursors ends here).
+const MAX_PAGES: usize = 10_000;
 
 /// `(url, file name)` of a file to download.
 type FileJob = (String, String);
@@ -26,6 +54,7 @@ type FileJob = (String, String);
 pub struct TodoistDownload {
     download: Download,
     core: Rc<Core>,
+    now_ms: NowMs,
 }
 
 impl std::fmt::Debug for TodoistDownload {
@@ -42,14 +71,36 @@ impl std::ops::Deref for TodoistDownload {
     }
 }
 
+/// What the run has gathered for `todoist.json`.
+struct Export {
+    /// The Sync API's answer without its `items` and `projects`.
+    rest: Object,
+    items: Vec<Value>,
+    projects: Vec<Value>,
+    item_ids: HashSet<String>,
+    project_ids: HashSet<String>,
+    /// The size of `todoist.json` so far (compact), for the budget.
+    bytes: i64,
+    /// `(since, until)` in ms, newest first.
+    windows: Vec<(i64, i64)>,
+    completed: usize,
+    pages: usize,
+}
+
+type Run = Rc<RefCell<Export>>;
+/// What a page of a listing comes to: its object, or `None` when it failed.
+type PageFn = Box<dyn FnOnce(&Rc<Core>, Option<Object>)>;
+
 impl TodoistDownload {
     pub fn new(host: CloudHost) -> TodoistDownload {
+        let now_ms = host.now_ms.clone();
         let core = Core::new(host, "Todoist");
         let todoist: HostFn = Rc::new(|url| is_https_domain(url, "todoist.com"));
         core.client.set_hosts(todoist.clone(), todoist);
         TodoistDownload {
             download: Download::new(core.clone()),
             core,
+            now_ms,
         }
     }
 
@@ -69,7 +120,7 @@ impl TodoistDownload {
         form.add_query_item("sync_token", "*");
         form.add_query_item(
             "resource_types",
-            "[\"projects\",\"items\",\"sections\",\"labels\",\"notes\",\"project_notes\",\"reminders\"]",
+            "[\"projects\",\"items\",\"sections\",\"labels\",\"notes\",\"project_notes\",\"reminders\",\"user\"]",
         );
         let request = ApiRequest {
             method: "POST".to_owned(),
@@ -85,6 +136,7 @@ impl TodoistDownload {
         };
         let generation = core.generation();
         let weak = Rc::downgrade(core);
+        let now_ms = (self.now_ms)();
         core.client.send(
             request,
             Box::new(move |response| {
@@ -112,28 +164,292 @@ impl TodoistDownload {
                         return;
                     }
                 };
+                let joined = o.value("user").get("joined_at").to_qstring();
                 o.insert("brulion", "todoist-export");
                 o.remove("user"); // the account's details are not needed
                 o.remove("sync_token");
-                core.add_file(
-                    "todoist.json",
-                    to_json(&Value::Object(o.clone()), JsonFormat::Compact).as_bytes(),
-                );
-                let mut queue: VecDeque<FileJob> = VecDeque::new();
-                for kind in ["notes", "project_notes"] {
-                    let notes = o.value(kind).as_array().cloned().unwrap_or_default();
-                    for v in &notes {
-                        let file = object_of(object_of(v).value("file_attachment"));
-                        let url = file.value("file_url").to_qstring().trim().to_owned();
-                        if !url.is_empty() {
-                            queue.push_back((url, file.value("file_name").to_qstring()));
-                        }
-                    }
-                }
-                fetch_files(&core, Rc::new(RefCell::new(queue)));
+                let bytes = json_size(&Value::Object(o.clone()));
+                let items = take_array(&mut o, "items");
+                let projects = take_array(&mut o, "projects");
+                let run = Rc::new(RefCell::new(Export {
+                    item_ids: items.iter().map(id_key).collect(),
+                    project_ids: projects.iter().map(id_key).collect(),
+                    rest: o,
+                    items,
+                    projects,
+                    bytes,
+                    windows: completed_windows(now_ms, &joined),
+                    completed: 0,
+                    pages: 0,
+                }));
+                fetch_archived(&core, run, String::new());
             }),
         );
     }
+}
+
+/// The windows of the completed tasks, newest first: back from now to the account's
+/// `joined_at` (2007 when it is unknown), 12 weeks each.
+fn completed_windows(now_ms: i64, joined_at: &str) -> Vec<(i64, i64)> {
+    // `until` is exclusive: the next whole second keeps a task completed just now.
+    let mut until = (now_ms.div_euclid(1000) + 1) * 1000;
+    let joined = date_time_from_iso(joined_at.trim()).map(|d| d.utc_ms(0).div_euclid(1000) * 1000);
+    let mut floor = joined.unwrap_or(EARLIEST_MS).max(EARLIEST_MS);
+    if floor >= until {
+        // A join date in the future (a wrong clock): the last 12 weeks.
+        floor = until - WINDOW_MS;
+    }
+    let mut windows = Vec::new();
+    while until > floor {
+        let since = (until - WINDOW_MS).max(floor);
+        windows.push((since, until));
+        until = since;
+    }
+    windows
+}
+
+/// "2026-10-21T07:27:31Z" of milliseconds since the epoch (UTC, whole seconds).
+fn iso_utc(ms: i64) -> String {
+    let seconds = ms.div_euclid(1000);
+    let (days, rest) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
+    // Hinnant's `civil_from_days`.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rest / 3600,
+        rest / 60 % 60,
+        rest % 60
+    )
+}
+
+fn take_array(o: &mut Object, key: &str) -> Vec<Value> {
+    match o.remove(key) {
+        Some(Value::Array(a)) => a,
+        _ => Vec::new(),
+    }
+}
+
+/// A task's or project's id as text (v1 ids are strings; older ones numbers).
+fn id_key(v: &Value) -> String {
+    match v.get("id") {
+        Value::Integer(n) => n.to_string(),
+        Value::Double(d) => (*d as i64).to_string(),
+        other => other.to_qstring(),
+    }
+}
+
+/// The bytes a value adds to `todoist.json` (and its comma).
+fn json_size(v: &Value) -> i64 {
+    to_json(v, JsonFormat::Compact).len() as i64 + 1
+}
+
+/// GET one page of a listing; `done` gets its object, or `None` for any failure (an error
+/// status, a dropped connection, an answer that is no JSON object): the caller goes on.
+fn get_page(core: &Rc<Core>, url: Url, done: PageFn) {
+    let request = ApiRequest::get(url).with_header("Accept", "application/json");
+    let generation = core.generation();
+    let weak = Rc::downgrade(core);
+    core.client.send(
+        request,
+        Box::new(move |response| {
+            let Some(core) = weak.upgrade() else {
+                return;
+            };
+            if !core.current(generation) {
+                return;
+            }
+            let page = if (200..300).contains(&response.status) {
+                match parse(&response.body) {
+                    Ok(Value::Object(o)) => Some(o),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            done(&core, page);
+        }),
+    );
+}
+
+/// The next page's cursor, "" when the listing is over (no cursor, the same one again, too many
+/// pages).
+fn next_cursor(run: &Run, page: &Object, cursor: &str) -> String {
+    let mut r = run.borrow_mut();
+    r.pages += 1;
+    let next = page.value("next_cursor").to_qstring();
+    if next == cursor || r.pages >= MAX_PAGES {
+        String::new()
+    } else {
+        next
+    }
+}
+
+/// The archived projects, page after page, then the completed tasks.
+fn fetch_archived(core: &Rc<Core>, run: Run, cursor: String) {
+    let mut address = format!("{ARCHIVED_URL}?limit={PAGE_LIMIT}");
+    if !cursor.is_empty() {
+        address.push_str("&cursor=");
+        address.push_str(&segment(&cursor));
+    }
+    get_page(
+        core,
+        Url::new(&address),
+        Box::new(move |core, page| {
+            let Some(page) = page.filter(|p| p.value("results").is_array()) else {
+                core.warn(tr!(
+                    "CloudMessages",
+                    "Todoist's archived projects could not be downloaded: their completed tasks were left out."
+                ));
+                fetch_completed(core, run, 0, String::new());
+                return;
+            };
+            {
+                let mut r = run.borrow_mut();
+                for v in page.value("results").as_array().into_iter().flatten() {
+                    let id = id_key(v);
+                    if !v.is_object() || id.is_empty() || r.project_ids.contains(&id) {
+                        continue;
+                    }
+                    r.bytes += json_size(v);
+                    r.project_ids.insert(id);
+                    r.projects.push(v.clone());
+                }
+            }
+            let more = next_cursor(&run, &page, &cursor);
+            if more.is_empty() {
+                fetch_completed(core, run, 0, String::new());
+            } else {
+                fetch_archived(core, run, more);
+            }
+        }),
+    );
+}
+
+/// The completed tasks of window `window`, page after page, then the next window; after the
+/// last, `todoist.json` and the files.
+fn fetch_completed(core: &Rc<Core>, run: Run, window: usize, cursor: String) {
+    let current = {
+        let r = run.borrow();
+        r.windows
+            .get(window)
+            .map(|&(since, until)| (since, until, r.windows.len()))
+    };
+    let Some((since, until, total)) = current else {
+        finish_export(core, &run);
+        return;
+    };
+    if cursor.is_empty() {
+        core.emit_progress(
+            window,
+            total,
+            &tr!("CloudMessages", "Todoist's completed tasks"),
+        );
+    }
+    let mut address = format!(
+        "{COMPLETED_URL}?since={}&until={}&limit={PAGE_LIMIT}",
+        iso_utc(since),
+        iso_utc(until)
+    );
+    if !cursor.is_empty() {
+        address.push_str("&cursor=");
+        address.push_str(&segment(&cursor));
+    }
+    get_page(
+        core,
+        Url::new(&address),
+        Box::new(move |core, page| {
+            let Some(page) = page.filter(|p| p.value("items").is_array()) else {
+                let none_yet = run.borrow().completed == 0;
+                core.warn(if none_yet {
+                    tr!(
+                        "CloudMessages",
+                        "Todoist's completed tasks could not be downloaded: only the active tasks were imported."
+                    )
+                } else {
+                    tr!(
+                        "CloudMessages",
+                        "Todoist's older completed tasks could not be downloaded: only the newer ones were imported."
+                    )
+                });
+                finish_export(core, &run);
+                return;
+            };
+            let mut over_budget = false;
+            {
+                let mut r = run.borrow_mut();
+                for v in page.value("items").as_array().into_iter().flatten() {
+                    let id = id_key(v);
+                    let Value::Object(item) = v else {
+                        continue;
+                    };
+                    if id.is_empty() || r.item_ids.contains(&id) {
+                        continue;
+                    }
+                    let mut item = item.clone();
+                    item.insert("checked", true);
+                    let item = Value::Object(item);
+                    let size = json_size(&item);
+                    if !core.fits_quietly(r.bytes + size) {
+                        over_budget = true;
+                        break;
+                    }
+                    r.bytes += size;
+                    r.item_ids.insert(id);
+                    r.items.push(item);
+                    r.completed += 1;
+                }
+            }
+            if over_budget {
+                core.warn(tr!(
+                    "CloudMessages",
+                    "Todoist's older completed tasks were left out: together they are too large to import at once."
+                ));
+                finish_export(core, &run);
+                return;
+            }
+            let more = next_cursor(&run, &page, &cursor);
+            if more.is_empty() {
+                fetch_completed(core, run, window + 1, String::new());
+            } else {
+                fetch_completed(core, run, window, more);
+            }
+        }),
+    );
+}
+
+/// `todoist.json`, then the files of comments.
+fn finish_export(core: &Rc<Core>, run: &Run) {
+    let o = {
+        let mut r = run.borrow_mut();
+        let mut o = std::mem::take(&mut r.rest);
+        o.insert("projects", Value::Array(std::mem::take(&mut r.projects)));
+        o.insert("items", Value::Array(std::mem::take(&mut r.items)));
+        o
+    };
+    core.add_file(
+        "todoist.json",
+        to_json(&Value::Object(o.clone()), JsonFormat::Compact).as_bytes(),
+    );
+    let mut queue: VecDeque<FileJob> = VecDeque::new();
+    for kind in ["notes", "project_notes"] {
+        let notes = o.value(kind).as_array().cloned().unwrap_or_default();
+        for v in &notes {
+            let file = object_of(object_of(v).value("file_attachment"));
+            let url = file.value("file_url").to_qstring().trim().to_owned();
+            if !url.is_empty() {
+                queue.push_back((url, file.value("file_name").to_qstring()));
+            }
+        }
+    }
+    fetch_files(core, Rc::new(RefCell::new(queue)));
 }
 
 /// The files of comments, one after the other, then the end.
@@ -176,5 +492,47 @@ fn fetch_files(core: &Rc<Core>, queue: Rc<RefCell<VecDeque<FileJob>>>) {
             }),
         );
         return;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn iso_utc_writes_whole_seconds_in_utc() {
+        assert_eq!(iso_utc(0), "1970-01-01T00:00:00Z");
+        assert_eq!(iso_utc(1_792_567_651_000), "2026-10-21T07:27:31Z");
+        assert_eq!(iso_utc(EARLIEST_MS), "2007-01-01T00:00:00Z");
+        assert_eq!(iso_utc(951_782_400_000), "2000-02-29T00:00:00Z");
+        assert_eq!(iso_utc(-1000), "1969-12-31T23:59:59Z");
+    }
+
+    #[test]
+    fn windows_reach_back_to_the_join_date_in_twelve_weeks() {
+        let now = 1_792_567_650_250; // 2026-10-21T07:27:30.250Z
+        let w = completed_windows(now, "2026-06-01T10:00:00.000000Z");
+        assert_eq!(w.len(), 2);
+        assert_eq!(w[0].1, 1_792_567_651_000);
+        assert_eq!(w[0].1 - w[0].0, WINDOW_MS);
+        assert_eq!(w[1].1, w[0].0);
+        assert_eq!(iso_utc(w[1].0), "2026-06-01T10:00:00Z");
+        for (since, until) in &w {
+            assert!(until - since <= WINDOW_MS && since < until);
+        }
+        // Unknown or nonsense join dates: back to 2007; one in the future: one window.
+        let all = completed_windows(now, "");
+        assert_eq!(all.last().map(|w| w.0), Some(EARLIEST_MS));
+        assert_eq!(all.len(), 87);
+        assert_eq!(completed_windows(now, "zła data ąę").len(), 87);
+        assert_eq!(completed_windows(now, "1999-01-01T00:00:00Z").len(), 87);
+        assert_eq!(
+            completed_windows(now, "2030-01-01T00:00:00Z"),
+            [(1_792_567_651_000 - WINDOW_MS, 1_792_567_651_000)]
+        );
+        // Joined less than 12 weeks ago: one window from the join date.
+        let recent = completed_windows(now, "2026-09-01T00:00:00+02:00");
+        assert_eq!(recent.len(), 1);
+        assert_eq!(iso_utc(recent[0].0), "2026-08-31T22:00:00Z");
     }
 }
