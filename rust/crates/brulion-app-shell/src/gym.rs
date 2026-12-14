@@ -5,7 +5,7 @@
 //! writing standard Markdown daily-note `#trening` / `#workout`, `#plan-treningowy` /
 //! `#workout-plan` / `#trainingsplan`, and `#waga` / `#weight` blocks through `Vault` + `VaultIndex`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use brulion_dates::{Date, Now, add_days, days_to, iso_date, parse_iso_date};
 use brulion_index::VaultIndex;
@@ -16,13 +16,14 @@ use brulion_util::paths;
 use brulion_vault::{ChangeSource, Vault};
 
 use crate::editor::PageEditorSession;
+use crate::gym_media::{CatalogPictures, collect_exercise_media, media_for};
 use crate::planning::PlanningContext;
 use crate::protocol::{
-    GymCatalogExerciseDto, GymExerciseEntryDto, GymExerciseProgressDto, GymLogSetParams,
-    GymLogWeightParams, GymMuscleWeekDto, GymMutationResult, GymPlanDto, GymPlanExerciseDto,
-    GymProgressPointDto, GymSetDto, GymStartPlanParams, GymSummaryParams, GymSummaryResult,
-    GymToggleExerciseParams, GymUnit, GymVolumeRowDto, GymWeighInDto, GymWorkoutDto, RpcError,
-    UiLanguage,
+    GymCatalogExerciseDto, GymExerciseEntryDto, GymExerciseMediaDto, GymExerciseProgressDto,
+    GymLogSetParams, GymLogWeightParams, GymMuscleWeekDto, GymMutationResult, GymPlanDto,
+    GymPlanExerciseDto, GymProgressPointDto, GymSetDto, GymStartPlanParams, GymSummaryParams,
+    GymSummaryResult, GymToggleExerciseParams, GymUnit, GymVolumeRowDto, GymWeighInDto,
+    GymWorkoutDto, RpcError, UiLanguage,
 };
 use crate::vault_ops::sync_vault_events;
 
@@ -41,7 +42,7 @@ pub fn build_gym_summary(
     let unit = params.unit.unwrap_or(GymUnit::Kg);
     let weeks = params.weeks.unwrap_or(6).clamp(1, 26);
     let today_iso = iso_date(today);
-    let catalog = builtin_catalog(language);
+    let mut catalog = builtin_catalog(language);
 
     // 1. Collect all body weigh-ins from daily notes (chronological) and compute Hacker's Diet trend.
     let weigh_ins = collect_weigh_ins(vault, index, unit);
@@ -52,7 +53,7 @@ pub fn build_gym_summary(
     // 3. Collect all workouts across daily notes.
     let all_workouts = collect_workouts(vault, index, unit, &weigh_ins, &muscle_map);
 
-    let today_workouts: Vec<GymWorkoutDto> = all_workouts
+    let mut today_workouts: Vec<GymWorkoutDto> = all_workouts
         .iter()
         .filter(|w| w.date == today_iso)
         .cloned()
@@ -71,6 +72,34 @@ pub fn build_gym_summary(
     // 6. Weekly volume per muscle group over the last `weeks` weeks.
     let volume = compute_weekly_volume(&all_workouts, today, weeks);
 
+    // 7. Photos and videos: the catalog's frames and the exercise notes' media.
+    let mut exercise_keys: HashSet<String> = catalog.iter().map(|c| fold_key(&c.name)).collect();
+    for w in &all_workouts {
+        for e in &w.exercises {
+            exercise_keys.insert(fold_key(&e.name));
+        }
+    }
+    let exercise_media = collect_exercise_media(index, &exercise_keys);
+    let pictures = CatalogPictures::bundled();
+    for item in &mut catalog {
+        let found = pictures
+            .lookup(&item.id)
+            .or_else(|| pictures.lookup(&item.name));
+        if let Some((id, urls)) = found {
+            item.pictures = urls.to_vec();
+            if let Some(note) = media_for(&exercise_media, &item.name, Some(id)) {
+                item.media = note.media.clone();
+            }
+        } else if let Some(note) = media_for(&exercise_media, &item.name, None) {
+            item.media = note.media.clone();
+        }
+    }
+    for w in today_workouts.iter_mut().chain(recent_workouts.iter_mut()) {
+        for e in &mut w.exercises {
+            attach_exercise_media(e, pictures, &exercise_media);
+        }
+    }
+
     GymSummaryResult {
         today: today_iso,
         unit,
@@ -81,7 +110,22 @@ pub fn build_gym_summary(
         volume,
         weigh_ins,
         catalog,
+        exercise_media,
     }
+}
+
+/// A workout's exercise with its catalog frames and its note's photos and videos.
+fn attach_exercise_media(
+    entry: &mut GymExerciseEntryDto,
+    pictures: &CatalogPictures,
+    notes: &[GymExerciseMediaDto],
+) {
+    let found = pictures.lookup(&entry.name);
+    entry.catalog_id = found.map(|(id, _)| id.to_string());
+    entry.pictures = found.map(|(_, urls)| urls.to_vec()).unwrap_or_default();
+    entry.media = media_for(notes, &entry.name, entry.catalog_id.as_deref())
+        .map(|note| note.media.clone())
+        .unwrap_or_default();
 }
 
 /// Log or append a set for an exercise into the target day's `#trening` / `#workout` block.
@@ -1045,6 +1089,9 @@ fn parse_exercise_line(
         last_weight,
         last_reps,
         muscles,
+        catalog_id: None,
+        pictures: Vec::new(),
+        media: Vec::new(),
     })
 }
 
@@ -1797,6 +1844,8 @@ fn builtin_catalog(language: UiLanguage) -> Vec<GymCatalogExerciseDto> {
                 category: cat.to_string(),
                 level: level.to_string(),
                 instructions: Vec::new(),
+                pictures: Vec::new(),
+                media: Vec::new(),
             },
         )
         .collect()

@@ -65,8 +65,23 @@ secondary-muscles:: calves, glutes, hamstrings, lower back
 equipment:: barbell
 ```
 
-The pictures are not part of the app: they come from the internet (free-exercise-db on GitHub) and stay in this device's cache once shown. Like pictures from the internet in notes, they download only when you tap **Show the pictures** — or by themselves with **Show pictures from the internet without asking** on in Settings → Editor.
+The pictures are not part of the app: they come from the internet (free-exercise-db on GitHub) and stay in this device's cache once shown. Like pictures from the internet in notes, they follow **Show pictures from the web** in Settings → Editor: with it off, they wait until you tap **Load photos**.
 
 The muscles of an exercise's page (`muscles::`, `secondary-muscles::`) count in the volume before the catalog's — that is how your own exercise gets its muscles. **Gym: exercise from the catalog** in the palette asks for a name and creates the page at once.
+
+## Exercise photos and videos
+Exercises of the catalog show their two free-exercise-db photos: a small one on the catalog's row, and in the exercise's details a large one with **Start** / **End** to switch between where the movement starts and where it ends, **Animate** to play the two in turn, and a tap to see them full size (← and → move between the photos). Without the internet, or when a photo is gone, a quiet tile says the photo is unavailable instead.
+
+Your own photos and videos go on the exercise's page — its name, or `catalog::` naming the catalog exercise. Name them in a `video::` or `media::` property, or embed them in the page as in any note:
+
+```markdown
+catalog:: back-squat
+video:: [[squat-side.mp4]], https://youtu.be/…
+media:: photos/squat-feet.jpg
+
+- Knees out, heels down. ![[squat-front.webm]]
+```
+
+Files of your notebook (`.mp4`, `.webm`, `.mov`, `.jpg`, `.png`, `.webp` …) play and show right there; an address of a video site opens in the browser; a file the page names but the notebook doesn't have is listed as missing. Only files inside the notebook and `https://` addresses are used. They show in the catalog's details and, during a workout, behind the small photo button on the exercise's row — so a glance at the technique is one tap away.
 
 Everything stays plain Markdown: Obsidian and Logseq show the workouts as an ordinary outline with links and tasks. The gym is Brulion's first extension, written in Luau: its code can become a page of your notebook and be changed there (see [[Extensions]]).

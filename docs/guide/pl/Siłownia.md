@@ -65,8 +65,23 @@ miesnie-pomocnicze:: łydki, pośladki, dwugłowe uda, dolna część pleców
 sprzet:: sztanga
 ```
 
-Zdjęć nie ma w aplikacji: pochodzą z internetu (free-exercise-db na GitHubie) i po pokazaniu zostają w pamięci podręcznej urządzenia. Jak obrazy z internetu w notatkach pobierają się dopiero po stuknięciu **Pokaż obrazy** — albo same, gdy w Ustawieniach → Edytor jest włączone **Pokazuj obrazy z internetu bez pytania**.
+Zdjęć nie ma w aplikacji: pochodzą z internetu (free-exercise-db na GitHubie) i po pokazaniu zostają w pamięci podręcznej urządzenia. Jak obrazy z internetu w notatkach słuchają ustawienia **Pokazuj obrazy z sieci** (Ustawienia → Edytor): gdy jest wyłączone, czekają, aż stukniesz **Wczytaj zdjęcia**.
 
 Mięśnie ze strony ćwiczenia (`miesnie::`, `miesnie-pomocnicze::`) liczą się w objętości przed katalogiem — tak przypiszesz mięśnie własnemu ćwiczeniu. **Siłownia: ćwiczenie z katalogu** w palecie pyta o nazwę i od razu zakłada stronę.
+
+## Zdjęcia i filmy ćwiczeń
+Ćwiczenia z katalogu pokazują swoje dwa zdjęcia z free-exercise-db: małe w wierszu katalogu, a w szczegółach ćwiczenia duże, z przełącznikiem **Początek** / **Koniec** (gdzie ruch się zaczyna, a gdzie kończy), przyciskiem **Animuj**, który pokazuje je na zmianę, i powiększeniem po stuknięciu (← i → przechodzą między zdjęciami). Bez internetu albo gdy zdjęcia już nie ma, w jego miejscu spokojny kafelek mówi, że jest niedostępne.
+
+Własne zdjęcia i filmy dodajesz na stronie ćwiczenia — o jego nazwie albo z `katalog::` wskazującym ćwiczenie z katalogu. Wymień je we właściwości `video::` (albo `wideo::`) lub `media::` albo osadź na stronie jak w każdej notatce:
+
+```markdown
+katalog:: back-squat
+wideo:: [[przysiad-bok.mp4]], https://youtu.be/…
+media:: zdjęcia/przysiad-stopy.jpg
+
+- Kolana na zewnątrz, pięty na ziemi. ![[przysiad-przód.webm]]
+```
+
+Pliki z notatnika (`.mp4`, `.webm`, `.mov`, `.jpg`, `.png`, `.webp` …) odtwarzają się i pokazują od razu; adres serwisu z filmami otwiera się w przeglądarce; plik, który strona wymienia, a którego w notatniku nie ma, jest wypisany jako brakujący. Brulion bierze tylko pliki z notatnika i adresy `https://`. Widać je w szczegółach katalogu, a w trakcie treningu pod małym przyciskiem ze zdjęciem w wierszu ćwiczenia — rzut oka na technikę jest o jedno stuknięcie.
 
 Wszystko zostaje zwykłym Markdownem: Obsidian i Logseq pokażą treningi jako zwykły konspekt z linkami i zadaniami. Siłownia to pierwsze rozszerzenie Brulionu, napisane w Luau: jej kod może stać się stroną Twojego notatnika i być zmieniany tam (zobacz [[Rozszerzenia]]).

@@ -5,8 +5,9 @@ use std::collections::{HashMap, HashSet};
 
 use brulion_plugin_sdk::prelude::*;
 
-use crate::catalog::{Catalog, CatalogItem, Filters, instructions_of};
+use crate::catalog::{Catalog, CatalogItem, Filters, catalog_note_media, instructions_of};
 use crate::i18n::{counted, counted_number, fmt1, fmt4};
+use crate::media::{MediaItem, MediaKind, exercise_note_media};
 use crate::parser::{Entry, format_entry, parse_entry, parse_weighing};
 use crate::util::{
     add_days_iso, fold_text, format_mass, format_number, round_decimals, short_date, shown,
@@ -39,7 +40,7 @@ pub fn handle_view(
                 exercises_view(plugin, env)?
             }
         }
-        "today" => today_view(env)?,
+        "today" => today_view(plugin, env)?,
         "volume" => volume_view(plugin, env, params)?,
         "weight" => weight_view(plugin, env, params)?,
         "catalog" => catalog_view(plugin, env, params)?,
@@ -240,10 +241,12 @@ fn exercises_view(plugin: &mut SilowniaPlugin, env: &Env) -> Result<Value, Strin
 
 // ---- Today view & actions ---------------------------------------------------------------------
 
-fn today_view(env: &Env) -> Result<Value, String> {
+fn today_view(plugin: &mut SilowniaPlugin, env: &Env) -> Result<Value, String> {
     let today = brulion::today()?;
     let mut items: Vec<Value> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
+    let mut attachments: Option<Vec<String>> = None;
+    let mut media_targets: HashMap<String, Option<Value>> = HashMap::new();
 
     for &tag in env.w.workout_tags {
         let workouts = brulion::blocks(json!({
@@ -341,6 +344,21 @@ fn today_view(env: &Env) -> Result<Value, String> {
                 if entry.sets.len() > 1 {
                     buttons.push(ui::button(env.t.remove_set_button, "removeSet", args, None));
                 }
+                // Photos and videos of the exercise (its catalog frames, its note's media): one
+                // quiet button to the exercise's detail, not the pictures in every card.
+                let key = fold_text(&entry.exercise)?;
+                if !media_targets.contains_key(&key) {
+                    let target = media_target(plugin, &entry.exercise, &mut attachments)?;
+                    media_targets.insert(key.clone(), target);
+                }
+                if let Some(Some(params)) = media_targets.get(&key) {
+                    buttons.push(ui::open(
+                        env.t.media_open,
+                        "exercise",
+                        params.clone(),
+                        Some(json!({ "icon": "image" })),
+                    ));
+                }
                 card_lines.push(ui::row(buttons));
                 rows.push(ui::card(card_lines));
             }
@@ -373,6 +391,29 @@ fn today_view(env: &Env) -> Result<Value, String> {
         Some(json!({ "icon": "search" })),
     ));
     Ok(ui::column(items))
+}
+
+/// The exercise view's params showing the photos and videos of the workout's exercise `name`
+/// (`{id, name}` for a catalog exercise with frames, `{name}` for a note with media); `None`
+/// when it has neither.
+fn media_target(
+    plugin: &mut SilowniaPlugin,
+    name: &str,
+    attachments: &mut Option<Vec<String>>,
+) -> Result<Option<Value>, String> {
+    plugin.ensure_catalog()?;
+    let cat = plugin.catalog.as_ref().unwrap();
+    let catalog_id = cat
+        .item_named(name)
+        .filter(|item| !cat.picture_urls(item).is_empty())
+        .map(|item| item.id.clone());
+    if let Some(id) = catalog_id {
+        return Ok(Some(json!({ "id": id, "name": name })));
+    }
+    if exercise_note_media(name, attachments)?.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(json!({ "name": name })))
 }
 
 fn edit_line(env: &Env, args: &Value, change: impl FnOnce(&mut Entry)) -> Result<(), String> {
@@ -1022,50 +1063,119 @@ fn catalog_view(plugin: &mut SilowniaPlugin, env: &Env, params: &Value) -> Resul
 }
 
 fn exercise_pictures(cat: &Catalog, item: &CatalogItem, name: &str, env: &Env) -> Vec<Value> {
-    let (Some(base), Some(source)) = (&cat.pictures_base, &item.source) else {
-        return Vec::new();
-    };
-    if item.pictures == 0 {
-        return Vec::new();
-    }
-    let count = item.pictures.min(8);
-    let mut out = Vec::with_capacity(count);
-    for i in 0..count {
-        let caption = if item.pictures == 2 {
-            if i == 0 {
-                env.t.picture_start
+    let urls = cat.picture_urls(item);
+    let start_end = urls.len() == 2;
+    urls.into_iter()
+        .enumerate()
+        .map(|(i, src)| {
+            let caption = match (start_end, i) {
+                (true, 0) => env.t.picture_start,
+                (true, _) => env.t.picture_end,
+                _ => "",
+            };
+            let alt = if caption.is_empty() {
+                format!("{name} ({})", i + 1)
             } else {
-                env.t.picture_end
-            }
-        } else {
-            ""
-        };
-        let alt = if !caption.is_empty() {
-            format!("{name}: {caption}")
-        } else {
-            format!("{name} ({})", i + 1)
-        };
-        out.push(json!({
-            "src": format!("{base}{source}/{i}.jpg"),
-            "caption": caption,
-            "alt": alt,
-        }));
+                format!("{name}: {caption}")
+            };
+            json!({ "src": src, "caption": caption, "alt": alt })
+        })
+        .collect()
+}
+
+/// An exercise note's media as view nodes: its photos as a pictures node, each video, link and
+/// missing file as a line, and a link to the note (where its videos play).
+fn note_media_nodes(media: &[MediaItem], name: &str, page: &str, env: &Env) -> Vec<Value> {
+    if media.is_empty() {
+        return Vec::new();
     }
+    let mut pictures: Vec<Value> = Vec::new();
+    let mut lines: Vec<Value> = Vec::new();
+    for item in media {
+        if item.missing {
+            lines.push(ui::muted_text(fmt1(env.t.media_missing, &item.label)));
+            continue;
+        }
+        match item.kind {
+            MediaKind::Image => pictures.push(json!({
+                "src": item.src,
+                "caption": item.label,
+                "alt": format!("{name}: {}", item.label),
+            })),
+            MediaKind::Video => lines.push(ui::styled_text(
+                fmt1(env.t.media_video, &item.label),
+                false,
+                Some("video"),
+                None,
+            )),
+            MediaKind::Link => lines.push(ui::styled_text(
+                fmt1(env.t.media_link, &item.label),
+                false,
+                Some("external-link"),
+                None,
+            )),
+        }
+    }
+    let mut out: Vec<Value> = Vec::new();
+    if !pictures.is_empty() {
+        out.push(json!({
+            "type": "pictures",
+            "items": pictures,
+            "label": env.t.note_media,
+        }));
+    } else {
+        out.push(ui::muted_text(env.t.note_media));
+    }
+    out.extend(lines);
+    out.push(ui::link(page, Some(env.t.open_page), None));
     out
+}
+
+/// The detail of an exercise that is not in the catalog: the photos and videos of its note.
+fn note_exercise_view(env: &Env, name: &str) -> Result<Value, String> {
+    let mut attachments = None;
+    let media = exercise_note_media(name, &mut attachments)?;
+    let mut items: Vec<Value> = vec![
+        ui::open(
+            env.t.catalog,
+            "catalog",
+            json!({}),
+            Some(json!({ "icon": "arrow-left" })),
+        ),
+        ui::heading(name),
+    ];
+    if media.is_empty() {
+        items.push(ui::empty(env.t.unknown_exercise, "", Some("search")));
+        if brulion::read(name)?.is_some() {
+            items.push(ui::link(name, Some(env.t.open_page), None));
+        }
+    } else {
+        items.extend(note_media_nodes(&media, name, name, env));
+    }
+    Ok(ui::column(items))
 }
 
 fn exercise_view(plugin: &mut SilowniaPlugin, env: &Env, params: &Value) -> Result<Value, String> {
     plugin.ensure_catalog()?;
     let id = params.get("id").and_then(Value::as_str).unwrap_or("");
+    let note_name = params
+        .get("name")
+        .and_then(Value::as_str)
+        .map(trim_ascii)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     let item_opt = plugin.catalog.as_ref().unwrap().by_id.get(id).copied();
     let Some(idx) = item_opt else {
+        if let Some(name) = note_name {
+            return note_exercise_view(env, &name);
+        }
         return Ok(ui::column(vec![
             ui::empty(env.t.unknown_exercise, "", Some("search")),
             ui::open(env.t.catalog, "catalog", json!({}), None),
         ]));
     };
 
-    let (name, other, primary_str, secondary_str, facts_str, pictures, item_id) = {
+    let (name, other, primary_str, secondary_str, facts_str, pictures, item_id, note_media) = {
         let cat = plugin.catalog.as_ref().unwrap();
         let item = &cat.exercises[idx];
         let name = Catalog::exercise_name(item, &env.lang).to_string();
@@ -1101,6 +1211,17 @@ fn exercise_view(plugin: &mut SilowniaPlugin, env: &Env, params: &Value) -> Resu
             ));
         }
         let pictures = exercise_pictures(cat, item, &name, env);
+        // The note the workout names (a param) first, else the catalog exercise's own note.
+        let mut attachments = None;
+        let mut note_media = (String::new(), Vec::new());
+        if let Some(n) = &note_name {
+            note_media = (n.clone(), exercise_note_media(n, &mut attachments)?);
+        }
+        if note_media.1.is_empty()
+            && let Some(found) = catalog_note_media(item, &env.lang, &mut attachments)?
+        {
+            note_media = found;
+        }
         (
             name,
             other,
@@ -1109,6 +1230,7 @@ fn exercise_view(plugin: &mut SilowniaPlugin, env: &Env, params: &Value) -> Resu
             facts.join(" · "),
             pictures,
             item.id.clone(),
+            note_media,
         )
     };
 
@@ -1144,6 +1266,8 @@ fn exercise_view(plugin: &mut SilowniaPlugin, env: &Env, params: &Value) -> Resu
             "label": env.t.pictures_source,
         }));
     }
+    let (note_page, media) = &note_media;
+    items.extend(note_media_nodes(media, &name, note_page, env));
 
     let page_control = if brulion::read(&name)?.is_some() {
         ui::link(&name, Some(env.t.open_page), None)

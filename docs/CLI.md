@@ -457,7 +457,11 @@ through the command line's edit (the lock, `--dry-run`, `--diff`). `--unit` stan
 setting (the device's: kg by default). A weight that is none is exit 2 `bad_argument`, an id the
 catalog lacks exit 3 `exercise_not_found`, a filter it lacks (`--muscle skrzydła`) exit 2
 `bad_argument` with the `option`. Example: `brulion-cli gym weigh 82,5 --fat 18`, `brulion-cli gym
-exercises wiosłowanie --equipment sztanga`.
+exercises wiosłowanie --equipment sztanga`. Every exercise carries `pictures` (its free-exercise-db
+start and end frames as `https://` addresses, none when it has no frames); `gym exercise` adds
+`media` — the photos, videos and links of the exercise's note (`video::` / `media::`, embedded
+attachments; `kind`, `src` as a notebook path or an `https://` address, `missing`) — and
+`mediaPage`, that note's name (docs/guide "Gym" → "Exercise photos and videos").
 
 `week` and `month` take a period phrase (docs/SYNTAX.md §1 "Weekly and monthly notes"): "ten
 tydzień", "next week", "zeszły miesiąc", `2026-W45`, `tydzień 45`, `2026-11`, `listopad 2026`, or a

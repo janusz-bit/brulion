@@ -1979,24 +1979,46 @@ export interface GymCatalogExerciseDto {
   id: string;
   instructions: string[];
   level: string;
+  /** Photos, videos and links of the exercise's note. */
+  media?: GymMediaDto[];
   name: string;
+  /** The catalog's free-exercise-db frames (start, end) as `https://` addresses. */
+  pictures?: string[];
   primaryMuscles: string[];
   secondaryMuscles: string[];
 }
 
 export interface GymExerciseEntryDto {
+  /** The bundled catalog exercise this one is (by name or alias), when it is one. */
+  catalogId?: string;
   done: boolean;
   est1rm?: number;
   id: string;
   lastReps?: number;
   lastWeight?: number;
   line: number;
+  /** Photos, videos and links of the exercise's note (`video::` / `media::`, embeds). */
+  media?: GymMediaDto[];
   muscles: string[];
   name: string;
   pageId: string;
+  /** The catalog's free-exercise-db frames (start, end) as `https://` addresses. */
+  pictures?: string[];
   rawSummary: string;
   sets: GymSetDto[];
   volume: number;
+}
+
+/**
+ * An exercise note with media: its title, aliases and the catalog exercise it names, so the
+ * view finds it for any exercise of that name (`gym.summary`'s `exerciseMedia`).
+ */
+export interface GymExerciseMediaDto {
+  aliases?: string[];
+  catalogId?: string;
+  media: GymMediaDto[];
+  name: string;
+  pageId: string;
 }
 
 export interface GymExerciseProgressDto {
@@ -2030,6 +2052,24 @@ export interface GymLogWeightParams {
   unit?: GymUnit;
   weight: number;
 }
+
+/** A photo, video or link of an exercise note. */
+export interface GymMediaDto {
+  kind: GymMediaKind;
+  /** The file's name, or the address's host. */
+  label: string;
+  /** A notebook file the note names that the notebook does not have. */
+  missing: boolean;
+  remote: boolean;
+  /** A notebook-relative attachment path (`remote == false`) or an `https://` address. */
+  src: string;
+}
+
+/**
+ * What a Gym exercise's media item is: a photo, a video, or an `https://` link opened in the
+ * browser (a video site's page).
+ */
+export type GymMediaKind = 'image' | 'video' | 'link';
 
 export interface GymMuscleWeekDto {
   sets: number;
@@ -2089,6 +2129,8 @@ export interface GymSummaryParams {
 
 export interface GymSummaryResult {
   catalog: GymCatalogExerciseDto[];
+  /** Every exercise note with media, for exercises of the full catalog the view loads itself. */
+  exerciseMedia?: GymExerciseMediaDto[];
   plans: GymPlanDto[];
   progress: GymExerciseProgressDto[];
   recentWorkouts: GymWorkoutDto[];

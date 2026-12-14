@@ -1078,7 +1078,8 @@ views in a ```` ```view ```` block or a panel are themselves only.
   checkbox (done / open), the exercise's link (opens its page, made when missing), its sets; the
   last set's weight and reps as steppers (− value +, the value typed in as well: "Extension views"
   below; a line with no weight written takes the weight for every set; a bodyweight line: reps
-  only); **+ set** / **− set**.
+  only); **+ set** / **− set**, and **Photos and videos** (to the exercise's view) when the exercise
+  has catalog photos or its note has media.
   Each control rewrites that one line of the note (`brulion.replaceBlock`); a line changed elsewhere
   meanwhile is not overwritten (a toast says so and the view shows it again). Adding a set starts
   the **rest timer**: a banner with the time left, a bar and **Skip**; at the end a notification —
@@ -1124,6 +1125,33 @@ views in a ```` ```view ```` block or a panel are themselves only.
   stretching `2×30 s`), **Create the exercise's page** (the catalog's properties and instructions:
   docs/SYNTAX.md §5) or the link to it, its sessions (to Progress), the instructions as a numbered
   list: in a Polish interface the Polish translation, free-exercise-db's English in an English one.
+  Under the pictures, **From the exercise note**: the photos of the exercise's note (a pictures node
+  of notebook paths), a line per video ("Video: przysiad-bok.mp4"), video link and missing file, and
+  the link to the note. `exercise` with `name` instead of `id` shows the same for an exercise
+  outside the catalog.
+* **Exercise photos and videos in the Gym view** (`web/src/views/GymView.tsx`,
+  `GymExerciseMedia.tsx`; data from `gym.summary` — `pictures`, `media`, `exerciseMedia` — and
+  `ext_vm_exercises_search`'s `pictures`): a catalog row has a 40-px start frame (decorative, lazy);
+  the catalog's details open with the gallery — the frame at 4:3 (`object-fit: contain`) in a button
+  that opens the **lightbox** (the `Modal`; ← / → and the ‹ › buttons go through the frames and the
+  note's photos, "2 / 3" between them, Esc or × closes), under it **Start · End** (a segmented
+  radiogroup; "Frame n" for other counts) and **Animate** / **Stop** (`aria-pressed`; the frames
+  alternate every 900 ms only while on), "Photos: free-exercise-db" as the caption. Then **From the
+  exercise note**: photos as square thumbnails (to the lightbox), videos as a 16:9 tile (a play
+  circle and the file name; "Play video: przysiad-bok.mp4") that becomes a `<video controls
+  autoplay>` only when pressed — nothing is read before —, an `https://` page as **Open video:
+  youtu.be** (the system browser), a missing file as "Missing file: brak.webm". An active
+  workout's exercise row carries a ghost icon button (image, or film when there is a video; 44 px
+  on touch; `aria-expanded`, "Show photos and videos of Przysiad") that opens the same gallery, compact
+  (frame ≤ 280 px, thumbnails ≥ 120 px), between the row and its sets. A frame that does not load
+  (offline, gone) becomes a tile "Photo unavailable — offline or missing" and drops out of the
+  toggle and the lightbox; a video that cannot play says so. Remote pictures are `https://` only and
+  follow **Show pictures from the web** (Settings → Editor): off, "Pictures from the web are off."
+  with **Load photos**; notebook files resolve through `resolveNoteAssetUrl` (the vault asset URL),
+  never as HTML. The note is the one named as the exercise (or an alias), else one whose `katalog::`
+  names the catalog exercise; its `video::` / `wideo::` / `media::` items first (videos first), then
+  its embeds outside code; at most 12; targets outside the notebook and other schemes are dropped
+  in Rust (`brulion-app-shell` `gym_media.rs`, the plugin's `media.rs`).
 * **Start a workout** (the header's button, the palette's "Siłownia: zacznij trening"): asks which
   plan (a page tagged `#plan-treningowy`) and appends it to today's note with progression.
 

@@ -3272,6 +3272,15 @@ fn gym() {
     let r = sandbox.run(&dir, &["gym", "exercise", "face-pull"]);
     assert_eq!(r.code, 0, "{}", r.describe());
     assert!(!r.array("instructions").is_empty());
+    // Its free-exercise-db frames (start, end), and no media without an exercise note.
+    let pictures = r.array("pictures");
+    assert_eq!(pictures.len(), 2, "{}", r.describe());
+    assert!(
+        pictures[0]
+            .to_qstring()
+            .starts_with("https://raw.githubusercontent.com/yuhonas/free-exercise-db/")
+    );
+    assert!(r.array("media").is_empty());
 
     // Errors.
     let r = sandbox.run(&dir, &["gym", "exercise", "nie-ma"]);

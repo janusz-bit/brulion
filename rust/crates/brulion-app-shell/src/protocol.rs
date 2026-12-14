@@ -5695,6 +5695,56 @@ pub struct GymExerciseEntryDto {
     pub last_reps: Option<u32>,
     #[serde(default)]
     pub muscles: Vec<String>,
+    /// The bundled catalog exercise this one is (by name or alias), when it is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_id: Option<String>,
+    /// The catalog's free-exercise-db frames (start, end) as `https://` addresses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<String>,
+    /// Photos, videos and links of the exercise's note (`video::` / `media::`, embeds).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub media: Vec<GymMediaDto>,
+}
+
+/// What a Gym exercise's media item is: a photo, a video, or an `https://` link opened in the
+/// browser (a video site's page).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum GymMediaKind {
+    Image,
+    Video,
+    Link,
+}
+
+/// A photo, video or link of an exercise note.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct GymMediaDto {
+    pub kind: GymMediaKind,
+    /// A notebook-relative attachment path (`remote == false`) or an `https://` address.
+    pub src: String,
+    pub remote: bool,
+    /// A notebook file the note names that the notebook does not have.
+    pub missing: bool,
+    /// The file's name, or the address's host.
+    pub label: String,
+}
+
+/// An exercise note with media: its title, aliases and the catalog exercise it names, so the
+/// view finds it for any exercise of that name (`gym.summary`'s `exerciseMedia`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct GymExerciseMediaDto {
+    pub name: String,
+    pub page_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
+    pub media: Vec<GymMediaDto>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -5805,6 +5855,12 @@ pub struct GymCatalogExerciseDto {
     pub category: String,
     pub level: String,
     pub instructions: Vec<String>,
+    /// The catalog's free-exercise-db frames (start, end) as `https://` addresses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<String>,
+    /// Photos, videos and links of the exercise's note.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub media: Vec<GymMediaDto>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -5830,6 +5886,9 @@ pub struct GymSummaryResult {
     pub volume: Vec<GymVolumeRowDto>,
     pub weigh_ins: Vec<GymWeighInDto>,
     pub catalog: Vec<GymCatalogExerciseDto>,
+    /// Every exercise note with media, for exercises of the full catalog the view loads itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exercise_media: Vec<GymExerciseMediaDto>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

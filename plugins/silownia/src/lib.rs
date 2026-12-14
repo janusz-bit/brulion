@@ -10,6 +10,7 @@
 mod catalog;
 mod commands;
 mod i18n;
+mod media;
 mod parser;
 mod util;
 mod views;

@@ -1178,6 +1178,8 @@ export interface ExerciseItemDto {
   level: string;
   levelLabel: string;
   instructions: string[];
+  /** free-exercise-db frames (start, end) as `https://` addresses; absent when none. */
+  pictures?: string[];
 }
 
 export interface ExerciseSearchResultDto {

@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use brulion_plugin_sdk::prelude::*;
 
 use crate::i18n::{Interface, Written, fmt1};
+use crate::media::{MediaItem, exercise_note_media, picture_urls};
 use crate::parser::parse_entry;
 use crate::util::{FastMap, fold_text, lower_text, trim_ascii};
 
@@ -509,7 +510,27 @@ impl Catalog {
         if let Some(src) = &item.source {
             m.insert("source".into(), json!(src));
         }
+        m.insert("pictures".into(), json!(self.picture_urls(item)));
         m
+    }
+
+    /// The free-exercise-db frames of `item` (start, end), empty when it has none.
+    pub fn picture_urls(&self, item: &CatalogItem) -> Vec<String> {
+        match (&self.pictures_base, &item.source) {
+            (Some(base), Some(source)) => picture_urls(base, source, item.pictures),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The catalog exercise named `name` (its Polish or English name, an alias, or its id).
+    pub fn item_named(&self, name: &str) -> Option<&CatalogItem> {
+        if let Some(&idx) = self.by_id.get(trim_ascii(name)) {
+            return self.exercises.get(idx);
+        }
+        let key = fold_text(name).ok()?;
+        self.by_name
+            .get(&key)
+            .and_then(|&idx| self.exercises.get(idx))
     }
 
     pub fn exercise_page_text(
@@ -727,6 +748,46 @@ pub fn instructions_of(id: &str, lang: &str) -> Result<Option<Vec<String>>, Stri
             .collect();
         if !steps.is_empty() {
             return Ok(Some(steps));
+        }
+    }
+    Ok(None)
+}
+
+/// The exercise note of a catalog exercise that has media, with them: a note whose `katalog::` /
+/// `catalog::` names the exercise first, then the note named as the exercise in the notebook's
+/// language, under its Polish or English name.
+pub fn catalog_note_media(
+    item: &CatalogItem,
+    lang: &str,
+    attachments: &mut Option<Vec<String>>,
+) -> Result<Option<(String, Vec<MediaItem>)>, String> {
+    let mut names: Vec<String> = Vec::new();
+    for page in brulion::pages(Some(json!({ "prop": ["katalog", "catalog"] })))? {
+        let linked = brulion::page(&page)?
+            .as_ref()
+            .and_then(|p| p.get("props"))
+            .and_then(Value::as_object)
+            .is_some_and(|props| {
+                ["katalog", "catalog"].iter().any(|k| {
+                    props
+                        .get(*k)
+                        .and_then(Value::as_str)
+                        .is_some_and(|v| trim_ascii(v) == item.id)
+                })
+            });
+        if linked {
+            names.push(page);
+        }
+    }
+    for name in [Catalog::exercise_name(item, lang), &item.pl, &item.en] {
+        if !names.iter().any(|n| n == name) {
+            names.push(name.to_string());
+        }
+    }
+    for name in names {
+        let media = exercise_note_media(&name, attachments)?;
+        if !media.is_empty() {
+            return Ok(Some((name, media)));
         }
     }
     Ok(None)

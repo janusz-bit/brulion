@@ -1547,6 +1547,309 @@
   gap: var(--brulion-space-2);
 }
 
+.gym-catalog__row-text {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ---- Exercise photos & videos (GymExerciseMedia.tsx) ------------------------------------------ */
+
+.gym-media-thumb {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--brulion-radius-sm);
+  overflow: hidden;
+  background: var(--brulion-bg-elevated);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--brulion-fg-muted);
+}
+
+.gym-media-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.gym-media {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-3);
+  min-width: 0;
+}
+
+.gym-media__frames {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+  max-width: 420px;
+}
+
+.gym-media__frame-btn,
+.gym-media__thumb {
+  padding: 0;
+  border: 0;
+  background: var(--brulion-bg-elevated);
+  border-radius: var(--brulion-radius-md);
+  overflow: hidden;
+  cursor: zoom-in;
+  display: block;
+  width: 100%;
+}
+
+.gym-media__frame-btn:focus-visible,
+.gym-media__thumb:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: 2px;
+}
+
+.gym-media__frame-img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: contain;
+  background: var(--brulion-bg-elevated);
+}
+
+.gym-media__frame-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  flex-wrap: wrap;
+}
+
+.gym-media__caption,
+.gym-media__label {
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+  overflow-wrap: anywhere;
+}
+
+.gym-media__fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--brulion-space-2);
+  aspect-ratio: 4 / 3;
+  padding: var(--brulion-space-3);
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-elevated);
+  color: var(--brulion-fg-muted);
+  font-size: var(--brulion-text-label);
+  text-align: center;
+}
+
+.gym-media__fallback--thumb {
+  aspect-ratio: 1;
+  padding: 0;
+}
+
+.gym-media__note {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+}
+
+.gym-media__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: var(--brulion-space-2);
+  align-items: start;
+}
+
+.gym-media__thumb img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+}
+
+.gym-media__video {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-1);
+  grid-column: span 2;
+  min-width: 0;
+}
+
+.gym-media__video video {
+  display: block;
+  width: 100%;
+  max-height: 320px;
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-elevated);
+}
+
+.gym-media__video-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--brulion-space-2);
+  grid-column: span 2;
+  min-width: 0;
+  aspect-ratio: 16 / 9;
+  padding: var(--brulion-space-3);
+  border: 0;
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-elevated);
+  color: var(--brulion-fg);
+  cursor: pointer;
+}
+
+.gym-media__video-tile:hover {
+  background: var(--brulion-bg-elevated2);
+}
+
+.gym-media__video-tile:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: 2px;
+}
+
+.gym-media__video-play {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.gym-media__video-name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brulion-space-1);
+  max-width: 100%;
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+}
+
+.gym-media__video-name > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gym-media__link {
+  justify-self: start;
+  max-width: 100%;
+}
+
+.gym-media__missing,
+.gym-media__web-off {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+  overflow-wrap: anywhere;
+}
+
+.gym-media__web-off {
+  flex-wrap: wrap;
+}
+
+.gym-media--compact .gym-media__frames {
+  max-width: 280px;
+}
+
+.gym-media--compact .gym-media__grid {
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+}
+
+.gym-exercise__media {
+  padding-left: 28px;
+}
+
+.gym-exercise__media-toggle--open {
+  background: var(--brulion-bg-selected);
+  color: var(--brulion-fg);
+}
+
+.b-modal.gym-media-lightbox {
+  width: min(960px, calc(100vw - 32px));
+  max-width: none;
+}
+
+.gym-media-lightbox__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-3);
+  min-height: 0;
+}
+
+.gym-media-lightbox__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+}
+
+.gym-media-lightbox__title {
+  font-size: var(--brulion-text-body);
+  font-weight: 600;
+  color: var(--brulion-fg);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.gym-media-lightbox__img {
+  display: block;
+  width: 100%;
+  max-height: calc(76vh - 132px);
+  object-fit: contain;
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-elevated);
+}
+
+.gym-media-lightbox__nav {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--brulion-space-3);
+}
+
+.gym-media-lightbox__count {
+  color: var(--brulion-fg-muted);
+}
+
+@media (max-width: 600px) {
+  .gym-media__frames,
+  .gym-media--compact .gym-media__frames {
+    max-width: none;
+  }
+
+  .gym-media__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .gym-media__video,
+  .gym-media__video-tile {
+    grid-column: 1 / -1;
+  }
+
+  .gym-exercise__media {
+    padding-left: 0;
+  }
+
+}
+
+@media (pointer: coarse) {
+  .gym-exercise__media-toggle {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
 /* ---- Mobile responsive (≤ 720px & data-mobile-shell) ------------------------------------------ */
 
 @media (max-width: 720px) {

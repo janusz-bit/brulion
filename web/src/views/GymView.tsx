@@ -6,6 +6,8 @@ import {
   ChevronLeft,
   ChevronRight,
   ExternalLink,
+  Film,
+  Image as ImageIcon,
   Minus,
   Pause,
   Play,
@@ -25,8 +27,12 @@ import {
   type GymUnit,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { ExerciseMedia, ExerciseThumb, findExerciseNoteMedia } from './GymExerciseMedia';
 
 type GymTab = 'today' | 'progress' | 'volume' | 'weight' | 'catalog';
+
+/** A catalog row: the full catalog's (Tauri) carries the names an exercise note may have. */
+type CatalogRow = GymCatalogExerciseDto & { matchNames?: string[] };
 type WeightRange = '30' | '90' | '365' | 'all';
 
 const REST_PRESETS = [60, 90, 120, 180] as const;
@@ -175,7 +181,8 @@ export function GymView() {
   const [catalogEquipment, setCatalogEquipment] = useState<string[]>([]);
   const [expandedCatalogId, setExpandedCatalogId] = useState<string | null>(null);
   const [catalogLimit, setCatalogLimit] = useState(50);
-  const [nativeCatalog, setNativeCatalog] = useState<GymCatalogExerciseDto[] | null>(null);
+  const [nativeCatalog, setNativeCatalog] = useState<CatalogRow[] | null>(null);
+  const [mediaOpenIds, setMediaOpenIds] = useState<Set<string>>(() => new Set());
   const catalogSearchRef = useRef<HTMLInputElement | null>(null);
   const logExerciseRef = useRef<HTMLInputElement | null>(null);
 
@@ -229,6 +236,8 @@ export function GymView() {
             category: item.category,
             level: item.level,
             instructions: item.instructions,
+            pictures: item.pictures ?? [],
+            matchNames: [item.name, item.namePl, item.nameEn, ...item.aliases].filter(Boolean),
           })),
         );
       })
@@ -720,7 +729,23 @@ export function GymView() {
   };
 
   // Catalog derived data
-  const catalogSource = nativeCatalog ?? summary?.catalog ?? [];
+  const exerciseMedia = summary?.exerciseMedia;
+  const catalogSource = useMemo<CatalogRow[]>(
+    () =>
+      (nativeCatalog ?? summary?.catalog ?? []).map((item: CatalogRow) =>
+        item.media && item.media.length > 0
+          ? item
+          : {
+              ...item,
+              media: findExerciseNoteMedia(
+                exerciseMedia,
+                item.matchNames ?? [item.name],
+                item.id,
+              ),
+            },
+      ),
+    [nativeCatalog, summary?.catalog, exerciseMedia],
+  );
   const allCatalogMuscles = useMemo(() => {
     const set = new Set<string>();
     for (const item of catalogSource) {
@@ -1191,6 +1216,11 @@ export function GymView() {
                         ex.est1rm > 0 &&
                         ex.est1rm >= prEntry.pr1rm - 0.1,
                     );
+                    const exPictures = ex.pictures ?? [];
+                    const exMedia = ex.media ?? [];
+                    const hasMedia = exPictures.length > 0 || exMedia.length > 0;
+                    const mediaOpen = hasMedia && mediaOpenIds.has(ex.id);
+                    const hasVideo = exMedia.some((m) => m.kind === 'video' && !m.missing);
 
                     return (
                       <div key={ex.id}>
@@ -1232,6 +1262,31 @@ export function GymView() {
                                   <Trophy size={11} aria-hidden="true" /> {t('gymPrBadge')}
                                 </Badge>
                               ) : null}
+                              {hasMedia ? (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  className={`gym-exercise__media-toggle ${mediaOpen ? 'gym-exercise__media-toggle--open' : ''}`.trim()}
+                                  data-testid={`gym-exercise-media-toggle-${ex.id}`}
+                                  aria-expanded={mediaOpen}
+                                  aria-label={t(mediaOpen ? 'gymMediaHide' : 'gymMediaShow', {
+                                    exercise: ex.name,
+                                  })}
+                                  title={t(mediaOpen ? 'gymMediaHide' : 'gymMediaShow', {
+                                    exercise: ex.name,
+                                  })}
+                                  icon={hasVideo ? <Film size={15} /> : <ImageIcon size={15} />}
+                                  onClick={() =>
+                                    setMediaOpenIds((prev) => {
+                                      const next = new Set(prev);
+                                      if (next.has(ex.id)) next.delete(ex.id);
+                                      else next.add(ex.id);
+                                      return next;
+                                    })
+                                  }
+                                />
+                              ) : null}
                             </div>
 
                             <span className="gym-exercise__summary voice-meta">
@@ -1244,6 +1299,21 @@ export function GymView() {
                                 })}
                             </span>
                           </div>
+
+                          {mediaOpen ? (
+                            <div
+                              className="gym-exercise__media"
+                              data-testid={`gym-exercise-media-${ex.id}`}
+                            >
+                              <ExerciseMedia
+                                compact
+                                name={ex.name}
+                                pictures={exPictures}
+                                media={exMedia}
+                                testIdPrefix={`gym-exercise-media-${ex.id}-gallery`}
+                              />
+                            </div>
+                          ) : null}
 
                           {expanded ? (
                             <>
@@ -2148,9 +2218,11 @@ export function GymView() {
                       type="button"
                       className="gym-catalog__row-btn"
                       aria-expanded={expanded}
+                      data-testid={`gym-catalog-row-btn-${item.id}`}
                       onClick={() => setExpandedCatalogId(expanded ? null : item.id)}
                     >
-                      <div>
+                      <ExerciseThumb pictures={item.pictures} media={item.media} />
+                      <div className="gym-catalog__row-text">
                         <strong>{item.name}</strong>
                         <div className="settings-field-desc">
                           {[...item.primaryMuscles, item.equipment, item.level]
@@ -2166,6 +2238,12 @@ export function GymView() {
                         className="gym-catalog__detail"
                         data-testid={`gym-catalog-detail-${item.id}`}
                       >
+                        <ExerciseMedia
+                          name={item.name}
+                          pictures={item.pictures}
+                          media={item.media}
+                          testIdPrefix={`gym-catalog-media-${item.id}`}
+                        />
                         <div className="suite-inline-row">
                           <span className="settings-field-desc">{t('gymCatalogPrimary')}:</span>
                           {item.primaryMuscles.map((m) => (
