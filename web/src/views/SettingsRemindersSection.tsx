@@ -149,6 +149,8 @@ export function SettingsRemindersSection({
   const [showAllMissed, setShowAllMissed] = useState(false);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const clearTimerRef = useRef<number | null>(null);
+  const snoozeHintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const alarmHintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const nextRowRef = useRef<HTMLButtonElement | HTMLDivElement | null>(null);
 
   // Custom numeric stepper states for snooze & alarm ring minutes.
@@ -250,6 +252,15 @@ export function SettingsRemindersSection({
     return () => {
       if (clearTimerRef.current !== null && typeof window !== 'undefined') {
         window.clearTimeout(clearTimerRef.current);
+        clearTimerRef.current = null;
+      }
+      if (snoozeHintTimerRef.current !== null) {
+        clearTimeout(snoozeHintTimerRef.current);
+        snoozeHintTimerRef.current = null;
+      }
+      if (alarmHintTimerRef.current !== null) {
+        clearTimeout(alarmHintTimerRef.current);
+        alarmHintTimerRef.current = null;
       }
     };
   }, []);
@@ -394,10 +405,22 @@ export function SettingsRemindersSection({
       if (rounded !== clamped) {
         if (kind === 'snooze') {
           setSnoozeRangeHint(true);
-          window.setTimeout(() => setSnoozeRangeHint(false), 3000);
+          if (snoozeHintTimerRef.current !== null) {
+            clearTimeout(snoozeHintTimerRef.current);
+          }
+          snoozeHintTimerRef.current = setTimeout(() => {
+            snoozeHintTimerRef.current = null;
+            setSnoozeRangeHint(false);
+          }, 3000);
         } else {
           setAlarmRangeHint(true);
-          window.setTimeout(() => setAlarmRangeHint(false), 3000);
+          if (alarmHintTimerRef.current !== null) {
+            clearTimeout(alarmHintTimerRef.current);
+          }
+          alarmHintTimerRef.current = setTimeout(() => {
+            alarmHintTimerRef.current = null;
+            setAlarmRangeHint(false);
+          }, 3000);
         }
       }
       if (kind === 'snooze') {

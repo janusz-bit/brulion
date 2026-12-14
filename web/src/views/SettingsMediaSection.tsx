@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import { Badge, Button, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
@@ -28,8 +28,8 @@ import {
   SettingsSaveStatus,
   SettingsSwitchRow,
   TokenField,
+  useSaveStatus,
   type ModelDownloadState,
-  type SaveStatusState,
 } from './SettingsM7Primitives';
 
 const OCR_FORMATS = ['pdf', 'docx', 'pptx', 'odt', 'epub', 'xlsx'] as const;
@@ -67,7 +67,11 @@ export function SettingsMediaSection({
   const updateSettings = useAppStore((s) => s.updateSettings);
 
   const fallbackDescId = useId();
-  const [saveStatus, setSaveStatus] = useState<SaveStatusState>('idle');
+  const {
+    status: saveStatus,
+    runPatch,
+    retryFailed,
+  } = useSaveStatus<Partial<AppSettingsSnapshot>>();
   const [modelsStatus, setModelsStatus] = useState<MediaModelsStatusResult | null>(null);
   const [nativeSemStatus, setNativeSemStatus] = useState<SemanticStatusDto | null>(null);
   const [nativeSemModels, setNativeSemModels] = useState<SemanticModelsStatusDto | null>(null);
@@ -79,8 +83,6 @@ export function SettingsMediaSection({
   const [whisperError, setWhisperError] = useState<string | null>(null);
   const [reindexing, setReindexing] = useState(false);
   const [modelChangedNeedsReindex, setModelChangedNeedsReindex] = useState(false);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastPatchRef = useRef<Partial<AppSettingsSnapshot> | null>(null);
 
   const isWeb = platform === 'web';
   const nativeTauri = isTauriRuntime();
@@ -128,26 +130,9 @@ export function SettingsMediaSection({
     });
   }, [nativeTauri, refreshNativeStatuses]);
 
-  useEffect(() => {
-    return () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-    };
-  }, []);
-
   const savePatch = useCallback(
-    async (patch: Partial<AppSettingsSnapshot>) => {
-      lastPatchRef.current = patch;
-      setSaveStatus('saving');
-      if (timerRef.current) clearTimeout(timerRef.current);
-      try {
-        await updateSettings(patch);
-        setSaveStatus('saved');
-        timerRef.current = setTimeout(() => setSaveStatus('idle'), 2000);
-      } catch {
-        setSaveStatus('error');
-      }
-    },
-    [updateSettings],
+    (patch: Partial<AppSettingsSnapshot>) => runPatch(patch, updateSettings),
+    [runPatch, updateSettings],
   );
 
   const ocrEnabled = settings?.ocrEnabled ?? false;
@@ -353,9 +338,7 @@ export function SettingsMediaSection({
         <SettingsSaveStatus
           status={saveStatus}
           testId="settings-media-status"
-          onRetry={() => {
-            if (lastPatchRef.current) void savePatch(lastPatchRef.current);
-          }}
+          onRetry={() => retryFailed(updateSettings)}
         />
       </div>
       <p className="settings-intro">{t('mediaSetIntro')}</p>

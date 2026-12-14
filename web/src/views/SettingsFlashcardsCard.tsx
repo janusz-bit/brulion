@@ -1,5 +1,5 @@
 import { ChevronRight, CircleAlert, Minus, Plus, Sparkles } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { FlashcardsFitResult, FlashcardsSaveSettingsParams, FlashcardsSettingsDto } from '@/rpc';
@@ -9,7 +9,7 @@ import {
   SettingsSaveStatus,
   SettingsSwitchRow,
   TokenField,
-  type SaveStatusState,
+  useSaveStatus,
 } from './SettingsM7Primitives';
 
 function localTodayIso(): string {
@@ -30,7 +30,12 @@ export function SettingsFlashcardsCard({
   const vaultPath = useAppStore((s) => s.vaultPath);
 
   const [cfg, setCfg] = useState<FlashcardsSettingsDto | null>(null);
-  const [saveStatus, setSaveStatus] = useState<SaveStatusState>('idle');
+  const {
+    status: saveStatus,
+    isMounted,
+    runPatch,
+    retryFailed,
+  } = useSaveStatus<FlashcardsSaveSettingsParams>();
   const [sepError, setSepError] = useState<string | null>(null);
   const [fitting, setFitting] = useState(false);
   const [fitResult, setFitResult] = useState<FlashcardsFitResult | null>(null);
@@ -43,8 +48,6 @@ export function SettingsFlashcardsCard({
   const [easyBonusDraft, setEasyBonusDraft] = useState('1.3');
   const [lapsesPctDraft, setLapsesPctDraft] = useState('50');
   const [maxNoteIntervalDraft, setMaxNoteIntervalDraft] = useState('36525');
-  const lastPatchRef = useRef<FlashcardsSaveSettingsParams | null>(null);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (!client) return;
@@ -84,28 +87,21 @@ export function SettingsFlashcardsCard({
     cfg?.maxNoteInterval,
   ]);
 
-  useEffect(() => {
-    return () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-    };
-  }, []);
+  const sendPatch = useCallback(
+    async (patch: FlashcardsSaveSettingsParams) => {
+      if (!client) return;
+      const next = await client.call('flashcards.saveSettings', patch);
+      if (isMounted()) setCfg(next);
+    },
+    [client, isMounted],
+  );
 
   const savePatch = useCallback(
     async (patch: FlashcardsSaveSettingsParams) => {
       if (!client) return;
-      lastPatchRef.current = patch;
-      setSaveStatus('saving');
-      if (timerRef.current) clearTimeout(timerRef.current);
-      try {
-        const next = await client.call('flashcards.saveSettings', patch);
-        setCfg(next);
-        setSaveStatus('saved');
-        timerRef.current = setTimeout(() => setSaveStatus('idle'), 2000);
-      } catch {
-        setSaveStatus('error');
-      }
+      await runPatch(patch, sendPatch);
     },
-    [client],
+    [client, runPatch, sendPatch],
   );
 
   if (!cfg) return null;
@@ -273,7 +269,7 @@ export function SettingsFlashcardsCard({
           status={saveStatus}
           testId="settings-flashcards-status"
           onRetry={() => {
-            if (lastPatchRef.current) void savePatch(lastPatchRef.current);
+            if (client) retryFailed(sendPatch);
           }}
         />
       }

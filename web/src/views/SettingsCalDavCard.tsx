@@ -211,6 +211,20 @@ export function SettingsCalDavCard() {
   const [testResult, setTestResult] = useState<CalDavTestResult | null>(null);
   const [syncResult, setSyncResult] = useState<CalDavSyncResult | null>(null);
   const labelInputRef = useRef<HTMLInputElement | null>(null);
+  const mountedRef = useRef(true);
+  const rowTestTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const timers = rowTestTimersRef.current;
+    return () => {
+      mountedRef.current = false;
+      for (const timer of timers.values()) {
+        clearTimeout(timer);
+      }
+      timers.clear();
+    };
+  }, []);
 
   const hydrate = (cfg: CalDavConfigDto, keepOpenId?: string | null) => {
     const nextAccounts = accountsFromConfig(cfg);
@@ -335,6 +349,11 @@ export function SettingsCalDavCard() {
   const handleTestAccountRow = async (acct: EditableAccount) => {
     if (testingRowId || browserOnly) return;
     setTestingRowId(acct.id);
+    const prevTimer = rowTestTimersRef.current.get(acct.id);
+    if (prevTimer !== undefined) {
+      clearTimeout(prevTimer);
+      rowTestTimersRef.current.delete(acct.id);
+    }
     try {
       const res = await caldavTestConnection({
         enabled: true,
@@ -348,25 +367,32 @@ export function SettingsCalDavCard() {
         syncTasksBidirectional: acct.syncTasksBidirectional,
         ...(acct.isPrimary ? {} : { accountId: acct.id }),
       });
+      if (!mountedRef.current) return;
       setRowTestResults((prev) => ({
         ...prev,
         [acct.id]: { ok: res.ok, msg: res.message },
       }));
-      window.setTimeout(() => {
+      const existing = rowTestTimersRef.current.get(acct.id);
+      if (existing !== undefined) clearTimeout(existing);
+      const timer = setTimeout(() => {
+        rowTestTimersRef.current.delete(acct.id);
+        if (!mountedRef.current) return;
         setRowTestResults((prev) => {
           const copy = { ...prev };
           delete copy[acct.id];
           return copy;
         });
       }, 6000);
+      rowTestTimersRef.current.set(acct.id, timer);
     } catch (err) {
+      if (!mountedRef.current) return;
       const msg = normalizeRpcError(err).message;
       setRowTestResults((prev) => ({
         ...prev,
         [acct.id]: { ok: false, msg },
       }));
     } finally {
-      setTestingRowId(null);
+      if (mountedRef.current) setTestingRowId(null);
     }
   };
 
