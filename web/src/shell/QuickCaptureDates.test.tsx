@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { App } from '@/App';
 import {
   BrulionClient,
+  RpcCallError,
   createMockTransport,
   type RpcMethodName,
   type RpcParams,
@@ -143,5 +144,44 @@ describe('the quick capture window', () => {
     const field = await screen.findByTestId<HTMLTextAreaElement>('capture-textarea');
     expect(field.value).toBe('Kupić chleb żytni');
     expect(screen.queryByTestId('capture-early-textarea')).toBeNull();
+  }, 20_000);
+});
+
+describe('a capture the notebook cannot take', () => {
+  it('shows the error and keeps what was typed when the day cannot be read', async () => {
+    const base = createMockTransport();
+    const message =
+      "Cannot read today's journal journals/2026-12-07.md: nothing was written";
+    let captures = 0;
+    const transport: RpcTransport = {
+      kind: base.kind,
+      call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
+        if (method === 'journal.capture') {
+          captures += 1;
+          return Promise.reject(new RpcCallError(message, 'io_error'));
+        }
+        return base.call(method, params);
+      },
+      subscribe: (listener) => base.subscribe(listener),
+    };
+    render(<App client={new BrulionClient(transport)} />);
+    await screen.findByTestId('app-shell');
+    useAppStore.getState().openQuickCapture('Kupić chleb żytni jutro o 18');
+    await screen.findByTestId('quick-capture');
+
+    fireEvent.click(screen.getByTestId('capture-save-btn'));
+    const error = await screen.findByTestId('capture-error');
+    expect(error).toHaveTextContent(message);
+    expect(captures).toBe(1);
+
+    // The window stays, with the text and its stored draft, and nothing says it was saved.
+    expect(screen.getByTestId('quick-capture')).toBeInTheDocument();
+    expect(screen.getByTestId<HTMLTextAreaElement>('capture-textarea').value).toBe(
+      'Kupić chleb żytni jutro o 18',
+    );
+    expect(window.localStorage.getItem('brulion.quickCapture.draft.v1')).toBe(
+      'Kupić chleb żytni jutro o 18',
+    );
+    expect(useAppStore.getState().toasts.some((toast) => toast.tone === 'success')).toBe(false);
   }, 20_000);
 });
