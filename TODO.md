@@ -92,18 +92,6 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
     verifying switching UI language to `pl`/`de`/`en` updates `tr!` output live (including Todoist
     import warnings/errors).
 
-* **Close autocomplete listbox cleanly and support `Alt+Enter` wiki-link follow in `BlockOutliner`'s
-  append ghost row** *(proposed by Gemini 4 Neon in PR #376, verified 2026-12-14)*
-  * **Problem:** `outliner-append-input` (`web/src/shell/BlockOutliner.tsx:2317-2450, 3045-3056`)
-    still uses `requestAnimationFrame` + `onKeyUp` `setAppendCaret` (same stale-query listbox race
-    fixed in `BlockItem.tsx` by PR #376), only strips trailing `]]` for `wikilink` (not
-    `heading`/`blockref`/`macro`), and lacks `Alt+Enter` wiki-link navigation.
-  * **Done when:** `applyAppendAutocompleteOption` updates caret synchronously without stale
-    `keyup`/`select` races, strips closing delimiters cleanly across trigger kinds, and supports
-    `Alt+Enter` to commit and follow a `[[Link]]` at the caret.
-  * **Tests:** Vitest tests in `web/src/shell/` covering `outliner-append-input` autocomplete
-    selection (`Enter`/`Tab`/click) and `Alt+Enter` link following (including Polish page titles).
-
 * **List and resolve `.brulion/config.conflict-*.json` and `.brulion/chats/*.conflict-*.json`
   conflict copies in Sync Center, sync conflict detectors, and `brulion-app-shell`** *(proposed by
   Opus 5.5 in PR #359 and Gemini 4 Neon in PR #378, merged & verified 2026-12-14)*
