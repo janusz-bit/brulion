@@ -315,17 +315,6 @@ no open items left.
   * **Tests:** Vitest editor keyboard/autocomplete tests and a desktop E2E test in `tests/desktop/`
     verifying both picking a suggestion and following a link via `Alt+Enter`.
 
-* **Fix `brulion-cli app type` losing auto-paired brackets (`[[`) when typing in one command**
-  *(proposed by Opus 5.5 in PR #316, 2026-12-14)*
-  * **Problem:** `brulion-cli app type "Shopping for [[Rec"` into an editor block produces
-    `"Shopping for Rec"` because the editor's `[` → `[]` auto-pairing moves the caret while
-    `web/src/shell/ipcDomBridge.ts` dispatches subsequent characters in a tight burst before React
-    commits the paired update.
-  * **Done when:** `ipcDomBridge.ts` lets editor state/caret updates settle between typed characters
-    so `app type "Shopping for [[Rec"` produces the exact expected text with brackets intact.
-  * **Tests:** Desktop E2E regression case in `tests/desktop/remote-control.test.mjs` typing
-    `"Shopping for [[Rec"` (and Polish text) via `app type`.
-
 * **Honor selected language (e.g. English) when creating the first-run welcome journal** *(proposed
   by Opus 5.5 in PR #316, 2026-12-14)*
   * **Problem:** Picking English in the first-run setup (even with `LANG=en_US.UTF-8`) still writes
@@ -623,7 +612,8 @@ no open items left.
     geometry but omits `selectionStart`/`selectionEnd`, so `tests/desktop/` can only infer the
     editor caret position indirectly by typing a marker character.
   * **Done when:** `app state`'s `focusedItem` (and `find` items) for `<textarea>` / `<input>`
-    elements include `selection: { start, end }`, and `docs/CLI.md` ("Remote control") documents it.
+    elements include `selection: { start, end }`, and `docs/CLI.md` ("Remote control") documents
+    both `selection` and `app type` waiting after keys handled by the page (from PR #369).
   * **Tests:** Vitest tests in `web/src/shell/ipcDomBridge.test.tsx` and a desktop E2E test in
     `tests/desktop/` reading `focusedItem.selection`.
 
@@ -754,3 +744,14 @@ no open items left.
     deduplicating a single pointer interaction so `onSelect` fires once.
   * **Tests:** Vitest test in `web/src/shell/` verifying both `mouseDown` + `click` (fires once)
     and bare `click` (fires once) on `SlashMenu` options.
+
+* **Document `--remap-path-prefix` for user-built WASM plugins in `docs/WASM-PLUGINS.md`**
+  *(proposed by Opus 5.5 in PR #381, verified 2026-12-14)*
+  * **Problem:** The user plugin build step in `docs/WASM-PLUGINS.md:208` runs plain
+    `cargo build --release --target wasm32-unknown-unknown` without `--remap-path-prefix`, so a
+    plugin shared with others embeds the author's local home/checkout/Cargo paths in panic strings.
+  * **Done when:** `docs/WASM-PLUGINS.md` (and `plugins/example-hello` `.cargo/config.toml` if
+    appropriate) documents `--remap-path-prefix` so user-built `.wasm` plugins avoid leaking local
+    paths.
+  * **Tests:** Build `plugins/example-hello` with the documented command and verify no `$HOME` or
+    checkout path strings remain in the resulting `.wasm`.
