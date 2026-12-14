@@ -89,17 +89,6 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
   * **Tests:** `cargo test` in `rust/`, `src-tauri/`, and `plugins/` (including
     `brulion-wasm-plugins` `builtin_freshness`), plus `npm --prefix web run check`.
 
-* **Expose resolved note links (`brulion.links`) to plugins so `fiszki` PageRank avoids full-vault
-  reads** *(proposed by Opus 5.5 in PR #324, 2026-12-14)*
-  * **Problem:** `plugins/fiszki/src/notegraph.rs` reads every note through the plugin host on each
-    notebook revision while note review is open; exposing the index's resolved links via a host
-    operation (`brulion.links`) avoids re-reading every markdown file in large notebooks.
-  * **Done when:** Add `brulion.links` to the plugin host API (`brulion-wasm-plugins` /
-    `brulion-extensions`), update `plugins/fiszki/src/notegraph.rs` (rebuilding `fiszki.wasm` and
-    `builtin/SOURCE_SHA256`), and document it in `docs/EXTENSIONS.md` and `docs/guide/{en,pl,de}/`.
-  * **Tests:** Rust plugin host tests, `plugins/fiszki` PageRank tests (including Polish paths), and
-    `brulion-wasm-plugins` `builtin_freshness`.
-
 * **Wire `BRULION_UPDATE_CHECK=0` compile-time opt-out in `src-tauri/src/platform_desktop.rs` (and
   disable update checks in Play builds)** *(proposed by Gemini 4 Neon in PR #336, extended by Fable
   5.2 in PR #391, 2026-12-14)*
