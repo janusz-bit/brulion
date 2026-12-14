@@ -10,7 +10,7 @@
 //! | [`apiclient`] | `apiclient.h` | [`ApiClient`]: one service's requests — the token as a Bearer header to the hosts allowed for it (https only), retries after 429 / 503 / 504 and dropped connections with Retry-After ([`retry_delay_seconds`]), a body size limit; [`is_https_host`], [`is_https_domain`] |
 //! | [`download`] | `downloads.h` | [`Download`] (progress, finished(files, warnings), failed(code, message); [`FileBudget`]: per file, total, count) |
 //! | [`onenote`] | `OneNoteDownload` | Microsoft Graph (a token of the mstodo module's `DeviceCodeLogin` with scope Notes.Read): [`OneNoteDownload::list_notebooks`], [`OneNoteDownload::start`] → `OneNote/onenote.json` + `pages/*.html` + `resources/*` |
-//! | [`todoist`] | `TodoistDownload` | the Sync API with a personal token → `todoist.json` + `_attachments/…` (comment files) |
+//! | [`todoist`] | `TodoistDownload` | the Sync API with a personal token, then the archived projects and the completed tasks (cursor pages, 12-week windows back to the account's join date; their failure is a warning) → `todoist.json` + `_attachments/…` (comment files) |
 //! | [`airtable`] | `AirtableDownload` | the REST API with a personal access token: [`AirtableDownload::list_bases`], [`AirtableDownload::list_tables`], [`AirtableDownload::start`] → `airtable.json` + `_attachments/…` |
 //! | [`urlfiles`] | `UrlFilesDownload` | the files of a CSV's attachment cells → `_attachments/…` |
 //!

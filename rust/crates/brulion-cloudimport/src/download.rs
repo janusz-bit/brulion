@@ -240,6 +240,15 @@ impl Core {
         }
     }
 
+    /// Whether a file of `bytes` fits the budget, with no warning: the caller says what was left
+    /// out (a file that grows while it is downloaded, such as Todoist's completed tasks).
+    pub fn fits_quietly(&self, bytes: i64) -> bool {
+        let st = self.st.borrow();
+        bytes <= st.budget.max_file_bytes
+            && st.bytes.saturating_add(bytes) <= st.budget.max_total_bytes
+            && st.files.len() < st.budget.max_files
+    }
+
     /// Whether a file of `bytes` fits the budget (a warning when not).
     pub fn fits(&self, bytes: i64) -> bool {
         let (budget, total, count) = {
