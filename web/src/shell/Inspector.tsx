@@ -13,9 +13,9 @@ import type {
 import { destinationOwnsPrimaryAction } from '@/shell/destinations';
 import { useAppStore, type InspectorTab } from '@/store/appStore';
 import { CommentsPanel } from './CommentsPanel';
-import { InlineMarkdown } from './InlineMarkdown';
+import { clozeAnswersOfLine, InlineMarkdown, useClozeKinds } from './InlineMarkdown';
 import { slugifyHeading } from './OfmBlocks';
-import { markdownToPreviewText } from './plainText';
+import { isFlashcardDeckTags, markdownToPreviewText, textHasFlashcardTag } from './plainText';
 
 const WEEKDAY_SHORT_BY_LANG: Record<UiLanguage, readonly [string, string, string, string, string, string, string]> = {
   pl: ['Pn', 'Wt', 'Śr', 'Cz', 'Pt', 'So', 'Nd'],
@@ -193,6 +193,12 @@ export function Inspector() {
   const outline = pageScoped ? storeOutline : EMPTY_OUTLINE;
   const backlinks = pageScoped ? storeBacklinks : EMPTY_BACKLINKS;
   const richBlocks = pageScoped ? storeRichBlocks : null;
+  // The outline names a heading by the words the page shows: in a flashcard deck note (or a
+  // heading with a deck tag of its own) a cloze is drawn as its answer (docs/SYNTAX.md §15), so
+  // the same lines and cloze kinds as the editor's decide here.
+  const pageIsFlashcardDeck = isFlashcardDeckTags(activePage?.tags);
+  const headingIsDeckLine = (text: string) => pageIsFlashcardDeck || textHasFlashcardTag(text);
+  const clozeKinds = useClozeKinds(outline.some((heading) => headingIsDeckLine(heading.text)));
   const taskSections = useAppStore((s) => s.taskSections);
   const todaySummary = useAppStore((s) => s.todaySummary);
   const calendarToday = useAppStore((s) => s.calendarToday);
@@ -409,7 +415,9 @@ export function Inspector() {
                   }}
                   onClick={() => scrollToHeading(heading.id, heading.text)}
                 >
-                  {markdownToPreviewText(heading.text)}
+                  {markdownToPreviewText(
+                    clozeAnswersOfLine(heading.text, headingIsDeckLine(heading.text), clozeKinds),
+                  )}
                 </button>
               ))
             )}

@@ -20,7 +20,17 @@ import {
   resolveHighlightColor,
   type ParsedFootnoteItem,
 } from './OfmBlocks';
+import {
+  clozeAnswersText,
+  curlyCloze,
+  DEFAULT_CLOZE_KINDS,
+  parseClozeInner,
+  type ClozeKinds,
+  type ClozeParts,
+} from './clozeText';
 import { findMatchesInText, type FindMatchOptions } from './sourceHighlight';
+
+export type { ClozeKinds } from './clozeText';
 
 export interface InlineMarkdownProps {
   text: string;
@@ -59,66 +69,14 @@ export interface InlineMarkdownProps {
   clozes?: ClozeKinds;
 }
 
-/** The notebook's cloze kinds (docs/SYNTAX.md §15 "Settings of the cards"). */
-export interface ClozeKinds {
-  highlights: boolean;
-  bold: boolean;
-  curly: boolean;
-}
-
-/** The plugin's defaults: `==…==` on, `**…**` and `{{…}}` off. */
-const DEFAULT_CLOZE_KINDS: ClozeKinds = { highlights: true, bold: false, curly: false };
-
-/** A cloze deletion's parts: `[n;;]answer[;;hint]` (Anki: `[c]n::answer[::hint]`). */
-interface ClozeParts {
-  answer: string;
-  number: number | null;
-  hint: string | null;
-}
-
-/**
- * Splits a cloze's inside as the card parser does (`parse_deletion_inside`): Anki's `c1::` /
- * `1::` prefix and `::` hint, else a `2;;` number and a `;;` hint. `null` when the answer is
- * empty (no cloze, as the parser counts none).
- */
-function parseClozeInner(inner: string, anki: boolean): ClozeParts | null {
-  let number: number | null = null;
-  let rest = inner;
-  if (anki) {
-    const prefix = /^[cC]?(\d+)::/.exec(inner);
-    if (!prefix || prefix[0].length >= inner.length) return null;
-    number = Number(prefix[1]);
-    rest = inner.slice(prefix[0].length);
-  } else {
-    const prefix = /^(\d+);;/.exec(inner);
-    if (prefix && prefix[0].length < inner.length) {
-      number = Number(prefix[1]);
-      rest = inner.slice(prefix[0].length);
-    }
-  }
-  const sep = anki ? '::' : ';;';
-  const at = rest.indexOf(sep);
-  const answer = at >= 0 ? rest.slice(0, at) : rest;
-  const hint = at >= 0 ? rest.slice(at + sep.length).trim() : '';
-  if (!answer.trim()) return null;
-  return { answer, number, hint: hint || null };
-}
-
-/** `{{…}}`'s inside as a cloze: Anki's always, a curly one when on, never Logseq's `{{cloze …}}`. */
-function curlyCloze(inner: string, curly: boolean): (ClozeParts & { anki: boolean }) | null {
-  const anki = parseClozeInner(inner, true);
-  if (anki) return { ...anki, anki: true };
-  if (/^[cC]?\d+::/.test(inner)) return null;
-  if (!curly || /^cloze[\s:]/.test(inner)) return null;
-  const parts = parseClozeInner(inner, false);
-  return parts ? { ...parts, anki: false } : null;
-}
-
 /** The connection and notebook the flashcard settings were last asked of (once for each). */
 let flashcardSettingsAskedOf: { client: unknown; vaultPath: string } | null = null;
 
-/** The notebook's cloze kinds: given, else the store's settings (loaded once), else defaults. */
-function useClozeKinds(flashcardDeck: boolean, given: ClozeKinds | undefined): ClozeKinds {
+/**
+ * The notebook's cloze kinds: given, else the store's settings (asked for once, when
+ * `flashcardDeck` says a deck note's line is drawn), else defaults.
+ */
+export function useClozeKinds(flashcardDeck: boolean, given?: ClozeKinds): ClozeKinds {
   const settings = useAppStore((s) => s.flashcardsSettings);
   const client = useAppStore((s) => s.client);
   const vaultPath = useAppStore((s) => s.vaultPath);
@@ -1302,6 +1260,33 @@ function parseInlineNodes(
   return nodes;
 }
 
+/** Clozes only in a deck note's line that is neither a `question::answer` card nor a property. */
+function lineHoldsClozes(
+  body: string,
+  flashcardDeck: boolean,
+  flashcard: ParsedFlashcard | null,
+): boolean {
+  return flashcardDeck && !flashcard && !PROPERTY_LINE_RE.test(body);
+}
+
+/**
+ * A line's Markdown with each cloze `InlineMarkdown` draws on it replaced by its answer, for
+ * plain-text previews of the line (the page outline): `{{c1::gad::zwierzę}}` → `gad`,
+ * `==1;;Wisła;;rzeka==` → `Wisła`. The same lines and kinds as the renderer's — a line that is no
+ * deck note's (`flashcardDeck`), a `question::answer` card or a property line is returned as it
+ * is, since its `**…**`, `==…==` and `{{…}}` are drawn as bold, a highlight and a macro.
+ */
+export function clozeAnswersOfLine(
+  text: string,
+  flashcardDeck: boolean,
+  kinds: ClozeKinds,
+): string {
+  if (!flashcardDeck) return text;
+  const { body } = extractTrailingBlockId(stripCommentsOutsideCode(text));
+  if (!lineHoldsClozes(body, flashcardDeck, parseFlashcardLine(body))) return text;
+  return clozeAnswersText(text, kinds);
+}
+
 export function InlineMarkdown({
   text,
   onOpenLink,
@@ -1327,9 +1312,7 @@ export function InlineMarkdown({
   const cleaned = stripCommentsOutsideCode(text);
   const { body, blockId } = extractTrailingBlockId(cleaned);
   const flashcard = flashcardDeck ? parseFlashcardLine(body) : null;
-  // Clozes only in a deck note's line that is neither a `question::answer` card nor a property.
-  const lineClozes =
-    flashcardDeck && !flashcard && !PROPERTY_LINE_RE.test(body) ? clozeKinds : undefined;
+  const lineClozes = lineHoldsClozes(body, flashcardDeck, flashcard) ? clozeKinds : undefined;
   const spellMap =
     spellMarks && spellMarks.length > 0
       ? new Map(spellMarks.map((m) => [m.word.toLowerCase(), m]))
