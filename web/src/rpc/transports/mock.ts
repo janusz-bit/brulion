@@ -452,7 +452,15 @@ function blocksToMarkdown(blocks: EditorBlock[]): string {
       const marker = block.listMarker ?? '-';
       const prefix = `${'  '.repeat(block.indent)}${marker} `;
       const taskPrefix = block.isTask ? (block.done ? '[x] ' : '[ ] ') : '';
-      return `${prefix}${taskPrefix}${block.text}`;
+      const trimmedText = block.text.trimEnd();
+      const caretToken = block.blockId ? `^${block.blockId}` : '';
+      const hasCaretToken =
+        caretToken.length > 0 &&
+        (trimmedText === caretToken ||
+          trimmedText.endsWith(` ${caretToken}`) ||
+          trimmedText.endsWith(`\t${caretToken}`));
+      const blockIdSuffix = caretToken && !hasCaretToken ? ` ${caretToken}` : '';
+      return `${prefix}${taskPrefix}${block.text}${blockIdSuffix}`;
     })
     .join('\n');
 }
@@ -496,6 +504,12 @@ function markdownToBlocks(pageId: string, content: string): EditorBlock[] {
       done = true;
       trimmed = trimmed.slice(4);
     }
+    let blockId: string | undefined;
+    const blockIdMatch = /^(.*?)\s+\^([A-Za-z0-9-]+)$/.exec(trimmed);
+    if (blockIdMatch) {
+      trimmed = blockIdMatch[1]!.trimEnd();
+      blockId = blockIdMatch[2];
+    }
     const tags = Array.from(trimmed.matchAll(/#([\p{L}\p{N}_/-]+)/gu), (m) => m[1] ?? '');
     const links = Array.from(trimmed.matchAll(/\[\[([^\]]+)\]\]/g), (m) => m[1] ?? '');
     return {
@@ -504,6 +518,7 @@ function markdownToBlocks(pageId: string, content: string): EditorBlock[] {
       text: trimmed,
       kind,
       ...(listMarker ? { listMarker } : {}),
+      ...(blockId ? { blockId } : {}),
       isTask,
       done,
       tags,
@@ -957,7 +972,7 @@ function computeMockRichBlocks(
       let foundSnippet = '';
       for (const candidate of allPages) {
         const matchedBlock = candidate.blocks.find(
-          (b) => b.id === blockId || b.text.includes(`^${blockId}`),
+          (b) => b.id === blockId || b.blockId === blockId || b.text.includes(`^${blockId}`),
         );
         if (matchedBlock) {
           foundPage = candidate;
@@ -1778,6 +1793,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         id: 'p-n2-2',
         indent: 0,
         text: 'Prawdziwa czerń pod treścią notatki (`#000000`), a pięć stopni powierzchni rozdziela panele bez linii 1 px.',
+        blockId: 'nocny-surfaces',
         hasChildren: true,
         collapsed: false,
         ticks: [{ kind: 'edit', label: 'edytujesz', description: 'Editing this block' }],
@@ -2606,18 +2622,41 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           parentId: 'cmt-seed-1',
           resolved: false,
         },
+        {
+          id: 'cmt-seed-3',
+          pageId: 'page-nocny2',
+          blockId: 'nocny-surfaces',
+          author: 'Kasia',
+          body: 'Sprawdzić kontrast pięciu stopni powierzchni na ekranie OLED i LCD — szczególnie żółć i szarości.',
+          createdAt: '2026-12-07T11:05:00',
+          quote: 'pięć stopni powierzchni',
+          resolved: false,
+        },
       ],
     ],
   ]);
 
   const buildMockCommentList = (pageId: string): CommentListResult => {
     const items = mockComments.get(pageId) ?? [];
-    const roots = items.filter((item) => !item.parentId);
-    const threads: CommentThreadDto[] = roots.map((root) => ({
-      root: { ...root },
-      replies: items.filter((item) => item.parentId === root.id).map((r) => ({ ...r })),
-      resolved: root.resolved,
-    }));
+    const rootById = new Map<string, string>();
+    const threadsById = new Map<string, CommentThreadDto>();
+    const threads: CommentThreadDto[] = [];
+    for (const item of items) {
+      const rootId = item.parentId ? rootById.get(item.parentId) : undefined;
+      if (!rootId) {
+        const thread: CommentThreadDto = {
+          root: { ...item },
+          replies: [],
+          resolved: item.resolved,
+        };
+        rootById.set(item.id, item.id);
+        threadsById.set(item.id, thread);
+        threads.push(thread);
+      } else {
+        rootById.set(item.id, rootId);
+        threadsById.get(rootId)?.replies.push({ ...item });
+      }
+    }
     return {
       pageId,
       openCount: threads.filter((th) => !th.resolved).length,
@@ -5646,7 +5685,10 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             }
             case 'ensureBlockId': {
               const idx = blocks.findIndex((b) => b.id === cmd.blockId);
-              if (idx >= 0 && !blocks[idx]!.blockId) {
+              if (idx < 0) {
+                throw new RpcCallError(`Block not found: ${cmd.blockId}`, 'not_found');
+              }
+              if (!blocks[idx]!.blockId) {
                 pushUndoSnapshot(page);
                 const newId = `b${idx + 1}x9k`;
                 blocks[idx] = { ...blocks[idx]!, blockId: newId };
@@ -8045,17 +8087,29 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const p = params as RpcParams<'comments.add'>;
         const body = p.body.trim();
         if (!body) {
-          throw new Error('Comment body cannot be empty');
+          throw new RpcCallError('Comment body cannot be empty', 'invalid_params');
         }
+        const rawBlockId = p.blockId?.trim() ?? '';
+        let blockId: string | undefined;
+        if (rawBlockId) {
+          const stripped = rawBlockId.startsWith('^') ? rawBlockId.slice(1) : rawBlockId;
+          if (!/^[A-Za-z0-9-]+$/.test(stripped)) {
+            throw new RpcCallError(`Invalid blockId: ${rawBlockId}`, 'invalid_params');
+          }
+          blockId = stripped;
+        }
+        const parentId = p.parentId?.trim() || undefined;
+        const quote = p.quote?.replace(/[\r\n]/g, ' ').trim() || undefined;
         const existing = mockComments.get(p.pageId) ?? [];
         const entry: CommentItemDto = {
           id: nextId('cmt'),
           pageId: p.pageId,
+          ...(blockId ? { blockId } : {}),
           author: p.author?.trim() || 'Brulion',
           body,
           createdAt: '2026-12-07T14:05:00',
-          ...(p.parentId ? { parentId: p.parentId } : {}),
-          ...(p.quote ? { quote: p.quote } : {}),
+          ...(parentId ? { parentId } : {}),
+          ...(quote ? { quote } : {}),
           resolved: false,
         };
         existing.push(entry);
@@ -8069,7 +8123,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const existing = mockComments.get(p.pageId) ?? [];
         const target = existing.find((item) => item.id === p.commentId);
         if (!target) {
-          throw new Error(`Comment not found: ${p.commentId}`);
+          throw new RpcCallError(`Comment not found: ${p.commentId}`, 'not_found');
         }
         target.resolved = p.resolved;
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
@@ -8079,9 +8133,18 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       case 'comments.delete': {
         const p = params as RpcParams<'comments.delete'>;
         const existing = mockComments.get(p.pageId) ?? [];
-        const filtered = existing.filter(
-          (item) => item.id !== p.commentId && item.parentId !== p.commentId,
-        );
+        const toDelete = new Set<string>([p.commentId]);
+        let grew = true;
+        while (grew) {
+          grew = false;
+          for (const item of existing) {
+            if (item.parentId && toDelete.has(item.parentId) && !toDelete.has(item.id)) {
+              toDelete.add(item.id);
+              grew = true;
+            }
+          }
+        }
+        const filtered = existing.filter((item) => !toDelete.has(item.id));
         mockComments.set(p.pageId, filtered);
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
         return reply<'comments.delete'>(buildMockCommentList(p.pageId));

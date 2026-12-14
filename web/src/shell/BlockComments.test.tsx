@@ -4,12 +4,8 @@ import { App } from '@/App';
 import {
   BrulionClient,
   createMockTransport,
-  type CommentItemDto,
-  type CommentListResult,
   type RpcMethodName,
   type RpcParams,
-  type RpcResult,
-  type RpcTransport,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { BlockItem } from './BlockItem';
@@ -18,74 +14,12 @@ import { BlockItem } from './BlockItem';
 // block, and the Comments panel's block labels and filter.
 
 const PAGE = 'page-nocny2';
+const SEEDED_BLOCK = 'p-n2-2';
+const SEEDED_BLOCK_ID = 'nocny-surfaces';
+const SEEDED_BLOCK_WORDS = 'Prawdziwa czerń pod treścią notatki';
+const SEEDED_BLOCK_COMMENT = 'cmt-seed-3';
 const BLOCK = 'p-n2-3';
 const BLOCK_WORDS = 'Trzy głosy typografii';
-
-interface RecordedCall {
-  method: RpcMethodName;
-  params: unknown;
-}
-
-/**
- * The mock transport, with comments that remember their block as the app shell's do
- * (`CommentItemDto.blockId`), every call written down, and `editor.command` made to fail on
- * demand (a block that is gone).
- */
-function blockCommentsTransport() {
-  const inner = createMockTransport({ language: 'en' });
-  const blockOf = new Map<string, string>();
-  const calls: RecordedCall[] = [];
-  const state = { failEnsureBlockId: false };
-
-  const withBlock = (item: CommentItemDto): CommentItemDto => {
-    const blockId = blockOf.get(item.id);
-    return blockId ? { ...item, blockId } : item;
-  };
-  const decorate = (list: CommentListResult): CommentListResult => ({
-    ...list,
-    threads: list.threads.map((thread) => ({
-      ...thread,
-      root: withBlock(thread.root),
-      replies: thread.replies.map(withBlock),
-    })),
-  });
-  const idsOf = (list: CommentListResult) =>
-    new Set(list.threads.flatMap((th) => [th.root.id, ...th.replies.map((r) => r.id)]));
-
-  const transport: RpcTransport = {
-    kind: inner.kind,
-    subscribe: (listener) => inner.subscribe(listener),
-    dispose: () => inner.dispose?.(),
-    async call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
-      calls.push({ method, params });
-      if (method === 'editor.command' && state.failEnsureBlockId) {
-        const command = (params as RpcParams<'editor.command'>).command;
-        if (command.type === 'ensureBlockId') {
-          throw new Error(`Block not found: ${command.blockId}`);
-        }
-      }
-      if (method === 'comments.add') {
-        const p = params as RpcParams<'comments.add'>;
-        const before = idsOf(await inner.call('comments.list', { pageId: p.pageId }));
-        const after = await inner.call('comments.add', p);
-        if (p.blockId) {
-          for (const id of idsOf(after)) {
-            if (!before.has(id)) blockOf.set(id, p.blockId.replace(/^\^/, ''));
-          }
-        }
-        return decorate(after) as RpcResult<M>;
-      }
-      const result = await inner.call(method, params);
-      if (method.startsWith('comments.')) {
-        return decorate(result as CommentListResult) as RpcResult<M>;
-      }
-      return result;
-    },
-  };
-  const callsOf = <M extends RpcMethodName>(method: M) =>
-    calls.filter((c) => c.method === method).map((c) => c.params as RpcParams<M>);
-  return { transport, callsOf, state };
-}
 
 function setViewportWidth(width: number) {
   Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: width });
@@ -94,18 +28,41 @@ function setViewportWidth(width: number) {
 
 async function openNocnyPage(width: number) {
   setViewportWidth(width);
-  const rpc = blockCommentsTransport();
-  render(<App client={new BrulionClient(rpc.transport)} />);
+  const transport = createMockTransport({ language: 'en' });
+  const originalCall = transport.call.bind(transport);
+  const callSpy = vi.spyOn(transport, 'call');
+  const callsOf = <M extends RpcMethodName>(method: M) =>
+    callSpy.mock.calls
+      .filter(([m]) => m === method)
+      .map(([, params]) => params as RpcParams<M>);
+  const failNextEnsureBlockId = () => {
+    callSpy.mockImplementation(async (method, params) => {
+      if (
+        method === 'editor.command' &&
+        (params as RpcParams<'editor.command'>).command.type === 'ensureBlockId'
+      ) {
+        const command = (params as RpcParams<'editor.command'>).command as {
+          type: 'ensureBlockId';
+          blockId: string;
+        };
+        throw new Error(`Block not found: ${command.blockId}`);
+      }
+      return originalCall(method, params);
+    });
+  };
+
+  render(<App client={new BrulionClient(transport)} />);
   await screen.findByTestId('journal-view');
   await act(async () => {
     await useAppStore.getState().openPage(PAGE);
   });
   const pageView = await screen.findByTestId('page-view');
-  const row = () => pageView.querySelector<HTMLElement>(`[data-block-id="${BLOCK}"]`)!;
-  const badge = () => row().querySelector<HTMLElement>(`[data-testid="block-comments-${BLOCK}"]`);
-  const blockId = () =>
-    useAppStore.getState().activePage?.blocks.find((b) => b.id === BLOCK)?.blockId ?? null;
-  return { ...rpc, pageView, row, badge, blockId };
+  const row = (id = BLOCK) => pageView.querySelector<HTMLElement>(`[data-block-id="${id}"]`)!;
+  const badge = (id = BLOCK) =>
+    row(id).querySelector<HTMLElement>(`[data-testid="block-comments-${id}"]`);
+  const blockId = (id = BLOCK) =>
+    useAppStore.getState().activePage?.blocks.find((b) => b.id === id)?.blockId ?? null;
+  return { transport, callsOf, failNextEnsureBlockId, pageView, row, badge, blockId };
 }
 
 /** Selects `words` in the block's editor and presses "Comment" on the selection toolbar. */
@@ -186,6 +143,44 @@ describe('BlockItem comment badge', () => {
 });
 
 describe('comments on a block: outliner badge and Comments panel', () => {
+  it('surfaces the seeded block comment badge directly from the mock transport and filters by it', async () => {
+    const page = await openNocnyPage(1280);
+    expect(page.blockId(SEEDED_BLOCK)).toBe(SEEDED_BLOCK_ID);
+    const seededBadge = page.badge(SEEDED_BLOCK);
+    expect(seededBadge).not.toBeNull();
+    expect(seededBadge).toHaveTextContent(/^1$/);
+    expect(seededBadge).toHaveAccessibleName('Comments on this block — open: 1 of 1');
+    expect(page.pageView.querySelectorAll('.block-comment-badge')).toHaveLength(1);
+    expect(page.badge()).toBeNull();
+
+    fireEvent.click(seededBadge!);
+    const panel = await screen.findByTestId('comments-panel');
+    expect(useAppStore.getState().commentsBlockFilter).toEqual({
+      pageId: PAGE,
+      blockId: SEEDED_BLOCK_ID,
+    });
+    expect(within(panel).getByTestId('comments-block-filter-label')).toHaveTextContent(
+      SEEDED_BLOCK_WORDS,
+    );
+    expect(within(panel).getByTestId(`comment-thread-${SEEDED_BLOCK_COMMENT}`)).toBeInTheDocument();
+    expect(within(panel).queryByTestId('comment-thread-cmt-seed-1')).toBeNull();
+    expect(within(panel).getByTestId('comments-count')).toHaveTextContent('1/1');
+
+    fireEvent.click(within(panel).getByTestId('comments-filter-clear'));
+    await waitFor(() => {
+      expect(within(panel).getByTestId('comment-thread-cmt-seed-1')).toBeInTheDocument();
+    });
+    expect(within(panel).getByTestId(`comment-block-${SEEDED_BLOCK_COMMENT}`)).toHaveTextContent(
+      SEEDED_BLOCK_WORDS,
+    );
+    expect(
+      within(within(panel).getByTestId('comment-thread-cmt-seed-1')).queryByTestId(
+        /^comment-block-/,
+      ),
+    ).toBeNull();
+    expect(within(panel).getByTestId('comments-count')).toHaveTextContent('2/2');
+  });
+
   it('"Comment on selection" names the block, gives it an id only when sent, and badges it', async () => {
     const page = await openNocnyPage(1280);
     expect(page.badge()).toBeNull();
@@ -220,13 +215,15 @@ describe('comments on a block: outliner badge and Comments panel', () => {
     });
     expect(page.badge()).toHaveTextContent(/^1$/);
     expect(page.badge()).toHaveAccessibleName('Comments on this block — open: 1 of 1');
-    // The other blocks have no comments of their own: the seeded thread is the page's.
-    expect(page.pageView.querySelectorAll('.block-comment-badge')).toHaveLength(1);
+    // Only the seeded block and the newly commented block carry badges; the seeded page thread has none.
+    expect(page.pageView.querySelectorAll('.block-comment-badge')).toHaveLength(2);
+    expect(page.badge(SEEDED_BLOCK)).toHaveTextContent(/^1$/);
 
-    // In the list the thread carries its block's name; the page's own thread carries none.
+    // In the list both block threads carry their block's name; the page's own thread carries none.
     const labels = within(panel).getAllByTestId(/^comment-block-/);
-    expect(labels).toHaveLength(1);
-    expect(labels[0]).toHaveTextContent(BLOCK_WORDS);
+    expect(labels).toHaveLength(2);
+    expect(labels.some((el) => el.textContent?.includes(SEEDED_BLOCK_WORDS))).toBe(true);
+    expect(labels.some((el) => el.textContent?.includes(BLOCK_WORDS))).toBe(true);
     expect(
       within(within(panel).getByTestId('comment-thread-cmt-seed-1')).queryByTestId(
         /^comment-block-/,
@@ -284,9 +281,14 @@ describe('comments on a block: outliner badge and Comments panel', () => {
     expect(useAppStore.getState().commentsBlockFilter).toBeNull();
 
     // A thread's block name is the same filter.
-    fireEvent.click(within(panel).getAllByTestId(/^comment-block-/)[0]!);
+    const newBlockLabel = within(panel)
+      .getAllByTestId(/^comment-block-/)
+      .find((el) => el.textContent?.includes(BLOCK_WORDS))!;
+    fireEvent.click(newBlockLabel);
     expect(await within(panel).findByTestId('comments-block-filter')).toBeInTheDocument();
+    expect(within(panel).getByTestId('comments-block-filter-label')).toHaveTextContent(BLOCK_WORDS);
     expect(within(panel).queryByTestId('comment-thread-cmt-seed-1')).toBeNull();
+    expect(within(panel).queryByTestId(`comment-thread-${SEEDED_BLOCK_COMMENT}`)).toBeNull();
   });
 
   it('an answer stays with its thread’s block, and resolving every thread turns the badge', async () => {
@@ -326,7 +328,7 @@ describe('comments on a block: outliner badge and Comments panel', () => {
   it('does not move a comment to the page when its block is gone', async () => {
     const page = await openNocnyPage(1280);
     const panel = await commentOnSelection(page.row(), 'Literata');
-    page.state.failEnsureBlockId = true;
+    page.failNextEnsureBlockId();
     writeComment(panel, 'Uwaga do bloku, którego już nie ma');
 
     await screen.findByText(/This block is no longer in the note/);
