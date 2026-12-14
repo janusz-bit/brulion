@@ -89,23 +89,6 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
   * **Tests:** `cargo test` in `rust/`, `src-tauri/`, and `plugins/` (including
     `brulion-wasm-plugins` `builtin_freshness`), plus `npm --prefix web run check`.
 
-* **Pass `BRULION_ANDROID_PLAY` to the `rust` stage in `.github/workflows/tauri-android.yml` so CI
-  Play builds compile with `BRULION_UPDATE_CHECK=0`** *(proposed by Opus 5.5 in PR #412, verified in
-  `.github/workflows/tauri-android.yml:294-302`, 2026-12-14)*
-  * **Problem:** `.github/workflows/tauri-android.yml`'s `rust` stage step (`id: build`, lines
-    294–302) does not pass `BRULION_ANDROID_PLAY` (only the `package` stage does), so
-    `resolve_flavor_config` treats CI Play builds as non-Play during Rust compilation and never
-    exports `BRULION_UPDATE_CHECK=0`; the `libbrulion_lib.so` shipped inside CI Play AABs still
-    checks GitHub for updates, contradicting `docs/PRIVACY.md` and Google Play policy. Also
-    `docs/GOOGLE_PLAY.md` ("What the build does not do yet" item 1) still claims
-    `BRULION_UPDATE_CHECK` is not read.
-  * **Done when:** The `rust` stage step in `.github/workflows/tauri-android.yml` passes
-    `BRULION_ANDROID_PLAY` (and compatible suffix env / distinct Cargo cache key prefix for Play vs
-    non-Play builds), `docs/GOOGLE_PLAY.md` removes the now-resolved item 1, and
-    `tests/scripts/tst_tauri_android_helpers.sh` asserts the `rust` stage env and cache separation.
-  * **Tests:** `bash tests/scripts/tst_tauri_android_helpers.sh` (verified failing before the
-    workflow edit) and PyYAML validation of `.github/workflows/tauri-android.yml`.
-
 * **Accept German habit state words in `nawyki` (WASM + Luau) and `brulion-cli habit set`**
   *(proposed by Opus 5.5 in PR #340, verified 2026-12-14)*
   * **Problem:** `plugins/nawyki/src/model.rs:45-47` and
@@ -135,20 +118,6 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
   * **Tests:** Rust integration tests in `brulion-app-shell`, `src-tauri`, and `brulion-tr`
     verifying switching UI language to `pl`/`de`/`en` updates `tr!` output live (including Todoist
     import warnings/errors).
-
-* **Match Rust `tabs.open` target identity and `tabs.close` pinned/localized semantics in
-  `web/src/rpc/transports/mock.ts`** *(proposed by Gemini 4 Neon in PR #366, 2026-12-14)*
-  * **Problem:** `tabs.open` (`web/src/rpc/transports/mock.ts:6072-6076`) deduplicates tabs only by
-    `destination` and `pageId`, ignoring `extensionId`, `viewId`, `baseId`, `canvasId`, `filePath`,
-    and `url` (unlike Rust `same_target` in `rust/crates/brulion-app-shell/src/shell.rs`), so
-    opening two distinct custom extension views or PDFs in mock transport collapses them into one
-    tab; `tabs.close` (`:6112-6125`) does not refuse closing pinned tabs and hardcodes `'Dziennik'`
-    as the last-tab fallback title regardless of `settings.language`.
-  * **Done when:** `mock.ts`'s `tabs.open` matches Rust `same_target` target identity and
-    `tabs.close` refuses closing pinned tabs and localizes the fallback journal tab title across
-    `en`/`pl`/`de`.
-  * **Tests:** Unit tests in `web/src/rpc/client.test.ts` covering distinct extension/PDF tabs,
-    pinned tab close refusal, and localized fallback journal titles (`en`/`pl`/`de`).
 
 * **Preserve keystrokes typed immediately after `Enter` while a block split focuses the new block**
   *(proposed by Fable 5.2 in PR #369, 2026-12-14)*
