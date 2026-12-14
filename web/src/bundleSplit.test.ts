@@ -79,6 +79,16 @@ describe('the entry chunk', () => {
     expect(graph.dynamics).toContain('rpc/browserParity.ts');
   });
 
+  it("leaves out the browser build's tab coordination and its paused-saving dialog", () => {
+    expect(graph.statics).not.toContain('rpc/wasmTabs.ts');
+    expect(graph.dynamics).toContain('rpc/wasmTabs.ts');
+    expect(graph.statics).not.toContain('shell/WasmPersistenceDialog.tsx');
+    expect(graph.statics).not.toContain('styles/wasm-persistence.css');
+    expect(graph.dynamics).toContain('shell/WasmPersistenceDialog.tsx');
+    // The gate that decides whether to load the dialog is in the entry chunk.
+    expect(graph.statics).toContain('shell/WasmPersistenceGate.tsx');
+  });
+
   it("leaves out the remote control's DOM bridge, loaded with its first request", () => {
     expect(graph.statics).not.toContain('shell/ipcDomBridge.ts');
     expect(graph.statics).not.toContain('shell/ipcDomInput.ts');

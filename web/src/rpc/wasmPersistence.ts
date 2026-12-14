@@ -6,15 +6,117 @@ export const DEFAULT_SNAPSHOT_STORE_NAME = 'vault-snapshots';
 export const DEFAULT_SNAPSHOT_KEY = 'brulion:wasm:snapshot:v1';
 export const DEFAULT_PERSISTENCE_DEBOUNCE_MS = 500;
 
-export interface SnapshotStorage {
-  load(): Promise<string | null>;
-  save(json: string): Promise<void>;
-  clear(): Promise<void>;
+/** Keys kept beside a snapshot's own key (`<key><suffix>`), in IndexedDB and in `localStorage`. */
+export const SNAPSHOT_SAVED_AT_SUFFIX = ':savedAt';
+export const SNAPSHOT_REVISION_SUFFIX = ':revision';
+/** `<key>:quarantine:<ISO time>` holds a snapshot set aside by "Start fresh". */
+export const SNAPSHOT_QUARANTINE_SUFFIX = ':quarantine:';
+/** `localStorage` mark: the slot holds a snapshot nobody could read; the next write keeps it. */
+export const SNAPSHOT_UNREAD_SUFFIX = ':unread';
+
+/** What is stored: the snapshot's text (`null` when nothing is) and the revision it was saved as. */
+export interface StoredSnapshot {
+  json: string | null;
+  revision: number;
 }
 
-export type SnapshotRestoreStatus = 'restored' | 'empty' | 'corrupt' | 'unsupported';
+/** A write was refused: the stored snapshot is not the one this tab's notebook comes from. */
+export class SnapshotStaleError extends Error {
+  readonly storedRevision: number;
+  readonly baseRevision: number;
+
+  constructor(storedRevision: number, baseRevision: number) {
+    super(
+      `The stored notebook (revision ${storedRevision}) is newer than this tab's (revision ${baseRevision})`,
+    );
+    this.name = 'SnapshotStaleError';
+    this.storedRevision = storedRevision;
+    this.baseRevision = baseRevision;
+  }
+}
+
+/** A save was asked for while saving is paused (recovery dialog, another tab is the writer). */
+export class SnapshotSavingPausedError extends Error {
+  constructor() {
+    super('Saving the notebook is paused in this tab');
+    this.name = 'SnapshotSavingPausedError';
+  }
+}
+
+export interface SnapshotStorage {
+  /**
+   * The stored snapshot, `null` when nothing is stored. Rejects when the storage could not be
+   * opened or read: "nothing stored" and "could not read" are never the same answer.
+   */
+  load(): Promise<string | null>;
+  /** Writes unconditionally. */
+  save(json: string): Promise<void>;
+  clear(): Promise<void>;
+  /** The stored snapshot with its revision; rejects like `load()`. */
+  read?(): Promise<StoredSnapshot>;
+  /**
+   * Writes `json` only if the stored revision still is `baseRevision` (`null` skips the check) and
+   * returns the new revision; rejects with `SnapshotStaleError` otherwise, leaving the stored
+   * snapshot as it is. The revision only grows, so no tab can save a notebook older than the
+   * stored one.
+   */
+  write?(json: string, baseRevision: number | null): Promise<number>;
+  /** Keeps `json` under a key of its own beside the snapshot's and returns that key. */
+  quarantine?(json: string): Promise<string>;
+  /**
+   * Marks the slot as holding a snapshot that could not be read, so the next write that reaches
+   * it moves what it finds there to a quarantine key first.
+   */
+  markUnread?(): void;
+}
+
+export type SnapshotRestoreStatus = 'restored' | 'empty' | 'corrupt' | 'unsupported' | 'load_error';
 
 export type SnapshotErrorPhase = 'load' | 'restore' | 'save';
+
+/**
+ * Why this tab does not save:
+ * - `load_error` — the browser's storage could not be opened or read;
+ * - `unrestorable` — the stored snapshot was read, but the shell rejected it (damaged, or another
+ *   snapshot version);
+ * - `other_tab` — another tab of this browser is the one that saves;
+ * - `stale` — a save was refused because the stored notebook is newer than this tab's.
+ */
+export type PersistenceBlockKind = 'load_error' | 'unrestorable' | 'other_tab' | 'stale';
+
+export interface PersistenceBlock {
+  kind: PersistenceBlockKind;
+  /** The storage's or the shell's own short message, when there is one. */
+  error: string | null;
+  /** Whether the stored snapshot's text is at hand (`storedSnapshot()` will not have to read). */
+  storedAvailable: boolean;
+}
+
+export interface WasmPersistenceState {
+  /** `null` while this tab saves normally. */
+  blocked: PersistenceBlock | null;
+  /** Counts the times the notebook in memory was replaced from storage after the start. */
+  generation: number;
+}
+
+/** What `attachWasmSnapshotPersistence` tells a tab coordinator to call. */
+export interface SnapshotTabHandlers {
+  /** Another tab became the writer without waiting for this one. */
+  onLost(): void;
+  /** The writer's place came to this tab by itself (the tab that had it is gone). */
+  onGranted(): void | Promise<void>;
+  /** Another tab asks to become the writer: save what is pending, then stop saving. */
+  onReleaseRequested(): Promise<void>;
+}
+
+/** Decides which tab of a browser saves the notebook (`wasmTabs.ts`). */
+export interface SnapshotTabCoordinator {
+  /** Resolves with whether this tab is the writer. */
+  start(handlers: SnapshotTabHandlers): Promise<boolean>;
+  /** Makes this tab the writer; the tab that was saves its pending changes first. */
+  takeOver(): Promise<void>;
+  dispose(): void;
+}
 
 export interface WasmSnapshotPersistenceOptions {
   /**
@@ -29,11 +131,33 @@ export interface WasmSnapshotPersistenceOptions {
    * (`beforeunload`, `pagehide`, `visibilitychange: hidden`). Default: `true`.
    */
   flushOnPageHide?: boolean;
+  /** Cross-tab coordination; without it this tab always is the writer. */
+  tabs?: SnapshotTabCoordinator | null;
 }
 
 export interface WasmSnapshotPersistence {
   readonly restoreStatus: SnapshotRestoreStatus;
   readonly restoreError: string | null;
+  /** The current state; the same object until it changes (fit for `useSyncExternalStore`). */
+  getState(): WasmPersistenceState;
+  subscribe(listener: () => void): () => void;
+  /**
+   * The stored snapshot's text for a download (`null` when nothing is stored); rejects when the
+   * storage still cannot be read.
+   */
+  storedSnapshot(): Promise<string | null>;
+  /** This tab's notebook as a snapshot, for a download before it is replaced. */
+  currentSnapshot(): string | null;
+  /** Reads and restores the stored snapshot again; saving resumes when that works. */
+  retry(): Promise<void>;
+  /**
+   * Continues with the notebook in memory: the stored snapshot is first kept under a quarantine
+   * key, then the slot is written anew and saving resumes. Rejects, changing nothing, when the
+   * stored snapshot could not be set aside.
+   */
+  startFresh(): Promise<void>;
+  /** Makes this tab the one that saves and loads the stored notebook into it. */
+  takeOver(): Promise<void>;
   flush(): Promise<void>;
   clear(): Promise<void>;
   dispose(): void;
@@ -46,6 +170,17 @@ function formatError(err: unknown): string {
     return err.message;
   }
   return String(err);
+}
+
+function asError(err: unknown, fallbackMessage: string): Error {
+  if (err instanceof Error) return err;
+  if (err === null || err === undefined) return new Error(fallbackMessage);
+  return new Error(String(err));
+}
+
+function toCount(value: unknown): number {
+  const parsed = typeof value === 'number' ? value : value ? Number(value) : 0;
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
 }
 
 function resolveBrowserLocalStorage(): SyncKeyValueStore | null {
@@ -74,24 +209,114 @@ function resolveBrowserIndexedDb(): IDBFactory | null {
   return null;
 }
 
+/** A synchronous string store: `localStorage` or a map in memory. Its calls may throw. */
+interface KeyValueSlot {
+  get(key: string): string | null;
+  set(key: string, value: string): void;
+  remove(key: string): void;
+}
+
+function createMemorySlot(): KeyValueSlot {
+  const values = new Map<string, string>();
+  return {
+    get: (key) => values.get(key) ?? null,
+    set: (key, value) => {
+      values.set(key, value);
+    },
+    remove: (key) => {
+      values.delete(key);
+    },
+  };
+}
+
+/**
+ * `localStorage` (looked up at each call), or memory where the browser has none (SSR, Web
+ * Workers, blocked storage). A `localStorage` that is there but throws is an error, not "empty".
+ */
+function createBrowserSlot(backing?: SyncKeyValueStore): KeyValueSlot {
+  const memory = createMemorySlot();
+  const resolveStore = (): SyncKeyValueStore | null => backing ?? resolveBrowserLocalStorage();
+  return {
+    get(key) {
+      const store = resolveStore();
+      return store ? store.getItem(key) : memory.get(key);
+    },
+    set(key, value) {
+      const store = resolveStore();
+      if (store) store.setItem(key, value);
+      else memory.set(key, value);
+    },
+    remove(key) {
+      const store = resolveStore();
+      if (store) store.removeItem(key);
+      else memory.remove(key);
+    },
+  };
+}
+
+/** One stored copy of the snapshot: its text, when it was saved and as which revision. */
+interface SnapshotCopy {
+  value: string | null;
+  savedAt: number;
+  revision: number;
+}
+
+function readSlotCopy(slot: KeyValueSlot, key: string): SnapshotCopy {
+  return {
+    value: slot.get(key),
+    savedAt: toCount(slot.get(`${key}${SNAPSHOT_SAVED_AT_SUFFIX}`)),
+    revision: toCount(slot.get(`${key}${SNAPSHOT_REVISION_SUFFIX}`)),
+  };
+}
+
+function quarantineKeyFor(key: string): string {
+  return `${key}${SNAPSHOT_QUARANTINE_SUFFIX}${new Date().toISOString()}`;
+}
+
+function createSlotStorage(slot: KeyValueSlot, key: string): SnapshotStorage {
+  const revisionKey = `${key}${SNAPSHOT_REVISION_SUFFIX}`;
+  const write = async (json: string, baseRevision: number | null): Promise<number> => {
+    const stored = toCount(slot.get(revisionKey));
+    if (baseRevision !== null && baseRevision !== stored) {
+      throw new SnapshotStaleError(stored, baseRevision);
+    }
+    slot.set(key, json);
+    slot.set(revisionKey, String(stored + 1));
+    return stored + 1;
+  };
+  return {
+    async load() {
+      return slot.get(key);
+    },
+    async read() {
+      const copy = readSlotCopy(slot, key);
+      return { json: copy.value, revision: copy.revision };
+    },
+    write,
+    async save(json: string) {
+      await write(json, null);
+    },
+    // The revision stays: a tab that still holds the cleared notebook is refused its next save.
+    async clear() {
+      slot.remove(key);
+    },
+    async quarantine(json: string) {
+      const quarantineKey = quarantineKeyFor(key);
+      slot.set(quarantineKey, json);
+      return quarantineKey;
+    },
+  };
+}
+
 /**
  * In-memory snapshot storage for unit tests and SSR environments.
  */
 export function createMemoryStorage(initialSnapshot: string | null = null): SnapshotStorage {
-  let snapshot: string | null = initialSnapshot;
-  return {
-    load() {
-      return Promise.resolve(snapshot);
-    },
-    save(json: string) {
-      snapshot = json;
-      return Promise.resolve();
-    },
-    clear() {
-      snapshot = null;
-      return Promise.resolve();
-    },
-  };
+  const slot = createMemorySlot();
+  if (initialSnapshot !== null) {
+    slot.set(DEFAULT_SNAPSHOT_KEY, initialSnapshot);
+  }
+  return createSlotStorage(slot, DEFAULT_SNAPSHOT_KEY);
 }
 
 /**
@@ -102,46 +327,7 @@ export function createLocalStorage(
   key = DEFAULT_SNAPSHOT_KEY,
   backing?: SyncKeyValueStore,
 ): SnapshotStorage {
-  const memoryFallback = createMemoryStorage();
-  const resolveStore = (): SyncKeyValueStore | null => backing ?? resolveBrowserLocalStorage();
-
-  return {
-    load() {
-      const store = resolveStore();
-      if (!store) {
-        return memoryFallback.load();
-      }
-      try {
-        return Promise.resolve(store.getItem(key));
-      } catch {
-        return memoryFallback.load();
-      }
-    },
-    save(json: string) {
-      const store = resolveStore();
-      if (!store) {
-        return memoryFallback.save(json);
-      }
-      try {
-        store.setItem(key, json);
-        return Promise.resolve();
-      } catch (err) {
-        return Promise.reject(err);
-      }
-    },
-    clear() {
-      const store = resolveStore();
-      if (!store) {
-        return memoryFallback.clear();
-      }
-      try {
-        store.removeItem(key);
-        return Promise.resolve();
-      } catch (err) {
-        return Promise.reject(err);
-      }
-    },
-  };
+  return createSlotStorage(createBrowserSlot(backing), key);
 }
 
 function openIndexedDb(idb: IDBFactory, dbName: string, storeName: string): Promise<IDBDatabase> {
@@ -168,17 +354,38 @@ function openIndexedDb(idb: IDBFactory, dbName: string, storeName: string): Prom
   });
 }
 
+/** Of the IndexedDB copy and the `localStorage` one, the copy a start restores. */
+function pickCopy(idbCopy: SnapshotCopy | null, fallbackCopy: SnapshotCopy): SnapshotCopy {
+  if (idbCopy && idbCopy.value !== null && fallbackCopy.value !== null) {
+    return fallbackCopy.savedAt > idbCopy.savedAt ? fallbackCopy : idbCopy;
+  }
+  if (idbCopy && idbCopy.value !== null) return idbCopy;
+  if (fallbackCopy.value !== null) return fallbackCopy;
+  return {
+    value: null,
+    savedAt: 0,
+    revision: Math.max(idbCopy?.revision ?? 0, fallbackCopy.revision),
+  };
+}
+
 /**
- * Zero-dependency IndexedDB snapshot storage with automatic fallback to `localStorage`
- * (and in-memory storage when neither browser storage API is available or permitted).
+ * Zero-dependency IndexedDB snapshot storage. A browser without IndexedDB keeps the snapshot in
+ * `localStorage` (in memory when that is missing too), and so does a write IndexedDB refuses.
+ *
+ * Reading never mistakes a failure for an empty storage: when IndexedDB cannot be opened or read
+ * and `localStorage` holds no newer copy, `load()` / `read()` reject. Each write is a
+ * compare-and-swap on the revision kept beside the snapshot (`<key>:revision`), done inside one
+ * IndexedDB transaction, so of two tabs the one whose notebook is older is refused.
  */
 export function createIndexedDbStorage(
   dbName = DEFAULT_SNAPSHOT_DB_NAME,
   storeName = DEFAULT_SNAPSHOT_STORE_NAME,
   key = DEFAULT_SNAPSHOT_KEY,
 ): SnapshotStorage {
-  const fallback = createLocalStorage(key);
-  const tsKey = `${key}:savedAt`;
+  const fallback = createBrowserSlot();
+  const tsKey = `${key}${SNAPSHOT_SAVED_AT_SUFFIX}`;
+  const revisionKey = `${key}${SNAPSHOT_REVISION_SUFFIX}`;
+  const unreadKey = `${key}${SNAPSHOT_UNREAD_SUFFIX}`;
   let dbPromise: Promise<IDBDatabase> | null = null;
   let lastSavedAt = 0;
 
@@ -188,33 +395,8 @@ export function createIndexedDbStorage(
     return lastSavedAt;
   };
 
-  const readFallbackSavedAt = (): number => {
-    const store = resolveBrowserLocalStorage();
-    if (!store) return 0;
-    try {
-      const raw = store.getItem(tsKey);
-      const parsed = raw ? Number(raw) : 0;
-      return Number.isFinite(parsed) ? parsed : 0;
-    } catch {
-      return 0;
-    }
-  };
-
-  const writeFallbackSavedAt = (ts: number | null): void => {
-    const store = resolveBrowserLocalStorage();
-    if (!store) return;
-    try {
-      if (ts === null) {
-        store.removeItem(tsKey);
-      } else {
-        store.setItem(tsKey, String(ts));
-      }
-    } catch {
-      // Ignore quota/security errors on metadata timestamp key.
-    }
-  };
-
-  const getDatabase = async (): Promise<IDBDatabase | null> => {
+  /** The database; `null` in a browser without IndexedDB. Rejects when it cannot be opened. */
+  const openDatabase = async (): Promise<IDBDatabase | null> => {
     const idb = resolveBrowserIndexedDb();
     if (!idb) {
       return null;
@@ -233,119 +415,186 @@ export function createIndexedDbStorage(
     }
     try {
       return await dbPromise;
-    } catch {
+    } catch (err) {
       dbPromise = null;
-      return null;
+      throw asError(err, `Failed to open IndexedDB "${dbName}"`);
     }
   };
 
-  const readIdbRecord = async (
-    db: IDBDatabase,
-  ): Promise<{ value: string | null; savedAt: number }> => {
-    return await new Promise<{ value: string | null; savedAt: number }>((resolve, reject) => {
-      const tx = db.transaction(storeName, 'readonly');
-      const store = tx.objectStore(storeName);
-      const valueReq = store.get(key);
-      const tsReq = store.get(tsKey);
-      let value: string | null = null;
-      let savedAt = 0;
-      let settled = false;
-      let remaining = 2;
-
-      const fail = (err: unknown) => {
-        if (settled) return;
-        settled = true;
-        reject(err);
-      };
-      const doneOne = () => {
-        remaining -= 1;
-        if (remaining === 0 && !settled) {
-          settled = true;
-          resolve({ value, savedAt });
-        }
-      };
-
-      valueReq.onsuccess = () => {
-        value = typeof valueReq.result === 'string' ? valueReq.result : null;
-        doneOne();
-      };
-      valueReq.onerror = () =>
-        fail(valueReq.error ?? new Error(`Failed to load snapshot from IndexedDB "${dbName}"`));
-
-      tsReq.onsuccess = () => {
-        const parsed = typeof tsReq.result === 'number' ? tsReq.result : Number(tsReq.result);
-        savedAt = Number.isFinite(parsed) ? parsed : 0;
-        doneOne();
-      };
-      tsReq.onerror = () => {
-        savedAt = 0;
-        doneOne();
-      };
-    });
-  };
-
-  return {
-    async load() {
-      let idbValue: string | null = null;
-      let idbSavedAt = 0;
-      const db = await getDatabase();
-      if (db) {
-        try {
-          const rec = await readIdbRecord(db);
-          idbValue = rec.value;
-          idbSavedAt = rec.savedAt;
-        } catch {
-          dbPromise = null;
-        }
-      }
-
-      const fallbackValue = await fallback.load();
-      const fallbackSavedAt = readFallbackSavedAt();
-
-      if (idbValue !== null && fallbackValue !== null) {
-        return fallbackSavedAt > idbSavedAt ? fallbackValue : idbValue;
-      }
-      return idbValue ?? fallbackValue;
-    },
-
-    async save(json: string) {
-      const savedAt = nextSavedAt();
-      const db = await getDatabase();
-      if (!db) {
-        await fallback.save(json);
-        writeFallbackSavedAt(savedAt);
+  /** Reads the snapshot, its time and its revision through `store`, inside its transaction. */
+  const readCopyIn = (
+    store: IDBObjectStore,
+    done: (copy: SnapshotCopy) => void,
+    fail: (err: unknown) => void,
+  ): void => {
+    const valueReq = store.get(key);
+    const tsReq = store.get(tsKey);
+    const revisionReq = store.get(revisionKey);
+    let remaining = 3;
+    let failed = false;
+    const failOnce = (err: unknown) => {
+      if (failed) return;
+      failed = true;
+      fail(err);
+    };
+    const doneOne = () => {
+      remaining -= 1;
+      if (remaining > 0 || failed) return;
+      const raw: unknown = valueReq.result;
+      if (raw !== undefined && raw !== null && typeof raw !== 'string') {
+        failOnce(new Error(`The snapshot stored in IndexedDB "${dbName}" is not text`));
         return;
       }
-      try {
-        await new Promise<void>((resolve, reject) => {
-          const tx = db.transaction(storeName, 'readwrite');
-          tx.oncomplete = () => resolve();
-          tx.onerror = () =>
-            reject(tx.error ?? new Error(`Failed to save snapshot to IndexedDB "${dbName}"`));
+      done({
+        value: typeof raw === 'string' ? raw : null,
+        savedAt: toCount(tsReq.result),
+        revision: toCount(revisionReq.result),
+      });
+    };
+    for (const req of [valueReq, tsReq, revisionReq]) {
+      req.onsuccess = doneOne;
+      req.onerror = () =>
+        failOnce(req.error ?? new Error(`Failed to load snapshot from IndexedDB "${dbName}"`));
+    }
+  };
+
+  const read = async (): Promise<StoredSnapshot> => {
+    let idbCopy: SnapshotCopy | null = null;
+    let idbError: Error | null = null;
+    try {
+      const db = await openDatabase();
+      if (db) {
+        idbCopy = await new Promise<SnapshotCopy>((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readonly');
           tx.onabort = () =>
-            reject(tx.error ?? new Error(`Aborted saving snapshot to IndexedDB "${dbName}"`));
-          const store = tx.objectStore(storeName);
-          store.put(json, key);
-          store.put(savedAt, tsKey);
+            reject(tx.error ?? new Error(`Aborted loading snapshot from IndexedDB "${dbName}"`));
+          readCopyIn(tx.objectStore(storeName), resolve, reject);
         });
-        // IDB write succeeded; clear any older fallback snapshot so reload always picks the freshest copy.
+      }
+    } catch (err) {
+      dbPromise = null;
+      idbError = asError(err, `Failed to load snapshot from IndexedDB "${dbName}"`);
+    }
+
+    const fallbackCopy = readSlotCopy(fallback, key);
+    // A copy in localStorage was written after IndexedDB last failed (a successful IndexedDB
+    // write removes it), so it is the newest one. Without it nothing says what IndexedDB holds.
+    if (idbError !== null && fallbackCopy.value === null) {
+      throw idbError;
+    }
+    const picked = pickCopy(idbCopy, fallbackCopy);
+    return { json: picked.value, revision: picked.revision };
+  };
+
+  const write = async (json: string, baseRevision: number | null): Promise<number> => {
+    const savedAt = nextSavedAt();
+    const fallbackCopy = readSlotCopy(fallback, key);
+    let db: IDBDatabase | null = null;
+    try {
+      db = await openDatabase();
+    } catch {
+      db = null;
+    }
+
+    if (db) {
+      const database = db;
+      try {
+        const outcome = await new Promise<{ revision: number; stale: boolean }>(
+          (resolve, reject) => {
+            const tx = database.transaction(storeName, 'readwrite');
+            let result: { revision: number; stale: boolean } | null = null;
+            tx.oncomplete = () => {
+              if (result) resolve(result);
+              else reject(new Error(`Saving snapshot to IndexedDB "${dbName}" wrote nothing`));
+            };
+            tx.onerror = () =>
+              reject(tx.error ?? new Error(`Failed to save snapshot to IndexedDB "${dbName}"`));
+            tx.onabort = () =>
+              reject(tx.error ?? new Error(`Aborted saving snapshot to IndexedDB "${dbName}"`));
+            const store = tx.objectStore(storeName);
+            readCopyIn(
+              store,
+              (idbCopy) => {
+                const current = pickCopy(idbCopy, fallbackCopy);
+                if (baseRevision !== null && current.revision !== baseRevision) {
+                  result = { revision: current.revision, stale: true };
+                  return;
+                }
+                const revision = Math.max(idbCopy.revision, fallbackCopy.revision) + 1;
+                if (idbCopy.value !== null && fallback.get(unreadKey) !== null) {
+                  // Nobody could read this snapshot when the user chose to start fresh.
+                  store.put(idbCopy.value, quarantineKeyFor(key));
+                }
+                store.put(json, key);
+                store.put(savedAt, tsKey);
+                store.put(revision, revisionKey);
+                result = { revision, stale: false };
+              },
+              (err) => {
+                reject(err);
+                try {
+                  tx.abort();
+                } catch {
+                  // The transaction is over already.
+                }
+              },
+            );
+          },
+        );
+        if (outcome.stale) {
+          throw new SnapshotStaleError(outcome.revision, baseRevision ?? 0);
+        }
+        // The newest copy is in IndexedDB now; a reload must not pick an older one.
         try {
-          await fallback.clear();
+          fallback.remove(key);
+          fallback.remove(tsKey);
+          fallback.remove(revisionKey);
+          fallback.remove(unreadKey);
         } catch {
           // Ignore secondary cleanup error.
         }
-        writeFallbackSavedAt(null);
-      } catch {
+        return outcome.revision;
+      } catch (err) {
+        if (err instanceof SnapshotStaleError) {
+          throw err;
+        }
         dbPromise = null;
-        await fallback.save(json);
-        writeFallbackSavedAt(savedAt);
       }
+    }
+
+    // No IndexedDB, or it refused the write: localStorage keeps the snapshot, and its newer
+    // `savedAt` makes it the copy the next start restores.
+    if (
+      baseRevision !== null &&
+      fallbackCopy.value !== null &&
+      fallbackCopy.revision !== baseRevision
+    ) {
+      throw new SnapshotStaleError(fallbackCopy.revision, baseRevision);
+    }
+    const revision = Math.max(fallbackCopy.revision, baseRevision ?? 0) + 1;
+    fallback.set(key, json);
+    fallback.set(tsKey, String(savedAt));
+    fallback.set(revisionKey, String(revision));
+    return revision;
+  };
+
+  return {
+    read,
+    write,
+
+    async load() {
+      return (await read()).json;
     },
 
+    async save(json: string) {
+      await write(json, null);
+    },
+
+    // The revision stays (see `createSlotStorage`).
     async clear() {
-      const db = await getDatabase();
-      if (db) {
-        try {
+      try {
+        const db = await openDatabase();
+        if (db) {
           await new Promise<void>((resolve, reject) => {
             const tx = db.transaction(storeName, 'readwrite');
             tx.oncomplete = () => resolve();
@@ -357,16 +606,47 @@ export function createIndexedDbStorage(
             store.delete(key);
             store.delete(tsKey);
           });
-        } catch {
-          dbPromise = null;
         }
+      } catch {
+        dbPromise = null;
       }
       try {
-        await fallback.clear();
+        fallback.remove(key);
+        fallback.remove(tsKey);
       } catch {
         // Ignore secondary cleanup error.
       }
-      writeFallbackSavedAt(null);
+    },
+
+    async quarantine(json: string) {
+      const quarantineKey = quarantineKeyFor(key);
+      try {
+        const db = await openDatabase();
+        if (db) {
+          await new Promise<void>((resolve, reject) => {
+            const tx = db.transaction(storeName, 'readwrite');
+            tx.oncomplete = () => resolve();
+            tx.onerror = () =>
+              reject(tx.error ?? new Error(`Failed to keep snapshot in IndexedDB "${dbName}"`));
+            tx.onabort = () =>
+              reject(tx.error ?? new Error(`Aborted keeping snapshot in IndexedDB "${dbName}"`));
+            tx.objectStore(storeName).put(json, quarantineKey);
+          });
+          return quarantineKey;
+        }
+      } catch {
+        dbPromise = null;
+      }
+      fallback.set(quarantineKey, json);
+      return quarantineKey;
+    },
+
+    markUnread() {
+      try {
+        fallback.set(unreadKey, '1');
+      } catch {
+        // Without the mark the snapshot is still kept by IndexedDB refusing the write.
+      }
     },
   };
 }
@@ -379,15 +659,30 @@ export function createDefaultSnapshotStorage(): SnapshotStorage {
   return createIndexedDbStorage();
 }
 
+/** The persistence attached to the running shell, if any (`persistSnapshotNow`). */
+let activePersistence: { persistNow(snapshotJson: string): Promise<void> } | null = null;
+
 /**
  * Writes a snapshot to browser storage right away (no debounce), so a snapshot the user just
  * imported survives a reload even if the tab closes before the next debounced save.
+ *
+ * Without an explicit `storage` the write goes through the attached persistence: it is refused
+ * (`SnapshotSavingPausedError`) while saving is paused, and it is a compare-and-swap like every
+ * other save.
  */
 export async function persistSnapshotNow(
   snapshotJson: string,
-  storage: SnapshotStorage = createDefaultSnapshotStorage(),
+  storage?: SnapshotStorage,
 ): Promise<void> {
-  await storage.save(snapshotJson);
+  if (storage) {
+    await storage.save(snapshotJson);
+    return;
+  }
+  if (activePersistence) {
+    await activePersistence.persistNow(snapshotJson);
+    return;
+  }
+  await createDefaultSnapshotStorage().save(snapshotJson);
 }
 
 const PERSIST_TRIGGER_RPC_METHODS = new Set<string>([
@@ -425,15 +720,20 @@ function shouldPersistEvent(eventJson: string): boolean {
 /**
  * Wires automatic JSON vault snapshot persistence onto a `WasmBridge`:
  *
- * 1. Loads any existing snapshot from `storage` and restores it via `bridge.importSnapshot`
- *    before subscribing to vault events (falling back cleanly to the fresh demo vault if
- *    the stored snapshot is missing or corrupt).
- * 2. Subscribes to `bridge.subscribe` and debounces `bridge.exportSnapshot()` -> `storage.save()`
+ * 1. Becomes the tab that saves, or learns that another tab is (`options.tabs`), then loads the
+ *    stored snapshot from `storage` and restores it via `bridge.importSnapshot`.
+ * 2. Subscribes to `bridge.subscribe` and debounces `bridge.exportSnapshot()` -> `storage.write()`
  *    whenever a `vault.changed` (other than `reason: 'closed'`), `theme.changed`, or
  *    `settings.changed` event arrives, as well as when settings-mutating RPCs (`spell.setConfig`,
- *    etc.) complete without emitting a `ShellEvent`.
+ *    etc.) complete without emitting a `ShellEvent`. Each write names the revision this tab's
+ *    notebook comes from and is refused when the stored one is newer.
  * 3. Flushes pending debounced writes on `beforeunload`, `pagehide`, and `visibilitychange`
  *    (`hidden`) in browser environments, and exposes manual `flush()`, `clear()`, and `dispose()`.
+ *
+ * Nothing is saved while `getState().blocked` is set: when the storage could not be read
+ * (`load_error`) or the shell rejected the stored snapshot (`unrestorable`), until the user picks
+ * `retry()` or `startFresh()`; and while another tab is the writer (`other_tab`, `stale`), until
+ * `takeOver()`. The stored snapshot stays as it is all that time.
  */
 export async function attachWasmSnapshotPersistence(
   bridge: WasmBridge,
@@ -442,6 +742,7 @@ export async function attachWasmSnapshotPersistence(
 ): Promise<WasmSnapshotPersistence> {
   const debounceMs = Math.max(0, options?.debounceMs ?? DEFAULT_PERSISTENCE_DEBOUNCE_MS);
   const flushOnPageHide = options?.flushOnPageHide ?? true;
+  const tabs = options?.tabs ?? null;
 
   const reportError = (phase: SnapshotErrorPhase, error: unknown): void => {
     if (options?.onError) {
@@ -451,33 +752,31 @@ export async function attachWasmSnapshotPersistence(
     console.warn(`[brulion-wasm] snapshot ${phase} failed:`, error);
   };
 
+  const readStored = async (): Promise<StoredSnapshot> =>
+    storage.read ? await storage.read() : { json: await storage.load(), revision: 0 };
+  const writeStored = async (json: string, base: number | null): Promise<number> => {
+    if (storage.write) {
+      return await storage.write(json, base);
+    }
+    await storage.save(json);
+    return (base ?? 0) + 1;
+  };
+
   let restoreStatus: SnapshotRestoreStatus = 'empty';
   let restoreError: string | null = null;
-
-  if (typeof bridge.importSnapshot !== 'function') {
-    restoreStatus = 'unsupported';
-  } else {
-    let saved: string | null = null;
-    let loadFailed = false;
-    try {
-      saved = await storage.load();
-    } catch (err) {
-      loadFailed = true;
-      restoreError = formatError(err);
-      reportError('load', err);
-    }
-
-    if (!loadFailed && saved !== null && saved.length > 0) {
-      try {
-        bridge.importSnapshot(saved);
-        restoreStatus = 'restored';
-      } catch (err) {
-        restoreStatus = 'corrupt';
-        restoreError = formatError(err);
-        reportError('restore', err);
-      }
-    }
-  }
+  /** Set until the user chooses what to do with a storage or a snapshot that cannot be used. */
+  let recovery: {
+    kind: 'load_error' | 'unrestorable';
+    error: string;
+    raw: string | null;
+  } | null = null;
+  /** Set while another tab saves the notebook. */
+  let tabBlock: 'other_tab' | 'stale' | null = null;
+  /** The stored revision this tab's notebook comes from; `null` writes without the check. */
+  let baseRevision: number | null = null;
+  let generation = 0;
+  /** `importSnapshot` is running: its `vault.changed` is not an edit to save. */
+  let restoring = false;
 
   let disposed = false;
   let dirty = false;
@@ -492,7 +791,39 @@ export async function attachWasmSnapshotPersistence(
       return null;
     }
   };
-  let lastSavedRevision: number | null = readRevision();
+  let lastSavedRevision: number | null = null;
+
+  const computeState = (): WasmPersistenceState => ({
+    blocked: recovery
+      ? { kind: recovery.kind, error: recovery.error, storedAvailable: recovery.raw !== null }
+      : tabBlock
+        ? { kind: tabBlock, error: null, storedAvailable: false }
+        : null,
+    generation,
+  });
+  let state = computeState();
+  const stateListeners = new Set<() => void>();
+  const publish = (): void => {
+    const next = computeState();
+    const a = state.blocked;
+    const b = next.blocked;
+    const sameBlock =
+      a === b ||
+      (a !== null &&
+        b !== null &&
+        a.kind === b.kind &&
+        a.error === b.error &&
+        a.storedAvailable === b.storedAvailable);
+    if (sameBlock && state.generation === next.generation) {
+      return;
+    }
+    state = next;
+    for (const listener of Array.from(stateListeners)) {
+      listener();
+    }
+  };
+
+  const canSave = (): boolean => !disposed && recovery === null && tabBlock === null;
 
   const cancelDebounceTimer = () => {
     if (debounceTimer !== null) {
@@ -501,8 +832,79 @@ export async function attachWasmSnapshotPersistence(
     }
   };
 
+  /**
+   * Reads the stored snapshot and puts it into the shell. A storage that cannot be read and a
+   * snapshot the shell rejects both end as `recovery`, with the stored snapshot left alone.
+   * Resolves with whether the shell's notebook was replaced.
+   */
+  const restoreFromStorage = async (): Promise<boolean> => {
+    if (typeof bridge.importSnapshot !== 'function') {
+      restoreStatus = 'unsupported';
+      return false;
+    }
+    let stored: StoredSnapshot;
+    try {
+      stored = await readStored();
+    } catch (err) {
+      restoreStatus = 'load_error';
+      restoreError = formatError(err);
+      recovery = { kind: 'load_error', error: restoreError, raw: null };
+      reportError('load', err);
+      return false;
+    }
+    baseRevision = stored.revision;
+    if (stored.json !== null && stored.json.length > 0) {
+      restoring = true;
+      try {
+        bridge.importSnapshot(stored.json);
+      } catch (err) {
+        restoreStatus = 'corrupt';
+        restoreError = formatError(err);
+        recovery = { kind: 'unrestorable', error: restoreError, raw: stored.json };
+        reportError('restore', err);
+        return false;
+      } finally {
+        restoring = false;
+      }
+      restoreStatus = 'restored';
+      restoreError = null;
+      recovery = null;
+      return true;
+    }
+    restoreStatus = 'empty';
+    restoreError = null;
+    recovery = null;
+    return false;
+  };
+
+  /**
+   * Replaces the notebook in memory with the stored one, dropping what was pending here. With
+   * nothing stored (or nothing restorable) the notebook in memory stays.
+   */
+  const reloadFromStorage = async (): Promise<void> => {
+    cancelDebounceTimer();
+    if (inFlightSave) {
+      await inFlightSave;
+    }
+    const replaced = await restoreFromStorage();
+    cancelDebounceTimer();
+    lastSavedRevision = readRevision();
+    if (replaced) {
+      dirty = false;
+      generation += 1;
+    }
+  };
+
+  /** Recovery actions and tab changes run one after another. */
+  let queue: Promise<unknown> = Promise.resolve();
+  const enqueue = <T>(task: () => Promise<T>): Promise<T> => {
+    const run = queue.then(task, task);
+    queue = run.catch(() => {});
+    return run;
+  };
+
   const runSaveLoop = async (): Promise<void> => {
-    while (dirty && !disposed && debounceTimer === null) {
+    while (dirty && canSave() && debounceTimer === null) {
       dirty = false;
       if (typeof bridge.exportSnapshot !== 'function') {
         return;
@@ -510,11 +912,18 @@ export async function attachWasmSnapshotPersistence(
       try {
         const revAtSnapshot = readRevision();
         const snapshotJson = bridge.exportSnapshot();
-        await storage.save(snapshotJson);
+        baseRevision = await writeStored(snapshotJson, baseRevision);
         if (revAtSnapshot !== null) {
           lastSavedRevision = revAtSnapshot;
         }
       } catch (err) {
+        if (err instanceof SnapshotStaleError) {
+          // Another tab saved a newer notebook: this one must not be written over it.
+          dirty = true;
+          tabBlock = 'stale';
+          cancelDebounceTimer();
+          publish();
+        }
         reportError('save', err);
         return;
       }
@@ -529,7 +938,7 @@ export async function attachWasmSnapshotPersistence(
       if (inFlightSave === promise) {
         inFlightSave = null;
       }
-      if (dirty && !disposed && debounceTimer === null) {
+      if (dirty && canSave() && debounceTimer === null) {
         void triggerSave();
       }
     });
@@ -542,21 +951,24 @@ export async function attachWasmSnapshotPersistence(
       return;
     }
     dirty = true;
+    if (!canSave()) {
+      return;
+    }
     cancelDebounceTimer();
     debounceTimer = setTimeout(() => {
       debounceTimer = null;
-      if (dirty && !disposed) {
+      if (dirty && canSave()) {
         void triggerSave();
       }
     }, debounceMs);
   };
 
   const flush = async (): Promise<void> => {
-    if (disposed) {
+    if (!canSave()) {
       return;
     }
     cancelDebounceTimer();
-    while (!disposed && ((dirty && debounceTimer === null) || inFlightSave !== null)) {
+    while (canSave() && ((dirty && debounceTimer === null) || inFlightSave !== null)) {
       if (inFlightSave) {
         await inFlightSave;
       } else {
@@ -574,8 +986,140 @@ export async function attachWasmSnapshotPersistence(
     await storage.clear();
   };
 
+  const persistNow = async (snapshotJson: string): Promise<void> => {
+    if (!canSave()) {
+      throw new SnapshotSavingPausedError();
+    }
+    if (inFlightSave) {
+      await inFlightSave;
+    }
+    if (!canSave()) {
+      throw new SnapshotSavingPausedError();
+    }
+    try {
+      baseRevision = await writeStored(snapshotJson, baseRevision);
+    } catch (err) {
+      if (err instanceof SnapshotStaleError) {
+        tabBlock = 'stale';
+        cancelDebounceTimer();
+        publish();
+      }
+      throw err;
+    }
+  };
+
+  const storedSnapshot = async (): Promise<string | null> => {
+    if (recovery && recovery.raw !== null) {
+      return recovery.raw;
+    }
+    return (await readStored()).json;
+  };
+
+  const currentSnapshot = (): string | null => {
+    if (typeof bridge.exportSnapshot !== 'function') return null;
+    try {
+      return bridge.exportSnapshot();
+    } catch {
+      return null;
+    }
+  };
+
+  const retry = (): Promise<void> =>
+    enqueue(async () => {
+      if (disposed || recovery === null) return;
+      await reloadFromStorage();
+      publish();
+    });
+
+  const startFresh = (): Promise<void> =>
+    enqueue(async () => {
+      if (disposed || recovery === null) return;
+      const keepAside = async (raw: string): Promise<void> => {
+        if (!storage.quarantine) {
+          throw new Error('This storage cannot keep the stored notebook aside');
+        }
+        await storage.quarantine(raw);
+      };
+      if (recovery.raw !== null) {
+        await keepAside(recovery.raw);
+      } else {
+        // The storage could not be read at the start; it may answer now.
+        let stored: StoredSnapshot | null = null;
+        try {
+          stored = await readStored();
+        } catch {
+          stored = null;
+        }
+        if (stored) {
+          if (stored.json !== null && stored.json.length > 0) {
+            await keepAside(stored.json);
+          }
+          baseRevision = stored.revision;
+        } else {
+          // Still unread: the write that first reaches the slot keeps what it finds there.
+          storage.markUnread?.();
+          baseRevision = null;
+        }
+      }
+      recovery = null;
+      dirty = true;
+      publish();
+      await flush();
+    });
+
+  const takeOver = (): Promise<void> =>
+    enqueue(async () => {
+      if (disposed) return;
+      if (tabs) {
+        await tabs.takeOver();
+      }
+      await reloadFromStorage();
+      tabBlock = null;
+      publish();
+    });
+
+  let isWriter = true;
+  if (tabs) {
+    try {
+      isWriter = await tabs.start({
+        onLost: () => {
+          if (disposed) return;
+          tabBlock = 'other_tab';
+          cancelDebounceTimer();
+          publish();
+        },
+        onGranted: () =>
+          enqueue(async () => {
+            if (disposed) return;
+            await reloadFromStorage();
+            tabBlock = null;
+            publish();
+          }),
+        onReleaseRequested: () =>
+          enqueue(async () => {
+            if (disposed) return;
+            await flush();
+            tabBlock = 'other_tab';
+            cancelDebounceTimer();
+            publish();
+          }),
+      });
+    } catch (err) {
+      // Without coordination every save still is a compare-and-swap on the stored revision.
+      console.warn('[brulion-wasm] tab coordination is unavailable:', err);
+      isWriter = true;
+    }
+  }
+
+  if (!isWriter) {
+    tabBlock = 'other_tab';
+  }
+  await enqueue(restoreFromStorage);
+  lastSavedRevision = readRevision();
+  publish();
+
   const unsubscribeBridge = bridge.subscribe((eventJson) => {
-    if (disposed) {
+    if (disposed || restoring) {
       return;
     }
     if (shouldPersistEvent(eventJson)) {
@@ -621,7 +1165,7 @@ export async function attachWasmSnapshotPersistence(
   const cleanupLifecycleListeners: Array<() => void> = [];
   if (flushOnPageHide) {
     const handleFlushEvent = () => {
-      if (dirty && !disposed) {
+      if (dirty && canSave()) {
         void flush();
       }
     };
@@ -648,6 +1192,9 @@ export async function attachWasmSnapshotPersistence(
     }
   }
 
+  const handle = { persistNow };
+  activePersistence = handle;
+
   const dispose = (): void => {
     if (disposed) {
       return;
@@ -656,6 +1203,11 @@ export async function attachWasmSnapshotPersistence(
     dirty = false;
     cancelDebounceTimer();
     unsubscribeBridge();
+    if (activePersistence === handle) {
+      activePersistence = null;
+    }
+    tabs?.dispose();
+    stateListeners.clear();
     if (rpcWrapped && bridge.rpc === wrappedRpc) {
       try {
         bridge.rpc = originalRpc;
@@ -670,8 +1222,24 @@ export async function attachWasmSnapshotPersistence(
   };
 
   return {
-    restoreStatus,
-    restoreError,
+    get restoreStatus() {
+      return restoreStatus;
+    },
+    get restoreError() {
+      return restoreError;
+    },
+    getState: () => state,
+    subscribe(listener) {
+      stateListeners.add(listener);
+      return () => {
+        stateListeners.delete(listener);
+      };
+    },
+    storedSnapshot,
+    currentSnapshot,
+    retry,
+    startFresh,
+    takeOver,
     flush,
     clear,
     dispose,

@@ -1,17 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
 import { isAnyLanguageLoaded, isLanguageLoaded, loadLanguage, rememberLanguage } from '@/i18n';
 import { useDictionariesRevision } from '@/i18n/useI18n';
-import type { BrulionClient } from '@/rpc';
+import type { BrulionClient, WasmSnapshotPersistence } from '@/rpc';
 import { AppShell } from '@/shell/AppShell';
 import { BootFrame } from '@/shell/BootFrame';
 import { reportInteractive } from '@/shell/startupTiming';
 import { PageWindowShell } from '@/shell/PageWindowShell';
 import { QuickCaptureWindow } from '@/shell/QuickCaptureWindow';
 import { TrayCalendarWindow } from '@/shell/TrayCalendarPopup';
+import { WasmPersistenceGate } from '@/shell/WasmPersistenceGate';
 import { useAppStore } from '@/store/appStore';
 
 export interface AppProps {
   client?: BrulionClient;
+  /** The browser build's snapshot persistence; `null` in the desktop and Android apps. */
+  persistence?: WasmSnapshotPersistence | null;
   windowKindOverride?: string | null;
   windowPageIdOverride?: string | null;
   windowInitialTextOverride?: string;
@@ -19,6 +22,7 @@ export interface AppProps {
 
 export function App({
   client,
+  persistence,
   windowKindOverride,
   windowPageIdOverride,
   windowInitialTextOverride,
@@ -91,7 +95,12 @@ export function App({
     return <PageWindowShell initialPageId={windowParams.pageId} />;
   }
 
-  return <AppShell />;
+  return (
+    <>
+      <AppShell />
+      {persistence ? <WasmPersistenceGate persistence={persistence} /> : null}
+    </>
+  );
 }
 
 export default App;

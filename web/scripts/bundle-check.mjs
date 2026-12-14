@@ -29,6 +29,16 @@ const LAZY_CHUNKS = [
     markers: ['brulion:browser-sync-etags', 'brulion:browser-automation-rules'],
   },
   {
+    name: 'wasmTabs',
+    why: "the browser build's tab coordination (loaded on the WASM path only)",
+    markers: ['The lock of the tab that saves could not be taken'],
+  },
+  {
+    name: 'WasmPersistenceDialog',
+    why: "the browser build's paused-saving dialog (loaded when saving is first paused)",
+    markers: ['persistence-start-fresh', '.wp-dialog__actions'],
+  },
+  {
     name: 'ipcDomBridge',
     why: "the remote control's DOM bridge (loaded with its first request)",
     markers: ['The window does not answer'],

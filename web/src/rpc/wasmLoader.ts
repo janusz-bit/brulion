@@ -15,6 +15,7 @@ import {
   attachWasmSnapshotPersistence,
   createIndexedDbStorage,
   type SnapshotStorage,
+  type SnapshotTabCoordinator,
   type WasmSnapshotPersistence,
   type WasmSnapshotPersistenceOptions,
 } from './wasmPersistence';
@@ -48,6 +49,12 @@ export interface InitWebRuntimeOptions {
   storage?: SnapshotStorage;
   /** Options forwarded to `attachWasmSnapshotPersistence`. */
   persistence?: WasmSnapshotPersistenceOptions;
+  /**
+   * Decides which tab of the browser saves the notebook. Default: Web Locks and a
+   * `BroadcastChannel` (`wasmTabs.ts`) with the default storage, none with a `storage` of the
+   * caller's; `null` turns it off.
+   */
+  tabs?: SnapshotTabCoordinator | null;
   /** Options forwarded to `createMockTransport` when falling back to standalone web mock mode. */
   mockOptions?: MockTransportOptions;
   /** Explicit async WASM initializer hook (overrides `window.__BRULION_INIT_WASM__`). */
@@ -143,7 +150,9 @@ export async function bootstrapWasmModule(
  * Initializes the active Brulion web runtime transport and client:
  * - Tauri v2 (`isTauriRuntime()`) -> `createTauriTransport()`
  * - WASM (`window.__BRULION_WASM__` or `window.__BRULION_INIT_WASM__`) -> restores and attaches
- *   IndexedDB/localStorage snapshot persistence, then returns `createWasmTransport()`
+ *   IndexedDB/localStorage snapshot persistence, then returns `createWasmTransport()`. Whether
+ *   the stored notebook was restored is in `runtime.persistence.getState()`: the shell shows a
+ *   recovery dialog while saving is paused (`WasmPersistenceGate`)
  * - Standalone web dev/test -> `createMockTransport()`
  */
 export async function initWebRuntime(options?: InitWebRuntimeOptions): Promise<WebRuntime> {
@@ -187,7 +196,15 @@ export async function initWebRuntime(options?: InitWebRuntimeOptions): Promise<W
 
   if (bridge) {
     const storage = options?.storage ?? createIndexedDbStorage();
-    const persistence = await attachWasmSnapshotPersistence(bridge, storage, options?.persistence);
+    let tabs = options?.tabs ?? options?.persistence?.tabs ?? null;
+    if (options?.tabs === undefined && options?.persistence?.tabs === undefined && !options?.storage) {
+      // Browser-only code: kept out of the entry chunk a Tauri start loads.
+      tabs = (await import('./wasmTabs')).createSnapshotTabCoordinator();
+    }
+    const persistence = await attachWasmSnapshotPersistence(bridge, storage, {
+      ...options?.persistence,
+      tabs,
+    });
     const transport = createWasmTransport(bridge, {
       onDispose: () => persistence.dispose(),
     });

@@ -367,8 +367,10 @@ impl BrowserShell {
     /// replacing the target vault directory (and any persisted extra notebooks and backups) and
     /// rebuilding the live `VaultIndex`.
     ///
-    /// Validation and base64 decoding happen upfront so malformed input leaves the existing vault
-    /// untouched.
+    /// Validation and base64 decoding happen upfront so malformed input (invalid JSON, another
+    /// [`SNAPSHOT_VERSION`], an unsafe path, a path that is both a file and a folder, invalid
+    /// base64) leaves the existing vault untouched and emits no event. A restored snapshot emits
+    /// `vault.changed` (`reason: "opened"`).
     pub fn import_snapshot_json(&mut self, json: &str) -> Result<(), String> {
         let snapshot: VaultSnapshot = serde_json::from_str(json)
             .map_err(|err| format!("Invalid vault snapshot JSON: {err}"))?;
@@ -497,8 +499,20 @@ fn validate_backup_name(backup_name: &str) -> Result<(), String> {
 
 fn decode_snapshot_files(files: BTreeMap<String, SnapshotEntry>) -> Result<DecodedFiles, String> {
     let mut decoded_files: DecodedFiles = Vec::with_capacity(files.len());
+    for rel in files.keys() {
+        validate_relative_path(rel)?;
+        // A path that is a file in one entry and a folder in another cannot be written; found
+        // here, before anything is replaced, it leaves the vault as it was.
+        for (slash, _) in rel.match_indices('/') {
+            if files.contains_key(&rel[..slash]) {
+                return Err(format!(
+                    "Snapshot path '{}' is both a file and a folder of '{rel}'",
+                    &rel[..slash]
+                ));
+            }
+        }
+    }
     for (rel, entry) in files {
-        validate_relative_path(&rel)?;
         let bytes = match entry {
             SnapshotEntry::Utf8(text) => text.into_bytes(),
             SnapshotEntry::Base64(b64) => base64_decode(&b64)
@@ -1067,6 +1081,154 @@ mod tests {
         assert!(
             parsed.files.contains_key(".brulion/habits.json"),
             "habits store must remain preserved inside exported snapshot"
+        );
+    }
+
+    fn fixed_clock() -> Arc<BrowserClock> {
+        let dt = jiff::civil::date(2026, 12, 10).at(12, 0, 0, 0);
+        Arc::new(BrowserClock::fixed(
+            dt,
+            1_796_900_400_000,
+            jiff::tz::TimeZone::UTC,
+        ))
+    }
+
+    #[test]
+    fn rejected_import_leaves_the_vault_untouched() {
+        const NOTE: &str = "Zażółć gęślą jaźń";
+        const BODY: &str = "- Pchnąć w tę łódź jeża lub ośm skrzyń fig\n- ąćęłńóśźż ĄĆĘŁŃÓŚŹŻ\n";
+        let mut shell = BrowserShell::new_demo_with_clock("pl", fixed_clock());
+        let created = shell
+            .rpc_json("page.create", &format!(r#"{{"title":"{NOTE}"}}"#))
+            .unwrap();
+        let created: serde_json::Value = serde_json::from_str(&created).unwrap();
+        let id = created["id"].as_str().unwrap().to_string();
+        shell
+            .rpc_json(
+                "page.write",
+                &serde_json::json!({ "pageId": id, "content": BODY }).to_string(),
+            )
+            .unwrap();
+        shell
+            .rpc_json("habits.create", r#"{"name":"Ćwiczenia","targetPerWeek":3}"#)
+            .unwrap();
+        let _ = shell.drain_events_json();
+
+        let before = shell.export_snapshot_json().unwrap();
+        let before_revision = shell.persistence_revision();
+        let note_path = format!("/brulion-web/{NOTE}.md");
+        let before_note = shell.fs().file(&note_path).expect("the note is a file");
+        assert_eq!(String::from_utf8(before_note.clone()).unwrap(), BODY);
+
+        let mut valid: serde_json::Value = serde_json::from_str(&before).unwrap();
+        let rejected: Vec<(&str, String)> = vec![
+            ("corrupt JSON", "{not valid json!!!".to_string()),
+            ("truncated JSON", before[..before.len() / 2].to_string()),
+            ("empty text", String::new()),
+            ("not an object", "[1,2,3]".to_string()),
+            ("unsupported version", {
+                valid["version"] = serde_json::json!(SNAPSHOT_VERSION + 1);
+                let text = valid.to_string();
+                valid["version"] = serde_json::json!(SNAPSHOT_VERSION);
+                text
+            }),
+            (
+                "invalid base64",
+                r#"{"version":1,"vaultPath":"/brulion-web","files":{"Nowa.md":{"encoding":"utf8","data":"x"},"obraz.png":{"encoding":"base64","data":"@@@@"}}}"#.to_string(),
+            ),
+            (
+                "path traversal",
+                r#"{"version":1,"vaultPath":"/brulion-web","files":{"../poza.md":{"encoding":"utf8","data":"x"}}}"#.to_string(),
+            ),
+            (
+                "absolute path",
+                r#"{"version":1,"vaultPath":"/brulion-web","files":{"/etc/passwd":{"encoding":"utf8","data":"x"}}}"#.to_string(),
+            ),
+            (
+                "relative vault path",
+                r#"{"version":1,"vaultPath":"brulion-web","files":{"Nowa.md":{"encoding":"utf8","data":"x"}}}"#.to_string(),
+            ),
+            (
+                "a file that is also a folder",
+                r#"{"version":1,"vaultPath":"/brulion-web","files":{"Żółw":{"encoding":"utf8","data":"x"},"Żółw/Łąka.md":{"encoding":"utf8","data":"y"}}}"#.to_string(),
+            ),
+            (
+                "invalid base64 in another notebook",
+                r#"{"version":1,"vaultPath":"/brulion-web","files":{"Nowa.md":{"encoding":"utf8","data":"x"}},"extraVaults":{"/brulion-web-praca":{"zdjęcie.png":{"encoding":"base64","data":"abc"}}}}"#.to_string(),
+            ),
+            (
+                "unsafe path in the backups",
+                r#"{"version":1,"vaultPath":"/brulion-web","files":{"Nowa.md":{"encoding":"utf8","data":"x"}},"backups":{"a/../../b.zip":{"encoding":"utf8","data":"x"}}}"#.to_string(),
+            ),
+        ];
+
+        for (what, snapshot) in rejected {
+            let err = shell
+                .import_snapshot_json(&snapshot)
+                .expect_err(&format!("{what}: the import must be rejected"));
+            assert!(!err.is_empty(), "{what}: the rejection says why");
+            assert_eq!(
+                shell.export_snapshot_json().unwrap(),
+                before,
+                "{what}: the notebook is as it was"
+            );
+            assert_eq!(
+                shell.fs().file(&note_path),
+                Some(before_note.clone()),
+                "{what}: the note's bytes are as they were"
+            );
+            assert_eq!(
+                shell.persistence_revision(),
+                before_revision,
+                "{what}: nothing was written"
+            );
+            assert!(
+                shell.drain_events_json().is_empty(),
+                "{what}: a rejected import emits no event"
+            );
+            assert_eq!(shell.vault_path(), "/brulion-web", "{what}");
+        }
+
+        // The notebook is still open and the note still answers.
+        let page = shell
+            .rpc_json(
+                "page.read",
+                &serde_json::json!({ "pageId": id }).to_string(),
+            )
+            .unwrap();
+        assert!(page.contains("Pchnąć w tę łódź jeża"), "{page}");
+    }
+
+    #[test]
+    fn restored_import_emits_vault_changed_opened() {
+        let mut source = BrowserShell::new_demo_with_clock("pl", fixed_clock());
+        source
+            .rpc_json("page.create", r#"{"title":"Źródło ąćęłńóśźż"}"#)
+            .unwrap();
+        let snapshot = source.export_snapshot_json().unwrap();
+
+        let mut shell = BrowserShell::new_demo_with_clock("pl", fixed_clock());
+        let _ = shell.drain_events_json();
+        shell.import_snapshot_json(&snapshot).unwrap();
+        let events: Vec<ShellEvent> = shell
+            .drain_events_json()
+            .into_iter()
+            .map(|json| serde_json::from_str(&json).unwrap())
+            .collect();
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                ShellEvent::VaultChanged { vault_path, reason }
+                    if vault_path == "/brulion-web"
+                        && *reason == brulion_app_shell::VaultChangeReason::Opened
+            )),
+            "{events:?}"
+        );
+        assert!(
+            shell
+                .fs()
+                .file("/brulion-web/Źródło ąćęłńóśźż.md")
+                .is_some()
         );
     }
 }
