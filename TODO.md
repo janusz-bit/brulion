@@ -58,22 +58,6 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
   * **Tests:** `cargo test` in `rust/`, `src-tauri/`, and `plugins/` (including
     `brulion-wasm-plugins` `builtin_freshness`), plus `npm --prefix web run check`.
 
-* **Wire `brulion_tr::set_translator` to the active UI language across `brulion-app-shell`,
-  `src-tauri`, and `src-wasm`** *(proposed by Opus 5.5 in PR #357, 2026-12-14)*
-  * **Problem:** No production host calls `brulion_tr::set_translator(brulion_tr::catalog_translator(lang))`
-    yet, so Rust `tr!` catalogs (including the Polish/German Todoist import warnings added in PR
-    #357) remain English at runtime; `src-tauri/src/cloud_import.rs` also returns hard-coded
-    English errors (`"Enter the Todoist API token first."`, etc.), and `docs/RUST.md` (R12/P5) plus
-    `rust/crates/brulion-tr/Cargo.toml` still describe Qt's removed `.ts` catalogs.
-  * **Done when:** Startup and language-change paths in `brulion-app-shell`, `src-tauri`, and
-    `src-wasm` install `brulion_tr::catalog_translator(lang)`, `src-tauri/src/cloud_import.rs`
-    uses `brulion-tr` for user-facing messages (with Polish/German entries in `brulion-tr`), and
-    `docs/RUST.md` R12/P5 plus `rust/crates/brulion-tr/Cargo.toml` describe the built-in Rust
-    catalog.
-  * **Tests:** Rust integration tests in `brulion-app-shell`, `src-tauri`, and `brulion-tr`
-    verifying switching UI language to `pl`/`de`/`en` updates `tr!` output live (including Todoist
-    import warnings/errors).
-
 * **List and resolve `.brulion/config.conflict-*.json` and `.brulion/chats/*.conflict-*.json`
   conflict copies in Sync Center, sync conflict detectors, and `brulion-app-shell`** *(proposed by
   Opus 5.5 in PR #359 and Gemini 4 Neon in PR #378, merged & verified 2026-12-14)*
