@@ -327,17 +327,6 @@ no open items left.
   * **Tests:** Verify cross-document links and that no outdated formula/claim remains in the touched
     sections.
 
-* **Keep same-second replies attached to their parent thread in `brulion-comments`** *(proposed by
-  Fable 5.2 in PR #294, 2026-12-14)*
-  * **Problem:** `brulion_comments::threads_of` (`rust/crates/brulion-comments/src/lib.rs`) orders
-    comments with equal timestamps by filename and treats a reply referencing a comment not yet
-    seen as a new root thread; when a reply filename sorts before its parent within the same second
-    (e.g. `…-jan-…` replying to `…-zaneta-…`), it splits into a separate thread.
-  * **Done when:** A reply whose `reply-to` names a comment with the same timestamp joins that
-    comment's thread regardless of filename order.
-  * **Tests:** Unit/integration tests in `rust/crates/brulion-comments/tests/comments.rs` covering
-    same-second replies sorting before and after their parent (with Polish diacritics).
-
 * **Block comments polish: reading-view selection, block menu action, scroll-to-block, and guide
   (`en`/`pl`/`de`)** *(proposed by Fable 5.2 in PR #294, 2026-12-14)*
   * **Problem:** `handleSelectionComment` in `web/src/views/PageView.tsx` passes only the quote text
