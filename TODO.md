@@ -56,22 +56,6 @@ no open items left.
   * **Tests:** Rust unit tests for `previewUrl` config/validation, Vitest tests for Code mode script
     preview action, and a desktop E2E test verifying window/preview invocation.
 
-* **Flashcards: render bold and `{{…}}` clozes in the editor and add PageRank link-weighted ease for
-  note reviews** *(existing TODO, verified by Opus 5.5 & Sonnet 5.5)*
-  * **Problem:** `plugins/fiszki` already parses bold and `{…}` clozes, but
-    `web/src/shell/InlineMarkdown.tsx:423` does not render them visually as cloze cards in the
-    editor; whole-note reviews (`rust/crates/brulion-app-shell/src/study.rs:1410-1451`,
-    `docs/SYNTAX.md:3131`) order by path and lack the Spaced Repetition plugin's link-weighted
-    PageRank ease formula (`ease = (1 - c) * baseEase + c * sum(links * pagerank * ease) /
-    sum(links * pagerank)`).
-  * **Done when:** Editor inline rendering highlights bold and `{{…}}` clozes clearly using Nocny 2
-    tokens, and new note-review ease computes link-graph PageRank weighting matching
-    `srs-algorithm-osr.ts` (averaged with the note's card ease when present), updating
-    `docs/SYNTAX.md` §15 and `docs/UI.md`.
-  * **Tests:** Rust unit tests for PageRank ease calculation on cyclic/disconnected/Polish note
-    graphs; Vitest tests for `InlineMarkdown` cloze rendering; before/after screenshots via
-    `scripts/app-control.sh`.
-
 * **Flashcards: support recall-fork `tracked_files.json` FSRS state and picture occlusion cards**
   *(existing TODO, verified by Opus 5.5 & Sonnet 5.5)*
   * **Problem:** Neither external FSRS state from Obsidian Spaced Repetition's recall fork
@@ -318,16 +302,6 @@ no open items left.
   * **Tests:** Vitest for the storage functions (IndexedDB and `localStorage`) and the view
     (`web/src/views/BackupsBrowserWasm.test.tsx`); Playwright: start fresh over a seeded
     unsupported snapshot, then find, download and delete it in Backups.
-
-* **Handle follow-up `ClientAction::Connect` in `AppSocketBridge::pump` (`brulion-cli`)**
-  *(proposed by Opus 5.5 in PR #289, 2026-12-14)*
-  * **Problem:** `AppSocketBridge::pump` (`rust/crates/brulion-cli/src/commands/serve_runtime.rs:269`)
-    silently ignores `ClientAction::Connect` emitted among follow-up actions (`ClientAction::Connect
-    => {}`), which would stall the app socket link if a zero retry delay is ever returned.
-  * **Done when:** Follow-up `ClientAction::Connect` actions are recorded and trigger a reconnect on
-    the next pump instead of being dropped.
-  * **Tests:** Unit test in `brulion-cli` `serve_runtime::app_bridge_tests` verifying a follow-up
-    `ClientAction::Connect` reconnects cleanly.
 
 * **Sync docs after recent PRs (Todoist guide, Windows loopback IPC, `journal.capture` write guard,
   bundled Hunspell dictionaries, `brulion-markdown` lone-`\r`, per-ABI Android `versionCode`,
@@ -740,3 +714,48 @@ no open items left.
     and moves the resolved conflict copy to `.trash/`.
   * **Tests:** `brulion-app-shell` RPC tests covering GitHub and Syncthing comment conflict copies
     with Polish text.
+
+* **Route `SettingsFlashcardsCard.tsx` saves through `useAppStore.saveFlashcardsSettings` so editor
+  clozes update live** *(proposed by Opus 5.5 in PR #324, 2026-12-14)*
+  * **Problem:** `web/src/views/SettingsFlashcardsCard.tsx` saves via
+    `client.call('flashcards.saveSettings')` without updating the Zustand store's
+    `flashcardsSettings`, so toggling bold/`{{…}}` clozes in Settings only updates inline cloze
+    rendering in deck notes after a reload or notebook switch.
+  * **Done when:** `SettingsFlashcardsCard.tsx` updates `useAppStore` (`saveFlashcardsSettings` or
+    equivalent store sync) so toggling cloze types immediately redraws open deck notes without
+    reloading.
+  * **Tests:** Vitest test toggling bold clozes in Settings and asserting a deck note's `**x**`
+    redraws as a cloze immediately without reload.
+
+* **Expose resolved note links (`brulion.links`) to plugins so `fiszki` PageRank avoids full-vault
+  reads** *(proposed by Opus 5.5 in PR #324, 2026-12-14)*
+  * **Problem:** `plugins/fiszki/src/notegraph.rs` reads every note through the plugin host on each
+    notebook revision while note review is open; exposing the index's resolved links via a host
+    operation (`brulion.links`) avoids re-reading every markdown file in large notebooks.
+  * **Done when:** Add `brulion.links` to the plugin host API (`brulion-wasm-plugins` /
+    `brulion-extensions`), update `plugins/fiszki/src/notegraph.rs` (rebuilding `fiszki.wasm` and
+    `builtin/SOURCE_SHA256`), and document it in `docs/EXTENSIONS.md` and `docs/guide/{en,pl,de}/`.
+  * **Tests:** Rust plugin host tests, `plugins/fiszki` PageRank tests (including Polish paths), and
+    `brulion-wasm-plugins` `builtin_freshness`.
+
+* **Render cloze answers cleanly in the Page Outline ("Konspekt") instead of raw `{{c1::…}}` /
+  `1;;…`** *(proposed by Opus 5.5 in PR #324, 2026-12-14)*
+  * **Problem:** The right-hand page outline ("Konspekt") still displays raw cloze syntax like
+    `{{c1::gad::zwierzę}}` and `1;;Wisła;;rzeka` instead of stripping syntax to the readable cloze
+    answer.
+  * **Done when:** Page outline heading/block previews strip Anki/Brulion cloze wrappers to show the
+    readable answer text (including Polish diacritics).
+  * **Tests:** Vitest unit test covering `{{c1::…}}`, `{{c1::…::hint}}`, and `1;;…;;…` in the page
+    outline.
+
+* **Stabilize Windows restart idle wait in `tests/desktop/block-comments.test.mjs:149`** *(observed
+  twice on Windows CI runners in PR #304 and PR #325, 2026-12-14)*
+  * **Problem:** `after a restart the badges and the block's comments are read from the files`
+    (`tests/desktop/block-comments.test.mjs:149`) intermittently fails on GitHub Actions Windows
+    runners with `Error [ControlError]: waitFor: timeout: The condition did not hold within 15000 ms`
+    (`details: { idle: false, route: { view: 'journal' } }`) even on unrelated PRs.
+  * **Done when:** Diagnose why WebView2 stays `idle: false` past 15 s right after restart in
+    `block-comments.test.mjs` (or adjust the post-restart readiness wait / idle signal cleanly) so
+    Windows Desktop E2E no longer flakes on this test.
+  * **Tests:** Repeated runs of `tests/desktop/block-comments.test.mjs` plus `Desktop E2E (Windows)`
+    in CI.
