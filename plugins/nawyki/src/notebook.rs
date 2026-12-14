@@ -67,7 +67,8 @@ impl LowerCache {
         Ok(simplify(&self.lower(name)?))
     }
 
-    /// Parses a check state word (`done`, `zrobione`, `skipped`, `pominięte`, `open`, `brak`, ...).
+    /// Parses a check state word (`done`, `zrobione`, `erledigt`, `skipped`, `pominięte`,
+    /// `übersprungen`, `open`, `brak`, `offen`, ...).
     pub fn state_of(&mut self, value: Option<&Value>) -> ApiResult<Option<Mark>> {
         let Some(word) = value.and_then(Value::as_str) else {
             return Ok(None);

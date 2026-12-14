@@ -281,7 +281,7 @@ pub(crate) fn habit_set(call: &mut Call<'_>) -> CommandResult {
             "bad_argument",
             &tr!(
                 "brulion::cli",
-                "The state is done, skipped or open (also: zrobione, pominięte, brak)"
+                "The state is done, skipped or open (also: zrobione, pominięte, brak; erledigt, übersprungen, offen)"
             ),
             details,
         );

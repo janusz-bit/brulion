@@ -160,7 +160,7 @@ const UI_PL: UiStrings = UiStrings {
     open: "Otwórz",
     which_habit: "Który nawyk dziś zrobiony?",
     all_done: "Wszystkie nawyki na dziś zrobione",
-    state_words: "Stan to zrobione, pominięte albo brak (też: done, skipped, open)",
+    state_words: "Stan to zrobione, pominięte albo brak (też: done, skipped, open; erledigt, übersprungen, offen)",
     no_such_habit: "Nie ma nawyku „%s”",
     bad_name: "Tej nazwy nie da się zapisać jako odhaczenia",
     bad_date: "Niepoprawna data: %s",
@@ -230,7 +230,7 @@ const UI_EN: UiStrings = UiStrings {
     open: "Open",
     which_habit: "Which habit is done today?",
     all_done: "Every habit is done for today",
-    state_words: "The state is done, skipped or open (also: zrobione, pominięte, brak)",
+    state_words: "The state is done, skipped or open (also: zrobione, pominięte, brak; erledigt, übersprungen, offen)",
     no_such_habit: "No habit named %s",
     bad_name: "The habit's name cannot be written as a check",
     bad_date: "Not a date: %s",
@@ -300,7 +300,7 @@ const UI_DE: UiStrings = UiStrings {
     open: "Öffnen",
     which_habit: "Welche Gewohnheit ist heute erledigt?",
     all_done: "Alle Gewohnheiten sind für heute erledigt",
-    state_words: "Der Stand ist done, skipped oder open (auch: zrobione, pominięte, brak)",
+    state_words: "Der Stand ist erledigt, übersprungen oder offen (auch: done, skipped, open; zrobione, pominięte, brak)",
     no_such_habit: "Keine Gewohnheit namens %s",
     bad_name: "Der Name der Gewohnheit lässt sich nicht als Häkchen schreiben",
     bad_date: "Kein Datum: %s",
@@ -407,4 +407,44 @@ pub fn simplify(s: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ui_for;
+    use crate::model::Mark;
+
+    #[test]
+    fn state_words_messages_list_german_and_every_named_word_parses() {
+        for lang in ["en", "pl", "de"] {
+            let msg = ui_for(lang).state_words;
+            for word in [
+                "done",
+                "skipped",
+                "open",
+                "zrobione",
+                "pominięte",
+                "brak",
+                "erledigt",
+                "übersprungen",
+                "offen",
+            ] {
+                assert!(
+                    msg.contains(word),
+                    "ui_for({lang:?}).state_words lacks {word:?}: {msg}"
+                );
+                assert!(
+                    Mark::from_word(word).is_some(),
+                    "named word {word:?} is not accepted by Mark::from_word"
+                );
+            }
+        }
+        assert!(
+            ui_for("de")
+                .state_words
+                .starts_with("Der Stand ist erledigt, übersprungen oder offen"),
+            "German state_words should lead with German words: {}",
+            ui_for("de").state_words
+        );
+    }
 }

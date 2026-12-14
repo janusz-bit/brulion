@@ -1540,6 +1540,32 @@ fn mark_names() {
         ("brak", "brak", "open"),
         ("x", "x", "done"),
         ("może", "może", ""),
+        // German (case-insensitive, umlauts NFC & NFD, digraphs, stripped diacritics)
+        ("erledigt", "erledigt", "done"),
+        ("ERLEDIGT", "ERLEDIGT", "done"),
+        ("Fertig", "Fertig", "done"),
+        ("JA", " JA ", "done"),
+        ("übersprungen", "übersprungen", "skipped"),
+        ("Übersprungen", "Übersprungen", "skipped"),
+        ("ÜBERSPRUNGEN", "ÜBERSPRUNGEN", "skipped"),
+        ("NFD Übersprungen", "U\u{0308}bersprungen", "skipped"),
+        ("uebersprungen", "uebersprungen", "skipped"),
+        ("UEBERSPRUNGEN", "UEBERSPRUNGEN", "skipped"),
+        ("ubersprungen", "ubersprungen", "skipped"),
+        ("Überspringen", " Überspringen ", "skipped"),
+        ("ueberspringen", "ueberspringen", "skipped"),
+        ("uberspringen", "uberspringen", "skipped"),
+        ("Abgebrochen", "Abgebrochen", "skipped"),
+        ("offen", "offen", "open"),
+        ("OFFEN", "OFFEN", "open"),
+        ("keine", "keine", "open"),
+        ("Kein", "Kein", "open"),
+        ("NEIN", "NEIN", "open"),
+        ("Rückgängig", "Rückgängig", "open"),
+        ("RÜCKGÄNGIG", "RÜCKGÄNGIG", "open"),
+        ("rueckgaengig", "rueckgaengig", "open"),
+        ("ruckgangig", "ruckgangig", "open"),
+        ("vielleicht", "vielleicht", ""),
     ];
     for (name, word, mark) in rows {
         let h = open(&[
@@ -1558,6 +1584,43 @@ fn mark_names() {
         }
         assert_eq!(text(&r, "mark"), mark, "{name}");
         assert_eq!(text(&r, "before"), "done", "{name}");
+    }
+}
+
+#[test]
+fn german_state_words_and_mixed_habit_names() {
+    for ui_lang in ["de", "en", "pl"] {
+        let h = open_with(
+            &[("Habits.md", "- Ćwiczenia für Rücken\n  habit:: täglich\n")],
+            &Opts {
+                language: "de",
+                ui_language: ui_lang,
+                ..Opts::default()
+            },
+        );
+        let bad = h.set("Ćwiczenia für Rücken", "vielleicht", "");
+        assert_eq!(text(&bad, "error"), "bad_argument", "{ui_lang}");
+        let msg = text(&bad, "message");
+        for word in ["erledigt", "übersprungen", "offen"] {
+            assert!(
+                msg.contains(word),
+                "{ui_lang} error message lacks {word:?}: {msg}"
+            );
+        }
+        if ui_lang == "de" {
+            assert!(
+                msg.starts_with("Der Stand ist erledigt, übersprungen oder offen"),
+                "German error should lead with German words: {msg}"
+            );
+        }
+        let skipped = h.set("Ćwiczenia für Rücken", "Übersprungen", "");
+        assert_eq!(text(&skipped, "mark"), "skipped", "{ui_lang}");
+        let done = h.set("Ćwiczenia für Rücken", "Erledigt", "");
+        assert_eq!(text(&done, "mark"), "done", "{ui_lang}");
+        assert_eq!(text(&done, "before"), "skipped", "{ui_lang}");
+        let open = h.set("Ćwiczenia für Rücken", "Offen", "");
+        assert_eq!(text(&open, "mark"), "open", "{ui_lang}");
+        assert_eq!(text(&open, "before"), "done", "{ui_lang}");
     }
 }
 
