@@ -30,10 +30,18 @@ import {
 } from '@/rpc';
 import { markdownToPreviewText } from '@/shell/plainText';
 import { useAppStore } from '@/store/appStore';
+import { findDropTargetAtPoint, usePointerDrag } from '@/utils/pointerDnd';
+import { PointerDragGhost } from '@/utils/PointerDragGhost';
 import { CalendarAddDialog, type CalendarAddInitial } from './CalendarAddDialog';
 import { CalendarDayView } from './CalendarDayView';
 import { CalendarEventDialog } from './CalendarEventDialog';
 import { CalendarWeekGrid } from './CalendarWeekGrid';
+import {
+  isCalendarItemReschedulable,
+  rescheduleCalendarItemViaRpc,
+  undoCalendarRescheduleViaRpc,
+  type CalendarRescheduleUndoAction,
+} from './calendarReschedule';
 import {
   addDaysIso,
   buildMonthGrid,
@@ -108,12 +116,15 @@ function keepDatesWhole(text: string): ReactNode {
 export function CalendarView() {
   const { t, language } = useI18n();
   const vaultPath = useAppStore((s) => s.vaultPath);
+  const client = useAppStore((s) => s.client);
   const rawItems = useAppStore((s) => s.calendarItems);
   const externalEvents = useAppStore((s) => s.externalCalendarEvents);
   const today = useAppStore((s) => s.calendarToday);
   const selectedDate = useAppStore((s) => s.selectedCalendarDate);
   const setSelectedDate = useAppStore((s) => s.setSelectedCalendarDate);
   const loadCalendar = useAppStore((s) => s.loadCalendar);
+  const refreshCoreData = useAppStore((s) => s.refreshCoreData);
+  const taskSections = useAppStore((s) => s.taskSections);
   const caldavConfig = useAppStore((s) => s.caldavConfig);
   const caldavSyncing = useAppStore((s) => s.caldavSyncing);
   const caldavLastSyncError = useAppStore((s) => s.caldavLastSyncError);
@@ -122,7 +133,9 @@ export function CalendarView() {
   const openJournalDay = useAppStore((s) => s.openJournalDay);
   const openPeriodicNote = useAppStore((s) => s.openPeriodicNote);
   const toggleTask = useAppStore((s) => s.toggleTask);
+  const updateTask = useAppStore((s) => s.updateTask);
   const pushToast = useAppStore((s) => s.pushToast);
+  const dismissToast = useAppStore((s) => s.dismissToast);
 
   const [mode, setModeState] = useState<CalendarViewMode>(() => readStoredCalendarMode());
   const [cursor, setCursor] = useState<{ year: number; month: number }>(() =>
@@ -130,6 +143,7 @@ export function CalendarView() {
   );
   const [activeEvent, setActiveEvent] = useState<ExternalCalendarEventDto | null>(null);
   const [addInitial, setAddInitial] = useState<CalendarAddInitial | null>(null);
+  const [dndLiveMsg, setDndLiveMsg] = useState('');
   const [isMobileShell, setIsMobileShell] = useState<boolean>(
     () =>
       typeof document !== 'undefined' &&
@@ -138,6 +152,7 @@ export function CalendarView() {
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
   const viewRef = useRef<HTMLDivElement | null>(null);
   const prevTodayRef = useRef<string>(today);
+  const rescheduleUndoStackRef = useRef<CalendarRescheduleUndoAction[]>([]);
 
   // Sync cursor if `today` or `selectedDate` updates from bootstrap / external navigation (e.g. VALARM click).
   useEffect(() => {
@@ -331,11 +346,136 @@ export function CalendarView() {
     });
   }, [selectedDate, today]);
 
+  const reloadShownCalendar = useCallback(async () => {
+    const range = shownRangeRef.current;
+    if (range.start && range.end) {
+      await loadCalendar(range.start, range.end, range.mode);
+    }
+  }, [loadCalendar]);
+
+  const handleUndoReschedule = useCallback(
+    async (onlyAction?: CalendarRescheduleUndoAction) => {
+      if (!client) return;
+      const stack = rescheduleUndoStackRef.current;
+      let action: CalendarRescheduleUndoAction | undefined;
+      if (onlyAction) {
+        if (onlyAction.undone) return;
+        action = onlyAction;
+        const idx = stack.indexOf(onlyAction);
+        if (idx >= 0) stack.splice(idx, 1);
+      } else {
+        while (stack.length > 0) {
+          const candidate = stack.pop();
+          if (candidate && !candidate.undone) {
+            action = candidate;
+            break;
+          }
+        }
+      }
+      if (!action) return;
+      action.undone = true;
+      try {
+        await undoCalendarRescheduleViaRpc({ client, updateTask }, action);
+        if (action.kind === 'block-reminder' || action.startBlock) {
+          await refreshCoreData();
+        }
+        await reloadShownCalendar();
+        setDndLiveMsg(
+          t('calendarRescheduleUndone', { title: action.title, date: action.fromDate }),
+        );
+      } catch (err) {
+        action.undone = false;
+        pushToast({
+          id: `cal-undo-err-${Date.now()}`,
+          message: normalizeRpcError(err).message || t('calendarRescheduleFailed'),
+          tone: 'danger',
+        });
+      }
+    },
+    [client, pushToast, refreshCoreData, reloadShownCalendar, t, updateTask],
+  );
+
+  const handleRescheduleItem = useCallback(
+    async (item: MergedCalendarItem, targetDate: string) => {
+      if (!client || !targetDate || targetDate === item.date) return;
+      try {
+        const undoAction = await rescheduleCalendarItemViaRpc(
+          { client, updateTask, taskSections },
+          item,
+          targetDate,
+        );
+        if (!undoAction) return;
+        if (undoAction.kind === 'block-reminder' || undoAction.startBlock) {
+          await refreshCoreData();
+        }
+        await reloadShownCalendar();
+        rescheduleUndoStackRef.current.push(undoAction);
+        if (rescheduleUndoStackRef.current.length > 50) {
+          rescheduleUndoStackRef.current.shift();
+        }
+        const message = t('calendarRescheduled', {
+          title: undoAction.title,
+          date: targetDate,
+        });
+        setDndLiveMsg(message);
+        const toastId = `cal-reschedule-${Date.now()}`;
+        pushToast({
+          id: toastId,
+          message,
+          actionLabel: t('baseGridUndo'),
+          onAction: () => {
+            dismissToast(toastId);
+            void handleUndoReschedule(undoAction);
+          },
+        });
+      } catch (err) {
+        pushToast({
+          id: `cal-reschedule-err-${Date.now()}`,
+          message: normalizeRpcError(err).message || t('calendarRescheduleFailed'),
+          tone: 'danger',
+        });
+      }
+    },
+    [
+      client,
+      dismissToast,
+      handleUndoReschedule,
+      pushToast,
+      refreshCoreData,
+      reloadShownCalendar,
+      t,
+      taskSections,
+      updateTask,
+    ],
+  );
+
+  const monthDnd = usePointerDrag<MergedCalendarItem, string>({
+    disabled: mode !== 'month' || !client,
+    resolveDropTarget: (x, y) =>
+      findDropTargetAtPoint(
+        x,
+        y,
+        '[data-dnd-cal-day]',
+        (el) => el.dataset.dndCalDay ?? null,
+        viewRef.current,
+      ),
+    onDragStart: () => {
+      swipeStartRef.current = null;
+    },
+    onDrop: (item, targetDate) => {
+      if (targetDate !== item.date) {
+        void handleRescheduleItem(item, targetDate);
+      }
+    },
+    onCancel: () => {
+      setDndLiveMsg(t('calendarRescheduleCancelled'));
+    },
+  });
+
   // Keyboard shortcuts when Calendar is active and focus is outside inputs/modals.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (activeEvent || addInitial) return;
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -347,6 +487,14 @@ export function CalendarView() {
         return;
       }
       if (target instanceof Element && target.closest('[role="dialog"]')) return;
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z') {
+        if (rescheduleUndoStackRef.current.length > 0) {
+          e.preventDefault();
+          void handleUndoReschedule();
+        }
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
       const key = e.key.toLowerCase();
       if (key === 'm') {
         e.preventDefault();
@@ -376,9 +524,21 @@ export function CalendarView() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeEvent, addInitial, setMode, jumpToToday, handleOpenAddFromHeader, shiftPeriod]);
+  }, [
+    activeEvent,
+    addInitial,
+    setMode,
+    jumpToToday,
+    handleOpenAddFromHeader,
+    shiftPeriod,
+    handleUndoReschedule,
+  ]);
 
   const handleGridTouchStart = (event: TouchEvent<HTMLDivElement>) => {
+    if (monthDnd.isDragging) {
+      swipeStartRef.current = null;
+      return;
+    }
     const touch = event.touches[0];
     if (!touch) return;
     swipeStartRef.current = { x: touch.clientX, y: touch.clientY };
@@ -387,6 +547,7 @@ export function CalendarView() {
   const handleGridTouchEnd = (event: TouchEvent<HTMLDivElement>) => {
     const start = swipeStartRef.current;
     swipeStartRef.current = null;
+    if (monthDnd.isDragging) return;
     const touch = event.changedTouches[0];
     if (!start || !touch) return;
     const dx = touch.clientX - start.x;
@@ -512,6 +673,9 @@ export function CalendarView() {
 
   return (
     <div ref={viewRef} className="view-container view-container--wide" data-testid="calendar-view">
+      <div className="rbv-sr-only" aria-live="polite" data-testid="calendar-dnd-live">
+        {dndLiveMsg}
+      </div>
       <div className="view-header calendar-header">
         <div className="calendar-header__nav">
           <h1
@@ -730,6 +894,7 @@ export function CalendarView() {
                     reminderBadge?: string;
                     calColor?: string;
                     testId?: string;
+                    vaultItem?: MergedCalendarItem;
                   }> = [
                     ...dayItems.map((entry) => {
                       const isTaskWithReminder = entry.hasTask && entry.hasReminder;
@@ -748,6 +913,7 @@ export function CalendarView() {
                         className: `calendar-pill ${pillModifier}`.trim(),
                         reminderBadge: isTaskWithReminder ? entry.reminderTime ?? entry.time : undefined,
                         testId: isTaskWithReminder ? 'calendar-merged-pill' : undefined,
+                        vaultItem: entry,
                       };
                     }),
                     ...dayExternal.map((ev) => ({
@@ -761,12 +927,18 @@ export function CalendarView() {
                   ];
                   const isToday = cell.date === today;
                   const isSelected = cell.date === selectedDate;
+                  const isDropTarget =
+                    monthDnd.isDragging &&
+                    monthDnd.overTarget === cell.date &&
+                    monthDnd.activeDrag?.item.date !== cell.date;
                   return (
                     <button
                       key={cell.date}
                       type="button"
                       className={`calendar-cell ${isSelected ? 'calendar-cell--selected' : ''} ${!cell.inMonth ? 'calendar-cell--outside' : ''}`.trim()}
                       data-date={cell.date}
+                      data-dnd-cal-day={cell.date}
+                      data-drop-target={isDropTarget ? 'true' : 'false'}
                       onClick={() => setSelectedDate(cell.date)}
                       onDoubleClick={() => {
                         setSelectedDate(cell.date);
@@ -798,31 +970,50 @@ export function CalendarView() {
                           })}
                         </span>
                       ) : null}
-                      {combinedPills.slice(0, 2).map((pill) => (
-                        <span
-                          key={pill.id}
-                          className={pill.className}
-                          title={pill.tooltip}
-                          data-testid={pill.testId}
-                        >
-                          <span className="calendar-pill__inner">
-                            {pill.calColor ? (
-                              <span
-                                className="calendar-caldot calendar-caldot--xs"
-                                style={{ '--cal-color': pill.calColor } as CSSProperties}
-                                aria-hidden="true"
-                              />
-                            ) : null}
-                            {pill.reminderBadge ? (
-                              <span className="calendar-pill__badge">
-                                <AlarmClock size={10} aria-hidden="true" />
-                                {pill.reminderBadge}
-                              </span>
-                            ) : null}
-                            {keepDatesWhole(pill.title)}
+                      {combinedPills.slice(0, 2).map((pill) => {
+                        const draggableItem =
+                          pill.vaultItem && isCalendarItemReschedulable(pill.vaultItem)
+                            ? pill.vaultItem
+                            : null;
+                        const isDraggingPill =
+                          Boolean(draggableItem) && monthDnd.activeDrag?.item.id === draggableItem!.id;
+                        return (
+                          <span
+                            key={pill.id}
+                            className={pill.className}
+                            title={pill.tooltip}
+                            data-testid={pill.testId}
+                            data-dnd-draggable={draggableItem ? 'true' : undefined}
+                            data-dragging={draggableItem ? (isDraggingPill ? 'true' : 'false') : undefined}
+                            onPointerDown={
+                              draggableItem
+                                ? (e) =>
+                                    monthDnd.startPointerDrag(e, draggableItem, {
+                                      label: pill.title,
+                                      meta: draggableItem.reminderTime ?? draggableItem.time,
+                                    })
+                                : undefined
+                            }
+                          >
+                            <span className="calendar-pill__inner">
+                              {pill.calColor ? (
+                                <span
+                                  className="calendar-caldot calendar-caldot--xs"
+                                  style={{ '--cal-color': pill.calColor } as CSSProperties}
+                                  aria-hidden="true"
+                                />
+                              ) : null}
+                              {pill.reminderBadge ? (
+                                <span className="calendar-pill__badge">
+                                  <AlarmClock size={10} aria-hidden="true" />
+                                  {pill.reminderBadge}
+                                </span>
+                              ) : null}
+                              {keepDatesWhole(pill.title)}
+                            </span>
                           </span>
-                        </span>
-                      ))}
+                        );
+                      })}
                       {combinedPills.length > 2 ? (
                         <span className="calendar-cell__more">
                           {t('calendarMore', { count: combinedPills.length - 2 })}
@@ -852,13 +1043,27 @@ export function CalendarView() {
               <div className="sheet-list">
                 {selectedItems.map((entry) => {
                   const isMerged = entry.hasTask && entry.hasReminder;
+                  const canDragEntry = isCalendarItemReschedulable(entry);
+                  const isDraggingRow = canDragEntry && monthDnd.activeDrag?.item.id === entry.id;
+                  const previewTitle = markdownToPreviewText(entry.title);
                   return (
                     <button
                       key={entry.id}
                       type="button"
                       className="sheet-row sheet-row--interactive"
                       data-testid={isMerged ? 'calendar-merged-entry' : 'calendar-day-entry'}
+                      data-dnd-draggable={canDragEntry ? 'true' : undefined}
+                      data-dragging={canDragEntry ? (isDraggingRow ? 'true' : 'false') : undefined}
                       title={entry.time ? `${entry.title} · ${entry.time}` : entry.title}
+                      onPointerDown={
+                        canDragEntry
+                          ? (e) =>
+                              monthDnd.startPointerDrag(e, entry, {
+                                label: previewTitle,
+                                meta: entry.reminderTime ?? entry.time,
+                              })
+                          : undefined
+                      }
                       onClick={() => {
                         if (entry.pageId) void openPage(entry.pageId);
                       }}
@@ -937,6 +1142,7 @@ export function CalendarView() {
               </div>
             )}
           </section>
+          <PointerDragGhost drag={monthDnd.activeDrag} targetHint={monthDnd.overTarget} />
         </>
       ) : mode === 'week' ? (
         <CalendarWeekGrid
@@ -964,6 +1170,7 @@ export function CalendarView() {
             })
           }
           onSwipePeriod={shiftDays}
+          onRescheduleItem={handleRescheduleItem}
         />
       ) : mode === 'day' ? (
         <CalendarDayView

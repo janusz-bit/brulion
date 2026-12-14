@@ -1818,6 +1818,375 @@ test('Bases table is a keyboard grid: cell cursor, Shift+Arrow range, TSV copy a
   errors.assertClean();
 });
 
+async function pointerDragBetween(page, isMobile, fromPoint, toPoint, { holdMs = 420 } = {}) {
+  if (isMobile) {
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x: fromPoint.x, y: fromPoint.y, radiusX: 6, radiusY: 6, force: 1, id: 1 }],
+      });
+      await page.waitForTimeout(holdMs);
+      const steps = 10;
+      for (let i = 1; i <= steps; i += 1) {
+        const ratio = i / steps;
+        const x = fromPoint.x + (toPoint.x - fromPoint.x) * ratio;
+        const y = fromPoint.y + (toPoint.y - fromPoint.y) * ratio;
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: [{ x, y, radiusX: 6, radiusY: 6, force: 1, id: 1 }],
+        });
+        await page.waitForTimeout(18);
+      }
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchEnd',
+        touchPoints: [],
+      });
+    } finally {
+      await cdp.detach();
+    }
+    return;
+  }
+
+  await page.mouse.move(fromPoint.x, fromPoint.y);
+  await page.mouse.down();
+  await page.mouse.move(toPoint.x, toPoint.y, { steps: 10 });
+  await page.mouse.up();
+}
+
+test('Pointer Events drag-and-drop works on Bases board, Bases calendar, and Calendar Month/Week views (mouse + mobile touch long-press + Undo)', async ({
+  page,
+}, testInfo) => {
+  const isMobile = testInfo.project.name === 'mobile';
+  const errors = attachErrorCollectors(page);
+
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+
+  // Seed Polish notes, a .base with Board + Calendar views, and Calendar tasks in the current month/week.
+  const seeded = await page.evaluate(async () => {
+    const rpc = async (method, params) =>
+      JSON.parse(await window.__BRULION_WASM__.rpc(method, JSON.stringify(params)));
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const calCheck = await rpc('calendar.range', {
+      start: '2020-01-01',
+      end: '2020-01-02',
+    });
+    const todayIso = calCheck.today;
+    const [year, month, day] = todayIso.split('-').map(Number);
+    const monthPrefix = `${year}-${pad2(month)}`;
+    const baseDayA = `${monthPrefix}-10`;
+    const baseDayB = `${monthPrefix}-12`;
+    const baseTargetDay = `${monthPrefix}-14`;
+    const monthTaskFrom = `${monthPrefix}-${pad2(day <= 15 ? 10 : 12)}`;
+    const monthTaskTo = `${monthPrefix}-${pad2(day <= 15 ? 12 : 14)}`;
+
+    const noteA = await rpc('page.create', { title: 'Zażółć gęślą jaźń' });
+    await rpc('page.setProperty', { pageId: noteA.id, key: 'tags', value: 'dndbaza', valueType: 'tags' });
+    await rpc('bases.save', { rowPageId: noteA.id, property: 'status', value: 'Do zrobienia' });
+    await rpc('bases.save', {
+      rowPageId: noteA.id,
+      property: 'termin',
+      value: `${baseDayA} 14:30`,
+      valueType: 'datetime',
+    });
+
+    const noteB = await rpc('page.create', { title: 'Łódź podwodna' });
+    await rpc('page.setProperty', { pageId: noteB.id, key: 'tags', value: 'dndbaza', valueType: 'tags' });
+    await rpc('bases.save', { rowPageId: noteB.id, property: 'status', value: 'W trakcie' });
+    await rpc('bases.save', {
+      rowPageId: noteB.id,
+      property: 'termin',
+      value: baseDayB,
+      valueType: 'date',
+    });
+
+    await rpc('bases.save', {
+      path: 'TablicaDnd.base',
+      yaml: [
+        'filters:',
+        '  and:',
+        '    - file.hasTag("dndbaza")',
+        'views:',
+        '  - type: kanban',
+        '    name: Tablica',
+        '    groupBy: status',
+        '    groupOrder:',
+        '      - Do zrobienia',
+        '      - W trakcie',
+        '    order:',
+        '      - file.name',
+        '      - note.status',
+        '      - note.termin',
+        '  - type: calendar',
+        '    name: Kalendarz',
+        '    groupBy: termin',
+        '    order:',
+        '      - file.name',
+        '      - note.termin',
+        '      - note.status',
+        '',
+      ].join('\n'),
+    });
+
+    await rpc('tasks.add', {
+      text: 'Raport żółć i ćma',
+      due: monthTaskFrom,
+      journalDate: monthTaskFrom,
+    });
+    await rpc('tasks.add', {
+      text: 'Tygodniowy przegląd łąki',
+      due: todayIso,
+      reminder: `${todayIso} 10:00`,
+      journalDate: todayIso,
+    });
+
+    return {
+      noteAId: noteA.id,
+      todayIso,
+      baseDayA,
+      baseTargetDay,
+      monthTaskFrom,
+      monthTaskTo,
+    };
+  });
+
+  // 1. Navigate to Bases and select TablicaDnd.base
+  await navigateViaChrome(page, isMobile, {
+    id: 'bases',
+    label: 'Bazy',
+    viewTestId: 'bases-view',
+    mobileVia: 'drawer',
+  });
+  const basesView = page.getByTestId('bases-view');
+  await basesView.locator('select.bases-select').selectOption('TablicaDnd.base');
+  await expect(basesView.getByTestId('base-board-view')).toBeVisible();
+
+  const colTodo = basesView.getByTestId('base-board-col-Do zrobienia');
+  const colDoing = basesView.getByTestId('base-board-col-W trakcie');
+  const cardA = basesView.getByTestId(`base-board-card-${seeded.noteAId}`);
+  await expect(cardA).toBeVisible();
+  await expect(cardA).not.toHaveAttribute('draggable', 'true');
+
+  // Mobile: verify quick touch scroll (> 15px before 350ms) cancels long-press without lifting card.
+  if (isMobile) {
+    const boxA = await cardA.boundingBox();
+    expect(boxA).not.toBeNull();
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x: boxA.x + 30, y: boxA.y + 20, radiusX: 6, radiusY: 6, force: 1, id: 2 }],
+      });
+      await page.waitForTimeout(40);
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: boxA.x + 30, y: boxA.y + 52, radiusX: 6, radiusY: 6, force: 1, id: 2 }],
+      });
+      await page.waitForTimeout(380);
+      await expect(page.getByTestId('pointer-drag-ghost')).toHaveCount(0);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    } finally {
+      await cdp.detach();
+    }
+    await expect(colTodo.getByTestId(`base-board-card-${seeded.noteAId}`)).toBeVisible();
+  }
+
+  // Drag card A from "Do zrobienia" to "W trakcie"
+  await scrollCenter(cardA);
+  const boardBox = await basesView.getByTestId('base-board-view').boundingBox();
+  const cardABox = await cardA.boundingBox();
+  const colDoingBox = await colDoing.boundingBox();
+  const vp = page.viewportSize();
+  expect(boardBox && cardABox && colDoingBox && vp).toBeTruthy();
+
+  const maxVisibleBoardX = Math.min(boardBox.x + boardBox.width - 12, vp.width - 12);
+  const fromBoard = { x: cardABox.x + cardABox.width / 2, y: cardABox.y + Math.min(28, cardABox.height / 2) };
+  const toBoard = {
+    x: Math.max(colDoingBox.x + 12, Math.min(colDoingBox.x + colDoingBox.width / 2, maxVisibleBoardX)),
+    y: Math.max(boardBox.y + 16, Math.min(colDoingBox.y + 80, vp.height - 80)),
+  };
+  await pointerDragBetween(page, isMobile, fromBoard, toBoard);
+
+  await expect(colDoing.getByTestId(`base-board-card-${seeded.noteAId}`)).toBeVisible();
+
+  // Undo restores card A back to "Do zrobienia"
+  const undoBtn1 = page.locator('.b-toast-stack button', { hasText: 'Cofnij' }).last();
+  await expect(undoBtn1).toBeVisible();
+  await undoBtn1.click();
+  await expect(colTodo.getByTestId(`base-board-card-${seeded.noteAId}`)).toBeVisible();
+
+  // 2. Switch to Bases Calendar view and drag item from day 10 to day 14 (preserving 14:30 time)
+  await basesView.getByTestId('base-view-tab-calendar').click();
+  await expect(basesView.getByTestId('base-calendar-view')).toBeVisible();
+
+  const calItemA = basesView.getByTestId(`base-cal-item-${seeded.noteAId}`);
+  const targetCalDay = basesView.getByTestId(`base-cal-day-${seeded.baseTargetDay}`);
+  await scrollCenter(calItemA);
+  const calItemBox = await calItemA.boundingBox();
+  const targetCalDayBox = await targetCalDay.boundingBox();
+  expect(calItemBox && targetCalDayBox).toBeTruthy();
+
+  await pointerDragBetween(
+    page,
+    isMobile,
+    { x: calItemBox.x + calItemBox.width / 2, y: calItemBox.y + calItemBox.height / 2 },
+    { x: targetCalDayBox.x + targetCalDayBox.width / 2, y: targetCalDayBox.y + targetCalDayBox.height / 2 },
+  );
+
+  await expect(targetCalDay.getByTestId(`base-cal-item-${seeded.noteAId}`)).toBeVisible();
+  const savedAfterCalDrag = await page.evaluate(async (id) => {
+    const res = JSON.parse(await window.__BRULION_WASM__.rpc('page.read', JSON.stringify({ pageId: id })));
+    return res.content;
+  }, seeded.noteAId);
+  expect(savedAfterCalDrag).toContain(`${seeded.baseTargetDay}`);
+  expect(savedAfterCalDrag).toContain('14:30');
+
+  // Undo Bases calendar reschedule
+  const undoBtn2 = page.locator('.b-toast-stack button', { hasText: 'Cofnij' }).last();
+  await expect(undoBtn2).toBeVisible();
+  await undoBtn2.click();
+  await expect(
+    basesView.getByTestId(`base-cal-day-${seeded.baseDayA}`).getByTestId(`base-cal-item-${seeded.noteAId}`),
+  ).toBeVisible();
+
+  // 3. Navigate to Calendar view: Month grid drag-to-reschedule + Undo
+  await navigateViaChrome(page, isMobile, {
+    id: 'calendar',
+    label: 'Kalendarz',
+    viewTestId: 'calendar-view',
+    mobileVia: 'drawer',
+  });
+  const calView = page.getByTestId('calendar-view');
+  const monthGrid = calView.getByTestId('calendar-grid');
+  await expect(monthGrid).toBeVisible();
+
+  const fromCell = monthGrid.locator(`.calendar-cell[data-date="${seeded.monthTaskFrom}"]`);
+  const toCell = monthGrid.locator(`.calendar-cell[data-date="${seeded.monthTaskTo}"]`);
+  await fromCell.click();
+
+  const sourceMonthLocator = isMobile
+    ? calView.getByTestId('calendar-day-panel').locator('button.sheet-row', { hasText: 'Raport żółć i ćma' })
+    : fromCell.locator('.calendar-pill', { hasText: 'Raport żółć i ćma' });
+  await expect(sourceMonthLocator).toBeVisible();
+
+  await monthGrid.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  const srcMonthBox = await sourceMonthLocator.boundingBox();
+  const dstMonthBox = await toCell.boundingBox();
+  expect(srcMonthBox && dstMonthBox).toBeTruthy();
+
+  await pointerDragBetween(
+    page,
+    isMobile,
+    { x: srcMonthBox.x + srcMonthBox.width / 2, y: srcMonthBox.y + srcMonthBox.height / 2 },
+    { x: dstMonthBox.x + dstMonthBox.width / 2, y: dstMonthBox.y + dstMonthBox.height / 2 },
+  );
+
+  // Verify the task moved to the destination day in real WASM calendar.range
+  await expect
+    .poll(async () =>
+      page.evaluate(
+        async ({ date }) => {
+          const res = JSON.parse(
+            await window.__BRULION_WASM__.rpc('calendar.range', JSON.stringify({ start: date, end: date })),
+          );
+          return res.items.some((it) => it.title.includes('Raport żółć i ćma'));
+        },
+        { date: seeded.monthTaskTo },
+      ),
+    )
+    .toBe(true);
+
+  // Undo restores the task back to monthTaskFrom
+  const undoBtn3 = page.locator('.b-toast-stack button', { hasText: 'Cofnij' }).last();
+  await expect(undoBtn3).toBeVisible();
+  await undoBtn3.click();
+  await expect
+    .poll(async () =>
+      page.evaluate(
+        async ({ date }) => {
+          const res = JSON.parse(
+            await window.__BRULION_WASM__.rpc('calendar.range', JSON.stringify({ start: date, end: date })),
+          );
+          return res.items.some((it) => it.title.includes('Raport żółć i ćma'));
+        },
+        { date: seeded.monthTaskFrom },
+      ),
+    )
+    .toBe(true);
+
+  // 4. Calendar Week grid drag-to-reschedule across day columns + Undo
+  await calView.getByTestId('calendar-today-btn').click();
+  await calView.getByRole('tab', { name: 'Tydzień' }).click();
+  const weekGrid = calView.getByTestId('calendar-week-grid');
+  await expect(weekGrid).toBeVisible();
+
+  const weekEntry = weekGrid.locator('[data-dnd-draggable="true"]', { hasText: 'Tygodniowy przegląd łąki' }).first();
+  await expect(weekEntry).toBeVisible();
+
+  // Pick a visible neighbor column different from todayIso.
+  const targetWeekDay = await weekGrid.evaluate((root, today) => {
+    const cols = Array.from(root.querySelectorAll('.calendar-timeline__col[data-dnd-week-day]'));
+    const other = cols.find((c) => c.getAttribute('data-dnd-week-day') !== today);
+    return other?.getAttribute('data-dnd-week-day') ?? null;
+  }, seeded.todayIso);
+  expect(targetWeekDay).toBeTruthy();
+
+  const targetWeekCol = weekGrid.locator(`.calendar-timeline__col[data-dnd-week-day="${targetWeekDay}"]`);
+  await scrollCenter(weekEntry);
+  const weekEntryBox = await weekEntry.boundingBox();
+  const targetWeekColBox = await targetWeekCol.boundingBox();
+  expect(weekEntryBox && targetWeekColBox).toBeTruthy();
+
+  await pointerDragBetween(
+    page,
+    isMobile,
+    { x: weekEntryBox.x + weekEntryBox.width / 2, y: weekEntryBox.y + weekEntryBox.height / 2 },
+    { x: targetWeekColBox.x + targetWeekColBox.width / 2, y: weekEntryBox.y + weekEntryBox.height / 2 },
+  );
+
+  await expect
+    .poll(async () =>
+      page.evaluate(
+        async ({ date }) => {
+          const res = JSON.parse(
+            await window.__BRULION_WASM__.rpc('calendar.range', JSON.stringify({ start: date, end: date })),
+          );
+          return res.items.some((it) => it.title.includes('Tygodniowy przegląd łąki'));
+        },
+        { date: targetWeekDay },
+      ),
+    )
+    .toBe(true);
+
+  const undoBtn4 = page.locator('.b-toast-stack button', { hasText: 'Cofnij' }).last();
+  await expect(undoBtn4).toBeVisible();
+  await undoBtn4.click();
+  await expect
+    .poll(async () =>
+      page.evaluate(
+        async ({ date }) => {
+          const res = JSON.parse(
+            await window.__BRULION_WASM__.rpc('calendar.range', JSON.stringify({ start: date, end: date })),
+          );
+          return res.items.some((it) => it.title.includes('Tygodniowy przegląd łąki'));
+        },
+        { date: seeded.todayIso },
+      ),
+    )
+    .toBe(true);
+
+  if (isMobile) {
+    const metrics = await page.evaluate(() => ({
+      docScrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+    }));
+    expect(metrics.docScrollWidth).toBeLessThanOrEqual(metrics.innerWidth + 1);
+  }
+
+  errors.assertClean();
+});
+
 test('disabling extensions removes them from every navigation menu, blocks RPCs, and persists across page reload', async ({
   page,
 }, testInfo) => {

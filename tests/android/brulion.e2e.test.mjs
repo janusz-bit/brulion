@@ -367,6 +367,213 @@ e2e('browsing Calendar months keeps scheduled alarms, and Bases & Settings fit w
   await app.waitForSelector(tid('journal-day-today'));
 });
 
+e2e('touch long-press drag moves a Bases board card and reschedules a Calendar task', async () => {
+  await app.launch();
+  await app.waitForSelector(tid('journal-day-today'));
+
+  // Helper: trusted CDP touch long-press (> 350ms) and smooth drag between CSS viewport points.
+  async function touchLongPressDrag(from, to) {
+    await app.cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: from.x, y: from.y, radiusX: 6, radiusY: 6, force: 1, id: 1 }],
+    });
+    await sleep(430);
+    const steps = 10;
+    for (let i = 1; i <= steps; i += 1) {
+      const ratio = i / steps;
+      await app.cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [
+          {
+            x: from.x + (to.x - from.x) * ratio,
+            y: from.y + (to.y - from.y) * ratio,
+            radiusX: 6,
+            radiusY: 6,
+            force: 1,
+            id: 1,
+          },
+        ],
+      });
+      await sleep(22);
+    }
+    await app.cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await sleep(200);
+  }
+
+  // Seed two Polish notes, a Kanban .base, and a task in the current month.
+  const todayRes = await app.rpc('calendar.range', { start: '2020-01-01', end: '2020-01-02' });
+  const [yr, mo, dy] = todayRes.today.split('-').map(Number);
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const fromDate = `${yr}-${pad2(mo)}-${pad2(dy <= 15 ? 10 : 12)}`;
+  const toDate = `${yr}-${pad2(mo)}-${pad2(dy <= 15 ? 12 : 14)}`;
+
+  const cardNote = await app.rpc('page.create', { title: 'Zażółć karta' });
+  await app.rpc('page.setProperty', {
+    pageId: cardNote.id,
+    key: 'tags',
+    value: 'androiddnd',
+    valueType: 'tags',
+  });
+  await app.rpc('bases.save', { rowPageId: cardNote.id, property: 'status', value: 'Do zrobienia' });
+
+  const peerNote = await app.rpc('page.create', { title: 'Druga karta' });
+  await app.rpc('page.setProperty', {
+    pageId: peerNote.id,
+    key: 'tags',
+    value: 'androiddnd',
+    valueType: 'tags',
+  });
+  await app.rpc('bases.save', { rowPageId: peerNote.id, property: 'status', value: 'W trakcie' });
+
+  await app.rpc('bases.save', {
+    path: 'AndroidDnd.base',
+    yaml: [
+      'filters:',
+      '  and:',
+      '    - file.hasTag("androiddnd")',
+      'views:',
+      '  - type: kanban',
+      '    name: Tablica',
+      '    groupBy: status',
+      '    groupOrder:',
+      '      - Do zrobienia',
+      '      - W trakcie',
+      '    order:',
+      '      - file.name',
+      '      - note.status',
+      '',
+    ].join('\n'),
+  });
+
+  await app.rpc('tasks.add', {
+    text: 'Przenieść zadanie na Androidzie',
+    due: fromDate,
+    journalDate: fromDate,
+  });
+
+  // 1. Open Bases, select AndroidDnd.base, and touch-drag the card across columns.
+  await app.tap(tid('mobile-avatar-btn'));
+  await app.waitForSelector(tid('mobile-drawer'));
+  await app.tap(`${tid('mobile-drawer')} [data-destination="bases"]`);
+  await app.waitForSelector(tid('bases-view'));
+
+  await app.evaluate(() => {
+    const sel = document.querySelector('select.bases-select');
+    if (sel) {
+      sel.value = 'AndroidDnd.base';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  });
+  const cardSel = tid(`base-board-card-${cardNote.id}`);
+  const colDoingSel = tid('base-board-col-W trakcie');
+  await app.waitForSelector(cardSel);
+  assert.equal(
+    await app.evaluate((sel) => document.querySelector(sel)?.getAttribute('draggable'), cardSel),
+    null,
+    'Bases board card does not rely on HTML5 draggable',
+  );
+
+  const boardCoords = await app.evaluate((cSel, dSel) => {
+    const board = document.querySelector('[data-testid="base-board-view"]');
+    const card = document.querySelector(cSel);
+    const col = document.querySelector(dSel);
+    if (!board || !card || !col) return null;
+    card.scrollIntoView({ block: 'center', inline: 'nearest' });
+    const br = board.getBoundingClientRect();
+    const cr = card.getBoundingClientRect();
+    const dr = col.getBoundingClientRect();
+    const maxVisibleBoardX = Math.min(br.right - 12, window.innerWidth - 12);
+    return {
+      from: { x: cr.left + cr.width / 2, y: cr.top + Math.min(28, cr.height / 2) },
+      to: {
+        x: Math.max(dr.left + 12, Math.min(dr.left + dr.width / 2, maxVisibleBoardX)),
+        y: Math.max(br.top + 16, Math.min(dr.top + 80, window.innerHeight - 80)),
+      },
+    };
+  }, cardSel, colDoingSel);
+  assert.ok(boardCoords, 'resolved card and destination column boxes');
+
+  await touchLongPressDrag(boardCoords.from, boardCoords.to);
+  await app.waitFor(
+    (dSel, cSel) => Boolean(document.querySelector(`${dSel} ${cSel}`)),
+    { args: [colDoingSel, cardSel], message: 'card to move into W trakcie column via touch drag' },
+  );
+  await app.screenshot('bases-touch-dnd');
+
+  // Undo restores card back into Do zrobienia and dismisses its toast.
+  await app.tap('.b-toast-stack .b-toast:last-of-type button.b-btn--ghost');
+  await app.waitFor(
+    (tSel, cSel) => Boolean(document.querySelector(`${tSel} ${cSel}`)),
+    {
+      args: [tid('base-board-col-Do zrobienia'), cardSel],
+      message: 'card to return to Do zrobienia after Undo',
+    },
+  );
+  await app.waitFor(
+    () => !document.querySelector('.b-toast-stack button.b-btn--ghost'),
+    { message: 'Bases undo toast to dismiss after tapping Undo' },
+  );
+
+  // 2. Open Calendar and touch-drag task row from day panel onto another day cell in Month grid.
+  await app.tap(tid('mobile-back-btn'));
+  await app.waitForSelector(tid('journal-day-today'));
+  await app.tap(tid('mobile-avatar-btn'));
+  await app.waitForSelector(tid('mobile-drawer'));
+  await app.tap(`${tid('mobile-drawer')} [data-destination="calendar"]`);
+  await app.waitForSelector(tid('calendar-view'));
+
+  await app.tap(`.calendar-cell[data-date="${fromDate}"]`);
+  await app.waitFor(
+    () => document.querySelector('[data-testid="calendar-day-panel"]')?.innerText.includes('Przenieść zadanie na Androidzie'),
+    { message: 'seeded task visible in mobile calendar day panel' },
+  );
+
+  const calCoords = await app.evaluate((dstDate) => {
+    const grid = document.querySelector('[data-testid="calendar-grid"]');
+    grid?.scrollIntoView({ block: 'start' });
+    const row = Array.from(document.querySelectorAll('[data-testid="calendar-day-panel"] button.sheet-row')).find(
+      (el) => el.textContent?.includes('Przenieść zadanie na Androidzie'),
+    );
+    const dst = document.querySelector(`.calendar-cell[data-date="${dstDate}"]`);
+    if (!row || !dst) return null;
+    const rr = row.getBoundingClientRect();
+    const dr = dst.getBoundingClientRect();
+    return {
+      from: { x: rr.left + rr.width / 2, y: rr.top + rr.height / 2 },
+      to: { x: dr.left + dr.width / 2, y: dr.top + dr.height / 2 },
+    };
+  }, toDate);
+  assert.ok(calCoords, 'resolved mobile day-panel row and target month cell');
+
+  await touchLongPressDrag(calCoords.from, calCoords.to);
+  await waitUntil(
+    async () => {
+      const range = await app.rpc('calendar.range', { start: toDate, end: toDate });
+      return range.items.some((it) => it.title.includes('Przenieść zadanie na Androidzie'));
+    },
+    { timeoutMs: 15_000, message: `calendar task to reschedule to ${toDate}` },
+  );
+  await app.screenshot('calendar-touch-dnd');
+
+  // Undo restores task to original date and dismisses its toast.
+  await app.tap('.b-toast-stack .b-toast:last-of-type button.b-btn--ghost');
+  await waitUntil(
+    async () => {
+      const range = await app.rpc('calendar.range', { start: fromDate, end: fromDate });
+      return range.items.some((it) => it.title.includes('Przenieść zadanie na Androidzie'));
+    },
+    { timeoutMs: 15_000, message: `calendar task to restore to ${fromDate} after Undo` },
+  );
+  await app.waitFor(
+    () => !document.querySelector('.b-toast-stack button.b-btn--ghost'),
+    { message: 'Calendar undo toast to dismiss after tapping Undo' },
+  );
+
+  // Return cleanly to Journal for subsequent tests.
+  await app.systemBack();
+  await app.waitForSelector(tid('journal-day-today'));
+});
+
 e2e('rotation and window size changes keep the page usable', async () => {
   await app.launch();
   await app.waitForSelector(tid('journal-day-today'));
