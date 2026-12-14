@@ -125,7 +125,7 @@ and the `brulion-android` plugin).
 | `ext_vm_eval_console` | `{ code, extensionId? }` | `{ ok, status, output, value, logs, elapsedMs, mutatedPaths, error? }`; evaluates an ad-hoc Luau snippet in the sandboxed Interactive Luau Console with timeout and memory limits and live vault `brulion` API access |
 | `ext_vm_eval_macro` | `{ extensionId, macroName, arguments?, pagePath? }` | `{ ok, text, state, error? }`; evaluates an extension macro (`{{ext:id/name args}}`) inside the native Luau / WASM VM |
 | `ext_vm_answer_question` | `{ callId, isWasm?, cancelled?, answer? }` | `ExtCommandResultDto`; resumes or cancels a suspended interactive extension prompt (`brulion.ask`, `choose`, `form`) |
-| `ext_vm_exercises_search` | `{ query?, muscleGroup?, locale?, limit? }` | `{ total, locale, muscles, items }`; offline diacritic-folded search over the bundled Gym Log `exercises.json` catalog with localized Polish/English instructions |
+| `ext_vm_exercises_search` | `{ query?, muscleGroup?, locale?, limit? }` | `{ total, locale, muscles, items }`; offline diacritic-folded search over the bundled Gym Log `exercises.json` catalog with localized Polish/English instructions; each item's `pictures` are its free-exercise-db start and end frames (`https://`, absent when none) |
 | `mcp_supervisor_status` | – | `McpSupervisorStatusDto`; reports Remote MCP Server Supervisor (`brulion_app_services::mcpserver`) state, endpoint, read-only mode, failure backoff, and bounded log |
 | `mcp_supervisor_configure` | `{ input }` | Updated `McpSupervisorStatusDto`; saves and applies Remote MCP Server settings (port, public URL, read-only, sign-in password) |
 | `mcp_supervisor_restart` | – | Updated `McpSupervisorStatusDto`; restarts the Remote MCP Server and resets backoff |

@@ -4,8 +4,9 @@ use std::collections::HashMap;
 
 use brulion_plugin_sdk::prelude::*;
 
-use crate::catalog::{Catalog, Filters, IdLookup, instructions_of};
+use crate::catalog::{Catalog, Filters, IdLookup, catalog_note_media, instructions_of};
 use crate::i18n::{counted, fmt1};
+use crate::media::MediaItem;
 use crate::parser::{format_entry, format_load, parse_entry, parse_weighing};
 use crate::util::{
     add_days_iso, ctx_arg, fold_text, format_mass, round_decimals, shown, trim_ascii, val_to_f64,
@@ -317,6 +318,14 @@ fn cmd_catalog_search(
         let mut row = cat.catalog_row(item, &env.lang);
         let steps = instructions_of(&item.id, &env.lang)?.unwrap_or_default();
         row.insert("instructions".into(), json!(steps));
+        let mut attachments = None;
+        let (page, media) =
+            catalog_note_media(item, &env.lang, &mut attachments)?.unwrap_or_default();
+        let media: Vec<Value> = media.iter().map(MediaItem::to_json).collect();
+        row.insert("media".into(), json!(media));
+        if !page.is_empty() {
+            row.insert("mediaPage".into(), json!(page));
+        }
         return Ok(json!({ "total": 1, "exercises": [Value::Object(row)] }));
     }
 

@@ -667,7 +667,7 @@ fn start_today_view_actions_and_add_set() {
     row = card_of(&nb.render("today", &no_params), "Przysiad");
     assert_eq!(
         lines_of(&row),
-        "row: check link text|row: stepper stepper|row: button button"
+        "row: check link text|row: stepper stepper|row: button button open"
     );
     assert!(
         act_today(
@@ -726,7 +726,7 @@ fn start_today_view_actions_and_add_set() {
     assert_eq!(control(&row, "stepper", 1).get("unit").to_qstring(), "");
     assert_eq!(
         lines_of(&row),
-        "row: check link text|row: stepper|row: button button"
+        "row: check link text|row: stepper|row: button button open"
     );
 
     // `add-set` command with form suspend/resume + rest timer
@@ -992,6 +992,166 @@ fn catalog_search_from_catalog_and_views() {
     let en_ex = json_text(&nb_en.render("exercise", &params([("id", vtext("back-squat"))])));
     assert!(en_ex.contains(&first_en.chars().take(30).collect::<String>()));
     assert!(!en_ex.contains(&first_pl.chars().take(30).collect::<String>()));
+}
+
+// ---- Exercise photos & videos -------------------------------------------------------------------
+
+const PICTURES_BASE: &str = "https://raw.githubusercontent.com/yuhonas/free-exercise-db/f00c92c7dcf1216a928a52c3706c7ce8e2f71ed5/exercises/";
+
+fn media_notes() -> Vec<(&'static str, &'static str)> {
+    let mut notes = SAMPLE_NOTES.to_vec();
+    notes.extend_from_slice(&[
+        (
+            "Ćwiczenia/Przysiad.md",
+            "katalog:: back-squat\nvideo:: [[przysiad-bok.mp4]], https://youtu.be/abc\nmedia:: zdjęcia/przysiad łydki.jpg; javascript:alert(1); ../poza.mp4; brak-pliku.webm\n\n- Technika ąćęłńóśźż\n- ![[przód.webm]]\n\n```\n![[w-kodzie.mp4]]\n```\n",
+        ),
+        ("assets/przysiad-bok.mp4", ""),
+        ("Ćwiczenia/zdjęcia/przysiad łydki.jpg", ""),
+        ("filmy/przód.webm", ""),
+        ("w-kodzie.mp4", ""),
+        ("Moje ćwiczenie.md", "wideo:: moje.mp4\n"),
+        ("moje.mp4", ""),
+        (
+            "Zły pomysł.md",
+            "video:: javascript:alert(1), file:///etc/passwd.mp4, /etc/shadow.mp4, http://example.com/x.mp4\n\n![[../../poza.webm]]\n",
+        ),
+        (
+            "journals/2026-11-11.md",
+            "- Trening #trening\n  - [ ] [[Przysiad]] 100 kg 3×5\n  - [ ] [[Moje ćwiczenie]] 20 kg 3×10\n  - [ ] [[Rzut beretem]] 3×5\n",
+        ),
+    ]);
+    notes
+}
+
+fn media_summary(media: &Variant) -> Vec<String> {
+    media
+        .to_list()
+        .iter()
+        .map(|m| {
+            format!(
+                "{} {} remote={} missing={}",
+                m.get("kind").to_qstring(),
+                m.get("src").to_qstring(),
+                m.get("remote").to_bool(),
+                m.get("missing").to_bool()
+            )
+        })
+        .collect()
+}
+
+fn pictures_lines(view: &Variant) -> Vec<brulion_extensions::viewtree::Pictures> {
+    parse_view(&view.to_map())
+        .into_iter()
+        .filter_map(|l| match l.content {
+            LineContent::Pictures(p) => Some(p),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn exercise_pictures_and_note_media() {
+    let nb = open_pl(&media_notes());
+
+    // `catalog-search` rows carry the catalog frames; by id, the exercise note's media too.
+    let squat = catalog_search(&nb, params([("id", vtext("back-squat"))]))
+        .get("exercises")
+        .to_list()[0]
+        .clone();
+    assert_eq!(
+        squat.get("pictures").to_string_list(),
+        vec![
+            format!("{PICTURES_BASE}Barbell_Squat/0.jpg"),
+            format!("{PICTURES_BASE}Barbell_Squat/1.jpg"),
+        ]
+    );
+    assert_eq!(text_of(&squat, "mediaPage"), "Przysiad");
+    assert_eq!(
+        media_summary(&squat.get("media")),
+        vec![
+            "video assets/przysiad-bok.mp4 remote=false missing=false",
+            "link https://youtu.be/abc remote=true missing=false",
+            "image Ćwiczenia/zdjęcia/przysiad łydki.jpg remote=false missing=false",
+            "video brak-pliku.webm remote=false missing=true",
+            "video filmy/przód.webm remote=false missing=false",
+        ]
+    );
+    let found = catalog_search(&nb, params([("query", vtext("przysiad"))]));
+    let first = found.get("exercises").to_list()[0].clone();
+    assert_eq!(first.get("pictures").to_list().len(), 2);
+    // A catalog exercise without free-exercise-db frames has none, and no note media.
+    let swing = catalog_search(&nb, params([("id", vtext("kettlebell-swing"))]))
+        .get("exercises")
+        .to_list()[0]
+        .clone();
+    assert!(swing.get("pictures").to_list().is_empty());
+    assert!(swing.get("media").to_list().is_empty());
+
+    // The exercise view: the catalog's frames, then the note's photos, videos, link and the
+    // missing file — nothing unsafe.
+    let ex = nb.render("exercise", &params([("id", vtext("back-squat"))]));
+    let pics = pictures_lines(&ex);
+    assert_eq!(pics.len(), 2, "{}", json_text(&ex));
+    assert_eq!(pics[0].label, "Zdjęcia z free-exercise-db");
+    assert!(pics[0].items.iter().all(|p| p.web));
+    assert_eq!(pics[1].label, "Z notatki ćwiczenia");
+    assert_eq!(pics[1].items.len(), 1);
+    assert_eq!(pics[1].items[0].src, "Ćwiczenia/zdjęcia/przysiad łydki.jpg");
+    assert!(!pics[1].items[0].web);
+    let text = json_text(&ex);
+    for wanted in [
+        "Film: przysiad-bok.mp4",
+        "Film: przód.webm",
+        "Link do filmu: youtu.be",
+        "Brak pliku: brak-pliku.webm",
+    ] {
+        assert!(text.contains(wanted), "{wanted} in {text}");
+    }
+    for unwanted in ["javascript", "poza.mp4", "w-kodzie"] {
+        assert!(!text.contains(unwanted), "{unwanted} in {text}");
+    }
+
+    // The workout: one quiet "Photos and videos" button per exercise that has any.
+    let today = nb.render("today", &VariantMap::new());
+    let squat_card = card_of(&today, "Przysiad");
+    assert_eq!(
+        lines_of(&squat_card),
+        "row: check link text|row: stepper stepper|row: button button open"
+    );
+    let open_media = control(&squat_card, "open", 1);
+    assert_eq!(text_of(&open_media, "label"), "Zdjęcia i filmy");
+    assert_eq!(text_of(&open_media, "view"), "exercise");
+    assert_eq!(text_of(&open_media.get("params"), "id"), "back-squat");
+    assert_eq!(text_of(&open_media.get("params"), "name"), "Przysiad");
+    let own = control(&card_of(&today, "Moje ćwiczenie"), "open", 1);
+    assert_eq!(text_of(&own.get("params"), "name"), "Moje ćwiczenie");
+    assert_eq!(text_of(&own.get("params"), "id"), "");
+    assert_eq!(
+        lines_of(&card_of(&today, "Rzut beretem")),
+        "row: check link text|row: stepper stepper|row: button button"
+    );
+
+    // An exercise outside the catalog shows its note's media; one without any says so.
+    let mine = json_text(&nb.render("exercise", &params([("name", vtext("Moje ćwiczenie"))])));
+    assert!(mine.contains("Film: moje.mp4"), "{mine}");
+    assert!(mine.contains("\"page\":\"Moje ćwiczenie\""), "{mine}");
+    let hostile = json_text(&nb.render("exercise", &params([("name", vtext("Zły pomysł"))])));
+    assert!(hostile.contains("Nieznane ćwiczenie") || hostile.contains("\"empty\""));
+    for unwanted in ["javascript", "passwd", "shadow", "example.com", "poza"] {
+        assert!(!hostile.contains(unwanted), "{unwanted} in {hostile}");
+    }
+    let nothing = json_text(&nb.render("exercise", &params([("name", vtext("Rzut beretem"))])));
+    assert!(!nothing.contains("Film:"));
+
+    // English and German words.
+    let en = open(&media_notes(), "en");
+    let en_ex = json_text(&en.render("exercise", &params([("id", vtext("back-squat"))])));
+    assert!(en_ex.contains("From the exercise note"), "{en_ex}");
+    assert!(en_ex.contains("Video: przysiad-bok.mp4"));
+    assert!(en_ex.contains("Missing file: brak-pliku.webm"));
+    let de = open(&media_notes(), "de");
+    let de_today = json_text(&de.render("today", &VariantMap::new()));
+    assert!(de_today.contains("Fotos und Videos"), "{de_today}");
 }
 
 // ---- Weekly Volume & kg/lb Conversions --------------------------------------------------------

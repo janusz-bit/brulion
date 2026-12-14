@@ -67,8 +67,23 @@ secondary-muscles:: calves, glutes, hamstrings, lower back
 equipment:: barbell
 ```
 
-Die Bilder sind nicht Teil der App: Sie kommen aus dem Internet (free-exercise-db auf GitHub) und bleiben, einmal angezeigt, im Cache dieses Geräts. Wie Bilder aus dem Internet in Notizen werden sie erst heruntergeladen, wenn du auf **Bilder anzeigen** tippst — oder von selbst, wenn **Bilder aus dem Internet ohne Nachfrage anzeigen** unter Einstellungen → Editor eingeschaltet ist.
+Die Bilder sind nicht Teil der App: Sie kommen aus dem Internet (free-exercise-db auf GitHub) und bleiben, einmal angezeigt, im Cache dieses Geräts. Wie Bilder aus dem Internet in Notizen folgen sie **Bilder aus dem Web anzeigen** unter Einstellungen → Editor: Ist es aus, warten sie, bis du auf **Fotos laden** tippst.
 
 Die Muskeln auf der Seite einer Übung (`muscles::`, `secondary-muscles::`) zählen im Volumen vor denen des Katalogs — so bekommt deine eigene Übung ihre Muskeln. **Training: Übung aus dem Katalog** in der Palette fragt nach einem Namen und erstellt die Seite sofort.
+
+## Fotos und Videos der Übungen
+Übungen aus dem Katalog zeigen ihre zwei Fotos aus free-exercise-db: ein kleines in der Zeile des Katalogs und in den Details der Übung ein großes mit **Beginn** / **Ende**, um zwischen Anfang und Ende der Bewegung zu wechseln, **Animieren**, um beide abwechselnd zu zeigen, und Vergrößern per Tippen (← und → wechseln zwischen den Fotos). Ohne Internet oder wenn ein Foto fehlt, sagt eine ruhige Kachel stattdessen, dass es nicht verfügbar ist.
+
+Eigene Fotos und Videos kommen auf die Seite der Übung — mit ihrem Namen oder mit `catalog::`, das die Übung des Katalogs nennt. Nenne sie in einer Eigenschaft `video::` oder `media::` oder bette sie wie in jeder Notiz in die Seite ein:
+
+```markdown
+catalog:: back-squat
+video:: [[kniebeuge-seite.mp4]], https://youtu.be/…
+media:: fotos/kniebeuge-fuesse.jpg
+
+- Knie nach außen, Fersen am Boden. ![[kniebeuge-vorne.webm]]
+```
+
+Dateien deines Notizbuchs (`.mp4`, `.webm`, `.mov`, `.jpg`, `.png`, `.webp` …) werden direkt abgespielt und angezeigt; die Adresse einer Videoseite öffnet sich im Browser; eine Datei, die die Seite nennt, die es im Notizbuch aber nicht gibt, wird als fehlend aufgeführt. Verwendet werden nur Dateien aus dem Notizbuch und `https://`-Adressen. Du siehst sie in den Details des Katalogs und während des Trainings hinter der kleinen Foto-Schaltfläche in der Zeile der Übung — ein Blick auf die Technik ist nur ein Tippen entfernt.
 
 Alles bleibt einfaches Markdown: Obsidian und Logseq zeigen die Trainings als gewöhnliche Gliederung mit Links und Aufgaben. Training ist Brulions erste Erweiterung, geschrieben in Luau: Ihr Code kann zu einer Seite deines Notizbuchs werden und dort geändert werden (siehe [[Erweiterungen]]).

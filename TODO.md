@@ -19,27 +19,6 @@ no open items left.
 
 ## Backlog
 
-* **Add exercise videos and photos to the Gym (`silownia`) extension and view** *(proposed by user,
-  2026-12-13)*
-  * **Problem:** `rust/crates/brulion-extensions/builtin/exercises.json` already ships
-    `free-exercise-db` (Unlicense) `pictures` metadata and `plugins/silownia/src/views.rs:1024-1144`
-    emits `type: "pictures"` for the extension view, yet `web/src/views/GymView.tsx` shows neither
-    photos nor videos for exercises (in the Catalog tab or during active workouts),
-    `plugins/silownia/src/catalog.rs:477` (`catalog_row`) omits `pictures` URLs from
-    `ext_vm_exercises_search`, and there is no support for exercise demonstration videos (local
-    vault video/photo attachments or `video:`/`media:` properties on exercise notes, plus an
-    animated start↔end photo preview toggle for `free-exercise-db` exercises).
-  * **Done when:** `catalog_row` (`plugins/silownia/src/catalog.rs`, with rebuilt `silownia.wasm`)
-    and `GymView.tsx` display exercise photos (`free-exercise-db` start/end images with local
-    cache/offline fallback and start↔end frame toggle/lightbox) and exercise videos/photos attached
-    to or linked from an exercise note (`video:`/`media:` properties or embedded vault media) inside
-    both the Gym Catalog detail view and active workout exercise rows, with `en`/`pl`/`de` i18n
-    strings, Nocny 2 styling (`DESIGN.md`), and updated `docs/UI.md` & `docs/guide/{en,pl,de}/`.
-  * **Tests:** Rust/WASM tests in `plugins/silownia` and `brulion-wasm-plugins/tests/silownia_wasm.rs`
-    verifying `pictures` and custom `video`/`media` properties; Vitest tests for `GymView`
-    photo/video rendering, offline/missing-image fallback, and start↔end toggle; desktop E2E plus
-    before/after desktop and phone (412×915) screenshots via `scripts/app-control.sh`.
-
 * **Use the index cache when a notebook opens (cold start)** *(proposed by Opus 5.5 while speeding
   up the cold start, 2026-12-14)*
   * **Problem:** `AppShell::mount_vault` (`rust/crates/brulion-app-shell/src/shell.rs`) parses every
@@ -472,3 +451,109 @@ no open items left.
     workflow links a removed file (`grep -rn "docs/WEB.md\|docs/RELEASE.md"` is empty).
   * **Tests:** A link check over `docs/`, `README.md`, `CLAUDE.md`, `scripts/` and
     `.github/workflows/` for references to deleted paths.
+
+* **Publish phone/mobile local threads back to desktop (`POST /devices/publish` & `GET
+  /devices/inbox`)** *(proposed by Gemini 4 Neon in PR #277, 2026-12-14)*
+  * **Problem:** `rust/crates/brulion-cli-serve/src/acp/devices.rs` already implements
+    `POST devices/publish` and `GET devices/inbox?wait=`, while `src-tauri/src/remote_threads.rs`
+    and `web/src/views/AgentsView.tsx` only pull and steer desktop threads from mobile; the phone
+    never publishes its own local threads back, so the desktop cannot see or follow them.
+  * **Done when:** The mobile app publishes its local threads to a paired host and answers the
+    relayed inbox requests (`GET devices/inbox?wait=` long-poll), and the desktop lists those
+    threads and follows them live, with en/pl/de strings and docs/CODE.md updated.
+  * **Tests:** Rust fake-server tests in `src-tauri` (publish, inbox long-poll, answer relay,
+    unpaired/expired device refused), Vitest for the desktop list and follow, and desktop E2E
+    (`tests/desktop/remote-threads.test.mjs`).
+
+* **Add live remote PTY terminal support in `RemoteThreadCanvas`** *(proposed by Gemini 4 Neon in
+  PR #277, 2026-12-14)*
+  * **Problem:** `web/src/views/RemoteThreadCanvas.tsx` shows a remote project's branches and
+    changed files but cannot open or stream a remote PTY terminal session over
+    `src-tauri/src/remote_threads.rs` and `rust/crates/brulion-cli-serve/src/acp/host.rs`.
+  * **Done when:** A remote Code project opens an interactive terminal stream from mobile and
+    desktop (input, output, resize, stop and reconnect handled cleanly; the host's terminal closed
+    when the viewer leaves), with en/pl/de i18n and docs/CODE-TERMINAL.md updated.
+  * **Tests:** Rust host tests in `brulion-cli-serve` (open, write, resize, stop, scope checks),
+    Vitest for the canvas terminal, and desktop E2E.
+
+* **Support image attachments in remote `POST /acp/v1/chats/send`** *(proposed by Gemini 4 Neon in
+  PR #277, 2026-12-14)*
+  * **Problem:** `web/src/views/RemoteThreadCanvas.tsx` and `src-tauri/src/remote_threads.rs`
+    (`chats/send`) send plain text prompts only, without forwarding attached images or screenshots
+    to `rust/crates/brulion-cli-serve/src/acp/host.rs`.
+  * **Done when:** A remote thread's composer attaches images, uploads them size- and
+    type-validated (PNG/JPEG/WebP/GIF, a byte cap, refused otherwise with a localized message)
+    through `chats/send`, and the remote transcript shows them.
+  * **Tests:** `brulion-cli-serve` tests (accepted and refused uploads), `src-tauri` request-shape
+    tests, and Vitest for the composer and the transcript.
+
+* **Add Windows local IPC transport for `IpcRuntime::issue_share_grant`** *(proposed by Gemini 4
+  Neon in PR #277, 2026-12-14)*
+  * **Problem:** `src-tauri/src/ipc_server.rs:405` and `src-tauri/src/acp_agents.rs:5724` pass
+    `BRULION_APP_SOCKET` + a scoped `BRULION_APP_SHARE_TOKEN` to `brulion-cli acp serve` over Unix
+    domain sockets on Linux/macOS only (`#[cfg(all(unix, …))]`), leaving Windows without the
+    equivalent local named-pipe or loopback IPC bridge for live desktop thread sharing.
+  * **Done when:** Windows `acp_share_start` issues a scoped loopback or named-pipe grant that
+    `brulion-cli acp serve` (`rust/crates/brulion-cli/src/commands/serve_runtime.rs`) understands,
+    with the same scope and expiry rules as the Unix socket.
+  * **Tests:** Cross-platform unit tests for the grant and its transport, verified in the Windows
+    CI job (`desktop-e2e.yml` on Windows).
+
+* **Load the full exercise catalog (and its photos) in the browser build's Gym view** *(proposed by
+  Opus 5.5 while adding exercise photos and videos, 2026-12-14)*
+  * **Problem:** `web/src/views/GymView.tsx` enriches the Catalog tab with the 879-exercise
+    `exercises.json` only through `extVmExercisesSearch` (`web/src/rpc/nativeBridge.ts`), which
+    returns nothing outside Tauri, so the browser WASM build lists only the 16 built-in exercises of
+    `rust/crates/brulion-app-shell/src/gym.rs` (`builtin_catalog`) — without instructions and with
+    photos for just those 16.
+  * **Done when:** The catalog search runs in `brulion-app-shell` (one RPC method over the bundled
+    `exercises.json` and instructions, shared by Tauri and `src-wasm`), the Gym view uses it on
+    every platform, `ext_vm_exercises_search` either delegates to it or goes, and
+    `protocol.generated.ts` and docs/TAURI.md / docs/WASM.md follow.
+  * **Tests:** `brulion-app-shell` tests (Polish diacritics, aliases, filters, `pictures`),
+    Vitest for the catalog with the WASM transport, and Playwright (`tests/web/wasm-app.e2e.mjs`)
+    searching the catalog in the browser build.
+
+* **Make extension `pictures` nodes respect "Show pictures from the web"** *(proposed by Opus 5.5
+  while adding exercise photos and videos, 2026-12-14)*
+  * **Problem:** `web/src/shell/ExtensionViewRenderer.tsx` (`case 'pictures'`) loads every web
+    picture of an extension view (the gym's free-exercise-db frames on `raw.githubusercontent.com`)
+    at once, ignoring `AppSettingsSnapshot.webPicturesShown`, although Settings → Editor says
+    "Loading a picture tells its server your IP address" and docs/UI.md says such pictures wait for
+    **Show**. The Gym view's own gallery (`web/src/views/GymExerciseMedia.tsx`) already waits.
+  * **Done when:** With the setting off, a web picture of an extension view shows its host and a
+    **Show the pictures** button (once per view) instead of loading; notebook pictures are
+    unaffected; en/pl/de strings.
+  * **Tests:** Vitest for `ExtensionViewRenderer` (setting on/off, web and notebook pictures, a
+    `javascript:` src refused).
+
+* **Keep free-exercise-db exercise photos on the device for offline use** *(proposed by Opus 5.5
+  while adding exercise photos and videos, 2026-12-14)*
+  * **Problem:** The Gym view's catalog photos (`pictures` from `gym.summary` /
+    `ext_vm_exercises_search`) load from `raw.githubusercontent.com` each time and rely on the
+    WebView's HTTP cache; offline, a photo never seen (or evicted) shows only the "Photo
+    unavailable" tile (`web/src/views/GymExerciseMedia.tsx`).
+  * **Done when:** A photo, once shown, is stored in the device's state folder (not the notebook,
+    not synced; bounded size with LRU eviction) and served from there through the asset protocol
+    (Tauri) or Cache Storage (browser), still only `https://` frames of the pinned free-exercise-db
+    commit; a setting clears it; docs/guide "Gym" says so.
+  * **Tests:** Rust tests for the store (pinned-URL check, size cap, eviction, corrupt file
+    ignored), Vitest for offline display from the cache, and desktop E2E with the network off.
+
+* **Linux desktop: a note's embedded video crashes the WebView's web process** *(proposed by Opus
+  5.5 while adding exercise photos and videos, 2026-12-14)*
+  * **Problem:** On `origin/main` (5d88e6ef9) under `scripts/app-control.sh` (Xvfb, `nix develop`),
+    opening a note with `![[clip.webm]]` or `![[clip.mp4]]` (VP9 / H.264 test clips from
+    `ffmpeg -f lavfi -i testsrc2`) makes WebKitGTK's web process end (`app.log`: "the page's process
+    ended (Crashed); the page is loaded again", `brulion_lib::webview_recovery`), and the app comes
+    back on the journal with the toast "Widok przestał działać…". The `<video preload="metadata">`
+    of `web/src/shell/MediaEmbedTiles.tsx` starts reading the file at once; the Gym view's videos
+    (`preload="none"`) are only read on Play. Whether installed builds (`nix build .#brulion`, the
+    AppImage) crash too, or only this environment (GStreamer plugins missing from the dev shell's
+    WebKitGTK, no GPU), is not known.
+  * **Done when:** The cause is found (GStreamer plugin set of `nix/packages/` and the dev shell,
+    `WEBKIT_DISABLE_DMABUF_RENDERER`, media-source handling of the asset protocol) and fixed, a video
+    that cannot play shows the tile's error instead of taking the web process down, and
+    docs/TAURI.md lists what Linux packages need for video.
+  * **Tests:** A desktop E2E test (`tests/desktop/`) opening a note with a real WebM and MP4 embed and
+    pressing Play, asserting no web-process restart in the app's log and no recovery toast.

@@ -616,6 +616,9 @@ pub struct ExerciseItemDto {
     pub level: String,
     pub level_label: String,
     pub instructions: Vec<String>,
+    /// The free-exercise-db frames (start, end) as `https://` addresses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<String>,
 }
 
 /// Result of `ext_vm_exercises_search`.
@@ -3944,10 +3947,22 @@ struct RawExerciseEntry {
     category: String,
     #[serde(default)]
     level: String,
+    #[serde(default)]
+    source: Option<String>,
+    #[serde(default)]
+    pictures: usize,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct RawExerciseSource {
+    #[serde(default)]
+    pictures: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 struct RawExerciseCatalog {
+    #[serde(default)]
+    source: RawExerciseSource,
     #[serde(default)]
     muscles: BTreeMap<String, RawLocalizedLabel>,
     #[serde(default)]
@@ -3972,6 +3987,7 @@ struct IndexedExercise {
 
 #[derive(Debug)]
 struct ExerciseCatalog {
+    pictures_base: String,
     muscles: BTreeMap<String, RawLocalizedLabel>,
     equipment: BTreeMap<String, RawLocalizedLabel>,
     categories: BTreeMap<String, RawLocalizedLabel>,
@@ -4054,6 +4070,7 @@ fn load_exercise_catalog() -> &'static ExerciseCatalog {
         }
 
         ExerciseCatalog {
+            pictures_base: parsed.source.pictures,
             muscles: parsed.muscles,
             equipment: parsed.equipment,
             categories: parsed.categories,
@@ -4251,6 +4268,17 @@ pub fn search_exercises(
                 level: e.level.clone(),
                 level_label,
                 instructions,
+                pictures: e
+                    .source
+                    .as_deref()
+                    .map(|source| {
+                        brulion_app_shell::gym_picture_urls(
+                            &catalog.pictures_base,
+                            source,
+                            e.pictures,
+                        )
+                    })
+                    .unwrap_or_default(),
             }
         })
         .collect();
@@ -5025,6 +5053,39 @@ mod tests {
         assert!(en_search.total >= 1);
         let bench_en = en_search.items.first().expect("bench press result present");
         assert!(!bench_en.instructions.is_empty());
+    }
+
+    #[test]
+    fn exercises_search_carries_free_exercise_db_pictures() {
+        let found = search_exercises(Some("przysiad ze sztangą"), None, Some("pl"), Some(5));
+        let squat = found
+            .items
+            .iter()
+            .find(|item| item.id == "back-squat")
+            .expect("back-squat found");
+        assert_eq!(squat.pictures.len(), 2, "{:?}", squat.pictures);
+        assert!(
+            squat.pictures[0]
+                .starts_with("https://raw.githubusercontent.com/yuhonas/free-exercise-db/")
+        );
+        assert!(squat.pictures[0].ends_with("/Barbell_Squat/0.jpg"));
+        assert!(squat.pictures[1].ends_with("/Barbell_Squat/1.jpg"));
+        // On the wire, camelCase; an exercise without frames leaves the key out.
+        let wire = serde_json::to_value(squat).expect("serialize item");
+        assert_eq!(wire["pictures"][1], json!(squat.pictures[1]));
+        let swing = search_exercises(Some("kettlebell-swing"), None, Some("en"), Some(5));
+        let swing = swing
+            .items
+            .iter()
+            .find(|item| item.id == "kettlebell-swing")
+            .expect("kettlebell-swing found");
+        assert!(swing.pictures.is_empty());
+        assert!(
+            serde_json::to_value(swing)
+                .unwrap()
+                .get("pictures")
+                .is_none()
+        );
     }
 
     #[test]
