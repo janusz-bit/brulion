@@ -279,7 +279,7 @@ no open items left.
   bundled Hunspell dictionaries, `brulion-markdown` lone-`\r`, per-ABI Android `versionCode`,
   backup/GitHub sync, German parity guides/store texts, and four-workspace `cargo-deny` policy)**
   *(harvested from merged PRs #287, #289, #290, #291, #292, #295, #298, #302, #303, #305, #316,
-  #318, #330, #337, 2026-12-14)*
+  #318, #330, #337, #346, 2026-12-14)*
   * **Problem:** Several docs lag behind recently merged changes: `docs/guide/{en,pl,de}/Import*.md`
     (line 54) does not mention that Todoist token import carries completed tasks (`- [x] … ✅ date`)
     and archived projects; `docs/TAURI.md` and `docs/CLI.md` ("Live changes", `BRULION_APP_SOCKET`)
@@ -309,9 +309,10 @@ no open items left.
     `docs/guide/{en,pl,de}/Spell checking.md` still claim GitHub sync skips comments, backups
     only carry `.brulion/config.json` (instead of `.brulion/dictionary.txt` and
     `.brulion/comments/*.md`, never trashed on restore), and do not document the bundled desktop
-    dictionaries; and `docs/guide/{en,pl}/` ("Queries") plus
+    dictionaries; and `docs/guide/{en,pl}/` ("Queries" / "Zapytania") plus
     `fastlane/metadata/android/{en-US,pl}/full_description.txt:11` still claim only English and
-    Polish query keywords / interface languages exist (now also German).
+    Polish query keywords / relative date keywords / weekday names / interface languages exist (now
+    also German).
   * **Done when:** All seven doc groups accurately reflect the merged behavior on `main` across
     `en`/`pl`/`de` where applicable.
   * **Tests:** Verify cross-document links and that no outdated formula/claim remains in the touched
@@ -347,17 +348,6 @@ no open items left.
     moves resolved copies to `.trash/`.
   * **Tests:** `scripts/syncthing-conflict-test.sh` locally (verified red → green) and
     `.github/workflows/integration-sync.yml` in CI.
-
-* **Support German relative date keywords in `brulion-dates` queries** *(proposed by Fable 5.2 in PR
-  #305, 2026-12-14)*
-  * **Problem:** `rust/crates/brulion-dates/src/expr.rs` (`keyword`, `day_word`, period and unit
-    words) supports English and Polish only, so German date expressions like `due:heute`,
-    `fällig:überfällig`, and `diese-woche` are rejected in queries.
-  * **Done when:** `brulion-dates` parses German relative date keywords, weekday names, periods,
-    and units (with umlaut and ASCII transliteration spellings), and `docs/SYNTAX.md` §10 plus
-    `docs/guide/de/Abfragen.md` document them.
-  * **Tests:** Table-driven unit tests in `brulion-dates` and query integration tests in
-    `brulion-index` covering EN/PL/DE date keywords and umlauts.
 
 * **Unify remaining German "Lernkarten" wording and built-in assistant titles across web, plugins,
   and demo vault** *(proposed by Fable 5.2 in PR #305, 2026-12-14)*
@@ -729,3 +719,14 @@ no open items left.
     `^[0-9]+\.[0-9]+\.[0-9]+$` with a clear non-zero error.
   * **Tests:** Shell regression test (in `tests/scripts/`) passing a bad version string and
     verifying non-zero exit plus `bash -n` and `shellcheck -S warning scripts/clipper-pack.sh`.
+
+* **Support German checkbox property values (`ja`/`nein`, `wahr`/`falsch`) in `brulion-index`
+  queries** *(proposed by Gemini 4 Neon in PR #346, verified 2026-12-14)*
+  * **Problem:** `rust/crates/brulion-index/src/queryrun.rs:1007-1010` only parses English and
+    Polish checkbox literals (`"true" | "yes" | "tak"` and `"false" | "no" | "nie"`), so German
+    property queries like `dringend::ja` or `dringend::nein` compare as text rather than booleans.
+  * **Done when:** `queryrun.rs` also recognizes German boolean aliases (`ja`, `wahr` → `true`;
+    `nein`, `falsch` → `false`), and `docs/SYNTAX.md` §10 plus `docs/guide/de/Abfragen.md` document
+    them.
+  * **Tests:** Query execution tests in `rust/crates/brulion-index/tests/propquery_run.rs` covering
+    German checkbox literals (`ja`, `wahr`, `nein`, `falsch`, case-insensitive).
