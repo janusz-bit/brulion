@@ -956,3 +956,456 @@ fn date_spec_display() {
         "2026-10-14 09:05"
     );
 }
+
+#[test]
+fn resolve_date_expr_german_and_weekdays() {
+    let rows: Vec<(&str, &str, String)> = vec![
+        // German day words (umlauts, ASCII transliterations, uppercase, NFD)
+        ("heute", "heute", day_range("2026-10-14")),
+        ("HEUTE", "HEUTE", day_range("2026-10-14")),
+        ("morgen", "morgen", day_range("2026-10-15")),
+        ("gestern", "gestern", day_range("2026-10-13")),
+        ("übermorgen", "übermorgen", day_range("2026-10-16")),
+        ("ubermorgen", "ubermorgen", day_range("2026-10-16")),
+        ("uebermorgen", "uebermorgen", day_range("2026-10-16")),
+        ("ÜBERMORGEN", "ÜBERMORGEN", day_range("2026-10-16")),
+        (
+            "NFD übermorgen",
+            "u\u{0308}bermorgen",
+            day_range("2026-10-16"),
+        ),
+        ("vorgestern", "vorgestern", day_range("2026-10-12")),
+        // German special keywords
+        ("überfällig", "überfällig", "overdue".into()),
+        ("uberfallig", "uberfallig", "overdue".into()),
+        ("ueberfaellig", "ueberfaellig", "overdue".into()),
+        ("uberfaellig", "uberfaellig", "overdue".into()),
+        ("ueberfallig", "ueberfallig", "overdue".into()),
+        ("ÜBERFÄLLIG", "ÜBERFÄLLIG", "overdue".into()),
+        (
+            "NFD überfällig",
+            "u\u{0308}berfa\u{0308}llig",
+            "overdue".into(),
+        ),
+        ("überfällige", "überfällige", "overdue".into()),
+        ("ueberfaellige", "ueberfaellige", "overdue".into()),
+        ("verspätet", "verspätet", "overdue".into()),
+        ("verspaetet", "verspaetet", "overdue".into()),
+        ("keine", "keine", "none".into()),
+        ("kein", "kein", "none".into()),
+        ("keines", "keines", "none".into()),
+        ("keiner", "keiner", "none".into()),
+        ("ohne", "ohne", "none".into()),
+        ("KEINE", "KEINE", "none".into()),
+        ("beliebig", "beliebig", "any".into()),
+        ("beliebige", "beliebige", "any".into()),
+        ("beliebiges", "beliebiges", "any".into()),
+        ("vorhanden", "vorhanden", "any".into()),
+        ("jedes", "jedes", "any".into()),
+        ("jede", "jede", "any".into()),
+        ("jeder", "jeder", "any".into()),
+        ("irgendein", "irgendein", "any".into()),
+        ("irgendeine", "irgendeine", "any".into()),
+        // German periods: week, month, year (all genders/cases, umlauts & ASCII, separators)
+        ("woche", "woche", "2026-10-12..2026-10-18".into()),
+        (
+            "diese-woche",
+            "diese-woche",
+            "2026-10-12..2026-10-18".into(),
+        ),
+        (
+            "diese Woche",
+            "diese Woche",
+            "2026-10-12..2026-10-18".into(),
+        ),
+        (
+            "DIESE_WOCHE",
+            "DIESE_WOCHE",
+            "2026-10-12..2026-10-18".into(),
+        ),
+        (
+            "aktuelle-woche",
+            "aktuelle-woche",
+            "2026-10-12..2026-10-18".into(),
+        ),
+        (
+            "laufende-woche",
+            "laufende-woche",
+            "2026-10-12..2026-10-18".into(),
+        ),
+        (
+            "nächste-woche",
+            "nächste-woche",
+            "2026-10-19..2026-10-25".into(),
+        ),
+        (
+            "naechste-woche",
+            "naechste-woche",
+            "2026-10-19..2026-10-25".into(),
+        ),
+        (
+            "NÄCHSTE-WOCHE",
+            "NÄCHSTE-WOCHE",
+            "2026-10-19..2026-10-25".into(),
+        ),
+        (
+            "NFD nächste-woche",
+            "na\u{0308}chste-woche",
+            "2026-10-19..2026-10-25".into(),
+        ),
+        (
+            "kommende-woche",
+            "kommende-woche",
+            "2026-10-19..2026-10-25".into(),
+        ),
+        (
+            "folgende-woche",
+            "folgende-woche",
+            "2026-10-19..2026-10-25".into(),
+        ),
+        (
+            "letzte-woche",
+            "letzte-woche",
+            "2026-10-05..2026-10-11".into(),
+        ),
+        (
+            "vorige-woche",
+            "vorige-woche",
+            "2026-10-05..2026-10-11".into(),
+        ),
+        (
+            "vergangene-woche",
+            "vergangene-woche",
+            "2026-10-05..2026-10-11".into(),
+        ),
+        (
+            "vorherige-woche",
+            "vorherige-woche",
+            "2026-10-05..2026-10-11".into(),
+        ),
+        ("vorwoche", "vorwoche", "2026-10-05..2026-10-11".into()),
+        ("monat", "monat", "2026-10-01..2026-10-31".into()),
+        (
+            "dieser-monat",
+            "dieser-monat",
+            "2026-10-01..2026-10-31".into(),
+        ),
+        (
+            "diesen-monat",
+            "diesen-monat",
+            "2026-10-01..2026-10-31".into(),
+        ),
+        (
+            "diesem-monat",
+            "diesem-monat",
+            "2026-10-01..2026-10-31".into(),
+        ),
+        (
+            "aktueller-monat",
+            "aktueller-monat",
+            "2026-10-01..2026-10-31".into(),
+        ),
+        (
+            "nächster-monat",
+            "nächster-monat",
+            "2026-11-01..2026-11-30".into(),
+        ),
+        (
+            "naechster-monat",
+            "naechster-monat",
+            "2026-11-01..2026-11-30".into(),
+        ),
+        (
+            "nächsten-monat",
+            "nächsten-monat",
+            "2026-11-01..2026-11-30".into(),
+        ),
+        (
+            "naechsten-monat",
+            "naechsten-monat",
+            "2026-11-01..2026-11-30".into(),
+        ),
+        (
+            "kommender-monat",
+            "kommender-monat",
+            "2026-11-01..2026-11-30".into(),
+        ),
+        (
+            "letzter-monat",
+            "letzter-monat",
+            "2026-09-01..2026-09-30".into(),
+        ),
+        (
+            "letzten-monat",
+            "letzten-monat",
+            "2026-09-01..2026-09-30".into(),
+        ),
+        (
+            "voriger-monat",
+            "voriger-monat",
+            "2026-09-01..2026-09-30".into(),
+        ),
+        (
+            "vergangener-monat",
+            "vergangener-monat",
+            "2026-09-01..2026-09-30".into(),
+        ),
+        (
+            "vorheriger-monat",
+            "vorheriger-monat",
+            "2026-09-01..2026-09-30".into(),
+        ),
+        ("vormonat", "vormonat", "2026-09-01..2026-09-30".into()),
+        ("jahr", "jahr", "2026-01-01..2026-12-31".into()),
+        (
+            "dieses-jahr",
+            "dieses-jahr",
+            "2026-01-01..2026-12-31".into(),
+        ),
+        (
+            "aktuelles-jahr",
+            "aktuelles-jahr",
+            "2026-01-01..2026-12-31".into(),
+        ),
+        (
+            "nächstes-jahr",
+            "nächstes-jahr",
+            "2027-01-01..2027-12-31".into(),
+        ),
+        (
+            "naechstes-jahr",
+            "naechstes-jahr",
+            "2027-01-01..2027-12-31".into(),
+        ),
+        (
+            "kommendes-jahr",
+            "kommendes-jahr",
+            "2027-01-01..2027-12-31".into(),
+        ),
+        (
+            "letztes-jahr",
+            "letztes-jahr",
+            "2025-01-01..2025-12-31".into(),
+        ),
+        (
+            "voriges-jahr",
+            "voriges-jahr",
+            "2025-01-01..2025-12-31".into(),
+        ),
+        (
+            "vergangenes-jahr",
+            "vergangenes-jahr",
+            "2025-01-01..2025-12-31".into(),
+        ),
+        (
+            "vorheriges-jahr",
+            "vorheriges-jahr",
+            "2025-01-01..2025-12-31".into(),
+        ),
+        ("vorjahr", "vorjahr", "2025-01-01..2025-12-31".into()),
+        // German offset units (`+2t` stays Polish +2 weeks!)
+        ("+1tag", "+1tag", day_range("2026-10-15")),
+        ("+3tage", "+3tage", day_range("2026-10-17")),
+        ("3tage", "3tage", day_range("2026-10-17")),
+        ("+3 Tage", "+3 Tage", day_range("2026-10-17")),
+        ("-2tagen", "-2tagen", day_range("2026-10-12")),
+        ("-1-tag", "-1-tag", day_range("2026-10-13")),
+        ("+2w", "+2w", day_range("2026-10-28")),
+        ("+1woche", "+1woche", day_range("2026-10-21")),
+        ("-2wochen", "-2wochen", day_range("2026-09-30")),
+        ("2 Wochen", "2 Wochen", day_range("2026-10-28")),
+        ("+1monat", "+1monat", day_range("2026-11-14")),
+        ("+2monate", "+2monate", day_range("2026-12-14")),
+        ("-3 Monaten", "-3 Monaten", day_range("2026-07-14")),
+        ("+1j", "+1j", day_range("2027-10-14")),
+        ("-2j", "-2j", day_range("2024-10-14")),
+        ("1j", "1j", day_range("2027-10-14")),
+        ("+1jahr", "+1jahr", day_range("2027-10-14")),
+        ("+2jahre", "+2jahre", day_range("2028-10-14")),
+        ("-1jahren", "-1jahren", day_range("2025-10-14")),
+        ("+2t stays Polish weeks", "+2t", day_range("2026-10-28")),
+        // Weekdays (today = Wednesday 2026-10-14, week_start = Monday)
+        ("montag", "montag", day_range("2026-10-19")),
+        ("dienstag", "dienstag", day_range("2026-10-20")),
+        ("mittwoch", "mittwoch", day_range("2026-10-21")),
+        ("donnerstag", "donnerstag", day_range("2026-10-15")),
+        ("freitag", "freitag", day_range("2026-10-16")),
+        ("FREITAG", "FREITAG", day_range("2026-10-16")),
+        ("samstag", "samstag", day_range("2026-10-17")),
+        ("sonnabend", "sonnabend", day_range("2026-10-17")),
+        ("sonntag", "sonntag", day_range("2026-10-18")),
+        (
+            "diesen-mittwoch",
+            "diesen-mittwoch",
+            day_range("2026-10-14"),
+        ),
+        (
+            "dieser-mittwoch",
+            "dieser-mittwoch",
+            day_range("2026-10-14"),
+        ),
+        ("diesen-freitag", "diesen-freitag", day_range("2026-10-16")),
+        (
+            "kommenden-freitag",
+            "kommenden-freitag",
+            day_range("2026-10-16"),
+        ),
+        (
+            "nächsten-montag",
+            "nächsten-montag",
+            day_range("2026-10-19"),
+        ),
+        (
+            "nächsten-freitag",
+            "nächsten-freitag",
+            day_range("2026-10-23"),
+        ),
+        (
+            "naechster-freitag",
+            "naechster-freitag",
+            day_range("2026-10-23"),
+        ),
+        (
+            "nächster-mittwoch",
+            "nächster-mittwoch",
+            day_range("2026-10-21"),
+        ),
+        (
+            "letzten-dienstag",
+            "letzten-dienstag",
+            day_range("2026-10-13"),
+        ),
+        (
+            "letzten-mittwoch",
+            "letzten-mittwoch",
+            day_range("2026-10-07"),
+        ),
+        (
+            "vergangenen-mittwoch",
+            "vergangenen-mittwoch",
+            day_range("2026-10-07"),
+        ),
+        (
+            "letzten-freitag",
+            "letzten-freitag",
+            day_range("2026-10-09"),
+        ),
+        // English and Polish weekdays alongside German
+        ("monday", "monday", day_range("2026-10-19")),
+        ("wednesday", "wednesday", day_range("2026-10-21")),
+        ("friday", "friday", day_range("2026-10-16")),
+        ("this-wednesday", "this-wednesday", day_range("2026-10-14")),
+        ("next-friday", "next-friday", day_range("2026-10-23")),
+        ("last-tuesday", "last-tuesday", day_range("2026-10-13")),
+        ("poniedziałek", "poniedziałek", day_range("2026-10-19")),
+        ("środa", "środa", day_range("2026-10-21")),
+        ("piątek", "piątek", day_range("2026-10-16")),
+        ("ten-piątek", "ten-piątek", day_range("2026-10-16")),
+        ("ta-środa", "ta-środa", day_range("2026-10-14")),
+        (
+            "przyszły-piątek",
+            "przyszły-piątek",
+            day_range("2026-10-23"),
+        ),
+        ("zeszły-piątek", "zeszły-piątek", day_range("2026-10-09")),
+        // Ranges and mixed languages
+        (
+            "heute..+7tage",
+            "heute..+7tage",
+            "2026-10-14..2026-10-21".into(),
+        ),
+        (
+            "heute..nächste-woche",
+            "heute..nächste-woche",
+            "2026-10-14..2026-10-25".into(),
+        ),
+        (
+            "gestern..morgen",
+            "gestern..morgen",
+            "2026-10-13..2026-10-15".into(),
+        ),
+        (
+            "donnerstag..sonntag",
+            "donnerstag..sonntag",
+            "2026-10-15..2026-10-18".into(),
+        ),
+        (
+            "heute..friday",
+            "heute..friday",
+            "2026-10-14..2026-10-16".into(),
+        ),
+        (
+            "wczoraj..übermorgen",
+            "wczoraj..übermorgen",
+            "2026-10-13..2026-10-16".into(),
+        ),
+    ];
+    for (name, input, expected) in rows {
+        assert_eq!(expr(input), expected, "{name}");
+    }
+
+    // Week start affects German periods and next-week weekdays.
+    assert_eq!(
+        expr_at("diese-woche", today(), Weekday::Sunday),
+        "2026-10-11..2026-10-17"
+    );
+    assert_eq!(
+        expr_at("nächste-woche", today(), Weekday::Sunday),
+        "2026-10-18..2026-10-24"
+    );
+    assert_eq!(
+        expr_at("nächster-sonntag", today(), Weekday::Sunday),
+        day_range("2026-10-18")
+    );
+    assert_eq!(
+        expr_at("nächster-samstag", today(), Weekday::Sunday),
+        day_range("2026-10-24")
+    );
+
+    // Boundary dates stay within supported years 1..=9999.
+    let last_day = date(9999, 12, 31);
+    assert_eq!(expr_at("morgen", last_day, Weekday::Monday), "null");
+    assert_eq!(expr_at("montag", last_day, Weekday::Monday), "null");
+    assert_eq!(expr_at("nächste-woche", last_day, Weekday::Monday), "null");
+    assert_eq!(
+        expr_at("heute", last_day, Weekday::Monday),
+        day_range("9999-12-31")
+    );
+    let first_day = date(1, 1, 1);
+    assert_eq!(expr_at("gestern", first_day, Weekday::Monday), "null");
+    assert_eq!(
+        expr_at("letzten-montag", first_day, Weekday::Monday),
+        "null"
+    );
+    assert_eq!(
+        expr_at("überfällig", date(0, 6, 1), Weekday::Monday),
+        "overdue"
+    );
+
+    // Unknown words, plural weekdays, and short abbreviations stay rejected.
+    for bad in [
+        "irgendwann",
+        "nächste-dekade",
+        "überfällig..heute",
+        "montags",
+        "mondays",
+        "poniedziałki",
+        "mo",
+        "di",
+        "mi",
+        "do",
+        "fr",
+        "sa",
+        "so",
+        "mon",
+        "fri",
+        "sat",
+        "sun",
+        "pt",
+        "heute..",
+        "..heute",
+        "+3q",
+    ] {
+        assert_eq!(expr(bad), "null", "null: '{bad}'");
+    }
+}

@@ -1151,3 +1151,131 @@ fn query_cache_ties_and_groups() {
     let paths: Vec<&str> = r.items.iter().map(|i| &*i.path).collect();
     assert_eq!(paths, vec!["c.md", "a.md", "b.md", "b.md"]);
 }
+
+#[test]
+fn german_date_filters_match_english() {
+    let f = Fixture::new();
+    let pairs: &[(&str, &str, &str)] = &[
+        ("due:heute", "due:heute", "due:today"),
+        ("fällig:heute", "fällig:heute", "due:today"),
+        ("fällig:überfällig", "fällig:überfällig", "due:overdue"),
+        (
+            "faellig:ueberfaellig",
+            "faellig:ueberfaellig",
+            "due:overdue",
+        ),
+        ("FÄLLIG:ÜBERFÄLLIG", "FÄLLIG:ÜBERFÄLLIG", "due:overdue"),
+        (
+            "fällig:diese-woche",
+            "fällig:diese-woche status:offen",
+            "due:this-week status:open",
+        ),
+        (
+            "termin:nächste-woche",
+            "termin:nächste-woche",
+            "due:next-week",
+        ),
+        (
+            "termin:naechste-woche",
+            "termin:naechste-woche",
+            "due:next-week",
+        ),
+        (
+            "fällig:letzte-woche",
+            "fällig:letzte-woche",
+            "due:last-week",
+        ),
+        (
+            "fällig:dieser-monat",
+            "fällig:dieser-monat",
+            "due:this-month",
+        ),
+        ("fällig:keine", "fällig:keine", "due:none"),
+        ("fällig:ohne", "fällig:ohne", "due:none"),
+        ("fällig:beliebig", "fällig:beliebig", "due:any"),
+        ("fällig:vorhanden", "fällig:vorhanden", "due:any"),
+        ("geplant:morgen", "geplant:morgen", "scheduled:tomorrow"),
+        ("beginn:heute", "beginn:heute", "start:today"),
+        (
+            "erledigt:diese-woche",
+            "erledigt:diese-woche",
+            "done:this-week",
+        ),
+        ("erstellt:<heute", "erstellt:<heute", "created:<today"),
+        (
+            "within 7 days (German units)",
+            "fällig:<=+7tage sortieren:fällig",
+            "due:<=+7d sort:due",
+        ),
+        (
+            "range with German day words",
+            "fällig:gestern..übermorgen",
+            "due:2026-10-13..2026-10-16",
+        ),
+        ("weekday freitag", "fällig:freitag", "due:2026-10-16"),
+        ("weekday sonntag", "fällig:sonntag", "due:2026-10-18"),
+        ("weekday dienstag", "fällig:dienstag", "due:2026-10-20"),
+        (
+            "mixed languages",
+            "stan:offen fällig:heute..+7tage sortuj:due",
+            "status:open due:today..+7d sort:due",
+        ),
+        (
+            "reminders overdue",
+            "erinnerung:überfällig",
+            "remind:overdue",
+        ),
+        ("reminders today", "erinnerung:heute", "remind:today"),
+        ("reminders >= today", "erinnerung:>=heute", "remind:>=today"),
+        (
+            "journal date today",
+            "art:seiten datum:heute",
+            "type:pages date:today",
+        ),
+        (
+            "journal date range",
+            "art:seiten datum:gestern..heute sortieren:-datum",
+            "type:pages date:yesterday..today sort:-date",
+        ),
+    ];
+    for &(name, german, english) in pairs {
+        assert_eq!(f.texts(german), f.texts(english), "{name}");
+    }
+
+    // Sanity check exact items for key German queries.
+    assert_eq!(f.texts("due:heute"), vec!["Odebrać paczkę"]);
+    assert_eq!(
+        f.texts("fällig:überfällig"),
+        vec!["Kupić płytki #zakupy", "Wysłać ofertę"]
+    );
+    assert_eq!(f.texts("fällig:freitag"), vec!["Malowanie salonu #dom"]);
+
+    // Week start affects `fällig:diese-woche` just like `due:this-week`.
+    let o = QueryOptions::default();
+    assert_eq!(
+        f.run_with("fällig:diese-woche status:offen", &o, Weekday::Monday)
+            .total,
+        4
+    );
+    assert_eq!(
+        f.run_with("fällig:diese-woche status:offen", &o, Weekday::Sunday)
+            .total,
+        3
+    );
+
+    // Property date filters also accept German date expressions.
+    let mut index = VaultIndex::default();
+    index.update("A.md", "---\nfrist: 2026-10-10\n---\n# A\n");
+    index.update("B.md", "---\nfrist: 2026-10-14\n---\n# B\n");
+    index.update("C.md", "---\nfrist: 2026-10-16\n---\n# C\n");
+    index.update("D.md", "---\nfrist: 2026-10-25\n---\n# D\n");
+    let pages = |source: &str| describe(&index, &run_in(&index, source));
+    assert_eq!(pages("art:seiten frist::heute"), vec!["B.md"]);
+    assert_eq!(pages("art:seiten frist::überfällig"), vec!["A.md"]);
+    assert_eq!(pages("art:seiten frist::freitag"), vec!["C.md"]);
+    assert_eq!(pages("art:seiten frist::diese-woche"), vec!["B.md", "C.md"]);
+    assert_eq!(
+        pages("art:seiten frist::heute..+7tage"),
+        vec!["B.md", "C.md"]
+    );
+}

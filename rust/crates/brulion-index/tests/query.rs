@@ -1104,3 +1104,65 @@ fn german_key_tokens() {
     let keys: Vec<String> = query_key_tokens(src).into_iter().map(|t| t.key).collect();
     assert_eq!(keys, ["due", "view", "sort", "::"]);
 }
+
+#[test]
+fn german_date_expressions_parse() {
+    for source in [
+        "due:heute",
+        "fällig:überfällig",
+        "faellig:ueberfaellig",
+        "FÄLLIG:ÜBERFÄLLIG",
+        "fällig:diese-woche",
+        "fällig:\"diese Woche\"",
+        "termin:nächste-woche",
+        "termin:naechste-woche",
+        "frist:nächsten-monat",
+        "frist:dieses-jahr",
+        "geplant:morgen",
+        "beginn:übermorgen",
+        "erledigt:letzte-woche",
+        "erstellt:<gestern",
+        "due:vorgestern",
+        "due:montag",
+        "fällig:<=freitag",
+        "fällig:nächsten-freitag",
+        "fällig:<=+7tage",
+        "fällig:heute..+7tage",
+        "fällig:heute..nächste-woche",
+        "fällig:+1j",
+        "fällig:keine",
+        "fällig:ohne",
+        "fällig:beliebig",
+        "fällig:vorhanden",
+        "erinnerung:diese-woche",
+        "art:seiten datum:dieser-monat",
+        "stan:offen fällig:heute..+7tage sortieren:termin",
+    ] {
+        assert!(
+            parse_query(source).is_ok(),
+            "expected valid query: {source}"
+        );
+    }
+
+    // Special keywords still cannot combine with comparison operators.
+    for source in [
+        "fällig:<überfällig",
+        "faellig:<=ueberfaellig",
+        "due:>keine",
+        "fällig:>=ohne",
+        "due:<beliebig",
+        "due:>vorhanden",
+    ] {
+        let err = parse_query(source).unwrap_err();
+        assert!(
+            err.english().contains("cannot be combined"),
+            "{source}: {}",
+            err.english()
+        );
+    }
+
+    // Invalid German date words, plurals, and bare abbreviations still fail.
+    for source in ["fällig:irgendwann", "fällig:montags", "due:do", "due:so"] {
+        assert!(parse_query(source).is_err(), "expected error: {source}");
+    }
+}
