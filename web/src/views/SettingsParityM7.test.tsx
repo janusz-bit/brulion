@@ -1,8 +1,11 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
-import { BrulionClient, createMockTransport } from '@/rpc';
+import { en } from '@/i18n/en';
+import { BrulionClient, createMockTransport, type AppSettingsSnapshot } from '@/rpc';
+import { mockAppSettings } from '@/rpc/transports/mock';
 import { useAppStore } from '@/store/appStore';
+import { SettingsEditorSection } from './SettingsEditorSection';
 
 function setViewportWidth(width: number) {
   Object.defineProperty(window, 'innerWidth', {
@@ -486,4 +489,204 @@ describe('Milestone 7: Full Settings, Themes, Layout & Shortcuts Parity', () => 
       spy.mockRestore();
     }
   });
+});
+
+/** A promise settled by the test, standing for a save that is still on its way. */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: Error) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+/** Lets the code waiting on an already settled promise run (a few turns: `await` chains). */
+async function settle() {
+  for (let i = 0; i < 10; i += 1) await Promise.resolve();
+}
+
+describe('Settings › Editor: the save status after an unmount and with overlapping saves', () => {
+  type SpellConfig = { enabled: boolean; languages: string[]; dictionaryWords: string[] };
+  type Save<T> = ReturnType<typeof deferred<T>>;
+
+  const SPELL: SpellConfig = { enabled: true, languages: ['en', 'pl', 'de'], dictionaryWords: [] };
+  const storeUpdateSettings = useAppStore.getState().updateSettings;
+
+  let settingsSaves: { patch: Partial<AppSettingsSnapshot>; save: Save<void> }[];
+  let spellSaves: Save<SpellConfig>[];
+  let consoleError: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    settingsSaves = [];
+    spellSaves = [];
+    const client = {
+      call: vi.fn((method: string) => {
+        if (method === 'spell.getConfig') return Promise.resolve(SPELL);
+        const save = deferred<SpellConfig>();
+        spellSaves.push(save);
+        return save.promise;
+      }),
+      dispose: vi.fn(),
+    } as unknown as BrulionClient;
+    useAppStore.setState({
+      client,
+      language: 'en',
+      settings: mockAppSettings({ language: 'en' }),
+      updateSettings: (patch) => {
+        const save = deferred<void>();
+        settingsSaves.push({ patch, save });
+        return save.promise;
+      },
+    });
+  });
+
+  afterEach(() => {
+    cleanup(); // before the store changes under a section that is still mounted
+    vi.useRealTimers();
+    consoleError.mockRestore();
+    useAppStore.setState({ updateSettings: storeUpdateSettings });
+  });
+
+  async function mountEditor() {
+    const view = render(<SettingsEditorSection />);
+    await act(settle); // spell.getConfig answers
+    return view;
+  }
+
+  function status(): 'idle' | 'saving' | 'saved' | 'error' {
+    const el = screen.getByTestId('settings-editor-status');
+    if (el.classList.contains('sp-save-status--saved')) return 'saved';
+    if (el.classList.contains('sp-save-status--error')) return 'error';
+    return el.textContent === en.settingsSaving ? 'saving' : 'idle';
+  }
+
+  async function finish(save: Save<void> | Save<SpellConfig>, outcome: 'resolves' | 'rejects') {
+    await act(async () => {
+      if (outcome === 'resolves') (save as Save<unknown>).resolve(SPELL);
+      else save.reject(new Error('zapis się nie powiódł'));
+      await settle();
+    });
+  }
+
+  it.each([
+    { kind: 'a settings patch', testId: 'settings-editor-wordCountShown', outcome: 'resolves' },
+    { kind: 'a settings patch', testId: 'settings-editor-wordCountShown', outcome: 'rejects' },
+    { kind: 'a spellcheck change', testId: 'settings-spell-lang-de', outcome: 'resolves' },
+    { kind: 'a spellcheck change', testId: 'settings-spell-lang-de', outcome: 'rejects' },
+  ] as const)(
+    'leaves no timer behind when it unmounts while $kind is being saved and the save $outcome',
+    async ({ testId, outcome }) => {
+      const view = await mountEditor();
+      fireEvent.click(screen.getByTestId(testId));
+      expect(status()).toBe('saving');
+      const save = settingsSaves[0]?.save ?? spellSaves[0]!;
+      expect(vi.getTimerCount()).toBe(0);
+
+      view.unmount();
+      await finish(save, outcome);
+
+      // Nothing is left to run against the unmounted component (or a torn-down jsdom).
+      expect(vi.getTimerCount()).toBe(0);
+      vi.advanceTimersByTime(5000);
+      expect(consoleError).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps one "saved" timer when saves follow one another, and none after the unmount', async () => {
+    const view = await mountEditor();
+
+    fireEvent.click(screen.getByTestId('settings-spell-lang-de'));
+    await finish(spellSaves[0]!, 'resolves');
+    expect(status()).toBe('saved');
+    expect(vi.getTimerCount()).toBe(1);
+
+    // The next save starts before the two seconds are over: the first timer must not go on to
+    // clear this save's status, nor outlive the component.
+    await act(async () => {
+      vi.advanceTimersByTime(1500);
+    });
+    fireEvent.click(screen.getByTestId('settings-spell-lang-pl'));
+    expect(vi.getTimerCount()).toBe(0);
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(status()).toBe('saving');
+    await finish(spellSaves[1]!, 'resolves');
+    expect(status()).toBe('saved');
+    expect(vi.getTimerCount()).toBe(1);
+
+    await act(async () => {
+      vi.advanceTimersByTime(1999);
+    });
+    expect(status()).toBe('saved');
+    await act(async () => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(status()).toBe('idle');
+
+    fireEvent.click(screen.getByTestId('settings-editor-typewriterScrolling'));
+    await finish(settingsSaves[0]!.save, 'resolves');
+    expect(vi.getTimerCount()).toBe(1);
+    view.unmount();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  it('says "saving" until the last of the overlapping saves has settled', async () => {
+    await mountEditor();
+    fireEvent.click(screen.getByTestId('settings-editor-wordCountShown'));
+    fireEvent.click(screen.getByTestId('settings-editor-typewriterScrolling'));
+    expect(settingsSaves).toHaveLength(2);
+
+    // The earlier save's answer neither shows "saved" nor starts the timer that hides it.
+    await finish(settingsSaves[0]!.save, 'resolves');
+    expect(status()).toBe('saving');
+    expect(vi.getTimerCount()).toBe(0);
+
+    await finish(settingsSaves[1]!.save, 'resolves');
+    expect(status()).toBe('saved');
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(status()).toBe('idle');
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { name: 'before', order: [0, 1] },
+    { name: 'after', order: [1, 0] },
+  ] as const)(
+    'shows a failed save that settled $name a later successful one, and "Try again" sends it again',
+    async ({ order }) => {
+      await mountEditor();
+      fireEvent.click(screen.getByTestId('settings-editor-wordCountShown'));
+      fireEvent.click(screen.getByTestId('settings-editor-typewriterScrolling'));
+      expect(settingsSaves.map((s) => s.patch)).toEqual([
+        { wordCountShown: false },
+        { typewriterScrolling: true },
+      ]);
+
+      for (const index of order) {
+        await finish(settingsSaves[index]!.save, index === 0 ? 'rejects' : 'resolves');
+      }
+      expect(status()).toBe('error');
+      expect(vi.getTimerCount()).toBe(0);
+
+      fireEvent.click(
+        within(screen.getByTestId('settings-editor-status')).getByRole('button', {
+          name: en.commonRetry,
+        }),
+      );
+      expect(settingsSaves).toHaveLength(3);
+      expect(settingsSaves[2]!.patch).toEqual({ wordCountShown: false });
+      expect(status()).toBe('saving');
+      await finish(settingsSaves[2]!.save, 'resolves');
+      expect(status()).toBe('saved');
+      expect(consoleError).not.toHaveBeenCalled();
+    },
+  );
 });

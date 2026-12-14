@@ -15,6 +15,19 @@ import {
 
 type EditorWidthKind = 'narrow' | 'normal' | 'wide' | 'full';
 
+/**
+ * The saves that share the section's status line while they overlap. The line says "saving"
+ * until the last of them settles and then "error" if any failed, so an earlier save's answer
+ * can neither show "saved" over a newer save nor hide that it failed.
+ */
+interface SaveBurst {
+  inFlight: number;
+  sent: number;
+  failed: boolean;
+  /** Settings patches that failed, with the order they were sent in: what "Try again" sends. */
+  failedPatches: { order: number; patch: Partial<AppSettingsSnapshot> }[];
+}
+
 export function SettingsEditorSection({
   isRowHighlighted,
 }: {
@@ -31,8 +44,9 @@ export function SettingsEditorSection({
   const [spellLanguages, setSpellLanguages] = useState<string[]>(['en', 'pl', 'de']);
   const [spellDictionary, setSpellDictionary] = useState<string[]>([]);
   const [spellMinWarn, setSpellMinWarn] = useState(false);
-  const lastPatchRef = useRef<Partial<AppSettingsSnapshot> | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+  const savesRef = useRef<SaveBurst>({ inFlight: 0, sent: 0, failed: false, failedPatches: [] });
   const fontSizeInputRef = useRef<HTMLInputElement | null>(null);
   const lineSpacingInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -53,27 +67,79 @@ export function SettingsEditorSection({
     };
   }, [client]);
 
-  useEffect(() => {
-    return () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-    };
+  const clearSavedTimer = useCallback(() => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = null;
   }, []);
+
+  useEffect(() => {
+    mountedRef.current = true; // StrictMode runs the cleanup once before the real mount
+    return () => {
+      mountedRef.current = false;
+      clearSavedTimer();
+    };
+  }, [clearSavedTimer]);
+
+  /** Starts a save on the status line; returns its place among the saves of this burst. */
+  const beginSave = useCallback(() => {
+    const saves = savesRef.current;
+    if (saves.inFlight === 0) {
+      saves.sent = 0;
+      saves.failed = false;
+      saves.failedPatches = [];
+    }
+    saves.inFlight += 1;
+    clearSavedTimer();
+    setSaveStatus('saving');
+    saves.sent += 1;
+    return saves.sent;
+  }, [clearSavedTimer]);
+
+  /**
+   * Ends a save. The status line changes only when the last save in flight has settled, and only
+   * while the section is mounted: a save answered after the unmount must not leave a timer behind.
+   */
+  const endSave = useCallback(
+    (ok: boolean) => {
+      const saves = savesRef.current;
+      saves.inFlight -= 1;
+      if (!ok) saves.failed = true;
+      if (!mountedRef.current || saves.inFlight > 0) return;
+      clearSavedTimer();
+      if (saves.failed) {
+        setSaveStatus('error');
+        return;
+      }
+      setSaveStatus('saved');
+      timerRef.current = setTimeout(() => {
+        timerRef.current = null;
+        setSaveStatus('idle');
+      }, 2000);
+    },
+    [clearSavedTimer],
+  );
 
   const savePatch = useCallback(
     async (patch: Partial<AppSettingsSnapshot>) => {
-      lastPatchRef.current = patch;
-      setSaveStatus('saving');
-      if (timerRef.current) clearTimeout(timerRef.current);
+      const order = beginSave();
+      let ok = true;
       try {
         await updateSettings(patch);
-        setSaveStatus('saved');
-        timerRef.current = setTimeout(() => setSaveStatus('idle'), 2000);
       } catch {
-        setSaveStatus('error');
+        ok = false;
+        savesRef.current.failedPatches.push({ order, patch });
       }
+      endSave(ok);
     },
-    [updateSettings],
+    [beginSave, endSave, updateSettings],
   );
+
+  /** "Try again": the failed patches of the last burst, a later one winning over an earlier one. */
+  const retryFailedPatches = () => {
+    const failed = [...savesRef.current.failedPatches].sort((a, b) => a.order - b.order);
+    if (failed.length === 0) return;
+    void savePatch(Object.assign({}, ...failed.map((f) => f.patch)));
+  };
 
   const editorSourceMode = settings?.editorSourceMode ?? false;
   const editorFont = settings?.editorFont ?? '';
@@ -147,59 +213,59 @@ export function SettingsEditorSection({
       ? spellLanguages.filter((l) => l !== code)
       : [...spellLanguages, code];
     setSpellLanguages(next);
-    setSaveStatus('saving');
+    beginSave();
+    let ok = true;
     try {
       const res = await client.call('spell.setConfig', { languages: next });
-      setSpellLanguages(res.languages);
-      setSaveStatus('saved');
-      timerRef.current = setTimeout(() => setSaveStatus('idle'), 2000);
+      if (mountedRef.current) setSpellLanguages(res.languages);
     } catch {
-      setSpellLanguages(prev);
-      setSaveStatus('error');
+      ok = false;
+      if (mountedRef.current) setSpellLanguages(prev);
     }
+    endSave(ok);
   };
 
   const handleToggleSpellEnabled = async (next: boolean) => {
     const prev = spellEnabled;
     setSpellEnabled(next);
     if (!client) return;
-    setSaveStatus('saving');
+    beginSave();
+    let ok = true;
     try {
       const res = await client.call('spell.setConfig', { enabled: next });
-      setSpellEnabled(res.enabled);
-      setSaveStatus('saved');
-      timerRef.current = setTimeout(() => setSaveStatus('idle'), 2000);
+      if (mountedRef.current) setSpellEnabled(res.enabled);
     } catch {
-      setSpellEnabled(prev);
-      setSaveStatus('error');
+      ok = false;
+      if (mountedRef.current) setSpellEnabled(prev);
     }
+    endSave(ok);
   };
 
   const handleAddDictWord = async (word: string) => {
     if (!client) return;
-    setSaveStatus('saving');
+    beginSave();
+    let ok = true;
     try {
       const res = await client.call('spell.addWord', { word });
-      setSpellDictionary(res.dictionaryWords);
-      setSaveStatus('saved');
-      timerRef.current = setTimeout(() => setSaveStatus('idle'), 2000);
+      if (mountedRef.current) setSpellDictionary(res.dictionaryWords);
     } catch {
-      setSaveStatus('error');
+      ok = false;
     }
+    endSave(ok);
   };
 
   const handleRemoveDictWord = async (word: string) => {
     if (!client) return;
-    setSaveStatus('saving');
+    beginSave();
+    let ok = true;
     try {
       const nextWords = spellDictionary.filter((w) => w !== word);
       const res = await client.call('spell.setConfig', { dictionaryWords: nextWords });
-      setSpellDictionary(res.dictionaryWords);
-      setSaveStatus('saved');
-      timerRef.current = setTimeout(() => setSaveStatus('idle'), 2000);
+      if (mountedRef.current) setSpellDictionary(res.dictionaryWords);
     } catch {
-      setSaveStatus('error');
+      ok = false;
     }
+    endSave(ok);
   };
 
   return (
@@ -209,9 +275,7 @@ export function SettingsEditorSection({
         <SettingsSaveStatus
           status={saveStatus}
           testId="settings-editor-status"
-          onRetry={() => {
-            if (lastPatchRef.current) void savePatch(lastPatchRef.current);
-          }}
+          onRetry={retryFailedPatches}
         />
       </div>
 
