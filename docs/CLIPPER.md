@@ -312,7 +312,7 @@ Android has no native messaging), Brulion **in the browser** (WebAssembly), a co
 * **Copy title and link**: `[Title](address)`.
 
 On the phone **Share → Brulion** (docs/ANDROID.md) saves the shared title and address into today's
-journal, and the browser version's share target does the same (docs/WEB.md "Sharing to Brulion").
+journal, and the browser version's share target does the same (docs/WASM.md "Browser Capabilities & Limitations").
 
 For a `brulion://` address (an app handling such links, when there is one): the clip is the JSON
 object of the host's `clip` message below, and `brulion-cli clip save` takes the same fields as

@@ -418,7 +418,7 @@ components — no Material/Fusion look, so all targets look identical.
   (also one synced with Syncthing) needs no import: its folder opens as the notebook
   (docs/IMPORT.md "Obsidian folder without importing").
 * **The documentation notebook** "Brulion Documentation" (every platform; in the browser the
-  app data folder lives in IndexedDB, docs/WEB.md "Data in the browser"): Brulion notes in the UI
+  app data folder lives in IndexedDB, docs/WASM.md "Snapshot Persistence Format"): Brulion notes in the UI
   language written from `src/app/shell/guide/<language>/*.md` (`en`, `pl`) into
   `<AppData>/Brulion Documentation` — with the Polish UI `<AppData>/Dokumentacja Brulionu`
   (`notebook::docsNotebookFolder()`) — and brought up to date on every open (pages the user
@@ -488,7 +488,7 @@ components — no Material/Fusion look, so all targets look identical.
   "Widgets"), the share dialog
   (`ShellShareDialog`, "Save to Brulion": text or `.md`/`.txt` files another app shared —
   Android's share sheet, docs/ANDROID.md "Share → Brulion", the browser version's share
-  target (docs/WEB.md "Sharing to Brulion": `--share-query`, or handed over by another tab
+  target (docs/WASM.md "Browser Capabilities & Limitations": `--share-query`, or handed over by another tab
   through `WasmShare` to `AppController.receiveShareQuery`), a desktop's "Open with →
   Brulion" (`--open <file>…`, a second launch's `share` message: `pendingShare.source` "open" —
   the subtitle says "%n file(s) to save in the notebook" and the hint `shareCopyHint` that a copy
@@ -756,7 +756,7 @@ everything near the bottom, the same way on Android, in the browser and with a s
   for `interactive-widget=resizes-content`, so the browser shrinks the page and Qt's window itself
   — overlap 0 — and `shown` comes from that shrink on a touch screen while Qt's keyboard field has
   the focus (held through a focus pass until the readings settle; one tallest page height per
-  width); `animating` until the readings settle; docs/WEB.md "On-screen keyboard") — and, as
+  width); `animating` until the readings settle; docs/WASM.md "Browser Capabilities & Limitations") — and, as
   the fallback,
   Qt's `QInputMethod::keyboardRectangle` mapped by `keyboardOverlap()` (native pixels on Android,
   the window's place on a split screen, clamped; malformed values give 0). `ui/keyboardsources.cpp`
@@ -3881,7 +3881,7 @@ command. The core is `src/core/automation` (`uri.h` reads and writes addresses, 
 what one may do, `edits.h` the pure edits, `plan.h` works a request out for a notebook and carries
 it out); the app's part is `src/app/shell/appautomation.cpp` (AppController::receiveUri), the
 command line's `uri build | parse | run | open` (docs/CLI.md "brulion:// addresses"), Android's
-docs/ANDROID.md "Automation", the browser's docs/WEB.md "brulion:// links".
+docs/ANDROID.md "Automation", the browser's docs/WASM.md "Browser Capabilities & Limitations".
 
 ### The address
 
@@ -3979,7 +3979,7 @@ Android's background run: opening and commands need the window).
 | Linux | the desktop entry declares `MimeType=x-scheme-handler/brulion;` and `Exec=brulion --open %U` (packaging/, the Nix package, the AppImage's desktop entry): `xdg-open 'brulion://daily'`, a link in a browser; a running Brulion gets it from the second launch (`uri` message, ipc/appmessage.h) |
 | Windows | the installer registers the URL protocol `brulion` (`HKCU\Software\Classes\brulion`, docs/WINDOWS.md): `start brulion://daily`, a link |
 | Android | links (VIEW), Tasker's intents, Quick Settings tiles, launcher shortcuts (docs/ANDROID.md "Automation") |
-| Browser | `web+brulion:` through `navigator.registerProtocolHandler` (Settings → Automation: **Allow**) and the installed app's `protocol_handlers` (docs/WEB.md "brulion:// links") |
+| Browser | `web+brulion:` through `navigator.registerProtocolHandler` (Settings → Automation: **Allow**) and the installed app's `protocol_handlers` (docs/WASM.md "Browser Capabilities & Limitations") |
 | A note | a `[link](brulion://…)` clicked in a note (Workspace::openUrl → `automationUriRequested`) — checked like any other: notes come from anywhere |
 | Command line | `brulion 'brulion://…'`, `brulion --uri <address>`, `brulion-cli uri open` (to the running app), `brulion-cli uri run` (headless, docs/CLI.md) |
 
@@ -6028,7 +6028,7 @@ the Markdown source (Ctrl+E, More → Markdown source).
   only while both flavours fit 800 KB. On Linux also the primary selection. "Copy as plain text": plain text ("• ",
   numbers, ☐ / ☑ / ☒, emphasis marks in pairs gone, code spans verbatim, `((id))` as its block's
   text). A copy is read back (never "Copied" for a clipboard that did not take it — except in
-  the browser, docs/WEB.md "Clipboard") and refuses more than 800 KB (Android's clipboard takes
+  the browser, docs/WASM.md "Browser Capabilities & Limitations") and refuses more than 800 KB (Android's clipboard takes
   about 1 MB per transaction) with a toast — never cut short. Cut = copy, then delete as one undo
   step. The toasts "Cut %n block(s)" and "Deleted %n block(s)" (two or more blocks) have
   "Undo": the editor's `message(text, kind, action)` carries an `EditorToastAction` (`text`,
@@ -6070,7 +6070,7 @@ the Markdown source (Ctrl+E, More → Markdown source).
 * **Part of several blocks** (the end of one paragraph and the start of the next): select the
   whole blocks and copy them, or select exactly those characters in the Markdown source (Ctrl+E,
   More → Markdown source) and copy them there.
-* **Browser**: docs/WEB.md "Clipboard".
+* **Browser**: docs/WASM.md "Browser Capabilities & Limitations".
 * **Tests**: core `tst_markdown_blockclipboard`, `tst_markdown_blockdoc` (ranges), `tst_io_html`;
   controller `tst_editor_selection` (the real clipboard read back; the HTML rendered only when
   asked for, once; blocks picked one by one, their copy, cut, delete, paste, undo, statuses, no
@@ -6989,7 +6989,7 @@ outlineIndexForPage; `moveViewport(x, y)` moves the Flickable) and `PdfViewImage
 `tst_pdfviewmodel`), `tests/platform` (`tst_pdfpages` — also on `tests/data/pdf/spis.pdf`, a PDF
 written by hand with an outline, links and an annotation —, `tst_pdftext`, `tst_externalfiles`),
 `tests/app/shell/tst_workspace_pdf.cpp`, `--selftest-shell` (below), the Android emulator's `--pdf`
-mode and `tests/web/pdf.spec.mjs` (docs/ANDROID.md, docs/WEB.md). Screenshots:
+mode and `tests/web/pdf.spec.mjs` (docs/ANDROID.md, docs/WASM.md). Screenshots:
 `tests/app/shell/screenshots.sh pdf-embed pdf-viewer pdf-zoom pdf-search pdf-jump pdf-locked`.
 
 ## Audio and video (`qml/media`, `src/app/media`)
@@ -8754,7 +8754,7 @@ program or library, and only the folder's files travel, never the history.
   link or other notes have that folder). GitHub is asked first (the repository, the branch; an
   empty repository is fine — the first commit fills it); then the notebook opens on the sync
   center's GitHub tab and its notes arrive. In the browser the notebook lives in the app data
-  folder kept in IndexedDB (docs/WEB.md), like the documentation, and is one of the recent
+  folder kept in IndexedDB (docs/WASM.md), like the documentation, and is one of the recent
   notebooks of the switcher.
 * **Linking an open notebook** — the sync center's tab **GitHub** (`qml/io/GitHubPanel.qml`,
   between Nextcloud and Conflicts; the overview has a GitHub card): "Keep this notebook on GitHub"
@@ -8970,7 +8970,7 @@ Nextcloud app password (`<app data>/secrets/caldav-<account>`). A second device 
 * **Toasts**: "%n task(s) changed both here and on the server — see the sync center", "%n
   deletion(s) of synced tasks wait for a confirmation in the sync center".
 * **In the browser** the requests are the browser's: a server must answer with CORS headers for
-  the page's origin (docs/WEB.md "Calendars in the browser"); a refused fetch says so.
+  the page's origin (docs/WASM.md "Browser Capabilities & Limitations"); a refused fetch says so.
 
 ## Shared components (`qml/components/`)
 
@@ -9315,7 +9315,7 @@ FilePicker {
   `pictureReceiver()` turn the picked files into the input or the embeds on every platform) and
   save with the
   browser's save picker or a download (`ExportController.saveInBrowser()`, `Logs.download()`) —
-  `src/platform/wasm/wasmfiles.h`, docs/WEB.md.
+  `src/platform/wasm/wasmfiles.h`, docs/WASM.md.
 * **API**: QtQuick.Dialogs' names (`fileMode`, `selectedFile(s)`, `selectedFolder`,
   `currentFolder`, `nameFilters`, `defaultSuffix`, `title`, `visible`, `open()`, `reject()`,
   `accepted` / `rejected`), so `ioselftest` still watches `visible` and `selectedFile`. `open()`
@@ -9418,7 +9418,7 @@ fontconfig that knows only DejaVu Sans and DejaVu Sans Mono, the browser's fonts
 are boxes first, and lines with emoji keep their height); `…_system_emoji_when_missing` — DejaVu
 and an emoji font: the emoji stay the system's, the symbols are boxes first and drawn by Brulion
 Math afterwards. In the browser: `scripts/wasm-smoke.mjs --glyphs` (`?selftest=glyphs`,
-docs/WEB.md). A new emoji in the UI or the syntax: add it to `brulionEmoji()`, re-run
+docs/WASM.md). A new emoji in the UI or the syntax: add it to `brulionEmoji()`, re-run
 `scripts/fallback-fonts.py` (it takes every emoji of `src/` by itself), commit `assets/fonts/`.
 
 ## Compiled QML

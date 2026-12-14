@@ -370,7 +370,7 @@ Only what needs OS APIs; compiled per target (no `#ifdef`s in core). `platform.h
   on the cache mount of the index cache (`indexCacheRoot()`: its own IndexedDB database, so a
   quota failure there is no storage error and never aborts the transaction of History or
   settings — the cache's files are dropped and `cacheNotSaved()` stops the keeper) and on the
-  backups' mount (`backupsRoot()`: the same, but nothing is dropped — `backupsNotSaved()`, docs/WEB.md), loads them
+  backups' mount (`backupsRoot()`: the same, but nothing is dropped — `backupsNotSaved()`, docs/WASM.md), loads them
   before the app opens anything and writes changes back per mount (debounced, on page hide);
   `WasmNotifier` (Notification API, service-worker fallback, clicks → `activated`);
   `wasmfiles.h` (the browser's own file picker — several files, those above a limit never read —
@@ -380,7 +380,7 @@ Only what needs OS APIs; compiled per target (no `#ifdef`s in core). `platform.h
   posts the launch's query on the BroadcastChannel `brulion-share:<site path>`, the tab holding the
   storage lock answers and emits `received(query)` → `AppController::receiveShareQuery`; the
   listener is installed before the storage asks for its lock, queries before the controller exists
-  are kept; docs/WEB.md "Sharing to Brulion");
+  are kept; docs/WASM.md);
   `wasmshell.h` (`setShellStage`/`hideShellLoadingScreen`: the loading screen of
   `wasm/index.html`; `watchVisualViewport`: readings of the browser's viewports and Qt's container
   for the on-screen keyboard — the computation is `ViewportKeyboard` in `ui/keyboardinsets.h`,
@@ -1008,8 +1008,8 @@ What protects what (docs/UI.md "Encrypted notes", "App lock"; docs/SYNTAX.md §1
 * WebAssembly: `scripts/wasm-build.sh` — Qt 6.12.0 `wasm_singlethread` + matching emsdk; our
   HTML shell, manifest and service worker in `wasm/` (offline PWA; the shell gives every
   `setTimeout` with a wait 2 ms more, as Qt 6.11.2's dispatcher stops all its timers when one
-  runs early — docs/WEB.md "Technical limitations"); `scripts/wasm-single-file.py` packs the
-  built site into one HTML file opened from disk (`file://`, no server) — docs/WEB.md.
+  runs early — docs/WASM.md "Browser Capabilities & Limitations"); `scripts/wasm-single-file.py` packs the
+  built site into one HTML file opened from disk (`file://`, no server) — docs/WASM.md.
   Browser tests of the built site: `scripts/wasm-smoke.mjs` (Chrome over a dependency-free
   DevTools client) and `tests/web` (an npm project CMake ignores: Playwright in Chromium and
   Firefox — pictures from the internet, the pen, the shell —, `scripts/web-test.sh`).
@@ -1091,4 +1091,4 @@ What protects what (docs/UI.md "Encrypted notes", "App lock"; docs/SYNTAX.md §1
   Playwright tests — job `browsers`; the Android emulator's browsers — job `keyboard-android`),
   `fdroid.yml` (Brulion's own F-Droid repository on GitHub Pages — docs/ANDROID.md),
   `release.yml` (tag `v*` → draft release with APK, AppImages, the Windows installer and ZIP,
-  web ZIP and single HTML file, sources, checksums; then the F-Droid repository) — docs/RELEASE.md.
+  web ZIP and single HTML file, sources, checksums; then the F-Droid repository) — docs/RELEASE_TAURI.md.

@@ -1,14 +1,107 @@
 # Brulion Browser WebAssembly Shell (`src-wasm/`)
 
 `src-wasm/` builds the standalone **`brulion-wasm`** crate (`cdylib` + `rlib`), wrapping Brulion's
-shared pure-Rust `brulion-app-shell` crate (all **133 typed JSON-RPC methods** and **7 `ShellEvent`
+shared pure-Rust `brulion-app-shell` crate (all **221 typed JSON-RPC methods** and **9 `ShellEvent`
 variants**, identical to `src-tauri/` and `web/src/rpc/protocol.ts`) over `wasm-bindgen` as
-Brulion's sole browser runtime (without a native Tauri host), including multi-notebook creation/deletion
-and the embedded offline **Brulion Documentation** (`docs/guide/{en,pl,de}`).
+Brulion's sole browser runtime (without a native Tauri host), including multi-notebook
+creation/deletion and the embedded offline **Brulion Documentation** (`docs/guide/{en,pl,de}`).
 
 `src-wasm/Cargo.toml` is its own Cargo workspace (`resolver = "3"`) so its `Cargo.lock` stays
-isolated from `rust/Cargo.lock` (main pure-Rust workspace & Nix CLI builds) and
-`src-tauri/Cargo.lock`.
+isolated from `rust/Cargo.lock` (main pure-Rust workspace & Nix CLI builds), `src-tauri/Cargo.lock`,
+and `plugins/Cargo.lock`.
+
+## Hosting & Running
+
+After the first visit, the browser edition works **offline** as a Progressive Web App (PWA) and
+keeps notes locally in the browser's **IndexedDB**.
+
+### On GitHub Pages
+
+The project's GitHub Pages serve the latest published stable release at
+`https://janusz-bit.github.io/brulion/app/` — opened by the **Open in the browser** button on the
+download page `https://janusz-bit.github.io/brulion/` (next to Brulion's own F-Droid repository in
+`repo/` and `privacy.html`; see [docs/ANDROID.md](ANDROID.md#brulions-own-f-droid-repository) and
+[docs/RELEASE_TAURI.md](RELEASE_TAURI.md#github-pages-download-page-f-droid-repository-browser-edition)).
+
+- `.github/workflows/fdroid.yml` unpacks the published release's `brulion-web-wasm-<version>.zip`
+  into `app/` whenever a stable release is published (or the Pages site is rebuilt). Because the
+  bundle is built with relative paths (`BRULION_BASE=./`), the same zip runs unchanged at `/`, any
+  subpath, and GitHub Pages `app/`.
+- IndexedDB belongs to the origin (`<owner>.github.io`), not the path. Because all GitHub Pages
+  projects of the same owner share one origin, host Brulion on your own domain or subdomain for
+  private notebooks and integration credentials ("Storage caveats & shared origins" below).
+
+### Self-Hosting
+
+- **NixOS:** enable the `services.brulion-web` module ([docs/NIXOS.md](NIXOS.md), implemented in
+  `nix/modules/impl/web.nix`) — configures nginx with correct MIME types, precompressed gzip/brotli
+  assets, immutable caching for hashed/versioned files, and an optional same-origin Nextcloud
+  WebDAV reverse proxy.
+- **Any static HTTP server:** unpack `brulion-web-wasm-<version>.zip` from
+  [GitHub Releases](https://github.com/janusz-bit/brulion/releases) (or `dist-wasm-web/site/` from
+  `scripts/wasm-web-pack.sh`) under `/` or any subpath (for example `/brulion/`). Recommendations:
+  - Serve `.wasm` as `application/wasm` (required for `WebAssembly.compileStreaming`), `.js`/`.mjs`
+    as `text/javascript`, and `.webmanifest` as `application/manifest+json`.
+  - Enable gzip or brotli compression (`brulion_wasm_bg.wasm` compresses substantially).
+  - Cache content-hashed `assets/*` and `?v=<buildId>` URLs immutably
+    (`public, max-age=31536000, immutable`), while keeping `index.html`, `sw.js`,
+    `manifest.webmanifest`, and unversioned files on `Cache-Control: no-cache`.
+  - Serve over **HTTPS** (required for Service Workers, Web Notifications, Web Locks, and the
+    Clipboard API).
+
+Example nginx configuration (matching `nix/modules/impl/web.nix`):
+
+```nginx
+map $arg_v $brulion_cache {
+    ""      "no-cache";
+    default "public, max-age=31536000, immutable";
+}
+
+server {
+    # ... TLS config ...
+
+    location ^~ /brulion/ {
+        alias /srv/brulion/;
+        index index.html;
+        types {
+            text/html html;
+            text/javascript js mjs;
+            application/wasm wasm;
+            application/json json;
+            application/manifest+json webmanifest;
+            text/css css;
+            image/svg+xml svg;
+            image/png png;
+            image/x-icon ico;
+            text/plain txt;
+            font/woff2 woff2;
+        }
+        default_type application/octet-stream;
+        gzip on;
+        gzip_types text/javascript application/wasm application/json application/manifest+json text/css image/svg+xml text/plain;
+        add_header Cache-Control $brulion_cache always;
+    }
+
+    location ^~ /brulion/assets/ {
+        alias /srv/brulion/assets/;
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+    }
+}
+```
+
+### Running Locally
+
+The static bundle requires an HTTP server (ES modules, `.wasm` fetches, Service Workers, and Web
+Locks do not run from `file://`):
+
+```sh
+python3 -m http.server 8000 --bind 127.0.0.1 --directory dist-wasm-web/site
+# Open http://127.0.0.1:8000/
+```
+
+Service Workers and secure-context APIs work on `127.0.0.1` / `localhost` as well as `https://`.
+To test deployment under a subpath, copy `dist-wasm-web/site/` into `site/brulion/` and serve
+`site/` (`http://127.0.0.1:8000/brulion/`).
 
 ## Architecture
 
@@ -44,8 +137,8 @@ returned `unsubscribe` callback, `exportSnapshot`, `importSnapshot`, and `dispos
 
 Production browser builds (`VITE_ENABLE_WASM_AUTOBOOT=true` in `scripts/wasm-web-pack.sh`, which
 defaults to `BRULION_BASE=./` so the static bundle and `brulion-web-wasm-<ver>.zip` work under `/`,
-any subpath such as `/notatki/`, and GitHub Pages `/brulion/`) use `web/src/rpc/wasmAutoBoot.ts` to
-dynamically import `<base>wasm/brulion_wasm.js` at runtime (resolving relative bases against
+any subpath such as `/notatki/`, and GitHub Pages `/brulion/app/`) use `web/src/rpc/wasmAutoBoot.ts`
+to dynamically import `<base>wasm/brulion_wasm.js` at runtime (resolving relative bases against
 `document.baseURI` so Vite-bundled chunks under `assets/` load `<page>/wasm/brulion_wasm.js`)
 without affecting desktop/Android Vite builds. `web/src/rpc/wasmLoader.ts` (`bootstrapWasmModule`,
 `initWebRuntime`) and `web/src/rpc/transports/wasm.ts` detect `window.__BRULION_WASM__` (or a lazy
@@ -287,6 +380,16 @@ refusal rare and tells the user which tab to use:
 After a takeover two tabs that edited different notes hold both edits: the second tab's notebook
 is the first tab's saved one plus its own changes.
 
+### Storage caveats & shared origins
+
+- **Browser eviction:** browsers may evict IndexedDB data under disk pressure, and Safari evicts
+  script-writable storage after 7 days without a visit unless the site is installed to the Home
+  Screen. Regular snapshot exports/downloads or WebDAV sync remain the only full backup.
+- **Shared origins:** every page on one origin shares IndexedDB, `localStorage`, and
+  `sessionStorage`. On GitHub Pages, `https://<owner>.github.io/brulion/app/` shares its origin
+  with the download page and any other Pages project of `<owner>`. For private vaults or stored
+  sync/AI credentials, self-host Brulion on its own domain or subdomain.
+
 ## Browser WebDAV / Nextcloud Sync
 
 Standalone browser builds support bidirectional WebDAV / Nextcloud synchronization over `fetch`
@@ -325,9 +428,75 @@ it stays out of the Tauri entry chunk):
 - **End-to-end encryption (E2EE)** — browser WebDAV sync refuses to run when E2EE is enabled so
   plaintext notes are never uploaded to an encrypted remote; E2EE sync requires the native desktop
   or Android app.
-- **CORS** — WebDAV / Nextcloud servers accessed from a browser origin must allow CORS for
-  `OPTIONS`, `PROPFIND`, `MKCOL`, `GET`, `HEAD`, `PUT`, and `DELETE` (including `Authorization`,
-  `Depth`, `If-Match`, `If-None-Match`, and exposing `ETag`).
+- **CORS & Nextcloud deployment options:** Nextcloud does not send CORS headers for WebDAV by
+  default, so browser sync needs one of three setups (always use a Nextcloud app password from
+  *Settings → Security*, not your main password):
+  1. **Same origin (recommended):** host Brulion on the same server as Nextcloud (for example
+     `https://cloud.example.com/brulion/`), or use the NixOS `services.brulion-web` module with
+     `nextcloudUrl` to proxy `/remote.php/dav/` on the same origin (strips `Cookie` headers so
+     Nextcloud does not trigger CSRF checks against Basic auth). No CORS configuration is needed,
+     and IndexedDB stays isolated on your own domain.
+  2. **Reverse-proxy CORS headers in front of Nextcloud:** allow only Brulion's exact origin
+     (`Access-Control-Allow-Origin: https://notes.example.com`, never `*` with `Authorization`),
+     allow `OPTIONS, PROPFIND, MKCOL, GET, HEAD, PUT, DELETE, MOVE, COPY`, allow headers
+     `Authorization, Content-Type, Depth, Destination, If-Match, If-None-Match, Overwrite`, expose
+     `ETag, OC-ETag, DAV`, and answer `OPTIONS` preflights with `204` without requiring
+     authentication.
+  3. **Native desktop or Android app:** not subject to browser CORS rules, supports E2EE WebDAV
+     sync, and supports Syncthing.
+
+## Browser Capabilities & Limitations
+
+`web/src/rpc/browserParity.ts` and `web/src/rpc/pwaRuntime.ts` provide standalone browser support
+for features that otherwise use native Tauri commands:
+
+- **Notifications (reminders):** `startWebReminderWatcher` (`web/src/rpc/pwaRuntime.ts`) polls
+  `calendar.range` every 30 s when Web Notifications are enabled and permission is granted, posting
+  notifications through `ServiceWorkerRegistration.showNotification` (required by Chrome on
+  Android) or `new Notification`. Clicking a notification focuses or opens the Brulion window
+  (`web/public/sw.js`). Reminders fire **only while the tab or installed PWA is open**.
+- **AI chat:** direct browser requests (`fetch`) to OpenAI-compatible endpoints (including local
+  Ollama with CORS enabled) and Anthropic (`anthropic-dangerous-direct-browser-access`). On-device
+  GGUF models (`llama-server`) require the native desktop app.
+- **Remote AI agents (`brulion-cli acp serve`):** reachable from a browser only when the server
+  allows the Brulion page's origin (`--allowed-origin https://…`, or NixOS
+  `services.brulion-acp.allowedOrigins`) over HTTPS (see [docs/CLI.md](CLI.md)).
+- **GitHub / GitLab / Forgejo & CalDAV:** GitHub's `api.github.com` allows browser CORS out of the
+  box; self-hosted GitLab/Forgejo and CalDAV servers require CORS headers for the page's origin (or
+  a same-origin reverse proxy). Most public `.ics` calendar feeds do not send CORS headers and
+  cannot be fetched directly from a browser.
+- **Import, export, publishing, semantic search, automations & PDFs:** browser-side Markdown /
+  Obsidian / Logseq / CSV import, export, static HTML and password-protected `BRL1` Web Crypto
+  publishing, pure-TypeScript hybrid TF-IDF + trigram semantic search, `localStorage`-persisted
+  vault automations, and PDF metadata/outline inspection with persistent annotations.
+- **WebAssembly plugins (`wasmi`):** pure-Rust `wasmi` runs inside `brulion_wasm.wasm`, so
+  built-in and notebook-folder WASM plugins (`Plugins/`, `Wtyczki/`, `Erweiterungen/`) run directly
+  in the browser over `MemFs` ([docs/WASM-PLUGINS.md](WASM-PLUGINS.md)). Luau scripting
+  (`brulion-extensions`) is native-only.
+- **Pictures from the internet, clipboard & mobile keyboard:**
+  - External images and fetches follow browser CORS and mixed-content rules (an `https://` page
+    blocks `http://` subresources).
+  - Clipboard copies use the browser Clipboard API (requires a secure context and a user gesture;
+    pasting arrives via browser `paste` events; there is no X11 primary selection).
+  - On mobile browsers, `web/index.html` requests
+    `viewport-fit=cover, interactive-widget=resizes-content` so Chrome, Edge, Brave, and Firefox
+    132+ resize the layout viewport cleanly above the on-screen keyboard; browsers that ignore
+    `interactive-widget` (such as iOS Safari) resize only `visualViewport`.
+- **PWA manifest & icons (`web/public/`):** `manifest.webmanifest` defines standalone display,
+  icons (`web/public/icons/`), shortcuts, and a GET `share_target`. Note that unlike the native
+  Android app ([docs/ANDROID.md](ANDROID.md#share--brulion)), browser share-target query handling
+  and `web+brulion:` protocol registration are not currently wired in the React/WASM runtime.
+- **Summary of limitations compared with native apps:**
+  - No reminders while the tab/PWA is closed.
+  - No direct local-folder access or Syncthing (use snapshot export/import or WebDAV sync).
+  - No E2EE WebDAV sync (native apps only).
+  - No `brulion-cli`, remote-control socket, Code Mode PTY/terminal, local ACP spawning, Luau VM,
+    or on-device `llama-server` / Whisper binaries.
+  - Integration credentials entered in the browser (AI keys, GitHub tokens, CalDAV/WebDAV
+    passwords) live in browser storage (`sessionStorage` / `localStorage`) of the page's origin.
+  - No single-file `file://` HTML build: the Qt/Emscripten single-file pipeline was removed with Qt;
+    the browser edition ships as a static site (`brulion-web-wasm-<version>.zip`) served over
+    HTTP(S).
 
 ## `wasm32-unknown-unknown` Target Configuration
 
@@ -346,14 +515,13 @@ it stays out of the Tauri entry chunk):
 
 ## Building & Verifying
 
-Three GitHub Actions workflows verify and ship the Rust+WASM browser edition (the sole browser
+Four GitHub Actions workflows verify and ship the Rust+WASM browser edition (the sole browser
 runtime following Phase 10 removal of legacy Qt/Emscripten):
 
-- **`.github/workflows/wasm-shell.yml`** — validates `src-wasm/Cargo.lock`, formatting, native
-  Clippy + integration tests (covering all 133 RPC methods, multi-vault deletion, offline
-  documentation, and snapshot round-trips),
-  `wasm32-unknown-unknown` Clippy, and the linked `brulion_wasm.wasm` cdylib artifact on every
-  push.
+- **`.github/workflows/wasm-shell.yml`** — validates `src-wasm/Cargo.lock`, formatting, `cargo-deny`,
+  native Clippy + integration tests (covering the RPC contract, multi-vault deletion, offline
+  documentation, and snapshot round-trips), `wasm32-unknown-unknown` Clippy, and the linked
+  `brulion_wasm.wasm` cdylib artifact on every push/PR touching `src-wasm/` or `brulion-app-shell`.
 - **`.github/workflows/wasm-pages.yml`** — builds the relocatable production browser bundle
   (`BRULION_BASE=./`) via `scripts/wasm-web-pack.sh` (`dist-wasm-web/site/` and
   `dist-wasm-web/brulion-web-wasm-<ver>.zip`) and runs a Node 22 ESM runtime smoke test against the
@@ -431,17 +599,18 @@ BRULION_BASE=./ bash scripts/wasm-web-pack.sh
 scripts/web-test.sh --install            # first run: npm ci + Playwright Chromium
 scripts/web-test.sh                      # Desktop + Mobile Chromium E2E
 scripts/web-test.sh -- --project=mobile  # single viewport project
+scripts/web-test.sh --clipper            # Web Clipper extension E2E (Chromium + brulion-cli)
+scripts/web-test.sh --publish            # password-protected published pages (Chromium + Firefox + brulion-cli)
 ```
 
-HTML reports and failure traces are written to `tests/web/playwright-report-wasm-app/` and
-`tests/web/test-results-wasm-app/`. In CI, `.github/workflows/web-e2e.yml` runs on pull requests
-touching `web/**`, `src-wasm/**`, `scripts/wasm-web-pack.sh`, or the Playwright config/spec (and
-on `workflow_dispatch`), reusing `.github/workflows/wasm-pages.yml` (`deploy: false`) to build the
-`brulion-wasm-web` artifact before running `npx playwright test -c wasm-app.config.mjs` and
-uploading `web-wasm-e2e-report`.
+HTML reports and failure traces are written to `tests/web/playwright-report-{wasm-app,clipper,publish}/`
+and `tests/web/test-results-{wasm-app,clipper,publish}/`. In CI, `.github/workflows/web-e2e.yml`
+runs on pull requests touching `web/**`, `src-wasm/**`, `scripts/wasm-web-pack.sh`, or the
+Playwright config/spec (and on `workflow_dispatch`), reusing `.github/workflows/wasm-pages.yml`
+(`deploy: false`) to build the `brulion-wasm-web` artifact before running
+`npx playwright test -c wasm-app.config.mjs` and uploading `web-wasm-e2e-report`.
 
 For browser release bundling (`scripts/wasm-web-pack.sh`), the GitHub Pages layout and who deploys
 it (`.github/workflows/fdroid.yml`: download page, `repo/`, `app/`; `wasm-pages.yml`'s own `deploy`
 input is refused on a site that holds the F-Droid repository), and unified release orchestration,
-see [docs/RELEASE_TAURI.md](RELEASE_TAURI.md), "GitHub Pages". The page moved from the Pages root
-to `app/` keeps its notes: IndexedDB belongs to the origin (`<owner>.github.io`), not to the path.
+see [docs/RELEASE_TAURI.md](RELEASE_TAURI.md#github-pages-download-page-f-droid-repository-browser-edition).
