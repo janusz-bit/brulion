@@ -260,16 +260,6 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
     reading view, plus Rust unit tests in `brulion-app-shell` for long Polish cloze lines in
     `outline_headings`.
 
-* **Queue shell `open`/`navigate` IPC actions received before `store.ready` in
-  `web/src/shell/useNativeAppEvents.ts`** *(proposed by Fable 5.2 in PR #390, verified 2026-12-14)*
-  * **Problem:** `handleIpcAction` (`web/src/shell/useNativeAppEvents.ts:147-149`) returns early
-    when `!store.ready`, while the shell has already answered `ok`, so `brulion-cli app open <page>`
-    or `navigate` sent right after app startup is silently dropped.
-  * **Done when:** Pre-ready IPC `open`/`navigate` actions are queued and replayed once the store
-    becomes ready (matching how `handleDeepLink`/`takeKeptLinks` already keep early deep links).
-  * **Tests:** Vitest test in `AppShellNativeEvents.test.tsx` (action emitted before `ready` is
-    applied once `ready`), plus a desktop E2E check sending `navigate` right after socket startup.
-
 * **Guard remaining media players with `canPlayEmbeddedMedia` and support `.webm` video embeds**
   *(proposed by Fable 5.2 in PR #388, verified 2026-12-14)*
   * **Problem:** PR #388 guarded `MediaEmbedTiles.tsx`, but other players (`GymExerciseMedia.tsx`,
