@@ -1,0 +1,5 @@
+# Matches rust/rust-toolchain.toml so rustup selects the same toolchain inside plugins/.
+[toolchain]
+channel = "1.100.0"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

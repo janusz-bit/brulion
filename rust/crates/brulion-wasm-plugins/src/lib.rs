@@ -20,6 +20,7 @@ pub mod engine;
 mod host_dispatch;
 pub mod page;
 pub mod sandbox;
+pub mod source_hash;
 
 pub use abi::{
     ABI_VERSION, CallRequest, CallResponse, ManifestCommand, ManifestMacro, ManifestVariable,

@@ -349,11 +349,36 @@ workspace (`plugins/{nawyki,silownia,fiszki,asystent}`) and compile to `wasm32-u
 nix develop --command ./scripts/build-wasm-plugins.sh
 ```
 
-The script compiles every built-in plugin with `--release --target wasm32-unknown-unknown`, runs
-`wasm-opt -Os` if available, and writes the artifacts to
-`rust/crates/brulion-wasm-plugins/builtin/*.wasm`. At build time, `brulion-wasm-plugins/build.rs`
-compresses them with raw DEFLATE and embeds them lazily into every Brulion binary (desktop,
-Android, CLI, and browser WASM).
+The script compiles every built-in plugin (and the `example-hello` test fixture) with
+`--release --target wasm32-unknown-unknown`, runs `wasm-opt -Os` if available, stages the
+artifacts into `rust/crates/brulion-wasm-plugins/builtin/*.wasm` and
+`rust/crates/brulion-wasm-plugins/tests/fixtures/example_hello.wasm`, and writes a deterministic
+`rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256` manifest (`sha256sum -c` compatible,
+sorted by POSIX path). The manifest hashes every non-hidden source/config file under `plugins/`
+(excluding `target/`, including `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, and `.cargo/`
+if present) together with all five staged `.wasm` binaries.
+
+At build time, `brulion-wasm-plugins/build.rs` compresses the four built-in `.wasm` binaries with
+raw DEFLATE and embeds them lazily into every Brulion binary (desktop, Android, CLI, and browser
+WASM).
+
+### Freshness verification and CI
+
+Whenever you edit anything under `plugins/`, re-run `./scripts/build-wasm-plugins.sh` and commit
+both the rebuilt `.wasm` binaries and the updated `builtin/SOURCE_SHA256`.
+
+* **Local freshness check:**
+  ```bash
+  (cd rust && cargo test -p brulion-wasm-plugins --test builtin_freshness)
+  ```
+  Verifies that `builtin/SOURCE_SHA256` matches every tracked file under `plugins/` (catching
+  modified, added, or deleted files) and every committed `.wasm` binary byte-for-byte.
+* **CI workflow (`.github/workflows/plugins.yml`):** Triggered on changes to `plugins/**`,
+  `scripts/build-wasm-plugins.sh`, `rust/crates/brulion-wasm-plugins/builtin/**`,
+  `rust/crates/brulion-wasm-plugins/tests/fixtures/**`, and the freshness verifier/workflow files.
+  Runs `cargo metadata --locked`, `cargo fmt --all --check`, native and `wasm32-unknown-unknown`
+  `cargo clippy -- -D warnings`, `cargo test --workspace`, release `wasm32-unknown-unknown` builds,
+  and the `brulion-wasm-plugins` `builtin_freshness` test.
 
 ---
 
