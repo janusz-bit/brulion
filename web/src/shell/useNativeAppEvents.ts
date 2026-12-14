@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import {
   desktopTakePendingDeepLinks,
   isDesktopTauri,
@@ -143,6 +143,17 @@ function handleTrayAction(payload: { action: string }): void {
   }
 }
 
+/**
+ * At most this many of the shell's `open` and `navigate` are kept while no notebook is open:
+ * only where they lead matters, and the last ones say that.
+ */
+const MAX_EARLY_IPC_ACTIONS = 32;
+
+/** Whether the page keeps `payload` for later when it comes before a notebook is open. */
+function keptUntilReady(payload: IpcActionPayload): boolean {
+  return payload.action === 'open' || payload.action === 'navigate';
+}
+
 /** What a client of the control socket asked the window to do (`navigate`, `open`, …). */
 function handleIpcAction(payload: IpcActionPayload): void {
   const store = useAppStore.getState();
@@ -206,24 +217,43 @@ function handleIpcAction(payload: IpcActionPayload): void {
  * check, the kept links) ran again with every change.
  */
 export function useNativeAppEvents(ready: boolean, platform: PlatformKind): void {
+  // The shell's `open` and `navigate` that came while no notebook was open: the shell has
+  // answered them already, so the page acts on them once one is (`brulion-cli app open …` right
+  // after the app started). Of this page's subscription: a page that goes away forgets them.
+  const earlyIpcActions = useRef<IpcActionPayload[]>([]);
+
   useEffect(() => {
     if (!isTauriRuntime()) return;
+    const early = earlyIpcActions.current;
+    const onIpcAction = (payload: IpcActionPayload) => {
+      // Behind the actions kept so far, until they have been acted on: in the order they came.
+      if (keptUntilReady(payload) && (!useAppStore.getState().ready || early.length > 0)) {
+        early.push(payload);
+        if (early.length > MAX_EARLY_IPC_ACTIONS) early.shift();
+        return;
+      }
+      handleIpcAction(payload);
+    };
     const stops = [
       startIpcToastLog(),
       subscribeIpcUiRequest(handleIpcUiRequest),
-      subscribeIpcAction(handleIpcAction),
+      subscribeIpcAction(onIpcAction),
       subscribeDeepLink(onDeepLink),
       subscribeTrayAction(handleTrayAction),
     ];
     return () => {
       for (const stop of stops) stop();
+      early.length = 0;
     };
   }, []);
 
-  // The links that came while no notebook was open, or before the page listened.
+  // The links that came while no notebook was open, or before the page listened; and the
+  // shell's actions that came while none was open — each taken from the list before it is acted
+  // on, so none is acted on twice.
   useEffect(() => {
     if (!ready || !isTauriRuntime()) return;
     takeKeptLinks();
+    for (const payload of earlyIpcActions.current.splice(0)) handleIpcAction(payload);
   }, [ready]);
 
   // The update check of a start of the app, where the user left it on.

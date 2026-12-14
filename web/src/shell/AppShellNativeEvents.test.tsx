@@ -1,7 +1,8 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
-import { BrulionClient, createMockTransport } from '@/rpc';
+import { BrulionClient, createMockTransport, type RpcTransport } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { forgetHandledDeepLinks } from './useNativeAppEvents';
 
@@ -235,5 +236,170 @@ describe('the desktop app\'s events while the notebook changes', () => {
     const native = await desktopShell((early) => early.link({ kind: 'navigate', destination: 'calendar' }));
     await waitFor(() => expect(useAppStore.getState().activeDestination).toBe('calendar'));
     expect(native.keptLinks()).toBe(0);
+  });
+});
+
+describe('the shell\'s `open` and `navigate` that come before the notebook is open', () => {
+  /** The mock backend, whose `app.bootstrap` is answered only once `open()` is called. */
+  function heldBackend() {
+    const mock = createMockTransport();
+    let open!: () => void;
+    const opened = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const transport: RpcTransport = {
+      kind: mock.kind,
+      call: async (method, params) => {
+        if (method === 'app.bootstrap') await opened;
+        return mock.call(method, params);
+      },
+      subscribe: (listener) => mock.subscribe(listener),
+      dispose: () => mock.dispose?.(),
+    };
+    return { mock, client: new BrulionClient(transport), open };
+  }
+
+  let originalOpenPage: ReturnType<typeof useAppStore.getState>['openPage'];
+  let openedPages: string[];
+
+  beforeEach(() => {
+    localStorage.clear();
+    useAppStore.getState().dispose();
+    forgetHandledDeepLinks();
+    originalOpenPage = useAppStore.getState().openPage;
+    openedPages = [];
+    // Counts the pages the shell's `open` opens.
+    useAppStore.setState({
+      openPage: (id, options) => {
+        openedPages.push(id);
+        return originalOpenPage(id, options);
+      },
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    useAppStore.setState({ openPage: originalOpenPage });
+    delete window.__TAURI_INTERNALS__;
+    delete eventInternals.__TAURI_EVENT_PLUGIN_INTERNALS__;
+    useAppStore.getState().dispose();
+    localStorage.clear();
+  });
+
+  /** The page is up and listening while its notebook is not open yet. */
+  async function startingShell({ strict = false } = {}) {
+    const native = nativeSide();
+    const backend = heldBackend();
+    const app = <App client={backend.client} />;
+    const view = render(strict ? <StrictMode>{app}</StrictMode> : app);
+    await waitFor(() => expect(native.listeners('brulion://ipc-action')).toBe(1));
+    expect(useAppStore.getState().ready).toBe(false);
+    return { native, backend, view };
+  }
+
+  /** What `brulion-cli app navigate <destination>` makes the app emit. */
+  const navigateAction = (destination: string) => ({
+    action: 'navigate',
+    destination,
+    side: false,
+    target: { destination },
+    params: { route: destination },
+  });
+  /** What `brulion-cli app open <ref>` makes the app emit for a page. */
+  const openAction = (pageId: string) => ({
+    action: 'open',
+    id: pageId,
+    path: pageId,
+    side: false,
+    target: { destination: 'page', pageId },
+    params: { ref: pageId },
+  });
+
+  async function settle() {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+  }
+
+  it('acts on a `navigate` that came before the notebook was open, once it is', async () => {
+    const { native, backend } = await startingShell();
+
+    act(() => native.emit('brulion://ipc-action', navigateAction('tasks')));
+    await settle();
+    expect(useAppStore.getState().ready).toBe(false);
+
+    await act(async () => backend.open());
+    await waitFor(() => expect(useAppStore.getState().ready).toBe(true));
+    await waitFor(() => expect(useAppStore.getState().activeDestination).toBe('tasks'));
+
+    // Acted on once: neither going elsewhere nor the notebook's changes bring it back.
+    act(() => void useAppStore.getState().navigate({ destination: 'journal' }));
+    await waitFor(() => expect(useAppStore.getState().activeDestination).toBe('journal'));
+    for (let i = 0; i < 3; i += 1) notebookChanged();
+    await settle();
+    expect(useAppStore.getState().activeDestination).toBe('journal');
+  });
+
+  it('acts on several early actions in the order they came, a Polish page among them', async () => {
+    const { native, backend } = await startingShell();
+    const created = await backend.mock.call('page.create', { title: 'Żółć i gęśla jaźń' });
+    expect(created.title).toBe('Żółć i gęśla jaźń');
+
+    act(() => {
+      native.emit('brulion://ipc-action', navigateAction('calendar'));
+      native.emit('brulion://ipc-action', navigateAction('tasks'));
+      native.emit('brulion://ipc-action', openAction(created.id));
+    });
+    await settle();
+    expect(openedPages).toEqual([]);
+
+    await act(async () => backend.open());
+    await waitFor(() => expect(useAppStore.getState().activePage?.id).toBe(created.id));
+    expect(useAppStore.getState().activePage?.title).toBe('Żółć i gęśla jaźń');
+    expect(useAppStore.getState().activeDestination).toBe('page');
+    await settle();
+    expect(openedPages).toEqual([created.id]);
+
+    // An action that comes now, with the notebook open, is acted on at once — and alone.
+    act(() => native.emit('brulion://ipc-action', navigateAction('calendar')));
+    await waitFor(() => expect(useAppStore.getState().activeDestination).toBe('calendar'));
+    await settle();
+    expect(openedPages).toEqual([created.id]);
+  });
+
+  it('acts once on an early action under StrictMode', async () => {
+    const { native, backend } = await startingShell({ strict: true });
+    const created = await backend.mock.call('page.create', { title: 'Łąka pod lasem' });
+
+    act(() => native.emit('brulion://ipc-action', openAction(created.id)));
+    await settle();
+
+    await act(async () => backend.open());
+    await waitFor(() => expect(useAppStore.getState().activePage?.id).toBe(created.id));
+    await settle();
+    expect(openedPages).toEqual([created.id]);
+  });
+
+  it('forgets the early actions of a page that went away before the notebook was open', async () => {
+    const { native, backend, view } = await startingShell();
+    const created = await backend.mock.call('page.create', { title: 'Źdźbło trawy' });
+
+    act(() => {
+      native.emit('brulion://ipc-action', navigateAction('tasks'));
+      native.emit('brulion://ipc-action', openAction(created.id));
+    });
+    await settle();
+    view.unmount();
+
+    await act(async () => backend.open());
+    await waitFor(() => expect(useAppStore.getState().ready).toBe(true));
+    await settle();
+
+    // A page shown again does not act on what was asked of the one that went away.
+    render(<App client={backend.client} />);
+    await waitFor(() => expect(native.listeners('brulion://ipc-action')).toBe(1));
+    await settle();
+    expect(openedPages).toEqual([]);
+    expect(useAppStore.getState().activeDestination).toBe('journal');
   });
 });
