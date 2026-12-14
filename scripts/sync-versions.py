@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import posixpath
 import re
 import subprocess
 import sys
@@ -462,7 +463,7 @@ def plugins_member_names(reader: SourceReader) -> frozenset[str] | None:
                 f"{PLUGINS_TOML}: [workspace] members entry {member!r} is not a plain directory"
                 " (glob patterns are not supported)"
             )
-        member_toml = f"plugins/{member.strip('/')}/Cargo.toml"
+        member_toml = posixpath.normpath(f"plugins/{member}/Cargo.toml")
         package = tomllib.loads(reader.read_text(member_toml)).get("package")
         if not isinstance(package, dict) or not isinstance(package.get("name"), str):
             raise ValueError(f"{member_toml}: no [package] name found")

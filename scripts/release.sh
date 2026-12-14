@@ -564,7 +564,8 @@ if ((${#files[@]})); then
   fi
   if ((${#wasm_files[@]})); then
     step="rebuilding the built-in WASM plugins ($wasm_build)"
-    bash "$wasm_build" || die "could not rebuild the built-in WASM plugins with $wasm_build"
+    bash "$wasm_build" ||
+      die "could not rebuild the built-in WASM plugins with $wasm_build (it needs cargo with the wasm32-unknown-unknown target: nix develop)"
     step="committing \"Release $tag\" on main"
   fi
   for file in "${changelogs[@]}"; do

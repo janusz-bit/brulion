@@ -6,7 +6,9 @@
 # made from main: v0.3.4 was cut on main, v0.3.5 on the release branch (its notes and version
 # commits only there), then main took them over and moved on. From there on main has every
 # commit and release is a commit of main (an ancestor of main, or main itself) that each release
-# moves forward; the tag goes on that commit, the same on both branches.
+# moves forward; the tag goes on that commit, the same on both branches. The last part gives main
+# scripts/sync-versions.py and scripts/build-wasm-plugins.sh of this checkout (it needs python3;
+# cargo is a stand-in there, nothing is compiled).
 #
 # Usage: tests/scripts/tst_release.sh [path/to/release.sh]   (default: scripts/release.sh)
 set -euo pipefail
