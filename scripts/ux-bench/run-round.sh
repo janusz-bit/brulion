@@ -1,19 +1,23 @@
 #!/usr/bin/env bash
 # run-round.sh — one round of the UX benchmark, Brulion vs Obsidian vs T3 Code (docs/UX-BENCHMARK.md):
 # the shared content, every scenario on every app in every variant (each run in a private home,
-# offscreen or on its own Xvfb display, never on the user's screen or with the user's data), the
+# headless or on its own Xvfb display, never on the user's screen or with the user's data), the
 # manifest, and the blind judging packets. The judges (fresh AI agents, docs "Judging") then write
 # their votes, and `--aggregate` turns them into the scores.
 #
 #   scripts/ux-bench/run-round.sh --round 1 [--out DIR] [--apps brulion,obsidian,t3code]
-#       [--variants primary|all|<variant>,<variant>…] [--only id,id] [--skip-build]
+#       [--variants primary|all|<variant>,<variant>…] [--only id,id] [--skip-build] [--release]
 #   scripts/ux-bench/run-round.sh --round 1 [--out DIR] --aggregate   # after the judges' votes
 #
 # DIR defaults to ~/.cache/brulion-ux-bench/round-<N>: work/ (homes, the content), runs/<app>/
 # <variant>/<scenario>/ (screenshots, result.json), judging/packets/jNN/, judging/key.json,
 # judging/votes/jNN.json (the judges'), results/ (results.md, results.json), manifest.json.
-# Environment: BRULION_BUILD_DIR (build-clang), T3CODE_BIN (default: the newest installed
-# /nix/store/*-t3code-<version>/bin/t3), UXB_AGENT_DELAY_MS (220), UXB_SEED (1, the packets' draw).
+# Brulion is the Tauri v2 desktop app of the working tree, built as the repository says (the web
+# frontend, then `src-tauri`'s `brulion` with tauri/custom-protocol, and `brulion-cli`; --release
+# for a release build) and run aside by scripts/app-control.sh, one instance at a time.
+# Environment: BRULION_BIN / BRULION_CLI (the app and brulion-cli: default the build's), T3CODE_BIN
+# (default: the newest installed /nix/store/*-t3code-<version>/bin/t3), UXB_NOW (the notes' clock,
+# default today 10:00), UXB_AGENT_DELAY_MS (220), UXB_SEED (1, the packets' draw), CARGO_BUILD_JOBS.
 # Runs inside `nix develop` (re-executes itself there); the tools come from the repository's nixpkgs
 # (Obsidian is unfree: NIXPKGS_ALLOW_UNFREE=1 with --impure).
 set -euo pipefail
@@ -24,7 +28,7 @@ if [[ -z "${IN_NIX_SHELL:-}" ]]; then
   exec nix develop "path:$repo" -c "$0" "$@"
 fi
 
-round=""; out=""; apps="brulion,obsidian,t3code"; variants=primary; only=""; build=1; aggregate=0
+round=""; out=""; apps="brulion,obsidian,t3code"; variants=primary; only=""; build=1; aggregate=0; profile=debug
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --round) round="$2"; shift 2 ;;
@@ -33,15 +37,17 @@ while [[ $# -gt 0 ]]; do
     --variants) variants="$2"; shift 2 ;;
     --only) only="$2"; shift 2 ;;
     --skip-build) build=0; shift ;;
+    --release) profile=release; shift ;;
     --aggregate) aggregate=1; shift ;;
-    *) sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+    *) sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
   esac
 done
 [[ -n "$round" ]] || { echo "run-round: --round is required" >&2; exit 2; }
 out="${out:-${XDG_CACHE_HOME:-$HOME/.cache}/brulion-ux-bench/round-$round}"
 mkdir -p "$out/logs"
 out="$(cd "$out" && pwd)"
-build_dir="${BRULION_BUILD_DIR:-$repo/build-clang}"
+# One clock for the whole round (the notes' "today", Obsidian's shifted clock).
+export UXB_NOW="${UXB_NOW:-$(date +%F) 10:00}"
 
 # Tools from the repository's nixpkgs.
 nixbuild() { nix build --no-link --print-out-paths --inputs-from "path:$repo" "$@"; }
@@ -75,31 +81,47 @@ if [[ ",$apps," == *,t3code,* ]]; then
   [[ -x "$t3" ]] || { echo "run-round: no installed T3 Code (set T3CODE_BIN)" >&2; exit 1; }
 fi
 
-# Brulion, built as the repository says (Clang, build-clang, 16 jobs).
-if [[ ",$apps," == *,brulion,* || ! -x "$build_dir/src/app/brulion" ]]; then
+# Brulion: the Tauri v2 desktop app and brulion-cli, built as the repository says (CLAUDE.md
+# "Commands & verification"); the app embeds web/dist.
+bin="${BRULION_BIN:-$repo/src-tauri/target/$profile/brulion}"
+cli="${BRULION_CLI:-$repo/rust/target/$profile/brulion-cli-rs}"
+if [[ ",$apps," == *,brulion,* ]]; then
   if [[ $build == 1 ]]; then
-    BRULION_CLANG=1 BUILD_DIR="$(basename "$build_dir")" JOBS="${JOBS:-16}" "$repo/scripts/dev-build.sh" brulion brulion-cli \
-      > "$out/logs/build.log" 2>&1 || { tail -30 "$out/logs/build.log" >&2; exit 1; }
+    cargo_profile=()
+    [[ $profile == release ]] && cargo_profile=(--release)
+    {
+      npm --prefix "$repo/web" ci &&
+        npm --prefix "$repo/web" run build &&
+        (cd "$repo/src-tauri" && cargo build --locked "${cargo_profile[@]}" --bin brulion --features tauri/custom-protocol) &&
+        (cd "$repo/rust" && cargo build --locked "${cargo_profile[@]}" -p brulion-cli)
+    } > "$out/logs/build.log" 2>&1 || { tail -30 "$out/logs/build.log" >&2; exit 1; }
   fi
+  [[ -x "$bin" ]] || { echo "run-round: no app at $bin (build it, or drop --skip-build)" >&2; exit 1; }
+  [[ -x "$cli" ]] || { echo "run-round: no brulion-cli at $cli (build it, or drop --skip-build)" >&2; exit 1; }
 fi
-bin="$build_dir/src/app/brulion"
-cli="$build_dir/src/cli/brulion-cli"
 
-BRULION_BIN="$bin" "$here/prepare.sh" "$out/work" 2> "$out/logs/prepare.log"
+NODE="$node" "$here/prepare.sh" "$out/work" 2> "$out/logs/prepare.log"
 
 case "$variants" in
   primary) brulion_variants="desktop-dark-new phone-dark-new"; other_variants="desktop-dark phone-dark" ;;
-  all) brulion_variants="desktop-dark-new phone-dark-new desktop-light-new phone-light-new desktop-dark-old"
+  all) brulion_variants="desktop-dark-new phone-dark-new desktop-light-new phone-light-new"
        other_variants="desktop-dark phone-dark desktop-light phone-light" ;;
   # A list of Brulion's variants (a fix stream's subset: phone-dark-new,phone-light-new); the other
   # apps run the same forms and themes.
   *-*) brulion_variants="${variants//,/ }"
-       other_variants="$(for v in $brulion_variants; do echo "${v%-new}" | sed 's/-old$//'; done | sort -u | tr '\n' ' ')" ;;
+       other_variants="$(for v in $brulion_variants; do echo "${v%-new}"; done | sort -u | tr '\n' ' ')" ;;
   *) echo "run-round: --variants primary|all|<variant>,<variant>…" >&2; exit 2 ;;
 esac
 only_args=()
 [[ -n "$only" ]] && only_args=(--only "$only")
-export UXB_RUNTIME_PARENT="${UXB_RUNTIME_PARENT:-/tmp}"
+
+# Brulion's app-control instances (brulion.mjs: one per variant) never outlive the round.
+cleanup() {
+  for name in uxb-dd uxb-dl uxb-pd uxb-pl; do
+    "$repo/scripts/app-control.sh" down --name "$name" > /dev/null 2>&1 || true
+  done
+}
+trap cleanup EXIT
 
 # The three apps run side by side (each its own processes, homes and displays); their scenarios one
 # after another.
@@ -128,7 +150,8 @@ if [[ ",$apps," == *,t3code,* ]]; then
 fi
 failed=0
 for p in "${pids[@]}"; do wait "$p" || failed=1; done
-cat "$out"/logs/{brulion,obsidian,t3code}.log 2>/dev/null | grep -v '^\s*$' | tail -80
+# (A partial run, `--apps brulion`, has no log of the others: not a failure.)
+cat "$out"/logs/{brulion,obsidian,t3code}.log 2>/dev/null | grep -v '^\s*$' | tail -80 || true
 
 # The manifest: what ran, which versions, the content's hashes.
 rev="$(git -C "$repo" rev-parse HEAD 2>/dev/null || echo unknown)"

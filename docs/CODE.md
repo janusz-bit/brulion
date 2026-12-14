@@ -1,6 +1,6 @@
 # Code mode — projects and AI agents' threads, as in T3 Code
 
-Brulion has two modes (`AppSettings.appMode`, key `ui/mode`, a device setting):
+Brulion has two modes (`appMode`, key `ui/mode`, a device setting):
 
 * **Notes** (the default): the notebook — journal, pages, tasks, the AI chat about the notes.
 * **Code**: projects — folders of this computer, git repositories usually — and AI agents' threads in
@@ -10,6 +10,19 @@ Brulion has two modes (`AppSettings.appMode`, key `ui/mode`, a device setting):
   beside the conversation, a terminal under it, commits, pushes and pull requests — and Brulion's
   notifications when an agent answers, fails, asks something or tells the user something itself.
 
+**Where it lives.** Code mode is Rust behind the Tauri v2 shell, drawn by the React frontend:
+projects, `t3.json`, worktrees, clones, "Open in…" and the threads' settling in
+`brulion-app-projects` (over `brulion-gitcli`, `brulion-codethreads`, `brulion-codefiles` and
+`brulion-codeai`), the threads' conversations in `brulion-app-chats`, the Agent Client Protocol in
+`brulion-acp`, the user's devices in `brulion-app-ai-devices`, the terminal in
+`brulion-app-terminal` over `brulion-term`; the native commands in `src-tauri/src/code_mode.rs`,
+`code_tools.rs`, `code_pty.rs`, `acp_agents.rs` and `remote_threads.rs` (docs/TAURI.md); the view
+in `web/src/views/CodeView.tsx`, `AgentsView.tsx` and `web/src/views/m10a/code/`. The functions
+this document names in camelCase (`regenerateTitle`, `keepUndo`, …) are those crates'
+snake_case functions (`regenerate_title`, `keep_undo`, …), ported from the C++/Qt app with the
+same behaviour and tests; `WorkspaceChats` and `WorkspaceAgents` are `brulion-app-chats`'
+`chats.rs` and `agents.rs`, `ComputerChats` is `brulion-app-ai-devices`' `computerchats.rs`.
+
 In the new look the two meet in **Agenci**, the one place of AI (docs/UI.md "Code mode" → "Notes in
 Agenci"): the AI chat's conversations are listed there as **Notes** beside the projects, and a new
 conversation chooses where it goes — Notes, a helper with the notebook's tools, or a project, an agent
@@ -18,7 +31,7 @@ in its folder that never sees the notebook.
 The mode switches on the rail's top button (`modeSwitch`; in the new look the rail's Agenci,
 docs/UI.md), in the palette ("Code mode" `mode.code`, "Notes mode" `mode.notes`) and in Settings →
 AI → Code mode. Switching navigates to the mode's home: Code mode's route `code`, Notes
-mode's journal. A notebook opened in Code mode starts in route `code` (AppController's first route),
+mode's journal. A notebook opened in Code mode starts in route `code` (the app's first route),
 unless a link or a notification asks for another.
 
 Code mode needs a notebook of the user's open — its threads are pages of it — but shows none of the
@@ -27,8 +40,8 @@ bottom navigation is gone. Reminders, sync, notifications and the rest of the no
 
 ## Projects
 
-`shell/codeprojects.h` (`Workspace.projects`, QML type `CodeProjects`; `codeprojects.cpp` the list and
-settings, `codeconfig.cpp` t3.json, `codeworktrees.cpp` git and gh, `codeeditors.cpp` "Open in…"):
+`brulion-app-projects` (`CodeProjects`; `projects.rs` the list and settings, `config.rs` t3.json,
+`worktrees.rs` git and gh, `editors.rs` "Open in…"):
 this device's projects, kept in its settings (`code/projects`, JSON: `{projects: [{id, name, path,
 pinned?, icon?, agent?, env?, scripts?: [{name, command, icon, shortcut?, runOnWorktreeCreate?,
 wait?}]}], worktreesRoot?, clonesRoot?, editor?, preferredEditor?, branchPrefix?, semanticBranches?,
@@ -55,8 +68,8 @@ an agent at a folder.
   backslashes kept) and an editor that is a batch file — VS Code's and Cursor's `code.cmd` — runs
   through `cmd.exe /d /v:off /s /c` with every argument quoted (`batchCommandLine()`, which refuses a
   quote, `%` or a line break; `startEditor()`).
-* **Projects of the user's other computers** (`remote`, `shell/remoteprojects.h`, QML
-  `Workspace.projects.remote`): listed after this device's — `{id, name, path "", exists false, scripts
+* **Projects of the user's other computers** (`remote`, `brulion-app-projects`'s `remote.rs`,
+  `RemoteProjects`): listed after this device's — `{id, name, path "", exists false, scripts
   [], remote true, host, remotePath}`, read-only, `folderOf()` "" — when a computer that shares its
   agents with this device offers them ("Threads on the phone" below). `isRemote(id)`; a project id of
   this device's own hides one of a computer, and of two computers the first one's is listed.
@@ -66,7 +79,7 @@ an agent at a folder.
 "Clone a repository…" (T3 Code's Add project → clone; the sidebar's add menu `codeAddProjectMenu`,
 the empty states, the header's project menu, the palette's `code.cloneRepository` — route
 `{view: "code", cloneRepository: true}`) makes a project of a repository that is not on the device
-yet. `codeclones.cpp` over core `gitcli` (`clone.cpp`):
+yet. `brulion-app-projects`'s `clones.rs` over `brulion-gitcli`:
 
 * **What is typed** — `gitcli::parseCloneSource()`, T3 Code's rules: `owner/name` is GitHub
   (`https://github.com/owner/name.git`, `shorthand`), `github.com/owner/name`, https / http / ssh /
@@ -142,9 +155,9 @@ name replaces it ("overrides t3.json"). Each has an `id` (a unique slug of its n
 Brulion's set (`iconName`: play, circle-check, list-checks, sliders-horizontal, layers, eye), a Code
 mode `shortcut`, `runOnWorktreeCreate` and `wait` (T3 Code's `async: false`), `stopOnSettle`,
 `runOnSettle`, `previewUrl`, `autoOpenPreview` ("Settling and snoozing" below), its `source` (`device` |
-`t3json`); `scriptFromMap()` / `scriptToMap()` the fields as kept and as QML gives them. `setupScripts(id)` / `setupList(id, field, waited)`: those that run when a worktree is made.
+`t3json`); `scriptFromMap()` / `scriptToMap()` the fields as kept and as the UI gives them. `setupScripts(id)` / `setupList(id, field, waited)`: those that run when a worktree is made.
 
-The project dialog edits them (`CodeScriptsModel`, docs/UI.md "Code mode"); the palette lists the shown
+The project dialog edits them (`brulion-app-projects`'s `scriptsmodel.rs`, docs/UI.md "Code mode"); the palette lists the shown
 project's as "Run: Testy — kalkulator" (`code.script.<project>.<id>`), with their shortcuts
 ("Shortcuts" below).
 
@@ -204,8 +217,8 @@ Everything through `gitcli::Client` (QProcess argument lists, never a shell; doc
   ones too), branch, error)`; `removeWorktree(id, folder, force)` (`git worktree remove [--force]`; never
   the project's own folder; its branch stays) → `worktreeRemoved`; `restoreWorktree(id, folder,
   branch)` (`git worktree prune`, then `git worktree add -- <folder> <branch>`) → `worktreeRestored`.
-* A deleted thread's Undo: `keepUndo(toast, trashPaths, id, folder, branch, removed)` — AppController's
-  toast (`toastWithAction`) pressed (`toastActionTriggered` → `undo()`) brings the pages back from the
+* A deleted thread's Undo: `keepUndo(toast, trashPaths, id, folder, branch, removed)` — the app's
+  toast with an action, pressed (`toastActionTriggered` → `undo()`) brings the pages back from the
   trash (`setRestorer`: `Workspace::restoreAll`) and makes the worktree again from its branch when it
   was removed; the toast gone (`toastRemoved`) forgets it.
 
@@ -226,8 +239,9 @@ viewer) call `openInEditor(file, line)`.
 
 ### Shortcuts
 
-Code mode's commands (`CommandModel`, ShortcutMap's scope `code`: their shortcuts work in Code mode
-only, may be keys of commands that are everywhere — they win there, AppShell turns the other off — and
+Code mode's commands (`brulion-app-navigation`'s `CommandModel`, the shortcut scope `code`: their
+shortcuts work in Code mode only, may be keys of commands that are everywhere — they win there, the
+shell turns the other off — and
 keys reserved for what Code mode never shows: drawings, the PDF viewer, the canvas, the tabs' Ctrl+1–9,
 the AI chat's list):
 
@@ -282,7 +296,7 @@ sub-conversations, scheduled conversations, notifications, unread marks, search.
   `agentPartners()` lists the agents. `pullRequest` ("#123 Title") is its page's `pr:` and the
   agent's first context names it ("The branch checked out there is that of the pull request …").
 * **"Regenerate title"** (T3 Code's; the sidebar's thread menu — docs/UI.md "Code mode"):
-  `regenerateTitle(path)` (`shell/chattitles.cpp`) asks the AI of Settings → AI
+  `regenerateTitle(path)` (`brulion-app-chats`'s `titles.rs`) asks the AI of Settings → AI
   (`canRegenerateTitles`) for a title from the thread's messages and its name now —
   `codeai::titleContext()`: "USER:" / "ASSISTANT:" sections, its first question, then the newest
   questions, then the newest answers, each at most 2,000 characters (a longer one keeps its start and
@@ -302,12 +316,12 @@ sub-conversations, scheduled conversations, notifications, unread marks, search.
   folder, urls)` keeps them (`codefiles::droppedFiles()`: pictures apart, the others named — `@path`
   inside the thread's folder, quoted with a space, `@./` the folder itself, a path in a code span
   outside it —, local files only, each once) and tells `threadDropped(path)`; CodeView takes them when
-  it shows that thread (`takeDropPictures()` → `ChatView.attachFiles`, `takeDropText()` →
-  `addToComposer`). Nothing is sent.
+  it shows that thread (`takeDropPictures()` → the composer's attachments, `takeDropText()` → the
+  composer's text). Nothing is sent.
 * `threadsIn(folder)`: the threads that work in a folder (a deleted thread's worktree: does another one
   use it?); `runningIn(folder)`: a turn of one of them runs (no branch switch under it);
   `markUnread(path)`: the sidebar's "Mark unread"; `draftSerial`: drafts changed — a new thread's draft
-  is kept per project (`draft("code:<project>")`, ChatView) and shown in the sidebar.
+  is kept per project (`draft("code:<project>")`, the composer) and shown in the sidebar.
 * The AI chat's list (`ChatListModel.project` "") leaves threads out; `ChatListModel.project` = an id
   lists a project's threads, `"*"` all of them.
 * **Its agent's session** (`WorkspaceAgents::codePlace()`): the session's `cwd` is the thread's folder
@@ -338,7 +352,7 @@ device's name: the id as it is; another computer's: the id listed here for its p
 `host` that computer) — never this device's own project that happens to have the same id.
 `threadPlace()`, `threadFolder()`, `threadsIn()` and the `#` mentions' threads go by it. (This
 device's name is `WorkspaceAgents::deviceName()`, the host's, or `BRULION_DEVICE_NAME` when set: two apps
-of one machine told apart, as `tst_shell_agents remoteThread` does with a real `acp serve`.)
+of one machine told apart, as the remote-thread tests do with a real `acp serve`.)
 
 ## Threads without a project
 
@@ -369,8 +383,8 @@ the agent changes nothing here.
 ## Mentions with #
 
 In a thread's composer "#" (at the start or after a space or "(", `codefiles::hashAt()`) offers, as
-the words after it are typed (`WorkspaceChats.hashMentions(path, query, 8)`, ChatView's
-`chatHashMentions` chips): a **pull request** when they are a number (`#42` written — the agent reads
+the words after it are typed (`brulion-app-chats`' `hashMentions(path, query, 8)`, the
+composer's mention chips): a **pull request** when they are a number (`#42` written — the agent reads
 it as the repository's), the project's **other threads** whose title has them (`#[Title]` written;
 the project of each thread page read once a modification), and the agent's **models** (its `model`
 option's choices: a tap chooses it for the thread, the "#…" is taken out). A message's `#[Title]`s
@@ -380,7 +394,7 @@ option's choices: a tap chooses it for the thread, the "#…" is taken out). A m
 ## Settling and snoozing
 
 T3 Code's sidebar sections: **Settle** ("the task is done for now"), **Snooze** ("defer until later").
-`shell/codethreads.h` (QML `Workspace.codeThreads`) over core `codethreads` (pure: a page's
+`brulion-app-projects`'s `threads.rs` over `brulion-codethreads` (pure: a page's
 frontmatter in, its state out, edits as content in → content out). The thread's page says it —
 synced with the notebook, so every device shows the thread where another put it; the keys the same in
 every language (as `project:`), the times local wall-clock time:
@@ -420,7 +434,7 @@ auto-settle: never
   `code/autoSettle`: 1, 3, 7 — the default, T3 Code's —, 30 days or never; a device setting), never in
   the documentation notebook — unless `WorkspaceChats::heldBack()` holds it (its turn runs, asks or
   failed, it is unread, on screen, has queued messages, a draft, a sub-conversation that will wake it)
-  or its page says `auto-settle: never`. `autoSettled(paths, days)`: AppController's toast with Undo.
+  or its page says `auto-settle: never`. `autoSettled(paths, days)`: the app's toast with Undo.
   The AI chat's "Archive conversations untouched for" leaves threads alone.
 * **Its pull request, its worktree** (`tidy()`, with `settleUntouched()`): every thread with a worktree
   of its own on this device has its branch's pull request asked of gh (`CodeProjects::pullRequestState()`
@@ -431,18 +445,18 @@ auto-settle: never
   (`AppSettings.codeWorktreeCleanup`, key `code/worktreeCleanup`: never — the default —, merged — its
   pull request merged —, 7 or 30 days after it settled, or merged) says so, it has no uncommitted change
   (`CodeProjects::worktreeChanges()`, untracked files counted) and no other thread that is not settled
-  works there (`codethreads::removesWorktree()`) — `worktreeCleaned(path, folder)`: AppController's toast,
+  works there (`codethreads::removesWorktree()`) — `worktreeCleaned(path, folder)`: the app's toast,
   whose Undo makes the worktree again from its branch (`restoreWorktree()`). `tidied()` when every
   thread was looked at.
-* **What settling does** (`terminalwiring.cpp` → `TerminalRegistry::settle()`, docs/CODE-TERMINAL.md
+* **What settling does** (`brulion-app-terminal`'s `TerminalRegistry::settle()`, docs/CODE-TERMINAL.md
   "Settling"): the thread's terminals running a script with `stopOnSettle` end, its idle ones too, and
   its scripts with `runOnSettle` run in its worktree (none for a thread in the project's own folder, as
   T3 Code skips main checkouts) — one at a time across every thread, a tab that ended with 0 closed, a
   failed one kept open.
-* **The thread's menu** (CodeThreadRow): Settle / Unsettle, Snooze ▸ (CodeSnoozeMenu: the presets with
-  their times, "Until…" — CodeSidebar's `codeSnoozeDialog`, a time typed, its end shown as it is typed),
+* **The thread's menu** (the sidebar's thread row): Settle / Unsettle, Snooze ▸ (the presets with
+  their times, "Until…" — a time typed, its end shown as it is typed),
   Wake, "Never settle by itself"; settling and snoozing show a toast whose Undo puts it back
-  (`AppController.toastUndoChatMark(…, "settled" | "snoozed", on)`).
+  (the thread's mark set back: `"settled"` | `"snoozed"`).
 
 **Worktrees untouched for long** (Settings → AI → Code mode → *Remove worktrees untouched for*:
 never — the default —, 30 or 90 days; AppSettings `code/worktreeIdle`, `CodeThreads.worktreeIdleDays`)
@@ -471,7 +485,7 @@ and starts new ones there.
   started on the desktop is continued on the phone and the other way round: the agent follows the
   project (above).
 * **A turn** goes to that computer's agent with the project in its session's request
-  (`_meta["brulion/code"]: {project, worktree, branch}`, core `acp/codehost.h`): the computer takes it
+  (`_meta["brulion/code"]: {project, worktree, branch}`, `brulion-acp`'s `codehost.rs`): the computer takes it
   only for a project of its own and a worktree of that project (under its worktrees' root, or one
   `git worktree list` names), sets the session's `cwd` there, gives it Brulion's tools without the
   notebook's (`mcp --no-notes`), answers its files and terminals in that folder only — and refuses
@@ -502,7 +516,8 @@ and starts new ones there.
 
 A turn the **desktop app** runs — a thread started there, any conversation with an agent there — is
 followed on the phone **live** and steered from it, as T3 Code's phone continues what its computer
-runs (core `acp/appchats.h`, `shell/computerchats.h`; the computer's side: docs/CLI.md "AI agents for
+runs (`brulion-acp`'s `appchats.rs`, `brulion-app-ai-devices`' `computerchats.rs`,
+`src-tauri/src/remote_threads.rs`; the computer's side: docs/CLI.md "AI agents for
 other devices" → "The app's own conversations").
 
 * **How it reaches the phone**: the desktop app's agent sharing (`acp serve`, "Share agents with the
@@ -551,7 +566,7 @@ other devices" → "The app's own conversations").
   `ChatMessageModel`, `threadPlace()`); the answer's first line is a notification (as one of this
   device's would be), the conversation is unread when not shown, a failure there is the turn's
   failure here ("On nixos: …").
-* **"On your other devices"** (`ChatComputerList`, `chatComputers`, `Workspace.chats.computerChats()`):
+* **"On your other devices"** (`ComputerChats`, the remote threads of `src-tauri/src/remote_threads.rs`):
   what the desktop app is doing — each conversation running, waiting, asking or lately ended there,
   also on a phone or in the browser a paired computer relays ("The user's devices and their
   threads") — with the device's name and what it does or asks — above the chat's list of conversations and in
@@ -583,7 +598,7 @@ with, its own computer's host included (the app asks its own `acp serve` as any 
 One list is made of what the hosts say, so a phone's threads reach a second computer through the
 first, and nothing needs a phone to accept a connection.
 
-1. **The list of devices** (core `acp/devices.h`, the contract `acp/appchats.h` extended; GET info's
+1. **The list of devices** (`brulion-acp`'s `devices.rs`, the contract of `appchats.rs` extended; GET info's
    feature `devices`):
    * `GET devices` on a host: itself (`kind` computer, its app's state) and every device that
      publishes through it — `RemoteDevice {id, name, kind (computer | phone | browser), online,
@@ -593,9 +608,9 @@ first, and nothing needs a phone to accept a connection.
      so a host not reached still lists its devices with their last state — built
      (`DeviceDirectory::setStorage`: each device's last conversations with it, by when it was last
      heard of; a host unpaired meanwhile not listed).
-   * The app's list (`shell/devicethreads.h`, `DeviceThreads`): this device first, then each other
+   * The app's list (`brulion-app-ai-devices`' `devicethreads.rs`, `DeviceThreads`): this device first, then each other
      device once — by its id, whichever host lists it, the one that reached it last winning —, a
-     device known only from the notebook's offers (`agentHosts`, `hostoffer.h`) or seen in the
+     device known only from the notebook's offers (`agentHosts`, `brulion-acp`'s `hostoffer.rs`) or seen in the
      tailnet (tailscaled's peers, `tailscale::Status` extended past Self, probed at `GET
      /acp/v1/info` on the default port) listed as **not paired** with a Pair action — built:
      `tailscale::Status::peers`, `AgentShare::tailnetComputers()` (the user's own, online, not a
@@ -650,8 +665,8 @@ first, and nothing needs a phone to accept a connection.
    it publishes, with its threads, which devices may see, steer or start there (`allow`, its
    Settings), and the host relays only what both allow. Settings → AI → Devices lists every device
    with its three switches, Unpair per device (today only all at once), and the pairing of a new
-   one (code or tailnet) — built (`WorkspaceChats.deviceAccess`, shell/deviceaccess.h; SettingsView's
-   "Devices" group in both renderers: a row per device, its kind and connection, "Sees threads",
+   one (code or tailnet) — built (`brulion-app-ai-devices`' `deviceaccess.rs`; Settings' "Devices"
+   group: a row per device, its kind and connection, "Sees threads",
    "Steers them", "Starts threads" as check boxes, Unpair asked first; a phone's allow kept in the
    notebook's device state, each host given its own). `brulion-cli acp clients` / `acp grant <device> see,steer` /
    `acp revoke <device> --scope steer` do the same on a host.
@@ -669,7 +684,8 @@ first, and nothing needs a phone to accept a connection.
    served onward as its own (`ChatControl::noteTurns`, `chats`), so two computers following each
    other do not list each other's turns twice.
 
-**The app's model** (`DeviceThreads`, shell/devicethreads.h, tested without QML; drawn in "Agents" —
+**The app's model** (`DeviceThreads`, `brulion-app-ai-devices`' `devicethreads.rs`, tested without a
+UI; drawn in "Agents" —
 docs/REDESIGN.md "Agents" → "Your devices", the place the lead's —, built behind the new look:
 `AgentsDevices` in Code mode's sidebar, "Czeka na Ciebie" and "Pracują" from `ActiveThreads` with the
 device in a thread's meta line, "Urządzenia" a row per other device — its kind's icon, its
@@ -691,31 +707,33 @@ device without device rows (the tree's Agents section; one source, so its connec
 thread row opens the chat view as a remote turn does today (`open()` → `openRequested`, `watch()`,
 `ComputerChats` generalised from computers to devices); a device not paired asks to be (`pair()`).
 
-**Tests**: core (`tst_acp_devices`: the JSON of devices, scopes, publications and the inbox, bounds
-and malformed input), `acp serve` (`tst_cli_acp_host`: devices listed, a publication relayed,
-the inbox round trip, a request to a device asleep, scopes refused, an older client), the app
-(`tst_content_devicethreads` over a fake transport: the merged list, a v0.35.0 host, asleep and
-offline, notifications on the device in use, no echoes), and end to end two or three offscreen apps
-and an `acp serve` (a computer steering a "phone" app that publishes), then the Android emulator.
+**Tests**: `brulion-acp` (`tests/devices.rs`: the JSON of devices, scopes, publications and the
+inbox, bounds and malformed input), `acp serve` (`brulion-cli-serve`'s `tests/acp_host.rs`: devices listed, a publication
+relayed, the inbox round trip, a request to a device asleep, scopes refused, an older client), the
+app's model (`brulion-app-ai-devices`' `tests/devicethreads.rs` over a fake transport: the merged
+list, a v0.35.0 host, asleep and offline, notifications on the device in use, no echoes), and end
+to end the desktop app's live threads (`tests/desktop/remote-threads.test.mjs`), then the Android
+emulator.
 
 ## The view
 
-`qml/code/CodeView.qml` (route `code`; its header's `CodeThreadTitle`, `CodeOpenIn`,
-`CodeBranchPicker`, `CodePullRequestDialog`, `CodeSetupBanner`), `qml/code/CodeSidebar.qml` (AppShell's
-page panel and the drawer's content in Code mode; `CodeProjectSection`, `CodeThreadRow`),
-`qml/code/CodeProjectDialog.qml` (`CodeScriptsEditor` over `shell/codescriptsmodel.h`); docs/UI.md
-"Code mode". On a phone Code mode has no bottom navigation: the shell keeps the content above the
-system's navigation bar itself (`AppShell.contentClearsNavigationBar`), and a new thread's chips —
-who answers, the approvals, the agent's options — are one row that scrolls sideways. A thread's
-messages are the AI chat's (ChatView, docs/UI.md "AI chat"): their text is selected with the mouse
-and copied with Ctrl+C, on the phone through the message menu's "Select text".
+`web/src/views/CodeView.tsx` (route `code`: the project's workspace, its Changes panel
+`CodeChangesPanel` and its terminal) with `web/src/views/m10a/code/` (`CodeProjectHeader`, the
+search panel, the file picker, `CodeCloneDialog`, `CodePrDialog`, `CodeScriptsModal`,
+`CodeThreadsDrawer`, `EnhancedCodeTerminalPanel`), and `web/src/views/AgentsView.tsx` (Agenci: the
+projects and their threads, the conversations, the ACP sessions); docs/UI.md "Code mode". On a
+phone Code mode has no bottom navigation: the shell keeps the content above the system's navigation
+bar itself (the WebView's safe-area insets), and a new thread's chips — who answers, the
+approvals, the agent's options — are one row that scrolls sideways. A thread's messages are the AI
+chat's (docs/UI.md "AI chat"): their text is selected with the mouse and copied with Ctrl+C, on
+the phone through the message menu's "Select text".
 
 **Agenci opens where it was left** (the new look's rail button, Code mode chosen in any way):
-`AppController.agentsHome()` — the thread shown in Code mode last (`code/lastThread`, written by every
+the app's Agents home — the thread shown in Code mode last (`code/lastThread`, written by every
 route to a thread) while its page is there, else a new thread of the last project used
 (`code/lastProject`), else of the first project, Notes only when there is no project. The UX
-benchmark's round 1 found the rail's Agents landing on "Ask about your notes", the way to a project's
-thread a 16-px "+" (T3 Code opens "What should we build in pantry?"). The sidebar's main action says
+benchmark's round 1 (of the Qt app) found the rail's Agents landing on "Ask about your notes", the
+way to a project's thread a 16-px "+" (T3 Code opens "What should we build in pantry?"). The sidebar's main action says
 where a new thread goes: "New thread in pantry" (`CommandModel.newThreadProject()`), "New
 conversation" in Notes.
 
@@ -751,12 +769,12 @@ refs dropped), `lastCheckpoint(path)` the newest — CodeView gives the list to 
 `checkpoints` (turn N's own changes: checkpoint N against checkpoint N + 1, the newest against the
 working tree; "Revert this turn…" takes that turn out, "Revert to before turn N…" puts checkpoint N
 back). While the agent works the panel polls git every 2 s and looks again at once when one of the
-turn's tool calls ends (`ChatTurn.toolsDone`: an edit, a command — the UX benchmark's round 1 saw "No
+turn's tool calls ends (an edit, a command — the UX benchmark's round 1 saw "No
 changes in this turn" beside "edited 1 file"); the latest turn with no change yet says "Turn in
-progress…" (`GitChangesPanel.turnRunning`), not that the turn changed nothing; each answer written
+progress…", not that the turn changed nothing; each answer written
 refreshes it. The
-panel's review comments go into the thread's composer (`ChatView.addToComposer`); its Open in editor
-uses `Workspace.projects.openInEditor` for the file. "Edit from here" on a message of a thread
+panel's review comments go into the thread's composer; its Open in editor uses the project's
+`openInEditor` (`brulion-app-projects`' `editors.rs`) for the file. "Edit from here" on a message of a thread
 offers to put the files back to the checkpoint of that message's turn (`checkpointOf(path, number)`: the page's message number → the
 turn, `restoreCheckpoint(path, id)` → `checkpointRestored(path, ok, message)`; docs/UI.md "AI chat").
 
@@ -773,8 +791,9 @@ ref's name), and a page that names one of another repository shows nothing of it
 
 ## Terminal
 
-The Terminal panel (`TerminalPanel`, `TerminalSession`, `TerminalView`, `TerminalRegistry`:
-`src/app/terminal`; core `src/core/term`; `src/platform/pty.h`) is described in
+The Terminal panel (`EnhancedCodeTerminalPanel` in `web/src/views/m10a/code/`; `TerminalRegistry`,
+`TerminalSession` and `TerminalView` in `brulion-app-terminal`; the xterm emulator in
+`brulion-term`; the pseudo-terminal in `src-tauri/src/code_pty.rs`) is described in
 **docs/CODE-TERMINAL.md**: each thread's terminals, kept — running, with their scrollback — while
 another thread is shown (`TerminalRegistry`, keyed by the thread's page; a new thread's by its folder
 until its first message), ended when the thread is deleted, their idle ones when it is archived,
@@ -820,8 +839,8 @@ thread's files opening the viewer at their line (`CodeView.openFileInViewer(path
   made from nothing (`git init` with a README, a GitHub repository published for it), copying a
   project's ignored files (`.env`) to a clone on another computer, cloning on a computer that shares
   its agents from the phone.
-* T3 Code's in-app browser for `previewUrl` (the system's opens it): a page that runs its scripts needs a
-  web engine — Qt WebEngine (Chromium, some 150 MB more in every package, none for the browser build) or Qt
-  WebView (WebEngine again on Linux and Windows) —, which the app has none of; Qt Quick's own rich text
-  shows no live page.
+* T3 Code's in-app browser for `previewUrl` (the system's browser opens it): the desktop app is a
+  Tauri v2 WebView, so a preview could be a second webview window of the app's own (WebKitGTK,
+  WebView2, WKWebView; Android's WebView), which is not built yet; the browser build can only open
+  the address in a new tab.
 * Zoom and search in a PDF of the viewer (docs/CODE-FILES.md "Not done").

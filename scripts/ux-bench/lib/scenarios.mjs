@@ -45,4 +45,9 @@ export const SCENARIOS = [
 
 export const PROMPT = 'Add tablespoons to the unit converter and run the tests';
 export const PROMPT2 = 'Explain the converter';
-export const NOW = '2026-12-04 10:00';
+// The round's clock: the notes' "today" (lib/sample-notebook.mjs) and Obsidian's shifted clock.
+// Brulion (Tauri) runs on the real clock, so the default is today at 10:00; run-round.sh sets
+// UXB_NOW once for the whole round.
+const pad = (n) => String(n).padStart(2, '0');
+const d = new Date();
+export const NOW = process.env.UXB_NOW ?? `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} 10:00`;

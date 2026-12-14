@@ -8,7 +8,7 @@ and Android host capabilities beside it (OS filesystem `StdFs`, system clock, pe
 and the `brulion-android` plugin).
 
 `src-tauri/Cargo.toml` is its own Cargo workspace (with member `plugins/brulion-android`) so its
-`Cargo.lock` stays isolated from `rust/Cargo.lock` and C++ Qt CMake builds.
+`Cargo.lock` stays isolated from `rust/Cargo.lock` and `src-wasm/Cargo.lock`.
 
 ## Native Shell Commands
 
@@ -752,7 +752,8 @@ Each file starts the app with a new profile and notebook and stops it at its end
   page, whose side panel lists the block; a rename in the page's title renames the file and
   rewrites the links elsewhere (aliases, headings and every other byte kept).
 - `finding.test.mjs` — the quick switcher finds `Żółw` by `zolw`; Search, shown from the rail,
-  takes the keys at once and opens the page of a block's hit.
+  takes the keys at once and opens the page of a block's hit; a hit far down a page opens the
+  page at that block, not at its top.
 - `cold-start.test.mjs` — a restart with 120 notes in the notebook logs each phase of the setup
   and when the first `app.bootstrap` was answered (see "The cold start"), reopens the same
   notebook, and Search finds a word of any note at once although the full-text index is no
@@ -770,7 +771,8 @@ Each file starts the app with a new profile and notebook and stops it at its end
   control's `open`) is shown and leaves no file; today opens as a page before anything is written
   in it; a day without a note starts from the journal template, written with its first change;
   this week's note opens from the palette without being made, and starts from its template.
-- `undo.test.mjs` — Ctrl+Z and Ctrl+Shift+Z in a block, in the window and in the file.
+- `undo.test.mjs` — Ctrl+Z and Ctrl+Shift+Z in a block, in the window and in the file; Ctrl+Z
+  right after Escape (the block left, selected) takes back its edit.
 - `ai-apply-conflict.test.mjs` — an AI proposal applied after its note was changed by another
   program is not written: the proposal's card shows the conflict and diffs against the note as it
   is now, the file keeps the newer text, and "Apply to current note" then writes the proposal.
@@ -782,9 +784,6 @@ Each file starts the app with a new profile and notebook and stops it at its end
 - `typing-is-saved.test.mjs` — what is typed reaches the file when the view is closed with the
   caret still in the block: by a shortcut (Ctrl+,), from outside (the remote control's
   `navigate`, as a tray action does), and for the "Dodaj blok…" row.
-
-  Their `todo` tests are gaps known and not fixed yet: a search hit opens its page at the top,
-  and Ctrl+Z right after Escape does nothing.
 - `render-errors.test.mjs` — a view made to fail while a block is typed into ("When a view fails
   to render") shows its error in the sheet, the typing is in the file, the rail, the tabs, the
   palette and the remote control answer, the event log names the error, and "Spróbuj ponownie"
@@ -803,7 +802,6 @@ Each file starts the app with a new profile and notebook and stops it at its end
   running app by itself, clicks, types and presses keys into a note, turns the app's errors into
   its exit codes (3, 5, 7), refuses to touch anything with `--read-only`, and says
   `app_not_running` once the app is gone.
-
 - `app-control.test.mjs` (Linux, macOS; needs `brulion-cli`) — `scripts/app-control.sh`, the
   script agents start the app aside with ("Driving the app as an agent" below): an instance comes
   up at a phone's size with the setup done, a second one of the same name is refused, a note
@@ -867,7 +865,9 @@ scripts/app-control.sh down
 window's size for that run, never below its minimum of 360×480), so a desktop shows the phone's
 layout. Instances are per checkout and name, so agents in different worktrees do not meet.
 `.claude/skills/app-control/SKILL.md` is the agents' recipe (finding items, waiting instead of
-sleeping, notes for the picture, before/after screenshots for a pull request).
+sleeping, notes for the picture, before/after screenshots for a pull request). The UX benchmark
+(docs/UX-BENCHMARK.md, `scripts/ux-bench/`) starts its Brulion runs the same way, one instance per
+scenario run.
 
 ### In CI
 

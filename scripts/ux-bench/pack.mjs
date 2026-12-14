@@ -41,8 +41,8 @@ function rng(seed) {
 const rand = rng(args.seed);
 const shuffle = (xs) => { const a = [...xs]; for (let i = a.length - 1; i > 0; --i) { const j = Math.floor(rand() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
-// Key names as one vocabulary (the drivers name keys as their toolkits do: Qt's "Return", the
-// browser's "ArrowLeft"), so a step's wording does not tell the apps apart.
+// Key names as one vocabulary (the drivers name keys as their remote controls do: brulion-cli's
+// "Return", the browser's "ArrowLeft"), so a step's wording does not tell the apps apart.
 const keyName = (s) => String(s).replace(/\bReturn\b/g, 'Enter').replace(/\bArrow(Left|Right|Up|Down)\b/g, '$1');
 const scrub = (s) => keyName(s)
   .replace(/T3 Code's|Obsidian's|Brulion's/g, "the app's")
