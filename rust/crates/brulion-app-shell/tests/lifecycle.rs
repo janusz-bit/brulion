@@ -711,3 +711,221 @@ fn tasks_ignore_frontmatter_excluded_from_pages_meta_tree_and_stats() {
     assert_eq!(tpl_stats.done_tasks, 0);
     assert_eq!(stats.vault.total_tasks_open, 1);
 }
+
+#[test]
+fn stats_summary_incremental_cache_recounts_only_changed_file_and_matches_full_recount() {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault/journals");
+    fs.mkdir_p("/vault/Projekty");
+
+    let note_count: u64 = 20;
+    for i in 1..=note_count {
+        let path = if i % 4 == 0 {
+            format!("/vault/Projekty/Projekt {i:02} żółw.md")
+        } else {
+            format!("/vault/Notatka {i:02}.md")
+        };
+        let body = format!(
+            "---\ntags: [notatka{i}, polski]\n---\n# Notatka {i} zażółć gęślą jaźń\n- [ ] Zadanie {i} za 1\u{00A0}250 zł\n- Zwykły akapit z ąćęłńóśźż numer {i}.\n"
+        );
+        fs.write_file(&path, body.as_bytes(), None);
+    }
+
+    // Helper: open a brand-new AppShell on the exact same MemFs to compute an independent,
+    // cold full-vault recount for strict equality verification.
+    let assert_matches_full_recount = |shell: &mut AppShell, page_id: Option<&str>| {
+        let params = match page_id {
+            Some(pid) => json!({ "pageId": pid }),
+            None => json!({}),
+        };
+        let cached: StatsSummaryResult =
+            serde_json::from_value(shell.handle_rpc("stats.summary", params.clone()).unwrap())
+                .unwrap();
+
+        let mut fresh = new_shell(&fs, "/vault");
+        let full: StatsSummaryResult =
+            serde_json::from_value(fresh.handle_rpc("stats.summary", params).unwrap()).unwrap();
+
+        assert_eq!(
+            cached.vault, full.vault,
+            "vault totals must equal full recount"
+        );
+        assert_eq!(cached.page, full.page, "page stats must equal full recount");
+        cached
+    };
+
+    let mut shell = new_shell(&fs, "/vault");
+
+    // 1. Cold open must not eagerly count all notes (zero cold-start cost).
+    assert_eq!(shell.stats_markdown_count_calls(), 0);
+
+    // 2. First stats.summary populates the cache once (20 notes, active page reused -> 20, not 21).
+    let before = shell.stats_markdown_count_calls();
+    let initial = assert_matches_full_recount(&mut shell, Some("Notatka 01.md"));
+    assert_eq!(
+        shell.stats_markdown_count_calls() - before,
+        note_count,
+        "initial cold stats.summary should count each of the {note_count} markdown files once"
+    );
+    assert_eq!(initial.vault.total_pages, note_count as usize);
+
+    // 3. Repeated stats.summary with no edits must perform 0 recounts.
+    let before = shell.stats_markdown_count_calls();
+    let _ = assert_matches_full_recount(&mut shell, Some("Notatka 01.md"));
+    assert_eq!(shell.stats_markdown_count_calls() - before, 0);
+
+    // 4. Editing ONE note via editor.command recounts ONLY that 1 file.
+    shell
+        .handle_rpc(
+            "editor.command",
+            json!({
+                "pageId": "Notatka 01.md",
+                "command": {
+                    "type": "appendBlock",
+                    "text": "Dopisany blok po polsku: ąćęłńóśźż źdźbło łąki",
+                    "indent": 0
+                }
+            }),
+        )
+        .unwrap();
+    let before = shell.stats_markdown_count_calls();
+    let after_cmd = assert_matches_full_recount(&mut shell, Some("Notatka 01.md"));
+    assert_eq!(
+        shell.stats_markdown_count_calls() - before,
+        1,
+        "editor.command on 1 note must recount ONLY that 1 file"
+    );
+    assert!(after_cmd.vault.total_words > initial.vault.total_words);
+
+    // 5. Editing ONE note via page.write with Polish diacritics recounts ONLY that 1 file.
+    shell
+        .handle_rpc(
+            "page.write",
+            json!({
+                "pageId": "Notatka 02.md",
+                "content": "# Zażółć gęślą jaźń\nNowe 2\u{00A0}000 słów: ąćęłńóśźż.\n"
+            }),
+        )
+        .unwrap();
+    let before = shell.stats_markdown_count_calls();
+    let _ = assert_matches_full_recount(&mut shell, Some("Notatka 02.md"));
+    assert_eq!(
+        shell.stats_markdown_count_calls() - before,
+        1,
+        "page.write on 1 note must recount ONLY that 1 file"
+    );
+
+    // 6. Creating a new note recounts ONLY the 1 newly created file.
+    let created: PageDetail = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "page.create",
+                json!({
+                    "title": "Świeża notatka",
+                    "content": "# Świeża notatka\nŻółw i chrząszcz w trzcinie.\n"
+                }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    let before = shell.stats_markdown_count_calls();
+    let after_create = assert_matches_full_recount(&mut shell, Some(&created.id));
+    assert_eq!(
+        shell.stats_markdown_count_calls() - before,
+        1,
+        "page.create must count ONLY the new file"
+    );
+    assert_eq!(after_create.vault.total_pages, note_count as usize + 1);
+
+    // 7. Renaming that note recounts at most 1 file and matches a full recount.
+    let renamed: PageDetail = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "page.rename",
+                json!({
+                    "pageId": created.id,
+                    "title": "Przeniesiona gęś"
+                }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    let before = shell.stats_markdown_count_calls();
+    let after_rename = assert_matches_full_recount(&mut shell, Some(&renamed.id));
+    assert!(
+        shell.stats_markdown_count_calls() - before <= 1,
+        "page.rename must recount at most 1 file, got {}",
+        shell.stats_markdown_count_calls() - before
+    );
+    assert_eq!(after_rename.vault.total_pages, note_count as usize + 1);
+
+    // 8. Deleting that note requires 0 recounts and matches a full recount.
+    shell
+        .handle_rpc("page.delete", json!({ "pageId": renamed.id }))
+        .unwrap();
+    let before = shell.stats_markdown_count_calls();
+    let after_delete = assert_matches_full_recount(&mut shell, None);
+    assert_eq!(
+        shell.stats_markdown_count_calls() - before,
+        0,
+        "page.delete must subtract cached counts without recounting any file"
+    );
+    assert_eq!(after_delete.vault.total_pages, note_count as usize);
+
+    // 9. External change on disk (direct MemFs write + open_vault reload, matching
+    //    AppBackend::on_external_change) recounts ONLY the 1 modified file.
+    fs.write_file(
+        "/vault/Notatka 05.md",
+        "# Zmieniona z zewnątrz\nSyncthing dopisał cztery polskie słowa: ąćęłńóśźż.\n".as_bytes(),
+        None,
+    );
+    shell.open_vault("/vault").unwrap();
+    let before = shell.stats_markdown_count_calls();
+    let _ = assert_matches_full_recount(&mut shell, Some("Notatka 05.md"));
+    assert_eq!(
+        shell.stats_markdown_count_calls() - before,
+        1,
+        "external single-file edit + reload must recount ONLY that 1 changed file"
+    );
+
+    // 10. Sync conflict copy (unindexed markdown file) added externally and then resolved via
+    //     conflicts.resolve keeps vault totals equal to a full recount.
+    let conflict_rel = "Notatka 03.sync-conflict-20261207-140000-ABCDEFG.md";
+    fs.write_file(
+        &format!("/vault/{conflict_rel}"),
+        "Zewnętrzny konflikt: źdźbło.\n".as_bytes(),
+        None,
+    );
+    shell.open_vault("/vault").unwrap();
+    let before = shell.stats_markdown_count_calls();
+    let after_conflict_add = assert_matches_full_recount(&mut shell, None);
+    assert_eq!(shell.stats_markdown_count_calls() - before, 1);
+    assert_eq!(
+        after_conflict_add.vault.total_pages,
+        note_count as usize + 1
+    );
+
+    shell
+        .handle_rpc(
+            "conflicts.resolve",
+            json!({ "conflictId": conflict_rel, "choice": "local" }),
+        )
+        .unwrap();
+    let before = shell.stats_markdown_count_calls();
+    let after_conflict_resolve = assert_matches_full_recount(&mut shell, None);
+    assert_eq!(
+        shell.stats_markdown_count_calls() - before,
+        0,
+        "resolving conflict by removing conflict copy should reuse all unchanged file counts"
+    );
+    assert_eq!(
+        after_conflict_resolve.vault.total_pages,
+        note_count as usize
+    );
+
+    // 11. Unwritten journal day counts only its starting text and leaves vault totals untouched.
+    let before = shell.stats_markdown_count_calls();
+    let unwritten = assert_matches_full_recount(&mut shell, Some("journals/2026-12-07.md"));
+    assert_eq!(shell.stats_markdown_count_calls() - before, 1);
+    assert_eq!(unwritten.vault.total_pages, note_count as usize);
+}

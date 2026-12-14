@@ -1231,6 +1231,64 @@ let navSeq = 0;
 let calendarLoadSeq = 0;
 let derivedRefreshSeq = 0;
 let canvasLoadSeq = 0;
+let editorMutationSeq = 0;
+
+interface InFlightEditorCommand {
+  vaultPath: string;
+  absorbed: boolean;
+}
+
+interface PendingOwnEditorEvent {
+  vaultPath: string;
+  expiresAt: number;
+}
+
+const OWN_EDITOR_EVENT_TTL_MS = 2000;
+let inFlightEditorCommands: InFlightEditorCommand[] = [];
+let pendingOwnEditorEvents: PendingOwnEditorEvent[] = [];
+
+let coreRefreshEpoch = 0;
+let coreRefreshInFlight: Promise<void> | null = null;
+let coreRefreshQueued = false;
+let coreRefreshQueuedPromise: Promise<void> | null = null;
+let coreRefreshQueuedResolve: (() => void) | null = null;
+
+function resetCoreRefreshCoordination(): void {
+  coreRefreshEpoch += 1;
+  coreRefreshInFlight = null;
+  coreRefreshQueued = false;
+  const pendingResolve = coreRefreshQueuedResolve;
+  coreRefreshQueuedPromise = null;
+  coreRefreshQueuedResolve = null;
+  pendingResolve?.();
+  inFlightEditorCommands = [];
+  pendingOwnEditorEvents = [];
+  editorMutationSeq += 1;
+  derivedRefreshSeq += 1;
+}
+
+function consumeOwnEditorVaultEvent(vaultPath: string, reason: string): boolean {
+  if (reason !== 'pages' && reason !== 'journal') {
+    return false;
+  }
+  const unabsorbedFlight = inFlightEditorCommands.find(
+    (entry) => !entry.absorbed && (!entry.vaultPath || entry.vaultPath === vaultPath),
+  );
+  if (unabsorbedFlight) {
+    unabsorbedFlight.absorbed = true;
+    return true;
+  }
+  const now = Date.now();
+  pendingOwnEditorEvents = pendingOwnEditorEvents.filter((entry) => entry.expiresAt > now);
+  const pendingIdx = pendingOwnEditorEvents.findIndex(
+    (entry) => !entry.vaultPath || entry.vaultPath === vaultPath,
+  );
+  if (pendingIdx >= 0) {
+    pendingOwnEditorEvents.splice(pendingIdx, 1);
+    return true;
+  }
+  return false;
+}
 
 async function flushActiveEditorBeforeQuit(): Promise<void> {
   const promises: Promise<unknown>[] = [];
@@ -2193,6 +2251,9 @@ export const useAppStore = create<AppState>((set, get) => ({
           }
           case 'vault.changed': {
             if (event.reason !== 'closed' && get().vaultPath) {
+              if (consumeOwnEditorVaultEvent(event.vaultPath, event.reason)) {
+                break;
+              }
               void get().refreshCoreData();
             }
             break;
@@ -2651,6 +2712,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   dispose: () => {
     const { unsubscribe, nativeCleanup, client } = get();
+    resetCoreRefreshCoordination();
     clearAllToastTimers();
     recentToastSignatures.clear();
     unsubscribe?.();
@@ -2661,150 +2723,227 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ ...INITIAL_DATA_STATE, borderlessSheet });
   },
 
-  refreshCoreData: async () => {
-    const {
-      client,
-      vaultPath: expectedVaultPath,
-      taskFilter,
-      taskListParams,
-      activePageId,
-      activeDestination,
-      calendarRange,
-    } = get();
-    if (!client) return;
-    const effectiveTaskParams: TasksListParams = {
-      ...taskListParams,
-      filter: taskFilter,
-    };
-    const shouldFetchGraph = activeDestination === 'graph' || get().inspectorTab === 'graph';
-    const [tree, journal, tasksRes, tagsRes, graphRes, tabsRes, notificationsRes, agentsRes] =
-      await Promise.all([
-        client.call('tree.list', {}),
-        client.call('journal.list', {}),
-        client.call('tasks.list', effectiveTaskParams),
-        client.call('tags.list', {}),
-        shouldFetchGraph ? client.call('graph.data', {}) : Promise.resolve(null),
-        client.call('tabs.state', {}),
-        client.call('notifications.list', {}).catch(() => null),
-        client.call('agents.list', {}).catch(() => null),
+  refreshCoreData: () => {
+    if (!get().client) return Promise.resolve();
+    const myEpoch = coreRefreshEpoch;
+
+    if (coreRefreshInFlight) {
+      coreRefreshQueued = true;
+      if (!coreRefreshQueuedPromise) {
+        coreRefreshQueuedPromise = new Promise<void>((resolve) => {
+          coreRefreshQueuedResolve = resolve;
+        });
+      }
+      return coreRefreshQueuedPromise;
+    }
+
+    const executePass = async (): Promise<void> => {
+      if (myEpoch !== coreRefreshEpoch) return;
+      const {
+        client,
+        vaultPath: expectedVaultPath,
+        taskFilter,
+        taskListParams,
+        activePageId,
+        activeDestination,
+        calendarRange,
+      } = get();
+      if (!client) return;
+      const effectiveTaskParams: TasksListParams = {
+        ...taskListParams,
+        filter: taskFilter,
+      };
+      const shouldFetchGraph = activeDestination === 'graph' || get().inspectorTab === 'graph';
+      const coreEditorSeq = editorMutationSeq;
+      const coreDerivedSeq = derivedRefreshSeq;
+      const [tree, journal, tasksRes, tagsRes, graphRes, tabsRes, notificationsRes, agentsRes] =
+        await Promise.all([
+          client.call('tree.list', {}),
+          client.call('journal.list', {}),
+          client.call('tasks.list', effectiveTaskParams),
+          client.call('tags.list', {}),
+          shouldFetchGraph ? client.call('graph.data', {}) : Promise.resolve(null),
+          client.call('tabs.state', {}),
+          client.call('notifications.list', {}).catch(() => null),
+          client.call('agents.list', {}).catch(() => null),
+        ]);
+      if (myEpoch !== coreRefreshEpoch || get().vaultPath !== expectedVaultPath) return;
+
+      const todayIso = journal.days.find((d) => d.isToday)?.date ?? journal.todaySummary.date;
+      const fallbackRange =
+        (todayIso ? monthRangeForIsoDate(todayIso) : null) ??
+        monthRangeForIsoDate(get().calendarToday) ??
+        currentMonthRange();
+      const calQuery = calendarRange ?? {
+        start: fallbackRange.start,
+        end: fallbackRange.end,
+        view: 'month' as CalendarViewMode,
+      };
+
+      const [calRes, dayCtxRes] = await Promise.all([
+        client
+          .call('calendar.range', {
+            start: calQuery.start,
+            end: calQuery.end,
+            view: calQuery.view,
+          })
+          .catch(() => null),
+        client.call('journal.dayContext', todayIso ? { date: todayIso } : {}).catch(() => null),
       ]);
-    if (get().vaultPath !== expectedVaultPath) return;
+      if (myEpoch !== coreRefreshEpoch || get().vaultPath !== expectedVaultPath) return;
 
-    const todayIso = journal.days.find((d) => d.isToday)?.date ?? journal.todaySummary.date;
-    const fallbackRange =
-      (todayIso ? monthRangeForIsoDate(todayIso) : null) ??
-      monthRangeForIsoDate(get().calendarToday) ??
-      currentMonthRange();
-    const calQuery = calendarRange ?? {
-      start: fallbackRange.start,
-      end: fallbackRange.end,
-      view: 'month' as CalendarViewMode,
+      const editorMutatedDuringCore =
+        editorMutationSeq !== coreEditorSeq || inFlightEditorCommands.length > 0;
+      const derivedStaleDuringCore = derivedRefreshSeq !== coreDerivedSeq;
+
+      set((state) => ({
+        ...(!derivedStaleDuringCore
+          ? {
+              tree,
+              taskSections: tasksRes.sections,
+              taskCounts: tasksRes.counts,
+              taskAvailableTags: tasksRes.availableTags ?? state.taskAvailableTags,
+              taskAvailablePages: tasksRes.availablePages ?? state.taskAvailablePages,
+              tags: tagsRes.tags,
+              ...(dayCtxRes ? { journalDayContext: dayCtxRes } : {}),
+            }
+          : {}),
+        ...(!editorMutatedDuringCore
+          ? {
+              journalDays: journal.days,
+              totalDaysWithNotes: journal.totalDaysWithNotes,
+            }
+          : {}),
+        todaySummary: journal.todaySummary,
+        upcomingReminder: normalizeUpcomingReminderCountdown(journal.todaySummary.nextAlarm),
+        ...(graphRes ? { graph: graphRes } : {}),
+        tabs: tabsRes.tabs,
+        activeTabId: tabsRes.activeTabId,
+        ...(notificationsRes
+          ? {
+              notifications: notificationsRes.items,
+              notificationsUnreadCount: notificationsRes.unreadCount,
+            }
+          : {}),
+        ...(calRes
+          ? {
+              calendarItems: calRes.items,
+              calendarToday: calRes.today,
+              calendarRange: state.calendarRange ?? calQuery,
+            }
+          : {}),
+        ...(agentsRes
+          ? (() => {
+              const streamingId = state.activeAiStream?.threadId ?? null;
+              const streamingThread = streamingId
+                ? state.agentThreads.find((th) => th.id === streamingId) ?? null
+                : null;
+              const nextThreads = streamingThread
+                ? [
+                    streamingThread,
+                    ...agentsRes.threads.filter((th) => th.id !== streamingThread.id),
+                  ]
+                : agentsRes.threads;
+              return {
+                agentThreads: nextThreads,
+                agentDevices: agentsRes.devices,
+                waitingAgentsCount: agentsRes.waitingCount,
+                runningAgentsCount: Math.max(
+                  agentsRes.runningCount,
+                  streamingThread ? 1 : 0,
+                ),
+              };
+            })()
+          : {}),
+      }));
+      if (
+        get().activeDestination === 'page' &&
+        activeDestination === 'page' &&
+        activePageId &&
+        get().activePageId === activePageId
+      ) {
+        const pageReadEditorSeq = editorMutationSeq;
+        const pageReadDerivedSeq = derivedRefreshSeq;
+        try {
+          const [page, backlinks, outline, richBlocks, statsRes, encStatus, commentsRes] =
+            await Promise.all([
+              client.call('page.read', { pageId: activePageId }),
+              client.call('page.backlinks', { pageId: activePageId }),
+              client.call('page.outline', { pageId: activePageId }),
+              client.call('page.richBlocks', { pageId: activePageId }).catch(() => null),
+              client.call('stats.summary', { pageId: activePageId }).catch(() => null),
+              client.call('encryption.status', { pageId: activePageId }).catch(() => null),
+              client.call('comments.list', { pageId: activePageId }).catch(() => null),
+            ]);
+          if (myEpoch !== coreRefreshEpoch || get().vaultPath !== expectedVaultPath) return;
+          if (get().activeDestination !== 'page' || get().activePageId !== activePageId) return;
+          const editorMutatedDuringPageRead =
+            editorMutationSeq !== pageReadEditorSeq || inFlightEditorCommands.length > 0;
+          const derivedStaleDuringPageRead = derivedRefreshSeq !== pageReadDerivedSeq;
+          set((state) => ({
+            ...(!editorMutatedDuringPageRead ? { activePage: page } : {}),
+            ...(!editorMutatedDuringPageRead && !derivedStaleDuringPageRead
+              ? {
+                  activePageBacklinks: backlinks,
+                  activePageOutline: outline.items,
+                  activePageRichBlocks: richBlocks,
+                  activePageStats: statsRes ? (statsRes.page ?? null) : state.activePageStats,
+                  vaultStats: statsRes?.vault ?? state.vaultStats,
+                }
+              : {}),
+            activePageEncryption: encStatus,
+            activePageComments: commentsRes,
+          }));
+        } catch {
+          // Page may have been deleted; keep current state safe.
+        }
+      }
+      const currentSplitId = get().splitPageId;
+      if (currentSplitId) {
+        const splitReadEditorSeq = editorMutationSeq;
+        try {
+          const splitPage = await client.call('page.read', { pageId: currentSplitId });
+          if (myEpoch !== coreRefreshEpoch || get().vaultPath !== expectedVaultPath) return;
+          const editorMutatedDuringSplitRead =
+            editorMutationSeq !== splitReadEditorSeq || inFlightEditorCommands.length > 0;
+          if (!editorMutatedDuringSplitRead && get().splitPageId === currentSplitId) {
+            set({ splitPage });
+          }
+        } catch {
+          if (myEpoch === coreRefreshEpoch && get().splitPageId === currentSplitId) {
+            set({ splitPageId: null, splitPage: null });
+          }
+        }
+      }
+      if (myEpoch === coreRefreshEpoch && isAndroidTauri(get().platform)) {
+        await syncAndroidRemindersFromBackend(client, get().platform, get().settings);
+      }
     };
 
-    const [calRes, dayCtxRes] = await Promise.all([
-      client
-        .call('calendar.range', {
-          start: calQuery.start,
-          end: calQuery.end,
-          view: calQuery.view,
-        })
-        .catch(() => null),
-      client.call('journal.dayContext', todayIso ? { date: todayIso } : {}).catch(() => null),
-    ]);
-    if (get().vaultPath !== expectedVaultPath) return;
+    const runLoop = async (): Promise<void> => {
+      try {
+        await executePass();
+      } finally {
+        while (coreRefreshQueued && myEpoch === coreRefreshEpoch) {
+          coreRefreshQueued = false;
+          const resolveQueued = coreRefreshQueuedResolve;
+          coreRefreshQueuedPromise = null;
+          coreRefreshQueuedResolve = null;
+          try {
+            await executePass();
+          } finally {
+            resolveQueued?.();
+          }
+        }
+        if (myEpoch === coreRefreshEpoch) {
+          coreRefreshInFlight = null;
+        }
+      }
+    };
 
-    set((state) => ({
-      tree,
-      journalDays: journal.days,
-      totalDaysWithNotes: journal.totalDaysWithNotes,
-      todaySummary: journal.todaySummary,
-      upcomingReminder: normalizeUpcomingReminderCountdown(journal.todaySummary.nextAlarm),
-      taskSections: tasksRes.sections,
-      taskCounts: tasksRes.counts,
-      taskAvailableTags: tasksRes.availableTags ?? state.taskAvailableTags,
-      taskAvailablePages: tasksRes.availablePages ?? state.taskAvailablePages,
-      tags: tagsRes.tags,
-      ...(graphRes ? { graph: graphRes } : {}),
-      tabs: tabsRes.tabs,
-      activeTabId: tabsRes.activeTabId,
-      ...(notificationsRes
-        ? {
-            notifications: notificationsRes.items,
-            notificationsUnreadCount: notificationsRes.unreadCount,
-          }
-        : {}),
-      ...(calRes
-        ? {
-            calendarItems: calRes.items,
-            calendarToday: calRes.today,
-            calendarRange: state.calendarRange ?? calQuery,
-          }
-        : {}),
-      ...(dayCtxRes ? { journalDayContext: dayCtxRes } : {}),
-      ...(agentsRes
-        ? (() => {
-            const streamingId = state.activeAiStream?.threadId ?? null;
-            const streamingThread = streamingId
-              ? state.agentThreads.find((th) => th.id === streamingId) ?? null
-              : null;
-            const nextThreads = streamingThread
-              ? [
-                  streamingThread,
-                  ...agentsRes.threads.filter((th) => th.id !== streamingThread.id),
-                ]
-              : agentsRes.threads;
-            return {
-              agentThreads: nextThreads,
-              agentDevices: agentsRes.devices,
-              waitingAgentsCount: agentsRes.waitingCount,
-              runningAgentsCount: Math.max(
-                agentsRes.runningCount,
-                streamingThread ? 1 : 0,
-              ),
-            };
-          })()
-        : {}),
-    }));
-    if (activeDestination === 'page' && activePageId) {
-      try {
-        const [page, backlinks, outline, richBlocks, statsRes, encStatus, commentsRes] =
-          await Promise.all([
-            client.call('page.read', { pageId: activePageId }),
-            client.call('page.backlinks', { pageId: activePageId }),
-            client.call('page.outline', { pageId: activePageId }),
-            client.call('page.richBlocks', { pageId: activePageId }).catch(() => null),
-            client.call('stats.summary', { pageId: activePageId }).catch(() => null),
-            client.call('encryption.status', { pageId: activePageId }).catch(() => null),
-            client.call('comments.list', { pageId: activePageId }).catch(() => null),
-          ]);
-        if (get().vaultPath !== expectedVaultPath) return;
-        set((state) => ({
-          activePage: page,
-          activePageBacklinks: backlinks,
-          activePageOutline: outline.items,
-          activePageRichBlocks: richBlocks,
-          activePageStats: statsRes ? (statsRes.page ?? null) : state.activePageStats,
-          vaultStats: statsRes?.vault ?? state.vaultStats,
-          activePageEncryption: encStatus,
-          activePageComments: commentsRes,
-        }));
-      } catch {
-        // Page may have been deleted; keep current state safe.
-      }
-    }
-    const currentSplitId = get().splitPageId;
-    if (currentSplitId) {
-      try {
-        const splitPage = await client.call('page.read', { pageId: currentSplitId });
-        if (get().vaultPath !== expectedVaultPath) return;
-        set({ splitPage });
-      } catch {
-        set({ splitPageId: null, splitPage: null });
-      }
-    }
-    if (isAndroidTauri(get().platform)) {
-      await syncAndroidRemindersFromBackend(client, get().platform, get().settings);
-    }
+    const loopPromise = runLoop();
+    coreRefreshInFlight = loopPromise;
+    return loopPromise;
   },
 
   navigate: async (rawTarget, options = {}) => {
@@ -3620,9 +3759,53 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   runEditorCommand: async (pageId, command) => {
-    const { client, vaultPath: expectedVaultPath } = get();
+    const beforeState = get();
+    const { client, vaultPath: expectedVaultPath } = beforeState;
     if (!client) return null;
-    const res = await client.call('editor.command', { pageId, command });
+
+    const prevPage =
+      beforeState.activePage?.id === pageId
+        ? beforeState.activePage
+        : beforeState.splitPage?.id === pageId
+          ? beforeState.splitPage
+          : null;
+    const prevSource = prevPage ? prevPage.content : null;
+    const wasUnwritten = prevPage?.unwritten === true;
+
+    editorMutationSeq += 1;
+    const flight: InFlightEditorCommand = {
+      vaultPath: expectedVaultPath ?? '',
+      absorbed: false,
+    };
+    inFlightEditorCommands.push(flight);
+    let res: EditorStateResult;
+    try {
+      res = await client.call('editor.command', { pageId, command });
+    } finally {
+      const idx = inFlightEditorCommands.indexOf(flight);
+      if (idx >= 0) {
+        inFlightEditorCommands.splice(idx, 1);
+      }
+    }
+
+    const sourceChanged =
+      command.type !== 'toggleBlockFold' &&
+      (prevSource === null
+        ? true
+        : res.source !== prevSource || (wasUnwritten && res.source.length > 0));
+    const becameWritten = wasUnwritten && sourceChanged;
+
+    if (!flight.absorbed && sourceChanged && expectedVaultPath) {
+      // Tauri response-first IPC ordering: the `vault.changed` event emitted by this
+      // `editor.command` may arrive slightly after `invoke('rpc')` resolves. Reserve one
+      // short-TTL slot so that self-emitted event does not launch a duplicate `refreshCoreData`.
+      pendingOwnEditorEvents.push({
+        vaultPath: expectedVaultPath,
+        expiresAt: Date.now() + OWN_EDITOR_EVENT_TTL_MS,
+      });
+    }
+
+    editorMutationSeq += 1;
     set((state) => ({
       activePage:
         state.activePage && state.activePage.id === pageId
@@ -3631,6 +3814,7 @@ export const useAppStore = create<AppState>((set, get) => ({
               mode: res.mode,
               blocks: res.blocks,
               content: res.source,
+              ...(becameWritten ? { unwritten: undefined } : {}),
             }
           : state.activePage,
       splitPage:
@@ -3640,26 +3824,41 @@ export const useAppStore = create<AppState>((set, get) => ({
               mode: res.mode,
               blocks: res.blocks,
               content: res.source,
+              ...(becameWritten ? { unwritten: undefined } : {}),
             }
           : state.splitPage,
       journalDays: state.journalDays.map((day) =>
         day.pageId === pageId ? { ...day, blocks: res.blocks } : day,
       ),
     }));
+
+    if (!sourceChanged) {
+      return res;
+    }
+
     // Refresh derived indexes (tree, tasks, tags, outline/backlinks/stats) with a generation guard
     // WITHOUT re-fetching `page.read` or `journal.list` so rapid typing/Enter never rolls back
     // authoritative blocks returned by `editor.command` or races `ownCommandsRef`.
     const mySeq = ++derivedRefreshSeq;
-    const { taskFilter, taskListParams, activeDestination, activePageId, journalDays } = get();
+    const {
+      taskFilter,
+      taskListParams,
+      activeDestination,
+      activePageId,
+      inspectorTab,
+      journalDays,
+    } = get();
     const todayIso = journalDays.find((d) => d.isToday)?.date;
     const effectiveTaskParams: TasksListParams = {
       ...taskListParams,
       filter: taskFilter,
     };
-    const [tree, tasksRes, tagsRes, dayCtxRes, pageExtras] = await Promise.all([
+    const shouldFetchGraph = activeDestination === 'graph' || inspectorTab === 'graph';
+    const [tree, tasksRes, tagsRes, graphRes, dayCtxRes, pageExtras] = await Promise.all([
       client.call('tree.list', {}).catch(() => null),
       client.call('tasks.list', effectiveTaskParams).catch(() => null),
       client.call('tags.list', {}).catch(() => null),
+      shouldFetchGraph ? client.call('graph.data', {}).catch(() => null) : Promise.resolve(null),
       activeDestination === 'journal'
         ? client
             .call('journal.dayContext', todayIso ? { date: todayIso } : {})
@@ -3688,6 +3887,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           }
         : {}),
       ...(tagsRes ? { tags: tagsRes.tags } : {}),
+      ...(graphRes ? { graph: graphRes } : {}),
       ...(dayCtxRes ? { journalDayContext: dayCtxRes } : {}),
       ...(pageExtras && state.activePageId === pageId
         ? {

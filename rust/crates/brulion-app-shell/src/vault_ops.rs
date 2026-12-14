@@ -21,6 +21,7 @@ use brulion_vault::config::VaultConfig;
 use jiff::tz::TimeZone;
 
 use crate::editor::PageEditorSession;
+use crate::lifecycle::VaultStatsCache;
 use crate::protocol::{
     BacklinkItem, NoteMode, PageBacklinksResult, PageDetail, PageProperty, RpcError,
     SystemFolderKind, TreeFolder, TreeListResult, TreePageRef, UiLanguage,
@@ -58,6 +59,18 @@ pub fn vault_display_name(path: &str) -> String {
 /// full-text search stay strictly synchronized after every vault mutation.
 pub fn sync_vault_events(vault: &mut Vault, index: &mut VaultIndex) {
     let events = vault.take_events();
+    let _ = follow_events(vault, index, events);
+}
+
+/// Apply all pending [`Vault`] events to [`VaultIndex`] and record non-indexed Markdown / config
+/// changes into [`VaultStatsCache`] so incremental vault word/character totals stay exact.
+pub fn sync_vault_events_with_stats(
+    vault: &mut Vault,
+    index: &mut VaultIndex,
+    stats_cache: &mut VaultStatsCache,
+) {
+    let events = vault.take_events();
+    stats_cache.note_vault_events(&events);
     let _ = follow_events(vault, index, events);
 }
 

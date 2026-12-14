@@ -65,11 +65,11 @@ use crate::index_cache::{
     IndexCacheConfig, IndexCacheState, IndexCacheStep, index_cache_path, load_index,
 };
 use crate::lifecycle::{
-    LifecycleContext, build_history_list, build_periodic_list, build_stats_summary,
-    build_templates_list, build_trash_list, create_page_from_template, delete_trash_permanently,
-    empty_vault_trash, load_verified_snapshot, open_periodic_note, read_history_snapshot,
-    restore_from_trash, save_template_from_page, scan_vault_cleanup, trash_cleanup_paths,
-    vault_device_state_dir,
+    LifecycleContext, VaultStatsCache, build_history_list, build_periodic_list,
+    build_stats_summary, build_templates_list, build_trash_list, create_page_from_template,
+    delete_trash_permanently, empty_vault_trash, load_verified_snapshot, open_periodic_note,
+    read_history_snapshot, restore_from_trash, save_template_from_page, scan_vault_cleanup,
+    trash_cleanup_paths, vault_device_state_dir,
 };
 use crate::methods::{RpcMethod, rpc_method};
 use crate::obsidian_features::{
@@ -174,8 +174,8 @@ use crate::vault_ops::{
     ViewContext, build_backlinks, build_locked_encrypted_page_detail, build_page_detail,
     build_tree, build_unlocked_encrypted_page_detail, delete_property_in_content,
     folder_meta_for_path, load_favorites, resolve_create_folder, resolve_folder_path,
-    save_favorite, set_property_in_content, sync_vault_events, validate_relative_folder_input,
-    vault_display_name,
+    save_favorite, set_property_in_content, sync_vault_events_with_stats,
+    validate_relative_folder_input, vault_display_name,
 };
 use crate::views::{
     BackupCreateContext, build_commands_list, build_extensions_list, build_io_export_plan,
@@ -290,12 +290,19 @@ impl VaultClock for HostVaultClock {
 struct OpenVault {
     vault: Vault,
     index: VaultIndex,
+    stats_cache: VaultStatsCache,
     name: String,
     favorites: HashSet<String>,
     /// How the index was loaded when the notebook was opened (or last reloaded).
     index_load: LoaderStats,
     /// The keeper of the notebook's index cache file (`ShellConfig::index_cache`).
     index_cache: Option<IndexCacheState>,
+}
+
+impl OpenVault {
+    fn sync_events(&mut self) {
+        sync_vault_events_with_stats(&mut self.vault, &mut self.index, &mut self.stats_cache);
+    }
 }
 
 /// Pure-Rust unified application shell shared by Tauri v2 (`src-tauri`) and WebAssembly
@@ -337,6 +344,10 @@ pub struct AppShell {
     id_counter: u64,
     state_revision: u64,
     index_cache: Option<IndexCacheConfig>,
+    /// Cumulative number of `brulion_stats::count_markdown` invocations performed by
+    /// `stats.summary` across the shell's lifetime (used by tests/diagnostics to verify
+    /// incremental vault statistics never recount unchanged notes).
+    stats_markdown_count_calls: u64,
 }
 
 /// Where a ref that names a day and no place in it leads: today is the top of the journal, any
@@ -462,6 +473,7 @@ impl AppShell {
             id_counter: 1,
             state_revision: 0,
             index_cache: config.index_cache,
+            stats_markdown_count_calls: 0,
         };
 
         shell.set_recent_vaults(config.recent_vaults);
@@ -526,6 +538,11 @@ impl AppShell {
         &self.recent_vaults
     }
 
+    /// Cumulative count of `brulion_stats::count_markdown` calls executed by `stats.summary`.
+    pub fn stats_markdown_count_calls(&self) -> u64 {
+        self.stats_markdown_count_calls
+    }
+
     /// Open an existing vault folder through `VaultFs` and build a live [`VaultIndex`].
     pub fn open_vault(&mut self, path: &str) -> Result<VaultStatus, RpcError> {
         let clean = clean_root_path(path)?;
@@ -561,7 +578,7 @@ impl AppShell {
             self.mount_vault(&clean, Some(display_name), VaultChangeReason::Created, true)?;
         if let Some(open) = self.open.as_mut() {
             let _ = open.vault.save_config(&VaultConfig::default());
-            sync_vault_events(&mut open.vault, &mut open.index);
+            open.sync_events();
         }
         Ok(status)
     }
@@ -724,7 +741,7 @@ impl AppShell {
                     "Failed to update documentation pages in {docs_path}"
                 )));
             }
-            sync_vault_events(&mut open.vault, &mut open.index);
+            open.sync_events();
             open.index.flush_search();
         }
 
@@ -1085,7 +1102,7 @@ impl AppShell {
             if !open.vault.write_text(&path, &updated, ChangeSource::User) {
                 return Err(RpcError::io(open.vault.error_string().to_string()));
             }
-            sync_vault_events(&mut open.vault, &mut open.index);
+            open.sync_events();
             if let Some(session) = self.sessions.get_mut(&path) {
                 session.sync_from_source(&updated);
             }
@@ -1389,7 +1406,7 @@ impl AppShell {
                 if !open.vault.write_text(&norm, &updated, ChangeSource::User) {
                     return Err(RpcError::io(open.vault.error_string().to_string()));
                 }
-                sync_vault_events(&mut open.vault, &mut open.index);
+                open.sync_events();
                 if let Some(session) = self.sessions.get_mut(&norm) {
                     session.sync_from_source(&updated);
                 }
@@ -1431,7 +1448,7 @@ impl AppShell {
                 if !open.vault.write_text(&norm, &updated, ChangeSource::User) {
                     return Err(RpcError::io(open.vault.error_string().to_string()));
                 }
-                sync_vault_events(&mut open.vault, &mut open.index);
+                open.sync_events();
                 if let Some(session) = self.sessions.get_mut(&norm) {
                     session.sync_from_source(&updated);
                 }
@@ -1909,7 +1926,7 @@ impl AppShell {
                     )?;
                 }
                 if let Some(open) = self.open.as_mut() {
-                    sync_vault_events(&mut open.vault, &mut open.index);
+                    open.sync_events();
                 }
                 let rev = self.ext_runtime.bump_revision();
                 self.emit(ShellEvent::ExtensionsChanged { revision: rev });
@@ -2268,7 +2285,7 @@ impl AppShell {
                     language,
                 )?;
                 if p.write_to_markdown {
-                    sync_vault_events(&mut open.vault, &mut open.index);
+                    open.sync_events();
                 }
                 reply::<rpc_method::HabitsCreate>(method, result)
             }
@@ -3495,7 +3512,7 @@ impl AppShell {
                         &p.old_tag,
                         &p.new_tag,
                     )?;
-                    sync_vault_events(&mut open.vault, &mut open.index);
+                    open.sync_events();
                     open.index.flush_search();
                     for (path, session) in &mut self.sessions {
                         if let Some(fresh) = open.vault.read_text(path) {
@@ -3579,7 +3596,7 @@ impl AppShell {
                 let (result, vault_path) = {
                     let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                     let dto = set_vault_config(fs.as_ref(), &mut open.vault, &p, today)?;
-                    sync_vault_events(&mut open.vault, &mut open.index);
+                    open.sync_events();
                     (dto, open.vault.root_path().to_string())
                 };
                 self.emit(ShellEvent::VaultChanged {
@@ -3688,7 +3705,7 @@ impl AppShell {
                 let (res, vault_path) = {
                     let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                     let r = apply_widget_inbox(&mut open.vault, &mut open.index, now, lang, &p)?;
-                    sync_vault_events(&mut open.vault, &mut open.index);
+                    open.sync_events();
                     (r, open.vault.root_path().to_string())
                 };
                 if !res.modified_paths.is_empty() {
@@ -3859,11 +3876,21 @@ impl AppShell {
             self.previous_user_vault = Some(root_path.clone());
         }
 
+        let carried_stats = if same_vault_refresh {
+            self.open
+                .as_mut()
+                .map(|prev| std::mem::take(&mut prev.stats_cache).carry_across_reload())
+                .unwrap_or_default()
+        } else {
+            VaultStatsCache::default()
+        };
+
         self.spell
             .load_from_vault(&mut vault, self.settings.language);
         self.open = Some(OpenVault {
             vault,
             index,
+            stats_cache: carried_stats,
             name,
             favorites,
             index_load,
@@ -4235,7 +4262,7 @@ impl AppShell {
                         None,
                     );
                     if !r.path.is_empty() && r.path != norm {
-                        sync_vault_events(&mut open.vault, &mut open.index);
+                        open.sync_events();
                     }
                     r
                 };
@@ -4305,7 +4332,7 @@ impl AppShell {
             if !wrote {
                 return Err(RpcError::io(open.vault.error_string().to_string()));
             }
-            sync_vault_events(&mut open.vault, &mut open.index);
+            open.sync_events();
 
             let mut retarget: Option<(String, String, String)> = None;
             if let Some(new_title) = params.title.as_deref().map(str::trim)
@@ -4322,7 +4349,7 @@ impl AppShell {
                     None,
                 );
                 if !reloc.path.is_empty() && reloc.path != norm {
-                    sync_vault_events(&mut open.vault, &mut open.index);
+                    open.sync_events();
                     let old_path = norm;
                     norm = reloc.path;
                     if open.favorites.remove(&old_path) {
@@ -4419,7 +4446,7 @@ impl AppShell {
                 }
             )));
         }
-        sync_vault_events(&mut open.vault, &mut open.index);
+        open.sync_events();
         let content = open.vault.read_text(&created.path).unwrap_or_default();
         let session = self
             .sessions
@@ -4548,7 +4575,7 @@ impl AppShell {
             )));
         }
         let (path, created) = (made.path, !made.existing);
-        sync_vault_events(&mut open.vault, &mut open.index);
+        open.sync_events();
         let title = note_title(&open.index, &path);
         let vault_path = open.vault.root_path().to_string();
         if created {
@@ -4604,7 +4631,7 @@ impl AppShell {
                     ))),
                 };
             }
-            sync_vault_events(&mut open.vault, &mut open.index);
+            open.sync_events();
             let dummy = format!("{}/_.md", created.path);
             let (folder_id, folder_name, _) =
                 folder_meta_for_path(&dummy, open.vault.config(), ctx.language);
@@ -4692,7 +4719,7 @@ impl AppShell {
 
         let (vault_path, new_path) = {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-            sync_vault_events(&mut open.vault, &mut open.index);
+            open.sync_events();
             let new_path = reloc.path;
             if new_path != old_path {
                 if open.favorites.remove(old_path) {
@@ -4769,7 +4796,7 @@ impl AppShell {
             return Err(RpcError::io(deleted.problem.detail));
         }
 
-        sync_vault_events(&mut open.vault, &mut open.index);
+        open.sync_events();
         if open.favorites.remove(&norm) {
             save_favorite(&mut open.vault, &norm, false);
         }
@@ -4982,7 +5009,7 @@ impl AppShell {
             if !open.vault.write_text(&norm, &updated, ChangeSource::User) {
                 return Err(RpcError::io(open.vault.error_string().to_string()));
             }
-            sync_vault_events(&mut open.vault, &mut open.index);
+            open.sync_events();
             if let Some(session) = self.sessions.get_mut(&norm) {
                 session.sync_from_source(&updated);
             }
@@ -5037,7 +5064,7 @@ impl AppShell {
             if !open.vault.write_text(&norm, &updated, ChangeSource::User) {
                 return Err(RpcError::io(open.vault.error_string().to_string()));
             }
-            sync_vault_events(&mut open.vault, &mut open.index);
+            open.sync_events();
             if let Some(session) = self.sessions.get_mut(&norm) {
                 session.sync_from_source(&updated);
             }
@@ -5117,7 +5144,7 @@ impl AppShell {
                 if !open.vault.write_text(&norm, &updated, ChangeSource::User) {
                     return Err(RpcError::io(open.vault.error_string().to_string()));
                 }
-                sync_vault_events(&mut open.vault, &mut open.index);
+                open.sync_events();
                 content = updated;
             }
             effective_mode = target_mode;
@@ -5283,7 +5310,7 @@ impl AppShell {
             if !wrote {
                 return Err(RpcError::io(open.vault.error_string().to_string()));
             }
-            sync_vault_events(&mut open.vault, &mut open.index);
+            open.sync_events();
         }
 
         let new_mode: NoteMode = resolve_note_mode(&outcome.source, is_journal, &dialect)
@@ -7052,7 +7079,7 @@ impl AppShell {
                 }
             }
             if mutated {
-                sync_vault_events(&mut open.vault, &mut open.index);
+                open.sync_events();
             }
         }
         if mutated {
@@ -7217,6 +7244,9 @@ impl AppShell {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
             let res =
                 resolve_conflict(&mut open.vault, &mut open.index, &mut self.sessions, params)?;
+            if res.resolved {
+                open.stats_cache.mark_reconcile();
+            }
             (res, open.vault.root_path().to_string())
         };
 
@@ -7544,7 +7574,7 @@ impl AppShell {
             if !open.vault.remove_permanently(&norm, ChangeSource::User) {
                 return Err(RpcError::io(open.vault.error_string().to_string()));
             }
-            sync_vault_events(&mut open.vault, &mut open.index);
+            open.sync_events();
             if open.favorites.remove(&norm) {
                 save_favorite(&mut open.vault, &norm, false);
                 save_favorite(&mut open.vault, &target_path, true);
@@ -7646,7 +7676,7 @@ impl AppShell {
             if !open.vault.remove_permanently(&norm, ChangeSource::User) {
                 return Err(RpcError::io(open.vault.error_string().to_string()));
             }
-            sync_vault_events(&mut open.vault, &mut open.index);
+            open.sync_events();
             if open.favorites.remove(&norm) {
                 save_favorite(&mut open.vault, &norm, false);
                 save_favorite(&mut open.vault, &target_path, true);
@@ -7902,9 +7932,11 @@ impl AppShell {
         build_stats_summary(
             &mut open.vault,
             &open.index,
+            &mut open.stats_cache,
             params,
             today,
             override_content.as_deref(),
+            &mut self.stats_markdown_count_calls,
         )
     }
 
@@ -7981,7 +8013,7 @@ impl AppShell {
             if !wrote {
                 return Err(RpcError::io(open.vault.error_string().to_string()));
             }
-            sync_vault_events(&mut open.vault, &mut open.index);
+            open.sync_events();
             let session = self
                 .sessions
                 .entry(norm.to_string())
@@ -8091,7 +8123,7 @@ impl AppShell {
         if !wrote {
             return Err(RpcError::io(open.vault.error_string().to_string()));
         }
-        sync_vault_events(&mut open.vault, &mut open.index);
+        open.sync_events();
 
         self.security.touch_keyring(mono_now);
         Ok(hint)
@@ -8147,7 +8179,7 @@ impl AppShell {
         let (result, vault_path) = {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
             let res = restore_from_trash(&mut open.vault, raw_trash_path)?;
-            sync_vault_events(&mut open.vault, &mut open.index);
+            open.sync_events();
             (res, open.vault.root_path().to_string())
         };
         self.emit(ShellEvent::VaultChanged {
@@ -8164,7 +8196,7 @@ impl AppShell {
         let (result, vault_path) = {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
             let res = delete_trash_permanently(&mut open.vault, raw_trash_path)?;
-            sync_vault_events(&mut open.vault, &mut open.index);
+            open.sync_events();
             (res, open.vault.root_path().to_string())
         };
         self.emit(ShellEvent::VaultChanged {
@@ -8178,7 +8210,7 @@ impl AppShell {
         let (result, vault_path) = {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
             let res = empty_vault_trash(&mut open.vault)?;
-            sync_vault_events(&mut open.vault, &mut open.index);
+            open.sync_events();
             (res, open.vault.root_path().to_string())
         };
         self.emit(ShellEvent::VaultChanged {
@@ -8209,7 +8241,7 @@ impl AppShell {
             if !wrote {
                 return Err(RpcError::io(open.vault.error_string().to_string()));
             }
-            sync_vault_events(&mut open.vault, &mut open.index);
+            open.sync_events();
 
             let content = open.vault.read_text(&norm).unwrap_or(restored_content);
             let session = self
@@ -8247,7 +8279,7 @@ impl AppShell {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
             let res = trash_cleanup_paths(&mut open.vault, params);
             if !res.trashed_paths.is_empty() {
-                sync_vault_events(&mut open.vault, &mut open.index);
+                open.sync_events();
                 for path in &res.trashed_paths {
                     if open.favorites.remove(path) {
                         save_favorite(&mut open.vault, path, false);
@@ -8295,7 +8327,7 @@ impl AppShell {
         let (result, vault_path) = {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
             let res = create_page_from_template(&mut open.vault, params, default_mode, &ctx)?;
-            sync_vault_events(&mut open.vault, &mut open.index);
+            open.sync_events();
             (res, open.vault.root_path().to_string())
         };
         self.emit(ShellEvent::VaultChanged {
@@ -8312,7 +8344,7 @@ impl AppShell {
         let (result, vault_path) = {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
             let res = save_template_from_page(&mut open.vault, params)?;
-            sync_vault_events(&mut open.vault, &mut open.index);
+            open.sync_events();
             (res, open.vault.root_path().to_string())
         };
         self.emit(ShellEvent::VaultChanged {
