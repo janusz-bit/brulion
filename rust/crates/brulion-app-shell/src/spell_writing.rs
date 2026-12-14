@@ -265,7 +265,16 @@ impl SpellState {
                             .insert(tag, DictionarySlot::Loaded(Arc::clone(&shared)));
                         Some(shared)
                     }
-                    Err(_) => {
+                    Err(err) => {
+                        // Once per dictionary (the slot remembers it): why a language that has a
+                        // dictionary on disk underlines nothing.
+                        log::warn!(
+                            "spell: the {} dictionary {} did not load ({}, {}): {err}",
+                            meta.language,
+                            meta.name,
+                            meta.aff_path.display(),
+                            meta.dic_path.display()
+                        );
                         self.real_dictionaries.insert(tag, DictionarySlot::Failed);
                         None
                     }

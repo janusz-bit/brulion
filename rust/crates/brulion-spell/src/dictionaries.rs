@@ -1,5 +1,10 @@
 //! Discovery of system and bundled Hunspell `.aff`/`.dic` dictionaries on desktop platforms
 //! (ported and extended from `src/platform/spelldictionaries.cpp`).
+//!
+//! The desktop packages carry their own `en_US`, `pl_PL` and `de_DE` dictionaries
+//! (`src-tauri/resources/dictionaries/`, Tauri's `bundle.resources`): [`bundled_dictionary_dirs`]
+//! finds them wherever a package puts Tauri's resource directory, given the folder of the running
+//! executable.
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -13,6 +18,20 @@ use crate::languages::primary_language;
 /// How many leading bytes of a `.aff` file to inspect for a `SET` encoding directive during
 /// directory discovery.
 const AFF_HEADER_PROBE_BYTES: u64 = 8192;
+
+/// The folder of the bundled dictionaries inside Tauri's resource directory (the target of
+/// `bundle.resources` in `src-tauri/tauri.conf.json`).
+pub const BUNDLED_DICTIONARY_FOLDER: &str = "dictionaries";
+
+/// Environment variable that, when `1` (or `true`/`yes`), limits [`system_dictionary_dirs`] to the
+/// app's own [`bundled_dictionary_dirs`]: the desktop end-to-end tests use it to prove that the
+/// package's dictionaries, not the machine's, do the checking.
+pub const BUNDLED_ONLY_ENV: &str = "BRULION_SPELL_BUNDLED_ONLY";
+
+/// The folder Tauri's Linux bundles (`.deb`, `.rpm`, AppImage; the Nix package extracts the
+/// `.deb`) give the app's resources under `<prefix>/lib/`: the `productName`, and the binary's
+/// name as packagers tend to spell it.
+const LINUX_RESOURCE_FOLDERS: &[&str] = &["Brulion", "brulion"];
 
 /// One discovered Hunspell `.aff`/`.dic` dictionary pair.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,7 +100,64 @@ pub fn expand_libreoffice_extension_dirs(extensions_dir: &Path) -> Vec<PathBuf> 
     subdirs
 }
 
-/// Builds the ordered, deduplicated list of directories to search for Hunspell dictionaries.
+/// Where the desktop app's bundled dictionaries can be, given `app_dir`, the folder of the running
+/// executable — every layout a Brulion package uses, most specific first:
+///
+/// * `<app_dir>/dictionaries`: Windows (Tauri's resource directory is the executable's folder),
+///   portable archives, and `cargo build` (`tauri-build` copies the resources next to the binary);
+/// * `<app_dir>/resources/dictionaries`: a portable layout with the resources in a folder of
+///   their own;
+/// * `<app_dir>/../Resources/dictionaries`: macOS (`Brulion.app/Contents/MacOS/brulion`);
+/// * `<app_dir>/../lib/Brulion/dictionaries`: Linux `.deb`, `.rpm` and AppImage
+///   (`/usr/bin/brulion`, `/usr/lib/Brulion/`) and the Nix package;
+/// * `<app_dir>/../share/brulion/dictionaries`: distribution packages
+///   (`/usr/share/brulion/dictionaries`).
+///
+/// Folders that do not exist are listed all the same: [`find_dictionaries`] skips them.
+pub fn bundled_dictionary_dirs(app_dir: &Path) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if app_dir.as_os_str().is_empty() {
+        return dirs;
+    }
+    push_unique_dir(&mut dirs, app_dir.join(BUNDLED_DICTIONARY_FOLDER));
+    push_unique_dir(
+        &mut dirs,
+        app_dir.join("resources").join(BUNDLED_DICTIONARY_FOLDER),
+    );
+    if let Some(prefix) = app_dir.parent()
+        && !prefix.as_os_str().is_empty()
+    {
+        push_unique_dir(
+            &mut dirs,
+            prefix.join("Resources").join(BUNDLED_DICTIONARY_FOLDER),
+        );
+        for folder in LINUX_RESOURCE_FOLDERS {
+            push_unique_dir(
+                &mut dirs,
+                prefix
+                    .join("lib")
+                    .join(folder)
+                    .join(BUNDLED_DICTIONARY_FOLDER),
+            );
+        }
+        push_unique_dir(
+            &mut dirs,
+            prefix
+                .join("share")
+                .join("brulion")
+                .join(BUNDLED_DICTIONARY_FOLDER),
+        );
+    }
+    dirs
+}
+
+/// Builds the ordered, deduplicated list of directories to search for Hunspell dictionaries:
+/// `dic_path_var` (`DICPATH`), `extra_dirs` (the user's `BRULION_SPELL_DICTIONARY_DIRS`), the
+/// app's bundled dictionaries ([`bundled_dictionary_dirs`]) and `<prefix>/share/hunspell` next to
+/// `app_dir`, the `hunspell`/`myspell` folders of `xdg_data_dirs`, then `system_dirs`. For a
+/// language, [`find_dictionaries`] prefers the better-ranked dictionary name, then the earlier
+/// folder: the bundled `en_US`, `pl_PL` and `de_DE` win over the machine's copies of the same
+/// dictionaries, and the user's own folders win over both.
 pub fn dictionary_dirs(
     dic_path_var: &str,
     list_separator: char,
@@ -97,17 +173,20 @@ pub fn dictionary_dirs(
             push_unique_dir(&mut dirs, PathBuf::from(trimmed));
         }
     }
+    for d in extra_dirs {
+        push_unique_dir(&mut dirs, d.clone());
+    }
     if let Some(app) = app_dir
         && !app.as_os_str().is_empty()
     {
-        push_unique_dir(&mut dirs, app.join("dictionaries"));
-        if let Some(parent) = app.parent() {
-            push_unique_dir(&mut dirs, parent.join("share").join("hunspell"));
-            push_unique_dir(&mut dirs, parent.join("Resources").join("dictionaries"));
+        for bundled in bundled_dictionary_dirs(app) {
+            push_unique_dir(&mut dirs, bundled);
         }
-    }
-    for d in extra_dirs {
-        push_unique_dir(&mut dirs, d.clone());
+        if let Some(parent) = app.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            push_unique_dir(&mut dirs, parent.join("share").join("hunspell"));
+        }
     }
     for data_dir in xdg_data_dirs {
         if data_dir.as_os_str().is_empty() {
@@ -124,9 +203,13 @@ pub fn dictionary_dirs(
 }
 
 /// Returns the standard desktop Hunspell search directories for the current OS and environment
-/// (`DICPATH`, app-relative folders, `$XDG_DATA_HOME` / `$XDG_DATA_DIRS`, NixOS and Nix profile
-/// paths, standard system folders, and LibreOffice dictionary extensions).
+/// (`DICPATH`, `BRULION_SPELL_DICTIONARY_DIRS`, the app's bundled dictionaries next to `app_dir`,
+/// `$XDG_DATA_HOME` / `$XDG_DATA_DIRS`, NixOS and Nix profile paths, standard system folders, and
+/// LibreOffice dictionary extensions). With [`BUNDLED_ONLY_ENV`] set, only the bundled folders.
 pub fn system_dictionary_dirs(app_dir: Option<&Path>) -> Vec<PathBuf> {
+    if bundled_only(std::env::var(BUNDLED_ONLY_ENV).ok().as_deref()) {
+        return app_dir.map(bundled_dictionary_dirs).unwrap_or_default();
+    }
     let sep = if cfg!(windows) { ';' } else { ':' };
     let dic_path = std::env::var("DICPATH").unwrap_or_default();
 
@@ -232,6 +315,17 @@ pub fn system_dictionary_dirs(app_dir: Option<&Path>) -> Vec<PathBuf> {
         system_dirs.push(PathBuf::from("/usr/local/share/hunspell"));
         system_dirs.push(PathBuf::from("/usr/local/share/myspell"));
 
+        // Brulion's own dictionaries where a package installs them, for a binary started from
+        // elsewhere (bundled_dictionary_dirs finds them next to the binary first).
+        for folder in LINUX_RESOURCE_FOLDERS {
+            system_dirs.push(
+                Path::new("/usr/lib")
+                    .join(folder)
+                    .join(BUNDLED_DICTIONARY_FOLDER),
+            );
+        }
+        system_dirs.push(PathBuf::from("/usr/share/brulion").join(BUNDLED_DICTIONARY_FOLDER));
+
         // LibreOffice bundled dictionary extensions.
         for ext in [
             "/usr/share/libreoffice/share/extensions",
@@ -252,6 +346,14 @@ pub fn system_dictionary_dirs(app_dir: Option<&Path>) -> Vec<PathBuf> {
         &data_dirs,
         &system_dirs,
     )
+}
+
+/// Whether the value of [`BUNDLED_ONLY_ENV`] asks for the bundled dictionaries alone.
+fn bundled_only(value: Option<&str>) -> bool {
+    value.is_some_and(|v| {
+        let v = v.trim();
+        v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("yes")
+    })
 }
 
 fn is_readable_file(path: &Path) -> bool {
@@ -335,4 +437,26 @@ pub fn find_dictionaries(dirs: &[PathBuf]) -> Vec<SpellDictionary> {
     }
 
     best.into_values().map(|(_, dict)| dict).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bundled_only;
+
+    #[test]
+    fn bundled_only_reads_the_usual_yes_values() {
+        for yes in ["1", "true", "TRUE", " yes ", "Yes"] {
+            assert!(bundled_only(Some(yes)), "{yes:?}");
+        }
+        for no in [
+            None,
+            Some(""),
+            Some("0"),
+            Some("false"),
+            Some("no"),
+            Some("tak"),
+        ] {
+            assert!(!bundled_only(no), "{no:?}");
+        }
+    }
 }
