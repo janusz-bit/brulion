@@ -439,7 +439,10 @@ fn is_comment_file_path(path: &str) -> bool {
 }
 
 /// All files in `vault` that may hold sync conflict copies: tracked regular notebook files
-/// (`Vault::files`) plus comment files under `.brulion/comments/` (`Vault::notebook_data_files`).
+/// (`Vault::files`), comment files under `.brulion/comments/` (`Vault::notebook_data_files`),
+/// the conflict copies of the notebook's settings (`Vault::settings_conflict_files`:
+/// `.brulion/config.conflict-*.json`, `.brulion/config.sync-conflict-*.json`), and the persisted
+/// agents' threads (`Vault::chat_data_files`: `.brulion/chats/<name>.conflict-*.json` among them).
 fn conflict_candidate_files(vault: &mut Vault) -> Vec<FileStat> {
     let mut files = vault.files();
     files.extend(
@@ -448,8 +451,15 @@ fn conflict_candidate_files(vault: &mut Vault) -> Vec<FileStat> {
             .into_iter()
             .filter(|f| !f.is_dir && is_comment_file_path(&f.path)),
     );
+    files.extend(vault.settings_conflict_files());
+    files.extend(vault.chat_data_files().into_iter().filter(|f| !f.is_dir));
     files.sort_by(|a, b| a.path.cmp(&b.path));
     files
+}
+
+/// The original a conflict copy at `path` belongs to (`None`: no conflict copy).
+pub(crate) fn conflict_original(path: &str) -> Option<String> {
+    parse_conflict_copy(&paths::normalize(path.trim())).map(|desc| desc.original_path)
 }
 
 /// True when `path` is a Syncthing (`*.sync-conflict-*`), Brulion (`*.conflict-*`), or generic
@@ -458,7 +468,8 @@ pub fn is_any_conflict_copy(path: &str) -> bool {
     paths::is_conflict_copy(path) || parse_conflict_copy(path).is_some()
 }
 
-/// Count real conflict sibling files in `vault` (including `.brulion/comments/` copies).
+/// Count real conflict sibling files in `vault` (including the copies of `.brulion/comments/`,
+/// `.brulion/config.json` and `.brulion/chats/`).
 pub fn count_conflict_copies(vault: &mut Vault) -> usize {
     conflict_candidate_files(vault)
         .iter()
@@ -466,8 +477,9 @@ pub fn count_conflict_copies(vault: &mut Vault) -> usize {
         .count()
 }
 
-/// List all detected sync conflict sibling files in `vault` (including `.brulion/comments/`
-/// copies) with real local and remote previews.
+/// List all detected sync conflict sibling files in `vault` (including the copies of
+/// `.brulion/comments/`, `.brulion/config.json` and `.brulion/chats/`) with real local and remote
+/// previews.
 ///
 /// The base of a regular file's conflict is the `History` version `ConflictResolver` merges over
 /// (`conflict_host::merge_base`); a comment's is its newest snapshot from before the copy.

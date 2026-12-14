@@ -887,8 +887,11 @@ impl Core {
         Some(sha)
     }
 
-    /// Every file the vault lists, and the notebook's own files of its settings folder, which
-    /// it does not list ([`is_notebook_data_file`]: [`Vault::notebook_data_files`]).
+    /// Every file the vault lists, the notebook's own files of its settings folder, which it
+    /// does not list ([`is_notebook_data_file`]: [`Vault::notebook_data_files`]), and the
+    /// conflict copies of the notebook's settings ([`Vault::settings_conflict_files`]: found
+    /// here so that one is never made twice and a commit waits for them, never committed —
+    /// [`is_notebook_path`] leaves them out).
     pub(crate) fn notebook_files(&self) -> Vec<FileStat> {
         let Some(vault) = self.vault() else {
             return Vec::new();
@@ -896,6 +899,7 @@ impl Core {
         let mut vault = vault.borrow_mut();
         let mut files: Vec<FileStat> = vault.files();
         files.extend(vault.notebook_data_files());
+        files.extend(vault.settings_conflict_files());
         files
     }
 

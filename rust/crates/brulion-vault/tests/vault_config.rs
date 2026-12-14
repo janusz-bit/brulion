@@ -7,7 +7,7 @@ mod common;
 
 use brulion_vault::config::{
     CHATS_FOLDER, COMMENTS_FOLDER, VAULT_CONFIG_PATH, VAULT_DICTIONARY_PATH, VaultConfig,
-    parse_vault_config, same_vault_config,
+    is_config_conflict_copy, parse_vault_config, same_vault_config,
 };
 use brulion_vault::{ChangeSource, VaultEvent, VaultFs};
 use common::*;
@@ -673,6 +673,152 @@ fn chat_data_files_keeps_known_threads_of_an_unreadable_folder() {
     assert_eq!(stat_paths(&f.v().chat_data_files()), strings(&[first]));
     assert!(f.fs.set_permissions(&f.abs(".brulion"), true, true, true));
     assert_eq!(stat_paths(&f.v().chat_data_files()), strings(&[first]));
+}
+
+// ---- settings_conflict_files -------------------------------------------------------------------
+
+const CONFIG_GITHUB_COPY: &str = ".brulion/config.conflict-GitHub-20261214-101010.json";
+const CONFIG_SYNCTHING_COPY: &str = ".brulion/config.sync-conflict-20261214-101010-ABCDEFG.json";
+const CONFIG_SECOND_COPY: &str = ".brulion/config.conflict-telefon-20261214-101010 2.json";
+
+#[test]
+fn config_conflict_copies_are_exactly_the_settings_copies() {
+    for path in [
+        CONFIG_GITHUB_COPY,
+        CONFIG_SYNCTHING_COPY,
+        CONFIG_SECOND_COPY,
+        ".brulion/config.conflict-Mój-laptop-20261214-101010.json",
+        ".brulion/config.conflict-Łódź-ąćęłńóśźż-20261214-101010.json",
+    ] {
+        assert!(is_config_conflict_copy(path), "{path}");
+        assert!(brulion_vault::util::is_tracked(path), "{path}");
+    }
+    for path in [
+        VAULT_CONFIG_PATH,
+        VAULT_DICTIONARY_PATH,
+        ".brulion/config.conflict-GitHub-20261214-101010.txt",
+        ".brulion/config.conflict-GitHub-20261214-101010.JSON",
+        ".brulion/Config.conflict-GitHub-20261214-101010.json",
+        ".brulion/config.conflict--20261214-101010.json",
+        ".brulion/config.conflict-20261214-101010.json",
+        ".brulion/config.conflict-GitHub-2026121-101010.json",
+        ".brulion/config.conflict-GitHub-20261214-10101.json",
+        ".brulion/config.conflict-GitHub-20261214-101010 x.json",
+        ".brulion/config.conflict-a-20261214-101010.conflict-b-20261214-101010.json",
+        ".brulion/dictionary.conflict-GitHub-20261214-101010.txt",
+        ".brulion/notes.conflict-GitHub-20261214-101010.json",
+        ".brulion/config.sync-conflict-20261214-101010-ABCDEFG.txt",
+        ".brulion/comments/config.conflict-GitHub-20261214-101010.json",
+        ".brulion/chats/config.conflict-GitHub-20261214-101010.json",
+        ".brulion/state/config.conflict-GitHub-20261214-101010.json",
+        "config.conflict-GitHub-20261214-101010.json",
+        "Notatki/.brulion/config.conflict-GitHub-20261214-101010.json",
+        ".brulion/config.conflict-GitHub\\x-20261214-101010.json",
+        ".brulion/config.conflict-GitHub\nx-20261214-101010.json",
+    ] {
+        assert!(!is_config_conflict_copy(path), "{path}");
+    }
+}
+
+#[test]
+fn settings_conflict_files_lists_the_settings_copies_only_and_nothing_else_lists_them() {
+    let mut f = Fixture::new();
+    let comment = ".brulion/comments/20261129-101200-ania-k3f9.md";
+    let thread = ".brulion/chats/watek-1.json";
+    let github = r#"{"journalsFolder":"Dziennik — zażółć gęślą jaźń"}"#;
+    f.write("Żółw.md", "- zażółć\n");
+    f.write(VAULT_CONFIG_PATH, r#"{"journalsFolder":"Łódź"}"#);
+    f.write(comment, "Komentarz Anny\n");
+    f.write(thread, "{\"id\": \"watek-1\"}");
+    f.write(CONFIG_GITHUB_COPY, github);
+    f.write(CONFIG_SYNCTHING_COPY, r#"{"journalsFolder":"Ćma"}"#);
+    f.write(CONFIG_SECOND_COPY, r#"{"journalsFolder":"Źdźbło"}"#);
+    // Names that only look like a copy of the settings are not one.
+    f.write(".brulion/config.conflict-GitHub-20261214-101010.txt", "{}");
+    f.write(".brulion/notes.conflict-GitHub-20261214-101010.json", "{}");
+    f.write(
+        ".brulion/.config.conflict-GitHub-20261214-101010.json",
+        "{}",
+    );
+    f.fs.mkdir_p(&f.abs(".brulion/config.conflict-katalog-20261214-101010.json"));
+    f.fs.write_file("/poza.json", b"{}", None);
+    f.fs.symlink(
+        "/poza.json",
+        &f.abs(".brulion/config.conflict-link-20261214-101010.json"),
+    );
+
+    assert!(f.open());
+    let copies = strings(&[
+        CONFIG_GITHUB_COPY,
+        CONFIG_SECOND_COPY,
+        CONFIG_SYNCTHING_COPY,
+    ]);
+    assert_eq!(stat_paths(&f.v().settings_conflict_files()), copies);
+    // The copies are the vault's (read, known) yet never listed with the notes, the notebook's
+    // data files (backups, GitHub publishing, sync) or the chats.
+    assert_eq!(f.files(), strings(&["Żółw.md"]));
+    assert_eq!(
+        stat_paths(&f.v().notebook_data_files()),
+        strings(&[comment, VAULT_CONFIG_PATH])
+    );
+    assert_eq!(stat_paths(&f.v().chat_data_files()), strings(&[thread]));
+    assert!(f.v().exists(CONFIG_GITHUB_COPY));
+    assert_eq!(f.v().read_text(CONFIG_GITHUB_COPY).as_deref(), Some(github));
+    // The settings in use stay config.json's: a copy is never read as the settings.
+    assert_eq!(f.v().config().journals_folder, "Łódź");
+    assert!(f.changes().is_empty());
+}
+
+#[test]
+fn settings_conflict_files_adopts_external_copies_and_their_removal() {
+    let mut f = Fixture::new();
+    f.write(VAULT_CONFIG_PATH, r#"{"journalsFolder":"journals"}"#);
+    assert!(f.open());
+    assert!(f.v().settings_conflict_files().is_empty());
+
+    // A sync (Syncthing, another program) leaves copies beside the settings while the app runs.
+    f.write(CONFIG_SYNCTHING_COPY, r#"{"journalsFolder":"Gęśl"}"#);
+    f.write(CONFIG_GITHUB_COPY, r#"{"journalsFolder":"Jaźń"}"#);
+    assert_eq!(
+        stat_paths(&f.v().settings_conflict_files()),
+        strings(&[CONFIG_GITHUB_COPY, CONFIG_SYNCTHING_COPY])
+    );
+    assert!(f.v().exists(CONFIG_SYNCTHING_COPY));
+    assert_eq!(f.v().config().journals_folder, "journals");
+    assert_eq!(config_changes(&mut f), 0);
+
+    // One taken away behind the vault's back is gone; one resolved goes to the trash.
+    assert!(f.remove_behind(CONFIG_SYNCTHING_COPY));
+    assert_eq!(
+        stat_paths(&f.v().settings_conflict_files()),
+        strings(&[CONFIG_GITHUB_COPY])
+    );
+    assert!(!f.v().exists(CONFIG_SYNCTHING_COPY));
+    assert!(f.v().remove(CONFIG_GITHUB_COPY, ChangeSource::User));
+    assert!(f.v().settings_conflict_files().is_empty());
+    assert!(!f.exists_behind(CONFIG_GITHUB_COPY));
+    assert!(
+        f.disk_files()
+            .iter()
+            .any(|p| p.starts_with(".trash/") && p.contains("config.conflict-GitHub-")),
+        "{:?}",
+        f.disk_files()
+    );
+    assert_eq!(
+        f.changes(),
+        strings(&[
+            &format!("create:{CONFIG_GITHUB_COPY}@external"),
+            &format!("create:{CONFIG_SYNCTHING_COPY}@external"),
+            &format!("delete:{CONFIG_SYNCTHING_COPY}@external"),
+            &format!("delete:{CONFIG_GITHUB_COPY}@user"),
+        ])
+    );
+    // The settings themselves never moved.
+    assert_eq!(f.v().config().journals_folder, "journals");
+    assert_eq!(
+        stat_paths(&f.v().notebook_data_files()),
+        strings(&[VAULT_CONFIG_PATH])
+    );
 }
 
 #[test]

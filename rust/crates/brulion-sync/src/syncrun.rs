@@ -2487,11 +2487,18 @@ fn merge_text(
 
 /// The local files listed with `path`: the settings folder's data files, the persisted chat
 /// threads, or the vault's files ([`list_local`] takes all three). A conflict copy is listed with
-/// its original: it keeps the original's folder and extension.
+/// its original: it keeps the original's folder and extension — and the settings' copies, which
+/// stay on this device (no list above takes them), with the settings
+/// ([`brulion_vault::Vault::settings_conflict_files`]).
 fn local_files_beside(rc: &RunRc, path: &str) -> Vec<FileStat> {
     let vault = v(rc);
     if is_notebook_data_file(path) {
-        vault.borrow_mut().notebook_data_files()
+        let mut vault = vault.borrow_mut();
+        let mut files = vault.notebook_data_files();
+        if path == VAULT_CONFIG_PATH {
+            files.extend(vault.settings_conflict_files());
+        }
+        files
     } else if is_chat_data_file(path) {
         vault.borrow_mut().chat_data_files()
     } else {

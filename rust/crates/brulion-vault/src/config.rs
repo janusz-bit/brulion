@@ -113,6 +113,49 @@ pub fn is_chat_data_file(path: &str) -> bool {
     path != CHATS_FOLDER && !path.contains('\\') && is_chat_thread_path(path)
 }
 
+/// A conflict copy of the notebook's settings ([`VAULT_CONFIG_PATH`]) right in `.brulion`: the
+/// file a sync keeps the other side's settings in when the two could not be merged — Brulion's
+/// `config.conflict-<device>-<yyyyMMdd>-<HHmmss>[ N].json` (WebDAV sync, GitHub) or Syncthing's
+/// `config.sync-conflict-<yyyyMMdd>-<HHmmss>-<DEVICE>.json`. Exactly these names: another letter
+/// case, another extension, a copy of a copy, a folder below or a name holding a backslash or a
+/// line break is something else. The vault tracks such a copy (it can be read, resolved and
+/// trashed) without listing it with the notes or the notebook's data files: no sync, backup or
+/// publishing takes it along, it stays on the device until the Sync Center resolves it.
+pub fn is_config_conflict_copy(path: &str) -> bool {
+    let Some(name) = path.strip_prefix(".brulion/") else {
+        return false;
+    };
+    if name.contains(['/', '\\', '\n']) {
+        return false;
+    }
+    if let Some(copy) = paths::parse_syncthing_conflict(path) {
+        return copy.original == VAULT_CONFIG_PATH;
+    }
+    const MARK: &str = ".conflict-";
+    if name.rfind(MARK) != Some("config".len()) {
+        return false;
+    }
+    let Some(rest) = name
+        .strip_prefix("config.conflict-")
+        .and_then(|rest| rest.strip_suffix(".json"))
+    else {
+        return false;
+    };
+    // "<device>-<yyyyMMdd>-<HHmmss>", then perhaps " N" (the unique name Vault::create gives).
+    let rest = match rest.rsplit_once(' ') {
+        Some((head, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => head,
+        _ => rest,
+    };
+    let bytes = rest.as_bytes();
+    let n = bytes.len();
+    // "-dddddddd-dddddd" after a device name of at least one byte.
+    n > 16
+        && bytes[n - 16] == b'-'
+        && bytes[n - 15..n - 7].iter().all(u8::is_ascii_digit)
+        && bytes[n - 7] == b'-'
+        && bytes[n - 6..].iter().all(u8::is_ascii_digit)
+}
+
 /// `QVariantMap`: what [`flashcards_settings`] gives and [`apply_flashcards_config`] takes —
 /// `brulion-markdown`'s [`Variant`]s by key (`QMap`'s order: the keys here are ASCII).
 pub type VariantMap = BTreeMap<String, Variant>;

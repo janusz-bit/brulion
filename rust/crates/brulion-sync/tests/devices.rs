@@ -838,6 +838,75 @@ fn comment_conflict_copies_do_not_pile_up_on_retry() {
     assert_eq!(p.a.files(), p.b.files());
 }
 
+#[test]
+fn settings_conflict_copies_do_not_pile_up_and_stay_on_the_device() {
+    const CONFIG: &str = ".brulion/config.json";
+    let base = "{\n  \"journalsFolder\": \"journals\",\n  \"weekStartsOn\": 1\n}\n";
+    let p = Pair::new(&[(CONFIG, base.as_bytes())], &[]);
+    p.a.sync();
+    p.b.sync();
+    assert_eq!(p.b.read(CONFIG), base);
+
+    // Device A renames the journals' folder; on device B the settings were broken by hand (no
+    // JSON object any more): nothing to merge key by key, so B keeps A's version in a copy.
+    let from_a =
+        "{\n  \"journalsFolder\": \"Dziennik — zażółć gęślą jaźń\",\n  \"weekStartsOn\": 1\n}\n";
+    let from_b = "{\n  \"journalsFolder\": \"Łódź — ąćęłńóśźż\",\n";
+    assert!(p.a.write(CONFIG, from_a));
+    assert!(p.b.write(CONFIG, from_b));
+    assert_eq!(counts(&p.a.sync()), c(1, 0, 0, 0, 0, 0, 0));
+    let full = Rc::new(std::cell::Cell::new(true));
+    let f = full.clone();
+    p.server.add_hook(Box::new(move |m, path| {
+        (f.get() && m == "PUT" && path.ends_with("/config.json")).then(|| status_error(m, 507))
+    }));
+    // The upload of B's version fails again and again: the copy is made once.
+    for _ in 0..3 {
+        p.server.clock.advance(60_000);
+        let r = p.b.sync();
+        assert_eq!(r.errors.len(), 1, "{:?}", r.errors);
+        assert_eq!(r.errors[0].path, CONFIG);
+    }
+    let copies = conflict_copies(&p.b);
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    assert!(
+        copies[0].starts_with(".brulion/config.conflict-telefon-") && copies[0].ends_with(".json"),
+        "{copies:?}"
+    );
+    assert_eq!(p.b.files()[&copies[0]], from_a);
+    let listed: Vec<String> =
+        p.b.vault
+            .borrow_mut()
+            .settings_conflict_files()
+            .into_iter()
+            .map(|s| s.path)
+            .collect();
+    assert_eq!(listed, copies);
+
+    full.set(false);
+    p.server.clock.advance(60_000);
+    let r = p.b.sync();
+    assert_eq!(r.conflicts, vec![CONFIG]);
+    assert!(r.conflict_copies.is_empty(), "{:?}", r.conflict_copies);
+    assert_eq!(conflict_copies(&p.b), copies);
+    assert_eq!(p.b.read(CONFIG), from_b);
+    assert_eq!(
+        p.server.text(&format!("{FOLDER}/{CONFIG}")).as_deref(),
+        Some(from_b)
+    );
+    // The copy stays on device B until resolved: never on the server, never on device A.
+    assert!(
+        p.server
+            .files(FOLDER)
+            .keys()
+            .all(|path| !path.contains(".conflict-"))
+    );
+    p.a.sync();
+    assert!(conflict_copies(&p.a).is_empty());
+    assert_eq!(p.a.read(CONFIG), from_b);
+    assert_eq!(counts(&p.b.sync()), Counts::default());
+}
+
 /// A persisted AI chat thread as the app writes it (`serde_json::to_vec_pretty`).
 fn chat_thread(id: &str, title: &str, messages: &[(&str, &str)]) -> String {
     let mut out = format!("{{\n  \"id\": \"{id}\",\n  \"title\": \"{title}\",\n  \"messages\": [");
