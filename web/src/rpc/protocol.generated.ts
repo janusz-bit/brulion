@@ -755,6 +755,11 @@ export interface CommandsRunParams {
 
 export interface CommentItemDto {
   author: string;
+  /**
+   * The `^id` (without the caret) of the block the comment is about; left out for a comment
+   * on the page itself.
+   */
+  blockId?: string;
   body: string;
   createdAt: string;
   id: string;
@@ -778,6 +783,12 @@ export interface CommentThreadDto {
 
 export interface CommentsAddParams {
   author?: string;
+  /**
+   * The `^id` of the block the comment is about (with or without the caret; the block has it
+   * in the note already — `editor.command` `ensureBlockId` gives it one). Left out or blank:
+   * a comment on the page itself. Anything that is no block id (`[A-Za-z0-9-]+`) is refused.
+   */
+  blockId?: string;
   body: string;
   pageId: string;
   parentId?: string;

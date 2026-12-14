@@ -28,7 +28,7 @@ import type {
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
-import { BlockItem } from './BlockItem';
+import { BlockItem, type BlockCommentCount } from './BlockItem';
 import { detectInlineRichBlock } from './InlineRichBlock';
 import type { ParsedFootnoteItem } from './OfmBlocks';
 import { BlockMenu, type BlockMenuAction } from './BlockMenu';
@@ -199,6 +199,10 @@ export interface BlockOutlinerProps {
   onClickTag?: (tag: string) => void;
   onClickTick?: (tick: MarginTick) => void;
   onEncryptSelection?: (text: string) => void;
+  /**
+   * "Comment on selection" in a block: the view opens the Comments panel with `text` quoted.
+   * The block it was selected in is already the comment's (`pendingCommentBlock`).
+   */
   onCommentSelection?: (text: string) => void;
   onAskAiSelection?: (text: string) => void;
   // Milestone 6A additive callbacks & FindBar / Vim / QR integration
@@ -296,6 +300,10 @@ export function BlockOutliner({
   const toggleInspector = useAppStore((s) => s.toggleInspector);
   const requestInlineEncrypt = useAppStore((s) => s.requestInlineEncrypt);
   const setPendingCommentQuote = useAppStore((s) => s.setPendingCommentQuote);
+  const setPendingCommentBlock = useAppStore((s) => s.setPendingCommentBlock);
+  const setCommentsBlockFilter = useAppStore((s) => s.setCommentsBlockFilter);
+  const setMobileInspectorOpen = useAppStore((s) => s.setMobileInspectorOpen);
+  const pageComments = useAppStore((s) => s.activePageComments);
   const setPendingAgentPrompt = useAppStore((s) => s.setPendingAgentPrompt);
   const pushToast = useAppStore((s) => s.pushToast);
   const spellEnabled = useAppStore((s) => s.spellEnabled);
@@ -2592,25 +2600,64 @@ export function BlockOutliner({
     [onEncryptSelection, requestInlineEncrypt, pageId, activeDestination, openPage],
   );
 
+  // The Comments panel: the side panel on a wide window, the sheet under the pill on a phone.
+  const showCommentsPanel = useCallback(() => {
+    setInspectorTab('comments');
+    if (viewport.usesPill) {
+      setMobileInspectorOpen(true);
+    } else if (!inspectorOpen) {
+      toggleInspector();
+    }
+  }, [setInspectorTab, viewport.usesPill, setMobileInspectorOpen, inspectorOpen, toggleInspector]);
+
   const handleCommentSelection = useCallback(
-    (selectedText: string) => {
+    (selectedText: string, editorBlockId: string) => {
+      // The comment is about the block the text was selected in. Its `^id` is written into the
+      // note only when the comment is sent (`CommentsPanel`).
+      const block = blocks.find((b) => b.id === editorBlockId);
+      setPendingCommentBlock(
+        block ? { pageId, editorBlockId, blockId: block.blockId ?? null } : null,
+      );
       if (onCommentSelection) {
         onCommentSelection(selectedText);
         return;
       }
       setPendingCommentQuote(selectedText);
-      setInspectorTab('comments');
-      if (!inspectorOpen) {
-        toggleInspector();
-      }
+      showCommentsPanel();
     },
     [
+      blocks,
+      pageId,
       onCommentSelection,
+      setPendingCommentBlock,
       setPendingCommentQuote,
-      setInspectorTab,
-      inspectorOpen,
-      toggleInspector,
+      showCommentsPanel,
     ],
+  );
+
+  // A block's threads are those whose comment file names the block's `^id`.
+  const commentCountsByBlockId = useMemo(() => {
+    const counts = new Map<string, BlockCommentCount>();
+    if (!pageComments || pageComments.pageId !== pageId) return counts;
+    for (const thread of pageComments.threads) {
+      const blockId = thread.root.blockId;
+      if (!blockId) continue;
+      const count = counts.get(blockId) ?? { open: 0, total: 0 };
+      count.total += 1;
+      if (!thread.resolved) count.open += 1;
+      counts.set(blockId, count);
+    }
+    return counts;
+  }, [pageComments, pageId]);
+
+  const handleOpenBlockComments = useCallback(
+    (editorBlockId: string) => {
+      const blockId = blocks.find((b) => b.id === editorBlockId)?.blockId;
+      if (!blockId) return;
+      setCommentsBlockFilter({ pageId, blockId });
+      showCommentsPanel();
+    },
+    [blocks, pageId, setCommentsBlockFilter, showCommentsPanel],
   );
 
   const handleAskAiSelection = useCallback(
@@ -2832,6 +2879,10 @@ export function BlockOutliner({
               onOpenDrawingBoard={() => openDrawingBoard({ insertIntoPageId: pageId })}
               onEncryptSelection={handleEncryptSelection}
               onCommentSelection={handleCommentSelection}
+              commentCount={
+                block.blockId ? commentCountsByBlockId.get(block.blockId) : undefined
+              }
+              onOpenBlockComments={handleOpenBlockComments}
               onAskAiSelection={handleAskAiSelection}
               isSelected={isSelected}
               isSelectedFirst={isSelectedFirst}

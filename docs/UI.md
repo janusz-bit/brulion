@@ -8629,20 +8629,47 @@ why — and be able to send us the log (docs/ARCHITECTURE.md "Logging").
 ## Comments
 
 A page of a shared notebook takes comments (docs/SYNTAX.md §4 "Comments": one file each under
-`.brulion/comments/`, synced with the notebook): the page's menu (… on the page header) →
-**Comments** opens `CommentsDialog` (`qml/views/CommentsDialog.qml`, loaded from its file the
-first time it opens). It lists the page's threads oldest first — the author, when ("today 10:12"),
-"on a block" for a block's, "resolved" — with their answers indented; **Answer** (the field then
-says "Answering Ania", **New comment instead** goes back), **Resolve** / **Reopen** (anyone), and
-**Delete** for one's own (its author is this device's name). The field below writes a new comment
-or the answer; beside it, "Your name in comments" (`Workspace.comments.author`, AppSettings
-`comments/author`; none: the system's user name). `Workspace.comments` (`shell/workspacecomments.h`,
-over core `comments::CommentStore`) lists `threads(path)`, `count`, `openCount`, `add`,
-`setResolved`, `remove`, emits `changed()` when a comment came, went or changed (here or through
-the sync: the vault's changes under the folder) and moves a page's comments when the page is
-renamed or moved. The command line: `brulion-cli comment list|add` (docs/CLI.md). Tests:
-`tst_comments`, `tst_shell_workspace_comments`, `tst_cli_process` (comments), `tst_vault_watch`
-(the folder tracked), `tst_sync_engine` (synced).
+`.brulion/comments/`, synced with the notebook), on the page itself or on one of its blocks. They
+live in the side panel's **Comments** tab (`web/src/shell/CommentsPanel.tsx`; on a phone the
+inspector's sheet): the page's menu (… on the page header) → **Comments**, "Comment on selection"
+of the selection toolbar, or a block's comment badge open it. The panel lists the page's threads
+oldest first — the author, when, "Resolved", the quoted text — with their answers indented;
+**Reply**, **Resolve** / **Reopen** and **Delete** on each. The form above writes a new comment:
+an author (none: "Brulion"), the quoted text, the comment.
+
+**Comments on a block.** A comment's file names its block by the block's `^id` (`block: k3f9ab`).
+
+* **The badge.** A block one or more threads name shows a capsule at its row's end
+  (`BlockItem.tsx`, `.block-comment-badge`; `BlockOutliner.tsx` counts the page's threads per
+  `^id`): a speech bubble and the number of its **open** threads, or a bubble and a check once
+  all of them are resolved; its name says both numbers ("Comments on this block — open: 1 of
+  2"). Neutral (Layer 3, ink muted, Label size — DESIGN.md "Chips and tags", "The State Label
+  Rule", "The One Job Rule": a comment gets no colour of its own); on a phone its touch area
+  reaches past the capsule. It stays on the row while the block is written and in document mode.
+* **The filter.** The badge opens the Comments tab with that block's threads alone: a row above
+  the form names the block by its words on one line (its `^id` when the page does not show the
+  block — folded away, or gone from the note) with **Show all**, which lists every thread of the
+  page again. Without the filter a block's thread carries the block's name over its text; pressing
+  it sets the same filter. The filter is one page's (`appStore.commentsBlockFilter`): another
+  page shows all of its comments.
+* **Writing one.** "Comment on selection" in a block of the outliner fills the quote and makes
+  the comment the block's: the form says "On the block" with the block's words and an **×**
+  ("Comment on the whole page instead"). Under a block's filter a new comment is that block's by
+  default. A block without an id gets one (`editor.command` `ensureBlockId`) **when the comment is
+  sent** — a comment given up leaves the note as it was. If the block is gone by then the comment
+  is not sent and a toast says so; it is never moved to the page silently. An answer is about its
+  thread's block. A selection in the reading or the source view names no block: such a comment is
+  the page's.
+
+`comments.list|add|resolve|delete` (docs/TAURI.md "The RPC contract": `blockId` on
+`CommentsAddParams` and `CommentItemDto`) run over `brulion-comments::CommentStore`, which writes
+a new comment's file once, with its block and its quote; a page's comments follow the page when it
+is renamed or moved. The command line: `brulion-cli comment list|add [--block ID]` (docs/CLI.md).
+Tests: `brulion-comments` (`tests/comments.rs`: the file, the store, extra keys in one write),
+`brulion-app-shell` (`tests/editor_extras.rs`: the RPC round trip with Polish text and escaped
+quotes, the single write, a refused block id), `web/src/shell/BlockComments.test.tsx` (the badge,
+the filter, the block of a selection, a phone) and `tests/desktop/block-comments.test.mjs` (the
+real app and the files).
 
 ## Notebooks in a Git repository
 

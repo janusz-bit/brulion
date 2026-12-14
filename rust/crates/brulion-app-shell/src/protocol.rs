@@ -4880,6 +4880,10 @@ pub struct VimResetResult {
 pub struct CommentItemDto {
     pub id: String,
     pub page_id: String,
+    /// The `^id` (without the caret) of the block the comment is about; left out for a comment
+    /// on the page itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block_id: Option<String>,
     pub author: String,
     pub body: String,
     pub created_at: String,
@@ -4914,6 +4918,11 @@ pub struct CommentListResult {
 pub struct CommentsAddParams {
     pub page_id: String,
     pub body: String,
+    /// The `^id` of the block the comment is about (with or without the caret; the block has it
+    /// in the note already — `editor.command` `ensureBlockId` gives it one). Left out or blank:
+    /// a comment on the page itself. Anything that is no block id (`[A-Za-z0-9-]+`) is refused.
+    #[serde(default)]
+    pub block_id: Option<String>,
     #[serde(default)]
     pub author: Option<String>,
     #[serde(default)]

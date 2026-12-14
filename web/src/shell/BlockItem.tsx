@@ -9,6 +9,7 @@ import {
   Check,
   Hourglass,
   Lock,
+  MessageSquare,
   MoreHorizontal,
   PlaneTakeoff,
   Repeat,
@@ -234,7 +235,15 @@ export interface BlockItemProps {
   ) => boolean;
   onOpenDrawingBoard?: () => void;
   onEncryptSelection?: (text: string) => void;
-  onCommentSelection?: (text: string) => void;
+  /** "Comment on selection": the selected text and the block (its editor id) it was selected in. */
+  onCommentSelection?: (text: string, blockId: string) => void;
+  /**
+   * The comment threads about this block — those whose file names its `^id` — : how many are
+   * open and how many there are. With one or more the row shows the comment badge.
+   */
+  commentCount?: BlockCommentCount;
+  /** The comment badge was pressed: the block's threads are to be shown. */
+  onOpenBlockComments?: (blockId: string) => void;
   onAskAiSelection?: (text: string) => void;
   // Milestone 6A additive props
   isSelected?: boolean;
@@ -294,6 +303,12 @@ export interface BlockItemProps {
   onClickFootnote?: (id: string) => void;
   /** Evaluated inline calculations of the page; defaults to `richBlocks.inlineCalcs`. */
   inlineCalcs?: RichInlineCalc[];
+}
+
+/** A block's comment threads: the open ones and all of them. */
+export interface BlockCommentCount {
+  open: number;
+  total: number;
 }
 
 /** Which task metadata a block shows as chips, so the same tokens can leave its display text. */
@@ -595,6 +610,8 @@ export function BlockItem({
   onOpenDrawingBoard,
   onEncryptSelection,
   onCommentSelection,
+  commentCount,
+  onOpenBlockComments,
   onAskAiSelection,
   isSelected = false,
   isSelectedFirst = false,
@@ -1634,6 +1651,15 @@ export function BlockItem({
       ? detectInlineRichBlock(block.text, richBlocks, richOccurrenceIndex)
       : null;
 
+  // The badge counts what still wants an answer; with every thread resolved it says so.
+  const commentsOpen = commentCount?.open ?? 0;
+  const commentsTotal = commentCount?.total ?? 0;
+  const showCommentBadge = commentsTotal > 0;
+  const commentBadgeLabel =
+    commentsOpen > 0
+      ? t('blockCommentsBadgeOpen', { open: commentsOpen, total: commentsTotal })
+      : t('blockCommentsBadgeResolved', { total: commentsTotal });
+
   return (
     <div
       className={[
@@ -1690,6 +1716,7 @@ export function BlockItem({
           effectiveIndent > 0 ? 'block-body--indented' : '',
           isFocused ? 'block-body--editing' : '',
           detectedRich ? 'block-body--has-rich' : '',
+          showCommentBadge ? 'block-body--has-comments' : '',
         ]
           .filter(Boolean)
           .join(' ')}
@@ -1820,7 +1847,11 @@ export function BlockItem({
                   selectedText={selectedText}
                   onFormat={handleFormatSelection}
                   onEncryptInline={onEncryptSelection}
-                  onComment={onCommentSelection}
+                  onComment={
+                    onCommentSelection
+                      ? (text) => onCommentSelection(text, block.id)
+                      : undefined
+                  }
                   onAskAi={onAskAiSelection}
                 />
               ) : null}
@@ -2261,6 +2292,28 @@ export function BlockItem({
             </>
           )}
         </div>
+
+        {showCommentBadge ? (
+          <button
+            type="button"
+            className={`block-comment-badge${commentsOpen > 0 ? '' : ' block-comment-badge--resolved'}`}
+            data-testid={`block-comments-${block.id}`}
+            data-open-comments={commentsOpen}
+            aria-label={commentBadgeLabel}
+            title={commentBadgeLabel}
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenBlockComments?.(block.id);
+            }}
+          >
+            <MessageSquare size={13} aria-hidden="true" />
+            {commentsOpen > 0 ? (
+              <span className="voice-meta">{commentsOpen}</span>
+            ) : (
+              <Check size={12} strokeWidth={2.4} aria-hidden="true" />
+            )}
+          </button>
+        ) : null}
 
         {editable && onOpenBlockMenu ? (
           <button

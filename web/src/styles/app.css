@@ -9665,6 +9665,145 @@ input[type='checkbox'].b-switch:focus-visible {
   gap: 6px;
 }
 
+/* One block's comments: the filter above the list, the block a new comment is about, and the
+   block's name on a thread. A block is named by its words on one line (its `^id` when the page
+   does not show it). */
+.comments-panel__filter,
+.comments-panel__target {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+}
+
+.comments-panel__filter {
+  padding: 6px var(--brulion-space-2);
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-well);
+}
+
+.comments-panel__filter-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+
+.comments-panel__filter-kind {
+  flex-shrink: 0;
+  font-weight: 500;
+}
+
+.comments-panel__block-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--brulion-fg);
+}
+
+.comments-panel__filter-clear,
+.comments-panel__target-clear {
+  flex-shrink: 0;
+  font-size: var(--brulion-text-label);
+  cursor: pointer;
+}
+
+.comment-card__block {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px 6px;
+  margin-left: -6px;
+  border-radius: var(--brulion-radius-sm);
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+  text-align: left;
+  cursor: pointer;
+}
+
+.comment-card__block > svg,
+.comments-panel__target > svg {
+  flex-shrink: 0;
+}
+
+.comment-card__block .comments-panel__block-name {
+  color: inherit;
+}
+
+.comment-card__block:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.comment-card__block:focus-visible,
+.comments-panel__filter-clear:focus-visible,
+.comments-panel__target-clear:focus-visible,
+.block-comment-badge:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: 2px;
+}
+
+/* A block's comment badge: a capsule at the row's end, in the interface's voice — how many of
+   the block's threads are open, or a check once all are resolved (DESIGN.md "Chips and tags",
+   "The State Label Rule"). Neutral: a comment has no colour of its own ("The One Job Rule"). */
+.block-comment-badge {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: 1px 8px 1px 6px;
+  border: none;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-chip-neutral-bg);
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--brulion-duration-fast) var(--brulion-ease-enter),
+    color var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.block-comment-badge:hover {
+  background: var(--brulion-bg-elevated2);
+  color: var(--brulion-fg);
+}
+
+.block-comment-badge--resolved {
+  padding-right: 6px;
+  background: transparent;
+}
+
+/* Room for the block's menu button, which is drawn over the row's end. */
+.block-body--has-comments {
+  padding-right: 34px;
+}
+
+/* On a phone the menu button shows only in the block being written (which makes its own room),
+   and a finger needs more than the capsule: its touch area reaches past it. */
+:root[data-mobile-shell='true'] .block-body--has-comments {
+  padding-right: 6px;
+}
+
+:root[data-mobile-shell='true'] .block-comment-badge::after {
+  content: '';
+  position: absolute;
+  inset: -12px -8px;
+}
+
 /* Custom Theme Pages Modal */
 .theme-pages-modal {
   display: flex;

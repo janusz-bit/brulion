@@ -340,6 +340,194 @@ fn comments_full_crud_threads_replies_resolve_and_delete() {
     assert!(after_del.threads.iter().all(|t| t.root.id != root_id));
 }
 
+/// The one file under `.brulion/comments/` and its text.
+fn only_comment_file(fs: &MemFs) -> (String, String) {
+    let files: Vec<String> = fs
+        .files_below("/vault/.brulion/comments")
+        .into_iter()
+        .filter(|path| path.ends_with(".md"))
+        .collect();
+    assert_eq!(files.len(), 1, "{files:?}");
+    let path = format!("/vault/.brulion/comments/{}", files[0]);
+    let text = String::from_utf8(fs.file(&path).expect("the comment's file")).expect("UTF-8");
+    (path, text)
+}
+
+#[test]
+fn comments_on_a_block_round_trip_polish_text_and_escaped_quotes() {
+    let (mut shell, fs) = make_shell();
+    let quote = r#"Powiedział "tak" i c:\dom\żółw\"#;
+    let body = "Czy ten punkt zostaje?\nZażółć gęślą jaźń — ąćęłńóśźż ĄĆĘŁŃÓŚŹŻ";
+
+    let added: CommentListResult = rpc(
+        &mut shell,
+        "comments.add",
+        json!({
+            "pageId": "Notatka.md",
+            "author": "Żaneta Gęślą",
+            "body": body,
+            "quote": quote,
+            // As a note writes it: the caret is not part of the id.
+            "blockId": "^k3f9ab"
+        }),
+    );
+    assert_eq!(added.open_count, 1);
+    let root = &added.threads[0].root;
+    assert_eq!(root.block_id.as_deref(), Some("k3f9ab"));
+    assert_eq!(root.quote.as_deref(), Some(quote));
+    assert_eq!(root.body, body);
+    assert_eq!(root.author, "Żaneta Gęślą");
+    let root_id = root.id.clone();
+
+    // The file names the block and the quote as docs/SYNTAX.md "Comments" has them.
+    let (_, text) = only_comment_file(&fs);
+    assert_eq!(
+        text,
+        concat!(
+            "---\n",
+            "note: Notatka.md\n",
+            "block: k3f9ab\n",
+            "author: Żaneta Gęślą\n",
+            "created: 2026-12-07T14:00:00\n",
+            "quote: \"Powiedział \\\"tak\\\" i c:\\\\dom\\\\żółw\\\\\"\n",
+            "---\n",
+            "Czy ten punkt zostaje?\n",
+            "Zażółć gęślą jaźń — ąćęłńóśźż ĄĆĘŁŃÓŚŹŻ\n",
+        )
+    );
+
+    // Listed again (read from the file), the same comment.
+    let listed: CommentListResult = rpc(
+        &mut shell,
+        "comments.list",
+        json!({ "pageId": "Notatka.md" }),
+    );
+    assert_eq!(listed, added);
+
+    // An answer about the same block, and a comment on the page itself.
+    let replied: CommentListResult = rpc(
+        &mut shell,
+        "comments.add",
+        json!({
+            "pageId": "Notatka.md",
+            "author": "Zenon",
+            "parentId": root_id,
+            "body": "Zostaje — „na razie”.",
+            "blockId": "k3f9ab"
+        }),
+    );
+    assert_eq!(
+        replied.threads[0].replies[0].block_id.as_deref(),
+        Some("k3f9ab")
+    );
+    let with_page: CommentListResult = rpc(
+        &mut shell,
+        "comments.add",
+        json!({ "pageId": "Notatka.md", "body": "O całej stronie.", "blockId": "  " }),
+    );
+    assert_eq!(with_page.threads.len(), 2);
+    let page_thread = with_page
+        .threads
+        .iter()
+        .find(|t| t.root.body == "O całej stronie.")
+        .expect("the page's comment");
+    assert_eq!(page_thread.root.block_id, None);
+    // Not `"blockId": null` on the wire: the key is left out.
+    let raw = shell
+        .handle_rpc("comments.list", json!({ "pageId": "Notatka.md" }))
+        .expect("comments.list");
+    let roots: Vec<&Value> = raw["threads"]
+        .as_array()
+        .expect("threads")
+        .iter()
+        .map(|t| &t["root"])
+        .collect();
+    assert_eq!(
+        roots
+            .iter()
+            .filter(|root| root.get("blockId").is_some())
+            .count(),
+        1,
+        "{raw}"
+    );
+    assert!(
+        roots
+            .iter()
+            .all(|root| root.get("blockId") != Some(&Value::Null))
+    );
+
+    // Resolved (the file written again), the block and the quote are still the comment's.
+    let resolved: CommentListResult = rpc(
+        &mut shell,
+        "comments.resolve",
+        json!({ "pageId": "Notatka.md", "commentId": root_id, "resolved": true }),
+    );
+    let root = &resolved
+        .threads
+        .iter()
+        .find(|t| t.root.id == root_id)
+        .expect("the block's thread")
+        .root;
+    assert!(root.resolved);
+    assert_eq!(root.block_id.as_deref(), Some("k3f9ab"));
+    assert_eq!(root.quote.as_deref(), Some(quote));
+}
+
+#[test]
+fn comments_add_writes_the_comment_file_once() {
+    let (mut shell, fs) = make_shell();
+    // Counts every write that lands on a Markdown file (none is refused).
+    fs.refuse_replaces(Some(".md"), 0, false, "", None);
+    let added: CommentListResult = rpc(
+        &mut shell,
+        "comments.add",
+        json!({
+            "pageId": "Notatka.md",
+            "author": "Ania",
+            "body": "Czy ten punkt zostaje?",
+            "quote": "Pierwszy \"punkt\" \\ drugi",
+            "blockId": "k3f9ab"
+        }),
+    );
+    assert_eq!(
+        fs.replace_calls(),
+        1,
+        "the comment's file is written once, with its block and its quote"
+    );
+    let root = &added.threads[0].root;
+    assert_eq!(root.block_id.as_deref(), Some("k3f9ab"));
+    assert_eq!(root.quote.as_deref(), Some("Pierwszy \"punkt\" \\ drugi"));
+    // The note itself is not touched by a comment.
+    assert_eq!(
+        fs.file("/vault/Notatka.md").as_deref(),
+        Some(b"- Pierwszy punkt\n- Drugi punkt\n".as_slice())
+    );
+}
+
+#[test]
+fn comments_add_refuses_a_block_id_that_is_none() {
+    let (mut shell, fs) = make_shell();
+    for bad in [
+        "k3f9ab\nresolved: true",
+        "dwa słowa",
+        "zażółć",
+        "a b",
+        "k3:f9",
+        "^",
+        "^^k3f9ab",
+    ] {
+        let refused = shell.handle_rpc(
+            "comments.add",
+            json!({ "pageId": "Notatka.md", "body": "Uwaga", "blockId": bad }),
+        );
+        assert!(refused.is_err(), "{bad:?} was taken for a block id");
+    }
+    assert!(
+        fs.files_below("/vault/.brulion/comments").is_empty(),
+        "a refused comment wrote a file"
+    );
+}
+
 #[test]
 fn themes_list_and_apply_parse_themepage_and_emit_theme_changed() {
     let (mut shell, _fs) = make_shell();

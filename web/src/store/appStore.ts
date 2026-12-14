@@ -251,6 +251,25 @@ function omitKey<T>(record: Record<string, T>, key: string): Record<string, T> {
 
 export type InspectorTab = 'outline' | 'links' | 'comments' | 'day' | 'graph' | 'stack';
 
+/**
+ * The block a comment being written is about. A block is named in a comment's file by its
+ * `^id` (docs/SYNTAX.md "Comments"); one that has none yet gets it when the comment is sent,
+ * so a comment given up leaves the note as it was.
+ */
+export interface PendingCommentBlock {
+  pageId: string;
+  /** The editor's id of the block (`blk-…`); `null` when only its `^id` is known. */
+  editorBlockId: string | null;
+  /** The block's `^id` (no `^`), when it has one. */
+  blockId: string | null;
+}
+
+/** The one block whose threads the Comments panel lists, by its `^id`. */
+export interface CommentsBlockFilter {
+  pageId: string;
+  blockId: string;
+}
+
 export interface StackedSidebarPage {
   id: string;
   title: string;
@@ -576,6 +595,10 @@ export interface AppState {
 
   // Wave 13A: Selection toolbar cross-view handoffs
   pendingCommentQuote: string | null;
+  /** The block the next comment is about ("Comment on selection" in a block); the panel takes it. */
+  pendingCommentBlock: PendingCommentBlock | null;
+  /** The Comments panel lists only this block's threads (a block's comment badge was opened). */
+  commentsBlockFilter: CommentsBlockFilter | null;
   pendingAgentPrompt: string | null;
   pendingInlineEncrypt: { pageId: string; text: string } | null;
   pendingJumpLine: { pageId: string; line: number } | null;
@@ -884,6 +907,8 @@ export interface AppState {
   setBorderlessSheet: (enabled: boolean) => void;
   setArrivedFromPage: (origin: { id: string; title: string } | null) => void;
   setPendingCommentQuote: (quote: string | null) => void;
+  setPendingCommentBlock: (block: PendingCommentBlock | null) => void;
+  setCommentsBlockFilter: (filter: CommentsBlockFilter | null) => void;
   setPendingAgentPrompt: (prompt: string | null) => void;
   requestInlineEncrypt: (pageId: string, text: string) => void;
   clearPendingInlineEncrypt: () => void;
@@ -1594,6 +1619,8 @@ function createVaultScopedResetState() {
     activeThemePath: null as string | null,
     drawingsList: [] as DrawingSummaryDto[],
     pendingCommentQuote: null as string | null,
+    pendingCommentBlock: null as PendingCommentBlock | null,
+    commentsBlockFilter: null as CommentsBlockFilter | null,
     pendingAgentPrompt: null as string | null,
     pendingInlineEncrypt: null as { pageId: string; text: string } | null,
     folderModal: null as FolderModalState,
@@ -2079,6 +2106,8 @@ const INITIAL_DATA_STATE = {
   activeThemePath: null as string | null,
   drawingsList: [] as DrawingSummaryDto[],
   pendingCommentQuote: null as string | null,
+  pendingCommentBlock: null as PendingCommentBlock | null,
+  commentsBlockFilter: null as CommentsBlockFilter | null,
   pendingAgentPrompt: null as string | null,
   pendingInlineEncrypt: null as { pageId: string; text: string } | null,
   pendingJumpLine: null as { pageId: string; line: number } | null,
@@ -6199,6 +6228,8 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setArrivedFromPage: (origin) => set({ arrivedFromPage: origin }),
   setPendingCommentQuote: (quote) => set({ pendingCommentQuote: quote }),
+  setPendingCommentBlock: (block) => set({ pendingCommentBlock: block }),
+  setCommentsBlockFilter: (filter) => set({ commentsBlockFilter: filter }),
   setPendingAgentPrompt: (prompt) => set({ pendingAgentPrompt: prompt }),
   requestInlineEncrypt: (pageId, text) => set({ pendingInlineEncrypt: { pageId, text } }),
   clearPendingInlineEncrypt: () => set({ pendingInlineEncrypt: null }),

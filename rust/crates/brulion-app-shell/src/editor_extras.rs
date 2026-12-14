@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use brulion_comments::{Comment, CommentStore, comment_file, serialize_comment};
+use brulion_comments::{Comment, CommentStore, comment_file};
 use brulion_dates::{Now, Weekday, clock_time, format_human, iso_date, parse_natural_date};
 use brulion_drawing::drawingfile::{FileFormat, read_drawing_file};
 use brulion_drawing::excalidraw::arrowhead_name;
@@ -540,7 +540,8 @@ pub fn list_page_comments(
     })
 }
 
-/// Add a root comment or reply to `page_id` via `brulion_comments::CommentStore`.
+/// Add a root comment or reply to `page_id` — on the page or on one of its blocks
+/// (`params.block_id`) — via `brulion_comments::CommentStore`, in a single write of its file.
 pub fn add_page_comment(
     vault: &mut Vault,
     index: &mut VaultIndex,
@@ -560,26 +561,21 @@ pub fn add_page_comment(
         .filter(|s| !s.is_empty())
         .unwrap_or("Brulion");
     let reply_to = params.parent_id.as_deref().map(str::trim).unwrap_or("");
+    let block = comment_block_id(params.block_id.as_deref())?;
     let quote = params
         .quote
         .as_deref()
         .map(sanitize_single_line)
         .filter(|s| !s.is_empty());
+    let extra: Vec<(&str, &str)> = quote.iter().map(|q| ("quote", q.as_str())).collect();
 
-    let created = {
+    // One write: the file names its block and carries its quote from the start, so neither the
+    // notebook's history nor a sync running meanwhile ever holds the comment without them.
+    {
         let mut store = CommentStore::new(&mut *vault, tz.clone());
         store
-            .add(&norm, "", author, body, reply_to, now_local)
-            .ok_or_else(|| RpcError::io("Failed to persist comment file"))?
-    };
-
-    if let Some(q) = quote {
-        let escaped = q.replace('\\', "\\\\").replace('"', "\\\"");
-        let previous = format!("---\nquote: \"{escaped}\"\n---\n");
-        let with_quote = serialize_comment(&created, &previous);
-        if !vault.write_text(&comment_file(&created.id), &with_quote, ChangeSource::User) {
-            return Err(RpcError::io(vault.error_string().to_string()));
-        }
+            .add_with_extra(&norm, block, author, body, reply_to, now_local, &extra)
+            .ok_or_else(|| RpcError::io("Failed to persist comment file"))?;
     }
 
     sync_vault_events(vault, index);
@@ -654,6 +650,7 @@ fn comment_to_dto(comment: Comment, quote: Option<String>) -> CommentItemDto {
     CommentItemDto {
         id: comment.id,
         page_id: comment.note,
+        block_id: (!comment.block.is_empty()).then_some(comment.block),
         author: if comment.author.is_empty() {
             "Brulion".to_string()
         } else {
@@ -703,6 +700,22 @@ fn extract_frontmatter_quote(text: &str) -> Option<String> {
         at = end + 1;
     }
     None
+}
+
+/// The block a comment names, as its file writes it: the `^id` without the caret, "" for the
+/// page itself (no id, or a blank one). What is no block id is refused — it would be written
+/// into the file's frontmatter.
+fn comment_block_id(raw: Option<&str>) -> Result<&str, RpcError> {
+    let Some(given) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok("");
+    };
+    let id = given.strip_prefix('^').unwrap_or(given);
+    if !brulion_markdown::is_valid_block_id(id) {
+        return Err(RpcError::invalid_params(format!(
+            "Invalid blockId: {given}"
+        )));
+    }
+    Ok(id)
 }
 
 fn validate_comment_id(raw: &str) -> Result<&str, RpcError> {

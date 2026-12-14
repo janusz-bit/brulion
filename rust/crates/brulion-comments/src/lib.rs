@@ -48,6 +48,9 @@
 //!   generator), not `QRandomGenerator::global()`.
 //! * The C++'s `QDateTime` comparison of two local times close to a daylight-saving change may
 //!   order them by their wall-clock fields; here they are ordered by their instants in `zone`.
+//! * [`CommentStore::add_with_extra`] writes a new comment together with keys Brulion does not
+//!   know (the text it quotes: `quote`), in the one write of its file; the C++ store has `add`
+//!   alone, and such a key took a second write of the file.
 //!
 //! # Found while porting (kept as the C++ has it)
 //!
@@ -286,6 +289,39 @@ fn frontmatter_of(c: &Comment) -> String {
     out += &line("reply-to", &c.reply_to);
     if c.resolved {
         out += "resolved: true\n";
+    }
+    out
+}
+
+/// Frontmatter lines for keys Brulion does not know, written with a new comment
+/// ([`CommentStore::add_with_extra`]): `key: "value"`, the value's `\` and `"` escaped and its
+/// line breaks one space each, so a value never starts a line (a key) of its own. Left out: a
+/// pair without a value, one whose key is no word (`[A-Za-z0-9][A-Za-z0-9_-]*`), and one whose
+/// key is Brulion's own in any letter case — the comment's fields alone say those.
+pub fn extra_frontmatter(extra: &[(&str, &str)]) -> String {
+    let mut out = String::new();
+    for (key, value) in extra {
+        let is_word = key.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+        if !is_word || KNOWN_KEYS.contains(&to_lower(key).as_str()) {
+            continue;
+        }
+        let one_line = value
+            .replace('\r', "\n")
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if one_line.is_empty() {
+            continue;
+        }
+        out += &format!(
+            "{key}: \"{}\"\n",
+            one_line.replace('\\', "\\\\").replace('"', "\\\"")
+        );
     }
     out
 }
@@ -565,6 +601,25 @@ impl<F: CommentFiles> CommentStore<F> {
         reply_to: &str,
         now: DateTime,
     ) -> Option<Comment> {
+        self.add_with_extra(note, block, author, text, reply_to, now, &[])
+    }
+
+    /// A new comment whose file also carries `extra` — keys Brulion does not know, as the text a
+    /// comment quotes (`quote`) — from its one write: the notebook (its history, its watchers,
+    /// the sync) never holds the comment without them. They stand after Brulion's own keys, where
+    /// [`serialize_comment`] keeps them at every later write; each value is one line in double
+    /// quotes with its `\` and `"` escaped ([`extra_frontmatter`]).
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_with_extra(
+        &mut self,
+        note: &str,
+        block: &str,
+        author: &str,
+        text: &str,
+        reply_to: &str,
+        now: DateTime,
+        extra: &[(&str, &str)],
+    ) -> Option<Comment> {
         let said = text.trim();
         if said.is_empty() || note.is_empty() {
             return None;
@@ -587,7 +642,13 @@ impl<F: CommentFiles> CommentStore<F> {
                 break;
             }
         }
-        self.write(&c, "").then_some(c)
+        let extra = extra_frontmatter(extra);
+        let previous = if extra.is_empty() {
+            String::new()
+        } else {
+            format!("---\n{extra}---\n")
+        };
+        self.write(&c, &previous).then_some(c)
     }
 
     /// Marks the thread of `id` resolved or open again.
