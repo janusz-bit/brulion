@@ -287,18 +287,6 @@ no open items left.
   * **Tests:** `cargo test` in `rust/`, `src-tauri/`, and `plugins/` (including
     `brulion-wasm-plugins` `builtin_freshness`), plus `npm --prefix web run check`.
 
-* **Close wiki-link suggestion listbox after selection and support `Alt+Enter` to follow link at
-  caret** *(proposed by Opus 5.5 in PR #316, 2026-12-14)*
-  * **Problem:** In the block editor, typing `[[Rec` and pressing `Enter` inserts `[[Recipes]]` but
-    leaves the "Link page" suggestion listbox open with the stale query until `Escape` is pressed;
-    meanwhile `Alt+Enter` inside a `[[Link]]` splits the block instead of opening the linked page,
-    leaving keyboard-only users with no shortcut to follow links from the editor.
-  * **Done when:** Picking a wiki-link suggestion closes the suggestion listbox immediately, and
-    pressing `Alt+Enter` while the caret is inside a `[[Page]]` link opens that page (preserving
-    normal block-split behavior elsewhere).
-  * **Tests:** Vitest editor keyboard/autocomplete tests and a desktop E2E test in `tests/desktop/`
-    verifying both picking a suggestion and following a link via `Alt+Enter`.
-
 * **Avoid exposing host Tailscale tailnet identity in isolated/fresh profiles (`Agents → Devices`)**
   *(proposed by Opus 5.5 in PR #316, 2026-12-14)*
   * **Problem:** An isolated profile (`scripts/app-control.sh` or fresh profile where remote device
