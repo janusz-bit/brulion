@@ -295,6 +295,186 @@ fn page_filters() {
     }
 }
 
+/// A notebook written in German: checkboxes under keys with umlauts and Polish diacritics, and the
+/// words for yes and no as plain texts.
+fn german_notebook() -> VaultIndex {
+    let l = |lines: &[&str]| lines.join("\n");
+    let mut index = VaultIndex::default();
+    let pages = [
+        (
+            "Projekte/Haus.md",
+            l(&[
+                "---",
+                "dringend: true",
+                "überprüft: true",
+                "żółty: false",
+                "antwort: ja",
+                "---",
+                "# Haus",
+                "",
+                "- [ ] Dach decken",
+                "  erledigt:: true",
+                "- [ ] Zaun streichen",
+                "  erledigt:: false",
+                "- [ ] Tür ölen",
+                "  erledigt:: nein, danke",
+            ]),
+        ),
+        (
+            "Projekte/Garten.md",
+            l(&[
+                "---",
+                "dringend: false",
+                "überprüft: false",
+                "żółty: true",
+                "antwort: Nein",
+                "---",
+                "Blumen gießen.",
+            ]),
+        ),
+        (
+            "Projekte/Keller.md",
+            l(&[
+                // A `key:: value` line takes an ASCII key only; the query's `überprüft` folds to it.
+                "dringend:: TRUE",
+                "uberpruft:: false",
+                "antwort:: true",
+                "",
+                "Aufräumen.",
+            ]),
+        ),
+        (
+            "Projekte/Dach.md",
+            l(&["---", "antwort: wahr", "notiz: Jawohl", "---", "Ziegel."]),
+        ),
+        (
+            "Projekte/Größe.md",
+            l(&["---", "antwort: falsch", "notiz: neinsager", "---", "Maße."]),
+        ),
+    ];
+    for (path, content) in pages {
+        index.update(path, &content);
+    }
+    index
+}
+
+/// German words for a checkbox's value (`ja` / `wahr`, `nein` / `falsch`) compare as the checkbox,
+/// like `yes` / `tak` and `no` / `nie`; a text that only reads like one stays a text.
+#[test]
+fn german_checkbox_values() {
+    let index = german_notebook();
+    let p = "type:pages path:Projekte/ ";
+    const HAUS: &str = "Projekte/Haus.md";
+    const GARTEN: &str = "Projekte/Garten.md";
+    const KELLER: &str = "Projekte/Keller.md";
+    const DACH: &str = "Projekte/Dach.md";
+    const GROESSE: &str = "Projekte/Größe.md";
+    let rows: &[(&str, &str, &[&str])] = &[
+        ("ja", "dringend::ja", &[HAUS, KELLER]),
+        ("wahr", "dringend::wahr", &[HAUS, KELLER]),
+        ("nein", "dringend::nein", &[GARTEN]),
+        ("falsch", "dringend::falsch", &[GARTEN]),
+        ("upper case ja", "dringend::JA", &[HAUS, KELLER]),
+        ("mixed case wahr", "dringend::Wahr", &[HAUS, KELLER]),
+        ("upper case nein", "dringend::NEIN", &[GARTEN]),
+        ("mixed case falsch", "dringend::Falsch", &[GARTEN]),
+        // The other languages' words keep working beside the German ones.
+        (
+            "english and polish true",
+            "dringend::yes,tak",
+            &[HAUS, KELLER],
+        ),
+        ("english and polish false", "dringend::no,nie", &[GARTEN]),
+        ("negated ja", "-dringend::ja", &[GARTEN, DACH, GROESSE]),
+        ("negated wahr", "-dringend::wahr", &[GARTEN, DACH, GROESSE]),
+        (
+            "negated nein",
+            "-dringend::nein",
+            &[HAUS, KELLER, DACH, GROESSE],
+        ),
+        (
+            "negated falsch",
+            "-dringend::falsch",
+            &[HAUS, KELLER, DACH, GROESSE],
+        ),
+        ("set but not ja", "dringend::any -dringend::ja", &[GARTEN]),
+        (
+            "set but not nein",
+            "dringend::any -dringend::nein",
+            &[HAUS, KELLER],
+        ),
+        ("either value", "dringend::ja,nein", &[HAUS, GARTEN, KELLER]),
+        ("both at once", "dringend::ja dringend::nein", &[]),
+        ("key with umlauts", "überprüft::ja", &[HAUS]),
+        (
+            "key with umlauts folded",
+            "uberpruft::NEIN",
+            &[GARTEN, KELLER],
+        ),
+        ("key with umlauts, wahr", "ÜBERPRÜFT::wahr", &[HAUS]),
+        ("polish key, german value", "żółty::ja", &[GARTEN]),
+        ("polish key folded, falsch", "zolty::falsch", &[HAUS]),
+        ("german key, polish value", "überprüft::tak", &[HAUS]),
+        (
+            "german and polish keys",
+            "überprüft::ja żółty::nein",
+            &[HAUS],
+        ),
+        (
+            "mixed languages in one query",
+            "überprüft::nie żółty::wahr",
+            &[GARTEN],
+        ),
+        ("quoted is the text", "dringend::\"ja\"", &[]),
+        ("quoted nein is the text", "dringend::\"nein\"", &[]),
+        ("a longer word is no checkbox", "dringend::jawohl", &[]),
+        ("a pattern is no checkbox", "dringend::*ja*", &[]),
+        ("a word starting with wahr", "dringend::wahrheit", &[]),
+        // Texts: `antwort: ja` is the word, not a ticked checkbox.
+        ("text ja and a ticked box", "antwort::ja", &[HAUS, KELLER]),
+        ("text ja is not true", "antwort::true", &[KELLER]),
+        ("text ja, quoted", "antwort::\"ja\"", &[HAUS]),
+        ("text nein, any case", "antwort::nein", &[GARTEN]),
+        ("text nein is not false", "antwort::false", &[]),
+        (
+            "text wahr and a ticked box",
+            "antwort::wahr",
+            &[KELLER, DACH],
+        ),
+        ("text wahr, quoted", "antwort::\"wahr\"", &[DACH]),
+        ("text falsch", "antwort::falsch", &[GROESSE]),
+        ("text containing ja", "notiz::ja", &[]),
+        ("text containing nein", "notiz::nein", &[]),
+        ("text pattern", "notiz::*nein*", &[GROESSE]),
+        ("text jawohl", "notiz::jawohl", &[DACH]),
+    ];
+    let mut wrong = Vec::new();
+    for (name, source, expected) in rows {
+        let mut got = describe(&index, &run(&index, &format!("{p}{source} sort:path")));
+        got.sort_by(|a, b| utf16_cmp(a, b));
+        let mut expected: Vec<String> = expected.iter().map(|s| s.to_string()).collect();
+        expected.sort_by(|a, b| utf16_cmp(a, b));
+        if got != expected {
+            wrong.push(format!(
+                "{name}: `{source}` gave {got:?}, expected {expected:?}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+
+    // A block's own checkbox line, and a text line that merely starts with the word.
+    let d = |s: &str| describe(&index, &run(&index, s));
+    assert_eq!(d("type:tasks erledigt::ja"), vec!["Dach decken"]);
+    assert_eq!(d("type:tasks erledigt::Wahr"), vec!["Dach decken"]);
+    assert_eq!(d("type:tasks erledigt::nein"), vec!["Zaun streichen"]);
+    assert_eq!(d("type:tasks erledigt::FALSCH"), vec!["Zaun streichen"]);
+    assert_eq!(
+        d("type:tasks -erledigt::ja"),
+        vec!["Zaun streichen", "Tür ölen"]
+    );
+    assert_eq!(d("type:tasks erledigt::\"nein, danke\""), vec!["Tür ölen"]);
+}
+
 #[test]
 fn block_filters() {
     let index = built();

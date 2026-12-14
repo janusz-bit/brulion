@@ -70,7 +70,7 @@ Dwa dwukropki filtrują po właściwości — strony (jej nagłówka YAML albo l
 - `koszt::>100`, `koszt::<=1200`, `koszt::100..200` — liczby jak liczby,
 - `termin::<dziś`, `termin::ten-tydzień`, `termin::dziś..+7d` — daty, jak w warunkach na daty wyżej,
 - `właściciel::[[Jan Kowalski]]` — link do tej strony (działa też alias),
-- `pilne::tak` — pole wyboru,
+- `pilne::tak`, `pilne::nie` (także `true` / `false`, `yes` / `no`, `ja` / `nein`, `wahr` / `falsch`) — pole wyboru,
 - `nazwa::*dom*` — wzorzec,
 - `termin::brak` (`none`, `puste`, `keine`, `leer`) — nie ma takiej właściwości (albo jest pusta), `ocena::dowolna` (`any`, `exists`, `beliebig`, `vorhanden`) — jest,
 - `-status::zrobione` — wszystko poza tym; wartości po przecinku to „lub”: `status::planowany,"w toku"`.

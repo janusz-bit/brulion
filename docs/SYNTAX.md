@@ -2021,7 +2021,7 @@ also be quoted (`"termin oddania"::2026-11-01`). A comma list ORs its values; `-
 | `koszt::100..200` | a range, both ends included: numbers, dates (`termin::today..+7d`, `2026-10-01..2026-10-31`) or texts |
 | `termin::2026-10-15`, `termin::this-week`, `termin::<today`, `termin::>=+7d` | a date (`YYYY-MM-DD`, with a time too, or `[[2026-10-15]]`) by the date conditions above: the day or period, before / after it; `termin::overdue` before today |
 | `właściciel::[[Jan Kowalski]]` | a link to that page (also through an alias, `[[Janek]]`); a bare name too (`właściciel::anna`) |
-| `pilne::true`, `pilne::tak`, `pilne::nie` | a checkbox (`true` / `false`, `yes` / `no`, `tak` / `nie`) |
+| `pilne::true`, `pilne::tak`, `pilne::nie`, `dringend::ja`, `dringend::nein` | a checkbox (`true` / `false`, `yes` / `no`, `tak` / `nie`, `ja` / `nein`, `wahr` / `falsch`; letter case does not matter); a text property compares these words as text |
 | `nazwa::*dom*` | a `*` pattern of the text |
 | `termin::none` (`brak`, `empty`, `puste`, `keine`, `leer`), `ocena::any` (`dowolna`, `exists`, `beliebig`, `vorhanden`) | the property is missing or empty / has a value; `-termin::none` = has one |
 | `status::"none"`, `koszt::">5"` | in quotes: always the text itself, never a keyword, operator, number or pattern |

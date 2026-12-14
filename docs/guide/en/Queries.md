@@ -70,7 +70,7 @@ Two colons filter by a property — of a page (its front matter or `key:: value`
 - `cost::>100`, `cost::<=1200`, `cost::100..200` — numbers as numbers,
 - `due::<today`, `due::this-week`, `due::today..+7d` — dates, as in the date conditions above,
 - `owner::[[John Smith]]` — a link to that page (an alias works too),
-- `urgent::true` — a checkbox,
+- `urgent::true`, `urgent::false` (also `yes` / `no`, `tak` / `nie`, `ja` / `nein`, `wahr` / `falsch`) — a checkbox,
 - `name::*house*` — a pattern,
 - `due::none` (`brak`, `empty`, `keine`, `leer`) — no such property (or an empty one), `rating::any` (`dowolna`, `exists`, `beliebig`, `vorhanden`) — it has one,
 - `-status::done` — everything else; values after a comma mean “or”: `status::planned,"in progress"`.
