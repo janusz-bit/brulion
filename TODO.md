@@ -156,22 +156,6 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
   * **Tests:** Rust unit tests in `src-tauri` covering default vs compile-time-disabled update check
     helper behavior.
 
-* **Guard post-await copy timers in `RemotePublishPanel.tsx` and `SettingsAndroidSection.tsx` and
-  adopt `useSaveStatus` in `SettingsAndroidSection.tsx`** *(proposed by Gemini 4 Neon in PR #326,
-  2026-12-14)*
-  * **Problem:** `RemotePublishPanel.tsx:313-321` (`copyUrl`) awaits
-    `navigator.clipboard.writeText(url)` and schedules `window.setTimeout(..., 2000)` without
-    storing/clearing the timer ID on unmount or checking a mounted ref;
-    `SettingsAndroidSection.tsx:480-495` (`handleCopyExample`) clears `copyTimerRef` on unmount but
-    lacks a mounted guard after `await navigator.clipboard.writeText(value)` (so unmounting mid-copy
-    still schedules a timer), and `SettingsAndroidSection.tsx:236-247` (`savePatch`) does not use
-    the shared `useSaveStatus` hook from `SettingsM7Primitives.tsx`.
-  * **Done when:** Both copy handlers guard post-await state/timer updates with a StrictMode-safe
-    mounted ref and clear/replace their timers on unmount and repeat clicks, and
-    `SettingsAndroidSection.tsx` uses `useSaveStatus`.
-  * **Tests:** Vitest fake-timer unmount-during-in-flight and repeat-click tests covering both
-    components.
-
 * **Refresh personal dictionary list in open `SettingsEditorSection.tsx` on `vault.changed` (or add
   `spell.removeWord`)** *(proposed by Opus 5.5 in PR #331, 2026-12-14)*
   * **Problem:** `web/src/views/SettingsEditorSection.tsx:48` fetches `spell.getConfig` only on
