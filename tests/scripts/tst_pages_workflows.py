@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Tests how .github/workflows/ deploy to GitHub Pages (docs/RELEASE_TAURI.md, "GitHub Pages").
+"""Tests how .github/workflows/ deploy to GitHub Pages (docs/RELEASE_TAURI.md, "GitHub Pages") and
+what tauri-release.yml's preflight checks before a release is built.
 
 The site has one owner: .github/workflows/fdroid.yml deploys the whole of it — the download page,
 the F-Droid repository in repo/, the browser app in app/, privacy.html. A Pages deployment replaces
@@ -12,7 +13,12 @@ the whole site, so anything else that deploys would wipe repo/. Checked here:
     wasm-pages.yml passes `deploy: false`, and its own deploy job refuses a site that holds the
     F-Droid repository;
   * fdroid.yml tests a change in a pull request before a push to main deploys it, and skips the
-    "Release v…" commit (its release is not published yet).
+    "Release v…" commit (its release is not published yet);
+  * tauri-release.yml's preflight, which every other job of a release waits for, checks in every
+    run that the committed built-in WASM plugins are those of plugins/ (builtin/SOURCE_SHA256) —
+    plugins.yml does not run for a tag — and for a pull request runs the tests of the release
+    scripts (tst_release.sh, tst_sync_versions.py); a pull request that changes any of these, or
+    the scripts they test, starts it.
 
 Needs PyYAML. Usage: tests/scripts/tst_pages_workflows.py [repository root]
 """
@@ -59,6 +65,16 @@ def steps_using(job: dict, action: str) -> list[int]:
     return [i for i, step in enumerate(job.get("steps", [])) if str(step.get("uses", "")).startswith(action + "@")]
 
 
+def steps_running(job: dict, command: str) -> list[dict]:
+    """The job's steps with `command` as a whole line of their script: not in a comment or an echo,
+    and with nothing after it that would hide its failure (`|| true`)."""
+    return [
+        step
+        for step in job.get("steps", [])
+        if command in (line.strip() for line in str(step.get("run", "")).splitlines())
+    ]
+
+
 docs = {path.name: load(path.name) for path in sorted(WORKFLOWS.glob("*.yml"))}
 release, fdroid, wasm = docs["tauri-release.yml"], docs["fdroid.yml"], docs["wasm-pages.yml"]
 
@@ -101,6 +117,46 @@ expect(
     "the deploy_pages input speaks of the whole site",
     "F-Droid" in release["on"]["workflow_dispatch"]["inputs"]["deploy_pages"]["description"],
 )
+
+# --- tauri-release.yml: what preflight checks ----------------------------------------------------------
+# No other workflow runs the tests of the release scripts, and plugins.yml, which checks the
+# built-in WASM plugins against plugins/, does not run for a tag: preflight is the one place.
+# Each command is looked for as a whole line of a step's script (steps_running).
+PLUGINS_MANIFEST = "rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256"
+FRESH_PLUGINS = f"sha256sum -c --quiet {PLUGINS_MANIFEST}"
+SCRIPT_TESTS = ("python3 tests/scripts/tst_sync_versions.py", "bash tests/scripts/tst_release.sh")
+job = release["jobs"]["preflight"]
+expect(
+    "preflight runs for a pull request and for the release's own run (workflow_dispatch)",
+    condition(job) == "github.event_name != 'push'" and not job.get("continue-on-error"),
+)
+for job_id, other in release["jobs"].items():
+    if job_id not in ("handoff", "preflight"):
+        needs = other.get("needs", [])
+        expect(f"{job_id} waits for preflight", "preflight" in ([needs] if isinstance(needs, str) else needs))
+for command in (*SCRIPT_TESTS, FRESH_PLUGINS):
+    found = steps_running(job, command)
+    expect(f"preflight runs {command}", found)
+    expect("... and its failure fails the job (no continue-on-error)", found and not any(step.get("continue-on-error") for step in found))
+    if command == FRESH_PLUGINS:
+        # The check of what a release ships: in every run, the one that builds the release too.
+        expect("... in every run, the release's own too (no `if`)", any("if" not in step for step in found))
+    else:
+        # A test of the scripts that cut the release: of no use once the tag is there.
+        expect(
+            "... for a pull request",
+            any(condition(step) in ("", "github.event_name == 'pull_request'") for step in found),
+        )
+for path in (
+    ".github/workflows/tauri-release.yml",
+    "scripts/release.sh",
+    "scripts/sync-versions.py",
+    "scripts/build-wasm-plugins.sh",
+    "tests/scripts/tst_release.sh",
+    "tests/scripts/tst_sync_versions.py",
+    PLUGINS_MANIFEST,
+):
+    expect(f"a pull request that changes {path} runs preflight", path in paths)
 
 # --- who deploys ------------------------------------------------------------------------------------
 deployers = {}
