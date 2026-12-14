@@ -825,6 +825,7 @@ impl AppBackend {
                 | "encryption.encryptInline"
                 | "encryption.decryptInline"
                 | "spell.setConfig"
+                | "settings.set"
                 | "commands.run"
         ) {
             Some(params.clone())
@@ -836,11 +837,14 @@ impl AppBackend {
         // this RPC receive a fresh own-write echo timestamp.
         let _ = self.shell.drain_written_paths();
         let mut result = self.shell.handle_rpc(method, params);
-        let events = self.drain_events();
+        let mut events = self.drain_events();
         let mut watcher = WatcherTransition::default();
 
         if let Ok(value) = &mut result {
             self.after_rpc_success(method, params_snapshot.as_ref(), value);
+            // What the follow-up wrote (e.g. the welcome journal in a newly chosen language)
+            // reaches the views with this request's events.
+            events.extend(self.shell.drain_events());
             let curr_root = self.active_vault_path.clone();
             let root_changed = curr_root != prev_root;
             if root_changed {
@@ -1189,8 +1193,16 @@ impl AppBackend {
             }
             "settings.set" => {
                 if let Ok(snapshot) = serde_json::from_value::<AppSettingsSnapshot>(value.clone()) {
+                    let language = snapshot.language;
                     self.persisted.settings = Some(snapshot);
                     self.persist_state();
+                    let language_set = params
+                        .and_then(|p| p.get("patch"))
+                        .and_then(|patch| patch.get("language"))
+                        .is_some();
+                    if language_set && self.active_vault_path.is_some() {
+                        relocalize_welcome_journal(&mut self.shell, language);
+                    }
                 }
             }
             "spell.setConfig" => {
@@ -1411,33 +1423,66 @@ fn read_open_vault_status(shell: &mut AppShell) -> Option<VaultStatus> {
     (status.open && !status.path.is_empty()).then_some(status)
 }
 
-fn seed_welcome_journal(shell: &mut AppShell, language: UiLanguage) {
+/// The page id of today's journal in the open notebook (`None` when it cannot be told).
+fn today_journal_page_id(shell: &mut AppShell) -> Option<String> {
     let journal_val = match shell.handle_rpc("journal.list", json!({ "limit": 1 })) {
         Ok(v) => v,
         Err(e) => {
-            log::warn!("cannot query journal.list while seeding starter note: {e}");
-            return;
+            log::warn!("cannot query journal.list for today's journal: {e}");
+            return None;
         }
     };
     let journal: JournalListResult = match serde_json::from_value(journal_val) {
         Ok(j) => j,
         Err(e) => {
-            log::warn!("cannot decode journal.list while seeding starter note: {e}");
-            return;
+            log::warn!("cannot decode journal.list for today's journal: {e}");
+            return None;
         }
     };
-    let Some(today) = journal
+    let today = journal
         .days
         .iter()
         .find(|day| day.is_today)
-        .or_else(|| journal.days.first())
-    else {
+        .or_else(|| journal.days.first())?;
+    let page_id = today.page_id.trim();
+    (!page_id.is_empty()).then(|| page_id.to_owned())
+}
+
+/// Puts today's journal into `language` while it still holds, untouched, the welcome note of
+/// another language.
+///
+/// The default notebook is made, and its first journal seeded ([`seed_welcome_journal`]),
+/// when the app starts — before the first-run setup asks for a language; the language picked
+/// there (or later, the same day) follows here. The write is a compare-and-swap against the
+/// other language's welcome text, so a note the user has written into is never touched.
+fn relocalize_welcome_journal(shell: &mut AppShell, language: UiLanguage) {
+    let Some(page_id) = today_journal_page_id(shell) else {
         return;
     };
-    let page_id = today.page_id.trim();
-    if page_id.is_empty() {
-        return;
+    let content = welcome_starter_content(language);
+    for seeded in [UiLanguage::Pl, UiLanguage::En, UiLanguage::De] {
+        if seeded == language {
+            continue;
+        }
+        let written = shell.handle_rpc(
+            "page.write",
+            json!({
+                "pageId": &page_id,
+                "content": content,
+                "baseContent": welcome_starter_content(seeded),
+            }),
+        );
+        if written.is_ok() {
+            return;
+        }
     }
+}
+
+fn seed_welcome_journal(shell: &mut AppShell, language: UiLanguage) {
+    let Some(page_id) = today_journal_page_id(shell) else {
+        return;
+    };
+    let page_id = page_id.as_str();
     let content = welcome_starter_content(language);
     if let Err(e) = shell.handle_rpc(
         "page.write",
@@ -4578,6 +4623,112 @@ mod tests {
         assert!(en_page.content.contains("Welcome to Brulion"));
         assert!(en_page.content.contains("[[Wikilinks]]"));
         assert!(welcome_starter_content(UiLanguage::De).contains("Willkommen bei Brulion"));
+    }
+
+    /// Today's journal of a fresh notebook, read through the backend.
+    fn today_journal_text(backend: &mut AppBackend) -> (String, String) {
+        let journal: JournalListResult = serde_json::from_value(
+            backend
+                .dispatch("journal.list", json!({ "limit": 1 }))
+                .unwrap(),
+        )
+        .unwrap();
+        let today = journal.days.iter().find(|d| d.is_today).unwrap();
+        let page: PageDetail = serde_json::from_value(
+            backend
+                .dispatch("page.read", json!({ "pageId": &today.page_id }))
+                .unwrap(),
+        )
+        .unwrap();
+        (today.page_id.clone(), page.content)
+    }
+
+    #[test]
+    fn first_run_language_choice_rewrites_the_untouched_welcome_journal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state_path = tmp.path().join("config").join("shell-state.json");
+        let default_vault = tmp.path().join("Brulion");
+        let mut backend = AppBackend::with_state_path_and_default_vault(
+            Some(state_path.clone()),
+            Some(default_vault.clone()),
+        );
+        let _ = backend.drain_events();
+        // The notebook is made (and today's journal seeded) before the setup asks for a
+        // language, so the seed is in the default one.
+        let (page_id, seeded) = today_journal_text(&mut backend);
+        assert_eq!(seeded, welcome_starter_content(UiLanguage::Pl));
+
+        // Picking English in the setup leaves today's journal in English, and says so.
+        let outcome =
+            backend.dispatch_with_effects("settings.set", json!({ "patch": { "language": "en" } }));
+        assert!(outcome.result.is_ok());
+        assert!(
+            outcome
+                .events
+                .iter()
+                .any(|e| matches!(e, ShellEvent::VaultChanged { .. })),
+            "{:?}",
+            outcome.events
+        );
+        let (_, english) = today_journal_text(&mut backend);
+        assert_eq!(english, welcome_starter_content(UiLanguage::En));
+        assert!(!english.contains("Witaj"));
+        let on_disk = fs::read_to_string(default_vault.join(&page_id)).unwrap();
+        assert_eq!(on_disk, welcome_starter_content(UiLanguage::En));
+
+        // German, then Polish again: each choice is followed while the note is untouched.
+        backend
+            .dispatch("settings.set", json!({ "patch": { "language": "de" } }))
+            .unwrap();
+        assert_eq!(
+            today_journal_text(&mut backend).1,
+            welcome_starter_content(UiLanguage::De)
+        );
+        backend
+            .dispatch("settings.set", json!({ "patch": { "language": "pl" } }))
+            .unwrap();
+        assert_eq!(
+            today_journal_text(&mut backend).1,
+            welcome_starter_content(UiLanguage::Pl)
+        );
+
+        // Settings without a language, or the same language again, write nothing.
+        backend
+            .dispatch("settings.set", json!({ "patch": { "dark": true } }))
+            .unwrap();
+        backend
+            .dispatch("settings.set", json!({ "patch": { "language": "pl" } }))
+            .unwrap();
+        assert_eq!(
+            today_journal_text(&mut backend).1,
+            welcome_starter_content(UiLanguage::Pl)
+        );
+
+        // Once the user wrote into the note it is theirs: another language leaves it be.
+        let edited = format!(
+            "{}- Zażółć gęślą jaźń\n",
+            welcome_starter_content(UiLanguage::Pl)
+        );
+        backend
+            .dispatch(
+                "page.write",
+                json!({ "pageId": &page_id, "content": &edited }),
+            )
+            .unwrap();
+        backend
+            .dispatch("settings.set", json!({ "patch": { "language": "en" } }))
+            .unwrap();
+        assert_eq!(today_journal_text(&mut backend).1, edited);
+        assert_eq!(
+            fs::read_to_string(default_vault.join(&page_id)).unwrap(),
+            edited
+        );
+
+        // A restart with the chosen language seeds nothing again.
+        drop(backend);
+        let mut again =
+            AppBackend::with_state_path_and_default_vault(Some(state_path), Some(default_vault));
+        assert_eq!(today_journal_text(&mut again).1, edited);
     }
 
     #[test]

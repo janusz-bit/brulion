@@ -4,9 +4,46 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
-import { until, useApp } from './lib/app.mjs';
+import { App, Profile, until, useApp } from './lib/app.mjs';
 
 const session = useApp({ after, afterEach });
+
+// First, before the shared profile below starts (on Windows every profile is the real one): a
+// profile of its own, set up in English on an English system.
+test('the setup in English leaves today\'s journal in English', async () => {
+  const profile = new Profile({ env: { LANG: 'en_US.UTF-8', LC_ALL: '', LC_MESSAGES: '' } });
+  let app;
+  try {
+    app = await App.start(profile);
+    await app.waitFor({ objectName: 'intro-view' }, 30_000);
+    await app.click({ objectName: 'intro-lang-en' });
+    await app.waitFor({ text: 'Welcome to Brulion', exact: true });
+    for (let step = 0; step < 4; step += 1) {
+      await app.click({ objectName: 'intro-next-btn' });
+    }
+    await app.waitFor({ objectName: 'intro-view', gone: true });
+    await app.idle();
+
+    assert.equal((await app.state()).language, 'en');
+    const file = await app.journalFile();
+    const journal = await until(async () => {
+      const text = await app.read(file);
+      return /^- Welcome to Brulion/m.test(text) ? text : null;
+    }, 'the journal file is in English');
+    assert.doesNotMatch(journal, /Witaj|Brulionie/);
+    assert.match(journal, /^- \[ \] Write your first note or task #start$/m);
+    await app.waitFor({ text: 'Welcome to Brulion — this is today' });
+    assert.equal(await app.exists({ text: 'Witaj w Brulionie — to Twój dzisiejszy dziennik' }), false);
+  } catch (error) {
+    if (app) {
+      console.error(app.log());
+    }
+    throw error;
+  } finally {
+    await app?.stop();
+    profile.remove();
+  }
+});
 
 test('a new profile is greeted with the setup, which ends in today\'s journal', async () => {
   const app = await session.app();
