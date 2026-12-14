@@ -333,17 +333,6 @@ no open items left.
   * **Tests:** Vitest tests in `web/src/views/SettingsParityM7.test.tsx` covering failed spellcheck
     save and retry behavior.
 
-* **Place editor caret at click position in `BlockItem.tsx` instead of block start** *(proposed by
-  Opus 5.5 in PR #316, 2026-12-14)*
-  * **Problem:** Clicking a rendered block's text in `web/src/shell/BlockItem.tsx` focuses the block
-    without setting `pendingCaretOffset`, so `selectionStart` lands at `0` (the start of the block)
-    instead of where the user clicked.
-  * **Done when:** Clicking rendered block text computes the clicked character offset (e.g. via
-    `caretPositionFromPoint` / `caretRangeFromPoint` mapped back to markdown source offset) and
-    places the caret there (including Polish diacritics and inline formatting).
-  * **Tests:** Vitest tests for `BlockItem` click-to-caret mapping and a desktop E2E test in
-    `tests/desktop/` verifying clicking the end/middle of a block and typing inserts at that point.
-
 * **Close wiki-link suggestion listbox after selection and support `Alt+Enter` to follow link at
   caret** *(proposed by Opus 5.5 in PR #316, 2026-12-14)*
   * **Problem:** In the block editor, typing `[[Rec` and pressing `Enter` inserts `[[Recipes]]` but
@@ -707,3 +696,23 @@ no open items left.
   * **Tests:** Rust integration tests in `brulion-app-shell`, `src-tauri`, and `brulion-tr`
     verifying switching UI language to `pl`/`de`/`en` updates `tr!` output live (including Todoist
     import warnings/errors).
+
+* **Report the focused editor's selection in the remote control's item description** *(proposed by
+  Fable 5.2 in PR #341, 2026-12-14)*
+  * **Problem:** `describe()` in `web/src/shell/ipcDomBridge.ts` reports an item's text and
+    geometry but omits `selectionStart`/`selectionEnd`, so `tests/desktop/` can only infer the
+    editor caret position indirectly by typing a marker character.
+  * **Done when:** `app state`'s `focusedItem` (and `find` items) for `<textarea>` / `<input>`
+    elements include `selection: { start, end }`, and `docs/CLI.md` ("Remote control") documents it.
+  * **Tests:** Vitest tests in `web/src/shell/ipcDomBridge.test.tsx` and a desktop E2E test in
+    `tests/desktop/` reading `focusedItem.selection`.
+
+* **Share one inline token regex between `InlineMarkdown.tsx` and `clickCaretOffset.ts`** *(proposed
+  by Fable 5.2 in PR #341, 2026-12-14)*
+  * **Problem:** `web/src/shell/clickCaretOffset.ts` duplicates `InlineMarkdown.tsx`'s inline token
+    regex (`INLINE_TOKEN_RE`) with a source-text comparison test keeping them in sync.
+  * **Done when:** `InlineMarkdown.tsx` exports the shared inline token expression (or source
+    offset metadata) used directly by `clickCaretOffset.ts`, removing the duplicated regex and
+    text-comparison test.
+  * **Tests:** `npm --prefix web run check` with `web/src/shell/clickCaretOffset.test.tsx` and
+    `web/src/shell/BlockItemCaret.test.tsx` green.
