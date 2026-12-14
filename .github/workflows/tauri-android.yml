@@ -15,6 +15,7 @@ on:
       - scripts/tauri-android-helpers.py
       - scripts/tauri-android-signing.py
       - tests/scripts/tst_tauri_android_helpers.sh
+      - tests/scripts/fdroid-fixture-apk.py
       - tests/scripts/tst_tauri_android_signing.sh
       - .github/workflows/tauri-android.yml
       - src-tauri/tauri.android.conf.json

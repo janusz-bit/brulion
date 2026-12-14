@@ -1,6 +1,8 @@
 # Brulion's site on GitHub Pages (https://<owner>.github.io/brulion/) with its own F-Droid repository
 # under repo/: scripts/fdroid-repo.sh builds it from the APKs of the last three published releases
-# (the release key's own arm64-v8a APKs, as on GitHub), the texts, icon and screenshots of
+# (the release key's own APKs, as on GitHub: arm64-v8a and armeabi-v7a, each with its versionCode —
+# scripts/tauri-android-helpers.py reads it —; only arm64-v8a of a release up to 0.48.0, whose APKs
+# share one), the texts, icon and screenshots of
 # fastlane/metadata/android and packaging/fdroid-repo, signs its index with the repository's key and
 # adds the landing page (the newest release's Tauri v2 files to download, QR code, fingerprint),
 # that release's browser version in app/ (its brulion-web-wasm-<version>.zip unpacked: the page's
@@ -20,7 +22,7 @@
 # so the change shows without waiting for the next release. Not for a "Release v…" commit: its new
 # changelogs belong to a release not published yet, and tauri-release.yml rebuilds the site once it
 # is. A pull request that changes any of these only runs the tests (tests/scripts/tst_fdroid_repo.sh
-# with the real `fdroid update` on a fixture APK and keys made on the spot): nothing is deployed and
+# with the real `fdroid update` on fixture APKs and keys made on the spot): nothing is deployed and
 # no secret is read.
 # Secrets (scripts/fdroid-new-keystore.sh): FDROID_KEYSTORE_BASE64, FDROID_KEYSTORE_PASS and
 # FDROID_KEY_ALIAS (default brulion-fdroid). One-time setup: Settings -> Pages -> Build and
@@ -34,6 +36,7 @@ on:
     paths:
       - packaging/fdroid-repo/**
       - scripts/fdroid-repo.sh
+      - scripts/tauri-android-helpers.py
       - scripts/markdown-page.py
       - docs/PRIVACY.md
       - fastlane/metadata/android/**
@@ -43,6 +46,7 @@ on:
     paths:
       - packaging/fdroid-repo/**
       - scripts/fdroid-repo.sh
+      - scripts/tauri-android-helpers.py
       - scripts/markdown-page.py
       - docs/PRIVACY.md
       - fastlane/metadata/android/**

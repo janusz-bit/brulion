@@ -20,19 +20,22 @@
 # release updates from the repository and the other way round. The "added" dates of versions
 # already in the published repository are kept (its index-v2.json is read first).
 #
-# One APK per version: brulion-X.Y.Z-arm64-v8a.apk. A release also has brulion-X.Y.Z-armeabi-v7a.apk
-# with the SAME versionCode (scripts/tauri-android-build.sh gives every ABI major*1000000 +
-# minor*1000 + patch), and `fdroid update` would list both under that versionCode without a word,
-# while F-Droid wants a versionCode to name one APK. So the 32-bit APK is only linked from the page,
-# and after `fdroid update` the signed index is checked: one version per APK, its versionCode the
-# one the file name says.
+# Both APKs of a release: brulion-X.Y.Z-arm64-v8a.apk (64-bit phones) and
+# brulion-X.Y.Z-armeabi-v7a.apk (older 32-bit ones). F-Droid wants a versionCode to name one APK,
+# and each ABI's APK has its own: (major*1000000 + minor*1000 + patch) * 10 + the ABI's digit, 1 for
+# armeabi-v7a and 2 for arm64-v8a (scripts/tauri-android-helpers.py), so a 64-bit phone, which runs
+# both, is offered the arm64-v8a one. The releases up to 0.48.0 gave both APKs ONE versionCode
+# (major*1000000 + minor*1000 + patch), and `fdroid update` would list both under it without a
+# word: of such a release only the arm64-v8a APK goes in, its 32-bit one is only linked from the
+# page. Which it is, is read from each APK's manifest, not guessed from its name; the name has to
+# agree. After `fdroid update` the signed index is checked: one version per APK, with the
+# versionCode read here.
 #
 # Usage: scripts/fdroid-repo.sh [-o OUT] [-n N] [-a APK_DIR] [-u URL] [-r TAG]
 #   -o OUT      output directory, replaced [dist-fdroid]
 #   -n N        the APKs of the last N published releases (no drafts, no pre-releases) [3]
 #   -a APK_DIR  the APKs from this directory instead of the releases (local runs, e.g.
-#               dist-android-tauri): its brulion-X.Y.Z-arm64-v8a.apk files; the armeabi-v7a ones
-#               are left out
+#               dist-android-tauri): its brulion-X.Y.Z-<abi>.apk files
 #   -u URL      the site's address, ending in / [https://<owner>.github.io/<repo>/ of GH_REPO]
 #   -r TAG      the published release vX.Y.Z whose files the page offers and whose browser
 #               version app/ holds [the newest of the N releases; with -a the latest published
@@ -42,7 +45,8 @@
 #      GH_REPO [janusz-bit/brulion]; GH_TOKEN for gh (downloads).
 # Needs fdroidserver (`fdroid`, 2.4), keytool (JDK 17+), apksigner (on PATH or in the Android SDK's
 # build-tools of $ANDROID_HOME), curl, unzip, gh (also with -a: the page's release and its browser
-# version) and python3 (the index check and the privacy policy's page, its standard library only).
+# version) and python3 (the APKs' versionCodes — scripts/tauri-android-helpers.py —, the index
+# check and the privacy policy's page, its standard library only).
 # On NixOS:
 #   nix shell nixpkgs#fdroidserver nixpkgs#jdk21_headless nixpkgs#apksigner nixpkgs#gh nixpkgs#unzip \
 #     -c scripts/fdroid-repo.sh
@@ -50,6 +54,7 @@ set -euo pipefail
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 APP_ID=io.github.januszbit.brulion
+HELPERS=$ROOT/scripts/tauri-android-helpers.py
 
 die() {
   printf 'fdroid-repo: error: %s\n' "$*" >&2
@@ -130,33 +135,60 @@ repo_keyalias: $alias
 EOF
 )
 
-# The APKs: one per version, arm64-v8a (see the header). A folder of local builds also holds the
-# armeabi-v7a APK of each version; any other name is refused below.
+# The APKs: both ABIs of each release (see the header).
 if [[ -n $apk_dir ]]; then
   shopt -s nullglob
   found=("$apk_dir"/*.apk)
   shopt -u nullglob
   ((${#found[@]})) || die "no .apk in $apk_dir"
-  apks=()
-  for apk in "${found[@]}"; do
-    if [[ ${apk##*/} =~ ^brulion-[0-9]+\.[0-9]+\.[0-9]+-armeabi-v7a\.apk$ ]]; then
-      log "${apk##*/} is left out: it has the versionCode of the arm64-v8a APK"
-    else
-      apks+=("$apk")
-    fi
-  done
-  ((${#apks[@]})) || die "no brulion-X.Y.Z-arm64-v8a.apk in $apk_dir"
-  cp -- "${apks[@]}" "$work/repo/"
+  cp -- "${found[@]}" "$work/repo/"
 else
   mapfile -t tags < <(gh release list --exclude-drafts --exclude-pre-releases --limit "$releases" \
     --json tagName --jq '.[].tagName' | sed '/^[[:space:]]*$/d')
   ((${#tags[@]})) || die "no published release in $GH_REPO"
   for tag in "${tags[@]}"; do
-    log "APK of $tag"
-    gh release download "$tag" --pattern 'brulion-*-arm64-v8a.apk' --dir "$work/repo" ||
-      die "no APK in the release $tag"
+    log "APKs of $tag"
+    gh release download "$tag" --pattern 'brulion-*-arm64-v8a.apk' --pattern 'brulion-*-armeabi-v7a.apk' \
+      --dir "$work/repo" || die "no APK in the release $tag"
+    [[ -s $work/repo/brulion-${tag#v}-arm64-v8a.apk ]] || die "the release $tag has no brulion-${tag#v}-arm64-v8a.apk"
   done
 fi
+
+# Each APK's versionCode, from its manifest: its ABI's own, or the one all ABIs of its version share
+# (a release up to 0.48.0); the helper refuses an APK that says anything else, or has another name.
+# Per APK: "<versionCode> <version> <abi> <the version's universal code> <its shared code>".
+apks=("$work/repo"/*.apk)
+apk_codes=$(python3 -I "$HELPERS" apk-codes "${apks[@]}") || die "cannot tell the versionCodes of the APKs"
+mapfile -t apk_codes <<<"$apk_codes"
+((${#apk_codes[@]} == ${#apks[@]})) || die "the versionCodes of ${#apks[@]} APKs: ${#apk_codes[@]} lines"
+# One APK per versionCode. Where the APKs of a version share one, its arm64-v8a APK stays.
+declare -A apk_with_code=() dropped=()
+for i in "${!apks[@]}"; do
+  read -r code version abi _ <<<"${apk_codes[$i]}"
+  name=${apks[$i]##*/}
+  other=${apk_with_code[$code]:-}
+  if [[ -z $other ]]; then
+    apk_with_code[$code]=$name
+    continue
+  fi
+  if [[ $abi == arm64-v8a && $other == "brulion-$version-"* ]]; then
+    drop=$other
+    apk_with_code[$code]=$name
+  elif [[ $other == "brulion-$version-arm64-v8a.apk" ]]; then
+    drop=$name
+  else
+    die "$other and $name share the versionCode $code"
+  fi
+  log "$drop is left out: it shares the versionCode $code with brulion-$version-arm64-v8a.apk (a release from before each ABI had its own)"
+  dropped[$drop]=1
+  rm -- "$work/repo/$drop"
+done
+# The build entries: "<versionCode> <version> <universal code> <shared code>", lowest code first.
+builds=$(for i in "${!apks[@]}"; do
+  [[ -n ${dropped[${apks[$i]##*/}]:-} ]] && continue
+  read -r code version _ universal shared <<<"${apk_codes[$i]}"
+  echo "$code $version $universal $shared"
+done | sort -n)
 
 # The release the page offers for download (-r; else the newest of the repository's releases, with
 # -a the latest published one). The page links its files directly (…/releases/download/<tag>/<file>),
@@ -216,26 +248,33 @@ log "the browser version of $tag in app/ ($(du -sh -- "$work/app" | cut -f1))"
 
 # Texts, icon and screenshots: fdroid reads the fastlane layout from metadata/<app id>/<locale>/.
 # A version gets its changelog (changelogs/<versionCode>.txt) only through a build entry of its
-# own, so every APK gets one (versionCode = major*1000000 + minor*1000 + patch, from the file name
-# brulion-X.Y.Z-arm64-v8a.apk as scripts/tauri-android-build.sh writes it); the newest is the
-# current one.
-builds=$(cd "$work/repo" && for f in *.apk; do
-  [[ $f =~ ^brulion-([0-9]+)\.([0-9]+)\.([0-9]+)-arm64-v8a\.apk$ ]] ||
-    die "unexpected APK name $f (brulion-X.Y.Z-arm64-v8a.apk)"
-  printf '%d %s\n' $((10#${BASH_REMATCH[1]} * 1000000 + 10#${BASH_REMATCH[2]} * 1000 + 10#${BASH_REMATCH[3]})) \
-    "${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
-done | sort -n)
+# own, so every APK gets one, with the versionCode read from it above. The current one is the
+# highest: the newest release's arm64-v8a APK, so no APK of that release is above it (a client
+# takes what is above the current versionCode for a beta).
 {
   cat "$ROOT/packaging/fdroid-repo/$APP_ID.yml"
   echo
   echo "Builds:"
-  while read -r code name; do
+  while read -r code name _; do
     printf '  - versionName: %s\n    versionCode: %s\n    commit: v%s\n\n' "$name" "$code" "$name"
   done <<<"$builds"
-  read -r code name <<<"$(tail -n 1 <<<"$builds")"
+  read -r code name _ <<<"$(tail -n 1 <<<"$builds")"
   printf 'CurrentVersion: %s\nCurrentVersionCode: %s\n' "$name" "$code"
 } >"$work/metadata/$APP_ID.yml"
 cp -r -- "$ROOT/fastlane/metadata/android" "$work/metadata/$APP_ID"
+# fastlane has one changelog per version and locale, named by the versionCode of the version's
+# universal package (ABI digit 0; scripts/release.sh) or, up to 0.48.0, by the one code all its
+# APKs had. Each APK gets that text under its own versionCode (here, in the copy fdroid reads).
+while read -r code _ universal shared; do
+  for dir in "$work/metadata/$APP_ID"/*/changelogs; do
+    [[ -d $dir && ! -e $dir/$code.txt ]] || continue
+    for source in "$dir/$universal.txt" "$dir/$shared.txt"; do
+      [[ -f $source ]] || continue
+      cp -- "$source" "$dir/$code.txt"
+      break
+    done
+  done
+done <<<"$builds"
 # The repository's icon: fdroidserver 2.4.5 (PyPI) reads `repo_icon` as a path from the working
 # directory and copies it into repo/icons/ (a missing one becomes a QR code placeholder); newer
 # ones look in repo/icons/ first. Both find it this way.
@@ -257,9 +296,9 @@ for f in index-v1.jar index-v2.json entry.jar index.png; do
   [[ -s $work/repo/$f ]] || die "fdroid update wrote no repo/$f"
 done
 # The signed index against the APKs: `fdroid update` reads the versionCode from each APK and lists
-# two APKs with one versionCode without complaint (both ABIs of a release have one), and it leaves
-# out an APK it cannot read or verify. Neither may reach the site: every APK is one version, with
-# the versionCode its build entry (and so its changelog) has.
+# two APKs with one versionCode without complaint, and it leaves out an APK it cannot read or
+# verify. Neither may reach the site: every APK is one version, with the versionCode its build
+# entry (and so its changelog) has.
 mapfile -t build_codes < <(cut -d' ' -f1 <<<"$builds")
 index_problem=$(python3 -I -c '
 import json, sys
@@ -272,7 +311,7 @@ show = lambda numbers: " ".join(map(str, numbers))
 if shared:
     print(f"two APKs share the versionCode {shared[0]}")
 elif codes != sorted(map(int, names)):
-    print(f"the signed index lists the versionCodes {show(codes)}, the APK names say {show(sorted(map(int, names)))}")
+    print(f"the signed index lists the versionCodes {show(codes)}, the APKs say {show(sorted(map(int, names)))}")
 ' "$work/repo/index-v2.json" "$APP_ID" "${build_codes[@]}") || die "cannot read repo/index-v2.json"
 [[ -z $index_problem ]] || die "$index_problem"
 

@@ -1429,8 +1429,51 @@ fastlane/metadata/android/
 └── pl/                         the same in Polish, with its own Polish phoneScreenshots/
 ```
 
-`versionCode` = major·1000000 + minor·1000 + patch (`8001.txt` for 0.8.1, as
-`scripts/tauri-android-helpers.py` derives it for every ABI). The `changelogs/` files are written
+**`versionCode`: one per ABI.** `versionCode` = (major·1000000 + minor·1000 + patch)·10 + the
+ABI's digit, derived by `scripts/tauri-android-helpers.py` (`version-code`):
+
+| Package | Digit | 0.48.1 |
+|---|---|---|
+| every ABI in one: the `.aab` (Google Play), a multi-ABI `-tauri.apk` | 0 | 480010 |
+| `armeabi-v7a` (older 32-bit phones) | 1 | 480011 |
+| `arm64-v8a` (64-bit phones) | 2 | 480012 |
+| `x86` | 3 | 480013 |
+| `x86_64` (the emulator, the end-to-end test APK) | 4 | 480014 |
+
+So the APKs of one release stand side by side in an F-Droid repository, where a `versionCode`
+names one APK (below, "Brulion's own F-Droid repository"). A device that runs two ABIs (a 64-bit
+phone also runs `armeabi-v7a`) is offered the highest `versionCode` it can install, hence the
+higher digit for the 64-bit ABI of each pair. Minor and patch stay below 1000 and major below 210
+(Android's limit is 2100000000); `scripts/release.sh` refuses anything else.
+
+*Updating from the releases before.* Up to 0.48.0 every package of a release — both APKs and the
+`.aab` — had one `versionCode`, major·1000000 + minor·1000 + patch (48000 for 0.48.0; checked on
+the release's APKs). The lowest code of any later version (480010 for 0.48.1) is above all of
+them, and every code of a version is above every code of the version before it, so whatever is
+installed — either ABI's APK or Google Play's bundle — is updated by any package of a later
+version; a build of 0.48.0 from `main` (480000 and up) also installs over the released 0.48.0.
+`tests/scripts/tst_tauri_android_helpers.sh` checks these orderings. Within one version Android
+takes a change of ABI only upwards (`armeabi-v7a` → `arm64-v8a`), which is the direction a phone
+moves in.
+
+*How the build gets them.* `scripts/tauri-android-build.sh` writes the codes into the generated
+project's `app/tauri.properties` in its prepare stage (`write-metadata`:
+`tauri.android.versionCode` is the universal one, `brulion.android.versionCode.<flavor>` those of
+the ABI flavors `arm`, `arm64`, `x86`, `x86_64`), appends a block to `app/build.gradle.kts` that
+gives each flavor its code (`patch-version-codes`, idempotent), and in the package stage reads the
+`versionCode` back from every APK's manifest (`apk-version-code`) and refuses an APK that has
+another one. An explicit `bundle.android.versionCode` in the Tauri config is taken as it is, for
+every ABI.
+
+*The changelogs' names.* fastlane has one "what's new" per version and locale, named by the
+`versionCode` of the version's universal package — the one Google Play's bundle has:
+`480010.txt` for 0.48.1. The releases up to 0.48.0 keep their names without the digit (`8001.txt`
+for 0.8.1, `48000.txt` for 0.48.0). Brulion's own F-Droid repository hands the text to each ABI's
+APK under that APK's `versionCode` when it is built (below); a store that reads
+`changelogs/<versionCode>.txt` by an APK's own code straight from this repository (IzzyOnDroid)
+would need that file added.
+
+The `changelogs/` files are written
 by `scripts/release.sh` at every release (docs/RELEASE_TAURI.md) from `.github/release-notes.md`: the English one (`en-US`) lists the
 bullets of its "What's new in …" section, the Polish one (`pl`) those of "Nowości w …", each with
 a link to the full release notes. The other files are changed by hand — the descriptions
@@ -1478,27 +1521,41 @@ offers updates by itself.
   from GitHub updates from the repository without uninstalling (and the other way round). An APK
   from f-droid.org, if F-Droid signed it itself (below, "Signing: a decision for the owner"),
   would have a different signature.
-* **One APK per version: `brulion-<version>-arm64-v8a.apk`** (64-bit phones). A release also has
-  `brulion-<version>-armeabi-v7a.apk` for older 32-bit phones, but `scripts/tauri-android-build.sh`
-  gives every ABI of a version the same `versionCode` (major·1000000 + minor·1000 + patch;
-  checked on v0.48.0: both APKs say 48000), and `fdroid update` lists two such APKs under one
-  `versionCode` without complaint, while F-Droid expects a `versionCode` to name one APK. So the
-  32-bit APK stays out of the repository and is linked from the download page; after
-  `fdroid update` the script checks the signed index (one version per APK, its `versionCode` the
-  one the file name says) and refuses anything else.
-* The last three releases (no test releases); an APK is about 21 MB, so about 63 MB together, and
-  with the browser version in `app/` (about 27 MB) about 90 MB out of the 1 GB limit of a GitHub
-  Pages site. The description, icon, screenshots and each version's "what's new" come from
+* **Both APKs of a release: `brulion-<version>-arm64-v8a.apk`** (64-bit phones) **and
+  `brulion-<version>-armeabi-v7a.apk`** (older 32-bit phones). F-Droid expects a `versionCode` to
+  name one APK, and each ABI's APK has its own (above, "`versionCode`: one per ABI": …1 for
+  `armeabi-v7a`, …2 for `arm64-v8a`), so the index lists a release twice, once per ABI with its
+  `nativecode` and "what's new", and the client offers a phone the APK it runs — a 64-bit phone the
+  `arm64-v8a` one, the higher code.
+* **Only `arm64-v8a` of a release up to 0.48.0.** Those releases gave both APKs one `versionCode`
+  (checked on v0.48.0: both say 48000), and `fdroid update` lists two such APKs under one
+  `versionCode` without complaint. Their 32-bit APK stays out and is linked from the download page
+  (the newest release's) and from the release on GitHub. The script does not guess which kind a
+  release is from its number: it reads the `versionCode` from each APK's manifest
+  (`scripts/tauri-android-helpers.py apk-codes`), takes an APK whose code is its ABI's own or the
+  one its version's APKs shared, leaves out the 32-bit APK where two share one, and refuses an APK
+  whose code is neither or whose name is not `brulion-<version>-<abi>.apk`. After `fdroid update`
+  it checks the signed index — one version per APK, with the `versionCode` read from it — and
+  refuses anything else.
+* The last three releases (no test releases); an APK is about 20 MB, so with both ABIs of three
+  releases about 120 MB, and with the browser version in `app/` (about 27 MB) about 150 MB out of
+  the 1 GB limit of a GitHub Pages site (until three releases with a `versionCode` per ABI are
+  out, less: the site built from v0.48.0, v0.47.0 and v0.46.1 is 88 MB). The description, icon,
+  screenshots and each version's "what's new" come from
   `fastlane/metadata/android` (above), the categories and links from
   `packaging/fdroid-repo/io.github.januszbit.brulion.yml`.
 * The new-version message from GitHub (above) stays — it is the same APK; F-Droid usually offers
   the update at the same time.
 
 **How it is made.** `.github/workflows/fdroid.yml` runs `scripts/fdroid-repo.sh` with
-fdroidserver 2.4.5 (PyPI): it downloads the arm64-v8a APKs of the last three published releases
-(`gh release download`), copies the metadata (fastlane as `metadata/<id>/<language>/`, and for each
-APK a `Builds:` entry with its `versionCode` from the file name — only this way does F-Droid connect
-the version with its `changelogs/<versionCode>.txt`; the newest is `CurrentVersionCode`), reads the
+fdroidserver 2.4.5 (PyPI): it downloads both APKs of the last three published releases
+(`gh release download`), reads their `versionCode`s and leaves out the 32-bit APK of a release whose
+APKs share one, copies the metadata (fastlane as `metadata/<id>/<language>/`; for each APK a
+`Builds:` entry with its `versionCode`, and the version's changelog copied to
+`changelogs/<the APK's versionCode>.txt` — from `<the universal versionCode>.txt`, for a release up
+to 0.48.0 from the name without the ABI digit; a file already there is kept — only this way does
+F-Droid connect each APK with a "what's new"; `CurrentVersionCode` is the highest, the newest
+release's `arm64-v8a`, so no APK of that release counts as a beta), reads the
 published `repo/index-v2.json` (it keeps the dates when versions already there were added), runs
 `fdroid update` (index `index-v1.jar`, `index-v2.json` + `entry.jar` signed with the repository
 key, QR code `repo/index.png`), checks the index against the APKs, adds the page
@@ -1526,7 +1583,9 @@ input is for a site without an F-Droid repository (a fork) and its deploy job re
 site has `repo/entry.jar`. `tests/scripts/tst_pages_workflows.py` checks this arrangement
 (docs/RELEASE_TAURI.md, "GitHub Pages").
 
-Locally (no deployment, APKs from a folder — the armeabi-v7a ones in it are left out):
+Locally (no deployment, APKs from a folder — every `brulion-<version>-<abi>.apk` in it, as
+`scripts/tauri-android-build.sh` leaves them; a multi-ABI `-tauri.apk` or a test's `-e2e.apk` is
+refused):
 
 ```sh
 read -r -s -p 'Repository key password: ' FDROID_KEYSTORE_PASS; echo; export FDROID_KEYSTORE_PASS
@@ -1573,20 +1632,28 @@ Chromebook; a Mac whose browser says its processor is x86) has no download of it
 in the browser** stays the only button, filled, as it is without JavaScript.
 
 Tests: `tests/scripts/tst_fdroid_repo.sh` runs the script twice over. With stand-ins for `fdroid`,
-`keytool`, `gh`, `curl` and `unzip` — the choice of releases and of the one APK per version, the
-fdroid configuration (passwords only as `{env: …}`, the file readable only by its owner), the
-`Builds:` entries, the metadata, the index check (two APKs with one `versionCode`, an APK whose
-`versionCode` is not its name's, an APK missing from the index), the page with the fingerprint, the
+`keytool`, `gh`, `curl` and `unzip` (the APKs are fixture packages with a real binary manifest, as
+the script reads it) — the choice of releases and of their APKs (both ABIs of a release with a
+`versionCode` per ABI, `arm64-v8a` alone of one whose APKs share a code, a release without the
+32-bit APK, an `armeabi-v7a` APK alone), the fdroid configuration (passwords only as `{env: …}`,
+the file readable only by its owner), the `Builds:` entries, each APK's changelog (from either
+name, never over a file of its own), the metadata, the refused APKs (a `versionCode` that is not
+its name's, another ABI's code, two non-`arm64-v8a` APKs with one code, another file name, a file
+that is no package), the index check (two APKs with one `versionCode`, a `versionCode` fdroid read
+differently, an APK missing from the index), the page with the fingerprint, the
 downloads (every link a file of the release, the sizes, the date, `-r`, every system of the button
 with its link, macOS, the Polish section), the browser version in `app/` (the zip of the page's
 release, also with `-a` and `-r`; the buttons and the link that open it) and rejected data (also a
 browser version that cannot be downloaded or unpacked, is not Brulion's Rust+WASM build or holds a
 symbolic link). Then with the real `fdroid`, `keytool`, `apksigner` and `unzip` (only `gh` and
-`curl` stay stand-ins, nothing is downloaded): fixture APKs of both ABIs
-(`tests/scripts/fdroid-fixture-apk.py` writes a minimal package with a binary manifest) signed with
-a key made on the spot, a repository key made on the spot and a real zip — the signed
-`index-v2.json` (both versions once, arm64-v8a, the newest with its "what's new"), `entry.jar`
-signed with the repository key, `index-v1.jar`, the QR code, the page, `privacy.html` and `app/`.
+`curl` stay stand-ins, nothing is downloaded): fixture APKs of both ABIs of two releases
+(`tests/scripts/fdroid-fixture-apk.py` writes a minimal package with a binary manifest), the newest
+with a `versionCode` per ABI and 0.9.0 with one for both, signed with a key made on the spot, a
+repository key made on the spot and a real zip — the signed `index-v2.json` (the newest release
+twice, each ABI with its `versionCode`, `nativecode` and the version's "what's new" in both
+languages, neither a beta; 0.9.0 once, `arm64-v8a`), `entry.jar` signed with the repository key,
+`index-v1.jar` (the suggested `versionCode` is the `arm64-v8a` one, three APKs), the QR code, the
+page, `privacy.html` and `app/`.
 The second part is skipped when the tools are missing, unless `BRULION_FDROID_REAL=1`:
 
 ```sh

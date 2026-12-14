@@ -94,6 +94,32 @@ check -v 0.8.2 "$tmp/good"
 expect "a missing changelog of the version is reported for each locale" test "$status/$(problems)" = 1/2
 expect "... with its versionCode" has "pl/changelogs/8002.txt: missing (the changelog of 0.8.2"
 
+# From 0.48.1 a version's changelog has the versionCode of its universal package, which ends in
+# the ABI digit 0; the releases up to 0.48.0 keep theirs (one code for every ABI, no digit).
+good "$tmp/digit"
+for locale in en-US pl; do
+  printf 'Zażółć gęślą jaźń\n' >"$tmp/digit/$locale/changelogs/480010.txt"
+  printf 'Zażółć gęślą jaźń\n' >"$tmp/digit/$locale/changelogs/48000.txt"
+done
+check -v 0.48.1 "$tmp/digit"
+expect "0.48.1: the changelog is 480010.txt (the ABI digit 0)" test "$status/$(problems)" = 0/0
+check -v 0.48.0 "$tmp/digit"
+expect "0.48.0, the last release without the digit: 48000.txt" test "$status/$(problems)" = 0/0
+check -v 0.48.2 "$tmp/digit"
+expect "0.48.2: 480020.txt is missing in each locale" test "$status/$(problems)" = 1/2
+expect "... named with the digit" has "en-US/changelogs/480020.txt: missing (the changelog of 0.48.2"
+check -v 1.2.3 "$tmp/digit"
+expect "1.2.3 is 10020030.txt" has "pl/changelogs/10020030.txt: missing (the changelog of 1.2.3"
+rm -- "$tmp/digit"/*/changelogs/480010.txt
+for locale in en-US pl; do printf 'stara nazwa\n' >"$tmp/digit/$locale/changelogs/48001.txt"; done
+check -v 0.48.1 "$tmp/digit"
+expect "0.48.1 under the old name (48001.txt) does not count" test "$status/$(problems)" = 1/2
+expect "... the new one is asked for" has "pl/changelogs/480010.txt: missing (the changelog of 0.48.1"
+rm -- "$tmp/digit"/*/changelogs/48000.txt
+for locale in en-US pl; do printf 'nowa nazwa\n' >"$tmp/digit/$locale/changelogs/480000.txt"; done
+check -v 0.48.0 "$tmp/digit"
+expect "0.48.0 under a name with the digit (480000.txt) does not count" has "pl/changelogs/48000.txt: missing (the changelog of 0.48.0"
+
 good "$tmp/long"
 printf 'ż%s' "$(repeat ż 30)" >"$tmp/long/en-US/title.txt"
 printf '%s\n' "$(repeat a 81)" >"$tmp/long/pl/short_description.txt"

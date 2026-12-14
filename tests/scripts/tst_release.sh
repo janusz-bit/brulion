@@ -490,6 +490,8 @@ rel "$work" 0.3.4 --yes
 expect "an older version is refused" has "0.3.4 is older than the current version 0.3.5"
 rel "$work" 0.1000.0 --yes
 expect "minor 1000 is refused" has "minor and patch must be below 1000"
+rel "$work" 210.0.0 --yes
+expect "major 210 is refused (its versionCodes pass Android's limit)" has "major must be below 210"
 rel "$work" 0.3.5 --yes
 expect "an existing tag is refused" has "tag v0.3.5 already exists"
 rel "$work" 1.0 --yes
@@ -710,6 +712,9 @@ expect "... sending release's unpushed commits along" ancestor "$origin" "$(sha 
 expect "... release is main" same "$origin" release "$origin" main
 expect "... but says v0.3.6's tag stays here" has "they carry the tags v0.3.6, which this run does not push (git push origin v0.3.6)"
 
+# One changelog per locale, named by the versionCode of the version's universal package (the
+# .aab): (major*1000000 + minor*1000 + patch) * 10. The APKs' own codes end in their ABI's digit
+# (scripts/tauri-android-helpers.py); scripts/fdroid-repo.sh gives each of them this text.
 echo "--- the fastlane changelogs of the release's versionCode (F-Droid, IzzyOnDroid)"
 fixture fastlane
 rel "$work" --dry-run patch
@@ -763,10 +768,10 @@ EOF
 } >"$work/.github/release-notes.md"
 git -C "$work" add -A
 git -C "$work" commit -q -m "Update release notes for v0.3.6, fastlane texts"
-pl=fastlane/metadata/android/pl/changelogs/3006.txt en=fastlane/metadata/android/en-US/changelogs/3006.txt
+pl=fastlane/metadata/android/pl/changelogs/30060.txt en=fastlane/metadata/android/en-US/changelogs/30060.txt
 before=$(snapshot "$work")
 rel "$work" --dry-run patch
-expect "a dry run names both changelogs of versionCode 3006" has "fastlane: $pl:"
+expect "a dry run names both changelogs of versionCode 30060 (0.3.6, the ABI digit 0)" has "fastlane: $pl:"
 expect "... the English one too" has "fastlane: $en:"
 expect "... with the texts it writes" has "| • Zegar z ⏰"
 expect "... in both languages" has "| • A clock with ⏰"
@@ -774,7 +779,7 @@ expect "... saying the commit has them" has "updates rust/Cargo.toml to 0.3.6, w
 expect "... and changes nothing" test "$(snapshot "$work")" = "$before"
 rel "$work" patch --yes
 expect "the release succeeds" test "$status" = 0
-expect "... with both changelogs in \"Release v0.3.6\"" test "$(git -C "$work" show --format= --name-only main | sort | paste -sd ' ' -)" = "$en $pl rust/Cargo.toml"
+expect "... with both changelogs in \"Release v0.3.6\", one per locale (none per ABI)" test "$(git -C "$work" show --format= --name-only main | sort | paste -sd ' ' -)" = "$en $pl rust/Cargo.toml"
 expected_pl='Nowości w 0.3.6:
 • Zegar z ⏰
 • Szybsze szukanie w Dzienniku i linkach
@@ -794,8 +799,8 @@ expect "... nor the English one Polish news" test "$(git -C "$work" show "main:$
 expect "... on a clean main" on_main_clean "$work"
 
 rel "$work" 0.4.0-rc.1 --yes
-pl=fastlane/metadata/android/pl/changelogs/4000.txt en=fastlane/metadata/android/en-US/changelogs/4000.txt
-expect "a pre-release writes its version's changelogs (versionCode 4000)" test "$(git -C "$work" show --format= --name-only main | grep -c changelogs/4000.txt)" = 2
+pl=fastlane/metadata/android/pl/changelogs/40000.txt en=fastlane/metadata/android/en-US/changelogs/40000.txt
+expect "a pre-release writes its version's changelogs (versionCode 40000)" test "$(git -C "$work" show --format= --name-only main | grep -c 'changelogs/40000\.txt$')" = 2
 expect "... pointing to the final release" has "| Full release notes: https://github.com/janusz-bit/brulion/releases/tag/v0.4.0"
 main0=$(sha "$work" main)
 commit "$work" fix.txt 'poprawka do rc' "Fix for rc.2"
@@ -834,12 +839,12 @@ expect "... nor the link missing" test "$(tail -n 1 "$work/$pl")" = "Pełny opis
 # A changelog the run would write that is in the working tree but not committed is refused.
 commit "$work" .github/release-notes.md '* Jeszcze jedna (0.4.1)' "Update release notes for v0.4.1"
 mkdir -p "$work/fastlane/metadata/android/pl/changelogs"
-printf 'ręcznie\n' >"$work/fastlane/metadata/android/pl/changelogs/4001.txt"
+printf 'ręcznie\n' >"$work/fastlane/metadata/android/pl/changelogs/40010.txt"
 before=$(snapshot "$work")
 rel "$work" patch --yes
-expect "an uncommitted changelog of the version is refused" has "error: fastlane/metadata/android/pl/changelogs/4001.txt is not committed"
+expect "an uncommitted changelog of the version is refused" has "error: fastlane/metadata/android/pl/changelogs/40010.txt is not committed"
 expect "... changing nothing" test "$(snapshot "$work")" = "$before"
-rm -- "$work/fastlane/metadata/android/pl/changelogs/4001.txt"
+rm -- "$work/fastlane/metadata/android/pl/changelogs/40010.txt"
 # A new changelogs directory goes again when the run fails.
 git -C "$work" rm -q -r fastlane/metadata/android/en-US/changelogs
 git -C "$work" commit -q -m "No English changelogs"
@@ -870,7 +875,7 @@ expect "... in English too" has "| Full release notes: https://github.com/janusz
 } >"$work/.github/release-notes.md"
 git -C "$work" commit -q -am "Only English notes"
 rel "$work" patch --yes
-pl=fastlane/metadata/android/pl/changelogs/4001.txt en=fastlane/metadata/android/en-US/changelogs/4001.txt
+pl=fastlane/metadata/android/pl/changelogs/40010.txt en=fastlane/metadata/android/en-US/changelogs/40010.txt
 expect "English news: the release succeeds" test "$status/$(subject "$work" main)" = "0/Release v0.4.1"
 expect "... the English changelog at most 500 bytes" test "$(wc -c <"$work/$en")" -le 500
 expect "... but close to it" test "$(wc -c <"$work/$en")" -gt 400
