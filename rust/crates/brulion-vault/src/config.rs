@@ -78,6 +78,20 @@ pub fn is_comment_path(path: &str) -> bool {
         && !path[prefix.len()..].contains('/')
 }
 
+/// A file of the settings folder (`.brulion`) that is the notebook's, not this device's: its
+/// settings and its personal dictionary ([`NOTEBOOK_SETTINGS_FILES`]) and a comment of a shared
+/// notebook — a `.md` file right in `.brulion/comments`, hidden and temporary names left out as
+/// the comments' store leaves them, never the folder's own name and never a name holding a
+/// backslash (which [`paths::normalize`] treats as a separator). Exactly these names: another
+/// letter case, another extension or a folder below is something else.
+pub fn is_notebook_data_file(path: &str) -> bool {
+    is_notebook_settings_file(path)
+        || (path != COMMENTS_FOLDER
+            && !path.contains('\\')
+            && is_comment_path(path)
+            && !paths::basename(path).starts_with('.'))
+}
+
 /// The persisted AI chats folder or a `.json` thread file right in it (dotfiles / temp files excluded).
 pub fn is_chat_thread_path(path: &str) -> bool {
     if path == CHATS_FOLDER {

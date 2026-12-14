@@ -132,6 +132,8 @@ fn is_syncable_path_cases() {
         ".brulion/cache.json",
         ".brulion/comments/a.txt",
         ".brulion/comments/x/a.md",
+        ".brulion/comments/.ukryty.md",
+        ".brulion/comments/.brulion-tmp-0123456789abcdef.md",
         ".brulion/chats/.thread.json.tmp",
         ".brulion/chats/nested/t.json",
         ".brulion/chats/readme.txt",

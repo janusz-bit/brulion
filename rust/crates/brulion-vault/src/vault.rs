@@ -3,14 +3,15 @@
 //! writes whose work runs on the host's writer).
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use brulion_qtjson::Object;
 use brulion_util::paths;
 
 use crate::config::{
-    ParsedVaultConfig, VAULT_CONFIG_PATH, VaultConfig, parse_vault_config, same_vault_config,
+    COMMENTS_FOLDER, NOTEBOOK_SETTINGS_FILES, ParsedVaultConfig, VAULT_CONFIG_PATH, VaultConfig,
+    is_notebook_data_file, is_notebook_settings_file, parse_vault_config, same_vault_config,
     serialize_vault_config,
 };
 use crate::contentcache::ContentCache;
@@ -2072,6 +2073,216 @@ impl Vault {
             *sorted = Some(list);
         }
         sorted.clone().unwrap_or_default()
+    }
+
+    /// The notebook's own data files inside `.brulion/` ([`crate::config::is_notebook_data_file`]:
+    /// `.brulion/config.json`, `.brulion/dictionary.txt`, and `.brulion/comments/*.md`),
+    /// sorted by path.
+    ///
+    /// [`Self::files`] omits `.brulion/**`, and the vault does not watch `.brulion/` on every
+    /// platform, so this inspects the file system directly and takes any new, changed, or vanished
+    /// regular files into the vault's cache as external changes. Pending async writes to these
+    /// files are settled first. Symlinks, folders, hidden/temporary names, and names containing a
+    /// backslash are skipped; if `.brulion` or `.brulion/comments` exists on disk as a folder but
+    /// cannot be listed, already-known cached entries below it are kept so callers do not mistake
+    /// an unreadable folder for deletions.
+    pub fn notebook_data_files(&mut self) -> Vec<FileStat> {
+        if !self.is_open || self.root_problem(false).is_some() {
+            return Vec::new();
+        }
+        if self
+            .writes
+            .iter()
+            .any(|job| is_notebook_data_file(&job.path))
+        {
+            self.settle_writes();
+        }
+        let cached_data_files = |files: &HashMap<VaultPath, FileStat>, comments_only: bool| {
+            let mut list: Vec<FileStat> = files
+                .values()
+                .filter(|s| {
+                    is_notebook_data_file(&s.path)
+                        && (!comments_only || !is_notebook_settings_file(&s.path))
+                })
+                .cloned()
+                .collect();
+            crate::types::sort_by_path(&mut list);
+            list
+        };
+        let config_dir_abs = self.abs_path(util::CONFIG_FOLDER);
+        let config_dir_meta = self.fs.metadata(&config_dir_abs);
+        let config_dir_ok = config_dir_meta.as_ref().is_some_and(|meta| {
+            meta.is_dir()
+                && (!meta.is_symlink || self.follows_link(&config_dir_abs, ""))
+                && !self.behind_unfollowed_link(util::CONFIG_FOLDER)
+        });
+        if config_dir_ok
+            && !config_dir_meta
+                .as_ref()
+                .and_then(|m| m.target.as_ref())
+                .is_some_and(|t| t.readable && t.executable)
+        {
+            return cached_data_files(&self.files, false);
+        }
+
+        let mut on_disk: HashMap<VaultPath, FileStat> = HashMap::new();
+        let mut dirty: BTreeSet<VaultPath> = BTreeSet::new();
+        let mut vanished: Vec<VaultPath> = Vec::new();
+        let mut preserved: Vec<FileStat> = Vec::new();
+        let mut comments_dir_vanished = false;
+        let mut temp_spellings: Vec<VaultPath> = Vec::new();
+
+        if !config_dir_ok {
+            for path in self.files.keys() {
+                if is_notebook_data_file(path) {
+                    vanished.push(path.clone());
+                }
+            }
+            comments_dir_vanished = self.dirs.contains_key(COMMENTS_FOLDER);
+        } else {
+            for settings in NOTEBOOK_SETTINGS_FILES {
+                match self.disk_stat(settings).filter(|st| !st.is_dir) {
+                    Some(disk) => {
+                        if self.stale_content.contains(settings)
+                            || self
+                                .files
+                                .get(settings)
+                                .is_none_or(|known| !same_stat(known, &disk))
+                        {
+                            dirty.insert(settings.to_owned());
+                        }
+                        on_disk.insert(settings.to_owned(), disk);
+                    }
+                    None => {
+                        if self.files.contains_key(settings) {
+                            vanished.push(settings.to_owned());
+                        }
+                    }
+                }
+            }
+            if !self.is_dir_on_disk(COMMENTS_FOLDER) {
+                for path in self.files.keys() {
+                    if is_notebook_data_file(path) && !is_notebook_settings_file(path) {
+                        vanished.push(path.clone());
+                    }
+                }
+                comments_dir_vanished = self.dirs.contains_key(COMMENTS_FOLDER);
+            } else {
+                let comments_abs = self.abs_path(COMMENTS_FOLDER);
+                let comments_readable = self
+                    .fs
+                    .metadata(&comments_abs)
+                    .and_then(|m| m.target)
+                    .is_some_and(|t| t.readable && t.executable);
+                let listed = if comments_readable {
+                    self.fs.read_dir(&comments_abs).ok()
+                } else {
+                    None
+                };
+                match listed {
+                    None => {
+                        preserved.extend(cached_data_files(&self.files, true));
+                    }
+                    Some(mut names) => {
+                        names.sort_by(|a, b| qstring_cmp(a, b));
+                        let comments_rel = self.disk_rel(COMMENTS_FOLDER);
+                        let mut seen: HashSet<VaultPath> = HashSet::new();
+                        for name in names {
+                            if name.contains('\\') {
+                                continue;
+                            }
+                            let path = paths::join(COMMENTS_FOLDER, &name);
+                            if !is_notebook_data_file(&path) {
+                                continue;
+                            }
+                            let disk_rel = format!("{comments_rel}/{name}");
+                            let abs = self.abs_of_disk_rel(&disk_rel);
+                            let Some(meta) = self.fs.metadata(&abs) else {
+                                continue;
+                            };
+                            if meta.is_symlink || !meta.is_file() || !seen.insert(path.clone()) {
+                                continue;
+                            }
+                            let disk = stat_of(&meta, &path);
+                            let spelling_differs = self.disk_rel(&path) != disk_rel;
+                            if spelling_differs {
+                                if !self.files.contains_key(&path) {
+                                    temp_spellings.push(path.clone());
+                                }
+                                self.remember_disk_name(&path, &disk_rel);
+                            }
+                            if self.stale_content.contains(&path)
+                                || self
+                                    .files
+                                    .get(&path)
+                                    .is_none_or(|known| !same_stat(known, &disk))
+                                || spelling_differs
+                            {
+                                dirty.insert(path.clone());
+                            }
+                            on_disk.insert(path, disk);
+                        }
+                        for path in self.files.keys() {
+                            if is_notebook_data_file(path)
+                                && !is_notebook_settings_file(path)
+                                && !on_disk.contains_key(path)
+                            {
+                                vanished.push(path.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut changes = if dirty.is_empty() {
+            Vec::new()
+        } else {
+            let scope = ScanScope {
+                files: dirty,
+                ..Default::default()
+            };
+            self.reconcile(&scope, ChangeSource::External)
+        };
+        for path in temp_spellings {
+            if !self.files.contains_key(&path) {
+                self.disk_names.remove(&path);
+            }
+        }
+        if !vanished.is_empty() || comments_dir_vanished {
+            if let Some(problem) = self.root_problem(true) {
+                self.set_scan_status(problem);
+            } else {
+                vanished.sort_by(|a, b| qstring_cmp(a, b));
+                let reason = change_source_name(ChangeSource::External);
+                for path in vanished {
+                    if self.files.contains_key(&path) {
+                        self.snapshot_cached(&path, reason);
+                        self.unwatch(&path);
+                        self.untrack_file(&path);
+                        changes.push(VaultChange::new(
+                            ChangeType::Deleted,
+                            path,
+                            ChangeSource::External,
+                        ));
+                    }
+                }
+                if comments_dir_vanished && self.dirs.contains_key(COMMENTS_FOLDER) {
+                    self.unwatch(COMMENTS_FOLDER);
+                    self.untrack_dir(COMMENTS_FOLDER);
+                }
+                self.sync_config_folder_watch();
+            }
+        }
+        self.finish(changes, 0);
+
+        let mut out: Vec<FileStat> = on_disk
+            .into_iter()
+            .map(|(path, disk)| self.files.get(&path).cloned().unwrap_or(disk))
+            .collect();
+        out.extend(preserved);
+        crate::types::sort_by_path(&mut out);
+        out
     }
 
     /// Markdown files (.md, .markdown), sorted by path.

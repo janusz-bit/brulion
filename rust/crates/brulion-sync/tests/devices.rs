@@ -730,6 +730,115 @@ fn other_files_of_the_settings_folder_stay_on_the_device() {
 }
 
 #[test]
+fn comments_sync_between_devices() {
+    const FIRST: &str = ".brulion/comments/20261129-101200-ania-k3f9.md";
+    const SECOND: &str = ".brulion/comments/20261130-080000-ola-zz11.md";
+    const THIRD: &str = ".brulion/comments/20261201-090000-ewa-q1w2.md";
+    let note = "- zażółć gęślą jaźń\n";
+    let first_v1 =
+        "---\nnote: Żółw.md\nauthor: Ania\nresolved: false\n---\nZażółć gęślą jaźń — ąćęłńóśźż?\n";
+    let first_v2 = "---\nnote: Żółw.md\nauthor: Ania\nresolved: true\n---\nPoprawiony komentarz: Źdźbło i łódź.\n";
+    let second = "---\nnote: Żółw.md\nauthor: Ola\n---\nOdpowiedź z telefonu: żółć i ćma.\n";
+    let third = "---\nnote: Żółw.md\nauthor: Ewa\n---\nZ innego programu: ąęłńóśźż.\n";
+
+    let p = Pair::new(
+        &[
+            ("Żółw.md", note.as_bytes()),
+            (FIRST, first_v1.as_bytes()),
+            (".brulion/comments/.ukryty.md", b"ukryty"),
+            (".brulion/comments/notatka.txt", b"tekst"),
+            (".brulion/comments/głębiej/a.md", b"podfolder"),
+        ],
+        &[],
+    );
+
+    // Comment created on device A reaches device B; non-comment files under .brulion/comments stay local.
+    assert_eq!(counts(&p.a.sync()), c(2, 0, 0, 0, 0, 0, 0));
+    assert_eq!(
+        p.server.files(FOLDER),
+        map(&[("Żółw.md", note), (FIRST, first_v1)])
+    );
+    assert_eq!(counts(&p.b.sync()), c(0, 2, 0, 0, 0, 0, 0));
+    assert_eq!(p.b.read(FIRST), first_v1);
+
+    // Edit on device A propagates to device B.
+    assert!(p.a.write(FIRST, first_v2));
+    assert_eq!(counts(&p.a.sync()), c(1, 0, 0, 0, 0, 0, 0));
+    assert_eq!(counts(&p.b.sync()), c(0, 1, 0, 0, 0, 0, 0));
+    assert_eq!(p.b.read(FIRST), first_v2);
+
+    // Comment created on device B reaches device A.
+    assert!(p.b.write(SECOND, second));
+    assert_eq!(counts(&p.b.sync()), c(1, 0, 0, 0, 0, 0, 0));
+    assert_eq!(counts(&p.a.sync()), c(0, 1, 0, 0, 0, 0, 0));
+    assert_eq!(p.a.read(SECOND), second);
+
+    // Comment written behind the vault's back (e.g. brulion-cli) is uploaded too.
+    p.a.write_behind(THIRD, third.as_bytes());
+    assert_eq!(counts(&p.a.sync()), c(1, 0, 0, 0, 0, 0, 0));
+    assert_eq!(counts(&p.b.sync()), c(0, 1, 0, 0, 0, 0, 0));
+    assert_eq!(p.b.read(THIRD), third);
+
+    // Deletions propagate in both directions.
+    assert!(p.b.remove(FIRST));
+    assert!(p.a.remove(THIRD));
+    assert_eq!(counts(&p.b.sync()), c(0, 0, 0, 1, 0, 0, 0));
+    assert_eq!(counts(&p.a.sync()), c(0, 0, 1, 1, 0, 0, 0));
+    assert_eq!(counts(&p.b.sync()), c(0, 0, 1, 0, 0, 0, 0));
+    assert_eq!(
+        p.server.files(FOLDER),
+        map(&[("Żółw.md", note), (SECOND, second)])
+    );
+    assert_eq!(p.b.files(), map(&[("Żółw.md", note), (SECOND, second)]));
+    assert!(!p.a.vault.borrow_mut().exists(FIRST));
+    assert!(!p.b.vault.borrow_mut().exists(THIRD));
+    assert!(p.a.trash().iter().any(|t| t.contains("ania-k3f9.md")));
+    assert!(p.b.trash().iter().any(|t| t.contains("ewa-q1w2.md")));
+    assert_eq!(counts(&p.a.sync()), Counts::default());
+    assert_eq!(counts(&p.b.sync()), Counts::default());
+}
+
+#[test]
+fn comment_conflict_copies_do_not_pile_up_on_retry() {
+    const COMMENT: &str = ".brulion/comments/20261129-101200-ania-k3f9.md";
+    let p = Pair::new(&[(COMMENT, "Spotkanie o 9 — żółć\n".as_bytes())], &[]);
+    p.a.sync();
+    p.b.sync();
+    assert!(p.a.write(COMMENT, "Spotkanie o 10 — Łódź\n"));
+    assert!(p.b.write(COMMENT, "Spotkanie o 11 — Gdańsk\n"));
+    p.a.sync();
+    let full = Rc::new(std::cell::Cell::new(true));
+    let f = full.clone();
+    p.server.add_hook(Box::new(move |m, path| {
+        (f.get() && m == "PUT" && path.ends_with("/20261129-101200-ania-k3f9.md"))
+            .then(|| status_error(m, 507))
+    }));
+    for _ in 0..3 {
+        p.server.clock.advance(60_000);
+        let r = p.b.sync();
+        assert_eq!(r.errors.len(), 1);
+        assert_eq!(r.errors[0].path, COMMENT);
+    }
+    assert_eq!(conflict_copies(&p.b).len(), 1);
+    assert_eq!(
+        p.b.files()[&conflict_copies(&p.b)[0]],
+        "Spotkanie o 10 — Łódź\n"
+    );
+    full.set(false);
+    p.server.clock.advance(60_000);
+    let r = p.b.sync();
+    assert_eq!(r.conflicts, vec![COMMENT]);
+    assert!(r.conflict_copies.is_empty());
+    assert_eq!(conflict_copies(&p.b).len(), 1);
+    assert_eq!(
+        p.server.text(&format!("{FOLDER}/{COMMENT}")).as_deref(),
+        Some("Spotkanie o 11 — Gdańsk\n")
+    );
+    p.a.sync();
+    assert_eq!(p.a.files(), p.b.files());
+}
+
+#[test]
 fn keeps_crlf_line_endings_of_the_local_file_when_merging() {
     let p = Pair::new(&[("w.md", b"a\r\nb\r\nc\r\n")], &[]);
     p.a.sync();

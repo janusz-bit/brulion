@@ -6,9 +6,10 @@
 mod common;
 
 use brulion_vault::config::{
-    VAULT_CONFIG_PATH, VaultConfig, parse_vault_config, same_vault_config,
+    COMMENTS_FOLDER, VAULT_CONFIG_PATH, VAULT_DICTIONARY_PATH, VaultConfig, parse_vault_config,
+    same_vault_config,
 };
-use brulion_vault::{ChangeSource, VaultEvent};
+use brulion_vault::{ChangeSource, VaultEvent, VaultFs};
 use common::*;
 
 fn fields(c: &VaultConfig) -> String {
@@ -437,4 +438,133 @@ fn rescan_takes_in_obsidian_changes() {
     assert_eq!(config_changes(&mut f), 2);
     assert!(same_vault_config(f.v().config(), &VaultConfig::default()));
     assert!(f.v().config_adopted_from_obsidian().is_empty());
+}
+
+// ---- notebook_data_files -----------------------------------------------------------------------
+
+#[test]
+fn notebook_data_files_lists_settings_dictionary_and_comments_only() {
+    let mut f = Fixture::new();
+    let comment = ".brulion/comments/20261129-101200-ania-k3f9.md";
+    let conflict =
+        ".brulion/comments/20261129-101200-ania-k3f9.conflict-telefon-20261014-100000.md";
+    let polish = ".brulion/comments/zażółć-gęślą-jaźń.md";
+    f.write("Żółw.md", "- zażółć\n");
+    f.write(VAULT_CONFIG_PATH, r#"{"journalsFolder":"Dziennik"}"#);
+    f.write(VAULT_DICTIONARY_PATH, "gęślą\njaźń\n");
+    f.write(comment, "Komentarz Anny\n");
+    f.write(conflict, "Kopia konfliktu\n");
+    f.write(polish, "Polskie znaki: ąćęłńóśźż\n");
+    // Everything else under .brulion/ is excluded.
+    f.write(".brulion/cache.json", "{}");
+    f.write(".brulion/chats/wątek.json", "{}");
+    f.write(".brulion/comments/.ukryty.md", "ukryty");
+    f.write(".brulion/comments/.brulion-tmp-0123456789abcdef.md", "tmp");
+    f.write(".brulion/comments/notatka.txt", "txt");
+    f.write(".brulion/comments/głębiej/a.md", "nested");
+    f.fs.mkdir_p(&f.abs(".brulion/comments/katalog.md"));
+    f.fs.write_file("/poza.md", b"zewnetrzny", None);
+    f.fs.symlink("/poza.md", &f.abs(".brulion/comments/link.md"));
+
+    assert!(f.open());
+    assert_eq!(f.files(), strings(&["Żółw.md"]));
+    assert_eq!(
+        stat_paths(&f.v().notebook_data_files()),
+        strings(&[
+            conflict,
+            comment,
+            polish,
+            VAULT_CONFIG_PATH,
+            VAULT_DICTIONARY_PATH,
+        ])
+    );
+}
+
+#[test]
+fn notebook_data_files_adopts_external_changes_and_deletions() {
+    let mut f = Fixture::new();
+    let first = ".brulion/comments/20261129-101200-ania-k3f9.md";
+    let second = ".brulion/comments/20261130-080000-ola-zz11.md";
+    f.write(VAULT_CONFIG_PATH, r#"{"journalsFolder":"journals"}"#);
+    f.write(VAULT_DICTIONARY_PATH, "gęślą\n");
+    f.write(first, "Pierwszy komentarz\n");
+    assert!(f.open());
+    assert_eq!(
+        stat_paths(&f.v().notebook_data_files()),
+        strings(&[first, VAULT_CONFIG_PATH, VAULT_DICTIONARY_PATH])
+    );
+    assert!(f.changes().is_empty());
+
+    // Another program edits config & dictionary, adds a new comment, and deletes the first one.
+    f.write(VAULT_CONFIG_PATH, r#"{"journalsFolder":"Dziennik"}"#);
+    f.write(VAULT_DICTIONARY_PATH, "gęślą\nzażółć\n");
+    f.write(second, "Nowy komentarz — Źdźbło\n");
+    assert!(f.fs.remove_file(&f.abs(first)));
+
+    let listed = f.v().notebook_data_files();
+    assert_eq!(
+        stat_paths(&listed),
+        strings(&[second, VAULT_CONFIG_PATH, VAULT_DICTIONARY_PATH])
+    );
+    assert_eq!(f.v().config().journals_folder, "Dziennik");
+    assert!(f.v().exists(second));
+    assert!(!f.v().exists(first));
+    assert_eq!(
+        f.v().stat(VAULT_DICTIONARY_PATH).map(|s| s.size),
+        Some("gęślą\nzażółć\n".len() as i64)
+    );
+    assert_eq!(config_changes(&mut f), 1);
+    assert_eq!(
+        f.changes(),
+        strings(&[
+            &format!("modify:{VAULT_CONFIG_PATH}@external"),
+            &format!("modify:{VAULT_DICTIONARY_PATH}@external"),
+            &format!("create:{second}@external"),
+            &format!("delete:{first}@external"),
+        ])
+    );
+}
+
+#[test]
+fn notebook_data_files_handles_nfd_and_unreadable_entries() {
+    let mut f = Fixture::new();
+    let first = ".brulion/comments/20261129-101200-ania-k3f9.md";
+    let locked = ".brulion/comments/20261130-080000-ola-zz11.md";
+    let nfd_name = "z\u{307}o\u{301}\u{142}w.md";
+    let nfc_path = ".brulion/comments/żółw.md";
+    f.write(first, "pierwszy\n");
+    assert!(f.open());
+    assert_eq!(stat_paths(&f.v().notebook_data_files()), strings(&[first]));
+
+    // An NFD-spelled comment created behind the vault's back is normalised to NFC and readable.
+    f.write(&format!("{COMMENTS_FOLDER}/{nfd_name}"), "gęślą jaźń\n");
+    // An unreadable regular file still appears (callers must not mistake it for deleted).
+    f.write(locked, "tajne\n");
+    assert!(f.fs.set_permissions(&f.abs(locked), false, false, false));
+
+    let listed = f.v().notebook_data_files();
+    assert_eq!(stat_paths(&listed), strings(&[first, locked, nfc_path]));
+    assert_eq!(f.v().read_text(nfc_path).as_deref(), Some("gęślą jaźń\n"));
+
+    // Restore file readability, then make .brulion/comments itself unreadable: cached comments stay.
+    assert!(f.fs.set_permissions(&f.abs(locked), true, true, false));
+    let _ = f.v().notebook_data_files();
+    assert!(f.fs.set_permissions(&f.abs(COMMENTS_FOLDER), false, false, false));
+    assert_eq!(
+        stat_paths(&f.v().notebook_data_files()),
+        strings(&[first, locked, nfc_path])
+    );
+    assert!(f.fs.set_permissions(&f.abs(COMMENTS_FOLDER), true, true, true));
+}
+
+#[test]
+fn notebook_data_files_handles_missing_folder_and_directory_named_like_data_file() {
+    let mut f = Fixture::new();
+    assert!(f.open());
+    assert!(f.v().notebook_data_files().is_empty());
+
+    // A folder under dictionary.txt or a comment's name is never listed as a data file.
+    f.fs.mkdir_p(&f.abs(VAULT_DICTIONARY_PATH));
+    f.fs.mkdir_p(&f.abs(".brulion/comments/k.md"));
+    assert!(f.v().notebook_data_files().is_empty());
 }
