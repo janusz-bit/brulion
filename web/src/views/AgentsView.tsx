@@ -1885,7 +1885,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 </div>
               }
             >
-              {devicesState.tailscale.running ? (
+              {devicesState.devices.length > 0 && devicesState.tailscale.running ? (
                 <div className="agents-unified-tailscale voice-meta" data-testid="agents-devices-tailscale">
                   <BrulionIcon name="shield-check" size={12} />
                   <span>
