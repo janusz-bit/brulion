@@ -1,9 +1,9 @@
-// The app's storage in the browser, written and read directly: Emscripten's IDBFS keeps every
+// Legacy Emscripten IDBFS helper for the retired Qt/Emscripten browser build: IDBFS kept every
 // mount in an IndexedDB database named by its path (version 21, object store FILE_DATA keyed by
 // the absolute path, index "timestamp"; files {timestamp, mode: 33188, contents: Uint8Array},
-// folders {timestamp, mode: 16877}) — the same format as scripts/wasm-smoke.mjs (seedVaultScript)
-// and docs/WEB.md "Data in the browser". Written from a page of the site's origin before the app
-// starts there (src/platform/wasm/wasmstorage.h: the notebook and the app's data are mounts).
+// folders {timestamp, mode: 16877}); the current Rust+WASM browser edition uses JSON snapshots in
+// IndexedDB instead (see docs/WASM.md "Snapshot Persistence Format"). Written from a page of the
+// site's origin before the app starts there.
 
 export const VAULT = '/home/web_user/Brulion';
 export const APP_DATA = '/home/web_user/.local/share/Brulion/Brulion';

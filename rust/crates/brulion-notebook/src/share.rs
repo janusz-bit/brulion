@@ -1,5 +1,5 @@
 //! What the app does with text and files shared to Brulion from another app (`share.h`: "Share →
-//! Brulion" on Android, docs/ANDROID.md; the browser version's share target, docs/WEB.md; files
+//! Brulion" on Android, docs/ANDROID.md; the browser version's share target, docs/WASM.md; files
 //! opened with Brulion on a desktop — "Open with", `--open` —, docs/WINDOWS.md and docs/NIXOS.md;
 //! the `--share` developer option): the shared content as the platform hands it over (JSON, the
 //! share target's query, the files of a launch), one capture text from a shared title, text and
