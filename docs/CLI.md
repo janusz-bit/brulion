@@ -1072,7 +1072,7 @@ written, its plan and steps, the diffs of files, its questions, its model and mo
   most, so the notes just written on the phone are here — and after every turn. It is the one place
   brulion-cli syncs; `info` says how the last run went. Without `--nextcloud` the notebook is
   synced however the computer keeps it (Syncthing).
-* **Brulion in a browser** (docs/WEB.md) calls the server only from an origin given with
+* **Brulion in a browser** (docs/WASM.md) calls the server only from an origin given with
   `--allowed-origin https://notes.example.com` (comma-separated; CORS answers for it, also to
   Chrome's Private Network Access preflight: a public page that calls an address of your own
   network). Any other page is refused.
@@ -2071,7 +2071,7 @@ No socket there: on Android the app answers only an AI agent on another computer
 `am start … --es applicationArguments '…'` (docs/UI.md, the `--scroll-probe` row), and `adb shell
 input tap|swipe|text` and `adb exec-out screencap -p` drive and capture the app. In the browser,
 drive the page with Playwright or obscura (Chrome DevTools Protocol), as `scripts/wasm-smoke.mjs`
-does with its `?selftest=` checks (docs/WEB.md "Headless browser smoke test").
+does with its `?selftest=` checks (docs/WASM.md "Headless Chromium Playwright E2E Suite").
 
 ### Development
 

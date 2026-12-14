@@ -666,7 +666,7 @@ browser follows redirects itself), at most 20 MB, a 30 s stall limit, and the
 bytes must be a picture by their signature (PNG, JPEG, GIF, WebP, BMP, ICO, AVIF, SVG —
 `webpicture::sniffFormat`); the cache keeps up to 200 MB, the least recently used dropped first
 (a file shown is marked used by its modification time, at most once an hour). In the browser the
-cache is in the tab's memory: up to 50 MB, gone with the tab (docs/WEB.md). Its format is the one
+cache is in the tab's memory: up to 50 MB, gone with the tab (docs/WASM.md). Its format is the one
 found in the bytes (an SVG served from a URL without `.svg` is drawn as one).
 **"Save to notebook"** stores the picture as an attachment (`attachmentsFolder`, named after the URL's last path segment with the extension of its real
 format: `kot.png` for a PNG served as `kot.jpg`) and points every picture of that URL on the page

@@ -610,7 +610,7 @@ The owner's merge (resolving and relinking every note's links, the tag and block
 read bookkeeping) is now the larger part: 4 workers give 2.7× of the serial path, not 4×.
 
 **L2 — the index cache.** `<device state>/index-cache.bin` (`index/indexcache.h`; in the browser a
-cache mount of its own, docs/WEB.md: a quota failure there loses only the cache, and
+cache mount of its own, docs/WASM.md: a quota failure there loses only the cache, and
 `indexCacheBudget()` keeps it within half of the free quota): every note's parse (block texts and
 raw lines stored as offsets into the note where they are one piece of it), the full-text index, a
 directory checked per note by path, byte size and the content key of the text just read; identity

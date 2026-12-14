@@ -2766,7 +2766,7 @@ Home:7
   desktop (`tst_extensions_hostile`) and in the browser build, single-threaded with JavaScript's
   clock (CI's smoke test in Chrome: `scripts/wasm-smoke.mjs --extensions`, `?selftest=extensions`,
   `extensions::hostileSelfTest`), and in real browser windows: Chromium 158 (`--headed`) and
-  Firefox 157 (Gecko) passed them on 2026-11-28 (docs/WEB.md "Headless browser smoke test"). The
+  Firefox 157 (Gecko) passed them on 2026-11-28 (docs/WASM.md "Headless Chromium Playwright E2E Suite"). The
   memory cases run with twenty times the time limit: they must end by the memory limit, and a
   loaded machine (a browser at a load of 60 on 16 cores) once grew the table past the loops'
   300 ms before it reached the 16 MB — a memory limit that does not hold still shows, as a timeout
