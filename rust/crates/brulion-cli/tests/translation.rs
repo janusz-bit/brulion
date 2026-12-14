@@ -14,7 +14,9 @@ fn polish(context: &str, source: &str, _disambiguation: &str) -> Option<String> 
         "Quick capture into today's journal, as the app's: a date in it makes a task with ⏰ or 📅" => {
             Some("Szybka notatka do dzisiejszego dziennika".to_owned())
         }
-        "What to capture (Polish or English)" => Some("Co zanotować".to_owned()),
+        "What to capture (English or Polish; German with a German language, e.g. --lang de)" => {
+            Some("Co zanotować".to_owned())
+        }
         "Arguments:" => Some("Argumenty:".to_owned()),
         _ => None,
     }
@@ -56,14 +58,14 @@ fn help_is_translated_schema_stays_english() {
             .get("text")
             .get("description")
             .to_qstring(),
-        "What to capture (Polish or English)"
+        "What to capture (English or Polish; German with a German language, e.g. --lang de)"
     );
     assert_eq!(
         capture.def.summary,
         "Quick capture into today's journal, as the app's: a date in it makes a task with ⏰ or 📅"
     );
     // Without a catalog: English.
-    assert!(
-        help_text("brulion-cli", Some(capture)).contains("What to capture (Polish or English)")
-    );
+    assert!(help_text("brulion-cli", Some(capture)).contains(
+        "What to capture (English or Polish; German with a German language, e.g. --lang de)"
+    ));
 }

@@ -1346,6 +1346,58 @@ fn calendar_changes_lifecycle_and_answers() {
     }
 }
 
+/// `calendar add --every` that is no recurrence: its examples name German beside English and
+/// Polish, and every one of them is a recurrence (or "none") `calendar add` accepts.
+#[test]
+fn calendar_recurrence_examples_name_german() {
+    let mut sandbox = Sandbox::new("cal-every-de");
+    let (dir, _) = sandbox.calendar_notebook("");
+    let add = |every: &str| {
+        sandbox.run(
+            &dir,
+            &[
+                "--dry-run",
+                "calendar",
+                "add",
+                "Zahnarzt – Łódź",
+                "--start",
+                "2026-10-20 13:00",
+                "--every",
+                every,
+            ],
+        )
+    };
+    let r = add("manchmal");
+    assert_eq!(r.code, 6, "{}", r.describe());
+    assert_eq!(r.error_code(), "recurrence_not_understood");
+    let examples: Vec<String> = r
+        .json
+        .value("error")
+        .get("details")
+        .get("examples")
+        .as_array()
+        .map(|list| list.iter().map(Value::to_qstring).collect())
+        .unwrap_or_default();
+    for wanted in [
+        "jede Woche",
+        "jeden Werktag",
+        "co tydzień",
+        "every weekday",
+        "none",
+    ] {
+        assert!(
+            examples.iter().any(|e| e == wanted),
+            "{wanted}: {examples:?}"
+        );
+    }
+    for example in &examples {
+        let r = add(example);
+        assert_eq!(r.code, 0, "{example}: {}", r.describe());
+    }
+    let r = add("jede Woche");
+    assert_eq!(r.result("event").get("rule").to_qstring(), "every week");
+}
+
 #[test]
 fn calendar_events_limit_choice_and_refusals() {
     let mut sandbox = Sandbox::new("cal-choice");

@@ -578,7 +578,7 @@ pub(super) static COMMANDS: &[CommandDef] = &[
         args: &[ArgDef {
             name: "text",
             ty: ArgType::Text,
-            help: "What to capture (Polish or English)",
+            help: "What to capture (English or Polish; German with a German language, e.g. --lang de)",
             required: true,
             positional: true,
             rest: true,
@@ -901,7 +901,7 @@ pub(super) static COMMANDS: &[CommandDef] = &[
             ArgDef {
                 name: "every",
                 ty: ArgType::String,
-                help: "Recurrence 🔁 (co tydzień, every weekday, …)",
+                help: "Recurrence 🔁 (every weekday, co tydzień, jede Woche, …)",
                 required: false,
                 positional: false,
                 rest: false,
@@ -1281,7 +1281,7 @@ pub(super) static COMMANDS: &[CommandDef] = &[
             ArgDef {
                 name: "every",
                 ty: ArgType::String,
-                help: "Recurrence 🔁",
+                help: "Recurrence 🔁 (every weekday, co tydzień, jede Woche, …)",
                 required: false,
                 positional: false,
                 rest: false,
@@ -1812,7 +1812,7 @@ pub(super) static COMMANDS: &[CommandDef] = &[
             ArgDef {
                 name: "every",
                 ty: ArgType::String,
-                help: "Recurrence (co tydzień, every weekday, …; none removes it)",
+                help: "Recurrence (every weekday, co tydzień, jede Woche, …; none removes it)",
                 required: false,
                 positional: false,
                 rest: false,
@@ -1956,7 +1956,7 @@ pub(super) static COMMANDS: &[CommandDef] = &[
             ArgDef {
                 name: "every",
                 ty: ArgType::String,
-                help: "Recurrence (co tydzień, every weekday, …; none removes it)",
+                help: "Recurrence (every weekday, co tydzień, jede Woche, …; none removes it)",
                 required: false,
                 positional: false,
                 rest: false,
@@ -3135,12 +3135,12 @@ pub(super) static COMMANDS: &[CommandDef] = &[
     },
     CommandDef {
         id: "date.parse",
-        summary: "Understand a date phrase (Polish or English) as Brulion does",
-        help: "Check \"jutro 9:00\" before writing it. Uses --now, --lang; without a notebook weeks start on Monday.",
+        summary: "Understand a date phrase (English, Polish or German) as Brulion does",
+        help: "Check \"jutro 9:00\" before writing it. Uses --now, --lang (English and Polish are read together; German with a German language, e.g. --lang de); without a notebook weeks start on Monday.",
         args: &[ArgDef {
             name: "phrase",
             ty: ArgType::String,
-            help: "jutro o 9, w piątek 18:00, za 2 godziny, 15 października, next friday",
+            help: "jutro o 9, w piątek 18:00, za 2 godziny, 15 października, next friday; with --lang de: morgen um 9, nächsten Freitag",
             required: true,
             positional: true,
             rest: true,

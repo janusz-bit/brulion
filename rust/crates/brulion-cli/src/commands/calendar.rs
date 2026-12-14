@@ -720,6 +720,8 @@ fn rule_args(call: &mut Call<'_>, patch: &mut EventPatch) -> bool {
                     Value::from("co tydzień"),
                     Value::from("every 2 weeks"),
                     Value::from("every weekday"),
+                    Value::from("jede Woche"),
+                    Value::from("jeden Werktag"),
                     Value::from("none"),
                 ],
             );

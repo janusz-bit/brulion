@@ -765,6 +765,107 @@ fn tasks() {
     assert_eq!(r.error_code(), "query_error");
 }
 
+/// The German examples the help and the `recurrence_not_understood` error show are read for real:
+/// every example of the error is a recurrence `task add --every` accepts, the German rules of the
+/// `--every` help become their canonical English, and the German date phrases of `capture` and
+/// `date parse` are read with `--lang de` (`tests/args.rs`, `date_and_recurrence_help_name_german`).
+#[test]
+fn german_date_and_recurrence_examples() {
+    let mut sandbox = Sandbox::new("german-hints");
+    let dir = sandbox.vault(&[("Haus.md", "# Haus\n")]);
+    let r = sandbox.run(&dir, &["task", "add", "Zaun", "--every", "manchmal"]);
+    assert_eq!(r.code, 6, "{}", r.describe());
+    assert_eq!(r.error_code(), "recurrence_not_understood");
+    let examples: Vec<String> = r
+        .json
+        .value("error")
+        .get("details")
+        .get("examples")
+        .as_array()
+        .map(|list| list.iter().map(Value::to_qstring).collect())
+        .unwrap_or_default();
+    for german in ["jede Woche", "jeden Werktag"] {
+        assert!(examples.iter().any(|e| e == german), "{examples:?}");
+    }
+    for polish in ["co tydzień", "co miesiąc 15."] {
+        assert!(examples.iter().any(|e| e == polish), "{examples:?}");
+    }
+    assert!(
+        examples.iter().any(|e| e == "every weekday"),
+        "{examples:?}"
+    );
+    for example in &examples {
+        let r = sandbox.run(
+            &dir,
+            &[
+                "task",
+                "add",
+                "Żółty Zaun",
+                "--every",
+                example,
+                "--page",
+                "Haus",
+            ],
+        );
+        assert_eq!(r.code, 0, "{example}: {}", r.describe());
+        assert!(
+            r.text("written").contains(" 🔁 "),
+            "{example}: {}",
+            r.describe()
+        );
+    }
+    for (german, canonical) in [
+        ("jede Woche", "every week"),
+        ("jeden Werktag", "every weekday"),
+        ("monatlich am 15.", "every month on the 15th"),
+    ] {
+        let r = sandbox.run(
+            &dir,
+            &[
+                "task",
+                "add",
+                "Müll rausbringen",
+                "--every",
+                german,
+                "--page",
+                "Haus",
+            ],
+        );
+        assert_eq!(r.code, 0, "{german}: {}", r.describe());
+        assert_eq!(
+            r.text("written"),
+            format!("- [ ] Müll rausbringen 🔁 {canonical}"),
+            "{german}"
+        );
+    }
+    // The German date phrases of the help, in a German language (2026-10-14 is a Wednesday).
+    for (phrase, date, time) in [
+        ("morgen um 9", "2026-10-15", "09:00"),
+        ("nächsten Freitag", "2026-10-23", ""),
+    ] {
+        let r = sandbox.run(&dir, &["--lang", "de", "date", "parse", phrase]);
+        assert_eq!(r.code, 0, "{phrase}: {}", r.describe());
+        assert_eq!(
+            (r.text("date"), r.text("time")),
+            (date.to_owned(), time.to_owned())
+        );
+    }
+    let r = sandbox.run(
+        &dir,
+        &[
+            "--lang",
+            "de",
+            "capture",
+            "Zahnarzt morgen um 18 Uhr anrufen",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(
+        r.text("written"),
+        "- [ ] Zahnarzt anrufen ⏰ 2026-10-15 18:00"
+    );
+}
+
 /// Database views (docs/SYNTAX.md §10 "Views", "Obsidian Bases"): a query with view: prints its
 /// table, `base` runs a .base file and a page's ```base block.
 #[test]
