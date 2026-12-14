@@ -387,18 +387,6 @@ no open items left.
   * **Tests:** `brulion-app-shell` RPC tests covering GitHub and Syncthing comment conflict copies
     with Polish text.
 
-* **Route `SettingsFlashcardsCard.tsx` saves through `useAppStore.saveFlashcardsSettings` so editor
-  clozes update live** *(proposed by Opus 5.5 in PR #324, 2026-12-14)*
-  * **Problem:** `web/src/views/SettingsFlashcardsCard.tsx` saves via
-    `client.call('flashcards.saveSettings')` without updating the Zustand store's
-    `flashcardsSettings`, so toggling bold/`{{…}}` clozes in Settings only updates inline cloze
-    rendering in deck notes after a reload or notebook switch.
-  * **Done when:** `SettingsFlashcardsCard.tsx` updates `useAppStore` (`saveFlashcardsSettings` or
-    equivalent store sync) so toggling cloze types immediately redraws open deck notes without
-    reloading.
-  * **Tests:** Vitest test toggling bold clozes in Settings and asserting a deck note's `**x**`
-    redraws as a cloze immediately without reload.
-
 * **Expose resolved note links (`brulion.links`) to plugins so `fiszki` PageRank avoids full-vault
   reads** *(proposed by Opus 5.5 in PR #324, 2026-12-14)*
   * **Problem:** `plugins/fiszki/src/notegraph.rs` reads every note through the plugin host on each
