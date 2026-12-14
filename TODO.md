@@ -493,21 +493,6 @@ no open items left.
   * **Tests:** Unit tests in `brulion-tr` and `brulion-app-io` verifying English, Polish, and
     German formatting of those warnings.
 
-* **Guard post-unmount save-status and one-shot timers across remaining Settings views** *(proposed
-  by Fable 5.2 in PR #304, 2026-12-14)*
-  * **Problem:** Four sibling Settings components (`SettingsMediaSection.tsx:137-150`,
-    `SettingsLayoutSection.tsx:114-127`, `SettingsFlashcardsCard.tsx:93-108`,
-    `SettingsVaultStructure.tsx:87-102`) still set `saved` and schedule `setTimeout(..., 2000)`
-    after an `await` without a mounted check, and five Settings files
-    (`SettingsMcpSupervisorCard.tsx:139`, `SettingsAutomationM9b.tsx:135`,
-    `SettingsRemindersSection.tsx:397,400`, `SettingsView.tsx:6788`, `SettingsCalDavCard.tsx:355`)
-    fire one-shot `window.setTimeout` calls without storing or clearing the timer ID on unmount.
-  * **Done when:** A shared guarded `useSaveStatus` hook (e.g. beside `SettingsSaveStatus` in
-    `web/src/views/SettingsM7Primitives.tsx`) is adopted by `SettingsEditorSection` and the four
-    sibling Settings sections, and all five one-shot Settings timers are cleared on unmount.
-  * **Tests:** Vitest fake-timer unmount-during-in-flight and unmount-before-timer tests covering
-    all affected Settings components.
-
 * **Make Settings › Editor "Try again" retry failed spellcheck saves (or hide when not retryable)**
   *(proposed by Fable 5.2 in PR #304, 2026-12-14)*
   * **Problem:** `SettingsEditorSection.tsx` shares one "Try again" button across settings patches
@@ -779,3 +764,38 @@ no open items left.
     identical version output under `gawk`, `mawk 1.3.4-20240123`, and `mawk 1.3.4-20240819`.
   * **Tests:** `tests/scripts/tst_release.sh` passing with both system `gawk` and `mawk
     1.3.4-20240819` (`nix shell nixpkgs#mawk`, `awk -> mawk` first on `PATH`).
+
+* **Guard post-await copy timers in `RemotePublishPanel.tsx` and `SettingsAndroidSection.tsx` and
+  adopt `useSaveStatus` in `SettingsAndroidSection.tsx`** *(proposed by Gemini 4 Neon in PR #326,
+  2026-12-14)*
+  * **Problem:** `RemotePublishPanel.tsx:313-321` (`copyUrl`) awaits
+    `navigator.clipboard.writeText(url)` and schedules `window.setTimeout(..., 2000)` without
+    storing/clearing the timer ID on unmount or checking a mounted ref;
+    `SettingsAndroidSection.tsx:480-495` (`handleCopyExample`) clears `copyTimerRef` on unmount but
+    lacks a mounted guard after `await navigator.clipboard.writeText(value)` (so unmounting mid-copy
+    still schedules a timer), and `SettingsAndroidSection.tsx:236-247` (`savePatch`) does not use
+    the shared `useSaveStatus` hook from `SettingsM7Primitives.tsx`.
+  * **Done when:** Both copy handlers guard post-await state/timer updates with a StrictMode-safe
+    mounted ref and clear/replace their timers on unmount and repeat clicks, and
+    `SettingsAndroidSection.tsx` uses `useSaveStatus`.
+  * **Tests:** Vitest fake-timer unmount-during-in-flight and repeat-click tests covering both
+    components.
+
+* **Fix cascading lone-`\r` + `\n` line merge when removing a property in
+  `brulion-markdown::set_block_property`** *(observed in `Rust workspace` CI on PR #330,
+  2026-12-14)*
+  * **Problem:** `remove_line` (`rust/crates/brulion-markdown/src/blockprops.rs:109-121`) avoids
+    merging a lone `\r` on `lines[i - 1]` with an empty `\n` line at `lines[i + 1]` by replacing
+    `lines[i - 1].eol` with `lines[i].eol` (`\n`). When `lines[i - 1]` is itself an empty line
+    preceded by a lone `\r` (e.g., `content = "- zadanie żółw\r\r  ilość:: 3\n\n"`, `own_end = 2`,
+    `key = "ilość"`, `value = ""`), changing `lines[1].eol` from `\r` to `\n` makes `lines[0]`'s
+    `\r` meet `lines[1]`'s empty `\n` line, joining them into one `\r\n` (`"- zadanie żółw\r\n\n"`,
+    3 lines instead of 4) and failing `set_block_property_keeps_other_bytes`
+    (`rust/crates/brulion-markdown/tests/proptests_tokens.rs:325`).
+  * **Done when:** Removing a property line after a run of empty lone-`\r` lines never merges two
+    surviving lines into one `\r\n` (whether removing one property or multiple duplicate lines),
+    while keeping `set_block_property_keeps_other_bytes` invariants (no invented line endings,
+    unchanged surrounding text/line count, idempotent writes).
+  * **Tests:** Regression unit tests in `rust/crates/brulion-markdown` covering single and chained
+    empty `\r` lines before a removed property (including the exact Polish reproducer above) plus
+    `cargo test --locked -p brulion-markdown`.
