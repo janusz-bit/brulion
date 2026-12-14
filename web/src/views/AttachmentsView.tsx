@@ -34,17 +34,26 @@ import {
   type SpeechSegmentDto,
 } from '@/rpc';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
+import { canPlayEmbeddedMedia, embeddedMediaKind } from '@/shell/MediaEmbedTiles';
 import { InlineConfirm } from './SettingsM7Primitives';
 import { PdfVisualPreview, PDF_ZOOM_LEVELS, type PdfZoomLevel } from './PdfVisualPreview';
 import { useAppStore } from '@/store/appStore';
 import '@/styles/views/AttachmentsView.css';
 
-const VIDEO_EXT_RE = /\.(mp4|webm|mov|mkv|m4v|ogv)$/i;
 const EMPTY_PDF_OUTLINE: PdfOutlineEntryDto[] = [];
 const EMPTY_PDF_ANNOTATIONS: PdfAnnotationDto[] = [];
 
+/**
+ * A video by its name, as in a note's embed (`embeddedMediaKind`): a `.webm` is one, the app's
+ * own voice note (`recording-<date>T<time>.webm`) is a sound.
+ */
 function isVideoPath(path: string): boolean {
-  return VIDEO_EXT_RE.test(path.trim());
+  return embeddedMediaKind(path) === 'video';
+}
+
+/** A sound or a video: what the backend lists as audio, and every file that embeds as a player. */
+function isMediaItem(item: AttachmentItem): boolean {
+  return item.kind === 'audio' || embeddedMediaKind(item.path) !== null;
 }
 
 function formatBytes(bytes: number): string {
@@ -86,7 +95,9 @@ async function copyTextSafe(text: string): Promise<boolean> {
 }
 
 function iconNameForKind(kind: AttachmentKind, path: string): BrulionIconName {
-  if (isVideoPath(path)) return 'film';
+  const media = embeddedMediaKind(path);
+  if (media === 'video') return 'film';
+  if (media === 'audio') return 'music';
   switch (kind) {
     case 'image':
       return 'image';
@@ -128,6 +139,9 @@ export function AttachmentsView() {
   const settings = useAppStore((s) => s.settings);
 
   const isNative = isTauriRuntime();
+  // A WebView without a media backend gets no `<audio>` or `<video>` at all: loading a file there
+  // ends the page's process (`canPlayEmbeddedMedia`). The preview says the file cannot be played.
+  const canPlayMedia = canPlayEmbeddedMedia();
 
   const [layout, setLayout] = useState<'grid' | 'list'>('grid');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -193,7 +207,7 @@ export function AttachmentsView() {
   );
 
   const selectedIsMedia = useMemo(
-    () => Boolean(selectedItem && (selectedItem.kind === 'audio' || isVideoPath(selectedItem.path))),
+    () => Boolean(selectedItem && isMediaItem(selectedItem)),
     [selectedItem],
   );
 
@@ -1487,7 +1501,11 @@ export function AttachmentsView() {
               {selectedIsMedia ? (
                 <section className="media-player-panel" data-testid="media-player-panel">
                   <h3 className="attachment-drawer__section-title">{t('mediaPlayerHeading')}</h3>
-                  {selectedIsVideo ? (
+                  {!canPlayMedia ? (
+                    <span className="rich-error-inline" role="alert" data-testid="media-player-error">
+                      {t('mediaNpError')}
+                    </span>
+                  ) : selectedIsVideo ? (
                     <video
                       ref={(el) => {
                         mediaRef.current = el;

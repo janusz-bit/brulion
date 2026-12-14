@@ -769,10 +769,20 @@ app: both are read and play to their end and the page's process is never started
 GStreamer pointed at an empty plugin folder (`GST_PLUGIN_SYSTEM_PATH_1_0`) both tiles say that
 the file cannot be played, Play does nothing and the page stays.
 
-The other players of the app (the Gym view's exercise videos, the now-playing bar, the fullscreen
-player, the Attachments view's preview, a voice note played back, the camera's picture in the
-scanner and the QR reader) are plain `<audio>` and `<video>` elements without that question: on
-a system without GStreamer's plugins they still end the page's process when they load something.
+Which of the two a file gets is `embeddedMediaKind` (`web/src/shell/MediaEmbedTiles.tsx`), by
+its name, for a note's embeds and the Attachments view's preview alike. A `.webm` is a video: the
+file holds either, and only a `<video>` shows a picture. A `.webm` without a picture becomes a
+sound once its player has read it (0 × 0 at `loadedmetadata`: the tile makes an `<audio>`
+instead, which goes on where the `<video>` was), and the app's own voice notes
+(`recording-<date>T<time>.webm`) are sounds from the start.
+
+The other players of the app that play a file ask the same question before they make an
+`<audio>`, a `<video>` or an `Audio`, and make none in a WebView that says no: the now-playing
+bar, the fullscreen player, the Attachments view's preview and a voice note played back say "This
+file cannot be played." in the player's place, and the Gym view lists its exercise videos as
+"This video can't be played here" (`web/src/shell/MediaPlayersGuard.test.tsx`). The camera's
+picture in the scanner and the QR reader is a `<video>` of a camera's stream, not of a file, and
+is made without that question.
 
 ## When a view fails to render
 

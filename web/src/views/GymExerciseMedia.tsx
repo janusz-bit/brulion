@@ -4,6 +4,7 @@ import { Button, Modal, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { openExternalUrl, type GymMediaDto } from '@/rpc';
 import { resolveNoteAssetUrl } from '@/shell/assetUrls';
+import { canPlayEmbeddedMedia } from '@/shell/MediaEmbedTiles';
 import { useAppStore } from '@/store/appStore';
 
 /** How long one frame of the start ↔ end preview stays, in ms. */
@@ -127,6 +128,9 @@ export function ExerciseMedia({
   const [failed, setFailed] = useState<Set<string>>(() => new Set());
   const [lightbox, setLightbox] = useState<number | null>(null);
   const [playing, setPlaying] = useState<Set<string>>(() => new Set());
+  // A WebView without a media backend gets no `<video>` at all: loading a file there ends the
+  // page's process (`canPlayEmbeddedMedia`). Its videos are listed as ones that cannot be played.
+  const canPlay = canPlayEmbeddedMedia();
 
   useEffect(() => {
     if (!animating || frames.length < 2) return;
@@ -310,7 +314,7 @@ export function ExerciseMedia({
                 );
               }
               if (item.kind === 'video') {
-                if (failed.has(url)) {
+                if (!canPlay || failed.has(url)) {
                   return (
                     <div
                       key={key}

@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { Button } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
+import { canPlayEmbeddedMedia } from './MediaEmbedTiles';
 
 export interface RecordedVoiceNote {
   blob: Blob;
@@ -61,6 +62,9 @@ export const VoiceNoteStrip = forwardRef<VoiceNoteStripHandle, VoiceNoteStripPro
   function VoiceNoteStrip({ recording, onChange, onRecordingStateChange }, ref) {
     const { t } = useI18n();
     const supported = isMediaRecordingSupported();
+    // A WebView without a media backend gets no `Audio` at all: loading a recording there ends
+    // the page's process (`canPlayEmbeddedMedia`). The strip says that it cannot be played.
+    const canPlay = canPlayEmbeddedMedia();
 
     const [state, setState] = useState<VoiceState>(() => {
       if (recording) return 'recorded';
@@ -212,7 +216,7 @@ export const VoiceNoteStrip = forwardRef<VoiceNoteStripHandle, VoiceNoteStripPro
     }, [onChange, recording, supported, t]);
 
     const togglePlayback = useCallback(() => {
-      if (!recording?.objectUrl) return;
+      if (!canPlay || !recording?.objectUrl) return;
       if (!audioRef.current) {
         const audio = new Audio(recording.objectUrl);
         audio.ontimeupdate = () => setPlaybackSec(audio.currentTime || 0);
@@ -234,7 +238,7 @@ export const VoiceNoteStrip = forwardRef<VoiceNoteStripHandle, VoiceNoteStripPro
           () => setPlaying(false),
         );
       }
-    }, [playing, recording]);
+    }, [canPlay, playing, recording]);
 
     useImperativeHandle(
       ref,
@@ -305,20 +309,28 @@ export const VoiceNoteStrip = forwardRef<VoiceNoteStripHandle, VoiceNoteStripPro
 
         {state === 'recorded' && recording ? (
           <>
-            <Button
-              type="button"
-              variant="icon"
-              size="sm"
-              aria-label={playing ? t('voicePause') : t('voicePlay')}
-              title={playing ? t('voicePause') : t('voicePlay')}
-              aria-pressed={playing}
-              data-testid="voice-play-btn"
-              icon={playing ? <Pause size={14} /> : <Play size={14} />}
-              onClick={togglePlayback}
-            />
-            <div className="voice-strip__track" aria-hidden="true">
-              <div className="voice-strip__track-fill" style={{ width: `${progressPct}%` }} />
-            </div>
+            {canPlay ? (
+              <>
+                <Button
+                  type="button"
+                  variant="icon"
+                  size="sm"
+                  aria-label={playing ? t('voicePause') : t('voicePlay')}
+                  title={playing ? t('voicePause') : t('voicePlay')}
+                  aria-pressed={playing}
+                  data-testid="voice-play-btn"
+                  icon={playing ? <Pause size={14} /> : <Play size={14} />}
+                  onClick={togglePlayback}
+                />
+                <div className="voice-strip__track" aria-hidden="true">
+                  <div className="voice-strip__track-fill" style={{ width: `${progressPct}%` }} />
+                </div>
+              </>
+            ) : (
+              <span className="rich-error-inline" role="alert" data-testid="voice-play-error">
+                {t('mediaNpError')}
+              </span>
+            )}
             <span className="voice-strip__time" data-testid="voice-duration">
               {formatVoiceDuration(playbackSec)} / {formatVoiceDuration(recording.durationSec)}
             </span>

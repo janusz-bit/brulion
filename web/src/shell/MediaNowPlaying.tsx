@@ -12,6 +12,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useI18n } from '@/i18n/useI18n';
 import { useAppStore } from '@/store/appStore';
+import { canPlayEmbeddedMedia } from './MediaEmbedTiles';
 
 const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2] as const;
 
@@ -41,6 +42,9 @@ export function MediaNowPlaying() {
   const [rateIdx, setRateIdx] = useState(1);
   const [status, setStatus] = useState<'playing' | 'paused' | 'buffering' | 'ended' | 'error'>('paused');
   const [moreOpen, setMoreOpen] = useState(false);
+  // A WebView without a media backend gets no `<audio>` at all: loading a file there ends the
+  // page's process (`canPlayEmbeddedMedia`). The bar says that the file cannot be played.
+  const canPlay = canPlayEmbeddedMedia();
 
   const rate = PLAYBACK_RATES[rateIdx] ?? 1;
 
@@ -80,6 +84,7 @@ export function MediaNowPlaying() {
   }, [track?.fullscreenOpen]);
 
   const togglePlay = useCallback(() => {
+    if (!canPlay) return;
     const el = audioRef.current;
     if (!el) {
       setPlaying((prev) => {
@@ -102,7 +107,7 @@ export function MediaNowPlaying() {
       setPlaying(false);
       setStatus('paused');
     }
-  }, [status]);
+  }, [canPlay, status]);
 
   const handleSeek = (nextSec: number) => {
     const clamped = Math.max(0, Math.min(duration || nextSec, nextSec));
@@ -153,6 +158,7 @@ export function MediaNowPlaying() {
   const pct = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
   const curLabel = formatMediaTime(currentTime);
   const durLabel = formatMediaTime(duration);
+  const shownStatus = canPlay ? status : 'error';
 
   return (
     <section
@@ -161,7 +167,7 @@ export function MediaNowPlaying() {
       aria-label={t('mediaNpRegion')}
       data-testid="media-np"
       data-kind={track.kind}
-      data-state={status}
+      data-state={shownStatus}
       onKeyDown={(e) => {
         if (e.key === ' ' || e.key === 'k' || e.key === 'K') {
           if (e.target instanceof HTMLInputElement) return;
@@ -170,29 +176,31 @@ export function MediaNowPlaying() {
         }
       }}
     >
-      <audio
-        ref={audioRef}
-        src={track.src}
-        preload="metadata"
-        onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
-        onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime || 0)}
-        onPlay={() => {
-          setPlaying(true);
-          setStatus('playing');
-        }}
-        onPause={() => {
-          setPlaying(false);
-          setStatus((s) => (s === 'ended' ? 'ended' : 'paused'));
-        }}
-        onEnded={() => {
-          setPlaying(false);
-          setStatus('ended');
-        }}
-        onError={() => {
-          setPlaying(false);
-          setStatus('error');
-        }}
-      />
+      {canPlay ? (
+        <audio
+          ref={audioRef}
+          src={track.src}
+          preload="metadata"
+          onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
+          onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime || 0)}
+          onPlay={() => {
+            setPlaying(true);
+            setStatus('playing');
+          }}
+          onPause={() => {
+            setPlaying(false);
+            setStatus((s) => (s === 'ended' ? 'ended' : 'paused'));
+          }}
+          onEnded={() => {
+            setPlaying(false);
+            setStatus('ended');
+          }}
+          onError={() => {
+            setPlaying(false);
+            setStatus('error');
+          }}
+        />
+      ) : null}
 
       <div className="media-np__thumb" aria-hidden="true">
         {track.kind === 'video' ? <Film size={16} /> : <Music size={16} />}
@@ -200,7 +208,7 @@ export function MediaNowPlaying() {
 
       <div className="media-np__meta">
         <span className="media-np__title" data-testid="media-np-title">
-          {status === 'error' ? t('mediaNpError') : track.title}
+          {shownStatus === 'error' ? t('mediaNpError') : track.title}
         </span>
         {track.sourcePageId ? (
           <button
@@ -222,6 +230,7 @@ export function MediaNowPlaying() {
         aria-label={playing ? t('mediaNpPause') : t('mediaNpPlay')}
         aria-pressed={playing}
         data-testid="media-np-play"
+        disabled={!canPlay}
         onClick={togglePlay}
       >
         {playing ? <Pause size={16} /> : <Play size={16} />}

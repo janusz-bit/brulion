@@ -159,4 +159,73 @@ describe('InlineMarkdown', () => {
     fireEvent.click(img);
     expect(onOpenImage).toHaveBeenCalledWith('/vault/plan.png', 'Plan');
   });
+
+  describe('audio and video embeds', () => {
+    const resolveAssetUrl = (target: string) => `/vault/${target}`;
+
+    it('embeds a .webm as a video: ![[klip.webm]] gets a <video>, never an <audio> without a picture', () => {
+      render(
+        <InlineMarkdown
+          text="Film: ![[clip.webm]] i ![[assets/klip-żółw.WEBM#t=1:23|Żółw na łące]]"
+          resolveAssetUrl={resolveAssetUrl}
+        />,
+      );
+
+      const embeds = screen.getAllByTestId('ofm-embed-video');
+      expect(embeds).toHaveLength(2);
+      expect(screen.queryByTestId('ofm-embed-audio')).toBeNull();
+      expect(document.querySelector('audio')).toBeNull();
+
+      const first = embeds[0]!.querySelector('video');
+      expect(first).toHaveAttribute('src', '/vault/clip.webm');
+      expect(embeds[0]!.querySelector('.met-media')).toHaveAttribute('data-kind', 'video');
+      expect(embeds[0]!.querySelector('.met-media')).toHaveAccessibleName('Wideo: clip.webm');
+
+      const second = embeds[1]!.querySelector('video');
+      expect(second).toHaveAttribute('src', '/vault/assets/klip-żółw.WEBM#t=1:23');
+      expect(embeds[1]!.querySelector('.met-media')).toHaveAccessibleName('Wideo: Żółw na łące');
+    });
+
+    it('shows a .webm without a picture as a sound once the player has read it', () => {
+      render(<InlineMarkdown text="![[wykład-żółwie.webm]]" resolveAssetUrl={resolveAssetUrl} />);
+      const tile = screen.getByTestId('media-embed-0');
+      // (jsdom's player knows no picture: 0 × 0.)
+      fireEvent.loadedMetadata(tile.querySelector('video')!);
+      expect(tile.querySelector('video')).toBeNull();
+      expect(tile.querySelector('audio')).toHaveAttribute('src', '/vault/wykład-żółwie.webm');
+      expect(tile).toHaveAttribute('data-kind', 'audio');
+    });
+
+    it("embeds the app's own voice note as a sound from the start although its file is a .webm", () => {
+      render(
+        <InlineMarkdown
+          text="![[recording-2026-12-14T09-05-00.webm]]"
+          resolveAssetUrl={resolveAssetUrl}
+        />,
+      );
+      const embed = screen.getByTestId('ofm-embed-audio');
+      expect(embed.querySelector('audio')).toHaveAttribute(
+        'src',
+        '/vault/recording-2026-12-14T09-05-00.webm',
+      );
+      expect(document.querySelector('video')).toBeNull();
+      expect(screen.queryByTestId('ofm-embed-video')).toBeNull();
+    });
+
+    it('keeps sounds in <audio> and other videos in <video>, which never turn into a sound', () => {
+      render(
+        <InlineMarkdown
+          text="![[Wykład.MP3]] ![[ptaki.ogg]] ![[łąka.mp4]]"
+          resolveAssetUrl={resolveAssetUrl}
+        />,
+      );
+      expect(
+        screen.getAllByTestId('ofm-embed-audio').map((el) => el.querySelector('audio')?.getAttribute('src')),
+      ).toEqual(['/vault/Wykład.MP3', '/vault/ptaki.ogg']);
+      const video = screen.getByTestId('ofm-embed-video').querySelector('video')!;
+      expect(video).toHaveAttribute('src', '/vault/łąka.mp4');
+      fireEvent.loadedMetadata(video);
+      expect(screen.getByTestId('ofm-embed-video').querySelector('video')).toBe(video);
+    });
+  });
 });
