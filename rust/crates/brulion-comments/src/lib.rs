@@ -29,7 +29,8 @@
 //!   written by `toString("yyyy-MM-ddTHH:mm:ss")`: the fields as given, in the zone the file named.
 //! * Positions and cuts count UTF-16 units where the C++ does (the author's slug is ASCII by then).
 //! * The store lists the folder as `QDir::entryList({"*.md"}, QDir::Files, QDir::Name)` does: the
-//!   pattern in any letter case, hidden files left out, sorted by `QString`'s order.
+//!   pattern in any letter case, hidden files left out, sorted by `QString`'s order (a sync's
+//!   conflict copies aside: Differences).
 //! * `trimmed()` is `str::trim` (the same white space), `toLower()` [`brulion_util::unicode::to_lower`],
 //!   `foldDiacritics()` [`brulion_text::fold_diacritics`], `normalize()` [`brulion_util::paths::normalize`].
 //!
@@ -48,6 +49,12 @@
 //!   generator), not `QRandomGenerator::global()`.
 //! * The C++'s `QDateTime` comparison of two local times close to a daylight-saving change may
 //!   order them by their wall-clock fields; here they are ordered by their instants in `zone`.
+//! * A sync's conflict copy of a comment's file ([`is_conflict_copy_id`]:
+//!   `<id>.conflict-GitHub-<stamp>.md`, `<id>.sync-conflict-<stamp>-<device>.md`, …) is no comment
+//!   of the store — not listed, counted, resolved or following a page's rename — until the two
+//!   versions are merged; the C++ store listed each as one more comment, so a comment two devices
+//!   wrote at once showed twice. ([`CommentStore::remove`] still puts one into the trash by its
+//!   id, as it does any file of the folder: the way to discard a copy.)
 //! * [`CommentStore::add_with_extra`] writes a new comment together with keys Brulion does not
 //!   know (the text it quotes: `quote`), in the one write of its file; the C++ store has `add`
 //!   alone, and such a key took a second write of the file.
@@ -388,6 +395,31 @@ pub fn comment_file(id: &str) -> String {
     format!("{COMMENTS_FOLDER}/{id}.md")
 }
 
+/// Whether `id` — the base name of a file in the comments folder — names a sync's conflict copy
+/// of a comment's file instead of a comment: the version of another device kept beside
+/// `.brulion/comments/<id>.md` until the two are merged. The store has no comment of such an id
+/// ([`CommentStore::all`]).
+///
+/// The rule is the notebook's one rule for its Markdown files,
+/// [`brulion_util::paths::is_conflict_copy`] on `<id>.md` — the index, the page list, replace,
+/// export, publishing and GitHub sync leave the same files out by it:
+///
+/// * Syncthing's `<id>.sync-conflict-<yyyyMMdd>-<HHmmss>-<DEVICE>.md` (`<DEVICE>`: 7 capitals
+///   and digits of the device's id);
+/// * Brulion's own `<id>.conflict-<device>-<yyyyMMdd>-<HHmmss>.md`
+///   (`brulion_sync::conflict_copy_path`): Nextcloud/WebDAV and device-to-device sync name the
+///   other device, GitHub sync "GitHub" (`<id>.conflict-GitHub-<stamp>.md`), the editor "local";
+///   a name taken already gains " 2". Told by its marker alone, in any letter case:
+///   ".conflict-" anywhere before the ".md".
+///
+/// Both markers need their leading dot and their hyphen, so the ids the store makes
+/// ([`new_comment_id`]: digits, ASCII letters and "-") are never taken for one, and neither are
+/// names with ordinary dots, hyphens or letters beyond ASCII ("notatka.v2", "zażółć-gęślą.jaźń",
+/// "sync-conflict-…" without the dot).
+pub fn is_conflict_copy_id(id: &str) -> bool {
+    paths::is_conflict_copy(&comment_file(id))
+}
+
 /// The instant of a comment's time in ms (`None` sorts first, as an invalid `QDateTime`): a
 /// local time in `zone`.
 fn instant_ms(c: &Comment, zone: &jiff::tz::TimeZone) -> Option<i64> {
@@ -539,13 +571,19 @@ impl<F: CommentFiles> CommentStore<F> {
         &mut self.files
     }
 
+    /// The comment `id` and its file's text; none of a conflict copy ([`is_conflict_copy_id`]).
     fn read(&mut self, id: &str) -> Option<(Comment, String)> {
+        if is_conflict_copy_id(id) {
+            return None;
+        }
         let text = self.files.read_text(&comment_file(id))?;
         let comment = parse_comment(id, &text)?;
         Some((comment, text))
     }
 
-    /// Every comment, by its file's name.
+    /// Every comment, by its file's name. A sync's conflict copies of comment files are left out
+    /// ([`is_conflict_copy_id`]), and so are they from [`Self::threads`], [`Self::count`],
+    /// [`Self::open_threads`] and [`Self::follow_rename`], which all list the comments here.
     pub fn all(&mut self) -> Vec<Comment> {
         let mut names: Vec<String> = self
             .files
@@ -651,7 +689,8 @@ impl<F: CommentFiles> CommentStore<F> {
         self.write(&c, &previous).then_some(c)
     }
 
-    /// Marks the thread of `id` resolved or open again.
+    /// Marks the thread of `id` resolved or open again (`false`: no such comment, a conflict
+    /// copy's id, or a failed write).
     pub fn set_resolved(&mut self, id: &str, resolved: bool) -> bool {
         let Some((mut c, file)) = self.read(id) else {
             return false;
@@ -663,13 +702,16 @@ impl<F: CommentFiles> CommentStore<F> {
         self.write(&c, &file)
     }
 
-    /// Into the trash, as any file of the notebook.
+    /// Into the trash, as any file of the notebook — whatever `.brulion/comments/<id>.md` holds:
+    /// a comment, a file that is none, or a conflict copy ([`is_conflict_copy_id`]; removing it
+    /// discards that version, the comment beside it stays).
     pub fn remove(&mut self, id: &str) -> bool {
         let file = comment_file(id);
         self.files.exists(&file) && self.files.remove(&file)
     }
 
-    /// The comments of `from` now name `to` (one file each); how many.
+    /// The comments of `from` now name `to` (one file each); how many. Conflict copies stay as
+    /// the sync wrote them (GitHub sync knows its copy by its content).
     pub fn follow_rename(&mut self, from: &str, to: &str) -> usize {
         let mut moved = 0;
         for c in self.all() {

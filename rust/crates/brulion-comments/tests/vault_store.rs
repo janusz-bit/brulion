@@ -110,3 +110,82 @@ fn store_over_the_vault() {
     );
     assert!(text.contains("resolved: true"), "{text}");
 }
+
+/// Conflict copies as the syncs leave them in the real notebook's comments folder: the vault
+/// holds them (they wait for their merge), the store lists the one comment.
+#[test]
+fn conflict_copies_in_the_vault_are_no_comments() {
+    let fs = MemFs::new();
+    let root = "/tmp/k/Notatki";
+    let clock = Arc::new(Clock(AtomicI64::new(1_795_000_000_000)));
+    let mut vault = Vault::new(root, "/tmp/k/state", Arc::new(fs.clone()), clock);
+    assert!(vault.open().is_ok());
+    assert!(vault.write_text("Projekty/Dom.md", "- parter ^k3f9ab\n", ChangeSource::User));
+    let copies = [
+        ".conflict-GitHub-20261214-101500",
+        ".sync-conflict-20261214-093000-ABCDEFG",
+        ".conflict-Telefon-Łucji-20261214-091500",
+    ];
+    let mut store = CommentStore::new(&mut vault, TimeZone::UTC);
+    store.set_random(|| 7);
+    let comment = store
+        .add(
+            "Projekty/Dom.md",
+            "k3f9ab",
+            "Łucja Żółć-Kowalska",
+            "Czy parter zostaje? — ąćęłńóśźż",
+            "",
+            date(2026, 11, 29).at(10, 12, 0, 0),
+        )
+        .expect("a comment");
+    let written = store
+        .files_mut()
+        .read_text(&comment_file(&comment.id))
+        .expect("its file");
+    for copy in copies {
+        let file = comment_file(&format!("{}{copy}", comment.id));
+        assert!(
+            store
+                .files_mut()
+                .write_text(&file, &written.replace("zostaje", "znika")),
+            "{file}"
+        );
+    }
+    // (The folder holds all four files; the store picks the comment.)
+    assert_eq!(store.files().comment_folder_files().len(), 4);
+
+    assert_eq!(store.all(), std::slice::from_ref(&comment));
+    assert_eq!(store.count("Projekty/Dom.md"), 1);
+    assert_eq!(store.threads("Projekty/Dom.md").len(), 1);
+    assert_eq!(
+        store.follow_rename("Projekty/Dom.md", "Projekty/Dom nad jeziorem.md"),
+        1
+    );
+    for copy in copies {
+        let id = format!("{}{copy}", comment.id);
+        assert!(!store.set_resolved(&id, true), "{id}");
+    }
+    // One copy discarded by its id: into the vault's trash, as any file of the folder.
+    let discarded = comment_file(&format!("{}{}", comment.id, copies[0]));
+    assert!(store.remove(&format!("{}{}", comment.id, copies[0])));
+    assert_eq!(store.all().len(), 1);
+    drop(store);
+
+    assert!(!vault.exists(&discarded));
+    assert!(fs.metadata(&format!("{root}/.trash/{discarded}")).is_some());
+    // The others are in the notebook byte for byte as the sync wrote them.
+    for copy in &copies[1..] {
+        let file = comment_file(&format!("{}{copy}", comment.id));
+        assert_eq!(
+            vault.read_text(&file).as_deref(),
+            Some(written.replace("zostaje", "znika").as_str()),
+            "{file}"
+        );
+        assert!(fs.metadata(&format!("{root}/.trash/{file}")).is_none());
+    }
+    let text = vault.read_text(&comment_file(&comment.id)).unwrap();
+    assert!(
+        text.contains("note: Projekty/Dom nad jeziorem.md"),
+        "{text}"
+    );
+}
