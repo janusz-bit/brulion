@@ -60,7 +60,9 @@ pub use follow::{apply_changes, follow_events, index_file};
 pub use indexcachekeeper::{
     IndexCacheKeeper, KeeperEvent, KeeperPolicy, index_cache_budget, write_index_cache_file,
 };
-pub use indexloader::{IndexLoader, LoaderEvent, LoaderOptions, LoaderStats, LoaderStep};
+pub use indexloader::{
+    IndexLoader, LoaderEvent, LoaderOptions, LoaderStats, LoaderStep, index_cache_app_identity,
+};
 pub use itemref::{
     ItemRef, ResolvedLine, ResolvedStatus, format_block_ref, format_line_ref, format_ref,
     line_hash, looks_like_item_ref, parse_item_ref, resolve,

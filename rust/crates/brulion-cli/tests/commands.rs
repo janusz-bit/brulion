@@ -4554,3 +4554,153 @@ fn uri_commands() {
     let r = sandbox.run(&dir, &["uri", "open", &built]);
     assert_eq!((r.code, r.error_code()), (5, "app_not_running".to_owned()));
 }
+
+/// One device state folder with the app (docs/CLI.md "The notebook", docs/TAURI.md "Device
+/// state"): `<app data>/vaults/<id>`, which the app resolves for the notebook too
+/// (`brulion-app-shell`'s tests/device_state.rs, `src-tauri`'s index cache tests). The index
+/// cache is of the zone its notes were parsed in, as the app's is — so each reads the cache the
+/// other wrote and neither takes another zone's —, a version the app saved there is listed by
+/// `history list` with no `--state-dir`, and the command line's own version lands beside it.
+#[test]
+fn the_device_state_folder_is_the_apps() {
+    let mut sandbox = Sandbox::new("wspolny-stan");
+    let mut files: Vec<(String, &str)> = vec![("Żółw.md".to_owned(), "- Druga wersja: źdźbło\n")];
+    for i in 0..210 {
+        files.push((format!("Strony/Strona {i}.md"), "- [[Strona 0]] żółw #t\n"));
+    }
+    let refs: Vec<(&str, &str)> = files.iter().map(|(n, t)| (n.as_str(), *t)).collect();
+    let dir = sandbox.vault(&refs);
+    let state = sandbox.state_dir_of(&dir);
+    assert!(
+        state.starts_with(&format!("{}/vaults/", sandbox.app_data_dir())),
+        "{state}"
+    );
+
+    // The index cache is of one zone: a run leaves it, a run in the same zone uses it, a run in
+    // another zone parses again.
+    let info = |zone: &str| {
+        let r = sandbox.spawn(
+            &["--vault", &dir, "--now", NOW, "info"],
+            b"",
+            &[("TZ", zone)],
+        );
+        assert_eq!(r.code, 0, "{}", r.describe());
+        (
+            r.result("index").get("cache").to_qstring(),
+            r.result("index").get("parsed").to_integer(),
+        )
+    };
+    assert_eq!(info("Europe/Warsaw"), ("absent".to_owned(), 211));
+    assert!(Path::new(&state).join("index-cache.bin").exists());
+    assert_eq!(info("Europe/Warsaw"), ("used".to_owned(), 0));
+    let (cache, parsed) = info("America/New_York");
+    assert!(cache.starts_with("invalid"), "{cache}");
+    assert_eq!(parsed, 211);
+
+    // The app saved the page: what it replaced is a version in the shared folder.
+    let history = brulion_vault::History::new(
+        std::sync::Arc::new(brulion_vault::StdFs::new()),
+        std::sync::Arc::new(brulion_vault::SystemClock),
+        &format!("{state}/history"),
+    );
+    // (Recorded the day before NOW: 2026-10-13 12:00 UTC.)
+    assert!(
+        history.snapshot_bytes_at(
+            "Żółw.md",
+            "- Pierwsza wersja: zażółć gęślą jaźń\n".as_bytes(),
+            "edit",
+            1_791_892_800_000
+        ),
+        "{}",
+        history.error_string()
+    );
+    drop(history);
+    let reasons = || {
+        let r = sandbox.run(&dir, &["history", "list", "Żółw.md"]);
+        assert_eq!(r.code, 0, "{}", r.describe());
+        r.array("versions")
+            .iter()
+            .map(|v| v.get("reason").to_qstring())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(reasons(), ["edit"]);
+    // The command line's own change is a version beside the app's.
+    let r = sandbox.run(&dir, &["page", "append", "Żółw", "Dopisek: gęś"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(reasons(), ["cli", "edit"]);
+}
+
+/// The documents name the device state folder of each platform as the code computes it
+/// (`brulion_ipc::profile::app_data_dir` and `brulion_notebook::device_state_path`: what
+/// `Context::state_dir` gives the command line and what the app resolves on a computer):
+/// docs/CLI.md, docs/TAURI.md and the guide's "File format" page in its three languages.
+#[test]
+fn the_documents_name_the_device_state_folder_of_each_platform() {
+    use brulion_ipc::{Platform, app_data_dir};
+
+    let fs = brulion_vault::MemFs::new();
+    let vault = "/home/ala/Notatki żółwia";
+    let id = brulion_vault::Vault::id_for_path(&fs, vault);
+    let app_data = |platform: Platform, variable: &str, value: &str| {
+        app_data_dir(
+            platform,
+            |name| (name == variable).then(|| value.to_owned()),
+            "",
+        )
+    };
+    let state =
+        |data: &str| brulion_notebook::device_state_path(&fs, data, vault).replace(&id, "<id>");
+    let linux = app_data(Platform::Linux, "HOME", "~");
+    let macos = app_data(Platform::MacOs, "HOME", "~");
+    let windows = app_data(Platform::Windows, "LOCALAPPDATA", "%LOCALAPPDATA%");
+    assert_eq!(state(&linux), "~/.local/share/Brulion/Brulion/vaults/<id>");
+    assert_eq!(
+        state(&macos),
+        "~/Library/Application Support/Brulion/Brulion/vaults/<id>"
+    );
+    assert_eq!(
+        state(&windows),
+        "%LOCALAPPDATA%/Brulion/Brulion/vaults/<id>"
+    );
+    assert_eq!(state("<app data>"), "<app data>/vaults/<id>");
+    // (Windows paths are written with its separator.)
+    let named = |path: &str, backslashes: bool| {
+        if backslashes {
+            format!("`{}`", path.replace('/', "\\"))
+        } else {
+            format!("`{path}`")
+        }
+    };
+    let read = |doc: &str| {
+        let path = format!("{}/../../../{doc}", env!("CARGO_MANIFEST_DIR"));
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+    };
+
+    // docs/CLI.md: the folder on Linux, its general form, and the app data of each platform.
+    let cli = read("docs/CLI.md");
+    for name in [
+        named(&state(&linux), false),
+        named(&state("<app data>"), false),
+        named(&linux, false),
+        named(&macos, false),
+        named(&windows, true),
+    ] {
+        assert!(cli.contains(&name), "docs/CLI.md does not name {name}");
+    }
+    // docs/TAURI.md and the guide: the folder of each platform.
+    for doc in [
+        "docs/TAURI.md",
+        "docs/guide/en/File format.md",
+        "docs/guide/pl/Format plików.md",
+        "docs/guide/de/Dateiformat.md",
+    ] {
+        let text = read(doc);
+        for name in [
+            named(&state(&linux), false),
+            named(&state(&macos), false),
+            named(&state(&windows), true),
+        ] {
+            assert!(text.contains(&name), "{doc} does not name {name}");
+        }
+    }
+}

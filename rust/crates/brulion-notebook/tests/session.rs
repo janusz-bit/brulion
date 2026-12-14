@@ -14,6 +14,7 @@ use std::sync::Arc;
 use brulion_notebook::{
     Notebook, NotebookOptions, OpenError, WriteOptions, WriteResult, WriteStatus, append_block,
     content_hash, decode_text, device_state_path, docs_notebook_folder, docs_notebook_language,
+    index_cache_app_identity,
 };
 use brulion_vault::{MemFs, Vault, VaultFs};
 use common::{TMP, TestClock};
@@ -539,6 +540,66 @@ fn write_lock() {
         ..env.options()
     });
     assert!(c.lock(1000).is_ok());
+}
+
+/// The index cache is of the zone its notes were parsed in, named as the app names it
+/// (`index_cache_app_identity`): a notebook opened in another zone parses again instead of
+/// taking task clocks measured in the other zone's local time.
+#[test]
+fn the_index_cache_is_of_one_time_zone() {
+    let warsaw = jiff::tz::TimeZone::get("Europe/Warsaw").expect("the bundled zones");
+    assert_eq!(
+        index_cache_app_identity("0.48.0", &warsaw),
+        "0.48.0 Europe/Warsaw"
+    );
+    assert_ne!(
+        index_cache_app_identity("0.48.0", &warsaw),
+        index_cache_app_identity("0.48.0", &jiff::tz::TimeZone::UTC)
+    );
+
+    let files: Vec<(String, Vec<u8>)> = (0..12)
+        .map(|i| {
+            (
+                format!("Strona {i}.md"),
+                "- zażółć gęślą jaźń\n".as_bytes().to_vec(),
+            )
+        })
+        .collect();
+    let refs: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(p, b)| (p.as_str(), b.as_slice()))
+        .collect();
+    let env = Env::new(&refs);
+    {
+        let mut nb = env.open(env.options());
+        nb.set_index_cache_min_notes(10);
+        nb.index();
+        assert_eq!(nb.index_stats().parsed, 12);
+    } // closed: saved in UTC
+    let open_in_warsaw = || {
+        let mut nb = Notebook::open(
+            &env.root,
+            env.options(),
+            Arc::new(env.fs.clone()),
+            Arc::new(WarsawClock),
+        )
+        .map_err(|(_, e)| e)
+        .expect("the notebook opens");
+        nb.set_index_cache_min_notes(10);
+        nb
+    };
+    {
+        let mut nb = open_in_warsaw();
+        nb.index();
+        let stats = nb.index_stats();
+        assert_eq!((stats.parsed, stats.from_cache), (12, 0), "{stats:?}");
+        assert!(stats.cache.starts_with("invalid"), "{}", stats.cache);
+    } // closed: saved in Warsaw's zone
+    let mut nb = open_in_warsaw();
+    nb.index();
+    let stats = nb.index_stats();
+    assert_eq!((stats.parsed, stats.from_cache), (0, 12), "{stats:?}");
+    assert_eq!(stats.cache, "used");
 }
 
 #[test]

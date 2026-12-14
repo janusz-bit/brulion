@@ -44,12 +44,13 @@ use brulion_vault::{
 
 use crate::follow::apply_changes;
 use crate::indexcachekeeper::{IndexCacheKeeper, KeeperPolicy};
-use crate::indexloader::{IndexLoader, LoaderOptions, LoaderStats};
+use crate::indexloader::{IndexLoader, LoaderOptions, LoaderStats, index_cache_app_identity};
 use crate::pool::WorkerPool;
 use crate::support::{dialect_config, trimmed};
 
-/// The device-local state folder of a vault (History, LocalStore, the command line's lock):
-/// "<appDataDir>/vaults/<Vault::id_for_path(vaultRoot)>" — shared by the app and brulion-cli.
+/// The device-local state folder of a vault (History, LocalStore, the index cache, the command
+/// line's lock): "<appDataDir>/vaults/<Vault::id_for_path(vaultRoot)>" — shared by the app
+/// (`brulion-app-shell`'s `device_state`) and brulion-cli, which both call this.
 pub fn device_state_path(fs: &dyn VaultFs, app_data_dir: &str, vault_root: &str) -> String {
     brulion_qt::clean_path(&format!(
         "{app_data_dir}/vaults/{}",
@@ -145,7 +146,9 @@ pub struct NotebookOptions {
     /// `Vault::set_follows_outside_links`: the app's device setting, so the command line sees and
     /// writes the same files as the app.
     pub follow_outside_links: bool,
-    /// The identity of the index cache besides the settings (`LoaderOptions::qt_version`).
+    /// The identity of the index cache besides the settings (`LoaderOptions::qt_version`); the
+    /// app's version is joined by the clock's time zone ([`index_cache_app_identity`]), as the
+    /// app does it.
     pub qt_version: String,
     pub app_version: String,
     /// Is the process with this id alive (a lock file of a dead one is taken over)? `None`:
@@ -561,11 +564,14 @@ impl Notebook {
         // Before any note is read: reminders and task clocks are local wall-clock times, so the
         // index reads them in the host's zone (a window asked for in local time is cut in it).
         index.set_time_zone(self.time_zone.clone());
+        // The cache is the app's too (one device state folder): both name the version and the
+        // zone the same way, so each reads what the other wrote.
+        let identity_app = index_cache_app_identity(&self.app_version, &self.time_zone);
         let options = LoaderOptions {
             first_folder,
             cache_path: self.index_cache_path(),
             qt_version: self.qt_version.clone(),
-            app_version: self.app_version.clone(),
+            app_version: identity_app.clone(),
             ..LoaderOptions::default()
         };
         let cache_path = options.cache_path.clone();
@@ -582,7 +588,7 @@ impl Notebook {
             let policy = KeeperPolicy {
                 min_notes: self.cache_min_notes,
                 qt_version: self.qt_version.clone(),
-                app_version: self.app_version.clone(),
+                app_version: identity_app,
                 ..KeeperPolicy::default()
             };
             let mut keeper = IndexCacheKeeper::new(self.workers.clone(), &cache_path, policy, None);

@@ -409,6 +409,77 @@ impl History {
         self.save(&mut inner, &b, &merged, None) && self.save(&mut inner, &a, &[], None)
     }
 
+    /// Takes over the history kept in the folder `from`: another place this device kept the
+    /// history of the same vault in. The content of every snapshot is moved here, the entries of
+    /// each path are merged with the ones already here in the order of their times, and what was
+    /// taken is removed from `from`. Nothing here is replaced. What cannot be moved stays in
+    /// `from` for the next call: false then.
+    pub fn adopt(&self, from: &str) -> bool {
+        let mut inner = self.lock();
+        let from = brulion_qt::clean_path(from);
+        if from.is_empty() || from == self.dir {
+            return true;
+        }
+        let mut ok = true;
+        for file in list_files(&*self.fs, &format!("{from}/index"), ".json") {
+            let Some(index) = self.load_file(&file) else {
+                // Not an index History wrote: left where it is.
+                continue;
+            };
+            let mut merged = self.load(&index.path);
+            let known: HashSet<String> = merged.iter().map(|e| e.id.clone()).collect();
+            let mut taken = Vec::new();
+            let mut complete = true;
+            for entry in index.entries {
+                let source = format!("{from}/objects/{}.txt", entry.id);
+                if !known.contains(&entry.id) {
+                    // (Here already: a call that was interrupted before it wrote the index.)
+                    let target = self.object_file(&entry.id);
+                    if !self.fs.metadata(&target).is_some_and(|m| m.is_file()) {
+                        if self.fs.metadata(&source).is_none() {
+                            // Its content is gone: an entry nobody can read is no version.
+                            continue;
+                        }
+                        if !self.take_object(&mut inner, &source, &target) {
+                            complete = false;
+                            continue;
+                        }
+                    }
+                    merged.push(entry);
+                }
+                taken.push(source);
+            }
+            merged.sort_by_key(|e| e.time); // (stable)
+            if !self.save(&mut inner, &index.path, &merged, None) {
+                ok = false;
+                continue;
+            }
+            for source in taken {
+                self.fs.remove_file(&source);
+            }
+            if complete {
+                self.fs.remove_file(&file);
+            } else {
+                ok = false;
+            }
+        }
+        ok
+    }
+
+    /// Moves a snapshot's content from `source` to `target`: renamed when both are on one file
+    /// system, else written here (`source` is removed by the caller once the index lists it).
+    fn take_object(&self, inner: &mut Inner, source: &str, target: &str) -> bool {
+        self.fs.create_dir_all(&util::parent_dir(target));
+        if self.fs.rename(source, target) {
+            return true;
+        }
+        match self.fs.read(source, u64::MAX) {
+            Ok(Some(bytes)) => self.write_file(inner, target, &bytes, None),
+            Ok(None) => fail(inner, format!("Cannot read {source}")),
+            Err(error) => fail(inner, format!("Cannot read {source}: {error}")),
+        }
+    }
+
     /// Deletes every snapshot of `path`.
     pub fn remove(&self, path: &str) -> bool {
         let mut inner = self.lock();

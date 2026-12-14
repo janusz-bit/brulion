@@ -483,7 +483,8 @@ impl ExtensionRuntimeState {
         };
 
         let now_local = clock.now_local();
-        let state_dir = format!("{}/.brulion/state", vault_root.trim_end_matches('/'));
+        // The plugin's host writes the open notebook's own history and store.
+        let state_dir = vault.device_state_path().to_string();
         let mut host_vault = Vault::new(
             vault_root,
             &state_dir,

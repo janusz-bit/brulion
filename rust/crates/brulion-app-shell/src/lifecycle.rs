@@ -46,8 +46,10 @@ pub struct LifecycleContext {
     pub language: UiLanguage,
 }
 
-/// Device-local state directory inside the vault's ignored `.brulion/state` subfolder,
-/// backing [`brulion_vault::History`] and [`brulion_vault::LocalStore`] across `StdFs` and `MemFs`.
+/// The device state folder inside the notebook, its ignored `.brulion/state`: where a host
+/// without a data folder of its own keeps [`brulion_vault::History`] and
+/// [`brulion_vault::LocalStore`] (the browser build over `MemFs`, tests), and where the app kept
+/// them up to version 0.48 (`crate::device_state`).
 pub fn vault_device_state_dir(clean_root: &str) -> String {
     let trimmed = clean_root.trim_end_matches('/');
     if trimmed.is_empty() {

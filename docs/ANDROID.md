@@ -87,8 +87,12 @@ Storage Access Framework folder sync below.
 Syncthing tips:
 
 * Add a `.stignore` file (Brulion provides a recommended template) so temporary `.brulion-tmp-*`
-  files and `.brulion/state/index-cache.bin` (device-local index cache) stay local and never cause
-  sync churn.
+  files and the phone's device state stay local and never cause sync churn. On Android the device
+  state of a notebook — its version history, local store, App Lock file and `index-cache.bin` —
+  lives in the notebook itself, in `<notebook>/.brulion/state` (on a computer it is in the app's
+  data, shared with `brulion-cli`: docs/TAURI.md "Device state"), so the template's
+  `/.brulion/state` line is what keeps Syncthing from carrying it to other devices. Brulion's own
+  Nextcloud (WebDAV) and folder sync never send it.
 * Brulion detects Syncthing conflict copies (`*.sync-conflict-*.md`, `*.sync-conflict-*.svg`) and
   helps resolve or merge them.
 * Enabling Syncthing file versioning (*Simple* or *Staggered*) provides an extra safety net.

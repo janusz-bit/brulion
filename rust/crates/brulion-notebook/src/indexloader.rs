@@ -46,6 +46,21 @@ use jiff::tz::TimeZone;
 
 use crate::pool::{Waker, WorkerPool};
 
+/// What an index cache's identity holds of the program that wrote it
+/// ([`LoaderOptions::app_version`], `KeeperPolicy::app_version`): its version and the time zone
+/// the notes were parsed in — `:LOGBOOK:` clocks are measured in local time, so a parse made in
+/// another zone is not this one's. The app and brulion-cli both name themselves so, and each
+/// reads the cache file the other wrote in the device state folder they share.
+pub fn index_cache_app_identity(app_version: &str, zone: &TimeZone) -> String {
+    let zone_name = match zone.iana_name() {
+        Some(name) => name.to_owned(),
+        None => zone
+            .to_fixed_offset()
+            .map_or_else(|_| "local".to_owned(), |offset| offset.to_string()),
+    };
+    format!("{app_version} {zone_name}")
+}
+
 /// Options of an [`IndexLoader`] (`IndexLoader::Options`).
 #[derive(Clone)]
 pub struct LoaderOptions {

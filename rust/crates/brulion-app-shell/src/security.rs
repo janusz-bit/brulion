@@ -5,7 +5,7 @@
 //! * Plaintext PINs, passphrases, and note passwords are NEVER written to disk, logged, or printed
 //!   in `Debug` output.
 //! * App Lock stores ONLY a salted PBKDF2-HMAC-SHA512 hash (`pbkdf2-sha512$210000$...`), policy
-//!   flags, and wall-clock backoff counters inside `<vault>/.brulion/state/applock.json` via
+//!   flags, and wall-clock backoff counters inside `<device state>/applock.json` via
 //!   `VaultFs` (working identically on desktop, Android, and browser WASM).
 //! * Unlocked `.mdenc` note keys/plaintexts and revealed inline fragments live strictly in wiped
 //!   session memory (`Keyring`, `SecureBytes`, `Plaintext`) and are cleared automatically on
@@ -25,7 +25,6 @@ use brulion_util::paths;
 use brulion_vault::VaultFs;
 use serde::{Deserialize, Serialize};
 
-use crate::lifecycle::vault_device_state_dir;
 use crate::protocol::{
     InlineEncryptedSpanDto, LockActivityEvent, LockConfigureParams, LockStatus, LockUnlockResult,
     RpcError, UiLanguage,
@@ -39,7 +38,7 @@ const MAX_LOCK_SECRET_CHARS: usize = 256;
 const MAX_IDLE_TIMEOUT_MINUTES: u32 = 24 * 60;
 const KEYRING_CANDIDATE_LIMIT: usize = 2;
 
-/// Persisted App Lock state inside `<vault>/.brulion/state/applock.json`.
+/// Persisted App Lock state inside `<device state>/applock.json`.
 /// Holds ONLY the salted PBKDF2-SHA512 hash, policy flags, optional user hint, and failure
 /// counters — NEVER any plaintext PIN or passphrase.
 #[derive(Clone, Serialize, Deserialize)]
@@ -177,14 +176,15 @@ impl SecurityState {
         }
     }
 
-    /// Load persisted `.brulion/state/applock.json` when opening a vault.
+    /// Load persisted `<state_dir>/applock.json` when opening a vault (`state_dir`: the vault's
+    /// device state folder, `Vault::device_state_path`).
     ///
     /// When `same_vault_refresh` is `true` (e.g. external filesystem watcher refresh of the
     /// already-open vault), active session keys and unlocked state are preserved.
     pub fn on_vault_mounted(
         &mut self,
         fs: &dyn VaultFs,
-        vault_root: &str,
+        state_dir: &str,
         mono_now: i64,
         same_vault_refresh: bool,
     ) {
@@ -192,7 +192,7 @@ impl SecurityState {
             self.clear_session_secrets();
         }
 
-        let Some(persisted) = load_applock_file(fs, vault_root) else {
+        let Some(persisted) = load_applock_file(fs, state_dir) else {
             if !same_vault_refresh && self.loaded_from_vault {
                 self.pin_hash = None;
                 self.loaded_from_vault = false;
@@ -330,8 +330,8 @@ impl SecurityState {
 
         if verify_lock_secret(&stored_hash, passphrase) {
             self.lock_state.unlocked(mono_now);
-            if let Some((fs, root)) = persist_ctx {
-                let _ = self.persist(fs, root);
+            if let Some((fs, state_dir)) = persist_ctx {
+                let _ = self.persist(fs, state_dir);
             }
             LockUnlockResult {
                 unlocked: true,
@@ -342,8 +342,8 @@ impl SecurityState {
             }
         } else {
             self.lock_state.failed_attempt(wall_now);
-            if let Some((fs, root)) = persist_ctx {
-                let _ = self.persist(fs, root);
+            if let Some((fs, state_dir)) = persist_ctx {
+                let _ = self.persist(fs, state_dir);
             }
             let wait_ms = self.retry_after_ms(wall_now);
             let failed_attempts = self.lock_state.attempts().failures;
@@ -387,8 +387,8 @@ impl SecurityState {
         }
         if !biometric_allowed {
             self.lock_state.failed_attempt(wall_now);
-            if let Some((fs, root)) = persist_ctx {
-                let _ = self.persist(fs, root);
+            if let Some((fs, state_dir)) = persist_ctx {
+                let _ = self.persist(fs, state_dir);
             }
             let wait_ms = self.retry_after_ms(wall_now);
             let failed_attempts = self.lock_state.attempts().failures;
@@ -406,8 +406,8 @@ impl SecurityState {
             };
         }
         self.lock_state.unlocked(mono_now);
-        if let Some((fs, root)) = persist_ctx {
-            let _ = self.persist(fs, root);
+        if let Some((fs, state_dir)) = persist_ctx {
+            let _ = self.persist(fs, state_dir);
         }
         LockUnlockResult {
             unlocked: true,
@@ -419,7 +419,8 @@ impl SecurityState {
     }
 
     /// Configure App Lock PIN/passphrase and policy, persisting ONLY the salted hash and settings
-    /// into `<vault>/.brulion/state/applock.json`.
+    /// into `<device state>/applock.json` (`persist_ctx`: the file system and the open vault's
+    /// device state folder).
     pub fn configure(
         &mut self,
         params: &LockConfigureParams,
@@ -451,8 +452,8 @@ impl SecurityState {
             let provided = params.current_passphrase.as_deref().unwrap_or("");
             if !verify_lock_secret(&stored_hash, provided) {
                 self.lock_state.failed_attempt(wall_now);
-                if let Some((fs, root)) = persist_ctx {
-                    let _ = self.persist(fs, root);
+                if let Some((fs, state_dir)) = persist_ctx {
+                    let _ = self.persist(fs, state_dir);
                 }
                 return Err(RpcError::new(
                     "invalid_passphrase",
@@ -493,8 +494,8 @@ impl SecurityState {
             }
         }
 
-        if let Some((fs, root)) = persist_ctx {
-            self.persist(fs, root)?;
+        if let Some((fs, state_dir)) = persist_ctx {
+            self.persist(fs, state_dir)?;
             self.loaded_from_vault = true;
         }
         Ok(())
@@ -727,7 +728,7 @@ impl SecurityState {
         self.lock_state.retry_at().saturating_sub(wall_now).max(0)
     }
 
-    fn persist(&self, fs: &dyn VaultFs, vault_root: &str) -> Result<(), RpcError> {
+    fn persist(&self, fs: &dyn VaultFs, state_dir: &str) -> Result<(), RpcError> {
         let attempts = self.lock_state.attempts();
         let file = PersistedAppLock {
             version: APPLOCK_SCHEMA_VERSION,
@@ -740,7 +741,7 @@ impl SecurityState {
             failed_attempts: attempts.failures,
             last_failure_ms: attempts.last_failure,
         };
-        save_applock_file(fs, vault_root, &file)
+        save_applock_file(fs, state_dir, &file)
     }
 }
 
@@ -880,30 +881,29 @@ pub fn password_required_message(language: UiLanguage) -> String {
     .to_string()
 }
 
-// ---- VaultFs Persistence for `.brulion/state/applock.json` --------------------------------------
+// ---- VaultFs Persistence for `<device state>/applock.json` --------------------------------------
 
-fn applock_file_path(vault_root: &str) -> String {
-    format!("{}/applock.json", vault_device_state_dir(vault_root))
+fn applock_file_path(state_dir: &str) -> String {
+    format!("{}/applock.json", state_dir.trim_end_matches('/'))
 }
 
-fn load_applock_file(fs: &dyn VaultFs, vault_root: &str) -> Option<PersistedAppLock> {
-    let path = applock_file_path(vault_root);
+fn load_applock_file(fs: &dyn VaultFs, state_dir: &str) -> Option<PersistedAppLock> {
+    let path = applock_file_path(state_dir);
     let bytes = fs.read(&path, MAX_APPLOCK_FILE_READ).ok().flatten()?;
     serde_json::from_slice::<PersistedAppLock>(&bytes).ok()
 }
 
 fn save_applock_file(
     fs: &dyn VaultFs,
-    vault_root: &str,
+    state_dir: &str,
     data: &PersistedAppLock,
 ) -> Result<(), RpcError> {
-    let dir = vault_device_state_dir(vault_root);
-    if !fs.create_dir_all(&dir) {
+    if !fs.create_dir_all(state_dir) {
         return Err(RpcError::io(format!(
-            "Could not create device state folder: {dir}"
+            "Could not create device state folder: {state_dir}"
         )));
     }
-    let path = applock_file_path(vault_root);
+    let path = applock_file_path(state_dir);
     let bytes = serde_json::to_vec_pretty(data)
         .map_err(|e| RpcError::internal(format!("Failed to serialize App Lock state: {e}")))?;
     let mut writer = fs.create_truncate(&path).map_err(RpcError::io)?;

@@ -19,7 +19,8 @@ brulion/
 
 - A page's title is the file name without `.md`.
 - Names that differ only in letter case are one page — Brulion never creates such twins.
-- The device's working data (version history, sync traces, the index) lives outside the folder, so Syncthing and Nextcloud leave it alone.
+- On a computer the device's working data (version history, sync traces, the index) lives outside the folder, in the app's own data — on Linux `~/.local/share/Brulion/Brulion/vaults/<id>`, on Windows `%LOCALAPPDATA%\Brulion\Brulion\vaults\<id>`, on macOS `~/Library/Application Support/Brulion/Brulion/vaults/<id>` — so no sync carries it. The app and `brulion-cli` use the same place, so each shows the versions the other saved. Earlier versions of the app kept it in the notebook's `.brulion/state/`: Brulion moves it the next time it opens the notebook.
+- On Android and in the browser edition that data is in the notebook's `.brulion/state/`. Brulion's own sync skips it; with Syncthing, the recommended `.stignore` file keeps it on the device.
 - Among it is a ready-made index of the notebook (`index-cache.bin`) that makes opening a large notebook again faster. It can be safely deleted — Brulion builds it anew.
 - `.brulion/`, `.trash/`, `.git/`, `.obsidian/`, `logseq/` and sync's temporary files are skipped.
 

@@ -19,7 +19,8 @@ brulion/
 
 - Der Titel einer Seite ist der Dateiname ohne `.md`.
 - Namen, die sich nur in der Groß- und Kleinschreibung unterscheiden, sind eine Seite — Brulion legt nie solche Zwillinge an.
-- Die Arbeitsdaten des Geräts (Versionsverlauf, Spuren der Synchronisierung, der Index) liegen außerhalb des Ordners, sodass Syncthing und Nextcloud sie nicht anrühren.
+- Auf dem Computer liegen die Arbeitsdaten des Geräts (Versionsverlauf, Spuren der Synchronisierung, der Index) außerhalb des Ordners, in den Daten der App — unter Linux `~/.local/share/Brulion/Brulion/vaults/<id>`, unter Windows `%LOCALAPPDATA%\Brulion\Brulion\vaults\<id>`, unter macOS `~/Library/Application Support/Brulion/Brulion/vaults/<id>` —, sodass keine Synchronisierung sie überträgt. Die App und `brulion-cli` nutzen denselben Ort, sodass jedes die Versionen zeigt, die das andere gespeichert hat. Frühere Versionen der App legten diese Daten in `.brulion/state/` des Notizbuchs ab: Brulion verschiebt sie beim nächsten Öffnen des Notizbuchs.
+- Auf Android und in der Browserversion liegen diese Daten in `.brulion/state/` des Notizbuchs. Brulions eigene Synchronisierung überspringt sie, und mit Syncthing lässt die empfohlene `.stignore`-Datei sie auf dem Gerät.
 - Dazu gehört ein fertiger Index des Notizbuchs (`index-cache.bin`), mit dem sich ein großes Notizbuch beim nächsten Mal schneller öffnet. Du kannst ihn gefahrlos löschen — Brulion baut ihn neu auf.
 - `.brulion/`, `.trash/`, `.git/`, `.obsidian/`, `logseq/` und die temporären Dateien der Synchronisierung werden übersprungen.
 

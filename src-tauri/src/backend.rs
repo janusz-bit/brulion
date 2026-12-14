@@ -17,11 +17,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use brulion_app_shell::{
-    AppSettingsSnapshot, AppShell, ExtensionAppOverlayDto, ExternalChange, ExternalChangeKind,
-    ExternalChangesApplied, IndexCacheStep, IndexLoadStats, JournalListResult, NotificationKind,
-    PlatformKind, QuickCaptureResult, RecentVault, ResolvedOpenRef, RpcError, ShellConfig,
-    ShellEvent, SyncStateKind, SyncStatus, ThemeResponse, UiLanguage, UpcomingReminder,
-    VaultChangeReason, VaultDeleteResult, VaultDocsResult, VaultStatus, is_docs_vault_path,
+    AppSettingsSnapshot, AppShell, DeviceStateConfig, ExtensionAppOverlayDto, ExternalChange,
+    ExternalChangeKind, ExternalChangesApplied, IndexCacheStep, IndexLoadStats, JournalListResult,
+    NotificationKind, PlatformKind, QuickCaptureResult, RecentVault, ResolvedOpenRef, RpcError,
+    ShellConfig, ShellEvent, SyncStateKind, SyncStatus, ThemeResponse, UiLanguage,
+    UpcomingReminder, VaultChangeReason, VaultDeleteResult, VaultDocsResult, VaultStatus,
+    is_docs_vault_path,
 };
 use brulion_extensions::appapi::ThemeLayer;
 use brulion_host::Clock;
@@ -168,6 +169,33 @@ fn spell_dictionaries_line(
         list.join(", "),
         dirs.len()
     )
+}
+
+/// Where the app keeps the device state of its notebooks ([`ShellConfig::device_state`]) on a
+/// computer: `<app data>/vaults/<vault id>`, each folder the user's alone
+/// (`brulion_notebook::keep_device_state_private`).
+///
+/// `shared_app_data_dir` is the data folder `brulion-cli` computes for the same profile
+/// (`brulion_ipc::profile::app_data_dir`: `~/.local/share/Brulion/Brulion` on Linux) — not
+/// Tauri's own `app_data_dir` —, so the app and the command line use one folder for a notebook
+/// and share its version history, local store, index cache and write lock.
+///
+/// `None` — each notebook's state stays in its own `.brulion/state` — when that folder is not
+/// absolute, and on a phone: there is no command line to share the state with, and in the app's
+/// data the history and the index cache of every notebook on shared storage would join what
+/// Android's own backup carries to the user's account (`brulion_backup_rules.xml`; 25 MB).
+pub fn device_state_config(shared_app_data_dir: &str) -> Option<DeviceStateConfig> {
+    if cfg!(any(target_os = "android", target_os = "ios")) {
+        return None;
+    }
+    let app_data_dir = shared_app_data_dir.trim().replace('\\', "/");
+    if !Path::new(&app_data_dir).is_absolute() {
+        return None;
+    }
+    Some(DeviceStateConfig {
+        app_data_dir,
+        keep_private: Some(brulion_notebook::keep_device_state_private),
+    })
 }
 
 /// Detects the current native Tauri host platform for [`ShellConfig::platform`].
@@ -318,17 +346,21 @@ impl AppBackend {
             default_vault,
             docs_base_dir,
             legacy_qt,
+            None,
         )
     }
 
     /// [`AppBackend::with_paths_and_legacy`] with the vault section of `shell-state.json` already
-    /// loaded (`crate::paths::StartupShellState`, so the file is read once at startup).
+    /// loaded (`crate::paths::StartupShellState`, so the file is read once at startup) and the
+    /// app's data folder for the device state of its notebooks ([`device_state_config`]; `None`
+    /// keeps each notebook's state in its own `.brulion/state`).
     pub fn with_persisted_and_legacy(
         state_path: Option<PathBuf>,
         mut persisted: PersistedVaultState,
         default_vault: Option<PathBuf>,
         docs_base_dir: Option<PathBuf>,
         legacy_qt: Option<LegacyQtSource>,
+        device_state: Option<DeviceStateConfig>,
     ) -> Self {
         let resolved_docs_base = docs_base_dir
             .or_else(|| {
@@ -375,6 +407,7 @@ impl AppBackend {
             spell_enabled: persisted.spell.as_ref().and_then(|s| s.enabled),
             spell_languages: persisted.spell.as_ref().and_then(|s| s.languages.clone()),
             index_cache: crate::index_cache::shell_config(),
+            device_state,
             ..ShellConfig::default()
         };
         Self::from_parts(
@@ -515,6 +548,12 @@ impl AppBackend {
     /// [`brulion_app_shell::AppShell::index_cache_step`]).
     pub fn index_cache_step(&mut self) -> IndexCacheStep {
         self.shell.index_cache_step()
+    }
+
+    /// The open notebook's device state folder (version history, the local store, the App
+    /// Lock's file, the index cache; see [`brulion_app_shell::AppShell::device_state_dir`]).
+    pub fn device_state_dir(&self) -> Option<&str> {
+        self.shell.device_state_dir()
     }
 
     /// Writes what the index cache has not saved yet (the app goes to the background or ends;
@@ -1613,6 +1652,23 @@ mod tests {
 
     use super::*;
     use crate::watch::FsEventType;
+
+    /// On a computer the device state of a notebook goes to the data folder `brulion-cli`
+    /// computes, kept the user's alone; a folder that is not absolute is no place for it (the
+    /// state then stays in the notebook's own `.brulion/state`).
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[test]
+    fn the_device_state_goes_to_the_command_lines_data_folder() {
+        let dir = std::env::temp_dir()
+            .join("Brulion/Brulion")
+            .to_string_lossy()
+            .replace('\\', "/");
+        let config = device_state_config(&format!(" {dir} ")).expect("an absolute folder");
+        assert_eq!(config.app_data_dir, dir);
+        assert!(config.keep_private.is_some());
+        assert!(device_state_config("").is_none());
+        assert!(device_state_config("Brulion/Brulion").is_none());
+    }
 
     #[test]
     fn app_backend_is_send_and_mutex_is_sync() {
