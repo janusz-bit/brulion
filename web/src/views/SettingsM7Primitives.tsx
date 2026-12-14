@@ -1,5 +1,6 @@
 import { ArrowDown, ArrowUp, Check, CircleAlert, X } from 'lucide-react';
 import {
+  useCallback,
   useEffect,
   useId,
   useRef,
@@ -11,6 +12,133 @@ import { Badge, Button, Chip, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 
 export type SaveStatusState = 'idle' | 'saving' | 'saved' | 'error';
+
+/**
+ * The saves that share a Settings section's status line while they overlap. The line says "saving"
+ * until the last of them settles and then "error" if any failed, so an earlier save's answer can
+ * neither show "saved" over a newer save nor hide that a save failed.
+ */
+interface SaveBurst<TPatch extends object> {
+  inFlight: number;
+  sent: number;
+  failed: boolean;
+  /** Patches that failed, with the order they were sent in: what "Try again" sends. */
+  failedPatches: { order: number; patch: TPatch }[];
+}
+
+/**
+ * Shared save-status state machine for Settings sections:
+ * - tracks mounted lifetime (StrictMode-safe) so post-unmount answers neither call setState nor
+ *   schedule an auto-hide timer;
+ * - clears any pending "saved" timer on new saves and on unmount;
+ * - keeps "saving" until the last overlapping save settles, then shows "error" if any failed;
+ * - merges failed patches from the burst in send order when retrying.
+ */
+export function useSaveStatus<TPatch extends object = Record<string, unknown>>(
+  hideDelayMs = 2000,
+) {
+  const [status, setStatus] = useState<SaveStatusState>('idle');
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+  const savesRef = useRef<SaveBurst<TPatch>>({
+    inFlight: 0,
+    sent: 0,
+    failed: false,
+    failedPatches: [],
+  });
+
+  const clearSavedTimer = useCallback(() => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true; // StrictMode runs the cleanup once before the real mount
+    return () => {
+      mountedRef.current = false;
+      clearSavedTimer();
+    };
+  }, [clearSavedTimer]);
+
+  const isMounted = useCallback(() => mountedRef.current, []);
+
+  /** Starts a save on the status line; returns its place among the saves of this burst. */
+  const beginSave = useCallback(() => {
+    const saves = savesRef.current;
+    if (saves.inFlight === 0) {
+      saves.sent = 0;
+      saves.failed = false;
+      saves.failedPatches = [];
+    }
+    saves.inFlight += 1;
+    clearSavedTimer();
+    if (mountedRef.current) setStatus('saving');
+    saves.sent += 1;
+    return saves.sent;
+  }, [clearSavedTimer]);
+
+  /**
+   * Ends a save. The status line changes only when the last save in flight has settled, and only
+   * while the section is mounted: a save answered after unmount must not leave a timer behind.
+   */
+  const endSave = useCallback(
+    (ok: boolean) => {
+      const saves = savesRef.current;
+      saves.inFlight = Math.max(0, saves.inFlight - 1);
+      if (!ok) saves.failed = true;
+      if (!mountedRef.current || saves.inFlight > 0) return;
+      clearSavedTimer();
+      if (saves.failed) {
+        setStatus('error');
+        return;
+      }
+      setStatus('saved');
+      timerRef.current = setTimeout(() => {
+        timerRef.current = null;
+        if (mountedRef.current) setStatus('idle');
+      }, hideDelayMs);
+    },
+    [clearSavedTimer, hideDelayMs],
+  );
+
+  /** Runs a patch save on the status line, recording failed patches in send order for retry. */
+  const runPatch = useCallback(
+    async (patch: TPatch, persist: (patch: TPatch) => Promise<unknown>) => {
+      const order = beginSave();
+      let ok = true;
+      try {
+        await persist(patch);
+      } catch {
+        ok = false;
+        savesRef.current.failedPatches.push({ order, patch });
+      }
+      endSave(ok);
+    },
+    [beginSave, endSave],
+  );
+
+  /** Retries failed patches from the last burst merged in send order (a later one wins). */
+  const retryFailed = useCallback(
+    (persist: (patch: TPatch) => Promise<unknown>) => {
+      const failed = [...savesRef.current.failedPatches].sort((a, b) => a.order - b.order);
+      if (failed.length === 0) return;
+      const merged = Object.assign({}, ...failed.map((f) => f.patch)) as TPatch;
+      void runPatch(merged, persist);
+    },
+    [runPatch],
+  );
+
+  return {
+    status,
+    isMounted,
+    beginSave,
+    endSave,
+    runPatch,
+    retryFailed,
+  };
+}
 
 export function SettingsCard({
   title,

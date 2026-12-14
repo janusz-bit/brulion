@@ -1697,6 +1697,19 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   );
   const [copiedPublishUrl, setCopiedPublishUrl] = useState<boolean>(false);
   const [publishError, setPublishError] = useState<string | null>(null);
+  const mountedRef = useRef<boolean>(true);
+  const copiedPublishUrlTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copiedPublishUrlTimerRef.current !== null) {
+        clearTimeout(copiedPublishUrlTimerRef.current);
+        copiedPublishUrlTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const prevVaultPathRef = useRef<string>(vaultPath);
   useEffect(() => {
@@ -6784,8 +6797,15 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                               void navigator.clipboard
                                 ?.writeText(publishRemoteResult.shareUrl || publishRemoteResult.url)
                                 .then(() => {
+                                  if (!mountedRef.current) return;
                                   setCopiedPublishUrl(true);
-                                  window.setTimeout(() => setCopiedPublishUrl(false), 1800);
+                                  if (copiedPublishUrlTimerRef.current !== null) {
+                                    clearTimeout(copiedPublishUrlTimerRef.current);
+                                  }
+                                  copiedPublishUrlTimerRef.current = setTimeout(() => {
+                                    copiedPublishUrlTimerRef.current = null;
+                                    if (mountedRef.current) setCopiedPublishUrl(false);
+                                  }, 1800);
                                 })
                                 .catch(() => {});
                             }}

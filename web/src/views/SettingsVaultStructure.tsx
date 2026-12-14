@@ -1,5 +1,5 @@
 import { CircleAlert, FolderOpen } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Button, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
@@ -14,7 +14,7 @@ import {
   SettingsCard,
   SettingsSaveStatus,
   SettingsSwitchRow,
-  type SaveStatusState,
+  useSaveStatus,
 } from './SettingsM7Primitives';
 
 function validateDateFormat(kind: 'daily' | 'weekly' | 'monthly', raw: string): string | null {
@@ -56,10 +56,13 @@ export function SettingsVaultStructure({
 
   const [config, setConfig] = useState<VaultConfigDto | null>(null);
   const [draft, setDraft] = useState<VaultConfigDto | null>(null);
-  const [saveStatus, setSaveStatus] = useState<SaveStatusState>('idle');
+  const {
+    status: saveStatus,
+    isMounted,
+    runPatch,
+    retryFailed,
+  } = useSaveStatus<VaultConfigPatch>();
   const [formatErrors, setFormatErrors] = useState<Record<string, string | null>>({});
-  const lastPatchRef = useRef<VaultConfigPatch | null>(null);
-  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (!client || !vaultPath) return;
@@ -77,29 +80,24 @@ export function SettingsVaultStructure({
     };
   }, [client, vaultPath]);
 
-  useEffect(() => {
-    return () => {
-      if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
-    };
-  }, []);
+  const sendPatch = useCallback(
+    async (patch: VaultConfigPatch) => {
+      if (!client) return;
+      const next = await client.call('vault.setConfig', patch);
+      if (isMounted()) {
+        setConfig(next);
+        setDraft(next);
+      }
+    },
+    [client, isMounted],
+  );
 
   const persistPatch = useCallback(
     async (patch: VaultConfigPatch) => {
       if (!client) return;
-      lastPatchRef.current = patch;
-      setSaveStatus('saving');
-      if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
-      try {
-        const next = await client.call('vault.setConfig', patch);
-        setConfig(next);
-        setDraft(next);
-        setSaveStatus('saved');
-        savedTimerRef.current = setTimeout(() => setSaveStatus('idle'), 2000);
-      } catch {
-        setSaveStatus('error');
-      }
+      await runPatch(patch, sendPatch);
     },
-    [client],
+    [client, runPatch, sendPatch],
   );
 
   if (!draft || !config) {
@@ -256,7 +254,7 @@ export function SettingsVaultStructure({
           status={saveStatus}
           testId="settings-vault-config-status"
           onRetry={() => {
-            if (lastPatchRef.current) void persistPatch(lastPatchRef.current);
+            if (client) retryFailed(sendPatch);
           }}
         />
       </div>

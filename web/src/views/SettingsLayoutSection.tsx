@@ -17,7 +17,7 @@ import {
   Settings,
   Star,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Button } from '@/components';
 import type { TranslationKey } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
@@ -30,8 +30,8 @@ import {
   SettingsCard,
   SettingsSaveStatus,
   SettingsSwitchRow,
+  useSaveStatus,
   type ReorderItemEntry,
-  type SaveStatusState,
 } from './SettingsM7Primitives';
 
 /** The top bar's "More" menu entries (`brulion-uilayout`'s "more" vocabulary) and their labels. */
@@ -94,10 +94,8 @@ export function SettingsLayoutSection({
   const resetUiLayout = useAppStore((s) => s.resetUiLayout);
   const pushToast = useAppStore((s) => s.pushToast);
 
-  const [saveStatus, setSaveStatus] = useState<SaveStatusState>('idle');
+  const { status: saveStatus, runPatch, retryFailed } = useSaveStatus<UiLayoutPatch>();
   const [confirmReset, setConfirmReset] = useState(false);
-  const lastPatchRef = useRef<UiLayoutPatch | null>(null);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (!uiLayout) {
@@ -105,26 +103,9 @@ export function SettingsLayoutSection({
     }
   }, [uiLayout, loadUiLayout]);
 
-  useEffect(() => {
-    return () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-    };
-  }, []);
-
   const persistPatch = useCallback(
-    async (patch: UiLayoutPatch) => {
-      lastPatchRef.current = patch;
-      setSaveStatus('saving');
-      if (timerRef.current) clearTimeout(timerRef.current);
-      try {
-        await updateUiLayout(patch);
-        setSaveStatus('saved');
-        timerRef.current = setTimeout(() => setSaveStatus('idle'), 2000);
-      } catch {
-        setSaveStatus('error');
-      }
-    },
-    [updateUiLayout],
+    (patch: UiLayoutPatch) => runPatch(patch, updateUiLayout),
+    [runPatch, updateUiLayout],
   );
 
   const labelAndIconFor = (id: string): { label: string; icon: ReactNode } => {
@@ -300,9 +281,7 @@ export function SettingsLayoutSection({
         <SettingsSaveStatus
           status={saveStatus}
           testId="settings-layout-status"
-          onRetry={() => {
-            if (lastPatchRef.current) void persistPatch(lastPatchRef.current);
-          }}
+          onRetry={() => retryFailed(updateUiLayout)}
         />
       </div>
       <p className="settings-intro">{t('layoutSetIntro')}</p>

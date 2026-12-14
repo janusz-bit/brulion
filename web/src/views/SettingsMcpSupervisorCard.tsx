@@ -1,5 +1,5 @@
 import { Check, CircleAlert, Copy, RotateCw, TriangleAlert } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge, Button, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
@@ -26,6 +26,16 @@ export function SettingsMcpSupervisorCard({ nativeTauri }: { nativeTauri: boolea
   const [confirmClearPw, setConfirmClearPw] = useState(false);
   const [busy, setBusy] = useState(false);
   const [copiedEndpoint, setCopiedEndpoint] = useState(false);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) {
+        clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const loadStatus = useCallback(async () => {
     if (!nativeTauri) return;
@@ -136,7 +146,13 @@ export function SettingsMcpSupervisorCard({ nativeTauri }: { nativeTauri: boolea
     }
     setCopiedEndpoint(true);
     pushToast({ id: `mcp-copy-${Date.now()}`, message: t('commonCopied'), tone: 'success' });
-    window.setTimeout(() => setCopiedEndpoint(false), 1500);
+    if (copiedTimerRef.current !== null) {
+      clearTimeout(copiedTimerRef.current);
+    }
+    copiedTimerRef.current = setTimeout(() => {
+      copiedTimerRef.current = null;
+      setCopiedEndpoint(false);
+    }, 1500);
   };
 
   const currentState = status?.state ?? 'off';

@@ -121,6 +121,7 @@ export function SecretPill({
   const { t } = useI18n();
   const [revealed, setRevealed] = useState(false);
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (!revealed) return;
@@ -128,11 +129,26 @@ export function SecretPill({
     return () => window.clearTimeout(timer);
   }, [revealed]);
 
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const handleCopy = () => {
     if (copyDisabled) return;
     onCopy();
     setCopied(true);
-    window.setTimeout(() => setCopied(false), 1500);
+    if (copyTimerRef.current !== null) {
+      clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = setTimeout(() => {
+      copyTimerRef.current = null;
+      setCopied(false);
+    }, 1500);
   };
 
   const isMasked = masked && !revealed;
@@ -364,6 +380,8 @@ function VaultRulesCard({
   >({});
 
   const nameInputRef = useRef<HTMLInputElement | null>(null);
+  const mountedRef = useRef(true);
+  const testResultTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const nameFieldId = useId();
   const triggerFieldId = useId();
   const actionFieldId = useId();
@@ -408,9 +426,21 @@ function VaultRulesCard({
   }, [loadRules, canUseRules]);
 
   useEffect(() => {
-    if (formOpen) {
-      window.setTimeout(() => nameInputRef.current?.focus(), 20);
-    }
+    mountedRef.current = true;
+    const timers = testResultTimersRef.current;
+    return () => {
+      mountedRef.current = false;
+      for (const timer of timers.values()) {
+        clearTimeout(timer);
+      }
+      timers.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!formOpen) return;
+    const timer = setTimeout(() => nameInputRef.current?.focus(), 20);
+    return () => clearTimeout(timer);
   }, [formOpen]);
 
   const triggerLabel = (tr: VaultRuleTriggerKind) => {
@@ -559,27 +589,40 @@ function VaultRulesCard({
   const handleTestFire = async (id: string) => {
     if (!canUseRules) return;
     setTestingId(id);
+    const prevTimer = testResultTimersRef.current.get(id);
+    if (prevTimer !== undefined) {
+      clearTimeout(prevTimer);
+      testResultTimersRef.current.delete(id);
+    }
     try {
       const res = await automationRulesTestFire(id);
+      if (!mountedRef.current) return;
       setTestResults((prev) => ({
         ...prev,
         [id]: { ok: res.ok, message: res.summary },
       }));
       await loadRules();
-      window.setTimeout(() => {
+      if (!mountedRef.current) return;
+      const existing = testResultTimersRef.current.get(id);
+      if (existing !== undefined) clearTimeout(existing);
+      const timer = setTimeout(() => {
+        testResultTimersRef.current.delete(id);
+        if (!mountedRef.current) return;
         setTestResults((prev) => {
           const next = { ...prev };
           delete next[id];
           return next;
         });
       }, 6000);
+      testResultTimersRef.current.set(id, timer);
     } catch (err) {
+      if (!mountedRef.current) return;
       setTestResults((prev) => ({
         ...prev,
         [id]: { ok: false, message: err instanceof Error ? err.message : String(err) },
       }));
     } finally {
-      setTestingId(null);
+      if (mountedRef.current) setTestingId(null);
     }
   };
 
