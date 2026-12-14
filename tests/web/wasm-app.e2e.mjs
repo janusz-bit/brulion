@@ -1605,6 +1605,216 @@ test('deep audit regressions: editor skipBlurCommit + normalized Ctrl+Z, Focus M
   errors.assertClean();
 });
 
+test('Bases table is a keyboard grid: cell cursor, Shift+Arrow range, TSV copy and paste, Delete, and one Undo per step', async ({
+  page,
+  context,
+}, testInfo) => {
+  test.skip(testInfo.project.name === 'mobile', 'the keyboard grid is driven with a hardware keyboard');
+  const errors = attachErrorCollectors(page);
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+
+  // Three notes with two properties each, and a base that lists exactly them.
+  await page.evaluate(async () => {
+    const rpc = async (method, params) =>
+      JSON.parse(await window.__BRULION_WASM__.rpc(method, JSON.stringify(params)));
+    const rows = [
+      ['Siatka A', 'W trakcie', 'Wysoki'],
+      ['Siatka B', 'Gotowe', 'Średni'],
+      ['Siatka C', 'Wstrzymane — żółć', 'Niski'],
+    ];
+    for (const [title, status, priority] of rows) {
+      const created = await rpc('page.create', { title });
+      await rpc('page.setProperty', {
+        pageId: created.id,
+        key: 'tags',
+        value: 'siatka',
+        valueType: 'tags',
+      });
+      await rpc('bases.save', { rowPageId: created.id, property: 'status', value: status });
+      await rpc('bases.save', { rowPageId: created.id, property: 'priorytet', value: priority });
+    }
+    await rpc('bases.save', {
+      path: 'Siatka.base',
+      yaml: [
+        'filters:',
+        '  and:',
+        '    - file.hasTag("siatka")',
+        'views:',
+        '  - type: table',
+        '    name: Tabela',
+        '    order:',
+        '      - file.name',
+        '      - note.status',
+        '      - note.priorytet',
+        '',
+      ].join('\n'),
+    });
+  });
+
+  await page.locator('[data-testid="desktop-rail"] [data-destination="bases"]').click();
+  const basesView = page.getByTestId('bases-view');
+  await expect(basesView).toBeVisible();
+  await basesView.locator('select.bases-select').selectOption('Siatka.base');
+  const grid = basesView.getByRole('grid');
+  await expect(grid).toBeVisible();
+  await basesView.getByTestId('base-sort-select').selectOption('0');
+  await expect(grid.locator('tbody tr[data-testid^="base-table-row-"]')).toHaveCount(3);
+
+  const cellAt = (row, col) => grid.locator(`[data-grid-row="${row}"][data-grid-col="${col}"]`);
+  const selected = grid.locator('[role="gridcell"][aria-selected="true"]');
+  const rowTexts = async () =>
+    grid.locator('tbody tr[data-testid^="base-table-row-"]').evaluateAll((trs) =>
+      trs.map((tr) => Array.from(tr.querySelectorAll('td')).map((td) => td.textContent.trim())),
+    );
+  const original = [
+    ['Siatka A', 'W trakcie', 'Wysoki'],
+    ['Siatka B', 'Gotowe', 'Średni'],
+    ['Siatka C', 'Wstrzymane — żółć', 'Niski'],
+  ];
+  expect(await rowTexts()).toEqual(original);
+
+  // ARIA grid with one tab stop; the arrows move the cursor, and the focus with it.
+  await expect(grid.getByRole('columnheader')).toHaveCount(3);
+  await expect(grid.locator('[role="gridcell"][tabindex="0"]')).toHaveCount(1);
+  await cellAt(0, 0).focus();
+  await expect(cellAt(0, 0)).toHaveAttribute('data-cursor', 'true');
+  await page.keyboard.press('ArrowRight');
+  await expect(cellAt(0, 1)).toBeFocused();
+  await expect(cellAt(0, 1)).toHaveAttribute('tabindex', '0');
+  await page.keyboard.press('End');
+  await expect(cellAt(0, 2)).toBeFocused();
+  // Tab wraps to the next row; Shift+Tab comes back.
+  await page.keyboard.press('Tab');
+  await expect(cellAt(1, 0)).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(cellAt(0, 2)).toBeFocused();
+  await page.keyboard.press('Home');
+  await page.keyboard.press('ArrowRight');
+  await expect(cellAt(0, 1)).toBeFocused();
+
+  // Shift+Arrow selects a rectangle, drawn with the Nocny 2 selection colour.
+  await page.keyboard.press('Shift+ArrowRight');
+  await page.keyboard.press('Shift+ArrowDown');
+  await expect(selected).toHaveCount(4);
+  await expect(cellAt(1, 2)).toBeFocused();
+  await expect(cellAt(0, 1)).toHaveClass(/bv-grid-cell--selected/);
+  const colours = await page.evaluate(() => {
+    const probe = document.createElement('div');
+    probe.style.background = 'var(--brulion-selection)';
+    probe.style.outlineColor = 'var(--brulion-focus)';
+    document.body.append(probe);
+    const want = getComputedStyle(probe);
+    const expected = { fill: want.backgroundColor, ring: want.outlineColor };
+    probe.remove();
+    const picked = document.querySelector('.base-table td.bv-grid-cell--selected');
+    const focused = document.activeElement;
+    return {
+      expected,
+      fill: getComputedStyle(picked).backgroundColor,
+      ring: getComputedStyle(focused).outlineColor,
+      ringStyle: getComputedStyle(focused).outlineStyle,
+      ringWidth: getComputedStyle(focused).outlineWidth,
+    };
+  });
+  expect(colours.fill).toBe(colours.expected.fill);
+  expect(colours.ring).toBe(colours.expected.ring);
+  expect(colours.ringStyle).toBe('solid');
+  expect(colours.ringWidth).toBe('2px');
+
+  // Ctrl+C puts the rectangle on the clipboard as tab-separated text.
+  await page.keyboard.press('Control+c');
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe('W trakcie\tWysoki\nGotowe\tŚredni');
+
+  // Ctrl+V one row lower writes four cells; the name column is never touched.
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowUp');
+  await expect(cellAt(1, 1)).toBeFocused();
+  await expect(selected).toHaveCount(1);
+  await page.keyboard.press('Control+v');
+  await expect
+    .poll(rowTexts)
+    .toEqual([
+      ['Siatka A', 'W trakcie', 'Wysoki'],
+      ['Siatka B', 'W trakcie', 'Wysoki'],
+      ['Siatka C', 'Gotowe', 'Średni'],
+    ]);
+  await expect(selected).toHaveCount(4);
+  await expect(page.locator('.b-toast', { hasText: 'Wklejone komórki: 4' })).toBeVisible();
+  // The notes themselves hold the pasted values.
+  const pastedInVault = await page.evaluate(async () => {
+    const raw = await window.__BRULION_WASM__.rpc(
+      'bases.evaluate',
+      JSON.stringify({ path: 'Siatka.base', viewIndex: 0 }),
+    );
+    return JSON.parse(raw)
+      .result.rows.map((row) => row.cells.map((c) => c.text).join('|'))
+      .sort();
+  });
+  expect(pastedInVault).toEqual([
+    'Siatka A|W trakcie|Wysoki',
+    'Siatka B|W trakcie|Wysoki',
+    'Siatka C|Gotowe|Średni',
+  ]);
+
+  // One Ctrl+Z takes the whole paste back; Ctrl+Shift+Z brings it again; Ctrl+Z once more.
+  await expect(cellAt(1, 1)).toBeFocused();
+  await page.keyboard.press('Control+z');
+  await expect.poll(rowTexts).toEqual(original);
+  await page.keyboard.press('Control+Shift+z');
+  await expect.poll(async () => (await rowTexts())[2]).toEqual(['Siatka C', 'Gotowe', 'Średni']);
+  await page.keyboard.press('Control+z');
+  await expect.poll(rowTexts).toEqual(original);
+
+  // Delete empties the selected editable cells in one step, and one undo restores them.
+  await page.keyboard.press('Control+a');
+  await expect(selected).toHaveCount(9);
+  await page.keyboard.press('Delete');
+  await expect
+    .poll(rowTexts)
+    .toEqual([
+      ['Siatka A', '—', '—'],
+      ['Siatka B', '—', '—'],
+      ['Siatka C', '—', '—'],
+    ]);
+  await page.keyboard.press('Control+z');
+  await expect.poll(rowTexts).toEqual(original);
+
+  // Enter opens the cell, Escape closes it with nothing saved and the cursor still there.
+  await page.keyboard.press('Control+Home');
+  await page.keyboard.press('ArrowRight');
+  await expect(cellAt(0, 1)).toBeFocused();
+  await page.keyboard.press('Enter');
+  const editor = grid.getByTestId('base-cell-input');
+  await expect(editor).toBeFocused();
+  await expect(editor).toHaveValue('W trakcie');
+  await page.keyboard.type(' — porzucone');
+  await page.keyboard.press('Escape');
+  await expect(editor).toHaveCount(0);
+  await expect(cellAt(0, 1)).toBeFocused();
+  expect(await rowTexts()).toEqual(original);
+  // F2 opens it too; typing a character opens it with that character.
+  await page.keyboard.press('F2');
+  await expect(editor).toHaveValue('W trakcie');
+  await page.keyboard.press('Escape');
+  await page.keyboard.type('Ź');
+  await expect(editor).toHaveValue('Ź');
+  await page.keyboard.type('dźbło');
+  await page.keyboard.press('Enter');
+  await expect(editor).toHaveCount(0);
+  await expect.poll(async () => (await rowTexts())[0]).toEqual(['Siatka A', 'Źdźbło', 'Wysoki']);
+  await expect(cellAt(0, 1)).toBeFocused();
+  await page.keyboard.press('Control+z');
+  await expect.poll(rowTexts).toEqual(original);
+
+  errors.assertClean();
+});
+
 test('disabling extensions removes them from every navigation menu, blocks RPCs, and persists across page reload', async ({
   page,
 }, testInfo) => {
