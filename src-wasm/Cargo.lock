@@ -759,6 +759,7 @@ version = "0.48.0"
 dependencies = [
  "brulion-app-shell",
  "brulion-host",
+ "brulion-sync",
  "brulion-vault",
  "getrandom 0.3.4",
  "jiff",

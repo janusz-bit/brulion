@@ -12,7 +12,7 @@ pub mod bridge;
 pub mod clock;
 pub mod demo;
 
-pub use bridge::{BrowserShell, SNAPSHOT_VERSION, SnapshotEntry, VaultSnapshot};
+pub use bridge::{BrowserShell, SNAPSHOT_VERSION, SnapshotEntry, VaultFileEntry, VaultSnapshot};
 pub use clock::BrowserClock;
 pub use demo::{DEFAULT_BACKUPS_FOLDER, DEFAULT_VAULT_PATH, parse_language, seed_demo_vault};
 
@@ -105,6 +105,46 @@ mod wasm_api {
             self.inner
                 .read_backup_bytes(backup_name)
                 .map_err(|err| JsValue::from_str(&err))
+        }
+
+        /// List all syncable files in the active user vault as a JSON array of
+        /// `{ path, size, mtime }`.
+        pub fn list_vault_files(&self) -> Result<String, JsValue> {
+            self.inner
+                .list_vault_files_json()
+                .map_err(|err| JsValue::from_str(&err))
+        }
+
+        /// Read raw bytes of a syncable relative file from the active user vault (`undefined` when
+        /// absent).
+        pub fn read_vault_file(&self, rel_path: &str) -> Result<Option<Vec<u8>>, JsValue> {
+            self.inner
+                .read_vault_file_bytes(rel_path)
+                .map_err(|err| JsValue::from_str(&err))
+        }
+
+        /// Write raw bytes to an exact syncable relative path inside the active user vault.
+        pub fn write_vault_file(&mut self, rel_path: &str, bytes: &[u8]) -> Result<(), JsValue> {
+            self.inner
+                .write_vault_file_bytes(rel_path, bytes)
+                .map_err(|err| JsValue::from_str(&err))
+        }
+
+        /// Delete a syncable relative file from the active user vault.
+        pub fn delete_vault_file(&mut self, rel_path: &str) -> Result<bool, JsValue> {
+            self.inner
+                .delete_vault_file(rel_path)
+                .map_err(|err| JsValue::from_str(&err))
+        }
+
+        /// Re-open the active user vault so `VaultIndex` and listeners reflect batch file updates.
+        pub fn reload_vault(&mut self) -> Result<(), JsValue> {
+            self.inner
+                .reload_active_vault()
+                .map_err(|err| JsValue::from_str(&err))?;
+            let (events, callbacks) = self.take_pending_dispatch();
+            dispatch_callbacks(events, callbacks);
+            Ok(())
         }
 
         /// Monotonic revision counter covering filesystem writes and in-memory shell settings/state
@@ -271,6 +311,77 @@ mod wasm_api {
                 Ok(shell.persistence_revision())
             });
 
+        let list_files_shell = Rc::clone(&shared);
+        let list_files_closure: Closure<dyn Fn() -> Result<String, JsValue>> =
+            Closure::own_assert_unwind_safe(move || {
+                let guard = list_files_shell
+                    .try_borrow()
+                    .map_err(|_| JsValue::from_str("brulion-wasm bridge is busy"))?;
+                let shell = guard
+                    .as_ref()
+                    .ok_or_else(|| JsValue::from_str("brulion-wasm bridge has been disposed"))?;
+                shell.list_vault_files()
+            });
+
+        let read_file_shell = Rc::clone(&shared);
+        let read_file_closure: Closure<dyn Fn(String) -> Result<JsValue, JsValue>> =
+            Closure::own_assert_unwind_safe(move |rel_path: String| {
+                let guard = read_file_shell
+                    .try_borrow()
+                    .map_err(|_| JsValue::from_str("brulion-wasm bridge is busy"))?;
+                let shell = guard
+                    .as_ref()
+                    .ok_or_else(|| JsValue::from_str("brulion-wasm bridge has been disposed"))?;
+                match shell.read_vault_file(&rel_path)? {
+                    Some(bytes) => Ok(js_sys::Uint8Array::from(bytes.as_slice()).into()),
+                    None => Ok(JsValue::NULL),
+                }
+            });
+
+        let write_file_shell = Rc::clone(&shared);
+        let write_file_closure: Closure<dyn Fn(String, js_sys::Uint8Array) -> Result<(), JsValue>> =
+            Closure::own_assert_unwind_safe(move |rel_path: String, bytes: js_sys::Uint8Array| {
+                let mut guard = write_file_shell
+                    .try_borrow_mut()
+                    .map_err(|_| JsValue::from_str("brulion-wasm bridge is busy"))?;
+                let shell = guard
+                    .as_mut()
+                    .ok_or_else(|| JsValue::from_str("brulion-wasm bridge has been disposed"))?;
+                shell.write_vault_file(&rel_path, &bytes.to_vec())
+            });
+
+        let delete_file_shell = Rc::clone(&shared);
+        let delete_file_closure: Closure<dyn Fn(String) -> Result<bool, JsValue>> =
+            Closure::own_assert_unwind_safe(move |rel_path: String| {
+                let mut guard = delete_file_shell
+                    .try_borrow_mut()
+                    .map_err(|_| JsValue::from_str("brulion-wasm bridge is busy"))?;
+                let shell = guard
+                    .as_mut()
+                    .ok_or_else(|| JsValue::from_str("brulion-wasm bridge has been disposed"))?;
+                shell.delete_vault_file(&rel_path)
+            });
+
+        let reload_vault_shell = Rc::clone(&shared);
+        let reload_vault_closure: Closure<dyn Fn() -> Result<(), JsValue>> =
+            Closure::own_assert_unwind_safe(move || {
+                let (events, callbacks) = {
+                    let mut guard = reload_vault_shell
+                        .try_borrow_mut()
+                        .map_err(|_| JsValue::from_str("brulion-wasm bridge is busy"))?;
+                    let shell = guard.as_mut().ok_or_else(|| {
+                        JsValue::from_str("brulion-wasm bridge has been disposed")
+                    })?;
+                    shell
+                        .inner
+                        .reload_active_vault()
+                        .map_err(|err| JsValue::from_str(&err))?;
+                    shell.take_pending_dispatch()
+                };
+                dispatch_callbacks(events, callbacks);
+                Ok(())
+            });
+
         let dispose_shell = Rc::clone(&shared);
         let dispose_closure: Closure<dyn Fn()> = Closure::own_assert_unwind_safe(move || {
             if let Ok(mut guard) = dispose_shell.try_borrow_mut()
@@ -314,6 +425,31 @@ mod wasm_api {
             &bridge,
             &JsValue::from_str("persistenceRevision"),
             &rev_closure.into_js_value(),
+        )?;
+        js_sys::Reflect::set(
+            &bridge,
+            &JsValue::from_str("listVaultFiles"),
+            &list_files_closure.into_js_value(),
+        )?;
+        js_sys::Reflect::set(
+            &bridge,
+            &JsValue::from_str("readVaultFile"),
+            &read_file_closure.into_js_value(),
+        )?;
+        js_sys::Reflect::set(
+            &bridge,
+            &JsValue::from_str("writeVaultFile"),
+            &write_file_closure.into_js_value(),
+        )?;
+        js_sys::Reflect::set(
+            &bridge,
+            &JsValue::from_str("deleteVaultFile"),
+            &delete_file_closure.into_js_value(),
+        )?;
+        js_sys::Reflect::set(
+            &bridge,
+            &JsValue::from_str("reloadVault"),
+            &reload_vault_closure.into_js_value(),
         )?;
 
         let global = js_sys::global();

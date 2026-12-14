@@ -31,6 +31,11 @@ export interface WasmAppShellInstance {
   export_snapshot(): string;
   import_snapshot(snapshotJson: string): void;
   read_backup_bytes?(backupName: string): Uint8Array;
+  list_vault_files?(): string;
+  read_vault_file?(relPath: string): Uint8Array | undefined;
+  write_vault_file?(relPath: string, bytes: Uint8Array): void;
+  delete_vault_file?(relPath: string): boolean;
+  reload_vault?(): void;
   dispose(): void;
   free?(): void;
 }
@@ -137,6 +142,22 @@ export async function bootstrapWasmModule(
       typeof shell.read_backup_bytes === 'function'
         ? (backupName) => shell.read_backup_bytes!(backupName)
         : undefined,
+    listVaultFiles:
+      typeof shell.list_vault_files === 'function' ? () => shell.list_vault_files!() : undefined,
+    readVaultFile:
+      typeof shell.read_vault_file === 'function'
+        ? (relPath) => shell.read_vault_file!(relPath) ?? null
+        : undefined,
+    writeVaultFile:
+      typeof shell.write_vault_file === 'function'
+        ? (relPath, bytes) => shell.write_vault_file!(relPath, bytes)
+        : undefined,
+    deleteVaultFile:
+      typeof shell.delete_vault_file === 'function'
+        ? (relPath) => shell.delete_vault_file!(relPath)
+        : undefined,
+    reloadVault:
+      typeof shell.reload_vault === 'function' ? () => shell.reload_vault!() : undefined,
     dispose: () => {
       shell.dispose();
       shell.free?.();
