@@ -392,3 +392,19 @@ fn removed_line_between_cr_and_empty_line_keeps_them_apart() {
         brulion_text::split_lines(content).len() - 1
     );
 }
+
+/// CI's `set_block_property_keeps_other_bytes` case: the property line follows an empty line
+/// ending in a lone "\r". The line before taking over the removed line's "\n" must not leave the
+/// first line's lone "\r" before that empty "\n" line (one "\r\n" when read again): every line
+/// stays a line of its own, and no line ending is made that the text did not use.
+#[test]
+fn removed_line_after_empty_lone_cr_line_keeps_lines_apart() {
+    let content = "- zadanie żółw\r\r  ilość:: 3\n\n";
+    let out = set_block_property(content, 0, 2, "ilość", "").unwrap();
+    assert_eq!(out, "- zadanie żółw\n\n\n");
+    let before = brulion_text::split_lines(content);
+    let after = brulion_text::split_lines(&out);
+    assert_eq!(after.len(), before.len() - 1);
+    assert!(after.iter().all(|l| l.text != "  ilość:: 3"));
+    assert_eq!(set_block_property(&out, 0, 2, "ilość", "").unwrap(), out);
+}
