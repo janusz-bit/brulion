@@ -271,22 +271,6 @@ no open items left.
     `tests/desktop/block-comments.test.mjs`, and before/after desktop+mobile screenshots via
     `scripts/app-control.sh`.
 
-* **Extend `scripts/syncthing-conflict-test.sh` with a `brulion-app-io` `ConflictResolver` live
-  test (`.canvas` conflicts + `History` base auto-selection)** *(proposed by Gemini 4 Neon in PR
-  #288, 2026-12-14)*
-  * **Problem:** `rust/crates/brulion-app-io/tests/conflicts.rs` only runs against in-memory
-    `FakeWorkspace`/`FakeConflictSync` and has no live `BRULION_SYNCTHING_CONFLICT_DIR` test
-    exercising `ConflictResolver` end-to-end (including `.canvas` conflict merging,
-    `pick_merge_base` against on-disk `History`, and trashing resolved conflict copies into
-    `.trash/`).
-  * **Done when:** Add an `#[ignore]` integration test in
-    `rust/crates/brulion-app-io/tests/conflicts.rs` driven by `scripts/syncthing-conflict-test.sh`
-    (with a `.canvas` fixture alongside the SVG, `.excalidraw.md`, and `.md` conflicts) verifying
-    `ConflictResolver` merges drawings, canvases, and notes via real `History` base selection and
-    moves resolved copies to `.trash/`.
-  * **Tests:** `scripts/syncthing-conflict-test.sh` locally (verified red → green) and
-    `.github/workflows/integration-sync.yml` in CI.
-
 * **Unify remaining German "Lernkarten" wording and built-in assistant titles across web, plugins,
   and demo vault** *(proposed by Fable 5.2 in PR #305, 2026-12-14)*
   * **Problem:** Several files outside PR #305 still say "Karteikarten" instead of "Lernkarten"
@@ -732,3 +716,16 @@ no open items left.
     paths.
   * **Tests:** Build `plugins/example-hello` with the documented command and verify no `$HOME` or
     checkout path strings remain in the resulting `.wasm`.
+
+* **Teach `brulion-sync`'s `syncthing_live_conflict_merge_drawings_and_notes` about `.canvas`
+  conflicts** *(proposed by Fable 5.2 in PR #373, verified 2026-12-14)*
+  * **Problem:** `syncthing_live_conflict_merge_drawings_and_notes`
+    (`rust/crates/brulion-sync/tests/syncthing_live.rs:516`) asserts exactly three conflicts and
+    treats every non-drawing conflict as a Markdown note, forcing `scripts/syncthing-conflict-test.sh:495`
+    to strip `Tablice/` into a temporary `sync-view` copy before running it.
+  * **Done when:** `syncthing_live_conflict_merge_drawings_and_notes` accepts the `.canvas`
+    conflict (merging it with `brulion_canvas::merge_canvas_files`) and
+    `scripts/syncthing-conflict-test.sh` passes the device's vault folder directly without
+    stripping `Tablice/`.
+  * **Tests:** `scripts/syncthing-conflict-test.sh` locally and `.github/workflows/integration-sync.yml`
+    in CI.
