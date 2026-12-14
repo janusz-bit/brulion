@@ -1,6 +1,7 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import {
   desktopTakePendingDeepLinks,
+  ipcTakePendingActions,
   isDesktopTauri,
   isTauriRuntime,
   subscribeDeepLink,
@@ -143,10 +144,39 @@ function handleTrayAction(payload: { action: string }): void {
   }
 }
 
+/**
+ * At most this many of the shell's `open` and `navigate` are kept while no notebook is open:
+ * only where they lead matters, and the last ones say that.
+ */
+const MAX_EARLY_IPC_ACTIONS = 32;
+
+/** Whether the page keeps `payload` for later when it comes before a notebook is open. */
+function keptUntilReady(payload: IpcActionPayload): boolean {
+  return payload.action === 'open' || payload.action === 'navigate';
+}
+
+/**
+ * The numbers of the shell's `open` and `navigate` acted on (`IpcActionPayload.seq`). The app
+ * both emits them and keeps them for a page that was not listening yet, so a page that hears one
+ * and later takes the kept ones meets it twice. Of the page, not of a component: it must outlive
+ * a remount.
+ */
+const actedOnIpcActions = new Set<number>();
+
+/** The number the app kept `payload` under; 0 for an action that is only emitted. */
+function ipcActionSeq(payload: IpcActionPayload): number {
+  return typeof payload.seq === 'number' && payload.seq > 0 ? payload.seq : 0;
+}
+
 /** What a client of the control socket asked the window to do (`navigate`, `open`, …). */
 function handleIpcAction(payload: IpcActionPayload): void {
   const store = useAppStore.getState();
   if (!store.ready) return;
+  const seq = ipcActionSeq(payload);
+  if (seq > 0) {
+    if (actedOnIpcActions.has(seq)) return;
+    actedOnIpcActions.add(seq);
+  }
   if (payload.action === 'navigate') {
     const dest = (payload.target?.destination ?? payload.destination) as DestinationKind | undefined;
     if (dest && DESTINATIONS.has(dest)) {
@@ -206,24 +236,84 @@ function handleIpcAction(payload: IpcActionPayload): void {
  * check, the kept links) ran again with every change.
  */
 export function useNativeAppEvents(ready: boolean, platform: PlatformKind): void {
+  // The shell's `open` and `navigate` that came while no notebook was open, or while the ones the
+  // app kept were being taken: the shell has answered them already, so the page acts on them once
+  // one is (`brulion-cli app open …` right after the app started). Of this page's subscription: a
+  // page that goes away forgets them (what the app kept, it takes again).
+  const earlyIpcActions = useRef<IpcActionPayload[]>([]);
+  // Whether the page acts on the shell's `open` and `navigate` as they come: not before it took
+  // what the app kept for it since the notebook opened, so that they are acted on in order.
+  const ipcActionsLive = useRef(false);
+  const takingIpcActions = useRef(false);
+
+  // Takes the `open` and `navigate` the app kept (those that came before the page listened among
+  // them), acts on them and then on the ones heard meanwhile, in order and each once.
+  const takeKeptIpcActions = useRef(() => {
+    if (takingIpcActions.current) return;
+    takingIpcActions.current = true;
+    ipcActionsLive.current = false;
+    void ipcTakePendingActions().then((kept) => {
+      takingIpcActions.current = false;
+      const early = earlyIpcActions.current;
+      // In the order the app emitted them; one only heard (no number) after, as it came.
+      const queue = [...kept, ...early.splice(0)].sort(
+        (a, b) =>
+          (ipcActionSeq(a) || Number.MAX_SAFE_INTEGER) - (ipcActionSeq(b) || Number.MAX_SAFE_INTEGER),
+      );
+      if (!useAppStore.getState().ready) {
+        // The notebook closed meanwhile: taken from the app, they wait for the next one here.
+        early.push(...queue.slice(-MAX_EARLY_IPC_ACTIONS));
+        return;
+      }
+      for (const payload of queue) handleIpcAction(payload);
+      ipcActionsLive.current = true;
+    });
+  });
+
   useEffect(() => {
     if (!isTauriRuntime()) return;
+    const early = earlyIpcActions.current;
+    const onIpcAction = (payload: IpcActionPayload) => {
+      if (!keptUntilReady(payload)) {
+        handleIpcAction(payload);
+        return;
+      }
+      // Behind the actions kept so far, until they have been acted on: in the order they came.
+      if (!useAppStore.getState().ready || !ipcActionsLive.current || early.length > 0) {
+        early.push(payload);
+        if (early.length > MAX_EARLY_IPC_ACTIONS) early.shift();
+        return;
+      }
+      handleIpcAction(payload);
+      if (ipcActionSeq(payload) > 0) {
+        // The app keeps this action too. Taken now, a page loaded later does not meet it again.
+        takeKeptIpcActions.current();
+      }
+    };
     const stops = [
       startIpcToastLog(),
       subscribeIpcUiRequest(handleIpcUiRequest),
-      subscribeIpcAction(handleIpcAction),
+      subscribeIpcAction(onIpcAction),
       subscribeDeepLink(onDeepLink),
       subscribeTrayAction(handleTrayAction),
     ];
     return () => {
       for (const stop of stops) stop();
+      early.length = 0;
     };
   }, []);
 
-  // The links that came while no notebook was open, or before the page listened.
+  // The links that came while no notebook was open, or before the page listened; and the
+  // shell's actions that came while none was open — each taken from the list before it is acted
+  // on, so none is acted on twice.
   useEffect(() => {
-    if (!ready || !isTauriRuntime()) return;
+    if (!isTauriRuntime()) return;
+    if (!ready) {
+      ipcActionsLive.current = false;
+      return;
+    }
     takeKeptLinks();
+    takeKeptIpcActions.current();
   }, [ready]);
 
   // The update check of a start of the app, where the user left it on.
@@ -300,4 +390,9 @@ export function dispatchBrulionDeepLinkUrl(rawUrl: string): boolean {
 /** For tests: forgets which links were acted on. */
 export function forgetHandledDeepLinks(): void {
   actedOnLinks.clear();
+}
+
+/** For tests: forgets which of the shell's `open` and `navigate` were acted on. */
+export function forgetHandledIpcActions(): void {
+  actedOnIpcActions.clear();
 }

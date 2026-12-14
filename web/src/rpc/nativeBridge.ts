@@ -6549,6 +6549,12 @@ export interface IpcActionPayload {
   side?: boolean;
   target?: IpcActionTarget;
   params?: Record<string, unknown>;
+  /**
+   * The number of an `open` or `navigate` the app also keeps for a page that was not listening
+   * yet (`ipcTakePendingActions`), so that a page which hears it and takes it acts once;
+   * 0 or absent: an action that is only emitted.
+   */
+  seq?: number;
 }
 
 const DIAG_CATEGORIES = ['sync', 'net', 'vault', 'index', 'reminders', 'io', 'app', 'system'];
@@ -6861,6 +6867,20 @@ export async function ipcUiReply(reply: IpcUiReplyPayload): Promise<void> {
     await invoke<void>('ipc_ui_reply', { reply });
   } catch {
     // non-fatal
+  }
+}
+
+/**
+ * The control socket's `open` and `navigate` the app kept for the page (it may not have been
+ * listening when they were emitted), oldest first; the app keeps them no longer.
+ */
+export async function ipcTakePendingActions(): Promise<IpcActionPayload[]> {
+  if (!isTauriRuntime()) return [];
+  try {
+    const res = await invoke<IpcActionPayload[]>('ipc_take_pending_actions');
+    return Array.isArray(res) ? res : [];
+  } catch {
+    return [];
   }
 }
 

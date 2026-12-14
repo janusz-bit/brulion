@@ -390,6 +390,7 @@ pub fn run() {
                 ipc_server::ipc_set_enabled,
                 ipc_server::ipc_ui_reply,
                 ipc_server::ipc_report_ui_state,
+                ipc_server::ipc_take_pending_actions,
                 webview_recovery::webview_recovery_take,
                 secret_clipboard::clipboard_copy_secret,
                 code_pty::code_pty_spawn,
@@ -1173,6 +1174,7 @@ mod config_tests {
             "ipc_set_enabled",
             "ipc_ui_reply",
             "ipc_report_ui_state",
+            "ipc_take_pending_actions",
             "webview_recovery_take",
             "clipboard_copy_secret",
         ] {
