@@ -2722,6 +2722,126 @@ test('two tabs: the second is paused, takes over, and both notes survive a reloa
   errorsB.assertClean();
 });
 
+test('failed browser snapshot save shows non-blocking notice, exports valid JSON, and retries cleanly after unblocking', async ({
+  page,
+}, testInfo) => {
+  const isMobile = testInfo.project.name === 'mobile';
+  const allPages = CORE_DESTINATIONS.find((d) => d.id === 'allPages');
+  const errors = attachErrorCollectors(page);
+  const UNSAVED_NOTE = 'Zapis nieudany — zażółć gęślą jaźń ąćęłńóśźż';
+
+  // Fail IndexedDB puts (and the snapshot localStorage fallback) with QuotaExceededError until
+  // the test flips `window.__BRULION_FAIL_SNAPSHOT_SAVE__ = false`.
+  await page.addInitScript((snapshotKey) => {
+    window.__BRULION_FAIL_SNAPSHOT_SAVE__ = true;
+
+    const origPut = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      if (window.__BRULION_FAIL_SNAPSHOT_SAVE__) {
+        throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+      }
+      return origPut.apply(this, args);
+    };
+
+    const origSetItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (
+        window.__BRULION_FAIL_SNAPSHOT_SAVE__ &&
+        this === window.localStorage &&
+        (key === snapshotKey ||
+          key === `${snapshotKey}:savedAt` ||
+          key === `${snapshotKey}:revision`)
+      ) {
+        throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+      }
+      return origSetItem.apply(this, [key, value]);
+    };
+  }, SNAPSHOT_KEY);
+
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+  await expect(page.getByTestId('persistence-save-error')).toHaveCount(0);
+
+  // Create a note; the debounced snapshot save rejects and shows the non-blocking banner.
+  await createPageInTab(page, UNSAVED_NOTE);
+  const banner = page.getByTestId('persistence-save-error');
+  await expect(banner).toBeVisible({ timeout: 5_000 });
+  await expect(banner).toHaveAttribute('role', 'alert');
+  await expect(page.getByTestId('persistence-dialog')).toHaveCount(0);
+  await expect(banner).toContainText('Nie udało się zapisać brulionu w tej przeglądarce');
+  await expect(page.getByTestId('persistence-save-error-detail')).toContainText(
+    'The quota has been exceeded.',
+  );
+
+  if (isMobile) {
+    const metrics = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="persistence-save-error"]');
+      const rect = el ? el.getBoundingClientRect() : null;
+      return {
+        docScrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+        bannerLeft: rect ? Math.round(rect.left) : -1,
+        bannerRight: rect ? Math.round(rect.right) : 9999,
+      };
+    });
+    expect(metrics.docScrollWidth).toBeLessThanOrEqual(metrics.innerWidth + 1);
+    expect(metrics.bannerLeft).toBeGreaterThanOrEqual(0);
+    expect(metrics.bannerRight).toBeLessThanOrEqual(metrics.innerWidth + 1);
+  }
+
+  // The notice is non-blocking: the user can still navigate and inspect their in-memory note.
+  await navigateViaChrome(page, isMobile, allPages);
+  await expect(page.getByTestId('all-pages-view')).toContainText(UNSAVED_NOTE);
+  await expect(banner).toBeVisible();
+
+  // "Export snapshot (JSON)" downloads a valid JSON snapshot containing the unsaved note.
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByTestId('persistence-save-export').click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(/^brulion-snapshot-\d{4}-\d{2}-\d{2}\.json$/);
+  const exportedRaw = readFileSync(await download.path(), 'utf8');
+  const exportedJson = JSON.parse(exportedRaw);
+  expect(exportedJson.version).toBe(1);
+  expect(exportedJson.vaultPath).toBe('/brulion-web');
+  expect(exportedRaw).toContain(UNSAVED_NOTE);
+  await expect(banner).toBeVisible();
+
+  // Clicking Retry while storage still refuses leaves the notice visible and writes nothing.
+  await page.getByTestId('persistence-save-retry').click();
+  await expect(page.getByTestId('persistence-save-retry')).toBeEnabled();
+  await expect(banner).toBeVisible();
+  expect(await readPersistedSnapshot(page)).toBeNull();
+
+  // Unblock storage atomically on Retry click so a background backoff timer cannot race the click.
+  await page.evaluate(() => {
+    const btn = document.querySelector('[data-testid="persistence-save-retry"]');
+    if (!btn) throw new Error('Expected persistence-save-retry button');
+    btn.addEventListener(
+      'click',
+      () => {
+        window.__BRULION_FAIL_SNAPSHOT_SAVE__ = false;
+      },
+      { capture: true, once: true },
+    );
+  });
+  await page.getByTestId('persistence-save-retry').click();
+
+  // Retry saves the pending snapshot immediately and clears the notice.
+  await expect(banner).toHaveCount(0);
+  await expect
+    .poll(async () => (await readPersistedSnapshot(page))?.includes(UNSAVED_NOTE) ?? false)
+    .toBe(true);
+
+  // Reloading restores the retried note with no save-error notice.
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+  await expect(page.getByTestId('persistence-save-error')).toHaveCount(0);
+  await navigateViaChrome(page, isMobile, allPages);
+  await expect(page.getByTestId('all-pages-view')).toContainText(UNSAVED_NOTE);
+
+  errors.assertClean();
+});
+
 function createWebdavFixtureServer(basePath = '/dav/Brulion') {
   const normBase = basePath.replace(/\/+$/, '');
   const files = new Map();

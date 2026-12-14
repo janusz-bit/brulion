@@ -205,9 +205,9 @@ export async function bootstrapWasmModule(
  * Initializes the active Brulion web runtime transport and client:
  * - Tauri v2 (`isTauriRuntime()`) -> `createTauriTransport()`
  * - WASM (`window.__BRULION_WASM__` or `window.__BRULION_INIT_WASM__`) -> restores and attaches
- *   IndexedDB/localStorage snapshot persistence, then returns `createWasmTransport()`. Whether
- *   the stored notebook was restored is in `runtime.persistence.getState()`: the shell shows a
- *   recovery dialog while saving is paused (`WasmPersistenceGate`)
+ *   IndexedDB/localStorage snapshot persistence, then returns `createWasmTransport()`. Restore
+ *   blocks and save failures are exposed via `runtime.persistence.getState()`: `WasmPersistenceGate`
+ *   shows the recovery/tab dialog while saving is paused and a non-blocking notice while saving fails.
  * - Standalone web dev/test -> `createMockTransport()`
  */
 export async function initWebRuntime(options?: InitWebRuntimeOptions): Promise<WebRuntime> {

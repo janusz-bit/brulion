@@ -10724,3 +10724,151 @@ input[type='checkbox'].b-switch:focus-visible {
 .base-table td.bv-grid-cell--selected {
   background: var(--brulion-selection);
 }
+
+/* ── Browser WASM snapshot save-failure notice (non-blocking floating banner) ─────────────────── */
+.wp-save-banner-wrap {
+  position: fixed;
+  left: var(--brulion-space-4);
+  right: var(--brulion-space-4);
+  bottom: calc(var(--brulion-statusbar-height) + var(--brulion-space-3));
+  z-index: 88;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.wp-save-banner {
+  pointer-events: auto;
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-3);
+  width: min(760px, 100%);
+  max-width: 100%;
+  padding: var(--brulion-space-3) var(--brulion-space-4);
+  border: 1px solid color-mix(in srgb, var(--brulion-warning-text) 42%, var(--brulion-border));
+  border-radius: var(--brulion-radius-lg);
+  background: var(--brulion-bg-elevated);
+  color: var(--brulion-fg);
+  box-shadow: var(--brulion-shadow-float);
+}
+
+.wp-save-banner__lead {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--brulion-space-3);
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.wp-save-banner__icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-warning-bg);
+  color: var(--brulion-warning-text);
+}
+
+.wp-save-banner__content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-1);
+  flex: 1;
+  min-width: 0;
+}
+
+.wp-save-banner__title {
+  margin: 0;
+  font-size: var(--brulion-text-body);
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--brulion-fg);
+}
+
+.wp-save-banner__body {
+  margin: 0;
+  font-size: var(--brulion-text-label);
+  line-height: 1.45;
+  color: var(--brulion-fg-muted);
+}
+
+.wp-save-banner__error {
+  margin: 2px 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--brulion-space-1);
+  min-width: 0;
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+}
+
+.wp-save-banner__error-label {
+  flex-shrink: 0;
+}
+
+.wp-save-banner__error code {
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-meta);
+  color: var(--brulion-fg);
+  background: var(--brulion-bg-sunken);
+  padding: 1px 6px;
+  border-radius: var(--brulion-radius-xs);
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+
+.wp-save-banner__failure {
+  margin: 2px 0 0;
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-danger-text);
+}
+
+.wp-save-banner__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  margin-left: auto;
+}
+
+:root[data-mobile-shell='true'] .wp-save-banner-wrap {
+  left: var(--brulion-space-3);
+  right: var(--brulion-space-3);
+  bottom: calc(84px + max(env(safe-area-inset-bottom), var(--brulion-safe-bottom)));
+}
+
+:root[data-mobile-shell='true'].mobile-keyboard-open .wp-save-banner-wrap {
+  bottom: calc(56px + var(--brulion-ime-bottom, 0px));
+}
+
+@media (max-width: 720px) {
+  .wp-save-banner-wrap {
+    left: var(--brulion-space-3);
+    right: var(--brulion-space-3);
+    bottom: calc(84px + max(env(safe-area-inset-bottom), var(--brulion-safe-bottom)));
+  }
+}
+
+@media (max-width: 520px) {
+  .wp-save-banner {
+    padding: var(--brulion-space-3);
+  }
+
+  .wp-save-banner__actions {
+    width: 100%;
+    margin-left: 0;
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .wp-save-banner__actions .b-btn {
+    justify-content: center;
+    min-height: 44px;
+  }
+}

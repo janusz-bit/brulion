@@ -5442,6 +5442,8 @@ export const de: TranslationDict = {
   persistenceStaleBody: "Die letzten Änderungen dieses Tabs wurden nicht gespeichert, um das neuere Notizbuch nicht zu überschreiben. Bevor du das neuere lädst, kannst du die Kopie dieses Tabs herunterladen.",
   persistenceStaleLoad: "Neueres Notizbuch laden",
   persistenceDownloadCurrent: "Kopie dieses Tabs herunterladen",
+  persistenceSaveErrorTitle: "Das Notizbuch konnte in diesem Browser nicht gespeichert werden",
+  persistenceSaveErrorBody: "Der Browser-Speicher ist möglicherweise voll oder nicht verfügbar. Deine Änderungen bleiben in diesem Tab geöffnet, bis das Speichern wieder klappt; exportiere einen JSON-Snapshot, um eine Kopie zu behalten.",
   webviewRecoveredToast: "Die Ansicht funktionierte nicht mehr und wurde neu geladen. Was gerade eingegeben wurde, ist möglicherweise verloren.",
   webviewRecoveredMemoryToast: "Die Ansicht belegte zu viel Speicher und wurde neu geladen. Was gerade eingegeben wurde, ist möglicherweise verloren.",
   draftKeptBesideToast: "Dieser Block wurde in der Datei geändert, während du darin geschrieben hast. Dein Text steht in einem eigenen Block darunter.",

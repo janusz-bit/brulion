@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useSyncExternalStore } from 'react';
 import type { WasmSnapshotPersistence } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 
-// Browser-only: the dialog and its styles load when saving is first paused.
+// Browser-only: the dialog, save-error notice, and dialog styles load when saving is first paused or fails.
 const WasmPersistenceDialog = lazy(() => import('./WasmPersistenceDialog'));
 
 export interface WasmPersistenceGateProps {
@@ -13,8 +13,10 @@ export interface WasmPersistenceGateProps {
 /**
  * The browser build's guard over the stored notebook. While saving is paused — the storage could
  * not be read, the stored snapshot cannot be restored, or another tab is the one that saves — it
- * shows the dialog that says so and holds the choices. When the notebook in memory was replaced
- * from storage (a retry that worked, a takeover), it loads the app's state again.
+ * shows the blocking dialog that says so and holds the choices. While saving fails (for example
+ * `QuotaExceededError`), it shows a non-blocking banner with Retry and Export snapshot (JSON).
+ * When the notebook in memory was replaced from storage (a retry that worked, a takeover), it
+ * loads the app's state again.
  */
 export function WasmPersistenceGate({ persistence }: WasmPersistenceGateProps) {
   const state = useSyncExternalStore(persistence.subscribe, persistence.getState);
@@ -25,13 +27,21 @@ export function WasmPersistenceGate({ persistence }: WasmPersistenceGateProps) {
     }
   }, [generation]);
 
-  if (!state.blocked) {
+  if (!state.blocked && !state.saveError) {
     return null;
   }
   return (
-    // The scrim alone already keeps the pointer off the notebook underneath.
-    <Suspense fallback={<div className="b-modal-backdrop" data-testid="persistence-scrim" />}>
-      <WasmPersistenceDialog persistence={persistence} block={state.blocked} />
+    // The scrim alone already keeps the pointer off the notebook underneath while saving is blocked.
+    <Suspense
+      fallback={
+        state.blocked ? <div className="b-modal-backdrop" data-testid="persistence-scrim" /> : null
+      }
+    >
+      <WasmPersistenceDialog
+        persistence={persistence}
+        block={state.blocked}
+        saveError={state.saveError}
+      />
     </Suspense>
   );
 }

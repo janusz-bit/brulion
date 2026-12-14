@@ -5432,6 +5432,8 @@ export const en: TranslationDict = {
   persistenceStaleBody: "This tab's latest changes were not saved, so that they would not overwrite the newer notebook. You can download this tab's copy before loading the newer one.",
   persistenceStaleLoad: "Load the newer notebook",
   persistenceDownloadCurrent: "Download this tab's copy",
+  persistenceSaveErrorTitle: "The notebook could not be saved in this browser",
+  persistenceSaveErrorBody: "Browser storage may be full or unavailable. Your changes stay open in this tab until saving works again; export a JSON snapshot to keep a copy.",
   webviewRecoveredToast: "The view stopped working and was loaded again. What you were typing at that moment may be lost.",
   webviewRecoveredMemoryToast: "The view used too much memory and was loaded again. What you were typing at that moment may be lost.",
   draftKeptBesideToast: "This block changed in the file while you were typing in it. What you typed is in a block of its own below it.",
