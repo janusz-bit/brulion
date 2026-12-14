@@ -257,7 +257,7 @@ pub fn cmd_grade(store: &mut Store, args: &Map<String, Value>) -> Result<Value, 
 pub fn cmd_notes(store: &mut Store, args: &Map<String, Value>) -> Result<Value, String> {
     let st = settings_of(args);
     let today = at_of(args)?.div_euclid(1440);
-    let rows = store.notes.collect(&st)?;
+    let rows = store.weighed_notes(&st)?;
     let q = note_queue(rows, today, None);
     let limit = args
         .get("limit")
@@ -307,7 +307,7 @@ pub fn cmd_review_note(store: &mut Store, args: &Map<String, Value>) -> Result<V
     };
     let word = str_or_display(args.get("page"));
     let today = at_of(args)?.div_euclid(1440);
-    let rows = store.notes.collect(&st)?;
+    let rows = store.weighed_notes(&st)?;
     let word_md = format!("{word}.md");
     let word_folded = fold(&word);
     let found = rows

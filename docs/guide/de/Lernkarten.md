@@ -30,7 +30,7 @@ Im Plugin Spaced Repetition kannst du ändern, wie Karten geschrieben werden, un
 
 - **Kartentrenner** — der Text zwischen einer Frage und ihrer Antwort (`::`, und `:::` für beide Richtungen) und die Zeile, die eine Karte aus mehreren Zeilen teilt (`?`, und `??` für beide Richtungen), können sein, was du willst, etwa `->` und `<->`. Ein leeres Feld schaltet einen Trenner aus.
 - **Ende einer mehrzeiligen Karte** — setz es zum Beispiel auf `---`, dann reicht eine Karte bis zu einer Zeile, die nur das enthält, und kann so auch Leerzeilen enthalten.
-- **Lückentexte** — außer Hervorhebungen wie in `a ==b==` können auch `**fetter Text**` oder `{{Text in geschweiften Klammern}}` Lückentexte sein; Ankis `{{c1::…}}` sind es immer.
+- **Lückentexte** — außer Hervorhebungen wie in `a ==b==` können auch `**fetter Text**` oder `{{Text in geschweiften Klammern}}` Lückentexte sein; Ankis `{{c1::…}}` sind es immer. In einer Stapel-Notiz zeichnet der Editor jede Lücke so, wie die Karte nach ihr fragt — die Antwort über einer gestrichelten Korallenlinie, daneben ihre Nummer und ihr Hinweis —; fetter Text anderswo bleibt fett.
 - **Ordner als Stapel** — jede Notiz in einem Ordner wird gelesen, mit Tag oder ohne, und ihre Karten liegen im Stapel des Ordners: `Sprachen/Spanisch` wird zu `#sprachen/spanisch`.
 - **Tags von Notizen zum Wiederholen** — welcher Tag eine ganze Notiz zu etwas zum Wiederholen macht (standardmäßig `#review`; siehe „Notizen zum Wiederholen“ unten).
 
@@ -66,6 +66,8 @@ sr-ease: 250
 ```
 
 `sr-due` ist der Tag, an dem die Notiz wiederkommt, `sr-interval` die Zahl der Tage zwischen den letzten beiden Wiederholungen, `sr-ease`, wie leicht dir die Notiz fällt (250 = 2,5×; „Einfach“ erhöht den Wert, „Schwer“ senkt ihn). Das Plugin verteilt die Notizen ein wenig über die Tage, sodass hundert an einem Tag wiederholte Notizen nicht alle am selben Tag wiederkommen. Diese Zahlen — die Basis-Leichtigkeit, der Bonus für „Einfach“, das Intervall nach „Schwer“, das längste Intervall und die Verteilung — sind Einstellungen des Notizbuchs: *Einstellungen → Erweiterungen → Lernkarten*, wie im Plugin.
+
+Eine neue Notiz beginnt nicht einfach mit der Basis-Leichtigkeit: wie das Plugin schaut Brulion auf die Notizen, auf die sie verlinkt, und die, die auf sie verlinken, und lässt sie näher an deren Leichtigkeit beginnen — umso näher, je mehr Links es sind und je zentraler diese Notizen im Notizbuch sind (ihr PageRank) —, dann auf halbem Weg zur Leichtigkeit ihrer eigenen Karten, falls sie welche hat. Die Notizen eines Tages und die neuen Notizen kommen die zentralsten zuerst.
 
 ## Wo die Wiederholungen gespeichert werden
 Nach einer Wiederholung bekommt die Zeile der Karte an ihrem Ende einen Kommentar — unsichtbar in Brulion, in der Leseansicht von Obsidian und in Logseq:

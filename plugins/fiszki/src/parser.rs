@@ -140,6 +140,12 @@ pub struct NoteRow {
     pub path: String,
     pub state: Option<NoteState>,
     pub sig: String,
+    /// The note's PageRank in the notebook's link graph (0 until weighed): a day's notes and the
+    /// new notes are reviewed highest first (`notegraph`).
+    pub rank: f64,
+    /// A new note's starting ease from its links and cards (`NoteGraph::new_note_ease`); `None`
+    /// until weighed: the base ease.
+    pub start_ease: Option<f64>,
 }
 
 #[derive(Debug, Clone)]

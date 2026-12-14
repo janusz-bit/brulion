@@ -849,7 +849,7 @@ pub fn notes_view(
     let st = settings_of(params);
     let now = now_minutes()?;
     let today = now.div_euclid(1440);
-    let rows = store.notes.collect(&st)?;
+    let rows = store.weighed_notes(&st)?;
     session.ensure(today);
     let q = note_queue(rows, today, Some(&session.skipped));
     let i = ui();
@@ -998,7 +998,7 @@ pub fn notes_action(
             }
             let path = args.get("path").and_then(Value::as_str).unwrap_or("");
             let sig = args.get("sig").and_then(Value::as_str).unwrap_or("");
-            let rows = store.notes.collect(&st)?;
+            let rows = store.weighed_notes(&st)?;
             let found = rows.iter().rfind(|r| r.path == path);
             let Some(r) = found.filter(|r| r.sig == sig) else {
                 return Ok(json!({ "message": ui().note_changed, "tone": "warning" }));

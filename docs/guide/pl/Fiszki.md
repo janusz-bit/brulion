@@ -30,7 +30,7 @@ Wtyczka Spaced Repetition pozwala zmienić sposób zapisu fiszek i Brulion ma te
 
 - **Separatory** — tekst między pytaniem a odpowiedzią (`::`, a w obie strony `:::`) i wiersz dzielący fiszkę z kilku wierszy (`?`, a w obie strony `??`) mogą być dowolne, na przykład `->` i `<->`. Puste pole wyłącza separator.
 - **Koniec fiszki z kilku wierszy** — ustaw na przykład `---`, a fiszka trwa do wiersza, w którym jest tylko to, więc może mieć puste wiersze.
-- **Luki** — oprócz zakreśleń, jak w `a ==b==`, lukami mogą być tekst `**pogrubiony**` albo w `{{klamrach}}`; luki Anki, `{{c1::…}}`, są zawsze.
+- **Luki** — oprócz zakreśleń, jak w `a ==b==`, lukami mogą być tekst `**pogrubiony**` albo w `{{klamrach}}`; luki Anki, `{{c1::…}}`, są zawsze. W notatce-talii edytor rysuje każdą lukę tak, jak zapyta o nią fiszka — odpowiedź nad przerywaną koralową linią, obok jej numer i podpowiedź — a pogrubienie poza talią zostaje zwykłym pogrubieniem.
 - **Foldery jako talie** — każda notatka w folderze jest czytana, z tagiem czy bez, a jej fiszki są w talii tego folderu: `Języki/Hiszpański` staje się `#języki/hiszpański`.
 - **Tagi notatek do powtórki** — który tag sprawia, że cała notatka jest do powtórki (domyślnie `#review`; zob. „Notatki do powtórki” niżej).
 
@@ -66,6 +66,8 @@ sr-ease: 250
 ```
 
 `sr-due` to dzień, w którym notatka wraca, `sr-interval` — dni między dwiema ostatnimi powtórkami, `sr-ease` — jak łatwa jest dla Ciebie notatka (250 = 2,5×; Łatwe podnosi, Trudne obniża). Wtyczka lekko rozkłada notatki na kolejne dni, żeby sto notatek powtórzonych jednego dnia nie wróciło wszystkie naraz. Te liczby — bazowa łatwość, premia za „łatwe”, odstęp po „trudne”, najdłuższy odstęp i rozkładanie na dni — to ustawienia notatnika: *Ustawienia → Rozszerzenia → Fiszki*, jak we wtyczce.
+
+Nowa notatka nie zaczyna od samej bazowej łatwości: jak we wtyczce, Brulion patrzy na notatki, do których prowadzą jej linki, i te, które linkują do niej, i zaczyna ją bliżej ich łatwości — tym bliżej, im więcej linków i im ważniejsze w notatniku są te notatki (ich PageRank) — a potem w pół drogi do łatwości jej własnych fiszek, jeśli je ma. Notatki na jeden dzień i nowe notatki przychodzą od najważniejszych.
 
 ## Gdzie zapisują się powtórki
 Po powtórce wiersz fiszki dostaje na końcu komentarz — niewidoczny w Brulionie, w trybie czytania Obsidiana i w Logsequ:

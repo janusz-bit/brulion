@@ -9,6 +9,7 @@
 mod commands;
 mod fsrs;
 mod i18n;
+mod notegraph;
 mod parser;
 mod settings;
 mod storage;

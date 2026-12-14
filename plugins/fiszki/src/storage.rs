@@ -1,7 +1,7 @@
 //! Revision-aware notebook scanning, caching, review queue, deck aggregation, statistics,
 //! review log reading/writing, and state persistence/undo for both flashcards and whole-note reviews.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use brulion_plugin_sdk::{Value, brulion, json};
@@ -11,6 +11,7 @@ use crate::i18n::{
     WRITTEN_EN, WRITTEN_PL, date_of, fold, format_note_number, grade_word, is_lua_space, lower,
     minutes_of, month_of, recent_months, stamp_of, state_word, trim, trim_end, written,
 };
+use crate::notegraph::{Links, NoteGraph, add_ease, link_targets};
 use crate::parser::{
     Card, Heading, LOGSEQ_KEYS, Line, MAX_CARDS, NEW_SEGMENT, NOTE_KEYS, NoteRow, NoteState,
     cards_of_found, clean_side, comment_of, context_of, find_cards, folder_of, format_fsrs,
@@ -102,6 +103,8 @@ pub struct NotesStore {
     rev: i64,
     key: String,
     rows: Vec<NoteRow>,
+    /// The revision and settings the rows were last weighed at (`Store::weighed_notes`).
+    weighed: Option<(i64, String)>,
 }
 
 impl Default for NotesStore {
@@ -110,6 +113,7 @@ impl Default for NotesStore {
             rev: -1,
             key: String::new(),
             rows: Vec::new(),
+            weighed: None,
         }
     }
 }
@@ -125,6 +129,125 @@ impl Store {
     pub fn new() -> Self {
         Self::default()
     }
+
+    /// The notes to review, each with its PageRank and, when new, its starting ease from the
+    /// notebook's links and its cards (Obsidian Spaced Repetition's `OsrNoteGraph` and
+    /// `noteCalcNewSchedule`; docs/SYNTAX.md §15 "Notes to review"). Reads every note for its
+    /// links, so only the notes' review asks for it (counts take `notes.collect`); kept until the
+    /// notebook changes.
+    pub fn weighed_notes(&mut self, st: &Settings) -> Result<&[NoteRow], String> {
+        self.notes.collect(st)?;
+        let key = format!("{}\n{}", self.notes.key, st.base_ease);
+        if self.notes.weighed.as_ref() == Some(&(self.notes.rev, key.clone())) {
+            return Ok(&self.notes.rows);
+        }
+        if self.notes.rows.is_empty() {
+            self.notes.weighed = Some((self.notes.rev, key));
+            return Ok(&self.notes.rows);
+        }
+        // The eases the links carry: a reviewed note's `sr-ease`, a note's cards' average (both:
+        // halved, as `NoteEaseList.setEaseForPath`).
+        let mut eases: BTreeMap<String, f64> = BTreeMap::new();
+        for r in &self.notes.rows {
+            if let Some(ref s) = r.state {
+                add_ease(&mut eases, &r.path, s.ease);
+            }
+        }
+        for (path, ease) in card_eases(self.cards.collect(st)?) {
+            add_ease(&mut eases, &path, ease);
+        }
+        let graph = NoteGraph::new(notebook_links(st)?);
+        let base = st.base_ease as f64;
+        for r in &mut self.notes.rows {
+            r.rank = graph.rank(&r.path);
+            r.start_ease = r
+                .state
+                .is_none()
+                .then(|| graph.new_note_ease(&r.path, &eases, base));
+        }
+        self.notes.weighed = Some((self.notes.rev, key));
+        Ok(&self.notes.rows)
+    }
+}
+
+/// A card's ease as SM-2 counts it (× 100) from its FSRS difficulty — the conversion Brulion writes
+/// to Logseq's `card-ease-factor` (1.3 … 3.0) —, for the cards reviewed at least once.
+fn card_ease(m: &Memory) -> Option<f64> {
+    (m.state != 0 && m.d > 0.0).then(|| (1.3 + (10.0 - m.d) / 9.0 * 1.7) * 100.0)
+}
+
+/// The average ease of each note's reviewed cards (`NoteEaseCalculator`), by path.
+fn card_eases(cards: &[Rc<Card>]) -> BTreeMap<String, f64> {
+    let mut sums: BTreeMap<String, (f64, f64)> = BTreeMap::new();
+    for c in cards {
+        if let Some(e) = card_ease(&c.memory) {
+            let s = sums.entry(c.path.to_string()).or_insert((0.0, 0.0));
+            s.0 += e;
+            s.1 += 1.0;
+        }
+    }
+    sums.into_iter().map(|(p, (sum, n))| (p, sum / n)).collect()
+}
+
+/// Every note's links to other notes, by path (`OsrNoteGraph.processLinks`: notes only, a folder
+/// to ignore and the review log's pages left out), at most `MAX_PAGES` notes. A link resolves as
+/// the app resolves it (`brulion.page`); one to a missing note or to an attachment is left out.
+fn notebook_links(st: &Settings) -> Result<Links, String> {
+    let mut names: Vec<String> = Vec::new();
+    let mut offset = 0usize;
+    loop {
+        let res = brulion::query("type:pages", Some(1000), Some(offset))?;
+        let items = res
+            .get("items")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let total = res.get("total").and_then(Value::as_u64).unwrap_or(0) as usize;
+        for item in items {
+            if let Some(page) = item.get("page").and_then(Value::as_str)
+                && names.len() < MAX_PAGES
+            {
+                names.push(page.to_string());
+            }
+        }
+        offset += items.len();
+        if items.is_empty() || offset >= total || names.len() >= MAX_PAGES {
+            break;
+        }
+    }
+    let mut resolved: HashMap<String, Option<String>> = HashMap::new();
+    let mut resolve = |name: &str| -> Result<Option<String>, String> {
+        if let Some(hit) = resolved.get(name) {
+            return Ok(hit.clone());
+        }
+        let path = fetch_page_info(name)?
+            .map(|i| i.path)
+            .filter(|p| p.to_ascii_lowercase().ends_with(".md"));
+        resolved.insert(name.to_string(), path.clone());
+        Ok(path)
+    };
+    let mut links = Links::new();
+    for name in names {
+        let Some(source) = resolve(&name)? else {
+            continue;
+        };
+        if in_folders(&st.folders_to_ignore, &source) || is_log_page(&source) {
+            continue;
+        }
+        let Some(text) = brulion::read(&source)? else {
+            continue;
+        };
+        for (target, count) in link_targets(&text) {
+            if let Some(path) = resolve(&target)? {
+                *links
+                    .entry(source.clone())
+                    .or_default()
+                    .entry(path)
+                    .or_insert(0.0) += count;
+            }
+        }
+    }
+    Ok(links)
 }
 
 impl CardsStore {
@@ -411,6 +534,8 @@ impl NotesStore {
                     path: info.path,
                     state,
                     sig,
+                    rank: 0.0,
+                    start_ease: None,
                 });
             }
         }
@@ -1438,11 +1563,16 @@ pub fn note_queue(rows: &[NoteRow], today: i64, skipped: Option<&HashSet<String>
             _ => {}
         }
     }
+    // As the plugin's `NoteReviewDeck.sortNotes`: the earliest day first, a day's notes and the
+    // new notes by PageRank, highest first (then by path, so every device agrees).
+    let by_rank =
+        |x: &NoteRow, y: &NoteRow| y.rank.total_cmp(&x.rank).then_with(|| x.path.cmp(&y.path));
     due.sort_by(|x, y| {
         let dx = x.state.as_ref().map_or(0, |s| s.due);
         let dy = y.state.as_ref().map_or(0, |s| s.due);
-        dx.cmp(&dy).then_with(|| x.path.cmp(&y.path))
+        dx.cmp(&dy).then_with(|| by_rank(x, y))
     });
+    new.sort_by(by_rank);
     NoteQueue {
         due,
         new,
@@ -1475,7 +1605,7 @@ pub fn note_review(
 ) -> NoteState {
     let (interval, ease, late) = match row.state {
         Some(ref s) => (s.interval, s.ease, (today - s.due) as f64),
-        None => (1.0, st.base_ease as f64, 0.0),
+        None => (1.0, row.start_ease.unwrap_or(st.base_ease as f64), 0.0),
     };
     let (ivl, ez) = osr_schedule(st, response, interval, ease, late, Some(histogram));
     NoteState {
@@ -1782,4 +1912,58 @@ pub fn note_body(path: &str) -> Result<(Vec<String>, bool), String> {
     }
     flush(&mut chunks, &mut current, &mut size);
     Ok((chunks, false))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::settings_of;
+    use brulion_plugin_sdk::Map;
+
+    fn row(path: &str, due: Option<i64>, rank: f64, start_ease: Option<f64>) -> NoteRow {
+        NoteRow {
+            name: path.trim_end_matches(".md").to_string(),
+            path: path.to_string(),
+            state: due.map(|due| NoteState {
+                due,
+                interval: 3.0,
+                ease: 250.0,
+            }),
+            sig: String::new(),
+            rank,
+            start_ease,
+        }
+    }
+
+    #[test]
+    fn a_days_notes_and_the_new_ones_go_by_pagerank_then_path() {
+        let rows = vec![
+            row("a.md", Some(10), 0.1, None),
+            row("ą.md", Some(10), 0.3, None),
+            row("b.md", Some(9), 0.0, None),
+            row("ż.md", None, 0.4, None),
+            row("c.md", None, 0.2, None),
+            row("d.md", None, 0.2, None),
+        ];
+        let q = note_queue(&rows, 10, None);
+        let due: Vec<&str> = q.due.iter().map(|r| r.path.as_str()).collect();
+        let new: Vec<&str> = q.new.iter().map(|r| r.path.as_str()).collect();
+        assert_eq!(due, ["b.md", "ą.md", "a.md"]);
+        assert_eq!(new, ["ż.md", "c.md", "d.md"]);
+    }
+
+    #[test]
+    fn a_new_note_starts_from_its_weighed_ease() {
+        let st = settings_of(&Map::new());
+        let h = HashMap::new();
+        let plain = note_review(&st, &row("n.md", None, 0.0, None), 3, 100, &h);
+        assert_eq!(plain.ease, 250.0);
+        let weighed = note_review(&st, &row("n.md", None, 0.0, Some(290.0)), 3, 100, &h);
+        assert_eq!(weighed.ease, 290.0);
+        // Good: 1 × 290 / 100 = 2.9 days, rounded by the load balancing.
+        assert_eq!(weighed.interval, 3.0);
+        // A reviewed note keeps its own ease.
+        let old = note_review(&st, &row("o.md", Some(100), 0.0, Some(290.0)), 3, 100, &h);
+        assert_eq!(old.ease, 250.0);
+    }
 }

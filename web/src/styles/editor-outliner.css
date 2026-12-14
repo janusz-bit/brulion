@@ -2352,3 +2352,49 @@
     display: none;
   }
 }
+
+/* --------------------------------------------------------------------------
+   Clozes in a flashcard deck note (InlineMarkdown, docs/SYNTAX.md §15):
+   `{{c1::answer::hint}}`, and `==…==`, `**…**`, `{{…}}` when the notebook
+   makes them clozes. The answer sits on a sunken well over a dashed coral
+   rule — the blank the card will ask for —, its number a coral mono label,
+   its hint muted in brackets (as on the card's front).
+   -------------------------------------------------------------------------- */
+
+.inline-cloze {
+  display: inline;
+  padding: 0 4px 1px;
+  border-radius: var(--brulion-radius-xs);
+  background: var(--brulion-bg-sunken);
+  border-bottom: 1.5px dashed var(--brulion-accent-text);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.inline-cloze__num {
+  margin-right: 4px;
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-meta);
+  font-weight: 600;
+  color: var(--brulion-accent-text);
+  vertical-align: 1px;
+}
+
+.inline-cloze__answer {
+  color: var(--brulion-fg);
+  font-weight: 600;
+}
+
+.inline-cloze__hint {
+  margin-left: 4px;
+  font-size: var(--brulion-text-margin);
+  color: var(--brulion-fg-muted);
+}
+
+.inline-cloze__hint::before {
+  content: '[';
+}
+
+.inline-cloze__hint::after {
+  content: ']';
+}
