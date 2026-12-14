@@ -4938,7 +4938,11 @@ tests/bench/app/analyze.py /tmp/results --csv /tmp/results.csv
 On the Pi use `PLATFORM=offscreen` (software renderer), run inside `nix develop` (QML import
 paths) and under the build lock, with a 3k-note vault (`make-bench-vault.py … --notes 3000`).
 Attribution: `tests/bench/app/profile-cases.sh` (perf with probe windows, qmlprofiler,
-heaptrack). Details: [tests/bench/app/README.md](../tests/bench/app/README.md).
+heaptrack). Details: `tests/bench/app/README.md`, as it was in
+[v0.39.0](https://github.com/janusz-bit/brulion/blob/v0.39.0/tests/bench/app/README.md) — this
+harness measured the C++/Qt app and left the repository with it in v0.40.0
+(docs/DECISIONS.md); the Rust app is measured on the notebook of `scripts/bench-notebook.py`
+(below, "Cold start: the index cache").
 
 **An autosave's cost on the GUI thread** (the Zed-like budget: < 8 ms per save). `autosave_blocked`
 only sums stalls over 12 ms; in the typing windows of `typing` and `source-typing` (each burst
@@ -4974,8 +4978,9 @@ tests/bench/app/timeline.py /tmp/save/typing-outline5000-cur-00.jsonl --span-ms 
 launcher starts and `dumpsys meminfo` (`android-batch.sh release|probe`), idle and alarms; the
 browser through `wasm-bench.mjs` (headless Chromium over CDP: first and repeat visits, an
 IndexedDB vault, CPU and network throttling, IDBFS write-back, `index_ready_ms`) and
-`wasm-batch.sh`. Details and the full recipe:
-[tests/bench/mobile/README.md](../tests/bench/mobile/README.md).
+`wasm-batch.sh`. Details and the full recipe: `tests/bench/mobile/README.md`, as it was in
+[v0.39.0](https://github.com/janusz-bit/brulion/blob/v0.39.0/tests/bench/mobile/README.md)
+(removed with the C++/Qt app in v0.40.0, as above).
 
 ### Regression guards: `scripts/perf-check.sh`
 

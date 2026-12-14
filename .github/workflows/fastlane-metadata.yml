@@ -1,7 +1,10 @@
 # Fastlane Android store metadata (fastlane/metadata/android/, docs/ANDROID.md,
 # docs/GOOGLE_PLAY.md): syntax check, checker unit tests on synthetic metadata trees, and
 # validation of the repository's store texts, graphics, screenshots, and current release
-# changelog (from rust/Cargo.toml).
+# changelog (from rust/Cargo.toml). Also the documents and the script of the Android stores' keys
+# (docs/GOOGLE_PLAY.md, packaging/fdroid/README.md, scripts/android-new-keystore.sh):
+# tests/scripts/tst_android_new_keystore.sh makes real keys with keytool, runs the commands the
+# script prints and checks the documents' links and the paths they name.
 name: Fastlane Metadata
 
 on:
@@ -12,6 +15,16 @@ on:
       - rust/Cargo.toml
       - scripts/check-fastlane-metadata.sh
       - tests/scripts/tst_check_fastlane_metadata.sh
+      - scripts/android-new-keystore.sh
+      - tests/scripts/tst_android_new_keystore.sh
+      - docs/GOOGLE_PLAY.md
+      - docs/PERFORMANCE.md
+      - docs/ANDROID.md
+      - docs/RELEASE_TAURI.md
+      - docs/CLI.md
+      - packaging/fdroid/**
+      - scripts/tauri-android-build.sh
+      - .github/workflows/tauri-android.yml
       - .github/workflows/fastlane-metadata.yml
   pull_request:
     paths:
@@ -19,6 +32,16 @@ on:
       - rust/Cargo.toml
       - scripts/check-fastlane-metadata.sh
       - tests/scripts/tst_check_fastlane_metadata.sh
+      - scripts/android-new-keystore.sh
+      - tests/scripts/tst_android_new_keystore.sh
+      - docs/GOOGLE_PLAY.md
+      - docs/PERFORMANCE.md
+      - docs/ANDROID.md
+      - docs/RELEASE_TAURI.md
+      - docs/CLI.md
+      - packaging/fdroid/**
+      - scripts/tauri-android-build.sh
+      - .github/workflows/tauri-android.yml
       - .github/workflows/fastlane-metadata.yml
   workflow_dispatch:
 
@@ -41,9 +64,17 @@ jobs:
         run: |
           bash -n scripts/check-fastlane-metadata.sh
           bash -n tests/scripts/tst_check_fastlane_metadata.sh
+          bash -n scripts/android-new-keystore.sh
+          bash -n tests/scripts/tst_android_new_keystore.sh
 
       - name: Check repository Fastlane metadata
         run: scripts/check-fastlane-metadata.sh
 
       - name: Run Fastlane metadata checker tests
         run: tests/scripts/tst_check_fastlane_metadata.sh
+
+      # The runner's JDK has keytool; BRULION_KEYSTORE_REAL=1 fails the test without it.
+      - name: Test the Android keystore script and the store documents
+        env:
+          BRULION_KEYSTORE_REAL: "1"
+        run: bash tests/scripts/tst_android_new_keystore.sh
