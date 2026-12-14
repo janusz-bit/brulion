@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import { en } from '@/i18n/en';
@@ -516,6 +517,10 @@ describe('Settings › Editor: the save status after an unmount and with overlap
 
   let settingsSaves: { patch: Partial<AppSettingsSnapshot>; save: Save<void> }[];
   let spellSaves: Save<SpellConfig>[];
+  /** The spellcheck saves as they were sent: `spellCalls[i].save` is `spellSaves[i]`. */
+  let spellCalls: { method: string; params: unknown; save: Save<SpellConfig> }[];
+  /** What `spell.getConfig` answers when the section mounts. */
+  let spellAtStart: SpellConfig;
   let consoleError: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
@@ -523,11 +528,14 @@ describe('Settings › Editor: the save status after an unmount and with overlap
     consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
     settingsSaves = [];
     spellSaves = [];
+    spellCalls = [];
+    spellAtStart = SPELL;
     const client = {
-      call: vi.fn((method: string) => {
-        if (method === 'spell.getConfig') return Promise.resolve(SPELL);
+      call: vi.fn((method: string, params: unknown) => {
+        if (method === 'spell.getConfig') return Promise.resolve(spellAtStart);
         const save = deferred<SpellConfig>();
         spellSaves.push(save);
+        spellCalls.push({ method, params, save });
         return save.promise;
       }),
       dispose: vi.fn(),
@@ -570,6 +578,34 @@ describe('Settings › Editor: the save status after an unmount and with overlap
       else save.reject(new Error('zapis się nie powiódł'));
       await settle();
     });
+  }
+
+  /** The engine's answer to a spellcheck save: the settings as they are after it. */
+  async function answer(save: Save<SpellConfig>, config: SpellConfig) {
+    await act(async () => {
+      save.resolve(config);
+      await settle();
+    });
+  }
+
+  function tryAgain() {
+    fireEvent.click(
+      within(screen.getByTestId('settings-editor-status')).getByRole('button', {
+        name: en.commonRetry,
+      }),
+    );
+  }
+
+  function addWord(word: string) {
+    const input = screen.getByTestId('settings-spell-dict-input');
+    fireEvent.change(input, { target: { value: word } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+  }
+
+  function shownWords() {
+    return screen
+      .queryAllByTestId(/^settings-spell-dict-word-/)
+      .map((el) => el.textContent);
   }
 
   it.each([
@@ -689,4 +725,252 @@ describe('Settings › Editor: the save status after an unmount and with overlap
       expect(consoleError).not.toHaveBeenCalled();
     },
   );
+
+  /** One spellcheck change of each kind, with the request it sends and what shows it took hold. */
+  const SPELL_CHANGES: {
+    name: string;
+    start: SpellConfig;
+    change: () => void;
+    request: { method: string; params: unknown };
+    saved: SpellConfig;
+    took: () => boolean;
+  }[] = [
+    {
+      name: 'turning a language off',
+      start: SPELL,
+      change: () => fireEvent.click(screen.getByTestId('settings-spell-lang-de')),
+      request: { method: 'spell.setConfig', params: { languages: ['en', 'pl'] } },
+      saved: { ...SPELL, languages: ['en', 'pl'] },
+      took: () =>
+        screen.getByTestId('settings-spell-lang-de').getAttribute('aria-pressed') === 'false',
+    },
+    {
+      name: 'turning spellcheck off',
+      start: SPELL,
+      change: () => fireEvent.click(screen.getByTestId('settings-editor-spellCheck')),
+      request: { method: 'spell.setConfig', params: { enabled: false } },
+      saved: { ...SPELL, enabled: false },
+      took: () =>
+        screen.getByTestId('settings-editor-spellCheck').getAttribute('aria-checked') === 'false',
+    },
+    {
+      name: 'adding a dictionary word',
+      start: { ...SPELL, dictionaryWords: ['gęś'] },
+      change: () => addWord('zażółć'),
+      request: { method: 'spell.addWord', params: { word: 'zażółć' } },
+      saved: { ...SPELL, dictionaryWords: ['gęś', 'zażółć'] },
+      took: () => shownWords().join() === 'gęś,zażółć',
+    },
+    {
+      name: 'removing a dictionary word',
+      start: { ...SPELL, dictionaryWords: ['gęś', 'zażółć'] },
+      change: () => {
+        fireEvent.click(screen.getByTestId('settings-spell-dict-remove-zażółć'));
+        act(() => {
+          vi.advanceTimersByTime(20); // the token field moves the focus on the next frame
+        });
+      },
+      request: { method: 'spell.setConfig', params: { dictionaryWords: ['gęś'] } },
+      saved: { ...SPELL, dictionaryWords: ['gęś'] },
+      took: () => shownWords().join() === 'gęś',
+    },
+  ];
+
+  describe.each(SPELL_CHANGES)('"Try again" after $name failed', (spellChange) => {
+    it.each([
+      { name: 'sends it again and shows it saved', failures: 1 },
+      { name: 'keeps it to send once more when it fails again', failures: 2 },
+    ] as const)('$name', async ({ failures }) => {
+      spellAtStart = spellChange.start;
+      await mountEditor();
+      expect(spellChange.took()).toBe(false);
+
+      spellChange.change();
+      expect(spellCalls).toHaveLength(1);
+      expect(spellCalls[0]).toMatchObject(spellChange.request);
+
+      for (let attempt = 0; attempt < failures; attempt += 1) {
+        await finish(spellCalls[attempt]!.save, 'rejects');
+        expect(status()).toBe('error');
+        expect(spellChange.took()).toBe(false); // nothing is shown that the engine did not save
+        expect(vi.getTimerCount()).toBe(0);
+
+        tryAgain();
+        expect(spellCalls).toHaveLength(attempt + 2);
+        expect(spellCalls[attempt + 1]).toMatchObject(spellChange.request);
+        expect(status()).toBe('saving');
+      }
+
+      await answer(spellCalls[failures]!.save, spellChange.saved);
+      expect(status()).toBe('saved');
+      expect(spellChange.took()).toBe(true);
+      expect(spellCalls).toHaveLength(failures + 1);
+      await act(async () => {
+        vi.advanceTimersByTime(2000);
+      });
+      expect(status()).toBe('idle');
+      expect(spellChange.took()).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(consoleError).not.toHaveBeenCalled();
+    });
+  });
+
+  it.each([
+    { name: 'the spellcheck save', stillFailing: 'spell' },
+    { name: 'the settings patch', stillFailing: 'settings' },
+  ] as const)(
+    '"Try again" sends a failed settings patch and a failed spellcheck save, then only $name that failed again',
+    async ({ stillFailing }) => {
+      await mountEditor();
+      fireEvent.click(screen.getByTestId('settings-editor-wordCountShown'));
+      fireEvent.click(screen.getByTestId('settings-spell-lang-de'));
+      expect(status()).toBe('saving');
+      await finish(settingsSaves[0]!.save, 'rejects');
+      expect(status()).toBe('saving');
+      await finish(spellCalls[0]!.save, 'rejects');
+      expect(status()).toBe('error');
+
+      tryAgain();
+      expect(status()).toBe('saving');
+      expect(settingsSaves.map((s) => s.patch)).toEqual([
+        { wordCountShown: false },
+        { wordCountShown: false },
+      ]);
+      expect(spellCalls.map((c) => c.params)).toEqual([
+        { languages: ['en', 'pl'] },
+        { languages: ['en', 'pl'] },
+      ]);
+
+      const lessDe = { ...SPELL, languages: ['en', 'pl'] };
+      if (stillFailing === 'spell') {
+        await finish(settingsSaves[1]!.save, 'resolves');
+        expect(status()).toBe('saving');
+        await finish(spellCalls[1]!.save, 'rejects');
+      } else {
+        await answer(spellCalls[1]!.save, lessDe);
+        expect(status()).toBe('saving');
+        await finish(settingsSaves[1]!.save, 'rejects');
+      }
+      expect(status()).toBe('error');
+      expect(vi.getTimerCount()).toBe(0);
+
+      // The save that went through is not sent a third time; the other one still is.
+      tryAgain();
+      expect(status()).toBe('saving');
+      if (stillFailing === 'spell') {
+        expect(settingsSaves).toHaveLength(2);
+        expect(spellCalls).toHaveLength(3);
+        expect(spellCalls[2]!.params).toEqual({ languages: ['en', 'pl'] });
+        await answer(spellCalls[2]!.save, lessDe);
+      } else {
+        expect(spellCalls).toHaveLength(2);
+        expect(settingsSaves).toHaveLength(3);
+        expect(settingsSaves[2]!.patch).toEqual({ wordCountShown: false });
+        await finish(settingsSaves[2]!.save, 'resolves');
+      }
+      expect(status()).toBe('saved');
+      expect(screen.getByTestId('settings-spell-lang-de')).toHaveAttribute('aria-pressed', 'false');
+      expect(consoleError).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['resolves', 'rejects'] as const)(
+    'leaves no timer behind when it unmounts while a spellcheck "Try again" is on its way and the save %s',
+    async (outcome) => {
+      const view = await mountEditor();
+      addWord('zażółć');
+      await finish(spellCalls[0]!.save, 'rejects');
+      expect(status()).toBe('error');
+
+      tryAgain();
+      expect(spellCalls).toHaveLength(2);
+      expect(status()).toBe('saving');
+      expect(vi.getTimerCount()).toBe(0);
+
+      view.unmount();
+      await finish(spellCalls[1]!.save, outcome);
+
+      expect(vi.getTimerCount()).toBe(0);
+      vi.advanceTimersByTime(5000);
+      expect(consoleError).not.toHaveBeenCalled();
+    },
+  );
+
+  it('retries a failed spellcheck save in StrictMode and leaves no timer after the unmount', async () => {
+    const view = render(
+      <StrictMode>
+        <SettingsEditorSection />
+      </StrictMode>,
+    );
+    await act(settle);
+
+    addWord('zażółć');
+    await finish(spellCalls[0]!.save, 'rejects');
+    expect(status()).toBe('error');
+
+    tryAgain();
+    expect(spellCalls).toHaveLength(2);
+    expect(spellCalls[1]).toMatchObject({ method: 'spell.addWord', params: { word: 'zażółć' } });
+    await answer(spellCalls[1]!.save, { ...SPELL, dictionaryWords: ['zażółć'] });
+    expect(status()).toBe('saved');
+    expect(shownWords()).toEqual(['zażółć']);
+    expect(vi.getTimerCount()).toBe(1);
+
+    view.unmount();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  it('"Try again" takes out both words whose removal failed, each from the list as it then is', async () => {
+    spellAtStart = { ...SPELL, dictionaryWords: ['gęś', 'kot', 'zażółć'] };
+    await mountEditor();
+    fireEvent.click(screen.getByTestId('settings-spell-dict-remove-gęś'));
+    fireEvent.click(screen.getByTestId('settings-spell-dict-remove-kot'));
+
+    // One list at a time: a second list worked out before the first answer would put "gęś" back.
+    expect(spellCalls.map((c) => c.params)).toEqual([{ dictionaryWords: ['kot', 'zażółć'] }]);
+    await finish(spellCalls[0]!.save, 'rejects');
+    expect(status()).toBe('saving');
+    expect(spellCalls[1]!.params).toEqual({ dictionaryWords: ['gęś', 'zażółć'] });
+    await finish(spellCalls[1]!.save, 'rejects');
+    expect(status()).toBe('error');
+    expect(shownWords()).toEqual(['gęś', 'kot', 'zażółć']);
+
+    tryAgain();
+    expect(status()).toBe('saving');
+    expect(spellCalls).toHaveLength(3);
+    expect(spellCalls[2]!.params).toEqual({ dictionaryWords: ['kot', 'zażółć'] });
+    await answer(spellCalls[2]!.save, { ...SPELL, dictionaryWords: ['kot', 'zażółć'] });
+    expect(status()).toBe('saving');
+    expect(spellCalls).toHaveLength(4);
+    expect(spellCalls[3]!.params).toEqual({ dictionaryWords: ['zażółć'] });
+    await answer(spellCalls[3]!.save, { ...SPELL, dictionaryWords: ['zażółć'] });
+
+    expect(status()).toBe('saved');
+    expect(shownWords()).toEqual(['zażółć']);
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  it('"Try again" of a failed removal keeps a word that was added meanwhile', async () => {
+    spellAtStart = { ...SPELL, dictionaryWords: ['kot'] };
+    await mountEditor();
+    fireEvent.click(screen.getByTestId('settings-spell-dict-remove-kot'));
+    addWord('zażółć');
+    expect(spellCalls.map((c) => c.params)).toEqual([{ dictionaryWords: [] }]);
+
+    await finish(spellCalls[0]!.save, 'rejects');
+    expect(spellCalls[1]).toMatchObject({ method: 'spell.addWord', params: { word: 'zażółć' } });
+    await answer(spellCalls[1]!.save, { ...SPELL, dictionaryWords: ['kot', 'zażółć'] });
+    expect(status()).toBe('error');
+    expect(shownWords()).toEqual(['kot', 'zażółć']);
+
+    // The list that failed was `[]`: sent again as it was, it would take "zażółć" out as well.
+    tryAgain();
+    expect(spellCalls).toHaveLength(3);
+    expect(spellCalls[2]!.params).toEqual({ dictionaryWords: ['zażółć'] });
+    await answer(spellCalls[2]!.save, { ...SPELL, dictionaryWords: ['zażółć'] });
+    expect(status()).toBe('saved');
+    expect(shownWords()).toEqual(['zażółć']);
+    expect(consoleError).not.toHaveBeenCalled();
+  });
 });
