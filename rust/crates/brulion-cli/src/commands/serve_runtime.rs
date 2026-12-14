@@ -1,7 +1,7 @@
 //! Real OS runtime adapters for `brulion-cli acp serve`:
 //!
 //! * [`AppSocketBridge`] — pumps [`AcpHost::take_app_actions`] over a non-blocking Unix domain
-//!   socket (`BRULION_APP_SOCKET`) so `GET /acp/v1/chats`, `chats/page`, `chats/send`,
+//!   socket, or the app's loopback port (`tcp://127.0.0.1:<port>`, Windows) (`BRULION_APP_SOCKET`) so `GET /acp/v1/chats`, `chats/page`, `chats/send`,
 //!   `chats/start`, `chats/stop`, `chats/answer`, `chats/option`, and `chats/resume` relay live
 //!   to the running Brulion desktop app.
 //! * [`StdAgentSpawner`] / [`StdCommandSpawner`] — spawn real ACP agent processes and
@@ -16,6 +16,7 @@ use std::collections::{HashMap, VecDeque};
 use std::env;
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
+use std::net::{SocketAddr, TcpStream};
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -47,12 +48,102 @@ use brulion_tailscale::local_api::{
 // Desktop app IPC socket bridge (`BRULION_APP_SOCKET`)
 // ---------------------------------------------------------------------------
 
-/// Non-blocking Unix socket bridge driving `AcpHost`'s `AsyncControlClient`.
+/// The scheme of a loopback address in `BRULION_APP_SOCKET` (`tcp://127.0.0.1:<port>`): the
+/// desktop app's agent-sharing grant where it has no Unix socket (Windows,
+/// `src-tauri/src/ipc_server.rs` `LoopbackShareControl`). Anything else is a Unix socket's path.
+pub(crate) const LOOPBACK_SHARE_SCHEME: &str = "tcp://";
+
+/// How long connecting to the app's loopback port may take.
+const LOOPBACK_CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Where `BRULION_APP_SOCKET` points: `Ok(Some(addr))` for a loopback port, `Ok(None)` for a
+/// Unix socket's path, and an error for a `tcp://` address that is no loopback `IP:port` — the
+/// share grant's token is never sent off this machine.
+pub(crate) fn loopback_share_address(socket: &str) -> Result<Option<SocketAddr>, String> {
+    let Some(rest) = socket.strip_prefix(LOOPBACK_SHARE_SCHEME) else {
+        return Ok(None);
+    };
+    let addr: SocketAddr = rest
+        .parse()
+        .map_err(|_| format!("not a loopback IP address and port: {socket}"))?;
+    if !addr.ip().is_loopback() || addr.port() == 0 {
+        return Err(format!(
+            "refusing a desktop app address off this machine: {socket}"
+        ));
+    }
+    Ok(Some(addr))
+}
+
+/// The connection to the desktop app: its Unix socket, or its loopback port.
+#[derive(Debug)]
+enum AppStream {
+    #[cfg(unix)]
+    Unix(UnixStream),
+    Tcp(TcpStream),
+}
+
+impl Read for AppStream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            #[cfg(unix)]
+            AppStream::Unix(s) => s.read(buf),
+            AppStream::Tcp(s) => s.read(buf),
+        }
+    }
+}
+
+impl Write for AppStream {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self {
+            #[cfg(unix)]
+            AppStream::Unix(s) => s.write(buf),
+            AppStream::Tcp(s) => s.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            #[cfg(unix)]
+            AppStream::Unix(s) => s.flush(),
+            AppStream::Tcp(s) => s.flush(),
+        }
+    }
+}
+
+/// Connects to the app at `socket`: the stream and the listener's and this process's uids for
+/// [`AcpHost::app_connected`].
+fn connect_app(socket: &str) -> Result<(AppStream, i64, i64), String> {
+    if let Some(addr) = loopback_share_address(socket)? {
+        let stream = TcpStream::connect_timeout(&addr, LOOPBACK_CONNECT_TIMEOUT)
+            .map_err(|e| e.to_string())?;
+        stream.set_nonblocking(true).map_err(|e| e.to_string())?;
+        let _ = stream.set_nodelay(true);
+        // Who listens on a port cannot be told: the app answers nothing before `hello` shows
+        // the share grant's token, and the grant covers the agent sharing's methods alone.
+        return Ok((AppStream::Tcp(stream), 0, 0));
+    }
+    #[cfg(unix)]
+    {
+        let stream = UnixStream::connect(socket).map_err(|e| e.to_string())?;
+        let peer = brulion_ipc::transport::peer_uid(&stream);
+        let own = brulion_ipc::transport::own_uid();
+        stream.set_nonblocking(true).map_err(|e| e.to_string())?;
+        Ok((AppStream::Unix(stream), peer, own))
+    }
+    #[cfg(not(unix))]
+    {
+        Err(format!(
+            "Unix domain sockets are unavailable on this platform; expected {LOOPBACK_SHARE_SCHEME}127.0.0.1:<port>"
+        ))
+    }
+}
+
+/// Non-blocking bridge driving `AcpHost`'s `AsyncControlClient` over the desktop app's Unix
+/// socket or, where it has none (Windows), its loopback port ([`LOOPBACK_SHARE_SCHEME`]).
 #[derive(Debug)]
 pub(crate) struct AppSocketBridge {
     socket_path: String,
-    #[cfg(unix)]
-    stream: Option<UnixStream>,
+    stream: Option<AppStream>,
     write_queue: VecDeque<u8>,
 }
 
@@ -60,13 +151,11 @@ impl AppSocketBridge {
     pub(crate) fn new(socket_path: String) -> Self {
         Self {
             socket_path,
-            #[cfg(unix)]
             stream: None,
             write_queue: VecDeque::new(),
         }
     }
 
-    #[cfg(unix)]
     pub(crate) fn pump(&mut self, host: &mut AcpHost) -> bool {
         let mut did_work = false;
         for action in host.take_app_actions() {
@@ -79,20 +168,12 @@ impl AppSocketBridge {
                         host.app_socket_error("empty control socket path");
                         continue;
                     }
-                    match UnixStream::connect(&self.socket_path) {
-                        Ok(stream) => {
-                            let peer = brulion_ipc::transport::peer_uid(&stream);
-                            let own = brulion_ipc::transport::own_uid();
-                            if let Err(err) = stream.set_nonblocking(true) {
-                                host.app_socket_error(&err.to_string());
-                                continue;
-                            }
+                    match connect_app(&self.socket_path) {
+                        Ok((stream, peer, own)) => {
                             self.stream = Some(stream);
                             host.app_connected(peer, own);
                         }
-                        Err(err) => {
-                            host.app_socket_error(&err.to_string());
-                        }
+                        Err(err) => host.app_socket_error(&err),
                     }
                 }
                 ClientAction::Write(bytes) => {
@@ -190,18 +271,6 @@ impl AppSocketBridge {
             }
         }
 
-        did_work
-    }
-
-    #[cfg(not(unix))]
-    pub(crate) fn pump(&mut self, host: &mut AcpHost) -> bool {
-        let mut did_work = false;
-        for action in host.take_app_actions() {
-            did_work = true;
-            if matches!(action, ClientAction::Connect) {
-                host.app_socket_error("Unix domain sockets are unavailable on this platform");
-            }
-        }
         did_work
     }
 }
@@ -1367,4 +1436,249 @@ pub(crate) fn probe_tailscale() -> Result<TailscaleStatus, String> {
         return Err("tailscaled is not running".to_owned());
     }
     Ok(status)
+}
+
+#[cfg(test)]
+mod app_bridge_tests {
+    use std::cell::RefCell;
+    use std::net::TcpListener;
+    use std::rc::Rc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use brulion_cli_serve::acp::host::AcpHostOptions;
+    use brulion_cli_serve::host::{FsHandle, MemStateFs, SystemClock};
+    use brulion_ipc::server::{ConnId, ControlServer, GrantScope, ServerAction};
+    use brulion_qtjson::{Object, Value};
+
+    use super::*;
+
+    /// A stand-in for the desktop app's loopback share port (Windows): the control server, never
+    /// open, holding one share grant; every request that reaches "the app" is noted and answered.
+    struct FakeApp {
+        address: String,
+        token: String,
+        reached: Arc<Mutex<Vec<String>>>,
+        revoke: Arc<AtomicBool>,
+        stop: Arc<AtomicBool>,
+        worker: Option<thread::JoinHandle<()>>,
+    }
+
+    impl FakeApp {
+        fn start() -> FakeApp {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let address = format!("{LOOPBACK_SHARE_SCHEME}{}", listener.local_addr().unwrap());
+            let mut server = ControlServer::new();
+            server.set_has_handler(true);
+            server.set_open(false);
+            let token = server.add_grant(
+                "acp-serve",
+                GrantScope::Share,
+                [0x5a5a_5a5a, 1, 2, 3, 4, 5, 6, 0x0123_4567],
+            );
+            let reached = Arc::new(Mutex::new(Vec::new()));
+            let revoke = Arc::new(AtomicBool::new(false));
+            let stop = Arc::new(AtomicBool::new(false));
+            let worker = {
+                let (reached, revoke, stop, token) =
+                    (reached.clone(), revoke.clone(), stop.clone(), token.clone());
+                thread::spawn(move || serve(listener, server, &token, &reached, &revoke, &stop))
+            };
+            FakeApp {
+                address,
+                token,
+                reached,
+                revoke,
+                stop,
+                worker: Some(worker),
+            }
+        }
+
+        fn reached(&self) -> Vec<String> {
+            self.reached.lock().unwrap().clone()
+        }
+    }
+
+    impl Drop for FakeApp {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::SeqCst);
+            if let Some(worker) = self.worker.take() {
+                let _ = worker.join();
+            }
+        }
+    }
+
+    fn serve(
+        listener: TcpListener,
+        mut server: ControlServer,
+        token: &str,
+        reached: &Mutex<Vec<String>>,
+        revoke: &AtomicBool,
+        stop: &AtomicBool,
+    ) {
+        let mut conns: HashMap<ConnId, TcpStream> = HashMap::new();
+        let mut next: ConnId = 1;
+        while !stop.load(Ordering::SeqCst) {
+            if revoke.swap(false, Ordering::SeqCst) {
+                let _ = server.revoke_grant(token);
+            }
+            while let Ok((stream, _)) = listener.accept() {
+                stream.set_nonblocking(true).unwrap();
+                conns.insert(next, stream);
+                server.accept(next, 0, 0);
+                next += 1;
+            }
+            let mut gone = Vec::new();
+            for (conn, stream) in &mut conns {
+                let mut buf = [0u8; 4096];
+                match stream.read(&mut buf) {
+                    Ok(0) => gone.push(*conn),
+                    Ok(n) => server.receive(*conn, &buf[..n]),
+                    Err(e) if e.kind() == ErrorKind::WouldBlock => {}
+                    Err(_) => gone.push(*conn),
+                }
+            }
+            for conn in gone {
+                server.disconnect(conn);
+                conns.remove(&conn);
+            }
+            loop {
+                let actions = server.take_actions();
+                if actions.is_empty() {
+                    break;
+                }
+                for action in actions {
+                    match action {
+                        ServerAction::Write { conn, bytes } => {
+                            if let Some(stream) = conns.get_mut(&conn) {
+                                let _ = stream.write_all(&bytes);
+                            }
+                        }
+                        ServerAction::Close { conn } => {
+                            if let Some(stream) = conns.remove(&conn) {
+                                let _ = stream.shutdown(std::net::Shutdown::Both);
+                            }
+                        }
+                        ServerAction::Request { request, reply } => {
+                            assert!(request.share_only, "{}", request.method);
+                            reached.lock().unwrap().push(request.method.clone());
+                            let mut result = Object::new();
+                            result.insert("app", "Brulion");
+                            result.insert("note", "Zażółć gęślą jaźń");
+                            let _ = server.answer_ok(&reply, &Value::Object(result));
+                        }
+                        ServerAction::Refused { .. } => {}
+                    }
+                }
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn host(address: &str, token: &str) -> AcpHost {
+        let mem = Rc::new(RefCell::new(MemStateFs::new()));
+        mem.borrow_mut().insert_dir("/vault");
+        let fs: FsHandle = mem;
+        let options = AcpHostOptions {
+            app_socket: address.to_owned(),
+            app_token: token.to_owned(),
+            state_file: "/state/acp-remote.json".to_owned(),
+            ..AcpHostOptions::default()
+        };
+        let mut host = AcpHost::new("/vault", options, fs, Arc::new(SystemClock::new()));
+        host.start(18790).expect("an app link is enough to serve");
+        host
+    }
+
+    /// Pumps the bridge until `done` or `wait` is over; whether `done` came.
+    fn pump_until(
+        bridge: &mut AppSocketBridge,
+        host: &mut AcpHost,
+        wait: Duration,
+        done: impl Fn(&AcpHost) -> bool,
+    ) -> bool {
+        let deadline = Instant::now() + wait;
+        while Instant::now() < deadline {
+            bridge.pump(host);
+            if done(host) {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        false
+    }
+
+    #[test]
+    fn the_share_grant_links_to_the_apps_loopback_port() {
+        let app = FakeApp::start();
+        let mut host = host(&app.address, &app.token);
+        let mut bridge = AppSocketBridge::new(app.address.clone());
+        assert!(
+            pump_until(&mut bridge, &mut host, Duration::from_secs(10), |h| h
+                .app_linked()),
+            "the bridge never linked to {}",
+            app.address
+        );
+        assert_eq!(app.reached(), ["hello"]);
+
+        // The grant revoked (the share stopped): the app drops the link.
+        app.revoke.store(true, Ordering::SeqCst);
+        assert!(
+            pump_until(&mut bridge, &mut host, Duration::from_secs(10), |h| !h
+                .app_linked()),
+            "the link outlived its grant"
+        );
+    }
+
+    #[test]
+    fn a_wrong_or_missing_token_never_links() {
+        let app = FakeApp::start();
+        for token in ["0".repeat(64), app.token.replace('5', "6"), " ".to_owned()] {
+            let mut host = host(&app.address, &token);
+            let mut bridge = AppSocketBridge::new(app.address.clone());
+            assert!(
+                !pump_until(&mut bridge, &mut host, Duration::from_millis(600), |h| h
+                    .app_linked()),
+                "linked with {token:?}"
+            );
+        }
+        assert!(app.reached().is_empty(), "{:?}", app.reached());
+    }
+
+    #[test]
+    fn only_a_loopback_ip_and_port_is_a_loopback_address() {
+        let local = |s: &str| loopback_share_address(s).unwrap().unwrap();
+        assert_eq!(local("tcp://127.0.0.1:5000").port(), 5000);
+        assert!(local("tcp://[::1]:5000").ip().is_loopback());
+        assert_eq!(
+            loopback_share_address("/run/user/1000/brulion-control").unwrap(),
+            None,
+            "a Unix socket's path"
+        );
+        for refused in [
+            "tcp://192.0.2.7:5000",
+            "tcp://0.0.0.0:5000",
+            "tcp://localhost:5000",
+            "tcp://127.0.0.1:0",
+            "tcp://127.0.0.1",
+            "tcp://zażółć:1",
+            "tcp://",
+        ] {
+            assert!(loopback_share_address(refused).is_err(), "{refused}");
+        }
+    }
+
+    #[test]
+    fn an_address_off_this_machine_is_never_connected_to() {
+        // The share grant's token is never sent off this machine: no connection is even tried.
+        let mut host = host("tcp://192.0.2.7:9", "a".repeat(64).as_str());
+        let mut bridge = AppSocketBridge::new("tcp://192.0.2.7:9".to_owned());
+        assert!(!pump_until(
+            &mut bridge,
+            &mut host,
+            Duration::from_millis(300),
+            |h| h.app_linked()
+        ));
+        assert!(bridge.stream.is_none());
+    }
 }
