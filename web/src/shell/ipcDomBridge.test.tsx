@@ -818,6 +818,37 @@ describe('waitFor', () => {
     expect((await ask('waitFor', { route: other, ms: 10 })).errorCode).toBe('timeout');
   });
 
+  it('says when it gives up whether the page has loaded its notebook', async () => {
+    // Before that the page drops the shell's `open` and `navigate` (useNativeAppEvents), and a
+    // route asked for never comes.
+    useAppStore.setState({ ready: false, activeDestination: 'journal', activePageId: null });
+    const early = await ask('waitFor', { route: { destination: 'page', pageId: 'Dom.md' }, ms: 20 });
+    expect(early).toMatchObject({ errorCode: 'timeout', errorDetails: { ready: false, idle: false, route: { view: 'journal' } } });
+    useAppStore.setState({ ready: true });
+    const later = await ask('waitFor', { route: { destination: 'page', pageId: 'Dom.md' }, ms: 20 });
+    expect(later).toMatchObject({ errorCode: 'timeout', errorDetails: { ready: true } });
+  });
+
+  it("counts the page's quiet from its first request, not from the first question whether it is idle", async () => {
+    // A page just loaded (a start of the app): the bridge is fetched with the first request.
+    vi.resetModules();
+    const fresh = await import('./ipcDomBridge');
+    const { useAppStore: freshStore } = await import('@/store/appStore');
+    Object.assign(fresh.bridgeTimings, { idleQuiet: 30, poll: 5 });
+    freshStore.setState({ ready: true, activeDestination: 'journal', activePageId: null });
+    // A route that never comes, on a page where nothing changes: it was idle all along.
+    const reply = await fresh.executeIpcUiRequest({
+      reqId: 1,
+      method: 'waitFor',
+      params: { route: { destination: 'calendar' }, ms: 120 },
+    });
+    expect(reply).toMatchObject({
+      ok: false,
+      errorCode: 'timeout',
+      errorDetails: { route: { view: 'journal' }, ready: true, idle: true },
+    });
+  });
+
   it('is idle only once the backend answered and the page stopped changing', async () => {
     useAppStore.setState({ ready: true });
     let answer: (value: unknown) => void = () => undefined;

@@ -1683,7 +1683,9 @@ brulion-cli app wait --idle                      # nothing moving, nothing loadi
   asked for by a client that has gone (an interrupted command) is dropped, and its typing stops.
 * `app wait` polls without blocking the app; several conditions must all hold; `--idle` means no
   change of the page and no transition for 300 ms, no request to the backend unanswered and no
-  input queued. Its timeout (exit 3) says what it saw last: `details: {route, idle}`.
+  input queued. Its timeout (exit 3) says what it saw last: `details: {route, ready, idle}` —
+  `ready` false: the page has not loaded its notebook yet (an `app open` or `app navigate` sent
+  then is dropped).
 * `app open` with remote control on: the app resolves the ref in the notebook it shows, as this
   command line resolves refs (paths, names as `[[links]]` read them, aliases, `today`, dates,
   `^id`), and answers with the route it opened (`not_found` when nothing matches). `today` is the
@@ -1725,7 +1727,7 @@ mistyped parameters `bad_params` (with `param`) before the app runs anything.
 | `scroll` | a target (optional), `dx`, `dy`, `device` | the same as click and `scrolled: {dx, dy}`; with a finger `touched` |
 | `type` | `text` (at most 20000 characters) | `{keys, focusedItem}` |
 | `key` | `sequence`, `count` (at most 1000 keys in all) | `{keys, handled: [bool…], focusedItem}` |
-| `waitFor` | `route`, `text` / `objectName` / `type` / `exact` or `handle`, `gone`, `idle`, `ms` (5000, at most 120000) | `{waitedMs, route, item?}`; `timeout` with `{route, idle, conflicts?}` |
+| `waitFor` | `route`, `text` / `objectName` / `type` / `exact` or `handle`, `gone`, `idle`, `ms` (5000, at most 120000) | `{waitedMs, route, item?}`; `timeout` with `{route, ready, idle, conflicts?}` |
 | `quit` | | `{quitting: true}`, then the app quits |
 | `eval` | `code`, `extension` (its environment instead of the console's) | `{ok, value?, printed, error?, line?, traceback?}` (`ok` false: the code failed) |
 | `extensions` | | `{extensions: [{id, title, kind, state, message, line?, path, permissions, commands, views, hooks, types, typeMessage?, description?}], live: [{id, title, who, permissions, state, error?, line?}]}` |
