@@ -1031,6 +1031,48 @@ fn notebook_data_file_predicate() {
 }
 
 #[test]
+fn chat_data_file_predicate() {
+    assert_eq!(CHATS_FOLDER, ".brulion/chats");
+    for path in [
+        ".brulion/chats/watek-1.json",
+        ".brulion/chats/wątek-zażółć-gęślą-jaźń.json",
+        ".brulion/chats/watek-1.conflict-telefon-20261014-100000.json",
+        ".brulion/chats/ai-note-0123456789abcdef.json",
+    ] {
+        assert!(is_chat_data_file(path), "expected true: {path:?}");
+        assert!(is_chat_thread_path(path), "thread path: {path:?}");
+        assert!(!is_notebook_data_file(path), "not notebook data: {path:?}");
+    }
+    for path in [
+        "",
+        "Notatka.json",
+        ".brulion/chats",
+        ".brulion/chats/",
+        ".brulion/chats/.json",
+        ".brulion/chats/.watek-1.json.tmp",
+        ".brulion/chats/.ukryty.json",
+        ".brulion/chats/watek.json.tmp",
+        ".brulion/chats/watek.md",
+        ".brulion/chats/watek.JSON",
+        ".brulion/chats/archiwum/stary.json",
+        ".brulion/chats/../config.json",
+        ".brulion/chats/../../poza.json",
+        ".brulion/chats/..\\..\\poza.json",
+        ".brulion/chats/a\\b.json",
+        ".brulion/chats\\a.json",
+        ".brulion/Chats/a.json",
+        ".BRULION/chats/a.json",
+        ".brulion/chats-old.json",
+        ".brulion/comments/a.json",
+        "Dziennik/.brulion/chats/a.json",
+    ] {
+        assert!(!is_chat_data_file(path), "expected false: {path:?}");
+    }
+    // The folder itself is a chat path (the vault tracks it), never a data file.
+    assert!(is_chat_thread_path(CHATS_FOLDER));
+}
+
+#[test]
 fn dictionary() {
     // One word per line, trimmed, blank lines, duplicates and lines over 100 UTF-16 units left out,
     // sorted by code unit (letter case counts).

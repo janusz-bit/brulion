@@ -24,8 +24,8 @@ use brulion_qtjson::{Object, Value, parse};
 use brulion_text::{Fnv1a64, content_hash, fnv1a64_hex};
 use brulion_util::strings::utf16_cmp;
 use brulion_vault::config::{
-    NOTEBOOK_SETTINGS_FILES, VAULT_CONFIG_PATH, VAULT_DICTIONARY_PATH, is_notebook_data_file,
-    is_notebook_settings_file,
+    NOTEBOOK_SETTINGS_FILES, VAULT_CONFIG_PATH, VAULT_DICTIONARY_PATH, is_chat_data_file,
+    is_notebook_data_file, is_notebook_settings_file,
 };
 use brulion_vault::fs::VaultFs;
 use brulion_vault::localstore::LocalStore;
@@ -740,8 +740,10 @@ fn list_local(rc: &RunRc) {
         vault.rescan();
     }
     let mut files = vault.files();
-    // files() omits .brulion/**; notebook_data_files() adds config, dictionary, and comments.
+    // files() omits .brulion/**; notebook_data_files() adds config, dictionary, and comments,
+    // chat_data_files() the persisted AI chat threads (.brulion/chats/*.json).
     files.extend(vault.notebook_data_files());
+    files.extend(vault.chat_data_files());
     let mut r = rc.borrow_mut();
     for stat in files {
         if !stat.is_dir && is_syncable_path(&stat.path) {
@@ -1540,11 +1542,7 @@ fn check_local_unchanged(rc: &RunRc, path: &str, snap: Option<&LocalSnap>) -> Op
             return Some(Outcome::Skipped);
         }
         if exists_on_disk(rc, path) {
-            let files = if is_notebook_data_file(path) {
-                vault.borrow_mut().notebook_data_files()
-            } else {
-                vault.borrow().files()
-            };
+            let files = local_files_beside(rc, path);
             if let Some(other) = files
                 .iter()
                 .find(|f| f.path != path && brulion_util::unicode::eq_ignore_case(&f.path, path))
@@ -2447,6 +2445,12 @@ fn merge_against_base(
         return decode_sync_text(&merged);
     }
     let result = merge3(base, local, remote);
+    if is_chat_data_file(path) {
+        // A chat thread is the app's JSON, and a clean line merge need not be JSON (two messages
+        // appended at the same place merge into one broken object): such a thread keeps both
+        // versions instead (a conflict copy).
+        return (result.clean && is_json_object(&result.text)).then_some(result.text);
+    }
     result.clean.then_some(result.text)
 }
 
@@ -2481,12 +2485,22 @@ fn merge_text(
     merge_against_base(path, &base, local, remote, now(rc).ms)
 }
 
-fn find_conflict_copy(rc: &RunRc, path: &str, size: i64, hash: &str) -> Option<VaultPath> {
-    let files = if is_notebook_data_file(path) {
-        v(rc).borrow_mut().notebook_data_files()
+/// The local files listed with `path`: the settings folder's data files, the persisted chat
+/// threads, or the vault's files ([`list_local`] takes all three). A conflict copy is listed with
+/// its original: it keeps the original's folder and extension.
+fn local_files_beside(rc: &RunRc, path: &str) -> Vec<FileStat> {
+    let vault = v(rc);
+    if is_notebook_data_file(path) {
+        vault.borrow_mut().notebook_data_files()
+    } else if is_chat_data_file(path) {
+        vault.borrow_mut().chat_data_files()
     } else {
-        v(rc).borrow().files()
-    };
+        vault.borrow().files()
+    }
+}
+
+fn find_conflict_copy(rc: &RunRc, path: &str, size: i64, hash: &str) -> Option<VaultPath> {
+    let files = local_files_beside(rc, path);
     for file in files {
         if file.is_dir || file.size != size {
             continue;

@@ -838,6 +838,262 @@ fn comment_conflict_copies_do_not_pile_up_on_retry() {
     assert_eq!(p.a.files(), p.b.files());
 }
 
+/// A persisted AI chat thread as the app writes it (`serde_json::to_vec_pretty`).
+fn chat_thread(id: &str, title: &str, messages: &[(&str, &str)]) -> String {
+    let mut out = format!("{{\n  \"id\": \"{id}\",\n  \"title\": \"{title}\",\n  \"messages\": [");
+    for (i, (role, text)) in messages.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!(
+            "\n    {{\n      \"role\": \"{role}\",\n      \"text\": \"{text}\"\n    }}"
+        ));
+    }
+    out.push_str(if messages.is_empty() {
+        "]\n}"
+    } else {
+        "\n  ]\n}"
+    });
+    out
+}
+
+/// Delete a file behind the vault's back, as the app deletes a chat thread.
+fn remove_behind(d: &Device, path: &str) {
+    assert!(brulion_vault::fs::VaultFs::remove_file(
+        &d.fs,
+        &format!("{ROOT}/{path}")
+    ));
+}
+
+#[test]
+fn chat_threads_sync_between_devices() {
+    const FIRST: &str = ".brulion/chats/watek-1.json";
+    const SECOND: &str = ".brulion/chats/watek-2.json";
+    const THIRD: &str = ".brulion/chats/watek-3.json";
+    let note = "- zażółć gęślą jaźń\n";
+    let first_v1 = chat_thread(
+        "watek-1",
+        "Zażółć gęślą jaźń",
+        &[("user", "Ile to ąćęłńóśźż?")],
+    );
+    let first_v2 = chat_thread(
+        "watek-1",
+        "Zażółć gęślą jaźń",
+        &[
+            ("user", "Ile to ąćęłńóśźż?"),
+            ("assistant", "Źdźbło, łódź i żółć."),
+        ],
+    );
+    let second = chat_thread(
+        "watek-2",
+        "Z telefonu: żółw",
+        &[("user", "Gdzie jest Łódź?")],
+    );
+    let third = chat_thread("watek-3", "Ćma", &[]);
+
+    let p = Pair::new(
+        &[
+            ("Żółw.md", note.as_bytes()),
+            (FIRST, first_v1.as_bytes()),
+            (".brulion/chats/.watek-1.json.tmp", b"{}"),
+            (".brulion/chats/notatka.txt", b"tekst"),
+            (".brulion/chats/archiwum/stary.json", b"{}"),
+            (".brulion/chats-old.json", b"{}"),
+        ],
+        &[],
+    );
+    // Sync takes chats; backups and GitHub publishing (notebook_data_files) still do not.
+    let chats: Vec<String> =
+        p.a.vault
+            .borrow_mut()
+            .chat_data_files()
+            .into_iter()
+            .map(|s| s.path)
+            .collect();
+    assert_eq!(chats, vec![FIRST.to_owned()]);
+    assert!(
+        p.a.vault
+            .borrow_mut()
+            .notebook_data_files()
+            .iter()
+            .all(|s| !s.path.starts_with(".brulion/chats"))
+    );
+
+    // A thread created on device A reaches device B; temporary files, other extensions and
+    // subfolders under .brulion/chats stay local.
+    assert_eq!(counts(&p.a.sync()), c(2, 0, 0, 0, 0, 0, 0));
+    assert_eq!(
+        p.server.files(FOLDER),
+        map(&[("Żółw.md", note), (FIRST, &first_v1)])
+    );
+    assert_eq!(counts(&p.b.sync()), c(0, 2, 0, 0, 0, 0, 0));
+    assert_eq!(p.b.read(FIRST), first_v1);
+
+    // The app rewrites a thread behind the vault's back: the edit reaches device B.
+    p.server.clock.advance(60_000);
+    p.a.write_behind(FIRST, first_v2.as_bytes());
+    assert_eq!(counts(&p.a.sync()), c(1, 0, 0, 0, 0, 0, 0));
+    assert_eq!(counts(&p.b.sync()), c(0, 1, 0, 0, 0, 0, 0));
+    assert_eq!(p.b.read(FIRST), first_v2);
+
+    // Threads created on device B (behind the vault, as the app does, and through it) reach A.
+    p.b.write_behind(SECOND, second.as_bytes());
+    assert!(p.b.write(THIRD, &third));
+    assert_eq!(counts(&p.b.sync()), c(2, 0, 0, 0, 0, 0, 0));
+    assert_eq!(counts(&p.a.sync()), c(0, 2, 0, 0, 0, 0, 0));
+    assert_eq!(p.a.read(SECOND), second);
+    assert_eq!(p.a.read(THIRD), third);
+
+    // Deletions propagate in both directions: the app's own (behind the vault) and the vault's.
+    remove_behind(&p.b, FIRST);
+    assert!(p.a.remove(THIRD));
+    assert_eq!(counts(&p.b.sync()), c(0, 0, 0, 1, 0, 0, 0));
+    assert_eq!(counts(&p.a.sync()), c(0, 0, 1, 1, 0, 0, 0));
+    assert_eq!(counts(&p.b.sync()), c(0, 0, 1, 0, 0, 0, 0));
+    assert_eq!(
+        p.server.files(FOLDER),
+        map(&[("Żółw.md", note), (SECOND, &second)])
+    );
+    assert!(!p.a.files().contains_key(FIRST));
+    assert!(!p.b.files().contains_key(THIRD));
+    assert!(!p.a.vault.borrow_mut().exists(FIRST));
+    assert!(!p.b.vault.borrow_mut().exists(THIRD));
+    assert!(p.a.trash().iter().any(|t| t.contains("watek-1.json")));
+    assert_eq!(counts(&p.a.sync()), Counts::default());
+    assert_eq!(counts(&p.b.sync()), Counts::default());
+    // The local-only files never left device A.
+    assert!(p.a.files().contains_key(".brulion/chats/notatka.txt"));
+    assert!(!p.b.files().contains_key(".brulion/chats/notatka.txt"));
+    assert!(
+        !p.b.files()
+            .contains_key(".brulion/chats/archiwum/stary.json")
+    );
+}
+
+#[test]
+fn chat_thread_edits_on_both_devices_merge_or_keep_both_versions() {
+    const THREAD: &str = ".brulion/chats/watek-1.json";
+    let base = chat_thread("watek-1", "Zakupy", &[("user", "Kup żółty ser")]);
+    let p = Pair::new(&[(THREAD, base.as_bytes())], &[]);
+    p.a.sync();
+    p.b.sync();
+
+    // Separate parts changed: merged, still one valid thread on both devices.
+    p.server.clock.advance(60_000);
+    let renamed = chat_thread("watek-1", "Zakupy na środę", &[("user", "Kup żółty ser")]);
+    let answered = chat_thread(
+        "watek-1",
+        "Zakupy",
+        &[
+            ("user", "Kup żółty ser"),
+            ("assistant", "Dodałem: ser, łosoś"),
+        ],
+    );
+    p.a.write_behind(THREAD, renamed.as_bytes());
+    p.b.write_behind(THREAD, answered.as_bytes());
+    assert_eq!(counts(&p.a.sync()), c(1, 0, 0, 0, 0, 0, 0));
+    assert_eq!(counts(&p.b.sync()), c(0, 0, 0, 0, 1, 0, 0));
+    p.a.sync();
+    let merged = chat_thread(
+        "watek-1",
+        "Zakupy na środę",
+        &[
+            ("user", "Kup żółty ser"),
+            ("assistant", "Dodałem: ser, łosoś"),
+        ],
+    );
+    assert_eq!(p.a.read(THREAD), merged);
+    assert_eq!(p.b.read(THREAD), merged);
+    assert!(matches!(parse(merged.as_bytes()), Ok(Value::Object(_))));
+
+    // Both devices answered at the same place: the local thread stays, the other one is kept
+    // as a conflict copy in .brulion/chats that reaches both devices, and it does not pile up
+    // when the upload has to be retried.
+    p.server.clock.advance(60_000);
+    let from_a = chat_thread(
+        "watek-1",
+        "Zakupy na środę",
+        &[
+            ("user", "Kup żółty ser"),
+            ("assistant", "Dodałem: ser, łosoś"),
+            ("user", "Laptop: ćma"),
+        ],
+    );
+    let from_b = chat_thread(
+        "watek-1",
+        "Zakupy na środę",
+        &[
+            ("user", "Kup żółty ser"),
+            ("assistant", "Dodałem: ser, łosoś"),
+            ("user", "Telefon: źdźbło"),
+        ],
+    );
+    p.a.write_behind(THREAD, from_a.as_bytes());
+    p.b.write_behind(THREAD, from_b.as_bytes());
+    assert_eq!(counts(&p.a.sync()), c(1, 0, 0, 0, 0, 0, 0));
+    let full = Rc::new(std::cell::Cell::new(true));
+    let f = full.clone();
+    p.server.add_hook(Box::new(move |m, path| {
+        (f.get() && m == "PUT" && path.ends_with("/watek-1.json")).then(|| status_error(m, 507))
+    }));
+    for _ in 0..3 {
+        p.server.clock.advance(60_000);
+        let r = p.b.sync();
+        assert_eq!(r.errors.len(), 1);
+        assert_eq!(r.errors[0].path, THREAD);
+    }
+    let copies = conflict_copies(&p.b);
+    assert_eq!(copies.len(), 1);
+    assert!(copies[0].starts_with(".brulion/chats/watek-1.conflict-telefon-"));
+    assert!(copies[0].ends_with(".json"));
+    assert_eq!(p.b.files()[&copies[0]], from_a);
+    full.set(false);
+    p.server.clock.advance(60_000);
+    let r = p.b.sync();
+    assert_eq!(r.conflicts, vec![THREAD]);
+    assert!(r.conflict_copies.is_empty());
+    assert_eq!(conflict_copies(&p.b), copies);
+    assert_eq!(p.b.read(THREAD), from_b);
+    assert_eq!(
+        p.server.text(&format!("{FOLDER}/{THREAD}")).as_deref(),
+        Some(from_b.as_str())
+    );
+    assert_eq!(counts(&p.a.sync()), c(0, 2, 0, 0, 0, 0, 0));
+    assert_eq!(p.a.files(), p.b.files());
+    assert_eq!(p.a.read(&copies[0]), from_a);
+    // Every thread on both devices and on the server is still a JSON object.
+    for (path, text) in p.b.files().into_iter().chain(p.server.files(FOLDER)) {
+        assert!(
+            matches!(parse(text.as_bytes()), Ok(Value::Object(_))),
+            "{path}: {text}"
+        );
+    }
+}
+
+#[test]
+fn a_chat_thread_differing_only_in_letter_case_is_never_overwritten() {
+    // A case-insensitive disk (Windows, macOS, Android's shared storage) holds "Watek.json";
+    // the server's "watek.json" would land on it.
+    let server = MemServer::new(&EventLoop::new(), &TestClock::default());
+    server.put_text(
+        "Notatki/.brulion/chats/watek.json",
+        &chat_thread("watek", "Z serwera", &[("user", "Żółw")]),
+    );
+    let local = chat_thread("Watek", "Lokalny", &[("user", "Źdźbło")]);
+    let a = Device::new(&server, "laptop", &[]);
+    a.fs.set_case_insensitive(true);
+    a.write_behind(".brulion/chats/Watek.json", local.as_bytes());
+    let r = a.sync();
+    let clash = r
+        .errors
+        .iter()
+        .find(|e| e.path == ".brulion/chats/watek.json")
+        .expect("the server's thread is not downloaded");
+    assert_eq!(clash.code, "case-clash", "{clash:?}");
+    assert!(clash.message.contains(".brulion/chats/Watek.json"));
+    assert_eq!(a.read(".brulion/chats/Watek.json"), local);
+}
+
 #[test]
 fn keeps_crlf_line_endings_of_the_local_file_when_merging() {
     let p = Pair::new(&[("w.md", b"a\r\nb\r\nc\r\n")], &[]);

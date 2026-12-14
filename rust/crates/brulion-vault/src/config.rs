@@ -104,6 +104,15 @@ pub fn is_chat_thread_path(path: &str) -> bool {
     name.len() > 5 && !name.starts_with('.') && name.ends_with(".json") && !name.contains('/')
 }
 
+/// A persisted AI chat thread the notebook syncs: a `.json` file right in [`CHATS_FOLDER`]
+/// ([`is_chat_thread_path`] without the folder's own name), never a hidden or temporary name
+/// (the app writes `.<name>.tmp` first), another extension, a folder below, or a name holding a
+/// backslash (which [`paths::normalize`] treats as a separator). Brulion's conflict copies
+/// (`<id>.conflict-<device>-<stamp>.json`) are such files too.
+pub fn is_chat_data_file(path: &str) -> bool {
+    path != CHATS_FOLDER && !path.contains('\\') && is_chat_thread_path(path)
+}
+
 /// `QVariantMap`: what [`flashcards_settings`] gives and [`apply_flashcards_config`] takes —
 /// `brulion-markdown`'s [`Variant`]s by key (`QMap`'s order: the keys here are ASCII).
 pub type VariantMap = BTreeMap<String, Variant>;

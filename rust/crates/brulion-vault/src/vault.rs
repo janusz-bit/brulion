@@ -10,9 +10,9 @@ use brulion_qtjson::Object;
 use brulion_util::paths;
 
 use crate::config::{
-    COMMENTS_FOLDER, NOTEBOOK_SETTINGS_FILES, ParsedVaultConfig, VAULT_CONFIG_PATH, VaultConfig,
-    is_notebook_data_file, is_notebook_settings_file, parse_vault_config, same_vault_config,
-    serialize_vault_config,
+    CHATS_FOLDER, COMMENTS_FOLDER, NOTEBOOK_SETTINGS_FILES, ParsedVaultConfig, VAULT_CONFIG_PATH,
+    VaultConfig, is_chat_data_file, is_notebook_data_file, is_notebook_settings_file,
+    parse_vault_config, same_vault_config, serialize_vault_config,
 };
 use crate::contentcache::ContentCache;
 use crate::fs::{VaultClock, VaultFs, VaultWatcher, local_time};
@@ -2087,22 +2087,50 @@ impl Vault {
     /// cannot be listed, already-known cached entries below it are kept so callers do not mistake
     /// an unreadable folder for deletions.
     pub fn notebook_data_files(&mut self) -> Vec<FileStat> {
+        self.config_data_files(&NOTEBOOK_SETTINGS_FILES, COMMENTS_FOLDER, |path| {
+            is_notebook_data_file(path) && !is_notebook_settings_file(path)
+        })
+    }
+
+    /// The notebook's persisted AI chat threads ([`crate::config::is_chat_data_file`]: a `.json`
+    /// file right in `.brulion/chats`, conflict copies such as
+    /// `.brulion/chats/t1.conflict-<device>-<stamp>.json` included), sorted by path.
+    ///
+    /// Kept apart from [`Self::notebook_data_files`], which backups and GitHub publishing read and
+    /// which leaves chats out on purpose; sync takes both. Like it, this inspects the file system
+    /// directly (the app writes the threads beside the vault, not through it), takes new, changed,
+    /// or vanished threads into the vault's cache as external changes, and skips symlinks,
+    /// folders, hidden/temporary names, other extensions, and names containing a backslash. An
+    /// unreadable `.brulion` or `.brulion/chats` keeps the already-known threads.
+    pub fn chat_data_files(&mut self) -> Vec<FileStat> {
+        self.config_data_files(&[], CHATS_FOLDER, is_chat_data_file)
+    }
+
+    /// The data files of the settings folder: the files `settings_files` names and the files
+    /// right in `folder` that `in_folder` accepts (never `folder` itself).
+    fn config_data_files(
+        &mut self,
+        settings_files: &[&str],
+        folder: &str,
+        in_folder: fn(&str) -> bool,
+    ) -> Vec<FileStat> {
+        let is_settings = |path: &str| settings_files.contains(&path);
+        let is_data = |path: &str| is_settings(path) || in_folder(path);
         if !self.is_open || self.root_problem(false).is_some() {
             return Vec::new();
         }
-        if self
-            .writes
-            .iter()
-            .any(|job| is_notebook_data_file(&job.path))
-        {
+        if self.writes.iter().any(|job| is_data(&job.path)) {
             self.settle_writes();
         }
-        let cached_data_files = |files: &HashMap<VaultPath, FileStat>, comments_only: bool| {
+        let cached_data_files = |files: &HashMap<VaultPath, FileStat>, folder_only: bool| {
             let mut list: Vec<FileStat> = files
                 .values()
                 .filter(|s| {
-                    is_notebook_data_file(&s.path)
-                        && (!comments_only || !is_notebook_settings_file(&s.path))
+                    if folder_only {
+                        in_folder(&s.path)
+                    } else {
+                        is_data(&s.path)
+                    }
                 })
                 .cloned()
                 .collect();
@@ -2129,18 +2157,18 @@ impl Vault {
         let mut dirty: BTreeSet<VaultPath> = BTreeSet::new();
         let mut vanished: Vec<VaultPath> = Vec::new();
         let mut preserved: Vec<FileStat> = Vec::new();
-        let mut comments_dir_vanished = false;
+        let mut folder_vanished = false;
         let mut temp_spellings: Vec<VaultPath> = Vec::new();
 
         if !config_dir_ok {
             for path in self.files.keys() {
-                if is_notebook_data_file(path) {
+                if is_data(path) {
                     vanished.push(path.clone());
                 }
             }
-            comments_dir_vanished = self.dirs.contains_key(COMMENTS_FOLDER);
+            folder_vanished = self.dirs.contains_key(folder);
         } else {
-            for settings in NOTEBOOK_SETTINGS_FILES {
+            for &settings in settings_files {
                 match self.disk_stat(settings).filter(|st| !st.is_dir) {
                     Some(disk) => {
                         if self.stale_content.contains(settings)
@@ -2160,22 +2188,22 @@ impl Vault {
                     }
                 }
             }
-            if !self.is_dir_on_disk(COMMENTS_FOLDER) {
+            if !self.is_dir_on_disk(folder) {
                 for path in self.files.keys() {
-                    if is_notebook_data_file(path) && !is_notebook_settings_file(path) {
+                    if in_folder(path) {
                         vanished.push(path.clone());
                     }
                 }
-                comments_dir_vanished = self.dirs.contains_key(COMMENTS_FOLDER);
+                folder_vanished = self.dirs.contains_key(folder);
             } else {
-                let comments_abs = self.abs_path(COMMENTS_FOLDER);
-                let comments_readable = self
+                let folder_abs = self.abs_path(folder);
+                let folder_readable = self
                     .fs
-                    .metadata(&comments_abs)
+                    .metadata(&folder_abs)
                     .and_then(|m| m.target)
                     .is_some_and(|t| t.readable && t.executable);
-                let listed = if comments_readable {
-                    self.fs.read_dir(&comments_abs).ok()
+                let listed = if folder_readable {
+                    self.fs.read_dir(&folder_abs).ok()
                 } else {
                     None
                 };
@@ -2185,17 +2213,17 @@ impl Vault {
                     }
                     Some(mut names) => {
                         names.sort_by(|a, b| qstring_cmp(a, b));
-                        let comments_rel = self.disk_rel(COMMENTS_FOLDER);
+                        let folder_rel = self.disk_rel(folder);
                         let mut seen: HashSet<VaultPath> = HashSet::new();
                         for name in names {
                             if name.contains('\\') {
                                 continue;
                             }
-                            let path = paths::join(COMMENTS_FOLDER, &name);
-                            if !is_notebook_data_file(&path) {
+                            let path = paths::join(folder, &name);
+                            if !in_folder(&path) {
                                 continue;
                             }
-                            let disk_rel = format!("{comments_rel}/{name}");
+                            let disk_rel = format!("{folder_rel}/{name}");
                             let abs = self.abs_of_disk_rel(&disk_rel);
                             let Some(meta) = self.fs.metadata(&abs) else {
                                 continue;
@@ -2223,10 +2251,7 @@ impl Vault {
                             on_disk.insert(path, disk);
                         }
                         for path in self.files.keys() {
-                            if is_notebook_data_file(path)
-                                && !is_notebook_settings_file(path)
-                                && !on_disk.contains_key(path)
-                            {
+                            if in_folder(path) && !on_disk.contains_key(path) {
                                 vanished.push(path.clone());
                             }
                         }
@@ -2249,7 +2274,7 @@ impl Vault {
                 self.disk_names.remove(&path);
             }
         }
-        if !vanished.is_empty() || comments_dir_vanished {
+        if !vanished.is_empty() || folder_vanished {
             if let Some(problem) = self.root_problem(true) {
                 self.set_scan_status(problem);
             } else {
@@ -2267,9 +2292,9 @@ impl Vault {
                         ));
                     }
                 }
-                if comments_dir_vanished && self.dirs.contains_key(COMMENTS_FOLDER) {
-                    self.unwatch(COMMENTS_FOLDER);
-                    self.untrack_dir(COMMENTS_FOLDER);
+                if folder_vanished && self.dirs.contains_key(folder) {
+                    self.unwatch(folder);
+                    self.untrack_dir(folder);
                 }
                 self.sync_config_folder_watch();
             }

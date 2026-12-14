@@ -6,8 +6,8 @@
 mod common;
 
 use brulion_vault::config::{
-    COMMENTS_FOLDER, VAULT_CONFIG_PATH, VAULT_DICTIONARY_PATH, VaultConfig, parse_vault_config,
-    same_vault_config,
+    CHATS_FOLDER, COMMENTS_FOLDER, VAULT_CONFIG_PATH, VAULT_DICTIONARY_PATH, VaultConfig,
+    parse_vault_config, same_vault_config,
 };
 use brulion_vault::{ChangeSource, VaultEvent, VaultFs};
 use common::*;
@@ -555,6 +555,124 @@ fn notebook_data_files_handles_nfd_and_unreadable_entries() {
         strings(&[first, locked, nfc_path])
     );
     assert!(f.fs.set_permissions(&f.abs(COMMENTS_FOLDER), true, true, true));
+}
+
+// ---- chat_data_files ---------------------------------------------------------------------------
+
+#[test]
+fn chat_data_files_lists_chat_threads_only_and_notebook_data_files_never_does() {
+    let mut f = Fixture::new();
+    let thread = ".brulion/chats/watek-1.json";
+    let conflict = ".brulion/chats/watek-1.conflict-telefon-20261014-100000.json";
+    let polish = ".brulion/chats/wątek-zażółć-gęślą-jaźń.json";
+    let comment = ".brulion/comments/20261129-101200-ania-k3f9.md";
+    f.write("Żółw.md", "- zażółć\n");
+    f.write(VAULT_CONFIG_PATH, r#"{"journalsFolder":"Dziennik"}"#);
+    f.write(comment, "Komentarz Anny\n");
+    f.write(thread, "{\"id\": \"watek-1\"}");
+    f.write(conflict, "{\"id\": \"watek-1\"}");
+    f.write(polish, "{\"title\": \"ąćęłńóśźż\"}");
+    // Everything else under .brulion/chats is excluded.
+    f.write(".brulion/chats/.watek-1.json.tmp", "{}");
+    f.write(".brulion/chats/.ukryty.json", "{}");
+    f.write(".brulion/chats/notatka.txt", "txt");
+    f.write(".brulion/chats/watek.JSON", "{}");
+    f.write(".brulion/chats/archiwum/stary.json", "{}");
+    f.write(".brulion/chats-old.json", "{}");
+    f.fs.mkdir_p(&f.abs(".brulion/chats/katalog.json"));
+    f.fs.write_file("/poza.json", b"{}", None);
+    f.fs.symlink("/poza.json", &f.abs(".brulion/chats/link.json"));
+
+    assert!(f.open());
+    assert_eq!(f.files(), strings(&["Żółw.md"]));
+    assert_eq!(
+        stat_paths(&f.v().chat_data_files()),
+        strings(&[conflict, thread, polish])
+    );
+    // Backups and GitHub publishing read notebook_data_files: it still leaves chats out.
+    assert_eq!(
+        stat_paths(&f.v().notebook_data_files()),
+        strings(&[comment, VAULT_CONFIG_PATH])
+    );
+    assert_eq!(f.files(), strings(&["Żółw.md"]));
+    assert_eq!(
+        f.v().read_text(polish).as_deref(),
+        Some("{\"title\": \"ąćęłńóśźż\"}")
+    );
+}
+
+#[test]
+fn chat_data_files_adopts_external_changes_and_deletions() {
+    let mut f = Fixture::new();
+    let first = ".brulion/chats/watek-1.json";
+    let second = ".brulion/chats/watek-2.json";
+    let comment = ".brulion/comments/20261129-101200-ania-k3f9.md";
+    f.write(first, "{\"title\": \"Pierwszy\"}");
+    f.write(comment, "Komentarz\n");
+    assert!(f.open());
+    assert_eq!(stat_paths(&f.v().chat_data_files()), strings(&[first]));
+    assert!(f.changes().is_empty());
+
+    // The app rewrites the first thread, adds a second one, then deletes the first, all behind
+    // the vault's back.
+    f.write(first, "{\"title\": \"Pierwszy — źdźbło\"}");
+    f.write(second, "{\"title\": \"Drugi — łódź\"}");
+    let listed = f.v().chat_data_files();
+    assert_eq!(stat_paths(&listed), strings(&[first, second]));
+    assert_eq!(
+        f.v().read_text(first).as_deref(),
+        Some("{\"title\": \"Pierwszy — źdźbło\"}")
+    );
+    assert!(f.fs.remove_file(&f.abs(first)));
+    assert_eq!(stat_paths(&f.v().chat_data_files()), strings(&[second]));
+    assert!(!f.v().exists(first));
+    assert!(f.v().exists(second));
+    assert_eq!(
+        f.changes(),
+        strings(&[
+            &format!("modify:{first}@external"),
+            &format!("create:{second}@external"),
+            &format!("delete:{first}@external"),
+        ])
+    );
+    // Chats never disturb the comments, and the comments never the chats.
+    assert_eq!(
+        stat_paths(&f.v().notebook_data_files()),
+        strings(&[comment])
+    );
+    assert_eq!(stat_paths(&f.v().chat_data_files()), strings(&[second]));
+
+    // The chats folder removed: its threads are gone; the comments stay.
+    assert!(f.fs.remove_dir_all(&f.abs(CHATS_FOLDER)));
+    assert!(f.v().chat_data_files().is_empty());
+    assert!(!f.v().exists(second));
+    assert!(!f.v().exists(CHATS_FOLDER));
+    assert_eq!(
+        stat_paths(&f.v().notebook_data_files()),
+        strings(&[comment])
+    );
+}
+
+#[test]
+fn chat_data_files_keeps_known_threads_of_an_unreadable_folder() {
+    let mut f = Fixture::new();
+    let first = ".brulion/chats/watek-1.json";
+    assert!(f.open());
+    assert!(f.v().chat_data_files().is_empty());
+    f.write(first, "{}");
+    assert_eq!(stat_paths(&f.v().chat_data_files()), strings(&[first]));
+
+    // A chats folder that cannot be listed is never taken for an empty one.
+    assert!(f.fs.set_permissions(&f.abs(CHATS_FOLDER), false, false, false));
+    assert_eq!(stat_paths(&f.v().chat_data_files()), strings(&[first]));
+    assert!(f.v().exists(first));
+    assert!(f.fs.set_permissions(&f.abs(CHATS_FOLDER), true, true, true));
+
+    // Nor is a settings folder that cannot be listed.
+    assert!(f.fs.set_permissions(&f.abs(".brulion"), false, false, false));
+    assert_eq!(stat_paths(&f.v().chat_data_files()), strings(&[first]));
+    assert!(f.fs.set_permissions(&f.abs(".brulion"), true, true, true));
+    assert_eq!(stat_paths(&f.v().chat_data_files()), strings(&[first]));
 }
 
 #[test]
