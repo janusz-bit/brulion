@@ -46,17 +46,29 @@ radicale_bin="$(resolve_radicale)"
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/brulion-radicale-XXXXXX")"
 radicale_pid=""
+has_setsid=0
+if command -v setsid >/dev/null 2>&1; then
+  has_setsid=1
+fi
 cleanup() {
   local rc=$?
-  if [[ -n "$radicale_pid" ]] && kill -0 "$radicale_pid" 2>/dev/null; then
+  if [[ -n "$radicale_pid" ]]; then
+    if [[ "$has_setsid" -eq 1 ]]; then
+      kill -TERM -- "-$radicale_pid" 2>/dev/null || true
+    fi
     kill -TERM "$radicale_pid" 2>/dev/null || true
     for _ in $(seq 1 30); do
-      kill -0 "$radicale_pid" 2>/dev/null || break
+      if [[ "$has_setsid" -eq 1 ]]; then
+        kill -0 -- "-$radicale_pid" 2>/dev/null || break
+      else
+        kill -0 "$radicale_pid" 2>/dev/null || break
+      fi
       sleep 0.1
     done
-    if kill -0 "$radicale_pid" 2>/dev/null; then
-      kill -KILL "$radicale_pid" 2>/dev/null || true
+    if [[ "$has_setsid" -eq 1 ]]; then
+      kill -KILL -- "-$radicale_pid" 2>/dev/null || true
     fi
+    kill -KILL "$radicale_pid" 2>/dev/null || true
     wait "$radicale_pid" 2>/dev/null || true
   fi
   rm -rf "$work"
@@ -103,14 +115,20 @@ level = info
 CONF
 
 echo "==> Starting ephemeral Radicale on 127.0.0.1:$port ($radicale_bin)"
-env \
-  HOME="$work/radicale-home" \
-  XDG_CONFIG_HOME="$work/radicale-home/config" \
-  XDG_DATA_HOME="$work/radicale-home/data" \
-  XDG_STATE_HOME="$work/radicale-home/state" \
-  XDG_CACHE_HOME="$work/radicale-home/cache" \
-  XDG_RUNTIME_DIR="$work/radicale-home/run" \
-  "$radicale_bin" --config "$work/config" > "$work/radicale.log" 2>&1 &
+radicale_cmd=(env
+  HOME="$work/radicale-home"
+  XDG_CONFIG_HOME="$work/radicale-home/config"
+  XDG_DATA_HOME="$work/radicale-home/data"
+  XDG_STATE_HOME="$work/radicale-home/state"
+  XDG_CACHE_HOME="$work/radicale-home/cache"
+  XDG_RUNTIME_DIR="$work/radicale-home/run"
+  "$radicale_bin" --config "$work/config"
+)
+if [[ "$has_setsid" -eq 1 ]]; then
+  setsid "${radicale_cmd[@]}" > "$work/radicale.log" 2>&1 &
+else
+  "${radicale_cmd[@]}" > "$work/radicale.log" 2>&1 &
+fi
 radicale_pid=$!
 
 url="http://127.0.0.1:$port/"

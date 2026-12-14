@@ -52,17 +52,42 @@ syncthing_bin="$(resolve_syncthing)"
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/brulion-syncthing-XXXXXX")"
 pids=()
+has_setsid=0
+if command -v setsid >/dev/null 2>&1; then
+  has_setsid=1
+fi
+kill_group() {
+  local sig="$1" pid="$2"
+  if [[ "$has_setsid" -eq 1 ]]; then
+    kill "-$sig" -- "-$pid" 2>/dev/null || true
+  fi
+  kill "-$sig" "$pid" 2>/dev/null || true
+}
+group_alive() {
+  local pid="$1"
+  if [[ "$has_setsid" -eq 1 ]]; then
+    kill -0 -- "-$pid" 2>/dev/null && return 0
+  fi
+  kill -0 "$pid" 2>/dev/null
+}
 cleanup() {
   local rc=$?
+  # Ask both Syncthing daemons to shut down cleanly via REST API if already configured.
+  if [[ -n "${gui_a:-}" && -n "${key_a:-}" ]]; then
+    curl -sf --max-time 2 -X POST -H "X-API-Key: $key_a" \
+      "http://127.0.0.1:$gui_a/rest/system/shutdown" >/dev/null 2>&1 || true
+  fi
+  if [[ -n "${gui_b:-}" && -n "${key_b:-}" ]]; then
+    curl -sf --max-time 2 -X POST -H "X-API-Key: $key_b" \
+      "http://127.0.0.1:$gui_b/rest/system/shutdown" >/dev/null 2>&1 || true
+  fi
   for pid in "${pids[@]}"; do
-    if kill -0 "$pid" 2>/dev/null; then
-      kill -TERM "$pid" 2>/dev/null || true
-    fi
+    kill_group TERM "$pid"
   done
-  for _ in $(seq 1 30); do
+  for _ in $(seq 1 50); do
     local any=0
     for pid in "${pids[@]}"; do
-      if kill -0 "$pid" 2>/dev/null; then
+      if group_alive "$pid"; then
         any=1
         break
       fi
@@ -71,10 +96,24 @@ cleanup() {
     sleep 0.1
   done
   for pid in "${pids[@]}"; do
-    if kill -0 "$pid" 2>/dev/null; then
-      kill -KILL "$pid" 2>/dev/null || true
+    if group_alive "$pid"; then
+      kill_group KILL "$pid"
     fi
     wait "$pid" 2>/dev/null || true
+  done
+  if command -v pkill >/dev/null 2>&1; then
+    pkill -KILL -f -- "--home=$work/" 2>/dev/null || true
+  fi
+  for _ in $(seq 1 20); do
+    local any=0
+    for pid in "${pids[@]}"; do
+      if group_alive "$pid"; then
+        any=1
+        break
+      fi
+    done
+    [[ "$any" -eq 0 ]] && break
+    sleep 0.1
   done
   rm -rf "$work"
   exit "$rc"
@@ -196,15 +235,29 @@ configure "$work/a/config.xml" "tcp://127.0.0.1:$listen_a" "$work/vault-a" "$id_
 configure "$work/b/config.xml" "tcp://127.0.0.1:$listen_b" "$work/vault-b" "$id_b" "$id_a" "tcp://127.0.0.1:$listen_a"
 
 echo "==> Starting two isolated Syncthing daemons ($syncthing_bin)"
-run_st_env a serve --home="$work/a" --no-browser --no-restart \
-  --gui-address="http://127.0.0.1:$gui_a" --gui-apikey="$key_a" \
-  --log-file="$work/a.log" >/dev/null 2>&1 &
-pids+=($!)
-
-run_st_env b serve --home="$work/b" --no-browser --no-restart \
-  --gui-address="http://127.0.0.1:$gui_b" --gui-apikey="$key_b" \
-  --log-file="$work/b.log" >/dev/null 2>&1 &
-pids+=($!)
+start_st_daemon() {
+  local inst="$1" gui="$2" key="$3"
+  local runner=(env
+    STNORESTART=1
+    HOME="$work/home-$inst"
+    XDG_CONFIG_HOME="$work/home-$inst/config"
+    XDG_DATA_HOME="$work/home-$inst/data"
+    XDG_STATE_HOME="$work/home-$inst/state"
+    XDG_CACHE_HOME="$work/home-$inst/cache"
+    XDG_RUNTIME_DIR="$work/home-$inst/run"
+    "$syncthing_bin" serve --home="$work/$inst" --no-browser --no-restart
+    --gui-address="http://127.0.0.1:$gui" --gui-apikey="$key"
+    --log-file="$work/$inst.log"
+  )
+  if [[ "$has_setsid" -eq 1 ]]; then
+    setsid "${runner[@]}" >/dev/null 2>&1 &
+  else
+    "${runner[@]}" >/dev/null 2>&1 &
+  fi
+  pids+=($!)
+}
+start_st_daemon a "$gui_a" "$key_a"
+start_st_daemon b "$gui_b" "$key_b"
 
 api() { # api a|b METHOD path
   local port key
