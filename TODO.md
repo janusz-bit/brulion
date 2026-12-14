@@ -303,17 +303,6 @@ no open items left.
   * **Tests:** `cargo test` in `rust/`, `src-tauri/`, and `plugins/` (including
     `brulion-wasm-plugins` `builtin_freshness`), plus `npm --prefix web run check`.
 
-* **Make Settings › Editor "Try again" retry failed spellcheck saves (or hide when not retryable)**
-  *(proposed by Fable 5.2 in PR #304, 2026-12-14)*
-  * **Problem:** `SettingsEditorSection.tsx` shares one "Try again" button across settings patches
-    and spellcheck actions (`spell.setConfig`, `spell.addWord`, `spell.removeWord`), but only
-    settings patches are stored for retry, so clicking "Try again" after a failed spellcheck call
-    does nothing.
-  * **Done when:** Clicking "Try again" after a failed spellcheck mutation retries the failed
-    spellcheck operation (or the button is omitted for non-retryable spellcheck failures).
-  * **Tests:** Vitest tests in `web/src/views/SettingsParityM7.test.tsx` covering failed spellcheck
-    save and retry behavior.
-
 * **Close wiki-link suggestion listbox after selection and support `Alt+Enter` to follow link at
   caret** *(proposed by Opus 5.5 in PR #316, 2026-12-14)*
   * **Problem:** In the block editor, typing `[[Rec` and pressing `Enter` inserts `[[Recipes]]` but
