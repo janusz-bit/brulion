@@ -521,6 +521,7 @@ def run_build_fn(
         "BRULION_ANDROID_E2E",
         "BRULION_ANDROID_AAB",
         "BRULION_UPDATE_CHECK",
+        "GITHUB_ACTIONS",
         "ANDROID_HOME",
         "ANDROID_SDK_ROOT",
     ):
@@ -615,10 +616,14 @@ def resolve_update_check(env_extra: dict[str, str] | None = None) -> tuple[int, 
         'APP_PRODUCT_NAME="Brulion"\n'
         'resolve_flavor_config\n'
         # A child process sees only exported variables: the Cargo build is one.
-        'bash -c \'printf "%s" "${BRULION_UPDATE_CHECK-<unset>}"\'\n',
+        'bash -c \'printf "CHILD_UPDATE_CHECK=%s\\n" "${BRULION_UPDATE_CHECK-<unset>}"\'\n',
         env_extra=env_extra,
     )
-    return res.returncode, res.stdout, res.stderr
+    value = ""
+    for line in res.stdout.splitlines():
+        if line.startswith("CHILD_UPDATE_CHECK="):
+            value = line.partition("=")[2]
+    return res.returncode, value, res.stderr
 
 
 rc, out, _ = resolve_update_check({"BRULION_ANDROID_PLAY": "1"})
