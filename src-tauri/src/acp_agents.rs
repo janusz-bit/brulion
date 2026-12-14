@@ -5776,9 +5776,11 @@ pub async fn acp_share_start<R: Runtime>(
                         .stdin(Stdio::null())
                         .stdout(Stdio::null())
                         .stderr(Stdio::piped());
-                    if let Some((ref sock_path, ref grant_token)) = share_grant {
-                        cmd.env("BRULION_APP_SOCKET", sock_path)
-                            .env("BRULION_APP_SHARE_TOKEN", grant_token);
+                    // The app's share grant: a Unix socket's path, or on Windows its loopback
+                    // port (`tcp://127.0.0.1:<port>`), with the grant's token.
+                    if let Some((ref app_address, ref grant_token)) = share_grant {
+                        cmd.env(brulion_ipc::client::SOCKET_VARIABLE, app_address)
+                            .env(brulion_ipc::client::SHARE_TOKEN_VARIABLE, grant_token);
                     }
                     match cmd.spawn() {
                         Ok(mut child) => {

@@ -359,23 +359,49 @@ impl IpcRuntime {
         self.shared.enabled.store(effective, Ordering::Relaxed);
         #[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
         self.spawn_unix_loop(app);
+        #[cfg(windows)]
+        self.spawn_windows_loop(app);
         #[cfg(all(
             feature = "e2e",
-            not(all(unix, not(any(target_os = "android", target_os = "ios"))))
+            not(any(all(unix, not(any(target_os = "android", target_os = "ios"))), windows))
         ))]
         self.spawn_e2e_loop(app);
         #[cfg(not(any(
             all(unix, not(any(target_os = "android", target_os = "ios"))),
+            windows,
             feature = "e2e"
         )))]
         let _ = app;
     }
 
-    /// Where the app has no socket of its own (Windows), a build for the end-to-end tests
-    /// still serves the control protocol on its loopback port (`crate::e2e_control`).
+    /// Windows has no control socket of its own yet: the agent sharing's grants are served on
+    /// a loopback port ([`LoopbackShareControl`], listening only while a grant is held), and a
+    /// build for the end-to-end tests adds its own port (`crate::e2e_control`).
+    #[cfg(windows)]
+    fn spawn_windows_loop<R: Runtime>(&self, app: AppHandle<R>) {
+        let shared = Arc::clone(&self.shared);
+        let _ = std::thread::Builder::new()
+            .name("brulion-ipc-srv".to_owned())
+            .spawn(move || {
+                let mut pump = ControlPump::new();
+                pump.add(Box::new(LoopbackShareControl::new()));
+                #[cfg(feature = "e2e")]
+                if let Some(port) = crate::e2e_control::TcpControl::from_environment() {
+                    pump.add(Box::new(port));
+                }
+                while !shared.stop_requested.load(Ordering::Relaxed) {
+                    pump.tick(&app, &shared);
+                    std::thread::sleep(Duration::from_millis(15));
+                }
+                pump.close(&shared);
+            });
+    }
+
+    /// Where the app has no control transport of its own (Android), a build for the end-to-end
+    /// tests still serves the control protocol on its loopback port (`crate::e2e_control`).
     #[cfg(all(
         feature = "e2e",
-        not(all(unix, not(any(target_os = "android", target_os = "ios"))))
+        not(any(all(unix, not(any(target_os = "android", target_os = "ios"))), windows))
     ))]
     fn spawn_e2e_loop<R: Runtime>(&self, app: AppHandle<R>) {
         let Some(port) = crate::e2e_control::TcpControl::from_environment() else {
@@ -399,11 +425,16 @@ impl IpcRuntime {
         self.shared.enabled.store(enabled, Ordering::Relaxed);
     }
 
-    /// Issues a scoped [`GrantScope::Share`] token on the local control socket (starting the
-    /// socket in closed/grant-only mode if general remote control is disabled) and returns
-    /// `(socket_path, token)` for `brulion-cli acp serve`.
+    /// Issues a scoped [`GrantScope::Share`] token on the local control transport and returns
+    /// `(address, token)` for `brulion-cli acp serve` (`BRULION_APP_SOCKET`,
+    /// `BRULION_APP_SHARE_TOKEN`). On Unix the address is the control socket's path (the socket
+    /// started in closed/grant-only mode if general remote control is disabled); on Windows it
+    /// is [`LOOPBACK_SHARE_SCHEME`]`127.0.0.1:<port>` of [`LoopbackShareControl`], which
+    /// answers the holders of a share grant alone. Either way the grant lasts until
+    /// [`IpcRuntime::revoke_share_grant`], and the transport stops listening once no grant is
+    /// left (unless the remote control's setting keeps the Unix socket open).
     pub fn issue_share_grant(&self, client: &str) -> Option<(String, String)> {
-        #[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
             self.shared.active_grants.fetch_add(1, Ordering::SeqCst);
             let (tx, rx) = mpsc::channel();
@@ -431,7 +462,7 @@ impl IpcRuntime {
                 }
             }
         }
-        #[cfg(not(all(unix, not(any(target_os = "android", target_os = "ios")))))]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             let _ = client;
             None
@@ -539,6 +570,7 @@ impl IpcRuntime {
 /// own end-to-end tests — a loopback port (`crate::e2e_control`).
 #[cfg(any(
     all(unix, not(any(target_os = "android", target_os = "ios"))),
+    windows,
     test,
     feature = "e2e"
 ))]
@@ -570,6 +602,11 @@ pub(crate) trait ControlTransport: Send {
     fn sync_open(&mut self, _shared: &IpcShared) {}
     /// Applies queued scoped grant add/revoke operations while listening.
     fn process_grant_commands(&mut self, _shared: &IpcShared) {}
+    /// It serves the grants of [`IpcRuntime::issue_share_grant`]: when it cannot listen, the
+    /// grants asked for are refused at once instead of waiting out their time.
+    fn issues_grants(&self) -> bool {
+        false
+    }
 }
 
 /// The remote control's socket in the user's runtime folder, open while the setting (or
@@ -597,6 +634,10 @@ impl ControlTransport for UnixControl {
 
     fn sync_open(&mut self, shared: &IpcShared) {
         self.server.set_open(shared.enabled.load(Ordering::Relaxed));
+    }
+
+    fn issues_grants(&self) -> bool {
+        true
     }
 
     fn process_grant_commands(&mut self, shared: &IpcShared) {
@@ -668,8 +709,302 @@ impl ControlTransport for UnixControl {
     }
 }
 
+/// The scheme of a loopback address in `BRULION_APP_SOCKET` (`tcp://127.0.0.1:<port>`), which
+/// `brulion-cli acp serve` (`serve_runtime.rs`, `AppSocketBridge`) connects to instead of a Unix
+/// socket's path.
+pub const LOOPBACK_SHARE_SCHEME: &str = "tcp://";
+
+/// 256 random bits from the system (a share grant's token).
+#[cfg(any(windows, test))]
+fn loopback_random_words() -> [u32; 8] {
+    let bytes = brulion_crypto::random_bytes(32, None);
+    let mut words = [0u32; 8];
+    let (quads, _) = bytes.as_chunks::<4>();
+    for (word, quad) in words.iter_mut().zip(quads) {
+        *word = u32::from_be_bytes(*quad);
+    }
+    words
+}
+
+/// Sends what fits now; false when the connection is gone.
+#[cfg(any(windows, test))]
+fn flush_tcp(stream: &mut std::net::TcpStream, out: &mut Vec<u8>) -> bool {
+    use std::io::{ErrorKind, Write};
+    while !out.is_empty() {
+        match stream.write(out) {
+            Ok(0) => return false,
+            Ok(n) => {
+                out.drain(..n);
+            }
+            Err(e) if e.kind() == ErrorKind::WouldBlock => return true,
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(_) => return false,
+        }
+    }
+    true
+}
+
+#[cfg(any(windows, test))]
+struct TcpConnection {
+    stream: std::net::TcpStream,
+    /// What a slow reader has not taken yet.
+    out: Vec<u8>,
+}
+
+/// The agent sharing's grants where the app has no control socket (Windows): the control
+/// protocol on `127.0.0.1:<a free port>`, listening only while a share grant is held
+/// ([`IpcRuntime::issue_share_grant`]) and closed again when the last one is revoked.
+///
+/// Every local user can reach a loopback port and who connects cannot be told there, so the
+/// server is never open: a connection is answered nothing but `unauthorized` until its
+/// `hello {token}` shows a live grant's token (256 random bits, compared in constant time), and
+/// the grants are of [`GrantScope::Share`] alone — `hello` and the methods marked `share`, as on
+/// the Unix socket. A revoked grant's connections are dropped and its token refused. The general
+/// remote control (the setting, `--remote-control`) is never served here.
+#[cfg(any(windows, test))]
+pub(crate) struct LoopbackShareControl {
+    server: brulion_ipc::server::ControlServer,
+    listener: Option<std::net::TcpListener>,
+    connections: HashMap<brulion_ipc::server::ConnId, TcpConnection>,
+    next_conn: brulion_ipc::server::ConnId,
+    port: u16,
+    error: String,
+}
+
+#[cfg(any(windows, test))]
+impl LoopbackShareControl {
+    pub(crate) fn new() -> LoopbackShareControl {
+        let mut server = brulion_ipc::server::ControlServer::new();
+        server.set_has_handler(true);
+        // Never open: only a share grant's holder is answered.
+        server.set_open(false);
+        LoopbackShareControl {
+            server,
+            listener: None,
+            connections: HashMap::new(),
+            next_conn: 1,
+            port: 0,
+            error: String::new(),
+        }
+    }
+
+    /// Where `brulion-cli acp serve` connects (`BRULION_APP_SOCKET`): "" when not listening.
+    fn share_address(&self) -> String {
+        if self.listener.is_none() {
+            return String::new();
+        }
+        format!("{LOOPBACK_SHARE_SCHEME}127.0.0.1:{}", self.port)
+    }
+
+    /// Does what the server asked: writes and closes; the requests for the app are returned.
+    fn carry_out(&mut self) -> Vec<(Box<ControlRequest>, ControlReply)> {
+        use brulion_ipc::server::ServerAction;
+        let mut requests = Vec::new();
+        for action in self.server.take_actions() {
+            match action {
+                ServerAction::Write { conn, bytes } => {
+                    if let Some(c) = self.connections.get_mut(&conn) {
+                        c.out.extend_from_slice(&bytes);
+                        if !flush_tcp(&mut c.stream, &mut c.out) {
+                            self.connections.remove(&conn);
+                            self.server.disconnect(conn);
+                        }
+                    }
+                }
+                ServerAction::Close { conn } => {
+                    if let Some(mut c) = self.connections.remove(&conn) {
+                        let _ = flush_tcp(&mut c.stream, &mut c.out);
+                        let _ = c.stream.shutdown(std::net::Shutdown::Both);
+                    }
+                }
+                ServerAction::Request { request, reply } => requests.push((request, reply)),
+                ServerAction::Refused { .. } => {}
+            }
+        }
+        for c in self.connections.values_mut() {
+            if !c.out.is_empty() {
+                let _ = flush_tcp(&mut c.stream, &mut c.out);
+            }
+        }
+        requests
+    }
+}
+
+#[cfg(any(windows, test))]
+impl ControlTransport for LoopbackShareControl {
+    fn wanted(&self, shared: &IpcShared) -> bool {
+        shared.active_grants.load(Ordering::SeqCst) > 0
+    }
+
+    fn is_main(&self) -> bool {
+        false
+    }
+
+    fn listen(&mut self) -> bool {
+        self.close();
+        let bound =
+            std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).and_then(|listener| {
+                listener.set_nonblocking(true)?;
+                let port = listener.local_addr()?.port();
+                Ok((listener, port))
+            });
+        match bound {
+            Ok((listener, port)) => {
+                self.listener = Some(listener);
+                self.port = port;
+                self.error.clear();
+                true
+            }
+            Err(e) => {
+                self.error = format!("the agent sharing's loopback port: {e}");
+                false
+            }
+        }
+    }
+
+    fn process_grant_commands(&mut self, shared: &IpcShared) {
+        let cmds = std::mem::take(
+            &mut *shared
+                .grant_commands
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+        );
+        for cmd in cmds {
+            match cmd {
+                GrantCommand::Add {
+                    client,
+                    scope,
+                    reply,
+                } => {
+                    // Whatever is asked, a loopback port carries the agent sharing alone.
+                    let scope = match scope {
+                        GrantScope::Share => GrantScope::Share,
+                        _ => {
+                            let _ = reply
+                                .send(Err("only the agent sharing is served on the loopback port"
+                                    .to_owned()));
+                            continue;
+                        }
+                    };
+                    let token = self
+                        .server
+                        .add_grant(&client, scope, loopback_random_words());
+                    let _ = reply.send(Ok((self.share_address(), token)));
+                }
+                GrantCommand::Revoke { token } => {
+                    let _ = self.server.revoke_grant(&token);
+                }
+            }
+        }
+    }
+
+    fn issues_grants(&self) -> bool {
+        true
+    }
+
+    fn close(&mut self) {
+        self.connections.clear();
+        self.server.close_all();
+        let _ = self.server.take_actions();
+        self.listener = None;
+        self.port = 0;
+    }
+
+    fn address(&self) -> String {
+        self.share_address()
+    }
+
+    fn error(&self) -> String {
+        self.error.clone()
+    }
+
+    fn poll(&mut self) -> Vec<(Box<ControlRequest>, ControlReply)> {
+        use std::io::{ErrorKind, Read};
+        if let Some(listener) = &self.listener {
+            loop {
+                match listener.accept() {
+                    Ok((stream, peer)) => {
+                        if !peer.ip().is_loopback() || stream.set_nonblocking(true).is_err() {
+                            continue;
+                        }
+                        let _ = stream.set_nodelay(true);
+                        let conn = self.next_conn;
+                        self.next_conn += 1;
+                        self.connections.insert(
+                            conn,
+                            TcpConnection {
+                                stream,
+                                out: Vec::new(),
+                            },
+                        );
+                        // Who connects cannot be told on a port: the grant's token lets it in.
+                        self.server.accept(conn, 0, 0);
+                    }
+                    Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                    Err(_) => break,
+                }
+            }
+        }
+        let mut conns: Vec<brulion_ipc::server::ConnId> =
+            self.connections.keys().copied().collect();
+        conns.sort_unstable();
+        let mut gone = Vec::new();
+        for conn in conns {
+            let Some(c) = self.connections.get_mut(&conn) else {
+                continue;
+            };
+            let mut data = Vec::new();
+            let mut chunk = [0u8; 16 * 1024];
+            let closed = loop {
+                match c.stream.read(&mut chunk) {
+                    Ok(0) => break true,
+                    Ok(n) => data.extend_from_slice(&chunk[..n]),
+                    Err(e) if e.kind() == ErrorKind::WouldBlock => break false,
+                    Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                    Err(_) => break true,
+                }
+            };
+            if !data.is_empty() {
+                self.server.receive(conn, &data);
+            }
+            if closed {
+                gone.push(conn);
+            }
+        }
+        let requests = self.carry_out();
+        for conn in gone {
+            self.server.disconnect(conn);
+            self.connections.remove(&conn);
+        }
+        requests
+    }
+
+    fn answer_ok(&mut self, reply: &ControlReply, result: &QtValue) -> bool {
+        let sent = self.server.answer_ok(reply, result);
+        let _ = self.carry_out();
+        sent
+    }
+
+    fn answer_fail(
+        &mut self,
+        reply: &ControlReply,
+        code: &str,
+        message: &str,
+        details: &QtObject,
+    ) -> bool {
+        let sent = self.server.answer_fail(reply, code, message, details);
+        let _ = self.carry_out();
+        sent
+    }
+
+    fn is_connected(&self, reply: &ControlReply) -> bool {
+        self.server.is_connected(reply)
+    }
+}
+
 #[cfg(any(
     all(unix, not(any(target_os = "android", target_os = "ios"))),
+    windows,
     test,
     feature = "e2e"
 ))]
@@ -681,6 +1016,7 @@ struct ControlLine {
 /// A request passed on to the window, waiting for its answer.
 #[cfg(any(
     all(unix, not(any(target_os = "android", target_os = "ios"))),
+    windows,
     test,
     feature = "e2e"
 ))]
@@ -697,6 +1033,7 @@ struct PendingUi {
 /// A `chatLive` long-poll request held until `chat_live_revision() > since` or its deadline.
 #[cfg(any(
     all(unix, not(any(target_os = "android", target_os = "ios"))),
+    windows,
     test,
     feature = "e2e"
 ))]
@@ -713,6 +1050,7 @@ struct PendingChatLive {
 /// answered in a later turn, so a `waitFor` of two minutes does not hold up a `state`.
 #[cfg(any(
     all(unix, not(any(target_os = "android", target_os = "ios"))),
+    windows,
     test,
     feature = "e2e"
 ))]
@@ -726,6 +1064,7 @@ pub(crate) struct ControlPump {
 
 #[cfg(any(
     all(unix, not(any(target_os = "android", target_os = "ios"))),
+    windows,
     test,
     feature = "e2e"
 ))]
@@ -899,22 +1238,26 @@ impl ControlPump {
                     serde_json::json!({ "socketPath": line.transport.address() }),
                 );
             } else {
+                let err_msg = line.transport.error();
                 if main {
                     shared.running.store(false, Ordering::Relaxed);
-                    let err_msg = line.transport.error();
                     *shared.last_error.lock().unwrap_or_else(|e| e.into_inner()) =
                         Some(err_msg.clone());
-                    let cmds = std::mem::take(
-                        &mut *shared
-                            .grant_commands
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner()),
-                    );
-                    for cmd in cmds {
-                        if let GrantCommand::Add { reply, .. } = cmd {
+                }
+                if line.transport.issues_grants() {
+                    // The grants asked for are refused now; a revocation stays queued, so a
+                    // token never outlives its revocation when the transport listens again.
+                    let mut cmds = shared
+                        .grant_commands
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    cmds.retain(|cmd| match cmd {
+                        GrantCommand::Add { reply, .. } => {
                             let _ = reply.send(Err(err_msg.clone()));
+                            false
                         }
-                    }
+                        GrantCommand::Revoke { .. } => true,
+                    });
                 }
                 std::thread::sleep(Duration::from_millis(500));
             }
@@ -2446,6 +2789,7 @@ fn method_allowed_when_locked(method: &str) -> bool {
 /// Answers a control request, or names the request for the window that answers it.
 #[cfg(any(
     all(unix, not(any(target_os = "android", target_os = "ios"))),
+    windows,
     test,
     feature = "e2e"
 ))]
@@ -2543,6 +2887,7 @@ fn dispatch_control_method<R: Runtime>(
 /// The control methods the shell answers itself, at once.
 #[cfg(any(
     all(unix, not(any(target_os = "android", target_os = "ios"))),
+    windows,
     test,
     feature = "e2e"
 ))]
@@ -4264,5 +4609,375 @@ mod tests {
         assert_eq!(emitted[1]["action"], "open");
         assert_eq!(emitted[1]["path"], "canvases/Mapa.canvas");
         assert_eq!(emitted[1]["target"]["pageId"], "canvases/Mapa.canvas");
+    }
+}
+
+/// The agent sharing's loopback grants (Windows' transport, tested on every platform).
+#[cfg(test)]
+mod loopback_share_tests {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::{SocketAddr, TcpStream};
+
+    use super::*;
+
+    /// A JSON-lines client of the loopback port.
+    struct Client {
+        reader: BufReader<TcpStream>,
+        next_id: i64,
+    }
+
+    impl Client {
+        fn connect(address: &str) -> Client {
+            let addr: SocketAddr = address
+                .strip_prefix(LOOPBACK_SHARE_SCHEME)
+                .expect("a loopback share address")
+                .parse()
+                .expect("an IP address and a port");
+            assert!(addr.ip().is_loopback(), "{addr}");
+            let stream = TcpStream::connect(addr).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_millis(20)))
+                .unwrap();
+            Client {
+                reader: BufReader::new(stream),
+                next_id: 1,
+            }
+        }
+
+        fn send(&mut self, method: &str, params: serde_json::Value) -> i64 {
+            let id = self.next_id;
+            self.next_id += 1;
+            let line = serde_json::json!({ "id": id, "method": method, "params": params });
+            let _ = self
+                .reader
+                .get_mut()
+                .write_all(format!("{line}\n").as_bytes());
+            id
+        }
+
+        /// The next response line while `turn` keeps the server going; `None` when the server
+        /// closed the connection.
+        fn receive(&mut self, mut turn: impl FnMut()) -> Option<serde_json::Value> {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut line = String::new();
+            loop {
+                turn();
+                match self.reader.read_line(&mut line) {
+                    Ok(0) => return None,
+                    Ok(_) if line.ends_with('\n') => {
+                        return Some(serde_json::from_str(&line).unwrap());
+                    }
+                    Ok(_) => {}
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                        ) => {}
+                    Err(_) => return None,
+                }
+                assert!(Instant::now() < deadline, "no response line");
+            }
+        }
+    }
+
+    fn shared() -> IpcShared {
+        IpcShared::new("test".to_owned(), String::new(), false)
+    }
+
+    /// A grant asked of the transport as [`IpcRuntime::issue_share_grant`] asks it.
+    fn grant(
+        transport: &mut LoopbackShareControl,
+        shared: &IpcShared,
+        scope: GrantScope,
+    ) -> Result<(String, String), String> {
+        let (tx, rx) = mpsc::channel();
+        shared
+            .grant_commands
+            .lock()
+            .unwrap()
+            .push(GrantCommand::Add {
+                client: "acp-serve".to_owned(),
+                scope,
+                reply: tx,
+            });
+        transport.process_grant_commands(shared);
+        rx.recv_timeout(Duration::from_secs(1)).unwrap()
+    }
+
+    /// One turn of the transport: every request that reaches the app is answered with
+    /// `answer`, its method noted in `reached`.
+    fn serve_turn(
+        transport: &mut LoopbackShareControl,
+        reached: &mut Vec<String>,
+        answer: &serde_json::Value,
+    ) {
+        for (request, reply) in transport.poll() {
+            reached.push(request.method.clone());
+            assert!(
+                request.share_only,
+                "{} without the share scope",
+                request.method
+            );
+            assert!(transport.answer_ok(&reply, &serde_to_qt(answer)));
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    #[test]
+    fn a_share_grant_lets_in_its_holder_alone_and_only_for_the_shared_methods() {
+        let shared = shared();
+        let mut transport = LoopbackShareControl::new();
+        assert!(
+            !transport.wanted(&shared),
+            "nothing to serve without a grant"
+        );
+        assert!(transport.listen(), "{}", transport.error());
+        let (address, token) = grant(&mut transport, &shared, GrantScope::Share).unwrap();
+        assert!(
+            address.starts_with("tcp://127.0.0.1:"),
+            "bound to the loopback address alone: {address}"
+        );
+        assert_eq!(address, transport.address());
+        assert_eq!(token.len(), 64, "256 bits in hexadecimal");
+        let answer = serde_json::json!({ "chats": [{ "name": "Zażółć gęślą jaźń" }] });
+        let mut reached = Vec::new();
+
+        // No token: refused, and the app never hears of it.
+        let mut client = Client::connect(&address);
+        let id = client.send("chats", serde_json::json!({}));
+        let refused = client
+            .receive(|| serve_turn(&mut transport, &mut reached, &answer))
+            .unwrap();
+        assert_eq!(refused["id"], id);
+        assert_eq!(refused["ok"], false);
+        assert_eq!(refused["error"]["code"], "unauthorized");
+
+        // A wrong token is no grant either, nor one a single character off.
+        let mut off_by_one = token.clone();
+        let last = if off_by_one.ends_with('0') { "1" } else { "0" };
+        off_by_one.replace_range(63.., last);
+        for wrong in ["0".repeat(64), off_by_one, String::new()] {
+            client.send("hello", serde_json::json!({ "token": wrong }));
+            let answered = client
+                .receive(|| serve_turn(&mut transport, &mut reached, &answer))
+                .unwrap();
+            assert_eq!(answered["error"]["code"], "unauthorized", "{answered}");
+            client.send("chats", serde_json::json!({}));
+            let answered = client
+                .receive(|| serve_turn(&mut transport, &mut reached, &answer))
+                .unwrap();
+            assert_eq!(answered["error"]["code"], "unauthorized", "{answered}");
+        }
+        assert!(reached.is_empty(), "nothing reached the app: {reached:?}");
+
+        // The grant's token: `hello` and the shared methods reach the app.
+        client.send("hello", serde_json::json!({ "token": token }));
+        let hello = client
+            .receive(|| serve_turn(&mut transport, &mut reached, &answer))
+            .unwrap();
+        assert_eq!(hello["ok"], true, "{hello}");
+        let id = client.send("chats", serde_json::json!({}));
+        let chats = client
+            .receive(|| serve_turn(&mut transport, &mut reached, &answer))
+            .unwrap();
+        assert_eq!(chats["id"], id);
+        assert_eq!(chats["result"]["chats"][0]["name"], "Zażółć gęślą jaźń");
+        assert_eq!(reached, ["hello", "chats"]);
+
+        // Out of the grant's scope: the remote control's other methods are refused.
+        for (method, params) in [
+            ("state", serde_json::json!({})),
+            ("quit", serde_json::json!({})),
+            ("commands", serde_json::json!({})),
+            ("settings", serde_json::json!({})),
+            ("changes", serde_json::json!({})),
+            ("eval", serde_json::json!({ "code": "return 1" })),
+            ("chatSchedules", serde_json::json!({})),
+        ] {
+            client.send(method, params);
+            let answered = client
+                .receive(|| serve_turn(&mut transport, &mut reached, &answer))
+                .unwrap();
+            assert_eq!(answered["ok"], false, "{method}: {answered}");
+            assert_eq!(
+                answered["error"]["code"], "unauthorized",
+                "{method}: {answered}"
+            );
+        }
+        assert_eq!(
+            reached,
+            ["hello", "chats"],
+            "nothing out of scope reached the app"
+        );
+
+        // Another connection starts without the grant again.
+        let mut other = Client::connect(&address);
+        other.send("chats", serde_json::json!({}));
+        let answered = other
+            .receive(|| serve_turn(&mut transport, &mut reached, &answer))
+            .unwrap();
+        assert_eq!(answered["error"]["code"], "unauthorized");
+    }
+
+    #[test]
+    fn a_revoked_grant_drops_its_connections_and_its_token_is_refused() {
+        let shared = shared();
+        let mut transport = LoopbackShareControl::new();
+        assert!(transport.listen(), "{}", transport.error());
+        let (address, first) = grant(&mut transport, &shared, GrantScope::Share).unwrap();
+        let (_, second) = grant(&mut transport, &shared, GrantScope::Share).unwrap();
+        assert_ne!(first, second);
+        let answer = serde_json::json!({});
+        let mut reached = Vec::new();
+
+        let mut client = Client::connect(&address);
+        client.send("hello", serde_json::json!({ "token": first }));
+        let hello = client
+            .receive(|| serve_turn(&mut transport, &mut reached, &answer))
+            .unwrap();
+        assert_eq!(hello["ok"], true, "{hello}");
+
+        // Revoked (the share stopped): its connection is dropped…
+        shared
+            .grant_commands
+            .lock()
+            .unwrap()
+            .push(GrantCommand::Revoke {
+                token: first.clone(),
+            });
+        transport.process_grant_commands(&shared);
+        client.send("chats", serde_json::json!({}));
+        assert_eq!(
+            client.receive(|| serve_turn(&mut transport, &mut reached, &answer)),
+            None,
+            "the revoked grant's connection is closed"
+        );
+
+        // …and its token lets no new connection in, while the other grant still does.
+        let mut again = Client::connect(&address);
+        again.send("hello", serde_json::json!({ "token": first }));
+        let refused = again
+            .receive(|| serve_turn(&mut transport, &mut reached, &answer))
+            .unwrap();
+        assert_eq!(refused["error"]["code"], "unauthorized", "{refused}");
+        again.send("hello", serde_json::json!({ "token": second }));
+        let hello = again
+            .receive(|| serve_turn(&mut transport, &mut reached, &answer))
+            .unwrap();
+        assert_eq!(hello["ok"], true, "{hello}");
+    }
+
+    #[test]
+    fn only_the_agent_sharing_is_granted_on_the_loopback_port() {
+        let shared = shared();
+        let mut transport = LoopbackShareControl::new();
+        assert!(transport.listen(), "{}", transport.error());
+        for scope in [GrantScope::Full, GrantScope::Chat, GrantScope::Hook] {
+            assert!(grant(&mut transport, &shared, scope).is_err(), "{scope:?}");
+        }
+        assert_eq!(transport.server.grant_count(), 0);
+    }
+
+    /// [`IpcRuntime`] and [`ControlPump`] for an app on Tauri's mock runtime, its pump holding the
+    /// loopback transport alone (as on Windows).
+    struct Stage {
+        _app: tauri::App<tauri::test::MockRuntime>,
+        handle: AppHandle<tauri::test::MockRuntime>,
+        runtime: IpcRuntime,
+        pump: ControlPump,
+    }
+
+    impl Stage {
+        fn new() -> Stage {
+            let app = tauri::test::mock_app();
+            app.manage(Mutex::new(AppBackend::new()));
+            let mut pump = ControlPump::new();
+            pump.add(Box::new(LoopbackShareControl::new()));
+            Stage {
+                handle: app.handle().clone(),
+                _app: app,
+                runtime: IpcRuntime {
+                    shared: Arc::new(shared()),
+                },
+                pump,
+            }
+        }
+
+        fn turn(&mut self) {
+            self.pump.tick(&self.handle, &self.runtime.shared);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        fn listening(&self) -> bool {
+            self.pump.lines[0].listening
+        }
+
+        /// [`IpcRuntime::issue_share_grant`] on a thread of its own while the pump turns.
+        fn issue(&mut self) -> Option<(String, String)> {
+            let runtime = self.runtime.clone();
+            let worker = std::thread::spawn(move || runtime.issue_share_grant("acp-serve"));
+            while !worker.is_finished() {
+                self.turn();
+            }
+            worker.join().unwrap()
+        }
+    }
+
+    #[test]
+    fn issue_share_grant_opens_the_loopback_port_until_the_last_grant_is_revoked() {
+        let mut stage = Stage::new();
+        stage.turn();
+        assert!(!stage.listening(), "no port without a grant");
+
+        let (address, token) = stage.issue().expect("a loopback grant");
+        assert!(stage.listening());
+        assert!(address.starts_with("tcp://127.0.0.1:"), "{address}");
+        let (same_port, second) = stage.issue().expect("a second grant");
+        assert_eq!(same_port, address, "one port for every grant");
+
+        // The holder says hello through the real dispatch; another method is out of scope.
+        let mut client = Client::connect(&address);
+        client.send("hello", serde_json::json!({ "token": token }));
+        let hello = client.receive(|| stage.turn()).unwrap();
+        assert_eq!(hello["ok"], true, "{hello}");
+        assert_eq!(hello["result"]["client"], "acp-serve");
+        client.send("state", serde_json::json!({}));
+        let state = client.receive(|| stage.turn()).unwrap();
+        assert_eq!(state["error"]["code"], "unauthorized", "{state}");
+
+        // The first share stops: its token is refused, the port stays for the second.
+        stage.runtime.revoke_share_grant(&token);
+        stage.turn();
+        assert!(stage.listening());
+        let mut late = Client::connect(&address);
+        late.send("hello", serde_json::json!({ "token": token }));
+        let refused = late.receive(|| stage.turn()).unwrap();
+        assert_eq!(refused["error"]["code"], "unauthorized", "{refused}");
+
+        // The last one stops: the port closes.
+        stage.runtime.revoke_share_grant(&second);
+        stage.turn();
+        assert!(!stage.listening(), "the port closes with the last grant");
+        let addr: SocketAddr = address
+            .strip_prefix(LOOPBACK_SHARE_SCHEME)
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(
+            TcpStream::connect(addr).is_err(),
+            "nothing listens at {addr}"
+        );
+
+        // A new share opens a port again, and the old tokens are none of its grants.
+        let (address, fresh) = stage.issue().expect("a grant after the port closed");
+        assert_ne!(fresh, token);
+        let mut client = Client::connect(&address);
+        for old in [&token, &second] {
+            client.send("hello", serde_json::json!({ "token": old }));
+            let refused = client.receive(|| stage.turn()).unwrap();
+            assert_eq!(refused["error"]["code"], "unauthorized", "{refused}");
+        }
+        client.send("hello", serde_json::json!({ "token": fresh }));
+        assert_eq!(client.receive(|| stage.turn()).unwrap()["ok"], true);
     }
 }
