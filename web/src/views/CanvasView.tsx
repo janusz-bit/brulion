@@ -582,10 +582,27 @@ export function CanvasView() {
     [fitDocumentToView],
   );
 
+  // The board document the store last handed to this view, and whether the draft holds edits
+  // the store has not seen yet. A `canvas.read` answered in the background (navigation, a board
+  // reload) gives the store a new object for the same board; it replaces the draft only while
+  // nothing unsaved would be lost. A different board, or the first board after the notebook was
+  // closed, always starts a fresh history.
+  const adoptedCanvasRef = useRef<CanvasDocument | null>(null);
+  const keepDraftRef = useRef(false);
+  const latestDraftRef = useRef(draft);
   useEffect(() => {
-    if (activeCanvas) {
-      resetHistory(activeCanvas);
-    }
+    keepDraftRef.current = dirty || saving;
+  }, [dirty, saving]);
+  useEffect(() => {
+    latestDraftRef.current = draft;
+  }, [draft]);
+
+  useEffect(() => {
+    const previous = adoptedCanvasRef.current;
+    adoptedCanvasRef.current = activeCanvas;
+    if (!activeCanvas || activeCanvas === previous) return;
+    if (previous && previous.id === activeCanvas.id && keepDraftRef.current) return;
+    resetHistory(activeCanvas);
   }, [activeCanvas, resetHistory]);
 
   const autoLoadedFirstCanvasRef = useRef<string | null>(null);
@@ -1046,8 +1063,14 @@ export function CanvasView() {
 
   const handleSave = async () => {
     setSaving(true);
+    keepDraftRef.current = true;
     try {
       const saved = await saveCanvas(draft);
+      // A board read or save started meanwhile (another board picked) superseded this save in
+      // the store; the view already shows that board, so leave it alone.
+      if (saved && useAppStore.getState().activeCanvas?.id !== saved.id) return;
+      // Edits made while the save was on its way are not in it: they stay unsaved.
+      if (latestDraftRef.current !== draft) return;
       if (saved) {
         setHistory((prev) => {
           const copy = [...prev];
