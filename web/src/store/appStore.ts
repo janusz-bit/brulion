@@ -1825,6 +1825,9 @@ async function reloadVaultSecondaryData(
       | ((state: AppState) => AppState | Partial<AppState>),
   ) => void,
 ): Promise<void> {
+  // Reading `canvas-main` of the notebook just opened supersedes any board read or save still on
+  // its way from the previous notebook; a board read or save started after this one wins.
+  const canvasSeq = ++canvasLoadSeq;
   const [
     cmdList,
     habitsRes,
@@ -1891,7 +1894,7 @@ async function reloadVaultSecondaryData(
         }
       : {}),
     ...(lockRes ? { lockStatus: lockRes } : {}),
-    ...(canvasRes ? { activeCanvas: canvasRes } : {}),
+    ...(canvasRes && canvasSeq === canvasLoadSeq ? { activeCanvas: canvasRes } : {}),
     ...(periodicRes ? { periodicNotes: periodicRes } : {}),
     ...(templatesRes ? { templates: templatesRes.templates } : {}),
     selectedCalendarDate: state.calendarToday || state.selectedCalendarDate,
@@ -2637,6 +2640,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
 
       const initialCalRange = currentMonthRange();
+      // This read of `canvas-main` supersedes board reads and saves still on their way from
+      // before this bootstrap; a board read or save started after it wins over it.
+      const canvasSeq = ++canvasLoadSeq;
 
       const [
         tree,
@@ -2823,7 +2829,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         flashcardsReviewedToday: flashcardsRes?.reviewedToday ?? 0,
         habits: habitsRes?.habits ?? [],
         habitsToday: habitsRes?.today ?? effectiveCalRes.today,
-        activeCanvas: canvasRes,
+        ...(canvasSeq === canvasLoadSeq ? { activeCanvas: canvasRes } : {}),
         conflicts: conflictsRes.conflicts,
         attachments: attachmentsRes.items,
         attachmentsTotalBytes: attachmentsRes.totalBytes,
@@ -6233,8 +6239,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   saveCanvas: async (canvas) => {
     const { client } = get();
     if (!client) return null;
+    // A save is the newest word on the board: a `canvas.read` that started before it must not
+    // put the pre-save board back, and a board read or save started after it wins over it.
+    const mySeq = ++canvasLoadSeq;
     const saved = await client.call('canvas.save', { canvas });
-    set({ activeCanvas: saved });
+    if (mySeq === canvasLoadSeq) {
+      set({ activeCanvas: saved });
+    }
     return saved;
   },
 
