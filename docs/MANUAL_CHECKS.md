@@ -64,6 +64,10 @@ third-party accounts. Delete an entry once verified by hand.
 
 ## Editor, media, drawings, PDF, spell check, Vim
 
+* **Block click-to-caret on a real phone** — on a physical Android device (WebView), tap the end
+  and the middle of a block, of a task with date chips, and of a wrapped line; verify the caret and
+  the keyboard's first typed letter land at the tapped position (PR #341; `tests/android/` has no
+  layout-exact tap on rendered text).
 * **Pictures from the internet on a real phone** — panning a zoomed picture with a finger and edge
   Back gesture, pasting an address copied in Chrome via text menu "Paste", export with "Include
   copies".
