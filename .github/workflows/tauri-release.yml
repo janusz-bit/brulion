@@ -6,8 +6,9 @@
 #     points to main's HEAD, keeping Cargo/npm caches warm on main) or on the tag itself, with
 #     publish=true, deploy_pages=true for stable releases (false for pre-releases),
 #     desktop_targets=all, android_universal=true, and android_aab=true
-#   - pull_request (packaging/release scripts & docs, the workflows that deploy GitHub Pages):
-#     runs preflight validation only
+#   - pull_request (packaging/release scripts, their tests & docs, the built-in WASM plugins'
+#     manifest, the workflows that deploy GitHub Pages): runs preflight validation only, with the
+#     tests of the release scripts (tests/scripts/tst_sync_versions.py, tst_release.sh)
 #   - workflow_dispatch with publish=false (default): full dry-run release build across desktop,
 #     Android, browser WASM, standalone brulion-cli-rs, and source/Web Clipper, uploading a
 #     combined `brulion-tauri-release-bundle` artifact without touching GitHub Releases
@@ -28,6 +29,10 @@ on:
     paths:
       - scripts/sync-versions.py
       - scripts/release.sh
+      - scripts/build-wasm-plugins.sh
+      - rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256
+      - tests/scripts/tst_sync_versions.py
+      - tests/scripts/tst_release.sh
       - .github/workflows/tauri-release.yml
       - .github/workflows/fdroid.yml
       - .github/workflows/wasm-pages.yml
@@ -151,8 +156,29 @@ jobs:
       - name: Verify cross-manifest version synchronization
         run: python3 scripts/sync-versions.py --check
 
+      # The committed built-in WASM plugins are those of plugins/: every file the manifest names
+      # (plugins/ sources, the .wasm files) has the recorded SHA-256. plugins.yml checks that for
+      # pull requests and branch pushes, but not for a tag and never ahead of a release's jobs, so
+      # every run checks it here, before anything of a release is built. When it fails, rebuild
+      # them with scripts/build-wasm-plugins.sh (nix develop) and commit the result.
+      - name: Check the built-in WASM plugins against plugins/ (builtin/SOURCE_SHA256)
+        run: sha256sum -c --quiet rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256
+
       - name: Validate scripts/release.sh syntax
         run: bash -n scripts/release.sh
+
+      # The tests of the scripts that cut a release, in throwaway trees and repositories: nothing
+      # goes over the network and cargo is a stand-in, so git, python3, awk and the runner's other
+      # GNU tools are all they need. For pull requests only: once a tag is there, they have nothing
+      # left to guard and must not stand between it and its release.
+      # tests/scripts/tst_pages_workflows.py keeps these steps and the one above.
+      - name: Test scripts/sync-versions.py
+        if: github.event_name == 'pull_request'
+        run: python3 tests/scripts/tst_sync_versions.py
+
+      - name: Test scripts/release.sh
+        if: github.event_name == 'pull_request'
+        run: bash tests/scripts/tst_release.sh
 
       - name: Validate Tauri release workflow YAML syntax
         run: |
