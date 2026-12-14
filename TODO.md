@@ -322,17 +322,6 @@ no open items left.
   * **Tests:** `cargo test` in `rust/`, `src-tauri/`, and `plugins/` (including
     `brulion-wasm-plugins` `builtin_freshness`), plus `npm --prefix web run check`.
 
-* **Add Polish and German `brulion-tr` translations for Todoist cloud import warnings** *(proposed
-  by Opus 5.5 in PR #301, 2026-12-14)*
-  * **Problem:** `CloudMessages` warnings for Todoist completed tasks and completed-task comments
-    (`rust/crates/brulion-cloudimport/src/todoist.rs`, `rust/crates/brulion-app-io/src/tokenimport.rs`)
-    have no Polish or German catalog entries in `rust/crates/brulion-tr/`.
-  * **Done when:** All Todoist completed-task and comment warning strings in `CloudMessages` have
-    matching Polish and German translations in `brulion-tr` (preserving placeholders and
-    diacritics).
-  * **Tests:** Unit tests in `brulion-tr` and `brulion-app-io` verifying English, Polish, and
-    German formatting of those warnings.
-
 * **Make Settings › Editor "Try again" retry failed spellcheck saves (or hide when not retryable)**
   *(proposed by Fable 5.2 in PR #304, 2026-12-14)*
   * **Problem:** `SettingsEditorSection.tsx` shares one "Try again" button across settings patches
@@ -702,3 +691,19 @@ no open items left.
     `docs/TAURI.md` (and documents any currently undocumented command/event in `docs/TAURI.md`).
   * **Tests:** `cargo test --manifest-path src-tauri/Cargo.toml --locked documented_events_and_commands_match_the_code`
     (verified failing when a command or event name is removed from `docs/TAURI.md`).
+
+* **Wire `brulion_tr::set_translator` to the active UI language across `brulion-app-shell`,
+  `src-tauri`, and `src-wasm`** *(proposed by Opus 5.5 in PR #357, 2026-12-14)*
+  * **Problem:** No production host calls `brulion_tr::set_translator(brulion_tr::catalog_translator(lang))`
+    yet, so Rust `tr!` catalogs (including the Polish/German Todoist import warnings added in PR
+    #357) remain English at runtime; `src-tauri/src/cloud_import.rs` also returns hard-coded
+    English errors (`"Enter the Todoist API token first."`, etc.), and `docs/RUST.md` (R12/P5) plus
+    `rust/crates/brulion-tr/Cargo.toml` still describe Qt's removed `.ts` catalogs.
+  * **Done when:** Startup and language-change paths in `brulion-app-shell`, `src-tauri`, and
+    `src-wasm` install `brulion_tr::catalog_translator(lang)`, `src-tauri/src/cloud_import.rs`
+    uses `brulion-tr` for user-facing messages (with Polish/German entries in `brulion-tr`), and
+    `docs/RUST.md` R12/P5 plus `rust/crates/brulion-tr/Cargo.toml` describe the built-in Rust
+    catalog.
+  * **Tests:** Rust integration tests in `brulion-app-shell`, `src-tauri`, and `brulion-tr`
+    verifying switching UI language to `pl`/`de`/`en` updates `tr!` output live (including Todoist
+    import warnings/errors).
