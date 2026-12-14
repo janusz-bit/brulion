@@ -737,3 +737,21 @@ fn docs_table_matches_the_registry() {
         "only in the docs: {only_docs:?}; only in the registry: {only_registry:?}"
     );
 }
+
+/// The help of the task and query commands names the German words beside the English and
+/// Polish ones (the query parser and `brulion_notebook` read all three).
+#[test]
+fn task_and_query_help_name_german_words() {
+    let rows: [(&str, &[&str]); 4] = [
+        ("task.add", &["najwyższy", "höchste", "niedrigste"]),
+        ("task.set", &["odłożone", "zurückgestellt", "keine"]),
+        ("task.list", &["otwarte", "offen", "art:"]),
+        ("query", &["typ:zadania", "art:aufgaben"]),
+    ];
+    for (id, words) in rows {
+        let help = help_text("brulion-cli", Some(command(id)));
+        for word in words {
+            assert!(help.contains(word), "{id} help lacks {word:?}:\n{help}");
+        }
+    }
+}

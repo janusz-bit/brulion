@@ -757,7 +757,7 @@ pub(super) static COMMANDS: &[CommandDef] = &[
             ArgDef {
                 name: "status",
                 ty: ArgType::String,
-                help: "open (default), todo, doing, done, cancelled, deferred, closed, all — or Polish words",
+                help: "open (default), todo, doing, done, cancelled, deferred, closed, all — or Polish or German words (otwarte, wszystkie; offen, erledigt, alle)",
                 required: false,
                 positional: false,
                 rest: false,
@@ -817,7 +817,7 @@ pub(super) static COMMANDS: &[CommandDef] = &[
             ArgDef {
                 name: "query",
                 ty: ArgType::String,
-                help: "A whole query instead (\"status:open due:<=+7d sort:due\"; type:tasks unless given)",
+                help: "A whole query instead (\"status:open due:<=+7d sort:due\"; type:tasks unless it names a type: type:, typ: or art:)",
                 required: false,
                 positional: false,
                 rest: false,
@@ -911,7 +911,7 @@ pub(super) static COMMANDS: &[CommandDef] = &[
             ArgDef {
                 name: "priority",
                 ty: ArgType::String,
-                help: "highest, high, medium, low, lowest",
+                help: "highest, high, medium, low, lowest — or najwyższy … najniższy, höchste … niedrigste",
                 required: false,
                 positional: false,
                 rest: false,
@@ -965,7 +965,7 @@ pub(super) static COMMANDS: &[CommandDef] = &[
             ArgDef {
                 name: "status",
                 ty: ArgType::String,
-                help: "todo, doing, done, cancelled, deferred, none — or zrobione, w toku, anulowane, odłożone, brak",
+                help: "todo, doing, done, cancelled, deferred, none — or zrobione, w toku, anulowane, odłożone, brak; erledigt, in Arbeit, abgebrochen, zurückgestellt, keine",
                 required: true,
                 positional: true,
                 rest: false,
@@ -2855,7 +2855,7 @@ pub(super) static COMMANDS: &[CommandDef] = &[
             ArgDef {
                 name: "query",
                 ty: ArgType::String,
-                help: "type:tasks status:open due:<=+7d sort:due — keys also in Polish",
+                help: "type:tasks status:open due:<=+7d sort:due — keys also in Polish and German (typ:zadania, art:aufgaben)",
                 required: true,
                 positional: true,
                 rest: true,

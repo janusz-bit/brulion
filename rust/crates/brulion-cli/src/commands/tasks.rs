@@ -5,6 +5,7 @@
 use brulion_dates::{DateSpec, Now, add_days, canonical_recurrence, days_to, iso_date};
 use brulion_index::query::{
     MAX_QUERY_LIMIT, Query, QueryFilter, QueryFilterKind, QueryOptions, parse_query,
+    query_key_tokens,
 };
 use brulion_index::tasktime::{TimeGroup, summarize_time};
 use brulion_index::{TaskRef, run_query};
@@ -184,20 +185,11 @@ fn add_item(call: &mut Call<'_>, mut line: String) -> CommandResult {
     }
 }
 
-/// A task query: `type:tasks` first unless it names a type of its own
-/// (`(^|\s)-?(type|typ):`, case-insensitive).
+/// A task query: `type:tasks` first unless it names a type of its own — a `type:` key in any of
+/// its languages and cases (`type:`, `typ:`, `art:`; negated too), as the query parser reads its
+/// keys (not inside a quoted phrase or a comment).
 fn task_query(source: &str) -> String {
-    let lower = source.to_ascii_lowercase();
-    let bytes = lower.as_bytes();
-    let typed = (0..=bytes.len()).any(|i| {
-        let at_start = i == 0 || ascii_space(char::from(bytes[i - 1]));
-        if !at_start {
-            return false;
-        }
-        let rest = bytes[i..].strip_prefix(b"-").unwrap_or(&bytes[i..]);
-        rest.starts_with(b"type:") || rest.starts_with(b"typ:")
-    });
-    if typed {
+    if query_key_tokens(source).iter().any(|t| t.key == "type") {
         source.to_owned()
     } else {
         format!("type:tasks {source}")
@@ -357,7 +349,7 @@ pub(super) fn task_add(call: &mut Call<'_>) -> CommandResult {
                 "bad_argument",
                 &tr!(
                     "brulion::cli",
-                    "--priority is highest, high, medium, low, lowest (or najwyższy … najniższy)"
+                    "--priority is highest, high, medium, low, lowest (or najwyższy … najniższy, höchste … niedrigste)"
                 ),
                 Object::new(),
             );
@@ -408,7 +400,10 @@ struct StatusWord {
 
 fn status_word(word: &str) -> StatusWord {
     let key = fold_key(trimmed(word));
-    if matches!(key.as_str(), "none" | "brak" | "no status" | "bez statusu") {
+    if matches!(
+        key.as_str(),
+        "none" | "brak" | "no status" | "bez statusu" | "keine" | "kein status" | "ohne status"
+    ) {
         return StatusWord {
             valid: true,
             status: None,
@@ -535,7 +530,7 @@ pub(super) fn task_set(call: &mut Call<'_>) -> CommandResult {
             "bad_argument",
             &tr!(
                 "brulion::cli",
-                "Status is todo, doing, done, cancelled, deferred or none (also: zrobione, w toku, anulowane, odłożone, brak)"
+                "Status is todo, doing, done, cancelled, deferred or none (also: zrobione, w toku, anulowane, odłożone, brak; erledigt, in Arbeit, abgebrochen, zurückgestellt, keine)"
             ),
             details,
         );
@@ -1330,6 +1325,18 @@ mod tests {
             ("TYPE:Tasks", "TYPE:Tasks"),
             ("tag:żółw", "type:tasks tag:żółw"),
             ("", "type:tasks "),
+            // German: art: (also negated, any case).
+            ("art:aufgaben status:offen", "art:aufgaben status:offen"),
+            ("Art:Aufgaben x", "Art:Aufgaben x"),
+            ("-art:seiten", "-art:seiten"),
+            ("x ART:blöcke", "x ART:blöcke"),
+            ("kart:x", "type:tasks kart:x"),
+            // Quoted phrases and comments name no type.
+            ("\"art:aufgaben\"", "type:tasks \"art:aufgaben\""),
+            (
+                "status:open // type:pages",
+                "type:tasks status:open // type:pages",
+            ),
         ];
         for (input, want) in rows {
             assert_eq!(task_query(input), want, "{input:?}");
@@ -1346,6 +1353,11 @@ mod tests {
             ("brak", true, None),
             ("None", true, None),
             ("bez statusu", true, None),
+            ("erledigt", true, Some(TaskStatus::Done)),
+            ("Zurückgestellt", true, Some(TaskStatus::Deferred)),
+            ("keine", true, None),
+            ("Kein Status", true, None),
+            ("ohne Status", true, None),
             ("gotowe", false, None),
             ("", false, None),
         ];
