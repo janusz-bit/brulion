@@ -57,14 +57,6 @@
   gap: var(--brulion-space-3);
   flex-wrap: wrap;
 }
-.settings-sync-schedule__title {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--brulion-space-2);
-  font-size: var(--brulion-text-body);
-  color: var(--brulion-fg);
-  font-weight: 500;
-}
 .settings-sync-keychain {
   display: flex;
   align-items: center;
@@ -81,19 +73,6 @@
 .settings-sync-keychain__badge > svg,
 .settings-sync-keychain .b-badge > svg {
   flex-shrink: 0;
-}
-.settings-sync-keychain-row {
-  display: grid;
-  gap: var(--brulion-space-1);
-  padding-top: var(--brulion-space-3);
-  border-top: 1px solid var(--brulion-border-subtle);
-}
-.settings-sync-dirty-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: var(--brulion-radius-full);
-  background: var(--brulion-accent);
-  display: inline-block;
 }
 
 .sync-progress {
@@ -705,12 +684,6 @@
 }
 
 /* --- 3. GitHub / GitLab / Forgejo Wizards --- */
-.github-wizard-actions {
-  display: flex;
-  gap: var(--brulion-space-2);
-  flex-wrap: wrap;
-  padding-top: var(--brulion-space-2);
-}
 .git-wizard {
   display: flex;
   flex-direction: column;
@@ -798,32 +771,12 @@
   border-top: 1px solid var(--brulion-border-subtle);
   flex-wrap: wrap;
 }
-
-.git-commit-modal {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
 .git-commit {
   display: grid;
   grid-template-columns: 320px 1fr;
   min-height: 260px;
   max-height: 46vh;
   position: relative;
-}
-.git-commit__list {
-  overflow: auto;
-  border-inline-end: 1px solid var(--brulion-border-subtle);
-}
-.git-commit__list-bar {
-  display: flex;
-  align-items: center;
-  gap: var(--brulion-space-2);
-  padding: var(--brulion-space-2) var(--brulion-space-3);
-  border-bottom: 1px solid var(--brulion-border-subtle);
-  position: sticky;
-  top: 0;
-  background: var(--brulion-bg-elevated);
 }
 .git-commit__file {
   display: flex;
@@ -832,110 +785,6 @@
   min-height: 32px;
   padding-inline: var(--brulion-space-3);
   cursor: pointer;
-}
-.git-commit__file:hover {
-  background: var(--brulion-bg-hover);
-}
-.git-commit__file[aria-selected='true'] {
-  background: var(--brulion-bg-selected);
-}
-.git-commit__status {
-  width: 18px;
-  text-align: center;
-  border-radius: var(--brulion-radius-xs);
-  font-family: var(--brulion-font-mono);
-  font-size: var(--brulion-text-meta);
-  flex-shrink: 0;
-}
-.git-commit__status--added {
-  background: var(--brulion-success-bg);
-  color: var(--brulion-success-text);
-}
-.git-commit__status--modified {
-  background: var(--brulion-info-bg);
-  color: var(--brulion-info-text);
-}
-.git-commit__status--deleted {
-  background: var(--brulion-danger-bg);
-  color: var(--brulion-danger-text);
-}
-.git-commit__diff {
-  overflow: auto;
-  background: var(--brulion-bg-sunken);
-  font-family: var(--brulion-font-mono);
-  font-size: var(--brulion-text-meta);
-}
-.git-commit__diff-head {
-  position: sticky;
-  top: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--brulion-space-2);
-  padding: var(--brulion-space-2) var(--brulion-space-3);
-  background: var(--brulion-bg-elevated);
-  border-bottom: 1px solid var(--brulion-border-subtle);
-}
-.git-diff__line {
-  display: grid;
-  grid-template-columns: 5ch 5ch 2ch 1fr;
-  white-space: pre;
-  padding-inline: var(--brulion-space-2);
-}
-.git-diff__line--add {
-  background: var(--brulion-diff-add-bg);
-}
-.git-diff__line--del {
-  background: var(--brulion-diff-del-bg);
-}
-.git-diff__line--add .git-diff__marker {
-  color: var(--brulion-diff-add-strong);
-}
-.git-diff__line--del .git-diff__marker {
-  color: var(--brulion-diff-del-strong);
-}
-.git-diff__hunk {
-  color: var(--brulion-fg-faint);
-  background: var(--brulion-bg-well);
-}
-.git-diff__lineno {
-  color: var(--brulion-fg-faint);
-  text-align: end;
-  user-select: none;
-}
-.git-commit__form {
-  display: grid;
-  gap: var(--brulion-space-3);
-  padding: var(--brulion-space-4);
-  border-top: 1px solid var(--brulion-border-subtle);
-}
-.git-commit__proposal {
-  display: grid;
-  gap: var(--brulion-space-3);
-  padding: var(--brulion-space-3);
-  border-radius: var(--brulion-radius-md);
-  background: var(--brulion-bg-elevated2);
-}
-.git-commit__counter {
-  font-size: var(--brulion-text-meta);
-  color: var(--brulion-fg-faint);
-  font-variant-numeric: tabular-nums;
-}
-.git-commit__counter--long {
-  color: var(--brulion-warning-text);
-}
-.git-commit__done {
-  display: grid;
-  place-items: center;
-  gap: var(--brulion-space-3);
-  padding: var(--brulion-space-8);
-  text-align: center;
-}
-.git-commit__skeleton {
-  height: 14px;
-  margin: var(--brulion-space-3);
-  border-radius: var(--brulion-radius-xs);
-  background: var(--brulion-bg-elevated2);
 }
 
 /* --- 4. Backups Schedule, Retention, Row Actions & Restore Dialog --- */
@@ -1170,22 +1019,6 @@
   }
   .git-commit {
     grid-template-columns: 1fr;
-  }
-  .git-commit__list {
-    border-inline-end: 0;
-    max-height: 40vh;
-  }
-  .git-commit__diff {
-    display: none;
-    position: absolute;
-    inset: 0;
-    z-index: 2;
-  }
-  .git-commit[data-mobile-diff-open='true'] .git-commit__diff {
-    display: block;
-  }
-  .git-commit__file {
-    min-height: 44px;
   }
   .git-wizard__repo-row {
     grid-template-columns: 1fr;

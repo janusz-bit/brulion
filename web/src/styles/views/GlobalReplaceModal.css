@@ -1,0 +1,177 @@
+/*
+ * GlobalReplaceModal: the rules of the entry stylesheets that can only match inside this chunk's own elements,
+ * loaded with its lazy chunk instead of at start (docs/PERFORMANCE.md "Cold start: the entry
+ * chunk and stylesheet"). Each keeps its place relative to the others; moving a rule here puts it after the
+ * entry stylesheet, so a rule stays there when an entry rule after it could style the same
+ * element with the same specificity.
+ */
+/* From app.css */
+.replace-modal {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.replace-controls {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-3) var(--brulion-space-4);
+  border-bottom: 1px solid var(--brulion-border-subtle);
+}
+.replace-input-row {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+}
+.replace-input-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+.replace-input-icon {
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--brulion-fg-muted);
+  pointer-events: none;
+}
+.replace-field {
+  padding-left: 34px;
+  background: var(--brulion-bg-well);
+}
+.replace-toggles {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.replace-error {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-danger-text);
+}
+.replace-summary-bar__left {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--brulion-space-2);
+}
+.replace-summary-bar__selected {
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+}
+.replace-results {
+  flex: 1;
+  min-height: 160px;
+  overflow-y: auto;
+  padding: var(--brulion-space-3) var(--brulion-space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-3);
+}
+.replace-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--brulion-space-8) var(--brulion-space-4);
+  color: var(--brulion-fg-muted);
+  font-size: var(--brulion-text-body);
+  text-align: center;
+}
+.replace-file-card--excluded {
+  opacity: 0.55;
+}
+.replace-file-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--brulion-border-subtle);
+  cursor: pointer;
+}
+.replace-file-card__left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.replace-checkbox {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--brulion-accent);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.replace-file-card__samples {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 0;
+  font-family: var(--brulion-font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.replace-sample {
+  display: flex;
+  flex-direction: column;
+}
+.replace-diff-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 2px 12px;
+  color: var(--brulion-fg);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.replace-diff-line--before {
+  background: var(--brulion-diff-del-bg);
+}
+.replace-diff-line--before .replace-diff-line__sign {
+  color: var(--brulion-danger-text);
+}
+.replace-diff-line--after {
+  background: var(--brulion-diff-add-bg);
+}
+.replace-diff-line--after .replace-diff-line__sign {
+  color: var(--brulion-success-text);
+}
+.replace-diff-line__num {
+  min-width: 28px;
+  color: var(--brulion-fg-faint);
+  font-size: var(--brulion-text-meta);
+  flex-shrink: 0;
+}
+.replace-diff-line__sign {
+  font-weight: 600;
+  user-select: none;
+  flex-shrink: 0;
+}
+.replace-diff-line__text {
+  min-width: 0;
+}
+.replace-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-3) var(--brulion-space-4);
+  border-top: 1px solid var(--brulion-border);
+}
+.replace-footer__hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+}
+.replace-footer__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+}

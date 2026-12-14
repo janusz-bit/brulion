@@ -20,6 +20,7 @@ keystore.properties
 /dist-android-libs/
 /dist-android-tauri/
 /dist-wasm/
+/dist-wasm-web/
 /dist-wasm-single/
 /dist-fdroid/
 /tests/screenshots/

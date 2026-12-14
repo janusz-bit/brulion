@@ -1189,37 +1189,6 @@ input[type='search']::-webkit-search-decoration {
    8. Calendar Compact Dots (v0.38.3 CalendarMonthGrid.qml)
    ========================================================================== */
 
-.calendar-cell__dots {
-  display: none;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  margin-top: 2px;
-}
-
-.calendar-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: var(--brulion-radius-full);
-  flex-shrink: 0;
-}
-
-.calendar-dot--overdue {
-  background: var(--brulion-danger);
-}
-
-.calendar-dot--reminder {
-  background: var(--brulion-reminder);
-}
-
-.calendar-dot--task {
-  background: var(--brulion-info);
-}
-
-.calendar-dot--external {
-  background: var(--brulion-agent);
-}
-
 /* ==========================================================================
    9. Mobile Shell (Portrait < 720px & Phone Landscape) View-Level Refinements
    ========================================================================== */
@@ -1395,32 +1364,6 @@ input[type='search']::-webkit-search-decoration {
 }
 
 /* Calendar: show crisp dots in compact phone cells instead of mangled 2-char pills */
-:root[data-mobile-shell='true'] .calendar-grid {
-  grid-template-columns: 22px repeat(7, minmax(0, 1fr));
-  gap: 3px;
-}
-
-:root[data-mobile-shell='true'] .calendar-cell {
-  min-height: 52px;
-  padding: 5px 2px;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 3px;
-}
-
-:root[data-mobile-shell='true'] .calendar-cell .calendar-pill,
-:root[data-mobile-shell='true'] .calendar-cell__more {
-  display: none;
-}
-
-:root[data-mobile-shell='true'] .calendar-cell__dots {
-  display: inline-flex;
-}
-
-:root[data-mobile-shell='true'] .calendar-day-panel {
-  margin-top: 14px;
-  padding: 12px;
-}
 
 /* Settings: grouped rounded-card menu + curved top sheet & detail stack */
 :root[data-mobile-shell='true'] .shell-sheet-wrap--mobile.shell-sheet-wrap--settings {
@@ -1443,40 +1386,6 @@ input[type='search']::-webkit-search-decoration {
   background: var(--brulion-bg-pane);
 }
 
-:root[data-mobile-shell='true'] .settings-layout.settings-layout--mobile {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  margin: 0;
-  gap: 16px;
-  padding:
-    16px
-    calc(14px + max(env(safe-area-inset-right), var(--brulion-safe-right)))
-    calc(116px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)))
-    calc(14px + max(env(safe-area-inset-left), var(--brulion-safe-left)));
-}
-
-:root[data-mobile-shell='true'] .settings-layout.settings-layout--mobile-detail {
-  padding:
-    14px
-    calc(16px + max(env(safe-area-inset-right), var(--brulion-safe-right)))
-    calc(116px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)))
-    calc(16px + max(env(safe-area-inset-left), var(--brulion-safe-left)));
-}
-
-:root[data-mobile-shell='true'] .settings-layout--mobile .settings-theme-cards {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
-:root[data-mobile-shell='true'] .settings-layout--mobile .settings-nav-group__label {
-  padding-left: 18px;
-}
-
-:root[data-mobile-shell='true'].mobile-keyboard-open .settings-layout.settings-layout--mobile {
-  padding-bottom: 40px;
-}
-
 :root[data-mobile-shell='true'] .settings-sync-config .b-field {
   min-height: 40px;
   scroll-margin-top: 20px;
@@ -1484,23 +1393,6 @@ input[type='search']::-webkit-search-decoration {
 }
 
 /* Agents: fix horizontal branch pill overflow, sub-tab wrapping, and bottom pill clearance */
-:root[data-mobile-shell='true'] .agents-layout--mobile .agents-unified-head {
-  padding: 10px 12px;
-  gap: 8px;
-}
-
-:root[data-mobile-shell='true'] .agents-layout--mobile .agents-unified-crumbs {
-  flex: 1 1 100%;
-  flex-wrap: wrap;
-  max-width: 100%;
-  overflow: hidden;
-}
-
-:root[data-mobile-shell='true'] .agents-layout--mobile .agents-unified-branch-badge {
-  max-width: 100%;
-  min-width: 0;
-  overflow: hidden;
-}
 
 :root[data-mobile-shell='true'] .agents-layout--mobile .agents-tabs-bar {
   max-width: 100%;
@@ -1514,18 +1406,6 @@ input[type='search']::-webkit-search-decoration {
   justify-content: flex-start;
   flex-wrap: nowrap;
   gap: 6px;
-}
-
-:root[data-mobile-shell='true'] .agents-layout--mobile .agents-tabs-bar::-webkit-scrollbar {
-  display: none;
-}
-
-:root[data-mobile-shell='true'] .agents-layout--mobile .agents-tabs-bar .b-segmented {
-  display: inline-flex;
-  flex-wrap: nowrap;
-  width: max-content;
-  min-width: max-content;
-  margin-right: 12px;
 }
 
 :root[data-mobile-shell='true'] .tasks-filter-bar-row {
@@ -1556,26 +1436,6 @@ input[type='search']::-webkit-search-decoration {
 :root[data-mobile-shell='true'] .tasks-saved-queries > * {
   flex-shrink: 0;
   white-space: nowrap;
-}
-
-:root[data-mobile-shell='true'] .agents-layout--mobile .agents-tabs-bar .b-segmented__item {
-  white-space: nowrap;
-  flex-shrink: 0;
-  padding: 0 12px;
-}
-
-:root[data-mobile-shell='true'] .agents-layout--mobile .agents-composer-wrap {
-  padding: 8px 12px calc(86px + max(env(safe-area-inset-bottom), var(--brulion-safe-bottom)));
-}
-
-:root[data-mobile-shell='true'].mobile-keyboard-open .agents-layout--mobile .agents-composer-wrap {
-  padding-bottom: max(10px, env(safe-area-inset-bottom), var(--brulion-safe-bottom));
-}
-
-:root[data-mobile-shell='true'][data-android-ime='open']
-  .agents-layout--mobile
-  .agents-composer-wrap {
-  padding-bottom: 8px;
 }
 
 /* ==========================================================================
@@ -1626,66 +1486,6 @@ input[type='search']::-webkit-search-decoration {
    ========================================================================== */
 
 /* Agents Model Picker: full-width bottom sheet instead of overflowing desktop dropdown */
-:root[data-mobile-shell='true'] .agents-unified-model__scrim {
-  position: fixed;
-  inset: 0;
-  z-index: 85;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  background: var(--brulion-scrim-drawer);
-}
-
-:root[data-mobile-shell='true'] .agents-unified-model__popover {
-  position: relative;
-  top: auto;
-  left: auto;
-  right: auto;
-  width: 100%;
-  max-width: 560px;
-  max-height: min(74dvh, 540px);
-  margin-bottom: var(--brulion-ime-bottom, 0px);
-  padding-bottom: max(12px, env(safe-area-inset-bottom), var(--brulion-safe-bottom));
-  padding-left: max(0px, env(safe-area-inset-left), var(--brulion-safe-left));
-  padding-right: max(0px, env(safe-area-inset-right), var(--brulion-safe-right));
-  border-radius: var(--brulion-radius-sheet) var(--brulion-radius-sheet) 0 0;
-  border-bottom: none;
-  box-shadow: var(--brulion-shadow-sheet);
-}
-
-:root[data-mobile-shell='true'] .agents-unified-model__sheet-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 6px 12px 4px 18px;
-}
-
-:root[data-mobile-shell='true'] .agents-unified-model__sheet-title {
-  font-size: var(--brulion-text-title);
-  font-weight: 600;
-  color: var(--brulion-fg);
-}
-
-:root[data-mobile-shell='true'] .agents-unified-model__search {
-  margin: 8px 14px 4px;
-}
-
-:root[data-mobile-shell='true'] .agents-unified-model__list {
-  flex: 1;
-  max-height: none;
-  padding: 8px 14px 12px;
-  overflow-y: auto;
-  scrollbar-width: none;
-}
-
-:root[data-mobile-shell='true'] .agents-unified-model__list::-webkit-scrollbar {
-  display: none;
-}
-
-:root[data-mobile-shell='true'] .agents-unified-model__option {
-  min-height: 46px;
-  padding: 10px 12px;
-}
 
 /* Editor Slash Menu & [[/# Autocomplete: docked sheet above bottom pill or MobileKeyboardBar & IME */
 :root[data-mobile-shell='true'] .editor-autocomplete {
@@ -1875,33 +1675,6 @@ input[type='search']::-webkit-search-decoration {
   font-size: var(--brulion-text-label);
 }
 
-:root[data-mobile-shell='true'] .extension-row {
-  padding: 12px;
-}
-
-:root[data-mobile-shell='true'] .extension-row__top {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 10px;
-}
-
-:root[data-mobile-shell='true'] .extension-row__controls {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  width: 100%;
-}
-
-:root[data-mobile-shell='true'] .extension-row__commands {
-  padding-left: 0;
-}
-
-:root[data-mobile-shell='true'] .gym-quick-card {
-  flex-wrap: wrap;
-}
-
 :root[data-mobile-shell='true'] .gym-quick-card__actions {
   width: 100%;
   justify-content: flex-start;
@@ -2082,62 +1855,6 @@ input[type='search']::-webkit-search-decoration {
 }
 
 /* Agents: compact 2-row mobile header + mobile Threads & Devices bottom sheet */
-:root[data-mobile-shell='true'] .agents-mobile-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 12px 6px;
-  border-bottom: 1px solid var(--brulion-border-subtle);
-  background: var(--brulion-bg-canvas);
-}
-
-:root[data-mobile-shell='true'] .agents-mobile-bar__thread-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1;
-  min-width: 0;
-  min-height: 38px;
-  padding: 4px 10px;
-  border-radius: var(--brulion-radius-md);
-  background: var(--brulion-bg-pane);
-  border: 1px solid var(--brulion-border-subtle);
-  color: var(--brulion-fg);
-  font-size: var(--brulion-text-body);
-  font-weight: 600;
-  text-align: left;
-}
-
-:root[data-mobile-shell='true'] .agents-mobile-bar__thread-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-:root[data-mobile-shell='true'] .agents-mobile-bar__chev {
-  color: var(--brulion-fg-muted);
-  flex-shrink: 0;
-}
-
-:root[data-mobile-shell='true'] .agents-mobile-bar__actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-:root[data-mobile-shell='true'] .agents-mobile-bar__actions .agents-unified-model__btn {
-  max-width: 136px;
-  min-height: 38px;
-  padding: 0 10px;
-}
-
-:root[data-mobile-shell='true'] .agents-mobile-bar__actions .agents-unified-model__effort {
-  display: none;
-}
 
 :root[data-mobile-shell='true'] .agents-mobile-bar__new-btn {
   width: 38px;
@@ -2149,108 +1866,6 @@ input[type='search']::-webkit-search-decoration {
   color: var(--brulion-fg);
 }
 
-:root[data-mobile-shell='true'] .agents-mobile-projects-pill {
-  flex-shrink: 0;
-  white-space: nowrap;
-  min-height: 32px;
-}
-
-:root[data-mobile-shell='true'] .agents-mobile-threads-scrim {
-  position: fixed;
-  inset: 0;
-  z-index: 84;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  background: var(--brulion-scrim-drawer);
-}
-
-:root[data-mobile-shell='true'] .agents-mobile-threads-sheet {
-  width: 100%;
-  max-width: 560px;
-  max-height: min(78dvh, 620px);
-  display: flex;
-  flex-direction: column;
-  background: var(--brulion-bg-rail);
-  border-radius: var(--brulion-radius-sheet) var(--brulion-radius-sheet) 0 0;
-  border-top: 1px solid var(--brulion-border-subtle);
-  box-shadow: var(--brulion-shadow-sheet);
-  padding-bottom: max(12px, env(safe-area-inset-bottom), var(--brulion-safe-bottom));
-  padding-left: max(0px, env(safe-area-inset-left), var(--brulion-safe-left));
-  padding-right: max(0px, env(safe-area-inset-right), var(--brulion-safe-right));
-}
-
-:root[data-mobile-shell='true'][data-theme='light'] .agents-mobile-threads-sheet {
-  background: var(--brulion-bg-pane);
-}
-
-:root[data-mobile-shell='true'] .agents-mobile-threads-sheet__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 6px 12px 8px 18px;
-  border-bottom: none;
-}
-
-:root[data-mobile-shell='true'] .agents-mobile-threads-sheet__title {
-  font-size: var(--brulion-text-title);
-  font-weight: 600;
-  color: var(--brulion-fg);
-}
-
-:root[data-mobile-shell='true'] .agents-mobile-threads-sheet__scroll {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 6px 14px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  scrollbar-width: none;
-}
-
-:root[data-mobile-shell='true'] .agents-mobile-threads-sheet__scroll::-webkit-scrollbar {
-  display: none;
-}
-
-:root[data-mobile-shell='true'] .agents-mobile-threads-sheet__section {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-:root[data-mobile-shell='true'] .agents-mobile-threads-sheet__label {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 14px;
-  font-size: var(--brulion-text-margin);
-  font-weight: 500;
-  text-transform: none;
-  letter-spacing: 0;
-  color: var(--brulion-fg-muted);
-}
-
-:root[data-mobile-shell='true'] .agents-mobile-threads-sheet__card {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 6px;
-  border-radius: var(--brulion-radius-xl);
-  background: var(--brulion-bg-elevated);
-}
-
-:root[data-mobile-shell='true'][data-theme='light'] .agents-mobile-threads-sheet__card {
-  border: 1px solid var(--brulion-border-subtle);
-}
-
-:root[data-mobile-shell='true'] .agents-mobile-threads-sheet__foot {
-  padding-top: 4px;
-  border-top: none;
-  display: flex;
-  justify-content: flex-start;
-}
-
 /* Page Source editor: full-height clean mobile editor without desktop resize handle */
 :root[data-mobile-shell='true'] .page-source-editor {
   min-height: 55dvh;
@@ -2258,81 +1873,14 @@ input[type='search']::-webkit-search-decoration {
 }
 
 /* Canvas & Graph: non-wrapping segmented mode tabs & maximized mobile canvas height */
-:root[data-mobile-shell='true'] .canvas-header-controls {
-  width: 100%;
-  justify-content: space-between;
-}
-
-:root[data-mobile-shell='true'] .canvas-header-controls .b-segmented__item {
-  white-space: nowrap;
-}
-
-:root[data-mobile-shell='true'] .canvas-board {
-  min-height: 58dvh;
-}
-
-:root[data-mobile-shell='true'] .graph-canvas-wrap {
-  min-height: 56dvh;
-}
 
 /* Habits: even 3-column mobile KPI strip */
-:root[data-mobile-shell='true'] .habits-kpi-strip {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
-
-:root[data-mobile-shell='true'] .habits-kpi {
-  justify-content: space-between;
-  min-height: 70px;
-}
 
 /* Settings → Reminders mobile touch layout & anti-overflow rules */
-:root[data-mobile-shell='true'] .settings-layout--mobile .settings-reminders-banner {
-  flex-direction: column;
-  align-items: flex-start;
-}
-
-:root[data-mobile-shell='true'] .settings-layout--mobile .settings-reminders-switch-row {
-  min-height: 48px;
-}
-
-:root[data-mobile-shell='true'] .settings-layout--mobile .settings-reminders-time-control {
-  width: 100%;
-  align-items: flex-start;
-}
-
-:root[data-mobile-shell='true'] .settings-layout--mobile .settings-reminders-segmented-row {
-  width: 100%;
-}
-
-:root[data-mobile-shell='true'] .settings-layout--mobile .settings-reminders-segmented-row .b-segmented {
-  flex: 1 1 0;
-  width: 100%;
-}
-
-:root[data-mobile-shell='true'] .settings-layout--mobile .settings-reminders-segmented-row .b-segmented__item,
-:root[data-mobile-shell='true'] .settings-layout--mobile .settings-sound-row__controls .b-segmented__item {
-  min-height: 44px;
-}
 
 :root[data-mobile-shell='true'] .settings-layout--mobile .settings-stepper .b-btn--icon {
   min-width: 44px;
   min-height: 44px;
-}
-
-:root[data-mobile-shell='true'] .settings-layout--mobile .settings-sound-row__controls {
-  flex-direction: column;
-  align-items: flex-start;
-}
-
-:root[data-mobile-shell='true'] .settings-layout--mobile .settings-sound-row__controls .b-segmented {
-  width: 100%;
-}
-
-:root[data-mobile-shell='true'] .settings-layout--mobile .settings-sound-row__detail {
-  flex-direction: column;
-  align-items: stretch;
 }
 
 :root[data-mobile-shell='true'] .settings-layout--mobile .settings-sound-row__detail select.b-field,
@@ -2340,16 +1888,6 @@ input[type='search']::-webkit-search-decoration {
   width: 100%;
   max-width: 100%;
   min-height: 44px;
-}
-
-:root[data-mobile-shell='true'] .settings-layout--mobile .settings-reminder-item {
-  min-height: 48px;
-  align-items: center;
-}
-
-:root[data-mobile-shell='true'] .settings-layout--mobile .settings-reminder-item__main {
-  flex-wrap: wrap;
-  row-gap: var(--brulion-space-1);
 }
 
 :root[data-mobile-shell='true'] .settings-layout--mobile .settings-reminder-item .b-btn--icon {
@@ -2373,61 +1911,9 @@ input[type='search']::-webkit-search-decoration {
    Calendar Week / Day Views, Event & Add Dialogs, Multi-Account CalDAV Mobile
    ========================================================================== */
 
-:root[data-mobile-shell='true'] .calendar-header {
-  flex-wrap: wrap;
-  row-gap: var(--brulion-space-2);
-}
-
-:root[data-mobile-shell='true'] .calendar-header__nav {
-  flex: 1 1 auto;
-}
-
-:root[data-mobile-shell='true'] .calendar-header__tools {
-  flex: 1 0 100%;
-  justify-content: space-between;
-}
-
 :root[data-mobile-shell='true'] .calendar-mode-switch {
   order: 3;
   flex: 1 0 100%;
-}
-
-:root[data-mobile-shell='true'] .calendar-sync {
-  min-width: 44px;
-  min-height: 44px;
-  justify-content: center;
-}
-
-:root[data-mobile-shell='true'] .calendar-week {
-  --cal-days: 3;
-  --cal-gutter: 40px;
-  border-radius: var(--brulion-radius-md);
-}
-
-:root[data-mobile-shell='true'] .calendar-week__inner {
-  min-width: 0;
-}
-
-:root[data-mobile-shell='true'] .calendar-timeline {
-  padding-bottom: calc(88px + var(--brulion-safe-bottom, 0px));
-}
-
-:root[data-mobile-shell='true'] .calendar-day-view .calendar-timeline {
-  --cal-gutter: 40px;
-}
-
-:root[data-mobile-shell='true'] .calendar-day-view__check-btn {
-  width: 44px;
-  height: 44px;
-}
-
-:root[data-mobile-shell='true'] .calendar-event {
-  padding: 2px 4px;
-  font-size: var(--brulion-text-label);
-}
-
-:root[data-mobile-shell='true'] .calendar-form__row {
-  grid-template-columns: 1fr;
 }
 
 :root[data-mobile-shell='true'] .b-modal--calendar-event,
@@ -2437,10 +1923,6 @@ input[type='search']::-webkit-search-decoration {
   max-height: calc(92dvh - var(--brulion-ime-bottom, 0px));
   align-self: flex-end;
   border-radius: var(--brulion-radius-sheet) var(--brulion-radius-sheet) 0 0;
-}
-
-:root[data-mobile-shell='true'] .calendar-event-dialog__footer {
-  padding-bottom: var(--brulion-space-3);
 }
 
 :root[data-mobile-shell='true'] .caldav-account__actions {
@@ -2468,86 +1950,16 @@ input[type='search']::-webkit-search-decoration {
 
 /* Agents: the thread picker keeps a readable width; the model picker and "new thread" wrap onto
    their own line when the three do not fit in one row. */
-:root[data-mobile-shell='true'] .agents-mobile-bar {
-  flex-wrap: wrap;
-  row-gap: 6px;
-}
-
-:root[data-mobile-shell='true'] .agents-mobile-bar__thread-btn {
-  flex: 1 1 168px;
-  min-width: 144px;
-}
-
-:root[data-mobile-shell='true'] .agents-mobile-bar__actions {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 100%;
-  margin-left: auto;
-}
-
-:root[data-mobile-shell='true'] .agents-mobile-bar__actions .agents-unified-model__btn {
-  min-width: 0;
-}
 
 /* Agents sub-tabs: scroll sideways with every label whole and room after the last one. */
-:root[data-mobile-shell='true'] .agents-layout--mobile .agents-tabs-bar {
-  scroll-padding-inline: 12px;
-  overscroll-behavior-x: contain;
-  -webkit-overflow-scrolling: touch;
-}
-
-:root[data-mobile-shell='true'] .agents-layout--mobile .agents-tabs-bar .b-segmented {
-  flex: 0 0 auto;
-  min-width: 0;
-}
 
 :root[data-mobile-shell='true'] .agents-layout--mobile .agents-tabs-bar > * {
   flex-shrink: 0;
 }
 
-:root[data-mobile-shell='true'] .agents-layout--mobile .agents-tabs-bar::after {
-  content: '';
-  flex: 0 0 6px;
-}
-
 /* Calendar week/day timeline: the current-time label fits the 40px phone gutter. */
-:root[data-mobile-shell='true'] .calendar-timeline__hours .calendar-now__gutter {
-  left: 0;
-  right: 0;
-  padding: 2px 4px 2px 0;
-  font-size: 10px;
-  letter-spacing: -0.02em;
-  text-align: right;
-}
-
-:root[data-mobile-shell='true'] .calendar-timeline__hour-label {
-  padding-right: 4px;
-}
 
 /* Calendar month → day panel: the title takes the full row, its chips go underneath. */
-:root[data-mobile-shell='true'] .calendar-day-panel .sheet-row {
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  gap: 4px;
-}
-
-:root[data-mobile-shell='true'] .calendar-day-panel .calendar-day-view__row-lead {
-  flex: 0 0 auto;
-  width: 100%;
-  align-items: flex-start;
-}
-
-:root[data-mobile-shell='true'] .calendar-day-panel .calendar-day-view__row-lead > span:last-child {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-:root[data-mobile-shell='true'] .calendar-day-panel .calendar-entry__badges,
-:root[data-mobile-shell='true'] .calendar-day-panel .calendar-external-chips {
-  flex-wrap: wrap;
-  max-width: 100%;
-}
 
 @media (max-width: 640px) {
   .calendar-day-panel .sheet-row {
@@ -2555,18 +1967,6 @@ input[type='search']::-webkit-search-decoration {
     align-items: flex-start;
     justify-content: center;
     gap: 4px;
-  }
-
-  .calendar-day-panel .calendar-day-view__row-lead {
-    flex: 0 0 auto;
-    width: 100%;
-    align-items: flex-start;
-  }
-
-  .calendar-day-panel .calendar-entry__badges,
-  .calendar-day-panel .calendar-external-chips {
-    flex-wrap: wrap;
-    max-width: 100%;
   }
 }
 

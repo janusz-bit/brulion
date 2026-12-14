@@ -51,6 +51,7 @@ import {
   writeStoredCalendarMode,
   type MergedCalendarItem,
 } from './calendarHelpers';
+import '@/styles/views/CalendarView.css';
 
 export { deduplicateCalendarItems, type MergedCalendarItem } from './calendarHelpers';
 

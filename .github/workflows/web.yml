@@ -52,3 +52,6 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Check what a start loads
+        run: npm run bundle:check

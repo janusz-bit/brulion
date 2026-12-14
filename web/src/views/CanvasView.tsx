@@ -51,6 +51,7 @@ import { useViewport } from '@/shell/useViewport';
 import { useAppStore } from '@/store/appStore';
 import { resolveTokenColorForSvg } from '@/styles/theme';
 import { DrawingBoard } from './DrawingBoard';
+import '@/styles/views/CanvasView.css';
 
 type BoardMode = 'canvas' | 'sketch';
 type CanvasAlign = 'left' | 'center-h' | 'right' | 'top' | 'middle-v' | 'bottom';

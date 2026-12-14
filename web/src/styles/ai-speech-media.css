@@ -19,11 +19,6 @@
 .asm-dot[data-state='starting'] { background: var(--brulion-agent); animation: asm-pulse 1s ease-in-out infinite alternate; }
 .asm-dot[data-state='error'] { background: var(--brulion-danger); }
 
-.asm-mono {
-  font-family: var(--brulion-font-mono);
-  font-variant-numeric: tabular-nums;
-}
-
 .asm-icon-btn {
   display: inline-grid;
   place-items: center;
@@ -69,162 +64,10 @@
 @keyframes asm-level { from { transform: scaleY(0.25); } to { transform: scaleY(1); } }
 
 /* ---------- 1. Settings: on-device LLM ---------- */
-
-.ai-local {
-  display: flex;
-  flex-direction: column;
-  gap: var(--brulion-space-4);
-}
-
-.ai-runtime {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-areas: 'dot main actions' 'ctx ctx ctx';
-  align-items: center;
-  column-gap: var(--brulion-space-3);
-  row-gap: var(--brulion-space-3);
-  padding: var(--brulion-space-3) var(--brulion-space-4);
-  border-radius: var(--brulion-radius-lg);
-  background: var(--brulion-bg-well);
-}
-.ai-runtime__dot { grid-area: dot; }
-.ai-runtime__main { grid-area: main; min-width: 0; }
-.ai-runtime__title {
-  font: 500 var(--brulion-text-body)/1.4 var(--brulion-font-ui);
-  color: var(--brulion-fg);
-}
-.ai-runtime[data-state='missing'] .ai-runtime__title { color: var(--brulion-fg-muted); }
-.ai-runtime[data-state='error'] .ai-runtime__title { color: var(--brulion-danger-text); }
-.ai-runtime__meta {
-  font: 400 var(--brulion-text-label)/1.4 var(--brulion-font-mono);
-  font-variant-numeric: tabular-nums;
-  color: var(--brulion-fg-muted);
-  overflow-wrap: anywhere;
-}
-.ai-runtime__actions {
-  grid-area: actions;
-  display: flex;
-  align-items: center;
-  gap: var(--brulion-space-2);
-}
-.ai-runtime__ctx {
-  grid-area: ctx;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--brulion-space-3);
-  padding-top: var(--brulion-space-3);
-  border-top: 1px solid var(--brulion-border-subtle);
-  font-size: var(--brulion-text-body);
-  color: var(--brulion-fg-muted);
-}
-
-.ai-model {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-areas: 'radio main actions' '. progress progress';
-  align-items: start;
-  column-gap: var(--brulion-space-3);
-  row-gap: var(--brulion-space-2);
-  padding: var(--brulion-space-3) var(--brulion-space-2);
-  border-radius: var(--brulion-radius-sm);
-}
-.ai-model + .ai-model { border-top: 1px solid var(--brulion-border-subtle); border-top-left-radius: 0; border-top-right-radius: 0; }
-.ai-model[data-state='ready'] { cursor: pointer; }
-.ai-model[data-state='ready']:hover { background: var(--brulion-bg-hover); }
-.ai-model[data-active='true'] { background: var(--brulion-bg-selected); }
-
-.ai-model__radio {
-  grid-area: radio;
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  margin-top: 2px;
-  padding: 0;
-  border: 1.5px solid var(--brulion-border-control);
-  border-radius: var(--brulion-radius-full);
-  background: transparent;
-  cursor: pointer;
-}
-.ai-model__radio::after {
-  content: '';
-  width: 8px;
-  height: 8px;
-  border-radius: inherit;
-  background: var(--brulion-accent);
-  transform: scale(0);
-  transition: transform var(--brulion-duration-fast) var(--brulion-ease-enter);
-}
-.ai-model__radio[aria-checked='true'] { border-color: var(--brulion-accent); }
-.ai-model__radio[aria-checked='true']::after { transform: scale(1); }
 .ai-model__radio:disabled,
 .ai-model__radio[aria-disabled='true'] { opacity: 0.4; cursor: default; }
-
-.ai-model__main { grid-area: main; min-width: 0; display: flex; flex-direction: column; gap: var(--brulion-space-1); }
-.ai-model__name {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--brulion-space-2);
-  font: 500 var(--brulion-text-body)/1.4 var(--brulion-font-ui);
-  color: var(--brulion-fg);
-}
-.ai-model__meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--brulion-space-2);
-  font: 400 var(--brulion-text-label)/1.4 var(--brulion-font-mono);
-  font-variant-numeric: tabular-nums;
-  color: var(--brulion-fg-muted);
-}
-.ai-model__sub { font-size: var(--brulion-text-label); color: var(--brulion-fg-faint); }
-.ai-model__verify {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--brulion-space-1);
-  font-size: var(--brulion-text-label);
-  color: var(--brulion-success-text);
-}
-.ai-model__verify[data-kind='lowmem'] { color: var(--brulion-warning-text); }
-.ai-model__actions { grid-area: actions; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--brulion-space-2); }
-.ai-model__progress { grid-area: progress; display: flex; flex-direction: column; gap: var(--brulion-space-1); }
 .ai-model[data-state='paused'] .sp-progress__bar { background: var(--brulion-fg-faint); }
 .ai-model[data-state='verifying'] .sp-progress__bar { background: var(--brulion-success); }
-
-.ai-custom {
-  display: flex;
-  flex-direction: column;
-  gap: var(--brulion-space-3);
-  padding: var(--brulion-space-3) var(--brulion-space-2);
-}
-.ai-custom + .ai-custom { border-top: 1px solid var(--brulion-border-subtle); }
-.ai-custom__head { display: flex; align-items: center; gap: var(--brulion-space-3); }
-.ai-custom__file {
-  flex: 1;
-  min-width: 0;
-  font: 500 var(--brulion-text-margin)/1.4 var(--brulion-font-mono);
-  color: var(--brulion-fg);
-  overflow-wrap: anywhere;
-}
-.ai-gguf-meta {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--brulion-space-2) var(--brulion-space-4);
-  margin: 0;
-  padding: var(--brulion-space-3);
-  border-radius: var(--brulion-radius-md);
-  background: var(--brulion-bg-well);
-}
-.ai-gguf-meta dt { font-size: var(--brulion-text-meta); color: var(--brulion-fg-faint); }
-.ai-gguf-meta dd {
-  margin: 0;
-  font: 400 var(--brulion-text-margin)/1.4 var(--brulion-font-mono);
-  color: var(--brulion-fg);
-  overflow-wrap: anywhere;
-}
-.ai-custom__projector { display: flex; flex-wrap: wrap; align-items: center; gap: var(--brulion-space-2); font-size: var(--brulion-text-label); color: var(--brulion-fg-muted); }
 
 /* ---------- 2. Chat: streaming, tools, changes, questions, drawings ---------- */
 
@@ -494,8 +337,6 @@ button.chat-fork-chip:hover { text-decoration: underline; }
   color: var(--brulion-fg-faint);
 }
 .chat-thread-actions { display: flex; gap: 2px; opacity: 0; transition: opacity var(--brulion-duration-fast); }
-.agents-thread-row:hover .chat-thread-actions,
-.agents-thread-row:focus-within .chat-thread-actions { opacity: 1; }
 .chat-thread-rename { width: 100%; height: 28px; font-size: var(--brulion-text-body); }
 
 /* ChatSidePane */
@@ -778,17 +619,6 @@ button.chat-fork-chip:hover { text-decoration: underline; }
 .acp-scope[aria-pressed='true'] > svg { display: block; color: var(--brulion-success-text); }
 
 /* ---------- 5. Semantic / Whisper settings, transcription, dictation ---------- */
-
-.sp-engine-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--brulion-space-2) var(--brulion-space-3);
-  padding-block: var(--brulion-space-2);
-  font-size: var(--brulion-text-body);
-  color: var(--brulion-fg-muted);
-}
 .sp-engine-row__progress { flex: 1 1 100%; display: flex; flex-direction: column; gap: var(--brulion-space-1); }
 .sp-model-name { display: flex; flex-wrap: wrap; align-items: center; gap: var(--brulion-space-2); }
 .sp-model-block[data-state='paused'] .sp-progress__bar { background: var(--brulion-fg-faint); }
@@ -1161,15 +991,7 @@ button.chat-fork-chip:hover { text-decoration: underline; }
 
 @media (max-width: 860px) {
   .asm-icon-btn { width: 44px; height: 44px; }
-
-  .ai-runtime { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: 'dot main' 'actions actions' 'ctx ctx'; }
-  .ai-runtime__actions { justify-content: flex-start; }
-  .ai-runtime__ctx { flex-direction: column; align-items: stretch; }
-  .ai-model { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: 'radio main' '. actions' '. progress'; }
-  .ai-model__radio { width: 22px; height: 22px; }
-  .ai-model__actions { justify-content: flex-start; }
   .ai-model__actions .b-btn { min-height: 44px; }
-  .ai-gguf-meta { grid-template-columns: minmax(0, 1fr); }
 
   .chat-msg__actions { opacity: 1; }
   .chat-thread-actions { display: none; }
@@ -1296,7 +1118,6 @@ button.chat-fork-chip:hover { text-decoration: underline; }
 }
 
 @media (max-width: 560px) {
-  .ai-provider-seg { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ai-report__reasons { grid-template-columns: minmax(0, 1fr); }
 }
 

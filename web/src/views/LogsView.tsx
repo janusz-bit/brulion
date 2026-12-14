@@ -34,6 +34,7 @@ import {
   type DiagLogsSnapshotDto,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import '@/styles/views/LogsView.css';
 
 type SeverityFilter = 'all' | 'warnings' | 'errors';
 

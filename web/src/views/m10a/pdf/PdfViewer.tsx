@@ -32,8 +32,8 @@ import {
 import { Button, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
-  browserPdfAddAnnotation,
   isTauriRuntime,
+  loadBrowserParity,
   pdfAddVisualAnnotation,
   pdfRenderPage,
   pdfSearchText,
@@ -45,6 +45,7 @@ import {
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { M10aFindBar } from '@/views/m10a/shared/M10aPrimitives';
+import '@/styles/views/PdfViewer.css';
 
 const EMPTY_OUTLINE: PdfOutlineEntryDto[] = [];
 const EMPTY_ANNOTATIONS: PdfAnnotationDto[] = [];
@@ -682,7 +683,7 @@ export function PdfViewer({
       }
     } else if (filePath) {
       try {
-        browserPdfAddAnnotation({
+        (await loadBrowserParity()).browserPdfAddAnnotation({
           relativePath: filePath,
           page: ann.page,
           text: ann.text,

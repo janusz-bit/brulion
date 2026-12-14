@@ -75,6 +75,7 @@ import {
   sanitizeSvgMarkup,
 } from './ChatRichCards';
 import { InlineConfirm } from './SettingsM7Primitives';
+import '@/styles/views/AgentsView.css';
 
 type AgentsPanelTab = 'chat' | 'acp' | 'usage' | 'security';
 

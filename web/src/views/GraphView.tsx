@@ -25,6 +25,7 @@ import { useI18n } from '@/i18n/useI18n';
 import type { GraphColorGroupDto, GraphDataResult, PageDetail } from '@/rpc';
 import { useViewport } from '@/shell/useViewport';
 import { useAppStore } from '@/store/appStore';
+import '@/styles/views/GraphView.css';
 
 const GROUP_COLOR_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'var(--brulion-accent)', label: 'Accent' },

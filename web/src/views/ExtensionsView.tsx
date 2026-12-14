@@ -27,6 +27,7 @@ import {
 } from '@/rpc';
 import { ExtensionViewRenderer } from '@/shell/ExtensionViewRenderer';
 import { useAppStore } from '@/store/appStore';
+import '@/styles/views/ExtensionsView.css';
 
 type ExtensionFilter = 'all' | 'enabled' | 'builtIn';
 type ExtensionsSectionTab = 'installed' | 'live' | 'console';

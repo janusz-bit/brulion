@@ -5,11 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import { BrulionClient, createMockTransport } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { readStylesheet } from '@/test/stylesheets';
 
 /** Regression tests for the v0.44.0 walkthrough's truncation, overlap and polish bugs. */
 
 function readCss(name: string): string {
-  return readFileSync(resolve(process.cwd(), 'src/styles', name), 'utf8');
+  return readStylesheet(name);
 }
 
 /** Every declaration block whose selector list contains exactly `selector`, joined. */

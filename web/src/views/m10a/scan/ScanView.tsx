@@ -37,6 +37,7 @@ import {
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { M10aInlineConfirm } from '../shared/M10aPrimitives';
+import '@/styles/views/ScanView.css';
 
 export type ScanLook = 'original' | 'color' | 'gray' | 'bw';
 export type ScanCorner = 'tl' | 'tr' | 'br' | 'bl';

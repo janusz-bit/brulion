@@ -5165,7 +5165,7 @@ The WebView bundle (`npm --prefix web run build`), what a start fetches and eval
 
 The rest of the entry chunk is the core the first view needs (the RPC bridge, the store, the page
 and outliner); the browser-only parity layer and the remote control's DOM bridge, which a Tauri
-start does not need, are left for a later split (TODO.md).
+start does not need, were split off later (below, "Cold start: the entry chunk and stylesheet").
 
 ### Cold start: the index cache (2026-12-14)
 
@@ -5235,3 +5235,47 @@ What is left is per-note work on one thread (read, hash, decode or parse, the en
 150 ms of the 188 and 190 ms of the 235. `IndexLoader` can run it on a host's threads (L1); the
 app shell does not lend it any yet (TODO.md). A reload after another program changed a file
 still loads the whole notebook again, now mostly from the cache (TODO.md).
+
+### Cold start: the entry chunk and stylesheet leave out what a start does not use (2026-12-14)
+
+A Tauri start (desktop and Android) fetched, parsed and evaluated code and styles it never used:
+the browser build's parity layer (`web/src/rpc/browserParity.ts`: WebDAV/AI/GitHub/CalDAV over
+`fetch`, TF-IDF search, PDF parsing), the remote control's DOM bridge (`web/src/shell/ipcDomBridge.ts`
++ `ipcDomInput.ts`) and the rules of views that are themselves loaded lazily.
+
+* `browserParity.ts` is loaded with `import()` (`loadBrowserParity()` in `web/src/rpc/browserClient.ts`)
+  by the `nativeBridge.ts` functions on their WASM branch and by the PDF views' browser branch; the
+  client it reads the notebook through is registered in `browserClient.ts`, which the entry keeps.
+* The DOM bridge is loaded with the remote control's first request (`web/src/shell/ipcUiRequests.ts`):
+  requests that come while it loads wait on the one load and are answered in the order they came;
+  a failed load is answered `failed` (and tried again with the next request), never left to time
+  out. The toasts `state` reports are noted from the start (`ipcToastLog.ts`, in the entry).
+* The rules that can only match inside one lazy chunk's own elements moved from the 20 entry
+  stylesheets into `web/src/styles/views/<Chunk>.css`, imported by that chunk's module, in their
+  original order. A rule moves when every selector in it requires a class that only that chunk's
+  modules name (not inside `:not()`/`:is()`/`:where()`; not named by Rust, plugins or docs, which
+  can put classes on the page), and it stays when an entry rule after it could style the same
+  element with the same specificity and an overlapping property (a lazily loaded stylesheet
+  comes after the entry one, so the order between the two would flip). Of ~310 kB of such rules
+  ~200 kB moved; the rest stays in the entry stylesheet for that reason. Chunks whose rules come
+  to less than 3 kB keep them in the entry stylesheet.
+* Checked: the computed style of every element (and its `::before`/`::after`) is the same before
+  and after in 156 scenes — every rail destination, every Settings section and the calendar's
+  modes and add dialog, at 1200×800 and 412×915, light and dark (headless Chromium, the browser
+  build with the mock backend). `npm --prefix web run bundle:check` (CI: `web.yml`) fails when the
+  entry chunk or stylesheet takes them back or `index.html` preloads them; `src/bundleSplit.test.ts`
+  follows the static imports from `main.tsx`.
+
+`npm --prefix web run build` (raw, gzip as Vite reports it; the Tauri build,
+`TAURI_ENV_PLATFORM=linux`, differs by under 1 kB):
+
+| what a start loads | before | after |
+| --- | --- | --- |
+| `index` (entry chunk) | 1,217.85 kB (gzip 327.47) | 1,152.40 kB (gzip 305.69) |
+| `index` stylesheet | 783.57 kB (gzip 105.96) | 606.40 kB (gzip 83.62) |
+
+Loaded later, by what uses them: `browserParity` 33.00 kB (gzip 11.25), `ipcDomBridge` 36.45 kB
+(gzip 13.03); the views' stylesheets `SettingsView` 58.19 kB (gzip 8.43), `AgentsView` 31.43
+(5.25), `CalendarView` 21.63 (3.65), `GymView` 9.24, `PdfViewer` 8.09, `ScanView` 7.19,
+`HabitsView` 7.05, `GraphView` 6.45, `FlashcardsView` 6.10, `InkControls` 5.60, `LogsView` 4.46,
+`CanvasView` 3.57, `GlobalReplaceModal` 3.13, `AttachmentsView` 2.99, `ExtensionsView` 2.93 kB.

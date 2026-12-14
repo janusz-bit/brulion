@@ -1,0 +1,515 @@
+/*
+ * GymView: the rules of the entry stylesheets that can only match inside this chunk's own elements,
+ * loaded with its lazy chunk instead of at start (docs/PERFORMANCE.md "Cold start: the entry
+ * chunk and stylesheet"). Each keeps its place relative to the others; moving a rule here puts it after the
+ * entry stylesheet, so a rule stays there when an entry rule after it could style the same
+ * element with the same specificity.
+ */
+/* From productivity-suite.css */
+.suite-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  overflow-x: auto;
+  flex-wrap: nowrap;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+.suite-toolbar::-webkit-scrollbar {
+  display: none;
+}
+.gym-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  flex-wrap: wrap;
+}
+.gym-rest {
+  position: sticky;
+  top: 0;
+  z-index: 15;
+  background: var(--brulion-bg-well, var(--brulion-bg-sunken));
+  border-radius: var(--brulion-radius-md);
+  padding: var(--brulion-space-2) var(--brulion-space-3);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-3);
+  flex-wrap: wrap;
+  overflow: hidden;
+}
+.gym-rest--done {
+  background: var(--brulion-accent-bg);
+}
+.gym-rest__time {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--brulion-text-title, 18px);
+  font-weight: 600;
+  color: var(--brulion-accent-text);
+}
+.gym-rest--paused .gym-rest__time {
+  color: var(--brulion-fg-muted);
+}
+.gym-rest__presets,
+.gym-rest__controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.gym-rest__progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--brulion-accent);
+  transition: width 250ms linear;
+}
+.gym-rest--paused .gym-rest__progress {
+  background: var(--brulion-fg-faint);
+}
+.gym-plan-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+}
+.gym-plan {
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-elevated);
+  padding: var(--brulion-space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+}
+.gym-plan__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+}
+.gym-plan__exercises {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--brulion-fg-muted);
+}
+.gym-plan__ex-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.gym-workout {
+  background: var(--brulion-bg-well, var(--brulion-bg-sunken));
+  border-radius: var(--brulion-radius-lg);
+  padding: var(--brulion-space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-3);
+}
+.gym-workout__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+  flex-wrap: wrap;
+}
+.gym-exercise {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-2) 0;
+}
+.gym-exercise__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+}
+.gym-exercise__left {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  min-width: 0;
+}
+.gym-exercise__summary {
+  font-size: 12px;
+  color: var(--brulion-fg-muted);
+}
+.gym-exercise__sets {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 28px;
+}
+.gym-set {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  flex-wrap: wrap;
+}
+.gym-set__index {
+  width: 24px;
+  font-size: 12px;
+  color: var(--brulion-fg-muted);
+}
+.gym-exercise__footer {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  padding-left: 28px;
+  flex-wrap: wrap;
+}
+.gym-progress__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+}
+.gym-progress__item {
+  width: 100%;
+  border: 0;
+  background: var(--brulion-bg-well, var(--brulion-bg-sunken));
+  border-radius: var(--brulion-radius-md);
+  padding: var(--brulion-space-2) var(--brulion-space-3);
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.gym-progress__item--active {
+  background: var(--brulion-bg-selected);
+}
+.gym-progress__detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-4);
+}
+.gym-chart__line {
+  fill: none;
+  stroke: var(--brulion-fg-muted);
+  stroke-width: 2;
+}
+.gym-chart__dot {
+  fill: var(--brulion-fg);
+  stroke: var(--brulion-bg);
+  stroke-width: 2;
+}
+.gym-chart__dot--pr {
+  fill: var(--brulion-fg);
+  stroke: var(--brulion-bg);
+  stroke-width: 2;
+}
+.gym-volume {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-4);
+}
+.gym-volume__delta {
+  font-size: 12px;
+  color: var(--brulion-fg-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.gym-volume-grid {
+  overflow-x: auto;
+}
+.gym-volume-grid__table {
+  border-collapse: separate;
+  border-spacing: 4px;
+  font-size: 12px;
+}
+.gym-volume-grid__cell {
+  width: 28px;
+  height: 22px;
+  border-radius: 3px;
+  text-align: center;
+  font-size: 10px;
+}
+.gym-weighin {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  flex-wrap: wrap;
+  background: var(--brulion-bg-well, var(--brulion-bg-sunken));
+  padding: var(--brulion-space-3);
+  border-radius: var(--brulion-radius-lg);
+}
+.gym-weighin__num {
+  width: 112px;
+}
+.gym-weighin__note {
+  flex: 1;
+  min-width: 140px;
+}
+.gym-weight-chart__dot {
+  fill: var(--brulion-fg-faint);
+}
+.gym-weight-chart__trend {
+  fill: none;
+  stroke: var(--brulion-fg);
+  stroke-width: 2;
+}
+.gym-weight-chart__stem {
+  stroke: var(--brulion-border-subtle);
+  stroke-width: 1;
+}
+.gym-weight-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.gym-weight-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-3);
+  padding: var(--brulion-space-2) var(--brulion-space-3);
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-well, var(--brulion-bg-sunken));
+}
+.gym-catalog__filters {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+}
+.gym-catalog__row {
+  background: var(--brulion-bg-well, var(--brulion-bg-sunken));
+  border-radius: var(--brulion-radius-md);
+  overflow: hidden;
+}
+.gym-catalog__row-btn {
+  width: 100%;
+  min-height: 48px;
+  border: 0;
+  background: transparent;
+  padding: var(--brulion-space-2) var(--brulion-space-3);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+  text-align: left;
+  cursor: pointer;
+}
+.gym-media-thumb {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--brulion-radius-sm);
+  overflow: hidden;
+  background: var(--brulion-bg-elevated);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--brulion-fg-muted);
+}
+.gym-media {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-3);
+  min-width: 0;
+}
+.gym-media__frames {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+  max-width: 420px;
+}
+.gym-media__frame-btn,
+.gym-media__thumb {
+  padding: 0;
+  border: 0;
+  background: var(--brulion-bg-elevated);
+  border-radius: var(--brulion-radius-md);
+  overflow: hidden;
+  cursor: zoom-in;
+  display: block;
+  width: 100%;
+}
+.gym-media__frame-btn:focus-visible,
+.gym-media__thumb:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: 2px;
+}
+.gym-media__frame-img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: contain;
+  background: var(--brulion-bg-elevated);
+}
+.gym-media__frame-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  flex-wrap: wrap;
+}
+.gym-media__caption,
+.gym-media__label {
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+  overflow-wrap: anywhere;
+}
+.gym-media__fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--brulion-space-2);
+  aspect-ratio: 4 / 3;
+  padding: var(--brulion-space-3);
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-elevated);
+  color: var(--brulion-fg-muted);
+  font-size: var(--brulion-text-label);
+  text-align: center;
+}
+.gym-media__fallback--thumb {
+  aspect-ratio: 1;
+  padding: 0;
+}
+.gym-media__note {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+}
+.gym-media__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: var(--brulion-space-2);
+  align-items: start;
+}
+.gym-media__video {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-1);
+  grid-column: span 2;
+  min-width: 0;
+}
+.gym-media__video-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--brulion-space-2);
+  grid-column: span 2;
+  min-width: 0;
+  aspect-ratio: 16 / 9;
+  padding: var(--brulion-space-3);
+  border: 0;
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-elevated);
+  color: var(--brulion-fg);
+  cursor: pointer;
+}
+.gym-media__video-tile:hover {
+  background: var(--brulion-bg-elevated2);
+}
+.gym-media__video-tile:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: 2px;
+}
+.gym-media__video-play {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+.gym-media__video-name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brulion-space-1);
+  max-width: 100%;
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+}
+.gym-media__link {
+  justify-self: start;
+  max-width: 100%;
+}
+.gym-media__web-off {
+  flex-wrap: wrap;
+}
+.gym-media--compact .gym-media__frames {
+  max-width: 280px;
+}
+.gym-media--compact .gym-media__grid {
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+}
+.gym-exercise__media {
+  padding-left: 28px;
+}
+.gym-exercise__media-toggle--open {
+  background: var(--brulion-bg-selected);
+  color: var(--brulion-fg);
+}
+.gym-media-lightbox__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-3);
+  min-height: 0;
+}
+.gym-media-lightbox__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+}
+.gym-media-lightbox__img {
+  display: block;
+  width: 100%;
+  max-height: calc(76vh - 132px);
+  object-fit: contain;
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-elevated);
+}
+.gym-media-lightbox__nav {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--brulion-space-3);
+}
+@media (max-width: 600px) {
+  .gym-media__frames,
+  .gym-media--compact .gym-media__frames {
+    max-width: none;
+  }
+  .gym-media__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .gym-media__video,
+  .gym-media__video-tile {
+    grid-column: 1 / -1;
+  }
+  .gym-exercise__media {
+    padding-left: 0;
+  }
+}
+@media (pointer: coarse) {
+  .gym-exercise__media-toggle {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+.gym-catalog__chips {
+  flex-wrap: wrap;
+  overflow-x: visible;
+  row-gap: 6px;
+}
+@media (max-width: 720px) {
+  .gym-log-form__grid {
+    grid-template-columns: 1fr;
+  }
+}

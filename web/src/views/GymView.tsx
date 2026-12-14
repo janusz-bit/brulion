@@ -28,6 +28,7 @@ import {
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { ExerciseMedia, ExerciseThumb, findExerciseNoteMedia } from './GymExerciseMedia';
+import '@/styles/views/GymView.css';
 
 type GymTab = 'today' | 'progress' | 'volume' | 'weight' | 'catalog';
 

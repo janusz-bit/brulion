@@ -28,6 +28,7 @@ import {
   type PointerButton,
   type PointerDevice,
 } from './ipcDomInput';
+import { lastToasts } from './ipcToastLog';
 import uiMethods from './ipcUiMethods.json';
 
 /** The control methods the page answers (the same names the Rust side sends). */
@@ -1346,31 +1347,9 @@ function setProperty(params: Params): Json {
 
 // ---- What the window shows (for `state`) --------------------------------------------------------
 
-interface ToastRecord {
-  text: string;
-  kind: string;
-  at: string;
-}
-
-const toastLog: ToastRecord[] = [];
-const loggedToasts = new Set<string>();
-
-function logToasts(): void {
-  for (const toast of useAppStore.getState().toasts) {
-    if (!loggedToasts.has(toast.id)) {
-      loggedToasts.add(toast.id);
-      toastLog.push({ text: toast.message, kind: toast.tone ?? 'neutral', at: new Date().toISOString() });
-      if (toastLog.length > 20) {
-        toastLog.shift();
-      }
-    }
-  }
-}
-
 const POPUPS = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], dialog[open]';
 
 function uiState(): Json {
-  logToasts();
   const state = useAppStore.getState();
   const size = windowSize();
   return {
@@ -1386,7 +1365,7 @@ function uiState(): Json {
         handle: handleFor(el),
         text: collapse(el.getAttribute('aria-label') ?? ''),
       })),
-    lastToasts: toastLog.slice(-10),
+    lastToasts: lastToasts(10),
     window: {
       width: size.width,
       height: size.height,
@@ -1396,19 +1375,6 @@ function uiState(): Json {
     },
     touchUi: typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches,
   };
-}
-
-/**
- * Starts what the bridge keeps between requests (the toasts shown, for `state`). Called by the
- * main window's shell; answers how to stop it.
- */
-export function startIpcUiBridge(): () => void {
-  logToasts();
-  return useAppStore.subscribe((state, previous) => {
-    if (state.toasts !== previous.toasts) {
-      logToasts();
-    }
-  });
 }
 
 // ---- Requests ----------------------------------------------------------------------------------

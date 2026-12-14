@@ -13,7 +13,7 @@ export * from './wasmPersistence';
 export * from './wasmLoader';
 export * from './wasmAutoBoot';
 export * from './pwaRuntime';
-export * from './browserParity';
+export * from './browserClient';
 
 /**
  * Automatically selects the active backend transport:
