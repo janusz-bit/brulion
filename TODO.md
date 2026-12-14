@@ -120,17 +120,6 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
   * **Tests:** `plugins/nawyki` unit tests, `brulion-wasm-plugins` `builtin_freshness`, and
     `brulion-cli` `habit set` integration tests with German words (including umlauts).
 
-* **Support German checkbox property values (`ja`/`nein`, `wahr`/`falsch`) in `brulion-index`
-  queries** *(proposed by Gemini 4 Neon in PR #346, verified 2026-12-14)*
-  * **Problem:** `rust/crates/brulion-index/src/queryrun.rs:1007-1010` only parses English and
-    Polish checkbox literals (`"true" | "yes" | "tak"` and `"false" | "no" | "nie"`), so German
-    property queries like `dringend::ja` or `dringend::nein` compare as text rather than booleans.
-  * **Done when:** `queryrun.rs` also recognizes German boolean aliases (`ja`, `wahr` → `true`;
-    `nein`, `falsch` → `false`), and `docs/SYNTAX.md` §10 plus `docs/guide/de/Abfragen.md` document
-    them.
-  * **Tests:** Query execution tests in `rust/crates/brulion-index/tests/propquery_run.rs` covering
-    German checkbox literals (`ja`, `wahr`, `nein`, `falsch`, case-insensitive).
-
 * **Wire `brulion_tr::set_translator` to the active UI language across `brulion-app-shell`,
   `src-tauri`, and `src-wasm`** *(proposed by Opus 5.5 in PR #357, 2026-12-14)*
   * **Problem:** No production host calls `brulion_tr::set_translator(brulion_tr::catalog_translator(lang))`
