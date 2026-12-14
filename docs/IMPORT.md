@@ -416,14 +416,20 @@ Three ways in:
   (`GET /api/v1/projects/archived`) and the completed tasks
   (`GET /api/v1/tasks/completed/by_completion_date`, 200 a page; the API answers for at most three
   months at a time, so Brulion asks in 12-week windows, newest first, back to the day the account
-  joined Todoist), and downloads the comments' files. A completed task becomes `- [x] … ✅ date`
+  joined Todoist), then the comments of completed tasks, which the Sync API leaves out
+  (`GET /api/v1/comments?task_id=…`, 200 a page, following `next_cursor`; only for a completed
+  task Todoist counts comments of (`note_count`) and whose comments did not already come with the
+  Sync API; a comment already there is not added twice, a deleted one is left out), and downloads
+  the comments' files. A completed task becomes `- [x] … ✅ date`
   (the day it was completed, in the device's zone) on its project's page — an archived project's
   too; a recurring task is written once, as its active occurrence. The completed tasks share the
   download's size budget: when they would make it too large, the older ones are left out (a
-  warning). If the archived projects or the completed tasks cannot be downloaded (an error, a
-  refused token, an answer Brulion does not understand), the import goes on with what it has and
-  says so in a warning. Comments of completed tasks are not downloaded. The token lives in memory
-  until the download ends.
+  warning); their comments are written under them like an active task's and share the budget
+  too: the comments that would make it too large, and those after them, are left out (a warning).
+  If the archived projects, the completed tasks or their comments cannot be downloaded (an error,
+  a refused token, an answer Brulion does not understand), the import goes on with what it has
+  (the comments downloaded before the failure included) and says so in a warning. The token lives
+  in memory until the download ends.
 * **A project's template** (••• → Export as a template → CSV): `TYPE,CONTENT,DESCRIPTION,PRIORITY,
   INDENT,…,DATE,DATE_LANG,…,DEADLINE`. Dates are Todoist's words in DATE_LANG ("every monday",
   "jutro o 9", "Nov 25"): Brulion reads them relative to the import's day and time.
