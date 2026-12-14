@@ -465,18 +465,6 @@ no open items left.
   * **Tests:** Repeated runs of `tests/desktop/block-comments.test.mjs` plus `Desktop E2E (Windows)`
     in CI.
 
-* **Report `io_error` from `Current::read_error` in read-only `brulion-cli` commands and remove
-  `readable_or_absent` workaround** *(proposed by Opus 5.5 in PR #323, 2026-12-14)*
-  * **Problem:** Read-only `brulion-cli` commands (`pages.rs:370`, `clip.rs:217,1031,1912`,
-    `tools.rs:236`, `app.rs:684`, `extensions.rs:1093`) still check only `Current::exists` or read
-    `.text` without checking `Current::read_error`, so `brulion-cli page read` on a `chmod 200`
-    note reports `page_not_found` instead of `io_error`; meanwhile `readable_or_absent` in
-    `rust/crates/brulion-cli/src/commands/journal.rs:56-77` is now redundant after PR #323.
-  * **Done when:** Those `brulion-cli` call sites check `Current::read_error` and return `io_error`,
-    and `readable_or_absent` is removed while keeping `capture_into_an_unreadable_day_writes_nothing`.
-  * **Tests:** `brulion-cli` tests with a `chmod 200` note (skipped as root) verifying `page read`
-    and clip/tool reads return `io_error` and existing unreadable-day capture tests still pass.
-
 * **Wire `BRULION_UPDATE_CHECK=0` compile-time opt-out in `src-tauri/src/platform_desktop.rs`**
   *(proposed by Gemini 4 Neon in PR #336, 2026-12-14)*
   * **Problem:** `packaging/fdroid/io.github.januszbit.brulion.yml:37` and
@@ -755,3 +743,25 @@ no open items left.
   * **Tests:** `brulion-app-shell` RPC tests covering drawing, `.canvas`, and Markdown conflicts
     (with Polish filenames/content), asserting merged output and `.trash/` preservation of the
     conflict copy.
+
+* **Close autocomplete listbox cleanly and support `Alt+Enter` wiki-link follow in `BlockOutliner`'s
+  append ghost row** *(proposed by Gemini 4 Neon in PR #376, verified 2026-12-14)*
+  * **Problem:** `outliner-append-input` (`web/src/shell/BlockOutliner.tsx:2317-2450, 3045-3056`)
+    still uses `requestAnimationFrame` + `onKeyUp` `setAppendCaret` (same stale-query listbox race
+    fixed in `BlockItem.tsx` by PR #376), only strips trailing `]]` for `wikilink` (not
+    `heading`/`blockref`/`macro`), and lacks `Alt+Enter` wiki-link navigation.
+  * **Done when:** `applyAppendAutocompleteOption` updates caret synchronously without stale
+    `keyup`/`select` races, strips closing delimiters cleanly across trigger kinds, and supports
+    `Alt+Enter` to commit and follow a `[[Link]]` at the caret.
+  * **Tests:** Vitest tests in `web/src/shell/` covering `outliner-append-input` autocomplete
+    selection (`Enter`/`Tab`/click) and `Alt+Enter` link following (including Polish page titles).
+
+* **Add deduplicated `onClick` fallback to `SlashMenu` option buttons** *(proposed by Gemini 4 Neon
+  in PR #376, verified 2026-12-14)*
+  * **Problem:** `web/src/shell/SlashMenu.tsx:298-301` handles option selection only on
+    `onMouseDown` with no `onClick` fallback, so programmatic or accessibility `click` activations
+    do not trigger `onSelect`.
+  * **Done when:** `SlashMenu` option buttons accept both mouse-down and `click` activations while
+    deduplicating a single pointer interaction so `onSelect` fires once.
+  * **Tests:** Vitest test in `web/src/shell/` verifying both `mouseDown` + `click` (fires once)
+    and bare `click` (fires once) on `SlashMenu` options.
