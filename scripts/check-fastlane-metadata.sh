@@ -4,7 +4,7 @@
 # Checks the store texts and pictures that F-Droid, IzzyOnDroid and Google Play read from
 # fastlane/metadata/android (docs/ANDROID.md, "F-Droid and IzzyOnDroid"; docs/GOOGLE_PLAY.md,
 # "Store listing") against their limits — the stricter one where the stores differ:
-#   * every locale (en-US and pl, or those given with -l) has title.txt (at most 30 characters:
+#   * every locale (en-US, pl and de, or those given with -l) has title.txt (at most 30 characters:
 #     Google Play's limit, F-Droid's is 50), short_description.txt (at most 80) and
 #     full_description.txt (at most 4000), none of them empty, short_description.txt a single line;
 #   * every changelogs/<versionCode>.txt has at most 500 characters, and with -v X.Y.Z each locale
@@ -23,7 +23,7 @@
 # alpha is its colour type (4 or 6) or a tRNS chunk.
 # Needs only coreutils (od, tr, wc).
 #
-# Usage: scripts/check-fastlane-metadata.sh [-v X.Y.Z] [-l "en-US pl"] [metadata dir]
+# Usage: scripts/check-fastlane-metadata.sh [-v X.Y.Z] [-l "en-US pl de"] [metadata dir]
 #   metadata dir  default: fastlane/metadata/android of this repository
 # Exit status 0 when everything is fine, 1 with a line per problem on stderr.
 set -euo pipefail
@@ -31,7 +31,7 @@ set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 usage() { awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "${BASH_SOURCE[0]}"; }
 
-version='' locales='en-US pl'
+version='' locales='en-US pl de'
 while getopts 'v:l:h' opt; do
   case $opt in
     v) version=$OPTARG ;;

@@ -866,3 +866,241 @@ fn has_query_blocks_rows() {
         assert_eq!(has_query_blocks(content, &note), expected, "{content:?}");
     }
 }
+
+/// What a query means, without what was written: its source and the names typed in `sort:` and
+/// `columns:` (kept for display). Two spellings of one query give the same.
+fn meaning(source: &str) -> Query {
+    let mut q = parsed(source);
+    q.source.clear();
+    for s in &mut q.sort {
+        s.name.clear();
+    }
+    for c in &mut q.columns {
+        c.name.clear();
+    }
+    q
+}
+
+#[test]
+fn german_aliases() {
+    // (name, German, English)
+    let rows: &[(&str, &str, &str)] = &[
+        (
+            "keys and values",
+            "art:aufgaben zustand:offen priorität:hoch fällig:today",
+            "type:tasks status:open priority:high due:today",
+        ),
+        (
+            "umlauts written out (ae, oe, ue)",
+            "prioritaet:hoechste faellig:today",
+            "priority:highest due:today",
+        ),
+        (
+            "upper case",
+            "PRIORITÄT:HÖCHSTE FÄLLIG:today STATUS:Erledigt",
+            "priority:highest due:today status:done",
+        ),
+        (
+            "decomposed umlauts (NFD)",
+            "fa\u{0308}llig:today prioritat\u{0308}:ho\u{0308}chste",
+            "due:today priority:highest",
+        ),
+        ("status todo", "status:zu-erledigen", "status:todo"),
+        (
+            "status todo, quoted",
+            "status:\"Zu erledigen\"",
+            "status:todo",
+        ),
+        ("status doing", "status:in-arbeit", "status:doing"),
+        ("status doing, quoted", "status:„In Arbeit”", "status:doing"),
+        ("status done", "status:erledigt,fertig", "status:done"),
+        (
+            "status cancelled",
+            "status:abgebrochen,storniert",
+            "status:cancelled",
+        ),
+        (
+            "status deferred",
+            "status:zurückgestellt,zurueckgestellt,verschoben,wartet",
+            "status:deferred",
+        ),
+        ("status open", "status:offen", "status:open"),
+        (
+            "status closed",
+            "status:geschlossen,abgeschlossen",
+            "status:closed",
+        ),
+        ("status all", "status:alle", "status:all"),
+        (
+            "negated status list",
+            "-status:erledigt,abgebrochen",
+            "-status:done,cancelled",
+        ),
+        (
+            "priorities",
+            "priorität:höchste,hoch,mittel,niedrig,niedrigste,keine",
+            "priority:highest,high,medium,low,lowest,none",
+        ),
+        ("type tasks", "art:aufgabe", "type:tasks"),
+        ("type blocks", "art:blöcke", "type:blocks"),
+        ("type blocks, oe", "art:bloecke", "type:blocks"),
+        ("type pages", "art:seiten", "type:pages"),
+        ("type pages as notes", "typ:notizen", "type:pages"),
+        ("type reminders", "art:erinnerungen", "type:reminders"),
+        ("is blocked", "ist:blockiert", "is:blocked"),
+        ("is blocking", "ist:blockierend", "is:blocking"),
+        ("is running", "ist:läuft,laufend", "is:running"),
+        ("is tracked", "-ist:erfasst", "-is:tracked"),
+        (
+            "names",
+            "seite:Haus pfad:Projekte/ verweis:[[Müller Straße]] ordner:Küche/",
+            "page:Haus path:Projekte/ ref:[[Müller Straße]] path:Küche/",
+        ),
+        (
+            "task dates",
+            "frist:<=+7d geplant:today beginn:today erledigt:this-week erstellt:>=-7d",
+            "due:<=+7d scheduled:today start:today done:this-week created:>=-7d",
+        ),
+        ("reminders", "erinnerung:this-week", "remind:this-week"),
+        (
+            "journal date",
+            "art:seiten datum:this-month",
+            "type:pages date:this-month",
+        ),
+        (
+            "sort of tasks",
+            "sortieren:fällig,-priorität,geplant,beginn,erledigt,erstellt,status",
+            "sort:due,-priority,scheduled,start,done,created,status",
+        ),
+        (
+            "sort of tasks, written out",
+            "sortierung:faellig,-prioritaet,frist",
+            "sort:due,-priority,due",
+        ),
+        ("sort of reminders", "sortieren:erinnerung", "sort:remind"),
+        (
+            "sort of pages",
+            "art:seiten sortieren:seite,pfad,-datum,titel",
+            "type:pages sort:page,path,-date,title",
+        ),
+        ("group by page", "gruppieren:seite", "group:page"),
+        ("group by due", "gruppieren:fällig", "group:due"),
+        ("group by due, deadline", "gruppierung:frist", "group:due"),
+        (
+            "group by scheduled",
+            "gruppieren:geplant",
+            "group:scheduled",
+        ),
+        ("group by date", "gruppieren:datum", "group:date"),
+        (
+            "group by priority",
+            "gruppieren:priorität",
+            "group:priority",
+        ),
+        ("view list", "ansicht:liste", "view:list"),
+        ("view table", "ansicht:tabelle", "view:table"),
+        ("view board", "ansicht:board", "view:board"),
+        ("view gallery", "ansicht:galerie", "view:gallery"),
+        ("view gallery as cards", "ansicht:karten", "view:gallery"),
+        ("view calendar", "ansicht:kalender", "view:calendar"),
+        (
+            "columns",
+            "art:aufgaben spalten:titel,pfad,ordner,tags,geändert,größe,datum,aufgabe,zustand,priorität,fällig,geplant,beginn,erledigt,erstellt",
+            "type:tasks columns:title,path,folder,tags,modified,size,date,text,status,priority,due,scheduled,start,done,created",
+        ),
+        (
+            "columns, other spellings",
+            "art:seiten spalte:datei,GRÖSSE,groesse,grösse,geaendert,änderung",
+            "type:pages columns:file,size,size,size,modified,modified",
+        ),
+        (
+            "summaries",
+            "zusammenfassung:a=summe,b=durchschnitt,c=mittelwert,d=spanne,e=standardabweichung,f=anzahl,g=leer,h=gefüllt,i=eindeutig,j=angehakt,k=nicht-angehakt,l=früheste,m=späteste",
+            "summary:a=sum,b=average,c=average,d=range,e=stddev,f=count,g=empty,h=filled,i=unique,j=checked,k=unchecked,l=earliest,m=latest",
+        ),
+        (
+            "property keywords",
+            "frist::keine gebühr::leer bewertung::beliebig größe::vorhanden",
+            "frist::none gebühr::empty bewertung::any größe::exists",
+        ),
+        (
+            "limit and a phrase",
+            "art:aufgaben limit:5 \"süße Grüße\"",
+            "type:tasks limit:5 \"süße Grüße\"",
+        ),
+        (
+            "German, Polish and English in one query",
+            "stan:offen priorität:najwyższy,low ścieżka:Öl/ sortuj:fällig",
+            "status:open priority:highest,low path:Öl/ sort:due",
+        ),
+    ];
+    for &(name, german, english) in rows {
+        assert_eq!(meaning(german), meaning(english), "{name}");
+    }
+}
+
+#[test]
+fn german_aliases_keep_what_is_not_a_keyword() {
+    // `tag:` stays the tag filter ("Tag", the day, is `datum:`).
+    let q = parsed("tag:arbeit");
+    assert_eq!(q.filters[0].kind, QueryFilterKind::Tag);
+    assert_eq!(q.kind, QueryType::Blocks);
+
+    // A name that is no keyword is a property, and `name::` is always one.
+    let q = parsed("art:seiten sortieren:-kosten,fällig::,größe gruppieren:phase");
+    let keys: Vec<(QuerySortKey, &str, bool)> = q
+        .sort
+        .iter()
+        .map(|s| (s.key, s.property.as_str(), s.descending))
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            (QuerySortKey::Property, "kosten", true),
+            (QuerySortKey::Property, "fallig", false),
+            (QuerySortKey::Property, "große", false),
+        ]
+    );
+    assert_eq!(q.group, QueryGroupKey::Property);
+    assert_eq!(q.group_property, "phase");
+
+    // On pages the task words name properties, as their English spellings do.
+    let q = parsed("art:seiten sortieren:fällig spalten:titel,priorität,erledigt");
+    assert_eq!(q.sort[0].key, QuerySortKey::Property);
+    let kinds: Vec<QueryColumnKind> = q.columns.iter().map(|c| c.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            QueryColumnKind::Title,
+            QueryColumnKind::Property,
+            QueryColumnKind::Property
+        ]
+    );
+
+    // A property's value is text unless it is a keyword; in quotes it is always text.
+    let q = parsed("status::erledigt frist::\"keine\"");
+    assert_eq!(q.kind, QueryType::Blocks);
+    assert_eq!(q.filters[0].conditions[0].op, QueryPropertyOp::Equals);
+    assert_eq!(q.filters[0].conditions[0].value, "erledigt");
+    assert_eq!(q.filters[1].conditions[0].op, QueryPropertyOp::Equals);
+
+    // Words of neither language are still errors.
+    for source in [
+        "status:kaputt",
+        "priorität:dringend",
+        "art:zettel",
+        "ansicht:wand",
+        "ist:müde",
+        "fälligkeit:today",
+        "zusammenfassung:a=irgendwas",
+    ] {
+        assert!(parse_query(source).is_err(), "{source}");
+    }
+}
+
+#[test]
+fn german_key_tokens() {
+    let src = "fällig:today -ANSICHT:tabelle sortieren:frist gebühr::5";
+    let keys: Vec<String> = query_key_tokens(src).into_iter().map(|t| t.key).collect();
+    assert_eq!(keys, ["due", "view", "sort", "::"]);
+}

@@ -40,17 +40,23 @@ pub fn task_status_name(status: TaskStatus) -> &'static str {
     }
 }
 
-/// A status from English or Polish words, case- and diacritic-insensitive: todo / open / "do
-/// zrobienia", doing / in-progress / "w toku", done / zrobione / wykonane, cancelled / canceled /
-/// cancel / anulowane, deferred / defer / waiting / odłożone / czeka. `None` otherwise.
+/// A status from English, Polish or German words, case- and diacritic-insensitive (an umlaut may
+/// be written out: "zurueckgestellt"): todo / open / "do zrobienia" / "zu erledigen" / offen,
+/// doing / in-progress / "w toku" / "in Arbeit", done / zrobione / wykonane / erledigt / fertig,
+/// cancelled / canceled / cancel / anulowane / abgebrochen / abbrechen / storniert, deferred /
+/// defer / waiting / odłożone / czeka / zurückgestellt / verschoben / wartet. `None` otherwise.
+/// The words of a query's `status:` (`brulion_index::query`) mean the same here.
 pub fn task_status_from_name(name: &str) -> Option<TaskStatus> {
     use TaskStatus as S;
     Some(match word_key(name).as_str() {
-        "todo" | "open" | "do-zrobienia" | "dozrobienia" | "otwarte" => S::Todo,
-        "doing" | "in-progress" | "w-toku" | "wtoku" => S::Doing,
-        "done" | "zrobione" | "wykonane" => S::Done,
-        "cancelled" | "canceled" | "cancel" | "anulowane" | "anuluj" => S::Cancelled,
-        "deferred" | "defer" | "waiting" | "odlozone" | "czeka" => S::Deferred,
+        "todo" | "open" | "do-zrobienia" | "dozrobienia" | "otwarte" | "zu-erledigen"
+        | "zuerledigen" | "offen" => S::Todo,
+        "doing" | "in-progress" | "w-toku" | "wtoku" | "in-arbeit" | "inarbeit" => S::Doing,
+        "done" | "zrobione" | "wykonane" | "erledigt" | "fertig" => S::Done,
+        "cancelled" | "canceled" | "cancel" | "anulowane" | "anuluj" | "abgebrochen"
+        | "abbrechen" | "storniert" => S::Cancelled,
+        "deferred" | "defer" | "waiting" | "odlozone" | "czeka" | "zuruckgestellt"
+        | "zurueckgestellt" | "verschoben" | "wartet" | "wartend" => S::Deferred,
         _ => return None,
     })
 }
@@ -60,16 +66,18 @@ pub fn priority_name_of(priority: Priority) -> &'static str {
     priority_name(priority)
 }
 
-/// A priority from English or Polish words (najwyższy, wysoki, średni, niski, najniższy, none /
-/// brak / normal); `None` otherwise.
+/// A priority from English, Polish or German words (highest … lowest; najwyższy, wysoki, średni,
+/// niski, najniższy; höchste / hoechste, hoch, mittel, niedrig, niedrigste; none / normal / brak /
+/// keine), case- and diacritic-insensitive; `None` otherwise. The words of a query's `priority:`
+/// (`brulion_index::query`).
 pub fn priority_from_name(name: &str) -> Option<Priority> {
     Some(match word_key(name).as_str() {
-        "highest" | "najwyzszy" => Priority::Highest,
-        "high" | "wysoki" => Priority::High,
-        "medium" | "sredni" => Priority::Medium,
-        "low" | "niski" => Priority::Low,
-        "lowest" | "najnizszy" => Priority::Lowest,
-        "none" | "normal" | "brak" | "normalny" => Priority::None,
+        "highest" | "najwyzszy" | "hochste" | "hoechste" => Priority::Highest,
+        "high" | "wysoki" | "hoch" => Priority::High,
+        "medium" | "sredni" | "mittel" => Priority::Medium,
+        "low" | "niski" | "niedrig" => Priority::Low,
+        "lowest" | "najnizszy" | "niedrigste" => Priority::Lowest,
+        "none" | "normal" | "brak" | "normalny" | "keine" => Priority::None,
         _ => return None,
     })
 }

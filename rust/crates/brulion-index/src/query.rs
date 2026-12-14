@@ -523,40 +523,51 @@ enum Key {
 
 const PUBLIC_KEYS: &str = "type, status, tag, page, path, ref, due, scheduled, start, done, created, remind, date, priority, is, text, sort, group, limit, view, columns, summary, key::value (a property)";
 
+// Every table below maps a folded word ([`fold_key`]: lower case, no diacritics) to what it means,
+// in English, Polish and German. A German umlaut therefore arrives as its bare vowel ("fällig" →
+// "fallig"), and the tables also list the spelling with the umlaut written out ("faellig"); "ß"
+// has no decomposition and stays, so a word with it is listed with "ß" and with "ss". "Tag" is
+// the tag in German too (the interface says "Tags"); the day is "Datum".
+
 fn key_alias(folded: &str) -> Option<Key> {
     Some(match folded {
-        "type" | "typ" => Key::Type,
-        "status" | "stan" => Key::Status,
-        "priority" | "priorytet" | "prio" => Key::Priority,
+        "type" | "typ" | "art" => Key::Type,
+        "status" | "stan" | "zustand" => Key::Status,
+        "priority" | "priorytet" | "prio" | "prioritat" | "prioritaet" => Key::Priority,
         "tag" | "tags" | "tagi" => Key::Tag,
-        "page" | "strona" => Key::Page,
-        "path" | "sciezka" | "folder" => Key::Path,
-        "ref" | "link" | "links" | "linki" | "odnosnik" => Key::Ref,
+        "page" | "strona" | "seite" => Key::Page,
+        "path" | "sciezka" | "folder" | "pfad" | "ordner" => Key::Path,
+        "ref" | "link" | "links" | "linki" | "odnosnik" | "verweis" | "verweise" => Key::Ref,
         "text" | "tekst" => Key::Text,
-        "due" | "termin" | "deadline" => Key::Due,
-        "scheduled" | "zaplanowane" | "plan" => Key::Scheduled,
-        "start" | "poczatek" => Key::Start,
-        "done" | "zrobione" | "wykonane" => Key::Done,
-        "created" | "utworzone" => Key::Created,
-        "remind" | "reminder" | "przypomnienie" => Key::Remind,
-        "date" | "data" | "dzien" => Key::Date,
-        "sort" | "sortuj" => Key::Sort,
-        "group" | "grupuj" => Key::Group,
+        "due" | "termin" | "deadline" | "fallig" | "faellig" | "frist" => Key::Due,
+        "scheduled" | "zaplanowane" | "plan" | "geplant" => Key::Scheduled,
+        "start" | "poczatek" | "beginn" | "anfang" => Key::Start,
+        "done" | "zrobione" | "wykonane" | "erledigt" => Key::Done,
+        "created" | "utworzone" | "erstellt" => Key::Created,
+        "remind" | "reminder" | "przypomnienie" | "erinnerung" => Key::Remind,
+        "date" | "data" | "dzien" | "datum" => Key::Date,
+        "sort" | "sortuj" | "sortieren" | "sortierung" => Key::Sort,
+        "group" | "grupuj" | "gruppieren" | "gruppierung" => Key::Group,
         "limit" => Key::Limit,
-        "is" | "jest" => Key::Is,
-        "view" | "widok" => Key::View,
-        "columns" | "column" | "cols" | "kolumny" | "kolumna" => Key::Columns,
-        "summary" | "summaries" | "podsumowanie" | "podsumowania" => Key::Summary,
+        "is" | "jest" | "ist" => Key::Is,
+        "view" | "widok" | "ansicht" => Key::View,
+        "columns" | "column" | "cols" | "kolumny" | "kolumna" | "spalten" | "spalte" => {
+            Key::Columns
+        }
+        "summary" | "summaries" | "podsumowanie" | "podsumowania" | "zusammenfassung"
+        | "zusammenfassungen" => Key::Summary,
         _ => return None,
     })
 }
 
 fn type_alias(k: &str) -> Option<QueryType> {
     Some(match k {
-        "tasks" | "task" | "zadania" | "zadanie" => QueryType::Tasks,
-        "blocks" | "block" | "bloki" | "blok" => QueryType::Blocks,
-        "pages" | "page" | "strony" | "strona" | "notes" | "notatki" => QueryType::Pages,
-        "reminders" | "reminder" | "przypomnienia" | "przypomnienie" => QueryType::Reminders,
+        "tasks" | "task" | "zadania" | "zadanie" | "aufgaben" | "aufgabe" => QueryType::Tasks,
+        "blocks" | "block" | "bloki" | "blok" | "blocke" | "bloecke" => QueryType::Blocks,
+        "pages" | "page" | "strony" | "strona" | "notes" | "notatki" | "seiten" | "seite"
+        | "notizen" | "notiz" => QueryType::Pages,
+        "reminders" | "reminder" | "przypomnienia" | "przypomnienie" | "erinnerungen"
+        | "erinnerung" => QueryType::Reminders,
         _ => return None,
     })
 }
@@ -564,10 +575,12 @@ fn type_alias(k: &str) -> Option<QueryType> {
 fn is_alias(k: &str) -> Option<String> {
     Some(
         match k {
-            "blocked" | "zablokowane" | "zablokowany" => "blocked",
-            "blocking" | "blokujace" | "blokuje" => "blocking",
-            "running" | "timing" | "mierzone" | "w-pomiarze" => "running",
-            "tracked" | "timed" | "z-czasem" => "tracked",
+            "blocked" | "zablokowane" | "zablokowany" | "blockiert" => "blocked",
+            "blocking" | "blokujace" | "blokuje" | "blockierend" => "blocking",
+            "running" | "timing" | "mierzone" | "w-pomiarze" | "lauft" | "laeuft" | "laufend" => {
+                "running"
+            }
+            "tracked" | "timed" | "z-czasem" | "erfasst" | "mit-zeit" => "tracked",
             _ => return None,
         }
         .to_owned(),
@@ -577,26 +590,31 @@ fn is_alias(k: &str) -> Option<String> {
 fn status_alias(k: &str) -> Option<Vec<TaskStatus>> {
     use TaskStatus as S;
     Some(match k {
-        "todo" | "do-zrobienia" | "dozrobienia" => vec![S::Todo],
-        "doing" | "in-progress" | "w-toku" | "wtoku" => vec![S::Doing],
-        "done" | "zrobione" | "wykonane" => vec![S::Done],
-        "cancelled" | "canceled" | "anulowane" => vec![S::Cancelled],
-        "deferred" | "waiting" | "odlozone" => vec![S::Deferred],
-        "open" | "otwarte" => vec![S::Todo, S::Doing],
-        "closed" | "zamkniete" => vec![S::Done, S::Cancelled],
-        "all" | "any" | "wszystkie" => vec![S::Todo, S::Doing, S::Done, S::Cancelled, S::Deferred],
+        "todo" | "do-zrobienia" | "dozrobienia" | "zu-erledigen" | "zuerledigen" => vec![S::Todo],
+        "doing" | "in-progress" | "w-toku" | "wtoku" | "in-arbeit" | "inarbeit" => vec![S::Doing],
+        "done" | "zrobione" | "wykonane" | "erledigt" | "fertig" => vec![S::Done],
+        "cancelled" | "canceled" | "anulowane" | "abgebrochen" | "storniert" => {
+            vec![S::Cancelled]
+        }
+        "deferred" | "waiting" | "odlozone" | "zuruckgestellt" | "zurueckgestellt"
+        | "verschoben" | "wartet" | "wartend" => vec![S::Deferred],
+        "open" | "otwarte" | "offen" => vec![S::Todo, S::Doing],
+        "closed" | "zamkniete" | "geschlossen" | "abgeschlossen" => vec![S::Done, S::Cancelled],
+        "all" | "any" | "wszystkie" | "alle" => {
+            vec![S::Todo, S::Doing, S::Done, S::Cancelled, S::Deferred]
+        }
         _ => return None,
     })
 }
 
 fn priority_alias(k: &str) -> Option<Priority> {
     Some(match k {
-        "highest" | "najwyzszy" => Priority::Highest,
-        "high" | "wysoki" => Priority::High,
-        "medium" | "sredni" => Priority::Medium,
-        "low" | "niski" => Priority::Low,
-        "lowest" | "najnizszy" => Priority::Lowest,
-        "none" | "normal" | "brak" | "normalny" => Priority::None,
+        "highest" | "najwyzszy" | "hochste" | "hoechste" => Priority::Highest,
+        "high" | "wysoki" | "hoch" => Priority::High,
+        "medium" | "sredni" | "mittel" => Priority::Medium,
+        "low" | "niski" | "niedrig" => Priority::Low,
+        "lowest" | "najnizszy" | "niedrigste" => Priority::Lowest,
+        "none" | "normal" | "brak" | "normalny" | "keine" => Priority::None,
         _ => return None,
     })
 }
@@ -604,17 +622,17 @@ fn priority_alias(k: &str) -> Option<Priority> {
 fn sort_alias(k: &str) -> Option<QuerySortKey> {
     use QuerySortKey as K;
     Some(match k {
-        "due" | "termin" => K::Due,
-        "scheduled" | "zaplanowane" => K::Scheduled,
-        "start" => K::Start,
-        "done" | "zrobione" => K::Done,
-        "created" | "utworzone" => K::Created,
-        "remind" | "przypomnienie" => K::Remind,
-        "date" | "data" => K::Date,
-        "priority" | "priorytet" => K::Priority,
+        "due" | "termin" | "fallig" | "faellig" | "frist" => K::Due,
+        "scheduled" | "zaplanowane" | "geplant" => K::Scheduled,
+        "start" | "beginn" => K::Start,
+        "done" | "zrobione" | "erledigt" => K::Done,
+        "created" | "utworzone" | "erstellt" => K::Created,
+        "remind" | "przypomnienie" | "erinnerung" => K::Remind,
+        "date" | "data" | "datum" => K::Date,
+        "priority" | "priorytet" | "prioritat" | "prioritaet" => K::Priority,
         "status" => K::Status,
-        "page" | "title" | "strona" | "tytul" => K::Page,
-        "path" | "sciezka" => K::Path,
+        "page" | "title" | "strona" | "tytul" | "seite" | "titel" => K::Page,
+        "path" | "sciezka" | "pfad" => K::Path,
         _ => return None,
     })
 }
@@ -622,13 +640,13 @@ fn sort_alias(k: &str) -> Option<QuerySortKey> {
 fn group_alias(k: &str) -> Option<QueryGroupKey> {
     use QueryGroupKey as G;
     Some(match k {
-        "page" | "strona" => G::Page,
-        "due" | "termin" => G::Due,
-        "scheduled" | "zaplanowane" => G::Scheduled,
-        "date" | "data" => G::Date,
+        "page" | "strona" | "seite" => G::Page,
+        "due" | "termin" | "fallig" | "faellig" | "frist" => G::Due,
+        "scheduled" | "zaplanowane" | "geplant" => G::Scheduled,
+        "date" | "data" | "datum" => G::Date,
         "tag" => G::Tag,
         "status" => G::Status,
-        "priority" | "priorytet" => G::Priority,
+        "priority" | "priorytet" | "prioritat" | "prioritaet" => G::Priority,
         _ => return None,
     })
 }
@@ -636,11 +654,11 @@ fn group_alias(k: &str) -> Option<QueryGroupKey> {
 fn view_alias(k: &str) -> Option<QueryView> {
     use QueryView as V;
     Some(match k {
-        "list" | "lista" => V::List,
-        "table" | "tabela" | "tabelka" => V::Table,
+        "list" | "lista" | "liste" => V::List,
+        "table" | "tabela" | "tabelka" | "tabelle" => V::Table,
         "board" | "kanban" | "tablica" => V::Board,
-        "gallery" | "cards" | "galeria" | "karty" => V::Gallery,
-        "calendar" | "kalendarz" => V::Calendar,
+        "gallery" | "cards" | "galeria" | "karty" | "galerie" | "karten" => V::Gallery,
+        "calendar" | "kalendarz" | "kalender" => V::Calendar,
         _ => return None,
     })
 }
@@ -648,21 +666,23 @@ fn view_alias(k: &str) -> Option<QueryView> {
 fn column_alias(k: &str) -> Option<QueryColumnKind> {
     use QueryColumnKind as C;
     Some(match k {
-        "title" | "tytul" | "page" | "strona" | "name" | "nazwa" | "file" | "plik" => C::Title,
-        "path" | "sciezka" => C::Path,
-        "folder" | "katalog" => C::Folder,
+        "title" | "tytul" | "page" | "strona" | "name" | "nazwa" | "file" | "plik" | "titel"
+        | "seite" | "datei" => C::Title,
+        "path" | "sciezka" | "pfad" => C::Path,
+        "folder" | "katalog" | "ordner" => C::Folder,
         "tags" | "tagi" | "tag" => C::Tags,
-        "mtime" | "modified" | "zmieniono" | "zmiana" => C::Modified,
-        "size" | "rozmiar" => C::Size,
-        "date" | "data" | "dzien" => C::Date,
-        "text" | "tekst" | "task" | "zadanie" | "block" | "blok" => C::Text,
-        "status" | "stan" => C::Status,
-        "priority" | "priorytet" | "prio" => C::Priority,
-        "due" | "termin" | "deadline" => C::Due,
-        "scheduled" | "zaplanowane" | "plan" => C::Scheduled,
-        "start" | "poczatek" => C::Start,
-        "done" | "zrobione" | "wykonane" => C::Done,
-        "created" | "utworzone" => C::Created,
+        "mtime" | "modified" | "zmieniono" | "zmiana" | "geandert" | "geaendert" | "anderung"
+        | "aenderung" => C::Modified,
+        "size" | "rozmiar" | "große" | "grosse" | "groesse" => C::Size,
+        "date" | "data" | "dzien" | "datum" => C::Date,
+        "text" | "tekst" | "task" | "zadanie" | "block" | "blok" | "aufgabe" => C::Text,
+        "status" | "stan" | "zustand" => C::Status,
+        "priority" | "priorytet" | "prio" | "prioritat" | "prioritaet" => C::Priority,
+        "due" | "termin" | "deadline" | "fallig" | "faellig" | "frist" => C::Due,
+        "scheduled" | "zaplanowane" | "plan" | "geplant" => C::Scheduled,
+        "start" | "poczatek" | "beginn" | "anfang" => C::Start,
+        "done" | "zrobione" | "wykonane" | "erledigt" => C::Done,
+        "created" | "utworzone" | "erstellt" => C::Created,
         _ => return None,
     })
 }
@@ -677,29 +697,32 @@ fn is_task_column(k: QueryColumnKind) -> bool {
 
 fn summary_alias(k: &str) -> Option<&'static str> {
     Some(match k {
-        "sum" | "suma" | "total" => "sum",
-        "average" | "avg" | "mean" | "srednia" => "average",
+        "sum" | "suma" | "total" | "summe" => "sum",
+        "average" | "avg" | "mean" | "srednia" | "durchschnitt" | "mittelwert" => "average",
         "median" | "mediana" => "median",
         "min" | "minimum" => "min",
         "max" | "maks" | "maximum" | "maksimum" => "max",
-        "range" | "zakres" | "rozpietosc" => "range",
-        "stddev" | "odchylenie" => "stddev",
-        "count" | "liczba" | "ilosc" => "count",
-        "empty" | "puste" => "empty",
-        "filled" | "wypelnione" => "filled",
-        "unique" | "unikalne" | "rozne" => "unique",
-        "checked" | "zaznaczone" => "checked",
-        "unchecked" | "niezaznaczone" => "unchecked",
-        "earliest" | "najwczesniej" | "najwczesniejsza" => "earliest",
-        "latest" | "najpozniej" | "najpozniejsza" => "latest",
+        "range" | "zakres" | "rozpietosc" | "spanne" | "spannweite" => "range",
+        "stddev" | "odchylenie" | "standardabweichung" => "stddev",
+        "count" | "liczba" | "ilosc" | "anzahl" => "count",
+        "empty" | "puste" | "leer" => "empty",
+        "filled" | "wypelnione" | "gefullt" | "gefuellt" | "ausgefullt" | "ausgefuellt" => "filled",
+        "unique" | "unikalne" | "rozne" | "eindeutig" | "verschieden" => "unique",
+        "checked" | "zaznaczone" | "angehakt" => "checked",
+        "unchecked" | "niezaznaczone" | "nicht-angehakt" => "unchecked",
+        "earliest" | "najwczesniej" | "najwczesniejsza" | "fruheste" | "frueheste" => "earliest",
+        "latest" | "najpozniej" | "najpozniejsza" | "spateste" | "spaeteste" => "latest",
         _ => return None,
     })
 }
 
 fn property_keyword(folded: &str) -> Option<QueryPropertyOp> {
     Some(match folded {
-        "none" | "brak" | "empty" | "puste" | "pusty" | "pusta" => QueryPropertyOp::None,
-        "any" | "dowolna" | "dowolny" | "dowolne" | "exists" | "istnieje" => QueryPropertyOp::Any,
+        "none" | "brak" | "empty" | "puste" | "pusty" | "pusta" | "keine" | "leer" => {
+            QueryPropertyOp::None
+        }
+        "any" | "dowolna" | "dowolny" | "dowolne" | "exists" | "istnieje" | "beliebig"
+        | "vorhanden" => QueryPropertyOp::Any,
         _ => return None,
     })
 }
@@ -1770,8 +1793,8 @@ pub fn query_property_key(key: &str) -> String {
     k
 }
 
-/// The canonical summary function of a written name (English or Polish: "suma" → "sum"); "" for
-/// none.
+/// The canonical summary function of a written name (English, Polish or German: "suma", "Summe" →
+/// "sum"); "" for none.
 pub fn query_summary_function(name: &str) -> String {
     summary_alias(&value_key(name)).unwrap_or("").to_owned()
 }

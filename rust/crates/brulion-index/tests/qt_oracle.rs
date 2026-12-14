@@ -277,6 +277,15 @@ fn answer(mode: &str, input: &[u8]) -> String {
     }
 }
 
+/// The rows whose answer changed on purpose after the C++ module wrote the fixture: (row, the
+/// SHA-256 of the answer now, why).
+const CHANGED_SINCE: &[(usize, &str, &str)] = &[(
+    9775,
+    "8e09f79f885c06cb7253595f9a2c3a3dc8e25a3865b9a0f1cadf1487979b90bd",
+    "`art:https://e.pl`: `art:` is German for `type:` now (docs/SYNTAX.md §10), so the error is \
+     the value's (“Invalid value … in “art:””), not “Unknown key”",
+)];
+
 // The C++'s answers hash full-precision doubles from the platform's libm (ln: search's BM25 scores, which order the hits): dumped on
 // Linux, 3 of 23861 rows (all searches) differ on Windows, whose MSVC runtime rounds them differently in the last digit
 // (CI, 2026-12-05) — as the C++'s own would there.
@@ -297,6 +306,10 @@ fn answers_as_the_cpp_module() {
             parts.next().unwrap(),
             parts.next().unwrap(),
         );
+        let expected = CHANGED_SINCE
+            .iter()
+            .find(|(row, _, _)| *row == i)
+            .map_or(expected, |(_, digest, _)| digest);
         let got = answer(mode, &unhex(input));
         let digest = hex(&Sha256::digest(got.as_bytes()));
         count += 1;

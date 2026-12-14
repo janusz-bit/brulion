@@ -24,7 +24,7 @@ brulion-cli week append "Ziele überprüfen"         # an die Notiz dieser Woche
 brulion-cli --format text month "last month"       # die Notiz des letzten Monats lesen
 brulion-cli --format text habit list               # Gewohnheiten: heute Abgehaktes, Serien
 brulion-cli habit tick Meditation                  # eine Gewohnheit für heute abhaken
-brulion-cli --format text card due                 # Karteikarten, die jetzt dran sind
+brulion-cli --format text card due                 # Lernkarten, die jetzt dran sind
 brulion-cli card review 1a2b3c4d good              # eine bewerten (again, hard, good, easy)
 brulion-cli --format text card notes --due         # Notizen mit #review, die jetzt zu lesen sind
 brulion-cli card review-note "Plan" good           # eine Notiz als Ganzes bewerten (hard, good, easy)

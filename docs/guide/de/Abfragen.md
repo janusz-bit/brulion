@@ -17,29 +17,32 @@ Füge eine Abfrage mit dem Befehl `/Abfrage` oder mit der Schaltfläche „Als A
 - Ein Minus vor einer Bedingung kehrt sie um: `-tag:privat`, `-kaufen`.
 - `//` leitet einen Kommentar bis zum Zeilenende ein, und eine Zeile, die mit `# ` beginnt, ist ein Kommentar (zum Beispiel der Titel der Abfrage).
 - Kurzformen: Ein einfaches Wort durchsucht den Text, `#arbeit` steht für `tag:arbeit`, `[[Seite]]` für `ref:Seite`.
-- Schlüssel und Werte hängen nicht von Groß-/Kleinschreibung oder Akzenten ab, und es gibt sie auch auf Polnisch (`stan:otwarte termin:jutro` ist `status:open due:tomorrow`), daher funktionieren auch Abfragen aus polnischen Notizen.
+- Schlüssel und Werte hängen nicht von Groß-/Kleinschreibung oder Akzenten ab, und es gibt sie auf Englisch, auf Deutsch und auf Polnisch: `art:aufgaben status:offen priorität:hoch` ist `type:tasks status:open priority:high`, und `stan:otwarte priorytet:wysoki` ebenso, daher funktionieren auch Abfragen aus englischen und polnischen Notizen. Umlaute darfst du ausschreiben (`faellig:` ist `fällig:`, `prioritaet:hoechste` ist `priorität:höchste`), und die Sprachen lassen sich in einer Abfrage mischen. Die Tabelle unten nennt die deutschen Wörter in Klammern.
+- Die Datumsangaben in Bedingungen (`today`, `+7d`, `this-week`, `overdue`…) schreibst du auf Englisch — siehe unten.
 - Wenn du eine Seite umbenennst oder eine Seite oder einen Ordner verschiebst, ändern sich die Filter `tag:`, `ref:`, `[[…]]`, `page:` und `path:`, die sie nennen, mit (ein Name mit Leerzeichen kommt in `[[…]]`: `tag:[[Mein Haus]]`).
 
 ## Die wichtigsten Schlüssel
 | Schlüssel | Was er tut |
 |---|---|
-| `type:` | `tasks`, `blocks`, `pages`, `reminders` |
-| `status:` | `todo`, `doing`, `done`, `cancelled`, `deferred`, `open` (todo + doing), `closed`, `all` |
-| `priority:` | `highest`, `high`, `medium`, `low`, `lowest`, `none` |
-| `tag:` | ein Tag; `projekt` erfasst auch `projekt/haus` |
-| `page:` | eine Seite nach Titel, Pfad oder Alias; `this` ist die Seite mit der Abfrage |
-| `path:` | der Anfang eines Pfads, z. B. `Projekte/` |
-| `ref:` | Elemente, die auf eine Seite verlinken oder ihren Tag tragen (`ref:Haus` erfasst auch `#haus`) |
-| `due:`, `scheduled:`, `start:`, `done:`, `created:` | eine Bedingung für ein Datum einer Aufgabe |
-| `remind:` | eine Bedingung für das Datum einer Erinnerung |
-| `date:` | eine Bedingung für ein Journaldatum |
-| `is:` | `blocked` — die Aufgabe wartet auf eine Aufgabe, die nicht erledigt ist (`⛔`), `blocking` — eine andere Aufgabe wartet auf sie, `running` — ihr Timer läuft, `tracked` — für sie ist Zeit erfasst; `-is:blocked` sind die Aufgaben, die nicht blockiert sind |
-| `sort:` | z. B. `sort:due,-priority`; ein Minus kehrt die Reihenfolge um; auch eine Eigenschaft: `sort:-kosten` |
-| `group:` | `page`, `due`, `tag`, `status`, `priority`… oder eine Eigenschaft: `group:phase` |
+| `type:` (`art:`, `typ:`) | `tasks` (`aufgaben`), `blocks` (`blöcke`), `pages` (`seiten`, `notizen`), `reminders` (`erinnerungen`) |
+| `status:` (`zustand:`) | `todo` (`zu-erledigen`), `doing` (`in-arbeit`), `done` (`erledigt`, `fertig`), `cancelled` (`abgebrochen`, `storniert`), `deferred` (`zurückgestellt`, `verschoben`, `wartet`), `open` (`offen`: todo + doing), `closed` (`geschlossen`, `abgeschlossen`: done + cancelled), `all` (`alle`). Wörter mit Leerzeichen in Anführungszeichen: `status:"in Arbeit"` |
+| `priority:` (`priorität:`, `prio:`) | `highest` (`höchste`), `high` (`hoch`), `medium` (`mittel`), `low` (`niedrig`), `lowest` (`niedrigste`), `none` (`keine`, `normal`) |
+| `tag:` (`tags:`) | ein Tag; `projekt` erfasst auch `projekt/haus` |
+| `page:` (`seite:`) | eine Seite nach Titel, Pfad oder Alias; `this` (`diese`, `aktuelle`, `hier`) ist die Seite mit der Abfrage |
+| `path:` (`pfad:`, `ordner:`) | der Anfang eines Pfads, z. B. `Projekte/` |
+| `ref:` (`verweis:`, `link:`) | Elemente, die auf eine Seite verlinken oder ihren Tag tragen (`ref:Haus` erfasst auch `#haus`) |
+| `due:` (`fällig:`, `frist:`, `termin:`), `scheduled:` (`geplant:`), `start:` (`beginn:`, `anfang:`), `done:` (`erledigt:`), `created:` (`erstellt:`) | eine Bedingung für ein Datum einer Aufgabe |
+| `remind:` (`erinnerung:`) | eine Bedingung für das Datum einer Erinnerung |
+| `date:` (`datum:`) | eine Bedingung für ein Journaldatum (`tag:` meint immer das Schlagwort einer Notiz, nie den Kalendertag) |
+| `is:` (`ist:`) | `blocked` (`blockiert`) — die Aufgabe wartet auf eine Aufgabe, die nicht erledigt ist (`⛔`), `blocking` (`blockierend`) — eine andere Aufgabe wartet auf sie, `running` (`läuft`, `laufend`) — ihr Timer läuft, `tracked` (`erfasst`) — für sie ist Zeit erfasst; `-is:blocked` sind die Aufgaben, die nicht blockiert sind |
+| `sort:` (`sortieren:`) | z. B. `sort:due,-priority` oder `sortieren:fällig,-priorität`; ein Minus kehrt die Reihenfolge um. Wörter: `due` (`fällig`, `frist`), `scheduled` (`geplant`), `start` (`beginn`), `done` (`erledigt`), `created` (`erstellt`), `remind` (`erinnerung`), `date` (`datum`), `priority` (`priorität`), `status`, `page` (`seite`, `titel`), `path` (`pfad`); jedes andere Wort ist eine Eigenschaft: `sort:-kosten` |
+| `group:` (`gruppieren:`) | `page` (`seite`), `due` (`fällig`, `frist`), `scheduled` (`geplant`), `date` (`datum`), `tag`, `status`, `priority` (`priorität`) oder eine Eigenschaft: `group:phase` |
 | `limit:` | die höchste Anzahl an Ergebnissen |
 | `key::value` | eine Eigenschaft — siehe unten |
-| `view:` | `table`, `board`, `gallery`, `calendar`, `list` — siehe unten |
-| `columns:`, `summary:` | die Spalten einer Ansicht und ihre Summen, Durchschnitte… — siehe unten |
+| `view:` (`ansicht:`) | `table` (`tabelle`), `board` (`kanban`), `gallery` (`galerie`, `karten`), `calendar` (`kalender`), `list` (`liste`) — siehe unten |
+| `columns:` (`spalten:`), `summary:` (`zusammenfassung:`) | die Spalten einer Ansicht und ihre Summen, Durchschnitte… — siehe unten |
+
+Heißt eine deiner Eigenschaften wie eines dieser Wörter (`datum`, `titel`, `frist`…), meinen `sort:`, `group:` und `columns:` das eingebaute Feld; zwei Doppelpunkte hinter dem Namen meinen immer deine Eigenschaft: `sortieren:datum::`, `spalten:titel,frist::`.
 
 ## Datumsangaben in Bedingungen
 Die Operatoren `<`, `<=`, `>`, `>=` stehen vor dem Ausdruck; ohne Operator muss das Datum in den angegebenen Tag oder Zeitraum fallen.
@@ -50,10 +53,12 @@ Die Operatoren `<`, `<=`, `>`, `>=` stehen vor dem Ausdruck; ohne Operator muss 
 - ein Bereich: `today..+7d`,
 - Wörter: `overdue`, `none`, `any`.
 
-Beispiel: `due:<=+7d` bedeutet „innerhalb einer Woche fällig, überfällige eingeschlossen“.
+Beispiel: `due:<=+7d` — oder `fällig:<=+7d` — bedeutet „innerhalb einer Woche fällig, überfällige eingeschlossen“.
 
 ## Beispiele
 - `type:tasks status:open tag:arbeit due:<=+7d sort:due` — unerledigte Aufgaben mit dem Tag #arbeit für die kommende Woche,
+- `art:aufgaben status:offen tag:arbeit fällig:<=+7d sortieren:fällig` — dieselbe Abfrage mit deutschen Wörtern,
+- `status:"in Arbeit",wartet priorität:höchste,hoch gruppieren:seite` — was läuft oder wartet und wichtig ist, nach Seiten,
 - `remind:this-week` — Erinnerungen für diese Woche,
 - `type:pages tag:projekt sort:page` — Projektseiten,
 - `ref:this` — Blöcke, die auf diese Seite verlinken oder ihren Tag tragen,
@@ -71,7 +76,7 @@ Zwei Doppelpunkte filtern nach einer Eigenschaft — einer Seite (ihr Frontmatte
 - `verantwortlich::[[Max Mustermann]]` — ein Link zu dieser Seite (ein Alias funktioniert auch),
 - `dringend::true` — ein Kontrollkästchen,
 - `name::*haus*` — ein Muster,
-- `due::none` — keine solche Eigenschaft (oder eine leere), `bewertung::any` — die Eigenschaft ist vorhanden,
+- `due::none` (`keine`, `leer`) — keine solche Eigenschaft (oder eine leere), `bewertung::any` (`beliebig`, `vorhanden`) — die Eigenschaft ist vorhanden; in Anführungszeichen ist es immer der Text selbst: `status::"keine"`,
 - `-status::erledigt` — alles andere; Werte nach einem Komma bedeuten „oder“: `status::geplant,"in Arbeit"`.
 
 Ein Schlüssel hängt nicht von Groß-/Kleinschreibung oder Akzenten ab (`gebuhr::` findet `Gebühr`); einer mit Leerzeichen kommt in Anführungszeichen: `"Abgabe am"::2026-11-01`. Bei Seiten nehmen `sort:` und `group:` auch Namen von Eigenschaften (`type:pages sort:-kosten group:status`); `status::` mit zwei Doppelpunkten meint immer die Eigenschaft, auch bei Aufgaben.
@@ -84,7 +89,7 @@ type:tasks phase::einkauf status:open
 ## Ansichten: Tabellen, Boards, Galerien, Kalender
 `view:` zeigt die Ergebnisse anders an — und lässt dich sie direkt dort ändern:
 
-- `view:table` — eine Tabelle: `columns:` wählt ihre Spalten (`title`, `status`, `due`, `tags`, `path`, `mtime`… oder eine beliebige Eigenschaft), und eine Spalte `"Brutto = kosten * 1.23"` ist eine Formel (die Funktionen von Dataview: `round`, `dateformat`, `length`…). `summary:kosten=sum,bewertung=average` fügt unter den Spalten Ergebnisse hinzu (auch `min`, `max`, `median`, `count`, `unique`, `earliest`, `latest`…). Klick auf eine Zelle, um sie zu ändern: Brulion schreibt diese eine Eigenschaft in die Seite (oder in die `key::`-Zeile einer Aufgabe) und lässt alles andere, wie es ist; Ctrl+Z macht das auf dieser Seite rückgängig, und die Änderung einer anderen Seite hat **Rückgängig** in ihrer Meldung. Ein Klick auf den Kopf einer Spalte sortiert nach ihr; ihr Menü (Rechtsklick, langes Drücken) verschiebt sie oder blendet sie aus; **Spalten** fügt eine hinzu. Das ändert `sort:` und `columns:` der Abfrage selbst.
+- `view:table` — eine Tabelle: `columns:` wählt ihre Spalten (`title`, `status`, `due`, `tags`, `path`, `folder`, `mtime`, `size`, `date`… — auf Deutsch `titel`, `zustand`, `fällig`, `pfad`, `ordner`, `geändert`, `größe`, `datum` — oder eine beliebige Eigenschaft), und eine Spalte `"Brutto = kosten * 1.23"` ist eine Formel (die Funktionen von Dataview: `round`, `dateformat`, `length`…). `summary:kosten=sum,bewertung=average` fügt unter den Spalten Ergebnisse hinzu (auch `min`, `max`, `median`, `count`, `unique`, `earliest`, `latest`…; auf Deutsch `summe`, `durchschnitt`, `anzahl`, `eindeutig`, `früheste`, `späteste`…). Klick auf eine Zelle, um sie zu ändern: Brulion schreibt diese eine Eigenschaft in die Seite (oder in die `key::`-Zeile einer Aufgabe) und lässt alles andere, wie es ist; Ctrl+Z macht das auf dieser Seite rückgängig, und die Änderung einer anderen Seite hat **Rückgängig** in ihrer Meldung. Ein Klick auf den Kopf einer Spalte sortiert nach ihr; ihr Menü (Rechtsklick, langes Drücken) verschiebt sie oder blendet sie aus; **Spalten** fügt eine hinzu. Das ändert `sort:` und `columns:` der Abfrage selbst.
 - `view:board` — ein Board: Spalten nach `group:` (Aufgaben standardmäßig nach Status), Karten, die du mit der Maus in eine andere Spalte ziehst — auf dem Telefon, nachdem du einen Finger auf der Karte gehalten hast. Lässt du eine Karte los, wird der Wert der Spalte geschrieben: der Status der Aufgabe oder die Eigenschaft (`group:phase`). **+** in einer Spalte fügt eine Seite (oder eine Aufgabe) mit diesem Wert hinzu.
 - `view:gallery` — Karten mit dem Titelbild jeder Seite oder ihrem ersten Bild.
 - `view:calendar` — ein Monat mit den Zeilen an ihren Daten (Aufgaben nach ihrem Fälligkeitsdatum, Seiten nach einer Datumseigenschaft oder `group:date-property`); zieh einen Eintrag auf einen anderen Tag, um ihn zu verschieben; die Pfeile wechseln den Monat.

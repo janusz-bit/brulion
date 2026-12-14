@@ -1943,29 +1943,32 @@ sort:due,-priority limit:20
   move").
 * `key::value` (two colons) filters by a property — see "Properties" below.
 * Keys and keyword values are case- and diacritic-insensitive (`ścieżka:` = `sciezka:`,
-  `STATUS:Zrobione`) and have Polish spellings. An unknown key or value shows a helpful error
-  (in the UI language) instead of results.
+  `STATUS:Zrobione`, `Fällig:` = `fallig:`) and have Polish and German spellings, which mix freely
+  in one query (`stan:offen priorität:wysoki`). A German umlaut may be written out (`faellig:` =
+  `fällig:`, `prioritaet:hoechste`), `ß` as `ss` (`grösse` = `größe`). `Tag` is the tag in German
+  too; the day is `datum:`. An unknown key or value shows a helpful error (in the UI language)
+  instead of results.
 
 | Key (aliases) | Values |
 |---|---|
-| `type:` (`typ:`) | `tasks` (`zadania`), `blocks` (`bloki`), `pages` (`strony`, `notes`, `notatki`), `reminders` (`przypomnienia`). Default: `tasks` when a task filter, sort or group is used (status, priority, due, scheduled, start, done, created, is), `reminders` when `remind:` is, else `blocks`. `tasks` leaves out a workout's exercise lines (§5 "Gym") unless `tag:trening` / `tag:workout` is asked for. |
-| `status:` (`stan:`) | `todo` (`do-zrobienia`), `doing` (`in-progress`, `w-toku`), `done` (`zrobione`, `wykonane`), `cancelled` (`canceled`, `anulowane`), `deferred` (`waiting`, `odłożone`), `open` (`otwarte`) = todo + doing, `closed` (`zamknięte`) = done + cancelled, `all` (`any`, `wszystkie`) |
-| `priority:` (`priorytet:`, `prio:`) | `highest` (`najwyższy`), `high` (`wysoki`), `medium` (`średni`), `low` (`niski`), `lowest` (`najniższy`), `none` (`normal`, `brak`, `normalny`) = no priority set |
+| `type:` (`typ:`, `art:`) | `tasks` (`zadania`, `aufgaben`), `blocks` (`bloki`, `blöcke`), `pages` (`strony`, `notes`, `notatki`, `seiten`, `notizen`), `reminders` (`przypomnienia`, `erinnerungen`). Default: `tasks` when a task filter, sort or group is used (status, priority, due, scheduled, start, done, created, is), `reminders` when `remind:` is, else `blocks`. `tasks` leaves out a workout's exercise lines (§5 "Gym") unless `tag:trening` / `tag:workout` is asked for. |
+| `status:` (`stan:`, `zustand:`) | `todo` (`do-zrobienia`, `zu-erledigen`), `doing` (`in-progress`, `w-toku`, `in-arbeit`), `done` (`zrobione`, `wykonane`, `erledigt`, `fertig`), `cancelled` (`canceled`, `anulowane`, `abgebrochen`, `storniert`), `deferred` (`waiting`, `odłożone`, `zurückgestellt`, `verschoben`, `wartet`), `open` (`otwarte`, `offen`) = todo + doing, `closed` (`zamknięte`, `geschlossen`, `abgeschlossen`) = done + cancelled, `all` (`any`, `wszystkie`, `alle`). A blank is a `-` (`status:"in Arbeit"` = `in-arbeit`, `"do zrobienia"`). |
+| `priority:` (`priorytet:`, `prio:`, `priorität:`) | `highest` (`najwyższy`, `höchste`), `high` (`wysoki`, `hoch`), `medium` (`średni`, `mittel`), `low` (`niski`, `niedrig`), `lowest` (`najniższy`, `niedrigste`), `none` (`normal`, `brak`, `normalny`, `keine`) = no priority set |
 | `tag:` (`tags:`, `tagi:`), `#tag` | tag with or without `#`; `projekt` also matches nested `projekt/dom`. A block has its own tags, its ancestors' and the page's tags. |
-| `page:` (`strona:`) | page title, path, alias or link target; `*` wildcards (`page:*akup*`); `this` (`current`, `ta`, `ten`, `bieżąca`, `tutaj`) = the page containing the query |
-| `path:` (`ścieżka:`, `folder:`) | path prefix (`Projekty/`, `journals/2026-10`); with `*` a wildcard pattern matched from the start (`journals/*-13`) |
-| `ref:` (`link:`, `links:`, `linki:`, `odnośnik:`), `[[Strona]]` | items linking to a page (`ref:[[Jan Kowalski]]`, `ref:this`); a block counts when it or an ancestor holds the link **or a tag naming the page** (`ref:Dom` matches `#dom`, `#[[Dom]]`, `#Remont` for an alias; exactly the tag, no sub-tags; a page that does not exist: the tag of that name); a page counts with any of its tags |
+| `page:` (`strona:`, `seite:`) | page title, path, alias or link target; `*` wildcards (`page:*akup*`); `this` (`current`, `ta`, `ten`, `bieżąca`, `tutaj`, `diese`, `dieser`, `aktuelle`, `hier`) = the page containing the query |
+| `path:` (`ścieżka:`, `folder:`, `pfad:`, `ordner:`) | path prefix (`Projekty/`, `journals/2026-10`); with `*` a wildcard pattern matched from the start (`journals/*-13`) |
+| `ref:` (`link:`, `links:`, `linki:`, `odnośnik:`, `verweis:`, `verweise:`), `[[Strona]]` | items linking to a page (`ref:[[Jan Kowalski]]`, `ref:this`); a block counts when it or an ancestor holds the link **or a tag naming the page** (`ref:Dom` matches `#dom`, `#[[Dom]]`, `#Remont` for an alias; exactly the tag, no sub-tags; a page that does not exist: the tag of that name); a page counts with any of its tags |
 | `text:` (`tekst:`), words, `"phrase"` | contains, case- and diacritic-insensitive (`zolw` finds `żółw`) |
-| `due:` (`termin:`, `deadline:`), `scheduled:` (`zaplanowane:`, `plan:`), `start:` (`początek:`), `done:` (`zrobione:`, `wykonane:`), `created:` (`utworzone:`) | date condition on the task's 📅 ⏳ 🛫 ✅ ➕ date |
-| `remind:` (`reminder:`, `przypomnienie:`) | date condition on ⏰ reminders |
-| `date:` (`data:`, `dzień:`) | date condition on the journal date of the page |
-| `is:` (`jest:`) | `blocked` (`zablokowane`) — waits for an open task (§5 "Dependencies"); `blocking` (`blokujące`) — an open task waits for it; `running` (`mierzone`) — its clock runs; `tracked` (`z-czasem`) — it has clocked time. `-is:blocked` = not blocked. A task filter (makes the query `type:tasks`). |
-| `sort:` (`sortuj:`) | comma list of `due` (`termin`), `scheduled` (`zaplanowane`), `start`, `done` (`zrobione`), `created` (`utworzone`), `remind` (`przypomnienie`), `date` (`data`), `priority` (`priorytet`), `status`, `page` (`title`, `strona`, `tytuł`), `path` (`ścieżka`), or a property (`sort:koszt`, `sort:-termin-oddania`); `-key` descending. Missing values sort last. Default order: tasks and blocks by path then line, reminders by time, pages by title. |
-| `group:` (`grupuj:`) | `page` (`strona`), `due` (`termin`), `scheduled` (`zaplanowane`), `date` (`data`), `tag` (one group per tag), `status`, `priority` (`priorytet`), or a property (`group:etap`) |
+| `due:` (`termin:`, `deadline:`, `fällig:`, `frist:`), `scheduled:` (`zaplanowane:`, `plan:`, `geplant:`), `start:` (`początek:`, `beginn:`, `anfang:`), `done:` (`zrobione:`, `wykonane:`, `erledigt:`), `created:` (`utworzone:`, `erstellt:`) | date condition on the task's 📅 ⏳ 🛫 ✅ ➕ date |
+| `remind:` (`reminder:`, `przypomnienie:`, `erinnerung:`) | date condition on ⏰ reminders |
+| `date:` (`data:`, `dzień:`, `datum:`) | date condition on the journal date of the page |
+| `is:` (`jest:`, `ist:`) | `blocked` (`zablokowane`, `blockiert`) — waits for an open task (§5 "Dependencies"); `blocking` (`blokujące`, `blockierend`) — an open task waits for it; `running` (`mierzone`, `läuft`, `laufend`) — its clock runs; `tracked` (`z-czasem`, `erfasst`, `mit-zeit`) — it has clocked time. `-is:blocked` = not blocked. A task filter (makes the query `type:tasks`). |
+| `sort:` (`sortuj:`, `sortieren:`, `sortierung:`) | comma list of `due` (`termin`, `fällig`, `frist`), `scheduled` (`zaplanowane`, `geplant`), `start` (`beginn`), `done` (`zrobione`, `erledigt`), `created` (`utworzone`, `erstellt`), `remind` (`przypomnienie`, `erinnerung`), `date` (`data`, `datum`), `priority` (`priorytet`, `priorität`), `status`, `page` (`title`, `strona`, `tytuł`, `seite`, `titel`), `path` (`ścieżka`, `pfad`), or a property (`sort:koszt`, `sort:-termin-oddania`); `-key` descending. Missing values sort last. Default order: tasks and blocks by path then line, reminders by time, pages by title. |
+| `group:` (`grupuj:`, `gruppieren:`, `gruppierung:`) | `page` (`strona`, `seite`), `due` (`termin`, `fällig`, `frist`), `scheduled` (`zaplanowane`, `geplant`), `date` (`data`, `datum`), `tag` (one group per tag), `status`, `priority` (`priorytet`, `priorität`), or a property (`group:etap`) |
 | `limit:` | 1 … 10000 |
-| `view:` (`widok:`) | `list` (`lista`), `table` (`tabela`), `board` (`kanban`, `tablica`), `gallery` (`cards`, `galeria`, `karty`), `calendar` (`kalendarz`) — see "Views" |
-| `columns:` (`kolumny:`, `cols:`) | comma list of built-ins, properties and `"Label = expression"` formulas — see "Views" |
-| `summary:` (`podsumowanie:`) | comma list of `column=function` — see "Views" |
+| `view:` (`widok:`, `ansicht:`) | `list` (`lista`, `liste`), `table` (`tabela`, `tabelle`), `board` (`kanban`, `tablica`), `gallery` (`cards`, `galeria`, `karty`, `galerie`, `karten`), `calendar` (`kalendarz`, `kalender`) — see "Views" |
+| `columns:` (`kolumny:`, `cols:`, `spalten:`) | comma list of built-ins, properties and `"Label = expression"` formulas — see "Views" |
+| `summary:` (`podsumowanie:`, `zusammenfassung:`) | comma list of `column=function` — see "Views" |
 
 **Date conditions.** An optional operator `<`, `<=`, `>`, `>=` (or `=`) followed by an
 expression; dates compare by day, and an item without that date matches only `none`:
@@ -1980,6 +1983,9 @@ expression; dates compare by day, and an item without that date matches only `no
 * ranges `A..B`: `today..+7d`, `2026-10-13..2026-10-16`;
 * keywords (no operator): `overdue` (`zaległe`) — an open task's date before today, for
   `remind:` before now; `none` (`brak`) — no such date; `any` (`dowolna`) — has one.
+
+Date expressions are written in English or Polish; the German keys take them as they are
+(`fällig:<=+7d`, `erinnerung:this-week`).
 
 Without an operator the date must lie inside the expression's day or period; `<` means before
 its start, `<=` up to its end, `>` after its end, `>=` from its start (`due:<=+7d` = due
@@ -2002,15 +2008,16 @@ also be quoted (`"termin oddania"::2026-11-01`). A comma list ORs its values; `-
 | `właściciel::[[Jan Kowalski]]` | a link to that page (also through an alias, `[[Janek]]`); a bare name too (`właściciel::anna`) |
 | `pilne::true`, `pilne::tak`, `pilne::nie` | a checkbox (`true` / `false`, `yes` / `no`, `tak` / `nie`) |
 | `nazwa::*dom*` | a `*` pattern of the text |
-| `termin::none` (`brak`, `empty`, `puste`), `ocena::any` (`dowolna`, `exists`) | the property is missing or empty / has a value; `-termin::none` = has one |
+| `termin::none` (`brak`, `empty`, `puste`, `keine`, `leer`), `ocena::any` (`dowolna`, `exists`, `beliebig`, `vorhanden`) | the property is missing or empty / has a value; `-termin::none` = has one |
 | `status::"none"`, `koszt::">5"` | in quotes: always the text itself, never a keyword, operator, number or pattern |
 
 A value is typed by the property it meets: a number condition matches only numbers, a date only
 dates; a text compares with `<`, `>` as text (folded). Property filters work with every `type:`
 and do not make a query `type:tasks`. `sort:` and `group:` take a property where the name is no
-built-in key of the query's type; on `type:pages` the task keys (`status`, `due`, `priority`, …)
-name properties; `name::` — the name with two colons — is always the property (`sort:status::`,
-`group:date::`). Sorting by a property: numbers by value, then dates, checkboxes, then texts (as
+built-in key of the query's type — in any of its spellings: with a property called `datum`,
+`termin` or `titel`, `sort:datum` is the built-in date —; on `type:pages` the task keys (`status`,
+`due`, `priority`, …) name properties; `name::` — the name with two colons — is always the
+property (`sort:status::`, `group:date::`, `sortieren:datum::`). Sorting by a property: numbers by value, then dates, checkboxes, then texts (as
 names compare), missing values last. Grouping by a property: one group per value — a list per
 item, a link per page (labelled by its title) —, numbers by value, dates in order, texts by name,
 "No value" last.
@@ -2071,13 +2078,15 @@ type:tasks view:calendar                 // tasks on their due date
 ```
 ````
 
-**Columns** (`columns:`, `kolumny:`): a comma list. Built-ins: `title` (`tytuł`, `page`, `strona`,
-`name`, `nazwa`, `file`) the page as a link; `text` (`tekst`, `task`, `zadanie`, `block`) a block's or
-task's text; `path` (`ścieżka`), `folder` (`katalog`), `tags` (`tagi`), `mtime` (`modified`,
-`zmieniono`) the file's modification time, `size` (`rozmiar`), `date` (`data`) the journal date;
-for tasks `status` (`stan`), `priority` (`priorytet`), `due` (`termin`), `scheduled`
-(`zaplanowane`), `start` (`początek`), `done` (`zrobione`), `created` (`utworzone`). Any other name
-is a property (read as the filters read it: a block's own line, its ancestors', its page's); on
+**Columns** (`columns:`, `kolumny:`, `spalten:`): a comma list. Built-ins: `title` (`tytuł`, `page`,
+`strona`, `name`, `nazwa`, `file`, `titel`, `seite`, `datei`) the page as a link; `text` (`tekst`,
+`task`, `zadanie`, `block`, `aufgabe`) a block's or task's text; `path` (`ścieżka`, `pfad`),
+`folder` (`katalog`, `ordner`), `tags` (`tagi`), `mtime` (`modified`, `zmieniono`, `geändert`,
+`änderung`) the file's modification time, `size` (`rozmiar`, `größe`), `date` (`data`, `datum`)
+the journal date; for tasks `status` (`stan`, `zustand`), `priority` (`priorytet`, `priorität`),
+`due` (`termin`, `fällig`, `frist`), `scheduled` (`zaplanowane`, `geplant`), `start` (`początek`,
+`beginn`, `anfang`), `done` (`zrobione`, `erledigt`), `created` (`utworzone`, `erstellt`). Any
+other name is a property (read as the filters read it: a block's own line, its ancestors', its page's); on
 `type:pages` the task names are properties too, and `name::` always is. `"Label = name"` shows a
 property under a label of its own (`"Koszt (zł) = koszt"`); `"Label = expression"` is a formula —
 an expression of Dataview's language (§10 "Dataview queries": `koszt * 1.23`, `round(koszt / 3,
@@ -2088,11 +2097,14 @@ rest of the view stays. Without `columns:` a view shows the page's title and the
 properties most results have (tasks: text, status, due, priority, page; blocks: text, page); a
 board or calendar adds the property it groups by.
 
-**Summaries** (`summary:`, `podsumowanie:`): `column=function`, the column by its name or label,
-the function one of `sum` (`suma`), `average` (`avg`, `mean`, `średnia`), `median` (`mediana`),
-`min`, `max` (`maks`), `range` (`zakres`), `stddev` (`odchylenie`), `count` (`liczba`), `empty`
-(`puste`), `filled` (`wypełnione`), `unique` (`unikalne`), `checked` (`zaznaczone`), `unchecked`
-(`niezaznaczone`), `earliest` (`najwcześniej`), `latest` (`najpóźniej`) — over the rows shown (a
+**Summaries** (`summary:`, `podsumowanie:`, `zusammenfassung:`): `column=function`, the column by
+its name or label, the function one of `sum` (`suma`, `summe`), `average` (`avg`, `mean`,
+`średnia`, `durchschnitt`, `mittelwert`), `median` (`mediana`), `min`, `max` (`maks`), `range`
+(`zakres`, `spanne`, `spannweite`), `stddev` (`odchylenie`, `standardabweichung`), `count`
+(`liczba`, `anzahl`), `empty` (`puste`, `leer`), `filled` (`wypełnione`, `gefüllt`, `ausgefüllt`),
+`unique` (`unikalne`, `eindeutig`, `verschieden`), `checked` (`zaznaczone`, `angehakt`),
+`unchecked` (`niezaznaczone`, `nicht-angehakt`), `earliest` (`najwcześniej`, `früheste`), `latest`
+(`najpóźniej`, `späteste`) — over the rows shown (a
 grouped table and a board: also per group). Numbers with at most two decimals, dates ISO, a date
 range in days. A summary of a column the view does not show is an error.
 

@@ -73,6 +73,8 @@ fn write_vault_json<T: Serialize>(
     Ok(())
 }
 
+/// A built-in extension's title on its sandbox page. The flashcards are "Lernkarten" in German, as
+/// everywhere else in the interface ([`builtin_extension_title`], the sidebar, the settings).
 fn builtin_title_for(id: &str, lang: UiLanguage) -> String {
     match (id, lang) {
         ("silownia", UiLanguage::Pl) => "Siłownia".into(),
@@ -82,7 +84,7 @@ fn builtin_title_for(id: &str, lang: UiLanguage) -> String {
         ("nawyki", UiLanguage::De) => "Gewohnheiten".into(),
         ("nawyki", _) => "Habits".into(),
         ("fiszki", UiLanguage::Pl) => "Fiszki".into(),
-        ("fiszki", UiLanguage::De) => "Karteikarten".into(),
+        ("fiszki", UiLanguage::De) => "Lernkarten".into(),
         ("fiszki", _) => "Flashcards".into(),
         ("asystent", UiLanguage::Pl) => "Asystent".into(),
         ("asystent", UiLanguage::De) => "Assistent".into(),
@@ -2141,7 +2143,7 @@ pub fn extensions_sandbox_render_view(
                         lang,
                         "Otwarto kreator fiszki",
                         "Prompting for flashcard",
-                        "Karteikarten-Eingabe geöffnet",
+                        "Lernkarten-Eingabe geöffnet",
                     )
                     .to_owned(),
                 );
@@ -2321,12 +2323,12 @@ pub fn extensions_sandbox_render_view(
             builtin_title_for("fiszki", lang),
             vec![
                 ui_header(
-                    tr_sandbox(lang, "Fiszki FSRS", "FSRS Flashcards", "FSRS-Karteikarten"),
+                    tr_sandbox(lang, "Fiszki FSRS", "FSRS Flashcards", "FSRS-Lernkarten"),
                     tr_sandbox(
                         lang,
                         "Powtórki interwałowe i szybkie tworzenie fiszek z notatek.",
                         "Spaced repetition and quick flashcard creation from notes.",
-                        "Spaced Repetition und schnelles Erstellen von Karteikarten aus Notizen.",
+                        "Spaced Repetition und schnelles Erstellen von Lernkarten aus Notizen.",
                     ),
                 ),
                 ui_stats(vec![
@@ -2351,12 +2353,7 @@ pub fn extensions_sandbox_render_view(
                     ui_row(
                         vec![
                             ui_button(
-                                tr_sandbox(
-                                    lang,
-                                    "Dodaj fiszkę",
-                                    "New flashcard",
-                                    "Neue Karteikarte",
-                                ),
+                                tr_sandbox(lang, "Dodaj fiszkę", "New flashcard", "Neue Lernkarte"),
                                 "make_flashcard",
                                 true,
                                 "accent",
@@ -3085,6 +3082,53 @@ mod tests {
         let flashcards_pl_json =
             serde_json::to_string(&flashcards_pl.root).expect("serialize root");
         assert!(flashcards_pl_json.contains("Dodaj fiszkę"));
+    }
+
+    #[test]
+    fn german_flashcards_have_one_name() {
+        // "Lernkarten", as the sidebar and the settings say (web/src/i18n/de.ts navFlashcards),
+        // never "Karteikarten" on one screen and "Lernkarten" on the next.
+        let registry = crate::ext_registry::builtin_extension_title("fiszki", UiLanguage::De);
+        assert_eq!(registry, "Lernkarten");
+        assert_eq!(builtin_title_for("fiszki", UiLanguage::De), registry);
+        // The other built-in titles of the two tables that already agree stay agreeing.
+        for lang in [UiLanguage::En, UiLanguage::Pl, UiLanguage::De] {
+            for id in ["silownia", "nawyki", "fiszki"] {
+                assert_eq!(
+                    builtin_title_for(id, lang),
+                    crate::ext_registry::builtin_extension_title(id, lang),
+                    "{id} ({lang:?})"
+                );
+            }
+        }
+
+        let date = Date::constant(2026, 12, 10);
+        let enabled = HashMap::new();
+        let view = extensions_sandbox_render_view(
+            &enabled,
+            None,
+            None,
+            &ExtensionSandboxRenderViewParams {
+                extension_id: "fiszki".into(),
+                view_id: None,
+                action: Some("make_flashcard".into()),
+                payload: None,
+            },
+            UiLanguage::De,
+            date,
+            46,
+        );
+        assert!(view.ok);
+        assert_eq!(view.title, "Lernkarten");
+        assert_eq!(view.message.as_deref(), Some("Lernkarten-Eingabe geöffnet"));
+        let shown = format!(
+            "{} {} {}",
+            serde_json::to_string(&view.root).expect("serialize root"),
+            serde_json::to_string(&view.question).expect("serialize question"),
+            extension_disabled_message("fiszki", UiLanguage::De),
+        );
+        assert!(shown.contains("FSRS-Lernkarten"), "{shown}");
+        assert!(!shown.contains("Karteikarte"), "{shown}");
     }
 
     #[test]

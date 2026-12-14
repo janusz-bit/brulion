@@ -29,7 +29,7 @@ Brulion aktualisiert die Dokumentation zusammen mit der App: Neue Seiten kommen 
 - [[Erinnerungen und Alarme|Erinnerungen und Alarme]] — Benachrichtigungen und Weckalarme.
 - [[Gewohnheiten|Gewohnheiten]] — tägliche Punkte zum Abhaken, Serien und ein Monatskalender.
 - [[Training|Training]] — Trainingseinheiten im Journal, Pläne mit Progression, ein Pausentimer, Fortschrittsdiagramme, Wochenvolumen, Körpergewicht und ein Übungskatalog.
-- [[Karteikarten|Karteikarten]] — Fragen und Antworten in deinen Notizen, wiederholt kurz bevor du sie vergessen würdest.
+- [[Lernkarten|Lernkarten]] — Fragen und Antworten in deinen Notizen, wiederholt kurz bevor du sie vergessen würdest.
 - [[Abfragen|Abfragen]] — Listen von Aufgaben und Blöcken, gesammelt aus dem ganzen Notizbuch.
 
 ## Rechnen

@@ -202,7 +202,7 @@ Hier findest du, was sich in jeder Version von Brulion geändert hat, die neuest
 ## 0.39.0 — 7. Dezember 2026
 
 **Änderungen**
-- **Reiner Rust-Kern & einheitliche Shell (`brulion-app-shell`)** — 117 reine Rust-Crates übernehmen Notizbuch-Parsing, Indexierung, Volltextsuche (FTS), Gliederungs- und Dokument-Editor, Aufgaben, Kalender, Erinnerungen, Rechnungen und Formeln, Dataview/Bases, Karteikarten (FSRS), Gewohnheiten, Canvas, Synchronisation (Nextcloud/WebDAV, GitHub, CalDAV), verschlüsselte Notizen, App-Sperre, Luau-Erweiterungen sowie Import und Export in 12 Formaten.
+- **Reiner Rust-Kern & einheitliche Shell (`brulion-app-shell`)** — 117 reine Rust-Crates übernehmen Notizbuch-Parsing, Indexierung, Volltextsuche (FTS), Gliederungs- und Dokument-Editor, Aufgaben, Kalender, Erinnerungen, Rechnungen und Formeln, Dataview/Bases, Lernkarten (FSRS), Gewohnheiten, Canvas, Synchronisation (Nextcloud/WebDAV, GitHub, CalDAV), verschlüsselte Notizen, App-Sperre, Luau-Erweiterungen sowie Import und Export in 12 Formaten.
 - **Tauri-v2-Desktop- & Android-Shells + Nocny-2-React/Vite-Oberfläche** — native plattformübergreifende Pakete für Linux x86_64 & aarch64 (`.AppImage`, `.deb`, `.rpm`), Windows x86_64 (NSIS-`.exe`, `.msi`, portables `.zip`), macOS Apple Silicon (`.dmg`) und Android (universelles `.apk` + Play-`.aab`) mit nativem System-Tray, Dateiüberwachung, exakten Alarmen und vollständiger Lokalisierung auf Deutsch, Englisch und Polnisch.
 - **Eigenständige Rust+WASM-Browser-Edition (`brulion-wasm`)** — läuft direkt in jedem modernen Browser mit IndexedDB-/localStorage-Speicherung, live auf GitHub Pages veröffentlicht und als `brulion-web-wasm-0.39.0.zip` zum Selbsthosten herunterladbar.
 - **Eigenständiges `brulion-cli` in reinem Rust (183 Befehle)** — eigenständige Binärdateien ohne Qt für Linux x86_64/aarch64, Windows x86_64 und macOS arm64, einschließlich vollständiger MCP-/ACP-Remote-Server, OAuth 2.1, Hooks und NixOS-Flake-Unterstützung (`brulion-cli` / `brulion-tauri`).
@@ -317,7 +317,7 @@ Hier findest du, was sich in jeder Version von Brulion geändert hat, die neuest
 ## 0.36.1 — 1. Dezember 2026
 
 **Neu**
-- **Ansichten mit Atrament gezeichnet, jetzt standardmäßig** — die Listen, der Kalender (Monat und Woche auch auf dem Telefon mit einem Wisch geblättert), die Suche, die Nachrichten des KI-Chats, Dateiansicht und Diff des Code-Modus, die Einstellungen, der Graph (mit zwei Fingern zoomen), Canvases, der PDF-Betrachter, Bilder, der Audio- und Videobildschirm, das Papier des Zeichen-Editors, die Seiten von Training, Karteikarten und Gewohnheiten, eingebettete Datenbankansichten, die Hinweise, die Statusleiste und die untere Leiste des Telefons. **Einstellungen → Anwendung → Für Entwickler → Ansichten mit Atrament zeichnen** schaltet es aus.
+- **Ansichten mit Atrament gezeichnet, jetzt standardmäßig** — die Listen, der Kalender (Monat und Woche auch auf dem Telefon mit einem Wisch geblättert), die Suche, die Nachrichten des KI-Chats, Dateiansicht und Diff des Code-Modus, die Einstellungen, der Graph (mit zwei Fingern zoomen), Canvases, der PDF-Betrachter, Bilder, der Audio- und Videobildschirm, das Papier des Zeichen-Editors, die Seiten von Training, Lernkarten und Gewohnheiten, eingebettete Datenbankansichten, die Hinweise, die Statusleiste und die untere Leiste des Telefons. **Einstellungen → Anwendung → Für Entwickler → Ansichten mit Atrament zeichnen** schaltet es aus.
 - **Ein neues Aussehen zum Ausprobieren** — **Einstellungen → Darstellung → Neues Aussehen**: echtes Schwarz und kühles Papier, Notizen in Literata und ein **Rand**, dessen Marken eine Erinnerung (Bernstein) oder eine überfällige Aufgabe (Karmin) zeigen; **Gliederungsstil → Linien** zeichnet die Punkte wie Haltestellen einer Linie. Die Aufgaben sind schon darin (Überfälliges zuerst, Chips ohne abgeschnittene Wörter, Wischen für Morgen oder Löschen); Alle Seiten nennt die Systemordner in deiner Sprache; der Graph hält seine Beschriftungen im Bild.
 - **Die Schrift deiner Notizen im mit Atrament gezeichneten Editor** (Literata im neuen Aussehen); SVG-Bilder in Notizen zeichnet Brulion selbst.
 - **Für Erweiterungen** — `b.ui.header`, `b.ui.tabs`, `b.ui.timer`, `b.ui.pager` und ein Symbol für `b.ui.run`.
@@ -348,7 +348,7 @@ Hier findest du, was sich in jeder Version von Brulion geändert hat, die neuest
 **Änderungen**
 - **Text während der Aufnahme auf Android** — die bisher gehörten Wörter und die Pegelanzeige; nach dem Speichern eine M4A-Datei.
 - **Suche in weiteren Dokumenten** — DOC, PPT, RTF, ODS-Tabellen und ODP-Folien, Kommentare, Kopf- und Fußzeilen in DOCX, Bilder in Dokumenten.
-- **Mehr Karteikarten** — zufällige Reihenfolge, getippte Lücken, eigene Lückenmuster, ausgelassene Tags und Ordner.
+- **Mehr Lernkarten** — zufällige Reihenfolge, getippte Lücken, eigene Lückenmuster, ausgelassene Tags und Ordner.
 - **Das Terminal eines anderen Computers** — ein Thread im Projekt eines anderen Computers oder ein dort laufender Thread ohne Projekt öffnet sein Terminal dort.
 - **Player und Sprachnotizen im Browser** — über die eigenen Medienelemente und den Rekorder des Browsers.
 - **Zuletzt geöffnete Notizen sofort bereit** — als eigene Ansichten behalten, mit ihrer Scrollposition.
@@ -394,13 +394,13 @@ Hier findest du, was sich in jeder Version von Brulion geändert hat, die neuest
 - **Mehr von Atrament gezeichnet** — das Journal, Datenbankansichten, die Ansichten des Kalenders, Suchergebnisse, die Aufgabenliste, Audio und Videos (über seine Einstellungen einzuschalten).
 - **Suche in mehr Dokumenten** — Tabellenkalkulationen, ODP-Präsentationen, Sprechernotizen in PPTX.
 - **Einladungen beantworten** — **Deine Antwort** im Dialog eines Termins.
-- **Karteikarten mit getippter Antwort** — **Antwort eintippen**; der Wiederholungsalgorithmus in den Einstellungen des Notizbuchs.
+- **Lernkarten mit getippter Antwort** — **Antwort eintippen**; der Wiederholungsalgorithmus in den Einstellungen des Notizbuchs.
 - **Foto und Scan** — `/Foto` (das Foto der Kamera an der Cursorposition) und `/Dokument scannen` (Fotos von Seiten als ein einziges PDF: Ecken gefunden und korrigiert, begradigt, im Aussehen eines Scans).
 - **Der Verlauf eines GitHub-Notizbuchs** — **Versionsverlauf** listet die Commits des Repositorys zu einer Seite auf; **Automatisch committen** committet eine Weile nach der letzten Bearbeitung.
 - **Datenbankansichten in Atrament** — `view:board`-, `view:calendar`- und `base`-Blöcke werden von Atrament gezeichnet; ein Klick auf eine Tabellenzelle bearbeitet sie.
 - **PDF-Seiten im Dateibetrachter** — im Dateien-Tab des Code-Modus.
 - **Zwei Computer, ein Projekt** — Projekte zweier Computer mit derselben ID stehen auf dem Telefon beide in der Liste.
-- **FSRS, an dich angepasst** — **An meine Wiederholungen anpassen** in den Einstellungen der Karteikarten, `brulion-cli card fit`.
+- **FSRS, an dich angepasst** — **An meine Wiederholungen anpassen** in den Einstellungen der Lernkarten, `brulion-cli card fit`.
 - **Das eigene Wörterbuch des Notizbuchs** — `.brulion/dictionary.txt`, synchronisiert.
 - **Erweiterungen ersetzen Ansichten** — `b.app.replaceView`.
 - **Erinnerungen abonnierter Kalender** — **Erinnerungen von Terminen klingeln lassen** bei einem ICS-Abo.

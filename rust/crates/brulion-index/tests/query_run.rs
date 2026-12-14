@@ -585,6 +585,33 @@ fn ignored_pages_hold_no_tasks() {
 }
 
 #[test]
+fn page_this_in_german() {
+    let f = Fixture::new();
+    let options = QueryOptions {
+        current_path: "Zakupy.md".into(),
+        ..Default::default()
+    };
+    for word in ["diese", "DIESER", "aktuelle", "hier", "Hier"] {
+        assert_eq!(
+            f.texts_with(&format!("art:aufgaben seite:{word}"), &options),
+            f.texts_with("type:tasks page:this", &options),
+            "{word}"
+        );
+        assert_eq!(
+            f.texts_with(&format!("verweis:{word}"), &options),
+            f.texts_with("ref:this", &options),
+            "{word}"
+        );
+    }
+    assert_eq!(
+        f.texts_with("art:aufgaben seite:diese", &options),
+        vec!["Mleko", "Chleb"]
+    );
+    // Without a page of its own the query finds nothing, as `page:this` does.
+    assert!(f.texts("art:aufgaben seite:diese").is_empty());
+}
+
+#[test]
 fn page_this() {
     let f = Fixture::new();
     let options = QueryOptions {

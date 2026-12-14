@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # Tests scripts/check-fastlane-metadata.sh on small metadata directories — the limits of F-Droid,
-# IzzyOnDroid and Google Play it has to enforce, the Polish text at them it has to let through,
-# Google Play's feature graphic and screenshots — and then
+# IzzyOnDroid and Google Play it has to enforce, the Polish and German text at them it has to let
+# through, the locales it asks for (en-US, pl and de), Google Play's feature graphic and
+# screenshots — and then
 # runs it over the repository's fastlane/metadata/android, which must have the changelog of the
 # version in rust/Cargo.toml.
 #
@@ -67,8 +68,8 @@ png() {
     printf '\0\0\0\x01IDAT\x78CRC.'
   } >"$1"
 }
-# good <dir>: metadata within every limit, its Polish texts exactly at them (multi-byte letters
-# count as one character, a final newline as none).
+# good <dir>: metadata within every limit, its Polish texts — German ones in de — exactly at them
+# (multi-byte letters count as one character, a final newline as none).
 good() {
   local d
   for locale in en-US pl; do
@@ -79,6 +80,13 @@ good() {
     printf '%s\n' "$(repeat 'Zażółć gęślą jaźń. ' 200)$(repeat ę 200)" >"$d/full_description.txt"
     printf '%s\n' "$(repeat ł 500)" >"$d/changelogs/8001.txt"
   done
+  # de: texts only (its pictures are those of en-US), "Größe, Maß, Übung." is 19 characters.
+  d=$1/de
+  mkdir -p "$d/changelogs"
+  printf '%s\n' "$(repeat ß 30)" >"$d/title.txt"
+  printf '%s\n' "$(repeat ü 80)" >"$d/short_description.txt"
+  printf '%s\n' "$(repeat 'Größe, Maß, Übung. ' 200)$(repeat ö 200)" >"$d/full_description.txt"
+  printf '%s\n' "$(repeat ä 500)" >"$d/changelogs/8001.txt"
   png "$1/en-US/images/icon.png" 512 512
   png "$1/en-US/images/featureGraphic.png" 1024 500 2
   png "$1/pl/images/featureGraphic.png" 1024 500 3
@@ -91,13 +99,40 @@ good "$tmp/good"
 check -v 0.8.1 "$tmp/good"
 expect "texts at the limits pass (characters, not bytes)" test "$status/$(problems)" = 0/0
 check -v 0.8.2 "$tmp/good"
-expect "a missing changelog of the version is reported for each locale" test "$status/$(problems)" = 1/2
+expect "a missing changelog of the version is reported for each locale" test "$status/$(problems)" = 1/3
 expect "... with its versionCode" has "pl/changelogs/8002.txt: missing (the changelog of 0.8.2"
+expect "... for German too" has "de/changelogs/8002.txt: missing (the changelog of 0.8.2"
+
+# The locales: en-US, pl and de unless -l names others.
+good "$tmp/locales"
+rm -r -- "$tmp/locales/de"
+check "$tmp/locales"
+expect "without -l German is required too" test "$status/$(problems)" = 1/1
+expect "... its folder is named" has "/locales/de: missing"
+check -l "en-US pl" "$tmp/locales"
+expect "-l \"en-US pl\": German is not asked for" test "$status/$(problems)" = 0/0
+check -l "en-US pl de" "$tmp/good"
+expect "-l \"en-US pl de\" is the default" test "$status/$(problems)" = 0/0
+check -h
+expect "the usage names the three locales" has '[-l "en-US pl de"]'
+
+good "$tmp/german"
+printf 'ß%s\n' "$(repeat ß 30)" >"$tmp/german/de/title.txt"
+printf '%s\nzweite Zeile\n' "$(repeat ü 60)" >"$tmp/german/de/short_description.txt"
+: >"$tmp/german/de/full_description.txt"
+printf '%s\n' "$(repeat ä 501)" >"$tmp/german/de/changelogs/8001.txt"
+check -v 0.8.1 "$tmp/german"
+expect "German texts out of the limits fail" test "$status" = 1
+expect "... the title, counted in characters (ß is one)" has "de/title.txt: 31 characters, at most 30"
+expect "... a short description of two lines" has "de/short_description.txt: more than one line"
+expect "... an empty full description" has "de/full_description.txt: empty"
+expect "... a changelog" has "de/changelogs/8001.txt: 501 characters, at most 500"
+expect "... each of them" has "4 problem(s)"
 
 # From 0.48.1 a version's changelog has the versionCode of its universal package, which ends in
 # the ABI digit 0; the releases up to 0.48.0 keep theirs (one code for every ABI, no digit).
 good "$tmp/digit"
-for locale in en-US pl; do
+for locale in en-US pl de; do
   printf 'Zażółć gęślą jaźń\n' >"$tmp/digit/$locale/changelogs/480010.txt"
   printf 'Zażółć gęślą jaźń\n' >"$tmp/digit/$locale/changelogs/48000.txt"
 done
@@ -106,17 +141,17 @@ expect "0.48.1: the changelog is 480010.txt (the ABI digit 0)" test "$status/$(p
 check -v 0.48.0 "$tmp/digit"
 expect "0.48.0, the last release without the digit: 48000.txt" test "$status/$(problems)" = 0/0
 check -v 0.48.2 "$tmp/digit"
-expect "0.48.2: 480020.txt is missing in each locale" test "$status/$(problems)" = 1/2
+expect "0.48.2: 480020.txt is missing in each locale" test "$status/$(problems)" = 1/3
 expect "... named with the digit" has "en-US/changelogs/480020.txt: missing (the changelog of 0.48.2"
 check -v 1.2.3 "$tmp/digit"
 expect "1.2.3 is 10020030.txt" has "pl/changelogs/10020030.txt: missing (the changelog of 1.2.3"
 rm -- "$tmp/digit"/*/changelogs/480010.txt
-for locale in en-US pl; do printf 'stara nazwa\n' >"$tmp/digit/$locale/changelogs/48001.txt"; done
+for locale in en-US pl de; do printf 'stara nazwa\n' >"$tmp/digit/$locale/changelogs/48001.txt"; done
 check -v 0.48.1 "$tmp/digit"
-expect "0.48.1 under the old name (48001.txt) does not count" test "$status/$(problems)" = 1/2
+expect "0.48.1 under the old name (48001.txt) does not count" test "$status/$(problems)" = 1/3
 expect "... the new one is asked for" has "pl/changelogs/480010.txt: missing (the changelog of 0.48.1"
 rm -- "$tmp/digit"/*/changelogs/48000.txt
-for locale in en-US pl; do printf 'nowa nazwa\n' >"$tmp/digit/$locale/changelogs/480000.txt"; done
+for locale in en-US pl de; do printf 'nowa nazwa\n' >"$tmp/digit/$locale/changelogs/480000.txt"; done
 check -v 0.48.0 "$tmp/digit"
 expect "0.48.0 under a name with the digit (480000.txt) does not count" has "pl/changelogs/48000.txt: missing (the changelog of 0.48.0"
 
@@ -202,6 +237,8 @@ version=$(awk '
 ' "$cargo_toml")
 check -v "$version" "$metadata"
 expect "the repository's metadata passes, with the changelog of $version" test "$status" = 0
+check -v "$version" -l "en-US pl de" "$metadata"
+expect "... and with -l \"en-US pl de\"" test "$status" = 0
 
 echo
 if ((failed)); then

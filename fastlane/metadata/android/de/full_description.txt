@@ -1,0 +1,13 @@
+Brulion speichert deine Notizen als einfache Markdown-Dateien in einem Ordner deiner Wahl. Schreib sie als Gliederung aus Blöcken mit täglichem Journal, verknüpfe Seiten und Blöcke, plane mit Kalender, Aufgaben, Erinnerungen und Alarmen und rechne direkt in deinen Notizen.
+
+• Funktioniert offline; deine Dateien bleiben in Obsidian und Logseq lesbar
+• Tägliches Journal, Rückverweise, Tags, Suche und Abfragen
+• Kalender, Aufgaben, wiederkehrende Erinnerungen und Alarme, die auch bei geschlossener App klingeln
+• Berechnungen mit Einheiten, Prozenten und Tabellenformeln
+• Zeichnungen in Notizen, mit druckempfindlichem Stift
+• Synchronisierung über Syncthing (ein gewöhnlicher Ordner) oder Nextcloud (WebDAV)
+• Notizen aus einem GitHub-Repository als Notizbuch: neue Versionen werden heruntergeladen, deine Änderungen committet oder als Pull Requests vorgeschlagen
+• Widgets für den Startbildschirm und „Teilen → Brulion“
+• Oberfläche auf Deutsch, Englisch und Polnisch
+
+Ein Syncthing-Ordner im gemeinsamen Speicher braucht die Berechtigung „Zugriff auf alle Dateien“; ein Notizbuch im privaten Ordner der App, das mit Nextcloud synchronisiert wird, braucht keine.
