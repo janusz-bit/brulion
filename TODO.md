@@ -160,38 +160,6 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
     reading view, plus Rust unit tests in `brulion-app-shell` for long Polish cloze lines in
     `outline_headings`.
 
-* **Guard remaining media players with `canPlayEmbeddedMedia` and support `.webm` video embeds**
-  *(proposed by Fable 5.2 in PR #388, verified 2026-12-14)*
-  * **Problem:** PR #388 guarded `MediaEmbedTiles.tsx`, but other players (`GymExerciseMedia.tsx`,
-    `MediaNowPlaying.tsx`, `MediaFullscreen.tsx`, Attachments preview, `VoiceNoteStrip.tsx`) still
-    load unguarded media and can crash Linux WebKitGTK when GStreamer plugins are absent; in
-    addition, `AUDIO_EXT_RE` (`web/src/shell/InlineMarkdown.tsx:117`) unconditionally matches
-    `webm`, rendering `![[clip.webm]]` video embeds as an `<audio>` element with no picture.
-  * **Done when:** All audio/video players reuse `canPlayEmbeddedMedia` cleanly without crashing
-    WebKitGTK, and `.webm` embeds can display video rather than being forced into `<audio>`.
-  * **Tests:** Vitest tests covering `canPlayEmbeddedMedia` gating on the remaining media
-    components and `.webm` video rendering in `InlineMarkdown.tsx`.
-
-* **Prevent background `canvas.read` reloads from wiping unsaved `CanvasView` edits** *(verified in
-  code and observed failing CI `Web frontend` in `ProductivityViews.test.tsx:217` on PR #437,
-  2026-12-14)*
-  * **Problem:** Navigating to Canvas (`web/src/store/appStore.ts:3450`) or running `refresh`
-    (`:1853, 1894`) fires an async `canvas.read` while `CanvasView` already renders the pre-loaded
-    `activeCanvas`. When that `canvas.read` resolves after the user has started editing (e.g.,
-    clicking "Add card"), `set({ activeCanvas: doc })` gives a new object reference and
-    `web/src/views/CanvasView.tsx:585-589` unconditionally runs `resetHistory(activeCanvas)`,
-    silently discarding the user's unsaved edits and flipping `dirty` back to `false` (also causing
-    flaky CI failures in `web/src/views/ProductivityViews.test.tsx:217`). In addition,
-    `saveCanvas` (`appStore.ts:6233-6239`) does not advance `canvasLoadSeq`, so a stale in-flight
-    `loadCanvas` resolving after a save can overwrite the saved `activeCanvas`.
-  * **Done when:** An in-flight or background `canvas.read` reload for the same canvas ID never
-    clobbers unsaved local edits in `CanvasView` (`dirty === true`), `saveCanvas` invalidates older
-    in-flight `loadCanvas` requests, and switching to a different canvas ID or explicitly saving
-    still updates `CanvasView` cleanly.
-  * **Tests:** Deterministic Vitest regression tests (delayed `canvas.read` resolving after
-    "Add card" and after `saveCanvas`, plus switching to another canvas ID) failing against the old
-    code and passing after the fix, plus `ProductivityViews.test.tsx` passing reliably.
-
 * **Default `AppSettingsSnapshot::web_pictures_shown` to `false` so fresh profiles do not fetch web
   pictures without consent** *(proposed by Fable 5.2 in PR #414, verified in
   `rust/crates/brulion-app-shell/src/protocol.rs:2893` and `web/src/rpc/transports/mock.ts:1259`,
