@@ -451,6 +451,36 @@ fn capture_and_journals() {
     );
 }
 
+/// A day that is there and cannot be read is never taken for an empty one the capture replaces:
+/// `capture` and `journal append` fail with `io_error` and write nothing.
+#[cfg(unix)]
+#[test]
+fn capture_into_an_unreadable_day_writes_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut sandbox = Sandbox::new("capture-unreadable");
+    let day = "# 14 października\r\n- Ważny wpis: zażółć gęślą jaźń\r\n";
+    let dir = sandbox.vault(&[("journals/2026-10-14.md", day)]);
+    let file = Path::new(&dir).join("journals/2026-10-14.md");
+    let set_mode = |mode: u32| {
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).expect("chmod");
+    };
+    set_mode(0o200);
+    if std::fs::read(&file).is_ok() {
+        // (root reads it anyway: nothing to check)
+        set_mode(0o644);
+        return;
+    }
+    let r = sandbox.run(&dir, &["capture", "Kupić chleb żytni jutro o 18"]);
+    let appended = sandbox.run(&dir, &["journal", "append", "Dopisek źdźbła"]);
+    set_mode(0o644);
+    for r in [&r, &appended] {
+        assert_ne!(r.code, 0, "{}", r.describe());
+        assert_eq!(r.error_code(), "io_error", "{}", r.describe());
+    }
+    assert_eq!(read(&dir, "journals/2026-10-14.md"), day.as_bytes());
+}
+
 #[test]
 fn tasks() {
     let mut sandbox = Sandbox::new("tasks");

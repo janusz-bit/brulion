@@ -32,7 +32,7 @@ use brulion_notebook::{
 };
 use brulion_util::paths;
 use brulion_vault::config::VaultConfig;
-use brulion_vault::{ChangeSource, HistoryPolicy, Vault, VaultClock, VaultFs};
+use brulion_vault::{ChangeSource, HistoryPolicy, Vault, VaultClock, VaultFs, WriteOutcome};
 use brulion_wasm_plugins::{
     WasmEngine, WasmLimits, WasmPayloadSource, WasmPlugin, read_wasm_plugin_page,
 };
@@ -379,6 +379,52 @@ fn day_without_place(
         block_id: None,
         heading: None,
     }
+}
+
+/// How many times a quick capture reads today's journal again when another program wrote it
+/// between the read and the write.
+const CAPTURE_WRITE_ATTEMPTS: usize = 3;
+
+/// Appends a quick capture's `block` to today's journal at `path` (the file is there:
+/// `ensure_journal` said so): the 0-based line the block starts on and the note's new text.
+/// A file that cannot be read is an error and nothing is written — never an empty day the capture
+/// replaces. The write is a compare-and-swap against the text read: when another program changed
+/// the file meanwhile, the block goes after its text instead (docs/TAURI.md "Writing a whole
+/// note").
+fn append_capture_to_journal(
+    vault: &mut Vault,
+    path: &str,
+    block: &str,
+) -> Result<(usize, String), RpcError> {
+    let mut existing = String::new();
+    for _ in 0..CAPTURE_WRITE_ATTEMPTS {
+        existing = vault.read_text(path).ok_or_else(|| {
+            RpcError::io(format!(
+                "Cannot read today's journal {path}: nothing was written"
+            ))
+        })?;
+        let line = if existing.trim().is_empty() {
+            0
+        } else {
+            existing.trim_end_matches(['\r', '\n']).lines().count()
+        };
+        let updated = append_block(&existing, block);
+        match vault.write_text_if_unchanged(path, &updated, &existing, ChangeSource::User) {
+            WriteOutcome::Written => return Ok((line, updated)),
+            WriteOutcome::Changed => {}
+            WriteOutcome::Failed => {
+                return Err(RpcError::io(format!(
+                    "Cannot write today's journal {path}: {}",
+                    vault.error_string()
+                )));
+            }
+        }
+    }
+    Err(RpcError::page_conflict(
+        path,
+        existing,
+        "Today's journal kept changing while the capture was written; nothing was written",
+    ))
 }
 
 impl fmt::Debug for AppShell {
@@ -1093,16 +1139,8 @@ impl AppShell {
                 }));
             }
             let path = ensured.path;
-            let existing = open.vault.read_text(&path).unwrap_or_default();
-            let line = if existing.trim().is_empty() {
-                0
-            } else {
-                existing.trim_end_matches(['\r', '\n']).lines().count()
-            };
-            let updated = append_block(&existing, &capture.block);
-            if !open.vault.write_text(&path, &updated, ChangeSource::User) {
-                return Err(RpcError::io(open.vault.error_string().to_string()));
-            }
+            let (line, updated) =
+                append_capture_to_journal(&mut open.vault, &path, &capture.block)?;
             open.sync_events();
             if let Some(session) = self.sessions.get_mut(&path) {
                 session.sync_from_source(&updated);
