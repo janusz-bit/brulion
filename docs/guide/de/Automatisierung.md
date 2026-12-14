@@ -28,7 +28,7 @@ Leerzeichen und Umlaute werden als `%20`, `%C3%BC` usw. geschrieben — jede App
 - **daily** — das Journal eines Tages: `date=gestern`, `date=nächsten Freitag`, `date=2026-12-24`; ohne Angabe heute.
 - **capture** — eine Schnellnotiz ins heutige Journal; ein Datum im Text macht daraus eine Aufgabe mit Erinnerung, wie bei der Schnellnotiz der App. Ohne `text=` öffnet der Link nur das Fenster der Schnellnotiz.
 - **append**, **prepend** — Text am Ende oder am Anfang einer Seite (`page=`), eines Abschnitts (`heading=`), unter einem Block (`block=`) oder im Journal eines Tages (`date=`; ohne `page` und `date` im heutigen).
-- **task** — eine Aufgabe: `text=` und dazu `due=`, `remind=`, `alarm=`, `every=` (z. B. `jede Woche`), `priority=` — in Worten, auf Englisch oder in deiner Sprache (Prioritäten auf Englisch oder Polnisch). Ohne sie wird ein Datum im Text verwendet, wie bei der Schnellnotiz.
+- **task** — eine Aufgabe: `text=` und dazu `due=`, `remind=`, `alarm=`, `every=` (z. B. `jede Woche`), `priority=` — in Worten, auf Englisch oder in deiner Sprache (Prioritäten auf Englisch, Deutsch oder Polnisch: `höchste`, `hoch`, `mittel`, `niedrig`, `niedrigste`, `keine`; Umlaute darfst du ausschreiben, `hoechste`). Ohne sie wird ein Datum im Text verwendet, wie bei der Schnellnotiz.
 - **new** — eine neue Seite: `title=`, `folder=`, `template=` (eine Seite aus deinem Vorlagenordner), `text=`. Eine Seite mit diesem Namen wird nie überschrieben — sie öffnet sich einfach.
 - **search**, **view** — nach etwas suchen oder eine Ansicht öffnen: `journals`, `calendar`, `tasks`, `habits`, `graph`, `pages`, `tags`, `settings`.
 - **run** — ein Befehl einer Erweiterung, die du auf diesem Gerät freigegeben hast (`extension=` und `command=`).

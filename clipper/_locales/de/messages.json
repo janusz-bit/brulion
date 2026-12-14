@@ -1,0 +1,383 @@
+{
+  "extensionName": {
+    "message": "Brulion Web Clipper"
+  },
+  "extensionDescription": {
+    "message": "Speichere Artikel, Auswahl, ganze Seite oder Screenshot als Markdown mit Bildern in deinem Brulion-Notizbuch."
+  },
+  "actionTitle": {
+    "message": "In Brulion speichern"
+  },
+  "commandOpen": {
+    "message": "Den Clipper öffnen"
+  },
+  "commandQuickClip": {
+    "message": "Die Auswahl oder den Artikel sofort speichern"
+  },
+  "menuArticle": {
+    "message": "Artikel in Brulion speichern"
+  },
+  "menuSelection": {
+    "message": "Auswahl in Brulion speichern"
+  },
+  "menuPage": {
+    "message": "Ganze Seite in Brulion speichern"
+  },
+  "menuScreenshot": {
+    "message": "Screenshot in Brulion speichern"
+  },
+  "menuLink": {
+    "message": "Link in Brulion speichern"
+  },
+  "menuPicture": {
+    "message": "Bild in Brulion speichern"
+  },
+  "popupHeading": {
+    "message": "In Brulion speichern"
+  },
+  "notebookLabel": {
+    "message": "Notizbuch"
+  },
+  "currentNotebook": {
+    "message": "Das in Brulion geöffnete Notizbuch"
+  },
+  "loading": {
+    "message": "Verbindung zu Brulion wird hergestellt…"
+  },
+  "notConnectedTitle": {
+    "message": "Brulion ist nicht verbunden"
+  },
+  "notConnectedText": {
+    "message": "Installiere Brulions Befehlszeile und verbinde sie einmal mit deinen Browsern:"
+  },
+  "notConnectedDetail": {
+    "message": "Der Browser hat keinen Native-Messaging-Host für Brulion gefunden."
+  },
+  "connectHelpMore": {
+    "message": "Prüfe es danach erneut. Unter NixOS verbindet das Modul die Browser (programs.brulion); unter Windows führe brulion-cli.exe clip install aus."
+  },
+  "helpLink": {
+    "message": "So wird verbunden"
+  },
+  "fallbackTitle": {
+    "message": "Ohne die Verbindung"
+  },
+  "fallbackText": {
+    "message": "Kopiere die Seite und füge sie in Brulion in eine Notiz ein — am Computer, auf dem Telefon oder in der Browser-Version."
+  },
+  "copyRich": {
+    "message": "Mit Formatierung kopieren"
+  },
+  "copyLink": {
+    "message": "Titel und Link kopieren"
+  },
+  "copied": {
+    "message": "Kopiert. Füge es in Brulion ein."
+  },
+  "kindLabel": {
+    "message": "Was gespeichert wird"
+  },
+  "kindArticle": {
+    "message": "Artikel"
+  },
+  "kindSelection": {
+    "message": "Auswahl"
+  },
+  "kindPage": {
+    "message": "Ganze Seite"
+  },
+  "kindScreenshot": {
+    "message": "Screenshot"
+  },
+  "kindBookmark": {
+    "message": "Nur der Link"
+  },
+  "titleLabel": {
+    "message": "Titel"
+  },
+  "placeLabel": {
+    "message": "Speichern in"
+  },
+  "placePage": {
+    "message": "Einer neuen Seite"
+  },
+  "placeJournal": {
+    "message": "Dem heutigen Journal"
+  },
+  "placeHeading": {
+    "message": "Unter einer Überschrift einer Seite"
+  },
+  "folderLabel": {
+    "message": "Ordner"
+  },
+  "folderPlaceholder": {
+    "message": "Leer: der Hauptordner des Notizbuchs"
+  },
+  "defaultFolder": {
+    "message": "Ausschnitte"
+  },
+  "journalLinkLabel": {
+    "message": "Auch im heutigen Journal verlinken"
+  },
+  "pageLabel": {
+    "message": "Seite"
+  },
+  "pagePlaceholder": {
+    "message": "Tippe, um eine Seite zu finden"
+  },
+  "headingLabel": {
+    "message": "Überschrift"
+  },
+  "templateLabel": {
+    "message": "Vorlage"
+  },
+  "templateGroup_builtin": {
+    "message": "Eingebaut"
+  },
+  "templateGroup_notebook": {
+    "message": "Aus dem Notizbuch"
+  },
+  "templateGroup_custom": {
+    "message": "Deine"
+  },
+  "template_brulion": {
+    "message": "Brulion-Seite"
+  },
+  "template_obsidian": {
+    "message": "Obsidian Web Clipper"
+  },
+  "template_joplin": {
+    "message": "Joplin"
+  },
+  "template_link": {
+    "message": "Link und Auswahl"
+  },
+  "tagsLabel": {
+    "message": "Tags"
+  },
+  "tagsPlaceholder": {
+    "message": "lesen, rezepte"
+  },
+  "picturesLabel": {
+    "message": "Die Bilder im Notizbuch speichern"
+  },
+  "previewLabel": {
+    "message": "Vorschau"
+  },
+  "previewScreenshot": {
+    "message": "Der Screenshot entsteht beim Speichern."
+  },
+  "clipButton": {
+    "message": "Speichern"
+  },
+  "closeButton": {
+    "message": "Schließen"
+  },
+  "openInBrulion": {
+    "message": "In Brulion öffnen"
+  },
+  "optionsLink": {
+    "message": "Optionen"
+  },
+  "shortcutHint": {
+    "message": "Schnell speichern:"
+  },
+  "saving": {
+    "message": "Wird gespeichert…"
+  },
+  "savingPictures": {
+    "message": "Bilder werden gespeichert: $1 von $2…"
+  },
+  "savedNewPage": {
+    "message": "Als neue Seite gespeichert:"
+  },
+  "savedBlock": {
+    "message": "Hinzugefügt zu:"
+  },
+  "picturesSaved": {
+    "message": "gespeicherte Bilder: $1"
+  },
+  "picturesFailed": {
+    "message": "im Internet belassene Bilder: $1"
+  },
+  "picturesKept": {
+    "message": "Bilder aus dem Internet: $1"
+  },
+  "savedTitle": {
+    "message": "In Brulion gespeichert"
+  },
+  "savedTo": {
+    "message": "$1"
+  },
+  "savedWithFailedPictures": {
+    "message": "$1 — im Internet belassene Bilder: $2"
+  },
+  "failedTitle": {
+    "message": "Brulion konnte den Ausschnitt nicht speichern"
+  },
+  "cannotRead": {
+    "message": "Der Browser lässt Erweiterungen diese Seite nicht lesen: Nur ein Link oder ein Screenshot kann gespeichert werden."
+  },
+  "errorFolder": {
+    "message": "Dieser Ordner kann nicht verwendet werden: kein „..“, kein „/“ oder „.“ am Anfang, kein umgekehrter Schrägstrich."
+  },
+  "errorNoPage": {
+    "message": "Wähle die Seite mit der Überschrift."
+  },
+  "errorNoHeading": {
+    "message": "Wähle die Überschrift."
+  },
+  "hostError_not_connected": {
+    "message": "Brulion ist nicht verbunden: Führe brulion-cli clip install aus."
+  },
+  "hostError_disconnected": {
+    "message": "Die Verbindung zu Brulion endete, bevor der Ausschnitt gespeichert war."
+  },
+  "hostError_no_answer": {
+    "message": "Brulion hat nicht geantwortet."
+  },
+  "hostError_no_vault": {
+    "message": "Noch kein Notizbuch: Öffne zuerst eines in Brulion."
+  },
+  "hostError_vault_missing": {
+    "message": "Den Ordner des Notizbuchs gibt es nicht."
+  },
+  "hostError_unknown_notebook": {
+    "message": "Dieses Notizbuch gehört nicht zu Brulions Notizbüchern."
+  },
+  "hostError_page_not_found": {
+    "message": "Die Seite ist nicht im Notizbuch."
+  },
+  "hostError_under_not_found": {
+    "message": "Die Seite hat keine solche Überschrift."
+  },
+  "hostError_lock_timeout": {
+    "message": "Das Notizbuch ist beschäftigt: Versuche es gleich noch einmal."
+  },
+  "hostError_template_not_found": {
+    "message": "Die Vorlagenseite ist nicht im Notizbuch."
+  },
+  "hostError_unknown_template": {
+    "message": "Brulion kennt diese Vorlage nicht."
+  },
+  "hostError_too_large": {
+    "message": "Die Seite ist zu groß, um sie zu speichern."
+  },
+  "hostError_bad_folder": {
+    "message": "Dieser Ordner kann nicht verwendet werden."
+  },
+  "hostError_bad_page": {
+    "message": "Diese Seite kann nicht verwendet werden."
+  },
+  "hostError_no_heading": {
+    "message": "Wähle die Überschrift."
+  },
+  "hostError_empty_clip": {
+    "message": "Die Vorlage hat nichts zum Speichern übrig gelassen."
+  },
+  "hostError_no_app": {
+    "message": "Die Brulion-App ist nicht neben brulion-cli installiert."
+  },
+  "hostError_app_not_started": {
+    "message": "Die Brulion-App konnte nicht gestartet werden."
+  },
+  "hostError_app_not_reached": {
+    "message": "Das laufende Brulion hat nicht geantwortet."
+  },
+  "hostError_invalid_utf8": {
+    "message": "Die Seite ist kein gültiger UTF-8-Text: Brulion lässt sie, wie sie ist."
+  },
+  "optionsTitle": {
+    "message": "Brulion Web Clipper — Optionen"
+  },
+  "connectionHeading": {
+    "message": "Verbindung"
+  },
+  "connectedTo": {
+    "message": "Verbunden mit brulion-cli $1, Notizbuch „$2“."
+  },
+  "testConnection": {
+    "message": "Erneut prüfen"
+  },
+  "whereHeading": {
+    "message": "Wohin die Ausschnitte kommen"
+  },
+  "contentHeading": {
+    "message": "Was ein Ausschnitt enthält"
+  },
+  "templatePageLabel": {
+    "message": "Vorlage einer neuen Seite"
+  },
+  "templateBlockLabel": {
+    "message": "Vorlage im Journal oder unter einer Überschrift"
+  },
+  "tagsDefaultLabel": {
+    "message": "Tags jedes Ausschnitts"
+  },
+  "customHeading": {
+    "message": "Deine Vorlagen"
+  },
+  "customHelp": {
+    "message": "Vorlagen, die in diesem Browser gespeichert sind. Die Seiten aus dem Vorlagenordner des Notizbuchs stehen auch zur Wahl."
+  },
+  "templateNameLabel": {
+    "message": "Name"
+  },
+  "templateTextLabel": {
+    "message": "Vorlage"
+  },
+  "templateNew": {
+    "message": "Neu"
+  },
+  "templateSave": {
+    "message": "Vorlage speichern"
+  },
+  "templateEdit": {
+    "message": "Bearbeiten"
+  },
+  "templateDelete": {
+    "message": "Löschen"
+  },
+  "variablesHeading": {
+    "message": "Variablen"
+  },
+  "varTitle": {
+    "message": "der Titel (des Ausschnitts und der neuen Seite)"
+  },
+  "varUrl": {
+    "message": "die Adresse der Seite"
+  },
+  "varSite": {
+    "message": "der Name der Website, der Host der Adresse"
+  },
+  "varAuthor": {
+    "message": "der Autor"
+  },
+  "varPublished": {
+    "message": "das Veröffentlichungsdatum (yyyy-MM-dd oder dein eigenes Format)"
+  },
+  "varDescription": {
+    "message": "die Beschreibung der Seite"
+  },
+  "varContent": {
+    "message": "der Ausschnitt als Markdown; als Zitat; als reiner Text"
+  },
+  "varSelection": {
+    "message": "die Auswahl (auch bei einem Artikel)"
+  },
+  "varTags": {
+    "message": "die Tags: #a #b im Text, eine Liste im Frontmatter"
+  },
+  "varImage": {
+    "message": "das Bild der Seite; der Screenshot"
+  },
+  "varDate": {
+    "message": "Datum und Uhrzeit des Ausschnitts, wie in Brulions Vorlagen"
+  },
+  "settingsSaved": {
+    "message": "Gespeichert."
+  },
+  "saveButton": {
+    "message": "Speichern"
+  }
+}

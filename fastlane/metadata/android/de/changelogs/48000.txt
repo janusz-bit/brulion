@@ -1,0 +1,7 @@
+Neu in 0.48.0:
+• Die Schnellnotiz liest Daten und verliert keinen Tastendruck
+• Erinnerungen, Aufgaben und das Banner verpasster Erinnerungen im Journal
+• Sicherungen, Kern und CLI: Korrekturen
+• Nocny-2-Feinschliff
+
+Vollständige Versionshinweise: https://github.com/janusz-bit/brulion/releases/tag/v0.48.0

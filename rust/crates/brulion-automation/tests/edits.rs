@@ -468,6 +468,77 @@ fn builds_tasks() {
 }
 
 #[test]
+fn task_priority_words() {
+    // (priority as written, the task's priority mark)
+    let rows: &[(&str, &str)] = &[
+        ("highest", " 🔺"),
+        ("high", " ⏫"),
+        ("medium", " 🔼"),
+        ("low", " 🔽"),
+        ("lowest", " ⏬"),
+        ("none", ""),
+        // Polish, with and without diacritics.
+        ("najwyższy", " 🔺"),
+        ("Najwyzszy", " 🔺"),
+        ("wysoki", " ⏫"),
+        ("średni", " 🔼"),
+        ("niski", " 🔽"),
+        ("najniższy", " ⏬"),
+        ("brak", ""),
+        // German, with umlauts, written out and in capitals.
+        ("höchste", " 🔺"),
+        ("Höchste", " 🔺"),
+        ("HÖCHSTE", " 🔺"),
+        ("hoechste", " 🔺"),
+        ("ho\u{0308}chste", " 🔺"),
+        ("hoch", " ⏫"),
+        ("  Hoch\t", " ⏫"),
+        ("mittel", " 🔼"),
+        ("niedrig", " 🔽"),
+        ("Niedrigste", " ⏬"),
+        ("keine", ""),
+    ];
+    for &(priority, mark) in rows {
+        let spec = TaskSpec {
+            text: "Müll rausbringen, Straße fegen".into(),
+            priority: priority.into(),
+            parse_text: false,
+            ..TaskSpec::default()
+        };
+        let t = build_task(
+            &spec,
+            &now(),
+            Weekday::Monday,
+            UiLocale::German,
+            time(8, 15, 0, 0),
+        );
+        assert!(t.error.is_empty(), "{priority}: {}: {}", t.error, t.detail);
+        assert_eq!(
+            t.block,
+            format!("- [ ] Müll rausbringen, Straße fegen{mark}"),
+            "{priority}"
+        );
+    }
+    for priority in ["dringend", "höher", "groß", "ß", "wichtig!", "pilne"] {
+        let spec = TaskSpec {
+            text: "Müll rausbringen".into(),
+            priority: priority.into(),
+            ..TaskSpec::default()
+        };
+        let t = build_task(
+            &spec,
+            &now(),
+            Weekday::Monday,
+            UiLocale::German,
+            time(8, 15, 0, 0),
+        );
+        assert_eq!(t.error, "bad_priority", "{priority}");
+        assert_eq!(t.detail, priority, "{priority}");
+        assert!(t.block.is_empty(), "{priority}");
+    }
+}
+
+#[test]
 fn task_errors() {
     let rows = [
         ("no text", "  \n ", "", "", "", "", "missing_text"),

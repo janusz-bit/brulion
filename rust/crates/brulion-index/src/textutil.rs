@@ -158,12 +158,23 @@ pub fn glob_match(text: &str, pattern: &str, prefix_only: bool) -> bool {
     j == m
 }
 
-/// A query's word for "the page containing the query" (`page:this`, `ref:ta`): this, current, ta,
-/// ten, bieżąca, bieżący, tutaj — case- and diacritic-insensitive.
+/// A query's word for "the page containing the query" (`page:this`, `ref:ta`, `seite:diese`): this,
+/// current, ta, ten, bieżąca, bieżący, tutaj, diese, dieser, aktuelle, hier — case- and
+/// diacritic-insensitive.
 pub fn is_this_page_value(value: &str) -> bool {
     matches!(
         fold_key(value.trim()).as_str(),
-        "this" | "current" | "ta" | "ten" | "biezaca" | "biezacy" | "tutaj"
+        "this"
+            | "current"
+            | "ta"
+            | "ten"
+            | "biezaca"
+            | "biezacy"
+            | "tutaj"
+            | "diese"
+            | "dieser"
+            | "aktuelle"
+            | "hier"
     )
 }
 

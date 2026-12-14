@@ -423,7 +423,8 @@ pub struct TaskSpec {
     pub alarm: bool,
     /// 🔁 a recurrence ("co tydzień", "every weekday").
     pub every: String,
-    /// highest … lowest (najwyższy … najniższy).
+    /// highest … lowest (najwyższy … najniższy, höchste … niedrigste): the words of
+    /// `brulion_notebook::priority_from_name`.
     pub priority: String,
     /// No date given: a date phrase in the text makes the reminder (with a time) or the due
     /// date, as quick capture reads it (`build_capture_line`).

@@ -1,5 +1,5 @@
 //! `tst_notebook_json`: JSON of the model — the names of statuses, priorities and kinds (also from
-//! Polish words), and the shapes brulion-cli prints — the keys of the app's maps.
+//! Polish and German words), and the shapes brulion-cli prints — the keys of the app's maps.
 
 use brulion_dataview::{InlineKind, InlineValue};
 use brulion_dates::Weekday;
@@ -74,6 +74,140 @@ fn priority_words() {
     assert_eq!(priority_from_name("pilne"), None);
     assert_eq!(priority_name_of(Priority::None), "");
     assert_eq!(priority_name_of(Priority::Lowest), "lowest");
+}
+
+#[test]
+fn german_status_words() {
+    use TaskStatus as S;
+    let rows: &[(&str, Option<TaskStatus>)] = &[
+        ("Zu erledigen", Some(S::Todo)),
+        ("zu-erledigen", Some(S::Todo)),
+        ("zu_erledigen", Some(S::Todo)),
+        ("offen", Some(S::Todo)),
+        ("In Arbeit", Some(S::Doing)),
+        ("IN ARBEIT", Some(S::Doing)),
+        ("in-arbeit", Some(S::Doing)),
+        ("Erledigt", Some(S::Done)),
+        ("fertig", Some(S::Done)),
+        ("Abgebrochen", Some(S::Cancelled)),
+        ("abbrechen", Some(S::Cancelled)),
+        ("storniert", Some(S::Cancelled)),
+        ("Zurückgestellt", Some(S::Deferred)),
+        ("ZURÜCKGESTELLT", Some(S::Deferred)),
+        ("zurueckgestellt", Some(S::Deferred)),
+        ("zuru\u{0308}ckgestellt", Some(S::Deferred)),
+        ("verschoben", Some(S::Deferred)),
+        ("Wartet", Some(S::Deferred)),
+        ("  erledigt  ", Some(S::Done)),
+        // Polish and English words keep their meaning next to the German ones.
+        ("odłożone", Some(S::Deferred)),
+        ("Do zrobienia", Some(S::Todo)),
+        ("waiting", Some(S::Deferred)),
+        // Not statuses.
+        ("erledigen", None),
+        ("geschlossen?", None),
+        ("größe", None),
+        ("ß", None),
+    ];
+    for &(word, status) in rows {
+        assert_eq!(task_status_from_name(word), status, "{word:?}");
+    }
+}
+
+#[test]
+fn german_priority_words() {
+    use Priority as P;
+    let rows: &[(&str, Option<Priority>)] = &[
+        ("Höchste", Some(P::Highest)),
+        ("HÖCHSTE", Some(P::Highest)),
+        ("hoechste", Some(P::Highest)),
+        ("ho\u{0308}chste", Some(P::Highest)),
+        ("Hoch", Some(P::High)),
+        ("Mittel", Some(P::Medium)),
+        ("Niedrig", Some(P::Low)),
+        ("Niedrigste", Some(P::Lowest)),
+        ("Keine", Some(P::None)),
+        ("normal", Some(P::None)),
+        (" hoch ", Some(P::High)),
+        // Polish words keep their meaning next to the German ones.
+        ("najwyższy", Some(P::Highest)),
+        ("średni", Some(P::Medium)),
+        ("najniższy", Some(P::Lowest)),
+        // Not priorities.
+        ("höher", None),
+        ("dringend", None),
+        ("groß", None),
+        ("", None),
+    ];
+    for &(word, priority) in rows {
+        assert_eq!(priority_from_name(word), priority, "{word:?}");
+    }
+}
+
+#[test]
+fn priority_and_status_words_are_those_of_queries() {
+    // The words a task is written with (CLI, MCP, automations) are the words queries filter by.
+    for word in [
+        "highest",
+        "high",
+        "medium",
+        "low",
+        "lowest",
+        "none",
+        "normal",
+        "najwyższy",
+        "wysoki",
+        "średni",
+        "niski",
+        "najniższy",
+        "brak",
+        "normalny",
+        "höchste",
+        "hoechste",
+        "hoch",
+        "mittel",
+        "niedrig",
+        "niedrigste",
+        "keine",
+    ] {
+        let q = parse_query(&format!("priority:{word}"))
+            .unwrap_or_else(|e| panic!("{word}: {}", e.english()));
+        assert_eq!(
+            Some(q.filters[0].priorities[0]),
+            priority_from_name(word),
+            "{word}"
+        );
+    }
+    for word in [
+        "todo",
+        "doing",
+        "done",
+        "cancelled",
+        "deferred",
+        "do-zrobienia",
+        "w-toku",
+        "zrobione",
+        "anulowane",
+        "odłożone",
+        "zu-erledigen",
+        "in-arbeit",
+        "erledigt",
+        "fertig",
+        "abgebrochen",
+        "storniert",
+        "zurückgestellt",
+        "zurueckgestellt",
+        "verschoben",
+        "wartet",
+    ] {
+        let q = parse_query(&format!("status:{word}"))
+            .unwrap_or_else(|e| panic!("{word}: {}", e.english()));
+        assert_eq!(
+            q.filters[0].statuses,
+            vec![task_status_from_name(word).unwrap_or_else(|| panic!("{word}"))],
+            "{word}"
+        );
+    }
 }
 
 #[test]
