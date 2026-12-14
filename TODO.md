@@ -372,23 +372,6 @@ no open items left.
   * **Tests:** Table-driven unit tests in `brulion-dates` and query integration tests in
     `brulion-index` covering EN/PL/DE date keywords and umlauts.
 
-* **Fix Web Clipper unit & Playwright E2E tests (`en`/`pl`/`de`, nativehost path, Linux locale) and
-  run them in CI** *(proposed by Fable 5.2 in PR #305, 2026-12-14)*
-  * **Problem:** `clipper/test/extension.test.mjs` still reads the deleted
-    `src/core/clipper/nativehost.cpp` (failing on `main`; IDs moved to
-    `rust/crates/brulion-clipper/src/nativehost.rs`) and checks only `en`/`pl` (omitting `de`);
-    `clipper/lib/api.js:26` sets `lang` to `pl` or `en` only and `clipper/README.md:17` lists two
-    locales; `tests/web/clipper.e2e.mjs` fails on Linux hosts whose `LANG` is not Polish because
-    Playwright `locale: 'pl-PL'` does not set Chromium UI locale without `LANGUAGE`/`LANG` in env
-    and has no German run; no CI workflow runs `node --test clipper/test` or
-    `scripts/web-test.sh --clipper`.
-  * **Done when:** `clipper/test/extension.test.mjs` reads `rust/crates/brulion-clipper/src/nativehost.rs`
-    and verifies `en`/`pl`/`de` parity, `clipper/lib/api.js` and `clipper/README.md` support `de`,
-    `tests/web/clipper.e2e.mjs` passes deterministically under non-Polish `LANG` and covers `en`,
-    `pl`, and `de`, and CI runs both `node --test clipper/test` and the Web Clipper E2E lane.
-  * **Tests:** `node --test clipper/test/extension.test.mjs` and
-    `LANG=en_US.UTF-8 scripts/web-test.sh --clipper`.
-
 * **Unify remaining German "Lernkarten" wording and built-in assistant titles across web, plugins,
   and demo vault** *(proposed by Fable 5.2 in PR #305, 2026-12-14)*
   * **Problem:** Several files outside PR #305 still say "Karteikarten" instead of "Lernkarten"
