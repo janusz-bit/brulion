@@ -46,6 +46,7 @@ function zipEntries(file) {
 async function openSpelling(app) {
   await app.control.call('navigate', { route: 'settings' });
   await app.waitFor({ route: 'settings' });
+  await app.waitFor({ objectName: 'settings-nav-editor' });
   await app.click({ objectName: 'settings-nav-editor' });
   await app.waitFor({ objectName: 'settings-editor-spellCheck' });
   const usable = async () => (await app.find({ objectName: 'settings-spell-dict-input' }))[0]?.enabled === true;
