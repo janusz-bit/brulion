@@ -1,7 +1,9 @@
 # Nix verification for Brulion's pure-Rust brulion-cli, Tauri v2 desktop package (.#brulion),
 # and NixOS module evaluation: runs pre-commit hooks (nixfmt, statix, deadnix, gitleaks), checks
-# flake evaluation across every output/check, and builds nixos-module, brulion-cli, and brulion
-# (including cargo test --workspace and desktop-file-validate).
+# flake evaluation across every output/check, builds the Android signing helper
+# (.#brulion-android-sign) and signs fixture packages with it (tests/scripts/tst_android_sign.sh),
+# and builds nixos-module, brulion-cli, and brulion (including cargo test --workspace and
+# desktop-file-validate).
 name: Nix Rust & Tauri Packages
 
 on:
@@ -13,6 +15,8 @@ on:
       - .gitleaks.toml
       - nix/**
       - scripts/update-nix-npm-hash.sh
+      - tests/scripts/tst_android_sign.sh
+      - tests/scripts/fdroid-fixture-apk.py
       - .github/workflows/nix-rust.yml
   pull_request:
     paths:
@@ -21,6 +25,8 @@ on:
       - .gitleaks.toml
       - nix/**
       - scripts/update-nix-npm-hash.sh
+      - tests/scripts/tst_android_sign.sh
+      - tests/scripts/fdroid-fixture-apk.py
       - .github/workflows/nix-rust.yml
   workflow_dispatch:
 
@@ -51,6 +57,13 @@ jobs:
 
       - name: Check flake evaluation
         run: nix flake check -L --no-build
+
+      # Builds .#brulion-android-sign and signs fixture APKs/AABs with throwaway keys: the signing
+      # variables of scripts/tauri-android-build.sh in its order, --help against that script.
+      - name: Build and test the Android signing helper (tests/scripts/tst_android_sign.sh)
+        run: |
+          bash -n tests/scripts/tst_android_sign.sh
+          bash tests/scripts/tst_android_sign.sh
 
       - name: Build and verify pure-Rust brulion-cli
         run: nix build -L --no-link --print-out-paths .#brulion-cli
