@@ -7,6 +7,10 @@
 //! element, and refuses a decision taken on versions that changed since they were read. Every
 //! resolved copy goes to the vault's trash (`Vault::remove` → `.trash/`), and every version a
 //! decision replaces stays in `History`.
+//!
+//! The notebook's settings (`.brulion/config.json`) and the agents' threads
+//! (`.brulion/chats/*.json`) are JSON the app reads back: "both" merges them key by key and
+//! thread by thread (never two texts one after the other), and a merged text must still be one.
 
 use std::cell::RefCell;
 
@@ -18,16 +22,19 @@ use brulion_app_io::host::WorkspaceHost;
 use brulion_canvas::{is_canvas_path, read_canvas};
 use brulion_drawing::drawingfile::{looks_like_drawing_file, read_drawing_file};
 use brulion_index::VaultIndex;
+use brulion_qtjson::{Value as QtJsonValue, parse as parse_qt_json};
+use brulion_sync::merge::merge_json3;
 use brulion_sync::syncengine::is_sync_text_path;
 use brulion_util::paths;
-use brulion_vault::config::VaultConfig;
+use brulion_vault::config::{VAULT_CONFIG_PATH, VaultConfig, is_chat_data_file};
 use brulion_vault::fs::local_time;
 use brulion_vault::history::HistoryEntry;
 use brulion_vault::{ChangeSource, Vault};
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 
-use crate::protocol::{ConflictResolutionChoice, RpcError};
+use crate::agent_threads::merge_thread;
+use crate::protocol::{AgentThread, ConflictResolutionChoice, RpcError};
 
 /// One conflict copy as the shell found it (`workspace_tools::parse_conflict_copy`).
 #[derive(Debug, Clone)]
@@ -332,7 +339,14 @@ pub(crate) fn resolve(
                 ));
             };
             match r.kind() {
-                ConflictKind::Text => r.apply_merged(text, &ws, &mut sync),
+                ConflictKind::Text => {
+                    if let Some(json) = app_json(&conflict.original)
+                        && !json.accepts(text)
+                    {
+                        return Err(RpcError::invalid_params(json.not_accepted()));
+                    }
+                    r.apply_merged(text, &ws, &mut sync)
+                }
                 ConflictKind::Canvas => {
                     read_canvas(text).map_err(|e| {
                         RpcError::invalid_params(format!(
@@ -371,13 +385,27 @@ pub(crate) fn resolve(
 }
 
 /// "Keep both": the resolver's merge of both versions — drawings by element, canvases by node,
-/// text 3-way over the `History` base, or, with no clean merge, both texts one after the other.
+/// the notebook's settings by key and agents' threads by message ([`AppJson::merge_both`]),
+/// other text 3-way over the `History` base, or, with no clean merge, both texts one after the
+/// other.
 fn keep_both(
     r: &mut ConflictResolver,
     ws: &Workspace<'_, '_>,
     sync: &mut Sync<'_, '_>,
 ) -> Result<bool, RpcError> {
     let nothing_new = r.identical() || r.copy_is_older();
+    let json = r.conflict().and_then(|c| app_json(&c.original));
+    if r.kind() == ConflictKind::Text
+        && let Some(json) = json
+    {
+        if nothing_new {
+            return Ok(r.keep_mine(ws, sync));
+        }
+        let Some(merged) = json.merge_both(r) else {
+            return Err(RpcError::invalid_params(json.cannot_merge()));
+        };
+        return Ok(r.apply_merged(&merged, ws, sync));
+    }
     Ok(match r.kind() {
         ConflictKind::Drawing if r.can_merge_drawings() => r.merge_drawings(ws, sync),
         ConflictKind::Canvas if r.can_merge_canvases() => r.merge_canvases(ws, sync),
@@ -408,4 +436,86 @@ fn keep_both(
             ));
         }
     })
+}
+
+/// A file of the settings folder the app reads back as JSON.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AppJson {
+    /// `.brulion/config.json`: a JSON object.
+    Settings,
+    /// `.brulion/chats/<name>.json`: an agents' thread.
+    Thread,
+}
+
+fn app_json(original: &str) -> Option<AppJson> {
+    if original == VAULT_CONFIG_PATH {
+        Some(AppJson::Settings)
+    } else if is_chat_data_file(original) {
+        Some(AppJson::Thread)
+    } else {
+        None
+    }
+}
+
+fn json_object(text: &str) -> bool {
+    let json = text.strip_prefix('\u{feff}').unwrap_or(text);
+    matches!(parse_qt_json(json.as_bytes()), Ok(QtJsonValue::Object(_)))
+}
+
+fn thread(text: &str) -> Option<AgentThread> {
+    let json = text.strip_prefix('\u{feff}').unwrap_or(text);
+    serde_json::from_str::<AgentThread>(json)
+        .ok()
+        .filter(|t| !t.id.trim().is_empty())
+}
+
+impl AppJson {
+    /// `text` can take the file's place: the app can read it back.
+    fn accepts(self, text: &str) -> bool {
+        match self {
+            AppJson::Settings => json_object(text),
+            AppJson::Thread => thread(text).is_some(),
+        }
+    }
+
+    fn not_accepted(self) -> &'static str {
+        match self {
+            AppJson::Settings => "mergedContent is not a JSON object of the notebook's settings",
+            AppJson::Thread => "mergedContent is not an agents' thread",
+        }
+    }
+
+    fn cannot_merge(self) -> &'static str {
+        match self {
+            AppJson::Settings => {
+                "these settings give one key two values; keep one version or merge them by hand"
+            }
+            AppJson::Thread => "these versions are not the same thread; keep one version",
+        }
+    }
+
+    /// Both versions in one file, or `None` when one of them would be lost: the settings key by
+    /// key (a key both changed, to different values, cannot hold both); a thread message by
+    /// message ([`merge_thread`]: every message either side has).
+    fn merge_both(self, r: &ConflictResolver) -> Option<String> {
+        match self {
+            AppJson::Settings => {
+                if r.has_base() && r.clean() && json_object(r.merged()) {
+                    return Some(r.merged().to_owned());
+                }
+                let base = if r.has_base() { r.base() } else { "" };
+                let mine_first = merge_json3(base, r.ours(), r.theirs())?;
+                let theirs_first = merge_json3(base, r.theirs(), r.ours())?;
+                (mine_first == theirs_first).then_some(mine_first)
+            }
+            AppJson::Thread => {
+                let ours = thread(r.ours())?;
+                let theirs = thread(r.theirs())?;
+                if ours.id != theirs.id {
+                    return None;
+                }
+                serde_json::to_string_pretty(&merge_thread(&ours, &theirs, None)).ok()
+            }
+        }
+    }
 }

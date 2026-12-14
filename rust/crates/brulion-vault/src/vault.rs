@@ -11,8 +11,8 @@ use brulion_util::paths;
 
 use crate::config::{
     CHATS_FOLDER, COMMENTS_FOLDER, NOTEBOOK_SETTINGS_FILES, ParsedVaultConfig, VAULT_CONFIG_PATH,
-    VaultConfig, is_chat_data_file, is_notebook_data_file, is_notebook_settings_file,
-    parse_vault_config, same_vault_config, serialize_vault_config,
+    VaultConfig, is_chat_data_file, is_config_conflict_copy, is_notebook_data_file,
+    is_notebook_settings_file, parse_vault_config, same_vault_config, serialize_vault_config,
 };
 use crate::contentcache::ContentCache;
 use crate::fs::{VaultClock, VaultFs, VaultWatcher, local_time};
@@ -2104,6 +2104,21 @@ impl Vault {
     /// unreadable `.brulion` or `.brulion/chats` keeps the already-known threads.
     pub fn chat_data_files(&mut self) -> Vec<FileStat> {
         self.config_data_files(&[], CHATS_FOLDER, is_chat_data_file)
+    }
+
+    /// The conflict copies of the notebook's settings ([`crate::config::is_config_conflict_copy`]:
+    /// `.brulion/config.conflict-<device>-<stamp>.json`, `.brulion/config.sync-conflict-….json`),
+    /// sorted by path.
+    ///
+    /// A sync keeps the other side's settings in such a copy when the two could not be merged.
+    /// The copy stays on this device — neither [`Self::files`] nor [`Self::notebook_data_files`]
+    /// lists it, so no sync, backup or publishing takes it along — until the Sync Center resolves
+    /// it; the conflict detectors of the syncs read this list so that one copy is never made twice.
+    /// Like [`Self::notebook_data_files`], this inspects `.brulion` directly, takes new, changed,
+    /// or vanished copies into the vault's cache as external changes, and skips symlinks, folders
+    /// and other names; an unreadable `.brulion` keeps the already-known copies.
+    pub fn settings_conflict_files(&mut self) -> Vec<FileStat> {
+        self.config_data_files(&[], util::CONFIG_FOLDER, is_config_conflict_copy)
     }
 
     /// The data files of the settings folder: the files `settings_files` names and the files

@@ -31,7 +31,7 @@ use brulion_notebook::{
     resolve as resolve_item_ref,
 };
 use brulion_util::paths;
-use brulion_vault::config::VaultConfig;
+use brulion_vault::config::{CHATS_FOLDER, VaultConfig, is_chat_data_file};
 use brulion_vault::{
     ChangeSource, HistoryPolicy, Replaced, Vault, VaultClock, VaultFs, WriteOutcome,
 };
@@ -196,9 +196,9 @@ use crate::widgets_bridge::{
     normalize_android_share_mode,
 };
 use crate::workspace_tools::{
-    NotificationFeedContext, apply_replace, build_notifications_list, count_conflict_copies,
-    detect_encrypted_vault, list_attachments, list_canvas_documents, list_conflicts,
-    preview_replace, read_canvas_document, resolve_conflict, save_canvas_document,
+    NotificationFeedContext, apply_replace, build_notifications_list, conflict_original,
+    count_conflict_copies, detect_encrypted_vault, list_attachments, list_canvas_documents,
+    list_conflicts, preview_replace, read_canvas_document, resolve_conflict, save_canvas_document,
 };
 
 /// Host-supplied configuration for constructing an [`AppShell`].
@@ -6109,6 +6109,14 @@ impl AppShell {
     }
 
     /// The notebook's agents' threads, with the file of each one read from `.brulion/chats/`.
+    ///
+    /// The threads' own files are read first, in name order, then the conflict copies a sync
+    /// left beside them (`<name>.conflict-<device>-<stamp>.json`,
+    /// `<name>.sync-conflict-….json`), so a thread's own file always wins over a copy holding the
+    /// same thread, whatever order the folder lists them in. Such a copy stays where it is, for
+    /// the Sync Center (`conflicts.list`) to resolve. A copy whose thread has no file of its own
+    /// is read — its thread is never lost — and the thread is written back to the copy's
+    /// original, never into the copy.
     fn load_persisted_agent_threads(
         &mut self,
         vault_root: &str,
@@ -6118,11 +6126,23 @@ impl AppShell {
         let mut files: HashMap<String, ThreadFile> = HashMap::new();
         let mut seen_ids: HashSet<String> = HashSet::new();
 
-        if let Ok(entries) = self.fs.read_dir(&dir) {
-            for name in entries {
-                if !name.ends_with(".json") || name.starts_with('.') {
-                    continue;
-                }
+        if let Ok(names) = self.fs.read_dir(&dir) {
+            let mut entries: Vec<(String, Option<String>)> = names
+                .into_iter()
+                .filter(|name| name.ends_with(".json") && !name.starts_with('.'))
+                .map(|name| {
+                    let original = conflict_original(&format!("{CHATS_FOLDER}/{name}"))
+                        .map(|original| paths::basename(&original).to_owned());
+                    (name, original)
+                })
+                .collect();
+            entries.sort_by(|(a, a_original), (b, b_original)| {
+                a_original
+                    .is_some()
+                    .cmp(&b_original.is_some())
+                    .then_with(|| a.cmp(b))
+            });
+            for (name, original) in entries {
                 let path = format!("{dir}/{name}");
                 let Ok(Some(bytes)) = self.fs.read(&path, THREAD_FILE_LIMIT) else {
                     continue;
@@ -6134,7 +6154,7 @@ impl AppShell {
                     files.insert(
                         thread.id.clone(),
                         ThreadFile {
-                            name,
+                            name: original.unwrap_or(name),
                             base: ThreadBase::of(&thread),
                         },
                     );
@@ -6314,9 +6334,32 @@ impl AppShell {
         if !std::mem::take(&mut open.threads_changed) {
             return;
         }
+        self.reload_agent_threads(None);
+    }
+
+    /// Reads the threads again and combines them with the ones in memory
+    /// ([`Self::merge_refreshed_agent_threads`]); tells the app (`agent.status`) about each
+    /// thread that changed or went away. `decided`: the thread file (a vault path) a decision on
+    /// its conflict copy just wrote (`conflicts.resolve`) — the thread it holds is taken as it is
+    /// there, never combined again with the version in memory the decision replaced.
+    fn reload_agent_threads(&mut self, decided: Option<&str>) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
         let root = open.vault.root_path().to_string();
         let before = self.agent_threads.clone();
         let (disk_threads, files) = self.load_persisted_agent_threads(&root);
+        if let Some(decided) = decided {
+            let name = paths::basename(decided);
+            let ids: HashSet<&String> = files
+                .iter()
+                .filter(|(_, file)| file.name == name)
+                .map(|(id, _)| id)
+                .collect();
+            self.agent_threads
+                .retain(|thread| !ids.contains(&thread.id));
+            self.agent_thread_files.retain(|id, _| !ids.contains(id));
+        }
         self.merge_refreshed_agent_threads(disk_threads, files);
         let mut changed: Vec<(String, AgentThreadState)> = self
             .agent_threads
@@ -7739,6 +7782,16 @@ impl AppShell {
             }
             (res, open.vault.root_path().to_string())
         };
+
+        // A decision on an agents' thread's copy: the threads follow the thread's file (the
+        // vault's own settings follow `.brulion/config.json` by themselves).
+        if result.resolved
+            && let Some(original) =
+                conflict_original(&params.conflict_id).filter(|path| is_chat_data_file(path))
+        {
+            let decided = !matches!(params.choice, ConflictResolutionChoice::Local);
+            self.reload_agent_threads(decided.then_some(original.as_str()));
+        }
 
         if result.resolved {
             self.sync_status.conflict_count = result.remaining;

@@ -71,7 +71,13 @@ cache (docs/ARCHITECTURE.md); `tst_markdown_model`'s golden digest fails until y
   `.syncthing.*.tmp`, `.~lock.*#`, `*.part`). Syncthing conflict copies
   (`Name.sync-conflict-20261014-101010-ABCDEF.md`) are **not** indexed as pages but are
   surfaced in the Sync Center as conflicts to merge (conflict copies of drawings,
-  `Rysunek.sync-conflict-….svg`, element by element: §2 "Two versions").
+  `Rysunek.sync-conflict-….svg`, element by element: §2 "Two versions"). So are the conflict
+  copies of the notebook's settings (`.brulion/config.conflict-<device>-<stamp>.json`,
+  `.brulion/config.sync-conflict-….json`: kept on the device — never synced, backed up or
+  published — until resolved; "both" merges them key by key and is refused when one key has two
+  values) and of the agents' threads (`.brulion/chats/<id>.conflict-<device>-<stamp>.json`: a
+  thread's own file always wins over its copy when the threads are read; "both" keeps every
+  message either version has).
 
 ### `.brulion/config.json`
 

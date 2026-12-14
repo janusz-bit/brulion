@@ -15,6 +15,7 @@ const DICTIONARY: &str = ".brulion/dictionary.txt";
 const FIRST: &str = ".brulion/comments/20261129-101200-ania-k3f9.md";
 const SECOND: &str = ".brulion/comments/20261130-080000-ola-zz11.md";
 const THIRD: &str = ".brulion/comments/20261201-090000-ewa-q1w2.md";
+const CONFIG: &str = ".brulion/config.json";
 
 type Change<'a> = (&'a str, Option<&'a [u8]>);
 
@@ -367,6 +368,84 @@ fn a_comment_changed_at_the_same_place_keeps_both_versions_until_merged() {
     assert_eq!(
         in_repo(&github, FIRST).as_deref(),
         Some(b"Spotkanie o 10\n".as_slice())
+    );
+}
+
+#[test]
+fn settings_that_never_met_keep_githubs_in_one_copy_that_stays_here_until_resolved() {
+    let theirs = "{\n    \"journalsFolder\": \"Dziennik — zażółć gęślą jaźń\"\n}\n";
+    let ours = "{\n    \"journalsFolder\": \"Łódź — ąćęłńóśźż\"\n}\n";
+    let github = FakeGitHub::new();
+    github.create_repo(
+        "jan",
+        "notatki",
+        &[
+            ("Notatki/Żółw.md", "- zażółć gęślą jaźń\n".as_bytes()),
+            ("Notatki/.brulion/config.json", theirs.as_bytes()),
+        ],
+    );
+    let nb = Notebook::new(&github, "Notatki");
+    nb.write(CONFIG, ours.as_bytes());
+
+    // No version both had: GitHub's settings wait beside this device's in a conflict copy.
+    let report = nb.pull();
+    assert_ok(&report);
+    assert_eq!(report.conflicts, list(&[CONFIG]));
+    assert_eq!(report.conflict_copies.len(), 1);
+    let copy = report.conflict_copies[0].clone();
+    assert!(
+        copy.starts_with(".brulion/config.conflict-GitHub-") && copy.ends_with(".json"),
+        "{copy}"
+    );
+    assert_eq!(nb.read(&copy), theirs.as_bytes());
+    assert_eq!(nb.read(CONFIG), ours.as_bytes());
+    assert_eq!(
+        nb.vault.borrow().config().journals_folder,
+        "Łódź — ąćęłńóśźż"
+    );
+    let copies = || -> Vec<String> {
+        nb.vault
+            .borrow_mut()
+            .settings_conflict_files()
+            .into_iter()
+            .map(|f| f.path)
+            .collect()
+    };
+    assert_eq!(copies(), list(&[&copy]));
+
+    // Pulled again from scratch (the bookkeeping forgotten), GitHub's same version finds its copy:
+    // never a second one.
+    nb.sync.reset_state();
+    nb.advance(60);
+    let again = nb.pull();
+    assert_ok(&again);
+    assert_eq!(again.conflicts, list(&[CONFIG]));
+    assert!(
+        again.conflict_copies.is_empty(),
+        "{:?}",
+        again.conflict_copies
+    );
+    assert_eq!(copies(), list(&[&copy]));
+
+    // The copy is never a change to commit, and a commit waits for the decision.
+    assert_eq!(nb.changes(), list(&[&format!("modified {CONFIG}")]));
+    let refused = nb.commit("Za wcześnie", &[]);
+    assert_eq!(refused.refused, "conflicts");
+    assert_eq!(refused.conflicts_pending, list(&[CONFIG]));
+    assert_eq!(in_repo(&github, CONFIG).as_deref(), Some(theirs.as_bytes()));
+
+    // Resolved (the copy in the trash): this device's settings go to GitHub, the copy never does.
+    nb.remove(&copy);
+    assert!(copies().is_empty());
+    assert_committed(&nb.commit("Ustawienia", &[]));
+    assert_eq!(in_repo(&github, CONFIG).as_deref(), Some(ours.as_bytes()));
+    assert!(
+        github
+            .files(REPO, "main")
+            .keys()
+            .all(|path| !path.contains(".conflict-")),
+        "{:?}",
+        github.files(REPO, "main").keys().collect::<Vec<_>>()
     );
 }
 

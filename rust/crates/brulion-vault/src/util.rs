@@ -7,7 +7,9 @@ use std::io::Read;
 
 use brulion_util::paths;
 
-use crate::config::{is_chat_thread_path, is_comment_path, is_notebook_settings_file};
+use crate::config::{
+    is_chat_thread_path, is_comment_path, is_config_conflict_copy, is_notebook_settings_file,
+};
 use crate::fs::{FsWriter, Replaced, VaultFs};
 use crate::types::VaultPath;
 
@@ -190,10 +192,11 @@ pub fn is_text_path(path: &str) -> bool {
 }
 
 /// Paths the vault tracks: everything `paths::is_ignored()` lets through, plus the notebook's
-/// settings files, comments, and persisted AI chat threads.
+/// settings files, the conflict copies of its settings, comments, and persisted AI chat threads.
 pub fn is_tracked(path: &str) -> bool {
     !path.is_empty()
         && (is_notebook_settings_file(path)
+            || is_config_conflict_copy(path)
             || is_comment_path(path)
             || is_chat_thread_path(path)
             || !paths::is_ignored(path))
