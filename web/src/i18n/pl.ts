@@ -5461,6 +5461,8 @@ export const pl = {
   persistenceStaleBody: "Ostatnie zmiany z tej karty nie zostały zapisane, żeby nie nadpisać nowszego brulionu. Zanim wczytasz nowszy, możesz pobrać kopię z tej karty.",
   persistenceStaleLoad: "Wczytaj nowszy brulion",
   persistenceDownloadCurrent: "Pobierz kopię z tej karty",
+  persistenceSaveErrorTitle: "Nie udało się zapisać brulionu w tej przeglądarce",
+  persistenceSaveErrorBody: "Pamięć przeglądarki może być pełna lub niedostępna. Zmiany pozostają otwarte w tej karcie, dopóki zapis nie zadziała ponownie; wyeksportuj migawkę JSON, aby zachować kopię.",
   webviewRecoveredToast: "Widok przestał działać i został wczytany ponownie. To, co było właśnie wpisywane, mogło przepaść.",
   webviewRecoveredMemoryToast: "Widok zajął za dużo pamięci i został wczytany ponownie. To, co było właśnie wpisywane, mogło przepaść.",
   draftKeptBesideToast: "Ten blok zmienił się w pliku, kiedy w nim pisano. To, co wpisano, jest w osobnym bloku pod nim.",

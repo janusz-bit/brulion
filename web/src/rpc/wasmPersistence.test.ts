@@ -924,7 +924,7 @@ describe('attachWasmSnapshotPersistence', () => {
       await persistence.retry();
       expect(persistence.restoreStatus).toBe('restored');
       expect(persistence.restoreError).toBeNull();
-      expect(persistence.getState()).toEqual({ blocked: null, generation: 1 });
+      expect(persistence.getState()).toEqual({ blocked: null, saveError: null, generation: 1 });
       expect(changes).toEqual([1]);
       expect(fake.importSpy).toHaveBeenCalledWith(stored);
       expect(fake.getSnapshot()).toBe(stored);
@@ -1197,6 +1197,255 @@ describe('attachWasmSnapshotPersistence', () => {
 
     persistence.dispose();
   });
+
+  describe('a failed save is reported in state and retried without losing edits', () => {
+    const POLISH_NOTE = 'Zażółć gęślą jaźń — ąćęłńóśźż ĄĆĘŁŃÓŚŹŻ';
+
+    it('records saveError when storage rejects with QuotaExceededError, retries with backoff, and clears once the write succeeds', async () => {
+      vi.useFakeTimers();
+      const fake = createFakeWasmBridge();
+      const edited = snapshotOf({ 'Notatka.md': POLISH_NOTE });
+      let storedJson: string | null = null;
+      let attempts = 0;
+      const quotaErr = () => new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+      const storage: SnapshotStorage = {
+        load: vi.fn(async () => storedJson),
+        save: vi.fn(async (json: string) => {
+          attempts += 1;
+          if (attempts <= 2) {
+            throw quotaErr();
+          }
+          storedJson = json;
+        }),
+        clear: vi.fn(async () => {
+          storedJson = null;
+        }),
+      };
+      const onError = vi.fn();
+
+      const persistence = await attachWasmSnapshotPersistence(fake.bridge, storage, {
+        debounceMs: 50,
+        retryBaseDelayMs: 100,
+        maxRetryDelayMs: 500,
+        maxAutoRetries: 3,
+        onError,
+      });
+
+      expect(persistence.getState().saveError).toBeNull();
+      const seenErrors: Array<string | null> = [];
+      persistence.subscribe(() => seenErrors.push(persistence.getState().saveError));
+
+      fake.setSnapshot(edited);
+      fake.emit({ type: 'vault.changed', vaultPath: '/brulion-web', reason: 'pages' });
+      await vi.advanceTimersByTimeAsync(50);
+
+      expect(attempts).toBe(1);
+      expect(onError).toHaveBeenCalledWith('save', expect.any(DOMException));
+      expect(persistence.getState().blocked).toBeNull();
+      expect(persistence.getState().saveError).toBe('The quota has been exceeded.');
+      expect(seenErrors).toEqual(['The quota has been exceeded.']);
+      expect(storedJson).toBeNull();
+
+      // First automatic backoff retry fires after 100ms and fails again.
+      await vi.advanceTimersByTimeAsync(100);
+      expect(attempts).toBe(2);
+      expect(persistence.getState().saveError).toBe('The quota has been exceeded.');
+
+      // Second retry waits 200ms (exponential backoff) — nothing fires at 100ms.
+      await vi.advanceTimersByTimeAsync(100);
+      expect(attempts).toBe(2);
+
+      // At 200ms the retry succeeds without needing another user edit and clears saveError.
+      await vi.advanceTimersByTimeAsync(100);
+      expect(attempts).toBe(3);
+      expect(storedJson).toBe(edited);
+      expect(persistence.getState().saveError).toBeNull();
+      expect(seenErrors).toEqual(['The quota has been exceeded.', null]);
+
+      persistence.dispose();
+    });
+
+    it('caps automatic retries on persistent errors and retries immediately on retrySave(), flush(), and pagehide', async () => {
+      vi.useFakeTimers();
+      const fake = createFakeWasmBridge();
+      let shouldFail = true;
+      let storedJson: string | null = null;
+      const writeSpy = vi.fn(async (json: string) => {
+        if (shouldFail) {
+          throw new DOMException('Storage quota exceeded', 'QuotaExceededError');
+        }
+        storedJson = json;
+        return 1;
+      });
+      const storage: SnapshotStorage = {
+        load: vi.fn(async () => storedJson),
+        read: vi.fn(async () => ({ json: storedJson, revision: 0 })),
+        save: vi.fn(async (json: string) => {
+          await writeSpy(json);
+        }),
+        write: writeSpy,
+        clear: vi.fn(async () => {
+          storedJson = null;
+        }),
+      };
+
+      const persistence = await attachWasmSnapshotPersistence(fake.bridge, storage, {
+        debounceMs: 50,
+        retryBaseDelayMs: 100,
+        maxRetryDelayMs: 400,
+        maxAutoRetries: 3,
+        onError: () => {},
+      });
+
+      const snap1 = snapshotOf({ 'Pierwsza.md': POLISH_NOTE });
+      fake.setSnapshot(snap1);
+      fake.emit({ type: 'vault.changed', vaultPath: '/brulion-web', reason: 'pages' });
+      await vi.advanceTimersByTimeAsync(50);
+      expect(writeSpy).toHaveBeenCalledTimes(1);
+      expect(persistence.getState().saveError).toBe('Storage quota exceeded');
+
+      // Advancing far past all backoff delays must stop after 1 initial + 3 automatic retries.
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(writeSpy).toHaveBeenCalledTimes(4);
+      expect(persistence.getState().saveError).toBe('Storage quota exceeded');
+
+      // flush() while storage still fails must resolve cleanly without looping.
+      await persistence.flush();
+      expect(writeSpy).toHaveBeenCalledTimes(5);
+      expect(persistence.getState().saveError).toBe('Storage quota exceeded');
+
+      // Manual retrySave() after unblocking immediately persists the pending snapshot and clears saveError.
+      shouldFail = false;
+      await persistence.retrySave();
+      expect(writeSpy).toHaveBeenCalledTimes(6);
+      expect(storedJson).toBe(snap1);
+      expect(persistence.getState().saveError).toBeNull();
+
+      // Failing again -> flush() retries immediately once storage recovers.
+      shouldFail = true;
+      const snap2 = snapshotOf({ 'Druga.md': 'po flush' });
+      fake.setSnapshot(snap2);
+      fake.emit({ type: 'vault.changed', vaultPath: '/brulion-web', reason: 'pages' });
+      await vi.advanceTimersByTimeAsync(50);
+      expect(persistence.getState().saveError).toBe('Storage quota exceeded');
+
+      shouldFail = false;
+      await persistence.flush();
+      expect(storedJson).toBe(snap2);
+      expect(persistence.getState().saveError).toBeNull();
+
+      // Failing again -> pagehide retries pending failed save once storage recovers.
+      shouldFail = true;
+      const snap3 = snapshotOf({ 'Trzecia.md': 'na pagehide' });
+      fake.setSnapshot(snap3);
+      fake.emit({ type: 'vault.changed', vaultPath: '/brulion-web', reason: 'pages' });
+      await vi.advanceTimersByTimeAsync(50);
+      expect(persistence.getState().saveError).toBe('Storage quota exceeded');
+
+      shouldFail = false;
+      window.dispatchEvent(new Event('pagehide'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(storedJson).toBe(snap3);
+      expect(persistence.getState().saveError).toBeNull();
+
+      persistence.dispose();
+    });
+
+    it('reports QuotaExceededError when both IndexedDB and localStorage reject the write, even with an empty message', async () => {
+      vi.useFakeTimers();
+      const idb = createFakeIndexedDb({ failWrite: true });
+      useIndexedDb(idb.factory);
+      const setItemSpy = vi
+        .spyOn(Storage.prototype, 'setItem')
+        .mockImplementation(() => {
+          throw new DOMException('', 'QuotaExceededError');
+        });
+
+      const fake = createFakeWasmBridge();
+      const edited = snapshotOf({ 'Duza.md': POLISH_NOTE });
+      const persistence = await attachWasmSnapshotPersistence(
+        fake.bridge,
+        createIndexedDbStorage('db', 'snapshots', 'k'),
+        {
+          debounceMs: 50,
+          maxAutoRetries: 0,
+          onError: () => {},
+        },
+      );
+
+      fake.setSnapshot(edited);
+      fake.emit({ type: 'vault.changed', vaultPath: '/brulion-web', reason: 'pages' });
+      await vi.advanceTimersByTimeAsync(50);
+
+      expect(persistence.getState().saveError).toBe('QuotaExceededError');
+      expect(idb.store('db', 'snapshots').get('k')).toBeUndefined();
+
+      // Unblocking IndexedDB and calling retrySave persists the edit and clears the error.
+      idb.control.failWrite = false;
+      setItemSpy.mockRestore();
+      await persistence.retrySave();
+
+      expect(persistence.getState().saveError).toBeNull();
+      expect(idb.store('db', 'snapshots').get('k')).toBe(edited);
+
+      persistence.dispose();
+    });
+
+    it('clears saveError on clear() and on a subsequent edit that succeeds', async () => {
+      vi.useFakeTimers();
+      const fake = createFakeWasmBridge();
+      let shouldFail = true;
+      let storedJson: string | null = null;
+      const storage: SnapshotStorage = {
+        load: vi.fn(async () => storedJson),
+        save: vi.fn(async (json: string) => {
+          if (shouldFail) {
+            throw new Error('Disk full');
+          }
+          storedJson = json;
+        }),
+        clear: vi.fn(async () => {
+          storedJson = null;
+        }),
+      };
+
+      const persistence = await attachWasmSnapshotPersistence(fake.bridge, storage, {
+        debounceMs: 50,
+        retryBaseDelayMs: 500,
+        maxAutoRetries: 3,
+        onError: () => {},
+      });
+
+      fake.setSnapshot(snapshotOf({ 'A.md': 'v1' }));
+      fake.emit({ type: 'vault.changed', vaultPath: '/brulion-web', reason: 'pages' });
+      await vi.advanceTimersByTimeAsync(50);
+      expect(persistence.getState().saveError).toBe('Disk full');
+
+      // A new edit after freeing space saves and clears the error.
+      shouldFail = false;
+      const v2 = snapshotOf({ 'A.md': 'v2' });
+      fake.setSnapshot(v2);
+      fake.emit({ type: 'vault.changed', vaultPath: '/brulion-web', reason: 'pages' });
+      await vi.advanceTimersByTimeAsync(50);
+      expect(persistence.getState().saveError).toBeNull();
+      expect(storedJson).toBe(v2);
+
+      // Failing again then calling clear() cancels retries and clears saveError.
+      shouldFail = true;
+      fake.setSnapshot(snapshotOf({ 'A.md': 'v3' }));
+      fake.emit({ type: 'vault.changed', vaultPath: '/brulion-web', reason: 'pages' });
+      await vi.advanceTimersByTimeAsync(50);
+      expect(persistence.getState().saveError).toBe('Disk full');
+
+      await persistence.clear();
+      expect(persistence.getState().saveError).toBeNull();
+      const callsAfterClear = (storage.save as ReturnType<typeof vi.fn>).mock.calls.length;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(storage.save).toHaveBeenCalledTimes(callsAfterClear);
+
+      persistence.dispose();
+    });
+  });
 });
 
 describe('the stored revision: no tab saves a notebook older than the stored one', () => {
@@ -1296,7 +1545,7 @@ describe('the stored revision: no tab saves a notebook older than the stored one
 
     await tabB.takeOver();
     expect(b.getSnapshot()).toBe(first);
-    expect(tabB.getState()).toEqual({ blocked: null, generation: 1 });
+    expect(tabB.getState()).toEqual({ blocked: null, saveError: null, generation: 1 });
     const both = snapshotOf({ 'Pierwsza.md': 'karta A: żółw', 'Druga.md': 'karta B: łódź' });
     b.setSnapshot(both);
     b.emit({ type: 'vault.changed', vaultPath: '/brulion-web', reason: 'pages' });
@@ -1365,7 +1614,7 @@ describe('two tabs of one browser', () => {
 
     expect(window.localStorage.getItem('k')).toBe(fromA2);
     expect(second.fake.getSnapshot()).toBe(fromA2);
-    expect(second.persistence.getState()).toEqual({ blocked: null, generation: 1 });
+    expect(second.persistence.getState()).toEqual({ blocked: null, saveError: null, generation: 1 });
     await until(() => first.persistence.getState().blocked?.kind === 'other_tab');
 
     // The second tab edits another note; the first one no longer saves.

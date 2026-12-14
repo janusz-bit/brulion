@@ -380,6 +380,30 @@ refusal rare and tells the user which tab to use:
 After a takeover two tabs that edited different notes hold both edits: the second tab's notebook
 is the first tab's saved one plus its own changes.
 
+### When saving fails
+
+A write can still fail after a tab is already running normally — most commonly with
+`QuotaExceededError` when the notebook outgrows IndexedDB (or the 5 MB `localStorage` fallback
+used when IndexedDB is missing or refuses the write). When a save rejects with anything other than
+`SnapshotStaleError`:
+
+- `WasmPersistenceState.saveError` records the storage's error message (falling back to the error's
+  name such as `QuotaExceededError` when the message is empty) and clears back to `null` as soon
+  as a later save succeeds, the notebook is reloaded from storage, or storage is cleared.
+- The unsaved state stays pending (`dirty` is preserved) rather than being dropped. Automatic
+  retries run with bounded exponential backoff (2 s → 4 s → 8 s → 16 s → 30 s, up to 5 automatic
+  retries) so transient storage errors recover on their own without spinning the CPU on persistent
+  quota failures. Any subsequent edit, `retrySave()`, `flush()`, `visibilitychange` (`hidden`),
+  `pagehide`, or `beforeunload` retries immediately.
+- `WasmPersistenceGate` / `WasmPersistenceDialog` displays a localized (`en` / `pl` / `de`),
+  non-blocking floating notice (`role="alert"`) that stays visible while `saveError` is set so the
+  user is never left with unsaved edits silently dropped. The notice reports the error and offers
+  two actions:
+  - **Export snapshot (JSON)** — downloads the current in-memory notebook via `currentSnapshot()`
+    as `brulion-snapshot-<date>.json` without dismissing the notice.
+  - **Retry** — calls `retrySave()` to attempt saving immediately and clears the notice once the
+    write succeeds.
+
 ### Storage caveats & shared origins
 
 - **Browser eviction:** browsers may evict IndexedDB data under disk pressure, and Safari evicts
@@ -585,7 +609,12 @@ The suite starts an ephemeral local HTTP server (`127.0.0.1:0`) serving `$BRULIO
 5. **Two tabs** — a second page of the same browser context is paused with the notice, takes over,
    and edits another note; both notes are in the stored snapshot and on screen after a reload, and
    the paused tab's own changes never reach the storage.
-6. **PWA build-id upgrade, mismatch handshake & offline reload** — serves Build A until its Service
+6. **Save failure notice, export & retry** — makes `IDBObjectStore.prototype.put` (and the
+   snapshot `localStorage` fallback) fail with `QuotaExceededError`, edits a note, verifies the
+   non-blocking localized notice appears without blocking the app, exports a valid JSON snapshot
+   containing the unsaved note, and verifies clicking **Retry** after unblocking storage saves the
+   pending edit to IndexedDB, clears the notice, and survives a reload.
+7. **PWA build-id upgrade, mismatch handshake & offline reload** — serves Build A until its Service
    Worker activates, swaps the served directory to Build B with a different build id, reloads once,
    and verifies matching Build B frontend/WASM build ids and working RPC; verifies offline reloads
    still boot both before and after Build B's Service Worker takes over and prunes Build A's cache;

@@ -7,7 +7,8 @@ import '@/styles/wasm-persistence.css';
 
 export interface WasmPersistenceDialogProps {
   persistence: WasmSnapshotPersistence;
-  block: PersistenceBlock;
+  block: PersistenceBlock | null;
+  saveError?: string | null;
 }
 
 type Action = 'download' | 'retry' | 'fresh' | 'takeover';
@@ -35,18 +36,101 @@ function downloadText(text: string, fileName: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
-/**
- * The dialog the browser build shows while this tab does not save the notebook. It cannot be
- * dismissed: every way out is one of its buttons, and until one is chosen the stored notebook is
- * left exactly as it is.
- *
- * - The storage could not be read, or the stored snapshot cannot be restored: download the stored
- *   notebook, retry, or start fresh (the stored snapshot is kept under a quarantine key first).
- * - Another tab saves the notebook: use it here (the other tab saves and pauses).
- * - A save was refused because another tab stored a newer notebook: download this tab's copy,
- *   load the newer one.
- */
-export default function WasmPersistenceDialog({ persistence, block }: WasmPersistenceDialogProps) {
+interface WasmSaveErrorBannerProps {
+  persistence: WasmSnapshotPersistence;
+  saveError: string;
+}
+
+function WasmSaveErrorBanner({ persistence, saveError }: WasmSaveErrorBannerProps) {
+  const { t } = useI18n();
+  const [busy, setBusy] = useState<'download' | 'retry' | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+
+  const run = (action: 'download' | 'retry', task: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(action);
+    setFailure(null);
+    void task()
+      .catch((err: unknown) => {
+        setFailure(
+          t(action === 'download' ? 'snapshotExportFailed' : 'persistenceActionFailed', {
+            error: errorText(err),
+          }),
+        );
+      })
+      .finally(() => setBusy(null));
+  };
+
+  const exportSnapshot = () =>
+    run('download', async () => {
+      const current = persistence.currentSnapshot();
+      if (current === null || current.length === 0) {
+        setFailure(t('persistenceDownloadEmpty'));
+        return;
+      }
+      downloadText(current, `brulion-snapshot-${localIsoDate()}.json`);
+    });
+
+  return (
+    <div className="wp-save-banner-wrap">
+      <div
+        className="wp-save-banner"
+        role="alert"
+        aria-live="assertive"
+        data-testid="persistence-save-error"
+      >
+        <div className="wp-save-banner__lead">
+          <div className="wp-save-banner__icon" aria-hidden="true">
+            <ShieldAlert size={18} strokeWidth={1.75} />
+          </div>
+          <div className="wp-save-banner__content">
+            <strong className="wp-save-banner__title">{t('persistenceSaveErrorTitle')}</strong>
+            <p className="wp-save-banner__body">{t('persistenceSaveErrorBody')}</p>
+            <p className="wp-save-banner__error" data-testid="persistence-save-error-detail">
+              <span className="wp-save-banner__error-label">{t('persistenceErrorLabel')}:</span>
+              <code>{saveError}</code>
+            </p>
+            {failure ? (
+              <p className="wp-save-banner__failure" data-testid="persistence-save-error-failure">
+                {failure}
+              </p>
+            ) : null}
+          </div>
+        </div>
+        <div className="wp-save-banner__actions">
+          <Button
+            size="sm"
+            variant="secondary"
+            icon={<Download size={15} aria-hidden="true" />}
+            loading={busy === 'download'}
+            disabled={busy !== null}
+            onClick={exportSnapshot}
+            data-testid="persistence-save-export"
+          >
+            {t('snapshotExportBtn')}
+          </Button>
+          <Button
+            size="sm"
+            variant="primary"
+            loading={busy === 'retry'}
+            disabled={busy !== null}
+            onClick={() => run('retry', () => persistence.retrySave())}
+            data-testid="persistence-save-retry"
+          >
+            {t('persistenceRetry')}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface WasmBlockedDialogProps {
+  persistence: WasmSnapshotPersistence;
+  block: PersistenceBlock;
+}
+
+function WasmBlockedDialog({ persistence, block }: WasmBlockedDialogProps) {
   const { t } = useI18n();
   const [busy, setBusy] = useState<Action | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -78,7 +162,7 @@ export default function WasmPersistenceDialog({ persistence, block }: WasmPersis
   const downloadCurrent = () =>
     run('download', async () => {
       const current = persistence.currentSnapshot();
-      if (current === null) {
+      if (current === null || current.length === 0) {
         setFailure(t('persistenceDownloadEmpty'));
         return;
       }
@@ -207,4 +291,26 @@ export default function WasmPersistenceDialog({ persistence, block }: WasmPersis
       </div>
     </Modal>
   );
+}
+
+/**
+ * The UI the browser build shows when persistence needs attention:
+ *
+ * - While saving is blocked (`block !== null`), a non-dismissible dialog: every way out is one of
+ *   its buttons, and until one is chosen the stored notebook is left exactly as it is.
+ * - While saving fails (`block === null` and `saveError` is set), a non-blocking banner that stays
+ *   visible until a save succeeds, offering Retry and Export snapshot (JSON).
+ */
+export default function WasmPersistenceDialog({
+  persistence,
+  block,
+  saveError,
+}: WasmPersistenceDialogProps) {
+  if (block) {
+    return <WasmBlockedDialog persistence={persistence} block={block} />;
+  }
+  if (saveError) {
+    return <WasmSaveErrorBanner persistence={persistence} saveError={saveError} />;
+  }
+  return null;
 }

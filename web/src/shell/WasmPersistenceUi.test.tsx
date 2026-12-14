@@ -13,8 +13,8 @@ import {
 import { useAppStore } from '@/store/appStore';
 import { WasmPersistenceGate } from './WasmPersistenceGate';
 
-function fakePersistence(blocked: PersistenceBlock | null) {
-  let state: WasmPersistenceState = { blocked, generation: 0 };
+function fakePersistence(blocked: PersistenceBlock | null, saveError: string | null = null) {
+  let state: WasmPersistenceState = { blocked, saveError, generation: 0 };
   const listeners = new Set<() => void>();
   const api = {
     restoreStatus: 'corrupt' as const,
@@ -29,6 +29,7 @@ function fakePersistence(blocked: PersistenceBlock | null) {
     storedSnapshot: vi.fn(async (): Promise<string | null> => null),
     currentSnapshot: vi.fn((): string | null => null),
     retry: vi.fn(async () => {}),
+    retrySave: vi.fn(async () => {}),
     startFresh: vi.fn(async () => {}),
     takeOver: vi.fn(async () => {}),
     flush: vi.fn(async () => {}),
@@ -294,6 +295,76 @@ describe('WasmPersistenceGate', () => {
       useAppStore.setState({ bootstrap: original });
     }
   });
+
+  it.each([
+    [
+      'en',
+      'The notebook could not be saved in this browser',
+      'Browser storage may be full or unavailable.',
+      ['Export snapshot (JSON)', 'Retry'],
+      'Reported error',
+    ],
+    [
+      'pl',
+      'Nie udało się zapisać brulionu w tej przeglądarce',
+      'Pamięć przeglądarki może być pełna lub niedostępna.',
+      ['Eksportuj migawkę (JSON)', 'Spróbuj ponownie'],
+      'Zgłoszony błąd',
+    ],
+    [
+      'de',
+      'Das Notizbuch konnte in diesem Browser nicht gespeichert werden',
+      'Der Browser-Speicher ist möglicherweise voll oder nicht verfügbar.',
+      ['Snapshot exportieren (JSON)', 'Erneut versuchen'],
+      'Gemeldeter Fehler',
+    ],
+  ] as const)(
+    'shows a non-blocking save-failure notice in %s with Export snapshot (JSON) and Retry',
+    async (language, title, bodyExcerpt, buttons, errorLabel) => {
+      await useLanguage(language);
+      const { api } = fakePersistence(null, 'The quota has been exceeded.');
+      render(<WasmPersistenceGate persistence={api} />);
+
+      const banner = await screen.findByTestId('persistence-save-error');
+      expect(banner).toHaveAttribute('role', 'alert');
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('persistence-scrim')).not.toBeInTheDocument();
+      expect(banner).toHaveTextContent(title);
+      expect(banner).toHaveTextContent(bodyExcerpt);
+      const detail = within(banner).getByTestId('persistence-save-error-detail');
+      expect(detail).toHaveTextContent(errorLabel);
+      expect(detail).toHaveTextContent('The quota has been exceeded.');
+      expect(within(banner).getAllByRole('button').map((button) => button.textContent)).toEqual(buttons);
+    },
+  );
+
+  it('save-failure notice exports the current snapshot JSON, retries saving, and disappears when the error clears', async () => {
+    const downloads = captureDownloads();
+    const currentJson =
+      '{"version":1,"vaultPath":"/brulion-web","files":{"Zażółć gęślą jaźń.md":{"encoding":"utf8","data":"ąćęłńóśźż"}}}';
+    const persistence = fakePersistence(null, 'QuotaExceededError');
+    persistence.api.currentSnapshot.mockReturnValue(currentJson);
+    render(<WasmPersistenceGate persistence={persistence.api} />);
+
+    await screen.findByTestId('persistence-save-error');
+
+    // Export downloads the current in-memory snapshot JSON and leaves the notice visible.
+    fireEvent.click(screen.getByTestId('persistence-save-export'));
+    await waitFor(() => expect(downloads).toHaveLength(1));
+    expect(downloads[0]!.name).toMatch(/^brulion-snapshot-\d{4}-\d{2}-\d{2}\.json$/);
+    expect(await downloads[0]!.text).toBe(currentJson);
+    expect(screen.getByTestId('persistence-save-error')).toBeInTheDocument();
+
+    // Retry calls retrySave(); the notice stays while saveError is still set.
+    fireEvent.click(screen.getByTestId('persistence-save-retry'));
+    await waitFor(() => expect(persistence.api.retrySave).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByTestId('persistence-save-retry')).toBeEnabled());
+    expect(screen.getByTestId('persistence-save-error')).toBeInTheDocument();
+
+    // Once saving succeeds and saveError clears, the notice disappears.
+    persistence.set({ saveError: null });
+    expect(screen.queryByTestId('persistence-save-error')).not.toBeInTheDocument();
+  });
 });
 
 describe('App with the browser persistence', () => {
@@ -306,6 +377,16 @@ describe('App with the browser persistence', () => {
     render(<App client={new BrulionClient(createMockTransport())} persistence={api} />);
     expect(await screen.findByTestId('persistence-dialog')).toHaveAttribute('data-kind', 'unrestorable');
     expect(screen.getByRole('alertdialog')).toHaveAttribute('aria-modal', 'true');
+  });
+
+  it('shows the non-blocking save-failure notice alongside the app shell when saving fails', async () => {
+    const persistence = fakePersistence(null, 'QuotaExceededError');
+    render(<App client={new BrulionClient(createMockTransport())} persistence={persistence.api} />);
+    await waitFor(() => expect(useAppStore.getState().ready).toBe(true));
+    expect(await screen.findByTestId('persistence-save-error')).toHaveAttribute('role', 'alert');
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    persistence.set({ saveError: null });
+    expect(screen.queryByTestId('persistence-save-error')).not.toBeInTheDocument();
   });
 
   it('shows no dialog without a persistence (desktop, Android) or with one that saves', async () => {

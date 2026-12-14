@@ -5,6 +5,9 @@ export const DEFAULT_SNAPSHOT_DB_NAME = 'brulion-wasm';
 export const DEFAULT_SNAPSHOT_STORE_NAME = 'vault-snapshots';
 export const DEFAULT_SNAPSHOT_KEY = 'brulion:wasm:snapshot:v1';
 export const DEFAULT_PERSISTENCE_DEBOUNCE_MS = 500;
+export const DEFAULT_PERSISTENCE_RETRY_BASE_MS = 2_000;
+export const DEFAULT_PERSISTENCE_RETRY_MAX_MS = 30_000;
+export const DEFAULT_PERSISTENCE_MAX_AUTO_RETRIES = 5;
 
 /** Keys kept beside a snapshot's own key (`<key><suffix>`), in IndexedDB and in `localStorage`. */
 export const SNAPSHOT_SAVED_AT_SUFFIX = ':savedAt';
@@ -95,6 +98,8 @@ export interface PersistenceBlock {
 export interface WasmPersistenceState {
   /** `null` while this tab saves normally. */
   blocked: PersistenceBlock | null;
+  /** The last save failure's message, or `null` when saving is healthy. */
+  saveError: string | null;
   /** Counts the times the notebook in memory was replaced from storage after the start. */
   generation: number;
 }
@@ -131,6 +136,19 @@ export interface WasmSnapshotPersistenceOptions {
    * (`beforeunload`, `pagehide`, `visibilitychange: hidden`). Default: `true`.
    */
   flushOnPageHide?: boolean;
+  /**
+   * Initial backoff delay in milliseconds before automatically retrying a failed save
+   * (doubles on each consecutive failure up to `maxRetryDelayMs`). Default: 2000.
+   */
+  retryBaseDelayMs?: number;
+  /** Maximum backoff delay in milliseconds between automatic save retries. Default: 30000. */
+  maxRetryDelayMs?: number;
+  /**
+   * Maximum number of automatic retry attempts after a save failure before waiting for
+   * `retrySave()`, `flush()`, page hide, or a new edit. Set to `0` to disable automatic
+   * retries. Default: 5.
+   */
+  maxAutoRetries?: number;
   /** Cross-tab coordination; without it this tab always is the writer. */
   tabs?: SnapshotTabCoordinator | null;
 }
@@ -150,6 +168,8 @@ export interface WasmSnapshotPersistence {
   currentSnapshot(): string | null;
   /** Reads and restores the stored snapshot again; saving resumes when that works. */
   retry(): Promise<void>;
+  /** Immediately retries saving a pending or previously failed snapshot. */
+  retrySave(): Promise<void>;
   /**
    * Continues with the notebook in memory: the stored snapshot is first kept under a quarantine
    * key, then the slot is written anew and saving resumes. Rejects, changing nothing, when the
@@ -166,10 +186,17 @@ export interface WasmSnapshotPersistence {
 type SyncKeyValueStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 function formatError(err: unknown): string {
-  if (err instanceof Error) {
-    return err.message;
+  if (err instanceof Error || (typeof DOMException !== 'undefined' && err instanceof DOMException)) {
+    const msg = err.message.trim();
+    if (msg) return msg;
+    if (err.name && err.name !== 'Error') return err.name;
+    return 'Unknown error';
   }
-  return String(err);
+  if (err === null || err === undefined) {
+    return 'Unknown error';
+  }
+  const text = String(err).trim();
+  return text || 'Unknown error';
 }
 
 function asError(err: unknown, fallbackMessage: string): Error {
@@ -515,20 +542,29 @@ export function createIndexedDbStorage(
             readCopyIn(
               store,
               (idbCopy) => {
-                const current = pickCopy(idbCopy, fallbackCopy);
-                if (baseRevision !== null && current.revision !== baseRevision) {
-                  result = { revision: current.revision, stale: true };
-                  return;
+                try {
+                  const current = pickCopy(idbCopy, fallbackCopy);
+                  if (baseRevision !== null && current.revision !== baseRevision) {
+                    result = { revision: current.revision, stale: true };
+                    return;
+                  }
+                  const revision = Math.max(idbCopy.revision, fallbackCopy.revision) + 1;
+                  if (idbCopy.value !== null && fallback.get(unreadKey) !== null) {
+                    // Nobody could read this snapshot when the user chose to start fresh.
+                    store.put(idbCopy.value, quarantineKeyFor(key));
+                  }
+                  store.put(json, key);
+                  store.put(savedAt, tsKey);
+                  store.put(revision, revisionKey);
+                  result = { revision, stale: false };
+                } catch (err) {
+                  reject(err);
+                  try {
+                    tx.abort();
+                  } catch {
+                    // The transaction is over already.
+                  }
                 }
-                const revision = Math.max(idbCopy.revision, fallbackCopy.revision) + 1;
-                if (idbCopy.value !== null && fallback.get(unreadKey) !== null) {
-                  // Nobody could read this snapshot when the user chose to start fresh.
-                  store.put(idbCopy.value, quarantineKeyFor(key));
-                }
-                store.put(json, key);
-                store.put(savedAt, tsKey);
-                store.put(revision, revisionKey);
-                result = { revision, stale: false };
               },
               (err) => {
                 reject(err);
@@ -742,6 +778,18 @@ export async function attachWasmSnapshotPersistence(
 ): Promise<WasmSnapshotPersistence> {
   const debounceMs = Math.max(0, options?.debounceMs ?? DEFAULT_PERSISTENCE_DEBOUNCE_MS);
   const flushOnPageHide = options?.flushOnPageHide ?? true;
+  const retryBaseDelayMs = Math.max(
+    0,
+    options?.retryBaseDelayMs ?? DEFAULT_PERSISTENCE_RETRY_BASE_MS,
+  );
+  const maxRetryDelayMs = Math.max(
+    retryBaseDelayMs,
+    options?.maxRetryDelayMs ?? DEFAULT_PERSISTENCE_RETRY_MAX_MS,
+  );
+  const maxAutoRetries = Math.max(
+    0,
+    Math.floor(options?.maxAutoRetries ?? DEFAULT_PERSISTENCE_MAX_AUTO_RETRIES),
+  );
   const tabs = options?.tabs ?? null;
 
   const reportError = (phase: SnapshotErrorPhase, error: unknown): void => {
@@ -780,8 +828,11 @@ export async function attachWasmSnapshotPersistence(
 
   let disposed = false;
   let dirty = false;
+  let saveError: string | null = null;
+  let autoRetryCount = 0;
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-  let inFlightSave: Promise<void> | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let inFlightSave: Promise<boolean> | null = null;
   const readRevision = (): number | null => {
     if (typeof bridge.persistenceRevision !== 'function') return null;
     try {
@@ -799,6 +850,7 @@ export async function attachWasmSnapshotPersistence(
       : tabBlock
         ? { kind: tabBlock, error: null, storedAvailable: false }
         : null,
+    saveError,
     generation,
   });
   let state = computeState();
@@ -814,7 +866,7 @@ export async function attachWasmSnapshotPersistence(
         a.kind === b.kind &&
         a.error === b.error &&
         a.storedAvailable === b.storedAvailable);
-    if (sameBlock && state.generation === next.generation) {
+    if (sameBlock && state.saveError === next.saveError && state.generation === next.generation) {
       return;
     }
     state = next;
@@ -829,6 +881,13 @@ export async function attachWasmSnapshotPersistence(
     if (debounceTimer !== null) {
       clearTimeout(debounceTimer);
       debounceTimer = null;
+    }
+  };
+
+  const cancelRetryTimer = () => {
+    if (retryTimer !== null) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
     }
   };
 
@@ -883,11 +942,15 @@ export async function attachWasmSnapshotPersistence(
    */
   const reloadFromStorage = async (): Promise<void> => {
     cancelDebounceTimer();
+    cancelRetryTimer();
     if (inFlightSave) {
       await inFlightSave;
     }
     const replaced = await restoreFromStorage();
     cancelDebounceTimer();
+    cancelRetryTimer();
+    saveError = null;
+    autoRetryCount = 0;
     lastSavedRevision = readRevision();
     if (replaced) {
       dirty = false;
@@ -903,11 +966,25 @@ export async function attachWasmSnapshotPersistence(
     return run;
   };
 
-  const runSaveLoop = async (): Promise<void> => {
+  const scheduleAutoRetry = () => {
+    if (!canSave() || retryTimer !== null || autoRetryCount >= maxAutoRetries) {
+      return;
+    }
+    const delay = Math.min(maxRetryDelayMs, retryBaseDelayMs * 2 ** autoRetryCount);
+    autoRetryCount += 1;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      if (dirty && canSave() && debounceTimer === null) {
+        void triggerSave();
+      }
+    }, delay);
+  };
+
+  const runSaveLoop = async (): Promise<boolean> => {
     while (dirty && canSave() && debounceTimer === null) {
       dirty = false;
       if (typeof bridge.exportSnapshot !== 'function') {
-        return;
+        return true;
       }
       try {
         const revAtSnapshot = readRevision();
@@ -916,32 +993,58 @@ export async function attachWasmSnapshotPersistence(
         if (revAtSnapshot !== null) {
           lastSavedRevision = revAtSnapshot;
         }
+        autoRetryCount = 0;
+        cancelRetryTimer();
+        if (saveError !== null) {
+          saveError = null;
+          publish();
+        }
       } catch (err) {
+        if (disposed) {
+          return false;
+        }
         if (err instanceof SnapshotStaleError) {
           // Another tab saved a newer notebook: this one must not be written over it.
           dirty = true;
           tabBlock = 'stale';
+          saveError = null;
+          autoRetryCount = 0;
           cancelDebounceTimer();
+          cancelRetryTimer();
+          publish();
+        } else {
+          dirty = true;
+          saveError = formatError(err);
+          if (debounceTimer === null) {
+            scheduleAutoRetry();
+          }
           publish();
         }
         reportError('save', err);
-        return;
+        return false;
       }
     }
+    return true;
   };
 
-  const triggerSave = (): Promise<void> => {
+  const triggerSave = (): Promise<boolean> => {
     if (inFlightSave) {
       return inFlightSave;
     }
-    const promise = runSaveLoop().finally(() => {
-      if (inFlightSave === promise) {
-        inFlightSave = null;
-      }
-      if (dirty && canSave() && debounceTimer === null) {
-        void triggerSave();
-      }
-    });
+    let succeeded = false;
+    const promise = runSaveLoop()
+      .then((ok) => {
+        succeeded = ok;
+        return ok;
+      })
+      .finally(() => {
+        if (inFlightSave === promise) {
+          inFlightSave = null;
+        }
+        if (succeeded && dirty && canSave() && debounceTimer === null && retryTimer === null) {
+          void triggerSave();
+        }
+      });
     inFlightSave = promise;
     return promise;
   };
@@ -954,7 +1057,9 @@ export async function attachWasmSnapshotPersistence(
     if (!canSave()) {
       return;
     }
+    autoRetryCount = 0;
     cancelDebounceTimer();
+    cancelRetryTimer();
     debounceTimer = setTimeout(() => {
       debounceTimer = null;
       if (dirty && canSave()) {
@@ -968,22 +1073,60 @@ export async function attachWasmSnapshotPersistence(
       return;
     }
     cancelDebounceTimer();
-    while (canSave() && ((dirty && debounceTimer === null) || inFlightSave !== null)) {
+    cancelRetryTimer();
+    while (canSave()) {
       if (inFlightSave) {
-        await inFlightSave;
-      } else {
-        await triggerSave();
+        const ok = await inFlightSave;
+        if (!ok) {
+          return;
+        }
+        continue;
+      }
+      if (!dirty || debounceTimer !== null || retryTimer !== null) {
+        return;
+      }
+      const ok = await triggerSave();
+      if (!ok) {
+        return;
       }
     }
   };
 
+  const retrySave = async (): Promise<void> => {
+    if (!canSave()) {
+      return;
+    }
+    if (inFlightSave) {
+      await inFlightSave;
+    }
+    if (!canSave()) {
+      return;
+    }
+    if (saveError !== null) {
+      dirty = true;
+    }
+    autoRetryCount = 0;
+    cancelDebounceTimer();
+    cancelRetryTimer();
+    await flush();
+  };
+
   const clear = async (): Promise<void> => {
     cancelDebounceTimer();
+    cancelRetryTimer();
     dirty = false;
     if (inFlightSave) {
       await inFlightSave;
     }
+    cancelDebounceTimer();
+    cancelRetryTimer();
+    dirty = false;
+    autoRetryCount = 0;
     await storage.clear();
+    if (saveError !== null) {
+      saveError = null;
+      publish();
+    }
   };
 
   const persistNow = async (snapshotJson: string): Promise<void> => {
@@ -998,11 +1141,28 @@ export async function attachWasmSnapshotPersistence(
     }
     try {
       baseRevision = await writeStored(snapshotJson, baseRevision);
+      autoRetryCount = 0;
+      cancelRetryTimer();
+      if (saveError !== null) {
+        saveError = null;
+        publish();
+      }
     } catch (err) {
       if (err instanceof SnapshotStaleError) {
         tabBlock = 'stale';
+        saveError = null;
+        autoRetryCount = 0;
         cancelDebounceTimer();
+        cancelRetryTimer();
         publish();
+      } else if (!disposed) {
+        dirty = true;
+        saveError = formatError(err);
+        if (debounceTimer === null) {
+          scheduleAutoRetry();
+        }
+        publish();
+        reportError('save', err);
       }
       throw err;
     }
@@ -1063,6 +1223,9 @@ export async function attachWasmSnapshotPersistence(
       }
       recovery = null;
       dirty = true;
+      saveError = null;
+      autoRetryCount = 0;
+      cancelRetryTimer();
       publish();
       await flush();
     });
@@ -1085,7 +1248,10 @@ export async function attachWasmSnapshotPersistence(
         onLost: () => {
           if (disposed) return;
           tabBlock = 'other_tab';
+          saveError = null;
+          autoRetryCount = 0;
           cancelDebounceTimer();
+          cancelRetryTimer();
           publish();
         },
         onGranted: () =>
@@ -1100,7 +1266,10 @@ export async function attachWasmSnapshotPersistence(
             if (disposed) return;
             await flush();
             tabBlock = 'other_tab';
+            saveError = null;
+            autoRetryCount = 0;
             cancelDebounceTimer();
+            cancelRetryTimer();
             publish();
           }),
       });
@@ -1202,6 +1371,7 @@ export async function attachWasmSnapshotPersistence(
     disposed = true;
     dirty = false;
     cancelDebounceTimer();
+    cancelRetryTimer();
     unsubscribeBridge();
     if (activePersistence === handle) {
       activePersistence = null;
@@ -1238,6 +1408,7 @@ export async function attachWasmSnapshotPersistence(
     storedSnapshot,
     currentSnapshot,
     retry,
+    retrySave,
     startFresh,
     takeOver,
     flush,
