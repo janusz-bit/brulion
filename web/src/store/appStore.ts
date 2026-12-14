@@ -9,7 +9,6 @@ import {
   canonicalExtensionId,
   isDestinationEnabled,
   isExtensionEnabled,
-  requiredExtensionForDestination,
 } from '@/shell/destinations';
 import { NON_NOTE_FILE_RE, resolvePageByWikilink, wikiLinkPagePart } from '@/shell/fuzzy';
 import {
@@ -1338,6 +1337,8 @@ let coreRefreshInFlight: Promise<void> | null = null;
 let coreRefreshQueued = false;
 let coreRefreshQueuedPromise: Promise<void> | null = null;
 let coreRefreshQueuedResolve: (() => void) | null = null;
+let disabledTabsReconcileEpoch = 0;
+let disabledTabsReconcileInFlight: Promise<void> | null = null;
 
 function resetCoreRefreshCoordination(): void {
   coreRefreshEpoch += 1;
@@ -1347,11 +1348,157 @@ function resetCoreRefreshCoordination(): void {
   coreRefreshQueuedPromise = null;
   coreRefreshQueuedResolve = null;
   pendingResolve?.();
+  disabledTabsReconcileEpoch += 1;
+  disabledTabsReconcileInFlight = null;
   inFlightEditorCommands = [];
   pendingOwnEditorEvents = [];
   editorMutationSeq += 1;
   derivedRefreshSeq += 1;
   androidReminderSyncSeq += 1;
+}
+
+interface ReconcileDisabledTabsOptions {
+  /**
+   * When true, ensure the shown view matches the resulting enabled active tab (used when
+   * reacting to tab selection, tab closing, page deletion, or initial bootstrap). When false,
+   * only navigate if the active tab itself was closed/disabled or the shown view is disabled.
+   */
+  alignActiveView?: boolean;
+}
+
+type StoreSetter = (
+  partial:
+    | AppState
+    | Partial<AppState>
+    | ((state: AppState) => AppState | Partial<AppState>),
+) => void;
+
+async function runDisabledExtensionReconcilePass(
+  client: BrulionClient,
+  myEpoch: number,
+  get: () => AppState,
+  set: StoreSetter,
+  options: ReconcileDisabledTabsOptions,
+): Promise<void> {
+  if (myEpoch !== disabledTabsReconcileEpoch || get().client !== client) return;
+
+  set((state) => {
+    const nextBack = state.historyBack.filter((entry) => targetIsEnabled(state, entry));
+    const nextForward = state.historyForward.filter((entry) => targetIsEnabled(state, entry));
+    const shouldCloseQuestion =
+      state.extensionQuestion !== null &&
+      !isExtensionEnabled(state.extensions, state.extensionQuestion.extensionId);
+    if (
+      nextBack.length === state.historyBack.length &&
+      nextForward.length === state.historyForward.length &&
+      !shouldCloseQuestion
+    ) {
+      return state;
+    }
+    return {
+      historyBack: nextBack,
+      historyForward: nextForward,
+      ...(shouldCloseQuestion ? { extensionQuestion: null } : {}),
+    };
+  });
+
+  let latestTabs = get().tabs;
+  let latestActiveTabId = get().activeTabId;
+  const disabledTabIds = latestTabs
+    .filter((tab) => !targetIsEnabled(get(), tab.target))
+    .map((tab) => tab.id);
+  let closedActiveTab = false;
+  let tabsChanged = false;
+
+  for (const tabId of disabledTabIds) {
+    if (myEpoch !== disabledTabsReconcileEpoch || get().client !== client) return;
+    const liveTab = latestTabs.find((candidate) => candidate.id === tabId);
+    if (!liveTab || targetIsEnabled(get(), liveTab.target)) {
+      continue;
+    }
+    if (liveTab.id === latestActiveTabId) {
+      closedActiveTab = true;
+    }
+    if (liveTab.pinned) {
+      const unpinned = await client
+        .call('tabs.pin', { tabId: liveTab.id, pinned: false })
+        .catch(() => null);
+      if (myEpoch !== disabledTabsReconcileEpoch || get().client !== client) return;
+      if (unpinned) {
+        latestTabs = unpinned.tabs;
+        latestActiveTabId = unpinned.activeTabId;
+      }
+    }
+    const closed = await client.call('tabs.close', { tabId: liveTab.id });
+    if (myEpoch !== disabledTabsReconcileEpoch || get().client !== client) return;
+    latestTabs = closed.tabs;
+    latestActiveTabId = closed.activeTabId;
+    tabsChanged = true;
+  }
+
+  if (tabsChanged) {
+    set({ tabs: latestTabs, activeTabId: latestActiveTabId });
+  }
+
+  let after = get();
+  if (myEpoch !== disabledTabsReconcileEpoch || after.client !== client) return;
+  let activeTab = after.tabs.find((tab) => tab.id === after.activeTabId);
+  const currentViewDisabled = !targetIsEnabled(after, currentTargetFromState(after));
+  const activeTabDisabled = activeTab ? !targetIsEnabled(after, activeTab.target) : false;
+
+  if (closedActiveTab || currentViewDisabled || activeTabDisabled || options.alignActiveView) {
+    // When the active tab or shown view itself belonged to a disabled extension, prefer an
+    // existing journal tab (matching `bootstrap`'s fallback semantics) before falling back to
+    // whatever healthy neighbor tab became active.
+    if (closedActiveTab || currentViewDisabled || activeTabDisabled) {
+      const journalTab = after.tabs.find((tab) => tab.target.destination === 'journal');
+      if (journalTab && journalTab.id !== after.activeTabId) {
+        const selected = await client.call('tabs.select', { tabId: journalTab.id });
+        if (myEpoch !== disabledTabsReconcileEpoch || get().client !== client) return;
+        set({ tabs: selected.tabs, activeTabId: selected.activeTabId });
+        after = get();
+        activeTab = after.tabs.find((tab) => tab.id === after.activeTabId);
+      }
+    }
+
+    if (activeTab && targetIsEnabled(after, activeTab.target)) {
+      if (!showsTarget(after, activeTab.target)) {
+        await get().navigate(activeTab.target, { openTab: false, recordHistory: false });
+      }
+    } else {
+      await get().navigate({ destination: 'journal' }, { recordHistory: false });
+    }
+  }
+}
+
+/**
+ * Serialize disabled-extension tab/view/history cleanup so concurrent `toggleExtension` and
+ * `extensions.changed` paths cannot race on `tabs.close` or `navigate`.
+ */
+function reconcileDisabledExtensionState(
+  client: BrulionClient,
+  get: () => AppState,
+  set: StoreSetter,
+  options: ReconcileDisabledTabsOptions = {},
+): Promise<void> {
+  const myEpoch = disabledTabsReconcileEpoch;
+  const prev = disabledTabsReconcileInFlight;
+  const run = (async () => {
+    if (prev) {
+      await prev.catch(() => {});
+    }
+    if (myEpoch !== disabledTabsReconcileEpoch || get().client !== client) {
+      return;
+    }
+    await runDisabledExtensionReconcilePass(client, myEpoch, get, set, options);
+  })();
+  const tracked = run.finally(() => {
+    if (disabledTabsReconcileInFlight === tracked) {
+      disabledTabsReconcileInFlight = null;
+    }
+  });
+  disabledTabsReconcileInFlight = tracked;
+  return tracked;
 }
 
 function consumeOwnEditorVaultEvent(vaultPath: string, reason: string): boolean {
@@ -1749,6 +1896,15 @@ async function reloadVaultSecondaryData(
     ...(templatesRes ? { templates: templatesRes.templates } : {}),
     selectedCalendarDate: state.calendarToday || state.selectedCalendarDate,
   }));
+  if (extensionsRes) {
+    const afterVaultReload = get();
+    if (
+      afterVaultReload.tabs.some((tab) => !targetIsEnabled(afterVaultReload, tab.target)) ||
+      !targetIsEnabled(afterVaultReload, currentTargetFromState(afterVaultReload))
+    ) {
+      await reconcileDisabledExtensionState(client, get, set);
+    }
+  }
 }
 
 async function refreshLocalizedData(
@@ -2345,7 +2501,7 @@ export const useAppStore = create<AppState>((set, get) => ({
               client.call('layout.get', {}).catch(() => null),
               client.call('extensions.contributions', {}).catch(() => null),
             ]).then(([extRes, cmdsRes, layoutRes, contribRes]) => {
-              const prevState = get();
+              if (get().client !== client) return;
               set((state) => ({
                 ...(extRes
                   ? {
@@ -2364,19 +2520,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                 bypassedViewReplacements: state.bypassedViewReplacements,
               }));
               if (extRes) {
-                const reqExt = requiredExtensionForDestination(
-                  prevState.activeDestination,
-                  prevState.platform,
-                );
-                if (reqExt && !isExtensionEnabled(extRes.extensions, reqExt)) {
-                  void get().navigate({ destination: 'journal' });
-                } else if (
-                  prevState.activeDestination === 'extension' &&
-                  prevState.activeExtensionId &&
-                  !isExtensionEnabled(extRes.extensions, prevState.activeExtensionId)
-                ) {
-                  void get().navigate({ destination: 'journal' });
-                }
+                void reconcileDisabledExtensionState(client, get, set);
               }
             });
             break;
@@ -2696,18 +2840,37 @@ export const useAppStore = create<AppState>((set, get) => ({
       // the selected tab — its destination, page or extension view — loaded as when the tab is
       // selected by hand, and in the same turn as the state above, so the journal is not drawn
       // first. A new start of the app has the journal's tab selected: nothing to do.
+      const bootState = get();
       const selectedTab = pageStarts
         ? tabsRes.tabs.find((tab) => tab.id === tabsRes.activeTabId)
         : undefined;
+      const hasDisabledTab = tabsRes.tabs.some((tab) => !targetIsEnabled(bootState, tab.target));
+      const currentViewDisabled = !targetIsEnabled(bootState, currentTargetFromState(bootState));
       let restoringView: Promise<void> | null = null;
-      if (selectedTab && !showsTarget(get(), selectedTab.target)) {
-        restoringView = (
-          targetIsEnabled(get(), selectedTab.target)
-            ? get().navigate(selectedTab.target, { openTab: false, recordHistory: false })
-            : // A tab of an extension that is switched off cannot be shown: the journal, and
-              // the tabs follow the view (the journal's tab, or this one turned into it).
-              get().navigate({ destination: 'journal' }, { recordHistory: false })
-        )
+      if (hasDisabledTab || currentViewDisabled) {
+        if (
+          selectedTab &&
+          targetIsEnabled(bootState, selectedTab.target) &&
+          !showsTarget(bootState, selectedTab.target)
+        ) {
+          // Restore the enabled selected tab synchronously first so the journal does not flash,
+          // then prune any inactive disabled-extension tabs.
+          const navPromise = get()
+            .navigate(selectedTab.target, { openTab: false, recordHistory: false })
+            .catch(() => {});
+          restoringView = navPromise.then(() =>
+            reconcileDisabledExtensionState(client, get, set, { alignActiveView: false }).catch(
+              () => {},
+            ),
+          );
+        } else {
+          restoringView = reconcileDisabledExtensionState(client, get, set, {
+            alignActiveView: pageStarts,
+          }).catch(() => {});
+        }
+      } else if (selectedTab && !showsTarget(bootState, selectedTab.target)) {
+        restoringView = get()
+          .navigate(selectedTab.target, { openTab: false, recordHistory: false })
           // A page that cannot be read has said so itself (`navigate`); nothing here takes
           // the started app back.
           .catch(() => {});
@@ -3073,7 +3236,8 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     // Central P0-1 gate: never allow history, stale tabs, or command navigation to enter a
     // destination owned by a disabled built-in or user extension.
-    if (!targetIsEnabled(state, target)) {
+    const gatedToJournal = !targetIsEnabled(state, target);
+    if (gatedToJournal) {
       target = { destination: 'journal' };
     }
 
@@ -3090,7 +3254,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       prev.canvasId === target.canvasId;
 
     const nextBack =
-      recordHistory && !sameSpot ? [...state.historyBack.slice(-19), prev] : state.historyBack;
+      recordHistory && !sameSpot && targetIsEnabled(state, prev)
+        ? [...state.historyBack.slice(-19), prev]
+        : state.historyBack;
 
     let nextInspectorTab: InspectorTab = state.inspectorTab;
     if (state.inspectorTab !== 'stack') {
@@ -3293,7 +3459,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       ]);
     }
 
-    if (options.openTab !== false) {
+    const activeTabAfterNav = get().tabs.find((tab) => tab.id === get().activeTabId);
+    const activeTabDisagreesAfterGate =
+      gatedToJournal && activeTabAfterNav?.target.destination !== 'journal';
+    if (options.openTab !== false || activeTabDisagreesAfterGate) {
       const tabsState = await client.call('tabs.open', {
         target,
         title: tabTitle,
@@ -3308,37 +3477,75 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   goBack: async () => {
-    const { historyBack } = get();
+    const state = get();
+    const { historyBack } = state;
     if (historyBack.length === 0) return;
-    const prev = historyBack[historyBack.length - 1]!;
-    const current = currentTargetFromState(get());
-    set((state) => ({
-      historyBack: state.historyBack.slice(0, -1),
-      historyForward: [current, ...state.historyForward.slice(0, 19)],
+    let idx = historyBack.length - 1;
+    while (idx >= 0 && !targetIsEnabled(state, historyBack[idx]!)) {
+      idx -= 1;
+    }
+    if (idx < 0) {
+      set({ historyBack: [] });
+      if (state.client && !targetIsEnabled(state, currentTargetFromState(state))) {
+        await reconcileDisabledExtensionState(state.client, get, set, { alignActiveView: true });
+      }
+      return;
+    }
+    const prev = historyBack[idx]!;
+    const current = currentTargetFromState(state);
+    const keepCurrent = targetIsEnabled(state, current);
+    set((s) => ({
+      historyBack: s.historyBack.slice(0, idx),
+      historyForward: keepCurrent
+        ? [current, ...s.historyForward.slice(0, 19)]
+        : s.historyForward,
     }));
     await get().navigate(prev, { recordHistory: false });
   },
 
   goForward: async () => {
-    const { historyForward } = get();
+    const state = get();
+    const { historyForward } = state;
     if (historyForward.length === 0) return;
-    const next = historyForward[0]!;
-    const current = currentTargetFromState(get());
-    set((state) => ({
-      historyForward: state.historyForward.slice(1),
-      historyBack: [...state.historyBack.slice(-19), current],
+    let idx = 0;
+    while (idx < historyForward.length && !targetIsEnabled(state, historyForward[idx]!)) {
+      idx += 1;
+    }
+    if (idx >= historyForward.length) {
+      set({ historyForward: [] });
+      if (state.client && !targetIsEnabled(state, currentTargetFromState(state))) {
+        await reconcileDisabledExtensionState(state.client, get, set, { alignActiveView: true });
+      }
+      return;
+    }
+    const next = historyForward[idx]!;
+    const current = currentTargetFromState(state);
+    const keepCurrent = targetIsEnabled(state, current);
+    set((s) => ({
+      historyForward: s.historyForward.slice(idx + 1),
+      historyBack: keepCurrent ? [...s.historyBack.slice(-19), current] : s.historyBack,
     }));
     await get().navigate(next, { recordHistory: false });
   },
 
   selectTab: async (tabId) => {
-    const { client, tabs } = get();
+    const state = get();
+    const { client, tabs } = state;
     if (!client) return;
     const tab = tabs.find((t) => t.id === tabId);
     if (!tab) return;
+    if (!targetIsEnabled(state, tab.target)) {
+      await reconcileDisabledExtensionState(client, get, set, { alignActiveView: true });
+      return;
+    }
     const res = await client.call('tabs.select', { tabId });
     set({ tabs: res.tabs, activeTabId: res.activeTabId });
-    await get().navigate(tab.target, { openTab: false });
+    const selected = res.tabs.find((t) => t.id === res.activeTabId) ?? tab;
+    if (!targetIsEnabled(get(), selected.target)) {
+      await reconcileDisabledExtensionState(client, get, set, { alignActiveView: true });
+      return;
+    }
+    await get().navigate(selected.target, { openTab: false });
   },
 
   closeTab: async (tabId) => {
@@ -3348,6 +3555,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ tabs: res.tabs, activeTabId: res.activeTabId });
     const active = res.tabs.find((t) => t.id === res.activeTabId);
     if (active) {
+      if (!targetIsEnabled(get(), active.target)) {
+        await reconcileDisabledExtensionState(client, get, set, { alignActiveView: true });
+        return;
+      }
       await get().navigate(active.target, { openTab: false });
     }
   },
@@ -3854,7 +4065,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       const activeTab =
         tabsState.tabs.find((tab) => tab.id === tabsState.activeTabId) ?? tabsState.tabs[0];
       const nextTarget = activeTab?.target ?? { destination: 'journal' as const };
-      await get().navigate(nextTarget, { openTab: false, recordHistory: false });
+      if (!targetIsEnabled(get(), nextTarget)) {
+        await reconcileDisabledExtensionState(client, get, set, { alignActiveView: true });
+      } else {
+        await get().navigate(nextTarget, { openTab: false, recordHistory: false });
+      }
     }
     await get().refreshCoreData();
   },
@@ -5687,31 +5902,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       bypassedViewReplacements: enabled ? {} : state.bypassedViewReplacements,
     }));
     if (!res.extension.enabled) {
-      const filterEntry = (entry: NavigateTarget, exts: ExtensionSummary[], plat: PlatformKind) =>
-        !(
-          (entry.destination === 'extension' &&
-            entry.extensionId &&
-            canonicalExtensionId(entry.extensionId) === toggledCanonical) ||
-          !isDestinationEnabled(entry.destination, exts, plat)
-        );
-      set((state) => ({
-        historyBack: state.historyBack.filter((e) =>
-          filterEntry(e, state.extensions, state.platform),
-        ),
-        historyForward: state.historyForward.filter((e) =>
-          filterEntry(e, state.extensions, state.platform),
-        ),
-      }));
-      const current = get();
-      const reqExt = requiredExtensionForDestination(current.activeDestination, current.platform);
-      if (
-        (reqExt && canonicalExtensionId(reqExt) === toggledCanonical) ||
-        (current.activeDestination === 'extension' &&
-          current.activeExtensionId &&
-          canonicalExtensionId(current.activeExtensionId) === toggledCanonical)
-      ) {
-        await get().navigate({ destination: 'journal' });
-      }
+      await reconcileDisabledExtensionState(client, get, set);
     }
   },
 
@@ -6275,6 +6466,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) return;
     const res = await client.call('extensions.list', {});
     set({ extensions: res.extensions, extensionOverlay: res.overlay ?? null });
+    await reconcileDisabledExtensionState(client, get, set);
   },
 
   setBorderlessSheet: (enabled) => {
