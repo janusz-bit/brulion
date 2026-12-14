@@ -44,18 +44,6 @@ no open items left.
   * **Tests:** Vitest pointer-event tests, Playwright Mobile touch E2E (`tests/web/wasm-app.e2e.mjs`),
     and Android E2E (`e2e-android`).
 
-* **Open Code mode `previewUrl` in an in-app Tauri webview window** *(existing TODO, verified by
-  Opus 5.5 & Sonnet 5.5)*
-  * **Problem:** `brulion-app-projects/src/config.rs:70-256` parses `previewUrl`, but
-    `CodeScriptEntryDto` (`web/src/rpc/nativeBridge.ts:9366-9371`, `src-tauri/src/code_mode.rs`)
-    does not surface it and `docs/CODE.md:823-826` still cites an obsolete Qt WebEngine blocker even
-    though Tauri v2 already supports `WebviewWindowBuilder` (`src-tauri/src/platform_desktop.rs:588`).
-  * **Done when:** `previewUrl` is exposed on `CodeScriptEntryDto`, validated to safe `http(s)` /
-    loopback URLs, opened in a dedicated in-app Tauri webview window on desktop (with fallback to
-    external opener on mobile/web), and `docs/CODE.md` is updated.
-  * **Tests:** Rust unit tests for `previewUrl` config/validation, Vitest tests for Code mode script
-    preview action, and a desktop E2E test verifying window/preview invocation.
-
 * **Flashcards: support recall-fork `tracked_files.json` FSRS state and picture occlusion cards**
   *(existing TODO, verified by Opus 5.5 & Sonnet 5.5)*
   * **Problem:** Neither external FSRS state from Obsidian Spaced Repetition's recall fork
@@ -291,7 +279,7 @@ no open items left.
   bundled Hunspell dictionaries, `brulion-markdown` lone-`\r`, per-ABI Android `versionCode`,
   backup/GitHub sync, German parity guides/store texts, and four-workspace `cargo-deny` policy)**
   *(harvested from merged PRs #287, #289, #290, #291, #292, #295, #298, #302, #303, #305, #316,
-  #318, #337, 2026-12-14)*
+  #318, #330, #337, 2026-12-14)*
   * **Problem:** Several docs lag behind recently merged changes: `docs/guide/{en,pl,de}/Import*.md`
     (line 54) does not mention that Todoist token import carries completed tasks (`- [x] … ✅ date`)
     and archived projects; `docs/TAURI.md` and `docs/CLI.md` ("Live changes", `BRULION_APP_SOCKET`)
@@ -300,7 +288,9 @@ no open items left.
     unreadable journal files and writes via compare-and-swap, nor does `docs/TAURI.md` document the
     bundled desktop Hunspell dictionaries (`en_US`/`pl_PL`/`de_DE`), search order, and
     `BRULION_SPELL_BUNDLED_ONLY`, or that "When the page's process ends" / "When a view fails to
-    render" reloads onto the selected tab's view (`tests/desktop/{recovery,render-errors}.test.mjs`);
+    render" reloads onto the selected tab's view (`tests/desktop/{recovery,render-errors}.test.mjs`),
+    or the `code_open_preview_window` native command (`src-tauri/src/lib.rs:411,968`, plus mentioning
+    the desktop in-app preview window in `docs/guide/{en,pl,de}/` Code pages);
     `docs/RUST.md`
     ("Found while porting `markdown`", ~line 2322) still says the lone-`\r` block-property merge is
     "kept as the C++ has it", P16 (~line 240) and Phase 8's Windows row (~line 2102) still mention
