@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# tests/scripts/tst_tauri_android_helpers.sh: unit tests for scripts/tauri-android-helpers.py.
+# tests/scripts/tst_tauri_android_helpers.sh: unit tests for scripts/tauri-android-helpers.py,
+# scripts/tauri-android-build.sh flavor/Play guards, and .github/workflows/tauri-android.yml.
 set -uo pipefail
 script=${1:-scripts/tauri-android-helpers.py}
 command -v python3 >/dev/null || { echo "SKIP   : no python3"; exit 77; }
@@ -494,6 +495,793 @@ with tempfile.TemporaryDirectory() as td:
     half.write_text(GRADLE + "// >>> brulion-abi-version-codes\n", encoding="utf-8")
     check("a half-patched file (a marker without its end) is refused", mod.main(["patch-version-codes", "--gradle", str(half)]) != 0)
     check("a missing file is refused", mod.main(["patch-version-codes", "--gradle", str(pathlib.Path(td) / "none.kts")]) != 0)
+
+# 10. Flavor config resolution in scripts/tauri-android-build.sh (Play .play + "Brulion" defaults,
+#     side-by-side .dev + "Brulion Dev", plain build, and input validation).
+import os
+import struct
+import xml.etree.ElementTree as ET
+
+repo_root = script_path.resolve().parent.parent
+build_script = repo_root / "scripts" / "tauri-android-build.sh"
+signing_script = repo_root / "scripts" / "tauri-android-signing.py"
+workflow_path = repo_root / ".github" / "workflows" / "tauri-android.yml"
+
+
+def run_build_fn(
+    bash_body: str,
+    args: list[str] | None = None,
+    env_extra: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    env = os.environ.copy()
+    for var in (
+        "BRULION_ANDROID_PLAY",
+        "BRULION_ANDROID_ID_SUFFIX",
+        "BRULION_ANDROID_LABEL",
+        "BRULION_ANDROID_E2E",
+        "BRULION_ANDROID_AAB",
+        "ANDROID_HOME",
+        "ANDROID_SDK_ROOT",
+    ):
+        env.pop(var, None)
+    if env_extra:
+        env.update(env_extra)
+    return subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", f'source "$1"; shift\n{bash_body}', "_", str(build_script), *(args or [])],
+        env=env,
+        cwd=str(repo_root),
+        text=True,
+        capture_output=True,
+    )
+
+
+def resolve_flavor(env_extra: dict[str, str] | None = None) -> tuple[int, dict[str, str], str]:
+    res = run_build_fn(
+        'APP_IDENTIFIER="io.github.januszbit.brulion"\n'
+        'APP_PRODUCT_NAME="Brulion"\n'
+        'resolve_flavor_config\n'
+        'printf "PLAY_MODE=%s\\nEFFECTIVE_ID_SUFFIX=%s\\nEFFECTIVE_LABEL=%s\\nEXPECTED_PACKAGE_ID=%s\\n" '
+        '"$PLAY_MODE" "$EFFECTIVE_ID_SUFFIX" "$EFFECTIVE_LABEL" "$EXPECTED_PACKAGE_ID"\n',
+        env_extra=env_extra,
+    )
+    parsed: dict[str, str] = {}
+    if res.returncode == 0:
+        for line in res.stdout.splitlines():
+            k, _, v = line.partition("=")
+            parsed[k] = v
+    return res.returncode, parsed, res.stderr
+
+
+rc, vals, _ = resolve_flavor({"BRULION_ANDROID_PLAY": "1"})
+check(
+    "BRULION_ANDROID_PLAY=1 defaults to .play suffix, Brulion label, and io.github.januszbit.brulion.play",
+    rc == 0
+    and vals == {
+        "PLAY_MODE": "1",
+        "EFFECTIVE_ID_SUFFIX": ".play",
+        "EFFECTIVE_LABEL": "Brulion",
+        "EXPECTED_PACKAGE_ID": "io.github.januszbit.brulion.play",
+    },
+)
+rc, vals, _ = resolve_flavor({"BRULION_ANDROID_PLAY": "1", "BRULION_ANDROID_ID_SUFFIX": ".play", "BRULION_ANDROID_LABEL": "Brulion"})
+check(
+    "BRULION_ANDROID_PLAY=1 accepts explicit .play suffix and Brulion label",
+    rc == 0 and vals.get("EXPECTED_PACKAGE_ID") == "io.github.januszbit.brulion.play" and vals.get("EFFECTIVE_LABEL") == "Brulion",
+)
+rc, _, err = resolve_flavor({"BRULION_ANDROID_PLAY": "1", "BRULION_ANDROID_ID_SUFFIX": ".dev"})
+check("BRULION_ANDROID_PLAY=1 refuses non-.play BRULION_ANDROID_ID_SUFFIX", rc != 0 and ".play" in err)
+rc, vals, _ = resolve_flavor({"BRULION_ANDROID_ID_SUFFIX": ".dev"})
+check(
+    "non-Play BRULION_ANDROID_ID_SUFFIX=.dev defaults label to Brulion Dev",
+    rc == 0
+    and vals == {
+        "PLAY_MODE": "0",
+        "EFFECTIVE_ID_SUFFIX": ".dev",
+        "EFFECTIVE_LABEL": "Brulion Dev",
+        "EXPECTED_PACKAGE_ID": "io.github.januszbit.brulion.dev",
+    },
+)
+rc, vals, _ = resolve_flavor({"BRULION_ANDROID_ID_SUFFIX": ".dev", "BRULION_ANDROID_LABEL": "Brulion Żółć"})
+check(
+    "explicit BRULION_ANDROID_LABEL overrides default side-by-side label (including Polish diacritics)",
+    rc == 0 and vals.get("EFFECTIVE_LABEL") == "Brulion Żółć" and vals.get("EXPECTED_PACKAGE_ID") == "io.github.januszbit.brulion.dev",
+)
+rc, vals, _ = resolve_flavor({})
+check(
+    "plain build resolves empty suffix, empty label override, and base package ID",
+    rc == 0
+    and vals == {
+        "PLAY_MODE": "0",
+        "EFFECTIVE_ID_SUFFIX": "",
+        "EFFECTIVE_LABEL": "",
+        "EXPECTED_PACKAGE_ID": "io.github.januszbit.brulion",
+    },
+)
+rc, _, err = resolve_flavor({"BRULION_ANDROID_ID_SUFFIX": "dev"})
+check("missing leading dot in BRULION_ANDROID_ID_SUFFIX is refused", rc != 0 and "BRULION_ANDROID_ID_SUFFIX" in err)
+rc, _, err = resolve_flavor({"BRULION_ANDROID_ID_SUFFIX": '.dev"; evil()'})
+check("shell/Kotlin injection in BRULION_ANDROID_ID_SUFFIX is refused", rc != 0 and "BRULION_ANDROID_ID_SUFFIX" in err)
+rc, _, err = resolve_flavor({"BRULION_ANDROID_PLAY": "yes"})
+check("invalid BRULION_ANDROID_PLAY value is refused", rc != 0 and "BRULION_ANDROID_PLAY" in err)
+
+# 11. Gradle flavor transitions (.dev -> none -> .play -> .dev -> none), label updates, legacy
+#     sticky suffix cleanup, and release manifest overlay transitions.
+GRADLE_FULL = """import java.util.Properties
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("rust")
+}
+
+android {
+    compileSdk = 37
+    namespace = "io.github.januszbit.brulion"
+    defaultConfig {
+        applicationId = "io.github.januszbit.brulion"
+        minSdk = 24
+        targetSdk = 37
+        // applicationIdSuffix = ".commented"
+    }
+    buildTypes {
+        getByName("debug") {
+            applicationIdSuffix = ".debug"
+            isDebuggable = true
+        }
+        getByName("release") {
+            optimization {
+                enable = true
+            }
+        }
+    }
+}
+"""
+
+signing_spec = importlib.util.spec_from_file_location("tauri_android_signing", signing_script)
+signing_mod = importlib.util.module_from_spec(signing_spec)
+signing_spec.loader.exec_module(signing_mod)
+
+
+def patch_flavor(gradle_path: pathlib.Path, suffix: str, label: str) -> subprocess.CompletedProcess[str]:
+    return run_build_fn('patch_gradle_flavor "$1" "$2" "$3"', [str(gradle_path), suffix, label])
+
+
+with tempfile.TemporaryDirectory() as td:
+    root = pathlib.Path(td)
+    gradle = root / "build.gradle.kts"
+    gradle.write_text(GRADLE_FULL, encoding="utf-8")
+
+    # .dev -> none -> .play -> .dev -> .play -> none
+    r = patch_flavor(gradle, ".dev", "Brulion Dev")
+    txt_dev = gradle.read_text(encoding="utf-8")
+    check(
+        "patch_gradle_flavor fresh -> .dev sets applicationIdSuffix and brulionLabel",
+        r.returncode == 0
+        and 'applicationIdSuffix = ".dev"' in txt_dev
+        and 'manifestPlaceholders["brulionLabel"] = "Brulion Dev"' in txt_dev
+        and txt_dev.count('applicationIdSuffix = ".debug"') == 1
+        and '// applicationIdSuffix = ".commented"' in txt_dev,
+    )
+
+    r = patch_flavor(gradle, "", "")
+    txt_none = gradle.read_text(encoding="utf-8")
+    check(
+        "patch_gradle_flavor .dev -> none removes suffix, label, and markers cleanly",
+        r.returncode == 0
+        and txt_none == GRADLE_FULL
+        and 'applicationIdSuffix = ".dev"' not in txt_none
+        and "brulionLabel" not in txt_none,
+    )
+
+    r = patch_flavor(gradle, ".play", "Brulion")
+    txt_play = gradle.read_text(encoding="utf-8")
+    check(
+        "patch_gradle_flavor none -> .play sets .play and Brulion label",
+        r.returncode == 0
+        and 'applicationIdSuffix = ".play"' in txt_play
+        and 'manifestPlaceholders["brulionLabel"] = "Brulion"' in txt_play
+        and ".dev" not in txt_play,
+    )
+
+    r = patch_flavor(gradle, ".dev", 'Brulion Żółć "Beta" $1')
+    txt_dev2 = gradle.read_text(encoding="utf-8")
+    check(
+        "patch_gradle_flavor .play -> .dev replaces suffix and escapes custom label cleanly",
+        r.returncode == 0
+        and 'applicationIdSuffix = ".dev"' in txt_dev2
+        and 'manifestPlaceholders["brulionLabel"] = "Brulion Żółć \\"Beta\\" \\$1"' in txt_dev2
+        and ".play" not in txt_dev2
+        and txt_dev2.count("brulionLabel") == 1,
+    )
+
+    # Idempotency check
+    r = patch_flavor(gradle, ".dev", 'Brulion Żółć "Beta" $1')
+    check("patch_gradle_flavor is idempotent", r.returncode == 0 and gradle.read_text(encoding="utf-8") == txt_dev2)
+
+    # Direct .dev -> .play transition without intermediate none
+    r = patch_flavor(gradle, ".play", "Brulion")
+    check(
+        "patch_gradle_flavor .dev -> .play directly replaces suffix and label",
+        r.returncode == 0 and gradle.read_text(encoding="utf-8") == txt_play,
+    )
+
+    # Compatibility with tauri-android-signing.py and patch-version-codes
+    signed_text, _ = signing_mod.patch_text(txt_play)
+    check(
+        "flavor-patched build.gradle.kts verifies cleanly with tauri-android-signing.py",
+        'applicationIdSuffix = ".play"' in signed_text and signing_mod.verify_text(signed_text) == [],
+    )
+    signed_gradle = root / "signed.gradle.kts"
+    signed_gradle.write_text(signed_text, encoding="utf-8")
+    check(
+        "transitioning suffix on signing-patched gradle preserves valid signing structure",
+        patch_flavor(signed_gradle, "", "").returncode == 0
+        and 'applicationIdSuffix = ".play"' not in signed_gradle.read_text(encoding="utf-8")
+        and signing_mod.verify_text(signed_gradle.read_text(encoding="utf-8")) == [],
+    )
+
+    # Legacy unmarked sticky suffix from old tauri-android-build.sh
+    legacy_gradle = root / "legacy.gradle.kts"
+    legacy_text = GRADLE_FULL.replace(
+        "defaultConfig {\n",
+        'defaultConfig {\n        applicationIdSuffix = ".dev"\n        manifestPlaceholders["brulionLabel"] = "Brulion Dev"\n',
+        1,
+    )
+    legacy_gradle.write_text(legacy_text, encoding="utf-8")
+    r = patch_flavor(legacy_gradle, "", "")
+    check(
+        "patch_gradle_flavor cleans legacy unmarked sticky .dev suffix on transition to none",
+        r.returncode == 0 and legacy_gradle.read_text(encoding="utf-8") == GRADLE_FULL,
+    )
+    legacy_gradle.write_text(legacy_text, encoding="utf-8")
+    r = patch_flavor(legacy_gradle, ".play", "Brulion")
+    check(
+        "patch_gradle_flavor replaces legacy unmarked sticky .dev suffix with .play without duplicates",
+        r.returncode == 0
+        and legacy_gradle.read_text(encoding="utf-8") == txt_play,
+    )
+
+    # CRLF line endings preserved
+    crlf_gradle = root / "crlf.gradle.kts"
+    crlf_gradle.write_bytes(GRADLE_FULL.replace("\n", "\r\n").encode("utf-8"))
+    r = patch_flavor(crlf_gradle, ".play", "Brulion")
+    crlf_bytes = crlf_gradle.read_bytes()
+    check(
+        "patch_gradle_flavor preserves CRLF line endings",
+        r.returncode == 0 and b'applicationIdSuffix = ".play"' in crlf_bytes and crlf_bytes.count(b"\r\n") == crlf_bytes.count(b"\n"),
+    )
+
+    # Error handling: half markers, missing defaultConfig, bad suffix
+    broken_gradle = root / "broken.gradle.kts"
+    broken_gradle.write_text(GRADLE_FULL.replace("defaultConfig {\n", "defaultConfig {\n        // >>> brulion-flavor\n", 1), encoding="utf-8")
+    r_broken = patch_flavor(broken_gradle, ".play", "Brulion")
+    check("patch_gradle_flavor refuses half-patched markers", r_broken.returncode != 0 and "brulion-flavor" in r_broken.stderr)
+    no_dc = root / "no_dc.gradle.kts"
+    no_dc.write_text("android {\n    compileSdk = 37\n}\n", encoding="utf-8")
+    r_nodc = patch_flavor(no_dc, ".play", "Brulion")
+    check("patch_gradle_flavor refuses gradle file without defaultConfig", r_nodc.returncode != 0 and "defaultConfig" in r_nodc.stderr)
+    r_badsuf = patch_flavor(gradle, "play", "Brulion")
+    check("patch_gradle_flavor refuses invalid suffix without leading dot", r_badsuf.returncode != 0 and "suffix" in r_badsuf.stderr)
+
+    # Release manifest overlay transitions: Play + beside -> dev beside -> plain none
+    gen_dir = root / "gen" / "android"
+    (gen_dir / "app" / "src" / "main").mkdir(parents=True, exist_ok=True)
+    release_manifest = gen_dir / "app" / "src" / "release" / "AndroidManifest.xml"
+    r = run_build_fn('apply_release_manifest_overlays "$1" "$2" "$3"', [str(gen_dir), "1", "Brulion"])
+    if r.returncode == 0 and release_manifest.is_file():
+        mroot = ET.parse(release_manifest).getroot()
+        ans = "{http://schemas.android.com/apk/res/android}"
+        tns = "{http://schemas.android.com/tools}"
+        removed_perms = {
+            el.attrib.get(f"{ans}name")
+            for el in mroot.findall("uses-permission")
+            if el.attrib.get(f"{tns}node") == "remove"
+        }
+        app_el = mroot.find("application")
+        play_overlay_ok = (
+            {
+                "android.permission.MANAGE_EXTERNAL_STORAGE",
+                "android.permission.READ_EXTERNAL_STORAGE",
+                "android.permission.WRITE_EXTERNAL_STORAGE",
+                "android.permission.USE_EXACT_ALARM",
+            }
+            <= removed_perms
+            and app_el is not None
+            and app_el.attrib.get(f"{ans}label") == "${brulionLabel}"
+            and "android:label" in app_el.attrib.get(f"{tns}replace", "")
+            and "android:requestLegacyExternalStorage" in app_el.attrib.get(f"{tns}remove", "")
+        )
+    else:
+        play_overlay_ok = False
+    check("apply_release_manifest_overlays Play merges play + beside manifest overlays cleanly", play_overlay_ok)
+
+    r = run_build_fn('apply_release_manifest_overlays "$1" "$2" "$3"', [str(gen_dir), "0", "Brulion Dev"])
+    dev_overlay_ok = (
+        r.returncode == 0
+        and release_manifest.is_file()
+        and "MANAGE_EXTERNAL_STORAGE" not in release_manifest.read_text(encoding="utf-8")
+        and "${brulionLabel}" in release_manifest.read_text(encoding="utf-8")
+    )
+    check("apply_release_manifest_overlays Play -> dev drops Play permission removals and keeps label overlay", dev_overlay_ok)
+
+    r = run_build_fn('apply_release_manifest_overlays "$1" "$2" "$3"', [str(gen_dir), "0", ""])
+    check("apply_release_manifest_overlays dev -> plain removes src/release/AndroidManifest.xml", r.returncode == 0 and not release_manifest.exists())
+
+    r = run_build_fn('apply_release_manifest_overlays "$1" "$2" "$3" "$4"', [str(gen_dir), "1", "Brulion", str(root / "missing.xml")])
+    check("apply_release_manifest_overlays refuses Play build when play manifest overlay is missing", r.returncode != 0 and "missing.xml" in r.stderr)
+
+# 12. Play manifest/package validation for BOTH APK (binary AXML: UTF-8 and UTF-16LE) and AAB
+#     (protobuf aapt.pb.XmlNode).
+ANDROID_NS_URI = "http://schemas.android.com/apk/res/android"
+AXML_NONE = 0xFFFFFFFF
+AXML_ATTR_IDS = {
+    "label": 0x01010001,
+    "name": 0x01010003,
+    "versionCode": 0x0101021B,
+    "requestLegacyExternalStorage": 0x01010602,
+}
+
+
+def axml_chunk(kind: int, header: bytes, body: bytes = b"") -> bytes:
+    header_size = 8 + len(header)
+    return struct.pack("<HHI", kind, header_size, header_size + len(body)) + header + body
+
+
+def build_axml_manifest(
+    package: str | None,
+    permissions: list[str] = (),
+    sdk23_permissions: list[str] = (),
+    label: object = "Brulion",
+    request_legacy_external_storage: bool | None = None,
+    utf8: bool = True,
+) -> bytes:
+    strings: list[str] = list(AXML_ATTR_IDS)
+    nodes = bytearray()
+
+    def sidx(text: str) -> int:
+        if text not in strings:
+            strings.append(text)
+        return strings.index(text)
+
+    def start(tag: str, attrs: list[tuple[str, str, object]]) -> None:
+        body = bytearray(struct.pack("<IIHHHHHH", AXML_NONE, sidx(tag), 20, 20, len(attrs), 0, 0, 0))
+        for ns, name, val in attrs:
+            raw = AXML_NONE
+            if isinstance(val, tuple) and val[0] == "ref":
+                vtype, vdata = 0x01, val[1]
+            elif isinstance(val, bool):
+                vtype, vdata = 0x12, AXML_NONE if val else 0
+            elif isinstance(val, int):
+                vtype, vdata = 0x10, val
+            else:
+                vtype, vdata = 0x03, sidx(str(val))
+                raw = vdata
+            body += struct.pack(
+                "<IIIHBBI",
+                sidx(ns) if ns else AXML_NONE,
+                sidx(name),
+                raw,
+                8,
+                0,
+                vtype,
+                vdata,
+            )
+        nodes.extend(axml_chunk(0x0102, struct.pack("<II", 1, AXML_NONE), bytes(body)))
+
+    def end(tag: str) -> None:
+        nodes.extend(axml_chunk(0x0103, struct.pack("<II", 1, AXML_NONE), struct.pack("<II", AXML_NONE, sidx(tag))))
+
+    manifest_attrs: list[tuple[str, str, object]] = [(ANDROID_NS_URI, "versionCode", 480012)]
+    if package is not None:
+        manifest_attrs.append(("", "package", package))
+    start("manifest", manifest_attrs)
+    for perm in permissions:
+        start("uses-permission", [(ANDROID_NS_URI, "name", perm)])
+        end("uses-permission")
+    for perm in sdk23_permissions:
+        start("uses-permission-sdk-23", [(ANDROID_NS_URI, "name", perm)])
+        end("uses-permission-sdk-23")
+    app_attrs: list[tuple[str, str, object]] = []
+    if label is not None:
+        app_attrs.append((ANDROID_NS_URI, "label", label))
+    if request_legacy_external_storage is not None:
+        app_attrs.append((ANDROID_NS_URI, "requestLegacyExternalStorage", request_legacy_external_storage))
+    start("application", app_attrs)
+    end("application")
+    end("manifest")
+
+    ns_start = axml_chunk(0x0100, struct.pack("<II", 1, AXML_NONE), struct.pack("<II", sidx("android"), sidx(ANDROID_NS_URI)))
+    ns_end = axml_chunk(0x0101, struct.pack("<II", 1, AXML_NONE), struct.pack("<II", sidx("android"), sidx(ANDROID_NS_URI)))
+
+    sdata = bytearray()
+    offsets = bytearray()
+    flags = 0x0100 if utf8 else 0
+    for text in strings:
+        offsets += struct.pack("<I", len(sdata))
+        if utf8:
+            u16_len = len(text.encode("utf-16-le")) // 2
+            enc = text.encode("utf-8")
+            for n in (u16_len, len(enc)):
+                if n >= 0x80:
+                    sdata += bytes([0x80 | ((n >> 8) & 0x7F), n & 0xFF])
+                else:
+                    sdata.append(n)
+            sdata += enc + b"\x00"
+        else:
+            enc = text.encode("utf-16-le")
+            sdata += struct.pack("<H", len(enc) // 2) + enc + b"\x00\x00"
+    sdata += b"\x00" * (-len(sdata) % 4)
+    pool = axml_chunk(
+        0x0001,
+        struct.pack("<IIIII", len(strings), 0, flags, 28 + len(offsets), 0),
+        bytes(offsets) + bytes(sdata),
+    )
+    res_map = axml_chunk(0x0180, b"", b"".join(struct.pack("<I", rid) for rid in AXML_ATTR_IDS.values()))
+    return axml_chunk(0x0003, b"", pool + res_map + ns_start + bytes(nodes) + ns_end)
+
+
+def pb_varint(n: int) -> bytes:
+    if n < 0:
+        n &= (1 << 64) - 1
+    out = bytearray()
+    while True:
+        b = n & 0x7F
+        n >>= 7
+        out.append(b | 0x80 if n else b)
+        if not n:
+            break
+    return bytes(out)
+
+
+def pb_bytes(field_no: int, payload: bytes) -> bytes:
+    return pb_varint((field_no << 3) | 2) + pb_varint(len(payload)) + payload
+
+
+def pb_str(field_no: int, text: str) -> bytes:
+    return pb_bytes(field_no, text.encode("utf-8"))
+
+
+def pb_int(field_no: int, val: int) -> bytes:
+    return pb_varint((field_no << 3) | 0) + pb_varint(val)
+
+
+def pb_attr(ns: str, name: str, value: object, res_id: int = 0) -> bytes:
+    out = b""
+    if ns:
+        out += pb_str(1, ns)
+    out += pb_str(2, name)
+    if isinstance(value, bool):
+        if res_id:
+            out += pb_int(5, res_id)
+        out += pb_bytes(6, pb_bytes(7, pb_int(8, 1 if value else 0)))
+    elif isinstance(value, tuple) and value[0] == "ref":
+        if res_id:
+            out += pb_int(5, res_id)
+        out += pb_bytes(6, pb_bytes(1, pb_int(2, value[1])))
+    else:
+        out += pb_str(3, str(value))
+        if res_id:
+            out += pb_int(5, res_id)
+    return out
+
+
+def pb_element(name: str, attrs: list[bytes], children: list[bytes] = ()) -> bytes:
+    body = pb_str(3, name)
+    for a in attrs:
+        body += pb_bytes(4, a)
+    for c in children:
+        body += pb_bytes(5, pb_bytes(1, c))
+    return body
+
+
+def build_pb_manifest(
+    package: str | None,
+    permissions: list[str] = (),
+    sdk23_permissions: list[str] = (),
+    label: object = "Brulion",
+    request_legacy_external_storage: bool | None = None,
+) -> bytes:
+    attrs = [pb_attr(ANDROID_NS_URI, "versionCode", "480010", 0x0101021B)]
+    if package is not None:
+        attrs.append(pb_attr("", "package", package))
+    children: list[bytes] = []
+    for perm in permissions:
+        children.append(pb_element("uses-permission", [pb_attr(ANDROID_NS_URI, "name", perm, 0x01010003)]))
+    for perm in sdk23_permissions:
+        children.append(pb_element("uses-permission-sdk-23", [pb_attr(ANDROID_NS_URI, "name", perm, 0x01010003)]))
+    app_attrs: list[bytes] = []
+    if label is not None:
+        app_attrs.append(pb_attr(ANDROID_NS_URI, "label", label, 0x01010001))
+    if request_legacy_external_storage is not None:
+        app_attrs.append(pb_attr(ANDROID_NS_URI, "requestLegacyExternalStorage", request_legacy_external_storage, 0x01010602))
+    children.append(pb_element("application", app_attrs))
+    return pb_bytes(1, pb_element("manifest", attrs, children))
+
+
+def write_pkg(path: pathlib.Path, member: str, data: bytes) -> pathlib.Path:
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(member, data)
+    return path
+
+
+def verify_manifest(
+    kind: str,
+    path: pathlib.Path,
+    expected_pkg: str,
+    expected_label: str = "",
+    play: bool = False,
+) -> subprocess.CompletedProcess[str]:
+    args = ["--kind", kind, "--path", str(path), "--expected-package", expected_pkg]
+    if expected_label:
+        args += ["--expected-label", expected_label]
+    if play:
+        args.append("--play")
+    return run_build_fn('verify_package_manifest "$@"', args)
+
+
+SAFE_PLAY_PERMS = [
+    "android.permission.POST_NOTIFICATIONS",
+    "android.permission.SCHEDULE_EXACT_ALARM",
+    "android.permission.FOREGROUND_SERVICE",
+    "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+    "android.permission.USE_BIOMETRIC",
+    "android.permission.INTERNET",
+]
+
+with tempfile.TemporaryDirectory() as td:
+    root = pathlib.Path(td)
+
+    # Clean Play APK (both UTF-8 and UTF-16LE AXML string pools) & clean Play AAB
+    play_apk_utf8 = write_pkg(
+        root / "play-utf8.apk",
+        "AndroidManifest.xml",
+        build_axml_manifest("io.github.januszbit.brulion.play", SAFE_PLAY_PERMS, label="Brulion", utf8=True),
+    )
+    play_apk_utf16 = write_pkg(
+        root / "play-utf16.apk",
+        "AndroidManifest.xml",
+        build_axml_manifest("io.github.januszbit.brulion.play", SAFE_PLAY_PERMS, label="Brulion", utf8=False),
+    )
+    play_aab_ok = write_pkg(
+        root / "play-ok.aab",
+        "base/manifest/AndroidManifest.xml",
+        build_pb_manifest("io.github.januszbit.brulion.play", SAFE_PLAY_PERMS, label="Brulion", request_legacy_external_storage=False),
+    )
+    check(
+        "verify_package_manifest accepts clean Play APK (UTF-8 AXML) with .play package ID and Brulion label",
+        verify_manifest("apk", play_apk_utf8, "io.github.januszbit.brulion.play", "Brulion", play=True).returncode == 0,
+    )
+    check(
+        "verify_package_manifest accepts clean Play APK (UTF-16LE AXML) with .play package ID and Brulion label",
+        verify_manifest("apk", play_apk_utf16, "io.github.januszbit.brulion.play", "Brulion", play=True).returncode == 0,
+    )
+    check(
+        "verify_package_manifest accepts clean Play AAB (protobuf XML) with .play package ID and Brulion label",
+        verify_manifest("aab", play_aab_ok, "io.github.januszbit.brulion.play", "Brulion", play=True).returncode == 0,
+    )
+
+    # Wrong package ID refused for both APK and AAB
+    wrong_pkg_apk = write_pkg(
+        root / "wrong-pkg.apk",
+        "AndroidManifest.xml",
+        build_axml_manifest("io.github.januszbit.brulion", SAFE_PLAY_PERMS, label="Brulion"),
+    )
+    wrong_pkg_aab = write_pkg(
+        root / "wrong-pkg.aab",
+        "base/manifest/AndroidManifest.xml",
+        build_pb_manifest("io.github.januszbit.brulion", SAFE_PLAY_PERMS, label="Brulion"),
+    )
+    r_wp_apk = verify_manifest("apk", wrong_pkg_apk, "io.github.januszbit.brulion.play", "Brulion", play=True)
+    r_wp_aab = verify_manifest("aab", wrong_pkg_aab, "io.github.januszbit.brulion.play", "Brulion", play=True)
+    check(
+        "verify_package_manifest refuses Play APK with wrong package ID (io.github.januszbit.brulion)",
+        r_wp_apk.returncode != 0 and "io.github.januszbit.brulion.play" in r_wp_apk.stderr,
+    )
+    check(
+        "verify_package_manifest refuses Play AAB with wrong package ID (io.github.januszbit.brulion)",
+        r_wp_aab.returncode != 0 and "io.github.januszbit.brulion.play" in r_wp_aab.stderr,
+    )
+
+    # Wrong label / unresolved label refused when expected
+    wrong_label_apk = write_pkg(
+        root / "wrong-label.apk",
+        "AndroidManifest.xml",
+        build_axml_manifest("io.github.januszbit.brulion.play", SAFE_PLAY_PERMS, label="Brulion Dev"),
+    )
+    ref_label_aab = write_pkg(
+        root / "ref-label.aab",
+        "base/manifest/AndroidManifest.xml",
+        build_pb_manifest("io.github.januszbit.brulion.play", SAFE_PLAY_PERMS, label=("ref", 0x7F0D0001)),
+    )
+    r_wl_apk = verify_manifest("apk", wrong_label_apk, "io.github.januszbit.brulion.play", "Brulion", play=True)
+    r_rl_aab = verify_manifest("aab", ref_label_aab, "io.github.januszbit.brulion.play", "Brulion", play=True)
+    check(
+        "verify_package_manifest refuses Play APK with wrong launcher label (Brulion Dev)",
+        r_wl_apk.returncode != 0 and "Brulion Dev" in r_wl_apk.stderr,
+    )
+    check(
+        "verify_package_manifest refuses Play AAB whose label was not replaced by explicit literal",
+        r_rl_aab.returncode != 0 and "label" in r_rl_aab.stderr,
+    )
+
+    # Forbidden Play permissions & requestLegacyExternalStorage refused in BOTH APK and AAB
+    for perm in (
+        "android.permission.MANAGE_EXTERNAL_STORAGE",
+        "android.permission.USE_EXACT_ALARM",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+    ):
+        short = perm.rsplit(".", 1)[-1]
+        bad_apk = write_pkg(
+            root / f"bad-{short}.apk",
+            "AndroidManifest.xml",
+            build_axml_manifest("io.github.januszbit.brulion.play", SAFE_PLAY_PERMS + [perm], label="Brulion"),
+        )
+        bad_aab = write_pkg(
+            root / f"bad-{short}.aab",
+            "base/manifest/AndroidManifest.xml",
+            build_pb_manifest("io.github.januszbit.brulion.play", SAFE_PLAY_PERMS + [perm], label="Brulion"),
+        )
+        r_apk = verify_manifest("apk", bad_apk, "io.github.januszbit.brulion.play", "Brulion", play=True)
+        r_aab = verify_manifest("aab", bad_aab, "io.github.januszbit.brulion.play", "Brulion", play=True)
+        check(f"verify_package_manifest refuses Play APK containing {short}", r_apk.returncode != 0 and short in r_apk.stderr)
+        check(f"verify_package_manifest refuses Play AAB containing {short}", r_aab.returncode != 0 and short in r_aab.stderr)
+
+    sdk23_apk = write_pkg(
+        root / "sdk23.apk",
+        "AndroidManifest.xml",
+        build_axml_manifest("io.github.januszbit.brulion.play", SAFE_PLAY_PERMS, sdk23_permissions=["android.permission.MANAGE_EXTERNAL_STORAGE"], label="Brulion"),
+    )
+    sdk23_aab = write_pkg(
+        root / "sdk23.aab",
+        "base/manifest/AndroidManifest.xml",
+        build_pb_manifest("io.github.januszbit.brulion.play", SAFE_PLAY_PERMS, sdk23_permissions=["android.permission.MANAGE_EXTERNAL_STORAGE"], label="Brulion"),
+    )
+    r_s23_apk = verify_manifest("apk", sdk23_apk, "io.github.januszbit.brulion.play", "Brulion", play=True)
+    r_s23_aab = verify_manifest("aab", sdk23_aab, "io.github.januszbit.brulion.play", "Brulion", play=True)
+    check(
+        "verify_package_manifest refuses Play APK with forbidden uses-permission-sdk-23",
+        r_s23_apk.returncode != 0 and "MANAGE_EXTERNAL_STORAGE" in r_s23_apk.stderr,
+    )
+    check(
+        "verify_package_manifest refuses Play AAB with forbidden uses-permission-sdk-23",
+        r_s23_aab.returncode != 0 and "MANAGE_EXTERNAL_STORAGE" in r_s23_aab.stderr,
+    )
+
+    legacy_flag_apk = write_pkg(
+        root / "legacy-flag.apk",
+        "AndroidManifest.xml",
+        build_axml_manifest("io.github.januszbit.brulion.play", SAFE_PLAY_PERMS, label="Brulion", request_legacy_external_storage=True),
+    )
+    legacy_flag_aab = write_pkg(
+        root / "legacy-flag.aab",
+        "base/manifest/AndroidManifest.xml",
+        build_pb_manifest("io.github.januszbit.brulion.play", SAFE_PLAY_PERMS, label="Brulion", request_legacy_external_storage=True),
+    )
+    r_lf_apk = verify_manifest("apk", legacy_flag_apk, "io.github.januszbit.brulion.play", "Brulion", play=True)
+    r_lf_aab = verify_manifest("aab", legacy_flag_aab, "io.github.januszbit.brulion.play", "Brulion", play=True)
+    check(
+        "verify_package_manifest refuses Play APK with requestLegacyExternalStorage=true",
+        r_lf_apk.returncode != 0 and "requestLegacyExternalStorage" in r_lf_apk.stderr,
+    )
+    check(
+        "verify_package_manifest refuses Play AAB with requestLegacyExternalStorage=true",
+        r_lf_aab.returncode != 0 and "requestLegacyExternalStorage" in r_lf_aab.stderr,
+    )
+
+    # Non-Play (GitHub / F-Droid) packages keep full permissions and @string/app_name label,
+    # while still catching sticky wrong package IDs.
+    gh_perms = SAFE_PLAY_PERMS + [
+        "android.permission.MANAGE_EXTERNAL_STORAGE",
+        "android.permission.USE_EXACT_ALARM",
+    ]
+    gh_apk = write_pkg(
+        root / "gh.apk",
+        "AndroidManifest.xml",
+        build_axml_manifest("io.github.januszbit.brulion", gh_perms, label=("ref", 0x7F0D0001), request_legacy_external_storage=True),
+    )
+    gh_aab = write_pkg(
+        root / "gh.aab",
+        "base/manifest/AndroidManifest.xml",
+        build_pb_manifest("io.github.januszbit.brulion", gh_perms, label=("ref", 0x7F0D0001), request_legacy_external_storage=True),
+    )
+    check(
+        "verify_package_manifest accepts non-Play APK with full permissions and @string/app_name label",
+        verify_manifest("apk", gh_apk, "io.github.januszbit.brulion", play=False).returncode == 0,
+    )
+    check(
+        "verify_package_manifest accepts non-Play AAB with full permissions and @string/app_name label",
+        verify_manifest("aab", gh_aab, "io.github.januszbit.brulion", play=False).returncode == 0,
+    )
+    r_stale = verify_manifest("apk", gh_apk, "io.github.januszbit.brulion.dev", play=False)
+    check(
+        "verify_package_manifest refuses non-Play APK carrying stale .dev package ID",
+        r_stale.returncode != 0 and "io.github.januszbit.brulion.dev" in r_stale.stderr,
+    )
+
+    # Polish diacritics in UTF-8 AXML label
+    pl_apk = write_pkg(
+        root / "pl.apk",
+        "AndroidManifest.xml",
+        build_axml_manifest("io.github.januszbit.brulion.dev", SAFE_PLAY_PERMS, label="Brulion Żółć", utf8=True),
+    )
+    r_pl_bad = verify_manifest("apk", pl_apk, "io.github.januszbit.brulion.dev", "Brulion Dev", play=False)
+    check(
+        "verify_package_manifest handles UTF-8 Polish diacritics in APK label",
+        verify_manifest("apk", pl_apk, "io.github.januszbit.brulion.dev", "Brulion Żółć", play=False).returncode == 0
+        and r_pl_bad.returncode != 0
+        and "Brulion Żółć" in r_pl_bad.stderr,
+    )
+
+    # Corrupt / truncated / missing manifests are refused (fail-closed)
+    bad_zip = root / "not-a-zip.aab"
+    bad_zip.write_text("zażółć\n", encoding="utf-8")
+    r_bzip = verify_manifest("aab", bad_zip, "io.github.januszbit.brulion.play", play=True)
+    check("verify_package_manifest refuses non-ZIP package", r_bzip.returncode != 0 and "AndroidManifest.xml" in r_bzip.stderr)
+    corrupt_aab = write_pkg(root / "corrupt.aab", "base/manifest/AndroidManifest.xml", b"\x0a\x7ftruncated")
+    r_corr = verify_manifest("aab", corrupt_aab, "io.github.januszbit.brulion.play", play=True)
+    check("verify_package_manifest refuses truncated protobuf AAB manifest", r_corr.returncode != 0 and "malformed" in r_corr.stderr)
+    missing_pkg_aab = write_pkg(root / "nopkg.aab", "base/manifest/AndroidManifest.xml", build_pb_manifest(None, SAFE_PLAY_PERMS))
+    r_nopkg = verify_manifest("aab", missing_pkg_aab, "io.github.januszbit.brulion.play", play=True)
+    check("verify_package_manifest refuses manifest missing package attribute", r_nopkg.returncode != 0 and "package" in r_nopkg.stderr)
+
+# 13. .github/workflows/tauri-android.yml exposes id_suffix, app_label, and Play .play/Brulion
+#     defaults in both workflow_dispatch and workflow_call, and parses cleanly as YAML.
+wf_text = workflow_path.read_text(encoding="utf-8")
+try:
+    import yaml  # type: ignore[import-not-found]
+except ImportError:
+    yaml = None
+
+if yaml is not None:
+    wf_doc = yaml.safe_load(wf_text)
+    wf_on = wf_doc.pop(True) if True in wf_doc else wf_doc.get("on", {})
+    check("tauri-android.yml parses cleanly as YAML with jobs", isinstance(wf_doc, dict) and isinstance(wf_doc.get("jobs"), dict))
+    for trigger in ("workflow_dispatch", "workflow_call"):
+        inputs = wf_on[trigger]["inputs"]
+        check(
+            f"tauri-android.yml {trigger} exposes id_suffix string input",
+            "id_suffix" in inputs and inputs["id_suffix"].get("type") == "string" and inputs["id_suffix"].get("default") == "",
+        )
+        check(
+            f"tauri-android.yml {trigger} exposes app_label string input",
+            "app_label" in inputs and inputs["app_label"].get("type") == "string" and inputs["app_label"].get("default") == "",
+        )
+    pr_paths = wf_on.get("pull_request", {}).get("paths", [])
+    check(
+        "tauri-android.yml pull_request.paths covers android/play and android/beside manifests",
+        "android/play/AndroidManifest.xml" in pr_paths and "android/beside/AndroidManifest.xml" in pr_paths,
+    )
+    build_step = next(s for s in wf_doc["jobs"]["apk"]["steps"] if s.get("id") == "build")
+    build_env = build_step.get("env", {})
+    check(
+        "tauri-android.yml apk build passes BRULION_ANDROID_ID_SUFFIX defaulting to .play on play=true",
+        "inputs.id_suffix" in str(build_env.get("BRULION_ANDROID_ID_SUFFIX", ""))
+        and ".play" in str(build_env.get("BRULION_ANDROID_ID_SUFFIX", ""))
+        and "inputs.play" in str(build_env.get("BRULION_ANDROID_ID_SUFFIX", "")),
+    )
+    check(
+        "tauri-android.yml apk build passes BRULION_ANDROID_LABEL defaulting to Brulion on play=true",
+        "inputs.app_label" in str(build_env.get("BRULION_ANDROID_LABEL", ""))
+        and "Brulion" in str(build_env.get("BRULION_ANDROID_LABEL", ""))
+        and "inputs.play" in str(build_env.get("BRULION_ANDROID_LABEL", "")),
+    )
+else:
+    check("tauri-android.yml defines id_suffix input", "id_suffix:" in wf_text)
+    check("tauri-android.yml defines app_label input", "app_label:" in wf_text)
+    check(
+        "tauri-android.yml passes BRULION_ANDROID_ID_SUFFIX with .play default",
+        "BRULION_ANDROID_ID_SUFFIX:" in wf_text and ".play" in wf_text,
+    )
+    check(
+        "tauri-android.yml passes BRULION_ANDROID_LABEL with Brulion default",
+        "BRULION_ANDROID_LABEL:" in wf_text and "Brulion" in wf_text,
+    )
+    check(
+        "tauri-android.yml pull_request.paths covers android/play/AndroidManifest.xml",
+        "android/play/AndroidManifest.xml" in wf_text,
+    )
 
 sys.exit(1 if failures else 0)
 PY

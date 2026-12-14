@@ -1,7 +1,10 @@
 # Signed Tauri v2 Android APK (and optional AAB) built in parallel across per-ABI Rust matrix
 # jobs (`prepare` -> `rust` matrix -> `apk` packaging + Kotlin unit tests & Android lint).
 # Release signing supports ANDROID_KEYSTORE_* secrets, falls back to existing repo secrets
-# QT_ANDROID_KEYSTORE_*, and when `play` is true prefers PLAY_UPLOAD_KEYSTORE_* first.
+# QT_ANDROID_KEYSTORE_*, and when `play` is true builds the Google Play flavor
+# (`io.github.januszbit.brulion.play`, label "Brulion", Play manifest without restricted
+# permissions, preferring PLAY_UPLOAD_KEYSTORE_* first). Optional `id_suffix` / `app_label`
+# inputs allow side-by-side builds (e.g. `.dev`).
 # Without any keystore secrets, the APK is signed with a throwaway key (shown as a warning in
 # the run summary). With `e2e` it builds the x86_64 end-to-end test APK instead
 # (BRULION_ANDROID_E2E=1: WebView debugging on, throwaway key, artifact
@@ -17,6 +20,8 @@ on:
       - tests/scripts/tst_tauri_android_helpers.sh
       - tests/scripts/fdroid-fixture-apk.py
       - tests/scripts/tst_tauri_android_signing.sh
+      - android/play/AndroidManifest.xml
+      - android/beside/AndroidManifest.xml
       - .github/workflows/tauri-android.yml
       - src-tauri/tauri.android.conf.json
       - src-tauri/plugins/brulion-android/**
@@ -31,9 +36,17 @@ on:
         type: boolean
         default: false
       play:
-        description: Prefer Google Play upload key (PLAY_UPLOAD_KEYSTORE_*) and include universal AAB
+        description: Build Google Play flavor (io.github.januszbit.brulion.play, Play manifest, PLAY_UPLOAD_KEYSTORE_*, and AAB)
         type: boolean
         default: false
+      id_suffix:
+        description: Optional Android applicationIdSuffix (e.g. .dev for side-by-side install; defaults to .play when play=true)
+        type: string
+        default: ''
+      app_label:
+        description: Optional Android launcher label override (defaults to Brulion when play=true, Brulion Dev when id_suffix is set)
+        type: string
+        default: ''
       e2e:
         description: Build the x86_64 end-to-end test APK (WebView debugging, throwaway key) instead
         type: boolean
@@ -49,9 +62,19 @@ on:
         type: boolean
         default: true
       play:
-        description: Prefer Google Play upload key (PLAY_UPLOAD_KEYSTORE_*) and include AAB
+        description: Build Google Play flavor (io.github.januszbit.brulion.play, Play manifest, PLAY_UPLOAD_KEYSTORE_*, and AAB)
         type: boolean
         default: false
+      id_suffix:
+        description: Optional Android applicationIdSuffix (e.g. .dev for side-by-side install; defaults to .play when play=true)
+        required: false
+        type: string
+        default: ''
+      app_label:
+        description: Optional Android launcher label override (defaults to Brulion when play=true, Brulion Dev when id_suffix is set)
+        required: false
+        type: string
+        default: ''
       e2e:
         description: Build the x86_64 end-to-end test APK (WebView debugging, throwaway key) instead
         type: boolean
@@ -66,6 +89,9 @@ on:
       artifact:
         description: Name of the uploaded workflow artifact
         value: ${{ jobs.apk.outputs.artifact }}
+      package_id:
+        description: Effective Android package ID of the built APK/AAB
+        value: ${{ jobs.apk.outputs.package_id }}
     secrets:
       ANDROID_KEYSTORE_BASE64:
         required: false
@@ -120,6 +146,7 @@ jobs:
 
       - name: Test Android helper and signing scripts
         run: |
+          bash -n scripts/tauri-android-build.sh
           bash tests/scripts/tst_tauri_android_signing.sh
           bash tests/scripts/tst_tauri_android_helpers.sh
 
@@ -336,6 +363,7 @@ jobs:
       version: ${{ steps.build.outputs.version }}
       signing: ${{ steps.build.outputs.signing }}
       artifact: ${{ inputs.e2e && 'brulion-tauri-android-e2e' || 'brulion-tauri-android' }}
+      package_id: ${{ steps.build.outputs.package_id }}
     steps:
       - uses: actions/checkout@v7
 
@@ -384,6 +412,8 @@ jobs:
           BRULION_ANDROID_TARGETS: ${{ needs.prepare.outputs.build-targets }}
           BRULION_ANDROID_AAB: ${{ (inputs.aab || inputs.play) && '1' || '0' }}
           BRULION_ANDROID_PLAY: ${{ inputs.play && '1' || '0' }}
+          BRULION_ANDROID_ID_SUFFIX: ${{ inputs.id_suffix || (inputs.play && '.play' || '') }}
+          BRULION_ANDROID_LABEL: ${{ inputs.app_label || (inputs.play && 'Brulion' || '') }}
           BRULION_ANDROID_E2E: ${{ inputs.e2e && '1' || '0' }}
         run: bash scripts/tauri-android-build.sh
 
@@ -404,9 +434,10 @@ jobs:
           VERSION: ${{ steps.build.outputs.version }}
           SIGNING: ${{ steps.build.outputs.signing }}
           MODE: ${{ needs.prepare.outputs.mode }}
+          PACKAGE_ID: ${{ steps.build.outputs.package_id }}
         run: |
           {
-            echo "### Brulion $VERSION for Android (Tauri v2, $MODE)"
+            echo "### Brulion $VERSION for Android (Tauri v2, $MODE${PACKAGE_ID:+, \`$PACKAGE_ID\`})"
             echo
             echo "| File | Size | SHA-256 |"
             echo "|---|---|---|"

@@ -19,7 +19,7 @@ its own**: the same pure-Rust backend, Tauri v2 shell and `brulion-android` Kotl
 
 | | GitHub, F-Droid | Google Play |
 |---|---|---|
-| Package | `io.github.januszbit.brulion` | `io.github.januszbit.brulion.play` — `BRULION_ANDROID_ID_SUFFIX=.play`; `BRULION_ANDROID_PLAY=1` alone leaves the package as it is |
+| Package | `io.github.januszbit.brulion` | `io.github.januszbit.brulion.play` (`BRULION_ANDROID_PLAY=1` applies `.play` and label `"Brulion"` by default) |
 | Manifest | the plugin's `AndroidManifest.xml` | the same with `android/play/AndroidManifest.xml` merged over it: no `MANAGE_EXTERNAL_STORAGE`, `READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE`, `USE_EXACT_ALARM`, no `requestLegacyExternalStorage` |
 | Notebook folder | any folder on the shared storage ("All files access") or the app's storage | a folder picked in Android's folder dialog (Storage Access Framework, a persisted permission, no storage permission), kept in two-way sync with the notebook in the app's own storage, on the device ([docs/ANDROID.md](ANDROID.md#a-folder-picked-in-the-systems-dialog)); or the app's storage |
 | Exact alarms | `USE_EXACT_ALARM` (Android 13+), `SCHEDULE_EXACT_ALARM` (up to Android 12L) | `SCHEDULE_EXACT_ALARM` on every version: the user turns on "Alarms & reminders" |
@@ -40,31 +40,22 @@ Found while this page was checked against the code. Each is a gap between what t
 and what the repository does today; close them (or decide otherwise) before the first upload, for
 the package name of the first upload is final.
 
-1. **The package name.** `BRULION_ANDROID_PLAY=1` — and the `play` input of
-   `.github/workflows/tauri-android.yml`, which sets it — changes the manifest and the signing
-   key, not the package: the bundle is still `io.github.januszbit.brulion`. The suffix comes from
-   `BRULION_ANDROID_ID_SUFFIX=.play` with `BRULION_ANDROID_LABEL=Brulion` (without the label the
-   launcher says "Brulion Dev"), which only a local build can set; the workflow has no input for
-   it. The script adds the suffix to the generated Gradle project once and never takes it out or
-   changes it, so build in a checkout whose `src-tauri/gen/android` has no other suffix (the
-   folder is generated; removing it is safe). No build with both has been run for this page:
-   read the package from the bundle before uploading (section 4).
-2. **The new-version check.** The Play build asks GitHub for a newer release like the GitHub build
+1. **The new-version check.** The Play build asks GitHub for a newer release like the GitHub build
    (`app_check_update` in `src-tauri/src/platform_desktop.rs`; *Settings → Application → Check for
    updates automatically*). Google Play updates the app itself, and the privacy policy says the
    Play app does not check; the build has no switch for it yet (`BRULION_UPDATE_CHECK`, which the
    store recipes set, is not read).
-3. **The privacy policy against the code.** `docs/PRIVACY.md` (section 6) still lists a microphone
+2. **The privacy policy against the code.** `docs/PRIVACY.md` (section 6) still lists a microphone
    permission, models that run on the phone and a backup that leaves secrets out; the Android
    build declares no microphone permission, runs no model on the device, and its manifest says
    nothing about backups (section 7). The app's *Settings → Security → Privacy policy → Read →
    Full policy* opens `https://github.com/janusz-bit/brulion/blob/main/PRIVACY.md`, where there is
    no file. Bring both in line before giving Play Console the policy's address.
-4. **The address of an AI report.** "Send via Email" of "Report response" writes to
+3. **The address of an AI report.** "Send via Email" of "Report response" writes to
    `security@brulion.app`, fixed in `src-tauri/src/ai.rs`; nothing sets another address. Play's
    policy for AI apps wants reports to arrive somewhere (section 7): make sure that address is the
    developer's, or change it.
-5. **The bundle of a GitHub release is not this app.** `.github/workflows/tauri-release.yml` builds
+4. **The bundle of a GitHub release is not this app.** `.github/workflows/tauri-release.yml` builds
    `brulion-<version>-tauri.aab` without `play`: the GitHub app as a bundle, with "All files
    access", signed with the release key. Never upload it to Google Play.
 
@@ -122,8 +113,7 @@ Play Console → **Create app**:
   en-US**, **App**, **Free** (a free app can never become paid), accept the declarations.
 * The package name is set by the **first upload** and can never change or be used again:
   `io.github.januszbit.brulion.play`. Upload an AAB of the Play build only (section 4), and read
-  its package first — the bundle of a GitHub release and a Play build without the suffix both say
-  `io.github.januszbit.brulion`.
+  its package first — the bundle of a GitHub release says `io.github.januszbit.brulion`.
 * Store settings: category **Productivity**, contact e-mail (required, public), website
   `https://janusz-bit.github.io/brulion/`.
 * Translations of the listing: add **Polish – pl-PL** and **German – de-DE** (section 5).
@@ -196,13 +186,16 @@ was deleted, so a rebuilt version goes out as a new patch version.
 
   `BRULION_ANDROID_PLAY=1` copies `android/play/AndroidManifest.xml` into the generated project's
   release source set (it removes "All files access", the legacy storage permissions and
-  `USE_EXACT_ALARM`, and keeps `SCHEDULE_EXACT_ALARM` on all Android versions) and makes the
-  build prefer `PLAY_UPLOAD_KEYSTORE_*`. `BRULION_ANDROID_ID_SUFFIX` adds the application id
-  suffix and merges `android/beside/AndroidManifest.xml`, the launcher label of
-  `BRULION_ANDROID_LABEL` ("What the build does not do yet", 1). The script verifies each
-  package's signature, ABIs, `versionCode`, the compression of its `.so` files and that no library
-  carries WebView debugging (`scripts/tauri-android-helpers.py`); it does **not** check the
-  package name or that the permissions are gone.
+  `USE_EXACT_ALARM`, and keeps `SCHEDULE_EXACT_ALARM` on all Android versions), defaults
+  `BRULION_ANDROID_ID_SUFFIX=.play` and `BRULION_ANDROID_LABEL=Brulion` (merging
+  `android/beside/AndroidManifest.xml` and replacing or removing `applicationIdSuffix` and the
+  launcher label cleanly in `src-tauri/gen/android/app/build.gradle.kts` on every run), and makes
+  the build prefer `PLAY_UPLOAD_KEYSTORE_*`. The script verifies each package's signature, ABIs,
+  `versionCode`, the compression of its `.so` files and that no library carries WebView debugging
+  (`scripts/tauri-android-helpers.py`), and checks every built APK/AAB manifest for the expected
+  package ID, launcher label, and (for Play builds) absence of `MANAGE_EXTERNAL_STORAGE`,
+  `READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE`, `USE_EXACT_ALARM`, and
+  `requestLegacyExternalStorage=true`.
 * **Read the bundle before uploading** — the package, the `versionCode` and the permissions:
 
   ```sh
@@ -218,9 +211,9 @@ was deleted, so a rebuilt version goes out as a new patch version.
   bundle that came unsigned from elsewhere, on the machine that keeps the key
   ([docs/ANDROID.md](ANDROID.md#signing)).
 * **CI**: Actions → **Tauri Android Package** (`.github/workflows/tauri-android.yml`) → Run
-  workflow with **`play`** and **`universal`** (section 9): `BRULION_ANDROID_PLAY=1` and
-  `BRULION_ANDROID_AAB=1`, the `PLAY_UPLOAD_KEYSTORE_*` secrets first — and, today, the package
-  without the suffix.
+  workflow with **`play`** and **`universal`** (section 9): `BRULION_ANDROID_PLAY=1`,
+  `BRULION_ANDROID_AAB=1`, `BRULION_ANDROID_ID_SUFFIX=.play`, `BRULION_ANDROID_LABEL=Brulion`,
+  and the `PLAY_UPLOAD_KEYSTORE_*` secrets first.
 * **ABIs**: the `.aab` has all four ABIs (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`) unless
   `BRULION_ANDROID_TARGETS` narrows them (Play delivers each device its own split).
 * **Play's technical requirements**: 16 KB ELF page alignment on 64-bit `.so` libraries
@@ -297,10 +290,10 @@ the site is built: with every published release and every push to `main` that ch
 * Play Console → App content → **Privacy policy**: that address.
 * In the app: *Settings → Security → Privacy policy → Read* shows a summary, and its **Full
   policy** button should open the address above (Play wants the policy reachable inside the app
-  too) — today it opens a page that does not exist ("What the build does not do yet", 3).
+  too) — today it opens a page that does not exist ("What the build does not do yet", 2).
 * Keep it true: a new connection, permission or anything that sends data goes into
   `docs/PRIVACY.md` (both languages, a new date) and into the Data safety form below. Today the
-  policy is ahead of the Android build in places (the same item 3).
+  policy is ahead of the Android build in places (the same item 2).
 
 ## 7. App content
 
@@ -323,7 +316,7 @@ What the Android build does, read from the code and from the packages of v0.48.0
   their own computer (`brulion-cli acp serve`, [docs/CLI.md](CLI.md#ai-agents-for-other-devices));
   one-off imports (Microsoft To Do, OneNote, Todoist, Airtable).
 * **To GitHub, unless the user turns it off**: the new-version check (GitHub sees the IP
-  address; nothing about the user or the notes is sent; "What the build does not do yet", 2).
+  address; nothing about the user or the notes is sent; "What the build does not do yet", 1).
 * **Downloads on request**: pictures linked in notes, when the user allows pictures from the web.
 * **On-device only**: Syncthing's local API (`127.0.0.1`), "Share → Brulion", automation
   intents; photos are taken by the camera app (Brulion has no camera permission).
@@ -448,7 +441,7 @@ accessibility services, the advertising ID; and in the Play build `MANAGE_EXTERN
   flag offensive AI-generated content without leaving the app**. Brulion's AI chat has "Report
   response" on its answers: an in-app dialog with a reason and a comment, from which the report
   goes as a prefilled public GitHub issue ("Open on GitHub"), by a prefilled e-mail ("Send via
-  Email"; its address: "What the build does not do yet", 4) or is copied. Mention it in the
+  Email"; its address: "What the build does not do yet", 3) or is copied. Mention it in the
   declaration; sending opens the browser or the e-mail app — if the review objects to that, a
   report would need a server of the developer's.
 * **Extensions, plugins and downloaded code.** Play's Device and Network Abuse policy forbids
@@ -479,7 +472,7 @@ accessibility services, the advertising ID; and in the Play build `MANAGE_EXTERN
 **CI never publishes anything to Google Play**, and a release does not build the Play app:
 `.github/workflows/tauri-release.yml` calls `.github/workflows/tauri-android.yml` with `aab` and
 `universal` but without `play`, so the `brulion-<version>-tauri.aab` among a GitHub release's
-files is the GitHub app ("What the build does not do yet", 5).
+files is the GitHub app ("What the build does not do yet", 4).
 
 The Play bundle is a run of the Android workflow by hand, on the release's tag:
 
@@ -487,14 +480,13 @@ The Play bundle is a run of the Android workflow by hand, on the release's tag:
 gh workflow run tauri-android.yml --ref vX.Y.Z -f play=true -f universal=true
 ```
 
-* `play` sets `BRULION_ANDROID_PLAY=1` and `BRULION_ANDROID_AAB=1` and hands the build the
-  `PLAY_UPLOAD_KEYSTORE_*` secrets; `universal` builds all four ABIs (without it the bundle has
-  `arm64-v8a` only).
+* `play` sets `BRULION_ANDROID_PLAY=1`, `BRULION_ANDROID_AAB=1`, `BRULION_ANDROID_ID_SUFFIX=.play`,
+  and `BRULION_ANDROID_LABEL=Brulion`, hands the build the `PLAY_UPLOAD_KEYSTORE_*` secrets, and
+  verifies the built bundle and APKs carry `io.github.januszbit.brulion.play` without Play-restricted
+  permissions; `universal` builds all four ABIs (without it the bundle has `arm64-v8a` only).
 * The bundle and the APKs are in the workflow artifact **`brulion-tauri-android`** (14 days); the
-  run's summary lists the files with their SHA-256 and warns when the key was a throwaway one.
-* It has the Play manifest and the upload key, but not yet the `.play` package ("What the build
-  does not do yet", 1): until the workflow can set the suffix, the bundle for Play Console is the
-  local build of section 4.
+  run's summary lists the package ID and files with their SHA-256 and warns when the key was a
+  throwaway one.
 * Upload the AAB in Play Console yourself, with the version's release notes
   (`changelogs/<versionCode>.txt` of `en-US`, `pl` and `de`). Play keeps every `versionCode` it
   was given, so upload a version only once the GitHub release it belongs to is published.
