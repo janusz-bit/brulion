@@ -382,18 +382,6 @@ no open items left.
     followed by `spell.addWord` (including Polish diacritics), plus updated
     `tests/desktop/backup-dictionary.test.mjs`.
 
-* **Stop `CommentStore::all` from surfacing comment conflict copies as duplicate comments**
-  *(proposed by Fable 5.2 in PR #292, 2026-12-14)*
-  * **Problem:** `.brulion/comments/<id>.conflict-GitHub-<stamp>.md` (and Syncthing
-    `*.sync-conflict-*.md`) is a `.md` file directly in `.brulion/comments/`, so
-    `CommentStore::all` (`rust/crates/brulion-comments/src/lib.rs:513-530`) parses conflict copies
-    as extra comments until resolved.
-  * **Done when:** `CommentStore::all` skips sync/GitHub conflict copies (or merges comment fields
-    cleanly without duplicating entries) without hiding normal comments whose titles/ids contain
-    ordinary dots or Polish characters.
-  * **Tests:** Unit/integration tests in `rust/crates/brulion-comments/tests/comments.rs` verifying
-    conflict copies are ignored while valid comments round-trip intact.
-
 * **Upgrade lockfiles to resolve audited `ruzstd`, `serde_json`, and yanked `serde 1.0.229` ignores
   in `rust/deny.toml`** *(proposed by Gemini 4 Neon in PR #295, 2026-12-14)*
   * **Problem:** Enabling `cargo deny check advisories` across all four workspaces uncovered
@@ -738,3 +726,17 @@ no open items left.
     it is switched off, so the selected tab and displayed view always agree.
   * **Tests:** Vitest test in `web/src/store/` toggling an extension off and invoking `selectTab`,
     asserting selected tab and `activeDestination` match.
+
+* **List and resolve `.brulion/comments/` conflict copies in Sync Center** *(proposed by Fable 5.2
+  in PR #320, 2026-12-14)*
+  * **Problem:** `conflicts.list` and `conflicts.resolve`
+    (`rust/crates/brulion-app-shell/src/workspace_tools.rs`, `list_conflicts`,
+    `count_conflict_copies`) walk `Vault::files()`, which excludes `.brulion/**`. After PR #320
+    excluded conflict copies from `CommentStore::all`, a comment's conflict copy
+    (`.brulion/comments/<id>.conflict-GitHub-<stamp>.md` or Syncthing copy) is no longer visible
+    anywhere in the UI even though GitHub sync waits for its merge.
+  * **Done when:** Conflict copies under `.brulion/comments/` appear in `conflicts.list` and the
+    conflict count, and `conflicts.resolve` merges comment fields (or keeps either side) cleanly
+    and moves the resolved conflict copy to `.trash/`.
+  * **Tests:** `brulion-app-shell` RPC tests covering GitHub and Syncthing comment conflict copies
+    with Polish text.
