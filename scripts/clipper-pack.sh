@@ -47,7 +47,7 @@ version=$(awk '
   /^[[:space:]]*\[workspace\.package\][[:space:]]*(#.*)?$/ { in_sec = 1; next }
   /^[[:space:]]*\[/ { in_sec = 0 }
   in_sec && /^[[:space:]]*version[[:space:]]*=[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+"/ {
-    sub(/^[^"]*"/, ""); sub(/".*$/, ""); print; exit
+    sub(/^[^"]*"/, ""); sub(/".*/, ""); print; exit
   }
 ' "$root/rust/Cargo.toml")
 [[ -n $version ]] || { log "no [workspace.package] version in rust/Cargo.toml"; exit 2; }
