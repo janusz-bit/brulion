@@ -106,6 +106,12 @@
       devShells.default = pkgs.mkShell {
         inputsFrom = [ config.packages.brulion-tauri ];
         shellHook = config.pre-commit.installationScript;
+        # A note's audio and video in an app built here (`cargo build`, scripts/desktop-test.sh,
+        # scripts/app-control.sh): the package's GStreamer plugins come with `inputsFrom`, and
+        # this is the source for `asset://` addresses that the package's wrapper gets from
+        # cargo-tauri.hook. As a build input its folder lands in GST_PLUGIN_SYSTEM_PATH_1_0 too
+        # (docs/TAURI.md "Embedded audio and video on Linux").
+        buildInputs = lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.cargo-tauri.gst-plugin ];
         packages = [
           # First: wins over the package's own Rust, which has the host target only.
           config.packages.rust-toolchain

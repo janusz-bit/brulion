@@ -713,6 +713,66 @@ of the app, or after a reload — is lost and answered `timeout` when its time i
 the page only briefly and answers without `window` meanwhile: wait for `window` before asking
 the page for anything else.
 
+## Embedded audio and video on Linux
+
+A note's `![[film.mp4]]` or `![[nagranie.webm]]` is an `<audio>` or `<video>` whose address is
+the file through the asset protocol (`asset://localhost/<path>`; `web/src/shell/assetUrls.ts`,
+`web/src/shell/MediaEmbedTiles.tsx`). WKWebView, WebView2 and Android's WebView play it with what
+the system has. WebKitGTK plays through **GStreamer**, and three things have to be there:
+
+1. **GStreamer's plugins.** WebKitGTK links the GStreamer libraries but brings no plugins. Without
+   `autoaudiosink` (gst-plugins-good) WebKit does not report an error: it aborts the page's
+   process the moment a player is made (`MediaPlayerPrivateGStreamer::createAudioSink`), the app
+   loads the page again ("When the page's process ends"), the page opens the same note, and so on
+   until the reloads run out.
+2. **A GStreamer source for `asset://`.** WebKit's own source reads `http`, `https` and `blob`
+   addresses only; for `asset://` GStreamer needs Tauri's plugin `libgsttauriasset.so`
+   ([tauri-gstreamer-plugin](https://github.com/tauri-apps/tauri-gstreamer-plugin)), which reads
+   the file itself. Without it the player reports an error and nothing plays.
+3. **`WEBKIT_GST_ALLOWED_URI_PROTOCOLS` naming `asset`**, or WebKit refuses the address before
+   GStreamer is asked.
+
+What each build has:
+
+| Build | Plugins | `asset://` source | Result |
+| --- | --- | --- | --- |
+| `nix build .#brulion`, `nix run`, `programs.brulion` | `gst-plugins-base`, `-good` and `gst-libav` among the package's build inputs: `wrapGAppsHook3` puts them into the wrapper's `GST_PLUGIN_SYSTEM_PATH_1_0` (`nix/packages/tauri.nix`) | `cargo-tauri.gst-plugin`, added to the same variable by `cargo-tauri.hook` | WebM, MP4, Ogg, MP3, FLAC, WAV play |
+| `nix develop` (`cargo build`, `scripts/desktop-test.sh`, `scripts/app-control.sh`) | the package's, through `inputsFrom` | `cargo-tauri.gst-plugin` as a build input of the shell (`nix/modules/default.nix`) | the same |
+| `.deb`, `.rpm` | the system's: `libwebkit2gtk-4.1-0` depends on `gstreamer1.0-plugins-base` and `-good` on Debian and Ubuntu; H.264 and AAC need `gstreamer1.0-libav` (Fedora: `gstreamer1-plugin-libav`), which the packages recommend (`bundle.linux.deb.recommends`, `bundle.linux.rpm.recommends`) | `/usr/lib/Brulion/gstreamer-1.0/libgsttauriasset.so`, put there by the Tauri CLI's bundler (2.13 and later) and added to `GST_PLUGIN_PATH` by the app | plays what the installed plugins decode |
+| AppImage | none of its own (`bundle.linux.appimage.bundleMediaFramework` is `false`): the bundled GStreamer library looks where the build machine's plugins were, which only a similar Debian or Ubuntu has | none | the tile says "This file cannot be played." |
+| a plain `cargo build` outside Nix | the system's | none unless its folder is in `GST_PLUGIN_PATH` (the file from the plugin's releases) | error in the tile without it |
+
+The app's part is `src-tauri/src/media_linux.rs`, run first thing in `run()`, before the WebView
+and any thread exist (the page's process reads the environment it inherits): it adds `asset` to
+`WEBKIT_GST_ALLOWED_URI_PROTOCOLS` and, in a binary a `.deb` or `.rpm` installed
+(`tauri::utils::platform::bundle_type()`), the package's plugin folder
+`<prefix>/lib/Brulion/gstreamer-1.0` to `GST_PLUGIN_PATH`. Only a packaged binary: next to any
+other one `../lib` may be anybody's folder, and a GStreamer plugin is code. Tauri 2.13's own
+runtime does the same; once `src-tauri` depends on it the module can go.
+
+The page's part is the tile (`MediaEmbedTile`), which never lets a missing backend take the page
+down:
+
+- Before it makes a player it asks the WebView whether it plays PCM in a WAV file
+  (`canPlayEmbeddedMedia`: `canPlayType('audio/wav')`, asked once). Asking is safe; every working
+  media backend says yes, and on Linux the answer comes from gst-plugins-good — the plugin set
+  whose absence is the crash. A WebView that says no gets no `<audio>` or `<video>` at all: the
+  tile shows "This file cannot be played." (`data-state="unsupported"`).
+- A file that is missing, or in a format the installed plugins do not decode (MP4 without
+  `gst-libav`), is the player's `error` event: the same message (`data-state="error"`).
+- Otherwise `data-state` follows the player: `loading`, `ready` (the file's length is known),
+  `playing`, `paused`, `ended`.
+
+`tests/desktop/video-embed.test.mjs` opens a note with a WebM and an MP4 recording in the real
+app: both are read and play to their end and the page's process is never started again; and with
+GStreamer pointed at an empty plugin folder (`GST_PLUGIN_SYSTEM_PATH_1_0`) both tiles say that
+the file cannot be played, Play does nothing and the page stays.
+
+The other players of the app (the Gym view's exercise videos, the now-playing bar, the fullscreen
+player, the Attachments view's preview, a voice note played back, the camera's picture in the
+scanner and the QR reader) are plain `<audio>` and `<video>` elements without that question: on
+a system without GStreamer's plugins they still end the page's process when they load something.
+
 ## When a view fails to render
 
 An error thrown while React renders makes React 19 remove the whole tree it was thrown in: with
@@ -847,6 +907,13 @@ Each file starts the app with a new profile and notebook and stops it at its end
   reloads it with the toast notice once, restores the selected tab's view rather than the journal
   underneath, and stops reloading after three crashes in 60 s while keeping the app responsive to
   `quit`.
+- `video-embed.test.mjs` — a note embedding a WebM and an MP4 recording (`fixtures/`, a few kB
+  each, with Polish letters in the notebook's file names): both are read through the asset
+  protocol and play to their end when their timestamp is clicked (Linux; on macOS and Windows a
+  WebView may refuse a format or a play nobody clicked, and only has to stay up), the page's
+  process is not started again and no "the view stopped working" toast shows; started with
+  GStreamer pointed at an empty plugin folder (Linux), both tiles say that the file cannot be
+  played and the page stays ("Embedded audio and video on Linux").
 - `spell-dictionaries.test.mjs` — copies the built app and its bundled `dictionaries/` folder into a
   path with Polish diacritics, runs with `BRULION_SPELL_BUNDLED_ONLY=1`, and checks that the bundled
   `en_US`, `pl_PL`, and `de_DE` dictionaries underline misspellings and leave valid words unmarked.
@@ -909,6 +976,11 @@ its own (`dbus-run-session`), both part of `nix develop`: the app never opens on
 meets a Brulion you are running and never shows you a notification. `tests/desktop/lib/app.mjs`
 refuses to start the app on Linux outside that script.
 
+`video-embed.test.mjs` needs GStreamer's plugins and the `asset://` source on Linux ("Embedded
+audio and video on Linux"): `nix develop` has both; elsewhere install
+`gstreamer1.0-plugins-good` and `gstreamer1.0-libav` and put the folder of `libgsttauriasset.so`
+into `GST_PLUGIN_PATH`.
+
 ### Driving the app as an agent
 
 `scripts/app-control.sh` starts the same app aside for an agent (or a person) to look at: its own
@@ -939,7 +1011,9 @@ scenario run.
 `macos-15` and `windows-2022` (there with `--features tauri/custom-protocol,e2e`) for every pull
 request and push to `main` that touches the app, the frontend or the tests; a failed job uploads
 what the tests left as `desktop-e2e-<system>`. `tauri.yml` lints and tests the `e2e` feature on
-Linux (its port lets nobody in without the token).
+Linux (its port lets nobody in without the token). The Linux job installs
+`gstreamer1.0-plugins-base`, `-good` and `gstreamer1.0-libav` and fetches `libgsttauriasset.so`
+(the release and checksum the Tauri CLI pins) into `GST_PLUGIN_PATH` for `video-embed.test.mjs`.
 
 ## Android end-to-end tests
 

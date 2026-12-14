@@ -36,6 +36,8 @@ pub mod ipc_server;
 pub mod keychain;
 pub mod legacy_qt;
 pub mod local_ai;
+#[cfg(target_os = "linux")]
+pub mod media_linux;
 pub mod media_semantic;
 pub mod paths;
 pub mod platform_desktop;
@@ -87,6 +89,9 @@ static LOGGER: StderrLogger = StderrLogger;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     startup::mark_process_start();
+    // Before the WebView and any thread: the environment a note's audio and video need.
+    #[cfg(target_os = "linux")]
+    media_linux::prepare_environment();
     if log::set_logger(&LOGGER).is_ok() {
         log::set_max_level(log::LevelFilter::Debug);
     }
