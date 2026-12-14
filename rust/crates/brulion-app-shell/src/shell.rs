@@ -25,9 +25,9 @@ use brulion_markdown::{
     set_task_status,
 };
 use brulion_notebook::{
-    CaptureKind, PathProblemKind, Relocation, append_block, build_capture_line, build_index,
-    capture_kind_name, create_folder, create_page, delete_path, dialect_config, ensure_journal,
-    journal_file_for, move_path, new_page_path, parse_item_ref, rename_page,
+    CaptureKind, LoaderStats, PathProblemKind, Relocation, append_block, build_capture_line,
+    build_index, capture_kind_name, create_folder, create_page, delete_path, dialect_config,
+    ensure_journal, journal_file_for, move_path, new_page_path, parse_item_ref, rename_page,
     resolve as resolve_item_ref,
 };
 use brulion_util::paths;
@@ -60,6 +60,9 @@ use crate::ext_registry::{
 use crate::extensions_m9b::{is_extension_approved, record_device_approval};
 use crate::gym::{
     build_gym_summary, log_gym_set, log_gym_weight, start_gym_plan, toggle_gym_exercise,
+};
+use crate::index_cache::{
+    IndexCacheConfig, IndexCacheState, IndexCacheStep, index_cache_path, load_index,
 };
 use crate::lifecycle::{
     LifecycleContext, build_history_list, build_periodic_list, build_stats_summary,
@@ -214,6 +217,12 @@ pub struct ShellConfig {
     pub spell_enabled: Option<bool>,
     /// Persisted explicit spelling languages (`None` = default from UI language).
     pub spell_languages: Option<Vec<String>>,
+    /// Keep the index cache of each notebook in its device state folder
+    /// (`<notebook>/.brulion/state/index-cache.bin`): an open then parses only the notes that
+    /// changed since the cache was written, and the host drives the writes off the RPC path
+    /// ([`AppShell::index_cache_step`], [`AppShell::save_index_cache`]). `None` (the default)
+    /// keeps none and reads none: the browser build and tests.
+    pub index_cache: Option<IndexCacheConfig>,
 }
 
 impl fmt::Debug for ShellConfig {
@@ -235,6 +244,7 @@ impl fmt::Debug for ShellConfig {
             .field("spell_dictionary_dirs", &self.spell_dictionary_dirs.len())
             .field("spell_enabled", &self.spell_enabled)
             .field("spell_languages", &self.spell_languages)
+            .field("index_cache", &self.index_cache)
             .finish()
     }
 }
@@ -256,6 +266,7 @@ impl Default for ShellConfig {
             spell_dictionary_dirs: Vec::new(),
             spell_enabled: None,
             spell_languages: None,
+            index_cache: None,
         }
     }
 }
@@ -281,6 +292,10 @@ struct OpenVault {
     index: VaultIndex,
     name: String,
     favorites: HashSet<String>,
+    /// How the index was loaded when the notebook was opened (or last reloaded).
+    index_load: LoaderStats,
+    /// The keeper of the notebook's index cache file (`ShellConfig::index_cache`).
+    index_cache: Option<IndexCacheState>,
 }
 
 /// Pure-Rust unified application shell shared by Tauri v2 (`src-tauri`) and WebAssembly
@@ -321,6 +336,7 @@ pub struct AppShell {
     events: Vec<ShellEvent>,
     id_counter: u64,
     state_revision: u64,
+    index_cache: Option<IndexCacheConfig>,
 }
 
 /// Where a ref that names a day and no place in it leads: today is the top of the journal, any
@@ -445,6 +461,7 @@ impl AppShell {
             events: Vec::new(),
             id_counter: 1,
             state_revision: 0,
+            index_cache: config.index_cache,
         };
 
         shell.set_recent_vaults(config.recent_vaults);
@@ -731,6 +748,9 @@ impl AppShell {
     /// Close the currently open vault (if any), clearing in-memory index, editor sessions, and
     /// session encryption keyring.
     pub fn close_vault(&mut self) -> VaultCloseResult {
+        // The notebook leaves: what its index cache has not saved yet is written now (the
+        // snapshot here, the file on the host's thread when it lent one).
+        let _ = self.save_index_cache();
         if let Some(prev) = self.open.take() {
             let prev_path = prev.vault.root_path().to_string();
             if !is_docs_vault_path(&self.docs_base_dir, &prev_path) {
@@ -943,6 +963,54 @@ impl AppShell {
         let deadline = clock.monotonic_ms().saturating_add(budget_ms);
         open.index
             .search_step(&mut || clock.monotonic_ms() >= deadline)
+    }
+
+    /// How the open notebook's index was loaded: how many notes came from the index cache and
+    /// how many were parsed, and whether the cache (and its full-text section) was used.
+    pub fn index_load_stats(&self) -> Option<&LoaderStats> {
+        self.open.as_ref().map(|open| &open.index_load)
+    }
+
+    /// The open notebook's index cache file (`None` without `ShellConfig::index_cache` or
+    /// without a notebook).
+    pub fn index_cache_file(&self) -> Option<String> {
+        let open = self.open.as_ref()?;
+        open.index_cache.as_ref()?;
+        Some(index_cache_path(&vault_device_state_dir(
+            open.vault.root_path(),
+        )))
+    }
+
+    /// One step of keeping the index cache file up to date, for the host to call from a thread
+    /// of its own — never from an RPC: a save that is due starts (after an open that parsed
+    /// notes; at the latest `IndexCacheConfig::max_dirty_ms` after the first change not saved
+    /// yet), a slice of its snapshot is taken, the results of saves on the host's threads are
+    /// collected. Each call holds the shell for a few milliseconds at most when the host lent
+    /// threads for the encoding. The answer says when to call again and what was written.
+    pub fn index_cache_step(&mut self) -> IndexCacheStep {
+        let now = self.clock.monotonic_ms();
+        let Some(open) = self.open.as_mut() else {
+            return IndexCacheStep::default();
+        };
+        let Some(cache) = open.index_cache.as_mut() else {
+            return IndexCacheStep::default();
+        };
+        cache.step(&mut open.vault, &mut open.index, now)
+    }
+
+    /// Writes what the index cache has not saved yet, now: the app goes to the background or
+    /// ends, the notebook closes. Only the snapshot of the index is taken here when the host
+    /// lent threads (it lets them finish before the process ends); without threads the file is
+    /// written before this returns. A no-op when nothing changed since the last save.
+    pub fn save_index_cache(&mut self) -> IndexCacheStep {
+        let now = self.clock.monotonic_ms();
+        let Some(open) = self.open.as_mut() else {
+            return IndexCacheStep::default();
+        };
+        let Some(cache) = open.index_cache.as_mut() else {
+            return IndexCacheStep::default();
+        };
+        cache.save_if_dirty(&mut open.vault, &mut open.index, now)
     }
 
     /// Normalized root path of the currently open vault (if any).
@@ -1418,6 +1486,22 @@ impl AppShell {
 
     /// Dispatch a JSON-RPC request given a pre-parsed `serde_json::Value` payload.
     pub fn handle_rpc(&mut self, method: &str, params: JsonValue) -> Result<JsonValue, RpcError> {
+        let result = self.dispatch_rpc(method, params);
+        // The index cache learns that notes changed (one comparison; the write itself is the
+        // host's, off this path): its save is due ten minutes after the first unsaved change.
+        self.note_index_changes();
+        result
+    }
+
+    fn note_index_changes(&mut self) {
+        if let Some(open) = self.open.as_mut()
+            && let Some(cache) = open.index_cache.as_mut()
+        {
+            cache.note_changes(&open.index, self.clock.monotonic_ms());
+        }
+    }
+
+    fn dispatch_rpc(&mut self, method: &str, params: JsonValue) -> Result<JsonValue, RpcError> {
         if self.security.is_locked() && !is_rpc_allowed_while_locked(method) {
             return Err(RpcError::locked(
                 "Application is locked. Unlock before accessing vault data or changing settings.",
@@ -3680,6 +3764,21 @@ impl AppShell {
         if let Some(open) = self.open.as_mut() {
             open.vault.store().flush();
         }
+        // The same notebook loaded again (its files changed under the app) hands the unsaved
+        // state of its index cache to the new keeper; another notebook's is written now.
+        let reloaded = self
+            .open
+            .as_ref()
+            .is_some_and(|prev| same_root_path(prev.vault.root_path(), clean_path));
+        let carried_save = if reloaded {
+            self.open
+                .as_ref()
+                .and_then(|prev| prev.index_cache.as_ref())
+                .map(IndexCacheState::carry)
+        } else {
+            let _ = self.save_index_cache();
+            None
+        };
         let mut vault = Vault::new(clean_path, &state_dir, Arc::clone(&self.fs), vault_clock);
         vault.open().map_err(RpcError::io)?;
         restore_vault_prefs_on_mount(self.fs.as_ref(), &mut vault);
@@ -3690,11 +3789,31 @@ impl AppShell {
             });
         }
 
-        let mut index = build_index(&mut vault);
-        index.set_time_zone(self.time_zone.clone());
+        // Notes the index cache holds unchanged are not parsed again (docs/PERFORMANCE.md "Cold
+        // start: the index cache"); without a cache every note is.
+        let cache_path = index_cache_path(&state_dir);
+        let (index, index_load) = load_index(
+            &mut vault,
+            &self.time_zone,
+            self.index_cache
+                .as_ref()
+                .map(|config| (config, cache_path.as_str())),
+        );
+        let index_cache = self.index_cache.as_ref().map(|config| {
+            IndexCacheState::new(
+                config,
+                &cache_path,
+                &self.time_zone,
+                &index,
+                &index_load,
+                self.clock.monotonic_ms(),
+                carried_save,
+            )
+        });
         // The full-text index is not built here: it was about a quarter of opening a notebook
-        // (a cold start waits for this). A search builds what is missing on the spot, and the
-        // host builds the rest in small steps once the app is up (`warm_search_index`).
+        // (a cold start waits for this). The cache's full-text section is taken as it is; a
+        // search builds what is missing on the spot, and the host builds the rest in small steps
+        // once the app is up (`warm_search_index`).
 
         let favorites = load_favorites(&vault);
         let root_path = vault.root_path().to_string();
@@ -3747,6 +3866,8 @@ impl AppShell {
             index,
             name,
             favorites,
+            index_load,
+            index_cache,
         });
         self.security
             .on_vault_mounted(self.fs.as_ref(), &root_path, mono_now, same_vault_refresh);

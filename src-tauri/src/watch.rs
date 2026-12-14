@@ -823,6 +823,27 @@ mod tests {
     }
 
     #[test]
+    fn the_index_cache_written_in_the_background_is_no_change_of_the_notebook() {
+        // The app's own atomic write of `.brulion/state/index-cache.bin`, from its cache thread
+        // (no IPC command stands behind it): were it reported, the notebook would be loaded
+        // again after every save of the cache.
+        let mut raw = vec![
+            create(".brulion/state/.brulion-tmp-0011223344556677"),
+            modify(".brulion/state/.brulion-tmp-0011223344556677"),
+        ];
+        raw.extend(inotify_rename(
+            ".brulion/state/.brulion-tmp-0011223344556677",
+            ".brulion/state/index-cache.bin",
+            7,
+        ));
+        raw.push(modify(".brulion/state/index-cache.bin"));
+        assert_eq!(map(&raw), vec![]);
+        // A note written at the same moment is still reported.
+        raw.push(modify("Zażółć.md"));
+        assert_eq!(map(&raw), vec![ev(Modify, "Zażółć.md")]);
+    }
+
+    #[test]
     fn ignores_git_node_modules_and_outside_paths() {
         let raw = [
             create(".git/objects/ab/cdef"),

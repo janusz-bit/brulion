@@ -426,6 +426,8 @@ pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &tauri::Win
         match window.state::<CloseToTray>().on_close() {
             CloseAction::Hide => {
                 let _ = window.hide();
+                // In the tray the app is in the background: the index cache is written now.
+                crate::index_cache::save_now(window.app_handle());
             }
             CloseAction::Quit => request_quit(window.app_handle()),
         }

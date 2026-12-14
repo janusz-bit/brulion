@@ -29,6 +29,7 @@ pub mod diagnostics;
 #[cfg(feature = "e2e")]
 pub mod e2e_control;
 pub mod extensions_vm;
+pub mod index_cache;
 pub mod integrations;
 pub mod io_publish;
 pub mod ipc_server;
@@ -126,6 +127,17 @@ pub fn run() {
     {
         // Used from Rust only for `content://` URI handling on Android; no JS permissions.
         builder = builder.plugin(tauri_plugin_fs::init());
+    }
+
+    #[cfg(mobile)]
+    {
+        // The activity pauses (the app goes to the background, where the system may end it at
+        // any time): the index cache is written now.
+        builder = builder.on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Suspended) {
+                index_cache::save_now(window.app_handle());
+            }
+        });
     }
 
     let cli_args: Vec<String> = std::env::args().collect();
@@ -493,6 +505,9 @@ pub fn run() {
                         Some(legacy_qt_source),
                     );
                     timeline.mark("backend");
+                    if let Some(summary) = backend.index_load_summary() {
+                        startup::emit(&format!("startup: index: {summary}"));
+                    }
                     let main_handle = handle.clone();
                     let dispatched = handle.run_on_main_thread(move || {
                         finish_setup(
@@ -523,8 +538,15 @@ pub fn run() {
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Brulion");
+        .build(tauri::generate_context!())
+        .expect("error while running Brulion")
+        .run(|app, event| {
+            // The app ends: the open notebook's index cache is written, and the write waited
+            // for, so the next start parses nothing again.
+            if matches!(event, tauri::RunEvent::Exit) {
+                index_cache::on_exit(app);
+            }
+        });
 }
 
 /// The runtimes `.setup(...)` builds before the notebook is open, managed by [`finish_setup`].
@@ -601,6 +623,7 @@ fn finish_setup<R: tauri::Runtime>(
     }
 
     spawn_search_warmup(app.clone());
+    index_cache::spawn_keeper(app.clone());
 
     // Periodic background sync + scheduled AI conversations + scheduled backup loop.
     let bg_handle = app.clone();

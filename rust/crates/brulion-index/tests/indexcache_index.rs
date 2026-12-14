@@ -229,3 +229,70 @@ fn snapshot_is_immutable() {
     index.clear();
     assert_eq!(encode(snapshot), before);
 }
+
+/// A note taken from the cache by a loader (`VaultIndex::prepare_cached`) is the note
+/// `prepare_parsed` gives — the same index, the same searches — while its entry keeps the text
+/// the loader read (the decoded blocks point into it: held once) and the key the loader compared.
+#[test]
+fn a_cached_note_shares_the_text_read_and_its_key() {
+    let index = corpus_index();
+    let file = encode_index(&index, test_identity(), &fake_stat);
+    let reader = Reader::open(file, &test_identity()).expect("opens");
+    let config = VaultConfig::default();
+
+    let mut shared = VaultIndex::default();
+    let mut copied = VaultIndex::default();
+    let mut notes = 0;
+    for n in common::corpus() {
+        let Some(record) = reader.find(&n.path) else {
+            continue; // (lone surrogates: no record)
+        };
+        // What a loader has: the file's text, shared, and its content key.
+        let text: Arc<str> = Arc::from(n.content.as_str());
+        let key = brulion_index::indexcache::content_key(&text);
+        assert_eq!(key, record.content_key, "{}", n.path);
+        let decode = || {
+            reader
+                .decode_note(record, &n.path, &text, &config)
+                .expect("decodes")
+        };
+
+        let cached = VaultIndex::prepare_cached(&n.path, &text, key, decode(), &config);
+        let parsed = VaultIndex::prepare_parsed(&n.path, &text, decode(), &config);
+        assert_eq!(cached.content_key(), parsed.content_key(), "{}", n.path);
+        assert_eq!(cached.text(), parsed.text(), "{}", n.path);
+        assert_eq!(
+            format!("{:?}", cached.note()),
+            format!("{:?}", parsed.note()),
+            "{}",
+            n.path
+        );
+        assert!(
+            std::ptr::eq(cached.text().as_ptr(), text.as_ptr()),
+            "{}: the entry keeps the text that was read, not a copy",
+            n.path
+        );
+        shared.update_prepared(cached, None);
+        copied.update_prepared(parsed, None);
+        assert!(
+            Arc::ptr_eq(&shared.content(&n.path).expect("indexed"), &text),
+            "{}",
+            n.path
+        );
+        notes += 1;
+    }
+    assert!(notes > 20, "{notes}");
+    shared.flush_search();
+    copied.flush_search();
+    assert_eq!(shared.paths(), copied.paths());
+    for q in ["zażółć", "gęślą jaźń", "tag", "TODO", "łódź"] {
+        assert_eq!(shared.search(q, 50), copied.search(q, 50), "{q}");
+    }
+    for path in shared.paths().iter() {
+        assert_eq!(
+            format!("{:?}", shared.backlinks(path)),
+            format!("{:?}", copied.backlinks(path)),
+            "{path}"
+        );
+    }
+}

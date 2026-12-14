@@ -17,10 +17,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use brulion_app_shell::{
-    AppSettingsSnapshot, AppShell, ExtensionAppOverlayDto, JournalListResult, NotificationKind,
-    PlatformKind, QuickCaptureResult, RecentVault, ResolvedOpenRef, RpcError, ShellConfig,
-    ShellEvent, SyncStateKind, SyncStatus, ThemeResponse, UiLanguage, UpcomingReminder,
-    VaultChangeReason, VaultDeleteResult, VaultDocsResult, VaultStatus, is_docs_vault_path,
+    AppSettingsSnapshot, AppShell, ExtensionAppOverlayDto, IndexCacheStep, IndexLoadStats,
+    JournalListResult, NotificationKind, PlatformKind, QuickCaptureResult, RecentVault,
+    ResolvedOpenRef, RpcError, ShellConfig, ShellEvent, SyncStateKind, SyncStatus, ThemeResponse,
+    UiLanguage, UpcomingReminder, VaultChangeReason, VaultDeleteResult, VaultDocsResult,
+    VaultStatus, is_docs_vault_path,
 };
 use brulion_extensions::appapi::ThemeLayer;
 use brulion_host::Clock;
@@ -277,6 +278,7 @@ impl AppBackend {
             spell_dictionary_dirs: desktop_spell_dictionary_dirs(),
             spell_enabled: persisted.spell.as_ref().and_then(|s| s.enabled),
             spell_languages: persisted.spell.as_ref().and_then(|s| s.languages.clone()),
+            index_cache: crate::index_cache::shell_config(),
             ..ShellConfig::default()
         };
         Self::from_parts(
@@ -409,6 +411,40 @@ impl AppBackend {
     /// [`brulion_app_shell::AppShell::warm_search_index`]); `true` while some are left.
     pub fn warm_search_index(&mut self, budget_ms: u64) -> bool {
         self.shell.warm_search_index(budget_ms)
+    }
+
+    /// One step of keeping the open notebook's index cache file up to date, for the keeper
+    /// thread ([`crate::index_cache::spawn_keeper`]; see
+    /// [`brulion_app_shell::AppShell::index_cache_step`]).
+    pub fn index_cache_step(&mut self) -> IndexCacheStep {
+        self.shell.index_cache_step()
+    }
+
+    /// Writes what the index cache has not saved yet (the app goes to the background or ends;
+    /// see [`brulion_app_shell::AppShell::save_index_cache`]).
+    pub fn save_index_cache(&mut self) -> IndexCacheStep {
+        self.shell.save_index_cache()
+    }
+
+    /// How the open notebook's index was loaded: notes taken from the index cache and notes
+    /// parsed (`None` without a notebook).
+    pub fn index_load_stats(&self) -> Option<&IndexLoadStats> {
+        self.shell.index_load_stats()
+    }
+
+    /// The startup log's line about the index of the open notebook.
+    pub fn index_load_summary(&self) -> Option<String> {
+        let stats = self.index_load_stats()?;
+        let notes = stats.total.saturating_sub(stats.attachments);
+        let full_text = if stats.search_from_cache {
+            "from the cache"
+        } else {
+            "built later"
+        };
+        Some(format!(
+            "{notes} notes, {} from the index cache, {} parsed (cache {}; full-text index {full_text}) in {} ms",
+            stats.from_cache, stats.parsed, stats.cache, stats.elapsed_ms
+        ))
     }
 
     /// Path of the currently open vault, if any.

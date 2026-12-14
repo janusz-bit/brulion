@@ -290,7 +290,7 @@ impl Shared {
         &self,
         item: &Item,
         read: &DetachedRead,
-    ) -> Option<brulion_markdown::ParsedNote> {
+    ) -> Option<(brulion_markdown::ParsedNote, u64)> {
         let (cache, config) = {
             let s = self.lock();
             (s.cache.clone(), s.cache_config.clone())
@@ -308,7 +308,8 @@ impl Shared {
         if note.is_none() {
             self.lock().records_rejected += 1;
         }
-        note
+        // (The record's key is the text's: compared above.)
+        note.map(|note| (note, record.content_key))
     }
 
     /// Read and prepare note `i` (pure apart from reading the file).
@@ -328,12 +329,20 @@ impl Shared {
             let build_search = self.lock().build_search;
             let cached = self.cached_note(item, &result.read);
             let prepared = match cached {
-                Some(note) => {
+                Some((note, content_key)) => {
                     // Prepared with the config the cache was written for: a config changed since
                     // makes update_prepared parse it again.
                     let cache_config = self.lock().cache_config.clone();
                     result.from_cache = true;
-                    VaultIndex::prepare_parsed(&item.path, &result.read.text, note, &cache_config)
+                    // The entry shares the text just read (the decoded blocks point into it)
+                    // and takes the key compared with the record's.
+                    VaultIndex::prepare_cached(
+                        &item.path,
+                        &result.read.text,
+                        content_key,
+                        note,
+                        &cache_config,
+                    )
                 }
                 None => VaultIndex::prepare(&item.path, &result.read.text, config, &self.zone),
             };

@@ -5152,9 +5152,8 @@ of 3,000 notes of 20 blocks each (links, tags, tasks), three cold starts each, f
 | `shell-state.json` reads at startup | 6 | 1 |
 
 Inside opening the notebook (one start, before): `Vault::open` 56 ms, parsing every note
-(`build_index`) 2,443 ms, the full-text index 871 ms, spelling 0.1 ms. Parsing remains the cost;
-the index cache that would spare it (`brulion-notebook`'s `indexloader`/`indexcachekeeper`, not
-used by `brulion-app-shell` yet) is the next step (TODO.md).
+(`build_index`) 2,443 ms, the full-text index 871 ms, spelling 0.1 ms. Parsing is the cost in a
+debug build; the index cache that spares it is the next section.
 
 The WebView bundle (`npm --prefix web run build`), what a start fetches and evaluates:
 
@@ -5168,3 +5167,71 @@ The rest of the entry chunk is the core the first view needs (the RPC bridge, th
 and outliner); the browser-only parity layer and the remote control's DOM bridge, which a Tauri
 start does not need, are left for a later split (TODO.md).
 
+### Cold start: the index cache (2026-12-14)
+
+`brulion-app-shell` now opens a notebook through `brulion-notebook`'s `IndexLoader` with the
+index cache of L2 (`<notebook>/.brulion/state/index-cache.bin`; docs/TAURI.md "The index cache"):
+a note whose record matches the text just read (size, 64-bit content key) is decoded instead of
+parsed, and the full-text index is taken from the cache's section instead of being built after
+the start. The file is written off the IPC path (a keeper thread, an encoder thread).
+
+**The app** (`scripts/app-control.sh`, Xvfb, x86_64, a quiet machine), the notebook of
+`scripts/bench-notebook.py` (3,000 notes of 20 blocks with links, tags and tasks, one journal day
+in thirty, plus the first day's journal: 3,001 notes, 12 MB on tmpfs), five cold starts of each
+kind in turn (before, after without a cache file, after with it), medians [range], from the
+`startup:` lines. "Before" is `main` at `5d88e6ef9` built the same way.
+
+Release build (`cargo build --release`, what users run):
+
+| | before | after, no cache yet | after, from the cache |
+| --- | --- | --- | --- |
+| opening the notebook (`backend`) | 344 ms [343–345] | 352 ms [348–358] | **282 ms** [281–282] (−18 %) |
+| of which loading the index (`startup: index:`) | – | 317 ms [314–323] | 247 ms [246–247] |
+| first `app.bootstrap` answered after the process started | 722 ms [719–825] | 729 ms [726–747] | **665 ms** [657–681] (−8 %) |
+| full-text index built after the start, in 8 ms steps holding the backend | 317 ms in 27 steps [309–317] | 320 ms in 27 steps [320–321] | none (no document left) |
+| notes parsed / taken from the cache | 3,001 / – | 3,001 / 0 | 0 / 3,001 |
+
+Debug build (the build of the section above):
+
+| | before | after, no cache yet | after, from the cache |
+| --- | --- | --- | --- |
+| opening the notebook (`backend`) | 1,565 ms [1,557–1,674] | 1,554 ms [1,550–1,558] | 1,397 ms [1,394–1,488] |
+| of which loading the index | – | 1,436 ms [1,428–1,441] | 1,279 ms [1,276–1,367] |
+| first `app.bootstrap` answered | 2,009 ms [2,001–2,230] | 1,998 ms [1,991–2,010] | 1,844 ms [1,835–1,949] |
+| full-text index built after the start | 3,617 ms in ~280 steps [3,565–4,493] | 3,779 ms in ~300 steps [3,752–3,863] | none |
+
+The cache file of this notebook is 4.8 MB (0.40× the notes); writing it takes 50–54 ms in a
+release build and 375–383 ms in a debug one, snapshot to file, of which the backend is held only
+for the snapshot's slices.
+
+**Where an open goes** (release build of `rust/`, the same notebook in memory — `MemFs` — so no
+disk, `AppShell::new` to the open notebook, a quiet machine, best of three):
+
+| | no cache: every note parsed | from the cache |
+| --- | --- | --- |
+| the whole open | 235 ms | 188 ms (−20 %) |
+| reading and hashing the files (`Vault::read_detached`) | 38 ms | 36 ms |
+| parsing a note and making its index entry (`VaultIndex::prepare`) | 145 ms | – |
+| comparing the record's content key and decoding the record | – | 75 ms |
+| the index entry of a decoded note (`VaultIndex::prepare_cached`) | – | ~18 ms |
+| merging into the index, links resolved at the end | 36 ms | 29 ms |
+| decoding the cache's full-text section | – | 5 ms |
+| the rest (scanning the folder, settings, spelling) | 16 ms | 25 ms |
+| the full-text index built after the open | 150 ms | 0 |
+
+So in an optimised build parsing is well under half of an open, not the three quarters the
+debug build of the section above showed: the cache takes a fifth off the open and all of the
+full-text build after it (the app: 344 + 317 ms of index work per start become 282 ms, and the
+backend is no longer taken for 27 steps of 8 ms while the first view loads). A first start
+without a cache costs 8 ms (2 %) more than before: the loader's bookkeeping. Two things were
+needed for the fifth: the loader used to hash every cached note's text twice (once to compare
+it with the record, once more for the index entry) and to keep a second copy of it (the entry's
+own, while the decoded blocks point into the text that was read) — 40 ms for the entries
+instead of 18, and every cached note's text held twice. `VaultIndex::prepare_cached` now takes
+the text and the key the loader has, so a note from the cache holds its text once, as a parsed
+one does.
+
+What is left is per-note work on one thread (read, hash, decode or parse, the entry): about
+150 ms of the 188 and 190 ms of the 235. `IndexLoader` can run it on a host's threads (L1); the
+app shell does not lend it any yet (TODO.md). A reload after another program changed a file
+still loads the whole notebook again, now mostly from the cache (TODO.md).

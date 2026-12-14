@@ -19,25 +19,6 @@ no open items left.
 
 ## Backlog
 
-* **Use the index cache when a notebook opens (cold start)** *(proposed by Opus 5.5 while speeding
-  up the cold start, 2026-12-14)*
-  * **Problem:** `AppShell::mount_vault` (`rust/crates/brulion-app-shell/src/shell.rs`) parses every
-    note at every start with `brulion_notebook::build_index` (`brulion-notebook/src/pages.rs`):
-    2.4 s of a 3.3 s notebook open for 3,000 notes in a debug build (docs/PERFORMANCE.md "Cold
-    start: the notebook opens beside the window"), more on a phone. The ported index cache
-    (`brulion-index/src/indexcache.rs`, `brulion-notebook/src/indexloader.rs`,
-    `indexcachekeeper.rs`; `<device state folder>/index-cache.bin`) re-parses only notes whose size,
-    mtime or content key changed, but the app shell never uses it.
-  * **Done when:** Opening a notebook loads `index-cache.bin` when it matches (parse fingerprint,
-    vault id) and parses only changed, new or removed notes; the cache is written off the RPC path
-    (on close, going to the background, or at most every 10 minutes as in L2); a corrupt or stale
-    cache falls back to a full parse; the full-text section is used when present.
-  * **Tests:** `brulion-app-shell` tests: a second open of an unchanged notebook parses 0 notes
-    (counted through `VaultFs` reads), a changed note is re-parsed, a corrupt cache file is ignored,
-    search results identical with and without the cache; the `startup: setup:` `backend` phase
-    measured before/after with 3,000 notes (`scripts/app-control.sh`), recorded in
-    docs/PERFORMANCE.md.
-
 * **Split the browser-only parity layer and the remote control's DOM bridge out of the Tauri entry
   chunk** *(proposed by Opus 5.5 while speeding up the cold start, 2026-12-14)*
   * **Problem:** The Vite entry chunk (`index-*.js`, 1.21 MB) carries
@@ -557,3 +538,80 @@ no open items left.
     docs/TAURI.md lists what Linux packages need for video.
   * **Tests:** A desktop E2E test (`tests/desktop/`) opening a note with a real WebM and MP4 embed and
     pressing Play, asserting no web-process restart in the app's log and no recovery toast.
+
+* **Open a notebook on worker threads (L1): read, decode and parse notes beside the merge**
+  *(proposed by Fable 5.2 while wiring the index cache, 2026-12-14)*
+  * **Problem:** `brulion-app-shell`'s `load_index` (`src/index_cache.rs`) runs
+    `brulion_notebook::IndexLoader` with `WorkerPool::default()`, i.e. on the one thread that opens
+    the notebook. In a release build of 3,000 notes of 20 blocks the per-note work the loader can
+    hand to workers (read and hash the file, decode the cache record or parse, prepare the entry)
+    is about 150 ms of a 190 ms open from the index cache and 190 ms of a 235 ms open without one
+    (docs/PERFORMANCE.md "Cold start: the index cache"); every app update invalidates the cache,
+    so the first start after it parses everything. `IndexLoader` already runs that work on a
+    pool's threads and merges on the owner's (docs/PERFORMANCE.md L1: 2.7× with 4 workers in the
+    C++), but no host lends the shell threads for it.
+  * **Done when:** `ShellConfig` takes a `WorkerPool` for loading (a field beside
+    `IndexCacheConfig::workers`), `src-tauri` lends `clamp(cores − 1, 1, 4)` threads on desktop and
+    Android, `mount_vault` loads with them (`IndexLoader::finish` waits for the workers), the
+    full-text documents the workers prepare are adopted so `warm_search_index` has nothing left,
+    and the browser build (no threads) is unchanged.
+  * **Tests:** `brulion-app-shell`: the same answers (`tests/index_cache.rs`' `answers`) from a
+    threaded and an inline load, with and without a cache, including a note changed while it
+    loads; `src-tauri`: a notebook opened with the pool; the cold and warm open measured before
+    and after with `scripts/bench-notebook.py` (release build), recorded in docs/PERFORMANCE.md.
+
+* **Apply file changes of other programs to the open notebook instead of loading it again**
+  *(proposed by Fable 5.2 while wiring the index cache, 2026-12-14)*
+  * **Problem:** `AppBackend::on_external_change` (`src-tauri/src/backend.rs`) answers every
+    watcher batch that is not an echo of the app's own write with `AppShell::open_vault`, which
+    mounts the notebook again: the folder is scanned, every note read and hashed and its index
+    entry rebuilt (from the index cache where its record still matches) while the backend is
+    held — one note saved by Syncthing or an editor costs a whole open (about 190 ms for 3,000
+    notes in a release build, more on a phone), and every reload re-reads the cache file.
+    `brulion_notebook::follow` (`follow_events`, `apply_changes`, `index_file`) already applies a
+    list of changed paths to a `Vault` and its `VaultIndex`.
+  * **Done when:** A watcher batch without `rescan` updates only the paths it names (created,
+    changed, removed, renamed notes and attachments, `.brulion/config.json` still reloading what
+    depends on it), open editor sessions keep following their files as now, and a full reload
+    remains for `rescan` and for a changed configuration.
+  * **Tests:** `brulion-app-shell`: after an external change of one note in a notebook of many,
+    only that file is read (counted through `VaultFs`) and search, backlinks and tasks answer as
+    after a full reload; rename, delete and a new folder; `tests/desktop/notebook-files.test.mjs`
+    still passes; the time the backend is held measured before and after (docs/PERFORMANCE.md).
+
+* **One device state folder for the app and `brulion-cli`, and documents that say where it is**
+  *(proposed by Fable 5.2 while wiring the index cache, 2026-12-14)*
+  * **Problem:** The Tauri app keeps a notebook's device state (version history, the local store,
+    now `index-cache.bin`) in `<notebook>/.brulion/state` (`vault_device_state_dir`,
+    `rust/crates/brulion-app-shell/src/lifecycle.rs`), while `brulion-cli` uses
+    `<app data>/vaults/<vault id>` (`brulion_notebook::device_state_path`,
+    `rust/crates/brulion-cli/src/context.rs`). So the two do not share history, the write lock or
+    the index cache, although docs/CLI.md says they do ("shared with the app"), and
+    `docs/guide/{en,pl,de}/File format.md` and docs/ANDROID.md tell users the device's working
+    data "lives outside the folder".
+  * **Done when:** The app and `brulion-cli` resolve the same device state folder for a notebook
+    (history written by the app is listed by `brulion-cli history list`, both read one
+    `index-cache.bin` — the identity of the cache then has to agree too: the app adds its time
+    zone to it), an existing state folder of the other place is moved or still read once, and the
+    guide (three languages), docs/CLI.md, docs/TAURI.md and docs/ANDROID.md name the real place.
+  * **Tests:** `brulion-cli` and `brulion-app-shell` tests over one notebook on `MemFs`/a temp
+    folder: a version saved by one is listed by the other, the upgrade path from each old
+    location; a doc check that the guide's sentence matches the path the code returns.
+
+* **Android E2E: the index cache is written when the app goes to the background and used by the
+  next cold start** *(proposed by Fable 5.2 while wiring the index cache, 2026-12-14)*
+  * **Problem:** On Android the notebook's index cache is saved when the activity pauses
+    (`WindowEvent::Suspended` in `src-tauri/src/lib.rs` → `index_cache::save_now`), since the
+    system may end a paused app at any time. Rust tests cover the shell's and the host's parts
+    and `tests/desktop/index-cache.test.mjs` the desktop app, but nothing runs the Android hook:
+    `tests/android/brulion.e2e.test.mjs` never has 200 notes (the cache's lower limit) and never
+    reads the `startup: index:` line.
+  * **Done when:** The Android lane gives the app a notebook of at least 200 notes before a
+    start, reads that start's `startup: index:` line (`cache absent`; from logcat or, where the
+    line does not reach it, from the app's diagnostics log through the WebView), sends the app to
+    the background (`input keyevent KEYCODE_HOME`) and finds `index-cache.bin` in the notebook's
+    `.brulion/state`, then force-stops and starts the app and reads
+    `… from the index cache, 0 parsed (cache used` — with the cold-start time of both starts in
+    the job summary (`tests/android/summary.mjs`).
+  * **Tests:** The new steps in `tests/android/brulion.e2e.test.mjs`, run by the `e2e-android`
+    label on the pull request; docs/TAURI.md "Android end-to-end tests" lists them.
