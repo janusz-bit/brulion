@@ -348,19 +348,6 @@ no open items left.
   * **Tests:** `scripts/syncthing-conflict-test.sh` locally (verified red → green) and
     `.github/workflows/integration-sync.yml` in CI.
 
-* **Recognize German `art:` query key and priority help in `brulion-cli`** *(proposed by Fable 5.2
-  in PR #305, 2026-12-14)*
-  * **Problem:** `task_query` (`rust/crates/brulion-cli/src/commands/tasks.rs:187-205`) only checks
-    for `type:`/`typ:` prefixes before prepending `type:tasks`, so `brulion-cli task list --query
-    'art:aufgaben …'` fails with `Filter "art:" may appear only once`. CLI help strings
-    (`rust/crates/brulion-cli/src/registry/defs.rs:760,2858` and the `--priority` error message)
-    also mention only Polish aliases.
-  * **Done when:** `task_query` inspects `brulion_index::query::query_key_tokens` for any `type`
-    key alias (EN/PL/DE) instead of hardcoded string prefixes, and CLI help/errors include German
-    aliases alongside English and Polish.
-  * **Tests:** Unit/CLI tests in `brulion-cli` running `task list --query 'art:aufgaben …'` and
-    negated `-art:` queries (including umlauts/diacritics).
-
 * **Support German relative date keywords in `brulion-dates` queries** *(proposed by Fable 5.2 in PR
   #305, 2026-12-14)*
   * **Problem:** `rust/crates/brulion-dates/src/expr.rs` (`keyword`, `day_word`, period and unit
@@ -659,18 +646,6 @@ no open items left.
   * **Tests:** `bash -n scripts/android-new-keystore.sh`, `shellcheck -S warning`, and markdown
     link verification across the touched docs.
 
-* **Fix `awk` version parsing under `mawk 1.3.4-20240819` in `scripts/release.sh`,
-  `scripts/clipper-pack.sh`, and `tests/scripts/tst_release.sh`** *(proposed by Fable 5.2 in PR
-  #337, 2026-12-14)*
-  * **Problem:** `sub(/".*$/, "")` in `scripts/release.sh:149`, `scripts/clipper-pack.sh:50`, and
-    `tests/scripts/tst_release.sh:60` leaves a trailing `"` under `mawk 1.3.4-20240819` (nixpkgs),
-    causing `scripts/release.sh` and `tst_release.sh` to fail with `no [workspace.package] version =
-    "X.Y.Z" found in rust/Cargo.toml`.
-  * **Done when:** All three scripts use a portable awk form (e.g. `sub(/".*/, "")`) that produces
-    identical version output under `gawk`, `mawk 1.3.4-20240123`, and `mawk 1.3.4-20240819`.
-  * **Tests:** `tests/scripts/tst_release.sh` passing with both system `gawk` and `mawk
-    1.3.4-20240819` (`nix shell nixpkgs#mawk`, `awk -> mawk` first on `PATH`).
-
 * **Guard post-await copy timers in `RemotePublishPanel.tsx` and `SettingsAndroidSection.tsx` and
   adopt `useSaveStatus` in `SettingsAndroidSection.tsx`** *(proposed by Gemini 4 Neon in PR #326,
   2026-12-14)*
@@ -686,25 +661,6 @@ no open items left.
     `SettingsAndroidSection.tsx` uses `useSaveStatus`.
   * **Tests:** Vitest fake-timer unmount-during-in-flight and repeat-click tests covering both
     components.
-
-* **Fix cascading lone-`\r` + `\n` line merge when removing a property in
-  `brulion-markdown::set_block_property`** *(observed in `Rust workspace` CI on PR #330,
-  2026-12-14)*
-  * **Problem:** `remove_line` (`rust/crates/brulion-markdown/src/blockprops.rs:109-121`) avoids
-    merging a lone `\r` on `lines[i - 1]` with an empty `\n` line at `lines[i + 1]` by replacing
-    `lines[i - 1].eol` with `lines[i].eol` (`\n`). When `lines[i - 1]` is itself an empty line
-    preceded by a lone `\r` (e.g., `content = "- zadanie żółw\r\r  ilość:: 3\n\n"`, `own_end = 2`,
-    `key = "ilość"`, `value = ""`), changing `lines[1].eol` from `\r` to `\n` makes `lines[0]`'s
-    `\r` meet `lines[1]`'s empty `\n` line, joining them into one `\r\n` (`"- zadanie żółw\r\n\n"`,
-    3 lines instead of 4) and failing `set_block_property_keeps_other_bytes`
-    (`rust/crates/brulion-markdown/tests/proptests_tokens.rs:325`).
-  * **Done when:** Removing a property line after a run of empty lone-`\r` lines never merges two
-    surviving lines into one `\r\n` (whether removing one property or multiple duplicate lines),
-    while keeping `set_block_property_keeps_other_bytes` invariants (no invented line endings,
-    unchanged surrounding text/line count, idempotent writes).
-  * **Tests:** Regression unit tests in `rust/crates/brulion-markdown` covering single and chained
-    empty `\r` lines before a removed property (including the exact Polish reproducer above) plus
-    `cargo test --locked -p brulion-markdown`.
 
 * **Refresh personal dictionary list in open `SettingsEditorSection.tsx` on `vault.changed` (or add
   `spell.removeWord`)** *(proposed by Opus 5.5 in PR #331, 2026-12-14)*
@@ -736,3 +692,40 @@ no open items left.
   * **Tests:** Building from two distinct checkout paths and `CARGO_HOME` directories yields
     byte-identical `.wasm` blobs; `cargo test --locked -p brulion-wasm-plugins --test
     builtin_freshness` and `.github/workflows/plugins.yml` pass.
+
+* **Include German date and recurrence hints in `brulion-cli` help and error messages** *(proposed
+  by Opus 5.5 in PR #340, 2026-12-14)*
+  * **Problem:** `rust/crates/brulion-cli/src/registry/defs.rs` still says `(Polish or English)`
+    for `capture`'s `text` argument (`:581`) and `date`'s summary (`:3138`), and `--every` help
+    texts (`:904`, `:1815`, `:1959`) plus `recurrence_not_understood` examples in
+    `rust/crates/brulion-cli/src/commands/tasks.rs:154-175` list only Polish/English examples
+    (`co tydzień, every weekday`) even though date and recurrence parsing already accept German
+    (`jede Woche`, `morgen`, etc.).
+  * **Done when:** All those `brulion-cli` help strings and recurrence error examples mention
+    German alongside English and Polish.
+  * **Tests:** CLI help and error tests in `rust/crates/brulion-cli/tests/args.rs` and
+    `tests/commands.rs` covering `capture`, `date`, `--every`, and invalid recurrence errors.
+
+* **Accept German habit state words in `nawyki` (WASM + Luau) and `brulion-cli habit set`**
+  *(proposed by Opus 5.5 in PR #340, verified 2026-12-14)*
+  * **Problem:** `plugins/nawyki/src/model.rs:45-47` and
+    `rust/crates/brulion-extensions/builtin/nawyki.luau:1174-1176` only parse English and Polish
+    habit state words (`done`/`zrobione`, `skipped`/`pominięte`, `open`/`brak`), and
+    `plugins/nawyki/src/i18n.rs:303`, `rust/crates/brulion-cli/src/registry/defs.rs:1480`, and
+    `rust/crates/brulion-cli/src/commands/habits.rs:284` list no German habit state words.
+  * **Done when:** Both the WASM `nawyki` plugin and Luau `nawyki.luau` accept German habit state
+    words (e.g. `erledigt`, `ja`, `übersprungen`/`uebersprungen`/`abgebrochen`, `offen`/`keine`),
+    the German/CLI help and error messages list them, and `nawyki.wasm` + `builtin/SOURCE_SHA256`
+    are rebuilt via `scripts/build-wasm-plugins.sh`.
+  * **Tests:** `plugins/nawyki` unit tests, `brulion-wasm-plugins` `builtin_freshness`, and
+    `brulion-cli` `habit set` integration tests with German words (including umlauts).
+
+* **Validate `X.Y.Z` semver format in `scripts/clipper-pack.sh`** *(proposed by Fable 5.2 in PR
+  #355, 2026-12-14)*
+  * **Problem:** `scripts/clipper-pack.sh:53` only checks `[[ -n $version ]]`, so a malformed
+    version extracted from `rust/Cargo.toml` (such as `0.48.0"` under a broken `awk`) passes
+    silently into the zip filename and `manifest.json` instead of failing like `scripts/release.sh`.
+  * **Done when:** `scripts/clipper-pack.sh` rejects any `$version` that does not match
+    `^[0-9]+\.[0-9]+\.[0-9]+$` with a clear non-zero error.
+  * **Tests:** Shell regression test (in `tests/scripts/`) passing a bad version string and
+    verifying non-zero exit plus `bash -n` and `shellcheck -S warning scripts/clipper-pack.sh`.
