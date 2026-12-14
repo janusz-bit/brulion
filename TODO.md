@@ -156,21 +156,6 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
     verifying switching UI language to `pl`/`de`/`en` updates `tr!` output live (including Todoist
     import warnings/errors).
 
-* **Trigger `tauri-release.yml` `preflight` on `.github/workflows/rust.yml` and
-  `.github/workflows/tauri-desktop.yml`, and document `check-desktop-dictionaries.py` in
-  `docs/RELEASE_TAURI.md`** *(proposed by Gemini 4 Neon in PR #360, 2026-12-14)*
-  * **Problem:** `.github/workflows/tauri-release.yml` `on.pull_request.paths` does not include
-    `.github/workflows/rust.yml` or `.github/workflows/tauri-desktop.yml`, so PRs touching only
-    those workflows do not automatically run `tests/scripts/tst_pages_workflows.py`; also
-    `docs/RELEASE_TAURI.md` does not yet list `scripts/check-desktop-dictionaries.py`, the
-    expanded `tauri-desktop.yml` PR triggers, the Windows portable `.zip` dictionaries, or
-    `tests/scripts/tst_check_desktop_dictionaries.py` under "Checking Scripts & Workflows Locally".
-  * **Done when:** Both workflows are added to `tauri-release.yml` `on.pull_request.paths` (and
-    asserted in `tests/scripts/tst_pages_workflows.py`), and `docs/RELEASE_TAURI.md` documents the
-    desktop dictionary verification script and test.
-  * **Tests:** `python3 tests/scripts/tst_pages_workflows.py .` and PyYAML validation of
-    `.github/workflows/tauri-release.yml`.
-
 * **Match Rust `tabs.open` target identity and `tabs.close` pinned/localized semantics in
   `web/src/rpc/transports/mock.ts`** *(proposed by Gemini 4 Neon in PR #366, 2026-12-14)*
   * **Problem:** `tabs.open` (`web/src/rpc/transports/mock.ts:6072-6076`) deduplicates tabs only by
