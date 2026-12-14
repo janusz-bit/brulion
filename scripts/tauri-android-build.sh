@@ -553,6 +553,9 @@ AXML_TYPE_BOOLEAN = 0x12
 
 RES_ATTR_LABEL = 0x01010001
 RES_ATTR_NAME = 0x01010003
+RES_ATTR_ALLOW_BACKUP = 0x01010280
+RES_ATTR_FULL_BACKUP_CONTENT = 0x010104EB
+RES_ATTR_DATA_EXTRACTION_RULES = 0x0101063E
 
 PLAY_FORBIDDEN_PERMISSIONS = (
     "android.permission.MANAGE_EXTERNAL_STORAGE",
@@ -569,6 +572,11 @@ class ManifestInfo:
     request_legacy_external_storage: bool | None = None
     app_label: str | None = None
     app_label_is_ref: bool = False
+    # Android's own backup: the plugin's manifest names res/xml rules that leave out the
+    # keychain's secrets (<dataDir>/.brulion-keystore) and downloaded models.
+    allow_backup: bool | None = None
+    full_backup_content_is_ref: bool = False
+    data_extraction_rules_is_ref: bool = False
 
 
 def decode_utf8_len(data: bytes, off: int, limit: int) -> tuple[int, int]:
@@ -695,6 +703,21 @@ def parse_axml_manifest(data: bytes) -> ManifestInfo:
                                 sv = attr_str_val()
                                 if sv is not None:
                                     info.request_legacy_external_storage = sv.lower() == "true"
+                        elif res_id == RES_ATTR_ALLOW_BACKUP or (ns_str == ANDROID_NS and name_str == "allowBackup"):
+                            if tv_type == AXML_TYPE_BOOLEAN:
+                                info.allow_backup = tv_data != 0
+                            else:
+                                sv = attr_str_val()
+                                if sv is not None:
+                                    info.allow_backup = sv.lower() == "true"
+                        elif res_id == RES_ATTR_FULL_BACKUP_CONTENT or (
+                            ns_str == ANDROID_NS and name_str == "fullBackupContent"
+                        ):
+                            info.full_backup_content_is_ref = tv_type == AXML_TYPE_REFERENCE
+                        elif res_id == RES_ATTR_DATA_EXTRACTION_RULES or (
+                            ns_str == ANDROID_NS and name_str == "dataExtractionRules"
+                        ):
+                            info.data_extraction_rules_is_ref = tv_type == AXML_TYPE_REFERENCE
             stack.append(tag)
         elif ckind == AXML_END_ELEMENT:
             if stack:
@@ -849,6 +872,15 @@ def parse_pb_manifest(data: bytes) -> ManifestInfo:
                         info.request_legacy_external_storage = item_bool
                     elif raw_val:
                         info.request_legacy_external_storage = raw_val.lower() == "true"
+                elif res_id == RES_ATTR_ALLOW_BACKUP or (ns == ANDROID_NS and name == "allowBackup"):
+                    if item_bool is not None:
+                        info.allow_backup = item_bool
+                    elif raw_val:
+                        info.allow_backup = raw_val.lower() == "true"
+                elif res_id == RES_ATTR_FULL_BACKUP_CONTENT or (ns == ANDROID_NS and name == "fullBackupContent"):
+                    info.full_backup_content_is_ref = is_ref
+                elif res_id == RES_ATTR_DATA_EXTRACTION_RULES or (ns == ANDROID_NS and name == "dataExtractionRules"):
+                    info.data_extraction_rules_is_ref = is_ref
     return info
 
 
@@ -898,6 +930,24 @@ if args.expected_label:
             file=sys.stderr,
         )
         sys.exit(1)
+
+# Every package, Play or not: Android's own backup and the transfer to a new phone follow the
+# plugin's res/xml rules, which leave out the keychain's secrets (<dataDir>/.brulion-keystore).
+# Android 12+ reads dataExtractionRules and still transfers data between devices when
+# allowBackup="false", so it is required always; fullBackupContent (Android 11 and older) unless
+# backups are off altogether.
+missing_rules = []
+if not info.data_extraction_rules_is_ref:
+    missing_rules.append("android:dataExtractionRules")
+if info.allow_backup is not False and not info.full_backup_content_is_ref:
+    missing_rules.append("android:fullBackupContent")
+if missing_rules:
+    print(
+        f"error: {args.path}: application lacks {' and '.join(missing_rules)} naming the res/xml backup rules: "
+        "Android's backup would take the keychain's secrets (.brulion-keystore)",
+        file=sys.stderr,
+    )
+    sys.exit(1)
 
 if args.play:
     forbidden = sorted(set(info.permissions) & set(PLAY_FORBIDDEN_PERMISSIONS))

@@ -184,6 +184,12 @@ mod contract_tests {
     const KOTLIN_RING_TIMEOUT: &str =
         include_str!("../android/src/main/java/io/github/januszbit/brulion/android/RingTimeout.kt");
     const MANIFEST: &str = include_str!("../android/src/main/AndroidManifest.xml");
+    const PRIVACY_DOC: &str = include_str!("../../../../docs/PRIVACY.md");
+    /// Where the app keeps secrets and downloaded models (`src-tauri/src`): the backup rules must
+    /// name the folders this code writes to.
+    const KEYCHAIN_RS: &str = include_str!("../../../src/keychain.rs");
+    const LOCAL_AI_RS: &str = include_str!("../../../src/local_ai.rs");
+    const SHELL_LIB_RS: &str = include_str!("../../../src/lib.rs");
 
     const LISTENER_COMMANDS: &[&str] = &["register_listener", "remove_listener"];
 
@@ -381,6 +387,196 @@ mod contract_tests {
                 )),
                 "AndroidManifest.xml lacks {component}"
             );
+        }
+    }
+
+    /// A file under `android/src/main/res/xml/`, read when the test runs (a missing file fails the
+    /// test instead of the build).
+    fn res_xml(name: &str) -> String {
+        let path = format!(
+            "{}/android/src/main/res/xml/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("cannot read {path}: {err}"))
+    }
+
+    /// Folders of the app's data directory (`Context.getDataDir()`, the backup domain `root`)
+    /// that Android's own backup and the transfer to a new phone leave out: the secrets
+    /// (`keychain.rs`) and downloaded models (`local_ai.rs`, over the cloud backup's 25 MB quota).
+    const LEFT_OUT_OF_BACKUP: &[&str] = &[".brulion-keystore", "models"];
+
+    #[test]
+    fn backup_rules_leave_out_the_keychain_and_downloaded_models() {
+        // The merged application element takes these from this library manifest (Tauri's
+        // generated app manifest sets none of them); both rule files are needed: Android 12+
+        // ignores fullBackupContent and still transfers data between devices with allowBackup=false.
+        for attr in [
+            r#"android:allowBackup="true""#,
+            r#"android:fullBackupContent="@xml/brulion_backup_rules""#,
+            r#"android:dataExtractionRules="@xml/brulion_data_extraction_rules""#,
+        ] {
+            assert_eq!(
+                MANIFEST.matches(attr).count(),
+                1,
+                "AndroidManifest.xml <application> lacks {attr}"
+            );
+        }
+        let full = res_xml("brulion_backup_rules.xml");
+        let extraction = res_xml("brulion_data_extraction_rules.xml");
+        assert_eq!(full.matches("<full-backup-content>").count(), 1);
+        assert_eq!(
+            extraction
+                .matches(r#"<cloud-backup disableIfNoEncryptionCapabilities="true">"#)
+                .count(),
+            1,
+            "the cloud backup must only run when it is end-to-end encrypted"
+        );
+        assert_eq!(extraction.matches("<device-transfer>").count(), 1);
+        for dir in LEFT_OUT_OF_BACKUP {
+            let rule = format!(r#"<exclude domain="root" path="{dir}" />"#);
+            assert_eq!(
+                full.matches(&rule).count(),
+                1,
+                "brulion_backup_rules.xml does not leave out {dir}"
+            );
+            assert_eq!(
+                extraction.matches(&rule).count(),
+                2,
+                "brulion_data_extraction_rules.xml must leave out {dir} in cloud-backup and device-transfer"
+            );
+        }
+        // An <include> would turn every exclusion into an exception to it.
+        for (name, rules) in [("full", &full), ("extraction", &extraction)] {
+            assert!(
+                !rules.contains("<include"),
+                "{name} backup rules include paths"
+            );
+        }
+    }
+
+    #[test]
+    fn backup_rules_name_the_folders_the_code_writes() {
+        // keychain.rs keeps Android secrets in <app_data_dir>/.brulion-keystore, and app_data_dir
+        // is Tauri's PathPlugin.getDataDir (activity.dataDir): the backup domain `root`.
+        assert!(KEYCHAIN_RS.contains(r#"base.join(".brulion-keystore")"#));
+        assert!(SHELL_LIB_RS.contains("keychain::set_android_data_dir(data_dir)"));
+        assert!(SHELL_LIB_RS.contains("if let Ok(data_dir) = app.path().app_data_dir() {"));
+        // local_ai.rs downloads models into <app_data_dir>/models/<kind>.
+        assert!(LOCAL_AI_RS.contains(r#"let dir = base.join("models").join(kind.subdir());"#));
+    }
+
+    /// The permissions `tauri android init` puts into the generated app manifest itself.
+    const TAURI_TEMPLATE_PERMISSIONS: &[&str] = &["INTERNET"];
+
+    /// docs/PRIVACY.md's "Android permissions" table, row by row (English, Polish) with the
+    /// permissions each row explains.
+    const PRIVACY_TABLE: &[(&str, &str, &[&str])] = &[
+        ("Internet", "Internet", &["INTERNET"]),
+        ("Notifications", "Powiadomienia", &["POST_NOTIFICATIONS"]),
+        (
+            "Alarms & reminders (exact alarms)",
+            "Alarmy i przypomnienia (dokładne alarmy)",
+            &["SCHEDULE_EXACT_ALARM"],
+        ),
+        (
+            "Full-screen notifications",
+            "Powiadomienia pełnoekranowe",
+            &["USE_FULL_SCREEN_INTENT"],
+        ),
+        (
+            "Run at startup",
+            "Uruchamianie przy starcie",
+            &["RECEIVE_BOOT_COMPLETED"],
+        ),
+        ("Vibration", "Wibracje", &["VIBRATE"]),
+        (
+            "Keep the device awake, foreground service (data sync)",
+            "Zapobieganie uśpieniu, usługa na pierwszym planie (synchronizacja danych)",
+            &[
+                "WAKE_LOCK",
+                "FOREGROUND_SERVICE",
+                "FOREGROUND_SERVICE_DATA_SYNC",
+            ],
+        ),
+        ("Biometrics", "Biometria", &["USE_BIOMETRIC"]),
+    ];
+
+    /// Permissions only the app from GitHub and F-Droid has (android/play/AndroidManifest.xml
+    /// removes them), explained in the paragraph under the table.
+    const PRIVACY_NON_PLAY: &[&str] = &[
+        "MANAGE_EXTERNAL_STORAGE",
+        "READ_EXTERNAL_STORAGE",
+        "WRITE_EXTERNAL_STORAGE",
+        "USE_EXACT_ALARM",
+    ];
+
+    fn manifest_permissions(manifest: &str) -> std::collections::BTreeSet<String> {
+        let mut perms = std::collections::BTreeSet::new();
+        for chunk in manifest.split("<uses-permission").skip(1) {
+            let element = &chunk[..chunk.find('>').expect("unterminated <uses-permission")];
+            let name = element
+                .split("android:name=\"android.permission.")
+                .nth(1)
+                .and_then(|rest| rest.split('"').next())
+                .expect("<uses-permission> without android:name");
+            perms.insert(name.to_string());
+        }
+        perms
+    }
+
+    /// The first cells of the table rows under `heading` (up to the next heading).
+    fn privacy_table_rows(heading: &str) -> Vec<String> {
+        let start = PRIVACY_DOC
+            .find(heading)
+            .unwrap_or_else(|| panic!("docs/PRIVACY.md lacks {heading}"));
+        let section = &PRIVACY_DOC[start + heading.len()..];
+        let section = &section[..section.find("\n#").unwrap_or(section.len())];
+        section
+            .lines()
+            .filter(|l| l.starts_with("| ") && !l.starts_with("|---"))
+            .skip(1) // the header row
+            .map(|l| l.split('|').nth(1).unwrap_or("").trim().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn privacy_policy_lists_exactly_the_manifest_permissions() {
+        let declared = manifest_permissions(MANIFEST);
+        let shipped: std::collections::BTreeSet<String> = declared
+            .iter()
+            .cloned()
+            .chain(TAURI_TEMPLATE_PERMISSIONS.iter().map(|p| p.to_string()))
+            .collect();
+
+        let explained: std::collections::BTreeSet<String> = PRIVACY_TABLE
+            .iter()
+            .flat_map(|(_, _, perms)| perms.iter())
+            .chain(PRIVACY_NON_PLAY.iter())
+            .map(|p| p.to_string())
+            .collect();
+        assert_eq!(
+            explained, shipped,
+            "docs/PRIVACY.md explains other permissions than the Android app asks for"
+        );
+
+        let english: Vec<&str> = PRIVACY_TABLE.iter().map(|(en, _, _)| *en).collect();
+        let polish: Vec<&str> = PRIVACY_TABLE.iter().map(|(_, pl, _)| *pl).collect();
+        assert_eq!(privacy_table_rows("## Android permissions"), english);
+        assert_eq!(privacy_table_rows("## Uprawnienia na Androidzie"), polish);
+
+        for absent in [
+            "RECORD_AUDIO",
+            "MODIFY_AUDIO_SETTINGS",
+            "CAMERA",
+            "ACCESS_NETWORK_STATE",
+        ] {
+            assert!(
+                !shipped.contains(absent),
+                "the manifest now asks for {absent}"
+            );
+        }
+        for text in ["All files access", "Dostęp do wszystkich plików"] {
+            assert!(PRIVACY_DOC.contains(text), "docs/PRIVACY.md lacks {text}");
         }
     }
 }

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What leaves the device with Android's own backup and with a transfer to a new phone on
+     Android 12+ (older versions read brulion_backup_rules.xml). Domain "root" is the app's data
+     directory (Context.getDataDir(), Tauri's app_data_dir on Android).
+
+     * .brulion-keystore: passwords, API keys and tokens (src-tauri/src/keychain.rs) stay on the
+       device that was given them; after a restore or a transfer Brulion asks for them again.
+     * models: models downloaded to run on the device (src-tauri/src/local_ai.rs), see
+       brulion_backup_rules.xml.
+     * disableIfNoEncryptionCapabilities: notes go to the cloud only when the backup is
+       end-to-end encrypted with the screen lock, never readable by the backup service.
+
+     Checked by src-tauri/plugins/brulion-android/src/lib.rs (backup_rules_*); docs/PRIVACY.md
+     describes it. -->
+<data-extraction-rules>
+    <cloud-backup disableIfNoEncryptionCapabilities="true">
+        <exclude domain="root" path=".brulion-keystore" />
+        <exclude domain="root" path="models" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="root" path=".brulion-keystore" />
+        <exclude domain="root" path="models" />
+    </device-transfer>
+</data-extraction-rules>

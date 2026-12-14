@@ -34,8 +34,21 @@
     <!-- BiometricPrompt / device credential unlock (normal install-time permission). -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
-    <!-- Android 10 keeps the classic file API for shared storage with this flag. -->
-    <application android:requestLegacyExternalStorage="true">
+    <!-- requestLegacyExternalStorage: Android 10 keeps the classic file API for shared storage.
+         allowBackup, fullBackupContent (Android 11 and older) and dataExtractionRules
+         (Android 12+): Android's own backup and the transfer to a new phone leave out the
+         keychain's secrets (<dataDir>/.brulion-keystore, src-tauri/src/keychain.rs) and
+         downloaded models (<dataDir>/models, src-tauri/src/local_ai.rs); a cloud backup on
+         Android 12+ runs only end-to-end encrypted. Tauri's generated app manifest sets none of
+         these attributes, so the merged <application> takes them from here; a manifest that
+         sets other values fails the merge instead of shipping without the rules.
+         scripts/tauri-android-build.sh checks every built APK/AAB for them. -->
+    <application
+        android:requestLegacyExternalStorage="true"
+        android:allowBackup="true"
+        android:fullBackupContent="@xml/brulion_backup_rules"
+        android:dataExtractionRules="@xml/brulion_data_extraction_rules"
+        tools:targetApi="31">
 
         <!-- Reminders & alarms -->
         <receiver

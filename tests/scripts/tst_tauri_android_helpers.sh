@@ -858,6 +858,24 @@ AXML_ATTR_IDS = {
     "name": 0x01010003,
     "versionCode": 0x0101021B,
     "requestLegacyExternalStorage": 0x01010602,
+    "allowBackup": 0x01010280,
+    "fullBackupContent": 0x010104EB,
+    "dataExtractionRules": 0x0101063E,
+}
+
+# What the application element says about Android's own backup (the plugin's
+# AndroidManifest.xml): "rules" = allowBackup + fullBackupContent + dataExtractionRules naming
+# the res/xml rules that leave out the keychain's secrets; the others are what a regression
+# would ship.
+BACKUP_ATTRS = {
+    "rules": [("allowBackup", True), ("fullBackupContent", ("ref", 0x7F150000)), ("dataExtractionRules", ("ref", 0x7F150001))],
+    "none": [],
+    "allow-only": [("allowBackup", True)],
+    "no-extraction": [("allowBackup", True), ("fullBackupContent", ("ref", 0x7F150000))],
+    "no-full-backup": [("allowBackup", True), ("dataExtractionRules", ("ref", 0x7F150001))],
+    "disabled": [("allowBackup", False)],
+    "disabled-with-rules": [("allowBackup", False), ("dataExtractionRules", ("ref", 0x7F150001))],
+    "literal-rules": [("allowBackup", True), ("fullBackupContent", "true"), ("dataExtractionRules", "res/xml/x.xml")],
 }
 
 
@@ -873,6 +891,7 @@ def build_axml_manifest(
     label: object = "Brulion",
     request_legacy_external_storage: bool | None = None,
     utf8: bool = True,
+    backup: str = "rules",
 ) -> bytes:
     strings: list[str] = list(AXML_ATTR_IDS)
     nodes = bytearray()
@@ -925,6 +944,7 @@ def build_axml_manifest(
         app_attrs.append((ANDROID_NS_URI, "label", label))
     if request_legacy_external_storage is not None:
         app_attrs.append((ANDROID_NS_URI, "requestLegacyExternalStorage", request_legacy_external_storage))
+    app_attrs += [(ANDROID_NS_URI, name, val) for name, val in BACKUP_ATTRS[backup]]
     start("application", app_attrs)
     end("application")
     end("manifest")
@@ -1019,6 +1039,7 @@ def build_pb_manifest(
     sdk23_permissions: list[str] = (),
     label: object = "Brulion",
     request_legacy_external_storage: bool | None = None,
+    backup: str = "rules",
 ) -> bytes:
     attrs = [pb_attr(ANDROID_NS_URI, "versionCode", "480010", 0x0101021B)]
     if package is not None:
@@ -1033,6 +1054,7 @@ def build_pb_manifest(
         app_attrs.append(pb_attr(ANDROID_NS_URI, "label", label, 0x01010001))
     if request_legacy_external_storage is not None:
         app_attrs.append(pb_attr(ANDROID_NS_URI, "requestLegacyExternalStorage", request_legacy_external_storage, 0x01010602))
+    app_attrs += [pb_attr(ANDROID_NS_URI, name, val, AXML_ATTR_IDS[name]) for name, val in BACKUP_ATTRS[backup]]
     children.append(pb_element("application", app_attrs))
     return pb_bytes(1, pb_element("manifest", attrs, children))
 
@@ -1263,6 +1285,39 @@ with tempfile.TemporaryDirectory() as td:
     missing_pkg_aab = write_pkg(root / "nopkg.aab", "base/manifest/AndroidManifest.xml", build_pb_manifest(None, SAFE_PLAY_PERMS))
     r_nopkg = verify_manifest("aab", missing_pkg_aab, "io.github.januszbit.brulion.play", play=True)
     check("verify_package_manifest refuses manifest missing package attribute", r_nopkg.returncode != 0 and "package" in r_nopkg.stderr)
+
+    # Android's own backup (Auto Backup to Google, adb backup, the transfer to a new phone) must
+    # follow the plugin's rules that leave out the keychain's secrets (<dataDir>/.brulion-keystore):
+    # every package, Play or not, names both rule files. allowBackup="false" alone is not enough:
+    # Android 12+ still transfers the data between devices without dataExtractionRules.
+    for play in (True, False):
+        pkg = "io.github.januszbit.brulion.play" if play else "io.github.januszbit.brulion"
+        flavor = "Play" if play else "non-Play"
+        for kind, member in (("apk", "AndroidManifest.xml"), ("aab", "base/manifest/AndroidManifest.xml")):
+            for backup in ("none", "allow-only", "no-extraction", "no-full-backup", "disabled", "literal-rules"):
+                data = (
+                    build_axml_manifest(pkg, SAFE_PLAY_PERMS, label="Brulion", backup=backup)
+                    if kind == "apk"
+                    else build_pb_manifest(pkg, SAFE_PLAY_PERMS, label="Brulion", backup=backup)
+                )
+                path = write_pkg(root / f"backup-{flavor}-{backup}.{kind}", member, data)
+                r_bk = verify_manifest(kind, path, pkg, "Brulion", play=play)
+                check(
+                    f"verify_package_manifest refuses {flavor} {kind.upper()} whose backup would take the secrets ({backup})",
+                    r_bk.returncode != 0 and ".brulion-keystore" in r_bk.stderr,
+                )
+            for backup in ("rules", "disabled-with-rules"):
+                data = (
+                    build_axml_manifest(pkg, SAFE_PLAY_PERMS, label="Brulion", backup=backup)
+                    if kind == "apk"
+                    else build_pb_manifest(pkg, SAFE_PLAY_PERMS, label="Brulion", backup=backup)
+                )
+                path = write_pkg(root / f"backup-ok-{flavor}-{backup}.{kind}", member, data)
+                r_ok = verify_manifest(kind, path, pkg, "Brulion", play=play)
+                check(
+                    f"verify_package_manifest accepts {flavor} {kind.upper()} with the backup rules ({backup})",
+                    r_ok.returncode == 0,
+                )
 
 # 13. .github/workflows/tauri-android.yml exposes id_suffix, app_label, and Play .play/Brulion
 #     defaults in both workflow_dispatch and workflow_call, and parses cleanly as YAML.

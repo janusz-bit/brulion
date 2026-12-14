@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What Android's own backup leaves out of the app's data on Android 11 and older (Auto Backup
+     to the user's Google account, adb backup; Android 12+ reads
+     brulion_data_extraction_rules.xml instead). Domain "root" is the app's data directory
+     (Context.getDataDir(), Tauri's app_data_dir on Android).
+
+     * .brulion-keystore: passwords, API keys and tokens (src-tauri/src/keychain.rs) stay on the
+       device that was given them; after a restore Brulion asks for them again.
+     * models: models downloaded to run on the device (src-tauri/src/local_ai.rs) are downloaded
+       again where they are wanted; with them the app's data would be over the backup's 25 MB
+       quota, and then nothing of it is backed up.
+
+     No include rule: everything else follows Android's defaults. Checked by
+     src-tauri/plugins/brulion-android/src/lib.rs (backup_rules_*); docs/PRIVACY.md describes it. -->
+<full-backup-content>
+    <exclude domain="root" path=".brulion-keystore" />
+    <exclude domain="root" path="models" />
+</full-backup-content>
