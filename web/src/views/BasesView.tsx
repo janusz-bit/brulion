@@ -35,8 +35,10 @@ import {
 } from 'react';
 import { Button, Chip } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import { normalizeRpcError, type BaseFileSummaryDto, type RichBaseBlock } from '@/rpc';
+import { normalizeRpcError, type BaseFileSummaryDto, type BaseRowDto, type RichBaseBlock } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { findDropTargetAtPoint, usePointerDrag } from '@/utils/pointerDnd';
+import { PointerDragGhost } from '@/utils/PointerDragGhost';
 import {
   checkboxValueFromText,
   clampGridPos,
@@ -139,6 +141,141 @@ function buildMonthGrid(year: number, monthIndex: number): Array<{ iso: string; 
     });
   }
   return cells;
+}
+
+function shiftIsoDate(iso: string, deltaDays: number): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!m) return iso;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + deltaDays);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+export interface BaseCalendarDateField {
+  property: string;
+  colIdx: number;
+  editable: boolean;
+}
+
+const ISO_DATE_PREFIX_RE = /^\d{4}-\d{2}-\d{2}/;
+const ISO_DATE_WITH_TIME_RE =
+  /^(\d{4}-\d{2}-\d{2})([ T]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)$/;
+
+/** Resolves the property and column index that backs a Bases calendar view. */
+export function resolveBaseCalendarDateField(block: RichBaseBlock): BaseCalendarDateField | null {
+  const bare = (raw: string) => raw.replace(/^note\./i, '').trim().toLowerCase();
+  if (block.groupProperty) {
+    const target = bare(block.groupProperty);
+    const colIdx = block.columns.findIndex(
+      (c) => bare(c.property || c.id) === target || bare(c.id) === target,
+    );
+    const col = colIdx >= 0 ? block.columns[colIdx] : undefined;
+    return {
+      property: col?.property || block.groupProperty.replace(/^note\./i, ''),
+      colIdx,
+      editable: col ? col.editable : true,
+    };
+  }
+  const editableDateColIdx = block.columns.findIndex(
+    (c) => c.editable && (c.typeName === 'date' || c.typeName === 'datetime'),
+  );
+  if (editableDateColIdx >= 0) {
+    const col = block.columns[editableDateColIdx]!;
+    return {
+      property: (col.property || col.id).replace(/^note\./i, ''),
+      colIdx: editableDateColIdx,
+      editable: true,
+    };
+  }
+  const anyDateColIdx = block.columns.findIndex(
+    (c) => c.typeName === 'date' || c.typeName === 'datetime',
+  );
+  if (anyDateColIdx >= 0) {
+    const col = block.columns[anyDateColIdx]!;
+    return {
+      property: (col.property || col.id).replace(/^note\./i, ''),
+      colIdx: anyDateColIdx,
+      editable: col.editable,
+    };
+  }
+  const namedDateColIdx = block.columns.findIndex((c) => {
+    const name = bare(c.property || c.id);
+    return name === 'date' || name === 'due' || name === 'deadline' || name === 'scheduled';
+  });
+  if (namedDateColIdx >= 0) {
+    const col = block.columns[namedDateColIdx]!;
+    return {
+      property: (col.property || col.id).replace(/^note\./i, ''),
+      colIdx: namedDateColIdx,
+      editable: col.editable,
+    };
+  }
+  if (block.rows.some((r) => Boolean(r.date && ISO_DATE_PREFIX_RE.test(r.date)))) {
+    return { property: 'date', colIdx: -1, editable: true };
+  }
+  return null;
+}
+
+/** Returns the row's raw ISO date (preserving any time component from its date cell). */
+export function getBaseRowRawDate(row: BaseRowDto, colIdx: number): string | null {
+  if (colIdx >= 0) {
+    const cellText = row.cells[colIdx]?.text?.trim() ?? '';
+    if (ISO_DATE_PREFIX_RE.test(cellText)) return cellText;
+  }
+  const fallback = row.date?.trim() ?? '';
+  if (ISO_DATE_PREFIX_RE.test(fallback)) return fallback;
+  return null;
+}
+
+/** Replaces the YYYY-MM-DD portion while keeping any existing time suffix (`HH:MM`, `THH:MM`, etc.). */
+export function replaceIsoDatePreservingTime(
+  rawDate: string | null | undefined,
+  targetIso: string,
+): { value: string; valueType: 'date' | 'datetime' } {
+  const trimmed = (rawDate ?? '').trim();
+  const match = ISO_DATE_WITH_TIME_RE.exec(trimmed);
+  if (match && match[2]) {
+    return { value: `${targetIso}${match[2]}`, valueType: 'datetime' };
+  }
+  return { value: targetIso, valueType: 'date' };
+}
+
+interface BoardDragItem {
+  rowPath: string;
+  cardTitle: string;
+  fromKey: string;
+  fromValue: string;
+  fromLabel: string;
+}
+
+interface BoardMoveStep {
+  rowPath: string;
+  cardTitle: string;
+  property: string;
+  fromValue: string;
+  fromLabel: string;
+  toValue: string;
+  toLabel: string;
+  undone?: boolean;
+}
+
+interface BaseCalDragItem {
+  rowPath: string;
+  title: string;
+  rawDate: string;
+  fromIso: string;
+}
+
+interface BaseCalMoveStep {
+  rowPath: string;
+  title: string;
+  property: string;
+  beforeValue: string;
+  beforeType: 'date' | 'datetime';
+  beforeIso: string;
+  afterValue: string;
+  afterType: 'date' | 'datetime';
+  afterIso: string;
+  undone?: boolean;
 }
 
 function parseQueryClauses(source: string): string[] {
@@ -369,23 +506,44 @@ export function BaseBlockRenderer({
   const [queryDraft, setQueryDraft] = useState(querySource);
   const [queryStatus, setQueryStatus] = useState<{ error: boolean; text: string } | null>(null);
 
-  // Board DnD, keyboard grab, and Add Card
-  const [draggedCardPath, setDraggedCardPath] = useState<string | null>(null);
-  const [dropColKey, setDropColKey] = useState<string | null>(null);
+  // Board Pointer-Events DnD, keyboard grab, Undo, and Add Card
+  const boardRef = useRef<HTMLDivElement | null>(null);
+  const boardUndoStackRef = useRef<BoardMoveStep[]>([]);
   const [grabbedCard, setGrabbedCard] = useState<{ path: string; title: string; colIdx: number } | null>(null);
   const [boardLiveMsg, setBoardLiveMsg] = useState('');
   const [addingColKey, setAddingColKey] = useState<string | null>(null);
   const [newCardTitle, setNewCardTitle] = useState('');
 
-  // Calendar month navigation
+  // Calendar Pointer-Events DnD, keyboard reschedule, Undo, and month navigation
+  const calRef = useRef<HTMLDivElement | null>(null);
+  const calUndoStackRef = useRef<BaseCalMoveStep[]>([]);
+  const [grabbedCalItem, setGrabbedCalItem] = useState<{
+    path: string;
+    title: string;
+    rawDate: string;
+    fromIso: string;
+    targetIso: string;
+  } | null>(null);
+  const [calLiveMsg, setCalLiveMsg] = useState('');
+  const calDateField = useMemo(() => resolveBaseCalendarDateField(block), [block]);
+
   const todayIso = useMemo(() => {
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   }, []);
   const [calMonth, setCalMonth] = useState(() => {
-    const firstDated = block.rows.find((r) => r.date && /^\d{4}-\d{2}/.test(r.date))?.date;
+    const dateField = resolveBaseCalendarDateField(block);
+    const colIdx = dateField?.colIdx ?? -1;
+    let firstDated: string | undefined;
+    for (const r of block.rows) {
+      const raw = getBaseRowRawDate(r, colIdx);
+      if (raw) {
+        firstDated = raw;
+        break;
+      }
+    }
     if (firstDated) {
-      const [y, m] = firstDated.split('-').map(Number);
+      const [y, m] = firstDated.slice(0, 10).split('-').map(Number);
       if (y && m) return { year: y, month: m - 1 };
     }
     const now = new Date();
@@ -610,6 +768,10 @@ export function BaseBlockRenderer({
   useEffect(() => {
     undoStackRef.current = [];
     redoStackRef.current = [];
+    boardUndoStackRef.current = [];
+    calUndoStackRef.current = [];
+    setGrabbedCard(null);
+    setGrabbedCalItem(null);
   }, [gridIdentity]);
 
   /** What the grid knows of a cell: its value, and whether a key or a paste may write it. */
@@ -1098,6 +1260,316 @@ export function BaseBlockRenderer({
     });
   };
 
+  const canSaveBaseProp = Boolean(onCellSave || onCellsSave);
+  const canSaveCalDate = Boolean(canSaveBaseProp && calDateField?.editable);
+
+  const saveSingleBaseProperty = useCallback(
+    async (
+      rowPageId: string,
+      property: string,
+      value: string,
+      valueType?: string,
+    ): Promise<boolean> => {
+      const savers = cellSaversRef.current;
+      if (!savers.onCellSave && !savers.onCellsSave) return false;
+      try {
+        if (savers.onCellSave) {
+          await savers.onCellSave(rowPageId, property, value, valueType);
+          return true;
+        }
+        if (savers.onCellsSave) {
+          const flags = await savers.onCellsSave([{ rowPageId, property, value, valueType }]);
+          return flags ? flags[0] !== false : true;
+        }
+      } catch {
+        pushToast({
+          id: `base-dnd-save-err-${Date.now()}`,
+          message: t('baseViewCellSaveError'),
+          tone: 'danger',
+        });
+        return false;
+      }
+      return false;
+    },
+    [pushToast, t],
+  );
+
+  const undoBoardMove = useCallback(
+    async (onlyStep?: BoardMoveStep) => {
+      const stack = boardUndoStackRef.current;
+      let step: BoardMoveStep | undefined;
+      if (onlyStep) {
+        if (onlyStep.undone) return;
+        step = onlyStep;
+        const idx = stack.indexOf(onlyStep);
+        if (idx >= 0) stack.splice(idx, 1);
+      } else {
+        while (stack.length > 0) {
+          const candidate = stack.pop();
+          if (candidate && !candidate.undone) {
+            step = candidate;
+            break;
+          }
+        }
+      }
+      if (!step) return;
+      step.undone = true;
+      const ok = await saveSingleBaseProperty(step.rowPath, step.property, step.fromValue);
+      if (ok) {
+        setBoardLiveMsg(
+          t('baseViewBoardUndone', { card: step.cardTitle, column: step.fromLabel }),
+        );
+      } else {
+        step.undone = false;
+      }
+    },
+    [saveSingleBaseProperty, t],
+  );
+
+  const moveBoardCard = useCallback(
+    async (
+      rowPath: string,
+      cardTitle: string,
+      fromValue: string,
+      fromLabel: string,
+      toGroup: { value: string; label: string; droppable: boolean },
+    ) => {
+      if (!toGroup.droppable || toGroup.value === fromValue) return;
+      const ok = await saveSingleBaseProperty(rowPath, effectiveGroupProp, toGroup.value);
+      if (!ok) return;
+      const step: BoardMoveStep = {
+        rowPath,
+        cardTitle,
+        property: effectiveGroupProp,
+        fromValue,
+        fromLabel,
+        toValue: toGroup.value,
+        toLabel: toGroup.label,
+      };
+      boardUndoStackRef.current.push(step);
+      if (boardUndoStackRef.current.length > GRID_UNDO_LIMIT) {
+        boardUndoStackRef.current.shift();
+      }
+      const message = t('baseViewBoardDropped', { card: cardTitle, column: toGroup.label });
+      setBoardLiveMsg(message);
+      pushToast({
+        id: `base-board-move-${Date.now()}`,
+        message,
+        actionLabel: t('baseGridUndo'),
+        onAction: () => {
+          void undoBoardMove(step);
+        },
+      });
+    },
+    [effectiveGroupProp, pushToast, saveSingleBaseProperty, t, undoBoardMove],
+  );
+
+  const boardDnd = usePointerDrag<BoardDragItem, string>({
+    disabled: !canSaveBaseProp || effectiveKind !== 'board',
+    autoScrollContainer: () => boardRef.current,
+    shouldIgnoreStart: (event) => {
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      return Boolean(
+        target?.closest('.base-board__move-btn, .bv-board__add, .bv-board__add-form'),
+      );
+    },
+    resolveDropTarget: (x, y) => {
+      const direct = findDropTargetAtPoint(
+        x,
+        y,
+        '[data-dnd-board-col]',
+        (el) => el.dataset.dndBoardCol ?? null,
+        boardRef.current,
+      );
+      if (direct !== null) return direct;
+      // On narrow phones, a thumb dragged into the outer 24px screen gutter next to the board
+      // should still resolve the visible edge column instead of unexpectedly cancelling.
+      const boardRect = boardRef.current?.getBoundingClientRect();
+      if (
+        boardRect &&
+        boardRect.width > 0 &&
+        y >= boardRect.top &&
+        y <= boardRect.bottom &&
+        x >= boardRect.left - 24 &&
+        x <= boardRect.right + 24
+      ) {
+        const clampedX = Math.max(boardRect.left + 8, Math.min(x, boardRect.right - 8));
+        return findDropTargetAtPoint(
+          clampedX,
+          y,
+          '[data-dnd-board-col]',
+          (el) => el.dataset.dndBoardCol ?? null,
+          boardRef.current,
+        );
+      }
+      return null;
+    },
+    onDrop: (item, targetColKey) => {
+      const target = effectiveGroups.find((g) => g.key === targetColKey && g.droppable);
+      if (!target || target.value === item.fromValue) return;
+      void moveBoardCard(item.rowPath, item.cardTitle, item.fromValue, item.fromLabel, target);
+    },
+    onCancel: () => {
+      setBoardLiveMsg(t('baseViewBoardCancelled'));
+    },
+  });
+
+  const boardDropLabel = useMemo(() => {
+    if (!boardDnd.overTarget) return null;
+    return effectiveGroups.find((g) => g.key === boardDnd.overTarget)?.label ?? null;
+  }, [boardDnd.overTarget, effectiveGroups]);
+
+  const undoBaseCalMove = useCallback(
+    async (onlyStep?: BaseCalMoveStep) => {
+      const stack = calUndoStackRef.current;
+      let step: BaseCalMoveStep | undefined;
+      if (onlyStep) {
+        if (onlyStep.undone) return;
+        step = onlyStep;
+        const idx = stack.indexOf(onlyStep);
+        if (idx >= 0) stack.splice(idx, 1);
+      } else {
+        while (stack.length > 0) {
+          const candidate = stack.pop();
+          if (candidate && !candidate.undone) {
+            step = candidate;
+            break;
+          }
+        }
+      }
+      if (!step) return;
+      step.undone = true;
+      const ok = await saveSingleBaseProperty(
+        step.rowPath,
+        step.property,
+        step.beforeValue,
+        step.beforeType,
+      );
+      if (ok) {
+        setCalLiveMsg(t('baseViewCalUndone', { item: step.title, date: step.beforeIso }));
+      } else {
+        step.undone = false;
+      }
+    },
+    [saveSingleBaseProperty, t],
+  );
+
+  const rescheduleBaseCalItem = useCallback(
+    async (rowPath: string, title: string, rawDate: string, targetIso: string) => {
+      if (!calDateField || !calDateField.editable) return;
+      const fromIso = rawDate.slice(0, 10);
+      if (!targetIso || targetIso === fromIso) return;
+      const next = replaceIsoDatePreservingTime(rawDate, targetIso);
+      const before = replaceIsoDatePreservingTime(rawDate, fromIso);
+      const ok = await saveSingleBaseProperty(
+        rowPath,
+        calDateField.property,
+        next.value,
+        next.valueType,
+      );
+      if (!ok) return;
+      const step: BaseCalMoveStep = {
+        rowPath,
+        title,
+        property: calDateField.property,
+        beforeValue: before.value,
+        beforeType: before.valueType,
+        beforeIso: fromIso,
+        afterValue: next.value,
+        afterType: next.valueType,
+        afterIso: targetIso,
+      };
+      calUndoStackRef.current.push(step);
+      if (calUndoStackRef.current.length > GRID_UNDO_LIMIT) {
+        calUndoStackRef.current.shift();
+      }
+      const message = t('baseViewCalMoved', { item: title, date: targetIso });
+      setCalLiveMsg(message);
+      pushToast({
+        id: `base-cal-move-${Date.now()}`,
+        message,
+        actionLabel: t('baseGridUndo'),
+        onAction: () => {
+          void undoBaseCalMove(step);
+        },
+      });
+    },
+    [calDateField, pushToast, saveSingleBaseProperty, t, undoBaseCalMove],
+  );
+
+  const calDnd = usePointerDrag<BaseCalDragItem, string>({
+    disabled: !canSaveCalDate || effectiveKind !== 'calendar',
+    resolveDropTarget: (x, y) =>
+      findDropTargetAtPoint(
+        x,
+        y,
+        '[data-dnd-base-cal-day]',
+        (el) => el.dataset.dndBaseCalDay ?? null,
+        calRef.current,
+      ),
+    onDrop: (item, targetIso) => {
+      if (targetIso === item.fromIso) return;
+      void rescheduleBaseCalItem(item.rowPath, item.title, item.rawDate, targetIso);
+    },
+    onCancel: () => {
+      setCalLiveMsg(t('baseViewCalCancelled'));
+    },
+  });
+
+  const handleBaseCalItemKeyDown = (
+    e: KeyboardEvent<HTMLButtonElement>,
+    rowPath: string,
+    title: string,
+    rawDate: string,
+    fromIso: string,
+  ) => {
+    if (!canSaveCalDate) return;
+    if (e.key === ' ' && !grabbedCalItem) {
+      e.preventDefault();
+      e.stopPropagation();
+      setGrabbedCalItem({ path: rowPath, title, rawDate, fromIso, targetIso: fromIso });
+      setCalLiveMsg(t('baseViewCalGrabbed', { item: title }));
+      return;
+    }
+    if (!grabbedCalItem || grabbedCalItem.path !== rowPath) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      setGrabbedCalItem(null);
+      setCalLiveMsg(t('baseViewCalCancelled'));
+      return;
+    }
+    let deltaDays = 0;
+    if (e.key === 'ArrowRight') deltaDays = 1;
+    else if (e.key === 'ArrowLeft') deltaDays = -1;
+    else if (e.key === 'ArrowDown') deltaDays = 7;
+    else if (e.key === 'ArrowUp') deltaDays = -7;
+
+    if (deltaDays !== 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      const nextIso = shiftIsoDate(grabbedCalItem.targetIso, deltaDays);
+      setGrabbedCalItem({ ...grabbedCalItem, targetIso: nextIso });
+      const [y, m] = nextIso.split('-').map(Number);
+      if (y && m && (y !== calMonth.year || m - 1 !== calMonth.month)) {
+        setCalMonth({ year: y, month: m - 1 });
+      }
+      setCalLiveMsg(t('baseViewCalTargetDay', { date: nextIso }));
+      return;
+    }
+    if (e.key === ' ' || e.key === 'Enter') {
+      e.preventDefault();
+      e.stopPropagation();
+      const chosenIso = grabbedCalItem.targetIso;
+      setGrabbedCalItem(null);
+      if (chosenIso !== grabbedCalItem.fromIso) {
+        void rescheduleBaseCalItem(rowPath, title, rawDate, chosenIso);
+      } else {
+        setCalLiveMsg(t('baseViewCalCancelled'));
+      }
+    }
+  };
+
   const handleBoardCardKeyDown = (
     e: KeyboardEvent<HTMLDivElement>,
     cardPath: string,
@@ -1117,16 +1589,16 @@ export function BaseBlockRenderer({
       setBoardLiveMsg(t('baseViewBoardCancelled'));
     } else if (e.key === 'ArrowRight' && colIdx + 1 < effectiveGroups.length) {
       e.preventDefault();
+      const current = effectiveGroups[colIdx]!;
       const target = effectiveGroups[colIdx + 1]!;
       setGrabbedCard({ ...grabbedCard, colIdx: colIdx + 1 });
-      if (onCellSave) void onCellSave(cardPath, effectiveGroupProp, target.value);
-      setBoardLiveMsg(t('baseViewBoardDropped', { card: cardTitle, column: target.label }));
+      void moveBoardCard(cardPath, cardTitle, current.value, current.label, target);
     } else if (e.key === 'ArrowLeft' && colIdx > 0) {
       e.preventDefault();
+      const current = effectiveGroups[colIdx]!;
       const target = effectiveGroups[colIdx - 1]!;
       setGrabbedCard({ ...grabbedCard, colIdx: colIdx - 1 });
-      if (onCellSave) void onCellSave(cardPath, effectiveGroupProp, target.value);
-      setBoardLiveMsg(t('baseViewBoardDropped', { card: cardTitle, column: target.label }));
+      void moveBoardCard(cardPath, cardTitle, current.value, current.label, target);
     } else if (e.key === ' ' || e.key === 'Enter') {
       e.preventDefault();
       const target = effectiveGroups[grabbedCard.colIdx];
@@ -1194,16 +1666,18 @@ export function BaseBlockRenderer({
     [calMonth.year, calMonth.month],
   );
   const rowsByIsoDate = useMemo(() => {
-    const map = new Map<string, typeof sortedRows>();
+    const colIdx = calDateField?.colIdx ?? -1;
+    const map = new Map<string, Array<{ row: (typeof sortedRows)[number]; rawDate: string }>>();
     for (const row of sortedRows) {
-      const iso = row.date?.slice(0, 10);
-      if (!iso) continue;
+      const rawDate = getBaseRowRawDate(row, colIdx);
+      const iso = rawDate?.slice(0, 10);
+      if (!iso || !rawDate) continue;
       const arr = map.get(iso) ?? [];
-      arr.push(row);
+      arr.push({ row, rawDate });
       map.set(iso, arr);
     }
     return map;
-  }, [sortedRows]);
+  }, [sortedRows, calDateField]);
 
   const filteredPickerColumns = block.columns.filter((col) =>
     columnsFilter.trim()
@@ -1619,12 +2093,30 @@ export function BaseBlockRenderer({
       ) : null}
 
       {effectiveKind === 'board' ? (
-        <div className="base-board" data-testid="base-board-view">
+        <div
+          ref={boardRef}
+          className="base-board"
+          data-testid="base-board-view"
+          onKeyDown={(e) => {
+            if (isTextEntryTarget(e.target)) return;
+            if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z') {
+              if (boardUndoStackRef.current.length > 0) {
+                e.preventDefault();
+                void undoBoardMove();
+              }
+            }
+          }}
+        >
           <div className="rbv-sr-only" aria-live="assertive" data-testid="base-board-live">
             {boardLiveMsg}
           </div>
           {effectiveGroups.map((grp, gIdx) => {
             const colTestId = grp.value || grp.key || String(gIdx);
+            const isDropTarget =
+              boardDnd.isDragging &&
+              grp.droppable &&
+              boardDnd.overTarget === grp.key &&
+              boardDnd.activeDrag?.item.fromKey !== grp.key;
             return (
               <div
                 key={grp.key || gIdx}
@@ -1634,32 +2126,16 @@ export function BaseBlockRenderer({
                   column: grp.label,
                   count: grp.rows.length,
                 })}
-                data-drop-target={dropColKey === grp.key ? 'true' : 'false'}
+                data-dnd-board-col={grp.droppable ? grp.key : undefined}
+                data-drop-target={isDropTarget ? 'true' : 'false'}
                 data-testid={`base-board-col-${colTestId}`}
-                onDragOver={(e) => {
-                  if (!draggedCardPath || !grp.droppable) return;
-                  e.preventDefault();
-                  setDropColKey(grp.key);
-                }}
-                onDragLeave={() => {
-                  if (dropColKey === grp.key) setDropColKey(null);
-                }}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  const cardPath = draggedCardPath || e.dataTransfer?.getData('text/plain');
-                  setDropColKey(null);
-                  setDraggedCardPath(null);
-                  if (cardPath && onCellSave && grp.droppable) {
-                    void onCellSave(cardPath, effectiveGroupProp, grp.value);
-                  }
-                }}
               >
                 <div className="base-board__col-header">
                   <span className="base-board__col-title">{grp.label}</span>
                   <span className="voice-meta">{grp.rows.length}</span>
                 </div>
                 <div className="base-board__cards">
-                  {dropColKey === grp.key ? (
+                  {isDropTarget ? (
                     <div className="bv-board__drop-slot" aria-hidden="true" />
                   ) : null}
                   {grp.rows.map((rIdx) => {
@@ -1668,23 +2144,30 @@ export function BaseBlockRenderer({
                     const prevGroup = gIdx > 0 ? effectiveGroups[gIdx - 1] : null;
                     const nextGroup = gIdx + 1 < effectiveGroups.length ? effectiveGroups[gIdx + 1] : null;
                     const isGrabbed = grabbedCard?.path === row.path;
+                    const isDraggingCard = boardDnd.activeDrag?.item.rowPath === row.path;
                     return (
                       <div
                         key={`${row.path}-${rIdx}`}
                         role="listitem"
                         tabIndex={0}
-                        draggable={Boolean(onCellSave)}
                         aria-grabbed={isGrabbed || undefined}
-                        data-dragging={draggedCardPath === row.path ? 'true' : 'false'}
+                        data-dnd-draggable={canSaveBaseProp ? 'true' : 'false'}
+                        data-dragging={isDraggingCard ? 'true' : 'false'}
                         data-testid={`base-board-card-${row.path}`}
                         className="base-board__card"
-                        onDragStart={(e) => {
-                          setDraggedCardPath(row.path);
-                          e.dataTransfer?.setData('text/plain', row.path);
-                        }}
-                        onDragEnd={() => {
-                          setDraggedCardPath(null);
-                          setDropColKey(null);
+                        onPointerDown={(e) => {
+                          if (!canSaveBaseProp) return;
+                          boardDnd.startPointerDrag(
+                            e,
+                            {
+                              rowPath: row.path,
+                              cardTitle: row.title,
+                              fromKey: grp.key,
+                              fromValue: grp.value,
+                              fromLabel: grp.label,
+                            },
+                            { label: row.title },
+                          );
                         }}
                         onKeyDown={(e) => handleBoardCardKeyDown(e, row.path, row.title, gIdx)}
                       >
@@ -1707,15 +2190,22 @@ export function BaseBlockRenderer({
                             );
                           })}
                         </div>
-                        {onCellSave ? (
+                        {canSaveBaseProp ? (
                           <div className="base-board__move-row">
                             {prevGroup?.droppable ? (
                               <button
                                 type="button"
                                 className="base-board__move-btn"
+                                data-dnd-no-drag="true"
                                 title={prevGroup.label}
                                 onClick={() =>
-                                  void onCellSave(row.path, effectiveGroupProp, prevGroup.value)
+                                  void moveBoardCard(
+                                    row.path,
+                                    row.title,
+                                    grp.value,
+                                    grp.label,
+                                    prevGroup,
+                                  )
                                 }
                               >
                                 <ArrowLeft size={12} /> {prevGroup.label}
@@ -1725,9 +2215,16 @@ export function BaseBlockRenderer({
                               <button
                                 type="button"
                                 className="base-board__move-btn"
+                                data-dnd-no-drag="true"
                                 title={nextGroup.label}
                                 onClick={() =>
-                                  void onCellSave(row.path, effectiveGroupProp, nextGroup.value)
+                                  void moveBoardCard(
+                                    row.path,
+                                    row.title,
+                                    grp.value,
+                                    grp.label,
+                                    nextGroup,
+                                  )
                                 }
                               >
                                 {nextGroup.label} <ArrowRight size={12} />
@@ -1801,6 +2298,7 @@ export function BaseBlockRenderer({
               </div>
             );
           })}
+          <PointerDragGhost drag={boardDnd.activeDrag} targetHint={boardDropLabel} />
         </div>
       ) : effectiveKind === 'gallery' ? (
         <div className="base-gallery" data-testid="base-gallery-view">
@@ -1862,7 +2360,23 @@ export function BaseBlockRenderer({
           ))}
         </ul>
       ) : effectiveKind === 'calendar' ? (
-        <div className="base-calendar bv-cal-wrap" data-testid="base-calendar-view">
+        <div
+          ref={calRef}
+          className="base-calendar bv-cal-wrap"
+          data-testid="base-calendar-view"
+          onKeyDown={(e) => {
+            if (isTextEntryTarget(e.target)) return;
+            if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z') {
+              if (calUndoStackRef.current.length > 0) {
+                e.preventDefault();
+                void undoBaseCalMove();
+              }
+            }
+          }}
+        >
+          <div className="rbv-sr-only" aria-live="assertive" data-testid="base-cal-live">
+            {calLiveMsg}
+          </div>
           <div className="bv-cal__nav">
             <button
               type="button"
@@ -1931,10 +2445,19 @@ export function BaseBlockRenderer({
               const showExpanded = expandedCalDay === cell.iso;
               const visibleItems = showExpanded ? items : items.slice(0, 2);
               const extraCount = items.length - visibleItems.length;
+              const isDropTarget =
+                (calDnd.isDragging &&
+                  calDnd.overTarget === cell.iso &&
+                  calDnd.activeDrag?.item.fromIso !== cell.iso) ||
+                (grabbedCalItem !== null &&
+                  grabbedCalItem.targetIso === cell.iso &&
+                  grabbedCalItem.fromIso !== cell.iso);
               return (
                 <div
                   key={cell.iso}
                   tabIndex={0}
+                  data-dnd-base-cal-day={canSaveCalDate ? cell.iso : undefined}
+                  data-drop-target={isDropTarget ? 'true' : 'false'}
                   data-testid={`base-cal-day-${cell.iso}`}
                   className={[
                     'bv-cal__day',
@@ -1945,16 +2468,40 @@ export function BaseBlockRenderer({
                     .join(' ')}
                 >
                   <span className="bv-cal__num">{cell.day}</span>
-                  {visibleItems.map((row, idx) => (
-                    <button
-                      key={`${row.path}-${idx}`}
-                      type="button"
-                      className="bv-cal__item"
-                      onClick={() => onOpenPage?.(row.path)}
-                    >
-                      {row.title}
-                    </button>
-                  ))}
+                  {visibleItems.map(({ row, rawDate }, idx) => {
+                    const isDraggingItem = calDnd.activeDrag?.item.rowPath === row.path;
+                    const isGrabbedItem = grabbedCalItem?.path === row.path;
+                    return (
+                      <button
+                        key={`${row.path}-${idx}`}
+                        type="button"
+                        className="bv-cal__item"
+                        data-testid={`base-cal-item-${row.path}`}
+                        data-dnd-draggable={canSaveCalDate ? 'true' : 'false'}
+                        data-dragging={isDraggingItem ? 'true' : 'false'}
+                        aria-grabbed={isGrabbedItem || undefined}
+                        onPointerDown={(e) => {
+                          if (!canSaveCalDate) return;
+                          calDnd.startPointerDrag(
+                            e,
+                            {
+                              rowPath: row.path,
+                              title: row.title,
+                              rawDate,
+                              fromIso: cell.iso,
+                            },
+                            { label: row.title },
+                          );
+                        }}
+                        onKeyDown={(e) =>
+                          handleBaseCalItemKeyDown(e, row.path, row.title, rawDate, cell.iso)
+                        }
+                        onClick={() => onOpenPage?.(row.path)}
+                      >
+                        {row.title}
+                      </button>
+                    );
+                  })}
                   {extraCount > 0 ? (
                     <button
                       type="button"
@@ -1970,18 +2517,22 @@ export function BaseBlockRenderer({
             })}
           </div>
 
-          {sortedRows.map((row, rIdx) => (
-            <div key={`${row.path}-${rIdx}`} className="base-calendar__row">
-              <Chip kind="scheduled">{row.date ?? '—'}</Chip>
-              <button
-                type="button"
-                className="base-list__link"
-                onClick={() => onOpenPage?.(row.path)}
-              >
-                {row.title}
-              </button>
-            </div>
-          ))}
+          {sortedRows.map((row, rIdx) => {
+            const rawDate = getBaseRowRawDate(row, calDateField?.colIdx ?? -1);
+            return (
+              <div key={`${row.path}-${rIdx}`} className="base-calendar__row">
+                <Chip kind="scheduled">{rawDate ?? row.date ?? '—'}</Chip>
+                <button
+                  type="button"
+                  className="base-list__link"
+                  onClick={() => onOpenPage?.(row.path)}
+                >
+                  {row.title}
+                </button>
+              </div>
+            );
+          })}
+          <PointerDragGhost drag={calDnd.activeDrag} targetHint={calDnd.overTarget} />
         </div>
       ) : (
         <div className="base-table-wrap" data-testid="base-table-view">

@@ -21,6 +21,8 @@ import { Badge } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { ExternalCalendarEventDto } from '@/rpc';
 import { markdownToPreviewText } from '@/shell/plainText';
+import { findDropTargetAtPoint, usePointerDrag } from '@/utils/pointerDnd';
+import { PointerDragGhost } from '@/utils/PointerDragGhost';
 import {
   formatDayHeading,
   getIsoWeekNumber,
@@ -32,6 +34,7 @@ import {
   type MergedCalendarItem,
   type TimedBlockInput,
 } from './calendarHelpers';
+import { isCalendarItemReschedulable } from './calendarReschedule';
 
 const HOURS = Array.from({ length: 24 }, (_, h) => h);
 
@@ -54,6 +57,7 @@ export interface CalendarWeekGridProps {
   onSelectEvent: (ev: ExternalCalendarEventDto) => void;
   onCreateAtSlot: (date: string, startTime?: string, allDay?: boolean) => void;
   onSwipePeriod: (deltaDays: number) => void;
+  onRescheduleItem?: (item: MergedCalendarItem, targetDate: string) => void | Promise<void>;
 }
 
 export function CalendarWeekGrid({
@@ -71,8 +75,10 @@ export function CalendarWeekGrid({
   onSelectEvent,
   onCreateAtSlot,
   onSwipePeriod,
+  onRescheduleItem,
 }: CalendarWeekGridProps) {
   const { t, language } = useI18n();
+  const weekRootRef = useRef<HTMLElement | null>(null);
   const timelineRef = useRef<HTMLDivElement | null>(null);
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
   const [focusedSlot, setFocusedSlot] = useState<{ col: number; hour: number }>({
@@ -192,7 +198,36 @@ export function CalendarWeekGrid({
   const nowLabel = `${pad2(Math.floor(nowMinutes / 60))}:${pad2(nowMinutes % 60)}`;
   const showNowInVisible = visibleDays.includes(today);
 
+  const weekDnd = usePointerDrag<MergedCalendarItem, string>({
+    disabled: !onRescheduleItem,
+    resolveDropTarget: (x, y) =>
+      findDropTargetAtPoint(
+        x,
+        y,
+        '[data-dnd-week-day]',
+        (el) => el.dataset.dndWeekDay ?? null,
+        weekRootRef.current,
+      ),
+    onDragStart: () => {
+      swipeStartRef.current = null;
+    },
+    onDrop: (item, targetDate) => {
+      if (targetDate !== item.date) {
+        void onRescheduleItem?.(item, targetDate);
+      }
+    },
+  });
+
+  const isDayDropTarget = (dayIso: string): boolean =>
+    weekDnd.isDragging &&
+    weekDnd.overTarget === dayIso &&
+    weekDnd.activeDrag?.item.date !== dayIso;
+
   const handleTouchStart = (e: TouchEvent<HTMLElement>) => {
+    if (weekDnd.isDragging) {
+      swipeStartRef.current = null;
+      return;
+    }
     const touch = e.touches[0];
     if (!touch) return;
     swipeStartRef.current = { x: touch.clientX, y: touch.clientY };
@@ -201,6 +236,7 @@ export function CalendarWeekGrid({
   const handleTouchEnd = (e: TouchEvent<HTMLElement>) => {
     const start = swipeStartRef.current;
     swipeStartRef.current = null;
+    if (weekDnd.isDragging) return;
     const touch = e.changedTouches[0];
     if (!start || !touch) return;
     const dx = touch.clientX - start.x;
@@ -248,6 +284,7 @@ export function CalendarWeekGrid({
 
   return (
     <section
+      ref={weekRootRef}
       className="calendar-week"
       data-testid="calendar-week-grid"
       style={{ '--cal-days': String(visibleDays.length) } as CSSProperties}
@@ -275,6 +312,8 @@ export function CalendarWeekGrid({
                 } ${isSelected ? 'calendar-week__strip-day--selected' : ''}`.trim()}
                 aria-pressed={isSelected}
                 data-date={dayIso}
+                data-dnd-week-day={dayIso}
+                data-drop-target={isDayDropTarget(dayIso) ? 'true' : 'false'}
                 onClick={() => onSelectDate(dayIso)}
               >
                 <span className="calendar-week__strip-dow">{weekdayShortLabels[idx]}</span>
@@ -316,6 +355,8 @@ export function CalendarWeekGrid({
                   aria-pressed={isSelected}
                   aria-label={formatDayHeading(dayIso, language)}
                   data-date={dayIso}
+                  data-dnd-week-day={dayIso}
+                  data-drop-target={isDayDropTarget(dayIso) ? 'true' : 'false'}
                   data-testid="calendar-week-dayhead"
                   onClick={() => {
                     if (isSelected && !isMobileShell) {
@@ -357,7 +398,12 @@ export function CalendarWeekGrid({
               const extra = entries.length - shown.length;
 
               return (
-                <div key={`ad-${col.date}`} className="calendar-allday__col">
+                <div
+                  key={`ad-${col.date}`}
+                  className="calendar-allday__col"
+                  data-dnd-week-day={col.date}
+                  data-drop-target={isDayDropTarget(col.date) ? 'true' : 'false'}
+                >
                   {shown.length === 0 ? (
                     <button
                       type="button"
@@ -396,6 +442,9 @@ export function CalendarWeekGrid({
                         }
                         const it = entry.item;
                         const isMerged = it.hasTask && it.hasReminder;
+                        const canDrag = Boolean(onRescheduleItem && isCalendarItemReschedulable(it));
+                        const isDraggingItem = canDrag && weekDnd.activeDrag?.item.id === it.id;
+                        const previewTitle = markdownToPreviewText(it.title);
                         return (
                           <button
                             key={entry.key}
@@ -408,6 +457,16 @@ export function CalendarWeekGrid({
                                   : ''
                             }`.trim()}
                             data-testid={isMerged ? 'calendar-merged-entry' : 'calendar-day-entry'}
+                            data-dnd-draggable={canDrag ? 'true' : undefined}
+                            data-dragging={canDrag ? (isDraggingItem ? 'true' : 'false') : undefined}
+                            onPointerDown={
+                              canDrag
+                                ? (e) =>
+                                    weekDnd.startPointerDrag(e, it, {
+                                      label: previewTitle,
+                                    })
+                                : undefined
+                            }
                             onClick={() => {
                               if (it.pageId) onOpenPage(it.pageId);
                             }}
@@ -483,6 +542,8 @@ export function CalendarWeekGrid({
                     key={col.date}
                     role="row"
                     aria-label={fullDateLabel}
+                    data-dnd-week-day={col.date}
+                    data-drop-target={isDayDropTarget(col.date) ? 'true' : 'false'}
                     className={`calendar-timeline__col ${
                       isToday ? 'calendar-timeline__col--today' : ''
                     }`.trim()}
@@ -597,6 +658,9 @@ export function CalendarWeekGrid({
 
                       const it = block.data.item;
                       const isMerged = it.hasTask && it.hasReminder;
+                      const canDrag = Boolean(onRescheduleItem && isCalendarItemReschedulable(it));
+                      const isDraggingItem = canDrag && weekDnd.activeDrag?.item.id === it.id;
+                      const previewTitle = markdownToPreviewText(it.title);
                       const variantClass = it.isOverdue
                         ? 'calendar-event--overdue'
                         : it.isAlarm
@@ -611,6 +675,17 @@ export function CalendarWeekGrid({
                           className={`calendar-event ${variantClass}`.trim()}
                           style={posStyle}
                           data-testid={isMerged ? 'calendar-merged-entry' : 'calendar-day-entry'}
+                          data-dnd-draggable={canDrag ? 'true' : undefined}
+                          data-dragging={canDrag ? (isDraggingItem ? 'true' : 'false') : undefined}
+                          onPointerDown={
+                            canDrag
+                              ? (e) =>
+                                  weekDnd.startPointerDrag(e, it, {
+                                    label: previewTitle,
+                                    meta: it.reminderTime ?? it.time,
+                                  })
+                              : undefined
+                          }
                           onClick={() => {
                             if (it.pageId) onOpenPage(it.pageId);
                           }}
@@ -668,6 +743,7 @@ export function CalendarWeekGrid({
           </div>
         </div>
       </div>
+      <PointerDragGhost drag={weekDnd.activeDrag} targetHint={weekDnd.overTarget} />
     </section>
   );
 }
