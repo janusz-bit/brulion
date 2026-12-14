@@ -7,8 +7,9 @@
 #     publish=true, deploy_pages=true for stable releases (false for pre-releases),
 #     desktop_targets=all, android_universal=true, and android_aab=true
 #   - pull_request (packaging/release scripts, their tests & docs, the built-in WASM plugins'
-#     manifest, the workflows that deploy GitHub Pages): runs preflight validation only, with the
-#     tests of the release scripts (tests/scripts/tst_sync_versions.py, tst_release.sh)
+#     manifest, the workflows that deploy GitHub Pages, and rust.yml / tauri-desktop.yml, which
+#     tst_pages_workflows.py checks too): runs preflight validation only, with the tests of the
+#     release scripts (tests/scripts/tst_sync_versions.py, tst_release.sh)
 #   - workflow_dispatch with publish=false (default): full dry-run release build across desktop,
 #     Android, browser WASM, standalone brulion-cli-rs, and source/Web Clipper, uploading a
 #     combined `brulion-tauri-release-bundle` artifact without touching GitHub Releases
@@ -36,6 +37,9 @@ on:
       - .github/workflows/tauri-release.yml
       - .github/workflows/fdroid.yml
       - .github/workflows/wasm-pages.yml
+      # tst_pages_workflows.py also checks how these two guard the bundled Hunspell dictionaries.
+      - .github/workflows/rust.yml
+      - .github/workflows/tauri-desktop.yml
       - tests/scripts/tst_pages_workflows.py
       - docs/RELEASE_TAURI.md
   workflow_dispatch:
