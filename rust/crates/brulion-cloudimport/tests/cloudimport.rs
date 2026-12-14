@@ -1034,6 +1034,288 @@ fn todoist_completed_tasks_stay_within_the_budget() {
     );
 }
 
+/// The comments of completed task `task` (first page).
+fn todoist_comments(task: &str) -> String {
+    format!("api.todoist.com/api/v1/comments?task_id={task}&limit=200")
+}
+
+/// The Sync answer of `todoist_sync_joined` with its own `notes`.
+fn todoist_sync_with_notes(s: &FakeServer, items: &str, notes: &str) {
+    s.json(
+        "api.todoist.com/api/v1/sync",
+        &format!(
+            r#"{{
+                "sync_token": "tok",
+                "user": {{"email": "jan@example.com", "joined_at": "2026-06-01T10:00:00.000000Z"}},
+                "projects": [{{"id": "p1", "name": "Zakupy"}}],
+                "items": {items},
+                "notes": {notes}
+            }}"#
+        ),
+        200,
+    );
+}
+
+fn exported_notes(files: &[FileEntry]) -> Vec<(String, String, String)> {
+    let exported = parse_json_obj(&file_by_path(files, "todoist.json").data);
+    exported
+        .value("notes")
+        .as_array()
+        .expect("notes")
+        .iter()
+        .map(|n| {
+            (
+                n.get("id").to_qstring(),
+                n.get("item_id").to_qstring(),
+                n.get("content").to_qstring(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn todoist_completed_task_comments_paged_polish_and_deduplicated() {
+    let s = FakeServer::new();
+    // `c3`'s comment already came with the Sync API: no request for it.
+    todoist_sync_with_notes(
+        &s,
+        r#"[{"id": "a1", "project_id": "p1", "content": "Podlać kwiaty"}]"#,
+        r#"[
+            {"id": "n1", "item_id": "a1", "content": "Aktywny komentarz"},
+            {"id": "n5", "item_id": "c3", "content": "Już z Sync API"}
+        ]"#,
+    );
+    s.json(TODOIST_ARCHIVED, r#"{"results": []}"#, 200);
+    s.json(
+        TODOIST_DONE_NEW,
+        r#"{"items": [
+            {"id": "c1", "project_id": "p1", "content": "Kupić chleb", "completed_at": "2026-10-20T08:15:00Z", "note_count": 3},
+            {"id": "c2", "project_id": "p1", "content": "Bez komentarzy", "completed_at": "2026-10-19T08:15:00Z", "note_count": 0},
+            {"id": "c3", "project_id": "p1", "content": "Z komentarzem z Sync", "completed_at": "2026-10-18T08:15:00Z", "note_count": 1}
+        ]}"#,
+        200,
+    );
+    s.json(
+        TODOIST_DONE_OLD,
+        r#"{"items": [{"id": "c4", "project_id": "p1", "content": "Stare", "completed_at": "2026-06-03T09:00:00Z", "note_count": 1}]}"#,
+        200,
+    );
+    s.json(
+        &todoist_comments("c1"),
+        r#"{"results": [
+            {"id": "k1", "item_id": "c1", "content": "Pierwszy — ąćęłńóśźż ĄĆĘŁŃÓŚŹŻ", "posted_at": "2026-10-20T09:00:00Z"},
+            {"id": "n1", "item_id": "a1", "content": "Aktywny komentarz"}
+        ], "next_cursor": "kom.2"}"#,
+        200,
+    );
+    // The second page repeats its cursor: the listing ends there.
+    s.json(
+        &format!("{}&cursor=kom.2", todoist_comments("c1")),
+        r#"{"results": [
+            {"id": "k2", "content": "Zdjęcie żółwia", "posted_at": "2026-10-20T10:00:00Z",
+             "file_attachment": {"file_name": "żółw.png", "file_url": "https://files.todoist.com/k/zolw.png"}},
+            {"id": "k3", "item_id": "c1", "content": "usunięty", "is_deleted": true}
+        ], "next_cursor": "kom.2"}"#,
+        200,
+    );
+    s.json(
+        &todoist_comments("c4"),
+        r#"{"results": [{"id": "k4", "item_id": "c4", "content": "Gałęzie ścięte"}], "next_cursor": null}"#,
+        200,
+    );
+    s.bytes("files.todoist.com/k/zolw.png", b"PNG", "image/png");
+
+    let d = TodoistDownload::new(s.host());
+    d.client().set_time_unit_ms(1);
+    let out = attach(&d);
+    d.start("tok-123");
+    s.drain();
+
+    assert!(out.borrow().failed.is_none());
+    let (files, warnings) = out.borrow().finished.clone().expect("should finish");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    {
+        let reqs = s.requests();
+        let urls: Vec<String> = reqs.iter().map(|r| r.url.clone()).collect();
+        assert_eq!(
+            urls,
+            [
+                "https://api.todoist.com/api/v1/sync".to_owned(),
+                format!("https://{TODOIST_ARCHIVED}"),
+                format!("https://{TODOIST_DONE_NEW}"),
+                format!("https://{TODOIST_DONE_OLD}"),
+                format!("https://{}", todoist_comments("c1")),
+                format!("https://{}&cursor=kom.2", todoist_comments("c1")),
+                format!("https://{}", todoist_comments("c4")),
+                "https://files.todoist.com/k/zolw.png".to_owned(),
+            ]
+        );
+        assert!(reqs.iter().all(|r| r.authorization() == "Bearer tok-123"));
+    }
+    assert_eq!(
+        exported_notes(&files),
+        [
+            (
+                "n1".to_owned(),
+                "a1".to_owned(),
+                "Aktywny komentarz".to_owned()
+            ),
+            (
+                "n5".to_owned(),
+                "c3".to_owned(),
+                "Już z Sync API".to_owned()
+            ),
+            (
+                "k1".to_owned(),
+                "c1".to_owned(),
+                "Pierwszy — ąćęłńóśźż ĄĆĘŁŃÓŚŹŻ".to_owned()
+            ),
+            (
+                "k2".to_owned(),
+                "c1".to_owned(),
+                "Zdjęcie żółwia".to_owned()
+            ),
+            (
+                "k4".to_owned(),
+                "c4".to_owned(),
+                "Gałęzie ścięte".to_owned()
+            ),
+        ]
+    );
+    let png = attachment_input_path("https://files.todoist.com/k/zolw.png", "żółw.png");
+    assert_eq!(file_by_path(&files, &png).data, b"PNG");
+    assert_eq!(exported_items(&files).len(), 5);
+}
+
+#[test]
+fn todoist_completed_task_comment_failures_are_warnings() {
+    let done = r#"{"items": [
+        {"id": "c1", "project_id": "p1", "content": "Umyć okna", "completed_at": "2026-10-20T08:15:00Z", "note_count": 2},
+        {"id": "c2", "project_id": "p1", "content": "Wynieść śmieci", "completed_at": "2026-10-19T08:15:00Z", "note_count": 1}
+    ]}"#;
+    // The second page fails (HTTP 500): the first page's comment stays, no later task is asked.
+    let s = FakeServer::new();
+    todoist_sync_joined(&s, "[]");
+    s.json(TODOIST_ARCHIVED, r#"{"results": []}"#, 200);
+    s.json(TODOIST_DONE_NEW, done, 200);
+    s.json(TODOIST_DONE_OLD, r#"{"items": []}"#, 200);
+    s.json(
+        &todoist_comments("c1"),
+        r#"{"results": [{"id": "k1", "item_id": "c1", "content": "Szyby lśnią — ąćęłńóśźż"}], "next_cursor": "kom.2"}"#,
+        200,
+    );
+    s.push(
+        &format!("{}&cursor=kom.2", todoist_comments("c1")),
+        Answer::status(500, b"boom"),
+    );
+    let d = TodoistDownload::new(s.host());
+    d.client().set_time_unit_ms(1);
+    let out = attach(&d);
+    d.start("tok");
+    s.drain();
+    assert!(out.borrow().failed.is_none());
+    let (files, warnings) = out.borrow().finished.clone().expect("should finish");
+    assert_eq!(exported_items(&files).len(), 2);
+    assert_eq!(
+        exported_notes(&files),
+        [(
+            "k1".to_owned(),
+            "c1".to_owned(),
+            "Szyby lśnią — ąćęłńóśźż".to_owned()
+        )]
+    );
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].contains("comments of completed tasks could not be downloaded"),
+        "{warnings:?}"
+    );
+    assert!(
+        !s.requests().iter().any(|r| r.url.contains("task_id=c2")),
+        "no task after a failure"
+    );
+
+    // An answer that is no JSON, and one without `results`: warnings, the tasks stay.
+    for body in [
+        &b"<html>nie JSON</html>"[..],
+        br#"{"results": "nie lista"}"#,
+    ] {
+        let s = FakeServer::new();
+        todoist_sync_joined(&s, "[]");
+        s.json(TODOIST_ARCHIVED, r#"{"results": []}"#, 200);
+        s.json(TODOIST_DONE_NEW, done, 200);
+        s.json(TODOIST_DONE_OLD, r#"{"items": []}"#, 200);
+        s.push(&todoist_comments("c1"), Answer::status(200, body));
+        let d = TodoistDownload::new(s.host());
+        d.client().set_time_unit_ms(1);
+        let out = attach(&d);
+        d.start("tok");
+        s.drain();
+        assert!(out.borrow().failed.is_none());
+        let (files, warnings) = out.borrow().finished.clone().expect("should finish");
+        assert_eq!(exported_items(&files).len(), 2);
+        assert!(
+            parse_json_obj(&file_by_path(&files, "todoist.json").data)
+                .value("notes")
+                .as_array()
+                .is_none_or(|a| a.is_empty())
+        );
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("comments of completed tasks"));
+    }
+}
+
+#[test]
+fn todoist_completed_task_comments_stay_within_the_budget() {
+    let s = FakeServer::new();
+    todoist_sync_joined(&s, "[]");
+    s.json(TODOIST_ARCHIVED, r#"{"results": []}"#, 200);
+    s.json(
+        TODOIST_DONE_NEW,
+        r#"{"items": [
+            {"id": "c1", "project_id": "p1", "content": "Umyć okna", "completed_at": "2026-10-20T08:15:00Z", "note_count": 2},
+            {"id": "c2", "project_id": "p1", "content": "Kupić mąkę", "completed_at": "2026-10-19T08:15:00Z", "note_count": 1}
+        ]}"#,
+        200,
+    );
+    s.json(TODOIST_DONE_OLD, r#"{"items": []}"#, 200);
+    let long = "ż".repeat(400);
+    s.json(
+        &todoist_comments("c1"),
+        &format!(
+            r#"{{"results": [
+                {{"id": "k1", "item_id": "c1", "content": "Krótki"}},
+                {{"id": "k2", "item_id": "c1", "content": "Długi {long}"}}
+            ], "next_cursor": "kom.2"}}"#
+        ),
+        200,
+    );
+    let d = TodoistDownload::new(s.host());
+    d.client().set_time_unit_ms(1);
+    // Room for the Sync answer, both tasks and the short comment, not the long one.
+    d.set_budget(FileBudget {
+        max_file_bytes: 700,
+        max_total_bytes: 10_000,
+        max_files: 10,
+    });
+    let out = attach(&d);
+    d.start("tok");
+    s.drain();
+    assert!(out.borrow().failed.is_none());
+    let (files, warnings) = out.borrow().finished.clone().expect("should finish");
+    assert!(files[0].data.len() <= 700, "{}", files[0].data.len());
+    assert_eq!(exported_items(&files).len(), 2);
+    assert_eq!(
+        exported_notes(&files),
+        [("k1".to_owned(), "c1".to_owned(), "Krótki".to_owned())]
+    );
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("too large"), "{warnings:?}");
+    assert!(warnings[0].contains("comments"), "{warnings:?}");
+    // No page or task after the budget ran out.
+    assert!(!s.requests().iter().any(|r| r.url.contains("cursor=kom.2")));
+    assert!(!s.requests().iter().any(|r| r.url.contains("task_id=c2")));
+}
+
 #[test]
 fn airtable() {
     let s = FakeServer::new();

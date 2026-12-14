@@ -609,7 +609,10 @@ fn todoist_import(
     t.set_token("todoist-secret-token-0123456789");
     t.connect_service();
     let mut downloaded = None;
-    for _ in 0..16 {
+    for _ in 0..64 {
+        if downloaded.is_some() {
+            break;
+        }
         transport.run_pending();
         loop_.run_all();
         t.poll();
@@ -701,4 +704,71 @@ fn token_import_todoist_completed_endpoint_failure_is_a_warning() {
     );
     let sent: Vec<String> = transport.sent().iter().map(|r| r.url.clone()).collect();
     assert!(sent.iter().any(|u| u == TODOIST_DONE_URL), "{sent:?}");
+}
+
+#[test]
+fn token_import_todoist_completed_task_comments_are_written_under_the_task() {
+    let clock = fixed_clock();
+    let loop_ = ManualLoop::new();
+    let comments = "https://api.todoist.com/api/v1/comments?task_id=d1&limit=200";
+    let transport = FakeTransport::new(move |req| {
+        let body: &str = if req.url == "https://api.todoist.com/api/v1/sync" {
+            // The active task's comment comes with the Sync API.
+            r#"{"sync_token":"x","user":{"joined_at":"2026-09-01T00:00:00Z"},"projects":[{"id":"p","name":"Dom"}],"items":[{"id":"i","project_id":"p","content":"Wynieść śmieci"}],"notes":[{"id":"n1","item_id":"i","content":"Worki w szafce"}]}"#
+        } else if req.url == "https://api.todoist.com/api/v1/projects/archived?limit=200" {
+            r#"{"results":[]}"#
+        } else if req.url == TODOIST_DONE_URL {
+            r#"{"items":[{"id":"d1","project_id":"p","content":"Umyć okna","completed_at":"2026-10-20T12:00:00Z","note_count":2},{"id":"d2","project_id":"p","content":"Podlać kwiaty","completed_at":"2026-10-19T12:00:00Z","note_count":0}]}"#
+        } else if req.url == comments {
+            r#"{"results":[{"id":"k1","item_id":"d1","content":"Szyby lśnią — ąćęłńóśźż","posted_at":"2026-10-20T12:05:00Z"},{"id":"n1","item_id":"i","content":"Worki w szafce"}],"next_cursor":"kom.2"}"#
+        } else if req.url == format!("{comments}&cursor=kom.2") {
+            r#"{"results":[{"id":"k2","content":"Żaluzje też","posted_at":"2026-10-20T12:06:00Z"}],"next_cursor":null}"#
+        } else {
+            return TransportResponse::with_status(404, b"");
+        };
+        TransportResponse::with_status(200, body.as_bytes())
+    });
+    let (ws, warnings) = todoist_import(&transport, &loop_, &clock);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(
+        ws.read_text("Import/Todoist/Dom.md").as_deref(),
+        Some(
+            "---\nsource: Todoist\n---\n- [ ] Wynieść śmieci\n  - Worki w szafce\n- [x] Umyć okna ✅ 2026-10-20\n  - Szyby lśnią — ąćęłńóśźż\n  - Żaluzje też\n- [x] Podlać kwiaty ✅ 2026-10-19\n"
+        )
+    );
+    let sent: Vec<String> = transport.sent().iter().map(|r| r.url.clone()).collect();
+    assert!(!sent.iter().any(|u| u.contains("task_id=d2")), "{sent:?}");
+    assert!(!sent.iter().any(|u| u.contains("task_id=i")), "{sent:?}");
+}
+
+#[test]
+fn token_import_todoist_completed_task_comment_failure_is_a_warning() {
+    let clock = fixed_clock();
+    let loop_ = ManualLoop::new();
+    let transport = FakeTransport::new(|req| {
+        if req.url == "https://api.todoist.com/api/v1/sync" {
+            TransportResponse::with_status(200, TODOIST_SYNC_JOINED.as_bytes())
+        } else if req.url.contains("/projects/archived") {
+            TransportResponse::with_status(200, br#"{"results":[]}"#)
+        } else if req.url == TODOIST_DONE_URL {
+            TransportResponse::with_status(
+                200,
+                r#"{"items":[{"id":"d1","project_id":"p","content":"Umyć okna — ąćęłńóśźż","completed_at":"2026-10-20T12:00:00Z","note_count":1}]}"#.as_bytes(),
+            )
+        } else {
+            TransportResponse::with_status(503, b"Service Unavailable")
+        }
+    });
+    let (ws, warnings) = todoist_import(&transport, &loop_, &clock);
+    assert_eq!(
+        ws.read_text("Import/Todoist/Dom.md").as_deref(),
+        Some(
+            "---\nsource: Todoist\n---\n- [ ] Wynieść śmieci 📅 2026-11-21 🔁 every week on Saturday\n- [x] Umyć okna — ąćęłńóśźż ✅ 2026-10-20\n"
+        )
+    );
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].contains("comments of completed tasks could not be downloaded"),
+        "{warnings:?}"
+    );
 }

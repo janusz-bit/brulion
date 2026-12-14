@@ -11,12 +11,17 @@
 //!    to the day the account joined Todoist (2007 when that is unknown). Each becomes an item of
 //!    `items` with `checked: true` and its `completed_at` (the importer writes `- [x] … ✅ date`);
 //!    a task already among the active ones (a recurring task's completion) is not added twice;
-//! 4. the files of comments.
+//! 4. the comments of completed tasks, which the Sync API's `notes` leave out:
+//!    `GET /api/v1/comments?task_id=…` (cursor pages of 200) for each completed task whose
+//!    `note_count` is above 0 and that has no comment among the Sync API's `notes` yet. Each
+//!    comment joins `notes` with its task's id as `item_id` (one already there by its id is not
+//!    added twice; a deleted one is left out), so the importer writes it under the task;
+//! 5. the files of comments.
 //!
-//! Steps 2 and 3 are not needed for the active tasks: when either fails, the import goes on
-//! with a warning (what was downloaded before the failure is kept). The completed tasks stay
-//! within the download's [`crate::FileBudget`]: once `todoist.json` would outgrow it, the older
-//! ones are left out (a warning).
+//! Steps 2 to 4 are not needed for the active tasks: when one fails, the import goes on with a
+//! warning (what was downloaded before the failure is kept). The completed tasks and their
+//! comments stay within the download's [`crate::FileBudget`]: once `todoist.json` would outgrow
+//! it, the older tasks, or the comments not downloaded yet, are left out (a warning).
 //!
 //! The files: `todoist.json` (the answers, marked `{"brulion": "todoist-export"}`) and
 //! `_attachments/<hash>/<name>`.
@@ -39,6 +44,7 @@ use crate::download::{Core, Download, attachment_input_path, object_of, segment}
 const API_URL: &str = "https://api.todoist.com/api/v1/sync";
 const ARCHIVED_URL: &str = "https://api.todoist.com/api/v1/projects/archived";
 const COMPLETED_URL: &str = "https://api.todoist.com/api/v1/tasks/completed/by_completion_date";
+const COMMENTS_URL: &str = "https://api.todoist.com/api/v1/comments";
 /// Items per page of the archived projects and the completed tasks (the API's largest).
 const PAGE_LIMIT: usize = 200;
 /// One request of the completed tasks spans at most 3 months: 12 weeks.
@@ -47,6 +53,10 @@ const WINDOW_MS: i64 = 84 * 86_400_000;
 const EARLIEST_MS: i64 = 1_167_609_600_000;
 /// Pages of one listing at most (a server that keeps sending cursors ends here).
 const MAX_PAGES: usize = 10_000;
+/// Pages of one task's comments at most (20 000 comments).
+const MAX_COMMENT_PAGES: usize = 100;
+/// What `"notes":[]` and its comma add to `todoist.json` when the Sync API sent no `notes`.
+const NOTES_KEY_BYTES: i64 = 11;
 
 /// `(url, file name)` of a file to download.
 type FileJob = (String, String);
@@ -85,6 +95,16 @@ struct Export {
     windows: Vec<(i64, i64)>,
     completed: usize,
     pages: usize,
+    /// The ids of the comments in `notes` (the Sync API's and those downloaded since).
+    note_ids: HashSet<String>,
+    /// The tasks the Sync API's `notes` already have comments of.
+    noted_tasks: HashSet<String>,
+    /// Whether the Sync API's answer has a `notes` array.
+    has_notes: bool,
+    /// The completed tasks whose comments to download, in the order they were added.
+    comment_tasks: Vec<String>,
+    /// The comments of completed tasks downloaded so far (they join `notes`).
+    comments: Vec<Value>,
 }
 
 type Run = Rc<RefCell<Export>>;
@@ -171,6 +191,8 @@ impl TodoistDownload {
                 let bytes = json_size(&Value::Object(o.clone()));
                 let items = take_array(&mut o, "items");
                 let projects = take_array(&mut o, "projects");
+                let notes = o.value("notes").as_array().cloned().unwrap_or_default();
+                let has_notes = o.value("notes").is_array();
                 let run = Rc::new(RefCell::new(Export {
                     item_ids: items.iter().map(id_key).collect(),
                     project_ids: projects.iter().map(id_key).collect(),
@@ -181,6 +203,15 @@ impl TodoistDownload {
                     windows: completed_windows(now_ms, &joined),
                     completed: 0,
                     pages: 0,
+                    note_ids: notes
+                        .iter()
+                        .map(id_key)
+                        .filter(|id| !id.is_empty())
+                        .collect(),
+                    noted_tasks: notes.iter().map(|n| id_text(n.get("item_id"))).collect(),
+                    has_notes,
+                    comment_tasks: Vec::new(),
+                    comments: Vec::new(),
                 }));
                 fetch_archived(&core, run, String::new());
             }),
@@ -239,7 +270,12 @@ fn take_array(o: &mut Object, key: &str) -> Vec<Value> {
 
 /// A task's or project's id as text (v1 ids are strings; older ones numbers).
 fn id_key(v: &Value) -> String {
-    match v.get("id") {
+    id_text(v.get("id"))
+}
+
+/// An id as text.
+fn id_text(v: &Value) -> String {
+    match v {
         Value::Integer(n) => n.to_string(),
         Value::Double(d) => (*d as i64).to_string(),
         other => other.to_qstring(),
@@ -343,7 +379,7 @@ fn fetch_completed(core: &Rc<Core>, run: Run, window: usize, cursor: String) {
             .map(|&(since, until)| (since, until, r.windows.len()))
     };
     let Some((since, until, total)) = current else {
-        finish_export(core, &run);
+        fetch_comments(core, run, 0, String::new(), 0);
         return;
     };
     if cursor.is_empty() {
@@ -379,7 +415,7 @@ fn fetch_completed(core: &Rc<Core>, run: Run, window: usize, cursor: String) {
                         "Todoist's older completed tasks could not be downloaded: only the newer ones were imported."
                     )
                 });
-                finish_export(core, &run);
+                fetch_comments(core, run, 0, String::new(), 0);
                 return;
             };
             let mut over_budget = false;
@@ -402,6 +438,9 @@ fn fetch_completed(core: &Rc<Core>, run: Run, window: usize, cursor: String) {
                         break;
                     }
                     r.bytes += size;
+                    if item.get("note_count").to_integer_or(0) > 0 && !r.noted_tasks.contains(&id) {
+                        r.comment_tasks.push(id.clone());
+                    }
                     r.item_ids.insert(id);
                     r.items.push(item);
                     r.completed += 1;
@@ -412,7 +451,7 @@ fn fetch_completed(core: &Rc<Core>, run: Run, window: usize, cursor: String) {
                     "CloudMessages",
                     "Todoist's older completed tasks were left out: together they are too large to import at once."
                 ));
-                finish_export(core, &run);
+                fetch_comments(core, run, 0, String::new(), 0);
                 return;
             }
             let more = next_cursor(&run, &page, &cursor);
@@ -425,6 +464,98 @@ fn fetch_completed(core: &Rc<Core>, run: Run, window: usize, cursor: String) {
     );
 }
 
+/// The comments of completed task `task` (an index of `comment_tasks`), page after page, then
+/// the next task's; after the last, `todoist.json` and the files. `pages`: the pages of this
+/// task's comments so far.
+fn fetch_comments(core: &Rc<Core>, run: Run, task: usize, cursor: String, pages: usize) {
+    let current = {
+        let r = run.borrow();
+        r.comment_tasks
+            .get(task)
+            .map(|id| (id.clone(), r.comment_tasks.len()))
+    };
+    let Some((task_id, total)) = current else {
+        finish_export(core, &run);
+        return;
+    };
+    if cursor.is_empty() {
+        core.emit_progress(
+            task,
+            total,
+            &tr!("CloudMessages", "Todoist's comments of completed tasks"),
+        );
+    }
+    let mut address = format!(
+        "{COMMENTS_URL}?task_id={}&limit={PAGE_LIMIT}",
+        segment(&task_id)
+    );
+    if !cursor.is_empty() {
+        address.push_str("&cursor=");
+        address.push_str(&segment(&cursor));
+    }
+    get_page(
+        core,
+        Url::new(&address),
+        Box::new(move |core, page| {
+            let Some(page) = page.filter(|p| p.value("results").is_array()) else {
+                core.warn(tr!(
+                    "CloudMessages",
+                    "Some of Todoist's comments of completed tasks could not be downloaded: the ones downloaded before were kept."
+                ));
+                finish_export(core, &run);
+                return;
+            };
+            let mut over_budget = false;
+            {
+                let mut r = run.borrow_mut();
+                for v in page.value("results").as_array().into_iter().flatten() {
+                    let Value::Object(comment) = v else {
+                        continue;
+                    };
+                    let id = id_key(v);
+                    if comment.value("is_deleted").to_bool()
+                        || (!id.is_empty() && r.note_ids.contains(&id))
+                    {
+                        continue;
+                    }
+                    let mut comment = comment.clone();
+                    // The task it was asked for (v1 may name it differently, or leave it out).
+                    comment.insert("item_id", task_id.clone());
+                    let comment = Value::Object(comment);
+                    let mut size = json_size(&comment);
+                    if !r.has_notes && r.comments.is_empty() {
+                        size += NOTES_KEY_BYTES;
+                    }
+                    if !core.fits_quietly(r.bytes + size) {
+                        over_budget = true;
+                        break;
+                    }
+                    r.bytes += size;
+                    if !id.is_empty() {
+                        r.note_ids.insert(id);
+                    }
+                    r.comments.push(comment);
+                }
+            }
+            if over_budget {
+                core.warn(tr!(
+                    "CloudMessages",
+                    "Some of Todoist's comments of completed tasks were left out: together they are too large to import at once."
+                ));
+                finish_export(core, &run);
+                return;
+            }
+            let pages = pages + 1;
+            let next = page.value("next_cursor").to_qstring();
+            if next.is_empty() || next == cursor || pages >= MAX_COMMENT_PAGES {
+                fetch_comments(core, run, task + 1, String::new(), 0);
+            } else {
+                fetch_comments(core, run, task, next, pages);
+            }
+        }),
+    );
+}
+
 /// `todoist.json`, then the files of comments.
 fn finish_export(core: &Rc<Core>, run: &Run) {
     let o = {
@@ -432,6 +563,12 @@ fn finish_export(core: &Rc<Core>, run: &Run) {
         let mut o = std::mem::take(&mut r.rest);
         o.insert("projects", Value::Array(std::mem::take(&mut r.projects)));
         o.insert("items", Value::Array(std::mem::take(&mut r.items)));
+        let comments = std::mem::take(&mut r.comments);
+        if !comments.is_empty() {
+            let mut notes = take_array(&mut o, "notes");
+            notes.extend(comments);
+            o.insert("notes", Value::Array(notes));
+        }
         o
     };
     core.add_file(

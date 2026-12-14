@@ -2,9 +2,10 @@
 //! (`ImportAttachments`) (`src/app/io/tokenimport.{h,cpp}`).
 //!
 //! Todoist's download ([`TodoistDownload`]) brings the active tasks and, page after page, the
-//! completed ones (with their `completed_at`), which the `todoist` importer writes as
-//! `- [x] … ✅ 2026-10-20`; a failure of the completed tasks is one of the download's warnings,
-//! handed over with its files (docs/IMPORT.md "Todoist").
+//! completed ones (with their `completed_at`) and their comments, which the `todoist` importer
+//! writes as `- [x] … ✅ 2026-10-20` with the comments under them; a failure of the completed
+//! tasks or of their comments is one of the download's warnings, handed over with its files
+//! (docs/IMPORT.md "Todoist").
 
 use std::cell::RefCell;
 use std::rc::Rc;
