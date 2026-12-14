@@ -327,27 +327,6 @@ no open items left.
   * **Tests:** Verify cross-document links and that no outdated formula/claim remains in the touched
     sections.
 
-* **Upgrade lockfiles to resolve audited `ruzstd`, `serde_json`, and yanked `serde 1.0.229` ignores
-  in `rust/deny.toml`** *(proposed by Gemini 4 Neon in PR #295, 2026-12-14)*
-  * **Problem:** Enabling `cargo deny check advisories` across all four workspaces uncovered
-    lockfile issues currently behind temporary audited ignores in `rust/deny.toml`: `ruzstd 0.8.3`
-    (`RUSTSEC-2026-0344`, pinned to `"0.8"` in `rust/Cargo.toml:77`, present in `rust/Cargo.lock`
-    and `src-tauri/Cargo.lock`), `serde_json 1.0.154` in `rust/Cargo.lock` (`RUSTSEC-2026-0649`,
-    `0650`, `0659`; fixed in `>=1.0.157`), and MSRV-yanked `serde`/`serde_core`/`serde_derive
-    1.0.229` across all four lockfiles (`rust/`, `src-tauri/`, `src-wasm/`, `plugins/` where
-    `plugins/Cargo.lock` is hashed by `rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256`).
-  * **Done when:** `rust/Cargo.toml` upgrades `ruzstd` to `>=0.9.1` (updating
-    `rust/crates/brulion-agentusage/src/logstream.rs` if the 0.9 API differs), `rust/Cargo.lock`
-    updates `serde_json` to `>=1.0.157`, all four lockfiles update `serde*` to `>=1.0.230`,
-    `scripts/build-wasm-plugins.sh` rebuilds the built-in `.wasm` blobs and refreshes
-    `rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256`, and the temporary `RUSTSEC-2026-0344`,
-    `RUSTSEC-2026-0649`/`0650`/`0659`, and `serde*@1.0.229` ignores are removed from
-    `rust/deny.toml`.
-  * **Tests:** `cargo deny --manifest-path <ws>/Cargo.toml --config rust/deny.toml --workspace
-    --locked check advisories licenses bans sources` across all four workspaces, `cargo test -p
-    brulion-agentusage -p brulion-wasm-plugins` (including `builtin_freshness`), and workspace
-    `cargo clippy` / `cargo test` in `rust/`, `src-tauri/`, `src-wasm/`, `plugins/`.
-
 * **Keep same-second replies attached to their parent thread in `brulion-comments`** *(proposed by
   Fable 5.2 in PR #294, 2026-12-14)*
   * **Problem:** `brulion_comments::threads_of` (`rust/crates/brulion-comments/src/lib.rs`) orders
@@ -790,3 +769,19 @@ no open items left.
   * **Tests:** Vitest test in `web/src/views/SettingsParityM7.test.tsx` (plus `brulion-app-shell`
     test if adding `spell.removeWord`) simulating an external dictionary change while
     `SettingsEditorSection` is open and removing another word (including Polish diacritics).
+
+* **Make committed built-in `.wasm` plugin blobs reproducible across machines and verify them in
+  `plugins.yml`** *(proposed by Fable 5.2 in PR #325, 2026-12-14)*
+  * **Problem:** `scripts/build-wasm-plugins.sh` invokes `cargo build --release --target
+    wasm32-unknown-unknown` without `--remap-path-prefix` (embedding the builder's absolute
+    `$CARGO_HOME` and checkout paths in panic locations) and runs `wasm-opt -Os` opportunistically
+    only when `wasm-opt` is on `PATH` (absent from `nix develop`). Consequently, identical sources
+    produce different `.wasm` bytes across machines, and `builtin_freshness` only checks committed
+    `SOURCE_SHA256` hashes rather than proving the blobs come from the committed sources.
+  * **Done when:** `scripts/build-wasm-plugins.sh` remaps `$CARGO_HOME` and repository paths (and
+    consistently pins or disables `wasm-opt`, matching `nix develop`), rebuilds the five committed
+    `.wasm` blobs + `SOURCE_SHA256`, and `.github/workflows/plugins.yml` verifies reproducibility
+    against the committed blobs.
+  * **Tests:** Building from two distinct checkout paths and `CARGO_HOME` directories yields
+    byte-identical `.wasm` blobs; `cargo test --locked -p brulion-wasm-plugins --test
+    builtin_freshness` and `.github/workflows/plugins.yml` pass.
