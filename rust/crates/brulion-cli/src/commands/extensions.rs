@@ -32,7 +32,7 @@ use brulion_extensions::{
 };
 use brulion_markdown::{journal_date_from_path, macro_arguments, macro_view_text, parse_note};
 use brulion_notebook::{
-    ResolvedStatus, WriteOptions, device_state_path, dialect_config, planned_page, resolve,
+    Current, ResolvedStatus, WriteOptions, device_state_path, dialect_config, planned_page, resolve,
 };
 use brulion_qt::{clean_path, eq_ignoring_case, to_double};
 use brulion_qtjson::{Object, Value, parse as parse_json};
@@ -48,7 +48,7 @@ use crate::commands::common::{
     problem_error, variant_array_json, variant_json, variant_map_json,
 };
 use crate::context::Call;
-use crate::notes::trimmed;
+use crate::notes::{trimmed, unreadable_error};
 use crate::output::unified_diff;
 use crate::registry::option_name;
 use crate::types::{
@@ -370,6 +370,8 @@ fn find_extension(call: &mut Call<'_>, name: &str, builtins: bool) -> Option<Tar
     if let Some(r) = page_ref
         && r.exists
     {
+        // One that cannot be read may be an extension or not: it is an `io_error`.
+        call.read_note(&r.path)?;
         let mut details = Object::new();
         details.insert("path", r.path.as_str());
         call.set_error(
@@ -1087,10 +1089,12 @@ pub(crate) fn extension_run(call: &mut Call<'_>) -> CommandResult {
         item.page = page_ref.path.clone();
         let time_zone = call.ctx.now().time_zone;
         let line = {
+            let Some(text) = call.read_note(&page_ref.path).map(|current| current.text) else {
+                return call.failed();
+            };
             let Some(nb) = call.nb() else {
                 return call.failed();
             };
-            let text = nb.read(&page_ref.path).text;
             let dialect = dialect_config(nb.vault().config());
             resolve(&text, &item, &dialect, &time_zone)
         };
@@ -1485,7 +1489,16 @@ pub(crate) fn extension_write(call: &mut Call<'_>) -> CommandResult {
         if planned.path.is_empty() {
             return fail_with(problem_error(&planned.problem));
         }
-        if planned.existing && nb.read(&planned.path).exists {
+        let current = if planned.existing {
+            nb.read(&planned.path)
+        } else {
+            Current::default()
+        };
+        // A page there that cannot be read is no page to write an extension over.
+        if let Some(reason) = &current.read_error {
+            return CommandResult::failure(unreadable_error(&planned.path, reason));
+        }
+        if current.exists {
             let mut details = Object::new();
             details.insert("path", planned.path.as_str());
             return call.fail(

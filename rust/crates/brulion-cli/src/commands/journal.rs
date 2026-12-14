@@ -16,7 +16,7 @@ use jiff::tz::TimeZone;
 use crate::commands::common::{appended_line, creating_journal};
 use crate::context::Call;
 use crate::notes::{is_file_on_disk, line_ref};
-use crate::types::{CommandResult, EXIT_INTERNAL, EXIT_PARSE, EXIT_USAGE};
+use crate::types::{CommandResult, EXIT_PARSE, EXIT_USAGE};
 
 /// The daily note of a date phrase: `{date, path, exists}`.
 struct Day {
@@ -42,46 +42,23 @@ fn day_json(d: &Day) -> Object {
     o
 }
 
-/// `o` plus the `{hash, content}` of the note at `path` ("" for one not created yet): its text.
-fn insert_content(call: &mut Call<'_>, o: &mut Object, path: &str, exists: bool) -> String {
-    let current = match call.nb() {
-        Some(nb) if exists => nb.read(path),
-        _ => Current::default(),
+/// `o` plus the `{hash, content}` of the note at `path` ("" for one not created yet): its text,
+/// or nothing with an `io_error` recorded for a note that is there and cannot be read.
+fn insert_content(call: &mut Call<'_>, o: &mut Object, path: &str, exists: bool) -> Option<String> {
+    let current = if exists {
+        call.read_note(path)?
+    } else {
+        Current::default()
     };
     o.insert("hash", current.hash.as_str());
     o.insert("content", current.text.as_str());
-    current.text
-}
-
-/// `Some(())` when the note at `path` is not there or can be read. A note that is there and
-/// cannot be read (permissions, an I/O error, over the read limit) is an `io_error`, never an
-/// empty note an append writes over (nothing is written; docs/TAURI.md "Writing a whole note").
-fn readable_or_absent(call: &mut Call<'_>, path: &str) -> Option<()> {
-    let nb = call.nb()?;
-    let vault = nb.vault();
-    if !is_file_on_disk(vault, path) {
-        return Some(());
-    }
-    let reason = match vault.fs().read(&vault.absolute_path(path), 1 << 31) {
-        Ok(Some(_)) => return Some(()),
-        Ok(None) => "too large".to_owned(),
-        Err(error) => error,
-    };
-    let mut details = Object::new();
-    details.insert("path", path);
-    call.set_error(
-        EXIT_INTERNAL,
-        "io_error",
-        &tr!("brulion::cli", "Cannot read %1: %2", path, reason),
-        details,
-    );
-    None
+    Some(current.text)
 }
 
 /// Append `block` to the note at `path` (a missing daily, weekly or monthly note is created from
-/// its template): the write JSON plus `{line, ref}`; a dry run shows the template too.
+/// its template): the write JSON plus `{line, ref}`; a dry run shows the template too. A note that
+/// is there and cannot be read is an `io_error` (`Call::edit`), never an empty one written over.
 fn append_to(call: &mut Call<'_>, path: &str, block: &str) -> Option<Object> {
-    readable_or_absent(call, path)?;
     let options = creating_journal(call, path);
     let mut line: i64 = -1;
     let written = call.edit(path, options, &mut |current, _exists, _diag| {
@@ -110,7 +87,9 @@ pub(super) fn journal_read(call: &mut Call<'_>) -> CommandResult {
         return call.failed();
     };
     let mut o = day_json(&d);
-    let text = insert_content(call, &mut o, &d.path, d.exists);
+    let Some(text) = insert_content(call, &mut o, &d.path, d.exists) else {
+        return call.failed();
+    };
     if d.exists && call.flag("blocks") {
         let Some(nb) = call.nb() else {
             return call.failed();
@@ -303,7 +282,9 @@ fn period_read(call: &mut Call<'_>, period: Period) -> CommandResult {
         return call.failed();
     };
     let mut o = period_json(&n);
-    let text = insert_content(call, &mut o, &n.path, n.exists);
+    let Some(text) = insert_content(call, &mut o, &n.path, n.exists) else {
+        return call.failed();
+    };
     call.ok(o, &text)
 }
 

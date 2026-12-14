@@ -230,10 +230,9 @@ pub fn calc_page(call: &mut Call<'_>) -> CommandResult {
     let Some(page) = call.page(&raw, true) else {
         return call.failed();
     };
-    let Some(nb) = call.nb() else {
+    let Some(content) = call.read_note(&page.path).map(|current| current.text) else {
         return call.failed();
     };
-    let content = nb.read(&page.path).text;
     let locale = call.ctx.locale();
     let mut blocks: Vec<Value> = Vec::new();
     let mut text = String::new();
@@ -516,8 +515,9 @@ pub fn history_restore(call: &mut Call<'_>) -> CommandResult {
     // A version that is not UTF-8 comes back byte for byte: its decoded text has a U+FFFD for
     // every byte of a broken character, and the edit below would write those. So does any version
     // over a page that is not UTF-8 now, which an edit of its text refuses to touch.
-    let page_is_utf8 = match call.nb() {
-        Some(nb) => nb.read(&target).valid_utf8,
+    // A page that is there and cannot be read is an `io_error`: nothing is written over it.
+    let page_is_utf8 = match call.read_note(&target) {
+        Some(current) => current.valid_utf8,
         None => return call.failed(),
     };
     if std::str::from_utf8(&bytes).is_err() || !page_is_utf8 {

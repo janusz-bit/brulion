@@ -969,10 +969,9 @@ pub(super) fn task_depend(call: &mut Call<'_>) -> CommandResult {
     // before anything is written. (Removing such a dependency someone wrote by hand stays
     // possible; a stale ref or a line that is no task gets its own error below.)
     if !remove && target.path == on.path {
-        let Some(nb) = call.nb() else {
+        let Some(page) = call.read_note(&on.path).map(|current| current.text) else {
             return call.failed();
         };
-        let page = nb.read(&on.path).text;
         let task_of = |item: &ItemRef| {
             let found = resolve(&page, item, &env.dialect, &env.zone);
             match found.status {
@@ -996,10 +995,16 @@ pub(super) fn task_depend(call: &mut Call<'_>) -> CommandResult {
     // The id a new dependency would write to the task depended on: one the index and the page
     // do not hold (the edit below cannot ask the index: it holds the notebook).
     let fresh_id = {
+        // Both pages are written: neither is touched while one of them cannot be read.
+        if call.read_note(&target.path).is_none() {
+            return call.failed();
+        }
+        let Some(page) = call.read_note(&on.path).map(|current| current.text) else {
+            return call.failed();
+        };
         let Some(nb) = call.nb() else {
             return call.failed();
         };
-        let page = nb.read(&on.path).text;
         let (_, index) = nb.vault_and_index();
         generate_task_id(|c| index.has_task_id(c) || page.contains(c))
     };

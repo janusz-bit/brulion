@@ -518,6 +518,93 @@ fn writes_into_an_unreadable_page_fail_and_change_nothing() {
     assert_eq!(read(&dir, "Środa.md"), page.as_bytes());
 }
 
+/// Reads of a note that is there and cannot be read (`chmod 200`) fail with `io_error` naming the
+/// note, never `page_not_found` or an empty note in its place (`page read`, `journal read`,
+/// `calc page`, `app open` of a line, `extension write` over it), and leave every byte as it was.
+#[cfg(unix)]
+#[test]
+fn reads_of_an_unreadable_page_fail_with_io_error() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut sandbox = Sandbox::new("read-unreadable");
+    let page = "# Środa\r\n- Zażółć gęślą jaźń\r\n```calc\r\nx = 2 + 3\r\n```\r\n";
+    let day = "# 14 października\r\n- Ważny wpis: źdźbło\r\n";
+    let extension = "# Łąka\r\n- notatka bez tagu\r\n";
+    let dir = sandbox.vault(&[
+        ("Środa.md", page),
+        ("journals/2026-10-14.md", day),
+        ("Rozszerzenia/Łąka.md", extension),
+    ]);
+    let files = ["Środa.md", "journals/2026-10-14.md", "Rozszerzenia/Łąka.md"];
+    let set_mode = |mode: u32| {
+        for name in files {
+            let file = Path::new(&dir).join(name);
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).expect("chmod");
+        }
+    };
+    set_mode(0o200);
+    if std::fs::read(Path::new(&dir).join("Środa.md")).is_ok() {
+        // (root reads it anyway: nothing to check)
+        set_mode(0o644);
+        return;
+    }
+    let code = r#"brulion.command("hej", function() return "Cześć" end, { label = "Hej" })"#;
+    let runs = [
+        ("Środa.md", sandbox.run(&dir, &["page", "read", "Środa"])),
+        (
+            "Środa.md",
+            sandbox.run(&dir, &["page", "read", "Środa", "--blocks"]),
+        ),
+        ("Środa.md", sandbox.run(&dir, &["calc", "page", "Środa"])),
+        (
+            "Środa.md",
+            sandbox.run(&dir, &["app", "open", "Środa.md#L2"]),
+        ),
+        (
+            "journals/2026-10-14.md",
+            sandbox.run(&dir, &["journal", "read", "2026-10-14"]),
+        ),
+        (
+            "journals/2026-10-14.md",
+            sandbox.run(&dir, &["journal", "read", "2026-10-14", "--blocks"]),
+        ),
+        (
+            "Rozszerzenia/Łąka.md",
+            sandbox.run(
+                &dir,
+                &["--lang", "pl", "extension", "write", "Łąka", "--code", code],
+            ),
+        ),
+    ];
+    set_mode(0o644);
+    for (path, r) in &runs {
+        assert_ne!(r.code, 0, "{}", r.describe());
+        assert_eq!(r.error_code(), "io_error", "{}", r.describe());
+        let error = r.json.value("error");
+        assert_eq!(
+            error.get("details").get("path").to_qstring(),
+            *path,
+            "{}",
+            r.describe()
+        );
+        assert!(
+            error.get("message").to_qstring().contains(path),
+            "{}",
+            r.describe()
+        );
+    }
+    assert_eq!(read(&dir, "Środa.md"), page.as_bytes());
+    assert_eq!(read(&dir, "journals/2026-10-14.md"), day.as_bytes());
+    assert_eq!(read(&dir, "Rozszerzenia/Łąka.md"), extension.as_bytes());
+    // Readable again, the same commands read them.
+    let r = sandbox.run(&dir, &["page", "read", "Środa"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.text("content"), page);
+    let r = sandbox.run(&dir, &["journal", "read", "2026-10-14"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.text("content"), day);
+}
+
 /// German query keys (`art:` = `type:`, any case, negated too) name the query's type, so
 /// `task list --query` adds no `type:tasks` of its own; German priority and status words work in
 /// `task add` / `task set`, and the errors list them.

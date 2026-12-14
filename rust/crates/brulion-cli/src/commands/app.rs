@@ -678,10 +678,12 @@ fn open_by_message(call: &mut Call<'_>, target: &str) -> CommandResult {
             if item.has_block() {
                 route.insert("blockId", item.block_id.as_str());
             } else if item.has_line() {
+                let Some(text) = call.read_note(&reference.path).map(|current| current.text) else {
+                    return call.failed();
+                };
                 let Some(nb) = call.nb() else {
                     return call.failed();
                 };
-                let text = nb.read(&reference.path).text;
                 let dialect = dialect_config(nb.vault().config());
                 let resolved = resolve(&text, item, &dialect, &TimeZone::system());
                 let line = resolved.line.or(item.line).map_or(-1_i64, int);

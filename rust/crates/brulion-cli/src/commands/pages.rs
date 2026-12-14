@@ -364,10 +364,12 @@ pub(super) fn page_read(call: &mut Call<'_>) -> CommandResult {
     let want_backlinks = call.flag("backlinks");
     let zone = TimeZone::system();
     let mut warnings: Vec<(&str, String)> = Vec::new();
+    let Some(current) = call.read_note(&page.path) else {
+        return call.failed();
+    };
     let Some(nb) = call.nb() else {
         return call.failed();
     };
-    let current = nb.read(&page.path);
     let dialect = dialect_config(nb.vault().config());
     let mut o = Object::new();
     o.insert("path", page.path.as_str());
