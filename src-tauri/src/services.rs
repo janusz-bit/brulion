@@ -149,18 +149,33 @@ fn parse_tailscale_status_self(json_bytes: &[u8]) -> (String, Option<IpAddr>) {
     (dns, ipv4.or(ipv6))
 }
 
-fn detect_tailnet_info() -> (String, Option<IpAddr>) {
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    {
-        if let Ok(output) = std::process::Command::new("tailscale")
-            .args(["status", "--json"])
-            .output()
-            && output.status.success()
-        {
-            return parse_tailscale_status_self(&output.stdout);
-        }
+fn detect_tailnet_info_with<F>(probe_disabled: bool, probe: F) -> (String, Option<IpAddr>)
+where
+    F: FnOnce() -> (String, Option<IpAddr>),
+{
+    if probe_disabled {
+        return (String::new(), None);
     }
-    (String::new(), None)
+    probe()
+}
+
+fn detect_tailnet_info() -> (String, Option<IpAddr>) {
+    detect_tailnet_info_with(
+        crate::acp_agents::is_host_tailscale_probe_disabled(),
+        || {
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            {
+                if let Ok(output) = std::process::Command::new("tailscale")
+                    .args(["status", "--json"])
+                    .output()
+                    && output.status.success()
+                {
+                    return parse_tailscale_status_self(&output.stdout);
+                }
+            }
+            (String::new(), None)
+        },
+    )
 }
 
 fn resolve_hook_bind_addr(
@@ -1866,5 +1881,38 @@ mod tests {
         // Local mode binds 127.0.0.1.
         let local = resolve_hook_bind_addr("local", 8791, None).unwrap();
         assert_eq!(local, "127.0.0.1:8791".parse::<SocketAddr>().unwrap());
+    }
+
+    #[test]
+    fn hook_server_skips_tailscale_probe_when_isolated_profile_disables_probing() {
+        let mut called = false;
+        let disabled = detect_tailnet_info_with(true, || {
+            called = true;
+            (
+                "host.tail0000.ts.net".to_owned(),
+                Some("100.64.0.42".parse::<IpAddr>().unwrap()),
+            )
+        });
+        assert!(
+            !called,
+            "isolated profile must never invoke tailscale probe"
+        );
+        assert_eq!(disabled, (String::new(), None));
+
+        let enabled = detect_tailnet_info_with(false, || {
+            called = true;
+            (
+                "host.tail0000.ts.net".to_owned(),
+                Some("100.64.0.42".parse::<IpAddr>().unwrap()),
+            )
+        });
+        assert!(called);
+        assert_eq!(
+            enabled,
+            (
+                "host.tail0000.ts.net".to_owned(),
+                Some("100.64.0.42".parse::<IpAddr>().unwrap()),
+            )
+        );
     }
 }

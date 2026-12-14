@@ -142,6 +142,7 @@ in_instance() {
     "XDG_STATE_HOME=$home/.local/state"
     "XDG_RUNTIME_DIR=$run"
     "BRULION_APP_INSTANCE=$instance"
+    "BRULION_ISOLATED_PROFILE=1"
   )
   if [[ $system == Linux ]]; then
     vars+=(
@@ -267,7 +268,7 @@ case $command in
     ;;
 
   env)
-    in_instance env | grep -E '^(HOME|XDG_(CONFIG|DATA|CACHE|STATE)_HOME|XDG_RUNTIME_DIR|BRULION_APP_INSTANCE|DISPLAY|GDK_BACKEND|WEBKIT_DISABLE_DMABUF_RENDERER|LIBGL_ALWAYS_SOFTWARE|NO_AT_BRIDGE)=' |
+    in_instance env | grep -E '^(HOME|XDG_(CONFIG|DATA|CACHE|STATE)_HOME|XDG_RUNTIME_DIR|BRULION_APP_INSTANCE|BRULION_ISOLATED_PROFILE|DISPLAY|GDK_BACKEND|WEBKIT_DISABLE_DMABUF_RENDERER|LIBGL_ALWAYS_SOFTWARE|NO_AT_BRIDGE)=' |
       sed -e "s/'/'\\\\''/g" -e "s/^\([^=]*\)=\(.*\)$/export \1='\2'/"
     ;;
 

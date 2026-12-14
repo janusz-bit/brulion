@@ -2543,6 +2543,94 @@ impl Drop for AcpShareHostState {
     }
 }
 
+/// Set by isolated profile launchers (e.g. `scripts/app-control.sh`) to prevent leaking host
+/// network identity (such as host Tailscale tailnet info) into isolated instances.
+pub(crate) const ISOLATED_PROFILE_ENV: &str = "BRULION_ISOLATED_PROFILE";
+
+/// Explicit toggle for host `tailscaled` probing:
+/// - truthy (`1`, `true`, `yes`, `on`): disables host `tailscaled` probing;
+/// - falsy (`0`, `false`, `no`, `off`): allows probing even if `BRULION_ISOLATED_PROFILE` is set.
+pub(crate) const NO_TAILSCALE_PROBE_ENV: &str = "BRULION_NO_TAILSCALE_PROBE";
+
+fn parse_env_bool(raw: &str) -> Option<bool> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Some(true),
+        "0" | "false" | "no" | "off" => Some(false),
+        _ => None,
+    }
+}
+
+/// Pure env check for whether host `tailscaled` probing is suppressed by process environment.
+pub(crate) fn host_tailscale_probe_disabled_in_env(
+    get_env: impl Fn(&str) -> Option<String>,
+) -> bool {
+    if let Some(flag) = get_env(NO_TAILSCALE_PROBE_ENV).and_then(|v| parse_env_bool(&v)) {
+        return flag;
+    }
+    if let Some(isolated) = get_env(ISOLATED_PROFILE_ENV).and_then(|v| parse_env_bool(&v)) {
+        return isolated;
+    }
+    false
+}
+
+/// Returns `true` when host `tailscaled` probing is disabled for this process environment.
+pub(crate) fn is_host_tailscale_probe_disabled() -> bool {
+    host_tailscale_probe_disabled_in_env(|name| env::var(name).ok())
+}
+
+/// Inputs governing whether host `tailscaled` may be probed for a given request.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct TailscaleProbeContext {
+    /// Host `tailscaled` probing is blocked by env (`BRULION_ISOLATED_PROFILE` or
+    /// `BRULION_NO_TAILSCALE_PROBE`).
+    env_disabled: bool,
+    /// This profile has at least one persisted paired remote ACP device.
+    has_paired_devices: bool,
+    /// The active notebook advertises at least one synced remote host offer.
+    has_notebook_offers: bool,
+    /// Host sharing (`acpShare`) is running, configured for Tailscale, or has paired clients.
+    has_share_activity: bool,
+    /// The user explicitly opted in during this session (e.g. via `inspectOffer`/`pair` or host
+    /// sharing).
+    session_opted_in: bool,
+    /// The current call is an explicit user action requesting Tailscale inspection.
+    explicit_request: bool,
+}
+
+fn should_probe_host_tailscale(ctx: TailscaleProbeContext) -> bool {
+    if ctx.env_disabled {
+        return false;
+    }
+    ctx.has_paired_devices
+        || ctx.has_notebook_offers
+        || ctx.has_share_activity
+        || ctx.session_opted_in
+        || ctx.explicit_request
+}
+
+fn tailscale_probe_skipped_dto() -> TailscaleStatusDto {
+    TailscaleStatusDto {
+        available: false,
+        running: false,
+        backend_state: "Disabled".to_owned(),
+        error: None,
+        ..TailscaleStatusDto::default()
+    }
+}
+
+fn probe_tailscale_status_with<F>(
+    ctx: TailscaleProbeContext,
+    probe: F,
+) -> (Option<TailscaleStatus>, TailscaleStatusDto)
+where
+    F: FnOnce() -> (Option<TailscaleStatus>, TailscaleStatusDto),
+{
+    if !should_probe_host_tailscale(ctx) {
+        return (None, tailscale_probe_skipped_dto());
+    }
+    probe()
+}
+
 /// Managed Tauri state owning active local/remote ACP sessions, GUI host sharing, ephemeral secret
 /// drops, and state paths.
 #[derive(Debug)]
@@ -2552,6 +2640,7 @@ pub struct AcpAgentsRuntime {
     sessions: SessionRegistry,
     secret_drops: Arc<Mutex<SecretDropManager>>,
     share_host: Arc<Mutex<AcpShareHostState>>,
+    tailscale_probe_enabled: AtomicBool,
 }
 
 impl AcpAgentsRuntime {
@@ -2575,7 +2664,26 @@ impl AcpAgentsRuntime {
             sessions: Arc::new(Mutex::new(HashMap::new())),
             secret_drops: Arc::new(Mutex::new(SecretDropManager::new(&base_str))),
             share_host: Arc::new(Mutex::new(AcpShareHostState::default())),
+            tailscale_probe_enabled: AtomicBool::new(false),
         }
+    }
+
+    fn is_tailscale_probe_opted_in(&self) -> bool {
+        self.tailscale_probe_enabled.load(Ordering::Acquire)
+    }
+
+    fn set_tailscale_probe_opted_in(&self, enabled: bool) {
+        self.tailscale_probe_enabled
+            .store(enabled, Ordering::Release);
+    }
+
+    fn has_share_activity(&self) -> bool {
+        let persisted_clients = load_share_clients_from_file(&self.acp_remote_state_path());
+        if !persisted_clients.is_empty() {
+            return true;
+        }
+        let host = self.share_host.lock().unwrap_or_else(|e| e.into_inner());
+        host.running || host.use_tailscale
     }
 
     fn load_persisted_state(&self) -> PersistedAcpState {
@@ -4851,6 +4959,240 @@ pub async fn secret_drop_list_or_discard<R: Runtime>(
     .map_err(|e| format!("Secret drop management task failed: {e}"))?
 }
 
+#[allow(clippy::too_many_arguments)]
+fn execute_acp_devices_manage<F>(
+    runtime: &AcpAgentsRuntime,
+    vault_root: Option<&str>,
+    action: &str,
+    offer_or_url: Option<&str>,
+    device_id: Option<&str>,
+    name: Option<&str>,
+    env_disabled: bool,
+    probe_ts: F,
+) -> Result<AcpDevicesManageDto, String>
+where
+    F: FnOnce() -> (Option<TailscaleStatus>, TailscaleStatusDto),
+{
+    let notebook_offers = read_notebook_host_offers(vault_root);
+    let mut persisted = runtime.load_persisted_state();
+    let has_share_activity = runtime.has_share_activity();
+    let action_str = action.trim();
+
+    match action_str {
+        "status" => {
+            let probe_ctx = TailscaleProbeContext {
+                env_disabled,
+                has_paired_devices: !persisted.acp_devices.is_empty(),
+                has_notebook_offers: !notebook_offers.is_empty(),
+                has_share_activity,
+                session_opted_in: runtime.is_tailscale_probe_opted_in(),
+                explicit_request: false,
+            };
+            let (_ts_raw, ts_dto) = probe_tailscale_status_with(probe_ctx, probe_ts);
+            let devices_out = persisted
+                .acp_devices
+                .iter()
+                .map(AcpPairedDeviceDto::from)
+                .collect();
+            Ok(AcpDevicesManageDto {
+                ok: true,
+                action: "status".to_owned(),
+                tailscale: ts_dto,
+                devices: devices_out,
+                notebook_offers,
+                inspected_offer: None,
+                message: None,
+            })
+        }
+        "inspectOffer" => {
+            if !env_disabled {
+                runtime.set_tailscale_probe_opted_in(true);
+            }
+            let probe_ctx = TailscaleProbeContext {
+                env_disabled,
+                has_paired_devices: !persisted.acp_devices.is_empty(),
+                has_notebook_offers: !notebook_offers.is_empty(),
+                has_share_activity,
+                session_opted_in: runtime.is_tailscale_probe_opted_in(),
+                explicit_request: true,
+            };
+            let (ts_raw, ts_dto) = probe_tailscale_status_with(probe_ctx, probe_ts);
+            let raw = offer_or_url.unwrap_or_default();
+            let parsed = inspect_offer_input(raw, name, ts_raw.as_ref());
+            let ok = parsed.dto.valid;
+            let msg = parsed.dto.error.clone();
+            let devices_out = persisted
+                .acp_devices
+                .iter()
+                .map(AcpPairedDeviceDto::from)
+                .collect();
+            Ok(AcpDevicesManageDto {
+                ok,
+                action: "inspectOffer".to_owned(),
+                tailscale: ts_dto,
+                devices: devices_out,
+                notebook_offers,
+                inspected_offer: Some(parsed.dto),
+                message: msg,
+            })
+        }
+        "pair" => {
+            if !env_disabled {
+                runtime.set_tailscale_probe_opted_in(true);
+            }
+            let probe_ctx = TailscaleProbeContext {
+                env_disabled,
+                has_paired_devices: !persisted.acp_devices.is_empty(),
+                has_notebook_offers: !notebook_offers.is_empty(),
+                has_share_activity,
+                session_opted_in: runtime.is_tailscale_probe_opted_in(),
+                explicit_request: true,
+            };
+            let (ts_raw, ts_dto) = probe_tailscale_status_with(probe_ctx, probe_ts);
+            let raw = offer_or_url.unwrap_or_default();
+            let parsed = inspect_offer_input(raw, name, ts_raw.as_ref());
+            if !parsed.dto.valid {
+                return Err(parsed
+                    .dto
+                    .error
+                    .unwrap_or_else(|| "Invalid remote ACP offer or URL".to_owned()));
+            }
+            let paired_at = format_utc_iso(current_utc_ms()).unwrap_or_else(|| "now".to_owned());
+            let new_id = device_id
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| next_id("dev"));
+
+            let existing_idx = persisted
+                .acp_devices
+                .iter()
+                .position(|d| hostoffer::same_host(&d.url, &parsed.dto.url) || d.id == new_id);
+
+            let local_dev_name = env::var("HOSTNAME")
+                .or_else(|_| env::var("COMPUTERNAME"))
+                .ok()
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "Brulion Desktop".to_owned());
+
+            let (effective_token, remote_device_id) = if !parsed.token.is_empty() {
+                (parsed.token, None)
+            } else if parsed.pairing_code.is_empty()
+                && existing_idx.is_some_and(|idx| !persisted.acp_devices[idx].token.is_empty())
+            {
+                let idx = existing_idx.expect("checked");
+                (persisted.acp_devices[idx].token.clone(), None)
+            } else {
+                let exchanged = exchange_remote_pairing_code(
+                    &parsed.dto.url,
+                    &parsed.pairing_code,
+                    &local_dev_name,
+                )?;
+                (exchanged.token, exchanged.device_id)
+            };
+
+            let entry_id = device_id
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .or(remote_device_id)
+                .or_else(|| existing_idx.map(|idx| persisted.acp_devices[idx].id.clone()))
+                .unwrap_or(new_id);
+
+            let mut entry = PersistedAcpDevice {
+                id: entry_id,
+                name: parsed.dto.display_name.clone(),
+                host: parsed.dto.host.clone(),
+                url: parsed.dto.url.clone(),
+                token: effective_token,
+                tailnet_trusted: parsed.dto.trusted,
+                trust_reason: parsed.dto.trust_reason.clone(),
+                device_kind: devices::device_kind_name(devices::DeviceKind::Computer).to_owned(),
+                agents: parsed.dto.agents.clone(),
+                paired_at,
+            };
+            entry.normalize();
+
+            if let Some(idx) = existing_idx {
+                persisted.acp_devices[idx] = entry;
+            } else {
+                persisted.acp_devices.push(entry);
+            }
+            runtime.save_persisted_state(&persisted)?;
+
+            let message = if parsed.pairing_code.is_empty() {
+                format!("Paired remote ACP host '{}'", parsed.dto.display_name)
+            } else {
+                format!(
+                    "Paired remote ACP host '{}' with pairing code",
+                    parsed.dto.display_name
+                )
+            };
+            let devices_out = persisted
+                .acp_devices
+                .iter()
+                .map(AcpPairedDeviceDto::from)
+                .collect();
+            Ok(AcpDevicesManageDto {
+                ok: true,
+                action: "pair".to_owned(),
+                tailscale: ts_dto,
+                devices: devices_out,
+                notebook_offers,
+                inspected_offer: Some(parsed.dto),
+                message: Some(message),
+            })
+        }
+        "remove" => {
+            let target_id = device_id
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "deviceId is required for action 'remove'".to_owned())?;
+            let before = persisted.acp_devices.len();
+            persisted.acp_devices.retain(|d| d.id != target_id);
+            let removed = persisted.acp_devices.len() < before;
+            if removed {
+                runtime.save_persisted_state(&persisted)?;
+            }
+            if persisted.acp_devices.is_empty() && notebook_offers.is_empty() && !has_share_activity
+            {
+                runtime.set_tailscale_probe_opted_in(false);
+            }
+            let probe_ctx = TailscaleProbeContext {
+                env_disabled,
+                has_paired_devices: !persisted.acp_devices.is_empty(),
+                has_notebook_offers: !notebook_offers.is_empty(),
+                has_share_activity,
+                session_opted_in: runtime.is_tailscale_probe_opted_in(),
+                explicit_request: false,
+            };
+            let (_ts_raw, ts_dto) = probe_tailscale_status_with(probe_ctx, probe_ts);
+            let devices_out = persisted
+                .acp_devices
+                .iter()
+                .map(AcpPairedDeviceDto::from)
+                .collect();
+            Ok(AcpDevicesManageDto {
+                ok: removed,
+                action: "remove".to_owned(),
+                tailscale: ts_dto,
+                devices: devices_out,
+                notebook_offers,
+                inspected_offer: None,
+                message: Some(if removed {
+                    format!("Removed remote device '{target_id}'")
+                } else {
+                    format!("Remote device '{target_id}' was not found")
+                }),
+            })
+        }
+        other => Err(format!(
+            "Unsupported acp_devices_manage action '{other}' (expected status, pair, remove, or inspectOffer)"
+        )),
+    }
+}
+
 /// 11. Inspects local Tailscale status (`brulion-tailscale`), parses & evaluates trust plans for
 /// remote Brulion ACP host offers (`brulion-acp::{devices, hostoffer}`), and persists or removes
 /// paired remote devices in `shell-state.json` (`0o600` on Unix).
@@ -4866,183 +5208,16 @@ pub async fn acp_devices_manage<R: Runtime>(
     tauri::async_runtime::spawn_blocking(move || {
         let runtime = app_for_work.state::<AcpAgentsRuntime>();
         let vault_root = read_active_vault_path(&app_for_work);
-        let notebook_offers = read_notebook_host_offers(vault_root.as_deref());
-        let (ts_raw, ts_dto) = probe_tailscale_status();
-        let mut persisted = runtime.load_persisted_state();
-
-        let action_str = action.trim();
-        match action_str {
-            "status" => {
-                let devices_out = persisted
-                    .acp_devices
-                    .iter()
-                    .map(AcpPairedDeviceDto::from)
-                    .collect();
-                Ok(AcpDevicesManageDto {
-                    ok: true,
-                    action: "status".to_owned(),
-                    tailscale: ts_dto,
-                    devices: devices_out,
-                    notebook_offers,
-                    inspected_offer: None,
-                    message: None,
-                })
-            }
-            "inspectOffer" => {
-                let raw = offer_or_url.as_deref().unwrap_or_default();
-                let parsed = inspect_offer_input(raw, name.as_deref(), ts_raw.as_ref());
-                let ok = parsed.dto.valid;
-                let msg = parsed.dto.error.clone();
-                let devices_out = persisted
-                    .acp_devices
-                    .iter()
-                    .map(AcpPairedDeviceDto::from)
-                    .collect();
-                Ok(AcpDevicesManageDto {
-                    ok,
-                    action: "inspectOffer".to_owned(),
-                    tailscale: ts_dto,
-                    devices: devices_out,
-                    notebook_offers,
-                    inspected_offer: Some(parsed.dto),
-                    message: msg,
-                })
-            }
-            "pair" => {
-                let raw = offer_or_url.as_deref().unwrap_or_default();
-                let parsed = inspect_offer_input(raw, name.as_deref(), ts_raw.as_ref());
-                if !parsed.dto.valid {
-                    return Err(parsed
-                        .dto
-                        .error
-                        .unwrap_or_else(|| "Invalid remote ACP offer or URL".to_owned()));
-                }
-                let paired_at =
-                    format_utc_iso(current_utc_ms()).unwrap_or_else(|| "now".to_owned());
-                let new_id = device_id
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| next_id("dev"));
-
-                let existing_idx = persisted
-                    .acp_devices
-                    .iter()
-                    .position(|d| hostoffer::same_host(&d.url, &parsed.dto.url) || d.id == new_id);
-
-                let local_dev_name = env::var("HOSTNAME")
-                    .or_else(|_| env::var("COMPUTERNAME"))
-                    .ok()
-                    .map(|s| s.trim().to_owned())
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| "Brulion Desktop".to_owned());
-
-                let (effective_token, remote_device_id) = if !parsed.token.is_empty() {
-                    (parsed.token, None)
-                } else if parsed.pairing_code.is_empty()
-                    && existing_idx.is_some_and(|idx| !persisted.acp_devices[idx].token.is_empty())
-                {
-                    let idx = existing_idx.expect("checked");
-                    (persisted.acp_devices[idx].token.clone(), None)
-                } else {
-                    let exchanged = exchange_remote_pairing_code(
-                        &parsed.dto.url,
-                        &parsed.pairing_code,
-                        &local_dev_name,
-                    )?;
-                    (exchanged.token, exchanged.device_id)
-                };
-
-                let entry_id = device_id
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)
-                    .or(remote_device_id)
-                    .or_else(|| existing_idx.map(|idx| persisted.acp_devices[idx].id.clone()))
-                    .unwrap_or(new_id);
-
-                let mut entry = PersistedAcpDevice {
-                    id: entry_id,
-                    name: parsed.dto.display_name.clone(),
-                    host: parsed.dto.host.clone(),
-                    url: parsed.dto.url.clone(),
-                    token: effective_token,
-                    tailnet_trusted: parsed.dto.trusted,
-                    trust_reason: parsed.dto.trust_reason.clone(),
-                    device_kind: devices::device_kind_name(devices::DeviceKind::Computer)
-                        .to_owned(),
-                    agents: parsed.dto.agents.clone(),
-                    paired_at,
-                };
-                entry.normalize();
-
-                if let Some(idx) = existing_idx {
-                    persisted.acp_devices[idx] = entry;
-                } else {
-                    persisted.acp_devices.push(entry);
-                }
-                runtime.save_persisted_state(&persisted)?;
-
-                let message = if parsed.pairing_code.is_empty() {
-                    format!("Paired remote ACP host '{}'", parsed.dto.display_name)
-                } else {
-                    format!(
-                        "Paired remote ACP host '{}' with pairing code",
-                        parsed.dto.display_name
-                    )
-                };
-                let devices_out = persisted
-                    .acp_devices
-                    .iter()
-                    .map(AcpPairedDeviceDto::from)
-                    .collect();
-                Ok(AcpDevicesManageDto {
-                    ok: true,
-                    action: "pair".to_owned(),
-                    tailscale: ts_dto,
-                    devices: devices_out,
-                    notebook_offers,
-                    inspected_offer: Some(parsed.dto),
-                    message: Some(message),
-                })
-            }
-            "remove" => {
-                let target_id = device_id
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .ok_or_else(|| "deviceId is required for action 'remove'".to_owned())?;
-                let before = persisted.acp_devices.len();
-                persisted.acp_devices.retain(|d| d.id != target_id);
-                let removed = persisted.acp_devices.len() < before;
-                if removed {
-                    runtime.save_persisted_state(&persisted)?;
-                }
-                let devices_out = persisted
-                    .acp_devices
-                    .iter()
-                    .map(AcpPairedDeviceDto::from)
-                    .collect();
-                Ok(AcpDevicesManageDto {
-                    ok: removed,
-                    action: "remove".to_owned(),
-                    tailscale: ts_dto,
-                    devices: devices_out,
-                    notebook_offers,
-                    inspected_offer: None,
-                    message: Some(if removed {
-                        format!("Removed remote device '{target_id}'")
-                    } else {
-                        format!("Remote device '{target_id}' was not found")
-                    }),
-                })
-            }
-            other => Err(format!(
-                "Unsupported acp_devices_manage action '{other}' (expected status, pair, remove, or inspectOffer)"
-            )),
-        }
+        execute_acp_devices_manage(
+            &runtime,
+            vault_root.as_deref(),
+            &action,
+            offer_or_url.as_deref(),
+            device_id.as_deref(),
+            name.as_deref(),
+            is_host_tailscale_probe_disabled(),
+            probe_tailscale_status,
+        )
     })
     .await
     .map_err(|e| format!("ACP devices management task failed: {e}"))?
@@ -5594,65 +5769,114 @@ fn detect_local_host_url(port: u16) -> String {
 }
 
 fn build_share_status<R: Runtime>(app: &AppHandle<R>) -> AcpShareStatusDto {
+    build_share_status_with(
+        app,
+        is_host_tailscale_probe_disabled(),
+        probe_tailscale_status,
+    )
+}
+
+fn build_share_status_with<R: Runtime, F>(
+    app: &AppHandle<R>,
+    env_disabled: bool,
+    probe_ts: F,
+) -> AcpShareStatusDto
+where
+    F: FnOnce() -> (Option<TailscaleStatus>, TailscaleStatusDto),
+{
     let runtime = app.state::<AcpAgentsRuntime>();
     let state_file = runtime.acp_remote_state_path();
-    let (_ts_raw, ts_dto) = probe_tailscale_status();
     let cli_available = find_brulion_cli().is_some();
     let persisted_clients = load_share_clients_from_file(&state_file);
+    let persisted_devices = runtime.load_persisted_state().acp_devices;
+    let vault_root = read_active_vault_path(app);
+    let notebook_offers = read_notebook_host_offers(vault_root.as_deref());
 
-    let mut host = runtime.share_host.lock().unwrap_or_else(|e| e.into_inner());
-    host.paired_clients = persisted_clients;
-    if let Some(child) = host.child.as_mut()
-        && let Ok(Some(exit)) = child.try_wait()
-    {
-        let mut stderr_msg = String::new();
-        if let Some(mut err_pipe) = child.stderr.take() {
-            let _ = err_pipe.read_to_string(&mut stderr_msg);
-        }
-        host.running = false;
-        host.child = None;
-        host.own_token = None;
-        if let Some(old_token) = host.share_grant_token.take()
-            && let Some(ipc) = app.try_state::<crate::ipc_server::IpcRuntime>()
+    let (
+        running,
+        port,
+        use_tailscale,
+        trust_tailnet,
+        pairing_code,
+        pairing_expires_at_ms,
+        paired_clients,
+        error,
+    ) = {
+        let mut host = runtime.share_host.lock().unwrap_or_else(|e| e.into_inner());
+        host.paired_clients = persisted_clients;
+        if let Some(child) = host.child.as_mut()
+            && let Ok(Some(exit)) = child.try_wait()
         {
-            ipc.revoke_share_grant(&old_token);
+            let mut stderr_msg = String::new();
+            if let Some(mut err_pipe) = child.stderr.take() {
+                let _ = err_pipe.read_to_string(&mut stderr_msg);
+            }
+            host.running = false;
+            host.child = None;
+            host.own_token = None;
+            if let Some(old_token) = host.share_grant_token.take()
+                && let Some(ipc) = app.try_state::<crate::ipc_server::IpcRuntime>()
+            {
+                ipc.revoke_share_grant(&old_token);
+            }
+            if !exit.success() {
+                let detail = truncate_str(stderr_msg.trim(), 240);
+                host.error = Some(if detail.is_empty() {
+                    format!("brulion-cli acp serve exited with {exit}")
+                } else {
+                    format!("brulion-cli acp serve exited with {exit}: {detail}")
+                });
+            }
         }
-        if !exit.success() {
-            let detail = truncate_str(stderr_msg.trim(), 240);
-            host.error = Some(if detail.is_empty() {
-                format!("brulion-cli acp serve exited with {exit}")
-            } else {
-                format!("brulion-cli acp serve exited with {exit}: {detail}")
-            });
+
+        let now_ms = current_utc_ms();
+        if let Some(exp) = host.pairing_expires_at_ms
+            && exp <= now_ms
+        {
+            host.pairing_code = None;
+            host.pairing_expires_at_ms = None;
         }
-    }
 
-    let now_ms = current_utc_ms();
-    if let Some(exp) = host.pairing_expires_at_ms
-        && exp <= now_ms
-    {
-        host.pairing_code = None;
-        host.pairing_expires_at_ms = None;
-    }
+        (
+            host.running,
+            host.port,
+            host.use_tailscale,
+            host.trust_tailnet,
+            host.pairing_code.clone(),
+            host.pairing_expires_at_ms,
+            host.paired_clients.clone(),
+            host.error.clone(),
+        )
+    };
 
-    let lan_url = detect_local_host_url(host.port);
+    let probe_ctx = TailscaleProbeContext {
+        env_disabled,
+        has_paired_devices: !persisted_devices.is_empty(),
+        has_notebook_offers: !notebook_offers.is_empty(),
+        has_share_activity: running || use_tailscale || !paired_clients.is_empty(),
+        session_opted_in: runtime.is_tailscale_probe_opted_in(),
+        explicit_request: false,
+    };
+    let (_ts_raw, ts_dto) = probe_tailscale_status_with(probe_ctx, probe_ts);
+
+    let lan_url = detect_local_host_url(port);
     let trimmed_dns = ts_dto.dns_name.trim();
     let tailscale_url = if !trimmed_dns.is_empty() {
         Some(format!(
             "https://{}:{}",
             trimmed_dns.trim_end_matches('.'),
-            host.port
+            port
         ))
     } else {
         None
     };
-    let effective_url = if host.use_tailscale {
+    let effective_url = if use_tailscale {
         tailscale_url.clone().unwrap_or_else(|| lan_url.clone())
     } else {
         lan_url.clone()
     };
 
-    let pairing_uri = host.pairing_code.as_ref().map(|code| {
+    let pairing_uri = pairing_code.as_ref().map(|code| {
         format!(
             "brulion://pair?url={}&code={code}",
             brulion_qt::percent_encoded(&effective_url)
@@ -5660,30 +5884,30 @@ fn build_share_status<R: Runtime>(app: &AppHandle<R>) -> AcpShareStatusDto {
     });
     let pairing_qr_svg = pairing_uri.as_deref().and_then(qr_svg_for_uri);
 
-    let state = if host.error.is_some() && !host.running {
+    let state = if error.is_some() && !running {
         "error".to_owned()
-    } else if host.running {
+    } else if running {
         "running".to_owned()
     } else {
         "stopped".to_owned()
     };
 
     AcpShareStatusDto {
-        running: host.running,
+        running,
         state,
-        port: host.port,
+        port,
         lan_url,
         tailscale_url,
         tailscale_available: ts_dto.running,
-        use_tailscale: host.use_tailscale,
-        trust_tailnet: host.trust_tailnet,
+        use_tailscale,
+        trust_tailnet,
         cli_available,
-        pairing_code: host.pairing_code.clone(),
+        pairing_code,
         pairing_uri,
-        pairing_expires_at_ms: host.pairing_expires_at_ms,
+        pairing_expires_at_ms,
         pairing_qr_svg,
-        paired_clients: host.paired_clients.clone(),
-        error: host.error.clone(),
+        paired_clients,
+        error,
     }
 }
 
@@ -5864,6 +6088,9 @@ pub async fn acp_share_start<R: Runtime>(
         };
 
         // Publish/update host offer inside `<vault>/.brulion/config.json` only when actually running.
+        if started_ok && !is_host_tailscale_probe_disabled() {
+            runtime.set_tailscale_probe_opted_in(true);
+        }
         if started_ok && let Some(ref root) = vault_root {
             let status = build_share_status(&app_for_work);
             let offer_url = if status.use_tailscale {
@@ -6791,5 +7018,396 @@ mod tests {
             "302 redirect must be rejected instead of followed"
         );
         server.join().unwrap();
+    }
+
+    #[test]
+    fn fresh_unenabled_profile_does_not_probe_or_surface_host_tailscale_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let state_path = dir.path().join("shell-state.json");
+        let app = tauri::test::mock_app();
+        app.manage(Mutex::new(AppBackend::new()));
+        app.manage(AcpAgentsRuntime::with_paths(
+            Some(state_path),
+            Some(dir.path().join("secret-drops")),
+            Some(dir.path().join("cache")),
+        ));
+
+        let devices_res = tauri::async_runtime::block_on(acp_devices_manage(
+            app.handle().clone(),
+            "status".to_owned(),
+            None,
+            None,
+            None,
+        ))
+        .expect("acp_devices_manage status must succeed");
+
+        assert!(
+            !devices_res.tailscale.running,
+            "fresh unenabled profile must not surface host tailscale as running: {:?}",
+            devices_res.tailscale
+        );
+        assert!(
+            devices_res.tailscale.tailnet.is_empty(),
+            "fresh unenabled profile must not leak host tailnet name: {:?}",
+            devices_res.tailscale.tailnet
+        );
+        assert!(
+            devices_res.tailscale.dns_name.is_empty(),
+            "fresh unenabled profile must not leak host tailscale DNS name: {:?}",
+            devices_res.tailscale.dns_name
+        );
+
+        let share_res = tauri::async_runtime::block_on(acp_share_status(app.handle().clone()))
+            .expect("acp_share_status must succeed");
+        assert!(
+            !share_res.tailscale_available,
+            "fresh unenabled profile share status must not probe host tailscale"
+        );
+        assert!(
+            share_res.tailscale_url.is_none(),
+            "fresh unenabled profile share status must not leak host tailscale URL: {:?}",
+            share_res.tailscale_url
+        );
+    }
+
+    #[test]
+    fn host_tailscale_probe_env_guard_parses_isolated_and_override_vars() {
+        let lookup = |pairs: &[(&str, &str)]| {
+            let map: HashMap<String, String> = pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect();
+            move |name: &str| map.get(name).cloned()
+        };
+
+        assert!(!host_tailscale_probe_disabled_in_env(lookup(&[])));
+        assert!(host_tailscale_probe_disabled_in_env(lookup(&[(
+            ISOLATED_PROFILE_ENV,
+            "1"
+        )])));
+        assert!(host_tailscale_probe_disabled_in_env(lookup(&[(
+            ISOLATED_PROFILE_ENV,
+            " TRUE "
+        )])));
+        assert!(host_tailscale_probe_disabled_in_env(lookup(&[(
+            ISOLATED_PROFILE_ENV,
+            "yes"
+        )])));
+        assert!(host_tailscale_probe_disabled_in_env(lookup(&[(
+            ISOLATED_PROFILE_ENV,
+            "on"
+        )])));
+        assert!(!host_tailscale_probe_disabled_in_env(lookup(&[(
+            ISOLATED_PROFILE_ENV,
+            "0"
+        )])));
+        assert!(!host_tailscale_probe_disabled_in_env(lookup(&[(
+            ISOLATED_PROFILE_ENV,
+            "false"
+        )])));
+        assert!(host_tailscale_probe_disabled_in_env(lookup(&[(
+            NO_TAILSCALE_PROBE_ENV,
+            "1"
+        )])));
+        // Explicit BRULION_NO_TAILSCALE_PROBE=0 overrides BRULION_ISOLATED_PROFILE=1.
+        assert!(!host_tailscale_probe_disabled_in_env(lookup(&[
+            (ISOLATED_PROFILE_ENV, "1"),
+            (NO_TAILSCALE_PROBE_ENV, "0"),
+        ])));
+        // Explicit BRULION_NO_TAILSCALE_PROBE=1 overrides BRULION_ISOLATED_PROFILE=0.
+        assert!(host_tailscale_probe_disabled_in_env(lookup(&[
+            (ISOLATED_PROFILE_ENV, "0"),
+            (NO_TAILSCALE_PROBE_ENV, "1"),
+        ])));
+    }
+
+    #[test]
+    fn isolated_and_fresh_profiles_skip_host_tailscaled_probe_while_enabled_profiles_discover_devices()
+     {
+        use std::sync::atomic::AtomicUsize;
+
+        let mock_status_json = br#"{
+            "BackendState": "Running",
+            "Self": {
+                "DNSName": "laptop.tail1ea20e.ts.net.",
+                "HostName": "laptop",
+                "TailscaleIPs": ["100.98.93.10"],
+                "UserID": 42
+            },
+            "CurrentTailnet": { "Name": "jan.github" },
+            "User": { "42": { "LoginName": "jan@github", "DisplayName": "Jan" } },
+            "Peer": {
+                "node-workstation": {
+                    "DNSName": "nixos.tail1ea20e.ts.net.",
+                    "HostName": "nixos",
+                    "OS": "linux",
+                    "Online": true,
+                    "UserID": 42
+                }
+            }
+        }"#;
+        let sample_status = parse_status(mock_status_json).expect("valid mock status");
+        let make_probe = |counter: &Arc<AtomicUsize>, st: &TailscaleStatus| {
+            let counter = Arc::clone(counter);
+            let st = st.clone();
+            move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+                let dto = tailscale_status_to_dto(&st);
+                (Some(st), dto)
+            }
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let state_path = dir.path().join("shell-state.json");
+        let runtime = AcpAgentsRuntime::with_paths(
+            Some(state_path.clone()),
+            Some(dir.path().join("secret-drops")),
+            Some(dir.path().join("cache")),
+        );
+
+        // 1. Fresh unenabled profile -> status MUST NOT probe host tailscaled.
+        let calls = Arc::new(AtomicUsize::new(0));
+        let fresh = execute_acp_devices_manage(
+            &runtime,
+            None,
+            "status",
+            None,
+            None,
+            None,
+            false,
+            make_probe(&calls, &sample_status),
+        )
+        .unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert!(!fresh.tailscale.running);
+        assert!(fresh.tailscale.tailnet.is_empty());
+        assert!(fresh.tailscale.dns_name.is_empty());
+        assert!(fresh.tailscale.peers.is_empty());
+
+        // 2. Explicit user inspectOffer on non-isolated profile opts in and probes tailscaled.
+        let inspect = execute_acp_devices_manage(
+            &runtime,
+            None,
+            "inspectOffer",
+            Some("brulion://pair?url=https%3A%2F%2Fnixos.tail1ea20e.ts.net%3A8790&code=ABCD-EFGH"),
+            None,
+            None,
+            false,
+            make_probe(&calls, &sample_status),
+        )
+        .unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(inspect.tailscale.running);
+        assert_eq!(inspect.tailscale.tailnet, "jan.github");
+        assert!(inspect.inspected_offer.as_ref().unwrap().trusted);
+
+        // Subsequent status in the same opted-in session continues probing normally.
+        let after_opt_in = execute_acp_devices_manage(
+            &runtime,
+            None,
+            "status",
+            None,
+            None,
+            None,
+            false,
+            make_probe(&calls, &sample_status),
+        )
+        .unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert!(after_opt_in.tailscale.running);
+
+        // 3. Persist a paired device (with Polish diacritics) -> a fresh runtime probes on status.
+        let mut persisted = PersistedAcpState::default();
+        persisted.acp_devices.push(PersistedAcpDevice {
+            id: "dev_pl_1".to_owned(),
+            name: "Stacja robocza zażółć".to_owned(),
+            host: "nixos.tail1ea20e.ts.net".to_owned(),
+            url: "https://nixos.tail1ea20e.ts.net:8790".to_owned(),
+            token: "tok_test_123".to_owned(),
+            tailnet_trusted: true,
+            trust_reason: "a device of jan@github in the tailnet".to_owned(),
+            device_kind: "computer".to_owned(),
+            agents: vec!["claude".to_owned()],
+            paired_at: "2026-12-14T10:00:00Z".to_owned(),
+        });
+        save_acp_state(&state_path, &persisted).unwrap();
+
+        let reloaded_runtime = AcpAgentsRuntime::with_paths(
+            Some(state_path.clone()),
+            Some(dir.path().join("secret-drops")),
+            Some(dir.path().join("cache")),
+        );
+        let calls_paired = Arc::new(AtomicUsize::new(0));
+        let paired_status = execute_acp_devices_manage(
+            &reloaded_runtime,
+            None,
+            "status",
+            None,
+            None,
+            None,
+            false,
+            make_probe(&calls_paired, &sample_status),
+        )
+        .unwrap();
+        assert_eq!(calls_paired.load(Ordering::SeqCst), 1);
+        assert!(paired_status.tailscale.running);
+        assert_eq!(paired_status.tailscale.tailnet, "jan.github");
+        assert_eq!(paired_status.devices.len(), 1);
+        assert_eq!(paired_status.devices[0].name, "Stacja robocza zażółć");
+
+        // 4. Isolated profile (env_disabled = true) MUST NEVER probe even with paired devices
+        //    or explicit inspectOffer.
+        let calls_iso = Arc::new(AtomicUsize::new(0));
+        let iso_status = execute_acp_devices_manage(
+            &reloaded_runtime,
+            None,
+            "status",
+            None,
+            None,
+            None,
+            true,
+            make_probe(&calls_iso, &sample_status),
+        )
+        .unwrap();
+        assert_eq!(calls_iso.load(Ordering::SeqCst), 0);
+        assert!(!iso_status.tailscale.running);
+        assert!(iso_status.tailscale.tailnet.is_empty());
+
+        let iso_inspect = execute_acp_devices_manage(
+            &reloaded_runtime,
+            None,
+            "inspectOffer",
+            Some("brulion://pair?url=https%3A%2F%2Fnixos.tail1ea20e.ts.net%3A8790&code=ABCD-EFGH"),
+            None,
+            None,
+            true,
+            make_probe(&calls_iso, &sample_status),
+        )
+        .unwrap();
+        assert_eq!(calls_iso.load(Ordering::SeqCst), 0);
+        assert!(!iso_inspect.tailscale.running);
+        assert!(iso_inspect.tailscale.tailnet.is_empty());
+        assert!(!iso_inspect.inspected_offer.as_ref().unwrap().trusted);
+
+        // 5. Removing the last paired device returns the profile to unenabled state (no probe).
+        let calls_remove = Arc::new(AtomicUsize::new(0));
+        let removed = execute_acp_devices_manage(
+            &reloaded_runtime,
+            None,
+            "remove",
+            None,
+            Some("dev_pl_1"),
+            None,
+            false,
+            make_probe(&calls_remove, &sample_status),
+        )
+        .unwrap();
+        assert!(removed.ok);
+        assert!(removed.devices.is_empty());
+        assert_eq!(calls_remove.load(Ordering::SeqCst), 0);
+        assert!(!removed.tailscale.running);
+        assert!(removed.tailscale.tailnet.is_empty());
+
+        // 6. Synced notebook host offer enables normal Tailscale probing on non-isolated profiles.
+        let vault_dir = dir.path().join("vault");
+        fs::create_dir_all(vault_dir.join(".brulion")).unwrap();
+        let offer_cfg = hostoffer::with_host_offer(
+            &QtObject::new(),
+            &hostoffer::HostOffer {
+                url: "https://nixos.tail1ea20e.ts.net:8790".to_owned(),
+                host: "nixos".to_owned(),
+                agents: vec![remote::RemoteAgent {
+                    id: "claude".to_owned(),
+                    name: "Claude".to_owned(),
+                    command: String::new(),
+                }],
+            },
+        );
+        fs::write(
+            vault_dir.join(".brulion").join("config.json"),
+            brulion_qtjson::to_json(
+                &QtValue::Object(offer_cfg),
+                brulion_qtjson::JsonFormat::Indented,
+            ),
+        )
+        .unwrap();
+        let calls_offer = Arc::new(AtomicUsize::new(0));
+        let with_offer = execute_acp_devices_manage(
+            &reloaded_runtime,
+            Some(vault_dir.to_str().unwrap()),
+            "status",
+            None,
+            None,
+            None,
+            false,
+            make_probe(&calls_offer, &sample_status),
+        )
+        .unwrap();
+        assert_eq!(calls_offer.load(Ordering::SeqCst), 1);
+        assert!(with_offer.tailscale.running);
+        assert_eq!(with_offer.notebook_offers.len(), 1);
+
+        // 7. Share status respects both fresh-profile gating and isolated-profile hard block.
+        let app = tauri::test::mock_app();
+        app.manage(Mutex::new(AppBackend::new()));
+        let share_dir = tempfile::tempdir().unwrap();
+        let share_state_path = share_dir.path().join("shell-state.json");
+        let share_remote_path = share_dir.path().join("acp-remote.json");
+        app.manage(AcpAgentsRuntime::with_paths(
+            Some(share_state_path),
+            Some(share_dir.path().join("secret-drops")),
+            Some(share_dir.path().join("cache")),
+        ));
+
+        let calls_share_fresh = Arc::new(AtomicUsize::new(0));
+        let share_fresh = build_share_status_with(
+            app.handle(),
+            false,
+            make_probe(&calls_share_fresh, &sample_status),
+        );
+        assert_eq!(calls_share_fresh.load(Ordering::SeqCst), 0);
+        assert!(!share_fresh.tailscale_available);
+        assert!(share_fresh.tailscale_url.is_none());
+
+        // Add a persisted share client -> non-isolated probes, isolated still skips.
+        fs::write(
+            &share_remote_path,
+            serde_json::json!({
+                "format": "brulion-acp-host",
+                "version": 1,
+                "devices": [{
+                    "id": "dev_phone",
+                    "name": "Telefon",
+                    "tokenHash": "a".repeat(64),
+                    "lastUsed": "2026-12-14T10:00:00Z",
+                    "scopes": ["see"]
+                }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let calls_share_enabled = Arc::new(AtomicUsize::new(0));
+        let share_enabled = build_share_status_with(
+            app.handle(),
+            false,
+            make_probe(&calls_share_enabled, &sample_status),
+        );
+        assert_eq!(calls_share_enabled.load(Ordering::SeqCst), 1);
+        assert!(share_enabled.tailscale_available);
+        assert_eq!(
+            share_enabled.tailscale_url.as_deref(),
+            Some("https://laptop.tail1ea20e.ts.net:8790")
+        );
+
+        let calls_share_iso = Arc::new(AtomicUsize::new(0));
+        let share_iso = build_share_status_with(
+            app.handle(),
+            true,
+            make_probe(&calls_share_iso, &sample_status),
+        );
+        assert_eq!(calls_share_iso.load(Ordering::SeqCst), 0);
+        assert!(!share_iso.tailscale_available);
+        assert!(share_iso.tailscale_url.is_none());
     }
 }
