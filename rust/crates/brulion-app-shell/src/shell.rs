@@ -58,6 +58,7 @@ use crate::ext_registry::{
     set_extension_enabled_state,
 };
 use crate::extensions_m9b::{is_extension_approved, record_device_approval};
+use crate::external_changes::{self, ExternalChange, ExternalChangesApplied, FullReloadReason};
 use crate::gym::{
     build_gym_summary, log_gym_set, log_gym_weight, start_gym_plan, toggle_gym_exercise,
 };
@@ -599,6 +600,114 @@ impl AppShell {
         }
         let is_docs = is_docs_vault_path(&self.docs_base_dir, &clean);
         self.mount_vault(&clean, None, VaultChangeReason::Opened, !is_docs)
+    }
+
+    /// Follows what another program (a sync, an external editor) did to the open notebook's
+    /// files, as a host's file watcher reports it, without loading the notebook again: only the
+    /// paths named are compared with the disk — a changed file is read, a removed, renamed or new
+    /// path has its folder listed (a new or renamed folder with everything in it) — and the
+    /// index, the full-text index, the statistics, the personal dictionary, the agents' threads
+    /// and the app lock follow what changed. Pages' editor sessions stay, each brought up to its
+    /// file when next used, as after a reload. Emits [`ShellEvent::VaultChanged`]
+    /// ([`VaultChangeReason::Pages`]) and [`ShellEvent::ExtensionsChanged`] as a reload does.
+    ///
+    /// The notebook is loaded again ([`Self::open_vault`]) when no path is named, when the
+    /// notebook's settings or other app files in `.brulion/` changed, and when the vault cannot
+    /// compare the paths with the disk; a batch of this device's state alone (`.brulion/state/`)
+    /// changes nothing.
+    pub fn apply_external_changes(
+        &mut self,
+        changes: &[ExternalChange],
+    ) -> Result<ExternalChangesApplied, RpcError> {
+        let root = self
+            .open
+            .as_ref()
+            .map(|open| open.vault.root_path().to_string())
+            .ok_or_else(RpcError::vault_not_open)?;
+        let plan = external_changes::plan(changes);
+        if let Some(reason) = plan.full_reload {
+            self.open_vault(&root)?;
+            return Ok(ExternalChangesApplied::Reloaded(reason));
+        }
+        if plan.paths.is_empty() && !plan.applock {
+            return Ok(ExternalChangesApplied::Ignored);
+        }
+
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        let prefix = if root.ends_with('/') {
+            root.clone()
+        } else {
+            format!("{root}/")
+        };
+        for path in &plan.paths {
+            open.vault
+                .on_watcher_event(&format!("{prefix}{path}"), false);
+        }
+        open.vault.process_pending_events();
+        let mut events = open.vault.take_events();
+        // A file named as created or modified that the vault found at the size and time it knows
+        // is read once more: another content behind an unchanged stat is reported by the vault's
+        // next check (what a reload, which reads every note, would find).
+        let changed = changed_paths(&events);
+        let mut rechecked = false;
+        for raw in &plan.content_checks {
+            let path = paths::normalize(raw);
+            if changed.contains(&path)
+                || !brulion_index::reads_text(&path)
+                || !brulion_vault::util::is_tracked(&path)
+                || open.vault.stat(&path).is_none()
+            {
+                continue;
+            }
+            let absolute = open.vault.absolute_path(&path);
+            let read = Vault::read_detached(open.vault.fs().as_ref(), &path, &absolute);
+            open.vault.adopt_read(&read);
+            rechecked = true;
+        }
+        if rechecked {
+            open.vault.process_pending_events();
+            events.extend(open.vault.take_events());
+        }
+        let reason = if !open.vault.scan_status().is_ok() {
+            Some(FullReloadReason::ScanProblem)
+        } else if events
+            .iter()
+            .any(|e| matches!(e, brulion_vault::VaultEvent::ConfigChanged))
+        {
+            // The settings note (or a file Obsidian's settings adoption depends on) changed.
+            Some(FullReloadReason::NotebookSettings)
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            self.open_vault(&root)?;
+            return Ok(ExternalChangesApplied::Reloaded(reason));
+        }
+        open.stats_cache.note_vault_events(&events);
+        let _ = brulion_notebook::follow_events(&mut open.vault, &mut open.index, events);
+        if plan.dictionary {
+            self.spell.reload_dictionary(&mut open.vault);
+        }
+        if plan.applock {
+            let mono_now = self.mono_now();
+            self.security
+                .on_vault_mounted(self.fs.as_ref(), &root, mono_now, true);
+        }
+        if plan.chats {
+            let disk_threads = self.load_persisted_agent_threads(&root);
+            self.merge_refreshed_agent_threads(disk_threads);
+        }
+        // The sync conflict copies are not counted here (a reload counts them, walking every
+        // file): every reader of the count counts them again first (`sync.status`,
+        // `sync.trigger`).
+        self.note_index_changes();
+        let ext_rev = self.ext_runtime.bump_revision();
+        self.emit(ShellEvent::VaultChanged {
+            vault_path: root,
+            reason: VaultChangeReason::Pages,
+        });
+        self.emit(ShellEvent::ExtensionsChanged { revision: ext_rev });
+        Ok(ExternalChangesApplied::Incremental)
     }
 
     /// Create a new vault directory at `path`, initialize `.brulion/config.json`, open it, and
@@ -8661,6 +8770,20 @@ impl AppShell {
         self.id_counter += 1;
         format!("{prefix}-{}", self.id_counter)
     }
+}
+
+/// The paths (and old paths of renames) the vault's events report changed.
+fn changed_paths(events: &[brulion_vault::VaultEvent]) -> HashSet<String> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            brulion_vault::VaultEvent::Changed { changes, .. } => Some(changes),
+            _ => None,
+        })
+        .flatten()
+        .flat_map(|c| [c.path.clone(), c.old_path.clone()])
+        .filter(|p| !p.is_empty())
+        .collect()
 }
 
 fn clean_root_path(path: &str) -> Result<String, RpcError> {
