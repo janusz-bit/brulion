@@ -19,21 +19,6 @@ no open items left.
 
 ## Backlog
 
-* **Include `.brulion/dictionary.txt` and `.brulion/comments/*.md` in backups and GitHub sync**
-  *(existing TODO, expanded by Sonnet 5.5 & Opus 5.5)*
-  * **Problem:** Because `.brulion` is in `IGNORED_DIRS` (`brulion-util/src/paths.rs:149-150`),
-    `brulion-backup` (`backup.rs:530-536`, `archive.rs:795`, `restore.rs:170,261,504`) and
-    `brulion-github` (`reposync.rs:127-139,620,885-889`) allowlist only `.brulion/config.json`,
-    dropping `.brulion/dictionary.txt` and `.brulion/comments/*.md` (unlike `brulion-sync`, which
-    already includes `NOTEBOOK_SETTINGS_FILES` and comment paths).
-  * **Done when:** Backup creation, archive validation, restore, and GitHub repo sync carry
-    `NOTEBOOK_SETTINGS_FILES` (including `.brulion/dictionary.txt`) and `.brulion/comments/*.md`
-    without weakening zip-slip or ignored-path protections; GitHub sync merges
-    `.brulion/dictionary.txt` as a sorted line union rather than a plain 3-way text merge.
-  * **Tests:** Round-trip backup/restore tests in `brulion-backup`, concurrent two-sided dictionary
-    & comment sync tests in `brulion-github`, and a desktop E2E test verifying restored dictionary
-    words.
-
 * **Restore full-text search across attachments (PDF, DOCX, PPTX, ODT, EPUB)** *(proposed by Opus
   5.5)*
   * **Problem:** `search.query` (`rust/crates/brulion-app-shell/src/obsidian_features.rs:2940`) only
@@ -444,26 +429,6 @@ no open items left.
     file (`MemFs::set_permissions`, as `tests/page_write_guard.rs` does): the call fails, the file
     is unchanged; the existing quick-capture tests still pass.
 
-* **The event log's file is never written: `init_global` loses to an earlier log line**
-  *(proposed by Fable 5.2 while containing render errors, 2026-12-14)*
-  * **Problem:** In a run of the desktop app with a new profile no `logs` folder ever appears
-    under the app's data folder (`~/.local/share/io.github.januszbit.brulion/logs` on Linux; seen
-    with `scripts/app-control.sh up`, after start-up lines and an error had been logged): the
-    event log lives in memory only, so the log dialog's "Open folder" has nothing to show and a crash leaves
-    no trace. Likely cause (read from the code, not proven): `diagnostics::global_state()`
-    (`src-tauri/src/diagnostics.rs:262-281`) creates the global logger without files on first
-    use, and a `log` record of the start-up (`record_rust_log`, e.g. `startup: index: …`) reaches
-    it before `setup` calls `diagnostics::init_global(log_dir, …)` (`src-tauri/src/lib.rs:440`),
-    whose `get_or_init` then does nothing — the folder, the state path and "detailed" are dropped.
-  * **Done when:** the logger gets its folder whatever was logged first (`init_global` attaches
-    the files, the state path and the verbosity to an already created logger and writes what it
-    held), `brulion.log` exists after the first second of a run and holds the session's start
-    line and later events, and "detailed" from `shell-state.json` is honoured at start.
-  * **Tests:** a unit test in `src-tauri/src/diagnostics.rs` (a record before the initialisation,
-    then the files are there and hold both lines); a desktop E2E test in `tests/desktop/` that
-    reads `logs/brulion.log` of the profile after start and after an event (Linux, macOS,
-    Windows paths).
-
 * **After the page is loaded again the active tab and the view shown disagree** *(proposed by
   Fable 5.2 while containing render errors, 2026-12-14)*
   * **Problem:** When the page is loaded again within one run of the app — the WebView recovery
@@ -532,17 +497,74 @@ no open items left.
     Polish diacritics, budget cap, and graceful warning on endpoint failure.
 
 * **Sync docs after recent PRs (Todoist guide, Windows loopback IPC, `brulion-markdown` lone-`\r`,
-  and per-ABI Android `versionCode`)** *(harvested from merged PRs #287, #289, #290, #291,
-  2026-12-14)*
+  per-ABI Android `versionCode`, and backup/GitHub sync of dictionary & comments)** *(harvested
+  from merged PRs #287, #289, #290, #291, #292, 2026-12-14)*
   * **Problem:** Several docs lag behind recently merged changes: `docs/guide/{en,pl,de}/Import*.md`
     (line 54) does not mention that Todoist token import carries completed tasks (`- [x] … ✅ date`)
     and archived projects; `docs/TAURI.md` and `docs/CLI.md` ("Live changes", `BRULION_APP_SOCKET`)
     do not document Windows' `tcp://127.0.0.1:<port>` share-grant transport; `docs/RUST.md`
     ("Found while porting `markdown`", ~line 2322) still says the lone-`\r` block-property merge is
-    "kept as the C++ has it"; and `docs/GOOGLE_PLAY.md` (§4) and `docs/RELEASE_TAURI.md` (line 332)
+    "kept as the C++ has it"; `docs/GOOGLE_PLAY.md` (§4) and `docs/RELEASE_TAURI.md` (line 332)
     still state the old `major·1000000 + minor·1000 + patch` `versionCode` formula instead of the
-    per-ABI `(major·1000000 + minor·1000 + patch)·10 + abi_digit` formula.
-  * **Done when:** All four doc groups accurately reflect the merged behavior on `main` across
+    per-ABI `(major·1000000 + minor·1000 + patch)·10 + abi_digit` formula; and
+    `docs/SYNTAX.md:1213-1215`, `docs/guide/{en,pl,de}/Backups.md`, and
+    `docs/guide/{en,pl,de}/Spell checking.md` still claim GitHub sync skips comments and backups
+    only carry `.brulion/config.json` (instead of `.brulion/dictionary.txt` and
+    `.brulion/comments/*.md`, never trashed on restore).
+  * **Done when:** All five doc groups accurately reflect the merged behavior on `main` across
     `en`/`pl`/`de` where applicable.
   * **Tests:** Verify cross-document links and that no outdated formula/claim remains in the touched
     sections.
+
+* **Reload personal spelling dictionary after `backups.restore`, sync pull, or external change**
+  *(proposed by Fable 5.2 in PR #292, 2026-12-14)*
+  * **Problem:** `SpellService::load_from_vault` is called only when a notebook opens
+    (`rust/crates/brulion-app-shell/src/shell.rs:3899-3900`). After `backups.restore`
+    (`shell.rs:3104-3129`), a sync pull, or an external edit to `.brulion/dictionary.txt`,
+    `spell.getConfig` still returns the old in-memory word list, and the next `spell.addWord` or
+    `spell.setConfig` (`spell_writing.rs:295-372`) overwrites `.brulion/dictionary.txt` with the
+    stale list, losing the restored/synced words.
+  * **Done when:** `SpellService` reloads `.brulion/dictionary.txt` after `backups.restore`, sync
+    pulls, and vault external changes; `tests/desktop/backup-dictionary.test.mjs`'s third test
+    passes without restarting the app.
+  * **Tests:** `brulion-app-shell` unit/integration tests for restore + external dictionary reload
+    followed by `spell.addWord` (including Polish diacritics), plus updated
+    `tests/desktop/backup-dictionary.test.mjs`.
+
+* **Extract shared notebook-data listing into `brulion-vault` and fix `brulion-sync` not uploading
+  `.brulion/comments/*.md`** *(proposed by Fable 5.2 in PR #292, 2026-12-14)*
+  * **Problem:** `list_local` in `rust/crates/brulion-sync/src/syncrun.rs:735-755` reads
+    `vault.files()` (which omits `.brulion/**`) and adds only `NOTEBOOK_SETTINGS_FILES`, so WebDAV
+    and device-folder sync never upload `.brulion/comments/*.md` even though `is_syncable_path`
+    accepts them and `docs/SYNTAX.md` says they sync. Meanwhile `is_notebook_data_file` and the
+    disk listing of `.brulion/` data files are duplicated across `brulion-backup/src/backup.rs` and
+    `brulion-github/src/reposync.rs`.
+  * **Done when:** `brulion-vault` provides one shared `is_notebook_data_file` predicate and disk
+    listing used by `brulion-backup`, `brulion-github`, and `brulion-sync`, and WebDAV /
+    device-folder sync propagates comment creations, edits, and deletions between devices.
+  * **Tests:** Two-device sync test in `rust/crates/brulion-sync/tests/devices.rs` (comment created
+    on device A reaches device B and vice versa; removal follows; Polish text), plus existing
+    `brulion-backup` and `brulion-github` suites.
+
+* **Stop `CommentStore::all` from surfacing comment conflict copies as duplicate comments**
+  *(proposed by Fable 5.2 in PR #292, 2026-12-14)*
+  * **Problem:** `.brulion/comments/<id>.conflict-GitHub-<stamp>.md` (and Syncthing
+    `*.sync-conflict-*.md`) is a `.md` file directly in `.brulion/comments/`, so
+    `CommentStore::all` (`rust/crates/brulion-comments/src/lib.rs:513-530`) parses conflict copies
+    as extra comments until resolved.
+  * **Done when:** `CommentStore::all` skips sync/GitHub conflict copies (or merges comment fields
+    cleanly without duplicating entries) without hiding normal comments whose titles/ids contain
+    ordinary dots or Polish characters.
+  * **Tests:** Unit/integration tests in `rust/crates/brulion-comments/tests/comments.rs` verifying
+    conflict copies are ignored while valid comments round-trip intact.
+
+* **Stop dropping diagnostic event records under `GLOBAL_DIAG` lock contention** *(proposed by Opus
+  5.5 in PR #296, 2026-12-14)*
+  * **Problem:** `record_event` (`src-tauri/src/diagnostics.rs:384-388`) uses `try_lock()` and
+    silently drops records whenever another thread holds `GLOBAL_DIAG` (for example while
+    `diag_get_logs` or `diag_export_logs` reads the ring buffer or log file).
+  * **Done when:** Records emitted from other threads are never dropped under contention (e.g.
+    blocking lock or lock-free queue drained under the lock), while a re-entrant `log` call made
+    inside the locked section still cannot deadlock.
+  * **Tests:** Multi-threaded unit test in `src-tauri/src/diagnostics.rs` logging from N threads
+    while another thread holds/reads `GLOBAL_DIAG`, asserting zero lost records and no deadlock.

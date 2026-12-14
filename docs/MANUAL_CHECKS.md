@@ -138,7 +138,8 @@ third-party accounts. Delete an entry once verified by hand.
   page edited on two devices via Syncthing/Nextcloud, and interop with Obsidian Meld Encrypt.
 * **Backups and bounded-memory sync** — Android cloud document-tree folder backup, "Restore from a
   file…" with `content://` documents and browser picks on real devices, memory usage of large
-  sync/import on a real phone, and non-renaming Android document providers.
+  sync/import on a real phone, non-renaming Android document providers, and product decision on
+  whether backups should also carry AI chats (`.brulion/chats/*.json`).
 * **Publishing** — github.com (Pages, custom domain, secondary rate limits with hundreds of
   pictures, password-protected site), real Nextcloud (password policy, older OCS), Apache/nginx
   WebDAV (lock pages, sealed files, CORS), protected pages in Safari and mobile browsers.
