@@ -28,12 +28,14 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { BrulionIcon, Chip } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type {
   EditorBlock,
   EditorBlockRefDto,
   EditorHeadingRefDto,
+  EditorInputRuleResult,
   ExtensionSummary,
   MarginTick,
   PageRichBlocksResult,
@@ -56,6 +58,7 @@ import {
 import { sourceOffsetAtPoint, type RenderedSource } from './clickCaretOffset';
 import { resolvePageByWikilink } from './fuzzy';
 import { InlineMarkdown } from './InlineMarkdown';
+import { DraftEditLog, replaceSpan, type EditMark } from './inputRuleRebase';
 import { isFlashcardDeckTags, textHasFlashcardTag } from './plainText';
 import { detectInlineRichBlock, InlineRichBlock } from './InlineRichBlock';
 import { slugifyHeading, type ParsedFootnoteItem } from './OfmBlocks';
@@ -786,6 +789,14 @@ export function BlockItem({
   const clickCaretTimerRef = useRef<number | null>(null);
   const isFocusedRef = useRef(isFocused);
   isFocusedRef.current = isFocused;
+  // An input rule's answer comes after more was typed (fast typing, `brulion-cli app type`): the
+  // edits made since each question find its span again in the text as it is then
+  // (`inputRuleRebase.ts`). An answer that comes after more was typed and during an IME
+  // composition waits for the composition's end.
+  const [editLog] = useState(() => new DraftEditLog());
+  const composingRef = useRef(false);
+  const heldInputRulesRef = useRef<Array<{ mark: EditMark; hit: EditorInputRuleResult }>>([]);
+  const heldInputRulesTimerRef = useRef<number | null>(null);
 
   // What is typed is never thrown away for a text that arrives from elsewhere.
   //
@@ -882,6 +893,10 @@ export function BlockItem({
         window.clearTimeout(clickCaretTimerRef.current);
         clickCaretTimerRef.current = null;
       }
+      if (heldInputRulesTimerRef.current !== null) {
+        window.clearTimeout(heldInputRulesTimerRef.current);
+        heldInputRulesTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -889,6 +904,10 @@ export function BlockItem({
     if (!isFocused) {
       clickCaretRef.current = null;
       pendingProgrammaticSelectionRef.current = null;
+      // The editor is gone, and a composition with it: what waited for its end has no place.
+      composingRef.current = false;
+      for (const held of heldInputRulesRef.current) editLog.close(held.mark);
+      heldInputRulesRef.current = [];
       setDismissedTriggerKey(null);
       setDatePickerOpen(false);
       setSelectionRange(null);
@@ -923,7 +942,7 @@ export function BlockItem({
       setCaret(pos);
       onCaretPositionChangeRef.current?.(block.id, pos);
     }
-  }, [isFocused, pendingCaretOffset, onConsumePendingCaret, block.id]);
+  }, [isFocused, pendingCaretOffset, onConsumePendingCaret, block.id, editLog]);
 
   const rawTrigger = useMemo(
     () => (isFocused ? detectAutocompleteTrigger(draft, caret) : null),
@@ -1054,6 +1073,7 @@ export function BlockItem({
       end: clampedEnd,
       focus: options?.focus,
     };
+    editLog.note(draftRef.current, nextText);
     setDraft(nextText);
     setCaret(clampedStart);
     onCaretPositionChangeRef.current?.(block.id, clampedStart);
@@ -1223,6 +1243,7 @@ export function BlockItem({
     lastCommittedRef.current = null;
     pendingProgrammaticSelectionRef.current = null;
     const cursor = el.selectionStart ?? val.length;
+    editLog.note(draft, val, (el.selectionEnd ?? cursor) === cursor ? cursor : null);
     setDraft(val);
     syncTextareaSelection(el);
 
@@ -1230,24 +1251,78 @@ export function BlockItem({
     if (cursor > 0 && val.length === draft.length + 1) {
       const ch = val[cursor - 1];
       if (ch === '>' || ch === '-' || ch === '=' || ch === '.') {
-        void evaluateInputRule(val, cursor, false).then((hit) => {
-          if (!hit?.matched) return;
-          setDraft((cur) => {
-            if (cur !== val) return cur;
-            const replaced = `${cur.slice(0, hit.from)}${hit.replace}${cur.slice(hit.to)}`;
-            const nextPos = hit.from + hit.replace.length;
-            requestAnimationFrame(() => {
-              const input = textareaRef.current;
-              if (input) {
-                input.setSelectionRange(nextPos, nextPos);
-                setCaret(nextPos);
-              }
-            });
-            return replaced;
-          });
-        });
+        const mark = editLog.open();
+        void evaluateInputRule(val, cursor, false).then((hit) => settleInputRule(mark, hit));
       }
     }
+  };
+
+  /**
+   * Puts an input rule's replacement into the draft: at the span the rule matched, found again
+   * after whatever was typed since the rule was asked (more text after it, text before it, other
+   * rules' replacements). Nothing is replaced when the matched characters themselves were edited,
+   * when the draft was changed by something the edit log does not know, or when the editor is
+   * gone. The caret and the selection stay on the characters they were on.
+   */
+  const applyInputRule = (mark: EditMark, hit: EditorInputRuleResult) => {
+    const el = textareaRef.current;
+    const current = el ? el.value : null;
+    const span =
+      current !== null ? editLog.locate(mark, { from: hit.from, to: hit.to }, current) : null;
+    editLog.close(mark);
+    if (!el || current === null || !span) return;
+    const selStart = el.selectionStart ?? current.length;
+    const next = replaceSpan(current, span, hit.replace, {
+      start: selStart,
+      end: el.selectionEnd ?? selStart,
+    });
+    if (next.text === current) return;
+    const direction = el.selectionDirection;
+    // At once, not at React's next turn: a key that comes before the field shows the replacement
+    // would be typed into the old text and take the replacement away again.
+    flushSync(() => {
+      setDraft((cur) => (cur === current ? next.text : cur));
+    });
+    const input = textareaRef.current;
+    if (!input || input.value !== next.text) return;
+    editLog.note(current, next.text, null, {
+      start: span.from,
+      removed: span.to - span.from,
+      inserted: hit.replace.length,
+    });
+    input.setSelectionRange(next.start, next.end, direction ?? undefined);
+    setCaret(next.start);
+    onCaretPositionChangeRef.current?.(block.id, next.start);
+    setSelectionRange(next.start < next.end ? { start: next.start, end: next.end } : null);
+  };
+
+  const settleInputRule = (mark: EditMark, hit: EditorInputRuleResult | null) => {
+    if (!hit?.matched) {
+      editLog.close(mark);
+      return;
+    }
+    const el = textareaRef.current;
+    if (composingRef.current && !(el && editLog.untouched(mark, el.value))) {
+      // More was typed and an IME composition is on: the text under it is the IME's, and
+      // writing the field now would break it. (An answer that finds the text as it was asked
+      // about is applied at once, as it always was.)
+      heldInputRulesRef.current.push({ mark, hit });
+      return;
+    }
+    applyInputRule(mark, hit);
+  };
+
+  const handleCompositionEnd = () => {
+    composingRef.current = false;
+    if (heldInputRulesRef.current.length === 0 || heldInputRulesTimerRef.current !== null) return;
+    // After the composition's own last `input` (it comes before or after this event, by browser).
+    heldInputRulesTimerRef.current = window.setTimeout(() => {
+      heldInputRulesTimerRef.current = null;
+      if (composingRef.current) return;
+      const held = heldInputRulesRef.current;
+      heldInputRulesRef.current = [];
+      for (const { mark, hit } of held) applyInputRule(mark, hit);
+    }, 0);
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -2129,6 +2204,10 @@ export function BlockItem({
                 placeholder={t('emptyBlockPlaceholder')}
                 value={draft}
                 onChange={(e) => handleDraftChange(e.target.value, e.target)}
+                onCompositionStart={() => {
+                  composingRef.current = true;
+                }}
+                onCompositionEnd={handleCompositionEnd}
                 onSelect={(e) => syncTextareaSelection(e.currentTarget)}
                 onMouseUp={(e) => syncTextareaSelection(e.currentTarget)}
                 onKeyUp={(e) => syncTextareaSelection(e.currentTarget)}
