@@ -50,6 +50,24 @@ function pageProcess(app, not = 0, ms = 30_000) {
   );
 }
 
+/** Ends the page's process `pid` and waits until the page another process draws answers. */
+async function loadedAgain(app, pid) {
+  process.kill(pid, 'SIGKILL');
+  const next = await pageProcess(app, pid);
+  // (`state` asks the page briefly and says what it knows without it; a request for the page
+  // itself that arrives while the page loads is lost and waits out its time.)
+  await until(async () => (await app.state()).window, 'the window answers again', 30_000);
+  return next;
+}
+
+/** The tab strip's selected tab: its name. */
+async function selectedTab(app) {
+  const tabs = await app.find({ type: 'tab', within: await app.handleOf('tab-strip') });
+  const selected = tabs.filter((tab) => tab.checked);
+  assert.equal(selected.length, 1, `one tab is selected: ${JSON.stringify(tabs)}`);
+  return selected[0].text;
+}
+
 async function writeLine(app, text) {
   await app.click({ objectName: 'outliner-append-trigger' });
   await app.type(text);
@@ -64,16 +82,11 @@ test('the page is loaded again after its process was ended, says so once, and wo
   const file = await app.journalFile();
   await until(async () => (await app.read(file)).includes('- Przed awarią: zażółć gęślą jaźń'), 'the line is in the file');
 
-  const first = await pageProcess(app);
-  process.kill(first, 'SIGKILL');
-
   // Another process draws the page, and the page is the app again: the note that was written,
   // and a word about what happened.
-  const second = await pageProcess(app, first);
+  const first = await pageProcess(app);
+  const second = await loadedAgain(app, first);
   assert.notEqual(second, first);
-  // (`state` asks the page briefly and says what it knows without it; a request for the page
-  // itself that arrives while the page loads is lost and waits out its time.)
-  await until(async () => (await app.state()).window, 'the window answers again', 30_000);
   await app.waitFor({ text: 'Przed awarią: zażółć gęślą jaźń', exact: true });
   const notice = 'Widok przestał działać i został wczytany ponownie';
   await until(() => app.exists({ text: notice }), 'the page says it was loaded again');
@@ -81,6 +94,7 @@ test('the page is loaded again after its process was ended, says so once, and wo
   const state = await app.state();
   assert.equal(state.status, 'ready');
   assert.equal(state.currentRoute.view, 'journal');
+  assert.equal(await selectedTab(app), 'Dziennik');
 
   // It works as before: what is typed reaches the file, after what was there.
   await writeLine(app, 'Po awarii: działa dalej');
@@ -97,6 +111,53 @@ test('the page is loaded again after its process was ended, says so once, and wo
   assert.equal(close.text, 'Zamknij');
   await app.click({ handle: close.handle });
   await app.waitFor({ text: notice, gone: true });
+});
+
+test('the page loaded again shows the view of the selected tab, not the journal under it', { skip }, async () => {
+  // A new start of the app: its count of reloads begins at nothing.
+  const app = await session.restart();
+  assert.equal((await app.state()).currentRoute.view, 'journal');
+  assert.equal(await selectedTab(app), 'Dziennik');
+
+  // Tasks, as a user gets there; the tab is theirs.
+  const [tasks] = await app.find({ type: 'button', text: 'Zadania', exact: true, within: await app.handleOf('desktop-rail') });
+  await app.click({ handle: tasks.handle });
+  await app.waitFor({ route: 'tasks' });
+  await app.waitFor({ objectName: 'tasks-view' });
+  assert.equal(await selectedTab(app), 'Zadania');
+
+  let page = await loadedAgain(app, await pageProcess(app));
+  await app.waitFor({ objectName: 'tasks-view' });
+  assert.deepEqual((await app.state()).currentRoute, { view: 'tasks' });
+  assert.equal(await selectedTab(app), 'Zadania');
+  assert.equal(await app.exists({ objectName: 'journal-view' }), false);
+  // Nothing leads back from it: the journal was not shown on the way.
+  assert.equal((await app.state()).canGoBack, false);
+
+  // A page, its name and folder with Polish letters: read again, not only named by its tab.
+  await app.writeNote('Zażółć/Gęślą jaźń.md', '# Gęślą jaźń\n\n- Pchnąć w tę łódź jeża\n');
+  await app.control.call('open', { ref: 'Zażółć/Gęślą jaźń' });
+  await app.waitFor({ text: 'Pchnąć w tę łódź jeża', exact: true });
+  const route = { view: 'page', path: 'Zażółć/Gęślą jaźń.md' };
+  assert.deepEqual((await app.state()).currentRoute, route);
+  assert.equal(await selectedTab(app), 'Gęślą jaźń');
+
+  page = await loadedAgain(app, page);
+  await app.waitFor({ text: 'Pchnąć w tę łódź jeża', exact: true });
+  assert.deepEqual((await app.state()).currentRoute, route);
+  assert.equal(await selectedTab(app), 'Gęślą jaźń');
+  assert.equal(await app.exists({ objectName: 'journal-view' }), false);
+
+  // The page is the one the app edits: what is typed reaches its file.
+  await app.click({ text: 'Pchnąć w tę łódź jeża', exact: true });
+  await app.key('End');
+  await app.type(' i ósmy skrzyń fig');
+  await app.key('Escape');
+  await until(
+    async () => (await app.read('Zażółć/Gęślą jaźń.md')).includes('- Pchnąć w tę łódź jeża i ósmy skrzyń fig\n'),
+    'the edit reaches the page\'s file',
+  );
+  assert.equal(await pageProcess(app), page, 'the page was loaded twice, not more');
 });
 
 test('a page that keeps dying is left alone after three reloads, and the app still quits', { skip }, async () => {
