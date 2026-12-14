@@ -23,19 +23,6 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
 
 ## Backlog
 
-* **Make extension `pictures` nodes respect "Show pictures from the web"** *(proposed by Opus 5.5
-  while adding exercise photos and videos, 2026-12-14)*
-  * **Problem:** `web/src/shell/ExtensionViewRenderer.tsx` (`case 'pictures'`) loads every web
-    picture of an extension view (the gym's free-exercise-db frames on `raw.githubusercontent.com`)
-    at once, ignoring `AppSettingsSnapshot.webPicturesShown`, although Settings → Editor says
-    "Loading a picture tells its server your IP address" and docs/UI.md says such pictures wait for
-    **Show**. The Gym view's own gallery (`web/src/views/GymExerciseMedia.tsx`) already waits.
-  * **Done when:** With the setting off, a web picture of an extension view shows its host and a
-    **Show the pictures** button (once per view) instead of loading; notebook pictures are
-    unaffected; en/pl/de strings.
-  * **Tests:** Vitest for `ExtensionViewRenderer` (setting on/off, web and notebook pictures, a
-    `javascript:` src refused).
-
 * **One device state folder for the app and `brulion-cli`, and documents that say where it is**
   *(proposed by Fable 5.2 while wiring the index cache, 2026-12-14)*
   * **Problem:** The Tauri app keeps a notebook's device state (version history, the local store,
@@ -244,6 +231,24 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
   * **Tests:** Deterministic Vitest regression tests (delayed `canvas.read` resolving after
     "Add card" and after `saveCanvas`, plus switching to another canvas ID) failing against the old
     code and passing after the fix, plus `ProductivityViews.test.tsx` passing reliably.
+
+* **Default `AppSettingsSnapshot::web_pictures_shown` to `false` so fresh profiles do not fetch web
+  pictures without consent** *(proposed by Fable 5.2 in PR #414, verified in
+  `rust/crates/brulion-app-shell/src/protocol.rs:2893` and `web/src/rpc/transports/mock.ts:1259`,
+  2026-12-14)*
+  * **Problem:** `AppSettingsSnapshot::default()` (`rust/crates/brulion-app-shell/src/protocol.rs:2893`)
+    and `web/src/rpc/transports/mock.ts:1259` set `web_pictures_shown` / `webPicturesShown` to
+    `true`, whereas `brulion-app-settings` (`appsettings.rs:2063`), `brulion-app-workspace`
+    (`pictures.rs:117`), and `docs/SYNTAX.md` §2 specify that remote web pictures are off by
+    default so opening a synced or imported note contacts no external server without user consent.
+    As a result, every fresh profile ships with all web-picture privacy gates wide open.
+  * **Done when:** `AppSettingsSnapshot::default()` sets `web_pictures_shown: false` (matching
+    `brulion-app-settings`, `brulion-app-workspace`, `web/src/rpc/transports/mock.ts`, and
+    `docs/SYNTAX.md` §2) without regressing existing tests or saved user preferences that explicitly
+    enabled web pictures.
+  * **Tests:** Rust test in `brulion-app-shell` verifying a fresh shell/profile reports
+    `webPicturesShown: false` (while an explicit `settings.set({ webPicturesShown: true })`
+    persists and stays `true`), plus `npm --prefix web run check`.
 
 ## Deferred Features (paused — bug-fix-only mode)
 
