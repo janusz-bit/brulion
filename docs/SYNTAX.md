@@ -1972,20 +1972,30 @@ sort:due,-priority limit:20
 
 **Date conditions.** An optional operator `<`, `<=`, `>`, `>=` (or `=`) followed by an
 expression; dates compare by day, and an item without that date matches only `none`:
-* days: `today` (`dziś`, `dzisiaj`), `tomorrow` (`jutro`), `yesterday` (`wczoraj`),
-  `pojutrze`, `przedwczoraj`, `2026-10-15`;
+* days: `today` (`dziś`, `dzisiaj`, `heute`), `tomorrow` (`jutro`, `morgen`), `yesterday`
+  (`wczoraj`, `gestern`), `pojutrze` (`übermorgen`), `przedwczoraj` (`vorgestern`), `2026-10-15`;
+* weekdays (full singular names): `monday`…`sunday`, `poniedziałek`…`niedziela`,
+  `montag`…`sonntag` (`sonnabend`), optionally with `this`/`next`/`last`
+  (`ten`/`przyszły`/`zeszły`, `diese*`/`nächste*`/`letzte*`/`kommende*`): bare is the next
+  occurrence after today, `this`/`diese*`/`kommende*` today or upcoming, `next`/`nächste*`/
+  `przyszły` that day in next week, `last`/`letzte*`/`zeszły` the previous one;
 * offsets from today: `+7d`, `-2w`, `+1m`, `+1y`, `7d`, `+7` (days); Polish units `+2t`,
-  `+1r`, `+3dni`, `+2tyg`;
+  `+1r`, `+3dni`, `+2tyg`; German units `+3tage` (`+1tag`, `-2tagen`), `-2wochen`, `+1monat`,
+  `+1j` (`+2jahre`) — `+2t` stays Polish weeks;
 * periods: `this-week`, `next-week`, `last-week`, `this-month`, `next-month`, `last-month`,
   `this-year`, `next-year`, `last-year` (`week` = `this-week`, …), Polish `ten-tydzień`,
-  `przyszły-tydzień`, `zeszły-tydzień`, `ten-miesiąc`, `przyszły-miesiąc`, `ten-rok`, …
-  (weeks start on the vault's `weekStartsOn`);
-* ranges `A..B`: `today..+7d`, `2026-10-13..2026-10-16`;
-* keywords (no operator): `overdue` (`zaległe`) — an open task's date before today, for
-  `remind:` before now; `none` (`brak`) — no such date; `any` (`dowolna`) — has one.
+  `przyszły-tydzień`, `zeszły-tydzień`, `ten-miesiąc`, `przyszły-miesiąc`, `ten-rok`, …, and
+  German `diese-woche`, `nächste-woche`, `letzte-woche`, `dieser-monat` / `nächsten-monat` /
+  `letzter-monat`, `dieses-jahr` / `nächstes-jahr` / `letztes-jahr`, `woche`/`monat`/`jahr`,
+  `vorwoche`, `vormonat`, `vorjahr`, … (weeks start on the vault's `weekStartsOn`);
+* ranges `A..B`: `today..+7d`, `heute..nächste-woche`, `2026-10-13..2026-10-16`;
+* keywords (no operator): `overdue` (`zaległe`, `überfällig`, `verspätet`) — an open task's date
+  before today, for `remind:` before now; `none` (`brak`, `bez`, `keine`, `kein`, `ohne`) — no
+  such date; `any` (`dowolna`, `beliebig`, `vorhanden`) — has one.
 
-Date expressions are written in English or Polish; the German keys take them as they are
-(`fällig:<=+7d`, `erinnerung:this-week`).
+Date expressions work in English, Polish and German and mix freely; German umlauts may also be
+written out (`ueberfaellig`, `naechste-woche`, `uebermorgen`), and `_` or spaces in quotes
+replace `-` (`fällig:"diese Woche"`, `erinnerung:nächste-woche`).
 
 Without an operator the date must lie inside the expression's day or period; `<` means before
 its start, `<=` up to its end, `>` after its end, `>=` from its start (`due:<=+7d` = due

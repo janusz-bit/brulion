@@ -18,7 +18,7 @@ Füge eine Abfrage mit dem Befehl `/Abfrage` oder mit der Schaltfläche „Als A
 - `//` leitet einen Kommentar bis zum Zeilenende ein, und eine Zeile, die mit `# ` beginnt, ist ein Kommentar (zum Beispiel der Titel der Abfrage).
 - Kurzformen: Ein einfaches Wort durchsucht den Text, `#arbeit` steht für `tag:arbeit`, `[[Seite]]` für `ref:Seite`.
 - Schlüssel und Werte hängen nicht von Groß-/Kleinschreibung oder Akzenten ab, und es gibt sie auf Englisch, auf Deutsch und auf Polnisch: `art:aufgaben status:offen priorität:hoch` ist `type:tasks status:open priority:high`, und `stan:otwarte priorytet:wysoki` ebenso, daher funktionieren auch Abfragen aus englischen und polnischen Notizen. Umlaute darfst du ausschreiben (`faellig:` ist `fällig:`, `prioritaet:hoechste` ist `priorität:höchste`), und die Sprachen lassen sich in einer Abfrage mischen. Die Tabelle unten nennt die deutschen Wörter in Klammern.
-- Die Datumsangaben in Bedingungen (`today`, `+7d`, `this-week`, `overdue`…) schreibst du auf Englisch — siehe unten.
+- Auch Datumsangaben in Bedingungen funktionieren auf Englisch, Deutsch und Polnisch (`fällig:heute`, `fällig:überfällig`, `erinnerung:diese-woche`, ebenso ausgeschrieben `faellig:ueberfaellig`, `naechsten-monat`) — siehe unten.
 - Wenn du eine Seite umbenennst oder eine Seite oder einen Ordner verschiebst, ändern sich die Filter `tag:`, `ref:`, `[[…]]`, `page:` und `path:`, die sie nennen, mit (ein Name mit Leerzeichen kommt in `[[…]]`: `tag:[[Mein Haus]]`).
 
 ## Die wichtigsten Schlüssel
@@ -45,21 +45,22 @@ Füge eine Abfrage mit dem Befehl `/Abfrage` oder mit der Schaltfläche „Als A
 Heißt eine deiner Eigenschaften wie eines dieser Wörter (`datum`, `titel`, `frist`…), meinen `sort:`, `group:` und `columns:` das eingebaute Feld; zwei Doppelpunkte hinter dem Namen meinen immer deine Eigenschaft: `sortieren:datum::`, `spalten:titel,frist::`.
 
 ## Datumsangaben in Bedingungen
-Die Operatoren `<`, `<=`, `>`, `>=` stehen vor dem Ausdruck; ohne Operator muss das Datum in den angegebenen Tag oder Zeitraum fallen.
+Die Operatoren `<`, `<=`, `>`, `>=` stehen vor dem Ausdruck; ohne Operator muss das Datum in den angegebenen Tag oder Zeitraum fallen. Alle Ausdrücke funktionieren auf Englisch, Deutsch und Polnisch (Umlaute darfst du ausschreiben, z. B. `ueberfaellig`, `naechste-woche`, `uebermorgen`; Leerzeichen in Anführungszeichen oder `_` ersetzen `-`):
 
-- Tage: `today`, `tomorrow`, `yesterday`, `2026-10-15`,
-- Verschiebungen: `+7d`, `-2w`, `+1m`, `+1y`,
-- Zeiträume: `this-week`, `next-week`, `this-month`, `last-month`…,
-- ein Bereich: `today..+7d`,
-- Wörter: `overdue`, `none`, `any`.
+- Tage: `heute` (`today`), `morgen` (`tomorrow`), `gestern` (`yesterday`), `übermorgen`, `vorgestern`, `2026-10-15`,
+- Wochentage: `montag`…`sonntag` (`sonnabend`, auch `monday`…`sunday`), allein für das nächste Vorkommen nach heute oder mit `diesen-`/`nächsten-`/`letzten-` (`fällig:freitag`, `fällig:nächsten-montag`),
+- Verschiebungen: `+7d` / `+7tage` (`+1tag`, `-2tagen`), `-2w` / `-2wochen`, `+1m` / `+1monat`, `+1y` / `+1j` / `+1jahr` (`+2t` bleibt polnisch für Wochen),
+- Zeiträume: `diese-woche` (`this-week`, `woche`), `nächste-woche` (`next-week`), `letzte-woche` (`last-week`, `vorwoche`), `dieser-monat` / `nächsten-monat` / `letzter-monat` (`this-month`, `next-month`, `last-month`, `vormonat`), `dieses-jahr` / `nächstes-jahr` / `letztes-jahr` (`vorjahr`)…,
+- ein Bereich: `heute..+7tage`, `today..+7d`, `heute..nächste-woche`,
+- Wörter (ohne Operator): `überfällig` (`overdue`, `verspätet`), `keine` / `ohne` (`none`), `beliebig` / `vorhanden` (`any`).
 
-Beispiel: `due:<=+7d` — oder `fällig:<=+7d` — bedeutet „innerhalb einer Woche fällig, überfällige eingeschlossen“.
+Beispiel: `due:<=+7d` — oder `fällig:<=+7tage` — bedeutet „innerhalb einer Woche fällig, überfällige eingeschlossen“; `fällig:überfällig` zeigt offene überfällige Aufgaben.
 
 ## Beispiele
 - `type:tasks status:open tag:arbeit due:<=+7d sort:due` — unerledigte Aufgaben mit dem Tag #arbeit für die kommende Woche,
-- `art:aufgaben status:offen tag:arbeit fällig:<=+7d sortieren:fällig` — dieselbe Abfrage mit deutschen Wörtern,
+- `art:aufgaben status:offen tag:arbeit fällig:<=+7tage sortieren:fällig` — dieselbe Abfrage mit deutschen Wörtern,
 - `status:"in Arbeit",wartet priorität:höchste,hoch gruppieren:seite` — was läuft oder wartet und wichtig ist, nach Seiten,
-- `remind:this-week` — Erinnerungen für diese Woche,
+- `remind:this-week` (oder `erinnerung:diese-woche`) — Erinnerungen für diese Woche,
 - `type:pages tag:projekt sort:page` — Projektseiten,
 - `ref:this` — Blöcke, die auf diese Seite verlinken oder ihren Tag tragen,
 - `type:tasks ref:this status:open group:page` — unerledigte Aufgaben, die mit dieser Seite zu tun haben, gruppiert,
@@ -72,7 +73,7 @@ Zwei Doppelpunkte filtern nach einer Eigenschaft — einer Seite (ihr Frontmatte
 
 - `status::erledigt`, `status::"in Arbeit"` — Text (Groß-/Kleinschreibung und Akzente spielen keine Rolle); eine Liste passt, wenn eines ihrer Elemente passt,
 - `kosten::>100`, `kosten::<=1200`, `kosten::100..200` — Zahlen als Zahlen,
-- `due::<today`, `due::this-week`, `due::today..+7d` — Daten, wie bei den Datumsbedingungen oben,
+- `due::<today`, `due::this-week`, `due::today..+7d` (auch `frist::<heute`, `frist::diese-woche`, `frist::überfällig`) — Daten, wie bei den Datumsbedingungen oben,
 - `verantwortlich::[[Max Mustermann]]` — ein Link zu dieser Seite (ein Alias funktioniert auch),
 - `dringend::true` — ein Kontrollkästchen,
 - `name::*haus*` — ein Muster,
