@@ -164,6 +164,8 @@ fn add_item(call: &mut Call<'_>, mut line: String) -> CommandResult {
                 "co miesiąc 15.",
                 "every 2 weeks",
                 "every weekday",
+                "jede Woche",
+                "jeden Werktag",
             ]
             .iter()
             .map(|e| Value::from(*e))

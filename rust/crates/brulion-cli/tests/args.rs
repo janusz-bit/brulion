@@ -755,3 +755,45 @@ fn task_and_query_help_name_german_words() {
         }
     }
 }
+
+/// The help of the date and recurrence options names German beside English and Polish: every
+/// `--every` shows a German rule (`brulion_dates::parse_recurrence` reads all three languages),
+/// and the date phrases say German is read in a German language (`--lang de`). The German
+/// examples shown are parsed for real in `tests/commands.rs` (`german_date_and_recurrence_examples`).
+#[test]
+fn date_and_recurrence_help_name_german() {
+    let rows: [(&str, &[&str]); 6] = [
+        ("capture", &["English", "Polish", "German", "--lang de"]),
+        (
+            "date.parse",
+            &[
+                "English",
+                "Polish",
+                "German",
+                "--lang de",
+                "morgen um 9",
+                "nächsten Freitag",
+            ],
+        ),
+        ("task.add", &["every weekday", "co tydzień", "jede Woche"]),
+        ("remind.add", &["every weekday", "co tydzień", "jede Woche"]),
+        (
+            "calendar.add",
+            &["every weekday", "co tydzień", "jede Woche"],
+        ),
+        (
+            "calendar.edit",
+            &["every weekday", "co tydzień", "jede Woche"],
+        ),
+    ];
+    for (id, words) in rows {
+        let help = help_text("brulion-cli", Some(command(id)));
+        for word in words {
+            assert!(help.contains(word), "{id} help lacks {word:?}:\n{help}");
+        }
+        assert!(
+            !help.contains("(Polish or English)"),
+            "{id} help still names only Polish and English:\n{help}"
+        );
+    }
+}
