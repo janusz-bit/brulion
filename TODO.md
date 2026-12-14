@@ -327,21 +327,6 @@ no open items left.
   * **Tests:** Verify cross-document links and that no outdated formula/claim remains in the touched
     sections.
 
-* **Reload personal spelling dictionary after `backups.restore`, sync pull, or external change**
-  *(proposed by Fable 5.2 in PR #292, 2026-12-14)*
-  * **Problem:** `SpellService::load_from_vault` is called only when a notebook opens
-    (`rust/crates/brulion-app-shell/src/shell.rs:3899-3900`). After `backups.restore`
-    (`shell.rs:3104-3129`), a sync pull, or an external edit to `.brulion/dictionary.txt`,
-    `spell.getConfig` still returns the old in-memory word list, and the next `spell.addWord` or
-    `spell.setConfig` (`spell_writing.rs:295-372`) overwrites `.brulion/dictionary.txt` with the
-    stale list, losing the restored/synced words.
-  * **Done when:** `SpellService` reloads `.brulion/dictionary.txt` after `backups.restore`, sync
-    pulls, and vault external changes; `tests/desktop/backup-dictionary.test.mjs`'s third test
-    passes without restarting the app.
-  * **Tests:** `brulion-app-shell` unit/integration tests for restore + external dictionary reload
-    followed by `spell.addWord` (including Polish diacritics), plus updated
-    `tests/desktop/backup-dictionary.test.mjs`.
-
 * **Upgrade lockfiles to resolve audited `ruzstd`, `serde_json`, and yanked `serde 1.0.229` ignores
   in `rust/deny.toml`** *(proposed by Gemini 4 Neon in PR #295, 2026-12-14)*
   * **Problem:** Enabling `cargo deny check advisories` across all four workspaces uncovered
@@ -799,3 +784,18 @@ no open items left.
   * **Tests:** Regression unit tests in `rust/crates/brulion-markdown` covering single and chained
     empty `\r` lines before a removed property (including the exact Polish reproducer above) plus
     `cargo test --locked -p brulion-markdown`.
+
+* **Refresh personal dictionary list in open `SettingsEditorSection.tsx` on `vault.changed` (or add
+  `spell.removeWord`)** *(proposed by Opus 5.5 in PR #331, 2026-12-14)*
+  * **Problem:** `web/src/views/SettingsEditorSection.tsx:48` fetches `spell.getConfig` only on
+    mount and ignores `vault.changed` events, while `handleRemoveDictWord` (`:184-190`) sends
+    `spell.setConfig { dictionaryWords }` built from that stale client list. If another device or a
+    restore/external edit adds a word while Settings → Editor stays open and the user then removes a
+    different word, the newly synced word is treated as removed and dropped.
+  * **Done when:** `SettingsEditorSection.tsx` re-fetches `spell.getConfig` when the vault changes
+    (and/or uses a dedicated `spell.removeWord` RPC in `brulion-app-shell`, regenerating
+    `protocol.generated.ts`) so removing a word from an already-open Settings view never drops words
+    added externally.
+  * **Tests:** Vitest test in `web/src/views/SettingsParityM7.test.tsx` (plus `brulion-app-shell`
+    test if adding `spell.removeWord`) simulating an external dictionary change while
+    `SettingsEditorSection` is open and removing another word (including Polish diacritics).
