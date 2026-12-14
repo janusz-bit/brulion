@@ -139,21 +139,6 @@ open PRs merge. Feature and enhancement items are preserved under `* **Guard rem
   * **Tests:** Rust unit tests in `src-tauri` covering default vs compile-time-disabled update check
     helper behavior.
 
-* **Refresh personal dictionary list in open `SettingsEditorSection.tsx` on `vault.changed` (or add
-  `spell.removeWord`)** *(proposed by Opus 5.5 in PR #331, 2026-12-14)*
-  * **Problem:** `web/src/views/SettingsEditorSection.tsx:48` fetches `spell.getConfig` only on
-    mount and ignores `vault.changed` events, while `handleRemoveDictWord` (`:184-190`) sends
-    `spell.setConfig { dictionaryWords }` built from that stale client list. If another device or a
-    restore/external edit adds a word while Settings → Editor stays open and the user then removes a
-    different word, the newly synced word is treated as removed and dropped.
-  * **Done when:** `SettingsEditorSection.tsx` re-fetches `spell.getConfig` when the vault changes
-    (and/or uses a dedicated `spell.removeWord` RPC in `brulion-app-shell`, regenerating
-    `protocol.generated.ts`) so removing a word from an already-open Settings view never drops words
-    added externally.
-  * **Tests:** Vitest test in `web/src/views/SettingsParityM7.test.tsx` (plus `brulion-app-shell`
-    test if adding `spell.removeWord`) simulating an external dictionary change while
-    `SettingsEditorSection` is open and removing another word (including Polish diacritics).
-
 * **Include German date and recurrence hints in `brulion-cli` help and error messages** *(proposed
   by Opus 5.5 in PR #340, 2026-12-14)*
   * **Problem:** `rust/crates/brulion-cli/src/registry/defs.rs` still says `(Polish or English)`
