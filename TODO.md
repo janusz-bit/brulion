@@ -101,24 +101,6 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
     reading view, plus Rust unit tests in `brulion-app-shell` for long Polish cloze lines in
     `outline_headings`.
 
-* **Default `AppSettingsSnapshot::web_pictures_shown` to `false` so fresh profiles do not fetch web
-  pictures without consent** *(proposed by Fable 5.2 in PR #414, verified in
-  `rust/crates/brulion-app-shell/src/protocol.rs:2893` and `web/src/rpc/transports/mock.ts:1259`,
-  2026-12-14)*
-  * **Problem:** `AppSettingsSnapshot::default()` (`rust/crates/brulion-app-shell/src/protocol.rs:2893`)
-    and `web/src/rpc/transports/mock.ts:1259` set `web_pictures_shown` / `webPicturesShown` to
-    `true`, whereas `brulion-app-settings` (`appsettings.rs:2063`), `brulion-app-workspace`
-    (`pictures.rs:117`), and `docs/SYNTAX.md` §2 specify that remote web pictures are off by
-    default so opening a synced or imported note contacts no external server without user consent.
-    As a result, every fresh profile ships with all web-picture privacy gates wide open.
-  * **Done when:** `AppSettingsSnapshot::default()` sets `web_pictures_shown: false` (matching
-    `brulion-app-settings`, `brulion-app-workspace`, `web/src/rpc/transports/mock.ts`, and
-    `docs/SYNTAX.md` §2) without regressing existing tests or saved user preferences that explicitly
-    enabled web pictures.
-  * **Tests:** Rust test in `brulion-app-shell` verifying a fresh shell/profile reports
-    `webPicturesShown: false` (while an explicit `settings.set({ webPicturesShown: true })`
-    persists and stays `true`), plus `npm --prefix web run check`.
-
 ## Deferred Features (paused — bug-fix-only mode)
 
 Feature, enhancement, performance-optimization, and non-bug polish items intentionally paused
