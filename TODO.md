@@ -109,19 +109,6 @@ no open items left.
   * **Tests:** Rust tests in `brulion-canvas` and `brulion-views` for portal/coordinate extraction,
     Vitest tests for `CanvasView` and `BasesView` map rendering, and before/after screenshots.
 
-* **Bundle Hunspell spellcheck dictionaries (`en`, `pl`, `de`) in desktop packages** *(existing
-  TODO, verified by Opus 5.5)*
-  * **Problem:** `src-tauri/tauri.conf.json` ships no Hunspell dictionaries and
-    `rust/crates/brulion-spell/src/dictionaries.rs:200-243` searches only system folders, leaving
-    Windows (and minimal Linux/AppImage/macOS) desktop installs with no built-in spellcheck
-    dictionaries.
-  * **Done when:** Freely licensed `en_US`, `pl_PL`, and `de_DE` Hunspell `.dic`/`.aff` files (with
-    attribution in `LICENSE`/notices) are bundled as Tauri desktop resources, `brulion-spell`
-    discovers them next to the executable/resource directory (including paths containing Polish
-    diacritics), and Nix/packaging builds include them cleanly.
-  * **Tests:** Rust tests in `brulion-spell` for bundled resource discovery on Unicode/Polish paths
-    and desktop E2E verification on Linux/Windows/macOS in `desktop-e2e.yml`.
-
 * **Rewrite the Qt-era `docs/ANDROID.md`, `docs/WEB.md` and `docs/RELEASE.md` for Tauri v2**
   *(proposed by Fable 5.2 while restoring the F-Droid repository, 2026-12-14)*
   * **Problem:** Outside its "Brulion's own F-Droid repository" section, `docs/ANDROID.md` still
@@ -370,15 +357,18 @@ no open items left.
     `ClientAction::Connect` reconnects cleanly.
 
 * **Sync docs after recent PRs (Todoist guide, Windows loopback IPC, `journal.capture` write guard,
-  `brulion-markdown` lone-`\r`, per-ABI Android `versionCode`, backup/GitHub sync, German parity
-  guides/store texts, and four-workspace `cargo-deny` policy)** *(harvested from merged PRs #287,
-  #289, #290, #291, #292, #295, #302, #303, #305, #316, 2026-12-14)*
+  bundled Hunspell dictionaries, `brulion-markdown` lone-`\r`, per-ABI Android `versionCode`,
+  backup/GitHub sync, German parity guides/store texts, and four-workspace `cargo-deny` policy)**
+  *(harvested from merged PRs #287, #289, #290, #291, #292, #295, #298, #302, #303, #305, #316,
+  2026-12-14)*
   * **Problem:** Several docs lag behind recently merged changes: `docs/guide/{en,pl,de}/Import*.md`
     (line 54) does not mention that Todoist token import carries completed tasks (`- [x] … ✅ date`)
     and archived projects; `docs/TAURI.md` and `docs/CLI.md` ("Live changes", `BRULION_APP_SOCKET`)
     do not document Windows' `tcp://127.0.0.1:<port>` share-grant transport, and `docs/TAURI.md`
     ("Writing a whole note") does not mention that `journal.capture` fails with `io_error` on
-    unreadable journal files and writes via compare-and-swap; `docs/RUST.md`
+    unreadable journal files and writes via compare-and-swap, nor does `docs/TAURI.md` document the
+    bundled desktop Hunspell dictionaries (`en_US`/`pl_PL`/`de_DE`), search order, and
+    `BRULION_SPELL_BUNDLED_ONLY`; `docs/RUST.md`
     ("Found while porting `markdown`", ~line 2322) still says the lone-`\r` block-property merge is
     "kept as the C++ has it", P16 (~line 240) and Phase 8's Windows row (~line 2102) still mention
     removed `.github/workflows/atrament-rs-windows.yml`, and P14/R13 (~lines 199, 239) plus
@@ -391,9 +381,10 @@ no open items left.
     of the per-ABI `(major·1000000 + minor·1000 + patch)·10 + abi_digit` formula and 11 managed
     files (`plugins/Cargo.{toml,lock}` + `scripts/build-wasm-plugins.sh` rebuild in `release.sh`);
     `docs/SYNTAX.md:1213-1215`, `docs/guide/{en,pl,de}/Backups.md`, and
-    `docs/guide/{en,pl,de}/Spell checking.md` still claim GitHub sync skips comments and backups
+    `docs/guide/{en,pl,de}/Spell checking.md` still claim GitHub sync skips comments, backups
     only carry `.brulion/config.json` (instead of `.brulion/dictionary.txt` and
-    `.brulion/comments/*.md`, never trashed on restore); and `docs/guide/{en,pl}/` ("Queries") plus
+    `.brulion/comments/*.md`, never trashed on restore), and do not document the bundled desktop
+    dictionaries; and `docs/guide/{en,pl}/` ("Queries") plus
     `fastlane/metadata/android/{en-US,pl}/full_description.txt:11` still claim only English and
     Polish query keywords / interface languages exist (now also German).
   * **Done when:** All seven doc groups accurately reflect the merged behavior on `main` across
@@ -715,3 +706,16 @@ no open items left.
     runs `tests/scripts/tst_ux_bench.sh` on `scripts/ux-bench/**` changes.
   * **Tests:** `tests/scripts/tst_ux_bench.sh`, desktop E2E verifying `app chat start --project`
     creates a listed thread, and a UX-bench smoke run covering the agent scenarios.
+
+* **Verify bundled Hunspell dictionary paths in desktop packages and trigger `rust.yml` on
+  `src-tauri/resources/dictionaries/**`** *(proposed by Opus 5.5 in PR #298, 2026-12-14)*
+  * **Problem:** `.github/workflows/rust.yml` does not trigger when only
+    `src-tauri/resources/dictionaries/**` changes even though `brulion-spell`'s shipped-dictionary
+    test reads those files, and `.github/workflows/tauri-desktop.yml` does not unpack built
+    `.deb`/AppImage/`.dmg`/NSIS packages to assert `dictionaries/*.{aff,dic}` lands where
+    `bundled_dictionary_dirs` searches.
+  * **Done when:** `rust.yml` triggers on `src-tauri/resources/dictionaries/**`, and
+    `tauri-desktop.yml` checks packaged desktop artifacts for `dictionaries/{en_US,pl_PL,de_DE}.{aff,dic}`
+    at each platform's expected path.
+  * **Tests:** `python3 tests/scripts/tst_pages_workflows.py .`, PyYAML validation of touched
+    workflows, and CI run of `tauri-desktop.yml` verifying all four desktop package targets.
