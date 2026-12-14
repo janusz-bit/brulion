@@ -169,20 +169,6 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
   * **Tests:** Android manifest/backup-rules check test in `tests/scripts/` (or `src-tauri` test)
     verifying secrets exclusion and permission alignment with `docs/PRIVACY.md`.
 
-* **Keep `packaging/fdroid/io.github.januszbit.brulion.yml`, `targetSdkVersion` docs, and script
-  test inventories in sync** *(proposed by Fable 5.2 in PR #391, verified 2026-12-14)*
-  * **Problem:** `packaging/fdroid/io.github.januszbit.brulion.yml` is still pinned to `0.43.0` /
-    Rust `1.99.0` (while `src-tauri/rust-toolchain.toml` pins `1.100.0`), `docs/ANDROID.md` and
-    `src-tauri/plugins/brulion-android/build.gradle.kts` say API 36 while v0.48.0 packages report
-    `targetSdkVersion` 37, and `CLAUDE.md` / `docs/ANDROID.md` / `docs/RELEASE_TAURI.md` do not yet
-    list `tests/scripts/tst_android_new_keystore.sh`.
-  * **Done when:** `packaging/fdroid/io.github.januszbit.brulion.yml` is synchronized (with version
-    and toolchain checks in `scripts/sync-versions.py` or a script test), `compileSdk`/`targetSdk`
-    is consistent across Gradle config and `docs/ANDROID.md`, and `CLAUDE.md` / `docs/ANDROID.md` /
-    `docs/RELEASE_TAURI.md` list `tests/scripts/tst_android_new_keystore.sh`.
-  * **Tests:** `scripts/sync-versions.py --check`, `tests/scripts/tst_sync_versions.py`, and
-    `tests/scripts/tst_android_new_keystore.sh`.
-
 * **Render cloze answers in deck note headings/callout titles/footnote definitions and avoid
   splitting inline Markdown in `outline_headings`** *(proposed by Fable 5.2 in PR #384, verified
   2026-12-14)*
