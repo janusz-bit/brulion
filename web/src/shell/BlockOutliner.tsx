@@ -9,6 +9,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -22,6 +23,8 @@ import { BrulionIcon } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type {
   EditorBlock,
+  EditorBlockRefDto,
+  EditorHeadingRefDto,
   MarginTick,
   PageRichBlocksResult,
   RichInlineCalc,
@@ -29,7 +32,7 @@ import type {
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
-import { BlockItem, type BlockCommentCount } from './BlockItem';
+import { BlockItem, findWikiLinkAtCaret, type BlockCommentCount } from './BlockItem';
 import { detectInlineRichBlock } from './InlineRichBlock';
 import type { ParsedFootnoteItem } from './OfmBlocks';
 import { BlockMenu, type BlockMenuAction } from './BlockMenu';
@@ -41,6 +44,7 @@ import {
   type AutocompleteOption,
 } from './EditorAutocomplete';
 import { SlashMenu } from './SlashMenu';
+import { resolvePageByWikilink } from './fuzzy';
 import { findMatchesInText, type FindMatchOptions } from './sourceHighlight';
 import { SplitKeystrokeBuffer, type BlockSplitCapture } from './splitKeystrokeBuffer';
 import { SpellPopover } from './SpellPopover';
@@ -327,6 +331,8 @@ export function BlockOutliner({
   const ignoreSpellWord = useAppStore((s) => s.ignoreSpellWord);
   const openWritingDialog = useAppStore((s) => s.openWritingDialog);
   const userMacros = useAppStore((s) => s.userMacros);
+  const listBlockRefs = useAppStore((s) => s.listBlockRefs);
+  const listPageHeadings = useAppStore((s) => s.listPageHeadings);
   const pendingJumpLine = useAppStore((s) => s.pendingJumpLine);
   const clearPendingJumpLine = useAppStore((s) => s.clearPendingJumpLine);
 
@@ -352,6 +358,9 @@ export function BlockOutliner({
   const [appendAcIndex, setAppendAcIndex] = useState(0);
   const [appendDismissedTriggerKey, setAppendDismissedTriggerKey] = useState<string | null>(null);
   const [appendDatePickerOpen, setAppendDatePickerOpen] = useState(false);
+  const [appendSelectionSyncSeq, setAppendSelectionSyncSeq] = useState(0);
+  const [appendRemoteBlockRefs, setAppendRemoteBlockRefs] = useState<EditorBlockRefDto[]>([]);
+  const [appendRemoteHeadings, setAppendRemoteHeadings] = useState<EditorHeadingRefDto[]>([]);
 
   // Milestone 6A state: DnD, Multi-selection, Bulk bar, Menus, Spellcheck, Cross-block Vim
   const [dragState, setDragState] = useState<DragState | null>(null);
@@ -391,6 +400,17 @@ export function BlockOutliner({
   const appendTextareaRef = useRef<HTMLTextAreaElement>(null);
   const bulkBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const skipAppendBlurCommitRef = useRef(false);
+  // A caret/selection the append row's textarea must take once React has written the matching
+  // draft (autocomplete completion, date token), applied in a layout effect. While it is pending,
+  // `keyup`/`select` events still carry the old DOM caret and must not overwrite `appendCaret`
+  // (that re-opened the listbox on the stale query; the same fix as in BlockItem).
+  const appendPendingSelectionRef = useRef<{
+    expectedDraft: string;
+    start: number;
+    end: number;
+    focus?: boolean;
+  } | null>(null);
+  const appendDraftRef = useRef('');
   const ephemeralEmptyBlockIdRef = useRef<string | null>(null);
   const splitTokenSeqRef = useRef(0);
   const pendingSplitRef = useRef<PendingSplitSession | null>(null);
@@ -2520,10 +2540,37 @@ export function BlockOutliner({
     [appendActive, appendDraft, appendCaret],
   );
   const appendTriggerKey = appendRawTrigger
-    ? `${appendRawTrigger.kind}:${appendRawTrigger.start}:${appendRawTrigger.query}`
+    ? `${appendRawTrigger.kind}:${appendRawTrigger.start}:${appendRawTrigger.pageTitle ?? ''}:${appendRawTrigger.query}`
     : null;
   const appendActiveTrigger =
     appendRawTrigger && appendTriggerKey !== appendDismissedTriggerKey ? appendRawTrigger : null;
+
+  // Fetch `((block))` and `[[Page#Heading]]` / heading-alias suggestions like BlockItem does.
+  const appendTriggerKind = appendActiveTrigger?.kind ?? null;
+  const appendTriggerQuery = appendActiveTrigger?.query ?? '';
+  const appendTriggerPageTitle = appendActiveTrigger?.pageTitle ?? '';
+  useEffect(() => {
+    if (!appendTriggerKind) return;
+    let cancelled = false;
+    if (appendTriggerKind === 'blockref') {
+      void listBlockRefs({ query: appendTriggerQuery, limit: 24 }).then((items) => {
+        if (!cancelled) setAppendRemoteBlockRefs(items);
+      });
+    } else if (appendTriggerKind === 'heading') {
+      void listPageHeadings({ pageTitle: appendTriggerPageTitle, query: appendTriggerQuery }).then(
+        (items) => {
+          if (!cancelled) setAppendRemoteHeadings(items);
+        },
+      );
+    } else if (appendTriggerKind === 'wikilink' && appendTriggerQuery.trim().length > 0) {
+      void listPageHeadings({ query: '' }).then((items) => {
+        if (!cancelled) setAppendRemoteHeadings(items);
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [appendTriggerKind, appendTriggerQuery, appendTriggerPageTitle, listBlockRefs, listPageHeadings]);
 
   const appendAutocompleteOptions = useMemo(() => {
     if (!appendActiveTrigger) return [];
@@ -2535,36 +2582,103 @@ export function BlockOutliner({
       todayDate,
       t,
       activePageId: pageId,
+      blockRefs: appendRemoteBlockRefs,
+      headings: appendRemoteHeadings,
       userMacros,
     });
-  }, [appendActiveTrigger, allPages, tags, extensions, todayDate, t, pageId, userMacros]);
+  }, [
+    appendActiveTrigger,
+    allPages,
+    tags,
+    extensions,
+    todayDate,
+    t,
+    pageId,
+    appendRemoteBlockRefs,
+    appendRemoteHeadings,
+    userMacros,
+  ]);
 
   useEffect(() => {
     setAppendAcIndex(0);
   }, [appendTriggerKey]);
 
-  const applyAppendAutocompleteOption = (option: AutocompleteOption) => {
-    if (!appendActiveTrigger) return;
-    const before = appendDraft.slice(0, appendActiveTrigger.start);
-    let after = appendDraft.slice(appendActiveTrigger.end);
+  appendDraftRef.current = appendDraft;
 
-    if (option.kind === 'wikilink' && after.startsWith(']]')) {
+  /** Sets the append draft and the caret it must end with, synchronously (see the ref above). */
+  const commitAppendProgrammaticDraft = (
+    nextText: string,
+    nextStart: number,
+    nextEnd: number = nextStart,
+    options?: { focus?: boolean },
+  ) => {
+    const clampedStart = Math.max(0, Math.min(nextText.length, nextStart));
+    const clampedEnd = Math.max(clampedStart, Math.min(nextText.length, nextEnd));
+    appendPendingSelectionRef.current = {
+      expectedDraft: nextText,
+      start: clampedStart,
+      end: clampedEnd,
+      focus: options?.focus,
+    };
+    setAppendDraft(nextText);
+    setAppendCaret(clampedStart);
+    setAppendSelectionSyncSeq((n) => n + 1);
+  };
+
+  const syncAppendCaret = (el: HTMLTextAreaElement) => {
+    // A keyup/select fired before React commits a programmatic edit carries a stale caret.
+    if (appendPendingSelectionRef.current !== null) return;
+    setAppendCaret(el.selectionStart ?? el.value.length);
+  };
+
+  // Apply programmatic caret updates right after React writes the draft, before paint or keyup.
+  useLayoutEffect(() => {
+    if (!appendActive) {
+      appendPendingSelectionRef.current = null;
+      return;
+    }
+    const pending = appendPendingSelectionRef.current;
+    if (!pending) return;
+    const el = appendTextareaRef.current;
+    if (!el || el.value !== pending.expectedDraft) return;
+    appendPendingSelectionRef.current = null;
+    if (pending.focus && document.activeElement !== el) {
+      el.focus();
+    }
+    el.setSelectionRange(pending.start, pending.end);
+    setAppendCaret(pending.start);
+  }, [appendActive, appendDraft, appendSelectionSyncSeq]);
+
+  const applyAppendAutocompleteOption = async (option: AutocompleteOption) => {
+    if (!appendActiveTrigger) return;
+    const initialDraft = appendDraft;
+    const before = initialDraft.slice(0, appendActiveTrigger.start);
+    let after = initialDraft.slice(appendActiveTrigger.end);
+
+    // Drop the auto-paired closing delimiter the inserted text already carries.
+    if ((option.kind === 'wikilink' || option.kind === 'heading') && after.startsWith(']]')) {
+      after = after.slice(2);
+    }
+    if (option.kind === 'blockref' && after.startsWith('))')) {
+      after = after.slice(2);
+    }
+    if (option.kind === 'macro' && after.startsWith('}}')) {
       after = after.slice(2);
     }
 
     if (option.action === 'todo') {
       const cleaned = `${before}${after}`.replace(/^\s+/, '');
-      setAppendDraft(cleaned);
-      setAppendCaret(before.length);
+      const nextCaret = Math.min(before.length, cleaned.length);
+      commitAppendProgrammaticDraft(cleaned, nextCaret, nextCaret, { focus: true });
       setAppendIsTask(true);
       setAppendDismissedTriggerKey(null);
-      requestAnimationFrame(() => appendTextareaRef.current?.focus());
       return;
     }
 
     if (option.action === 'ai-writing') {
       const cleaned = `${before}${after}`.trimEnd();
-      setAppendDraft(cleaned);
+      const nextCaret = Math.min(before.length, cleaned.length);
+      commitAppendProgrammaticDraft(cleaned, nextCaret);
       setAppendDismissedTriggerKey(null);
       openWritingDialog({
         sourceText: cleaned,
@@ -2580,8 +2694,7 @@ export function BlockOutliner({
 
     if (option.action === 'extension' && option.extensionId && option.commandId) {
       const cleaned = `${before}${after}`.trimEnd();
-      setAppendDraft(cleaned);
-      setAppendCaret(Math.min(before.length, cleaned.length));
+      commitAppendProgrammaticDraft(cleaned, Math.min(before.length, cleaned.length));
       setAppendDismissedTriggerKey(null);
       void runExtensionCommand(option.extensionId, option.commandId);
       return;
@@ -2594,15 +2707,27 @@ export function BlockOutliner({
 
     if (option.action === 'drawing') {
       const cleaned = `${before}${after}`.trimEnd();
-      setAppendDraft(cleaned);
-      setAppendCaret(Math.min(before.length, cleaned.length));
+      commitAppendProgrammaticDraft(cleaned, Math.min(before.length, cleaned.length));
       setAppendDismissedTriggerKey(null);
       setAppendDatePickerOpen(false);
       openDrawingBoard({ insertIntoPageId: pageId });
       return;
     }
 
-    const insert = option.insertText ?? '';
+    let insert = option.insertText ?? '';
+    if (
+      option.kind === 'blockref' &&
+      !option.blockRefExplicitId &&
+      option.blockRefPageId &&
+      option.blockRefBlockId
+    ) {
+      const ensured = await ensureExplicitBlockId(option.blockRefPageId, option.blockRefBlockId);
+      if (appendDraftRef.current !== initialDraft) return;
+      if (ensured) {
+        insert = `((${ensured}))`;
+      }
+    }
+
     const nextText = `${before}${insert}${after}`;
     const nextCaret =
       option.action === 'code'
@@ -2611,18 +2736,9 @@ export function BlockOutliner({
           ? before.length + 8
           : before.length + insert.length;
 
-    setAppendDraft(nextText);
-    setAppendCaret(nextCaret);
+    commitAppendProgrammaticDraft(nextText, nextCaret, nextCaret, { focus: true });
     setAppendDismissedTriggerKey(null);
     setAppendDatePickerOpen(false);
-
-    requestAnimationFrame(() => {
-      const el = appendTextareaRef.current;
-      if (el) {
-        el.focus();
-        el.setSelectionRange(nextCaret, nextCaret);
-      }
-    });
   };
 
   const insertAppendDateToken = (token: string) => {
@@ -2632,17 +2748,9 @@ export function BlockOutliner({
     const spacer = after.startsWith(' ') || after.length === 0 ? '' : ' ';
     const nextText = `${before}${token}${spacer}${after}`;
     const nextCaret = before.length + token.length + spacer.length;
-    setAppendDraft(nextText);
-    setAppendCaret(nextCaret);
+    commitAppendProgrammaticDraft(nextText, nextCaret, nextCaret, { focus: true });
     setAppendDatePickerOpen(false);
     setAppendDismissedTriggerKey(null);
-    requestAnimationFrame(() => {
-      const el = appendTextareaRef.current;
-      if (el) {
-        el.focus();
-        el.setSelectionRange(nextCaret, nextCaret);
-      }
-    });
   };
 
   const handleAppendKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -2665,12 +2773,17 @@ export function BlockOutliner({
         );
         return;
       }
-      if ((event.key === 'Enter' || event.key === 'Tab') && appendAutocompleteOptions.length > 0) {
+      if (
+        !event.altKey &&
+        !mod &&
+        (event.key === 'Enter' || event.key === 'Tab') &&
+        appendAutocompleteOptions.length > 0
+      ) {
         event.preventDefault();
         event.stopPropagation();
         const chosen = appendAutocompleteOptions[appendAcIndex] ?? appendAutocompleteOptions[0];
         if (chosen) {
-          applyAppendAutocompleteOption(chosen);
+          void applyAppendAutocompleteOption(chosen);
         }
         return;
       }
@@ -2679,6 +2792,46 @@ export function BlockOutliner({
         event.stopPropagation();
         setAppendDismissedTriggerKey(appendTriggerKey);
         return;
+      }
+    }
+
+    // Alt+Enter inside (or on the boundary of) a [[wiki-link]]: save the row, then follow the link.
+    if (event.altKey && !mod && !event.shiftKey && event.key === 'Enter') {
+      const pos = event.currentTarget.selectionStart ?? appendCaret;
+      const wikiLink = findWikiLinkAtCaret(appendDraft, pos);
+      if (wikiLink) {
+        const openTarget = onOpenLink
+          ? () => onOpenLink(wikiLink.target)
+          : (() => {
+              const resolved = resolvePageByWikilink(allPages, wikiLink.target);
+              if (!resolved) return null;
+              return onOpenPage
+                ? () => onOpenPage(resolved.id)
+                : () => void openPage(resolved.id);
+            })();
+        if (openTarget) {
+          event.preventDefault();
+          event.stopPropagation();
+          const text = appendDraft;
+          const indent = appendIndent;
+          const isTask = appendIsTask;
+          skipAppendBlurCommitRef.current = true;
+          appendPendingSelectionRef.current = null;
+          setAppendActive(false);
+          setAppendDraft('');
+          setAppendIsTask(false);
+          setAppendCaret(0);
+          setAppendDismissedTriggerKey(null);
+          setAppendDatePickerOpen(false);
+          void commitAppendDraft(text, indent, isTask).then(openTarget, () => {
+            // Keep the words when saving failed: give the row its draft back, stay on the page.
+            setAppendDraft(text);
+            setAppendIndent(indent);
+            setAppendIsTask(isTask);
+            setAppendActive(true);
+          });
+          return;
+        }
       }
     }
 
@@ -3277,15 +3430,12 @@ export function BlockOutliner({
                       }
                       value={appendDraft}
                       onChange={(e) => {
+                        appendPendingSelectionRef.current = null;
                         setAppendDraft(e.target.value);
                         setAppendCaret(e.target.selectionStart ?? e.target.value.length);
                       }}
-                      onSelect={(e) => {
-                        setAppendCaret(e.currentTarget.selectionStart ?? e.currentTarget.value.length);
-                      }}
-                      onKeyUp={(e) => {
-                        setAppendCaret(e.currentTarget.selectionStart ?? e.currentTarget.value.length);
-                      }}
+                      onSelect={(e) => syncAppendCaret(e.currentTarget)}
+                      onKeyUp={(e) => syncAppendCaret(e.currentTarget)}
                       onKeyDown={handleAppendKeyDown}
                       onBlur={handleAppendBlur}
                     />
@@ -3297,7 +3447,7 @@ export function BlockOutliner({
                           selectedIndex={appendAcIndex}
                           datePickerOpen={appendDatePickerOpen}
                           onHighlight={setAppendAcIndex}
-                          onSelect={applyAppendAutocompleteOption}
+                          onSelect={(option) => void applyAppendAutocompleteOption(option)}
                           onOpenDatePicker={() => setAppendDatePickerOpen(true)}
                           onCloseDatePicker={() => {
                             setAppendDatePickerOpen(false);
@@ -3311,7 +3461,7 @@ export function BlockOutliner({
                           options={appendAutocompleteOptions}
                           selectedIndex={appendAcIndex}
                           onHighlight={setAppendAcIndex}
-                          onSelect={applyAppendAutocompleteOption}
+                          onSelect={(option) => void applyAppendAutocompleteOption(option)}
                         />
                       )
                     ) : null}
