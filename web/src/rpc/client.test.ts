@@ -690,6 +690,101 @@ describe('BrulionClient & RPC transports', () => {
     expect(switched.recentVaults[0]?.path).toBe('~/Dokumenty/Prywatne');
   });
 
+  it('preserves blockId in mock comments RPCs and seeds a block-level comment', async () => {
+    const client = new BrulionClient(createMockTransport());
+
+    const page = await client.call('page.read', { pageId: 'page-nocny2' });
+    const seededBlock = page.blocks.find((b) => b.id === 'p-n2-2');
+    expect(seededBlock?.blockId).toBe('nocny-surfaces');
+
+    const initial = await client.call('comments.list', { pageId: 'page-nocny2' });
+    const pageThread = initial.threads.find((th) => th.root.id === 'cmt-seed-1');
+    expect(pageThread).toBeDefined();
+    expect(pageThread?.root.blockId).toBeUndefined();
+    expect('blockId' in (pageThread?.root ?? {})).toBe(false);
+
+    const seededBlockThread = initial.threads.find((th) => th.root.blockId === 'nocny-surfaces');
+    expect(seededBlockThread).toBeDefined();
+    expect(seededBlockThread?.root.id).toBe('cmt-seed-3');
+    expect(seededBlockThread?.resolved).toBe(false);
+
+    // Leading `^` is stripped and Polish diacritics are preserved across add / list / resolve / delete.
+    const afterAdd = await client.call('comments.add', {
+      pageId: 'page-nocny2',
+      blockId: '^b3-diacritics',
+      author: 'Zofia',
+      quote: 'Trzy głosy typografii',
+      body: 'Sprawdzić zażółć gęślą jaźń w Literacie.',
+    });
+    const addedThread = afterAdd.threads.find(
+      (th) => th.root.body === 'Sprawdzić zażółć gęślą jaźń w Literacie.',
+    );
+    expect(addedThread).toBeDefined();
+    expect(addedThread?.root.blockId).toBe('b3-diacritics');
+    expect(addedThread?.root.quote).toBe('Trzy głosy typografii');
+
+    const rootId = addedThread!.root.id;
+    const afterReply = await client.call('comments.add', {
+      pageId: 'page-nocny2',
+      parentId: rootId,
+      blockId: 'b3-diacritics',
+      author: 'Piotr',
+      body: 'Potwierdzone — polskie znaki ąćęłńóśźż wyglądają czysto.',
+    });
+    const threadWithReply = afterReply.threads.find((th) => th.root.id === rootId);
+    expect(threadWithReply?.replies).toHaveLength(1);
+    expect(threadWithReply?.replies[0]?.blockId).toBe('b3-diacritics');
+    expect(threadWithReply?.replies[0]?.parentId).toBe(rootId);
+
+    const listed = await client.call('comments.list', { pageId: 'page-nocny2' });
+    expect(listed.threads.find((th) => th.root.id === rootId)?.root.blockId).toBe('b3-diacritics');
+
+    const resolved = await client.call('comments.resolve', {
+      pageId: 'page-nocny2',
+      commentId: rootId,
+      resolved: true,
+    });
+    const resolvedThread = resolved.threads.find((th) => th.root.id === rootId);
+    expect(resolvedThread?.resolved).toBe(true);
+    expect(resolvedThread?.root.blockId).toBe('b3-diacritics');
+    expect(resolved.openCount).toBe(afterAdd.openCount - 1);
+
+    // Blank blockId creates a page-level comment (blockId omitted).
+    const afterBlank = await client.call('comments.add', {
+      pageId: 'page-nocny2',
+      blockId: '   ',
+      body: 'Komentarz ogólny do strony',
+    });
+    const blankThread = afterBlank.threads.find((th) => th.root.body === 'Komentarz ogólny do strony');
+    expect(blankThread?.root.blockId).toBeUndefined();
+    expect('blockId' in (blankThread?.root ?? {})).toBe(false);
+
+    // Invalid blockId is rejected like the Rust app shell (`[A-Za-z0-9-]+`).
+    await expect(
+      client.call('comments.add', {
+        pageId: 'page-nocny2',
+        blockId: 'bad_id',
+        body: 'Niepoprawne id bloku',
+      }),
+    ).rejects.toMatchObject({ code: 'invalid_params' });
+    await expect(
+      client.call('comments.add', {
+        pageId: 'page-nocny2',
+        blockId: '^',
+        body: 'Sam daszek',
+      }),
+    ).rejects.toMatchObject({ code: 'invalid_params' });
+
+    const afterDelete = await client.call('comments.delete', {
+      pageId: 'page-nocny2',
+      commentId: rootId,
+    });
+    expect(afterDelete.threads.some((th) => th.root.id === rootId)).toBe(false);
+    expect(afterDelete.threads.find((th) => th.root.id === 'cmt-seed-3')?.root.blockId).toBe(
+      'nocny-surfaces',
+    );
+  });
+
   it('normalizes Tauri error objects, Error instances, JSON strings, and unknown objects without [object Object]', () => {
     const existing = new RpcCallError('Already normalized', 'custom_code');
     expect(normalizeRpcError(existing)).toBe(existing);
