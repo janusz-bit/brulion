@@ -82,22 +82,6 @@ no open items left.
   * **Tests:** Rust tests in `brulion-canvas` and `brulion-views` for portal/coordinate extraction,
     Vitest tests for `CanvasView` and `BasesView` map rendering, and before/after screenshots.
 
-* **Rewrite the Qt-era `docs/ANDROID.md`, `docs/WEB.md` and `docs/RELEASE.md` for Tauri v2**
-  *(proposed by Fable 5.2 while restoring the F-Droid repository, 2026-12-14)*
-  * **Problem:** Outside its "Brulion's own F-Droid repository" section, `docs/ANDROID.md` still
-    describes the removed C++/Qt app (`android/src/…`, JNI bridge, `scripts/android-build.sh`,
-    CMake options, Qt 6.12 build instructions); `docs/WEB.md` describes the removed Qt for
-    WebAssembly build (single HTML file, `brulion-web-<version>.zip`, `qtloader.js`) and
-    `docs/RELEASE.md` the removed `release.yml` / `ci.yml` / `wasm.yml` workflows, while
-    `README.md`, `docs/ARCHITECTURE.md`, `docs/CLI.md` and other documents still link them.
-  * **Done when:** `docs/ANDROID.md` documents the Tauri v2 Android shell (`src-tauri/`,
-    `plugins/brulion-android`, `scripts/tauri-android-build.sh`) with every user-facing section
-    checked against the current app, `docs/WEB.md` and `docs/RELEASE.md` are folded into
-    `docs/WASM.md` / `docs/RELEASE_TAURI.md` and deleted, and no document, script comment or
-    workflow links a removed file (`grep -rn "docs/WEB.md\|docs/RELEASE.md"` is empty).
-  * **Tests:** A link check over `docs/`, `README.md`, `CLAUDE.md`, `scripts/` and
-    `.github/workflows/` for references to deleted paths.
-
 * **Publish phone/mobile local threads back to desktop (`POST /devices/publish` & `GET
   /devices/inbox`)** *(proposed by Gemini 4 Neon in PR #277, 2026-12-14)*
   * **Problem:** `rust/crates/brulion-cli-serve/src/acp/devices.rs` already implements
@@ -757,3 +741,40 @@ no open items left.
     and `readable_or_absent` is removed while keeping `capture_into_an_unreadable_day_writes_nothing`.
   * **Tests:** `brulion-cli` tests with a `chmod 200` note (skipped as root) verifying `page read`
     and clip/tool reads return `io_error` and existing unreadable-day capture tests still pass.
+
+* **Wire `BRULION_UPDATE_CHECK=0` compile-time opt-out in `src-tauri/src/platform_desktop.rs`**
+  *(proposed by Gemini 4 Neon in PR #336, 2026-12-14)*
+  * **Problem:** `packaging/fdroid/io.github.januszbit.brulion.yml:37` and
+    `scripts/store-manifests.py:89` pass `BRULION_UPDATE_CHECK=0` at build time for F-Droid and
+    Flathub store builds, but `app_check_update` (`src-tauri/src/platform_desktop.rs`) never reads
+    `option_env!("BRULION_UPDATE_CHECK")` to disable GitHub release checks.
+  * **Done when:** When compiled with `BRULION_UPDATE_CHECK=0`, `app_check_update` (and startup
+    update probing) is disabled without network calls, and `docs/ANDROID.md` / `docs/TAURI.md` match.
+  * **Tests:** Rust unit tests in `src-tauri` covering default vs compile-time-disabled update check
+    helper behavior.
+
+* **Update remaining `docs/WEB.md` references in Rust (`syncsetup.rs`, doc comments) and
+  `tests/web/`** *(proposed by Gemini 4 Neon in PR #336, 2026-12-14)*
+  * **Problem:** After PR #336 folded `docs/WEB.md` into `docs/WASM.md`, the user-facing error
+    message in `rust/crates/brulion-app-io/src/syncsetup.rs:341` still says `See docs/WEB.md.`, and
+    comments in `brulion-app-services/src/appshare.rs:2`, `brulion-backup/src/backup.rs:24`,
+    `brulion-caldav/src/feed.rs:87`, `brulion-notebook/src/indexcachekeeper.rs:103`,
+    `brulion-notebook/src/share.rs:2`, `tests/web/lib/idbfs.mjs:5`, and `tests/web/package.json:4`
+    still reference `docs/WEB.md`.
+  * **Done when:** All those user-facing strings and comments point to `docs/WASM.md` and
+    `grep -rn "docs/WEB\.md" rust/ tests/` is empty.
+  * **Tests:** `cargo test --locked -p brulion-app-io` and repo-wide grep check.
+
+* **Rewrite Qt-era `docs/GOOGLE_PLAY.md`, `packaging/fdroid/README.md`,
+  `scripts/android-new-keystore.sh`, and fix broken `tests/bench/` links in `docs/PERFORMANCE.md`**
+  *(proposed by Gemini 4 Neon in PR #336, 2026-12-14)*
+  * **Problem:** `docs/GOOGLE_PLAY.md` still references removed `BRULION_PLAY` CMake options,
+    `scripts/android-build.sh`, `.github/workflows/{release,android}.yml`, and Qt/llama.cpp native
+    libs; `packaging/fdroid/README.md` still describes building Qt 6.12.0 & OpenSSL 3.5;
+    `scripts/android-new-keystore.sh` still prints `.github/workflows/{android,release}.yml` and
+    `scripts/android-build.sh`; and `docs/PERFORMANCE.md:4941,4978` link to deleted
+    `../tests/bench/{app,mobile}/README.md`.
+  * **Done when:** All four files reflect the current Tauri v2/Rust build and workflow setup with
+    zero broken links.
+  * **Tests:** `bash -n scripts/android-new-keystore.sh`, `shellcheck -S warning`, and markdown
+    link verification across the touched docs.
