@@ -33,21 +33,6 @@ no open items left.
     (including Polish diacritics), Vitest tests for `SearchView`, and a desktop E2E test in
     `tests/desktop/finding.test.mjs`.
 
-* **Complete German parity in query keywords, automation priorities, Web Clipper, and Fastlane store
-  metadata** *(existing TODO, verified by Opus 5.5 & Sonnet 5.5)*
-  * **Problem:** Query status/priority/type/sort/group/view aliases (`brulion-index/src/query.rs:540-620`,
-    `brulion-notebook/src/json.rs:65-75`, used by `brulion-automation/src/edits.rs:26,493`) are
-    EN/PL only; `fastlane/metadata/android/de/` and `clipper/_locales/de/messages.json` are missing;
-    German flashcards naming is inconsistent ("Lernkarten" vs "Karteikarten" across
-    `ext_registry.rs:256` and `extensions_m9b.rs:85`).
-  * **Done when:** German aliases work in queries and automation edits (documented in `docs/SYNTAX.md`
-    §10 and `docs/guide/de/`), German flashcards naming is unified, `clipper/_locales/de/messages.json`
-    and `fastlane/metadata/android/de/{title,short_description,full_description}.txt` + current
-    changelog are added, and `scripts/check-fastlane-metadata.sh` checks `en-US pl de`.
-  * **Tests:** Table-driven Rust tests in `brulion-index`, `brulion-notebook`, and
-    `brulion-automation` (including umlauts), `scripts/check-fastlane-metadata.sh -l "en-US pl de"`,
-    and Web Clipper Playwright test (`scripts/web-test.sh --clipper`).
-
 * **Add full keyboard grid navigation, range selection, and TSV copy/paste/Delete to Bases table**
   *(existing TODO, expanded by Opus 5.5)*
   * **Problem:** `web/src/views/BasesView.tsx:1398-1520` only handles `Enter`/`Escape` while editing
@@ -412,21 +397,10 @@ no open items left.
   * **Tests:** Unit test in `brulion-cli` `serve_runtime::app_bridge_tests` verifying a follow-up
     `ClientAction::Connect` reconnects cleanly.
 
-* **Fetch comments of completed tasks in Todoist cloud import** *(proposed by Opus 5.5 in PR #287,
-  2026-12-14)*
-  * **Problem:** `TodoistDownload` (`rust/crates/brulion-cloudimport/src/todoist.rs`) now imports
-    completed tasks and archived projects, but Sync API `notes` only covers active tasks, leaving
-    comments/attachments on completed tasks out of the imported pages.
-  * **Done when:** Completed tasks' comments are fetched via Todoist's paginated comments endpoint
-    (`GET /api/v1/comments?task_id=…`) within the existing `FileBudget` (degrading to a non-fatal
-    warning on failure) and rendered in imported task pages; `docs/IMPORT.md` documents it.
-  * **Tests:** Fake-server tests in `brulion-cloudimport` and `brulion-app-io` covering pagination,
-    Polish diacritics, budget cap, and graceful warning on endpoint failure.
-
 * **Sync docs after recent PRs (Todoist guide, Windows loopback IPC, `journal.capture` write guard,
-  `brulion-markdown` lone-`\r`, per-ABI Android `versionCode`, backup/GitHub sync, and
-  four-workspace `cargo-deny` policy)** *(harvested from merged PRs #287, #289, #290, #291, #292,
-  #295, #302, #303, 2026-12-14)*
+  `brulion-markdown` lone-`\r`, per-ABI Android `versionCode`, backup/GitHub sync, German parity
+  guides/store texts, and four-workspace `cargo-deny` policy)** *(harvested from merged PRs #287,
+  #289, #290, #291, #292, #295, #302, #303, #305, 2026-12-14)*
   * **Problem:** Several docs lag behind recently merged changes: `docs/guide/{en,pl,de}/Import*.md`
     (line 54) does not mention that Todoist token import carries completed tasks (`- [x] … ✅ date`)
     and archived projects; `docs/TAURI.md` and `docs/CLI.md` ("Live changes", `BRULION_APP_SOCKET`)
@@ -442,11 +416,13 @@ no open items left.
     the old `major·1000000 + minor·1000 + patch` `versionCode` formula and 9 managed files instead
     of the per-ABI `(major·1000000 + minor·1000 + patch)·10 + abi_digit` formula and 11 managed
     files (`plugins/Cargo.{toml,lock}` + `scripts/build-wasm-plugins.sh` rebuild in `release.sh`);
-    and `docs/SYNTAX.md:1213-1215`, `docs/guide/{en,pl,de}/Backups.md`, and
+    `docs/SYNTAX.md:1213-1215`, `docs/guide/{en,pl,de}/Backups.md`, and
     `docs/guide/{en,pl,de}/Spell checking.md` still claim GitHub sync skips comments and backups
     only carry `.brulion/config.json` (instead of `.brulion/dictionary.txt` and
-    `.brulion/comments/*.md`, never trashed on restore).
-  * **Done when:** All six doc groups accurately reflect the merged behavior on `main` across
+    `.brulion/comments/*.md`, never trashed on restore); and `docs/guide/{en,pl}/` ("Queries") plus
+    `fastlane/metadata/android/{en-US,pl}/full_description.txt:11` still claim only English and
+    Polish query keywords / interface languages exist (now also German).
+  * **Done when:** All seven doc groups accurately reflect the merged behavior on `main` across
     `en`/`pl`/`de` where applicable.
   * **Tests:** Verify cross-document links and that no outdated formula/claim remains in the touched
     sections.
@@ -591,3 +567,82 @@ no open items left.
   * **Tests:** Unit tests in `rust/crates/brulion-notebook` (unreadable existing note returns
     `WriteStatus::Failed` and leaves file bytes untouched, including Polish diacritics) and
     `brulion-cli` tests (`page append` / `task add` on a `chmod 200` note return `io_error`).
+
+* **Recognize German `art:` query key and priority help in `brulion-cli`** *(proposed by Fable 5.2
+  in PR #305, 2026-12-14)*
+  * **Problem:** `task_query` (`rust/crates/brulion-cli/src/commands/tasks.rs:187-205`) only checks
+    for `type:`/`typ:` prefixes before prepending `type:tasks`, so `brulion-cli task list --query
+    'art:aufgaben …'` fails with `Filter "art:" may appear only once`. CLI help strings
+    (`rust/crates/brulion-cli/src/registry/defs.rs:760,2858` and the `--priority` error message)
+    also mention only Polish aliases.
+  * **Done when:** `task_query` inspects `brulion_index::query::query_key_tokens` for any `type`
+    key alias (EN/PL/DE) instead of hardcoded string prefixes, and CLI help/errors include German
+    aliases alongside English and Polish.
+  * **Tests:** Unit/CLI tests in `brulion-cli` running `task list --query 'art:aufgaben …'` and
+    negated `-art:` queries (including umlauts/diacritics).
+
+* **Support German relative date keywords in `brulion-dates` queries** *(proposed by Fable 5.2 in PR
+  #305, 2026-12-14)*
+  * **Problem:** `rust/crates/brulion-dates/src/expr.rs` (`keyword`, `day_word`, period and unit
+    words) supports English and Polish only, so German date expressions like `due:heute`,
+    `fällig:überfällig`, and `diese-woche` are rejected in queries.
+  * **Done when:** `brulion-dates` parses German relative date keywords, weekday names, periods,
+    and units (with umlaut and ASCII transliteration spellings), and `docs/SYNTAX.md` §10 plus
+    `docs/guide/de/Abfragen.md` document them.
+  * **Tests:** Table-driven unit tests in `brulion-dates` and query integration tests in
+    `brulion-index` covering EN/PL/DE date keywords and umlauts.
+
+* **Fix Web Clipper unit & Playwright E2E tests (`en`/`pl`/`de`, nativehost path, Linux locale) and
+  run them in CI** *(proposed by Fable 5.2 in PR #305, 2026-12-14)*
+  * **Problem:** `clipper/test/extension.test.mjs` still reads the deleted
+    `src/core/clipper/nativehost.cpp` (failing on `main`; IDs moved to
+    `rust/crates/brulion-clipper/src/nativehost.rs`) and checks only `en`/`pl` (omitting `de`);
+    `clipper/lib/api.js:26` sets `lang` to `pl` or `en` only and `clipper/README.md:17` lists two
+    locales; `tests/web/clipper.e2e.mjs` fails on Linux hosts whose `LANG` is not Polish because
+    Playwright `locale: 'pl-PL'` does not set Chromium UI locale without `LANGUAGE`/`LANG` in env
+    and has no German run; no CI workflow runs `node --test clipper/test` or
+    `scripts/web-test.sh --clipper`.
+  * **Done when:** `clipper/test/extension.test.mjs` reads `rust/crates/brulion-clipper/src/nativehost.rs`
+    and verifies `en`/`pl`/`de` parity, `clipper/lib/api.js` and `clipper/README.md` support `de`,
+    `tests/web/clipper.e2e.mjs` passes deterministically under non-Polish `LANG` and covers `en`,
+    `pl`, and `de`, and CI runs both `node --test clipper/test` and the Web Clipper E2E lane.
+  * **Tests:** `node --test clipper/test/extension.test.mjs` and
+    `LANG=en_US.UTF-8 scripts/web-test.sh --clipper`.
+
+* **Generate German release changelogs in `scripts/release.sh` and add German tagline to
+  `scripts/play-feature-graphic.sh`** *(proposed by Fable 5.2 in PR #305, 2026-12-14)*
+  * **Problem:** `changelog_of` in `scripts/release.sh` maps `pl*` to Polish and every other locale
+    to English, so the next release will overwrite `fastlane/metadata/android/de/changelogs/<code>.txt`
+    with English; `scripts/play-feature-graphic.sh` has no German tagline (`de` reuses `en-US`).
+  * **Done when:** `.github/release-notes.md` supports a German `Neu in …` section,
+    `scripts/release.sh` writes German release notes into `de/changelogs/<code>.txt` (tested in
+    `tests/scripts/tst_release.sh`), and `scripts/play-feature-graphic.sh` supports a German
+    tagline.
+  * **Tests:** `tests/scripts/tst_release.sh` and `bash -n scripts/play-feature-graphic.sh`.
+
+* **Unify remaining German "Lernkarten" wording and built-in assistant titles across web, plugins,
+  and demo vault** *(proposed by Fable 5.2 in PR #305, 2026-12-14)*
+  * **Problem:** Several files outside PR #305 still say "Karteikarten" instead of "Lernkarten"
+    (`web/src/i18n/de.ts`, `plugins/fiszki/src/i18n.rs:354-379`,
+    `rust/crates/brulion-extensions/builtin/fiszki.luau:344-369`,
+    `src-tauri/src/extensions_vm.rs:1275`,
+    `rust/crates/brulion-app-settings/src/demovault_content.rs:895,1208` and
+    `tests/demovault.rs:239`), and `builtin_title_for` (`extensions_m9b.rs`) diverges from
+    `builtin_extension_title` for the assistant ("Assistent"/"KI-Assistent",
+    "Asystent"/"Asystent AI").
+  * **Done when:** All German flashcard strings use "Lernkarten" consistently (rebuilding
+    `plugins/fiszki` WASM blob and `builtin/SOURCE_SHA256` via `scripts/build-wasm-plugins.sh`),
+    and built-in extension titles come from a single shared table.
+  * **Tests:** `cargo test` in `rust/`, `src-tauri/`, and `plugins/` (including
+    `brulion-wasm-plugins` `builtin_freshness`), plus `npm --prefix web run check`.
+
+* **Add Polish and German `brulion-tr` translations for Todoist cloud import warnings** *(proposed
+  by Opus 5.5 in PR #301, 2026-12-14)*
+  * **Problem:** `CloudMessages` warnings for Todoist completed tasks and completed-task comments
+    (`rust/crates/brulion-cloudimport/src/todoist.rs`, `rust/crates/brulion-app-io/src/tokenimport.rs`)
+    have no Polish or German catalog entries in `rust/crates/brulion-tr/`.
+  * **Done when:** All Todoist completed-task and comment warning strings in `CloudMessages` have
+    matching Polish and German translations in `brulion-tr` (preserving placeholders and
+    diacritics).
+  * **Tests:** Unit tests in `brulion-tr` and `brulion-app-io` verifying English, Polish, and
+    German formatting of those warnings.

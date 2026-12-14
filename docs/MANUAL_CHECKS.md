@@ -122,8 +122,10 @@ third-party accounts. Delete an entry once verified by hand.
   text selection handles.
 * **Cloud imports with real accounts and data** — OneNote (throttling of large notebook, real HTML
   with ink/math/positioned outlines), Todoist real account (including completed tasks older than
-  3 months, archived projects, and confirming `limit=200` on `tasks/completed/by_completion_date`),
-  Airtable real tokens/attachments, recent macOS `NoteStore.sqlite` schemas.
+  3 months, archived projects, comments with files on completed tasks, confirming `limit=200` and
+  `note_count` on `tasks/completed/by_completion_date`, and confirming `/api/v1/comments?task_id=`
+  returns `{results, next_cursor}`), Airtable real tokens/attachments, recent macOS
+  `NoteStore.sqlite` schemas.
 * **Attachment search & OCR on real data** — Windows with UB Mannheim Tesseract installer, AppImage
   on Ubuntu/Fedora with system `tesseract-ocr`, real lecture scans (hundreds of MB) on a slower
   laptop, "Make searchable" output checked in external PDF apps, real Word/LibreOffice/Calibre/
