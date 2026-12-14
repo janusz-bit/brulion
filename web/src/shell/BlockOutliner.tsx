@@ -17,6 +17,7 @@ import {
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { BrulionIcon } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type {
@@ -41,6 +42,7 @@ import {
 } from './EditorAutocomplete';
 import { SlashMenu } from './SlashMenu';
 import { findMatchesInText, type FindMatchOptions } from './sourceHighlight';
+import { SplitKeystrokeBuffer, type BlockSplitCapture } from './splitKeystrokeBuffer';
 import { SpellPopover } from './SpellPopover';
 import {
   TaskDependencyDialog,
@@ -187,6 +189,18 @@ interface DragState {
   invalid: boolean;
 }
 
+interface PendingSplitSession {
+  token: number;
+  pageId: string;
+  sourceBlockId: string;
+  buffer: SplitKeystrokeBuffer;
+  composing: boolean;
+  resolvedCreated: {
+    block: EditorBlock;
+    prevIds: Set<string>;
+  } | null;
+}
+
 export interface BlockOutlinerProps {
   pageId: string;
   pageTitle: string;
@@ -321,6 +335,11 @@ export function BlockOutliner({
   const [pendingCaret, setPendingCaret] = useState<{ blockId: string; offset: number } | null>(
     null,
   );
+  const [pendingSplitDraft, setPendingSplitDraft] = useState<{
+    blockId: string;
+    text: string;
+    caret: number;
+  } | null>(null);
   const [draftSyncVersion, setDraftSyncVersion] = useState(0);
   const [blockSyncVersions, setBlockSyncVersions] = useState<Record<string, number>>({});
 
@@ -373,6 +392,9 @@ export function BlockOutliner({
   const bulkBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const skipAppendBlurCommitRef = useRef(false);
   const ephemeralEmptyBlockIdRef = useRef<string | null>(null);
+  const splitTokenSeqRef = useRef(0);
+  const pendingSplitRef = useRef<PendingSplitSession | null>(null);
+  const isMountedRef = useRef(true);
   const liveDraftsRef = useRef<Map<string, string>>(new Map());
   const handleLiveDraftChange = useCallback((blockId: string, text: string | null) => {
     if (text === null) {
@@ -424,6 +446,8 @@ export function BlockOutliner({
     setZoomBlockId(null);
     setFocusedBlockId(null);
     setPendingCaret(null);
+    setPendingSplitDraft(null);
+    pendingSplitRef.current = null;
     setAppendActive(false);
     setAppendDraft('');
     setAppendIndent(0);
@@ -449,10 +473,19 @@ export function BlockOutliner({
   }, [pageId]);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
+      pendingSplitRef.current = null;
       bulletGestureCleanupRef.current?.();
     };
   }, []);
+
+  useEffect(() => {
+    if (pendingSplitDraft && focusedBlockId !== pendingSplitDraft.blockId) {
+      setPendingSplitDraft(null);
+    }
+  }, [focusedBlockId, pendingSplitDraft]);
 
   useEffect(() => {
     if (zoomBlockId && !blocks.some((b) => b.id === zoomBlockId)) {
@@ -959,6 +992,8 @@ export function BlockOutliner({
 
   const activateAppendRow = useCallback(
     (initialIndent?: number) => {
+      pendingSplitRef.current = null;
+      setPendingSplitDraft(null);
       clearSelection();
       if (
         lastVisibleEntry &&
@@ -994,6 +1029,10 @@ export function BlockOutliner({
 
   const handleFocusRealBlock = useCallback(
     (blockId: string) => {
+      if (pendingSplitRef.current && pendingSplitRef.current.sourceBlockId !== blockId) {
+        pendingSplitRef.current = null;
+      }
+      setPendingSplitDraft((prev) => (prev && prev.blockId !== blockId ? null : prev));
       clearSelection();
       if (appendActive) {
         const pendingText = appendDraft;
@@ -1019,6 +1058,155 @@ export function BlockOutliner({
     [flushTextIfDirty],
   );
 
+  const completeSplitHandoff = useCallback(
+    async (session: PendingSplitSession) => {
+      if (
+        !isMountedRef.current ||
+        pendingSplitRef.current?.token !== session.token ||
+        !session.resolvedCreated
+      ) {
+        return;
+      }
+      const activePageId = shownRef.current.pageId;
+      const renamed = useAppStore.getState().lastPageRename;
+      const samePage =
+        activePageId === session.pageId ||
+        (renamed?.from === session.pageId && renamed?.to === activePageId);
+      if (!samePage) {
+        if (pendingSplitRef.current?.token === session.token) {
+          pendingSplitRef.current = null;
+        }
+        return;
+      }
+
+      let created = session.resolvedCreated.block;
+      let knownIds = new Set(session.resolvedCreated.prevIds);
+      knownIds.add(created.id);
+
+      // Drain any additional `Enter` presses typed while the split RPC was still in flight.
+      while (session.buffer.hasQueuedSplit()) {
+        const headSegment = session.buffer.shiftLeadingSplit();
+        if (!headSegment) break;
+        const headText = `${headSegment.text}${created.text}`;
+        const nextSplitOffset = headSegment.text.length;
+        try {
+          if (headText.trim() === '' && created.isTask) {
+            await runEditorCommand(activePageId, { type: 'toggleBlockTask', blockId: created.id });
+            if (!isMountedRef.current || pendingSplitRef.current?.token !== session.token) {
+              return;
+            }
+            created = { ...created, isTask: false };
+            continue;
+          }
+          if (headText.trim() === '' && created.indent > minAppendIndent) {
+            await runEditorCommand(activePageId, { type: 'outdentBlock', blockId: created.id });
+            if (!isMountedRef.current || pendingSplitRef.current?.token !== session.token) {
+              return;
+            }
+            created = { ...created, indent: Math.max(0, created.indent - 1) };
+            continue;
+          }
+          if (headText !== created.text) {
+            const updated = await runEditorCommand(activePageId, {
+              type: 'updateBlock',
+              blockId: created.id,
+              text: headText,
+              baseText: created.text,
+            });
+            if (
+              !isMountedRef.current ||
+              pendingSplitRef.current?.token !== session.token ||
+              updated?.draftKeptAs
+            ) {
+              if (pendingSplitRef.current?.token === session.token) {
+                pendingSplitRef.current = null;
+              }
+              return;
+            }
+          }
+          const nextRes = await runEditorCommand(activePageId, {
+            type: 'splitBlock',
+            blockId: created.id,
+            offset: nextSplitOffset,
+          });
+          if (!isMountedRef.current || pendingSplitRef.current?.token !== session.token) {
+            return;
+          }
+          const nextCreated = nextRes?.blocks.find((b) => !knownIds.has(b.id));
+          if (!nextCreated) {
+            pendingSplitRef.current = null;
+            return;
+          }
+          knownIds = new Set(nextRes?.blocks.map((b) => b.id) ?? []);
+          created = nextCreated;
+        } catch {
+          if (pendingSplitRef.current?.token === session.token) {
+            pendingSplitRef.current = null;
+          }
+          return;
+        }
+      }
+
+      if (session.composing) {
+        session.resolvedCreated = { block: created, prevIds: knownIds };
+        return;
+      }
+
+      const applied = session.buffer.applyToTail(created.text);
+      pendingSplitRef.current = null;
+      ephemeralEmptyBlockIdRef.current = applied.text.trim() === '' ? created.id : null;
+
+      flushSync(() => {
+        setBlockSyncVersions((prev) => ({
+          ...prev,
+          [session.sourceBlockId]: (prev[session.sourceBlockId] ?? 0) + 1,
+        }));
+        setFocusedBlockId(created.id);
+        if (applied.hasBufferedEdits) {
+          setPendingCaret(null);
+          setPendingSplitDraft({
+            blockId: created.id,
+            text: applied.text,
+            caret: applied.caret,
+          });
+        } else {
+          setPendingSplitDraft(null);
+          setPendingCaret({ blockId: created.id, offset: applied.caret });
+        }
+      });
+    },
+    [minAppendIndent, runEditorCommand],
+  );
+
+  const completeSplitHandoffRef = useRef(completeSplitHandoff);
+  completeSplitHandoffRef.current = completeSplitHandoff;
+
+  const splitCapture = useMemo<BlockSplitCapture>(
+    () => ({
+      isCapturing: (blockId) => pendingSplitRef.current?.sourceBlockId === blockId,
+      applyOp: (blockId, op) => {
+        const session = pendingSplitRef.current;
+        if (!session || session.sourceBlockId !== blockId) return false;
+        session.buffer.apply(op);
+        return true;
+      },
+      setComposing: (blockId, composing) => {
+        const session = pendingSplitRef.current;
+        if (!session || session.sourceBlockId !== blockId) return;
+        session.composing = composing;
+        if (!composing && session.resolvedCreated) {
+          void completeSplitHandoffRef.current(session);
+        }
+      },
+      cancel: (blockId) => {
+        if (pendingSplitRef.current?.sourceBlockId === blockId) {
+          pendingSplitRef.current = null;
+        }
+      },
+    }),
+    [],
+  );
+
   const handleSplitBlock = useCallback(
     async (blockId: string, offset: number, currentText: string) => {
       const target = blocks.find((b) => b.id === blockId);
@@ -1039,17 +1227,50 @@ export function BlockOutliner({
         }
       }
 
+      const token = ++splitTokenSeqRef.current;
+      const session: PendingSplitSession = {
+        token,
+        pageId,
+        sourceBlockId: blockId,
+        buffer: new SplitKeystrokeBuffer(),
+        composing: false,
+        resolvedCreated: null,
+      };
+      pendingSplitRef.current = session;
+
       const prevIds = new Set(blocks.map((b) => b.id));
-      if (!(await flushTextIfDirty(blockId, currentText))) return;
-      const res = await runEditorCommand(pageId, { type: 'splitBlock', blockId, offset });
-      const created = res?.blocks.find((b) => !prevIds.has(b.id));
-      if (created) {
-        ephemeralEmptyBlockIdRef.current = created.text.trim() === '' ? created.id : null;
-        setFocusedBlockId(created.id);
-        setPendingCaret({ blockId: created.id, offset: 0 });
+      try {
+        if (!(await flushTextIfDirty(blockId, currentText))) {
+          if (pendingSplitRef.current?.token === token) {
+            pendingSplitRef.current = null;
+          }
+          return;
+        }
+        if (!isMountedRef.current || pendingSplitRef.current?.token !== token) {
+          return;
+        }
+        for (const b of shownRef.current.blocks) prevIds.add(b.id);
+        const res = await runEditorCommand(pageId, { type: 'splitBlock', blockId, offset });
+        if (!isMountedRef.current || pendingSplitRef.current?.token !== token) {
+          return;
+        }
+        const created = res?.blocks.find((b) => !prevIds.has(b.id));
+        if (!created) {
+          pendingSplitRef.current = null;
+          return;
+        }
+        session.resolvedCreated = { block: created, prevIds };
+        if (session.composing) {
+          return;
+        }
+        await completeSplitHandoff(session);
+      } catch {
+        if (pendingSplitRef.current?.token === token) {
+          pendingSplitRef.current = null;
+        }
       }
     },
-    [blocks, flushTextIfDirty, minAppendIndent, pageId, runEditorCommand],
+    [blocks, completeSplitHandoff, flushTextIfDirty, minAppendIndent, pageId, runEditorCommand],
   );
 
   const handleMergePrevious = useCallback(
@@ -1198,6 +1419,10 @@ export function BlockOutliner({
 
   const handleBlurBlock = useCallback(
     (blockId: string) => {
+      if (pendingSplitRef.current?.sourceBlockId === blockId) {
+        pendingSplitRef.current = null;
+      }
+      setPendingSplitDraft((prev) => (prev && prev.blockId === blockId ? null : prev));
       setFocusedBlockId((current) => (current === blockId ? null : current));
       if (ephemeralEmptyBlockIdRef.current === blockId) {
         ephemeralEmptyBlockIdRef.current = null;
@@ -1212,6 +1437,10 @@ export function BlockOutliner({
 
   const handleConsumePendingCaret = useCallback(() => {
     setPendingCaret(null);
+  }, []);
+
+  const handleConsumePendingSplitDraft = useCallback(() => {
+    setPendingSplitDraft(null);
   }, []);
 
   // ── Bulk actions for selected range ────────────────────────────────────────
@@ -2956,6 +3185,11 @@ export function BlockOutliner({
               footnotes={footnotes}
               refLinks={refLinks}
               onClickFootnote={onClickFootnote}
+              splitCapture={splitCapture}
+              pendingSplitDraft={
+                pendingSplitDraft?.blockId === block.id ? pendingSplitDraft : null
+              }
+              onConsumePendingSplitDraft={handleConsumePendingSplitDraft}
             />
           );
         })}

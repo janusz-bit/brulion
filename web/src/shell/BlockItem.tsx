@@ -21,6 +21,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CompositionEvent,
   type CSSProperties,
   type FocusEvent,
   type KeyboardEvent,
@@ -69,6 +70,11 @@ import {
 } from './SelectionToolbar';
 import { SlashMenu } from './SlashMenu';
 import { findMatchesInText, type FindMatchOptions } from './sourceHighlight';
+import {
+  classifySplitKey,
+  extractSplitChangeOps,
+  type BlockSplitCapture,
+} from './splitKeystrokeBuffer';
 import type { TaskStateValue } from './TaskStatusMenu';
 import {
   mapKeyboardEventToVimKey,
@@ -380,6 +386,11 @@ export interface BlockItemProps {
   onClickFootnote?: (id: string) => void;
   /** Evaluated inline calculations of the page; defaults to `richBlocks.inlineCalcs`. */
   inlineCalcs?: RichInlineCalc[];
+  /** Outliner-owned synchronous keystroke capture while `splitBlock` RPC is in flight. */
+  splitCapture?: BlockSplitCapture | null;
+  /** Buffered text & caret handed off to a newly created block once `splitBlock` resolves. */
+  pendingSplitDraft?: { text: string; caret: number } | null;
+  onConsumePendingSplitDraft?: () => void;
 }
 
 /** A block's comment threads: the open ones and all of them. */
@@ -737,6 +748,9 @@ export function BlockItem({
   refLinks,
   onClickFootnote,
   inlineCalcs,
+  splitCapture = null,
+  pendingSplitDraft = null,
+  onConsumePendingSplitDraft,
 }: BlockItemProps) {
   const { t } = useI18n();
   const listBlockRefs = useAppStore((s) => s.listBlockRefs);
@@ -795,6 +809,10 @@ export function BlockItem({
   // composition waits for the composition's end.
   const [editLog] = useState(() => new DraftEditLog());
   const composingRef = useRef(false);
+  const splitCompBaseRef = useRef<string | null>(null);
+  const splitCompLatestRef = useRef<string | null>(null);
+  const splitCompSettledRef = useRef<string | null>(null);
+  const splitCompSettledTimerRef = useRef<number | null>(null);
   const heldInputRulesRef = useRef<Array<{ mark: EditMark; hit: EditorInputRuleResult }>>([]);
   const heldInputRulesTimerRef = useRef<number | null>(null);
 
@@ -824,6 +842,10 @@ export function BlockItem({
   useEffect(() => {
     const forceSync = lastSyncVersionRef.current !== draftSyncVersion;
     lastSyncVersionRef.current = draftSyncVersion;
+    // Do not clobber an active IME composition hosted while an async split is still pending.
+    if (splitCompBaseRef.current !== null && splitCapture?.isCapturing(block.id)) {
+      return;
+    }
     const typed = draftRef.current;
     const wasOwnCommit =
       lastCommittedRef.current !== null && typed === lastCommittedRef.current;
@@ -837,21 +859,22 @@ export function BlockItem({
         setCaret(block.text.length);
       }
     }
-  }, [block.id, block.text, draftSyncVersion]);
+  }, [block.id, block.text, draftSyncVersion, splitCapture]);
 
   useEffect(() => {
+    if (splitCapture?.isCapturing(block.id)) return;
     if (isFocused) {
       onLiveDraftChangeRef.current?.(block.id, draft);
     } else {
       onLiveDraftChangeRef.current?.(block.id, null);
     }
-  }, [block.id, draft, isFocused]);
+  }, [block.id, draft, isFocused, splitCapture]);
 
   // Flush dirty drafts synchronously when Tauri requests a clean shutdown.
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const handleFlushOnQuit = (event: Event) => {
-      const typed = draftRef.current;
+      const typed = splitCompBaseRef.current ?? draftRef.current;
       if (typed !== blockTextRef.current || typed !== baseRef.current) {
         baseRef.current = typed;
         const commitResult = onCommitTextRef.current?.(block.id, typed) as unknown;
@@ -875,7 +898,7 @@ export function BlockItem({
   useEffect(() => {
     const blockId = block.id;
     return () => {
-      const typed = draftRef.current;
+      const typed = splitCompBaseRef.current ?? draftRef.current;
       if (typed !== baseRef.current) {
         onDraftOrphanedRef.current?.(blockId, typed, baseRef.current);
       }
@@ -897,15 +920,48 @@ export function BlockItem({
         window.clearTimeout(heldInputRulesTimerRef.current);
         heldInputRulesTimerRef.current = null;
       }
+      if (splitCompSettledTimerRef.current !== null) {
+        window.clearTimeout(splitCompSettledTimerRef.current);
+        splitCompSettledTimerRef.current = null;
+      }
     };
   }, []);
 
-  useEffect(() => {
+  // Apply buffered keystrokes typed during an async block split synchronously before paint,
+  // keeping `baseRef` at the backend's `block.text` so blur/unmount persists the new draft.
+  useLayoutEffect(() => {
+    if (!isFocused || !editable || !pendingSplitDraft) return;
+    baseRef.current = blockTextRef.current;
+    onDraftBaseRef.current?.(block.id, blockTextRef.current);
+    lastCommittedRef.current = null;
+    skipBlurCommitRef.current = false;
+    const clamped = Math.max(0, Math.min(pendingSplitDraft.text.length, pendingSplitDraft.caret));
+    pendingProgrammaticSelectionRef.current = {
+      expectedDraft: pendingSplitDraft.text,
+      start: clamped,
+      end: clamped,
+      focus: true,
+    };
+    editLog.note(draftRef.current, pendingSplitDraft.text);
+    draftRef.current = pendingSplitDraft.text;
+    setDraft(pendingSplitDraft.text);
+    setCaret(clamped);
+    onCaretPositionChangeRef.current?.(block.id, clamped);
+    setSelectionRange(null);
+    setSelectionSyncSeq((n) => n + 1);
+    onConsumePendingSplitDraft?.();
+  }, [isFocused, editable, pendingSplitDraft, onConsumePendingSplitDraft, block.id, editLog]);
+
+  useLayoutEffect(() => {
     if (!isFocused) {
       clickCaretRef.current = null;
       pendingProgrammaticSelectionRef.current = null;
+      skipBlurCommitRef.current = false;
       // The editor is gone, and a composition with it: what waited for its end has no place.
       composingRef.current = false;
+      splitCompBaseRef.current = null;
+      splitCompLatestRef.current = null;
+      splitCompSettledRef.current = null;
       for (const held of heldInputRulesRef.current) editLog.close(held.mark);
       heldInputRulesRef.current = [];
       setDismissedTriggerKey(null);
@@ -937,7 +993,7 @@ export function BlockItem({
       el.setSelectionRange(clamped, clamped);
       setCaret(clamped);
       onCaretPositionChangeRef.current?.(block.id, clamped);
-    } else {
+    } else if (pendingProgrammaticSelectionRef.current === null) {
       const pos = el.selectionStart ?? el.value.length;
       setCaret(pos);
       onCaretPositionChangeRef.current?.(block.id, pos);
@@ -1239,6 +1295,32 @@ export function BlockItem({
   };
 
   const handleDraftChange = (val: string, el: HTMLTextAreaElement) => {
+    if (splitCapture?.isCapturing(block.id)) {
+      if (composingRef.current) {
+        splitCompLatestRef.current = val;
+        setDraft(val);
+        return;
+      }
+      const ops = extractSplitChangeOps(draftRef.current, val);
+      if (
+        splitCompSettledRef.current !== null &&
+        ops.length === 1 &&
+        ops[0]?.type === 'insert' &&
+        ops[0].text === splitCompSettledRef.current
+      ) {
+        splitCompSettledRef.current = null;
+        if (splitCompSettledTimerRef.current !== null) {
+          window.clearTimeout(splitCompSettledTimerRef.current);
+          splitCompSettledTimerRef.current = null;
+        }
+        return;
+      }
+      for (const op of ops) {
+        splitCapture.applyOp(block.id, op);
+      }
+      return;
+    }
+
     skipBlurCommitRef.current = false;
     lastCommittedRef.current = null;
     pendingProgrammaticSelectionRef.current = null;
@@ -1312,8 +1394,46 @@ export function BlockItem({
     applyInputRule(mark, hit);
   };
 
-  const handleCompositionEnd = () => {
+  const handleCompositionStart = () => {
+    composingRef.current = true;
+    if (splitCapture?.isCapturing(block.id)) {
+      splitCompBaseRef.current = draftRef.current;
+      splitCompLatestRef.current = draftRef.current;
+      splitCapture.setComposing(block.id, true);
+    }
+  };
+
+  const handleCompositionEnd = (event: CompositionEvent<HTMLTextAreaElement>) => {
     composingRef.current = false;
+    if (splitCompBaseRef.current !== null) {
+      const base = splitCompBaseRef.current;
+      const latest = splitCompLatestRef.current ?? base;
+      splitCompBaseRef.current = null;
+      splitCompLatestRef.current = null;
+      if (splitCapture?.isCapturing(block.id)) {
+        const ops = extractSplitChangeOps(base, latest);
+        if (ops.length > 0) {
+          for (const op of ops) {
+            splitCapture.applyOp(block.id, op);
+          }
+        } else if (event.data) {
+          splitCapture.applyOp(block.id, { type: 'insert', text: event.data });
+          splitCompSettledRef.current = event.data;
+          if (splitCompSettledTimerRef.current !== null) {
+            window.clearTimeout(splitCompSettledTimerRef.current);
+          }
+          splitCompSettledTimerRef.current = window.setTimeout(() => {
+            splitCompSettledRef.current = null;
+            splitCompSettledTimerRef.current = null;
+          }, 0);
+        }
+        setDraft(base);
+        splitCapture.setComposing(block.id, false);
+        return;
+      }
+      setDraft(base);
+      return;
+    }
     if (heldInputRulesRef.current.length === 0 || heldInputRulesTimerRef.current !== null) return;
     // After the composition's own last `input` (it comes before or after this event, by browser).
     heldInputRulesTimerRef.current = window.setTimeout(() => {
@@ -1332,6 +1452,45 @@ export function BlockItem({
     if (event.nativeEvent.isComposing) return;
     const mod = event.ctrlKey || event.metaKey;
     const lower = event.key.toLowerCase();
+
+    // While a `splitBlock` RPC is in flight on this block, divert typing/editing keys into the
+    // outliner's pending split buffer so they land in the newly created block instead of
+    // corrupting the source block (IME / dead keys pass through for native composition).
+    if (splitCapture?.isCapturing(block.id)) {
+      if (
+        composingRef.current ||
+        event.key === 'Process' ||
+        event.key === 'Dead' ||
+        event.key === 'Unidentified'
+      ) {
+        return;
+      }
+      const splitOp = classifySplitKey({
+        key: event.key,
+        ctrlKey: event.ctrlKey,
+        metaKey: event.metaKey,
+        altKey: event.altKey,
+        shiftKey: event.shiftKey,
+        isComposing: event.nativeEvent.isComposing,
+        getModifierState: (k) => event.getModifierState(k),
+      });
+      if (splitOp !== null) {
+        event.preventDefault();
+        event.stopPropagation();
+        splitCapture.applyOp(block.id, splitOp);
+        return;
+      }
+      if (
+        event.key === 'Tab' ||
+        (mod && (event.key === 'Enter' || event.key === '.' || lower === 'z' || lower === 'y')) ||
+        (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) ||
+        (!mod && !event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown'))
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+    }
 
     if (datePickerOpen && event.key === 'Escape') {
       event.preventDefault();
@@ -1605,9 +1764,15 @@ export function BlockItem({
       event.stopPropagation();
       const offset = event.currentTarget.selectionStart ?? draft.length;
       skipBlurCommitRef.current = true;
+      lastCommittedRef.current = draft;
       void Promise.resolve(onSplitBlock?.(block.id, offset, draft)).finally(() => {
-        if (textareaRef.current && document.activeElement === textareaRef.current) {
+        if (
+          textareaRef.current &&
+          document.activeElement === textareaRef.current &&
+          !splitCapture?.isCapturing(block.id)
+        ) {
           skipBlurCommitRef.current = false;
+          lastCommittedRef.current = null;
         }
       });
       return;
@@ -1699,6 +1864,18 @@ export function BlockItem({
   const handleBlur = (event: FocusEvent<HTMLTextAreaElement>) => {
     const nextFocused = event.relatedTarget as Node | null;
     if (nextFocused && editorWrapRef.current?.contains(nextFocused)) {
+      return;
+    }
+    if (splitCapture?.isCapturing(block.id)) {
+      splitCapture.cancel(block.id);
+      if (splitCompBaseRef.current !== null) {
+        const base = splitCompBaseRef.current;
+        splitCompBaseRef.current = null;
+        splitCompLatestRef.current = null;
+        setDraft(base);
+      }
+      skipBlurCommitRef.current = false;
+      onBlurBlock?.(block.id);
       return;
     }
     if (skipBlurCommitRef.current) {
@@ -2204,9 +2381,7 @@ export function BlockItem({
                 placeholder={t('emptyBlockPlaceholder')}
                 value={draft}
                 onChange={(e) => handleDraftChange(e.target.value, e.target)}
-                onCompositionStart={() => {
-                  composingRef.current = true;
-                }}
+                onCompositionStart={handleCompositionStart}
                 onCompositionEnd={handleCompositionEnd}
                 onSelect={(e) => syncTextareaSelection(e.currentTarget)}
                 onMouseUp={(e) => syncTextareaSelection(e.currentTarget)}
