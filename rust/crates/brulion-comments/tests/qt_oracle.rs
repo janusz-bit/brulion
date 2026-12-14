@@ -3,6 +3,14 @@
 //! serialisations over previous files, ids, threads) gives the same answer here — compared by the
 //! SHA-256 of the answer, written in the format `oracle/oracle.cpp` writes. Set
 //! BRULION_COMMENTS_DUMP to a folder to have the answers that differ written there (`NNNN.txt`).
+//!
+//! One departure on purpose: an answer that sorts before the comment it answers (in the same
+//! second, or by a clock that was behind) joins that comment's thread here, where the C++ started
+//! a thread of its own; and of two comments of one id (which a store never has: ids are file
+//! names) an answer joins its own parent's thread, where the C++ took the thread last started by
+//! a comment of its root's id. So the threads inputs are checked against [`cpp_threads_of`], the
+//! C++'s grouping kept here, and `threads_of` gives the same answer for every one of them but
+//! those departures ([`departs`]), which are counted.
 
 use brulion_comments::*;
 use jiff::tz::TimeZone;
@@ -45,6 +53,82 @@ fn time_text(c: &Comment) -> String {
         t.second(),
         t.subsec_nanosecond() / 1_000_000
     )
+}
+
+/// A comment's instant in ms, its local time read in UTC (as `threads_of` is given here).
+fn instant_ms(c: &Comment) -> Option<i64> {
+    let t = c.created?;
+    let offset = jiff::tz::Offset::from_seconds(c.created_offset.unwrap_or(0)).ok()?;
+    Some(offset.to_timestamp(t).ok()?.as_millisecond())
+}
+
+/// The C++'s `threadsOf`: in the order of their instants, an answer joins the thread of a comment
+/// seen before it; one answering a comment not seen yet starts a thread of its own.
+fn cpp_threads_of(mut comments: Vec<Comment>) -> Vec<Thread> {
+    comments.sort_by_cached_key(instant_ms);
+    let mut root_of: std::collections::HashMap<String, String> = Default::default();
+    let mut thread_at: std::collections::HashMap<String, usize> = Default::default();
+    let mut threads: Vec<Thread> = Vec::new();
+    for c in comments {
+        let root = root_of.get(&c.reply_to).cloned().unwrap_or_default();
+        if c.reply_to.is_empty() || root.is_empty() {
+            root_of.insert(c.id.clone(), c.id.clone());
+            thread_at.insert(c.id.clone(), threads.len());
+            threads.push(Thread {
+                first: c,
+                replies: Vec::new(),
+            });
+            continue;
+        }
+        root_of.insert(c.id.clone(), root.clone());
+        threads[thread_at[&root]].replies.push(c);
+    }
+    threads
+}
+
+/// Whether `threads_of` departs from the C++ on purpose for `comments`: an answer in them names
+/// a comment that sorts after it and none before it, or two of them share an id.
+fn departs(comments: &[Comment]) -> bool {
+    let mut ids: Vec<&str> = comments.iter().map(|c| c.id.as_str()).collect();
+    ids.sort_unstable();
+    if ids.windows(2).any(|w| w[0] == w[1]) {
+        return true;
+    }
+    let mut sorted: Vec<&Comment> = comments.iter().collect();
+    sorted.sort_by_cached_key(|c| instant_ms(c));
+    sorted.iter().enumerate().any(|(i, c)| {
+        !c.reply_to.is_empty()
+            && !sorted[..i].iter().any(|p| p.id == c.reply_to)
+            && sorted[i + 1..].iter().any(|p| p.id == c.reply_to)
+    })
+}
+
+fn threads_text(threads: &[Thread]) -> String {
+    threads
+        .iter()
+        .map(|t| {
+            let replies: Vec<&str> = t.replies.iter().map(|c| c.id.as_str()).collect();
+            format!("{}:{}", t.first.id, replies.join(","))
+        })
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
+fn threads_input(input: &str) -> Vec<Comment> {
+    input
+        .split(R)
+        .map(|record| {
+            let r: Vec<&str> = record.split(F).collect();
+            let (created, created_offset) = parse_created(r.get(1).copied().unwrap_or(""));
+            Comment {
+                id: r[0].into(),
+                created,
+                created_offset,
+                reply_to: r.get(2).copied().unwrap_or("").into(),
+                ..Default::default()
+            }
+        })
+        .collect()
 }
 
 fn answer(mode: &str, input: &str) -> String {
@@ -90,30 +174,7 @@ fn answer(mode: &str, input: &str) -> String {
                 .at(d[3] as i8, d[4] as i8, d[5] as i8, 0);
             new_comment_id(&when, at(1), at(2).parse().expect("random"))
         }
-        "threads" => {
-            let list = input
-                .split(R)
-                .map(|record| {
-                    let r: Vec<&str> = record.split(F).collect();
-                    let (created, created_offset) = parse_created(r.get(1).copied().unwrap_or(""));
-                    Comment {
-                        id: r[0].into(),
-                        created,
-                        created_offset,
-                        reply_to: r.get(2).copied().unwrap_or("").into(),
-                        ..Default::default()
-                    }
-                })
-                .collect();
-            threads_of(list, &TimeZone::UTC)
-                .iter()
-                .map(|t| {
-                    let replies: Vec<&str> = t.replies.iter().map(|c| c.id.as_str()).collect();
-                    format!("{}:{}", t.first.id, replies.join(","))
-                })
-                .collect::<Vec<_>>()
-                .join("|")
-        }
+        "threads" => threads_text(&cpp_threads_of(threads_input(input))),
         _ => panic!("unknown mode {mode}"),
     }
 }
@@ -123,6 +184,7 @@ fn every_input_as_the_cpp_module_answers_it() {
     let dump = std::env::var("BRULION_COMMENTS_DUMP").ok();
     let mut differ = Vec::new();
     let mut rows = 0;
+    let mut departing = 0;
     let mut fixture = String::new();
     std::io::Read::read_to_string(
         &mut flate2::read::GzDecoder::new(&include_bytes!("qt_oracle.txt.gz")[..]),
@@ -136,6 +198,14 @@ fn every_input_as_the_cpp_module_answers_it() {
             panic!("{line}");
         };
         let input = String::from_utf8(unhex(input)).expect("UTF-8");
+        if mode == "threads" {
+            let list = threads_input(&input);
+            let got = threads_text(&threads_of(list.clone(), &TimeZone::UTC));
+            if got != threads_text(&cpp_threads_of(list.clone())) {
+                assert!(departs(&list), "{i:04}: {got} departs from the C++");
+                departing += 1;
+            }
+        }
         let got = answer(mode, &input);
         if sha256_hex(got.as_bytes()) != expected {
             if let Some(dir) = &dump {
@@ -150,6 +220,10 @@ fn every_input_as_the_cpp_module_answers_it() {
         rows += 1;
     }
     assert_eq!(rows, 11975);
+    assert_eq!(
+        departing, 483,
+        "threads inputs where threads_of departs from the C++ on purpose"
+    );
     assert!(
         differ.is_empty(),
         "{} of {rows} differ:\n{}",

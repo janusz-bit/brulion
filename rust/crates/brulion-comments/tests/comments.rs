@@ -716,3 +716,157 @@ fn found_while_porting_quotes_come_back_escaped() {
     assert!(file.contains("author: \"\\\"Ania\\\"\"\n"), "{file}");
     assert_eq!(parse_comment("a", &file).unwrap().author, "\\\"Ania\\\"");
 }
+
+/// The ids of `threads` as "first:reply,reply|first:…".
+fn thread_ids(threads: &[Thread]) -> String {
+    threads
+        .iter()
+        .map(|t| {
+            let replies: Vec<&str> = t.replies.iter().map(|c| c.id.as_str()).collect();
+            format!("{}:{}", t.first.id, replies.join(","))
+        })
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
+/// A comment on "Dom.md" by `author` at `created`, answering `reply_to`.
+fn said(id: &str, author: &str, created: Option<DateTime>, reply_to: &str, text: &str) -> Comment {
+    comment(id, "Dom.md", "", author, created, reply_to, false, text)
+}
+
+#[test]
+fn a_same_second_reply_sorting_before_its_parent_joins_its_thread() {
+    // The store hands comments over in file-name order: Jan's answer ("…-jan-…") before Żaneta's
+    // question ("…-zaneta-…"), both written in one second.
+    let noon = Some(at(2026, 12, 14, 12, 0, 0));
+    let list = vec![
+        said(
+            "20261214-120000-jan-abcd",
+            "Jan Kołłątaj",
+            noon,
+            "20261214-120000-zaneta-wxyz",
+            "Zgoda, źdźbło ląduje w łóżku.",
+        ),
+        said(
+            "20261214-120000-zaneta-wxyz",
+            "Żaneta Ćwiękała",
+            noon,
+            "",
+            "Czy gęślą jaźń zostaje?",
+        ),
+    ];
+    let threads = threads_of(list, &TimeZone::UTC);
+    assert_eq!(
+        thread_ids(&threads),
+        "20261214-120000-zaneta-wxyz:20261214-120000-jan-abcd"
+    );
+    assert_eq!(threads[0].first.author, "Żaneta Ćwiękała");
+    assert_eq!(threads[0].replies[0].text, "Zgoda, źdźbło ląduje w łóżku.");
+}
+
+#[test]
+fn a_same_second_reply_sorting_after_its_parent_joins_its_thread() {
+    let noon = Some(at(2026, 12, 14, 12, 0, 0));
+    let list = vec![
+        said(
+            "20261214-120000-ania-aaaa",
+            "Ania Żółwińska",
+            noon,
+            "",
+            "Pytanie?",
+        ),
+        said(
+            "20261214-120000-zenon-zzzz",
+            "Zenon Łęcki",
+            noon,
+            "20261214-120000-ania-aaaa",
+            "Odpowiedź: ąćęłńóśźż.",
+        ),
+    ];
+    let threads = threads_of(list, &TimeZone::UTC);
+    assert_eq!(
+        thread_ids(&threads),
+        "20261214-120000-ania-aaaa:20261214-120000-zenon-zzzz"
+    );
+}
+
+#[test]
+fn a_same_second_chain_sorting_backwards_is_one_thread_parents_first() {
+    // c answers b, b answers a, all in one second, handed over as c, b, a.
+    let noon = Some(at(2026, 12, 14, 12, 0, 0));
+    let list = vec![
+        said("c", "Łucja", noon, "b", "trzecia"),
+        said("b", "Śmigły", noon, "a", "druga"),
+        said("a", "Ąnna", noon, "", "pierwsza"),
+        said("d", "Ździsław", noon, "", "osobny wątek"),
+    ];
+    let threads = threads_of(list, &TimeZone::UTC);
+    assert_eq!(thread_ids(&threads), "a:b,c|d:");
+}
+
+#[test]
+fn a_reply_written_before_its_parent_by_a_skewed_clock_joins_its_thread() {
+    // A device's clock was behind: the answer reads 11:59, its question 12:00; a later answer to
+    // the question, and an answer to the skewed one, keep their places after it.
+    let list = vec![
+        said(
+            "q",
+            "Żaneta",
+            Some(at(2026, 12, 14, 12, 0, 0)),
+            "",
+            "pytanie",
+        ),
+        said(
+            "early",
+            "Jan",
+            Some(at(2026, 12, 14, 11, 59, 0)),
+            "q",
+            "za wcześnie",
+        ),
+        said(
+            "late",
+            "Ola",
+            Some(at(2026, 12, 14, 12, 5, 0)),
+            "q",
+            "później",
+        ),
+        said(
+            "child",
+            "Óla",
+            Some(at(2026, 12, 14, 11, 58, 0)),
+            "early",
+            "jeszcze wcześniej",
+        ),
+        said(
+            "other",
+            "Łukasz",
+            Some(at(2026, 12, 14, 12, 1, 0)),
+            "",
+            "drugi",
+        ),
+    ];
+    let threads = threads_of(list, &TimeZone::UTC);
+    assert_eq!(thread_ids(&threads), "q:early,child,late|other:");
+}
+
+#[test]
+fn an_answer_to_a_missing_comment_and_a_cycle_lose_nothing() {
+    let noon = Some(at(2026, 12, 14, 12, 0, 0));
+    let list = vec![
+        // An answer to a comment that is gone: a thread of its own.
+        said("sierota", "Jan", noon, "usunięty", "bez rodzica"),
+        // Two damaged files answering each other (and one answering itself): the first of the
+        // cycle in the order starts the thread; nothing hangs, nothing is lost.
+        said("b", "Żaneta", noon, "a", "b→a"),
+        said("a", "Ania", noon, "b", "a→b"),
+        said("x", "Łukasz", noon, "a", "do cyklu"),
+        said("sam", "Ść", noon, "sam", "sam do siebie"),
+    ];
+    let threads = threads_of(list.clone(), &TimeZone::UTC);
+    assert_eq!(thread_ids(&threads), "sierota:|b:a,x|sam:");
+    // Deterministic: the same answer every time.
+    assert_eq!(
+        thread_ids(&threads_of(list, &TimeZone::UTC)),
+        "sierota:|b:a,x|sam:"
+    );
+}

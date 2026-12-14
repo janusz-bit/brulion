@@ -92,11 +92,41 @@ proptest! {
         let threads = threads_of(comments.clone(), &TimeZone::UTC);
         let total: usize = threads.iter().map(|t| 1 + t.replies.len()).sum();
         prop_assert_eq!(total, comments.len());
-        // A thread starts with a comment that answers nobody seen before it; its answers name an
-        // earlier comment.
+        // A thread's answers each follow a comment of the id they answer in that thread (the
+        // first, or an answer before them); a thread starts with a comment answering nobody in
+        // the list unless it closes a circle of answers.
         for t in &threads {
-            for r in &t.replies {
+            for (k, r) in t.replies.iter().enumerate() {
                 prop_assert!(!r.reply_to.is_empty());
+                prop_assert!(
+                    t.first.id == r.reply_to || t.replies[..k].iter().any(|p| p.id == r.reply_to),
+                    "{} answers {} out of its thread", r.id, r.reply_to
+                );
+            }
+        }
+        // Ids are unique in a store: there, an answer to a comment in the list never starts a
+        // thread, but where answers go round in a circle.
+        let mut ids: Vec<&str> = comments.iter().map(|c| c.id.as_str()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        if ids.len() == comments.len() {
+            for t in &threads {
+                let answered = t.first.reply_to.as_str();
+                if !comments.iter().any(|c| c.id == answered) {
+                    continue;
+                }
+                // On a circle: following "reply-to" from it comes back to it.
+                let mut next = answered;
+                for _ in 0..comments.len() {
+                    if next == t.first.id {
+                        break;
+                    }
+                    match comments.iter().find(|c| c.id == next) {
+                        Some(c) => next = &c.reply_to,
+                        None => break,
+                    }
+                }
+                prop_assert_eq!(next, t.first.id.as_str(), "{} starts a thread", &t.first.id);
             }
         }
         if !comments.is_empty() {
