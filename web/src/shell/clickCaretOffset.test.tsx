@@ -1,9 +1,12 @@
 import { cleanup, render } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { stripRenderedTaskMetadata } from './BlockItem';
 import {
   alignRendered,
   caretPointFromClientPoint,
+  INLINE_TOKEN_RE,
   projectInline,
   sourceOffsetAtPoint,
   sourceOffsetForCaretPoint,
@@ -352,6 +355,12 @@ describe('click caret offset: any text', () => {
       expect(projectInline(source).text, source).toBe(container.textContent);
       unmount();
     }
+  });
+
+  it("reads tokens with the renderer's own grammar", () => {
+    // The renderer's token expression is not exported; a change to it is to be made here too.
+    const renderer = readFileSync(resolve(__dirname, 'InlineMarkdown.tsx'), 'utf8');
+    expect(renderer).toContain(`/${INLINE_TOKEN_RE.source}/${INLINE_TOKEN_RE.flags}`);
   });
 
   it('gives the offsets of the projection from the base it is told', () => {
