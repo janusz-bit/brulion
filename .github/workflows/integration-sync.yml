@@ -1,0 +1,98 @@
+# Real-daemon sync integration tests:
+# - Radicale (CalDAV) bidirectional tasks & two-device events via `brulion-caldav` + `brulion-cli-rs`
+# - Two-instance Syncthing `*.sync-conflict-*` drawing (SVG + Excalidraw MD) & Polish UTF-8 note
+#   merging + live REST API verification via `brulion-sync` + `brulion-drawing` + `brulion-cli-rs`
+name: Integration Sync (Radicale & Syncthing)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - scripts/caldav-radicale-test.sh
+      - scripts/syncthing-conflict-test.sh
+      - rust/crates/brulion-caldav/**
+      - rust/crates/brulion-sync/**
+      - .github/workflows/integration-sync.yml
+  pull_request:
+    paths:
+      - scripts/caldav-radicale-test.sh
+      - scripts/syncthing-conflict-test.sh
+      - rust/crates/brulion-caldav/**
+      - rust/crates/brulion-sync/**
+      - .github/workflows/integration-sync.yml
+  workflow_dispatch:
+
+concurrency:
+  group: integration-sync-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  integration-sync:
+    name: Real Radicale & Syncthing integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL /usr/share/swift
+          df -h /
+
+      - uses: actions/checkout@v7
+
+      - uses: DeterminateSystems/nix-installer-action@v23
+
+      - name: Install Radicale and Syncthing from the flake's nixpkgs
+        run: |
+          for pkg in radicale syncthing; do
+            out=$(nix build --no-link --print-out-paths --inputs-from . "nixpkgs#$pkg")
+            echo "$out/bin" >> "$GITHUB_PATH"
+          done
+
+      - name: Rust
+        run: scripts/rust-setup.sh
+
+      - name: Restore Cargo's cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: rust-linux-nodbg-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
+          restore-keys: rust-linux-nodbg-
+
+      - name: Check script syntax and tool versions
+        run: |
+          bash -n scripts/caldav-radicale-test.sh scripts/syncthing-conflict-test.sh
+          radicale --version
+          syncthing --version
+
+      - name: Build brulion-cli-rs
+        run: cargo build --manifest-path rust/Cargo.toml --locked -p brulion-cli --bin brulion-cli-rs
+
+      - name: Run real Radicale CalDAV integration test
+        timeout-minutes: 10
+        env:
+          BRULION_CLI_BIN: ${{ github.workspace }}/rust/target/debug/brulion-cli-rs
+        run: scripts/caldav-radicale-test.sh
+
+      - name: Run real two-instance Syncthing conflict-merge integration test
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        env:
+          BRULION_CLI_BIN: ${{ github.workspace }}/rust/target/debug/brulion-cli-rs
+        run: scripts/syncthing-conflict-test.sh
+
+      - name: Verify no leaked background daemons
+        if: always()
+        run: |
+          ! pgrep -x radicale
+          ! pgrep -x syncthing
