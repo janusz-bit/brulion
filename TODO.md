@@ -372,23 +372,6 @@ no open items left.
     (`web/src/views/BackupsBrowserWasm.test.tsx`); Playwright: start fresh over a seeded
     unsupported snapshot, then find, download and delete it in Backups.
 
-* **Quick capture must not write over a journal day it cannot read** *(proposed by Opus 5.5 while
-  guarding whole-note writes, 2026-12-14)*
-  * **Problem:** `AppShell::quick_capture` (`rust/crates/brulion-app-shell/src/shell.rs`, the
-    `journal.capture` RPC, `brulion-cli capture`, the remote control's `app capture`, the quick
-    capture window) reads today's journal with `open.vault.read_text(&path).unwrap_or_default()`
-    after `ensure_journal` said the file is there. A day whose file exists but cannot be read
-    (permissions, a read error, a file over the read limit) is taken for an empty day, and the
-    capture writes only the new line over it — the same loss `page.append` now refuses
-    (docs/TAURI.md "Writing a whole note").
-  * **Done when:** `quick_capture` fails with `io_error` and writes nothing when the day's file is
-    there and cannot be read (as `page.append` does through `page_text_for_write`), and writes
-    with `page.write`'s compare-and-swap or under the same read; the CLI and the capture window
-    show the error.
-  * **Tests:** a `brulion-app-shell` test in `tests/quick_capture.rs` with an unreadable journal
-    file (`MemFs::set_permissions`, as `tests/page_write_guard.rs` does): the call fails, the file
-    is unchanged; the existing quick-capture tests still pass.
-
 * **After the page is loaded again the active tab and the view shown disagree** *(proposed by
   Fable 5.2 while containing render errors, 2026-12-14)*
   * **Problem:** When the page is loaded again within one run of the app — the WebView recovery
@@ -440,13 +423,16 @@ no open items left.
   * **Tests:** Fake-server tests in `brulion-cloudimport` and `brulion-app-io` covering pagination,
     Polish diacritics, budget cap, and graceful warning on endpoint failure.
 
-* **Sync docs after recent PRs (Todoist guide, Windows loopback IPC, `brulion-markdown` lone-`\r`,
-  per-ABI Android `versionCode`, backup/GitHub sync, and four-workspace `cargo-deny` policy)**
-  *(harvested from merged PRs #287, #289, #290, #291, #292, #295, 2026-12-14)*
+* **Sync docs after recent PRs (Todoist guide, Windows loopback IPC, `journal.capture` write guard,
+  `brulion-markdown` lone-`\r`, per-ABI Android `versionCode`, backup/GitHub sync, and
+  four-workspace `cargo-deny` policy)** *(harvested from merged PRs #287, #289, #290, #291, #292,
+  #295, #302, #303, 2026-12-14)*
   * **Problem:** Several docs lag behind recently merged changes: `docs/guide/{en,pl,de}/Import*.md`
     (line 54) does not mention that Todoist token import carries completed tasks (`- [x] … ✅ date`)
     and archived projects; `docs/TAURI.md` and `docs/CLI.md` ("Live changes", `BRULION_APP_SOCKET`)
-    do not document Windows' `tcp://127.0.0.1:<port>` share-grant transport; `docs/RUST.md`
+    do not document Windows' `tcp://127.0.0.1:<port>` share-grant transport, and `docs/TAURI.md`
+    ("Writing a whole note") does not mention that `journal.capture` fails with `io_error` on
+    unreadable journal files and writes via compare-and-swap; `docs/RUST.md`
     ("Found while porting `markdown`", ~line 2322) still says the lone-`\r` block-property merge is
     "kept as the C++ has it", and P14/R13 (~lines 199, 239) plus `CLAUDE.md` still reference
     `ctest`/`rust_deny` and single-workspace `cargo deny check licenses bans sources` without
@@ -602,3 +588,17 @@ no open items left.
     moves resolved copies to `.trash/`.
   * **Tests:** `scripts/syncthing-conflict-test.sh` locally (verified red → green) and
     `.github/workflows/integration-sync.yml` in CI.
+
+* **Distinguish unreadable files from missing files in `Notebook::edit` (`brulion-notebook`)**
+  *(proposed by Opus 5.5 in PR #303, 2026-12-14)*
+  * **Problem:** `Notebook::read` (`rust/crates/brulion-notebook/src/session.rs:661-670`) returns
+    `Current::default()` (`exists = false`) when `self.fs.read` fails on an existing file (e.g.
+    `chmod 200` / permission error). As a result, `Notebook::edit` (`session.rs:687-730`) treats
+    unreadable notes as missing, causing CLI write commands (`page append`, `task add`, `remind
+    add`, …) to fail with misleading `NotFound` or `concurrent_change` instead of `io_error`.
+  * **Done when:** `Notebook::read` records a read failure distinct from a missing file, and
+    `Notebook::edit` immediately returns `WriteStatus::Failed` (mapped to `io_error` in
+    `brulion-cli`) with a clear error message without attempting a write.
+  * **Tests:** Unit tests in `rust/crates/brulion-notebook` (unreadable existing note returns
+    `WriteStatus::Failed` and leaves file bytes untouched, including Polish diacritics) and
+    `brulion-cli` tests (`page append` / `task add` on a `chmod 200` note return `io_error`).
