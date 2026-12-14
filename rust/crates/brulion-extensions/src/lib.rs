@@ -78,7 +78,7 @@ pub use engine::{
     Status, ThemeInfo, VariableInfo, ViewInfo, resolved_data, source_bytes, source_text,
 };
 pub use host::{
-    BlockQuery, Host, InsertAt, ModuleSource, NotifySpec, PageQuery, TimerSpec, Variant,
+    BlockQuery, Host, InsertAt, ModuleSource, NoteLink, NotifySpec, PageQuery, TimerSpec, Variant,
     VariantExt, VariantMap, vmap, vtext,
 };
 pub use selftest::hostile_self_test;

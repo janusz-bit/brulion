@@ -11,7 +11,7 @@ use crate::i18n::{
     WRITTEN_EN, WRITTEN_PL, date_of, fold, format_note_number, grade_word, is_lua_space, lower,
     minutes_of, month_of, recent_months, stamp_of, state_word, trim, trim_end, written,
 };
-use crate::notegraph::{Links, NoteGraph, add_ease, link_targets};
+use crate::notegraph::{GraphHost, Links, NoteGraph, add_ease, collect_links};
 use crate::parser::{
     Card, Heading, LOGSEQ_KEYS, Line, MAX_CARDS, NEW_SEGMENT, NOTE_KEYS, NoteRow, NoteState,
     cards_of_found, clean_side, comment_of, context_of, find_cards, folder_of, format_fsrs,
@@ -132,9 +132,9 @@ impl Store {
 
     /// The notes to review, each with its PageRank and, when new, its starting ease from the
     /// notebook's links and its cards (Obsidian Spaced Repetition's `OsrNoteGraph` and
-    /// `noteCalcNewSchedule`; docs/SYNTAX.md §15 "Notes to review"). Reads every note for its
-    /// links, so only the notes' review asks for it (counts take `notes.collect`); kept until the
-    /// notebook changes.
+    /// `noteCalcNewSchedule`; docs/SYNTAX.md §15 "Notes to review"). Uses the index's resolved
+    /// links (`brulion.links`) rather than reading every note, and caches the result until the
+    /// notebook revision changes.
     pub fn weighed_notes(&mut self, st: &Settings) -> Result<&[NoteRow], String> {
         self.notes.collect(st)?;
         let key = format!("{}\n{}", self.notes.key, st.base_ease);
@@ -189,65 +189,31 @@ fn card_eases(cards: &[Rc<Card>]) -> BTreeMap<String, f64> {
     sums.into_iter().map(|(p, (sum, n))| (p, sum / n)).collect()
 }
 
+struct SdkGraphHost;
+
+impl GraphHost for SdkGraphHost {
+    fn links(&mut self) -> Result<Vec<brulion::NoteLink>, String> {
+        brulion::links()
+    }
+
+    fn query_pages(&mut self, limit: usize, offset: usize) -> Result<Value, String> {
+        brulion::query("type:pages", Some(limit), Some(offset))
+    }
+
+    fn page_path(&mut self, name: &str) -> Result<Option<String>, String> {
+        Ok(fetch_page_info(name)?.map(|i| i.path))
+    }
+
+    fn read_note(&mut self, path: &str) -> Result<Option<String>, String> {
+        brulion::read(path)
+    }
+}
+
 /// Every note's links to other notes, by path (`OsrNoteGraph.processLinks`: notes only, a folder
-/// to ignore and the review log's pages left out), at most `MAX_PAGES` notes. A link resolves as
-/// the app resolves it (`brulion.page`); one to a missing note or to an attachment is left out.
+/// to ignore and the review log's pages left out). Uses the index's resolved links via
+/// `brulion.links` without reading every note in the vault.
 fn notebook_links(st: &Settings) -> Result<Links, String> {
-    let mut names: Vec<String> = Vec::new();
-    let mut offset = 0usize;
-    loop {
-        let res = brulion::query("type:pages", Some(1000), Some(offset))?;
-        let items = res
-            .get("items")
-            .and_then(Value::as_array)
-            .map(Vec::as_slice)
-            .unwrap_or(&[]);
-        let total = res.get("total").and_then(Value::as_u64).unwrap_or(0) as usize;
-        for item in items {
-            if let Some(page) = item.get("page").and_then(Value::as_str)
-                && names.len() < MAX_PAGES
-            {
-                names.push(page.to_string());
-            }
-        }
-        offset += items.len();
-        if items.is_empty() || offset >= total || names.len() >= MAX_PAGES {
-            break;
-        }
-    }
-    let mut resolved: HashMap<String, Option<String>> = HashMap::new();
-    let mut resolve = |name: &str| -> Result<Option<String>, String> {
-        if let Some(hit) = resolved.get(name) {
-            return Ok(hit.clone());
-        }
-        let path = fetch_page_info(name)?
-            .map(|i| i.path)
-            .filter(|p| p.to_ascii_lowercase().ends_with(".md"));
-        resolved.insert(name.to_string(), path.clone());
-        Ok(path)
-    };
-    let mut links = Links::new();
-    for name in names {
-        let Some(source) = resolve(&name)? else {
-            continue;
-        };
-        if in_folders(&st.folders_to_ignore, &source) || is_log_page(&source) {
-            continue;
-        }
-        let Some(text) = brulion::read(&source)? else {
-            continue;
-        };
-        for (target, count) in link_targets(&text) {
-            if let Some(path) = resolve(&target)? {
-                *links
-                    .entry(source.clone())
-                    .or_default()
-                    .entry(path)
-                    .or_insert(0.0) += count;
-            }
-        }
-    }
-    Ok(links)
+    collect_links(&mut SdkGraphHost, st)
 }
 
 impl CardsStore {

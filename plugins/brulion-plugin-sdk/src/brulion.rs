@@ -80,8 +80,21 @@ pub fn lines(name: &str) -> ApiResult<Option<Vec<Value>>> {
     }
 }
 
+/// A resolved note-to-note link returned by [`links`].
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub struct NoteLink {
+    pub source: String,
+    pub target: String,
+    pub count: usize,
+}
+
 pub fn attachments() -> ApiResult<Vec<String>> {
     Ok(str_vec(call_host("attachments", &json!({}))?))
+}
+
+pub fn links() -> ApiResult<Vec<NoteLink>> {
+    let v = call_host("links", &json!({}))?;
+    serde_json::from_value(v).map_err(|e| format!("decode links: {e}"))
 }
 
 pub fn revision() -> ApiResult<i64> {
@@ -527,5 +540,32 @@ pub mod app {
                 json!({ "page": "Home", "line": 12 })
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn note_link_serde_roundtrip_preserves_utf8_paths() {
+        let raw = json!([
+            {
+                "source": "Żółć/Śniadanie.md",
+                "target": "Kuchnia/Kawa.md",
+                "count": 3
+            }
+        ]);
+        let decoded: Vec<NoteLink> =
+            serde_json::from_value(raw.clone()).expect("decode NoteLink list");
+        assert_eq!(
+            decoded,
+            vec![NoteLink {
+                source: "Żółć/Śniadanie.md".into(),
+                target: "Kuchnia/Kawa.md".into(),
+                count: 3,
+            }]
+        );
+        assert_eq!(serde_json::to_value(&decoded).unwrap(), raw);
     }
 }

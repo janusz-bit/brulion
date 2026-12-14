@@ -101,6 +101,12 @@ type Line = {
     ref: string,
 }
 
+type NoteLink = {
+    source: string,
+    target: string,
+    count: number,
+}
+
 type Rule = {
     every: string,
     interval: number,
@@ -200,6 +206,7 @@ type Brulion = {
     search: (text: string, limit: number?) -> { Hit },
     query: (source: string, limit: number?, offset: number?) -> QueryResult,
     attachments: () -> { string },
+    links: () -> { NoteLink },
     revision: () -> number,
     checkExtension: (name: string, text: string) -> { [string]: any },
 

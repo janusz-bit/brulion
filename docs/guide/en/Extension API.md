@@ -31,6 +31,7 @@ Reading needs no permission.
 | `brulion.query(text, limit, offset)` | a query in the language of [[Queries]]: `{ total, items }` (50 items without a `limit`, 1000 at most; `offset` skips that many first, so you can go through any number of them — `total` counts them all). Weeks start on your notebook's first day of the week |
 | `brulion.lines(name)` | the page's lines exactly as written, each `{ text, ref }` — also lines that are no block of their own (a paragraph's second line, a comment): their `ref` goes to `brulion.replaceLine`, `brulion.insertLine` and `brulion.removeLine`; `nil` when there is no such page |
 | `brulion.attachments()` | the notebook's files that are no notes — pictures, PDFs — as paths: `assets/receipt.jpg` |
+| `brulion.links()` | every resolved link between notes in the index, grouped per pair and sorted by `source`, then `target`: each item is `{ source, target, count }` (both paths in the notebook, e.g. `Projects/Home.md`); missing pages, attachments, same-page heading links and links inside code are omitted |
 | `brulion.revision()` | a number that changes whenever a note changes: what your code worked out from the notes is still right while it stays the same |
 | `brulion.checkExtension(name, text)` | tries `text` as the extension page `name` without saving it or asking you: `{ ok, commands, views, hooks, … }`, or `ok = false` with the `error` and the page's `line`. It writes nothing; this is how the AI assistant checks an extension before it writes one |
 

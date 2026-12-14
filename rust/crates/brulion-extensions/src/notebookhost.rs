@@ -20,13 +20,13 @@
 //! `Rc<RefCell<…>>`, borrowed only inside a call.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use brulion_dates::{Date, Now, ui_locale_or};
 use brulion_index::query::{QueryOptions, parse_query};
 use brulion_index::{ParsedNote, VaultIndex, run_query};
-use brulion_markdown::types::{Block, BlockKind};
+use brulion_markdown::types::{Block, BlockKind, LinkKind};
 use brulion_markdown::{
     VaultConfig as DialectConfig, parse_note, set_task_status, status_char, status_from_checkbox,
 };
@@ -55,8 +55,8 @@ use crate::blockedit::{
 use crate::engine::Limits;
 use crate::engine::json_to_variant;
 use crate::host::{
-    BlockQuery, Host, HostError, InsertAt, ModuleSource, NotifySpec, PageQuery, TimerSpec, Variant,
-    VariantExt, VariantMap, vtext,
+    BlockQuery, Host, HostError, InsertAt, ModuleSource, NoteLink, NotifySpec, PageQuery,
+    TimerSpec, Variant, VariantExt, VariantMap, vtext,
 };
 use crate::pageextension::{is_extension_page, page_tags, read_page_extension};
 use crate::text::parse_day;
@@ -672,6 +672,58 @@ impl Host for NotebookHost {
             .map(|p| p.to_string())
             .collect();
         out.sort_by(|a, b| utf16_cmp(a, b));
+        out
+    }
+
+    fn links(&mut self) -> Vec<NoteLink> {
+        let index = self.index.borrow();
+        let paths = index.paths();
+        let mut out = Vec::new();
+        for source in paths.iter() {
+            if !paths::is_markdown(source) || paths::is_ignored(source) {
+                continue;
+            }
+            let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+            for resolved in index.outgoing_links(source) {
+                let Some(target) = resolved.target else {
+                    continue;
+                };
+                if !paths::is_markdown(&target)
+                    || paths::is_ignored(&target)
+                    || index.note(&target).is_none()
+                {
+                    continue;
+                }
+                match resolved.link.kind {
+                    LinkKind::Wiki | LinkKind::Embed | LinkKind::Markdown => {
+                        // Same-page heading/block anchors (`[[#Heading]]`, `[[#^id]]`, `[x](#h)`)
+                        // resolve to `source` with an empty target and are not note-to-note links.
+                        if resolved.link.target.trim().is_empty() {
+                            continue;
+                        }
+                    }
+                    LinkKind::BlockRef | LinkKind::BlockEmbed => {
+                        // Cross-note `((id))` references link to the note owning that block;
+                        // same-note `((id))` stays intra-note.
+                        if *target == **source {
+                            continue;
+                        }
+                    }
+                    LinkKind::Url => continue,
+                }
+                *counts.entry(target.to_string()).or_insert(0) += 1;
+            }
+            for (target, count) in counts {
+                out.push(NoteLink {
+                    source: source.to_string(),
+                    target,
+                    count,
+                });
+            }
+        }
+        out.sort_by(|a, b| {
+            utf16_cmp(&a.source, &b.source).then_with(|| utf16_cmp(&a.target, &b.target))
+        });
         out
     }
 

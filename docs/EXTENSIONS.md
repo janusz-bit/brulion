@@ -246,6 +246,7 @@ Reading needs no permission.
 | `brulion.query(source, limit?, offset?)` | a query of the query language (docs/SYNTAX.md §10): `{ total, items }` with at most `limit` items (50 by default, 1000 at most; a smaller `limit:` in the query wins) from item `offset` on (0, the first, by default): `total` counts them all, so a script pages through any number 1000 at a time. Items are blocks without `children`, `path` and `line`, plus a task's `due`, `scheduled`, `start` and a reminder's `reminder` (`"2026-11-12 09:00"`); for `type:pages` they are `{ page, date? }`. Weeks (`due:this-week` …) start on the notebook's first day of the week (`brulion.weekStart()`). A query that is none is an error with the reason |
 | `brulion.lines(name)` | the page's lines as written — indentation, markers, comments and all, without line endings (a BOM is no part of the first) —, each `{ text, ref }`: `ref` names that line as a block's `ref` names its first, for `brulion.replaceLine`, `brulion.insertLine` and `brulion.removeLine` (and the block functions when the line is a block's first). `nil` for a page that does not exist. What the flashcards write their scheduling comments with: a card's lines are no blocks of their own |
 | `brulion.attachments()` | the notebook's files that are no notes — pictures, PDFs, any other file —, as paths in the notebook (`"assets/receipt.jpg"`), sorted; nothing of the hidden and ignored folders |
+| `brulion.links()` | every resolved note-to-note link from the notebook index, deduplicated per `(source, target)` pair and sorted deterministically by `(source, target)`: `{ { source = "Żółć/Śniadanie.md", target = "Kuchnia/Kawa.md", count = 3 }, … }` — both paths are vault-relative Markdown note paths; unresolved targets, attachments, same-page heading links (`[[#Heading]]`), and links inside code are omitted |
 | `brulion.revision()` | a number that changes whenever a note changes — the editor, a sync, any extension's write: what a script computed from the notebook stays true while it is the same (the habits keep their statistics so) |
 | `brulion.checkExtension(name, text)` | loads `text` as the extension page `name` would load (a new page: where new pages go), in an engine of its own — its top-level code runs with 1 s and 32 MB, writes only computed, nothing stays registered, no approval needed: `{ ok, id, title, path, permissions, problems, commands = { { name, label, block } }, views = { { name, label, icon, actions } }, hooks = { events… }, macros = { { name, description, args, example } }, variables = { { name, description } }, printed, writes?, types }` — `types` what the type checker finds (`{ { line, column, message, kind } }`, "Types"; empty where there is none), or `ok = false` with `error`, `line` (the page's line, from 1) and `status` (`"timeout"` …). Text that is no extension page (no tag, no code) has `ok = false` too. Inside such a check it reports an error instead of checking again |
 
@@ -326,6 +327,16 @@ for _, block in brulion.blocks({ prop = { "habit", "nawyk" } }) do
     table.insert(habits, `{block.plain} ({block.path}:{block.line})`)
 end
 return `{#words} open tasks; habits: {table.concat(habits, ", ")}`
+```
+
+```luau
+-- Resolved note-to-note links straight from the index, without reading every page's text.
+local edges = brulion.links()
+local total = 0
+for _, link in edges do
+    total += link.count
+end
+return `{#edges} unique note links ({total} total)`
 ```
 
 ### Writing

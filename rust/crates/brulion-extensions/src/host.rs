@@ -147,6 +147,15 @@ pub struct PageQuery {
     pub paths: bool,
 }
 
+/// A resolved note-to-note link from the notebook index (`brulion.links`): `count` links from
+/// `source` to `target`, both vault-relative POSIX paths (UTF-8, NFC).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoteLink {
+    pub source: String,
+    pub target: String,
+    pub count: usize,
+}
+
 /// `brulion.require`: the code of an extension page another extension uses (docs/EXTENSIONS.md
 /// "Shared code"), or why there is none (`error`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -242,6 +251,11 @@ pub trait Host {
     }
     /// The notebook's files that are no notes (pictures, PDFs …): paths in the notebook, sorted.
     fn attachments(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+    /// Every resolved note-to-note link in the notebook index, deduplicated per `(source, target)`
+    /// pair with its link `count` and sorted deterministically by `(source, target)`.
+    fn links(&mut self) -> Vec<NoteLink> {
         Vec::new()
     }
     /// A number that changes whenever the notes change: a script may keep what it computed until

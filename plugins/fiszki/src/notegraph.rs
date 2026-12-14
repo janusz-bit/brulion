@@ -6,7 +6,13 @@
 //!
 //! Everything is ordered by path (`BTreeMap`), so two devices rank and weigh a notebook alike.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+
+use brulion_plugin_sdk::Value;
+use brulion_plugin_sdk::brulion::NoteLink;
+
+use crate::parser::{in_folders, is_log_page};
+use crate::settings::Settings;
 
 /// `links[source][target]`: how many times the note `source` links to the note `target`.
 pub type Links = BTreeMap<String, BTreeMap<String, f64>>;
@@ -167,6 +173,108 @@ pub fn add_ease(eases: &mut BTreeMap<String, f64>, path: &str, ease: f64) {
     let e = eases.entry(path.to_string()).or_insert(ease);
     if *e != ease {
         *e = (*e + ease) / 2.0;
+    }
+}
+
+/// Minimal host surface needed to build [`NoteGraph`] for whole-note review weighting.
+pub trait GraphHost {
+    fn links(&mut self) -> Result<Vec<NoteLink>, String>;
+    fn query_pages(&mut self, limit: usize, offset: usize) -> Result<Value, String>;
+    fn page_path(&mut self, name: &str) -> Result<Option<String>, String>;
+    fn read_note(&mut self, path: &str) -> Result<Option<String>, String>;
+}
+
+const LEGACY_MAX_PAGES: usize = 5000;
+
+/// Converts resolved host links (`brulion.links`) into the weighted adjacency map for
+/// [`NoteGraph`], leaving out ignored folders and review-log pages (`OsrNoteGraph.processLinks`).
+pub fn links_from_resolved(resolved: &[NoteLink], st: &Settings) -> Links {
+    let mut links = Links::new();
+    for edge in resolved {
+        if edge.count == 0
+            || in_folders(&st.folders_to_ignore, &edge.source)
+            || is_log_page(&edge.source)
+        {
+            continue;
+        }
+        *links
+            .entry(edge.source.clone())
+            .or_default()
+            .entry(edge.target.clone())
+            .or_insert(0.0) += edge.count as f64;
+    }
+    links
+}
+
+/// Legacy full-vault link scan used only as a fallback when running against an older host that
+/// does not implement `brulion.links`.
+fn collect_links_by_reading<H: GraphHost>(host: &mut H, st: &Settings) -> Result<Links, String> {
+    let mut names: Vec<String> = Vec::new();
+    let mut offset = 0usize;
+    loop {
+        let res = host.query_pages(1000, offset)?;
+        let items = res
+            .get("items")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let total = res.get("total").and_then(Value::as_u64).unwrap_or(0) as usize;
+        for item in items {
+            if let Some(page) = item.get("page").and_then(Value::as_str)
+                && names.len() < LEGACY_MAX_PAGES
+            {
+                names.push(page.to_string());
+            }
+        }
+        offset += items.len();
+        if items.is_empty() || offset >= total || names.len() >= LEGACY_MAX_PAGES {
+            break;
+        }
+    }
+    let mut resolved: HashMap<String, Option<String>> = HashMap::new();
+    let mut resolve = |host: &mut H, name: &str| -> Result<Option<String>, String> {
+        if let Some(hit) = resolved.get(name) {
+            return Ok(hit.clone());
+        }
+        let path = host.page_path(name)?.filter(|p| {
+            let lower = p.to_ascii_lowercase();
+            lower.ends_with(".md") || lower.ends_with(".markdown")
+        });
+        resolved.insert(name.to_string(), path.clone());
+        Ok(path)
+    };
+    let mut links = Links::new();
+    for name in names {
+        let Some(source) = resolve(host, &name)? else {
+            continue;
+        };
+        if in_folders(&st.folders_to_ignore, &source) || is_log_page(&source) {
+            continue;
+        }
+        let Some(text) = host.read_note(&source)? else {
+            continue;
+        };
+        for (target, count) in link_targets(&text) {
+            if let Some(path) = resolve(host, &target)? {
+                *links
+                    .entry(source.clone())
+                    .or_default()
+                    .entry(path)
+                    .or_insert(0.0) += count;
+            }
+        }
+    }
+    Ok(links)
+}
+
+/// Every note's resolved links to other notes, by path (`OsrNoteGraph.processLinks`). Uses
+/// `brulion.links` from the host index so large vaults avoid reading every Markdown file; falls
+/// back to full-vault note scanning only when talking to an older host without `brulion.links`.
+pub fn collect_links<H: GraphHost>(host: &mut H, st: &Settings) -> Result<Links, String> {
+    match host.links() {
+        Ok(resolved) => Ok(links_from_resolved(&resolved, st)),
+        Err(err) if err.contains("unknown host operation") => collect_links_by_reading(host, st),
+        Err(err) => Err(err),
     }
 }
 
@@ -409,5 +517,168 @@ mod tests {
         assert!(!t.contains_key("nie"));
         assert!(!t.contains_key("w kodzie"));
         assert_eq!(t.len(), 4, "{t:?}");
+    }
+
+    struct MockGraphHost {
+        resolved: Result<Vec<NoteLink>, String>,
+        notes: BTreeMap<String, String>,
+        by_name: BTreeMap<String, String>,
+        links_calls: usize,
+        query_calls: usize,
+        page_calls: usize,
+        read_calls: usize,
+    }
+
+    impl MockGraphHost {
+        fn new(resolved: Result<Vec<NoteLink>, String>, files: &[(&str, &str, &str)]) -> Self {
+            let mut notes = BTreeMap::new();
+            let mut by_name = BTreeMap::new();
+            for &(name, path, text) in files {
+                notes.insert(path.to_string(), text.to_string());
+                by_name.insert(name.to_string(), path.to_string());
+                by_name.insert(path.to_string(), path.to_string());
+            }
+            Self {
+                resolved,
+                notes,
+                by_name,
+                links_calls: 0,
+                query_calls: 0,
+                page_calls: 0,
+                read_calls: 0,
+            }
+        }
+    }
+
+    impl GraphHost for MockGraphHost {
+        fn links(&mut self) -> Result<Vec<NoteLink>, String> {
+            self.links_calls += 1;
+            self.resolved.clone()
+        }
+
+        fn query_pages(&mut self, limit: usize, offset: usize) -> Result<Value, String> {
+            self.query_calls += 1;
+            let all: Vec<Value> = self
+                .notes
+                .keys()
+                .map(|path| brulion_plugin_sdk::json!({ "page": path }))
+                .collect();
+            let total = all.len();
+            let items: Vec<Value> = all.into_iter().skip(offset).take(limit).collect();
+            Ok(brulion_plugin_sdk::json!({ "total": total, "items": items }))
+        }
+
+        fn page_path(&mut self, name: &str) -> Result<Option<String>, String> {
+            self.page_calls += 1;
+            Ok(self.by_name.get(name).cloned())
+        }
+
+        fn read_note(&mut self, path: &str) -> Result<Option<String>, String> {
+            self.read_calls += 1;
+            Ok(self.notes.get(path).cloned())
+        }
+    }
+
+    #[test]
+    fn collect_links_uses_brulion_links_with_zero_note_reads_and_matches_pagerank() {
+        let mut params = brulion_plugin_sdk::Map::new();
+        params.insert(
+            "foldersToIgnore".into(),
+            brulion_plugin_sdk::json!(["Archiwum"]),
+        );
+        let st = crate::settings::settings_of(&params);
+
+        let files = [
+            ("Łatwa", "Łatwa.md", "#review\n\nŁatwa\n"),
+            (
+                "Śniadanie",
+                "Żółć/Śniadanie.md",
+                "#review\n\n[[Łatwa]], [[Łatwa|ta]] i ![[Łatwa#Wstęp]]\n",
+            ),
+            ("Ala", "Ala.md", "#review\n\nBez linków\n"),
+            ("Spis", "Spis.md", "[[Śniadanie]] [[Śniadanie]] `[[Ala]]`\n"),
+            ("Stare", "Archiwum/Stare.md", "[[Ala]] [[Ala]] [[Ala]]\n"),
+            (
+                "Powtórki 2026-11",
+                "Fiszki/Powtórki 2026-11.md",
+                "- [[Ala]]\n",
+            ),
+        ];
+        let resolved = vec![
+            NoteLink {
+                source: "Archiwum/Stare.md".into(),
+                target: "Ala.md".into(),
+                count: 3,
+            },
+            NoteLink {
+                source: "Fiszki/Powtórki 2026-11.md".into(),
+                target: "Ala.md".into(),
+                count: 1,
+            },
+            NoteLink {
+                source: "Spis.md".into(),
+                target: "Żółć/Śniadanie.md".into(),
+                count: 2,
+            },
+            NoteLink {
+                source: "Żółć/Śniadanie.md".into(),
+                target: "Łatwa.md".into(),
+                count: 3,
+            },
+        ];
+
+        // Primary path via `brulion.links`: zero reads, zero page queries/lookups.
+        let mut fast_host = MockGraphHost::new(Ok(resolved), &files);
+        let fast_links = collect_links(&mut fast_host, &st).expect("fast links");
+        assert_eq!(fast_host.links_calls, 1);
+        assert_eq!(fast_host.read_calls, 0);
+        assert_eq!(fast_host.query_calls, 0);
+        assert_eq!(fast_host.page_calls, 0);
+
+        // Fallback path for an older host lacking `brulion.links`.
+        let mut legacy_host =
+            MockGraphHost::new(Err("unknown host operation: links".into()), &files);
+        let legacy_links = collect_links(&mut legacy_host, &st).expect("legacy links");
+        assert_eq!(legacy_host.links_calls, 1);
+        assert!(legacy_host.read_calls > 0);
+        assert_eq!(fast_links, legacy_links);
+
+        // PageRank and starting ease match bit-for-bit across both graphs.
+        let fast_graph = NoteGraph::new(fast_links);
+        let legacy_graph = NoteGraph::new(legacy_links);
+        let e = eases(&[("Łatwa.md", 300.0)]);
+        for p in ["Żółć/Śniadanie.md", "Łatwa.md", "Ala.md", "Spis.md"] {
+            assert_eq!(
+                fast_graph.rank(p).to_bits(),
+                legacy_graph.rank(p).to_bits(),
+                "{p}"
+            );
+            assert_eq!(
+                fast_graph.new_note_ease(p, &e, 250.0),
+                legacy_graph.new_note_ease(p, &e, 250.0),
+                "{p}"
+            );
+        }
+        assert!(fast_graph.rank("Żółć/Śniadanie.md") > fast_graph.rank("Ala.md"));
+        assert_eq!(
+            fast_graph.new_note_ease("Żółć/Śniadanie.md", &e, 250.0),
+            265.0
+        );
+        assert_eq!(fast_graph.new_note_ease("Ala.md", &e, 250.0), 250.0);
+    }
+
+    #[test]
+    fn collect_links_handles_empty_vault_and_propagates_errors() {
+        let st = crate::settings::settings_of(&brulion_plugin_sdk::Map::new());
+        let mut empty = MockGraphHost::new(Ok(Vec::new()), &[]);
+        let links = collect_links(&mut empty, &st).expect("empty vault");
+        assert!(links.is_empty());
+        assert_eq!(empty.links_calls, 1);
+        assert_eq!(empty.read_calls, 0);
+
+        let mut failing = MockGraphHost::new(Err("host timeout".into()), &[]);
+        let err = collect_links(&mut failing, &st).expect_err("unexpected host error");
+        assert!(err.contains("host timeout"), "{err}");
+        assert_eq!(failing.read_calls, 0);
     }
 }
