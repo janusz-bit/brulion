@@ -49,7 +49,25 @@ function copyAppToPolishFolder() {
       place(path.join(from, entry));
     }
   }
-  fs.cpSync(dictionaries, path.join(folder, 'dictionaries'), { recursive: true });
+  // File by file, and checked: Node 22's fs.cpSync copies a folder in C++ (std::filesystem), and
+  // on Windows its copy into this folder named with Polish letters left the app's `dictionaries`
+  // without dictionaries (the app said so: no dictionaries in the folder it looked in).
+  const copiedDictionaries = path.join(folder, 'dictionaries');
+  fs.mkdirSync(copiedDictionaries);
+  for (const entry of fs.readdirSync(dictionaries, { withFileTypes: true })) {
+    if (entry.isFile()) {
+      fs.copyFileSync(path.join(dictionaries, entry.name), path.join(copiedDictionaries, entry.name));
+    }
+  }
+  for (const name of DICTIONARIES) {
+    for (const ext of ['aff', 'dic']) {
+      const file = path.join(copiedDictionaries, `${name}.${ext}`);
+      assert.ok(
+        fs.statSync(file, { throwIfNoEntry: false })?.size > 0,
+        `${file} was not copied next to the app`,
+      );
+    }
+  }
   return { base, copy };
 }
 

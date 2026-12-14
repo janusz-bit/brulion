@@ -77,10 +77,18 @@ fn desktop_spell_dictionary_dirs() -> Vec<String> {
             .ok()
             .and_then(|p| p.parent().map(Path::to_path_buf));
         let dirs = brulion_spell::system_dictionary_dirs(app_dir.as_deref());
+        let found = brulion_spell::find_dictionaries(&dirs);
+        // Only when nothing was found: what each folder looked in holds.
+        let contents: Vec<String> = if found.is_empty() {
+            dirs.iter().map(|d| folder_contents(d)).collect()
+        } else {
+            Vec::new()
+        };
         crate::startup::emit(&spell_dictionaries_line(
             app_dir.as_deref(),
             &dirs,
-            &brulion_spell::find_dictionaries(&dirs),
+            &contents,
+            &found,
         ));
         dirs.into_iter()
             .map(|p| p.to_string_lossy().into_owned())
@@ -92,13 +100,41 @@ fn desktop_spell_dictionary_dirs() -> Vec<String> {
     }
 }
 
+/// What a folder holds, for [`spell_dictionaries_line`]: `missing`, the error that kept it from
+/// being read, or its first few names.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn folder_contents(dir: &Path) -> String {
+    const SHOWN: usize = 8;
+    match std::fs::read_dir(dir) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => "missing".to_owned(),
+        Err(err) => format!("unreadable: {err}"),
+        Ok(entries) => {
+            let mut names: Vec<String> = entries
+                .filter_map(Result::ok)
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            let count = names.len();
+            names.truncate(SHOWN);
+            match count {
+                0 => "empty".to_owned(),
+                n if n > SHOWN => format!("{}, … {n} in all", names.join(", ")),
+                _ => names.join(", "),
+            }
+        }
+    }
+}
+
 /// The start-up line that says which spelling dictionaries the app found (stderr and the
 /// diagnostics log): each language's dictionary and its file, else every folder looked in — what
 /// a missing underline on a user's machine, or on a test runner, is explained by.
+///
+/// `contents` says, folder by folder, what each holds ([`folder_contents`]); it may be shorter.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn spell_dictionaries_line(
     app_dir: Option<&Path>,
     dirs: &[PathBuf],
+    contents: &[String],
     found: &[brulion_spell::SpellDictionary],
 ) -> String {
     let next_to = app_dir.map_or_else(
@@ -106,7 +142,14 @@ fn spell_dictionaries_line(
         |d| format!("app in {}", d.display()),
     );
     if found.is_empty() {
-        let searched: Vec<String> = dirs.iter().map(|d| d.display().to_string()).collect();
+        let searched: Vec<String> = dirs
+            .iter()
+            .enumerate()
+            .map(|(i, d)| match contents.get(i) {
+                Some(what) => format!("{} ({what})", d.display()),
+                None => d.display().to_string(),
+            })
+            .collect();
         return format!(
             "spell: no dictionaries ({next_to}); looked in {}",
             if searched.is_empty() {
@@ -4498,6 +4541,65 @@ mod tests {
         assert_eq!(
             expand_tilde_path_with_home("~other/path", Some(PathBuf::from("/home/jan")), None),
             None
+        );
+    }
+
+    #[test]
+    fn a_folder_looked_in_for_dictionaries_is_described_by_what_it_holds() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("Słowniki ąćęłńóśźż");
+        assert_eq!(super::folder_contents(&dir), "missing");
+        std::fs::create_dir(&dir).unwrap();
+        assert_eq!(super::folder_contents(&dir), "empty");
+        for name in ["pl_PL.dic", "pl_PL.aff", "README_pl_PL.txt"] {
+            std::fs::write(dir.join(name), "x").unwrap();
+        }
+        assert_eq!(
+            super::folder_contents(&dir),
+            "README_pl_PL.txt, pl_PL.aff, pl_PL.dic"
+        );
+        for i in 0..7 {
+            std::fs::write(dir.join(format!("z{i}.txt")), "x").unwrap();
+        }
+        assert!(
+            super::folder_contents(&dir).ends_with(", … 10 in all"),
+            "{}",
+            super::folder_contents(&dir)
+        );
+    }
+
+    #[test]
+    fn the_spell_start_up_line_names_each_dictionary_or_every_folder_looked_in() {
+        let app = Path::new("Programy ąćęłńóśźż");
+        let dirs = vec![app.join("dictionaries"), app.join("resources")];
+        let none = super::spell_dictionaries_line(Some(app), &dirs, &["empty".to_owned()], &[]);
+        assert!(none.starts_with("spell: no dictionaries (app in Programy ąćęłńóśźż)"));
+        assert!(
+            none.ends_with(&format!(
+                "looked in {} (empty), {}",
+                dirs[0].display(),
+                dirs[1].display()
+            )),
+            "{none}"
+        );
+        assert_eq!(
+            super::spell_dictionaries_line(None, &[], &[], &[]),
+            "spell: no dictionaries (no folder of the app); looked in no folders"
+        );
+
+        let pl = brulion_spell::SpellDictionary {
+            language: "pl".to_owned(),
+            name: "pl_PL".to_owned(),
+            aff_path: dirs[0].join("pl_PL.aff"),
+            dic_path: dirs[0].join("pl_PL.dic"),
+        };
+        let found = super::spell_dictionaries_line(Some(app), &dirs, &[], &[pl]);
+        assert_eq!(
+            found,
+            format!(
+                "spell: dictionaries pl pl_PL ({}) (app in Programy ąćęłńóśźż; 2 folders looked in)",
+                dirs[0].join("pl_PL.aff").display()
+            )
         );
     }
 
