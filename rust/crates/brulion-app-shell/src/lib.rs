@@ -35,6 +35,7 @@ pub mod ext_registry;
 mod extensions_m9b;
 mod gym;
 mod gym_media;
+mod index_cache;
 pub mod io_bridge;
 mod lifecycle;
 mod methods;
@@ -57,12 +58,14 @@ mod views;
 mod widgets_bridge;
 mod workspace_tools;
 
+pub use brulion_notebook::{Job as WorkerJob, LoaderStats as IndexLoadStats, WorkerPool};
 pub use docs_vault::{
     DEFAULT_DOCS_BASE_DIR, DocsSyncOutcome, EmbeddedGuidePage, docs_notebook_folder_for,
     docs_vault_path, docs_welcome_page_for, embedded_guide_pages, is_docs_vault_path,
 };
 pub use extensions_m9b::{approval_fingerprint_bytes, source_fingerprint};
 pub use gym_media::picture_urls as gym_picture_urls;
+pub use index_cache::{INDEX_CACHE_FILE, IndexCacheConfig, IndexCacheStep, index_cache_path};
 pub use paper_pdf::{PaperPdfOptions, PaperPdfRenderer, render_paper_document_to_pdf};
 pub use protocol::*;
 pub use shell::{AppShell, ShellConfig};

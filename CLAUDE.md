@@ -81,7 +81,7 @@ Read before changing code:
   pre-commit hooks (`gitleaks`, `nixfmt`, `statix`, `deadnix` via `git-hooks-nix`), and Nix checks
   (`nix/tests/{fake-web-build,module-eval,web-vm}.nix`).
 * `scripts/` — build, packaging, and check helpers (`wasm-web-pack.sh`, `tauri-android-build.sh`,
-  `web-test.sh`, `desktop-test.sh`, `app-control.sh`, `rust-setup.sh`, `rust-bridge-check.py`, `sync-versions.py`,
+  `web-test.sh`, `desktop-test.sh`, `app-control.sh`, `bench-notebook.py`, `rust-setup.sh`, `rust-bridge-check.py`, `sync-versions.py`,
   `update-nix-npm-hash.sh`, `release.sh`, `clipper-pack.sh`, `fdroid-repo.sh`).
 * `tests/android/` — Android E2E lane: a zero-dependency Node 22 driver (adb + the WebView's Chrome
   DevTools Protocol) and tests of the real Tauri Android app (docs/TAURI.md "Android end-to-end

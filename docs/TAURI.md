@@ -531,20 +531,69 @@ notebook opens:
 5. Opening the notebook no longer builds the full-text index (about a quarter of the open): a
    search builds what is missing on the spot, and the `brulion-search-warmup` thread builds the
    rest in 8 ms steps 1.5 s after the start (`AppShell::warm_search_index`).
+6. The index of the notebook comes from its **index cache**
+   (`<notebook>/.brulion/state/index-cache.bin`, `brulion-app-shell`'s `index_cache.rs` over
+   `brulion-notebook`'s `IndexLoader`): only the notes that changed, appeared or were rewritten
+   since the cache was written are parsed, and the full-text index is taken from the cache's
+   section, so the warm-up of step 5 has only those notes left ("The index cache" below).
 
 Each start logs its timeline to the diagnostics log (Settings → Logs) and to stderr:
 
 ```text
+startup: index: 3000 notes, 3000 from the index cache, 0 parsed (cache used; full-text index from the cache) in 247 ms
 startup: setup: config 0.4 ms, runtimes 0.1 ms, backend 2530.9 ms, reminders 0.2 ms, services 0.0 ms, queued-commands 0.3 ms, after-ready 55.3 ms; total 2587.1 ms (began 306.1 ms after start)
 startup: 1 command(s) arrived before the notebook was open; the first waited 2324.1 ms
 startup: first app.bootstrap answered 2909.8 ms after start (waited for setup 0.0 ms, dispatch 71.8 ms)
 startup: full-text index built in the background in <n> steps (<ms> ms)
+startup: index cache saved: 4.8 MB in 52 ms
 ```
 
 The WebView adds its side once the app is interactive (`web/src/shell/startupTiming.ts`:
 `startup: webview interactive … ms after navigation start (script …, runtime …)`) and leaves the
 marks `brulion:boot`, `brulion:runtime` and `brulion:interactive` on the Performance timeline,
 which the Android E2E lane reads and prints with its cold-start time.
+
+### The index cache
+
+`index-cache.bin` holds every note's parse and the full-text index (the format of
+`brulion-index`'s `indexcache.rs`, docs/PERFORMANCE.md "L2 — the index cache"). It lives in the
+notebook's device state folder, which Syncthing's ignore template leaves on the device, and can be
+deleted at any time: the next start parses everything and writes it again.
+
+**Reading** (every open of a notebook, also when it is loaded again after another program changed
+its files). Each note is still read once — the cache holds a parse as offsets into the note's text
+— and its record is used only when the size and the 64-bit content key of the text just read
+match; any other note is parsed. The whole file is refused, and every note parsed as on a first
+start, when it is missing, cut short, fails a checksum, or was written for another notebook
+(vault id), another parse configuration (journals folder, journal file format, default reminder
+time), another parser, full-text or app version, or another time zone (`:LOGBOOK:` clocks are
+measured in local time). A refused or damaged cache never fails the open. The `startup: index:`
+line says what happened: `cache used`, `cache absent`, `cache invalid: <reason>` or `cache none`
+(switched off).
+
+**Writing** never happens in an IPC command. `brulion-app-shell` only decides when the file is
+due (`AppShell::index_cache_step`, on the host's clock) and takes the snapshot of the index in
+slices of a few milliseconds; `src-tauri/src/index_cache.rs` supplies the rest:
+
+- the `brulion-index-cache-keeper` thread asks the shell for its next step: a first save 5 s
+  after an open that had to parse notes (it waits up to 5 s more for the full-text warm-up, so
+  the cache has its full-text section), then at the latest 10 minutes after the first change not
+  saved yet — never after every pause in typing; a reload of the open notebook keeps the time
+  already set;
+- the encoding and the atomic write (a temp file renamed into place) run on a
+  `brulion-index-cache` thread, without the backend's lock;
+- going to the background writes at once what changed: on Android when the activity pauses
+  (`WindowEvent::Suspended`), on desktop when the window hides to the tray; the end of the app
+  (`RunEvent::Exit`) writes and waits for the write; closing a notebook or opening another one
+  takes the snapshot of the one left;
+- the folder watcher never reports the file (`paths::INDEX_CACHE_REL`): written from a thread, no
+  command's own-write echo covers it, and a report would load the notebook again;
+- no file for notebooks under 200 notes (the guide, a new notebook) or above 256 MB; a failed
+  write is logged (`index cache not saved: …`) and changes nothing else.
+
+`BRULION_NO_INDEX_CACHE=1` starts the app without the cache (nothing read, nothing written), as
+it does for `brulion-cli`. The browser build keeps none: its notebook lives in memory and is
+stored as one snapshot (`ShellConfig::index_cache` is `None` there).
 
 ## When the page's process ends
 
@@ -610,6 +659,12 @@ Each file starts the app with a new profile and notebook and stops it at its end
   and when the first `app.bootstrap` was answered (see "The cold start"), reopens the same
   notebook, and Search finds a word of any note at once although the full-text index is no
   longer built before the window shows.
+- `index-cache.test.mjs` — the notebook's index cache ("The index cache"): a start with 220 notes
+  and no cache parses them all and, nobody asking, writes `.brulion/state/index-cache.bin` a few
+  seconds later while the app goes on; the next start takes every note and the full-text index
+  from the cache (`0 parsed`) and Search finds a note's text; after another program changed one
+  note, added one and deleted one while the app was closed, exactly two notes are parsed and
+  Search finds both.
 - `dates.test.mjs` — the app runs 14 hours from UTC (`TZ`, Linux and macOS): a reminder is on its
   day of the calendar and is the side panel's next alarm at the wall-clock time written.
 - `journal-days.test.mjs` — a day gone to and written in gets its own file and no other day one;

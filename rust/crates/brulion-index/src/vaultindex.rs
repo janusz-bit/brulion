@@ -440,6 +440,16 @@ fn is_block_reference(kind: LinkKind) -> bool {
 
 /// A note's record from its text and parse (pure: any thread); `seq` 0.
 pub fn make_entry(path: &str, content: Arc<str>, note: ParsedNote) -> Entry {
+    make_entry_keyed(path, content, note, None)
+}
+
+/// [`make_entry`] with the content key of `content` when the caller has it already.
+fn make_entry_keyed(
+    path: &str,
+    content: Arc<str>,
+    note: ParsedNote,
+    known_key: Option<u64>,
+) -> Entry {
     let mut link_keys = Vec::new();
     let mut refs = Vec::new();
     for (i, l) in note.links.iter().enumerate() {
@@ -473,7 +483,7 @@ pub fn make_entry(path: &str, content: Arc<str>, note: ParsedNote) -> Entry {
     }
     Entry {
         path: PathRc::from(path),
-        content_key: content_key(&content),
+        content_key: known_key.unwrap_or_else(|| content_key(&content)),
         content,
         note: Arc::new(note),
         seq: 0,
@@ -1982,7 +1992,7 @@ impl VaultIndex {
     ) -> PreparedNote {
         let text: Arc<str> = Arc::from(indexed_text(path, content));
         let note = parse_indexed(path, &text, config, zone);
-        Self::prepare_parsed_text(path, content, text, note, config)
+        Self::prepare_parsed_text(path, content, text, note, config, None)
     }
 
     /// [`Self::prepare`] for a new version of a note the index holds (an editor's save): also what
@@ -2010,7 +2020,33 @@ impl VaultIndex {
         config: &VaultConfig,
     ) -> PreparedNote {
         let text: Arc<str> = Arc::from(indexed_text(path, content));
-        Self::prepare_parsed_text(path, content, text, note, config)
+        Self::prepare_parsed_text(path, content, text, note, config, None)
+    }
+
+    /// [`Self::prepare_parsed`] for a note taken from the index cache by a loader that holds the
+    /// file's text shared and has computed its content key (to compare it with the cache's
+    /// record): the entry keeps `content` itself — the blocks decoded from the cache point into
+    /// it, so the note's text is held once, not twice — and the key is not computed again (a
+    /// second pass over every note's text). `content_key` must be [`content_key`] of `content`.
+    pub fn prepare_cached(
+        path: &str,
+        content: &Arc<str>,
+        content_key: u64,
+        note: ParsedNote,
+        config: &VaultConfig,
+    ) -> PreparedNote {
+        if canvasglue::is_canvas_path(path) {
+            // (The index keeps a canvas's cards, not its file's text.)
+            return Self::prepare_parsed(path, content, note, config);
+        }
+        Self::prepare_parsed_text(
+            path,
+            content,
+            Arc::clone(content),
+            note,
+            config,
+            Some(content_key),
+        )
     }
 
     fn prepare_parsed_text(
@@ -2019,9 +2055,10 @@ impl VaultIndex {
         text: Arc<str>,
         note: ParsedNote,
         config: &VaultConfig,
+        known_key: Option<u64>,
     ) -> PreparedNote {
         let canvas = canvasglue::is_canvas_path(path);
-        let entry = make_entry(path, text, note);
+        let entry = make_entry_keyed(path, text, note, known_key);
         let keys = make_note_keys(&entry, true);
         PreparedNote {
             entry: Some(entry),

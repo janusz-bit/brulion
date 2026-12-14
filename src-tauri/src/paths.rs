@@ -2776,9 +2776,17 @@ pub fn is_temp_name(name: &str) -> bool {
         || (name.starts_with(".syncthing.") && name.ends_with(".tmp"))
 }
 
+/// The notebook's index cache file, relative to its root (`brulion_app_shell::index_cache_path`).
+/// The app writes it from a thread of its own, long after any IPC command: no change of the
+/// notebook, so the watcher must not answer it by loading the notebook again.
+pub const INDEX_CACHE_REL: &str = ".brulion/state/index-cache.bin";
+
 /// True for VaultPaths the watcher never reports: anything inside (or being) `.git` /
-/// `node_modules`, and temp files.
+/// `node_modules`, temp files, and the index cache file.
 pub fn is_ignored_rel(rel: &str) -> bool {
+    if rel == INDEX_CACHE_REL {
+        return true;
+    }
     let mut segments = rel.split('/').peekable();
     while let Some(seg) = segments.next() {
         if SKIPPED_DIRS.contains(&seg) {
@@ -2977,6 +2985,16 @@ mod tests {
         assert!(!is_ignored_rel("notes/a.md"));
         assert!(!is_ignored_rel(".gitignore"));
         assert!(!is_ignored_rel(".brulion-tmp-dir/a.md"));
+        // The index cache the app writes in the background is no change of the notebook; the
+        // rest of the device state folder and a note of that name elsewhere still are.
+        assert!(is_ignored_rel(".brulion/state/index-cache.bin"));
+        assert_eq!(
+            format!(".brulion/state/{}", brulion_app_shell::INDEX_CACHE_FILE),
+            INDEX_CACHE_REL
+        );
+        assert!(!is_ignored_rel(".brulion/state/history/a.md"));
+        assert!(!is_ignored_rel(".brulion/config.json"));
+        assert!(!is_ignored_rel("notes/index-cache.bin"));
     }
 
     #[test]

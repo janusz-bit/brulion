@@ -9,8 +9,10 @@ use crate::indexcache::{FileStat, Identity, SearchSection, SnapshotData, Snapsho
 use crate::search::{SearchEncoder, SearchEncoderState, SearchSnapshot};
 use crate::vaultindex::{SharedPath, VaultIndex};
 
-/// The size and modification time of a file as the vault knows them (`Vault::stat()`).
-pub type StatFn<'a> = dyn Fn(&str) -> Option<FileStat> + 'a;
+/// The size and modification time of a file as the vault knows them (`Vault::stat()`). `Send`
+/// and `Sync`: a [`SnapshotTaker`] waits between its steps inside whatever owns the index, and
+/// the app's shell moves between threads.
+pub type StatFn<'a> = dyn Fn(&str) -> Option<FileStat> + Send + Sync + 'a;
 
 /// A snapshot of the full-text index as the cache's search section.
 #[derive(Debug)]
