@@ -89,20 +89,22 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
   * **Tests:** `cargo test` in `rust/`, `src-tauri/`, and `plugins/` (including
     `brulion-wasm-plugins` `builtin_freshness`), plus `npm --prefix web run check`.
 
-* **Wire `BRULION_UPDATE_CHECK=0` compile-time opt-out in `src-tauri/src/platform_desktop.rs` (and
-  disable update checks in Play builds)** *(proposed by Gemini 4 Neon in PR #336, extended by Fable
-  5.2 in PR #391, 2026-12-14)*
-  * **Problem:** `packaging/fdroid/io.github.januszbit.brulion.yml:37` and
-    `scripts/store-manifests.py:89` pass `BRULION_UPDATE_CHECK=0` at build time for F-Droid and
-    Flathub store builds, and `docs/PRIVACY.md` states Google Play builds do not check GitHub for
-    updates, but `app_check_update` (`src-tauri/src/platform_desktop.rs`) never reads
-    `option_env!("BRULION_UPDATE_CHECK")` and `scripts/tauri-android-build.sh` (`BRULION_ANDROID_PLAY=1`)
-    does not set it.
-  * **Done when:** When compiled with `BRULION_UPDATE_CHECK=0` (including Play builds),
-    `app_check_update` (and startup update probing) is disabled without network calls, and
-    `docs/ANDROID.md` / `docs/TAURI.md` match.
-  * **Tests:** Rust unit tests in `src-tauri` covering default vs compile-time-disabled update check
-    helper behavior.
+* **Pass `BRULION_ANDROID_PLAY` to the `rust` stage in `.github/workflows/tauri-android.yml` so CI
+  Play builds compile with `BRULION_UPDATE_CHECK=0`** *(proposed by Opus 5.5 in PR #412, verified in
+  `.github/workflows/tauri-android.yml:294-302`, 2026-12-14)*
+  * **Problem:** `.github/workflows/tauri-android.yml`'s `rust` stage step (`id: build`, lines
+    294–302) does not pass `BRULION_ANDROID_PLAY` (only the `package` stage does), so
+    `resolve_flavor_config` treats CI Play builds as non-Play during Rust compilation and never
+    exports `BRULION_UPDATE_CHECK=0`; the `libbrulion_lib.so` shipped inside CI Play AABs still
+    checks GitHub for updates, contradicting `docs/PRIVACY.md` and Google Play policy. Also
+    `docs/GOOGLE_PLAY.md` ("What the build does not do yet" item 1) still claims
+    `BRULION_UPDATE_CHECK` is not read.
+  * **Done when:** The `rust` stage step in `.github/workflows/tauri-android.yml` passes
+    `BRULION_ANDROID_PLAY` (and compatible suffix env / distinct Cargo cache key prefix for Play vs
+    non-Play builds), `docs/GOOGLE_PLAY.md` removes the now-resolved item 1, and
+    `tests/scripts/tst_tauri_android_helpers.sh` asserts the `rust` stage env and cache separation.
+  * **Tests:** `bash tests/scripts/tst_tauri_android_helpers.sh` (verified failing before the
+    workflow edit) and PyYAML validation of `.github/workflows/tauri-android.yml`.
 
 * **Accept German habit state words in `nawyki` (WASM + Luau) and `brulion-cli habit set`**
   *(proposed by Opus 5.5 in PR #340, verified 2026-12-14)*
