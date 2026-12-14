@@ -459,22 +459,6 @@ no open items left.
     test if adding `spell.removeWord`) simulating an external dictionary change while
     `SettingsEditorSection` is open and removing another word (including Polish diacritics).
 
-* **Make committed built-in `.wasm` plugin blobs reproducible across machines and verify them in
-  `plugins.yml`** *(proposed by Fable 5.2 in PR #325, 2026-12-14)*
-  * **Problem:** `scripts/build-wasm-plugins.sh` invokes `cargo build --release --target
-    wasm32-unknown-unknown` without `--remap-path-prefix` (embedding the builder's absolute
-    `$CARGO_HOME` and checkout paths in panic locations) and runs `wasm-opt -Os` opportunistically
-    only when `wasm-opt` is on `PATH` (absent from `nix develop`). Consequently, identical sources
-    produce different `.wasm` bytes across machines, and `builtin_freshness` only checks committed
-    `SOURCE_SHA256` hashes rather than proving the blobs come from the committed sources.
-  * **Done when:** `scripts/build-wasm-plugins.sh` remaps `$CARGO_HOME` and repository paths (and
-    consistently pins or disables `wasm-opt`, matching `nix develop`), rebuilds the five committed
-    `.wasm` blobs + `SOURCE_SHA256`, and `.github/workflows/plugins.yml` verifies reproducibility
-    against the committed blobs.
-  * **Tests:** Building from two distinct checkout paths and `CARGO_HOME` directories yields
-    byte-identical `.wasm` blobs; `cargo test --locked -p brulion-wasm-plugins --test
-    builtin_freshness` and `.github/workflows/plugins.yml` pass.
-
 * **Include German date and recurrence hints in `brulion-cli` help and error messages** *(proposed
   by Opus 5.5 in PR #340, 2026-12-14)*
   * **Problem:** `rust/crates/brulion-cli/src/registry/defs.rs` still says `(Polish or English)`
