@@ -441,20 +441,6 @@ no open items left.
   * **Tests:** `scripts/syncthing-conflict-test.sh` locally (verified red → green) and
     `.github/workflows/integration-sync.yml` in CI.
 
-* **Distinguish unreadable files from missing files in `Notebook::edit` (`brulion-notebook`)**
-  *(proposed by Opus 5.5 in PR #303, 2026-12-14)*
-  * **Problem:** `Notebook::read` (`rust/crates/brulion-notebook/src/session.rs:661-670`) returns
-    `Current::default()` (`exists = false`) when `self.fs.read` fails on an existing file (e.g.
-    `chmod 200` / permission error). As a result, `Notebook::edit` (`session.rs:687-730`) treats
-    unreadable notes as missing, causing CLI write commands (`page append`, `task add`, `remind
-    add`, …) to fail with misleading `NotFound` or `concurrent_change` instead of `io_error`.
-  * **Done when:** `Notebook::read` records a read failure distinct from a missing file, and
-    `Notebook::edit` immediately returns `WriteStatus::Failed` (mapped to `io_error` in
-    `brulion-cli`) with a clear error message without attempting a write.
-  * **Tests:** Unit tests in `rust/crates/brulion-notebook` (unreadable existing note returns
-    `WriteStatus::Failed` and leaves file bytes untouched, including Polish diacritics) and
-    `brulion-cli` tests (`page append` / `task add` on a `chmod 200` note return `io_error`).
-
 * **Recognize German `art:` query key and priority help in `brulion-cli`** *(proposed by Fable 5.2
   in PR #305, 2026-12-14)*
   * **Problem:** `task_query` (`rust/crates/brulion-cli/src/commands/tasks.rs:187-205`) only checks
@@ -759,3 +745,15 @@ no open items left.
     Windows Desktop E2E no longer flakes on this test.
   * **Tests:** Repeated runs of `tests/desktop/block-comments.test.mjs` plus `Desktop E2E (Windows)`
     in CI.
+
+* **Report `io_error` from `Current::read_error` in read-only `brulion-cli` commands and remove
+  `readable_or_absent` workaround** *(proposed by Opus 5.5 in PR #323, 2026-12-14)*
+  * **Problem:** Read-only `brulion-cli` commands (`pages.rs:370`, `clip.rs:217,1031,1912`,
+    `tools.rs:236`, `app.rs:684`, `extensions.rs:1093`) still check only `Current::exists` or read
+    `.text` without checking `Current::read_error`, so `brulion-cli page read` on a `chmod 200`
+    note reports `page_not_found` instead of `io_error`; meanwhile `readable_or_absent` in
+    `rust/crates/brulion-cli/src/commands/journal.rs:56-77` is now redundant after PR #323.
+  * **Done when:** Those `brulion-cli` call sites check `Current::read_error` and return `io_error`,
+    and `readable_or_absent` is removed while keeping `capture_into_an_unreadable_day_writes_nothing`.
+  * **Tests:** `brulion-cli` tests with a `chmod 200` note (skipped as root) verifying `page read`
+    and clip/tool reads return `io_error` and existing unreadable-day capture tests still pass.
