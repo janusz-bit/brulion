@@ -11,6 +11,8 @@
 //! * A removed property line between a lone "\r" ending and an empty line ending in "\n" gives
 //!   its ending to the line before (`remove_line`); the C++ wrote the lone "\r" before the
 //!   empty line's "\n", which reads back as one "\r\n" ending (two lines joined).
+//!   When the line before is itself an empty line after a lone "\r" (a run of them), their lone
+//!   "\r" endings turn to "\n" as well, so no two lines are joined further up either.
 
 use std::borrow::Cow;
 
@@ -104,8 +106,15 @@ struct EditLine<'a> {
 /// Removes line `i`. Its text and its line ending go, except where that would join its
 /// neighbours: a lone "\r" ending before it met by an empty line ending in "\n" after it reads
 /// back as one "\r\n" ending (one line fewer). There, and for the last line, the line before it
-/// takes over the removed line's ending instead — the removed bytes are still one run, from the
-/// line before's ending up to this line's ending, and no ending is made that was not there.
+/// takes over the removed line's ending instead — no ending is made that was not there.
+///
+/// A "\n" taken over that way can meet a lone "\r" one line further up when the line before is
+/// itself empty (`"- a\r\r  k:: 1\n\n"`): the lone "\r" endings of that run of empty lines, and
+/// of the line above it, turn to "\n" too, up to the first non-empty line, so every line stays
+/// one. The lines below are never touched (they may be lines after the block). Called for the
+/// matching lines from the last to the first, each call keeps the rule that no lone "\r" ending
+/// is followed by an empty line ending in "\n", so the next call starts from lines that read
+/// back as they are.
 fn remove_line(lines: &mut Vec<EditLine<'_>>, i: usize) {
     let joins_neighbours = |lines: &[EditLine<'_>]| {
         i > 0
@@ -115,7 +124,15 @@ fn remove_line(lines: &mut Vec<EditLine<'_>>, i: usize) {
                 .is_some_and(|next| next.text.is_empty() && next.eol == Eol::Lf)
     };
     if i > 0 && (i == lines.len() - 1 || joins_neighbours(lines)) {
-        lines[i - 1].eol = lines[i].eol;
+        let eol = lines[i].eol;
+        lines[i - 1].eol = eol;
+        // Only a "\n" taken over can join an empty line to a lone "\r" above it (the last line's
+        // ending is none).
+        let mut k = i - 1;
+        while eol == Eol::Lf && k > 0 && lines[k].text.is_empty() && lines[k - 1].eol == Eol::Cr {
+            lines[k - 1].eol = Eol::Lf;
+            k -= 1;
+        }
     }
     lines.remove(i);
 }
@@ -133,7 +150,8 @@ fn join(lines: &[EditLine<'_>]) -> String {
 /// set to `value`: an existing `key:: …` line (any letter case) gets the new value, else a line
 /// `key:: value` is added after the block's last property line — or right after its first line —
 /// indented as its other property lines, else under its text ("- " → two spaces). An empty
-/// `value` removes the property's lines. Every other byte stays (line endings too). `None` when
+/// `value` removes the property's lines. Every other byte stays (line endings too, but for a lone
+/// "\r" that would join two lines once a line is removed: `remove_line`). `None` when
 /// the line does not exist, the key is no property name (letters, digits, "-", "_") or `value`
 /// has a line break. (The parser reads only `[A-Za-z0-9_-]+` keys: [`is_block_property_key`].)
 pub fn set_block_property(
