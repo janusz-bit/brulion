@@ -4,9 +4,9 @@
  *
  * Two places hear of the same error — the boundary that caught it (`ErrorBoundary`) and the
  * root's own hooks (`renderErrorRootOptions`, `createRoot`'s `onCaughtError` /
- * `onUncaughtError`) — and a view that fails may fail again with every "Try again". So an error
- * is written once, a repeat of the same failure within a few seconds is not written again, and
- * the log takes a bounded number of them per run. Nothing here throws: a log that cannot be
+ * `onUncaughtError`) — and a view that fails may fail again with every "Try again". So the same
+ * failure of the same place is written once in a few seconds, however many heard of it, and the
+ * log takes a bounded number of lines per run. Nothing here throws: a log that cannot be
  * written must not turn a contained failure into a second one.
  */
 
@@ -27,7 +27,6 @@ const REPEAT_WINDOW_MS = 5_000;
 const MAX_LOGGED = 50;
 const MAX_LINE = 4_000;
 
-const reported = new WeakSet<object>();
 const lastLoggedAt = new Map<string, number>();
 let logged = 0;
 
@@ -80,8 +79,8 @@ function clip(text: string, max: number): string {
 }
 
 /**
- * Writes the error into the event log, unless it was written already (the same error object, or
- * the same failure of the same place a moment ago). Returns whether a line was written.
+ * Writes the error into the event log, unless the same failure (the kind, the place, the error's
+ * name and message) was written a moment ago. Returns whether a line was written.
  */
 export function recordRenderError(
   scope: string,
@@ -90,10 +89,6 @@ export function recordRenderError(
   kind: RenderErrorKind = 'caught',
 ): boolean {
   try {
-    if (typeof error === 'object' && error !== null) {
-      if (reported.has(error)) return false;
-      reported.add(error);
-    }
     const { name, message, stack } = describeError(error);
     const signature = `${kind}|${scope}|${name}|${message}`;
     const now = Date.now();
