@@ -1,5 +1,5 @@
 // The clip request the extension builds (clipper/lib/request.js): kinds, tags, folders, templates,
-// places; Polish text. Run: node --test clipper/test/ (ctest tst_clipper_extension).
+// places; Polish text. Run: node --test clipper/test/*.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildClipRequest, checkFolder, chooseKind, formProblem, splitTags, templateChoice, MAX_HTML_CHARS } from '../lib/request.js';

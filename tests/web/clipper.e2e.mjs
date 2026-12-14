@@ -6,6 +6,15 @@
 // extension as it ships: the popup (its form, the preview, "Clip", the result), the background's
 // context-menu clips (selection into the journal, a screenshot, a link) and the popup without a host.
 //
+// All of it runs once per translation (Polish, English, German), each in a browser and a notebook
+// of its own. On Linux Chromium takes the language of an extension's texts (chrome.i18n.getMessage,
+// __MSG_…__) from its environment, as GLib reads it (LANGUAGE, then LC_ALL, LC_MESSAGES, LANG).
+// Playwright's `locale` does not reach them: it changes only what pages see (navigator.language and
+// a page's chrome.i18n.getUILanguage()), and the test runner sets it to en-US when a test names
+// none; --lang changes the texts but not chrome.i18n.getUILanguage(). So the test gives the browser
+// its own LANGUAGE and LANG, takes the machine's LC_* away and names the same language as `locale`:
+// the result is the same whatever language the machine itself speaks.
+//
 // Run: scripts/web-test.sh --clipper (BRULION_CLI: the brulion-cli to use).
 import { test, expect, chromium } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
@@ -28,6 +37,79 @@ const cli =
   ].find((p) => existsSync(p)) ||
   'brulion-cli';
 const EXTENSION_ID = 'calcbkckojhmdfecpcohaangneahmkgg';
+
+// The translations (clipper/_locales/<id>): the environment that gives the browser the language
+// and the `locale` that gives it to its pages, what chrome.i18n.getUILanguage() then says, and texts
+// the popup and the options page show in it.
+const UI_LANGUAGES = [
+  {
+    id: 'pl',
+    env: { LANGUAGE: 'pl', LANG: 'pl_PL.UTF-8' },
+    locale: 'pl-PL',
+    uiLanguage: 'pl',
+    heading: 'Wytnij do Brulionu',
+    clip: 'Wytnij',
+    folder: 'Wycinki',
+    headingLabel: 'Nagłówek',
+    tags: 'gady, ogród zimą',
+    picturesSaved: 'zapisane obrazki: 1',
+    notConnected: 'Brulion nie jest połączony',
+    fallback: 'Skopiuj stronę i wklej ją do notatki w Brulionie — na komputerze, telefonie albo w wersji przeglądarkowej.',
+    optionsTitle: 'Brulion Web Clipper — opcje',
+    connected: /^Połączono z brulion-cli \S+, notatnik „Notatnik”\.$/,
+    checkAgain: 'Sprawdź ponownie',
+  },
+  {
+    id: 'en',
+    env: { LANGUAGE: 'en_US', LANG: 'en_US.UTF-8' },
+    locale: 'en-US',
+    uiLanguage: 'en-US',
+    heading: 'Clip to Brulion',
+    clip: 'Clip',
+    folder: 'Clippings',
+    headingLabel: 'Heading',
+    tags: 'reptiles, winter garden',
+    picturesSaved: 'pictures saved: 1',
+    notConnected: 'Brulion is not connected',
+    fallback: 'Copy the page and paste it into a note in Brulion — on the computer, the phone or in the browser version.',
+    optionsTitle: 'Brulion Web Clipper — Options',
+    connected: /^Connected to brulion-cli \S+, notebook “Notatnik”\.$/,
+    checkAgain: 'Check again',
+  },
+  {
+    id: 'de',
+    env: { LANGUAGE: 'de', LANG: 'de_DE.UTF-8' },
+    locale: 'de-DE',
+    uiLanguage: 'de',
+    heading: 'In Brulion speichern',
+    clip: 'Speichern',
+    folder: 'Ausschnitte',
+    headingLabel: 'Überschrift',
+    tags: 'Schildkröten, Gärten, Größe',
+    picturesSaved: 'gespeicherte Bilder: 1',
+    notConnected: 'Brulion ist nicht verbunden',
+    fallback: 'Kopiere die Seite und füge sie in Brulion in eine Notiz ein — am Computer, auf dem Telefon oder in der Browser-Version.',
+    optionsTitle: 'Brulion Web Clipper — Optionen',
+    connected: /^Verbunden mit brulion-cli \S+, Notizbuch „Notatnik“\.$/,
+    checkAgain: 'Erneut prüfen',
+  },
+];
+
+/** The environment of a browser that speaks `ui`'s language, whatever this machine's is. */
+function browserEnvironment(ui, home) {
+  const env = { ...process.env };
+  for (const name of Object.keys(env)) if (name === 'LANGUAGE' || name === 'LANG' || name.startsWith('LC_')) delete env[name];
+  return {
+    ...env,
+    ...ui.env,
+    HOME: home,
+    XDG_CONFIG_HOME: join(home, 'config'),
+    XDG_DATA_HOME: join(home, 'data'),
+    XDG_STATE_HOME: join(home, 'state'),
+    XDG_CACHE_HOME: join(home, 'cache'),
+    BRULION_VAULT: vault,
+  };
+}
 
 const ARTICLE = `<!doctype html>
 <html lang="pl"><head><meta charset="utf-8">
@@ -110,7 +192,7 @@ async function quickClip(tabId, kind, info = {}) {
   );
 }
 
-/** BRULION_CLIPPER_SCREENSHOTS=<dir>: the popup and the options page in the light and the dark. */
+/** BRULION_CLIPPER_SCREENSHOTS=<dir>: the popup and the options page in the light and the dark (`name` ends with the language). */
 async function screenshots(page, name) {
   const dir = process.env.BRULION_CLIPPER_SCREENSHOTS;
   if (!dir) return;
@@ -126,196 +208,206 @@ function readNote(path) {
   return readFileSync(join(vault, path), 'utf8');
 }
 
-test.describe.configure({ mode: 'serial' });
+for (const ui of UI_LANGUAGES) {
+  test.describe(`a browser in ${ui.id}`, () => {
+    // One language's tests share a browser and a notebook and build on each other; another
+    // language's start anew, so one language failing leaves the others to report.
+    test.describe.configure({ mode: 'serial' });
 
-test.beforeAll(async () => {
-  expect(existsSync(cli), `brulion-cli at ${cli} (BRULION_CLI)`).toBe(true);
-  server = http.createServer((req, res) => {
-    const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
-    if (path === '/artykul.html') {
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-      res.end(ARTICLE);
-    } else if (path === '/wzory.html') {
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-      res.end(FORMULAS);
-    } else if (path === '/zdjecia/zolw.png') {
-      res.writeHead(200, { 'content-type': 'image/png' });
-      res.end(picturePng());
-    } else {
-      res.writeHead(404);
-      res.end('brak');
-    }
+    test.beforeAll(async () => {
+      expect(existsSync(cli), `brulion-cli at ${cli} (BRULION_CLI)`).toBe(true);
+      server = http.createServer((req, res) => {
+        const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+        if (path === '/artykul.html') {
+          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+          res.end(ARTICLE);
+        } else if (path === '/wzory.html') {
+          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+          res.end(FORMULAS);
+        } else if (path === '/zdjecia/zolw.png') {
+          res.writeHead(200, { 'content-type': 'image/png' });
+          res.end(picturePng());
+        } else {
+          res.writeHead(404);
+          res.end('brak');
+        }
+      });
+      await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+      base = `http://127.0.0.1:${server.address().port}`;
+
+      work = mkdtempSync(join(tmpdir(), 'brulion-clipper-'));
+      const home = join(work, 'home');
+      mkdirSync(home, { recursive: true });
+      vault = join(work, 'Notatnik');
+      execFileSync(cli, ['init', vault]);
+      userData = join(work, 'profile');
+      writeHostManifest();
+
+      // The extension as it ships, plus the test server's pages (no click grants activeTab here).
+      const extension = join(work, 'extension');
+      cpSync(join(root, 'clipper'), extension, { recursive: true, filter: (src) => !src.includes(`${join('clipper', 'test')}`) });
+      const manifest = JSON.parse(readFileSync(join(extension, 'manifest.json'), 'utf8'));
+      manifest.host_permissions = ['<all_urls>'];
+      writeFileSync(join(extension, 'manifest.json'), JSON.stringify(manifest, null, 2));
+
+      context = await chromium.launchPersistentContext(userData, {
+        channel: 'chromium',
+        headless: true,
+        locale: ui.locale,
+        viewport: { width: 1280, height: 800 },
+        args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
+        env: browserEnvironment(ui, home),
+      });
+      worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
+      expect(new URL(worker.url()).host).toBe(EXTENSION_ID);
+      // The browser speaks the language asked for — its texts and what it says its language is.
+      const spoken = await worker.evaluate(() => [chrome.i18n.getUILanguage(), chrome.i18n.getMessage('clipButton')]);
+      expect(spoken, `the browser's language with ${JSON.stringify(ui.env)}`).toEqual([ui.uiLanguage, ui.clip]);
+    });
+
+    test.afterAll(async () => {
+      await context?.close();
+      server?.close();
+      if (work) rmSync(work, { recursive: true, force: true });
+    });
+
+    test('the popup clips the article into a new page with its picture', async () => {
+      const page = await context.newPage();
+      await page.goto(`${base}/artykul.html`);
+      const tabId = await tabOf(`${base}/artykul.html`);
+      const popup = await context.newPage();
+      const errors = [];
+      popup.on('pageerror', (e) => errors.push(String(e)));
+      await popup.goto(`chrome-extension://${EXTENSION_ID}/popup.html?tab=${tabId}`);
+      await expect(popup.locator('#form')).toBeVisible();
+      // The texts of the browser's language, and the page says which one it is in.
+      await expect(popup.locator('html')).toHaveAttribute('lang', ui.id);
+      await expect(popup.locator('h1')).toHaveText(ui.heading);
+      await expect(popup.locator('#save')).toHaveText(ui.clip);
+      await expect(popup.locator('[data-i18n="headingLabel"]')).toHaveText(ui.headingLabel);
+      await expect(popup.locator('input[name="kind"][value="article"]')).toBeChecked();
+      await expect(popup.locator('input[name="kind"][value="selection"]')).toBeDisabled();
+      await expect(popup.locator('#title')).toHaveValue('Żółw stepowy w ogrodzie');
+      await expect(popup.locator('#folder')).toHaveValue(ui.folder);
+      await expect(popup.locator('#template')).toHaveValue('builtin:brulion');
+      await popup.fill('#tags', ui.tags);
+      await popup.setViewportSize({ width: 400, height: 640 });
+      await screenshots(popup, `popup-${ui.id}`);
+
+      await popup.locator('#preview-box summary').click();
+      await expect(popup.locator('#preview')).toContainText('source: http://127.0.0.1:');
+      await expect(popup.locator('#preview')).toContainText('Żółw stepowy to gad, który **źle znosi**');
+      expect(existsSync(join(vault, ui.folder))).toBe(false); // a preview writes nothing
+
+      await popup.click('#save');
+      await expect(popup.locator('#result')).toBeVisible();
+      await expect(popup.locator('#result-path')).toHaveText(`${ui.folder}/Żółw stepowy w ogrodzie.md`);
+      await expect(popup.locator('#result-detail')).toHaveText(ui.picturesSaved);
+      await screenshots(popup, `popup-result-${ui.id}`);
+      const note = readNote(`${ui.folder}/Żółw stepowy w ogrodzie.md`);
+      expect(note).toContain(`source: ${base}/artykul.html`);
+      expect(note).toContain('author: Zofia Łęcka');
+      expect(note).toContain('published: 2026-11-19');
+      expect(note).toContain(`tags: [${ui.tags}]`);
+      expect(note).toContain('![[zolw.png]]');
+      expect(note).toContain('*Żółw na trawie. Fot. J. Kowalski*');
+      expect(note).toContain('```python\ndef temperatura(c):');
+      expect(note).toContain(`[poradniku o zimowaniu](${base}/poradniki/zimowanie)`);
+      expect(note).not.toContain('Strona główna'); // Readability left the menu out
+      expect(note).not.toContain('licznik');
+      expect(readFileSync(join(vault, 'assets', 'zolw.png'))).toEqual(picturePng());
+      // The next popup starts where this clip went.
+      const stored = await worker.evaluate(() => chrome.storage.local.get('settings'));
+      expect(stored.settings.folder).toBe(ui.folder);
+      expect(errors).toEqual([]);
+      await popup.close();
+      await page.close();
+    });
+
+    test('a selection from the context menu goes into today\'s journal', async () => {
+      await setSettings({ place: 'journal', templateBlock: 'builtin:link', tags: 'gady' });
+      const page = await context.newPage();
+      await page.goto(`${base}/artykul.html`);
+      await page.evaluate(() => {
+        const range = document.createRange();
+        range.selectNodeContents(document.getElementById('pierwszy'));
+        getSelection().removeAllRanges();
+        getSelection().addRange(range);
+      });
+      await quickClip(await tabOf(`${base}/artykul.html`), 'selection');
+      const journal = readNote(`journals/${today}.md`);
+      expect(journal).toContain(`- [Żółw stepowy w ogrodzie](${base}/artykul.html) #gady\n`);
+      expect(journal).toContain('  > Żółw stepowy to gad, który **źle znosi** chłodne i wilgotne jesienie');
+      await page.close();
+    });
+
+    test('a link from its context menu', async () => {
+      const page = await context.newPage();
+      await page.goto(`${base}/artykul.html`);
+      await quickClip(await tabOf(`${base}/artykul.html`), 'link', {
+        linkUrl: `${base}/poradniki/zimowanie`,
+        linkText: 'Poradnik zimowania',
+        pageUrl: `${base}/artykul.html`,
+      });
+      expect(readNote(`journals/${today}.md`)).toContain(`- [Poradnik zimowania](${base}/poradniki/zimowanie) #gady\n`);
+      await page.close();
+    });
+
+    test('a screenshot of the visible part becomes a page with the picture', async () => {
+      await setSettings({ place: 'page', folder: 'Zrzuty', templatePage: 'builtin:brulion' });
+      const page = await context.newPage();
+      await page.goto(`${base}/artykul.html`);
+      await page.bringToFront();
+      await quickClip(await tabOf(`${base}/artykul.html`), 'screenshot');
+      const note = readNote('Zrzuty/Żółw stepowy w ogrodzie.md');
+      expect(note).toMatch(/!\[\[Żółw stepowy w ogrodzie 1\.png\]\]/);
+      const shot = readFileSync(join(vault, 'assets', 'Żółw stepowy w ogrodzie 1.png'));
+      expect(shot.subarray(1, 4).toString()).toBe('PNG');
+      await page.close();
+    });
+
+    test('formulas of an article become $…$ with their TeX', async () => {
+      await setSettings({ place: 'page', folder: 'Wzory', templatePage: 'builtin:brulion' });
+      const page = await context.newPage();
+      await page.goto(`${base}/wzory.html`);
+      const popup = await context.newPage();
+      await popup.goto(`chrome-extension://${EXTENSION_ID}/popup.html?tab=${await tabOf(`${base}/wzory.html`)}`);
+      await expect(popup.locator('#form')).toBeVisible();
+      await popup.click('#save');
+      await expect(popup.locator('#result')).toBeVisible();
+      const note = readNote('Wzory/Wzory w ogrodzie.md');
+      expect(note).toContain('Pole koła: $P = \\pi r^2$, a obwód: $L = 2\\pi r$.');
+      expect(note).toContain('Średnia z pomiarów: $\\overline{x}=\\frac{1}{n}\\sum_{i=1}^{n}x_i$, czyli');
+      expect(note).not.toContain('KOPIA');
+      await popup.close();
+      await page.close();
+    });
+
+    test('without the host the popup says how to connect and offers copying', async () => {
+      rmSync(hostManifestPath());
+      const page = await context.newPage();
+      await page.goto(`${base}/artykul.html`);
+      const popup = await context.newPage();
+      await popup.goto(`chrome-extension://${EXTENSION_ID}/popup.html?tab=${await tabOf(`${base}/artykul.html`)}`);
+      await expect(popup.locator('#disconnected')).toBeVisible();
+      await expect(popup.locator('#disconnected h2')).toHaveText(ui.notConnected);
+      await expect(popup.locator('[data-i18n="fallbackText"]')).toHaveText(ui.fallback);
+      await expect(popup.locator('#install-command')).toHaveText('brulion-cli clip install');
+      await expect(popup.locator('#copy-rich')).toBeVisible();
+      await expect(popup.locator('#form')).toBeHidden();
+      await popup.setViewportSize({ width: 400, height: 640 });
+      await screenshots(popup, `popup-disconnected-${ui.id}`);
+      writeHostManifest();
+      const options = await context.newPage();
+      await options.setViewportSize({ width: 900, height: 900 });
+      await options.goto(`chrome-extension://${EXTENSION_ID}/options.html`);
+      await expect(options.locator('html')).toHaveAttribute('lang', ui.id);
+      await expect(options).toHaveTitle(ui.optionsTitle);
+      await expect(options.locator('h1')).toHaveText(ui.optionsTitle);
+      await expect(options.locator('#connection')).toHaveText(ui.connected);
+      await expect(options.locator('#test')).toHaveText(ui.checkAgain);
+      await screenshots(options, `options-${ui.id}`);
+      expect(readdirSync(join(vault, 'Zrzuty'))).toEqual(['Żółw stepowy w ogrodzie.md']);
+    });
   });
-  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
-  base = `http://127.0.0.1:${server.address().port}`;
-
-  work = mkdtempSync(join(tmpdir(), 'brulion-clipper-'));
-  const home = join(work, 'home');
-  mkdirSync(home, { recursive: true });
-  vault = join(work, 'Notatnik');
-  execFileSync(cli, ['init', vault]);
-  userData = join(work, 'profile');
-  writeHostManifest();
-
-  // The extension as it ships, plus the test server's pages (no click grants activeTab here).
-  const extension = join(work, 'extension');
-  cpSync(join(root, 'clipper'), extension, { recursive: true, filter: (src) => !src.includes(`${join('clipper', 'test')}`) });
-  const manifest = JSON.parse(readFileSync(join(extension, 'manifest.json'), 'utf8'));
-  manifest.host_permissions = ['<all_urls>'];
-  writeFileSync(join(extension, 'manifest.json'), JSON.stringify(manifest, null, 2));
-
-  context = await chromium.launchPersistentContext(userData, {
-    channel: 'chromium',
-    headless: true,
-    locale: 'pl-PL',
-    viewport: { width: 1280, height: 800 },
-    args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
-    env: {
-      ...process.env,
-      HOME: home,
-      XDG_CONFIG_HOME: join(home, 'config'),
-      XDG_DATA_HOME: join(home, 'data'),
-      XDG_STATE_HOME: join(home, 'state'),
-      XDG_CACHE_HOME: join(home, 'cache'),
-      BRULION_VAULT: vault,
-    },
-  });
-  worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
-  expect(new URL(worker.url()).host).toBe(EXTENSION_ID);
-});
-
-test.afterAll(async () => {
-  await context?.close();
-  server?.close();
-  if (work) rmSync(work, { recursive: true, force: true });
-});
-
-test('the popup clips the article into a new page with its picture', async () => {
-  const page = await context.newPage();
-  await page.goto(`${base}/artykul.html`);
-  const tabId = await tabOf(`${base}/artykul.html`);
-  const popup = await context.newPage();
-  const errors = [];
-  popup.on('pageerror', (e) => errors.push(String(e)));
-  await popup.goto(`chrome-extension://${EXTENSION_ID}/popup.html?tab=${tabId}`);
-  await expect(popup.locator('#form')).toBeVisible();
-  // Polish texts (the browser's language).
-  await expect(popup.locator('#save')).toHaveText('Wytnij');
-  await expect(popup.locator('input[name="kind"][value="article"]')).toBeChecked();
-  await expect(popup.locator('input[name="kind"][value="selection"]')).toBeDisabled();
-  await expect(popup.locator('#title')).toHaveValue('Żółw stepowy w ogrodzie');
-  await expect(popup.locator('#folder')).toHaveValue('Wycinki');
-  await expect(popup.locator('#template')).toHaveValue('builtin:brulion');
-  await popup.fill('#tags', 'gady, ogród zimą');
-  await popup.setViewportSize({ width: 400, height: 640 });
-  await screenshots(popup, 'popup');
-
-  await popup.locator('#preview-box summary').click();
-  await expect(popup.locator('#preview')).toContainText('source: http://127.0.0.1:');
-  await expect(popup.locator('#preview')).toContainText('Żółw stepowy to gad, który **źle znosi**');
-  expect(existsSync(join(vault, 'Wycinki'))).toBe(false); // a preview writes nothing
-
-  await popup.click('#save');
-  await expect(popup.locator('#result')).toBeVisible();
-  await expect(popup.locator('#result-path')).toHaveText('Wycinki/Żółw stepowy w ogrodzie.md');
-  await expect(popup.locator('#result-detail')).toContainText('1');
-  await screenshots(popup, 'popup-result');
-  const note = readNote('Wycinki/Żółw stepowy w ogrodzie.md');
-  expect(note).toContain(`source: ${base}/artykul.html`);
-  expect(note).toContain('author: Zofia Łęcka');
-  expect(note).toContain('published: 2026-11-19');
-  expect(note).toContain('tags: [gady, ogród zimą]');
-  expect(note).toContain('![[zolw.png]]');
-  expect(note).toContain('*Żółw na trawie. Fot. J. Kowalski*');
-  expect(note).toContain('```python\ndef temperatura(c):');
-  expect(note).toContain(`[poradniku o zimowaniu](${base}/poradniki/zimowanie)`);
-  expect(note).not.toContain('Strona główna'); // Readability left the menu out
-  expect(note).not.toContain('licznik');
-  expect(readFileSync(join(vault, 'assets', 'zolw.png'))).toEqual(picturePng());
-  // The next popup starts where this clip went.
-  const stored = await worker.evaluate(() => chrome.storage.local.get('settings'));
-  expect(stored.settings.folder).toBe('Wycinki');
-  expect(errors).toEqual([]);
-  await popup.close();
-  await page.close();
-});
-
-test('a selection from the context menu goes into today\'s journal', async () => {
-  await setSettings({ place: 'journal', templateBlock: 'builtin:link', tags: 'gady' });
-  const page = await context.newPage();
-  await page.goto(`${base}/artykul.html`);
-  await page.evaluate(() => {
-    const range = document.createRange();
-    range.selectNodeContents(document.getElementById('pierwszy'));
-    getSelection().removeAllRanges();
-    getSelection().addRange(range);
-  });
-  await quickClip(await tabOf(`${base}/artykul.html`), 'selection');
-  const journal = readNote(`journals/${today}.md`);
-  expect(journal).toContain(`- [Żółw stepowy w ogrodzie](${base}/artykul.html) #gady\n`);
-  expect(journal).toContain('  > Żółw stepowy to gad, który **źle znosi** chłodne i wilgotne jesienie');
-  await page.close();
-});
-
-test('a link from its context menu', async () => {
-  const page = await context.newPage();
-  await page.goto(`${base}/artykul.html`);
-  await quickClip(await tabOf(`${base}/artykul.html`), 'link', {
-    linkUrl: `${base}/poradniki/zimowanie`,
-    linkText: 'Poradnik zimowania',
-    pageUrl: `${base}/artykul.html`,
-  });
-  expect(readNote(`journals/${today}.md`)).toContain(`- [Poradnik zimowania](${base}/poradniki/zimowanie) #gady\n`);
-  await page.close();
-});
-
-test('a screenshot of the visible part becomes a page with the picture', async () => {
-  await setSettings({ place: 'page', folder: 'Zrzuty', templatePage: 'builtin:brulion' });
-  const page = await context.newPage();
-  await page.goto(`${base}/artykul.html`);
-  await page.bringToFront();
-  await quickClip(await tabOf(`${base}/artykul.html`), 'screenshot');
-  const note = readNote('Zrzuty/Żółw stepowy w ogrodzie.md');
-  expect(note).toMatch(/!\[\[Żółw stepowy w ogrodzie 1\.png\]\]/);
-  const shot = readFileSync(join(vault, 'assets', 'Żółw stepowy w ogrodzie 1.png'));
-  expect(shot.subarray(1, 4).toString()).toBe('PNG');
-  await page.close();
-});
-
-test('formulas of an article become $…$ with their TeX', async () => {
-  await setSettings({ place: 'page', folder: 'Wzory', templatePage: 'builtin:brulion' });
-  const page = await context.newPage();
-  await page.goto(`${base}/wzory.html`);
-  const popup = await context.newPage();
-  await popup.goto(`chrome-extension://${EXTENSION_ID}/popup.html?tab=${await tabOf(`${base}/wzory.html`)}`);
-  await expect(popup.locator('#form')).toBeVisible();
-  await popup.click('#save');
-  await expect(popup.locator('#result')).toBeVisible();
-  const note = readNote('Wzory/Wzory w ogrodzie.md');
-  expect(note).toContain('Pole koła: $P = \\pi r^2$, a obwód: $L = 2\\pi r$.');
-  expect(note).toContain('Średnia z pomiarów: $\\overline{x}=\\frac{1}{n}\\sum_{i=1}^{n}x_i$, czyli');
-  expect(note).not.toContain('KOPIA');
-  await popup.close();
-  await page.close();
-});
-
-test('without the host the popup says how to connect and offers copying', async () => {
-  rmSync(hostManifestPath());
-  const page = await context.newPage();
-  await page.goto(`${base}/artykul.html`);
-  const popup = await context.newPage();
-  await popup.goto(`chrome-extension://${EXTENSION_ID}/popup.html?tab=${await tabOf(`${base}/artykul.html`)}`);
-  await expect(popup.locator('#disconnected')).toBeVisible();
-  await expect(popup.locator('#install-command')).toHaveText('brulion-cli clip install');
-  await expect(popup.locator('#copy-rich')).toBeVisible();
-  await expect(popup.locator('#form')).toBeHidden();
-  await popup.setViewportSize({ width: 400, height: 640 });
-  await screenshots(popup, 'popup-disconnected');
-  writeHostManifest();
-  const options = await context.newPage();
-  await options.setViewportSize({ width: 900, height: 900 });
-  await options.goto(`chrome-extension://${EXTENSION_ID}/options.html`);
-  await expect(options.locator('#connection')).toContainText('Notatnik');
-  await screenshots(options, 'options');
-  expect(readdirSync(join(vault, 'Zrzuty'))).toEqual(['Żółw stepowy w ogrodzie.md']);
-});
+}

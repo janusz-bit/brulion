@@ -229,6 +229,9 @@ a full x86_64 workstation) run compilations and test suites.
   (docs/RELEASE_TAURI.md "GitHub Pages", docs/ANDROID.md "Brulion's own F-Droid repository").
 * `web-e2e.yml` — headless Chromium Playwright E2E suite (Desktop + Mobile) against the built
   Rust+WASM bundle.
+* `clipper.yml` — the Web Clipper (`clipper/`): its unit tests (`node --test clipper/test/*.test.mjs`)
+  and the extension in Chromium with `brulion-cli` as its host, in English, Polish and German
+  (`scripts/web-test.sh --clipper`).
 * `android-e2e.yml` — the real Android app on an API 34 x86_64 emulator: `tauri-android.yml` with
   `e2e: true` builds the WebView-debuggable APK, `tests/android/` drives it over adb + CDP (nightly,
   `workflow_dispatch`, PRs labelled `e2e-android`).

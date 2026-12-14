@@ -4,7 +4,9 @@
 #     wasm-app.config.mjs, headless Chromium across Desktop + Mobile viewports). GitHub Actions
 #     runs it in .github/workflows/web-e2e.yml.
 #   - --clipper: the Web Clipper extension (clipper/) in Chromium with brulion-cli as its native
-#     messaging host (tests/web/clipper.e2e.mjs, docs/CLIPPER.md "Tests"); no web build needed.
+#     messaging host (tests/web/clipper.e2e.mjs, docs/CLIPPER.md "Tests"), in English, Polish and
+#     German whatever the machine's language is; no web build needed. GitHub Actions runs it in
+#     .github/workflows/clipper.yml.
 #   - --publish: password-protected published pages (tests/web/publish.e2e.mjs, docs/UI.md
 #     "Publishing") in headless Chromium and Firefox; no web build needed.
 #
