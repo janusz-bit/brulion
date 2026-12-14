@@ -325,11 +325,16 @@ printed() {
   sed 's/^ *//' <<<"$lines"
 }
 # run_printed <text>: runs that line as a user would paste it, in a checkout with the stand-ins.
+# env -i strips runner-provided ANDROID_* variables (such as ANDROID_NDK on ubuntu-latest) so the
+# stand-in build script sees only what the printed command sets.
 run_printed() {
   local line
   line=$(printed "$1") || return 1
   rm -f "$tmp/seen"/*
-  (cd "$tmp/checkout" && SEEN="$tmp/seen" PATH="$tmp/bin:$PATH" bash -c "$line" </dev/null)
+  (
+    cd "$tmp/checkout" &&
+      env -i HOME="$tmp/home" PATH="$tmp/bin:$PATH" SEEN="$tmp/seen" bash -c "$line" </dev/null
+  )
 }
 keytool_list() { # <keystore> <password>
   KEYSTORE_TEST_PASSWORD=$2 keytool -J-Duser.language=en -list -v -keystore "$1" \
