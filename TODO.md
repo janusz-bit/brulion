@@ -391,19 +391,6 @@ no open items left.
   * **Tests:** `tests/scripts/tst_ux_bench.sh`, desktop E2E verifying `app chat start --project`
     creates a listed thread, and a UX-bench smoke run covering the agent scenarios.
 
-* **Verify bundled Hunspell dictionary paths in desktop packages and trigger `rust.yml` on
-  `src-tauri/resources/dictionaries/**`** *(proposed by Opus 5.5 in PR #298, 2026-12-14)*
-  * **Problem:** `.github/workflows/rust.yml` does not trigger when only
-    `src-tauri/resources/dictionaries/**` changes even though `brulion-spell`'s shipped-dictionary
-    test reads those files, and `.github/workflows/tauri-desktop.yml` does not unpack built
-    `.deb`/AppImage/`.dmg`/NSIS packages to assert `dictionaries/*.{aff,dic}` lands where
-    `bundled_dictionary_dirs` searches.
-  * **Done when:** `rust.yml` triggers on `src-tauri/resources/dictionaries/**`, and
-    `tauri-desktop.yml` checks packaged desktop artifacts for `dictionaries/{en_US,pl_PL,de_DE}.{aff,dic}`
-    at each platform's expected path.
-  * **Tests:** `python3 tests/scripts/tst_pages_workflows.py .`, PyYAML validation of touched
-    workflows, and CI run of `tauri-desktop.yml` verifying all four desktop package targets.
-
 * **Batch multi-cell Bases writes in one `bases.saveCells` RPC and wire `onCellsSave` to embedded
   bases** *(proposed by Fable 5.2 in PR #314, 2026-12-14)*
   * **Problem:** Multi-cell paste/cut/clear/undo in Bases still issues N separate `bases.save` RPC
@@ -716,3 +703,18 @@ no open items left.
     text-comparison test.
   * **Tests:** `npm --prefix web run check` with `web/src/shell/clickCaretOffset.test.tsx` and
     `web/src/shell/BlockItemCaret.test.tsx` green.
+
+* **Trigger `tauri-release.yml` `preflight` on `.github/workflows/rust.yml` and
+  `.github/workflows/tauri-desktop.yml`, and document `check-desktop-dictionaries.py` in
+  `docs/RELEASE_TAURI.md`** *(proposed by Gemini 4 Neon in PR #360, 2026-12-14)*
+  * **Problem:** `.github/workflows/tauri-release.yml` `on.pull_request.paths` does not include
+    `.github/workflows/rust.yml` or `.github/workflows/tauri-desktop.yml`, so PRs touching only
+    those workflows do not automatically run `tests/scripts/tst_pages_workflows.py`; also
+    `docs/RELEASE_TAURI.md` does not yet list `scripts/check-desktop-dictionaries.py`, the
+    expanded `tauri-desktop.yml` PR triggers, the Windows portable `.zip` dictionaries, or
+    `tests/scripts/tst_check_desktop_dictionaries.py` under "Checking Scripts & Workflows Locally".
+  * **Done when:** Both workflows are added to `tauri-release.yml` `on.pull_request.paths` (and
+    asserted in `tests/scripts/tst_pages_workflows.py`), and `docs/RELEASE_TAURI.md` documents the
+    desktop dictionary verification script and test.
+  * **Tests:** `python3 tests/scripts/tst_pages_workflows.py .` and PyYAML validation of
+    `.github/workflows/tauri-release.yml`.
