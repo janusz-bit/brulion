@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Tests how .github/workflows/ deploy to GitHub Pages (docs/RELEASE_TAURI.md, "GitHub Pages") and
-what tauri-release.yml's preflight checks before a release is built.
+"""Tests how .github/workflows/ deploy to GitHub Pages (docs/RELEASE_TAURI.md, "GitHub Pages"),
+what tauri-release.yml's preflight checks before a release is built, and how rust.yml /
+tauri-desktop.yml guard the bundled Hunspell dictionaries.
 
 The site has one owner: .github/workflows/fdroid.yml deploys the whole of it — the download page,
 the F-Droid repository in repo/, the browser app in app/, privacy.html. A Pages deployment replaces
@@ -241,6 +242,70 @@ expect("fdroid.yml names its caller, tauri-release.yml", "tauri-release.yml" in 
 build_runs = "\n".join(str(step.get("run", "")) for step in jobs["build"]["steps"])
 for path in ("index.html", "privacy.html", "repo/index-v2.json", "repo/entry.jar", "app/index.html", "app/wasm/brulion_wasm_bg.wasm"):
     expect(f"fdroid.yml: the site is checked for {path} before it is uploaded", f"dist-fdroid/{path}" in build_runs)
+
+# --- bundled Hunspell dictionaries (rust.yml & tauri-desktop.yml) ------------------------------------
+rust_wf, desktop_wf = docs["rust.yml"], docs["tauri-desktop.yml"]
+rust_push_paths = rust_wf["on"]["push"]["paths"]
+expect(
+    "rust.yml: push paths include src-tauri/resources/dictionaries/** for brulion-spell's shipped-dictionary test",
+    "src-tauri/resources/dictionaries/**" in rust_push_paths,
+)
+
+desktop_pr_paths = desktop_wf["on"].get("pull_request", {}).get("paths", [])
+for path in (
+    "src-tauri/tauri.conf.json",
+    "src-tauri/resources/dictionaries/**",
+    "scripts/check-desktop-dictionaries.py",
+    "tests/scripts/tst_check_desktop_dictionaries.py",
+    ".github/workflows/tauri-desktop.yml",
+):
+    expect(f"tauri-desktop.yml: a pull request that changes {path} runs the desktop packaging checks", path in desktop_pr_paths)
+
+plan_job = desktop_wf["jobs"]["plan"]
+plan_unit_test_steps = steps_running(plan_job, "python3 tests/scripts/tst_check_desktop_dictionaries.py")
+expect(
+    "tauri-desktop.yml: plan runs python3 tests/scripts/tst_check_desktop_dictionaries.py",
+    plan_unit_test_steps,
+)
+expect(
+    "... and its failure fails the job (no continue-on-error)",
+    plan_unit_test_steps and not any(step.get("continue-on-error") for step in plan_unit_test_steps),
+)
+expect(
+    "... for a pull request",
+    any(condition(step) in ("", "github.event_name == 'pull_request'") for step in plan_unit_test_steps),
+)
+
+pkg_job = desktop_wf["jobs"]["package"]
+pkg_steps = pkg_job["steps"]
+stage_indices = [i for i, step in enumerate(pkg_steps) if step.get("name") == "Stage desktop bundles"]
+expect("tauri-desktop.yml: package has a 'Stage desktop bundles' step", stage_indices)
+if stage_indices:
+    stage_run = str(pkg_steps[stage_indices[0]].get("run", ""))
+    expect(
+        "tauri-desktop.yml: Windows portable .zip includes src-tauri/target/release/dictionaries beside brulion.exe",
+        "src-tauri/target/release/dictionaries" in stage_run,
+    )
+
+dict_check_indices = [
+    i
+    for i, step in enumerate(pkg_steps)
+    if "scripts/check-desktop-dictionaries.py" in str(step.get("run", ""))
+    and "--dir dist-desktop" in str(step.get("run", ""))
+    and "--source-dir src-tauri/resources/dictionaries" in str(step.get("run", ""))
+]
+expect(
+    "tauri-desktop.yml: package runs scripts/check-desktop-dictionaries.py on dist-desktop against src-tauri/resources/dictionaries",
+    dict_check_indices,
+)
+if dict_check_indices:
+    idx = dict_check_indices[0]
+    step = pkg_steps[idx]
+    expect("... in every run and on every OS (no `if`)", "if" not in step)
+    expect("... and its failure fails the job (no continue-on-error)", not step.get("continue-on-error"))
+    expect("... after staging desktop bundles", stage_indices and idx > stage_indices[0])
+    uploads = steps_using(pkg_job, "actions/upload-artifact")
+    expect("... before uploading desktop artifacts", uploads and idx < min(uploads))
 
 print()
 if failed:

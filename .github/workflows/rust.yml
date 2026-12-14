@@ -9,6 +9,8 @@ on:
     branches-ignore: [release]
     paths:
       - rust/**
+      # brulion-spell's shipped-dictionary test reads src-tauri/resources/dictionaries/.
+      - src-tauri/resources/dictionaries/**
       - scripts/rust-setup.sh
       - scripts/rust-bridge-check.py
       - tests/scripts/tst_rust_bridge_check.py

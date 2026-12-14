@@ -4,7 +4,8 @@
 #   - Windows x86_64 (windows-2022):                     NSIS .exe, MSI .msi, portable .zip
 #   - macOS arm64   (macos-15):                          .dmg
 # Reusable via `workflow_call` (for release.yml), runnable manually via `workflow_dispatch`,
-# and validated on PRs touching src-tauri/tauri.conf.json or this workflow.
+# and validated on PRs touching src-tauri/tauri.conf.json, bundled dictionaries, their checker,
+# or this workflow.
 name: Tauri Desktop Packages
 
 on:
@@ -31,6 +32,9 @@ on:
   pull_request:
     paths:
       - src-tauri/tauri.conf.json
+      - src-tauri/resources/dictionaries/**
+      - scripts/check-desktop-dictionaries.py
+      - tests/scripts/tst_check_desktop_dictionaries.py
       - .github/workflows/tauri-desktop.yml
 
 concurrency:
@@ -53,6 +57,15 @@ jobs:
     outputs:
       matrix: ${{ steps.select.outputs.matrix }}
     steps:
+      - name: Checkout repository for dictionary-check tests
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v7
+
+      - name: Test scripts/check-desktop-dictionaries.py
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: python3 tests/scripts/tst_check_desktop_dictionaries.py
+
       - name: Select targets
         id: select
         shell: bash
@@ -323,8 +336,10 @@ jobs:
               (( ${#nsis[@]} > 0 )) || { echo "::error::No NSIS .exe installer produced"; exit 1; }
               (( ${#msis[@]} > 0 )) || { echo "::error::No MSI .msi installer produced"; exit 1; }
               test -f src-tauri/target/release/brulion.exe || { echo "::error::Missing src-tauri/target/release/brulion.exe"; exit 1; }
+              test -d src-tauri/target/release/dictionaries || { echo "::error::Missing src-tauri/target/release/dictionaries"; exit 1; }
               cp -- "${nsis[@]}" "${msis[@]}" dist-desktop/
-              pwsh -NoProfile -Command 'Compress-Archive -Path "src-tauri/target/release/brulion.exe" -DestinationPath "dist-desktop/brulion-$($env:VERSION)-windows-x86_64-tauri.zip" -Force'
+              # shellcheck disable=SC2016
+              pwsh -NoProfile -Command 'Compress-Archive -LiteralPath @("src-tauri/target/release/brulion.exe", "src-tauri/target/release/dictionaries") -DestinationPath "dist-desktop/brulion-$($env:VERSION)-windows-x86_64-tauri.zip" -Force'
               ;;
             macOS)
               dmgs=(src-tauri/target/release/bundle/dmg/*.dmg)
@@ -360,6 +375,29 @@ jobs:
               echo "| $(basename "$f") | ${size} | \`${sum}\` |"
             done
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify bundled Hunspell dictionaries in desktop packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          if command -v python3 >/dev/null 2>&1 && python3 --version >/dev/null 2>&1; then
+            py=python3
+          else
+            py=python
+          fi
+          case "$RUNNER_OS" in
+            Linux) platform=linux ;;
+            macOS) platform=macos ;;
+            Windows) platform=windows ;;
+            *)
+              echo "::error::Unsupported RUNNER_OS: $RUNNER_OS"
+              exit 1
+              ;;
+          esac
+          "$py" scripts/check-desktop-dictionaries.py \
+            --dir dist-desktop \
+            --platform "$platform" \
+            --source-dir src-tauri/resources/dictionaries
 
       - name: Upload desktop bundles
         uses: actions/upload-artifact@v7
