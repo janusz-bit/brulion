@@ -89,18 +89,6 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
   * **Tests:** `cargo test` in `rust/`, `src-tauri/`, and `plugins/` (including
     `brulion-wasm-plugins` `builtin_freshness`), plus `npm --prefix web run check`.
 
-* **Avoid exposing host Tailscale tailnet identity in isolated/fresh profiles (`Agents → Devices`)**
-  *(proposed by Opus 5.5 in PR #316, 2026-12-14)*
-  * **Problem:** An isolated profile (`scripts/app-control.sh` or fresh profile where remote device
-    pairing has never been enabled) probes host `tailscaled` and displays
-    `"Tailscale running · <tailnet>"` in Agents → Devices, leaking host network identity into
-    isolated instances and screenshots.
-  * **Done when:** Host `tailscaled` probing is gated behind an explicit user opt-in / remote-device
-    setting (or disabled when an isolated profile flag / env is set), without breaking normal paired
-    device discovery when enabled.
-  * **Tests:** Rust unit tests in `src-tauri` / `brulion-cli-serve` verifying isolated/unenabled
-    profiles do not probe or surface host tailnet names, plus Vitest for `AgentsView` Devices panel.
-
 * **Expose resolved note links (`brulion.links`) to plugins so `fiszki` PageRank avoids full-vault
   reads** *(proposed by Opus 5.5 in PR #324, 2026-12-14)*
   * **Problem:** `plugins/fiszki/src/notegraph.rs` reads every note through the plugin host on each
