@@ -2781,7 +2781,9 @@ pub struct AppSettingsSnapshot {
     pub light_picture_backing: bool,
     #[serde(default = "default_true")]
     pub code_line_numbers: bool,
-    #[serde(default = "default_true")]
+    // Off until the user consents: remote `https://` pictures in notes contact no server before
+    // that (docs/SYNTAX.md §2). A persisted profile without the field stays off as well.
+    #[serde(default)]
     pub web_pictures_shown: bool,
     #[serde(default)]
     pub properties_expanded: bool,
@@ -2890,7 +2892,7 @@ impl Default for AppSettingsSnapshot {
             picture_frames: true,
             light_picture_backing: false,
             code_line_numbers: true,
-            web_pictures_shown: true,
+            web_pictures_shown: false,
             properties_expanded: false,
             vim_mode: false,
             ocr_enabled: false,

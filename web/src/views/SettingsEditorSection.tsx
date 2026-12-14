@@ -189,7 +189,8 @@ export function SettingsEditorSection({
   const pictureFrames = settings?.pictureFrames ?? true;
   const lightPictureBacking = settings?.lightPictureBacking ?? false;
   const codeLineNumbers = settings?.codeLineNumbers ?? true;
-  const webPicturesShown = settings?.webPicturesShown ?? true;
+  // Off until settings load: an unknown answer never lets web pictures through.
+  const webPicturesShown = settings?.webPicturesShown === true;
 
   const showSpell = (field: keyof SpellSettings, config: SpellSettings) => {
     if (!isMounted()) return;

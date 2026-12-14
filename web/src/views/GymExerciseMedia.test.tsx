@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GymMediaDto, GymSummaryResult } from '@/rpc';
+import { mockAppSettings } from '@/rpc/transports/mock';
 import { useAppStore } from '@/store/appStore';
 import {
   findExerciseNoteMedia,
@@ -139,6 +140,8 @@ describe('GymView exercise photos and videos', () => {
     useAppStore.setState(
       {
         language: 'en',
+        // The gallery tests below are about showing web photos, so the user turned them on.
+        settings: mockAppSettings({ language: 'en', webPicturesShown: true }),
         vaultPath: '/notes',
         attachments: [],
         extensions: [],
@@ -307,6 +310,30 @@ describe('GymView exercise photos and videos', () => {
       'src',
       START,
     );
+  });
+
+  it('keeps web photos and thumbnails back while settings have not loaded', async () => {
+    useAppStore.setState({ settings: null });
+    await renderGym();
+    fireEvent.click(await screen.findByTestId('gym-tab-catalog'));
+    // No start-frame thumbnail is fetched for the catalog row.
+    const squatRow = await screen.findByTestId('gym-catalog-row-back-squat');
+    expect(squatRow.querySelector('.gym-media-thumb img')).toBeNull();
+    fireEvent.click(screen.getByTestId('gym-catalog-row-btn-back-squat'));
+    const gallery = await screen.findByTestId('gym-catalog-media-back-squat');
+    expect(within(gallery).queryByTestId('gym-catalog-media-back-squat-frame-img')).toBeNull();
+    expect(within(gallery).getByTestId('gym-catalog-media-back-squat-web-off')).toHaveTextContent(
+      'Pictures from the web are off.',
+    );
+    expect(document.querySelector(`img[src^="${BASE}"]`)).toBeNull();
+  });
+
+  it('keeps web photos back with the default settings of a fresh profile', async () => {
+    useAppStore.setState({ settings: mockAppSettings({ language: 'en' }) });
+    const gallery = await openCatalogDetail();
+    expect(within(gallery).queryByTestId('gym-catalog-media-back-squat-frame-img')).toBeNull();
+    expect(within(gallery).getByTestId('gym-catalog-media-back-squat-web-off')).toBeInTheDocument();
+    expect(document.querySelector(`img[src^="${BASE}"]`)).toBeNull();
   });
 
   it('gives active workout rows a compact photos-and-videos toggle', async () => {

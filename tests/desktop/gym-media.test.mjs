@@ -64,8 +64,12 @@ test("an exercise note's photos and videos show in the workout and the catalog",
   assert.ok(await app.exists({ text: 'Brak pliku: brak-pliku.webm', within }));
   assert.equal(await app.exists({ text: 'poza-notatnikiem', within }), false);
   assert.equal(await app.exists({ text: 'javascript', within }), false);
-  // The catalog's frames: the start frame (or, offline, the "unavailable" tile).
-  assert.ok(await app.exists({ objectName: `${gallery}-frames`, within }));
+  // On a fresh profile (webPicturesShown defaults to false), remote catalog frames wait behind
+  // explicit consent while notebook media shows immediately.
+  assert.ok(await app.exists({ objectName: `${gallery}-web-off`, within }), 'web pictures consent gate');
+  assert.equal(await app.exists({ objectName: `${gallery}-frames`, within }), false);
+  await app.click({ objectName: `${gallery}-web-load` });
+  await app.waitFor({ objectName: `${gallery}-frames` });
   await until(
     async () =>
       (await app.exists({ objectName: `${gallery}-frame-img`, within })) ||
@@ -89,7 +93,16 @@ test("an exercise note's photos and videos show in the workout and the catalog",
   await app.click({ objectName: 'gym-catalog-row-btn-back-squat' });
   await app.waitFor({ objectName: 'gym-catalog-media-back-squat' });
   const detail = await app.handleOf('gym-catalog-media-back-squat');
-  assert.ok(await app.exists({ objectName: 'gym-catalog-media-back-squat-frames', within: detail }));
+  assert.ok(
+    await app.exists({ objectName: 'gym-catalog-media-back-squat-web-off', within: detail }),
+    'catalog web pictures wait for consent on a fresh profile',
+  );
+  assert.equal(
+    await app.exists({ objectName: 'gym-catalog-media-back-squat-frames', within: detail }),
+    false,
+  );
+  await app.click({ objectName: 'gym-catalog-media-back-squat-web-load' });
+  await app.waitFor({ objectName: 'gym-catalog-media-back-squat-frames' });
   assert.ok(await app.exists({ objectName: 'gym-catalog-media-back-squat-video-0', within: detail }));
   if (await app.exists({ objectName: 'gym-catalog-media-back-squat-frame-1', within: detail })) {
     await app.click({ objectName: 'gym-catalog-media-back-squat-frame-1' });

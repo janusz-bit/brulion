@@ -1256,7 +1256,7 @@ export function mockAppSettings(overrides: Partial<AppSettingsSnapshot> = {}): A
     pictureFrames: true,
     lightPictureBacking: false,
     codeLineNumbers: true,
-    webPicturesShown: true,
+    webPicturesShown: false,
     propertiesExpanded: false,
     vimMode: false,
     ocrEnabled: false,

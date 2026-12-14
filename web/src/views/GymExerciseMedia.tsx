@@ -115,7 +115,7 @@ export function ExerciseMedia({
   const { t } = useI18n();
   const vaultPath = useAppStore((s) => s.vaultPath);
   const attachments = useAppStore((s) => s.attachments);
-  const webPicturesShown = useAppStore((s) => s.settings?.webPicturesShown ?? true);
+  const webPicturesShown = useAppStore((s) => s.settings?.webPicturesShown === true);
   const [webConsent, setWebConsent] = useState(false);
   const webAllowed = webPicturesShown || webConsent;
 
@@ -486,7 +486,7 @@ export interface ExerciseThumbProps {
 
 /** A catalog row's small start frame (decorative: the row names the exercise). */
 export function ExerciseThumb({ pictures = [], media = [] }: ExerciseThumbProps) {
-  const webPicturesShown = useAppStore((s) => s.settings?.webPicturesShown ?? true);
+  const webPicturesShown = useAppStore((s) => s.settings?.webPicturesShown === true);
   const [failed, setFailed] = useState(false);
   const first = pictures.map(safeHttpsUrl).find((u): u is string => u !== null);
   const hasVideo = media.some((m) => m.kind === 'video' && !m.missing);
