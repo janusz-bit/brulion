@@ -5,6 +5,7 @@ import { useI18n } from '@/i18n/useI18n';
 import { desktopReturnToMain, isTauriRuntime, type PageDetail } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { PageView } from '@/views/PageView';
+import { ViewErrorBoundary } from './ErrorBoundary';
 import { LockScreenOverlay } from './LockScreenOverlay';
 
 export interface PageWindowShellProps {
@@ -247,7 +248,9 @@ export function PageWindowShell({ initialPageId }: PageWindowShellProps) {
             }
           />
         ) : (
-          <PageView pageOverride={page} isStandaloneWindow />
+          <ViewErrorBoundary scope="view" name="page-window" resetKey={page.id}>
+            <PageView pageOverride={page} isStandaloneWindow />
+          </ViewErrorBoundary>
         )}
       </main>
 

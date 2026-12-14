@@ -29,6 +29,7 @@ import { SearchView } from '@/views/SearchView';
 import { TagsView } from '@/views/TagsView';
 import { TasksView } from '@/views/TasksView';
 import { CommandPalette } from './CommandPalette';
+import { ViewErrorBoundary } from './ErrorBoundary';
 import { Inspector } from './Inspector';
 import { useAndroidBackSync } from './androidBack';
 import { lazyWithPreload, scheduleIdlePreload } from './lazyShell';
@@ -37,6 +38,7 @@ import { LockScreenOverlay } from './LockScreenOverlay';
 import { MobileChrome } from './MobileChrome';
 import { MobileKeyboardBar } from './MobileKeyboardBar';
 import { NotificationCenterPopover } from './NotificationCenterPopover';
+import { OverlayErrorBoundary } from './OverlayErrorBoundary';
 import { PageTree } from './PageTree';
 import { QuickSwitcher } from './QuickSwitcher';
 import { Rail } from './Rail';
@@ -218,6 +220,7 @@ export function AppShell() {
   const setGlobalReplaceOpen = useAppStore((s) => s.setGlobalReplaceOpen);
   const toggleInspector = useAppStore((s) => s.toggleInspector);
   const toggleChatSidePane = useAppStore((s) => s.toggleChatSidePane);
+  const chatSidePaneOpen = useAppStore((s) => s.chatSidePaneOpen);
   const dictationOpen = useAppStore((s) => s.dictationOpen);
   const startDictation = useAppStore((s) => s.startDictation);
   const stopDictation = useAppStore((s) => s.stopDictation);
@@ -917,28 +920,62 @@ export function AppShell() {
     </div>
   );
 
-  const renderLazyModal = (open: boolean, node: ReactNode) =>
-    open ? (
-      <Suspense
-        fallback={
-          <div className="shell-lazy-fallback shell-lazy-fallback--modal" role="status">
-            <Spinner size={20} label={t('loading')} />
-          </div>
-        }
-      >
-        {node}
-      </Suspense>
-    ) : null;
+  // Every dialog, sheet and popover the shell mounts has a boundary of its own: one that fails
+  // to render says so in a small dialog ("Try again", "Close") and the window goes on
+  // (docs/TAURI.md "When a view fails to render"). `close` clears its open flag in the store.
+  const overlay = (name: string, open: boolean, close: (() => void) | undefined, node: ReactNode) => (
+    <OverlayErrorBoundary name={name} open={open} onClose={close}>
+      {node}
+    </OverlayErrorBoundary>
+  );
+
+  const renderLazyModal = (
+    name: string,
+    open: boolean,
+    close: (() => void) | undefined,
+    node: ReactNode,
+  ) =>
+    open
+      ? overlay(
+          name,
+          open,
+          close,
+          <Suspense
+            fallback={
+              <div className="shell-lazy-fallback shell-lazy-fallback--modal" role="status">
+                <Spinner size={20} label={t('loading')} />
+              </div>
+            }
+          >
+            {node}
+          </Suspense>,
+        )
+      : null;
+
+  const store = useAppStore.getState;
+
+  const viewReplacement = !bypassedViewReplacements[activeDestination]
+    ? findViewReplacement({
+        destination: activeDestination,
+        overlay: extensionOverlay,
+        extensions,
+        restrictedMode,
+      })
+    : null;
+
+  // The side panel follows the page: another page is another try.
+  const inspectorResetKey = `${activeDestination}|${activePage?.id ?? ''}`;
+
+  // What the view's boundary retries on: going anywhere else renders the view anew.
+  const viewResetKey = [
+    activeDestination,
+    activeTabId ?? '',
+    activeDestination === 'page' ? (activePage?.id ?? '') : '',
+    activeDestination === 'extension' ? `${activeExtensionId ?? ''}/${activeExtensionViewId ?? ''}` : '',
+    viewReplacement ? `${viewReplacement.extension}/${viewReplacement.view}` : '',
+  ].join('|');
 
   const renderActiveView = () => {
-    const viewReplacement = !bypassedViewReplacements[activeDestination]
-      ? findViewReplacement({
-          destination: activeDestination,
-          overlay: extensionOverlay,
-          extensions,
-          restrictedMode,
-        })
-      : null;
     if (viewReplacement) {
       return (
         <ExtensionHostView
@@ -1017,7 +1054,11 @@ export function AppShell() {
       <div className="app-shell__body" inert={introOpen || startScreenOpen || undefined}>
         {!isMobileChrome && !focusMode ? <Rail tablet={!isDesktop} /> : null}
 
-        {showDesktopTree ? <PageTree /> : null}
+        {showDesktopTree ? (
+          <ViewErrorBoundary scope="page-tree" layout="panel" frame="shell-tree">
+            <PageTree />
+          </ViewErrorBoundary>
+        ) : null}
 
         <div className="shell-workspace">
           <div className="shell-banners" data-testid="shell-banners">
@@ -1068,29 +1109,59 @@ export function AppShell() {
                   {t('exitFocusMode')}
                 </Button>
               ) : null}
-              <Suspense fallback={lazyFallback}>{renderActiveView()}</Suspense>
+              <ViewErrorBoundary
+                scope="view"
+                name={activeDestination}
+                resetKey={viewResetKey}
+                action={
+                  viewReplacement
+                    ? {
+                        label: t('extUseBuiltinView'),
+                        onClick: () => bypassViewReplacement(activeDestination),
+                        testId: 'render-error-use-builtin',
+                      }
+                    : undefined
+                }
+              >
+                <Suspense fallback={lazyFallback}>{renderActiveView()}</Suspense>
+              </ViewErrorBoundary>
             </main>
             {isDesktop && !focusMode && splitPage ? (
               <section
                 className="shell-sheet shell-sheet--split"
                 aria-label={splitPage.title || t('untitledPage')}
               >
-                <PageView
-                  pageOverride={splitPage}
-                  isSplitPane
-                  onCloseSplitPane={closeSplitPane}
-                  onPromoteSplitPane={() => {
-                    const targetId = splitPage.id;
-                    closeSplitPane();
-                    void openPage(targetId);
-                  }}
-                />
+                <ViewErrorBoundary
+                  scope="split"
+                  resetKey={splitPage.id}
+                  onClose={closeSplitPane}
+                >
+                  <PageView
+                    pageOverride={splitPage}
+                    isSplitPane
+                    onCloseSplitPane={closeSplitPane}
+                    onPromoteSplitPane={() => {
+                      const targetId = splitPage.id;
+                      closeSplitPane();
+                      void openPage(targetId);
+                    }}
+                  />
+                </ViewErrorBoundary>
               </section>
             ) : null}
           </div>
         </div>
 
-        {showDesktopInspector ? <Inspector /> : null}
+        {showDesktopInspector ? (
+          <ViewErrorBoundary
+            scope="inspector"
+            layout="panel"
+            frame="shell-inspector"
+            resetKey={inspectorResetKey}
+          >
+            <Inspector />
+          </ViewErrorBoundary>
+        ) : null}
         {showTabletInspectorToggle && !showTabletInspectorSheet ? (
           <button
             type="button"
@@ -1129,44 +1200,152 @@ export function AppShell() {
                 />
               </div>
               <div className="mobile-inspector-drawer__body">
-                <Inspector />
+                <ViewErrorBoundary
+            scope="inspector"
+            layout="panel"
+            frame="shell-inspector"
+            resetKey={inspectorResetKey}
+          >
+                  <Inspector />
+                </ViewErrorBoundary>
               </div>
             </div>
           </div>
         ) : null}
-        <ChatSidePane compact={isMobileChrome} />
+        {overlay(
+          'chat-pane',
+          chatSidePaneOpen,
+          () => store().setChatSidePaneOpen(false),
+          <ChatSidePane compact={isMobileChrome} />,
+        )}
       </div>
 
       <LiveDictationBar />
       <MediaNowPlaying />
       {isDesktop && !focusMode ? <StatusBar /> : null}
-      <MediaFullscreen />
-      <ShellAiReportDialog />
-      <ShellMacroDialog />
-      <ShellExtensionApproval />
-      <ShellExtensionQuestion />
-      <ShellExtensionSettings />
+      {overlay(
+        'media-fullscreen',
+        mediaFullscreen,
+        () => store().setMediaFullscreenOpen(false),
+        <MediaFullscreen />,
+      )}
+      {overlay(
+        'ai-report',
+        Boolean(aiReportTarget),
+        () => store().closeAiReportDialog(),
+        <ShellAiReportDialog />,
+      )}
+      {overlay('macro', Boolean(macroDialog), () => store().closeMacroDialog(), <ShellMacroDialog />)}
+      {overlay(
+        'extension-approval',
+        Boolean(extensionApprovalTarget),
+        () => store().closeExtensionApproval(),
+        <ShellExtensionApproval />,
+      )}
+      {overlay(
+        'extension-question',
+        Boolean(extensionQuestion),
+        () => store().closeExtensionQuestion(),
+        <ShellExtensionQuestion />,
+      )}
+      {overlay(
+        'extension-settings',
+        Boolean(extensionSettingsTarget),
+        () => store().closeExtensionSettings(),
+        <ShellExtensionSettings />,
+      )}
 
-      <CommandPalette />
-      <QuickSwitcher />
-      {renderLazyModal(vaultSwitcherOpen, <VaultSwitcherModal />)}
-      {renderLazyModal(globalReplaceOpen, <GlobalReplaceModal />)}
-      {renderLazyModal(conflictModalOpen, <ConflictResolverModal />)}
-      {renderLazyModal(syncDeletionGuardOpen, <SyncDeletionGuardModal />)}
-      {renderLazyModal(shortcutsOpen, <ShortcutsModal />)}
-      {renderLazyModal(maintenanceModalOpen, <VaultMaintenanceModal />)}
-      <TemplatePickerModal />
-      <FolderActionModal />
-      {renderLazyModal(appLockModalOpen, <AppLockModal />)}
-      {renderLazyModal(themePagesModalOpen, <ThemePagesModal />)}
-      {renderLazyModal(drawingBoardOpen, <DrawingBoardModal />)}
-      {renderLazyModal(scanViewOpen, <ScanView />)}
-      {renderLazyModal(logsOpen, <LogsView compact={isMobileChrome} />)}
-      {renderLazyModal(startScreenOpen, <StartView />)}
-      {renderLazyModal(introOpen, <IntroView />)}
-      <QuickCaptureModal compact={isMobileChrome} />
-      <TrayCalendarPreviewModal />
-      <NotificationCenterPopover mobile={isMobileChrome} />
+      {overlay('palette', paletteOpen, () => setPaletteOpen(false), <CommandPalette />)}
+      {overlay('switcher', switcherOpen, () => setSwitcherOpen(false), <QuickSwitcher />)}
+      {renderLazyModal(
+        'vault-switcher',
+        vaultSwitcherOpen,
+        () => store().setVaultSwitcherOpen(false),
+        <VaultSwitcherModal />,
+      )}
+      {renderLazyModal(
+        'global-replace',
+        globalReplaceOpen,
+        () => setGlobalReplaceOpen(false),
+        <GlobalReplaceModal />,
+      )}
+      {renderLazyModal(
+        'conflicts',
+        conflictModalOpen,
+        () => store().setConflictModalOpen(false),
+        <ConflictResolverModal />,
+      )}
+      {renderLazyModal(
+        'sync-deletion-guard',
+        syncDeletionGuardOpen,
+        () => store().setSyncDeletionGuardOpen(false),
+        <SyncDeletionGuardModal />,
+      )}
+      {renderLazyModal('shortcuts', shortcutsOpen, () => setShortcutsOpen(false), <ShortcutsModal />)}
+      {renderLazyModal(
+        'maintenance',
+        maintenanceModalOpen,
+        () => store().setMaintenanceModalOpen(false),
+        <VaultMaintenanceModal />,
+      )}
+      {overlay(
+        'template-picker',
+        templatePickerOpen,
+        () => store().setTemplatePickerOpen(false),
+        <TemplatePickerModal />,
+      )}
+      {overlay(
+        'folder-action',
+        Boolean(folderModal),
+        () => store().setFolderModal(null),
+        <FolderActionModal />,
+      )}
+      {renderLazyModal(
+        'app-lock',
+        appLockModalOpen,
+        () => store().setAppLockModalOpen(false),
+        <AppLockModal />,
+      )}
+      {renderLazyModal(
+        'theme-pages',
+        themePagesModalOpen,
+        () => store().setThemePagesModalOpen(false),
+        <ThemePagesModal />,
+      )}
+      {renderLazyModal(
+        'drawing-board',
+        drawingBoardOpen,
+        () => store().closeDrawingBoard(),
+        <DrawingBoardModal />,
+      )}
+      {renderLazyModal('scan', scanViewOpen, () => store().closeScanView(), <ScanView />)}
+      {renderLazyModal(
+        'logs',
+        logsOpen,
+        () => store().setLogsOpen(false),
+        <LogsView compact={isMobileChrome} />,
+      )}
+      {/* The start screen and the first-run setup have nothing behind them to close to. */}
+      {renderLazyModal('start', startScreenOpen, undefined, <StartView />)}
+      {renderLazyModal('intro', introOpen, undefined, <IntroView />)}
+      {overlay(
+        'quick-capture',
+        quickCaptureOpen,
+        () => store().closeQuickCapture(),
+        <QuickCaptureModal compact={isMobileChrome} />,
+      )}
+      {overlay(
+        'tray-preview',
+        trayPreviewOpen,
+        () => store().setTrayPreviewOpen(false),
+        <TrayCalendarPreviewModal />,
+      )}
+      {overlay(
+        'notifications',
+        notificationsOpen,
+        () => store().setNotificationsOpen(false),
+        <NotificationCenterPopover mobile={isMobileChrome} />,
+      )}
       <AndroidPlatformBridge />
       <LockScreenOverlay />
       <ToastStack toasts={toasts} onDismiss={dismissToast} closeLabel={t('close')} />

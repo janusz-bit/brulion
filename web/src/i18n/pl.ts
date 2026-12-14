@@ -5465,6 +5465,17 @@ export const pl = {
   inspectorStackOpenMain: "Otwórz jako główną",
   inspectorStackRemove: "Usuń ze stosu",
   inspectorStackHint: "Shift+Klik: stos w panelu · Alt+Klik: podział",
+  renderErrorRootTitle: "Brulion napotkał błąd",
+  renderErrorRootBody: "Nie udało się pokazać okna. Notatki są zapisane na dysku — odśwież, aby pracować dalej.",
+  renderErrorReload: "Odśwież",
+  renderErrorCopyDetails: "Kopiuj szczegóły",
+  renderErrorCopied: "Skopiowano",
+  renderErrorDetailsLabel: "Szczegóły błędu",
+  renderErrorViewTitle: "Nie udało się pokazać tego widoku",
+  renderErrorPanelTitle: "Nie udało się pokazać tego panelu",
+  renderErrorDialogTitle: "Nie udało się pokazać tego okna",
+  renderErrorViewBody: "Reszta Brulionu działa dalej, a to, co wpisano, jest zapisane.",
+  renderErrorTryAgain: "Spróbuj ponownie",
 } as const;
 
 export type TranslationKey = keyof typeof pl;

@@ -1,16 +1,21 @@
 import { StrictMode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, type Root, type RootOptions } from 'react-dom/client';
 import { detectInitialLanguage, loadLanguage } from '@/i18n';
 import type { WebRuntime } from '@/rpc';
 import { BootFrame } from '@/shell/BootFrame';
+import { renderErrorRootOptions } from '@/shell/renderErrors';
+import { RootErrorBoundary } from '@/shell/RootErrorBoundary';
 import { markStartup } from '@/shell/startupTiming';
 import { App } from './App';
 
 export interface StartAppOptions {
   /** Creates the RPC runtime (Tauri IPC, the browser's WebAssembly shell or the mock). */
   initRuntime: () => Promise<Pick<WebRuntime, 'client'> & Partial<Pick<WebRuntime, 'persistence'>>>;
-  /** Mounts the root (tests pass their own). */
-  createRootFn?: (el: HTMLElement) => Root;
+  /**
+   * Mounts the root (tests pass their own). `options` carries the hooks that log render errors
+   * (`onCaughtError`, `onUncaughtError`).
+   */
+  createRootFn?: (el: HTMLElement, options: RootOptions) => Root;
 }
 
 /**
@@ -18,12 +23,33 @@ export interface StartAppOptions {
  * run's language is fetched while the runtime starts (the WebAssembly shell takes a while), and
  * `App` replaces the frame as soon as the runtime is there. A runtime that cannot start shows a
  * card with the reason and a reload button.
+ *
+ * An error thrown while the app renders is contained (docs/TAURI.md "When a view fails to
+ * render"): `RootErrorBoundary` shows the recovery screen for what no nearer boundary caught,
+ * and the root's own hooks write caught and uncaught errors into the event log. Should even the
+ * recovery screen fail, React empties the root — then the same plain card as for a runtime that
+ * cannot start is put there, so the window is never left blank.
  */
 export function startApp(rootEl: HTMLElement, options: StartAppOptions): Promise<void> {
   markStartup('boot');
   void loadLanguage(detectInitialLanguage()).catch(() => {});
-  const root = (options.createRootFn ?? createRoot)(rootEl);
-  root.render(
+  let root: Root | null = null;
+  const rootOptions = renderErrorRootOptions({
+    onFatal: (err) => {
+      // Not from inside React's own commit: once it is done with the tree it removed.
+      setTimeout(() => {
+        try {
+          root?.unmount();
+        } catch {
+          // Already unmounted.
+        }
+        showStartupError(rootEl, err);
+      }, 0);
+    },
+  });
+  const mounted = (options.createRootFn ?? createRoot)(rootEl, rootOptions);
+  root = mounted;
+  mounted.render(
     <StrictMode>
       <BootFrame />
     </StrictMode>,
@@ -31,14 +57,16 @@ export function startApp(rootEl: HTMLElement, options: StartAppOptions): Promise
   return options.initRuntime().then(
     (runtime) => {
       markStartup('runtime');
-      root.render(
+      mounted.render(
         <StrictMode>
-          <App client={runtime.client} persistence={runtime.persistence ?? null} />
+          <RootErrorBoundary>
+            <App client={runtime.client} persistence={runtime.persistence ?? null} />
+          </RootErrorBoundary>
         </StrictMode>,
       );
     },
     (err: unknown) => {
-      root.unmount();
+      mounted.unmount();
       showStartupError(rootEl, err);
     },
   );

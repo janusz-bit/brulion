@@ -19,25 +19,6 @@ no open items left.
 
 ## Backlog
 
-* **Contain render errors: React error boundaries around the app and each view** *(proposed by
-  Fable 5.2 audit, 2026-12-13)*
-  * **Problem:** `web/src` has no error boundary (`createRoot(rootEl).render(...)` in
-    `web/src/main.tsx:47`; no `componentDidCatch`, `getDerivedStateFromError` or
-    `onUncaughtError`). In React 19 any exception during render unmounts the whole tree, leaving a
-    blank window and losing unsaved block drafts. `src-tauri/src/webview_recovery.rs:1-16` only
-    handles a terminated WebView process (Linux). No concrete trigger is known; the gap is the
-    missing containment.
-  * **Done when:** A root boundary shows a Nocny 2 recovery screen (localized en/pl/de: what
-    happened, "Reload", "Copy details") and records the error through `diag_log_event`; each
-    destination view, the Inspector, modals and extension views have their own boundary, so a
-    failing view shows an inline error with "Try again" while the rail, tabs and editor keep
-    working; unsaved block drafts are flushed before the tree is replaced; `createRoot` gets
-    `onUncaughtError`/`onCaughtError` hooks that log.
-  * **Tests:** Vitest with a component that throws on render (root and per-view boundaries, the
-    draft flush, the diagnostics call, recovery after "Try again"); a desktop E2E test that
-    injects a throwing view through the `e2e` remote control and checks the rest of the shell
-    still answers; before/after screenshots (desktop and phone width) of the recovery screen.
-
 * **PWA: stop serving the previous release's WASM to the new frontend** *(proposed by Fable 5.2
   audit, 2026-12-13)*
   * **Problem:** The service worker serves navigations network-first but everything else
@@ -552,3 +533,39 @@ no open items left.
   * **Tests:** a `brulion-app-shell` test in `tests/quick_capture.rs` with an unreadable journal
     file (`MemFs::set_permissions`, as `tests/page_write_guard.rs` does): the call fails, the file
     is unchanged; the existing quick-capture tests still pass.
+
+* **The event log's file is never written: `init_global` loses to an earlier log line**
+  *(proposed by Fable 5.2 while containing render errors, 2026-12-14)*
+  * **Problem:** In a run of the desktop app with a new profile no `logs` folder ever appears
+    under the app's data folder (`~/.local/share/io.github.januszbit.brulion/logs` on Linux; seen
+    with `scripts/app-control.sh up`, after start-up lines and an error had been logged): the
+    event log lives in memory only, so the log dialog's "Open folder" has nothing to show and a crash leaves
+    no trace. Likely cause (read from the code, not proven): `diagnostics::global_state()`
+    (`src-tauri/src/diagnostics.rs:262-281`) creates the global logger without files on first
+    use, and a `log` record of the start-up (`record_rust_log`, e.g. `startup: index: …`) reaches
+    it before `setup` calls `diagnostics::init_global(log_dir, …)` (`src-tauri/src/lib.rs:440`),
+    whose `get_or_init` then does nothing — the folder, the state path and "detailed" are dropped.
+  * **Done when:** the logger gets its folder whatever was logged first (`init_global` attaches
+    the files, the state path and the verbosity to an already created logger and writes what it
+    held), `brulion.log` exists after the first second of a run and holds the session's start
+    line and later events, and "detailed" from `shell-state.json` is honoured at start.
+  * **Tests:** a unit test in `src-tauri/src/diagnostics.rs` (a record before the initialisation,
+    then the files are there and hold both lines); a desktop E2E test in `tests/desktop/` that
+    reads `logs/brulion.log` of the profile after start and after an event (Linux, macOS,
+    Windows paths).
+
+* **After the page is loaded again the active tab and the view shown disagree** *(proposed by
+  Fable 5.2 while containing render errors, 2026-12-14)*
+  * **Problem:** When the page is loaded again within one run of the app — the WebView recovery
+    (docs/TAURI.md "When the page's process ends") or the recovery screen's "Reload"
+    (docs/TAURI.md "When a view fails to render") — `bootstrap` (`web/src/store/appStore.ts`,
+    around `:2568-2578`) takes `tabs` and `activeTabId` from the shell, which kept them, but
+    leaves `activeDestination` at its initial `journal`. Seen in the real app: on the Tasks view,
+    the page's process ended, and the reloaded window has the tab "Zadania" selected over the
+    journal (`app state` says `view: journal`, `app find --type tab` says "Zadania").
+  * **Done when:** after a reload the view shown is the active tab's (its destination, page,
+    extension view), or the tab strip follows the view shown — one of the two, the same on
+    desktop and in the browser build; a new start of the app behaves as today.
+  * **Tests:** Vitest: `bootstrap` with a `tabs.list` whose active tab is Tasks (and one that is
+    a page) ends on that view; `tests/desktop/recovery.test.mjs` and `render-errors.test.mjs`:
+    after the reload `state.currentRoute` matches the selected tab.

@@ -30,6 +30,7 @@ import {
 } from './ipcDomInput';
 import { lastToasts } from './ipcToastLog';
 import uiMethods from './ipcUiMethods.json';
+import { applyRenderFaultAttribute, RENDER_FAULT_ATTRIBUTE } from './renderFaults';
 
 /** The control methods the page answers (the same names the Rust side sends). */
 export const IPC_UI_CONTROL_METHODS: readonly string[] = uiMethods.control;
@@ -1295,6 +1296,16 @@ function setProperty(params: Params): Json {
       el.setAttribute(kind.key, typeof value === 'string' ? value : JSON.stringify(value));
     }
     after = el.getAttribute(kind.key);
+    if (kind.key === RENDER_FAULT_ATTRIBUTE) {
+      // The tests' way to see a view fail in the real window (docs/TAURI.md "When a view fails
+      // to render"): the boundary named by the value fails to render until the attribute is
+      // written again (another name, or null). `revert` writes the old value back, so it ends
+      // the fault too.
+      applyRenderFaultAttribute(
+        typeof before === 'string' ? before : null,
+        typeof after === 'string' ? after : null,
+      );
+    }
   } else if (kind.kind === 'style') {
     const style = (el as HTMLElement).style;
     const computed = () => window.getComputedStyle(el).getPropertyValue(kind.key).trim();
