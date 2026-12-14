@@ -185,21 +185,6 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
   * **Tests:** Unit tests in `web/src/rpc/client.test.ts` covering distinct extension/PDF tabs,
     pinned tab close refusal, and localized fallback journal titles (`en`/`pl`/`de`).
 
-* **Reload agent threads after in-app sync updates `.brulion/chats/*.json` and guard
-  `persist_agent_thread` against clobbering newer disk state** *(proposed by Opus 5.5 in PR #359,
-  2026-12-14)*
-  * **Problem:** `merge_refreshed_agent_threads` in `rust/crates/brulion-app-shell/src/shell.rs`
-    only runs on vault mount/refresh and external file-watcher batches — not after in-app sync
-    writes `.brulion/chats/*.json` through the vault — and `persist_agent_thread` unconditionally
-    rewrites the whole file from memory, so a synced thread can remain hidden until reload or be
-    overwritten by stale in-memory state.
-  * **Done when:** Sync-driven vault changes under `.brulion/chats/` merge into `agent_threads` via
-    `merge_refreshed_agent_threads`, and `persist_agent_thread` avoids clobbering a newer disk
-    version.
-  * **Tests:** `brulion-app-shell` tests writing a `.brulion/chats/*.json` thread (including Polish
-    diacritics), triggering sync-source change application, checking `agents.list`, and verifying
-    persist does not clobber a newer on-disk revision.
-
 * **Preserve keystrokes typed immediately after `Enter` while a block split focuses the new block**
   *(proposed by Fable 5.2 in PR #369, 2026-12-14)*
   * **Problem:** Pressing `Enter` in a block (`BlockOutliner.tsx` `handleSplitBlock` /
