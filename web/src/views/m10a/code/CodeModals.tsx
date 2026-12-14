@@ -1,4 +1,5 @@
 import {
+  AppWindow,
   Archive,
   ArrowDownToLine,
   ArrowUpFromLine,
@@ -36,9 +37,11 @@ import {
   codeGitPr,
   codeGitStash,
   codeGitWorktrees,
+  codeOpenPreviewWindow,
   codeRepoSearch,
   codeScriptsLoad,
   codeScriptsSave,
+  normalizeCodePreviewUrl,
   openExternalUrl,
   pickVaultDirectory,
   type CodeFileEntryDto,
@@ -111,6 +114,8 @@ export interface CodeProjectHeaderProps {
   onOpenPr: () => void;
   onOpenClone: () => void;
   onOpenScripts: () => void;
+  previewScripts?: CodeScriptEntryDto[];
+  onOpenPreview?: (script: CodeScriptEntryDto) => void;
   onOpenInIde: (ide: OpenInTarget) => void;
   onQuickOpen: () => void;
   onToggleThreads: () => void;
@@ -136,6 +141,8 @@ export function CodeProjectHeader({
   onOpenPr,
   onOpenClone,
   onOpenScripts,
+  previewScripts = [],
+  onOpenPreview,
   onOpenInIde,
   onQuickOpen,
   onToggleThreads,
@@ -145,6 +152,7 @@ export function CodeProjectHeader({
   const [projMenuOpen, setProjMenuOpen] = useState(false);
   const [basePopoverOpen, setBasePopoverOpen] = useState(false);
   const [stashOpen, setStashOpen] = useState(false);
+  const [previewMenuOpen, setPreviewMenuOpen] = useState(false);
   const [ideOpen, setIdeOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
 
@@ -502,6 +510,64 @@ export function CodeProjectHeader({
           <Play size={14} />
         </button>
 
+        {/* One-click script Preview window (single button or menu when multiple scripts define previewUrl) */}
+        {previewScripts.length > 0 && onOpenPreview ? (
+          <div className="cide-header__anchor cide-header__secondary">
+            {previewScripts.length === 1 ? (
+              <button
+                type="button"
+                className="m10a-iconbtn"
+                aria-label={t('codeModeScriptOpenPreviewNamed', { name: previewScripts[0]!.name })}
+                title={t('codeModeScriptOpenPreviewNamed', { name: previewScripts[0]!.name })}
+                data-testid="code-preview-btn"
+                onClick={() => onOpenPreview(previewScripts[0]!)}
+              >
+                <AppWindow size={14} />
+                <span className="cide-header__btn-label">{t('codeModeScriptOpenPreview')}</span>
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="m10a-iconbtn"
+                  aria-label={t('codeModeScriptOpenPreview')}
+                  title={t('codeModeScriptOpenPreview')}
+                  aria-expanded={previewMenuOpen}
+                  data-testid="code-preview-btn"
+                  onClick={() => setPreviewMenuOpen((v) => !v)}
+                >
+                  <AppWindow size={14} />
+                  <span className="cide-header__btn-label">{t('codeModeScriptOpenPreview')}</span>
+                </button>
+                {previewMenuOpen ? (
+                  <div
+                    className="m10a-popover m10a-popover--end m10a-menu"
+                    role="menu"
+                    data-testid="code-preview-menu"
+                  >
+                    {previewScripts.map((sc, idx) => (
+                      <button
+                        key={sc.id}
+                        type="button"
+                        role="menuitem"
+                        className="m10a-menu__item"
+                        data-testid={`code-preview-menu-item-${idx}`}
+                        onClick={() => {
+                          onOpenPreview(sc);
+                          setPreviewMenuOpen(false);
+                        }}
+                      >
+                        <AppWindow size={13} />
+                        <span>{t('codeModeScriptOpenPreviewNamed', { name: sc.name })}</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </>
+            )}
+          </div>
+        ) : null}
+
         {/* Open in IDE */}
         <div className="cide-header__anchor cide-header__secondary">
           <button
@@ -593,6 +659,21 @@ export function CodeProjectHeader({
               <button type="button" className="m10a-menu__item" onClick={() => { setMoreOpen(false); onOpenScripts(); }}>
                 <Play size={13} /> {t('codeModeScriptsBtn')}
               </button>
+              {onOpenPreview
+                ? previewScripts.map((sc) => (
+                    <button
+                      key={`more-preview-${sc.id}`}
+                      type="button"
+                      className="m10a-menu__item"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        onOpenPreview(sc);
+                      }}
+                    >
+                      <AppWindow size={13} /> {t('codeModeScriptOpenPreviewNamed', { name: sc.name })}
+                    </button>
+                  ))
+                : null}
             </div>
           ) : null}
         </div>
@@ -1557,19 +1638,28 @@ export function CodePrDialog({
 }
 
 /* -------------------------------------------------------------------------- */
-/* Project Scripts Modal (.brulion/scripts.json + package.json)               */
+/* Project Scripts Modal (.brulion/scripts.json + t3.json + package.json)     */
 /* -------------------------------------------------------------------------- */
+
+function isEditableScriptSource(source: string): boolean {
+  const trimmed = source.trim();
+  return trimmed === '' || trimmed === 'project' || trimmed === 'brulion';
+}
 
 export function CodeScriptsModal({
   open,
   projectId,
   onClose,
   onRunScript,
+  onOpenPreview,
+  onSaved,
 }: {
   open: boolean;
   projectId: string;
   onClose: () => void;
   onRunScript: (script: CodeScriptEntryDto) => void;
+  onOpenPreview?: (script: CodeScriptEntryDto) => void | Promise<void>;
+  onSaved?: (scripts: CodeScriptEntryDto[]) => void;
 }) {
   const { t } = useI18n();
   const [scripts, setScripts] = useState<CodeScriptEntryDto[]>([]);
@@ -1580,17 +1670,40 @@ export function CodeScriptsModal({
 
   useEffect(() => {
     if (!open || !projectId) return;
+    setJsonErr('');
     void codeScriptsLoad(projectId)
       .then((res) => {
         setScripts(res.scripts);
-        const editable = res.scripts.filter((s) => s.source !== 'package.json');
+        const editable = res.scripts.filter((s) => isEditableScriptSource(s.source));
         setRawJson(JSON.stringify(editable, null, 2));
       })
       .catch(() => setScripts([]));
   }, [open, projectId]);
 
-  const brulionScripts = scripts.filter((s) => s.source !== 'package.json');
-  const detectedScripts = scripts.filter((s) => s.source === 'package.json');
+  const brulionScripts = scripts.filter((s) => isEditableScriptSource(s.source));
+  const detectedScripts = scripts.filter((s) => !isEditableScriptSource(s.source));
+
+  const handleOpenPreview = async (sc: CodeScriptEntryDto) => {
+    const valid = normalizeCodePreviewUrl(sc.previewUrl ?? '');
+    if (!valid) {
+      setJsonErr(t('codeModeScriptPreviewInvalid'));
+      return;
+    }
+    setJsonErr('');
+    try {
+      if (onOpenPreview) {
+        await onOpenPreview({ ...sc, previewUrl: valid });
+      } else {
+        await codeOpenPreviewWindow(valid, sc.name);
+      }
+    } catch (err) {
+      setJsonErr(
+        err instanceof Error && err.message.trim().length > 0
+          ? err.message
+          : t('codeModeScriptPreviewInvalid'),
+      );
+    }
+  };
 
   const handleSave = async () => {
     setSaving(true);
@@ -1602,8 +1715,28 @@ export function CodeScriptsModal({
         if (!Array.isArray(parsed)) throw new Error('Expected array');
         toSave = parsed;
       }
-      const res = await codeScriptsSave(projectId, toSave);
+      const normalizedToSave: CodeScriptEntryDto[] = [];
+      for (const sc of toSave) {
+        const rawUrl = (sc.previewUrl ?? '').trim();
+        let previewUrl: string | undefined;
+        if (rawUrl.length > 0) {
+          const valid = normalizeCodePreviewUrl(sc.previewUrl ?? '');
+          if (!valid) {
+            setJsonErr(t('codeModeScriptPreviewInvalid'));
+            return;
+          }
+          previewUrl = rawUrl;
+        }
+        normalizedToSave.push({
+          ...sc,
+          source: 'project',
+          previewUrl,
+          autoOpenPreview: Boolean(previewUrl && sc.autoOpenPreview),
+        });
+      }
+      const res = await codeScriptsSave(projectId, normalizedToSave);
       setScripts(res.scripts);
+      onSaved?.(res.scripts);
       onClose();
     } catch (err) {
       setJsonErr(t('codeModeScriptsInvalid', { error: err instanceof Error ? err.message : '' }));
@@ -1655,55 +1788,111 @@ export function CodeScriptsModal({
               <div className="cide-scripts__section">
                 <h3 className="voice-meta">{t('codeModeScriptsFromBrulion')}</h3>
                 {brulionScripts.map((sc, idx) => (
-                  <div
-                    key={sc.id}
-                    className="cide-scripts__row"
-                    data-testid={`code-script-row-custom-${idx}`}
-                  >
-                    <input
-                      type="text"
-                      className="b-input"
-                      value={sc.name}
-                      data-testid={`code-script-name-${idx}`}
-                      onChange={(e) =>
-                        setScripts((prev) =>
-                          prev.map((x) => (x.id === sc.id ? { ...x, name: e.target.value } : x)),
-                        )
-                      }
-                    />
-                    <input
-                      type="text"
-                      className="b-input cide-mono"
-                      value={sc.command}
-                      data-testid={`code-script-command-${idx}`}
-                      onChange={(e) =>
-                        setScripts((prev) =>
-                          prev.map((x) => (x.id === sc.id ? { ...x, command: e.target.value } : x)),
-                        )
-                      }
-                    />
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      icon={<Play size={13} />}
-                      data-testid={`code-script-run-custom-${idx}`}
-                      onClick={() => {
-                        onRunScript(sc);
-                        onClose();
-                      }}
+                  <div key={sc.id} className="m10a-list">
+                    <div
+                      className="cide-scripts__row"
+                      data-testid={`code-script-row-custom-${idx}`}
                     >
-                      {t('codeModeScriptRun')}
-                    </Button>
-                    <button
-                      type="button"
-                      className="m10a-iconbtn m10a-iconbtn--danger"
-                      aria-label={t('delete')}
-                      data-testid={`code-script-delete-${idx}`}
-                      onClick={() => setScripts((prev) => prev.filter((x) => x.id !== sc.id))}
-                    >
-                      <Trash2 size={14} />
-                    </button>
+                      <input
+                        type="text"
+                        className="b-input"
+                        value={sc.name}
+                        placeholder={t('codeModeScriptNamePlaceholder')}
+                        data-testid={`code-script-name-${idx}`}
+                        onChange={(e) =>
+                          setScripts((prev) =>
+                            prev.map((x) => (x.id === sc.id ? { ...x, name: e.target.value } : x)),
+                          )
+                        }
+                      />
+                      <input
+                        type="text"
+                        className="b-input cide-mono"
+                        value={sc.command}
+                        placeholder={t('codeModeScriptCommandPlaceholder')}
+                        data-testid={`code-script-command-${idx}`}
+                        onChange={(e) =>
+                          setScripts((prev) =>
+                            prev.map((x) => (x.id === sc.id ? { ...x, command: e.target.value } : x)),
+                          )
+                        }
+                      />
+                      <div className="m10a-list__actions">
+                        {(sc.previewUrl ?? '').trim().length > 0 ? (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            icon={<AppWindow size={13} />}
+                            title={t('codeModeScriptOpenPreviewNamed', { name: sc.name })}
+                            data-testid={`code-script-preview-custom-${idx}`}
+                            onClick={() => void handleOpenPreview(sc)}
+                          >
+                            {t('codeModeScriptOpenPreview')}
+                          </Button>
+                        ) : null}
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          icon={<Play size={13} />}
+                          data-testid={`code-script-run-custom-${idx}`}
+                          onClick={() => {
+                            onRunScript(sc);
+                            onClose();
+                          }}
+                        >
+                          {t('codeModeScriptRun')}
+                        </Button>
+                        <button
+                          type="button"
+                          className="m10a-iconbtn m10a-iconbtn--danger"
+                          aria-label={t('delete')}
+                          data-testid={`code-script-delete-${idx}`}
+                          onClick={() => setScripts((prev) => prev.filter((x) => x.id !== sc.id))}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="cide-scripts__row">
+                      <label className="voice-meta" htmlFor={`code-script-preview-url-${idx}`}>
+                        {t('codeModeScriptPreviewUrlLabel')}
+                      </label>
+                      <input
+                        id={`code-script-preview-url-${idx}`}
+                        type="url"
+                        className="b-input cide-mono"
+                        value={sc.previewUrl ?? ''}
+                        placeholder={t('codeModeScriptPreviewUrlPlaceholder')}
+                        data-testid={`code-script-preview-url-${idx}`}
+                        onChange={(e) => {
+                          const nextVal = e.target.value;
+                          setJsonErr('');
+                          setScripts((prev) =>
+                            prev.map((x) =>
+                              x.id === sc.id ? { ...x, previewUrl: nextVal } : x,
+                            ),
+                          );
+                        }}
+                      />
+                      <label className="ink-toggle-row">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(sc.autoOpenPreview)}
+                          disabled={(sc.previewUrl ?? '').trim().length === 0}
+                          data-testid={`code-script-auto-preview-${idx}`}
+                          onChange={(e) =>
+                            setScripts((prev) =>
+                              prev.map((x) =>
+                                x.id === sc.id ? { ...x, autoOpenPreview: e.target.checked } : x,
+                              ),
+                            )
+                          }
+                        />
+                        <span>{t('codeModeScriptAutoOpenPreview')}</span>
+                      </label>
+                    </div>
                   </div>
                 ))}
                 <Button
@@ -1719,7 +1908,9 @@ export function CodeScriptsModal({
                         id: `sc-${Date.now()}`,
                         name: 'dev',
                         command: 'npm test',
-                        source: 'brulion',
+                        source: 'project',
+                        previewUrl: '',
+                        autoOpenPreview: false,
                       },
                     ])
                   }
@@ -1737,22 +1928,46 @@ export function CodeScriptsModal({
                       className="cide-scripts__row"
                       data-testid={`code-script-row-pkg-${idx}`}
                     >
-                      <span className="cide-mono">{sc.name}</span>
-                      <span className="voice-meta cide-mono">{sc.command}</span>
-                      <Chip kind="neutral">{t('codeModeScriptReadOnly')}</Chip>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        icon={<Play size={13} />}
-                        data-testid={`code-script-run-pkg-${idx}`}
-                        onClick={() => {
-                          onRunScript(sc);
-                          onClose();
-                        }}
-                      >
-                        {t('codeModeScriptRun')}
-                      </Button>
+                      <span className="cide-mono cide-scripts__name">{sc.name}</span>
+                      <div className="m10a-list__main">
+                        <span className="voice-meta cide-mono cide-scripts__cmd">{sc.command}</span>
+                        {sc.previewUrl ? (
+                          <span className="m10a-list__meta">{sc.previewUrl}</span>
+                        ) : null}
+                      </div>
+                      <div className="m10a-list__actions">
+                        <Chip kind="neutral">
+                          {sc.source === 't3.json' || sc.source === '.brulion/code.json'
+                            ? sc.source
+                            : t('codeModeScriptReadOnly')}
+                        </Chip>
+                        {sc.previewUrl ? (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            icon={<AppWindow size={13} />}
+                            title={t('codeModeScriptOpenPreviewNamed', { name: sc.name })}
+                            data-testid={`code-script-preview-pkg-${idx}`}
+                            onClick={() => void handleOpenPreview(sc)}
+                          >
+                            {t('codeModeScriptOpenPreview')}
+                          </Button>
+                        ) : null}
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          icon={<Play size={13} />}
+                          data-testid={`code-script-run-pkg-${idx}`}
+                          onClick={() => {
+                            onRunScript(sc);
+                            onClose();
+                          }}
+                        >
+                          {t('codeModeScriptRun')}
+                        </Button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -1760,7 +1975,11 @@ export function CodeScriptsModal({
             </>
           )}
 
-          {jsonErr ? <div className="m10a-banner m10a-banner--danger">{jsonErr}</div> : null}
+          {jsonErr ? (
+            <div className="m10a-banner m10a-banner--danger" data-testid="code-scripts-error">
+              {jsonErr}
+            </div>
+          ) : null}
 
           <div className="cide-modal__foot">
             <Button variant="ghost" size="sm" onClick={onClose}>

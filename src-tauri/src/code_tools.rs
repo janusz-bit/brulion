@@ -231,14 +231,27 @@ pub struct CodeThreadsListDto {
     pub threads: Vec<CodeThreadItemDto>,
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CodeScriptEntryDto {
     pub id: String,
     pub name: String,
     pub command: String,
-    /// `"project"` (editable in `.brulion/scripts.json`) or `"package.json"` / `"makefile"` (discovered).
+    /// `"project"` (editable in `.brulion/scripts.json`) or `"t3.json"` / `".brulion/code.json"` /
+    /// `"package.json (...)"` / `"Cargo.toml"` (discovered).
     pub source: String,
+    #[serde(
+        rename = "previewUrl",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub preview_url: Option<String>,
+    #[serde(rename = "autoOpenPreview", default, skip_serializing_if = "is_false")]
+    pub auto_open_preview: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1884,19 +1897,172 @@ struct PersistedScriptsFile {
     scripts: Vec<CodeScriptEntryDto>,
 }
 
+const MAX_PROJECT_CONFIG_BYTES: u64 = 256 * 1024;
+const MAX_CONFIG_SCRIPTS: usize = 50;
+
+fn clean_script_name(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    cleaned
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(60)
+        .collect()
+}
+
+fn script_slug(name: &str) -> String {
+    let mut out = String::new();
+    let mut prev_dash = false;
+    for ch in name.chars() {
+        let mapped = match ch {
+            'ą' | 'Ą' => Some('a'),
+            'ć' | 'Ć' => Some('c'),
+            'ę' | 'Ę' => Some('e'),
+            'ł' | 'Ł' => Some('l'),
+            'ń' | 'Ń' => Some('n'),
+            'ó' | 'Ó' => Some('o'),
+            'ś' | 'Ś' => Some('s'),
+            'ź' | 'Ź' | 'ż' | 'Ż' => Some('z'),
+            c if c.is_ascii_alphanumeric() => Some(c.to_ascii_lowercase()),
+            _ => None,
+        };
+        if let Some(c) = mapped {
+            out.push(c);
+            prev_dash = false;
+        } else if !prev_dash && !out.is_empty() {
+            out.push('-');
+            prev_dash = true;
+        }
+    }
+    let trimmed = out.trim_matches('-').to_owned();
+    if trimmed.is_empty() {
+        "script".to_owned()
+    } else {
+        trimmed
+    }
+}
+
+fn load_config_scripts_into(
+    path: &Path,
+    source_label: &str,
+    id_prefix: &str,
+    seen_names: &mut std::collections::BTreeSet<String>,
+    scripts: &mut Vec<CodeScriptEntryDto>,
+) {
+    let Ok(meta) = fs::metadata(path) else {
+        return;
+    };
+    if !meta.is_file() || meta.len() > MAX_PROJECT_CONFIG_BYTES {
+        return;
+    }
+    let Ok(raw) = fs::read_to_string(path) else {
+        return;
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return;
+    };
+    let Some(arr) = val.get("scripts").and_then(|v| v.as_array()) else {
+        return;
+    };
+    let mut added = 0usize;
+    for entry in arr {
+        if added >= MAX_CONFIG_SCRIPTS {
+            break;
+        }
+        let Some(obj) = entry.as_object() else {
+            continue;
+        };
+        let Some(raw_name) = obj.get("name").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let Some(raw_cmd) = obj.get("command").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let name = clean_script_name(raw_name);
+        let command = raw_cmd.trim().to_owned();
+        if name.is_empty() || command.is_empty() || command.encode_utf16().count() > 4000 {
+            continue;
+        }
+        let lowered = name.to_lowercase();
+        if !seen_names.insert(lowered) {
+            continue;
+        }
+        let preview_url = obj
+            .get("previewUrl")
+            .and_then(|v| v.as_str())
+            .and_then(crate::platform_desktop::normalize_preview_url);
+        let auto_open_preview = preview_url.is_some()
+            && obj
+                .get("autoOpenPreview")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+        let base_id = format!("{id_prefix}-{}", script_slug(&name));
+        let mut id = base_id.clone();
+        let mut suffix = 2usize;
+        while scripts.iter().any(|existing| existing.id == id) {
+            id = format!("{base_id}-{suffix}");
+            suffix += 1;
+        }
+        scripts.push(CodeScriptEntryDto {
+            id,
+            name,
+            command,
+            source: source_label.to_owned(),
+            preview_url,
+            auto_open_preview,
+        });
+        added += 1;
+    }
+}
+
 pub fn code_scripts_load_blocking(canonical_root: &Path) -> Result<CodeScriptsResultDto, String> {
     let mut scripts: Vec<CodeScriptEntryDto> = Vec::new();
+    let mut seen_names: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+
+    // 1. Editable project scripts in `.brulion/scripts.json` (highest priority; overrides `t3.json`)
     let custom_path = canonical_root.join(".brulion").join("scripts.json");
     if let Ok(raw) = fs::read_to_string(&custom_path)
         && let Ok(parsed) = serde_json::from_str::<PersistedScriptsFile>(&raw)
     {
         for mut s in parsed.scripts {
             s.source = "project".to_owned();
+            s.preview_url = s
+                .preview_url
+                .as_deref()
+                .and_then(crate::platform_desktop::normalize_preview_url);
+            if s.preview_url.is_none() {
+                s.auto_open_preview = false;
+            }
+            if !s.name.trim().is_empty() {
+                seen_names.insert(s.name.trim().to_lowercase());
+            }
             scripts.push(s);
         }
     }
 
-    // Discover `package.json` scripts
+    // 2. Read-only `t3.json` project config scripts (never written by Brulion)
+    load_config_scripts_into(
+        &canonical_root.join("t3.json"),
+        "t3.json",
+        "t3",
+        &mut seen_names,
+        &mut scripts,
+    );
+
+    // 3. Optional read-only `.brulion/code.json` project config scripts
+    load_config_scripts_into(
+        &canonical_root.join(".brulion").join("code.json"),
+        ".brulion/code.json",
+        "codecfg",
+        &mut seen_names,
+        &mut scripts,
+    );
+
+    // 4. Discover `package.json` scripts
     let pkg_path = canonical_root.join("package.json");
     if let Ok(raw) = fs::read_to_string(&pkg_path)
         && let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw)
@@ -1910,22 +2076,31 @@ pub fn code_scripts_load_blocking(canonical_root: &Path) -> Result<CodeScriptsRe
                     name: format!("npm run {name}"),
                     command: format!("npm run {name}"),
                     source: format!("package.json ({cmd_str})"),
+                    preview_url: None,
+                    auto_open_preview: false,
                 });
             }
         }
     }
 
-    // Discover Cargo workspace if Cargo.toml exists
+    // 5. Discover Cargo workspace if Cargo.toml exists
     if canonical_root.join("Cargo.toml").is_file() {
         scripts.push(CodeScriptEntryDto {
             id: "cargo-test".to_owned(),
             name: "cargo test".to_owned(),
             command: "cargo test".to_owned(),
             source: "Cargo.toml".to_owned(),
+            preview_url: None,
+            auto_open_preview: false,
         });
     }
 
     Ok(CodeScriptsResultDto { scripts })
+}
+
+fn is_editable_script_source(source: &str) -> bool {
+    let trimmed = source.trim();
+    trimmed.is_empty() || trimmed == "project" || trimmed == "brulion"
 }
 
 pub fn code_scripts_save_blocking(
@@ -1934,16 +2109,34 @@ pub fn code_scripts_save_blocking(
 ) -> Result<CodeScriptsResultDto, String> {
     let dir = canonical_root.join(".brulion");
     fs::create_dir_all(&dir).map_err(|e| format!("Cannot create .brulion folder: {e}"))?;
-    let custom_only: Vec<CodeScriptEntryDto> = scripts
-        .into_iter()
-        .filter(|s| {
-            s.source == "project" && !s.name.trim().is_empty() && !s.command.trim().is_empty()
-        })
-        .map(|mut s| {
-            s.source = "project".to_owned();
-            s
-        })
-        .collect();
+    let mut custom_only: Vec<CodeScriptEntryDto> = Vec::new();
+    for mut s in scripts {
+        if !is_editable_script_source(&s.source)
+            || s.name.trim().is_empty()
+            || s.command.trim().is_empty()
+        {
+            continue;
+        }
+        s.source = "project".to_owned();
+        if let Some(raw_url) = s.preview_url.take() {
+            if raw_url.trim().is_empty() {
+                s.preview_url = None;
+                s.auto_open_preview = false;
+            } else {
+                let normalized = crate::platform_desktop::normalize_preview_url(&raw_url)
+                    .ok_or_else(|| {
+                        format!(
+                            "EINVAL: script '{}' has an invalid previewUrl (only http:// and https:// URLs with a host are allowed)",
+                            s.name.trim()
+                        )
+                    })?;
+                s.preview_url = Some(normalized);
+            }
+        } else {
+            s.auto_open_preview = false;
+        }
+        custom_only.push(s);
+    }
     let payload = PersistedScriptsFile {
         scripts: custom_only,
     };
@@ -2669,6 +2862,19 @@ pub async fn code_open_in_ide<R: Runtime>(
     .map_err(|e| format!("Open in IDE task failed: {e}"))?
 }
 
+/// Opens a validated `http(s)` script `previewUrl` in a dedicated, IPC-isolated in-app desktop
+/// `WebviewWindow` (`#[cfg(desktop)]`) or returns a clean fallback signal on mobile (`#[cfg(mobile)]`).
+///
+/// Async command so `WebviewWindowBuilder::build()` never deadlocks WebView2 on Windows.
+#[tauri::command]
+pub async fn code_open_preview_window<R: Runtime>(
+    app: AppHandle<R>,
+    url: String,
+    title: Option<String>,
+) -> Result<crate::platform_desktop::CodeOpenPreviewResultDto, String> {
+    crate::platform_desktop::open_code_preview_window(&app, &url, title.as_deref())
+}
+
 /// Keep unused CodeOkDto import warning-free if referenced by callers.
 #[allow(dead_code)]
 fn _unused_ok() -> CodeOkDto {
@@ -2771,11 +2977,182 @@ mod tests {
                 name: "Check all".to_owned(),
                 command: "npm test".to_owned(),
                 source: "project".to_owned(),
+                preview_url: None,
+                auto_open_preview: false,
             }],
         )
         .expect("save scripts");
         assert!(saved.scripts.iter().any(|s| s.name == "Check all"));
         assert!(saved.scripts.iter().any(|s| s.name == "npm run dev"));
+    }
+
+    #[test]
+    fn scripts_save_roundtrips_preview_url_and_rejects_unsafe_schemes() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        fs::write(
+            dir.path().join("t3.json"),
+            r#"{"scripts":[{"name":"Dev","command":"pnpm dev","previewUrl":"http://localhost:3000","autoOpenPreview":false}]}"#,
+        )
+        .expect("write t3.json");
+        let brulion_dir = dir.path().join(".brulion");
+        fs::create_dir_all(&brulion_dir).expect("mkdir .brulion");
+        fs::write(
+            brulion_dir.join("code.json"),
+            r#"{"scripts":[{"name":"Storybook","command":"npm run storybook","previewUrl":"http://127.0.0.1:6006/","autoOpenPreview":true}]}"#,
+        )
+        .expect("write .brulion/code.json");
+
+        // Valid save persists previewUrl + autoOpenPreview and overrides t3.json script of same name.
+        let saved = code_scripts_save_blocking(
+            dir.path(),
+            vec![CodeScriptEntryDto {
+                id: "s-dev".to_owned(),
+                name: "Dev".to_owned(),
+                command: "npm run dev".to_owned(),
+                source: "project".to_owned(),
+                preview_url: Some("  HTTP://127.0.0.1:5173/app  ".to_owned()),
+                auto_open_preview: true,
+            }],
+        )
+        .expect("save valid previewUrl");
+
+        let dev_entries: Vec<_> = saved
+            .scripts
+            .iter()
+            .filter(|s| s.name.eq_ignore_ascii_case("dev"))
+            .collect();
+        assert_eq!(dev_entries.len(), 1, "project script overrides t3.json");
+        assert_eq!(dev_entries[0].source, "project");
+        assert_eq!(
+            dev_entries[0].preview_url.as_deref(),
+            Some("http://127.0.0.1:5173/app")
+        );
+        assert!(dev_entries[0].auto_open_preview);
+
+        let storybook = saved
+            .scripts
+            .iter()
+            .find(|s| s.name == "Storybook")
+            .expect(".brulion/code.json script");
+        assert_eq!(storybook.source, ".brulion/code.json");
+        assert_eq!(
+            storybook.preview_url.as_deref(),
+            Some("http://127.0.0.1:6006/")
+        );
+        assert!(storybook.auto_open_preview);
+
+        // Unsafe schemes & control characters are rejected on save.
+        for bad in [
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "data:text/html,<script>alert(1)</script>",
+            "tauri://localhost",
+            "asset://localhost/note.md",
+            "http:///empty-host",
+            "http://127.0.0.1:3000/\r\n",
+            "http://tauri.localhost/",
+        ] {
+            let err = code_scripts_save_blocking(
+                dir.path(),
+                vec![CodeScriptEntryDto {
+                    id: "bad".to_owned(),
+                    name: "Evil".to_owned(),
+                    command: "echo hi".to_owned(),
+                    source: "project".to_owned(),
+                    preview_url: Some(bad.to_owned()),
+                    auto_open_preview: true,
+                }],
+            )
+            .expect_err(&format!("expected rejection for {bad:?}"));
+            assert!(
+                err.starts_with("EINVAL:"),
+                "unexpected err for {bad:?}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn scripts_load_preserves_preview_url_from_scripts_json_and_t3_json() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let brulion_dir = dir.path().join(".brulion");
+        fs::create_dir_all(&brulion_dir).expect("mkdir .brulion");
+        fs::write(
+            brulion_dir.join("scripts.json"),
+            r#"{
+              "scripts": [
+                {
+                  "id": "s-dev",
+                  "name": "Dev żółw",
+                  "command": "npm run dev",
+                  "source": "project",
+                  "previewUrl": "http://127.0.0.1:5173/app",
+                  "autoOpenPreview": true
+                },
+                {
+                  "id": "s-bad",
+                  "name": "Bad URL",
+                  "command": "echo hi",
+                  "source": "project",
+                  "previewUrl": "javascript:alert(1)",
+                  "autoOpenPreview": true
+                }
+              ]
+            }"#,
+        )
+        .expect("write scripts.json");
+        fs::write(
+            dir.path().join("t3.json"),
+            r#"{
+              "scripts": [
+                {
+                  "name": "Docs",
+                  "command": "npm run docs",
+                  "previewUrl": "https://docs.example.test/guide",
+                  "autoOpenPreview": true
+                },
+                {
+                  "name": "Unsafe File",
+                  "command": "echo nope",
+                  "previewUrl": "file:///etc/passwd",
+                  "autoOpenPreview": true
+                }
+              ]
+            }"#,
+        )
+        .expect("write t3.json");
+
+        let loaded = code_scripts_load_blocking(dir.path()).expect("load scripts");
+        let json = serde_json::to_value(&loaded).expect("serialize");
+        let arr = json["scripts"].as_array().expect("scripts array");
+
+        let dev = arr
+            .iter()
+            .find(|s| s["name"] == "Dev żółw")
+            .expect("dev script");
+        assert_eq!(dev["previewUrl"], "http://127.0.0.1:5173/app");
+        assert_eq!(dev["autoOpenPreview"], true);
+
+        let bad = arr
+            .iter()
+            .find(|s| s["name"] == "Bad URL")
+            .expect("bad script");
+        assert!(bad.get("previewUrl").is_none() || bad["previewUrl"].is_null());
+        assert_ne!(bad["autoOpenPreview"], true);
+
+        let docs = arr
+            .iter()
+            .find(|s| s["name"] == "Docs")
+            .expect("t3.json docs script");
+        assert_eq!(docs["source"], "t3.json");
+        assert_eq!(docs["previewUrl"], "https://docs.example.test/guide");
+        assert_eq!(docs["autoOpenPreview"], true);
+
+        let unsafe_file = arr
+            .iter()
+            .find(|s| s["name"] == "Unsafe File")
+            .expect("t3.json unsafe script");
+        assert!(unsafe_file.get("previewUrl").is_none() || unsafe_file["previewUrl"].is_null());
+        assert_ne!(unsafe_file["autoOpenPreview"], true);
     }
 
     #[test]

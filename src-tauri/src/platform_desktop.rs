@@ -49,6 +49,17 @@ pub const QUICK_CAPTURE_WINDOW: &str = "quick-capture";
 #[cfg_attr(mobile, allow(dead_code))]
 pub const TRAY_CALENDAR_WINDOW: &str = "tray-calendar";
 
+/// Label prefix for dedicated in-app Code Mode script preview windows (`code-preview-<hash>`).
+///
+/// Security boundary: labels with this prefix are intentionally absent from
+/// `src-tauri/capabilities/{default,desktop,mobile}.json` and are also rejected by
+/// `preview_isolated_handler` in `src-tauri/src/lib.rs`, so untrusted external preview pages
+/// opened via `WebviewUrl::External` can never invoke Brulion's Tauri IPC or plugins.
+pub const CODE_PREVIEW_WINDOW_PREFIX: &str = "code-preview-";
+
+/// Maximum accepted `previewUrl` length in bytes.
+const MAX_PREVIEW_URL_BYTES: usize = 2048;
+
 /// Project repository & license links shown in Settings → Application / About.
 pub const SOURCE_CODE_URL: &str = "https://github.com/janusz-bit/brulion";
 pub const LICENSE_URL: &str = "https://github.com/janusz-bit/brulion/blob/main/LICENSE";
@@ -534,6 +545,214 @@ fn page_window_label(page_id: &str) -> String {
         hash = hash.wrapping_mul(0x100000001b3);
     }
     format!("page-{hash:012x}")
+}
+
+/// Returns `true` when `label` belongs to an external Code Mode preview window.
+pub fn is_code_preview_window_label(label: &str) -> bool {
+    label.starts_with(CODE_PREVIEW_WINDOW_PREFIX)
+}
+
+/// Returns `true` when `host` names one of Tauri v2's internal protocol pseudo-hosts.
+fn is_internal_tauri_host(host: &str) -> bool {
+    let lower = host.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "tauri.localhost" | "ipc.localhost" | "asset.localhost"
+    ) || lower.ends_with(".tauri.localhost")
+        || lower.ends_with(".ipc.localhost")
+        || lower.ends_with(".asset.localhost")
+}
+
+/// Strictly validates and normalizes a Code Mode script `previewUrl`.
+///
+/// Accepts only `http://` or `https://` URLs with a non-empty host, no control characters, no
+/// internal whitespace, valid port/syntax under both `brulion_qurl` (strict mode, matching
+/// `brulion_app_projects::preview_url_of`) and `tauri::Url`, and no internal Tauri pseudo-hosts.
+pub fn normalize_preview_url(raw: &str) -> Option<String> {
+    if raw.chars().any(char::is_control) {
+        return None;
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > MAX_PREVIEW_URL_BYTES
+        || trimmed.chars().any(char::is_whitespace)
+    {
+        return None;
+    }
+    let qurl = Url::parse(trimmed, ParsingMode::Strict);
+    let qscheme = qurl.scheme();
+    let qhost = qurl.host();
+    if !qurl.is_valid()
+        || qhost.is_empty()
+        || (qscheme != "http" && qscheme != "https")
+        || is_internal_tauri_host(&qhost)
+    {
+        return None;
+    }
+    let parsed = tauri::Url::parse(trimmed).ok()?;
+    if !is_allowed_preview_navigation(&parsed) {
+        return None;
+    }
+    Some(qurl.to_string_removing(false, false, false))
+}
+
+/// Validates a `previewUrl` and parses it into a [`tauri::Url`] suitable for
+/// `tauri::WebviewUrl::External`.
+pub fn validate_preview_url(raw: &str) -> Result<tauri::Url, String> {
+    let normalized = normalize_preview_url(raw).ok_or_else(|| {
+        "EINVAL: previewUrl must be a valid http:// or https:// URL with a non-empty host"
+            .to_owned()
+    })?;
+    let parsed = tauri::Url::parse(&normalized).map_err(|_| {
+        "EINVAL: previewUrl must be a valid http:// or https:// URL with a non-empty host"
+            .to_owned()
+    })?;
+    if !is_allowed_preview_navigation(&parsed) {
+        return Err(
+            "EINVAL: previewUrl must be a valid http:// or https:// URL with a non-empty host"
+                .to_owned(),
+        );
+    }
+    Ok(parsed)
+}
+
+/// Navigation guard for in-app Code Mode preview windows: permits only `http://` and `https://`
+/// URLs with a non-empty non-internal host and no control characters.
+pub fn is_allowed_preview_navigation(url: &tauri::Url) -> bool {
+    if !matches!(url.scheme(), "http" | "https") || url.cannot_be_a_base() {
+        return false;
+    }
+    if url.as_str().chars().any(char::is_control) {
+        return false;
+    }
+    url.host_str()
+        .is_some_and(|h| !h.is_empty() && !is_internal_tauri_host(h))
+}
+
+/// Deterministic window label (`code-preview-<12hex>`) keyed by origin (`scheme://host:port`),
+/// so multiple preview origins get separate windows while re-opening or navigating the same
+/// origin reuses and focuses its existing window.
+pub fn code_preview_window_label(url: &tauri::Url) -> String {
+    let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
+    let port = url.port_or_known_default().unwrap_or(0);
+    let origin_key = format!("{}://{host}:{port}", url.scheme());
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in origin_key.bytes() {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{CODE_PREVIEW_WINDOW_PREFIX}{hash:012x}")
+}
+
+#[cfg(desktop)]
+fn preview_window_title(url: &tauri::Url, title: Option<&str>) -> String {
+    let clean_title: String = title
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(80)
+        .collect();
+    if !clean_title.is_empty() {
+        format!("{clean_title} — Preview — Brulion")
+    } else if let Some(host) = url.host_str() {
+        if let Some(port) = url.port() {
+            format!("Preview ({host}:{port}) — Brulion")
+        } else {
+            format!("Preview ({host}) — Brulion")
+        }
+    } else {
+        "Preview — Brulion".to_owned()
+    }
+}
+
+/// Result returned by `code_open_preview_window`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeOpenPreviewResultDto {
+    /// True when the preview was opened, focused, or navigated in an in-app desktop window.
+    pub opened_in_app: bool,
+    /// True when the platform cannot open secondary in-app windows (e.g. mobile/Android) and
+    /// the frontend should fall back to the external URL opener.
+    pub fallback_to_external: bool,
+    /// Validated `http(s)` URL string.
+    pub url: String,
+    /// Label of the in-app desktop preview window (`code-preview-*`) when opened in-app.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window_label: Option<String>,
+}
+
+/// Opens (or focuses and navigates) a dedicated, IPC-isolated in-app `WebviewWindow` for a
+/// validated `http(s)` script `previewUrl` on desktop, or returns a clean fallback signal on
+/// mobile/Android so the frontend delegates to the system opener.
+pub fn open_code_preview_window<R: Runtime>(
+    app: &AppHandle<R>,
+    raw_url: &str,
+    title: Option<&str>,
+) -> Result<CodeOpenPreviewResultDto, String> {
+    let parsed = validate_preview_url(raw_url)?;
+    let url_str = parsed.to_string();
+
+    #[cfg(desktop)]
+    {
+        let label = code_preview_window_label(&parsed);
+        let win_title = preview_window_title(&parsed, title);
+        if let Some(existing) = app.get_webview_window(&label) {
+            let _ = existing.set_title(&win_title);
+            let _ = existing.navigate(parsed);
+            let _ = existing.unminimize();
+            let _ = existing.show();
+            let _ = existing.set_focus();
+            return Ok(CodeOpenPreviewResultDto {
+                opened_in_app: true,
+                fallback_to_external: false,
+                url: url_str,
+                window_label: Some(label),
+            });
+        }
+
+        // Security boundary:
+        // 1. `WebviewUrl::External(parsed)` loads the preview over HTTP(S) as a remote origin.
+        // 2. `label` (`code-preview-*`) is absent from all `capabilities/*.json` files and no
+        //    capability declares a `remote` block, so Tauri's RuntimeAuthority blocks every
+        //    plugin command and remote command invocation.
+        // 3. `preview_isolated_handler` in `src-tauri/src/lib.rs` unconditionally rejects any
+        //    app command from `code-preview-*` windows (covering `tauri dev` too).
+        // 4. `on_navigation` restricts subsequent navigations to safe `http(s)` external hosts,
+        //    `on_new_window` denies unsolicited popups, and drag-drop handling is disabled.
+        let win =
+            tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::External(parsed))
+                .title(&win_title)
+                .inner_size(1040.0, 760.0)
+                .min_inner_size(360.0, 320.0)
+                .center()
+                .resizable(true)
+                .disable_drag_drop_handler()
+                .on_navigation(is_allowed_preview_navigation)
+                .on_new_window(|_url, _features| tauri::webview::NewWindowResponse::Deny)
+                .build()
+                .map_err(|e| format!("cannot open Code preview window: {e}"))?;
+        let _ = win.set_focus();
+        Ok(CodeOpenPreviewResultDto {
+            opened_in_app: true,
+            fallback_to_external: false,
+            url: url_str,
+            window_label: Some(label),
+        })
+    }
+
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, title);
+        Ok(CodeOpenPreviewResultDto {
+            opened_in_app: false,
+            fallback_to_external: true,
+            url: url_str,
+            window_label: None,
+        })
+    }
 }
 
 #[cfg(desktop)]
@@ -1168,5 +1387,84 @@ mod tests {
         assert_eq!(a, b);
         assert_ne!(a, c);
         assert!(a.starts_with("page-"));
+    }
+
+    #[test]
+    fn preview_url_validation_accepts_http_https_and_rejects_unsafe_inputs() {
+        for (raw, expected_norm) in [
+            ("http://127.0.0.1:5173", "http://127.0.0.1:5173"),
+            (
+                "http://127.0.0.1:5173/app?tab=1#top",
+                "http://127.0.0.1:5173/app?tab=1#top",
+            ),
+            (
+                "  HTTPS://localhost:3000/dashboard  ",
+                "https://localhost:3000/dashboard",
+            ),
+            ("http://[::1]:8080/", "http://[::1]:8080/"),
+            (
+                "https://żółw.example/ścieżka",
+                "https://xn--w-uga1v8h.example/ścieżka",
+            ),
+        ] {
+            let norm = normalize_preview_url(raw)
+                .unwrap_or_else(|| panic!("expected valid previewUrl: {raw:?}"));
+            assert_eq!(norm, expected_norm, "raw = {raw:?}");
+            let parsed = validate_preview_url(raw)
+                .unwrap_or_else(|e| panic!("expected parsed previewUrl for {raw:?}: {e}"));
+            assert!(is_allowed_preview_navigation(&parsed), "raw = {raw:?}");
+        }
+
+        for bad in [
+            "",
+            "   ",
+            "javascript:alert(1)",
+            "JAVASCRIPT:alert(1)",
+            "file:///etc/passwd",
+            "data:text/html,<script>alert(1)</script>",
+            "tauri://localhost/index.html",
+            "asset://localhost/secret.md",
+            "ipc://localhost/rpc",
+            "ftp://example.com/file",
+            "about:blank",
+            "localhost:3000",
+            "http://",
+            "https://",
+            "http:///empty-host",
+            "http://127.0.0.1:99999/",
+            "http://127.0.0.1:3000/\r\n",
+            "http://127.0.0.1:3000/\nfoo",
+            "http://127.0.0.1:3000\0",
+            "http://127.0.0.1:3000/\t",
+            "http://127.0.0.1:3000/hello world",
+            "http://tauri.localhost/",
+            "https://ipc.localhost/rpc",
+            "http://asset.localhost/vault",
+            "https://sub.tauri.localhost/",
+        ] {
+            assert!(
+                normalize_preview_url(bad).is_none(),
+                "normalize_preview_url must reject {bad:?}"
+            );
+            assert!(
+                validate_preview_url(bad).is_err(),
+                "validate_preview_url must reject {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn code_preview_window_label_is_origin_scoped_and_isolated() {
+        let u1 = validate_preview_url("http://127.0.0.1:5173/a").unwrap();
+        let u2 = validate_preview_url("http://127.0.0.1:5173/b?x=1").unwrap();
+        let u3 = validate_preview_url("http://127.0.0.1:3000/a").unwrap();
+        let l1 = code_preview_window_label(&u1);
+        let l2 = code_preview_window_label(&u2);
+        let l3 = code_preview_window_label(&u3);
+        assert_eq!(l1, l2, "same origin reuses preview window");
+        assert_ne!(l1, l3, "different ports use separate preview windows");
+        assert!(is_code_preview_window_label(&l1));
+        assert!(!is_code_preview_window_label("main"));
+        assert!(!is_code_preview_window_label("page-000000000001"));
     }
 }

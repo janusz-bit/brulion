@@ -146,9 +146,32 @@ palette or its shortcut, or makes a worktree with it set to run there.
 ### Scripts
 
 T3 Code's actions: buttons over the thread that run a command in a new tab of the thread's terminal
-(`CodeView.runProjectScript(script)` → `runScript(command, name)` → `TerminalPanel.run`). A script
-with a `previewUrl` is listed in the scripts' menu as "Open preview: Dev" (the system's browser —
-Brulion has no browser of its own), and with `autoOpenPreview` that address opens when it runs. `scripts(id)` merges this device's
+(`CodeView.runProjectScript(script)` → `runScript(command, name)` → `TerminalPanel.run`). In the
+Tauri shell (`src-tauri/src/code_tools.rs`), `code_scripts_load` / `code_scripts_save` expose
+`previewUrl` and `autoOpenPreview` on `CodeScriptEntryDto`, merging editable project scripts from
+`.brulion/scripts.json` (highest priority) with read-only `t3.json`, `.brulion/code.json`,
+`package.json`, and `Cargo.toml` entries. A script with a `previewUrl` is surfaced as a one-click
+"Open preview: Dev" action in the Code workspace header and Scripts modal, and with
+`autoOpenPreview` that address opens automatically when the script runs.
+
+* **In-app preview window (desktop) & fallback (mobile/web)**: On desktop (`#[cfg(desktop)]`),
+  `code_open_preview_window` opens (or focuses and navigates an existing origin-scoped) dedicated
+  in-app Tauri `WebviewWindow` (`WebviewWindowBuilder::new(..., WebviewUrl::External(url))`, label
+  `code-preview-<hash>`). On mobile/Android (`#[cfg(mobile)]`) and in the browser WASM edition, it
+  falls back gracefully to the external URL opener (`tauri-plugin-opener` / `window.open(...,
+  '_blank', 'noopener,noreferrer')`).
+* **URL validation & IPC isolation**: Every `previewUrl` is strictly validated to `http://` or
+  `https://` URLs with a non-empty host — rejecting `javascript:`, `file:`, `data:`, `tauri:`,
+  `asset:`, control characters, empty hosts (`http:///...`), and reserved Tauri internal
+  pseudo-hosts (`tauri.localhost`, `ipc.localhost`, `asset.localhost`). Preview windows run under an
+  isolated `code-preview-*` label that is intentionally absent from
+  `src-tauri/capabilities/{default,desktop,mobile}.json` (no plugin permissions and no `remote`
+  capability), are further blocked from invoking any Brulion app command by
+  `preview_isolated_handler` in `src-tauri/src/lib.rs` (covering `tauri dev` too), restrict
+  subsequent top-level navigations to valid external `http(s)` URLs via `on_navigation`, deny
+  unsolicited `window.open` popups, and disable the native drag-drop handler.
+
+`scripts(id)` merges this device's
 scripts (`setScripts()`, at most 50) and the file's: the device's in their order, then the file's that
 no script of the device's of the same name (letter case aside) overrides — a device's one of a file's
 name replaces it ("overrides t3.json"). Each has an `id` (a unique slug of its name), its icon in

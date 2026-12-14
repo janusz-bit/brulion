@@ -18,14 +18,17 @@ import {
   codeGitStatus,
   codeGitSwitchBranch,
   codeOpenInIde,
+  codeOpenPreviewWindow,
   codeProjectsAdd,
   codeProjectsList,
   codeProjectsRemove,
+  codeScriptsLoad,
   codeTerminalExec,
   codeThreadsAction,
   codeThreadsList,
   DEFAULT_GIT_STATUS,
   isTauriRuntime,
+  normalizeCodePreviewUrl,
   pickVaultDirectory,
   type CodeFileContentDto,
   type CodeFileEntryDto,
@@ -334,6 +337,7 @@ export function useCodeWorkspace() {
   const [threads, setThreads] = useState<CodeThreadItemDto[]>([]);
   const [threadsOpen, setThreadsOpen] = useState(false);
   const [neverAutoSettle, setNeverAutoSettle] = useState(false);
+  const [projectScripts, setProjectScripts] = useState<CodeScriptEntryDto[]>([]);
   const [pendingScript, setPendingScript] = useState<CodeScriptEntryDto | null>(null);
 
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
@@ -435,6 +439,35 @@ export function useCodeWorkspace() {
     void loadProjects();
   }, [loadProjects]);
 
+  const loadProjectScripts = useCallback(async (projectId: string) => {
+    if (!projectId) {
+      setProjectScripts([]);
+      return;
+    }
+    try {
+      const res = await codeScriptsLoad(projectId);
+      setProjectScripts(Array.isArray(res?.scripts) ? res.scripts : []);
+    } catch {
+      setProjectScripts([]);
+    }
+  }, []);
+
+  const handleOpenScriptPreview = useCallback(
+    async (script: Pick<CodeScriptEntryDto, 'name' | 'previewUrl'>) => {
+      const valid = normalizeCodePreviewUrl(script.previewUrl ?? '');
+      if (!valid) {
+        notify(t('codeModeScriptPreviewInvalid'), 'danger');
+        return;
+      }
+      try {
+        await codeOpenPreviewWindow(valid, script.name);
+      } catch (err) {
+        notify(formatError(err), 'danger');
+      }
+    },
+    [notify, t],
+  );
+
   useEffect(() => {
     if (fileSearchTimerRef.current) {
       clearTimeout(fileSearchTimerRef.current);
@@ -450,11 +483,13 @@ export function useCodeWorkspace() {
       setCheckpoints([]);
       setFileList([]);
       setFileTotalCount(0);
+      setProjectScripts([]);
       return;
     }
     void loadProjectGitAndCheckpoints(activeProjectId);
     void loadProjectFiles(activeProjectId, '');
-  }, [activeProjectId, loadProjectGitAndCheckpoints, loadProjectFiles]);
+    void loadProjectScripts(activeProjectId);
+  }, [activeProjectId, loadProjectGitAndCheckpoints, loadProjectFiles, loadProjectScripts]);
 
   const handleOpenDiff = useCallback(
     async (filePath: string, staged: boolean) => {
@@ -618,6 +653,7 @@ export function useCodeWorkspace() {
       await Promise.all([
         loadProjectGitAndCheckpoints(activeProjectId),
         loadProjectFiles(activeProjectId, fileQuery),
+        loadProjectScripts(activeProjectId),
       ]);
       if (selectedDiffTarget) {
         await handleOpenDiff(selectedDiffTarget.filePath, selectedDiffTarget.staged);
@@ -1017,6 +1053,9 @@ export function useCodeWorkspace() {
     setNeverAutoSettle,
     handleThreadAction,
     handleOpenInIde,
+    projectScripts,
+    setProjectScripts,
+    handleOpenScriptPreview,
     pendingScript,
     setPendingScript,
     loadProjectGitAndCheckpoints,
@@ -1574,10 +1613,18 @@ export function CodeWorkspaceBody({
     setNeverAutoSettle,
     handleThreadAction,
     handleOpenInIde,
+    projectScripts,
+    setProjectScripts,
+    handleOpenScriptPreview,
     setPendingScript,
     loadProjects,
     loadProjectGitAndCheckpoints,
   } = ws;
+
+  const previewScripts = useMemo(
+    () => projectScripts.filter((sc) => Boolean(normalizeCodePreviewUrl(sc.previewUrl ?? ''))),
+    [projectScripts],
+  );
 
   const [filesSideTab, setFilesSideTab] = useState<'files' | 'search'>('files');
   const [fileFindOpen, setFileFindOpen] = useState(false);
@@ -1949,6 +1996,8 @@ export function CodeWorkspaceBody({
                 onOpenPr={() => setPrOpen(true)}
                 onOpenClone={() => setCloneOpen(true)}
                 onOpenScripts={() => setScriptsOpen(true)}
+                previewScripts={previewScripts}
+                onOpenPreview={(sc) => void handleOpenScriptPreview(sc)}
                 onOpenInIde={(ide) => void handleOpenInIde(ide)}
                 onQuickOpen={() => setPickerOpen(true)}
                 onToggleThreads={() => setThreadsOpen((v) => !v)}
@@ -2334,9 +2383,14 @@ export function CodeWorkspaceBody({
             open={scriptsOpen}
             projectId={activeProject.id}
             onClose={() => setScriptsOpen(false)}
+            onSaved={(nextScripts) => setProjectScripts(nextScripts)}
+            onOpenPreview={(sc) => handleOpenScriptPreview(sc)}
             onRunScript={(sc) => {
               setPendingScript(sc);
               setActiveTab('terminal');
+              if (sc.autoOpenPreview && sc.previewUrl) {
+                void handleOpenScriptPreview(sc);
+              }
             }}
           />
         </>
