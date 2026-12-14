@@ -1187,6 +1187,19 @@ page; the icon `layers`): cards written in notes and scheduled with FSRS (docs/S
   sync's change shows) and saves when editing finishes. `AppController` gives the extension both
   with every view, action and command: `WorkspaceExtensions::setFlashcardSettings` (`withSettings`)
   gets the device's map with the notebook's keys over it, again on `Workspace::configChanged`.
+* **Clozes in the editor** (`web/src/shell/InlineMarkdown.tsx`, `.inline-cloze` in
+  `web/src/styles/editor-outliner.css`): in a deck note's line — the page has a flashcard tag, or the
+  block carries one — a cloze is drawn as the blank its card will ask for: the answer (its Markdown
+  drawn, ink, semibold) on `--brulion-bg-sunken` over a 1.5-px dashed `--brulion-accent-text` rule
+  (`--brulion-radius-xs`; it wraps with the line, each piece with its own ends), its number before it
+  as a coral mono `c2` (`--brulion-text-meta`) and its hint after it in `--brulion-fg-muted`, `[Wawel]`;
+  the tooltip is what the card's front shows (`[Wawel]`, else `[…]`). `data-cloze-kind` says which
+  text made it (`anki`, `highlight`, `bold`, `curly`), `data-cloze-number` its number. Which text is a
+  cloze is the card parser's (docs/SYNTAX.md §15 "Clozes in the editor"): Anki's `{{c1::…}}` always,
+  `==…==` · `**…**` · `{{…}}` as the notebook's cloze switches say (read from
+  `flashcards.getSettings` into the store once a deck note is drawn; until then the defaults,
+  highlights only). Outside a deck note, in a `question::answer` card's pill, a property line or a
+  code span nothing changes: bold stays bold, `{{…}}` a macro chip.
 * **Header** (QML): the title, "N cards to study now" (else what flashcards are), **Study**
   (primary; an icon alone on narrow windows) — all cards, or the deck of the statistics —, the tabs
   Decks · Review · Statistics (`BSegmented`), on Decks the grouping By tag · By page · By folder, on
@@ -1201,7 +1214,9 @@ page; the icon `layers`): cards written in notes and scheduled with FSRS (docs/S
   that card is all the view shows.
 * **Notes to review** (tab `notes`, the extension's view `notes`; Escape goes back to the decks, whose
   tab stays marked): the Spaced Repetition plugin's whole-note reviews (docs/SYNTAX.md §15 "Notes to
-  review"). A progress bar ("1 reviewed · left: 3 due, 2 new"), the note as a card — its page name
+  review"; the queue goes by due day, then by the notes' PageRank in the notebook's link graph, and
+  a new note's grades start from its link-weighted ease, so their hints already say what that ease
+  schedules). A progress bar ("1 reviewed · left: 3 due, 2 new"), the note as a card — its page name
   muted, the note after its frontmatter as `brulion.ui.markdown` lines of about 3000 characters cut at blank
   lines outside code fences (a very long note stops at 100 000 characters with "The rest of the note
   is in the editor.": the view scrolls like any other, no inner scroll area) —, then the three

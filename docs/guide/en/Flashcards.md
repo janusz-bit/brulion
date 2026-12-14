@@ -30,7 +30,7 @@ The Spaced Repetition plugin lets you change how cards are written, and so does 
 
 - **Separators** — the text between a question and its answer (`::`, and `:::` for both ways) and the line that splits a card of several lines (`?`, and `??` for both ways) can be anything you like, say `->` and `<->`. An empty field switches one off.
 - **End of a multi-line card** — set it to, say, `---`, and a card runs up to a line with only that, so it can hold blank lines.
-- **Clozes** — besides highlights, as in `a ==b==`, you can make `**bold**` text or `{{curly}}` text a cloze; Anki's `{{c1::…}}` always are.
+- **Clozes** — besides highlights, as in `a ==b==`, you can make `**bold**` text or `{{curly}}` text a cloze; Anki's `{{c1::…}}` always are. In a deck note the editor draws each cloze as the blank its card will ask for — the answer over a dashed coral line, its number and hint beside it — while bold text elsewhere stays bold.
 - **Folders as decks** — every note in a folder is read, tagged or not, and its cards are in the deck of the folder: `Languages/Spanish` becomes `#languages/spanish`.
 - **Tags of notes to review** — which tag makes a whole note something to review (`#review` by default; see "Notes to review" below).
 
@@ -66,6 +66,8 @@ sr-ease: 250
 ```
 
 `sr-due` is the day the note comes back, `sr-interval` the days between the last two reviews, `sr-ease` how easy the note is for you (250 = 2.5×; Easy raises it, Hard lowers it). The plugin spreads the notes over the days a little, so a hundred notes reviewed on one day do not all return on one day. These numbers — the base ease, the Easy bonus, the interval after Hard, the longest interval and the spreading — are settings of the notebook: *Settings → Extensions → Flashcards*, as in the plugin.
+
+A new note does not start from the base ease alone: as the plugin does, Brulion looks at the notes it links to and the notes linking to it, and starts it nearer to their ease — the more links, and the more central the linked notes are in your notebook (their PageRank), the nearer —, then halfway to the ease of the note's own cards, if it has any. The notes due on one day, and the new notes, come most central first.
 
 ## Where the reviews are saved
 After a review, the card's line gets a comment at its end — invisible in Brulion, in Obsidian's reading view and in Logseq:

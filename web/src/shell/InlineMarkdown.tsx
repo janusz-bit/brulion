@@ -1,5 +1,5 @@
 import { Lock, Power } from 'lucide-react';
-import type { MouseEvent, ReactNode } from 'react';
+import { useEffect, type MouseEvent, type ReactNode } from 'react';
 import { BrulionIcon } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { isSafeExternalUrl, isTauriRuntime, openExternalUrl, type SpellMarkDto } from '@/rpc';
@@ -51,7 +51,96 @@ export interface InlineMarkdownProps {
    * card. Elsewhere `key::value` is plain text (a property, a Rust path, …).
    */
   flashcardDeck?: boolean;
+  /**
+   * Which text makes a cloze in a deck note (the notebook's `clozeHighlights`, `clozeBold`,
+   * `clozeCurly`; docs/SYNTAX.md §15). Without it the notebook's settings in the store are used
+   * (the plugin's defaults until they are loaded). Anki's `{{c1::…}}` is a cloze whatever they say.
+   */
+  clozes?: ClozeKinds;
 }
+
+/** The notebook's cloze kinds (docs/SYNTAX.md §15 "Settings of the cards"). */
+export interface ClozeKinds {
+  highlights: boolean;
+  bold: boolean;
+  curly: boolean;
+}
+
+/** The plugin's defaults: `==…==` on, `**…**` and `{{…}}` off. */
+const DEFAULT_CLOZE_KINDS: ClozeKinds = { highlights: true, bold: false, curly: false };
+
+/** A cloze deletion's parts: `[n;;]answer[;;hint]` (Anki: `[c]n::answer[::hint]`). */
+interface ClozeParts {
+  answer: string;
+  number: number | null;
+  hint: string | null;
+}
+
+/**
+ * Splits a cloze's inside as the card parser does (`parse_deletion_inside`): Anki's `c1::` /
+ * `1::` prefix and `::` hint, else a `2;;` number and a `;;` hint. `null` when the answer is
+ * empty (no cloze, as the parser counts none).
+ */
+function parseClozeInner(inner: string, anki: boolean): ClozeParts | null {
+  let number: number | null = null;
+  let rest = inner;
+  if (anki) {
+    const prefix = /^[cC]?(\d+)::/.exec(inner);
+    if (!prefix || prefix[0].length >= inner.length) return null;
+    number = Number(prefix[1]);
+    rest = inner.slice(prefix[0].length);
+  } else {
+    const prefix = /^(\d+);;/.exec(inner);
+    if (prefix && prefix[0].length < inner.length) {
+      number = Number(prefix[1]);
+      rest = inner.slice(prefix[0].length);
+    }
+  }
+  const sep = anki ? '::' : ';;';
+  const at = rest.indexOf(sep);
+  const answer = at >= 0 ? rest.slice(0, at) : rest;
+  const hint = at >= 0 ? rest.slice(at + sep.length).trim() : '';
+  if (!answer.trim()) return null;
+  return { answer, number, hint: hint || null };
+}
+
+/** `{{…}}`'s inside as a cloze: Anki's always, a curly one when on, never Logseq's `{{cloze …}}`. */
+function curlyCloze(inner: string, curly: boolean): (ClozeParts & { anki: boolean }) | null {
+  const anki = parseClozeInner(inner, true);
+  if (anki) return { ...anki, anki: true };
+  if (/^[cC]?\d+::/.test(inner)) return null;
+  if (!curly || /^cloze[\s:]/.test(inner)) return null;
+  const parts = parseClozeInner(inner, false);
+  return parts ? { ...parts, anki: false } : null;
+}
+
+/** The connection and notebook the flashcard settings were last asked of (once for each). */
+let flashcardSettingsAskedOf: { client: unknown; vaultPath: string } | null = null;
+
+/** The notebook's cloze kinds: given, else the store's settings (loaded once), else defaults. */
+function useClozeKinds(flashcardDeck: boolean, given: ClozeKinds | undefined): ClozeKinds {
+  const settings = useAppStore((s) => s.flashcardsSettings);
+  const client = useAppStore((s) => s.client);
+  const vaultPath = useAppStore((s) => s.vaultPath);
+  const needed = flashcardDeck && !given && !settings && client !== null;
+  useEffect(() => {
+    if (!needed) return;
+    const asked = flashcardSettingsAskedOf;
+    if (asked && asked.client === client && asked.vaultPath === vaultPath) return;
+    flashcardSettingsAskedOf = { client, vaultPath };
+    void useAppStore.getState().loadFlashcardsSettings();
+  }, [needed, client, vaultPath]);
+  if (given) return given;
+  if (!settings) return DEFAULT_CLOZE_KINDS;
+  return {
+    highlights: settings.clozeHighlights ?? DEFAULT_CLOZE_KINDS.highlights,
+    bold: settings.clozeBold ?? DEFAULT_CLOZE_KINDS.bold,
+    curly: settings.clozeCurly ?? DEFAULT_CLOZE_KINDS.curly,
+  };
+}
+
+/** The property line of §15 (`Stolica:: Warszawa`, `id:: 64a1`): never a card. */
+const PROPERTY_LINE_RE = /^\s*[\p{L}\p{N}_-]+::\s/u;
 
 /** The part of `RichInlineCalc` the inline renderer needs. */
 export interface InlineCalcResult {
@@ -395,7 +484,7 @@ function extractTrailingBlockId(text: string): { body: string; blockId: string |
  */
 function parseFlashcardLine(text: string): ParsedFlashcard | null {
   // A property line (`Stolica:: Warszawa`, `id:: 64a1`) is never a card (§15).
-  if (/^\s*[\p{L}\p{N}_-]+::\s/u.test(text)) return null;
+  if (PROPERTY_LINE_RE.test(text)) return null;
   let i = 0;
   while (i < text.length) {
     const ch = text[i]!;
@@ -494,6 +583,8 @@ interface InlineRenderCtx {
   findOptions?: FindMatchOptions;
   activeFindLocalIndex?: number;
   calcMap?: Map<string, InlineCalcResult>;
+  /** Set in a deck note's line that can hold clozes: which text is one. */
+  clozes?: ClozeKinds;
   findCounter: { count: number };
   embedCounter: { count: number };
   inlineFootnoteCounter: { count: number };
@@ -708,6 +799,40 @@ function renderEmbedElement(
 }
 
 /**
+ * A cloze deletion as the editor draws it in a deck note: the answer (its Markdown drawn) on a
+ * sunken well underlined in coral, its number (`c1`) and its hint (`[hint]`, the card's front)
+ * beside it. Text only: nothing of the note becomes HTML.
+ */
+function renderCloze(
+  parts: ClozeParts,
+  kind: 'anki' | 'curly' | 'bold' | 'highlight',
+  key: string,
+  ctx: InlineRenderCtx,
+  depth: number,
+): ReactNode {
+  return (
+    <span
+      key={key}
+      className="inline-cloze"
+      data-testid="inline-cloze"
+      data-cloze-kind={kind}
+      data-cloze-number={parts.number ?? undefined}
+      title={parts.hint ? `[${parts.hint}]` : '[…]'}
+    >
+      {parts.number !== null ? (
+        <span className="inline-cloze__num" aria-hidden="true">
+          c{parts.number}
+        </span>
+      ) : null}
+      <span className="inline-cloze__answer">
+        {parseInlineNodes(parts.answer, { ...ctx, clozes: undefined }, depth + 1, `${key}-cz`)}
+      </span>
+      {parts.hint ? <span className="inline-cloze__hint">{parts.hint}</span> : null}
+    </span>
+  );
+}
+
+/**
  * Pure React Obsidian Flavored Markdown inline renderer (zero dangerouslySetInnerHTML).
  * Supports:
  * - `**bold**`, `__bold__`, `*italic*`, `_italic_`, `***both***`, `___both___`
@@ -839,7 +964,12 @@ function parseInlineNodes(
         </button>,
       );
     } else if (token.startsWith('{{') && token.endsWith('}}') && token.length > 4) {
-      nodes.push(<InlineMacroChip key={key} token={token} />);
+      const cloze = ctx.clozes ? curlyCloze(token.slice(2, -2), ctx.clozes.curly) : null;
+      if (cloze) {
+        nodes.push(renderCloze(cloze, cloze.anki ? 'anki' : 'curly', key, ctx, depth));
+      } else {
+        nodes.push(<InlineMacroChip key={key} token={token} />);
+      }
     } else if (token.startsWith('![')) {
       const imgMatch = /^!\[([^\]\n]*)\]\(([^\s)]+)\)$/.exec(token);
       if (imgMatch) {
@@ -1091,18 +1221,33 @@ function parseInlineNodes(
       (token.startsWith('__') && token.endsWith('__') && token.length > 4)
     ) {
       const inner = token.slice(2, -2);
-      nodes.push(
-        <strong key={key} className="inline-bold">
-          {parseInlineNodes(inner, ctx, depth + 1, `${key}-b`)}
-        </strong>,
-      );
+      const cloze =
+        ctx.clozes?.bold && token.startsWith('**') ? parseClozeInner(inner, false) : null;
+      if (cloze) {
+        nodes.push(renderCloze(cloze, 'bold', key, ctx, depth));
+      } else {
+        nodes.push(
+          <strong key={key} className="inline-bold">
+            {parseInlineNodes(inner, ctx, depth + 1, `${key}-b`)}
+          </strong>,
+        );
+      }
     } else if (token.startsWith('==') && token.endsWith('==') && token.length > 4) {
       const inner = token.slice(2, -2);
-      nodes.push(
-        <mark key={key} className="inline-highlight inline-highlight--yellow" data-highlight-color="yellow">
-          {parseInlineNodes(inner, ctx, depth + 1, `${key}-hl`)}
-        </mark>,
-      );
+      const cloze = ctx.clozes?.highlights ? parseClozeInner(inner, false) : null;
+      if (cloze) {
+        nodes.push(renderCloze(cloze, 'highlight', key, ctx, depth));
+      } else {
+        nodes.push(
+          <mark
+            key={key}
+            className="inline-highlight inline-highlight--yellow"
+            data-highlight-color="yellow"
+          >
+            {parseInlineNodes(inner, ctx, depth + 1, `${key}-hl`)}
+          </mark>,
+        );
+      }
     } else if (token.startsWith('~~') && token.endsWith('~~') && token.length > 4) {
       const inner = token.slice(2, -2);
       nodes.push(
@@ -1176,10 +1321,15 @@ export function InlineMarkdown({
   activeFindLocalIndex,
   inlineCalcs,
   flashcardDeck = false,
+  clozes,
 }: InlineMarkdownProps) {
+  const clozeKinds = useClozeKinds(flashcardDeck, clozes);
   const cleaned = stripCommentsOutsideCode(text);
   const { body, blockId } = extractTrailingBlockId(cleaned);
   const flashcard = flashcardDeck ? parseFlashcardLine(body) : null;
+  // Clozes only in a deck note's line that is neither a `question::answer` card nor a property.
+  const lineClozes =
+    flashcardDeck && !flashcard && !PROPERTY_LINE_RE.test(body) ? clozeKinds : undefined;
   const spellMap =
     spellMarks && spellMarks.length > 0
       ? new Map(spellMarks.map((m) => [m.word.toLowerCase(), m]))
@@ -1207,6 +1357,7 @@ export function InlineMarkdown({
     findOptions,
     activeFindLocalIndex,
     calcMap,
+    clozes: lineClozes,
     findCounter: { count: 0 },
     embedCounter: { count: 0 },
     inlineFootnoteCounter: { count: 0 },

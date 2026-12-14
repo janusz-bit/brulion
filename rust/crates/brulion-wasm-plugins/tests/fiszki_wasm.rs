@@ -1363,6 +1363,54 @@ fn whole_note_reviews_schedule_state_and_session() {
     );
 }
 
+// ---- Link weighting of whole-note reviews (PageRank) -------------------------------------------
+
+#[test]
+fn whole_note_reviews_weigh_new_notes_by_links_and_pagerank() {
+    // Obsidian Spaced Repetition's `noteCalcNewSchedule`: a new note starts from the eases of the
+    // notes it links to (weighted by links × PageRank), the new notes go highest PageRank first.
+    let c = open(&[
+        (
+            "Łatwa.md",
+            "---\ntags: [review]\nsr-due: 2026-12-30\nsr-interval: 30\nsr-ease: 300\n---\nŁatwa\n",
+        ),
+        (
+            "Nowa.md",
+            "#review\n\n[[Łatwa]], [[Łatwa|ta]] i ![[Łatwa#Wstęp]]\n",
+        ),
+        ("Ala.md", "#review\n\nBez linków\n"),
+        ("Spis.md", "[[Nowa]] [[Nowa]] `[[Ala]]`\n"),
+    ]);
+    let listed = c.command("notes", &params([("due", Variant::Bool(true))]));
+    let order: Vec<String> = listed
+        .get("notes")
+        .to_list()
+        .iter()
+        .map(|n| t(n, "page"))
+        .collect();
+    assert_eq!(order, ["Nowa", "Ala"], "the linked new note first");
+
+    // c = ln(3.5) / ln(64) ≈ 0.3012; ease = 0.6988 × 250 + 0.3012 × 300 ≈ 265.
+    let out = c.command(
+        "review-note",
+        &params([("page", vtext("Nowa")), ("grade", vtext("good"))]),
+    );
+    assert!(t(&out, "error").is_empty(), "{}", t(&out, "message"));
+    assert_eq!(out.get("after").get("ease").to_f64(), 265.0);
+    assert!(
+        c.on_disk("Nowa.md").contains("sr-ease: 265\n"),
+        "{}",
+        c.on_disk("Nowa.md")
+    );
+
+    // A note linking nowhere starts from the base ease.
+    let out = c.command(
+        "review-note",
+        &params([("page", vtext("Ala")), ("grade", vtext("good"))]),
+    );
+    assert_eq!(out.get("after").get("ease").to_f64(), 250.0);
+}
+
 // ---- Revision caching & scale ------------------------------------------------------------------
 
 #[test]

@@ -3103,8 +3103,20 @@ property of the notes).
 | Longest interval of notes (`maxNoteInterval`) | 36525 | days, a whole number 1–36525 |
 | Load balancing of notes (`loadBalance`) | on | a note's next review moves to the quietest day near it (and its interval keeps no decimal) |
 
-A property line (`key:: value`) is no card whatever the separators are. The editor draws only
-Anki's `{{c1::…}}` clozes as highlights (a bold or curly cloze is plain bold text or braces there).
+A property line (`key:: value`) is no card whatever the separators are.
+
+**Clozes in the editor.** In a deck note (or a block carrying a flashcard tag) the editor draws each
+cloze the card parser would read on that line as a blank to fill: the answer (its Markdown drawn) on
+a sunken well over a dashed coral rule, its number before it as a small coral `c2` and its hint after
+it muted in brackets, `[Wawel]` — as the card's front will show it. Anki's `{{c1::answer::hint}}`
+(also `{{1::…}}`, `{{C12::…}}`) always is one; `==answer==`, `**answer**` and `{{answer}}` are when
+the notebook's cloze kinds above make them clozes (the defaults: highlights yes, bold and curly no),
+each also numbered with a hint (`==1;;Wisła;;rzeka==`, `{{2;;Kraków;;Wawel}}`). Elsewhere the same
+text stays what it is: bold prose bold, a highlight a highlight, `{{…}}` a macro chip (§13 "Macros").
+Never a cloze: text in a code span, a cloze with an empty answer, Logseq's `{{cloze …}}`, the line of
+a `question::answer` card (its bold is the question's) and a property line. The note's text is drawn
+as text — a cloze's answer or hint is never HTML. The kinds come from the notebook's settings
+(`flashcards.getSettings`, loaded once when a deck note is drawn; the defaults until then).
 
 ### Logseq cards
 
@@ -3139,16 +3151,27 @@ sr-ease: 250
   does). Anything else — a key missing, a date that is none (`jutro`, `2026-02-30`), `0` — makes the
   note **new**, as the plugin's own test (`!(srInterval && srEase && srDue)`) does; the next review writes a
   state over it.
-* **The queue**: the notes due today or earlier, the earliest day first (a day's notes by path: the
-  plugin orders them by PageRank), then the new notes by path; a note graded is due later and leaves it.
-  There is no daily limit for notes. The review log (`Fiszki/Powtórki …`) is not written for them.
+* **The queue**: the notes due today or earlier, the earliest day first, a day's notes by their
+  **PageRank** (below), highest first, then the new notes the same way — ties by path, as the plugin's
+  `NoteReviewDeck.sortNotes` (which leaves ties in the vault's order); a note graded is due later and
+  leaves it. There is no daily limit for notes. The review log (`Fiszki/Powtórki …`) is not written
+  for them.
+* **The notes' link graph** (the plugin's `OsrNoteGraph`): every note of the notebook — outside the
+  folders to ignore and the review log's pages, at most 5000 — is read for its links to other notes:
+  wiki links and embeds (`[[Łódź]]`, `[[Łódź|miasto]]`, `![[Kraków#Wawel]]`, `[[Gdańsk^blok]]`: the
+  part before `|`, `#`, `^`) and Markdown links to a `.md` note (`[tu](Notatki/Żółw%20morski.md)`,
+  URL-decoded), each counted as often as written, outside code fences and inline code; a link
+  resolves as the app resolves it, one to a missing note or an attachment counts not. Its **PageRank**
+  is `pagerank.js`'s, as the plugin calls it (damping 0.85, stop at a change of 10⁻⁶): an edge's weight
+  is its links over its note's outgoing links, a note linking nowhere spreads its rank over every
+  note. Computed in path order, so two devices rank alike; built only for the notes' review (not for
+  the counts) and kept until the notebook changes.
 * **Scheduling** (`osrSchedule`, ported with its tests; defaults of the plugin: base ease 250, easy
   bonus 1.3, hard factor 0.5, at most 36525 days, load balancing on; the extension takes them as the
   options `baseEase`, `easyBonus`, `lapsesIntervalChange`, `maxNoteInterval` and `loadBalance`, kept
   per notebook in `.brulion/config.json` "flashcards" — "Settings of the cards" above). The last
-  interval and ease are
-  the note's own — a new note starts from interval 1 and ease 250 —, *late* is the whole days since
-  its due day (0 when not yet due):
+  interval and ease are the note's own — a new note starts from interval 1 and its link-weighted
+  ease (below the table) —, *late* is the whole days since its due day (0 when not yet due):
 
   | Grade | Ease | Interval |
   |---|---|---|
@@ -3156,13 +3179,22 @@ sr-ease: 250
   | Good | unchanged | (interval + late / 2) × ease / 100 |
   | Hard | − 20, at least 130 | at least 1: (interval + late / 4) × 0.5 |
 
+  **A new note's ease** (`noteCalcNewSchedule`) is not simply the base ease: with *L* the links
+  between the note and the notes that have an ease — those it links to and those linking to it,
+  each counted as written —, *c* = min(1, ln(*L* + 0.5) / ln 64) (the plugin's "maximum link
+  contribution" 1.0) and *r* a note's PageRank, it is (1 − *c*) × base + *c* × Σ(links × *r* × ease) /
+  Σ(links × *r*) (just the base without such links), then averaged with the note's own ease when it
+  has one, and rounded. A note's ease is its `sr-ease` when reviewed and its reviewed cards' average
+  when it holds cards (both: their mean, as the plugin's `NoteEaseList`); a card's ease is the
+  SM-2 one its FSRS difficulty *D* gives, 130 + (10 − *D*) / 9 × 170 — what Brulion writes to
+  Logseq's `card-ease-factor`. So a note linked to notes that come easily starts easier (`[[Łatwa]]`
+  ×3, Łatwa's ease 300: 0.70 × 250 + 0.30 × 300 ≈ 265). The note's own grade then changes it as below.
+
   An interval below a day counts as one. **Load balancing**: the interval is rounded; an interval
   of more than 7 days is moved to the least used day within 1 day of it (up to 21 days), 3 days (up
   to 180, at most 5 %) or 7 days (beyond, at most 2.5 %) — counted by the notes' due days, the note's
   own included — and an unused day is taken at once. Then the cap, then the interval is rounded to one
-  decimal; the due day is today plus the interval rounded to whole days. Not ported: the plugin's
-  link weighting of a new note's ease (a note linked to well-known notes starts with their eases) and
-  the average ease of the note's cards.
+  decimal; the due day is today plus the interval rounded to whole days.
 * **Written**: `sr-due: 2026-11-23`, `sr-interval: 3`, `sr-ease: 250` — one line each, the others of
   the note untouched byte for byte. A key that is there changes only its value (the key's spelling,
   the spaces, the quotes and a `# comment` after the value stay, the three keep their order and
