@@ -417,22 +417,6 @@ no open items left.
     a page) ends on that view; `tests/desktop/recovery.test.mjs` and `render-errors.test.mjs`:
     after the reload `state.currentRoute` matches the selected tab.
 
-* **Sync `plugins/Cargo.toml`, `plugins/Cargo.lock`, and `builtin/SOURCE_SHA256` in
-  `scripts/sync-versions.py` and `scripts/release.sh`** *(proposed by Gemini 4 Neon in PR #286,
-  2026-12-14)*
-  * **Problem:** `scripts/sync-versions.py` (`MANAGED_FILES`, lines 36–46) manages only `rust/`,
-    `src-tauri/`, `src-wasm/`, and `web/`, omitting `plugins/Cargo.toml` and `plugins/Cargo.lock`.
-    Because `rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256` hashes `plugins/Cargo.toml`
-    and `plugins/Cargo.lock`, bumping `plugins/` manually without running
-    `scripts/build-wasm-plugins.sh` fails the `builtin_freshness` check.
-  * **Done when:** `scripts/sync-versions.py` includes `plugins/Cargo.toml` and
-    `plugins/Cargo.lock`, `scripts/release.sh` refreshes or verifies `builtin/SOURCE_SHA256`
-    (via `scripts/build-wasm-plugins.sh` or `builtin_freshness`) after version bumps, and
-    `CLAUDE.md` lists `.github/workflows/plugins.yml`.
-  * **Tests:** Extend `tests/scripts/tst_release.sh` and `scripts/sync-versions.py` tests and
-    verify `cargo test -p brulion-wasm-plugins --test builtin_freshness` passes after a dry-run
-    bump.
-
 * **Fix leaked post-unmount save-status timeout in `web/src/views/SettingsEditorSection.tsx`**
   *(proposed by Gemini 4 Neon in PR #293, 2026-12-14)*
   * **Problem:** `savePatch` (`web/src/views/SettingsEditorSection.tsx:62-76`) awaits
@@ -480,9 +464,11 @@ no open items left.
     `ctest`/`rust_deny` and single-workspace `cargo deny check licenses bans sources` without
     recording `CDLA-Permissive-2.0` (`webpki-roots`), `advisories`, all four workspaces, or
     `.github/workflows/fastlane-metadata.yml`; `docs/GOOGLE_PLAY.md` (§4) and
-    `docs/RELEASE_TAURI.md` (line 332) still state the old `major·1000000 + minor·1000 + patch`
-    `versionCode` formula instead of the per-ABI `(major·1000000 + minor·1000 + patch)·10 +
-    abi_digit` formula; and `docs/SYNTAX.md:1213-1215`, `docs/guide/{en,pl,de}/Backups.md`, and
+    `docs/RELEASE_TAURI.md` (line 332 and "Cross-Manifest Version Synchronization") still state
+    the old `major·1000000 + minor·1000 + patch` `versionCode` formula and 9 managed files instead
+    of the per-ABI `(major·1000000 + minor·1000 + patch)·10 + abi_digit` formula and 11 managed
+    files (`plugins/Cargo.{toml,lock}` + `scripts/build-wasm-plugins.sh` rebuild in `release.sh`);
+    and `docs/SYNTAX.md:1213-1215`, `docs/guide/{en,pl,de}/Backups.md`, and
     `docs/guide/{en,pl,de}/Spell checking.md` still claim GitHub sync skips comments and backups
     only carry `.brulion/config.json` (instead of `.brulion/dictionary.txt` and
     `.brulion/comments/*.md`, never trashed on restore).
@@ -599,3 +585,16 @@ no open items left.
   * **Tests:** Vitest tests in `web/src/shell/BlockComments.test.tsx` / `PageView`, desktop E2E in
     `tests/desktop/block-comments.test.mjs`, and before/after desktop+mobile screenshots via
     `scripts/app-control.sh`.
+
+* **Run `tst_release.sh`, `tst_sync_versions.py`, and `builtin/SOURCE_SHA256` freshness check in
+  `.github/workflows/tauri-release.yml` preflight** *(proposed by Fable 5.2 in PR #302,
+  2026-12-14)*
+  * **Problem:** No CI workflow currently runs `tests/scripts/tst_release.sh` or
+    `tests/scripts/tst_sync_versions.py`, and `plugins.yml` does not trigger on tags, so a manually
+    pushed release tag is not checked for built-in WASM blob freshness before release jobs run.
+  * **Done when:** `.github/workflows/tauri-release.yml`'s `preflight` job runs
+    `tests/scripts/tst_sync_versions.py`, `tests/scripts/tst_release.sh`, and
+    `sha256sum -c --quiet rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256`, and
+    `pull_request.paths` includes those test scripts and `scripts/build-wasm-plugins.sh`.
+  * **Tests:** `tests/scripts/tst_pages_workflows.py .`, PyYAML validation, and local runs of all
+    three preflight commands.
