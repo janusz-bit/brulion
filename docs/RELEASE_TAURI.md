@@ -16,11 +16,11 @@ Five GitHub Actions workflows form the release pipeline:
 
 | Workflow | Role | Triggers | Artifacts Produced |
 |---|---|---|---|
-| `.github/workflows/tauri-desktop.yml` | Builds desktop installers and portable archives across 4 targets (`linux-x86_64` on `ubuntu-22.04`, `linux-aarch64` on `ubuntu-24.04-arm`, `windows-x86_64` on `windows-2022`, `macos-aarch64` on `macos-15`) | `workflow_call`, `workflow_dispatch`, PRs touching `src-tauri/tauri.conf.json` or the workflow | `brulion-tauri-linux-x86_64` (`.deb`, `.AppImage`, `.rpm`), `brulion-tauri-linux-aarch64` (`.deb`, `.AppImage`, `.rpm`), `brulion-tauri-windows-x86_64` (NSIS `.exe`, MSI `.msi`, `brulion-<ver>-windows-x86_64-tauri.zip`), `brulion-tauri-macos-aarch64` (`.dmg`) |
+| `.github/workflows/tauri-desktop.yml` | Builds desktop installers and portable archives across 4 targets (`linux-x86_64` on `ubuntu-22.04`, `linux-aarch64` on `ubuntu-24.04-arm`, `windows-x86_64` on `windows-2022`, `macos-aarch64` on `macos-15`); the Windows portable `.zip` carries the bundled Hunspell dictionaries (`dictionaries/` beside `brulion.exe`), and every package is checked for them with `scripts/check-desktop-dictionaries.py` before upload | `workflow_call`, `workflow_dispatch`, PRs touching `src-tauri/tauri.conf.json`, the bundled dictionaries (`src-tauri/resources/dictionaries/**`), `scripts/check-desktop-dictionaries.py`, `tests/scripts/tst_check_desktop_dictionaries.py` (which its `plan` job runs on PRs), or the workflow | `brulion-tauri-linux-x86_64` (`.deb`, `.AppImage`, `.rpm`), `brulion-tauri-linux-aarch64` (`.deb`, `.AppImage`, `.rpm`), `brulion-tauri-windows-x86_64` (NSIS `.exe`, MSI `.msi`, `brulion-<ver>-windows-x86_64-tauri.zip`), `brulion-tauri-macos-aarch64` (`.dmg`) |
 | `.github/workflows/tauri-android.yml` | Builds signed per-ABI Android APKs (`arm64-v8a` + `armeabi-v7a`, or `arm64-v8a` on PRs) with compressed `.so` + optional universal 4-ABI `.aab` via `scripts/tauri-android-build.sh` in parallel (`prepare` → per-ABI `rust` matrix with dependency-keyed pruned Cargo caches → Gradle `apk` packaging, `brulion-android` Kotlin unit tests, and Android lint); also builds the `x86_64` E2E APK when `e2e: true` | `workflow_call`, `workflow_dispatch`, PRs touching Android packaging/plugin files | `brulion-tauri-android` (`brulion-<ver>-arm64-v8a.apk`, `brulion-<ver>-armeabi-v7a.apk`, optional `brulion-<ver>-tauri.aab`) or `brulion-tauri-android-e2e`; outputs `version`, `signing` (`release` or `throwaway`), `artifact` |
 | `.github/workflows/wasm-pages.yml` | Builds the relocatable (`BRULION_BASE=./`) Rust+WASM browser edition (`src-wasm/` + `wasm-bindgen` + `web/` Vite) via `scripts/wasm-web-pack.sh` so the same bundle works at `/`, any subpath, and GitHub Pages `app/`; verifies it with a Node 22 ESM smoke test. Its `deploy` input is only for a site without the F-Droid repository (see [GitHub Pages](#github-pages-download-page-f-droid-repository-browser-edition)) | `workflow_call`, `workflow_dispatch`, PRs touching WASM/bundler files | `brulion-wasm-web` (`brulion-web-wasm-<ver>.zip` and unpacked `site/`) |
 | `.github/workflows/fdroid.yml` | The only workflow that deploys GitHub Pages: `scripts/fdroid-repo.sh` builds the download page, Brulion's own F-Droid repository (`repo/`, the last three releases' `arm64-v8a` and `armeabi-v7a` APKs with per-ABI `versionCode`s — `arm64-v8a` only for releases ≤ `0.48.0`), the browser edition (`app/`, the newest release's `brulion-web-wasm-<ver>.zip` unpacked) and `privacy.html` from the **published** releases, and deploys them together | `workflow_call` from `tauri-release.yml` after publishing, `workflow_dispatch`, pushes to `main` touching the site's sources; PRs touching them run `tests/scripts/tst_fdroid_repo.sh` only | the `github-pages` deployment |
-| `.github/workflows/tauri-release.yml` | Unified release orchestrator: hands `v*` tag pushes over to `main` for warm caches (`handoff`), runs `preflight` (version sync, `builtin/SOURCE_SHA256`, `release.sh` syntax, workflow YAML, `tst_pages_workflows.py`, plus `tst_sync_versions.py`, `tst_release.sh`, and `release.sh --dry-run` on PRs), builds desktop + Android + WASM + standalone `brulion-cli-rs` (4 targets) + source tarball & Web Clipper, aggregates all release assets with `SHA256SUMS.txt`, publishes the GitHub Release, and then calls `fdroid.yml` to rebuild GitHub Pages | `push` of `v*` tags (`handoff` → `workflow_dispatch`), `workflow_dispatch`, PRs touching release scripts, `builtin/SOURCE_SHA256`, release/Pages tests, workflows, or `docs/RELEASE_TAURI.md` (`preflight` only) | `brulion-cli-<target>` (`brulion-cli-<ver>-<target>.tar.gz`/`.zip`), `brulion-tauri-source` (`brulion-<ver>-source.tar.gz`, `brulion-clipper-<ver>-chrome.zip`, `brulion-clipper-<ver>-firefox.xpi`), `brulion-tauri-release-bundle` (all release files + `SHA256SUMS.txt`, excluding unpacked WASM `site/`) |
+| `.github/workflows/tauri-release.yml` | Unified release orchestrator: hands `v*` tag pushes over to `main` for warm caches (`handoff`), runs `preflight` (version sync, `builtin/SOURCE_SHA256`, `release.sh` syntax, workflow YAML, `tst_pages_workflows.py`, plus `tst_sync_versions.py`, `tst_release.sh`, and `release.sh --dry-run` on PRs), builds desktop + Android + WASM + standalone `brulion-cli-rs` (4 targets) + source tarball & Web Clipper, aggregates all release assets with `SHA256SUMS.txt`, publishes the GitHub Release, and then calls `fdroid.yml` to rebuild GitHub Pages | `push` of `v*` tags (`handoff` → `workflow_dispatch`), `workflow_dispatch`, PRs touching release scripts, `builtin/SOURCE_SHA256`, release/Pages tests, workflows (`tauri-release.yml`, `fdroid.yml`, `wasm-pages.yml`, and `rust.yml` / `tauri-desktop.yml`, whose dictionary guards `tst_pages_workflows.py` checks), or `docs/RELEASE_TAURI.md` (`preflight` only) | `brulion-cli-<target>` (`brulion-cli-<ver>-<target>.tar.gz`/`.zip`), `brulion-tauri-source` (`brulion-<ver>-source.tar.gz`, `brulion-clipper-<ver>-chrome.zip`, `brulion-clipper-<ver>-firefox.xpi`), `brulion-tauri-release-bundle` (all release files + `SHA256SUMS.txt`, excluding unpacked WASM `site/`) |
 
 ### Continuous Integration Workflows
 
@@ -377,6 +377,7 @@ nix shell nixpkgs#actionlint nixpkgs#shellcheck -c actionlint
 nix shell nixpkgs#shellcheck -c shellcheck scripts/*.sh tests/scripts/*.sh
 python3 tests/scripts/tst_sync_versions.py
 python3 tests/scripts/tst_pages_workflows.py .
+python3 tests/scripts/tst_check_desktop_dictionaries.py .
 bash tests/scripts/tst_release.sh
 bash tests/scripts/tst_check_fastlane_metadata.sh
 bash tests/scripts/tst_fdroid_repo.sh
@@ -384,6 +385,23 @@ bash tests/scripts/tst_tauri_android_helpers.sh
 bash tests/scripts/tst_tauri_android_signing.sh
 bash tests/scripts/tst_store_manifests.sh
 ```
+
+`tests/scripts/tst_pages_workflows.py` needs PyYAML (`nix shell nixpkgs#python3Packages.pyyaml`); it
+also checks that `rust.yml` and `tauri-desktop.yml` guard the bundled Hunspell dictionaries.
+`tests/scripts/tst_check_desktop_dictionaries.py` is stdlib-only: it tests
+`scripts/check-desktop-dictionaries.py` against synthetic `.deb`, `.rpm`, `.AppImage`, `.dmg`, NSIS
+`.exe`, `.msi` and Windows portable `.zip` fixtures. The checker itself runs on built packages:
+
+```sh
+python3 scripts/check-desktop-dictionaries.py --dir dist-desktop --platform linux \
+  --source-dir src-tauri/resources/dictionaries
+python3 scripts/check-desktop-dictionaries.py --source-dir src-tauri/resources/dictionaries \
+  dist-desktop/brulion-<ver>-windows-x86_64-tauri.zip
+```
+
+It requires `en_US`, `pl_PL` and `de_DE` `.aff`/`.dic` files and their licence notices beside the
+binary in every package (Windows: `dictionaries/` beside `brulion.exe`, the portable `.zip`
+included), non-empty and, with `--source-dir`, of the same sizes as the sources.
 
 On constrained ARM hosts (such as a Raspberry Pi), `shellcheck` can spin at 100% CPU: pin it to one
 core with a timeout (`taskset -c 1 timeout 60 shellcheck …`), and run `actionlint -shellcheck=`.

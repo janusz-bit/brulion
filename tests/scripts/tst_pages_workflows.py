@@ -19,7 +19,8 @@ the whole site, so anything else that deploys would wipe repo/. Checked here:
     run that the committed built-in WASM plugins are those of plugins/ (builtin/SOURCE_SHA256) —
     plugins.yml does not run for a tag — and for a pull request runs the tests of the release
     scripts (tst_release.sh, tst_sync_versions.py); a pull request that changes any of these, or
-    the scripts they test, starts it.
+    the scripts they test, starts it — rust.yml and tauri-desktop.yml included, since this test
+    checks them too.
 
 Needs PyYAML. Usage: tests/scripts/tst_pages_workflows.py [repository root]
 """
@@ -112,7 +113,15 @@ preflight = "\n".join(str(step.get("run", "")) for step in release["jobs"]["pref
 expect("preflight validates fdroid.yml's YAML", '".github/workflows/fdroid.yml"' in preflight)
 expect("preflight runs this test", "tests/scripts/tst_pages_workflows.py" in preflight)
 paths = release["on"]["pull_request"]["paths"]
-for path in (".github/workflows/fdroid.yml", ".github/workflows/wasm-pages.yml", "tests/scripts/tst_pages_workflows.py"):
+# This test also checks rust.yml and tauri-desktop.yml (the bundled Hunspell dictionaries below), so a
+# pull request that changes either of them must run it too.
+for path in (
+    ".github/workflows/fdroid.yml",
+    ".github/workflows/wasm-pages.yml",
+    ".github/workflows/rust.yml",
+    ".github/workflows/tauri-desktop.yml",
+    "tests/scripts/tst_pages_workflows.py",
+):
     expect(f"a pull request that changes {path} runs preflight", path in paths)
 expect(
     "the deploy_pages input speaks of the whole site",
