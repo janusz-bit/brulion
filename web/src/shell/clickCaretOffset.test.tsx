@@ -447,4 +447,53 @@ describe('click caret offset: the caret under a point', () => {
       },
     );
   });
+
+  it('lands at the end of a formatted line when clicked past its right edge even if WebKit returns container:0 or null', () => {
+    const source = 'Budżet **łącXzny** `100 zł`.';
+    const { root } = draw(source);
+    const parentDiv = root.parentElement!;
+    const rendered = { text: source, base: 0 };
+
+    // Lay all text nodes of `root` on one visual line spanning x = 100..260, y = 10..30.
+    const origGetClientRects = Range.prototype.getClientRects;
+    Range.prototype.getClientRects = function (this: Range) {
+      const box = new DOMRect(100, 10, 160, 20);
+      return [box] as unknown as DOMRectList;
+    };
+    try {
+      // macOS WKWebView quirk: clicking 24px past the right edge of inline formatted text
+      // can return the parent container at offset 0, root at offset 0, or null.
+      withDocument(
+        { caretPositionFromPoint: () => ({ offsetNode: parentDiv, offset: 0 }) },
+        () => {
+          expect(sourceOffsetAtPoint(root, rendered, 284, 20)).toBe(source.length);
+        },
+      );
+      withDocument(
+        { caretPositionFromPoint: () => ({ offsetNode: root, offset: 0 }) },
+        () => {
+          expect(sourceOffsetAtPoint(root, rendered, 284, 20)).toBe(source.length);
+        },
+      );
+      withDocument({ caretPositionFromPoint: () => null }, () => {
+        expect(sourceOffsetAtPoint(root, rendered, 284, 20)).toBe(source.length);
+      });
+      // Clicking below the last line also lands at the end.
+      withDocument(
+        { caretPositionFromPoint: () => ({ offsetNode: parentDiv, offset: 0 }) },
+        () => {
+          expect(sourceOffsetAtPoint(root, rendered, 120, 40)).toBe(source.length);
+        },
+      );
+      // Clicking to the left of the text still lands at the start (not overridden).
+      withDocument(
+        { caretPositionFromPoint: () => ({ offsetNode: parentDiv, offset: 0 }) },
+        () => {
+          expect(sourceOffsetAtPoint(root, rendered, 90, 20)).toBe(0);
+        },
+      );
+    } finally {
+      Range.prototype.getClientRects = origGetClientRects;
+    }
+  });
 });

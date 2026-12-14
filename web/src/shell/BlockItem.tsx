@@ -703,6 +703,9 @@ export function BlockItem({
   // Where in the source the click that opens the editor fell (`clickCaretOffset.ts`); the focus
   // effect below puts the caret there. Null for every other way into the block.
   const clickCaretRef = useRef<number | null>(null);
+  const clickCaretTimerRef = useRef<number | null>(null);
+  const isFocusedRef = useRef(isFocused);
+  isFocusedRef.current = isFocused;
 
   // What is typed is never thrown away for a text that arrives from elsewhere.
   //
@@ -793,7 +796,17 @@ export function BlockItem({
   onCaretPositionChangeRef.current = onCaretPositionChange;
 
   useEffect(() => {
+    return () => {
+      if (clickCaretTimerRef.current !== null) {
+        window.clearTimeout(clickCaretTimerRef.current);
+        clickCaretTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     if (!isFocused) {
+      clickCaretRef.current = null;
       setDismissedTriggerKey(null);
       setDatePickerOpen(false);
       setSelectionRange(null);
@@ -807,6 +820,10 @@ export function BlockItem({
     // A caret the outliner asks for (keys, a split, a merge) comes before the click's.
     const clickCaret = clickCaretRef.current;
     clickCaretRef.current = null;
+    if (clickCaretTimerRef.current !== null) {
+      window.clearTimeout(clickCaretTimerRef.current);
+      clickCaretTimerRef.current = null;
+    }
     if (pendingCaretOffset !== null && pendingCaretOffset !== undefined) {
       const clamped = Math.max(0, Math.min(el.value.length, pendingCaretOffset));
       el.setSelectionRange(clamped, clamped);
@@ -1898,8 +1915,16 @@ export function BlockItem({
               clickCaretRef.current = clickCaretOffset(e);
               onFocusBlock?.(block.id);
               // The editor opens within this click; a caret nobody took belongs to no later focus.
-              window.setTimeout(() => {
-                clickCaretRef.current = null;
+              // Only drop it if the block did not become focused (WebKit can run a 0ms timer
+              // before React flushes passive `useEffect`).
+              if (clickCaretTimerRef.current !== null) {
+                window.clearTimeout(clickCaretTimerRef.current);
+              }
+              clickCaretTimerRef.current = window.setTimeout(() => {
+                clickCaretTimerRef.current = null;
+                if (!isFocusedRef.current) {
+                  clickCaretRef.current = null;
+                }
               }, 0);
             }
           }}

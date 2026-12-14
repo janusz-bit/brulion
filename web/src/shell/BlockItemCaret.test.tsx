@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { EditorBlock } from '@/rpc';
 import { BlockItem } from './BlockItem';
@@ -213,6 +213,40 @@ describe('BlockItem: the click caret leaves everything else as it was', () => {
 
     fireEvent.click(screen.getByTestId('focus-by-program'));
     expect(caretOf(document.querySelector<HTMLTextAreaElement>('textarea')!)).toEqual(untouched);
+  });
+
+  it('keeps the click caret when setTimeout(0) runs before the focus effect (WebKit ordering)', () => {
+    const text = 'Budżet **łączny** `100 zł`.';
+    const scheduled: Array<() => void> = [];
+    vi.spyOn(window, 'setTimeout').mockImplementation(((fn: TimerHandler) => {
+      if (typeof fn === 'function') scheduled.push(fn as () => void);
+      return scheduled.length;
+    }) as unknown as typeof window.setTimeout);
+
+    // Flushes any 0ms timer right after React commits `isFocused = true` and before passive
+    // `useEffect` runs — matching WebKit where a 0ms timer can run before React's passive effect.
+    function RacingOutliner() {
+      const [focused, setFocused] = useState(false);
+      useLayoutEffect(() => {
+        if (!focused) return;
+        while (scheduled.length > 0) {
+          scheduled.shift()!();
+        }
+      }, [focused]);
+      return (
+        <BlockItem
+          block={block(text)}
+          editable
+          isFocused={focused}
+          onFocusBlock={() => setFocused(true)}
+          onBlurBlock={() => setFocused(false)}
+        />
+      );
+    }
+
+    render(<RacingOutliner />);
+    const input = clickAfter('.');
+    expect(caretOf(input)).toEqual([text.length, text.length]);
   });
 
   it('where the document cannot tell the caret under a point, the click focuses as before', () => {

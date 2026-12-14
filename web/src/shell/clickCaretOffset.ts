@@ -453,6 +453,97 @@ export function sourceOffsetForCaretPoint(
   return offset;
 }
 
+/** Whether the document exposes a caret-from-point API at all. */
+function hasCaretFromPoint(doc: Document): boolean {
+  const source = doc as unknown as {
+    caretPositionFromPoint?: unknown;
+    caretRangeFromPoint?: unknown;
+  };
+  return (
+    typeof source.caretPositionFromPoint === 'function' ||
+    typeof source.caretRangeFromPoint === 'function'
+  );
+}
+
+/**
+ * Resolves a click strictly past the right edge of a visual line (or below the last line) inside
+ * `root`. WebKit/WKWebView can answer `(container, 0)`, `(root, 0)`, or `null` when clicking the
+ * empty space to the right of formatted inline elements (such as `<code>` + punctuation).
+ */
+function caretPastLineEnd(root: Element, x: number, y: number): CaretPoint | null {
+  const doc = root.ownerDocument;
+  if (doc.defaultView?.getComputedStyle?.(root)?.direction === 'rtl') return null;
+
+  const rects: Array<{ node: Node; rect: DOMRect }> = [];
+  let firstNode: Node | null = null;
+  let lastTextNode: Node | null = null;
+  let maxBottom = -Infinity;
+
+  const walker = doc.createTreeWalker(root, 4 /* NodeFilter.SHOW_TEXT */);
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const decoration = node.parentElement?.closest(DECORATION_SELECTOR);
+    if (decoration && root.contains(decoration) && decoration !== root) continue;
+    if ((node.nodeValue ?? '').length === 0) continue;
+    let nodeRects: DOMRectList | null = null;
+    try {
+      const range = doc.createRange();
+      range.selectNodeContents(node);
+      nodeRects = typeof range.getClientRects === 'function' ? range.getClientRects() : null;
+    } catch {
+      nodeRects = null;
+    }
+    if (!nodeRects) continue;
+    for (let i = 0; i < nodeRects.length; i += 1) {
+      const rect = nodeRects[i]!;
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      if (!firstNode) firstNode = node;
+      lastTextNode = node;
+      if (rect.bottom > maxBottom) maxBottom = rect.bottom;
+      rects.push({ node, rect });
+    }
+  }
+
+  if (rects.length === 0 || !lastTextNode) return null;
+
+  const LINE_SLOP = 2;
+  if (y > maxBottom + LINE_SLOP) {
+    return { node: lastTextNode, offset: (lastTextNode.nodeValue ?? '').length };
+  }
+
+  let lineLeft = Infinity;
+  let lineRight = -Infinity;
+  let lineTop = Infinity;
+  let lineBottom = -Infinity;
+  let rightmostNode: Node | null = null;
+  for (const entry of rects) {
+    if (entry.rect.top - LINE_SLOP <= y && y <= entry.rect.bottom + LINE_SLOP) {
+      if (entry.rect.left < lineLeft) lineLeft = entry.rect.left;
+      if (entry.rect.right >= lineRight) {
+        lineRight = entry.rect.right;
+        rightmostNode = entry.node;
+      }
+      if (entry.rect.top < lineTop) lineTop = entry.rect.top;
+      if (entry.rect.bottom > lineBottom) lineBottom = entry.rect.bottom;
+    }
+  }
+  if (!rightmostNode || x < lineRight - 0.5) return null;
+
+  const hasLineBelow = rects.some((entry) => entry.rect.top >= lineBottom - 1);
+  if (!hasLineBelow) {
+    return { node: lastTextNode, offset: (lastTextNode.nodeValue ?? '').length };
+  }
+
+  const probed = caretPointFromClientPoint(
+    doc,
+    Math.max(lineLeft, lineRight - 1),
+    (lineTop + lineBottom) / 2,
+  );
+  if (probed && root.contains(probed.node) && (probed.node !== firstNode || probed.offset > 0)) {
+    return probed;
+  }
+  return { node: rightmostNode, offset: (rightmostNode.nodeValue ?? '').length };
+}
+
 /**
  * The offset in the block's source for a click at a point of the window on `root`, the element
  * that draws `source`. Null where the document has no caret-from-point (then nothing is known
@@ -464,6 +555,10 @@ export function sourceOffsetAtPoint(
   x: number,
   y: number,
 ): number | null {
-  const point = caretPointFromClientPoint(root.ownerDocument, x, y);
+  const doc = root.ownerDocument;
+  if (!hasCaretFromPoint(doc)) return null;
+  const pastEnd = caretPastLineEnd(root, x, y);
+  if (pastEnd) return sourceOffsetForCaretPoint(root, source, pastEnd);
+  const point = caretPointFromClientPoint(doc, x, y);
   return point ? sourceOffsetForCaretPoint(root, source, point) : null;
 }
