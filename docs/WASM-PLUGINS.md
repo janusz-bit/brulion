@@ -430,7 +430,7 @@ both the rebuilt `.wasm` binaries and the updated `builtin/SOURCE_SHA256`.
 
 ### Host operations (`op`)
 
-* **Reading:** `pages`, `page`, `read`, `blocks`, `search`, `query`, `lines`, `attachments`, `revision`, `checkExtension`, `data`
+* **Reading:** `pages`, `page`, `read`, `blocks`, `search`, `query`, `lines`, `attachments`, `links`, `revision`, `checkExtension`, `data`
 * **Writing (`permissions: [write]`):** `write`, `appendToJournal`, `appendToPage`, `replaceBlock`, `insertBlock`, `removeBlock`, `setTask`, `setProperty`, `setProperties`, `replaceLine`, `insertLine`, `removeLine`
 * **Helpers:** `today`, `now`, `daysBetween`, `addDays`, `addMonths`, `weekday`, `weekStart`, `weekdayName`, `monthName`, `sorted`, `fold`, `lower`, `plain`, `formatNumber`, `parseRecurrence`, `parseWeekdays`, `formatRecurrence`, `toUtc`, `fromUtc`, `lang`, `uiLang`, `log`, `status`, `timer`, `stopTimer`, `notify`, `setting`, `settings`, `setSetting`, `aiModel`
 * **Suspending calls (via `wasmi` resumable host traps):** `ask`, `choose`, `form`, `ai` (`permissions: [ai]`)

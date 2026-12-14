@@ -286,6 +286,7 @@ pub(crate) fn install(sh: &Rc<Shared>, extension: &str, brulion: &Table) -> mlua
         ("data", 1, data),
         ("on", 0, on),
         ("attachments", 1, attachments),
+        ("links", 1, links),
         ("revision", 1, revision),
         ("now", 1, now),
         ("addDays", 1, add_days_fn),
@@ -671,6 +672,24 @@ fn attachments(sh: &Rc<Shared>, c: &Ctx<'_>, _a: &[Value]) -> ApiResult {
     sh.note_read_all();
     let files = sh.host().borrow_mut().attachments();
     strings_value(c.lua, &files)
+}
+
+fn links(sh: &Rc<Shared>, c: &Ctx<'_>, _a: &[Value]) -> ApiResult {
+    sh.note_read_all();
+    let items: Vec<Variant> = sh
+        .host()
+        .borrow_mut()
+        .links()
+        .into_iter()
+        .map(|edge| {
+            vmap([
+                ("source", vtext(edge.source)),
+                ("target", vtext(edge.target)),
+                ("count", Variant::Int(edge.count as i64)),
+            ])
+        })
+        .collect();
+    variant_value(c.lua, &Variant::List(items))
 }
 
 fn revision(sh: &Rc<Shared>, _c: &Ctx<'_>, _a: &[Value]) -> ApiResult {

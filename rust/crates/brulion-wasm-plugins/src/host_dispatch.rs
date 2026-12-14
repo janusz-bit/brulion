@@ -398,6 +398,23 @@ pub(crate) fn dispatch_host_call(
             let files = ctx.host.borrow_mut().attachments();
             HostOutcome::Ok(json!(files))
         }
+        "links" => {
+            ctx.record_everything();
+            let items: Vec<JsonValue> = ctx
+                .host
+                .borrow_mut()
+                .links()
+                .into_iter()
+                .map(|edge| {
+                    json!({
+                        "source": edge.source,
+                        "target": edge.target,
+                        "count": edge.count,
+                    })
+                })
+                .collect();
+            HostOutcome::Ok(JsonValue::Array(items))
+        }
         "revision" => {
             ctx.record_everything();
             let rev = ctx.host.borrow_mut().revision();
@@ -2777,5 +2794,111 @@ mod tests {
         assert_eq!(calls[2].0, "toast");
         assert_eq!(calls[2].1.get("text"), Some(&vtext("Saved")));
         assert_eq!(calls[2].1.get("tone"), Some(&vtext("success")));
+    }
+
+    #[test]
+    fn links_returns_resolved_polish_paths_dedup_order_and_empty_vault() {
+        use std::sync::Arc;
+
+        use brulion_extensions::notebookhost::{NotebookHost, Options as HostOptions};
+        use brulion_index::VaultIndex;
+        use brulion_notebook::dialect_config;
+        use brulion_vault::{MemFs, Vault, VaultClock};
+        use jiff::tz::TimeZone;
+
+        #[derive(Debug)]
+        struct TestClock;
+        impl VaultClock for TestClock {
+            fn now_ms(&self) -> i64 {
+                1_794_600_000_000
+            }
+            fn time_zone(&self) -> TimeZone {
+                TimeZone::UTC
+            }
+        }
+
+        let make_nb_host = |files: &[(&str, &str)]| -> Rc<RefCell<dyn Host>> {
+            let fs = MemFs::new();
+            assert!(fs.mkdir_p("/vault"));
+            for &(path, content) in files {
+                assert!(fs.write_file(&format!("/vault/{path}"), content.as_bytes(), None));
+            }
+            let mut vault = Vault::new("/vault", "/state", Arc::new(fs), Arc::new(TestClock));
+            vault.open().expect("open mem vault");
+            let cfg = dialect_config(vault.config());
+            let mut index = VaultIndex::new(cfg);
+            for &(path, content) in files {
+                index.update(path, content);
+            }
+            Rc::new(RefCell::new(NotebookHost::new(
+                Rc::new(RefCell::new(vault)),
+                Rc::new(RefCell::new(index)),
+                HostOptions::default(),
+            )))
+        };
+
+        // Empty vault returns `[]` and marks `reads.everything = true`.
+        let empty_host = make_nb_host(&[]);
+        let data = BTreeMap::new();
+        let mut cache = HashMap::new();
+        let mut reads = Some(Reads::default());
+        let mut app = AppState::default();
+        let mut ctx = DispatchCtx {
+            plugin_id: "fiszki",
+            permissions: &[],
+            data: &data,
+            data_cache: &mut cache,
+            settings_decl: &[],
+            host: &empty_host,
+            no_writes: false,
+            loading: false,
+            reads: &mut reads,
+            app: &mut app,
+            known_views: &[],
+        };
+        match dispatch_host_call(&mut ctx, "links", &json!({})) {
+            HostOutcome::Ok(val) => assert_eq!(val, json!([])),
+            other => panic!("expected empty links array, got {other:?}"),
+        }
+        assert!(reads.as_ref().is_some_and(|r| r.everything));
+
+        // Vault with Polish paths, duplicates, embeds, Markdown links, attachments, and missing links.
+        let nb_host = make_nb_host(&[
+            (
+                "Żółć/Śniadanie.md",
+                "[[Kuchnia/Kawa]], [[Kawa|mała]], ![[Kawa#Parzenie]] i [tu](../Kuchnia/Kawa.md)\n\
+                 ![[zdjęcie.png]] [[Nieistniejąca]] [[#Sekcja]] `[[Kawa]]`\n",
+            ),
+            ("Kuchnia/Kawa.md", "Do [[Żółć/Śniadanie]]\n"),
+            ("Ala.md", "[[Żółć/Śniadanie]] i [[Kawa]]\n"),
+            ("assets/zdjęcie.png", "png"),
+        ]);
+        let mut reads2 = Some(Reads::default());
+        let mut ctx2 = DispatchCtx {
+            plugin_id: "fiszki",
+            permissions: &[],
+            data: &data,
+            data_cache: &mut cache,
+            settings_decl: &[],
+            host: &nb_host,
+            no_writes: false,
+            loading: false,
+            reads: &mut reads2,
+            app: &mut app,
+            known_views: &[],
+        };
+        match dispatch_host_call(&mut ctx2, "links", &json!({})) {
+            HostOutcome::Ok(val) => assert_eq!(
+                val,
+                json!([
+                    { "source": "Ala.md", "target": "Kuchnia/Kawa.md", "count": 1 },
+                    { "source": "Ala.md", "target": "Żółć/Śniadanie.md", "count": 1 },
+                    { "source": "Kuchnia/Kawa.md", "target": "Żółć/Śniadanie.md", "count": 1 },
+                    { "source": "Żółć/Śniadanie.md", "target": "Kuchnia/Kawa.md", "count": 4 }
+                ])
+            ),
+            other => panic!("expected resolved links array, got {other:?}"),
+        }
+        assert!(reads2.as_ref().is_some_and(|r| r.everything));
     }
 }

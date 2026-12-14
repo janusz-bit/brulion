@@ -517,3 +517,71 @@ fn pure_edits() {
         );
     }
 }
+
+#[test]
+fn links_returns_resolved_deduplicated_sorted_note_links_and_empty_vault() {
+    // Empty vault: `brulion.links()` returns an empty list.
+    let empty = Nb::open(
+        &[],
+        Options {
+            update_index: true,
+            ..options_at(date(2026, 11, 14).at(9, 5, 0, 0), false)
+        },
+    );
+    empty.load_writer("t");
+    assert!(value(&empty, "return brulion.links()").to_list().is_empty());
+
+    // Vault with Polish paths, aliases, embeds, Markdown links, block refs, code blocks,
+    // attachments, unresolved targets, and same-page heading links.
+    let nb = Nb::open(
+        &[
+            (
+                "Żółć/Śniadanie.md",
+                "---\naliases: [Poranek]\n---\n# Śniadanie\n\n\
+                 Zobacz [[Kawa]], [[Kawa|espresso]], ![[Kawa#Parzenie]] i [kawa](../Kuchnia/Kawa.md).\n\
+                 Link do siebie: [[Śniadanie]] oraz ten sam nagłówek [[#Śniadanie]].\n\
+                 Nieistniejąca [[Brak]] i załącznik ![[zdjęcie.png]] oraz https://example.com.\n\
+                 `[[Ukryta]]`\n\
+                 ```\n[[WKodzie]]\n```\n",
+            ),
+            (
+                "Kuchnia/Kawa.md",
+                "# Kawa\n\n- Przepis na [[Poranek]] ^przepis-1\n",
+            ),
+            (
+                "Ala.md",
+                "# Ala\n\nCytat: ((przepis-1)) oraz [[Żółć/Śniadanie]]\n",
+            ),
+            ("Ukryta.md", "# Ukryta\n"),
+            ("WKodzie.md", "# WKodzie\n"),
+            ("assets/zdjęcie.png", "png"),
+        ],
+        Options {
+            update_index: true,
+            ..options_at(date(2026, 11, 14).at(9, 5, 0, 0), false)
+        },
+    );
+    nb.load_writer("t");
+
+    let list = value(&nb, "return brulion.links()").to_list();
+    let edges: Vec<(String, String, i64)> = list
+        .iter()
+        .map(|item| {
+            (
+                item.get("source").to_qstring(),
+                item.get("target").to_qstring(),
+                item.get("count").to_i64(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        edges,
+        vec![
+            ("Ala.md".into(), "Kuchnia/Kawa.md".into(), 1),
+            ("Ala.md".into(), "Żółć/Śniadanie.md".into(), 1),
+            ("Kuchnia/Kawa.md".into(), "Żółć/Śniadanie.md".into(), 1),
+            ("Żółć/Śniadanie.md".into(), "Kuchnia/Kawa.md".into(), 4),
+            ("Żółć/Śniadanie.md".into(), "Żółć/Śniadanie.md".into(), 1),
+        ]
+    );
+}

@@ -1411,6 +1411,321 @@ fn whole_note_reviews_weigh_new_notes_by_links_and_pagerank() {
     assert_eq!(out.get("after").get("ease").to_f64(), 250.0);
 }
 
+#[test]
+fn whole_note_review_pagerank_avoids_reading_non_review_notes() {
+    use brulion_extensions::host::HostError;
+    use brulion_extensions::{
+        BlockQuery, Host, InsertAt, ModuleSource, NoteLink, NotifySpec, PageQuery, TimerSpec,
+    };
+
+    struct CountingHost {
+        inner: NotebookHost,
+        read_calls: Vec<String>,
+        links_calls: usize,
+    }
+
+    impl Host for CountingHost {
+        fn pages(&mut self, tag: &str) -> Vec<String> {
+            self.inner.pages(tag)
+        }
+        fn find_pages(&mut self, query: &PageQuery) -> Vec<String> {
+            self.inner.find_pages(query)
+        }
+        fn read(&mut self, page: &str) -> Option<String> {
+            self.read_calls.push(page.to_string());
+            self.inner.read(page)
+        }
+        fn page(&mut self, page: &str) -> VariantMap {
+            self.inner.page(page)
+        }
+        fn blocks(&mut self, query: &BlockQuery) -> Vec<Variant> {
+            self.inner.blocks(query)
+        }
+        fn search(&mut self, query: &str, limit: usize) -> Vec<Variant> {
+            self.inner.search(query, limit)
+        }
+        fn query(&mut self, source: &str, limit: usize) -> Result<VariantMap, HostError> {
+            self.inner.query(source, limit)
+        }
+        fn query_page(
+            &mut self,
+            source: &str,
+            limit: usize,
+            offset: usize,
+        ) -> Result<VariantMap, HostError> {
+            self.inner.query_page(source, limit, offset)
+        }
+        fn attachments(&mut self) -> Vec<String> {
+            self.inner.attachments()
+        }
+        fn links(&mut self) -> Vec<NoteLink> {
+            self.links_calls += 1;
+            self.inner.links()
+        }
+        fn revision(&mut self) -> i64 {
+            self.inner.revision()
+        }
+        fn check_extension(&mut self, page: &str, content: &str) -> VariantMap {
+            self.inner.check_extension(page, content)
+        }
+        fn module(&mut self, requester: &str, name: &str) -> ModuleSource {
+            self.inner.module(requester, name)
+        }
+        fn settings(&mut self, extension: &str) -> VariantMap {
+            self.inner.settings(extension)
+        }
+        fn set_setting(
+            &mut self,
+            extension: &str,
+            key: &str,
+            value: &Variant,
+        ) -> Result<(), HostError> {
+            self.inner.set_setting(extension, key, value)
+        }
+        fn write(&mut self, extension: &str, page: &str, content: &str) -> Result<(), HostError> {
+            self.inner.write(extension, page, content)
+        }
+        fn append_to_journal(
+            &mut self,
+            extension: &str,
+            date: &str,
+            markdown: &str,
+        ) -> Result<(), HostError> {
+            self.inner.append_to_journal(extension, date, markdown)
+        }
+        fn replace_block(
+            &mut self,
+            extension: &str,
+            reference: &str,
+            text: &str,
+            task: Option<&str>,
+        ) -> Result<String, HostError> {
+            self.inner.replace_block(extension, reference, text, task)
+        }
+        fn append_to_page(
+            &mut self,
+            extension: &str,
+            page: &str,
+            markdown: &str,
+        ) -> Result<(), HostError> {
+            self.inner.append_to_page(extension, page, markdown)
+        }
+        fn insert_block(
+            &mut self,
+            extension: &str,
+            reference: &str,
+            markdown: &str,
+            at: InsertAt,
+        ) -> Result<String, HostError> {
+            self.inner.insert_block(extension, reference, markdown, at)
+        }
+        fn remove_block(&mut self, extension: &str, reference: &str) -> Result<(), HostError> {
+            self.inner.remove_block(extension, reference)
+        }
+        fn set_task(
+            &mut self,
+            extension: &str,
+            reference: &str,
+            status: &str,
+        ) -> Result<String, HostError> {
+            self.inner.set_task(extension, reference, status)
+        }
+        fn set_property(
+            &mut self,
+            extension: &str,
+            reference: &str,
+            key: &str,
+            value: &str,
+        ) -> Result<String, HostError> {
+            self.inner.set_property(extension, reference, key, value)
+        }
+        fn set_properties(
+            &mut self,
+            extension: &str,
+            reference: &str,
+            props: &[(String, String)],
+        ) -> Result<String, HostError> {
+            self.inner.set_properties(extension, reference, props)
+        }
+        fn lines(&mut self, page: &str) -> Option<Vec<Variant>> {
+            self.inner.lines(page)
+        }
+        fn replace_line(
+            &mut self,
+            extension: &str,
+            reference: &str,
+            text: &str,
+        ) -> Result<String, HostError> {
+            self.inner.replace_line(extension, reference, text)
+        }
+        fn insert_lines(
+            &mut self,
+            extension: &str,
+            reference: &str,
+            text: &str,
+            before: bool,
+        ) -> Result<String, HostError> {
+            self.inner.insert_lines(extension, reference, text, before)
+        }
+        fn remove_line(&mut self, extension: &str, reference: &str) -> Result<(), HostError> {
+            self.inner.remove_line(extension, reference)
+        }
+        fn today(&mut self) -> String {
+            self.inner.today()
+        }
+        fn now(&mut self) -> String {
+            self.inner.now()
+        }
+        fn week_start(&mut self) -> i64 {
+            self.inner.week_start()
+        }
+        fn language(&mut self) -> String {
+            self.inner.language()
+        }
+        fn ui_language(&mut self) -> String {
+            self.inner.ui_language()
+        }
+        fn timer(&mut self, extension: &str, seconds: i64, label: &str) {
+            self.inner.timer(extension, seconds, label)
+        }
+        fn start_timer(&mut self, extension: &str, spec: &TimerSpec) {
+            self.inner.start_timer(extension, spec)
+        }
+        fn stop_timer(&mut self, extension: &str) {
+            self.inner.stop_timer(extension)
+        }
+        fn notify(&mut self, extension: &str, spec: &NotifySpec) -> Result<(), String> {
+            self.inner.notify(extension, spec)
+        }
+        fn log(&mut self, extension: &str, message: &str) {
+            self.inner.log(extension, message)
+        }
+        fn status(&mut self, extension: &str, text: &str) {
+            self.inner.status(extension, text)
+        }
+        fn ai_model(&mut self) -> VariantMap {
+            self.inner.ai_model()
+        }
+        fn app(
+            &mut self,
+            extension: &str,
+            operation: &str,
+            args: &VariantMap,
+        ) -> Result<Variant, HostError> {
+            self.inner.app(extension, operation, args)
+        }
+        fn app_changed(&mut self, extension: &str) {
+            self.inner.app_changed(extension)
+        }
+    }
+
+    let files = [
+        (
+            "Łatwa.md",
+            "---\ntags: [review]\nsr-due: 2026-12-30\nsr-interval: 30\nsr-ease: 300\n---\nŁatwa\n",
+        ),
+        (
+            "Nowa.md",
+            "#review\n\n[[Łatwa]], [[Łatwa|ta]] i ![[Łatwa#Wstęp]]\n",
+        ),
+        ("Ala.md", "#review\n\nBez linków\n"),
+        ("Spis.md", "[[Nowa]] [[Nowa]] `[[Ala]]`\n"),
+        ("Żółć/Śniadanie.md", "Poranny opis z linkiem do [[Nowa]]\n"),
+        ("Zwykła.md", "Notatka bez żadnych linków ani tagów.\n"),
+    ];
+    let fs = MemFs::new();
+    assert!(fs.mkdir_p(ROOT));
+    for &(path, text) in &files {
+        assert!(fs.write_file(&format!("{ROOT}/{path}"), text.as_bytes(), None));
+    }
+    let mut vault = Vault::new(ROOT, STATE, Arc::new(fs), Arc::new(FixedClock));
+    vault.open().expect("open mem vault");
+    let cfg = dialect_config(vault.config());
+    let mut index = VaultIndex::new(cfg);
+    for f in vault.files() {
+        let text = if brulion_index::reads_text(&f.path) {
+            vault.read_text(&f.path).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        index.update(&f.path, &text);
+    }
+    vault.take_events();
+
+    let inner = NotebookHost::new(
+        Rc::new(RefCell::new(vault)),
+        Rc::new(RefCell::new(index)),
+        HostOptions {
+            now: Some(Rc::new(now)),
+            language: "pl".into(),
+            ui_language: "pl".into(),
+            update_index: true,
+            ..HostOptions::default()
+        },
+    );
+    let counting = Rc::new(RefCell::new(CountingHost {
+        inner,
+        read_calls: Vec::new(),
+        links_calls: 0,
+    }));
+    let host_dyn: Rc<RefCell<dyn Host>> = counting.clone();
+    let engine = WasmEngine::new();
+    engine
+        .start(host_dyn, WasmLimits::default())
+        .expect("start wasm engine");
+    let plugin = WasmPlugin::new(ID, fiszki_wasm_bytes().to_vec())
+        .named("Fiszki")
+        .permissions(["write"]);
+    assert!(engine.load(&plugin).ok());
+
+    let listed = engine.run_command(
+        ID,
+        "notes",
+        &params([
+            ("page", vtext("")),
+            ("selection", vtext("")),
+            ("args", Variant::Map(params([("due", Variant::Bool(true))]))),
+        ]),
+    );
+    assert!(listed.ok(), "{}", listed.error);
+    let order: Vec<String> = listed
+        .value
+        .get("notes")
+        .to_list()
+        .iter()
+        .map(|n| t(n, "page"))
+        .collect();
+    assert_eq!(order, ["Nowa", "Ala"], "linked new note must rank first");
+
+    let reads = counting.borrow().read_calls.clone();
+    assert!(
+        counting.borrow().links_calls >= 1,
+        "fiszki PageRank must call brulion.links at least once"
+    );
+    for non_review in ["Spis.md", "Żółć/Śniadanie.md", "Zwykła.md"] {
+        assert!(
+            !reads.iter().any(|p| p == non_review),
+            "fiszki PageRank must not read non-review note `{non_review}`; reads were: {reads:?}"
+        );
+    }
+
+    // Starting ease of `Nowa.md` still matches the 3 links to `Łatwa.md` (ease 300 -> 265).
+    let reviewed = engine.run_command(
+        ID,
+        "review-note",
+        &params([
+            ("page", vtext("")),
+            ("selection", vtext("")),
+            (
+                "args",
+                Variant::Map(params([("page", vtext("Nowa")), ("grade", vtext("good"))])),
+            ),
+        ]),
+    );
+    assert!(reviewed.ok(), "{}", reviewed.error);
+    assert_eq!(reviewed.value.get("after").get("ease").to_f64(), 265.0);
+}
+
 // ---- Revision caching & scale ------------------------------------------------------------------
 
 #[test]
