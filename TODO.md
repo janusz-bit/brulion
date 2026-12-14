@@ -395,20 +395,6 @@ no open items left.
   * **Tests:** Vitest pointer-event range tests and a Mobile Playwright E2E test in
     `tests/web/wasm-app.e2e.mjs`.
 
-* **Sync `.brulion/chats/*.json` from local vaults in `brulion-sync`** *(proposed by Gemini 4 Neon
-  in PR #317, 2026-12-14)*
-  * **Problem:** `is_syncable_path` (`rust/crates/brulion-sync/src/syncengine.rs`) and `is_tracked`
-    (`rust/crates/brulion-vault/src/util.rs`) accept `.brulion/chats/*.json`, yet `list_local`
-    (`rust/crates/brulion-sync/src/syncrun.rs`) omits them because `Vault::files()` excludes
-    `.brulion/**` and `Vault::notebook_data_files()` intentionally excludes chats (matching
-    `brulion-backup` and `brulion-github`).
-  * **Done when:** `brulion-vault` provides a shared chat-thread listing helper (or `brulion-sync`
-    lists `.brulion/chats/*.json` alongside `notebook_data_files` in `list_local`,
-    `find_conflict_copy`, and `check_local_unchanged`), so WebDAV and device-folder sync propagate
-    `.brulion/chats/*.json` creations, edits, and deletions between devices.
-  * **Tests:** Two-device sync tests in `rust/crates/brulion-sync/tests/devices.rs` and
-    `tests/folder.rs` covering `.brulion/chats/*.json` sync (including Polish content).
-
 * **Keep tab strip and shown view aligned when selecting a tab of a disabled extension** *(proposed
   by Fable 5.2 in PR #318, 2026-12-14)*
   * **Problem:** When an extension is switched off while its tab remains open, calling `selectTab`
@@ -754,3 +740,18 @@ no open items left.
     land in the new block cleanly (including Polish diacritics).
   * **Tests:** Vitest tests in `web/src/shell/` typing characters into `BlockOutliner` while
     `splitBlock` is still pending and verifying all characters appear in the newly created block.
+
+* **Wire `brulion-app-io`'s `ConflictResolver` into `brulion-app-shell`'s `conflicts.resolve`**
+  *(proposed by Fable 5.2 in PR #373, verified 2026-12-14)*
+  * **Problem:** `ConflictResolver` (`rust/crates/brulion-app-io/src/conflictresolver.rs`) is not
+    called by `brulion-app-shell`; `conflicts.resolve` in
+    `rust/crates/brulion-app-shell/src/workspace_tools.rs:410-545` treats every conflict as plain
+    text and deletes resolved conflict copies via `vault.remove_permanently` instead of supporting
+    drawing (`.svg`/`.excalidraw.md`) and `.canvas` merges with `History` base selection and moving
+    resolved copies to `.trash/`.
+  * **Done when:** `conflicts.list` and `conflicts.resolve` in `brulion-app-shell` delegate
+    drawing, canvas, and text conflict merging to `ConflictResolver` (or share its merge + `.trash/`
+    preservation behavior) without regressing comment conflict handling.
+  * **Tests:** `brulion-app-shell` RPC tests covering drawing, `.canvas`, and Markdown conflicts
+    (with Polish filenames/content), asserting merged output and `.trash/` preservation of the
+    conflict copy.
