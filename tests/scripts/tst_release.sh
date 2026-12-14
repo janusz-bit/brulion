@@ -57,7 +57,7 @@ version_on() {
     /^[[:space:]]*\[workspace\.package\][[:space:]]*(#.*)?$/ { in_sec = 1; next }
     /^[[:space:]]*\[/ { in_sec = 0 }
     in_sec && /^[[:space:]]*version[[:space:]]*=[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+"/ {
-      sub(/^[^"]*"/, ""); sub(/".*$/, ""); print; exit
+      sub(/^[^"]*"/, ""); sub(/".*/, ""); print; exit
     }
   '
 }
@@ -1191,6 +1191,14 @@ expect "... committing only what changed" test "$(git -C "$work" show --format= 
 expect "... with the plugins rebuilt" test "$(builds)" = "nawyki silownia fiszki asystent example-hello"
 expect "... and fresh" fresh "$work" main
 PATH=$real_path
+
+# mawk 1.3.4-20240819 (nixpkgs) finds no match for a pattern ending in ".*" and "$" when the ".*"
+# is empty at the end of the text: the version was read as 0.3.6" there, and the awk of a CI runner
+# (gawk, older mawk) does not show it. ".*" runs to the end of the line by itself, so no awk
+# program of the scripts and their tests anchors it.
+anchored=$(grep -nE '(sub|gsub|match)\([^)]*\.\*\$/' "$script" "$scripts_dir"/*.sh "$(dirname -- "${BASH_SOURCE[0]}")"/*.sh || true)
+expect "no awk sub(), gsub() or match() pattern ends in .* and \$ (mawk 1.3.4-20240819)" test -z "$anchored"
+[[ -z $anchored ]] || sed 's/^/        | /' <<<"$anchored"
 
 echo
 if ((failed)); then
