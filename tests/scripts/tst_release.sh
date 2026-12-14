@@ -623,30 +623,42 @@ expect "after v0.3.6: unchanged since v0.3.6 (release's commit, on main too)" ha
 
 echo "--- with a news section only its news count, not the summary line under it"
 fixture news
-news_notes() { # <clone> <English news> <English summary> <Polish news> <Polish summary>
-  # Rewrites the notes with an English news section and a Polish one (in <details>, as the real
-  # notes have it).
+news_notes() { # <clone> <EN news> <EN summary> <PL news> <PL summary> <DE news> <DE summary>
+  # Rewrites the notes with English, Polish and German news sections (Polish and German in
+  # <details>, as the real notes have them).
   printf '%s\n' '**Brulion {{VERSION}}** — notes' '' "**What's new in {{VERSION}}**" '' "$2" '' "$3" '' \
     '**Highlights**' '' '* Outlines and a journal' '' '<details>' '<summary>Po polsku</summary>' '' \
     '**Nowości w {{VERSION}}**' '' "$4" '' "$5" '' '**Najważniejsze**' '' '* Konspekty i dziennik' '' \
+    '</details>' '' '<details>' '<summary>Auf Deutsch</summary>' '' \
+    '**Neu in {{VERSION}}**' '' "$6" '' "$7" '' '**Wichtigste Funktionen**' '' '* Gliederung und Journal' '' \
     '</details>' >"$1/.github/release-notes.md"
   git -C "$1" commit -q -am "Update release notes"
 }
-news_notes "$work" '* Clock (0.3.6)' 'From version 0.3.5: pictures.' '* Zegar (0.3.6)' 'Z wersji 0.3.5: obrazy.'
+news_notes "$work" '* Clock (0.3.6)' 'From version 0.3.5: pictures.' \
+  '* Zegar (0.3.6)' 'Z wersji 0.3.5: obrazy.' \
+  '* Uhr mit Übung (0.3.6)' 'Aus Version 0.3.5: Bilder.'
 rel "$work" patch --yes --push
 expect "a release with news sections" test "$status" = 0
 news_notes "$work" '* Clock (0.3.6)' 'From version 0.3.6: a clock. From version 0.3.5: pictures.' \
-  '* Zegar (0.3.6)' 'Z wersji 0.3.6: zegar. Z wersji 0.3.5: obrazy.'
+  '* Zegar (0.3.6)' 'Z wersji 0.3.6: zegar. Z wersji 0.3.5: obrazy.' \
+  '* Uhr mit Übung (0.3.6)' 'Aus Version 0.3.6: eine Uhr. Aus Version 0.3.5: Bilder.'
 rel "$work" --dry-run patch
 expect "only the summaries changed: still unchanged news" has ".github/release-notes.md has not changed since v0.3.6"
 news_notes "$work" '* Clock (0.3.6)' 'From version 0.3.6: a clock. From version 0.3.5: pictures.' \
-  '* Statusy zadań (0.3.7)' 'Z wersji 0.3.6: zegar. Z wersji 0.3.5: obrazy.'
+  '* Statusy zadań (0.3.7)' 'Z wersji 0.3.6: zegar. Z wersji 0.3.5: obrazy.' \
+  '* Uhr mit Übung (0.3.6)' 'Aus Version 0.3.6: eine Uhr. Aus Version 0.3.5: Bilder.'
 rel "$work" --dry-run patch
 expect "new Polish news: no warning" lacks "has not changed"
 news_notes "$work" '* Task statuses (0.3.7)' 'From version 0.3.6: a clock. From version 0.3.5: pictures.' \
-  '* Zegar (0.3.6)' 'Z wersji 0.3.6: zegar. Z wersji 0.3.5: obrazy.'
+  '* Zegar (0.3.6)' 'Z wersji 0.3.6: zegar. Z wersji 0.3.5: obrazy.' \
+  '* Uhr mit Übung (0.3.6)' 'Aus Version 0.3.6: eine Uhr. Aus Version 0.3.5: Bilder.'
 rel "$work" --dry-run patch
 expect "new English news: no warning" lacks "has not changed"
+news_notes "$work" '* Clock (0.3.6)' 'From version 0.3.6: a clock. From version 0.3.5: pictures.' \
+  '* Zegar (0.3.6)' 'Z wersji 0.3.6: zegar. Z wersji 0.3.5: obrazy.' \
+  '* Aufgabenstatus für Größe (0.3.7)' 'Aus Version 0.3.6: eine Uhr. Aus Version 0.3.5: Bilder.'
+rel "$work" --dry-run patch
+expect "new German news: no warning" lacks "has not changed"
 
 echo "--- the documentation's list of changes needs a section for the release"
 fixture changelog
@@ -723,7 +735,7 @@ echo "--- the fastlane changelogs of the release's versionCode (F-Droid, IzzyOnD
 fixture fastlane
 rel "$work" --dry-run patch
 expect "without fastlane/metadata/android there is none" lacks "fastlane"
-for locale in en-US pl; do
+for locale in en-US pl de; do
   mkdir -p "$work/fastlane/metadata/android/$locale"
   printf 'Brulion\n' >"$work/fastlane/metadata/android/$locale/title.txt"
 done
@@ -749,6 +761,30 @@ From version 0.3.5: a clock.
 
 EOF
 }
+german_news() { # the German <details> part of the notes below
+  cat <<'EOF'
+
+<details>
+<summary>Auf Deutsch</summary>
+
+**Brulion {{VERSION}}** — Notizen
+
+**Neu in {{VERSION}}**
+
+* **Eine Uhr mit `⏰`** — Erinnerungen klingeln.
+* Schnelleres [[Suche|Suchen]] im [[Journal]] und [Links](https://example.invalid/a) — auch ohne Umlaute.
+- **Größe, Übung und Öl (äöüß)** in Tabellen
+  * ein eingerückter Punkt zählt nicht
+
+Aus Version 0.3.5: eine Uhr.
+
+**Wichtigste Funktionen**
+
+* Ein Journal für jeden Tag
+
+</details>
+EOF
+}
 {
   english_news
   cat <<'EOF'
@@ -769,21 +805,25 @@ Z wersji 0.3.5: zegar.
 
 </details>
 EOF
+  german_news
 } >"$work/.github/release-notes.md"
 git -C "$work" add -A
 git -C "$work" commit -q -m "Update release notes for v0.3.6, fastlane texts"
-pl=fastlane/metadata/android/pl/changelogs/30060.txt en=fastlane/metadata/android/en-US/changelogs/30060.txt
+pl=fastlane/metadata/android/pl/changelogs/30060.txt en=fastlane/metadata/android/en-US/changelogs/30060.txt de=fastlane/metadata/android/de/changelogs/30060.txt
 before=$(snapshot "$work")
 rel "$work" --dry-run patch
-expect "a dry run names both changelogs of versionCode 30060 (0.3.6, the ABI digit 0)" has "fastlane: $pl:"
+expect "a dry run names all three changelogs of versionCode 30060 (0.3.6, the ABI digit 0)" has "fastlane: $pl:"
 expect "... the English one too" has "fastlane: $en:"
+expect "... the German one too" has "fastlane: $de:"
 expect "... with the texts it writes" has "| • Zegar z ⏰"
-expect "... in both languages" has "| • A clock with ⏰"
+expect "... in English" has "| • A clock with ⏰"
+expect "... and in German (with umlauts)" has "| • Größe, Übung und Öl (äöüß)"
+expect "... with the German heading and link" has "| Vollständige Versionshinweise: https://github.com/janusz-bit/brulion/releases/tag/v0.3.6"
 expect "... saying the commit has them" has "updates rust/Cargo.toml to 0.3.6, writes the fastlane changelogs and commits \"Release v0.3.6\""
 expect "... and changes nothing" test "$(snapshot "$work")" = "$before"
 rel "$work" patch --yes
 expect "the release succeeds" test "$status" = 0
-expect "... with both changelogs in \"Release v0.3.6\", one per locale (none per ABI)" test "$(git -C "$work" show --format= --name-only main | sort | paste -sd ' ' -)" = "$en $pl rust/Cargo.toml"
+expect "... with all three changelogs in \"Release v0.3.6\", one per locale (none per ABI)" test "$(git -C "$work" show --format= --name-only main | sort | paste -sd ' ' -)" = "$de $en $pl rust/Cargo.toml"
 expected_pl='Nowości w 0.3.6:
 • Zegar z ⏰
 • Szybsze szukanie w Dzienniku i linkach
@@ -798,27 +838,37 @@ expected_en="What's new in 0.3.6:
 
 Full release notes: https://github.com/janusz-bit/brulion/releases/tag/v0.3.6"
 expect "... the English one lists the English news' leads" test "$(git -C "$work" show "main:$en")" = "$expected_en"
-expect "... the Polish one has no English news" test "$(git -C "$work" show "main:$pl" | grep -c clock)" = 0
-expect "... nor the English one Polish news" test "$(git -C "$work" show "main:$en" | grep -c Zegar)" = 0
+expected_de='Neu in 0.3.6:
+• Eine Uhr mit ⏰
+• Schnelleres Suchen im Journal und Links
+• Größe, Übung und Öl (äöüß)
+
+Vollständige Versionshinweise: https://github.com/janusz-bit/brulion/releases/tag/v0.3.6'
+expect "... the German one lists the German news' leads" test "$(git -C "$work" show "main:$de")" = "$expected_de"
+expect "... the Polish one has neither English nor German news" test "$(git -C "$work" show "main:$pl" | grep -Ec 'clock|Uhr')" = 0
+expect "... nor the English one Polish or German news" test "$(git -C "$work" show "main:$en" | grep -Ec 'Zegar|Uhr')" = 0
+expect "... nor the German one English or Polish news" test "$(git -C "$work" show "main:$de" | grep -Ec 'clock|Zegar')" = 0
 expect "... on a clean main" on_main_clean "$work"
 
 rel "$work" 0.4.0-rc.1 --yes
-pl=fastlane/metadata/android/pl/changelogs/40000.txt en=fastlane/metadata/android/en-US/changelogs/40000.txt
-expect "a pre-release writes its version's changelogs (versionCode 40000)" test "$(git -C "$work" show --format= --name-only main | grep -c 'changelogs/40000\.txt$')" = 2
+pl=fastlane/metadata/android/pl/changelogs/40000.txt en=fastlane/metadata/android/en-US/changelogs/40000.txt de=fastlane/metadata/android/de/changelogs/40000.txt
+expect "a pre-release writes its version's changelogs (versionCode 40000)" test "$(git -C "$work" show --format= --name-only main | grep -c 'changelogs/40000\.txt$')" = 3
 expect "... pointing to the final release" has "| Full release notes: https://github.com/janusz-bit/brulion/releases/tag/v0.4.0"
+expect "... in German too" has "| Vollständige Versionshinweise: https://github.com/janusz-bit/brulion/releases/tag/v0.4.0"
 main0=$(sha "$work" main)
 commit "$work" fix.txt 'poprawka do rc' "Fix for rc.2"
 rel "$work" 0.4.0-rc.2 --yes
 expect "the next pre-release with the same notes makes no commit" test "$(subject "$work" main)/$(sha "$work" main~1)" = "Fix for rc.2/$main0"
 expect "... as it says" has "rust/Cargo.toml already has 0.4.0: no version commit"
 expect "... and tags the fix" same "$work" v0.4.0-rc.2 "$work" main
-# Longer Polish news (the English ones unchanged): what does not fit in 500 characters ends in
-# "• …"; a failed run puts the changelog back as it was.
+# Longer Polish news (the English and German ones unchanged): what does not fit in 500 characters
+# ends in "• …"; a failed run puts the changelog back as it was.
 {
   english_news
   printf '%s\n' '**Nowości w {{VERSION}}**' ''
   for i in $(seq 1 40); do printf '* **Nowość numer %d z polskimi znakami: ąćęłńóśźż** — opis\n' "$i"; done
   printf '\n%s\n' '</details>'
+  german_news
 } >"$work/.github/release-notes.md"
 git -C "$work" commit -q -am "Update release notes for v0.4.0"
 before=$(snapshot "$work")
@@ -871,15 +921,16 @@ rel "$work" --dry-run patch
 expect "notes without bullets give the version" has "| Brulion 0.4.1."
 expect "... and the link" has "| Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.4.1"
 expect "... in English too" has "| Full release notes: https://github.com/janusz-bit/brulion/releases/tag/v0.4.1"
-# Only an English section, with longer news: English truncated like Polish; the Polish changelog
-# lists the English news under its own heading.
+expect "... in German too" has "| Vollständige Versionshinweise: https://github.com/janusz-bit/brulion/releases/tag/v0.4.1"
+# Only an English section, with longer news: English truncated like Polish; the Polish and German
+# changelogs list the English news under their own headings.
 {
   printf '%s\n' "**What's new in {{VERSION}}**" ''
   for i in $(seq 1 40); do printf '* **News number %d, written in English** — a description\n' "$i"; done
 } >"$work/.github/release-notes.md"
 git -C "$work" commit -q -am "Only English notes"
 rel "$work" patch --yes
-pl=fastlane/metadata/android/pl/changelogs/40010.txt en=fastlane/metadata/android/en-US/changelogs/40010.txt
+pl=fastlane/metadata/android/pl/changelogs/40010.txt en=fastlane/metadata/android/en-US/changelogs/40010.txt de=fastlane/metadata/android/de/changelogs/40010.txt
 expect "English news: the release succeeds" test "$status/$(subject "$work" main)" = "0/Release v0.4.1"
 expect "... the English changelog at most 500 bytes" test "$(wc -c <"$work/$en")" -le 500
 expect "... but close to it" test "$(wc -c <"$work/$en")" -gt 400
@@ -891,6 +942,58 @@ expect "... and the link" test "$(tail -n 1 "$work/$en")" = "Full release notes:
 expect "without a Polish section the Polish changelog has the English news" grep -qx '• News number 1, written in English' "$work/$pl"
 expect "... under its Polish heading and link" test "$(head -n 1 "$work/$pl")/$(tail -n 1 "$work/$pl")" = "Nowości w 0.4.1:/Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.4.1"
 expect "... at most 500 bytes" test "$(wc -c <"$work/$pl")" -le 500
+expect "without a German section the German changelog has the English news" grep -qx '• News number 1, written in English' "$work/$de"
+expect "... under its German heading and link" test "$(head -n 1 "$work/$de")/$(tail -n 1 "$work/$de")" = "Neu in 0.4.1:/Vollständige Versionshinweise: https://github.com/janusz-bit/brulion/releases/tag/v0.4.1"
+expect "... at most 500 bytes" test "$(wc -c <"$work/$de")" -le 500
+
+# English and Polish sections without a German section: German falls back to English (not Polish).
+{
+  english_news
+  cat <<'EOF'
+**Brulion {{VERSION}}** — notatki
+
+**Nowości w {{VERSION}}**
+
+* **Tylko po polsku** — opis.
+
+</details>
+EOF
+} >"$work/.github/release-notes.md"
+git -C "$work" commit -q -am "English and Polish notes without German"
+rel "$work" --dry-run patch
+de_dry=$(awk '/^  fastlane: fastlane\/metadata\/android\/de\/changelogs\/40020\.txt:$/ { on = 1; next } on && /^           \| / { print; next } on { exit }' <<<"$out")
+expect "missing German section with English and Polish present: dry-run previews German file" test -n "$de_dry"
+expect "... using English bullets, not Polish" grep -qF -- "| • A clock with ⏰" <<<"$de_dry"
+expect "... without Polish bullets" test "$(grep -cF -- "Tylko po polsku" <<<"$de_dry")" = 0
+expect "... under the German heading" grep -qF -- "| Neu in 0.4.2:" <<<"$de_dry"
+expect "... with the German link" grep -qF -- "| Vollständige Versionshinweise: https://github.com/janusz-bit/brulion/releases/tag/v0.4.2" <<<"$de_dry"
+
+# Long German news with umlauts (äöüß) and a regional locale (de-DE): truncated at 500 bytes.
+mkdir -p "$work/fastlane/metadata/android/de-DE"
+printf 'Brulion\n' >"$work/fastlane/metadata/android/de-DE/title.txt"
+{
+  english_news
+  printf '%s\n' '**Nowości w {{VERSION}}**' '' '* **Zegar** — opis.' '' '</details>' '' \
+    '<details>' '<summary>Auf Deutsch</summary>' '' '**Neu in {{VERSION}}**' ''
+  for i in $(seq 1 40); do printf '* **Neuheit Nummer %d mit Umlauten: äöüßÄÖÜ** — Beschreibung\n' "$i"; done
+  printf '\n%s\n' '</details>'
+} >"$work/.github/release-notes.md"
+git -C "$work" add -A
+git -C "$work" commit -q -am "Long German notes with umlauts and de-DE"
+rel "$work" --dry-run patch
+expect "dry-run previews de-DE too" has "fastlane: fastlane/metadata/android/de-DE/changelogs/40020.txt:"
+expect "... with German umlauts" has "| • Neuheit Nummer 1 mit Umlauten: äöüßÄÖÜ"
+rel "$work" patch --yes
+de=fastlane/metadata/android/de/changelogs/40020.txt de_de=fastlane/metadata/android/de-DE/changelogs/40020.txt
+expect "long German news: the release succeeds" test "$status/$(subject "$work" main)" = "0/Release v0.4.2"
+expect "... de and de-DE get the same German changelog" cmp -s "$work/$de" "$work/$de_de"
+expect "... at most 500 bytes" test "$(wc -c <"$work/$de")" -le 500
+expect "... but close to it" test "$(wc -c <"$work/$de")" -gt 400
+expect "... with the German heading" test "$(head -n 1 "$work/$de")" = "Neu in 0.4.2:"
+expect "... the first German bullet (with äöüßÄÖÜ) is there" grep -qx '• Neuheit Nummer 1 mit Umlauten: äöüßÄÖÜ' "$work/$de"
+expect "... the news that do not fit end in \"• …\"" grep -qx '• …' "$work/$de"
+expect "... the last is not" test "$(grep -c 'Nummer 40' "$work/$de")" = 0
+expect "... and the German link is intact" test "$(tail -n 1 "$work/$de")" = "Vollständige Versionshinweise: https://github.com/janusz-bit/brulion/releases/tag/v0.4.2"
 
 # With scripts/sync-versions.py on main every manifest and lockfile takes the version, those of
 # the plugins/ workspace among them. builtin/SOURCE_SHA256 records the hashes of

@@ -8,9 +8,9 @@
 # its own, no system fonts), librsvg and optipng come from flake.lock's nixpkgs. Re-run it after a
 # change of the logo, the SVG or a tagline; scripts/check-fastlane-metadata.sh checks the result.
 #
-# Usage: scripts/play-feature-graphic.sh [-o METADATA_DIR] [-l "en-US pl"]
+# Usage: scripts/play-feature-graphic.sh [-o METADATA_DIR] [-l "en-US pl de"]
 #   -o METADATA_DIR  where the locales' folders are [fastlane/metadata/android of this repository]
-#   -l LOCALES       only these locales [en-US pl]
+#   -l LOCALES       only these locales [en-US pl de]
 # Needs rsvg-convert (librsvg) and optipng; without them (and with nix) it re-runs itself in
 #   nix shell --inputs-from <repository> nixpkgs#librsvg nixpkgs#optipng
 set -euo pipefail
@@ -24,10 +24,10 @@ die() {
 
 # The tagline of each locale, two lines under the name (the store listing's language; keep them
 # short: the lines start at x = 446 of 1024 and are set at 36 px).
-declare -A LINE1=([en-US]='Markdown notes' [pl]='Notatki w Markdown,')
-declare -A LINE2=([en-US]='that work offline' [pl]='które działają offline')
+declare -A LINE1=([en-US]='Markdown notes' [pl]='Notatki w Markdown,' [de]='Markdown-Notizen,')
+declare -A LINE2=([en-US]='that work offline' [pl]='które działają offline' [de]='die offline funktionieren')
 
-out=$ROOT/fastlane/metadata/android locales='en-US pl'
+out=$ROOT/fastlane/metadata/android locales='en-US pl de'
 while getopts 'o:l:h' opt; do
   case $opt in
     o) out=$OPTARG ;;
