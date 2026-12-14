@@ -295,6 +295,128 @@ fn set_resolved_keeps_unknown_keys_and_skips_a_needless_write() {
 }
 
 #[test]
+fn a_comment_with_extra_keys_is_one_write() {
+    let mut store = CommentStore::new(MemFiles::default(), TimeZone::UTC);
+    store.set_random(|| 7);
+    let quote = r#"Zażółć "gęślą" jaźń \ c:\dom\"#;
+    let made = store
+        .add_with_extra(
+            "Projekty/Dom.md",
+            "k3f9ab",
+            "Ania Żółwińska",
+            "Czy **parter** zostaje?",
+            "",
+            at(2026, 11, 29, 10, 12, 0),
+            &[("quote", quote), ("kolor", "zielony")],
+        )
+        .expect("written");
+    assert_eq!(made.block, "k3f9ab");
+    let path = comment_file(&made.id);
+    // The block and the keys Brulion does not know are in the file from its first write: no
+    // moment in which the notebook (its history, its sync) holds the comment without them.
+    assert_eq!(store.files().writes, vec![path.clone()]);
+    assert_eq!(
+        store.files().files[&path],
+        concat!(
+            "---\n",
+            "note: Projekty/Dom.md\n",
+            "block: k3f9ab\n",
+            "author: Ania Żółwińska\n",
+            "created: 2026-11-29T10:12:00\n",
+            "quote: \"Zażółć \\\"gęślą\\\" jaźń \\\\ c:\\\\dom\\\\\"\n",
+            "kolor: \"zielony\"\n",
+            "---\n",
+            "Czy **parter** zostaje?\n",
+        )
+    );
+    // Read back, it is the comment that was written; resolving it keeps the extra keys.
+    assert_eq!(store.all(), vec![made.clone()]);
+    assert!(store.set_resolved(&made.id, true));
+    let resolved = &store.files().files[&path];
+    assert!(resolved.contains("block: k3f9ab\n"), "{resolved}");
+    assert!(resolved.contains("resolved: true\n"), "{resolved}");
+    assert!(
+        resolved.contains("quote: \"Zażółć \\\"gęślą\\\" jaźń \\\\ c:\\\\dom\\\\\"\n"),
+        "{resolved}"
+    );
+}
+
+#[test]
+fn extra_keys_never_stand_in_for_the_comments_own() {
+    let mut store = CommentStore::new(MemFiles::default(), TimeZone::UTC);
+    store.set_random(|| 7);
+    let made = store
+        .add_with_extra(
+            "a.md",
+            "",
+            "Ola",
+            "łódź",
+            "",
+            at(2026, 1, 1, 0, 0, 0),
+            &[
+                // Brulion's own keys, in any letter case: the comment's fields say them.
+                ("resolved", "true"),
+                ("Note", "inna.md"),
+                ("BLOCK", "zzz"),
+                // No key, a key that is no word, a key over lines.
+                ("", "nic"),
+                ("dwa słowa", "nic"),
+                ("a:b", "nic"),
+                ("klucz\nresolved", "true"),
+                // A value over lines stays one line: it cannot start a key of its own.
+                ("quote", "pierwsza\r\nresolved: true\n---\ntrzecia"),
+            ],
+        )
+        .expect("written");
+    let text = &store.files().files[&comment_file(&made.id)];
+    assert_eq!(
+        text,
+        concat!(
+            "---\n",
+            "note: a.md\n",
+            "author: Ola\n",
+            "created: 2026-01-01T00:00:00\n",
+            "quote: \"pierwsza resolved: true --- trzecia\"\n",
+            "---\n",
+            "łódź\n",
+        )
+    );
+    let read = parse_comment(&made.id, text).expect("a comment");
+    assert_eq!(read.note, "a.md");
+    assert_eq!(read.block, "");
+    assert!(!read.resolved);
+    assert_eq!(read.text, "łódź\n");
+}
+
+#[test]
+fn add_is_add_without_extra_keys() {
+    let now = at(2026, 11, 29, 10, 12, 0);
+    let mut plain = CommentStore::new(MemFiles::default(), TimeZone::UTC);
+    plain.set_random(|| 7);
+    let a = plain.add("a.md", "k1", "Żaneta", "gęś", "", now).unwrap();
+    let mut extra = CommentStore::new(MemFiles::default(), TimeZone::UTC);
+    extra.set_random(|| 7);
+    let b = extra
+        .add_with_extra("a.md", "k1", "Żaneta", "gęś", "", now, &[])
+        .unwrap();
+    assert_eq!(a, b);
+    assert_eq!(plain.files().files, extra.files().files);
+    assert_eq!(plain.files().writes.len(), 1);
+    // Nothing said, no page, a failed write: nothing, as `add`.
+    assert!(
+        extra
+            .add_with_extra("a.md", "", "Żaneta", " \n", "", now, &[("quote", "x")])
+            .is_none()
+    );
+    assert!(
+        extra
+            .add_with_extra("", "", "Żaneta", "x", "", now, &[("quote", "x")])
+            .is_none()
+    );
+    assert_eq!(extra.files().writes.len(), 1);
+}
+
+#[test]
 fn the_folder_as_qdir_lists_it() {
     let mut files = MemFiles::default();
     for (name, note) in [

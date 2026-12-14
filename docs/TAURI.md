@@ -334,7 +334,7 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `page.qr` / `qr.encode` / `qr.receive` | Multi-part scannable QR code matrix generation (whole page, single block, plain/markdown, or arbitrary pairing/E2EE key text) and saving scanned QR text into a new note or today's journal via `brulion-qr` |
 | `dates.parse` | Natural-language Polish/English/German date, time, reminder (`⏰`), and alarm (`⏰!`) phrase parsing via `brulion-dates` |
 | `vim.feed` / `vim.reset` | Stateful modal Vim keystroke engine (Normal / Insert / Replace / Visual / Command-line) backed by `brulion-vim::Engine` |
-| `comments.list` / `comments.add` / `comments.resolve` / `comments.delete` | Threaded per-note comments persisted in `.brulion/comments/` via `brulion-comments::CommentStore` |
+| `comments.list` / `comments.add` / `comments.resolve` / `comments.delete` | Threaded per-note comments persisted in `.brulion/comments/` via `brulion-comments::CommentStore`. A comment is on the page or on one of its blocks: `comments.add` takes an optional `blockId` (the block's `^id`, with or without the caret; anything that is no block id is refused), every `CommentItemDto` of a block's comment carries `blockId` (left out for the page's). `comments.add` writes the comment's file **once**, with its `block` and its `quote` (`CommentStore::add_with_extra`), so the notebook's history and a sync running meanwhile never hold a half-written comment |
 | `themes.list` / `themes.apply` | Custom `theme::` / `#theme` vault theme page discovery and live allowlisted `--brulion-*` CSS token override application via `brulion-extensions::themepage` |
 | `drawing.list` / `drawing.read` / `drawing.save` / `drawing.importExcalidraw` | Persistent interactive SVG drawings saved under `assets/` with lossless Excalidraw scene metadata and Obsidian `*.excalidraw.md` import via `brulion-drawing` |
 
@@ -791,6 +791,14 @@ Each file starts the app with a new profile and notebook and stops it at its end
   brings the view back once the fault is over; the side panel failing leaves the edited block
   open with its caret; the app failing as a whole shows the recovery screen, whose "Odśwież"
   loads the page again with the notes as they were.
+- `block-comments.test.mjs` — a comment file that names a block (`block: k3f9ab`, as another
+  device of the notebook wrote it) puts the comment badge on that block and on no other; the
+  badge opens the side panel's Comments with that block's threads alone, "Pokaż wszystkie"
+  brings the page's others back, and looking changes no file; "Skomentuj zaznaczenie" in a block
+  without an id leaves the note as it was until the comment is sent, then writes the block's
+  `^id` at its line's end (every other byte kept) and one comment file naming the page and the
+  block with the quote escaped (`"`, `\`) and Polish text whole; after a restart the badges are
+  read from the files.
 - `cli.test.mjs` (Linux, macOS; needs a built `brulion-cli`) — `brulion-cli app …` finds the
   running app by itself, clicks, types and presses keys into a note, turns the app's errors into
   its exit codes (3, 5, 7), refuses to touch anything with `--read-only`, and says

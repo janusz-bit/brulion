@@ -1,8 +1,44 @@
-import { CheckCircle2, MessageSquare, Reply, RotateCcw, Send, Trash2 } from 'lucide-react';
+import {
+  CheckCircle2,
+  CornerDownRight,
+  MessageSquare,
+  Reply,
+  RotateCcw,
+  Send,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Badge, Button, EmptyState } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
+import type { EditorBlock } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { markdownToPreviewText } from './plainText';
+
+/** The block a comment being written is about: by its `^id`, or by the editor's id until it has one. */
+interface CommentTarget {
+  editorBlockId: string | null;
+  blockId: string | null;
+}
+
+/**
+ * A block as the panel names it: its words on one line. A block the page does not show (folded
+ * away, or gone from the note) is named by its `^id`.
+ */
+function blockLabel(
+  blocks: readonly EditorBlock[],
+  target: CommentTarget,
+  untitled: string,
+): string {
+  const block = blocks.find(
+    (b) =>
+      (target.blockId !== null && b.blockId === target.blockId) ||
+      (target.editorBlockId !== null && b.id === target.editorBlockId),
+  );
+  if (!block) return target.blockId ? `^${target.blockId}` : untitled;
+  const words = markdownToPreviewText(block.text).replace(/\s+/g, ' ').trim();
+  return words || untitled;
+}
 
 export function CommentsPanel() {
   const { t } = useI18n();
@@ -13,6 +49,11 @@ export function CommentsPanel() {
   const deletePageComment = useAppStore((s) => s.deletePageComment);
   const pendingCommentQuote = useAppStore((s) => s.pendingCommentQuote);
   const setPendingCommentQuote = useAppStore((s) => s.setPendingCommentQuote);
+  const pendingCommentBlock = useAppStore((s) => s.pendingCommentBlock);
+  const setPendingCommentBlock = useAppStore((s) => s.setPendingCommentBlock);
+  const commentsBlockFilter = useAppStore((s) => s.commentsBlockFilter);
+  const setCommentsBlockFilter = useAppStore((s) => s.setCommentsBlockFilter);
+  const runEditorCommand = useAppStore((s) => s.runEditorCommand);
   const pushToast = useAppStore((s) => s.pushToast);
 
   const [authorDraft, setAuthorDraft] = useState('');
@@ -24,18 +65,56 @@ export function CommentsPanel() {
   const [replyBodyDraft, setReplyBodyDraft] = useState('');
   const [replySubmitting, setReplySubmitting] = useState(false);
 
+  // The block the text was selected in ("Comment on selection"), until the comment is sent.
+  const [selectionTarget, setSelectionTarget] = useState<CommentTarget | null>(null);
+  // "Comment on the whole page instead", said while one block's comments are shown.
+  const [filterTargetDismissed, setFilterTargetDismissed] = useState(false);
+
+  const activePageId = activePage?.id ?? null;
+  // The filter is one page's: another page shows all of its comments.
+  const activeFilter =
+    commentsBlockFilter && commentsBlockFilter.pageId === activePageId ? commentsBlockFilter : null;
+  const filterBlockId = activeFilter?.blockId ?? null;
+
   useEffect(() => {
     setBodyDraft('');
     setQuoteDraft('');
     setReplyingToId(null);
     setReplyBodyDraft('');
-  }, [activePage?.id]);
+    setSelectionTarget(null);
+  }, [activePageId]);
 
   useEffect(() => {
-    if (!pendingCommentQuote) return;
-    setQuoteDraft(pendingCommentQuote);
+    setFilterTargetDismissed(false);
+  }, [filterBlockId]);
+
+  // "Comment on selection": the quote, and the block it was selected in when the outliner named
+  // one (the reading and the source view name none). Another block's comments shown until then
+  // give way to all, so the new comment is in the list once it is sent.
+  useEffect(() => {
+    if (pendingCommentQuote === null && pendingCommentBlock === null) return;
+    if (pendingCommentQuote !== null) setQuoteDraft(pendingCommentQuote);
+    const block =
+      pendingCommentBlock && pendingCommentBlock.pageId === activePageId
+        ? pendingCommentBlock
+        : null;
+    setSelectionTarget(
+      block ? { editorBlockId: block.editorBlockId, blockId: block.blockId } : null,
+    );
+    if (filterBlockId !== null && (!block || block.blockId !== filterBlockId)) {
+      setCommentsBlockFilter(null);
+    }
     setPendingCommentQuote(null);
-  }, [pendingCommentQuote, setPendingCommentQuote]);
+    setPendingCommentBlock(null);
+  }, [
+    pendingCommentQuote,
+    pendingCommentBlock,
+    activePageId,
+    filterBlockId,
+    setPendingCommentQuote,
+    setPendingCommentBlock,
+    setCommentsBlockFilter,
+  ]);
 
   if (!activePage) {
     return (
@@ -45,11 +124,42 @@ export function CommentsPanel() {
     );
   }
 
-  const threads =
+  const pageThreads =
     commentsData && commentsData.pageId === activePage.id ? commentsData.threads : [];
-  const openCount =
-    commentsData && commentsData.pageId === activePage.id ? commentsData.openCount : 0;
+  const threads = activeFilter
+    ? pageThreads.filter((thread) => thread.root.blockId === activeFilter.blockId)
+    : pageThreads;
+  const openCount = threads.filter((thread) => !thread.resolved).length;
   const totalCount = threads.length;
+
+  const untitledBlock = t('commentsBlockUntitled');
+  const labelOf = (target: CommentTarget) => blockLabel(activePage.blocks, target, untitledBlock);
+
+  // What a new comment is about: the block of the selection, else the block whose comments are
+  // shown, else the page.
+  const target: CommentTarget | null =
+    selectionTarget ??
+    (activeFilter && !filterTargetDismissed
+      ? { editorBlockId: null, blockId: activeFilter.blockId }
+      : null);
+
+  const clearTarget = () => {
+    setSelectionTarget(null);
+    setFilterTargetDismissed(true);
+  };
+
+  /** The `^id` the comment's file names: the block's own, or one written into the note now. */
+  const resolveTargetBlockId = async (): Promise<string | null | undefined> => {
+    if (!target) return null;
+    if (target.blockId) return target.blockId;
+    if (!target.editorBlockId) return null;
+    const res = await runEditorCommand(activePage.id, {
+      type: 'ensureBlockId',
+      blockId: target.editorBlockId,
+    }).catch(() => null);
+    // `undefined`: the block is gone; the comment is not quietly moved to the page.
+    return res?.blocks.find((b) => b.id === target.editorBlockId)?.blockId ?? undefined;
+  };
 
   const handleAddRootComment = async (event: FormEvent) => {
     event.preventDefault();
@@ -57,14 +167,25 @@ export function CommentsPanel() {
     if (!body || submitting) return;
     setSubmitting(true);
     try {
+      const blockId = await resolveTargetBlockId();
+      if (blockId === undefined) {
+        pushToast({
+          id: `comment-block-gone-${Date.now()}`,
+          message: t('commentsBlockGone'),
+          tone: 'danger',
+        });
+        return;
+      }
       await addPageComment({
         pageId: activePage.id,
         body,
         ...(authorDraft.trim() ? { author: authorDraft.trim() } : {}),
         ...(quoteDraft.trim() ? { quote: quoteDraft.trim() } : {}),
+        ...(blockId ? { blockId } : {}),
       });
       setBodyDraft('');
       setQuoteDraft('');
+      setSelectionTarget(null);
     } catch (err) {
       pushToast({
         id: `comment-add-err-${Date.now()}`,
@@ -76,7 +197,11 @@ export function CommentsPanel() {
     }
   };
 
-  const handleAddReply = async (event: FormEvent, parentId: string) => {
+  const handleAddReply = async (
+    event: FormEvent,
+    parentId: string,
+    blockId: string | null | undefined,
+  ) => {
     event.preventDefault();
     const body = replyBodyDraft.trim();
     if (!body || replySubmitting) return;
@@ -87,6 +212,8 @@ export function CommentsPanel() {
         body,
         parentId,
         ...(authorDraft.trim() ? { author: authorDraft.trim() } : {}),
+        // An answer is about the block its thread is about.
+        ...(blockId ? { blockId } : {}),
       });
       setReplyBodyDraft('');
       setReplyingToId(null);
@@ -132,10 +259,33 @@ export function CommentsPanel() {
           <MessageSquare size={14} aria-hidden="true" />
           <span>{t('commentsTitle')}</span>
         </span>
-        <Badge kind={openCount > 0 ? 'accent' : 'neutral'}>
+        <Badge kind={openCount > 0 ? 'accent' : 'neutral'} data-testid="comments-count">
           {openCount}/{totalCount}
         </Badge>
       </div>
+
+      {activeFilter ? (
+        <div className="comments-panel__filter" data-testid="comments-block-filter">
+          <span className="comments-panel__filter-text">
+            <span className="comments-panel__filter-kind">{t('commentsBlockFilterLabel')}</span>
+            <span
+              className="comments-panel__block-name"
+              data-testid="comments-block-filter-label"
+              title={labelOf({ editorBlockId: null, blockId: activeFilter.blockId })}
+            >
+              {labelOf({ editorBlockId: null, blockId: activeFilter.blockId })}
+            </span>
+          </span>
+          <button
+            type="button"
+            className="comment-action-btn comments-panel__filter-clear"
+            data-testid="comments-filter-clear"
+            onClick={() => setCommentsBlockFilter(null)}
+          >
+            {t('commentsShowAll')}
+          </button>
+        </div>
+      ) : null}
 
       <form
         className="comments-panel__composer"
@@ -160,12 +310,35 @@ export function CommentsPanel() {
           value={quoteDraft}
           onChange={(e) => setQuoteDraft(e.target.value)}
         />
+        {target ? (
+          <div className="comments-panel__target" data-testid="comment-target-block">
+            <CornerDownRight size={13} aria-hidden="true" />
+            <span className="comments-panel__filter-kind">{t('commentsOnBlock')}</span>
+            <span
+              className="comments-panel__block-name"
+              data-testid="comment-target-block-label"
+              title={labelOf(target)}
+            >
+              {labelOf(target)}
+            </span>
+            <button
+              type="button"
+              className="comment-action-btn comments-panel__target-clear"
+              data-testid="comment-target-clear"
+              aria-label={t('commentsTargetClear')}
+              title={t('commentsTargetClear')}
+              onClick={clearTarget}
+            >
+              <X size={13} aria-hidden="true" />
+            </button>
+          </div>
+        ) : null}
         <textarea
           rows={2}
           className="b-field comments-panel__textarea"
           data-testid="comment-body-input"
-          aria-label={t('commentsBodyPlaceholder')}
-          placeholder={t('commentsBodyPlaceholder')}
+          aria-label={target ? t('commentsBlockBodyPlaceholder') : t('commentsBodyPlaceholder')}
+          placeholder={target ? t('commentsBlockBodyPlaceholder') : t('commentsBodyPlaceholder')}
           value={bodyDraft}
           onChange={(e) => setBodyDraft(e.target.value)}
         />
@@ -185,12 +358,16 @@ export function CommentsPanel() {
       </form>
 
       {threads.length === 0 ? (
-        <EmptyState message={t('commentsEmpty')} />
+        <EmptyState message={activeFilter ? t('commentsBlockEmpty') : t('commentsEmpty')} />
       ) : (
         <div className="comments-panel__list">
           {threads.map((thread) => {
             const root = thread.root;
             const isReplying = replyingToId === root.id;
+            const rootBlockId = root.blockId ?? null;
+            const rootBlockLabel = rootBlockId
+              ? labelOf({ editorBlockId: null, blockId: rootBlockId })
+              : '';
             return (
               <div
                 key={root.id}
@@ -207,6 +384,23 @@ export function CommentsPanel() {
                       <Badge kind="accent">{t('commentsResolvedBadge')}</Badge>
                     ) : null}
                   </div>
+
+                  {/* Under one block's filter every thread is that block's: the filter names it. */}
+                  {rootBlockId && !activeFilter ? (
+                    <button
+                      type="button"
+                      className="comment-card__block"
+                      data-testid={`comment-block-${root.id}`}
+                      aria-label={t('commentsBlockLabelAria', { block: rootBlockLabel })}
+                      title={rootBlockLabel}
+                      onClick={() =>
+                        setCommentsBlockFilter({ pageId: activePage.id, blockId: rootBlockId })
+                      }
+                    >
+                      <CornerDownRight size={13} aria-hidden="true" />
+                      <span className="comments-panel__block-name">{rootBlockLabel}</span>
+                    </button>
+                  ) : null}
 
                   {root.quote ? (
                     <blockquote className="comment-card__quote">{root.quote}</blockquote>
@@ -287,7 +481,7 @@ export function CommentsPanel() {
                   <form
                     className="comment-reply-form"
                     data-testid={`comment-reply-form-${root.id}`}
-                    onSubmit={(e) => void handleAddReply(e, root.id)}
+                    onSubmit={(e) => void handleAddReply(e, root.id, rootBlockId)}
                   >
                     <input
                       type="text"
