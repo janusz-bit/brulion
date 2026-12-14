@@ -1081,10 +1081,17 @@ written, its plan and steps, the diffs of files, its questions, its model and mo
   a phone needs — reading, `chatLive`, sending, starting, stopping, `chatAnswer`, `chatOption`,
   `chatResume` — never the
   schedules, secrets, notifications or anything that changes the app; its caller acts as the user),
-  the control socket in `BRULION_APP_SOCKET` and the token in `BRULION_APP_SHARE_TOKEN` of its
+  the control socket path (on Unix) or `tcp://127.0.0.1:<port>` (on Windows, where
+  `LoopbackShareControl` in `src-tauri/src/ipc_server.rs` opens a loopback port only while a share
+  grant is held, answers `unauthorized` to every request before `hello {token}` proves the 256-bit
+  token in constant time, and permits only `GrantScope::Share` methods) in `BRULION_APP_SOCKET` and
+  the token in `BRULION_APP_SHARE_TOKEN` of its
   environment — never on its command line or in a file, taken out of the environment at once: the
-  agents and their terminals never see them —, a new grant each time it starts, revoked when it
-  stops. The server keeps a link to the app over that socket (connected again, after a wait that grows
+  agents and their terminals never see them (and `brulion-cli acp serve` refuses any non-loopback
+  `tcp://` address in `BRULION_APP_SOCKET` so the token can never leave this machine) —, a new grant
+  each time it starts, revoked when it stops (closing the Windows loopback listener once no grant
+  remains). The server keeps a link to the app over that transport (connected again, after a wait
+  that grows
   to 5 s, while the app does not answer; the log says when it comes and goes), and while it is up
   `info`'s `features` name `chats` and a paired device follows every conversation the app runs — the
   agents it runs for its AI chat and Code mode's threads — live, and steers them:
@@ -1579,7 +1586,8 @@ Automation says.
 AI agents and scripts can drive the running app itself: see what it shows, navigate, click, type,
 press shortcuts, run palette commands, wait for the UI and take screenshots — to work with the
 user in the app, or to test the UI. Desktop only: Linux and macOS (screenshots on Linux; the
-Windows app does not listen yet).
+Windows app does not serve general remote control yet — it only opens a token-gated loopback port
+`tcp://127.0.0.1:<port>` for scoped agent-sharing grants).
 
 **Off by default.** The app listens only while it runs with `--remote-control` or the device
 setting is on: Settings → Application → Remote control (CLI / IPC) → "Allow the CLI and agents to
@@ -1837,8 +1845,15 @@ brulion-cli app changes && brulion-cli app revert          # what changed, and a
   `WorkspaceAgents::notesToolsArgs`): the pages' history of their changes and the write lock are
   the app's, also when it runs with `--profile` or XDG folders of its own.
 * **Security**: a grant is only made for an agent the user marked, only while its program runs,
-  and only in the desktop app; the socket keeps its owner-only file and other users' connections
-  are refused as before. A granted agent can do what the remote control can — drive the UI, read
+  and only in the desktop app; on Unix the socket keeps its owner-only file and other users'
+  connections are refused as before. On Windows, where no Unix control socket exists yet, only
+  scoped agent-sharing grants (`GrantScope::Share`, passed in `BRULION_APP_SOCKET` as
+  `tcp://127.0.0.1:<port>` with `BRULION_APP_SHARE_TOKEN`) are served over loopback TCP by
+  `LoopbackShareControl` — bound only while a share grant is held, answering `unauthorized` until
+  `hello {token}` matches the 256-bit token in constant time, and never serving general remote
+  control or live changes (`brulion-cli` refuses any non-loopback `tcp://` address in
+  `BRULION_APP_SOCKET`). A granted live-control agent on Unix can do what the remote control can —
+  drive the UI, read
   what it shows — and run Luau with every permission, so it can change notes too: give it only to
   an agent you trust with the notebook.
 * **An agent on another computer** (`acp serve`, the phone's case) with "Let it change the app while

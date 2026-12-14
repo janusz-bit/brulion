@@ -17,40 +17,41 @@ Wstaw zapytanie poleceniem `/Zapytanie` albo przyciskiem „Pokaż jako zapytani
 - Minus przed warunkiem go odwraca: `-tag:prywatne`, `-kupić`.
 - `//` zaczyna komentarz do końca linii, a linia zaczynająca się od `# ` jest komentarzem (na przykład tytułem zapytania).
 - Skróty: samo słowo szuka tekstu, `#praca` to `tag:praca`, `[[Strona]]` to `ref:Strona`.
-- Klucze i wartości mają polskie odpowiedniki i nie zależą od wielkości liter ani polskich znaków: `stan:otwarte termin:jutro`.
+- Klucze i wartości mają odpowiedniki po angielsku, polsku i niemiecku, nie zależą od wielkości liter ani znaków diakrytycznych i można je swobodnie mieszać w jednym zapytaniu (`stan:otwarte termin:jutro`, `art:aufgaben status:offen priorität:hoch fällig:heute`). Niemieckie umlauty i `ß` można też rozpisać (`faellig:` = `fällig:`, `prioritaet:hoechste` = `priorität:höchste`, `groesse` = `größe`), a wartości ze spacjami ujmuje się w cudzysłów (`status:"do zrobienia"`, `status:"in Arbeit"`).
 - Gdy zmieniasz nazwę strony albo przenosisz stronę lub folder, filtry `tag:`, `ref:`, `[[…]]`, `page:` i `path:`, które je nazywają, zmieniają się razem z nimi (nazwa ze spacją trafia w `[[…]]`: `tag:[[Mój dom]]`).
 
 ## Najważniejsze klucze
-| Klucz | Co robi |
+| Klucz (polskie / niemieckie odpowiedniki) | Co robi |
 |---|---|
-| `type:` (`typ:`) | `tasks` / `zadania`, `blocks` / `bloki`, `pages` / `strony`, `reminders` / `przypomnienia` |
-| `status:` (`stan:`) | `todo`, `doing`, `done`, `cancelled`, `deferred`, `open` (todo + doing), `closed`, `all` |
-| `priority:` (`priorytet:`) | `highest`, `high`, `medium`, `low`, `lowest`, `none` |
-| `tag:` | tag; `projekt` łapie też `projekt/dom` |
-| `page:` (`strona:`) | strona po tytule, ścieżce albo aliasie; `this` to strona z zapytaniem |
-| `path:` (`ścieżka:`) | początek ścieżki, np. `Projekty/` |
-| `ref:` (`link:`) | elementy linkujące do strony albo oznaczone jej tagiem (`ref:Dom` łapie też `#dom`) |
-| `due:`, `scheduled:`, `start:`, `done:`, `created:` | warunek na datę zadania |
-| `remind:` (`przypomnienie:`) | warunek na datę przypomnienia |
-| `date:` (`data:`) | warunek na datę dziennika |
-| `is:` (`jest:`) | `blocked`/`zablokowane` — zadanie czeka na niezrobione zadanie (`⛔`), `blocking`/`blokujące` — inne zadanie czeka na nie, `running`/`mierzone` — licznik czasu działa, `tracked`/`z-czasem` — ma zapisany czas; `-is:blocked` to zadania niezablokowane |
-| `sort:` (`sortuj:`) | np. `sort:due,-priority`; minus odwraca; także właściwość: `sort:-koszt` |
-| `group:` (`grupuj:`) | `page`, `due`, `tag`, `status`, `priority`… albo właściwość: `group:etap` |
+| `type:` (`typ:`, `art:`) | `tasks` / `zadania` / `aufgaben`, `blocks` / `bloki` / `blöcke`, `pages` / `strony` / `seiten` (`notizen`), `reminders` / `przypomnienia` / `erinnerungen` |
+| `status:` (`stan:`, `zustand:`) | `todo` (`do-zrobienia`, `zu-erledigen`), `doing` (`w-toku`, `in-arbeit`), `done` (`zrobione`, `erledigt`, `fertig`), `cancelled` (`anulowane`, `abgebrochen`, `storniert`), `deferred` (`odłożone`, `zurückgestellt`, `verschoben`, `wartet`), `open` (`otwarte`, `offen` = todo + doing), `closed` (`zamknięte`, `geschlossen`, `abgeschlossen`), `all` (`wszystkie`, `alle`) |
+| `priority:` (`priorytet:`, `prio:`, `priorität:`) | `highest` (`najwyższy`, `höchste`), `high` (`wysoki`, `hoch`), `medium` (`średni`, `mittel`), `low` (`niski`, `niedrig`), `lowest` (`najniższy`, `niedrigste`), `none` (`brak`, `keine`, `normal`) |
+| `tag:` (`tags:`, `tagi:`) | tag; `projekt` łapie też `projekt/dom` (po niemiecku `tag:` również oznacza tag — dzień to `date:` / `datum:`) |
+| `page:` (`strona:`, `seite:`) | strona po tytule, ścieżce albo aliasie; `this` (`ta`, `bieżąca`, `diese`, `aktuelle`, `hier`) to strona z zapytaniem |
+| `path:` (`ścieżka:`, `folder:`, `pfad:`, `ordner:`) | początek ścieżki, np. `Projekty/` |
+| `ref:` (`link:`, `odnośnik:`, `verweis:`) | elementy linkujące do strony albo oznaczone jej tagiem (`ref:Dom` łapie też `#dom`) |
+| `due:` (`termin:`, `fällig:`, `frist:`), `scheduled:` (`zaplanowane:`, `geplant:`), `start:` (`początek:`, `beginn:`, `anfang:`), `done:` (`zrobione:`, `erledigt:`), `created:` (`utworzone:`, `erstellt:`) | warunek na datę zadania |
+| `remind:` (`przypomnienie:`, `erinnerung:`) | warunek na datę przypomnienia |
+| `date:` (`data:`, `dzień:`, `datum:`) | warunek na datę dziennika |
+| `is:` (`jest:`, `ist:`) | `blocked`/`zablokowane`/`blockiert` — zadanie czeka na niezrobione zadanie (`⛔`), `blocking`/`blokujące`/`blockierend` — inne zadanie czeka na nie, `running`/`mierzone`/`läuft`/`laufend` — licznik czasu działa, `tracked`/`z-czasem`/`erfasst`/`mit-zeit` — ma zapisany czas; `-is:blocked` to zadania niezablokowane |
+| `sort:` (`sortuj:`, `sortieren:`) | np. `sort:due,-priority` (`sortieren:fällig,-priorität`); minus odwraca; także właściwość: `sort:-koszt` (`datum::` z dwoma dwukropkami zawsze oznacza właściwość) |
+| `group:` (`grupuj:`, `gruppieren:`) | `page` (`strona`, `seite`), `due` (`termin`, `fällig`, `frist`), `tag`, `status`, `priority` (`priorytet`, `priorität`)… albo właściwość: `group:etap` |
 | `limit:` | maksymalna liczba wyników |
 | `klucz::wartość` | właściwość — niżej |
-| `view:` (`widok:`) | `table` / `tabela`, `board` / `tablica`, `gallery` / `galeria`, `calendar` / `kalendarz`, `list` / `lista` — niżej |
-| `columns:` (`kolumny:`), `summary:` (`podsumowanie:`) | kolumny widoku i ich sumy, średnie… — niżej |
+| `view:` (`widok:`, `ansicht:`) | `table` / `tabela` / `tabelle`, `board` / `tablica` / `kanban`, `gallery` / `galeria` / `galerie` (`karten`), `calendar` / `kalendarz` / `kalender`, `list` / `lista` / `liste` — niżej |
+| `columns:` (`kolumny:`, `spalten:`), `summary:` (`podsumowanie:`, `zusammenfassung:`) | kolumny widoku i ich sumy, średnie… — niżej |
 
 ## Daty w warunkach
-Operatory `<`, `<=`, `>`, `>=` poprzedzają wyrażenie; bez operatora data musi mieścić się w danym dniu lub okresie.
+Operatory `<`, `<=`, `>`, `>=` poprzedzają wyrażenie; bez operatora data musi mieścić się w danym dniu lub okresie. Wyrażenia dat działają po angielsku, polsku i niemiecku oraz można je mieszać; niemieckie umlauty można rozpisać (`ueberfaellig`, `naechste-woche`, `uebermorgen`), a `_` lub spacje w cudzysłowie zastępują `-` (`termin:"przyszły poniedziałek"`, `fällig:"diese Woche"`):
 
-- dni: `today`/`dziś`, `tomorrow`/`jutro`, `yesterday`/`wczoraj`, `2026-10-15`,
-- przesunięcia: `+7d`, `-2w`, `+1m`, `+1y` (po polsku także `+2tyg`),
-- okresy: `this-week`, `next-week`, `this-month`, `last-month`… (po polsku `ten-tydzień`, `przyszły-miesiąc`),
-- zakres: `today..+7d`,
-- słowa: `overdue` / `zaległe`, `none` / `brak`, `any` / `dowolna`.
+- dni: `today`/`dziś`/`dzisiaj`/`heute`, `tomorrow`/`jutro`/`morgen`, `yesterday`/`wczoraj`/`gestern`, `pojutrze`/`übermorgen`, `przedwczoraj`/`vorgestern`, `2026-10-15`,
+- dni tygodnia (pełne nazwy w liczbie pojedynczej): `poniedziałek`…`niedziela`, `monday`…`sunday`, `montag`…`sonntag` (`sonnabend`), same oznaczają najbliższe wystąpienie po dziś, albo z `ten-`/`przyszły-`/`zeszły-`, `this-`/`next-`/`last-`, `diesen-`/`nächsten-`/`letzten-`/`kommenden-` (np. `termin:piątek`, `fällig:nächsten-montag`),
+- przesunięcia: `+7d`, `-2w`, `+1m`, `+1y` (po polsku także `+2t`, `+1r`, `+3dni`, `+2tyg`; po niemiecku `+7tage`, `+1tag`, `-2tagen`, `-2wochen`, `+1monat`, `+1j`, `+1jahr` — `+2t` zostaje polskie dla tygodni),
+- okresy: `this-week`, `next-week`, `last-week`, `this-month`, `next-month`, `last-month`, `this-year`, `next-year`, `last-year` (po polsku `ten-tydzień`, `przyszły-miesiąc`, `ten-rok`…; po niemiecku `diese-woche`, `nächste-woche`, `letzte-woche`, `vorwoche`, `dieser-monat`/`nächsten-monat`/`letzter-monat`, `vormonat`, `dieses-jahr`/`nächstes-jahr`/`letztes-jahr`, `vorjahr`…),
+- zakres: `today..+7d`, `heute..nächste-woche`, `2026-10-13..2026-10-16`,
+- słowa (bez operatora): `overdue` / `zaległe` / `überfällig` (`verspätet`), `none` / `brak` (`bez`) / `keine` (`kein`, `ohne`), `any` / `dowolna` / `beliebig` (`vorhanden`).
 
-Przykład: `due:<=+7d` oznacza „termin w ciągu tygodnia, łącznie z zaległymi”.
+Przykład: `due:<=+7d` (albo `fällig:<=+7tage`) oznacza „termin w ciągu tygodnia, łącznie z zaległymi”.
 
 ## Przykłady
 - `type:tasks status:open tag:praca due:<=+7d sort:due` — otwarte zadania z tagiem #praca na najbliższy tydzień,
@@ -71,7 +72,7 @@ Dwa dwukropki filtrują po właściwości — strony (jej nagłówka YAML albo l
 - `właściciel::[[Jan Kowalski]]` — link do tej strony (działa też alias),
 - `pilne::tak` — pole wyboru,
 - `nazwa::*dom*` — wzorzec,
-- `termin::brak` — nie ma takiej właściwości (albo jest pusta), `ocena::dowolna` — jest,
+- `termin::brak` (`none`, `puste`, `keine`, `leer`) — nie ma takiej właściwości (albo jest pusta), `ocena::dowolna` (`any`, `exists`, `beliebig`, `vorhanden`) — jest,
 - `-status::zrobione` — wszystko poza tym; wartości po przecinku to „lub”: `status::planowany,"w toku"`.
 
 Klucz nie zależy od wielkości liter ani polskich znaków (`budzet::` znajdzie `Budżet`); klucz ze spacjami bierzesz w cudzysłów: `"termin oddania"::2026-11-01`. Dla stron `sort:` i `group:` przyjmują też nazwy właściwości (`type:pages sort:-koszt group:status`); `status::` z dwoma dwukropkami zawsze oznacza właściwość, także przy zadaniach.

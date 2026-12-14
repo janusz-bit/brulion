@@ -4,7 +4,7 @@ brulion: document
 ---
 # Spell checking
 
-Brulion underlines in red the words its dictionary doesn't know — in English and in Polish, also both languages at once. It checks the block you are editing and the Markdown source (Ctrl+E); the rest of the page stays clean unless you turn on **Underline in the whole page** (see Settings below). A note written in another language can say so with the property `lang` (e.g. `lang: es`): without a dictionary for that language, Brulion underlines nothing in it.
+Brulion underlines in red the words its dictionary doesn't know — in English, Polish and German, also several languages at once. It checks the block you are editing and the Markdown source (Ctrl+E); the rest of the page stays clean unless you turn on **Underline in the whole page** (see Settings below). A note written in another language can say so with the property `lang` (e.g. `lang: es`): without a dictionary for that language, Brulion underlines nothing in it.
 
 ## Correcting
 - **On a computer** right-click the underlined word. At the top of the menu are the suggestions — a click inserts the corrected word (Ctrl+Z undoes it). Below them:
@@ -31,14 +31,14 @@ Words with a hyphen (`well-known`) and with an apostrophe (`don't`) are checked 
 **Settings → Editor**:
 - **Check spelling** — turns underlining on and off.
 - **Underline in the whole page** — underlines also in the blocks you are not editing. Off by default (on Android every word on the screen would also go to the system's checker).
-- **Spelling languages** — *Automatic* (the app's language, the system's language and English: e.g. with a Polish interface, Polish and English), *English*, *Polish* or *Both*. A word is correct if any of the chosen languages knows it.
+- **Spelling languages** — choose *English*, *Polish*, *German*, or several at once (by default Brulion checks the app's language together with English). A word is correct if any of the chosen languages knows it.
 - **Personal dictionary** — the list of added words: add or remove them here.
 
-The personal dictionary belongs to the notebook: it is saved in the notebook (the file `.brulion/dictionary.txt`, one word per line) and goes with it through sync — Nextcloud and Syncthing alike —, so a word added on the phone is known on the computer too. Words added on two devices at the same time are both kept, and a word removed on one device is gone on the other. A notebook opened for the first time on this version starts with the words this device had before (they were a setting of the device, for all notebooks).
+The personal dictionary belongs to the notebook: it is saved in the notebook (the file `.brulion/dictionary.txt`, one word per line) and goes with it through sync — Nextcloud, a synced folder, Syncthing and GitHub/GitLab/Forgejo alike — as well as backups (after a restore, sync or external change it reloads automatically, and restoring an older backup without it never deletes it), so a word added on the phone is known on the computer too. Words added on two devices at the same time are both kept, and a word removed on one device is gone on the other. A notebook opened for the first time on this version starts with the words this device had before (they were a setting of the device, for all notebooks).
 
 A word added as `London` is also correct as `LONDON`, but not as `london`. A word added in lowercase (`brulion`) is also correct at the start of a sentence (`Brulion`).
 
 ## On different devices
-- **Computer (Linux, Windows, macOS)** — Brulion loads real Hunspell `.aff`/`.dic` dictionaries from the system (`DICPATH`, `$XDG_DATA_DIRS/hunspell`, `/usr/share/hunspell`, `/usr/share/myspell`, NixOS `/run/current-system/sw/share/hunspell` and `~/.nix-profile/share/hunspell`, LibreOffice dictionary extensions, or macOS `/Library/Spelling`). When no dictionary is installed for the chosen languages, Brulion's own checker stays off by default and leaves spell checking to the native WebView checker; it never marks words without a real dictionary.
+- **Computer (Linux, Windows, macOS)** — desktop packages bundle Hunspell `.aff`/`.dic` dictionaries for English (`en_US`), Polish (`pl_PL`) and German (`de_DE`), so spell checking works out of the box without installing system dictionaries. Brulion checks user folders (`DICPATH`, `BRULION_SPELL_DICTIONARY_DIRS`) first — letting you override a bundled dictionary — then its bundled dictionaries, and also finds system and LibreOffice dictionaries (`$XDG_DATA_HOME`/`$XDG_DATA_DIRS`, `/usr/share/hunspell`, `/usr/share/myspell`, NixOS `/run/current-system/sw/share/hunspell` and `~/.nix-profile/share/hunspell`, macOS `~/Library/Spelling` and `/Library/Spelling`, Windows `%APPDATA%`/`%LOCALAPPDATA%\hunspell`, LibreOffice dictionary extensions) for additional languages. When no dictionary is installed for a chosen language, Brulion never marks words without a real dictionary.
 - **Android** — Brulion leaves app-level checking off by default so Android's native WebView/keyboard spell checker handles underlining with the system dictionaries.
 - **Browser** — without local Hunspell dictionaries, Brulion's own checker stays off by default and the browser's built-in spell checker handles edited text.

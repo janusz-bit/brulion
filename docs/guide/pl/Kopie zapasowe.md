@@ -7,7 +7,7 @@ brulion: document
 Brulion może sam robić kopie notatnika: zwykłe archiwa ZIP z Twoimi plikami. Historia wersji pomaga, gdy zepsujesz jedną notatkę; kopia pomaga, gdy zepsuje się więcej naraz. Wszystko ustawisz w **Ustawienia → Kopie zapasowe** (albo „kopie” w palecie poleceń).
 
 ## Co jest w kopii
-Wszystkie notatki i załączniki bajt w bajt, ustawienia notatnika (`.brulion/config.json`) i puste foldery. Nie ma w niej kosza, `.git`, plików tymczasowych ani innych folderów, które Brulion pomija (na przykład `.obsidian` i `logseq`). Kopię możesz rozpakować dowolnym programem — nie potrzebujesz do tego Brulionu.
+Wszystkie notatki i załączniki bajt w bajt, pliki danych notatnika w `.brulion/` — ustawienia notatnika (`.brulion/config.json`), osobisty słownik pisowni (`.brulion/dictionary.txt`) i komentarze współdzielonego notatnika (`.brulion/comments/*.md`) — oraz puste foldery. Nie ma w niej kosza, `.git`, plików tymczasowych ani innych folderów, które Brulion pomija (na przykład `.obsidian` i `logseq`). Kopię możesz rozpakować dowolnym programem — nie potrzebujesz do tego Brulionu.
 
 ## Harmonogram
 - **Kopie automatyczne** są domyślnie włączone; w przeglądarce domyślnie wyłączone (zobacz niżej).
@@ -35,11 +35,11 @@ Przy kopii na liście wybierz **Przywróć**. Brulion najpierw sprawdza całą k
 1. Zapisuje otwarte notatki i czeka, aż skończy się trwająca synchronizacja z Nextcloudem; do końca przywracania nowa się nie zacznie.
 2. Robi **kopię bezpieczeństwa** obecnego stanu. Jeśli się nie uda albo nie obejmie pliku, który przywracanie by zmieniło, nie przywraca niczego.
 3. Zapisuje pliki z kopii; zastąpione notatki zostają w historii wersji, a inne pliki tylko w kopii bezpieczeństwa. Pliku, którego nie da się odczytać, nie nadpisuje.
-4. Przenosi nadmiarowe pliki do kosza — tylko jeśli wszystkie zapisy się udały. Z kopii niekompletnej nadmiarowe pliki zostają na miejscu.
+4. Przenosi nadmiarowe pliki do kosza — tylko jeśli wszystkie zapisy się udały. Z kopii niekompletnej nadmiarowe pliki zostają na miejscu. Pliki `.brulion/config.json`, `.brulion/dictionary.txt` i `.brulion/comments/*.md` są przywracane, jeśli są w kopii, ale nigdy nie trafiają do kosza, gdy starsza kopia ich nie zawiera (po przywróceniu słownik osobisty wczytuje się od nowa automatycznie).
 
 Gdy przywracanie przerwie zamknięcie notatnika albo aplikacji, notatnik zostaje przywrócony tylko częściowo. Brulion powie o tym przy następnym otwarciu i wskaże kopię bezpieczeństwa; do czasu, aż potwierdzisz, że się tym zająłeś, nie robi kopii automatycznych. Dużo usuniętych plików nie znika od razu z serwera: Nextcloud jak zawsze poprosi o potwierdzenie w centrum synchronizacji. Syncthinga Brulion nie może wstrzymać. Przywrócić można kopię z listy w wybranym folderze albo wskazaną jako plik (niżej); import dowolnego innego ZIP-a to osobna funkcja — zobacz [[Import i eksport|Import i eksport]].
 
-Kopii z samym folderem albo samymi ustawieniami Brulion nie przywróci, bo tylko opróżniłaby notatnik. Na telefonie (i innych dyskach, które nie rozróżniają wielkości liter) odmówi też kopii z nazwami różniącymi się tylko wielkością liter, na przykład `Plan.md` i `plan.md` — taką kopię rozpakuj ręcznie.
+Kopii z samym folderem albo samymi plikami z `.brulion/` (ustawieniami, słownikiem lub komentarzami) Brulion nie przywróci, bo tylko opróżniłaby notatnik. Na telefonie (i innych dyskach, które nie rozróżniają wielkości liter) odmówi też kopii z nazwami różniącymi się tylko wielkością liter, na przykład `Plan.md` i `plan.md` — taką kopię rozpakuj ręcznie.
 
 Plik dowolnej wielkości trafia do kopii i jest przywracany: Brulion czyta i zapisuje duży plik kawałkami, więc nawet kilka gigabajtów nie musi zmieścić się w pamięci (potrzebne jest tylko miejsce na dysku).
 

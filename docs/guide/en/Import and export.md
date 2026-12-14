@@ -51,7 +51,7 @@ Before importing, the **Columns and properties** card shows what Brulion found a
 
 ### Todoist
 Each project becomes a page with [[Tasks|tasks]]: sections as headings, subtasks indented, priorities (p1 `🔺`, p2 `⏫`, p3 `🔼`), due dates `📅` (with a deadline: the date `⏳` and the deadline `📅`), recurring dates as `🔁` rules where Brulion understands them (“every monday”, “co tydzień”, `every!` counts from the completion), labels as tags, descriptions and comments under the task.
-- **With the API token** (Todoist: **Settings → Integrations → Developer**): paste it and Brulion downloads every project with its comments and their files. The token is not saved anywhere.
+- **With the API token** (Todoist: **Settings → Integrations → Developer**): paste it and Brulion downloads active and archived projects, active and completed tasks (`- [x] … ✅ date`), their comments and attached files. The token is not saved anywhere.
 - **Without it**: export a project as a template (**••• → Export as a template**, CSV) or download a backup (**Settings → Backups**) and pick the files — several projects or a whole backup ZIP at once.
 
 ### OneNote

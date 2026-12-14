@@ -125,46 +125,54 @@ give Google the release key of the GitHub/F-Droid app.
 
 ## 4. Building and signing the AAB
 
-The app for Google Play is an AAB (Play takes bundles only) of the package
-`io.github.januszbit.brulion.play`, with the same `versionCode` as the GitHub app
-(`major·1000000 + minor·1000 + patch`). Play refuses a `versionCode` it was ever given, even for a
-release that was deleted, so a rebuilt version goes out as a new patch version.
+The app for Google Play is a universal 4-ABI AAB (Play takes bundles only) of the package
+`io.github.januszbit.brulion.play`. Android `versionCode` follows the per-ABI formula
+`(major·1000000 + minor·1000 + patch)·10 + abi_digit` (`scripts/tauri-android-helpers.py`,
+`scripts/tauri-android-build.sh`), where `abi_digit` is `0` for the universal `.aab` (and multi-ABI
+`-tauri.apk`), `1` for `armeabi-v7a`, `2` for `arm64-v8a`, `3` for `x86`, and `4` for `x86_64`
+(e.g., `480010` for the `0.48.1` `.aab`, `480011`–`480014` for per-ABI APKs; releases up to `0.48.0`
+used the shared `major·1000000 + minor·1000 + patch` code `48000`, so `0.48.1` upgrades every
+earlier install). `minor` and `patch` stay below `1000` and `major` below `210` (Android/Play
+ceiling `2_100_000_000`). Play refuses a `versionCode` it was ever given, even for a release that
+was deleted, so a rebuilt version goes out as a new patch version.
 
-* **Script** (an x86_64 Linux host, docs/ANDROID.md "Building the APK"):
+* **Script** (Linux host with Android SDK/NDK and Rust Android targets, [docs/ANDROID.md](ANDROID.md#building-the-apk--aab)):
 
   ```sh
-  read -r -s -p 'Upload key password: ' QT_ANDROID_KEYSTORE_STORE_PASS; echo; export QT_ANDROID_KEYSTORE_STORE_PASS
-  BRULION_ANDROID_PLAY=1 QT_ANDROID_KEYSTORE_PATH=~/.local/share/brulion/brulion-play-upload.jks \
-    QT_ANDROID_KEYSTORE_ALIAS=brulion-upload scripts/android-build.sh
-  # dist-android/brulion-<version>-arm64-v8a-play.aab (Play Console) and -play.apk (a phone, beside the release)
+  read -r -s -p 'Upload key password: ' PLAY_UPLOAD_KEYSTORE_STORE_PASS; echo; export PLAY_UPLOAD_KEYSTORE_STORE_PASS
+  BRULION_ANDROID_PLAY=1 BRULION_ANDROID_AAB=1 \
+    PLAY_UPLOAD_KEYSTORE_PATH=~/.local/share/brulion/brulion-play-upload.jks \
+    PLAY_UPLOAD_KEYSTORE_ALIAS=brulion-upload \
+    bash scripts/tauri-android-build.sh
+  # dist-android-tauri/brulion-<version>-tauri.aab (Play Console) and per-ABI APKs
   ```
 
-  The script checks the package, that "All files access", the older storage permissions and
-  `USE_EXACT_ALARM` are gone and that `SCHEDULE_EXACT_ALARM` has no `maxSdkVersion`.
-* **Nix** (reproducible, unsigned; then signed outside the store):
+  `scripts/tauri-android-build.sh` applies `android/play/AndroidManifest.xml` (removing "All files
+  access", legacy storage permissions, and `USE_EXACT_ALARM`, keeping `SCHEDULE_EXACT_ALARM` on all
+  Android versions) and verifies each package's ABIs, `.so` alignment, WebView debugging flag, and
+  `versionCode` (`scripts/tauri-android-helpers.py`).
+* **Signing an unsigned AAB outside CI**:
 
   ```sh
-  nix build .#brulion-android-play          # result/brulion-<version>-arm64-v8a-play-unsigned.{apk,aab}
-  nix run .#brulion-android-sign -- result/brulion-*-play-unsigned.aab \
+  nix run .#brulion-android-sign -- brulion-<version>-tauri-unsigned.aab \
     --keystore ~/.local/share/brulion/brulion-play-upload.jks --alias brulion-upload
-  # ./brulion-<version>-arm64-v8a-play.aab, signed with jarsigner
   ```
 
-* **CI**: Actions → Android → Run workflow with **play** (artifact `brulion-android-play`), and the
-  release workflow for every release tag (section 9).
-* **ABIs**: arm64-v8a only, as the GitHub APK; Play then offers the app to 64-bit ARM phones only.
-  `BRULION_ANDROID_ABIS="arm64-v8a x86_64"` puts more into one bundle (Play delivers each device
-  its own); the model on the device exists only for 64-bit ABIs.
-* **Play's technical requirements**, already met: target API 36 (Play raises the minimum every
-  year — check in Play Console), 16 KB memory pages (Android 15+; both build paths check the
-  alignment), an AAB. Play limits the compressed download size of a bundle's base module (check in
-  Play Console for the current figure); the APK is about 90 MB.
+* **CI**: Actions → **Tauri Android** (`.github/workflows/tauri-android.yml`) → Run workflow with
+  **`play: true`** (sets `BRULION_ANDROID_PLAY=1` and `BRULION_ANDROID_AAB=1`, preferring
+  `PLAY_UPLOAD_KEYSTORE_*`).
+* **ABIs**: the `.aab` includes all four ABIs (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`) by
+  default when `BRULION_ANDROID_AAB=1` (Play delivers each device its own split).
+* **Play's technical requirements**: 16 KB ELF page alignment on 64-bit `.so` libraries
+  (`-Wl,-z,max-page-size=16384`, Android 15+), uncompressed page-aligned `.so` inside the `.aab`,
+  and an AAB bundle (check Play Console for the current target API requirement).
 
 ## 5. Store listing
 
-The texts and pictures are in `fastlane/metadata/android/<locale>/` (F-Droid reads the same
-files); `scripts/check-fastlane-metadata.sh` checks them against both stores' limits — the
-stricter where they differ (ctest `tst_scripts_check_fastlane_metadata`).
+The texts and pictures are in `fastlane/metadata/android/<locale>/` (`en-US`, `pl`, `de`; F-Droid
+reads the same files); `scripts/check-fastlane-metadata.sh` checks them against both stores' limits
+— the stricter where they differ (verified in CI by `.github/workflows/fastlane-metadata.yml`
+running `scripts/check-fastlane-metadata.sh` and `tests/scripts/tst_check_fastlane_metadata.sh`).
 
 | Play Console field | File (en-US; pl is the same under `pl/`) | Limit |
 |---|---|---|

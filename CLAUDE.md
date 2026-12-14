@@ -156,7 +156,9 @@ Read before changing code:
   * `cargo fmt --all --check`
   * `cargo clippy --workspace --all-targets -- -D warnings`
   * `cargo test --workspace`
-  * `cargo deny check licenses bans sources`
+  * `cargo deny --config deny.toml --workspace check advisories licenses bans sources` (shared policy
+    in `rust/deny.toml` across all four workspaces: `rust/`, `src-tauri/`, `src-wasm/`, `plugins/`,
+    with `yanked = "deny"` and `CDLA-Permissive-2.0` allowed for `webpki-roots`)
   * `python3 scripts/rust-bridge-check.py .` (verifies `#![forbid(unsafe_code)]` and
     `[lints] workspace = true` on all `rust/crates/brulion-*` crates)
 * **RPC contract types**: `(cd rust && cargo run -q -p brulion-rpc-tsgen)` regenerates
@@ -171,7 +173,7 @@ Read before changing code:
   * Whenever `web/package-lock.json` changes, refresh `nix/packages/tauri-npm-deps.nix` with
     `scripts/update-nix-npm-hash.sh`.
 * **Tauri v2 desktop & Android (`src-tauri/`)**:
-  * `(cd src-tauri && cargo fmt --all --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked --workspace)`
+  * `(cd src-tauri && cargo fmt --all --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked --workspace && cargo deny --config ../rust/deny.toml --workspace --locked check advisories licenses bans sources)`
   * Linux desktop binary: `npm --prefix web run build` then
     `(cd src-tauri && cargo build --locked --bin brulion --features tauri/custom-protocol)` (or
     `npm --prefix web run tauri -- dev` / `build`).
@@ -183,7 +185,7 @@ Read before changing code:
     `scripts/app-control.sh cli app …` and `shot <file.png>`, `down` (its own profile, notebook and
     display; the app-control skill has the recipes).
 * **Browser WebAssembly (`src-wasm/`) & Playwright E2E (`tests/web/`)**:
-  * `(cd src-wasm && cargo fmt --all --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked)`
+  * `(cd src-wasm && cargo fmt --all --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked && cargo deny --config ../rust/deny.toml --workspace --locked check advisories licenses bans sources)`
   * `(cd src-wasm && cargo clippy --locked --target wasm32-unknown-unknown --lib -- -D warnings && cargo build --locked --target wasm32-unknown-unknown --lib)`
   * Full static site & zip archive: `scripts/wasm-web-pack.sh` → `dist-wasm-web/site/` and
     `dist-wasm-web/brulion-web-wasm-<version>.zip`.
@@ -208,18 +210,24 @@ a full x86_64 workstation) run compilations and test suites.
 ## CI workflows (`.github/workflows/`)
 
 * `rust.yml` — `rust/` workspace (`Cargo.lock`, `rustfmt`, `clippy -D warnings`, `cargo test`,
-  `cargo-deny`, `scripts/rust-bridge-check.py`).
+  `cargo-deny` checking `advisories licenses bans sources` via `rust/deny.toml`,
+  `scripts/rust-bridge-check.py`).
 * `web.yml` — `web/` frontend (`typecheck`, `oxlint`, `vitest`, Vite `build`).
-* `tauri.yml` — `src-tauri/` + `web/dist` (Linux `brulion` binary, workspace tests, the `e2e`
-  feature's Clippy & tests, Android `aarch64-linux-android` `libbrulion_lib.so` & Clippy).
+* `tauri.yml` — `src-tauri/` + `web/dist` (Linux `brulion` binary, workspace tests, `cargo-deny`
+  checking `advisories licenses bans sources` via `../rust/deny.toml`, the `e2e` feature's Clippy &
+  tests, Android `aarch64-linux-android` `libbrulion_lib.so` & Clippy).
 * `desktop-e2e.yml` — the real desktop app on Linux (Xvfb), macOS and Windows: builds the binary
   with `web/dist` and runs `tests/desktop/` against it through the remote control (Windows: the
   `e2e` feature's loopback port).
-* `wasm-shell.yml` — `src-wasm/` (native Clippy & tests, `wasm32-unknown-unknown` Clippy & cdylib).
-* `plugins.yml` — the `plugins/` workspace (`Cargo.lock`, `rustfmt`, `cargo-deny`, native and
-  `wasm32-unknown-unknown` `clippy -D warnings`, `cargo test`, release `wasm32` builds of the
-  built-in plugins) and the freshness of the committed `.wasm` blobs and `builtin/SOURCE_SHA256`
-  against `plugins/**` (`cargo test -p brulion-wasm-plugins --test builtin_freshness`).
+* `wasm-shell.yml` — `src-wasm/` (`cargo-deny` checking `advisories licenses bans sources` via
+  `../rust/deny.toml`, native Clippy & tests, `wasm32-unknown-unknown` Clippy & cdylib).
+* `plugins.yml` — the `plugins/` workspace (`Cargo.lock`, `rustfmt`, `cargo-deny` checking
+  `advisories licenses bans sources` via `../rust/deny.toml`, native and `wasm32-unknown-unknown`
+  `clippy -D warnings`, `cargo test`, release `wasm32` builds of the built-in plugins) and the
+  freshness of the committed `.wasm` blobs and `builtin/SOURCE_SHA256` against `plugins/**`
+  (`cargo test -p brulion-wasm-plugins --test builtin_freshness`).
+* `fastlane-metadata.yml` — Android store metadata in `fastlane/metadata/android/` (syntax check,
+  `scripts/check-fastlane-metadata.sh`, and `tests/scripts/tst_check_fastlane_metadata.sh`).
 * `wasm-pages.yml` — `scripts/wasm-web-pack.sh` and a Node 22 WASM runtime smoke test (its `deploy`
   input is refused on a Pages site that holds the F-Droid repository).
 * `fdroid.yml` — the only deployer of GitHub Pages: `scripts/fdroid-repo.sh` builds the download
@@ -240,15 +248,22 @@ a full x86_64 workstation) run compilations and test suites.
   `.#checks.x86_64-linux.nixos-module`.
 * `tauri-desktop.yml`, `tauri-android.yml`, `tauri-release.yml` — multi-platform desktop packages
   (Linux `.AppImage`/`.deb`/`.rpm`, Windows NSIS/MSI/ZIP, macOS `.dmg`), Android APK/AAB, and
-  unified release publishing (its `preflight` runs `tests/scripts/tst_pages_workflows.py`).
+  unified release publishing (`tauri-release.yml`'s `preflight` checks `scripts/sync-versions.py --check`,
+  `sha256sum -c --quiet rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256`, `bash -n scripts/release.sh`,
+  workflow YAML syntax, and `tests/scripts/tst_pages_workflows.py`, plus on PRs touching release
+  scripts/tests/workflows/`builtin/SOURCE_SHA256`/`docs/RELEASE_TAURI.md`:
+  `tests/scripts/tst_sync_versions.py`, `tests/scripts/tst_release.sh`, and
+  `scripts/release.sh <ver> --dry-run`).
 
 ## Conventions
 
 * **Rust**: Edition 2024, clean `cargo clippy -- -D warnings` and `cargo fmt`. Every core/app crate
   under `rust/crates/brulion-*` enforces `#![forbid(unsafe_code)]` and `[lints] workspace = true`
   (verified by `scripts/rust-bridge-check.py`, R11). Shared dependency versions live in
-  `rust/Cargo.toml`'s `[workspace.dependencies]`, and new crate licenses must pass `rust/deny.toml`
-  (R13). Text is UTF-8 and positions are byte offsets.
+  `rust/Cargo.toml`'s `[workspace.dependencies]`, and all four active Cargo workspaces (`rust/`,
+  `src-tauri/`, `src-wasm/`, `plugins/`) must pass `rust/deny.toml` (`advisories`, `licenses`
+  including `CDLA-Permissive-2.0` for `webpki-roots`, `bans`, `sources`; R13). Text is UTF-8 and
+  positions are byte offsets.
 * **Web / React / TypeScript (`web/`)**: Keep `web/` a thin UI layer following `DESIGN.md`
   ("Nocny 2" tokens `--brulion-*`). Put domain/vault/parser/sync logic in Rust (`rust/crates/`) and
   expose it via `brulion-app-shell` (the generated `web/src/rpc/protocol.generated.ts`, re-exported

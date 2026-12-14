@@ -17,40 +17,41 @@ Insert a query with the `/Query` command or with the “Show as query” button 
 - A minus before a condition inverts it: `-tag:private`, `-buy`.
 - `//` starts a comment until the end of the line, and a line starting with `# ` is a comment (for example the query's title).
 - Shortcuts: a plain word searches the text, `#work` is `tag:work`, `[[Page]]` is `ref:Page`.
-- Keys and values don't depend on letter case or accents, and they also have Polish equivalents (`stan:otwarte termin:jutro` is `status:open due:tomorrow`), so queries from Polish notes work too.
+- Keys and values don't depend on letter case or accents, and they work in English, Polish and German and mix freely in one query (`stan:otwarte termin:jutro` and `art:aufgaben status:offen priorität:hoch fällig:heute` are English `status:open due:tomorrow` / `type:tasks status:open priority:high due:today`). German umlauts and `ß` can also be written out (`faellig:` = `fällig:`, `prioritaet:hoechste` = `priorität:höchste`, `groesse` = `größe`). Multi-word values go in quotes (`status:"in Arbeit"`, `status:"do zrobienia"`).
 - When you rename a page or move a page or folder, the `tag:`, `ref:`, `[[…]]`, `page:` and `path:` filters that name them change together with them (a name with a space goes into `[[…]]`: `tag:[[My home]]`).
 
 ## Main keys
-| Key | What it does |
+| Key (Polish / German aliases) | What it does |
 |---|---|
-| `type:` | `tasks`, `blocks`, `pages`, `reminders` |
-| `status:` | `todo`, `doing`, `done`, `cancelled`, `deferred`, `open` (todo + doing), `closed`, `all` |
-| `priority:` | `highest`, `high`, `medium`, `low`, `lowest`, `none` |
-| `tag:` | a tag; `project` also catches `project/home` |
-| `page:` | a page by title, path or alias; `this` is the page with the query |
-| `path:` | the start of a path, e.g. `Projects/` |
-| `ref:` | items that link to a page or carry its tag (`ref:Home` also catches `#home`) |
-| `due:`, `scheduled:`, `start:`, `done:`, `created:` | a condition on a task's date |
-| `remind:` | a condition on a reminder's date |
-| `date:` | a condition on a journal date |
-| `is:` | `blocked` — the task waits for a task that isn't done (`⛔`), `blocking` — another task waits for it, `running` — its timer is running, `tracked` — it has logged time; `-is:blocked` is the tasks that aren't blocked |
-| `sort:` | e.g. `sort:due,-priority`; a minus reverses; also a property: `sort:-cost` |
-| `group:` | `page`, `due`, `tag`, `status`, `priority`… or a property: `group:stage` |
+| `type:` (`typ:`, `art:`) | `tasks` (`zadania`, `aufgaben`), `blocks` (`bloki`, `blöcke`), `pages` (`strony`, `notatki`, `seiten`, `notizen`), `reminders` (`przypomnienia`, `erinnerungen`) |
+| `status:` (`stan:`, `zustand:`) | `todo` (`do-zrobienia`, `zu-erledigen`), `doing` (`w-toku`, `in-arbeit`), `done` (`zrobione`, `erledigt`, `fertig`), `cancelled` (`anulowane`, `abgebrochen`, `storniert`), `deferred` (`odłożone`, `zurückgestellt`, `verschoben`, `wartet`), `open` (`otwarte`, `offen` = todo + doing), `closed` (`zamknięte`, `geschlossen`, `abgeschlossen`), `all` (`wszystkie`, `alle`) |
+| `priority:` (`priorytet:`, `prio:`, `priorität:`) | `highest` (`najwyższy`, `höchste`), `high` (`wysoki`, `hoch`), `medium` (`średni`, `mittel`), `low` (`niski`, `niedrig`), `lowest` (`najniższy`, `niedrigste`), `none` (`brak`, `keine`, `normal`) |
+| `tag:` (`tags:`, `tagi:`) | a tag; `project` also catches `project/home` (`tag:` always means a tag, also in German — use `date:` / `datum:` for the day) |
+| `page:` (`strona:`, `seite:`) | a page by title, path or alias; `this` (`ta`, `bieżąca`, `diese`, `aktuelle`, `hier`) is the page with the query |
+| `path:` (`ścieżka:`, `folder:`, `pfad:`, `ordner:`) | the start of a path, e.g. `Projects/` |
+| `ref:` (`link:`, `odnośnik:`, `verweis:`) | items that link to a page or carry its tag (`ref:Home` also catches `#home`) |
+| `due:` (`termin:`, `fällig:`, `frist:`), `scheduled:` (`zaplanowane:`, `geplant:`), `start:` (`początek:`, `beginn:`, `anfang:`), `done:` (`zrobione:`, `erledigt:`), `created:` (`utworzone:`, `erstellt:`) | a condition on a task's date |
+| `remind:` (`przypomnienie:`, `erinnerung:`) | a condition on a reminder's date |
+| `date:` (`data:`, `dzień:`, `datum:`) | a condition on a journal date |
+| `is:` (`jest:`, `ist:`) | `blocked` (`zablokowane`, `blockiert`) — the task waits for a task that isn't done (`⛔`), `blocking` (`blokujące`, `blockierend`) — another task waits for it, `running` (`mierzone`, `läuft`, `laufend`) — its timer is running, `tracked` (`z-czasem`, `erfasst`, `mit-zeit`) — it has logged time; `-is:blocked` is the tasks that aren't blocked |
+| `sort:` (`sortuj:`, `sortieren:`) | e.g. `sort:due,-priority` (`sortieren:fällig,-priorität`); a minus reverses; also a property: `sort:-cost` (`datum::` with two colons always means the property) |
+| `group:` (`grupuj:`, `gruppieren:`) | `page` (`strona`, `seite`), `due` (`termin`, `fällig`, `frist`), `tag`, `status`, `priority` (`priorytet`, `priorität`)… or a property: `group:stage` |
 | `limit:` | the maximum number of results |
 | `key::value` | a property — see below |
-| `view:` | `table`, `board`, `gallery`, `calendar`, `list` — see below |
-| `columns:`, `summary:` | a view's columns and its sums, averages… — see below |
+| `view:` (`widok:`, `ansicht:`) | `table` (`tabela`, `tabelle`), `board` (`tablica`, `kanban`), `gallery` (`galeria`, `galerie`, `karten`), `calendar` (`kalendarz`, `kalender`), `list` (`lista`, `liste`) — see below |
+| `columns:` (`kolumny:`, `spalten:`), `summary:` (`podsumowanie:`, `zusammenfassung:`) | a view's columns and its sums, averages… — see below |
 
 ## Dates in conditions
-The operators `<`, `<=`, `>`, `>=` go before the expression; without an operator the date must fall within the given day or period.
+The operators `<`, `<=`, `>`, `>=` go before the expression; without an operator the date must fall within the given day or period. Date expressions work in English, Polish and German and mix freely; German umlauts may also be written out (`ueberfaellig`, `naechste-woche`, `uebermorgen`), and `_` or spaces in quotes replace `-` (`due:"next monday"`, `fällig:"diese Woche"`):
 
-- days: `today`, `tomorrow`, `yesterday`, `2026-10-15`,
-- offsets: `+7d`, `-2w`, `+1m`, `+1y`,
-- periods: `this-week`, `next-week`, `this-month`, `last-month`…,
-- a range: `today..+7d`,
-- words: `overdue`, `none`, `any`.
+- days: `today` (`dziś`, `dzisiaj`, `heute`), `tomorrow` (`jutro`, `morgen`), `yesterday` (`wczoraj`, `gestern`), `pojutrze` (`übermorgen`), `przedwczoraj` (`vorgestern`), `2026-10-15`,
+- weekdays (full singular names): `monday`…`sunday`, `poniedziałek`…`niedziela`, `montag`…`sonntag` (`sonnabend`), bare for the next occurrence after today or with `this-`/`next-`/`last-` (`ten-`/`przyszły-`/`zeszły-`, `diesen-`/`nächsten-`/`letzten-`/`kommenden-`, e.g. `due:friday`, `fällig:nächsten-montag`),
+- offsets: `+7d`, `-2w`, `+1m`, `+1y` (Polish `+2t`, `+1r`, `+3dni`, `+2tyg`; German `+7tage`, `+1tag`, `-2tagen`, `-2wochen`, `+1monat`, `+1j`, `+1jahr` — `+2t` stays Polish weeks),
+- periods: `this-week`, `next-week`, `last-week`, `this-month`, `next-month`, `last-month`, `this-year`, `next-year`, `last-year` (Polish `ten-tydzień`, `przyszły-miesiąc`, `ten-rok`…; German `diese-woche`, `nächste-woche`, `letzte-woche`, `vorwoche`, `dieser-monat`/`nächsten-monat`/`letzter-monat`, `vormonat`, `dieses-jahr`/`nächstes-jahr`/`letztes-jahr`, `vorjahr`…),
+- a range: `today..+7d`, `heute..nächste-woche`, `2026-10-13..2026-10-16`,
+- words (no operator): `overdue` (`zaległe`, `überfällig`, `verspätet`), `none` (`brak`, `bez`, `keine`, `kein`, `ohne`), `any` (`dowolna`, `beliebig`, `vorhanden`).
 
-Example: `due:<=+7d` means “due within a week, overdue ones included”.
+Example: `due:<=+7d` (or `fällig:<=+7tage`) means “due within a week, overdue ones included”.
 
 ## Examples
 - `type:tasks status:open tag:work due:<=+7d sort:due` — open tasks tagged #work for the coming week,
@@ -71,7 +72,7 @@ Two colons filter by a property — of a page (its front matter or `key:: value`
 - `owner::[[John Smith]]` — a link to that page (an alias works too),
 - `urgent::true` — a checkbox,
 - `name::*house*` — a pattern,
-- `due::none` — no such property (or an empty one), `rating::any` — it has one,
+- `due::none` (`brak`, `empty`, `keine`, `leer`) — no such property (or an empty one), `rating::any` (`dowolna`, `exists`, `beliebig`, `vorhanden`) — it has one,
 - `-status::done` — everything else; values after a comma mean “or”: `status::planned,"in progress"`.
 
 A key doesn't depend on letter case or accents (`budzet::` finds `Budżet`); one with spaces goes in quotes: `"due date"::2026-11-01`. For pages `sort:` and `group:` take property names too (`type:pages sort:-cost group:status`); `status::` with two colons always means the property, also for tasks.

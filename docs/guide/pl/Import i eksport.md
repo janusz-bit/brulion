@@ -51,7 +51,7 @@ Przed importem karta **Kolumny i właściwości** pokazuje, co Brulion znalazł,
 
 ### Todoist
 Każdy projekt staje się stroną z [[Zadania|zadaniami]]: sekcje jako nagłówki, podzadania z wcięciem, priorytety (p1 `🔺`, p2 `⏫`, p3 `🔼`), terminy `📅` (z terminem ostatecznym: data `⏳` i termin ostateczny `📅`), powtarzające się terminy jako reguły `🔁` tam, gdzie Brulion je rozumie („every monday”, „co tydzień”, `every!` liczy od wykonania), etykiety jako tagi, opisy i komentarze pod zadaniem.
-- **Z tokenem API** (Todoist: **Ustawienia → Integracje → Programista**): wklej go, a Brulion pobierze wszystkie projekty z komentarzami i ich plikami. Token nie jest nigdzie zapisywany.
+- **Z tokenem API** (Todoist: **Ustawienia → Integracje → Programista**): wklej go, a Brulion pobierze aktywne i zarchiwizowane projekty, aktywne i ukończone zadania (`- [x] … ✅ data`), ich komentarze oraz załączone pliki. Token nie jest nigdzie zapisywany.
 - **Bez niego**: wyeksportuj projekt jako szablon (**••• → Eksportuj jako szablon**, CSV) albo pobierz kopię zapasową (**Ustawienia → Kopie zapasowe**) i wybierz pliki — kilka projektów albo cały ZIP kopii naraz.
 
 ### OneNote
