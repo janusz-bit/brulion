@@ -32,7 +32,9 @@ use brulion_notebook::{
 };
 use brulion_util::paths;
 use brulion_vault::config::VaultConfig;
-use brulion_vault::{ChangeSource, HistoryPolicy, Vault, VaultClock, VaultFs, WriteOutcome};
+use brulion_vault::{
+    ChangeSource, HistoryPolicy, Replaced, Vault, VaultClock, VaultFs, WriteOutcome,
+};
 use brulion_wasm_plugins::{
     WasmEngine, WasmLimits, WasmPayloadSource, WasmPlugin, read_wasm_plugin_page,
 };
@@ -40,6 +42,7 @@ use jiff::tz::TimeZone;
 use serde::de::DeserializeOwned;
 use serde_json::Value as JsonValue;
 
+use crate::agent_threads::{THREAD_FILE_LIMIT, ThreadBase, ThreadFile, merge_thread};
 use crate::docs_vault::{
     DEFAULT_DOCS_BASE_DIR, docs_notebook_folder_for, docs_vault_path, docs_welcome_page_for,
     embedded_guide_pages, is_docs_vault_path, sync_docs_vault,
@@ -299,11 +302,17 @@ struct OpenVault {
     index_load: LoaderStats,
     /// The keeper of the notebook's index cache file (`ShellConfig::index_cache`).
     index_cache: Option<IndexCacheState>,
+    /// The vault reported that a sync or another program changed an agents' thread
+    /// (`.brulion/chats/`, `AI/`): the threads are read again once the request is done
+    /// (`AppShell::follow_changed_agent_threads`).
+    threads_changed: bool,
 }
 
 impl OpenVault {
     fn sync_events(&mut self) {
-        sync_vault_events_with_stats(&mut self.vault, &mut self.index, &mut self.stats_cache);
+        if sync_vault_events_with_stats(&mut self.vault, &mut self.index, &mut self.stats_cache) {
+            self.threads_changed = true;
+        }
     }
 }
 
@@ -330,6 +339,9 @@ pub struct AppShell {
     recent_command_ids: Vec<String>,
     sync_status: SyncStatus,
     agent_threads: Vec<AgentThread>,
+    /// Each thread's file in `.brulion/chats/` and what it held when last read or written, by
+    /// the thread's id (`crate::agent_threads`).
+    agent_thread_files: HashMap<String, ThreadFile>,
     linked_devices: Vec<LinkedDevice>,
     extension_enabled: HashMap<String, bool>,
     ext_runtime: ExtensionRuntimeState,
@@ -505,6 +517,7 @@ impl AppShell {
                 provider: "Local".to_string(),
             },
             agent_threads: Vec::new(),
+            agent_thread_files: HashMap::new(),
             linked_devices: Vec::new(),
             extension_enabled: HashMap::new(),
             ext_runtime: ExtensionRuntimeState::new(),
@@ -694,8 +707,8 @@ impl AppShell {
                 .on_vault_mounted(self.fs.as_ref(), &root, mono_now, true);
         }
         if plan.chats {
-            let disk_threads = self.load_persisted_agent_threads(&root);
-            self.merge_refreshed_agent_threads(disk_threads);
+            let (disk_threads, files) = self.load_persisted_agent_threads(&root);
+            self.merge_refreshed_agent_threads(disk_threads, files);
         }
         // The sync conflict copies are not counted here (a reload counts them, walking every
         // file): every reader of the count counts them again first (`sync.status`,
@@ -932,6 +945,7 @@ impl AppShell {
             self.sessions.clear();
             self.unwritten.clear();
             self.agent_threads.clear();
+            self.agent_thread_files.clear();
             self.recent_command_ids.clear();
             self.vim_session = VimSession::new();
             self.ext_runtime.clear_vault_caches();
@@ -1663,6 +1677,7 @@ impl AppShell {
     /// Dispatch a JSON-RPC request given a pre-parsed `serde_json::Value` payload.
     pub fn handle_rpc(&mut self, method: &str, params: JsonValue) -> Result<JsonValue, RpcError> {
         let result = self.dispatch_rpc(method, params);
+        self.follow_changed_agent_threads();
         // The index cache learns that notes changed (one comparison; the write itself is the
         // host's, off this path): its save is due ten minutes after the first unsaved change.
         self.note_index_changes();
@@ -4068,14 +4083,16 @@ impl AppShell {
             favorites,
             index_load,
             index_cache,
+            threads_changed: false,
         });
         self.security
             .on_vault_mounted(self.fs.as_ref(), &root_path, mono_now, same_vault_refresh);
+        let (disk_threads, files) = self.load_persisted_agent_threads(&root_path);
         if same_vault_refresh {
-            let disk_threads = self.load_persisted_agent_threads(&root_path);
-            self.merge_refreshed_agent_threads(disk_threads);
+            self.merge_refreshed_agent_threads(disk_threads, files);
         } else {
-            self.agent_threads = self.load_persisted_agent_threads(&root_path);
+            self.agent_threads = disk_threads;
+            self.agent_thread_files = files;
         }
         self.refresh_conflict_count();
         let ext_rev = self.ext_runtime.bump_revision();
@@ -6025,9 +6042,14 @@ impl AppShell {
         format!("{clean}.json")
     }
 
-    fn load_persisted_agent_threads(&mut self, vault_root: &str) -> Vec<AgentThread> {
+    /// The notebook's agents' threads, with the file of each one read from `.brulion/chats/`.
+    fn load_persisted_agent_threads(
+        &mut self,
+        vault_root: &str,
+    ) -> (Vec<AgentThread>, HashMap<String, ThreadFile>) {
         let dir = Self::chats_dir_for_root(vault_root);
         let mut loaded: Vec<AgentThread> = Vec::new();
+        let mut files: HashMap<String, ThreadFile> = HashMap::new();
         let mut seen_ids: HashSet<String> = HashSet::new();
 
         if let Ok(entries) = self.fs.read_dir(&dir) {
@@ -6036,13 +6058,20 @@ impl AppShell {
                     continue;
                 }
                 let path = format!("{dir}/{name}");
-                let Ok(Some(bytes)) = self.fs.read(&path, 8 * 1024 * 1024) else {
+                let Ok(Some(bytes)) = self.fs.read(&path, THREAD_FILE_LIMIT) else {
                     continue;
                 };
                 if let Ok(thread) = serde_json::from_slice::<AgentThread>(&bytes)
                     && !thread.id.trim().is_empty()
                     && seen_ids.insert(thread.id.clone())
                 {
+                    files.insert(
+                        thread.id.clone(),
+                        ThreadFile {
+                            name,
+                            base: ThreadBase::of(&thread),
+                        },
+                    );
                     loaded.push(thread);
                 }
             }
@@ -6170,10 +6199,17 @@ impl AppShell {
                 .cmp(&a.updated_at_ms)
                 .then_with(|| a.id.cmp(&b.id))
         });
-        loaded
+        (loaded, files)
     }
 
-    fn merge_refreshed_agent_threads(&mut self, disk_threads: Vec<AgentThread>) {
+    /// Follows the threads read again from disk (`files`: their files): a thread in memory and
+    /// on disk is the two combined against what this app last read or wrote
+    /// ([`merge_thread`]), so a sync's revision shows and nothing changed here is lost.
+    fn merge_refreshed_agent_threads(
+        &mut self,
+        disk_threads: Vec<AgentThread>,
+        files: HashMap<String, ThreadFile>,
+    ) {
         let mut by_id: HashMap<String, AgentThread> = disk_threads
             .into_iter()
             .map(|t| (t.id.clone(), t))
@@ -6186,14 +6222,8 @@ impl AppShell {
                 AgentThreadState::Working | AgentThreadState::Waiting
             );
             if let Some(disk) = by_id.remove(&existing.id) {
-                if active_in_memory
-                    && (existing.updated_at_ms >= disk.updated_at_ms
-                        || existing.messages.len() >= disk.messages.len())
-                {
-                    merged.push(existing.clone());
-                } else {
-                    merged.push(disk);
-                }
+                let base = self.agent_thread_files.get(&existing.id).map(|f| &f.base);
+                merged.push(merge_thread(existing, &disk, base));
             } else if active_in_memory {
                 merged.push(existing.clone());
             }
@@ -6205,20 +6235,114 @@ impl AppShell {
                 .then_with(|| a.id.cmp(&b.id))
         });
         self.agent_threads = merged;
+        self.agent_thread_files = files;
     }
 
-    fn persist_agent_thread(&self, thread: &AgentThread) {
-        let Some(open) = &self.open else {
+    /// Reads the threads again when, during the request just handled, the vault reported that a
+    /// sync or another program changed one; tells the app (`agent.status`) about each thread
+    /// that changed or went away.
+    fn follow_changed_agent_threads(&mut self) {
+        let Some(open) = self.open.as_mut() else {
             return;
+        };
+        if !std::mem::take(&mut open.threads_changed) {
+            return;
+        }
+        let root = open.vault.root_path().to_string();
+        let before = self.agent_threads.clone();
+        let (disk_threads, files) = self.load_persisted_agent_threads(&root);
+        self.merge_refreshed_agent_threads(disk_threads, files);
+        let mut changed: Vec<(String, AgentThreadState)> = self
+            .agent_threads
+            .iter()
+            .filter(|thread| !before.contains(thread))
+            .map(|thread| (thread.id.clone(), thread.state))
+            .collect();
+        changed.extend(
+            before
+                .iter()
+                .filter(|old| !self.agent_threads.iter().any(|t| t.id == old.id))
+                .map(|old| (old.id.clone(), AgentThreadState::Idle)),
+        );
+        let (waiting_count, running_count) = self.agent_counts();
+        for (thread_id, state) in changed {
+            self.emit(ShellEvent::AgentStatus {
+                thread_id,
+                state,
+                waiting_count,
+                running_count,
+            });
+        }
+    }
+
+    /// The file `thread_id` is written to in `dir` and the thread it holds now: the file the
+    /// thread was read from or last written to, else one named after the id that is free or
+    /// holds this thread — never another thread's file, nor one that is not a thread. `None`
+    /// when no such name is found.
+    fn agent_thread_file(
+        &self,
+        dir: &str,
+        thread_id: &str,
+    ) -> Option<(String, Option<AgentThread>)> {
+        let preferred = Self::safe_chat_filename(thread_id);
+        let stem = preferred.trim_end_matches(".json").to_string();
+        let known = self
+            .agent_thread_files
+            .get(thread_id)
+            .map(|file| file.name.clone());
+        let candidates = known
+            .into_iter()
+            .chain(std::iter::once(preferred))
+            .chain((2..100).map(|n| format!("{stem}-{n}.json")));
+        for name in candidates {
+            let path = format!("{dir}/{name}");
+            // Nothing there (not even a link that leads nowhere): a free name.
+            if self.fs.metadata(&path).is_none() {
+                return Some((name, None));
+            }
+            // A file holding this thread is its file; anything else there — another thread, a
+            // file that is not a thread, one too large to read or that cannot be read — is left
+            // alone.
+            if let Ok(Some(bytes)) = self.fs.read(&path, THREAD_FILE_LIMIT)
+                && let Ok(on_disk) = serde_json::from_slice::<AgentThread>(&bytes)
+                && on_disk.id == thread_id
+            {
+                return Some((name, Some(on_disk)));
+            }
+        }
+        None
+    }
+
+    /// Writes `thread` to its file in `.brulion/chats/` and returns what was written. When the
+    /// file holds a revision this app has not seen (a sync brought another device's), the two
+    /// are combined first ([`merge_thread`]) and the thread in memory becomes the result: a
+    /// newer revision on disk is never overwritten with an older one.
+    fn persist_agent_thread(&mut self, thread: &AgentThread) -> AgentThread {
+        let Some(open) = &self.open else {
+            return thread.clone();
         };
         let dir = Self::chats_dir_for_root(open.vault.root_path());
         if !self.fs.create_dir_all(&dir) {
-            return;
+            return thread.clone();
         }
-        let Ok(bytes) = serde_json::to_vec_pretty(thread) else {
-            return;
+        let Some((fname, on_disk)) = self.agent_thread_file(&dir, &thread.id) else {
+            return thread.clone();
         };
-        let fname = Self::safe_chat_filename(&thread.id);
+        let written = match on_disk {
+            Some(on_disk) if on_disk != *thread => {
+                let base = self.agent_thread_files.get(&thread.id).map(|f| &f.base);
+                merge_thread(thread, &on_disk, base)
+            }
+            _ => thread.clone(),
+        };
+        if written != *thread
+            && let Some(slot) = self.agent_threads.iter_mut().find(|t| t.id == thread.id)
+        {
+            *slot = written.clone();
+        }
+        let Ok(bytes) = serde_json::to_vec_pretty(&written) else {
+            return written;
+        };
         let final_path = format!("{dir}/{fname}");
         let tmp_path = format!("{dir}/.{fname}.tmp");
         if let Ok(mut writer) = self.fs.create_truncate(&tmp_path)
@@ -6226,19 +6350,32 @@ impl AppShell {
             && writer.sync().is_ok()
         {
             drop(writer);
-            let _ = self.fs.replace(&tmp_path, &final_path);
+            if matches!(self.fs.replace(&tmp_path, &final_path), Replaced::Done) {
+                self.agent_thread_files.insert(
+                    written.id.clone(),
+                    ThreadFile {
+                        name: fname,
+                        base: ThreadBase::of(&written),
+                    },
+                );
+            }
         } else {
             let _ = self.fs.remove_file(&tmp_path);
         }
+        written
     }
 
-    fn delete_persisted_agent_thread(&self, thread_id: &str) {
+    /// Removes the thread's file: the one it was read from or written to, or the one named
+    /// after its id when that holds this thread — never another thread's file.
+    fn delete_persisted_agent_thread(&mut self, thread_id: &str) {
         let Some(open) = &self.open else {
             return;
         };
         let dir = Self::chats_dir_for_root(open.vault.root_path());
-        let path = format!("{dir}/{}", Self::safe_chat_filename(thread_id));
-        let _ = self.fs.remove_file(&path);
+        if let Some((name, Some(_))) = self.agent_thread_file(&dir, thread_id) {
+            let _ = self.fs.remove_file(&format!("{dir}/{name}"));
+        }
+        self.agent_thread_files.remove(thread_id);
     }
 
     fn agents_list(&self) -> AgentsListResult {
@@ -6439,7 +6576,7 @@ impl AppShell {
         }
 
         let thread_snapshot = self.agent_threads[pos].clone();
-        self.persist_agent_thread(&thread_snapshot);
+        let thread_snapshot = self.persist_agent_thread(&thread_snapshot);
         let (waiting_count, running_count) = self.agent_counts();
         self.emit(ShellEvent::AgentStatus {
             thread_id: thread_snapshot.id.clone(),
@@ -6504,7 +6641,7 @@ impl AppShell {
             updated_at_ms: now_ms,
         };
         self.agent_threads.insert(0, forked.clone());
-        self.persist_agent_thread(&forked);
+        let forked = self.persist_agent_thread(&forked);
         Ok(AgentsSendResult { thread: forked })
     }
 
@@ -6526,7 +6663,7 @@ impl AppShell {
         thread.title = trimmed.chars().take(80).collect();
         thread.updated_at_ms = self.clock.now_utc_ms();
         let snapshot = thread.clone();
-        self.persist_agent_thread(&snapshot);
+        let snapshot = self.persist_agent_thread(&snapshot);
         Ok(AgentsSendResult { thread: snapshot })
     }
 
@@ -6677,7 +6814,7 @@ impl AppShell {
         thread.updated_at_ms = now_ms;
         thread.state = AgentThreadState::Idle;
         let snapshot = thread.clone();
-        self.persist_agent_thread(&snapshot);
+        let snapshot = self.persist_agent_thread(&snapshot);
         AgentsSendResult { thread: snapshot }
     }
 
@@ -9048,4 +9185,126 @@ fn same_target(a: &NavigateTarget, b: &NavigateTarget) -> bool {
         && a.url == b.url
         && a.extension_id == b.extension_id
         && a.view_id == b.view_id
+}
+
+#[cfg(test)]
+mod agent_thread_sync_tests {
+    use super::*;
+    use brulion_host::testing::FixedClock;
+    use brulion_vault::MemFs;
+    use serde_json::json;
+
+    const VAULT: &str = "/notatnik";
+
+    fn shell_over(fs: &MemFs) -> AppShell {
+        let clock = Arc::new(FixedClock::new(
+            jiff::civil::date(2026, 12, 7).at(14, 0, 0, 0),
+            1_796_652_000_000,
+        ));
+        AppShell::new(
+            Arc::new(fs.clone()),
+            clock,
+            ShellConfig {
+                language: UiLanguage::Pl,
+                vault_path: Some(VAULT.to_string()),
+                ..ShellConfig::default()
+            },
+        )
+    }
+
+    fn thread(title: &str, texts: &[&str]) -> String {
+        json!({
+            "id": "wątek-z-telefonu",
+            "title": title,
+            "project": "Notatki",
+            "model": "Brulion AI",
+            "mode": "notes",
+            "state": "idle",
+            "updatedAgo": "12:00",
+            "changedFilesCount": 0,
+            "updatedAtMs": 1_700_000_000_000_i64,
+            "messages": texts
+                .iter()
+                .enumerate()
+                .map(|(i, text)| json!({ "id": format!("m{i}"), "role": "user", "text": text, "timestamp": "12:00" }))
+                .collect::<Vec<_>>(),
+        })
+        .to_string()
+    }
+
+    fn listed(shell: &mut AppShell) -> Vec<AgentThread> {
+        let list: AgentsListResult =
+            serde_json::from_value(shell.handle_rpc("agents.list", json!({})).unwrap()).unwrap();
+        list.threads
+    }
+
+    fn statuses(shell: &mut AppShell) -> Vec<String> {
+        shell
+            .drain_events()
+            .into_iter()
+            .filter_map(|event| match event {
+                ShellEvent::AgentStatus { thread_id, .. } => Some(thread_id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Writes `.brulion/chats/wątek-z-telefonu.json` through the open notebook's vault as `source`,
+    /// then handles a request whose handler follows the vault's events (`page.write`).
+    fn write_through_vault(shell: &mut AppShell, content: &str, source: ChangeSource) {
+        let open = shell.open.as_mut().unwrap();
+        assert!(
+            open.vault
+                .write_text(".brulion/chats/wątek-z-telefonu.json", content, source)
+        );
+        shell
+            .handle_rpc(
+                "page.write",
+                json!({ "pageId": "Notatka.md", "content": "Żółta notatka\n" }),
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn a_thread_a_sync_writes_through_the_vault_is_followed_after_the_request() {
+        let fs = MemFs::new();
+        fs.mkdir_p(VAULT);
+        assert!(fs.write_file(&format!("{VAULT}/Notatka.md"), "Notatka\n".as_bytes(), None));
+        let mut shell = shell_over(&fs);
+        assert!(listed(&mut shell).is_empty());
+        shell.drain_events();
+
+        write_through_vault(
+            &mut shell,
+            &thread("Wątek z telefonu — ąćęłńóśźż", &["Cześć, żółwiu"]),
+            ChangeSource::Sync,
+        );
+        assert_eq!(statuses(&mut shell), vec!["wątek-z-telefonu".to_string()]);
+        let threads = listed(&mut shell);
+        assert_eq!(threads.len(), 1, "{threads:?}");
+        assert_eq!(threads[0].title, "Wątek z telefonu — ąćęłńóśźż");
+
+        // The next revision the sync brings shows too.
+        write_through_vault(
+            &mut shell,
+            &thread(
+                "Wątek z telefonu — ąćęłńóśźż",
+                &["Cześć, żółwiu", "Gęślą jaźń"],
+            ),
+            ChangeSource::External,
+        );
+        assert_eq!(statuses(&mut shell), vec!["wątek-z-telefonu".to_string()]);
+        let threads = listed(&mut shell);
+        assert_eq!(threads[0].messages.len(), 2);
+        assert_eq!(threads[0].messages[1].text, "Gęślą jaźń");
+
+        // A request that changes no thread tells nothing about threads.
+        shell
+            .handle_rpc(
+                "page.write",
+                json!({ "pageId": "Notatka.md", "content": "Inna treść\n" }),
+            )
+            .unwrap();
+        assert!(statuses(&mut shell).is_empty());
+    }
 }

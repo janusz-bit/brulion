@@ -64,14 +64,18 @@ pub fn sync_vault_events(vault: &mut Vault, index: &mut VaultIndex) {
 
 /// Apply all pending [`Vault`] events to [`VaultIndex`] and record non-indexed Markdown / config
 /// changes into [`VaultStatsCache`] so incremental vault word/character totals stay exact.
+/// `true` when the events report that a sync or another program changed an agents' thread
+/// (`crate::agent_threads::events_change_threads`).
 pub fn sync_vault_events_with_stats(
     vault: &mut Vault,
     index: &mut VaultIndex,
     stats_cache: &mut VaultStatsCache,
-) {
+) -> bool {
     let events = vault.take_events();
+    let threads_changed = crate::agent_threads::events_change_threads(&events);
     stats_cache.note_vault_events(&events);
     let _ = follow_events(vault, index, events);
+    threads_changed
 }
 
 /// Load persisted favorite page paths from `vault.store()`.

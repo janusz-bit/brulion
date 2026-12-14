@@ -26,6 +26,7 @@
 
 #![forbid(unsafe_code)]
 
+mod agent_threads;
 pub mod docs_vault;
 mod editor;
 mod editor_extras;
