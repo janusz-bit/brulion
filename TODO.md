@@ -124,18 +124,6 @@ no open items left.
   * **Tests:** Rust tests in `brulion-canvas` and `brulion-views` for portal/coordinate extraction,
     Vitest tests for `CanvasView` and `BasesView` map rendering, and before/after screenshots.
 
-* **Restore real Radicale (CalDAV) and two-instance Syncthing conflict-merge integration tests in CI**
-  *(proposed by Opus 5.5)*
-  * **Problem:** After Phase 10 cleanup, `scripts/caldav-radicale-test.sh` and
-    `tests/app/io/syncthing-conflict.sh` are gone and CalDAV tests only hit an in-memory fake server
-    (`brulion-caldav/tests/tasks.rs`).
-  * **Done when:** Self-contained scripts under `scripts/` run via `nix shell nixpkgs#radicale
-    nixpkgs#syncthing` (ephemeral temp dirs/ports, zero host side effects) to test bidirectional
-    CalDAV events/tasks via `brulion-cli` against real Radicale and real two-instance Syncthing
-    `*.sync-conflict-*` drawing/note merging, wired into a CI job.
-  * **Tests:** Run both scripts end-to-end locally (verifying failure when merge logic is broken)
-    and pass in CI.
-
 * **Bundle Hunspell spellcheck dictionaries (`en`, `pl`, `de`) in desktop packages** *(existing
   TODO, verified by Opus 5.5)*
   * **Problem:** `src-tauri/tauri.conf.json` ships no Hunspell dictionaries and
@@ -598,3 +586,19 @@ no open items left.
     `pull_request.paths` includes those test scripts and `scripts/build-wasm-plugins.sh`.
   * **Tests:** `tests/scripts/tst_pages_workflows.py .`, PyYAML validation, and local runs of all
     three preflight commands.
+
+* **Extend `scripts/syncthing-conflict-test.sh` with a `brulion-app-io` `ConflictResolver` live
+  test (`.canvas` conflicts + `History` base auto-selection)** *(proposed by Gemini 4 Neon in PR
+  #288, 2026-12-14)*
+  * **Problem:** `rust/crates/brulion-app-io/tests/conflicts.rs` only runs against in-memory
+    `FakeWorkspace`/`FakeConflictSync` and has no live `BRULION_SYNCTHING_CONFLICT_DIR` test
+    exercising `ConflictResolver` end-to-end (including `.canvas` conflict merging,
+    `pick_merge_base` against on-disk `History`, and trashing resolved conflict copies into
+    `.trash/`).
+  * **Done when:** Add an `#[ignore]` integration test in
+    `rust/crates/brulion-app-io/tests/conflicts.rs` driven by `scripts/syncthing-conflict-test.sh`
+    (with a `.canvas` fixture alongside the SVG, `.excalidraw.md`, and `.md` conflicts) verifying
+    `ConflictResolver` merges drawings, canvases, and notes via real `History` base selection and
+    moves resolved copies to `.trash/`.
+  * **Tests:** `scripts/syncthing-conflict-test.sh` locally (verified red → green) and
+    `.github/workflows/integration-sync.yml` in CI.
