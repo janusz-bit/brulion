@@ -90,6 +90,9 @@ pub const REMOTE_CONTROL_FLAG: &str = "--remote-control";
 
 const MAX_EVENT_LOG: usize = 200;
 const MAX_CHANGE_LOG: usize = 100;
+/// At most this many of the shell's `open` and `navigate` are kept for the page
+/// ([`IpcRuntime::take_pending_actions`]): only where they lead matters, and the last ones say it.
+const MAX_PENDING_ACTIONS: usize = 32;
 
 /// Returns `true` when argv contains `--remote-control`.
 pub fn has_remote_control_flag<S: AsRef<str>>(args: &[S]) -> bool {
@@ -205,6 +208,17 @@ pub(crate) struct IpcShared {
     events: Mutex<VecDeque<serde_json::Value>>,
     changes: Mutex<VecDeque<ChangeRecord>>,
     live_theme_tokens: Mutex<Option<(String, serde_json::Value)>>,
+    /// The shell's `open` and `navigate` the page has not taken yet (`ipc_take_pending_actions`).
+    pending_actions: Mutex<PendingActions>,
+}
+
+/// The shell's `open` and `navigate` as they were emitted, kept for a page that was not
+/// listening yet: an event emitted to no listener is lost, while the client was answered `ok`.
+#[derive(Debug, Default)]
+struct PendingActions {
+    /// The number the last kept action got (`seq`: 1, 2, … in the order they were emitted).
+    last_seq: u64,
+    actions: VecDeque<serde_json::Value>,
 }
 
 impl IpcShared {
@@ -229,7 +243,36 @@ impl IpcShared {
             events: Mutex::new(VecDeque::with_capacity(MAX_EVENT_LOG)),
             changes: Mutex::new(VecDeque::with_capacity(MAX_CHANGE_LOG)),
             live_theme_tokens: Mutex::new(None),
+            pending_actions: Mutex::new(PendingActions::default()),
         }
+    }
+
+    /// Keeps `payload` (an `open` or `navigate` for the page) until the page takes it and gives it
+    /// its number, `seq`: what is returned is what to emit, so that a page that hears the action
+    /// and later takes the kept ones acts on it once.
+    fn keep_action(&self, mut payload: serde_json::Value) -> serde_json::Value {
+        let mut kept = self
+            .pending_actions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        kept.last_seq += 1;
+        if let Some(object) = payload.as_object_mut() {
+            object.insert("seq".to_owned(), serde_json::Value::from(kept.last_seq));
+        }
+        if kept.actions.len() >= MAX_PENDING_ACTIONS {
+            kept.actions.pop_front();
+        }
+        kept.actions.push_back(payload.clone());
+        payload
+    }
+
+    /// The kept `open` and `navigate`, oldest first; the list is empty afterwards.
+    fn take_pending_actions(&self) -> Vec<serde_json::Value> {
+        let mut kept = self
+            .pending_actions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        kept.actions.drain(..).collect()
     }
 
     fn record_event(&self, kind: &str, detail: serde_json::Value) {
@@ -489,6 +532,12 @@ impl IpcRuntime {
         cmds.push(GrantCommand::Revoke {
             token: trimmed.to_owned(),
         });
+    }
+
+    /// The shell's `open` and `navigate` the page has not taken yet, oldest first, each with its
+    /// `seq`; they are no longer kept afterwards.
+    pub fn take_pending_actions(&self) -> Vec<serde_json::Value> {
+        self.shared.take_pending_actions()
     }
 
     pub fn report_ui_state(&self, state: UiLiveState) {
@@ -1351,6 +1400,17 @@ fn percent_encode_query_value(raw: &str) -> String {
     out
 }
 
+/// Emits the shell's `open` or `navigate` to the page and keeps it, numbered, until the page takes
+/// it (`ipc_take_pending_actions`): a page that is not listening yet — still starting, or loading
+/// again — acts on it once it is.
+fn emit_kept_action<R: Runtime>(
+    app: &AppHandle<R>,
+    shared: &IpcShared,
+    payload: serde_json::Value,
+) {
+    let _ = app.emit(IPC_ACTION_EVENT, shared.keep_action(payload));
+}
+
 #[cfg(any(all(unix, not(any(target_os = "android", target_os = "ios"))), test))]
 fn handle_app_message<R: Runtime>(app: &AppHandle<R>, shared: &IpcShared, msg: &AppMessage) {
     shared.record_event(
@@ -1416,8 +1476,9 @@ fn handle_app_message<R: Runtime>(app: &AppHandle<R>, shared: &IpcShared, msg: &
                 if !date.is_empty() {
                     target["date"] = serde_json::Value::String(date.clone());
                 }
-                let _ = app.emit(
-                    IPC_ACTION_EVENT,
+                emit_kept_action(
+                    app,
+                    shared,
                     serde_json::json!({
                         "action": "navigate",
                         "destination": "journal",
@@ -2951,8 +3012,9 @@ fn dispatch_sync_method<R: Runtime>(
                 }
             }
             reveal_main_window(app);
-            let _ = app.emit(
-                IPC_ACTION_EVENT,
+            emit_kept_action(
+                app,
+                shared,
                 serde_json::json!({
                     "action": "navigate",
                     "destination": parsed.destination,
@@ -3032,8 +3094,9 @@ fn dispatch_sync_method<R: Runtime>(
                 if let Some(date) = &resolved.date {
                     target["date"] = serde_json::Value::String(date.clone());
                 }
-                let _ = app.emit(
-                    IPC_ACTION_EVENT,
+                emit_kept_action(
+                    app,
+                    shared,
                     serde_json::json!({
                         "action": "navigate",
                         "destination": "journal",
@@ -3050,8 +3113,9 @@ fn dispatch_sync_method<R: Runtime>(
                 if let Some(block_id) = &resolved.block_id {
                     target["blockId"] = serde_json::Value::String(block_id.clone());
                 }
-                let _ = app.emit(
-                    IPC_ACTION_EVENT,
+                emit_kept_action(
+                    app,
+                    shared,
                     serde_json::json!({
                         "action": "open",
                         "id": resolved.path,
@@ -3494,6 +3558,15 @@ pub fn ipc_set_enabled<R: Runtime>(
 pub fn ipc_ui_reply(rt: State<'_, IpcRuntime>, reply: IpcUiReplyPayload) -> Result<(), String> {
     rt.deliver_ui_reply(reply);
     Ok(())
+}
+
+/// The shell's `open` and `navigate` the page has not taken yet (it may not have been listening
+/// when they were emitted), each with its `seq`; they are no longer kept afterwards.
+#[tauri::command]
+pub fn ipc_take_pending_actions(
+    rt: State<'_, IpcRuntime>,
+) -> Result<Vec<serde_json::Value>, String> {
+    Ok(rt.take_pending_actions())
 }
 
 #[tauri::command]
@@ -4609,6 +4682,83 @@ mod tests {
         assert_eq!(emitted[1]["action"], "open");
         assert_eq!(emitted[1]["path"], "canvases/Mapa.canvas");
         assert_eq!(emitted[1]["target"]["pageId"], "canvases/Mapa.canvas");
+    }
+
+    #[test]
+    fn open_and_navigate_sent_before_the_page_listens_are_kept_for_it_numbered() {
+        use tauri::Listener;
+
+        let mut stage = Stage::new(silent());
+        let vault_dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            vault_dir.path().join("Żółta łąka nad rzeką.md"),
+            "- Kaczeńce i źdźbła traw\n",
+        )
+        .unwrap();
+        {
+            let state = stage.handle.state::<Mutex<AppBackend>>();
+            let mut backend = state.lock().unwrap();
+            backend
+                .dispatch(
+                    "vault.open",
+                    serde_json::json!({ "path": vault_dir.path().to_string_lossy() }),
+                )
+                .expect("open temp vault");
+        }
+
+        // Nobody listens yet, as while the page starts: the client is answered all the same.
+        let tasks = stage.call("navigate", serde_json::json!({ "route": "tasks" }));
+        assert!(tasks.ok, "{}", tasks.message);
+        let page = stage.call("open", serde_json::json!({ "ref": "Żółta łąka nad rzeką" }));
+        assert!(page.ok, "{}", page.message);
+        // A palette command is not kept: only where the window goes is.
+        let _ = stage.call("command", serde_json::json!({ "id": "toggle-focus" }));
+
+        let kept = stage.runtime.take_pending_actions();
+        assert_eq!(kept.len(), 2, "{kept:#?}");
+        assert_eq!(kept[0]["action"], "navigate");
+        assert_eq!(kept[0]["destination"], "tasks");
+        assert_eq!(kept[0]["seq"], 1);
+        assert_eq!(kept[1]["action"], "open");
+        assert_eq!(kept[1]["path"], "Żółta łąka nad rzeką.md");
+        assert_eq!(kept[1]["seq"], 2);
+        // Taken once.
+        assert!(stage.runtime.take_pending_actions().is_empty());
+
+        // A page that listens hears the action with the number it is kept under.
+        let heard: Arc<Mutex<Vec<serde_json::Value>>> = Arc::new(Mutex::new(Vec::new()));
+        let noted = Arc::clone(&heard);
+        stage._app.listen_any(IPC_ACTION_EVENT, move |event| {
+            noted
+                .lock()
+                .unwrap()
+                .push(serde_json::from_str(event.payload()).unwrap());
+        });
+        let calendar = stage.call("navigate", serde_json::json!({ "route": "calendar" }));
+        assert!(calendar.ok, "{}", calendar.message);
+        let heard = heard.lock().unwrap().clone();
+        let kept = stage.runtime.take_pending_actions();
+        assert_eq!(heard.len(), 1, "{heard:#?}");
+        // Numbers go on, taken or not, and what is heard is what is kept.
+        assert_eq!(heard[0]["seq"], 3);
+        assert_eq!(kept, heard);
+    }
+
+    #[test]
+    fn the_kept_actions_are_few_and_the_oldest_go_first() {
+        let shared = IpcShared::new("test".to_owned(), String::new(), true);
+        for i in 0..40 {
+            let emitted = shared.keep_action(serde_json::json!({
+                "action": "navigate",
+                "destination": if i % 2 == 0 { "tasks" } else { "calendar" },
+            }));
+            assert_eq!(emitted["seq"], i + 1);
+        }
+        let kept = shared.take_pending_actions();
+        assert_eq!(kept.len(), MAX_PENDING_ACTIONS);
+        assert_eq!(kept.first().map(|a| a["seq"].clone()), Some(9.into()));
+        assert_eq!(kept.last().map(|a| a["seq"].clone()), Some(40.into()));
+        assert!(shared.take_pending_actions().is_empty());
     }
 }
 

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import { BrulionClient, createMockTransport, type RpcTransport } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
-import { forgetHandledDeepLinks } from './useNativeAppEvents';
+import { forgetHandledDeepLinks, forgetHandledIpcActions } from './useNativeAppEvents';
 
 /** The window with what Tauri's event API keeps on it (not optional in its own types). */
 const eventInternals = window as unknown as {
@@ -29,6 +29,8 @@ function nativeSide() {
   const listening = new Map<number, { event: string; handler: number }>();
   const keptLinks: unknown[] = [];
   let linkSeq = 0;
+  const keptActions: unknown[] = [];
+  let actionSeq = 0;
   let nextId = 1;
   const emit = (event: string, payload: unknown) => {
     for (const listener of listening.values()) {
@@ -64,6 +66,8 @@ function nativeSide() {
           };
         case 'desktop_take_pending_deep_links':
           return keptLinks.splice(0);
+        case 'ipc_take_pending_actions':
+          return keptActions.splice(0);
         default:
           return undefined;
       }
@@ -97,6 +101,18 @@ function nativeSide() {
     },
     /** How many links the app still keeps. */
     keptLinks: () => keptLinks.length,
+    /**
+     * The control socket's `open` or `navigate` reaches the app, which numbers it, keeps it for a
+     * page that is not listening yet, and emits it (`emit_kept_action` in src-tauri).
+     */
+    action: (payload: Record<string, unknown>) => {
+      actionSeq += 1;
+      const numbered = { ...payload, seq: actionSeq };
+      keptActions.push(numbered);
+      emit('brulion://ipc-action', numbered);
+    },
+    /** How many `open` and `navigate` the app still keeps. */
+    keptActions: () => keptActions.length,
     /** The page's answers to the app's requests for the window (`ipc_ui_reply`). */
     replies: () =>
       calls
@@ -117,6 +133,7 @@ describe('the desktop app\'s events while the notebook changes', () => {
     localStorage.clear();
     useAppStore.getState().dispose();
     forgetHandledDeepLinks();
+    forgetHandledIpcActions();
   });
 
   afterEach(() => {
@@ -266,6 +283,7 @@ describe('the shell\'s `open` and `navigate` that come before the notebook is op
     localStorage.clear();
     useAppStore.getState().dispose();
     forgetHandledDeepLinks();
+    forgetHandledIpcActions();
     originalOpenPage = useAppStore.getState().openPage;
     openedPages = [];
     // Counts the pages the shell's `open` opens.
@@ -287,8 +305,12 @@ describe('the shell\'s `open` and `navigate` that come before the notebook is op
   });
 
   /** The page is up and listening while its notebook is not open yet. */
-  async function startingShell({ strict = false } = {}) {
+  async function startingShell({
+    strict = false,
+    before,
+  }: { strict?: boolean; before?: (native: ReturnType<typeof nativeSide>) => void } = {}) {
     const native = nativeSide();
+    before?.(native);
     const backend = heldBackend();
     const app = <App client={backend.client} />;
     const view = render(strict ? <StrictMode>{app}</StrictMode> : app);
@@ -401,5 +423,79 @@ describe('the shell\'s `open` and `navigate` that come before the notebook is op
     await settle();
     expect(openedPages).toEqual([]);
     expect(useAppStore.getState().activeDestination).toBe('journal');
+  });
+
+  it('acts on what the app kept before the page listened, once the notebook is open', async () => {
+    // Emitted to nobody: the page was not listening yet. The app kept them, numbered.
+    const { native, backend } = await startingShell({
+      before: (early) => {
+        early.action(navigateAction('calendar'));
+        early.action(navigateAction('tasks'));
+      },
+    });
+    expect(native.keptActions()).toBe(2);
+
+    await act(async () => backend.open());
+    await waitFor(() => expect(useAppStore.getState().activeDestination).toBe('tasks'));
+    expect(native.keptActions()).toBe(0);
+  });
+
+  it('acts in order and once on what the app both kept and emitted while the page started', async () => {
+    const native = nativeSide();
+    const backend = heldBackend();
+    const created = await backend.mock.call('page.create', { title: 'Żółta łąka nad rzeką' });
+    // Kept before the page listened…
+    native.action(navigateAction('calendar'));
+    render(<App client={backend.client} />);
+    await waitFor(() => expect(native.listeners('brulion://ipc-action')).toBe(1));
+    // …then heard, and kept too, before the notebook was open.
+    act(() => native.action(openAction(created.id)));
+    await settle();
+    expect(openedPages).toEqual([]);
+
+    await act(async () => backend.open());
+    await waitFor(() => expect(useAppStore.getState().activePage?.id).toBe(created.id));
+    await settle();
+    expect(useAppStore.getState().activeDestination).toBe('page');
+    expect(openedPages).toEqual([created.id]);
+    expect(native.keptActions()).toBe(0);
+  });
+
+  it('acts once on an action the app both emits and keeps, with the notebook open', async () => {
+    const { native, backend } = await startingShell();
+    await act(async () => backend.open());
+    await waitFor(() => expect(useAppStore.getState().ready).toBe(true));
+    await settle();
+
+    act(() => native.action(navigateAction('tasks')));
+    await waitFor(() => expect(useAppStore.getState().activeDestination).toBe('tasks'));
+    // Having acted, the page takes what the app kept: a page loaded later does not meet it again.
+    await waitFor(() => expect(native.keptActions()).toBe(0));
+
+    act(() => void useAppStore.getState().navigate({ destination: 'journal' }));
+    await waitFor(() => expect(useAppStore.getState().activeDestination).toBe('journal'));
+    for (let i = 0; i < 3; i += 1) notebookChanged();
+    await settle();
+    expect(useAppStore.getState().activeDestination).toBe('journal');
+  });
+
+  it('acts once on a kept early action under StrictMode', async () => {
+    const native = nativeSide();
+    const backend = heldBackend();
+    const created = await backend.mock.call('page.create', { title: 'Gęśla jaźń' });
+    native.action(openAction(created.id));
+    render(
+      <StrictMode>
+        <App client={backend.client} />
+      </StrictMode>,
+    );
+    await waitFor(() => expect(native.listeners('brulion://ipc-action')).toBe(1));
+    act(() => native.action(navigateAction('tasks')));
+
+    await act(async () => backend.open());
+    await waitFor(() => expect(useAppStore.getState().activeDestination).toBe('tasks'));
+    await settle();
+    expect(openedPages).toEqual([created.id]);
+    expect(useAppStore.getState().activeDestination).toBe('tasks');
   });
 });
