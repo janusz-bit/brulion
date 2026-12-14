@@ -2,8 +2,9 @@
 # Tauri shell in src-tauri/ backed by the pure-Rust brulion-app-shell crate (rust/crates/).
 # Built through cargo-tauri.hook (`cargo tauri build --bundles deb`), which runs web/'s
 # beforeBuildCommand (`npm run build`), builds the release binary, extracts the .deb usr/ tree
-# (bin/brulion, .desktop entry and hicolor icons) into $out, and wraps bin/brulion with
-# wrapGAppsHook3.
+# (bin/brulion, .desktop entry, hicolor icons, and the bundled Hunspell dictionaries in
+# lib/Brulion/dictionaries, found next to the binary by brulion-spell) into $out, and wraps
+# bin/brulion with wrapGAppsHook3.
 {
   lib,
   stdenv,
@@ -151,6 +152,16 @@ rustPlatform.buildRustPackage (finalAttrs: {
 
   postInstall = ''
     desktop-file-validate $out/share/applications/*.desktop
+
+    # The .deb's resources (bundle.resources in src-tauri/tauri.conf.json): the spelling
+    # dictionaries brulion-spell looks for in <prefix>/lib/Brulion/dictionaries.
+    for dict in en_US pl_PL de_DE; do
+      test -s $out/lib/Brulion/dictionaries/$dict.aff
+      test -s $out/lib/Brulion/dictionaries/$dict.dic
+    done
+    test -f $out/lib/Brulion/dictionaries/COPYING_GPLv3
+    # Their licences, beside the ones that travel in that folder.
+    install -Dm644 ${../../THIRD_PARTY_NOTICES.md} $out/share/doc/brulion/THIRD_PARTY_NOTICES.md
   '';
 
   preFixup = ''

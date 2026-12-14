@@ -1,0 +1,132 @@
+// Spell checking with the dictionaries the desktop packages carry (src-tauri/resources/
+// dictionaries, bundled by tauri.conf.json's `bundle.resources`; brulion-spell's
+// bundled_dictionary_dirs): the app is placed with its `dictionaries` folder — as `cargo build`
+// leaves them, the layout of Windows packages — in a folder named with Polish letters, started
+// from there with BRULION_SPELL_BUNDLED_ONLY=1 (the machine's own dictionaries are not looked at),
+// and misspellings in English, Polish and German notes are underlined, correct words are not.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { after, afterEach, test } from 'node:test';
+import { appBinary, until, useApp } from './lib/app.mjs';
+
+const DICTIONARIES = ['en_US', 'pl_PL', 'de_DE'];
+
+/**
+ * A copy of the built app and the dictionaries beside it in a new folder whose name holds every
+ * Polish letter; the copy's path.
+ */
+function copyAppToPolishFolder() {
+  const binary = appBinary();
+  const from = path.dirname(binary);
+  const dictionaries = path.join(from, 'dictionaries');
+  for (const name of DICTIONARIES) {
+    for (const ext of ['aff', 'dic']) {
+      const file = path.join(dictionaries, `${name}.${ext}`);
+      assert.ok(
+        fs.existsSync(file),
+        `${file} is missing: the build puts src-tauri/resources/dictionaries next to the app`,
+      );
+    }
+  }
+  // Beside the build (a debug binary is large: on the same disk it is linked, not copied).
+  const base = fs.mkdtempSync(path.join(path.dirname(from), 'e2e-spell-'));
+  const folder = path.join(base, 'Programy ąćęłńóśźż ĄĆĘŁŃÓŚŹŻ');
+  fs.mkdirSync(folder);
+  const place = (file) => {
+    const target = path.join(folder, path.basename(file));
+    try {
+      fs.linkSync(file, target);
+    } catch {
+      fs.copyFileSync(file, target);
+    }
+    return target;
+  };
+  const copy = place(binary);
+  // Windows: libraries the binary may load from its own folder.
+  for (const entry of fs.readdirSync(from)) {
+    if (entry.toLowerCase().endsWith('.dll')) {
+      place(path.join(from, entry));
+    }
+  }
+  fs.cpSync(dictionaries, path.join(folder, 'dictionaries'), { recursive: true });
+  return { base, copy };
+}
+
+const copied = copyAppToPolishFolder();
+process.env.BRULION_APP = copied.copy;
+
+const session = useApp({ after, afterEach }, { setup: true, env: { BRULION_SPELL_BUNDLED_ONLY: '1' } });
+// After useApp's own `after`, which stops the app (Windows keeps a running binary's file).
+after(() => {
+  try {
+    fs.rmSync(copied.base, { recursive: true, force: true, maxRetries: 5 });
+  } catch {
+    // Left in the temporary folder.
+  }
+});
+
+/** The words underlined on the page, once there are `count` of them. */
+async function underlined(app, count, what) {
+  let words = [];
+  await until(
+    async () => {
+      const marks = (await app.find({ objectName: 'spell-mark' })).filter((m) => m.visible);
+      words = [...new Set(marks.map((m) => m.text))].sort();
+      return words.length >= count;
+    },
+    `${what} (underlined so far: ${JSON.stringify(words)})`,
+    30_000,
+  );
+  // Nothing else turns up a moment later.
+  await app.idle();
+  const marks = (await app.find({ objectName: 'spell-mark' })).filter((m) => m.visible);
+  return [...new Set(marks.map((m) => m.text))].sort();
+}
+
+async function openNote(app, name, text) {
+  await app.writeNote(`${name}.md`, text);
+  await app.control.call('open', { ref: name });
+  await app.waitFor({ route: { view: 'page', path: `${name}.md` } });
+}
+
+test('The bundled Polish and English dictionaries underline misspellings in a Polish notebook', async () => {
+  const app = await session.app();
+  // The first-run setup chose Polish: Polish first, English beside it.
+  await openNote(
+    app,
+    'Pisownia',
+    [
+      '- Zażółć gęślą jaźń, źdźbło trawy i pszczółka z Łodzi.',
+      '- The quick brown fox jumps over the lazy dog.',
+      '- Błąd: zażułć, pszczułka i recieve.',
+      '',
+    ].join('\n'),
+  );
+  assert.deepEqual(await underlined(app, 3, 'the misspellings are underlined'), [
+    'pszczułka',
+    'recieve',
+    'zażułć',
+  ]);
+});
+
+test('The bundled German dictionary underlines misspellings once the app speaks German', async () => {
+  const app = await session.app();
+  await app.control.call('set', { key: 'language', value: 'de' });
+  await openNote(
+    app,
+    'Rechtschreibung',
+    [
+      '- Grüße aus der Straße, übermäßig schön.',
+      '- Das Fahrrrad und der Schmetterlinng.',
+      '- The quick brown fox, zażółć.',
+      '',
+    ].join('\n'),
+  );
+  // German first, English beside it; Polish is no longer checked.
+  assert.deepEqual(await underlined(app, 3, 'the misspellings are underlined'), [
+    'Fahrrrad',
+    'Schmetterlinng',
+    'zażółć',
+  ]);
+});

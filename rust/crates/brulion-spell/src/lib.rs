@@ -46,8 +46,8 @@ pub mod words;
 
 pub use checker::{SpellBackend, SpellChecker, WordListBackend, edit_distance, matches_word_list};
 pub use dictionaries::{
-    SpellDictionary, dictionary_dirs, expand_libreoffice_extension_dirs, find_dictionaries,
-    system_dictionary_dirs,
+    BUNDLED_DICTIONARY_FOLDER, BUNDLED_ONLY_ENV, SpellDictionary, bundled_dictionary_dirs,
+    dictionary_dirs, expand_libreoffice_extension_dirs, find_dictionaries, system_dictionary_dirs,
 };
 pub use encoding::{decode_dictionary_text, encode_dictionary_text, is_known_dictionary_encoding};
 pub use hunspell::{

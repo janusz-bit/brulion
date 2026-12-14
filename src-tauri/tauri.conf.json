@@ -83,6 +83,9 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "resources": {
+      "resources/dictionaries/*": "dictionaries/"
+    },
     "category": "Productivity",
     "shortDescription": "Notatki w Markdown — offline, z kalendarzem i synchronizacją",
     "longDescription": "Brulion to otwartoźródłowa aplikacja do notatek w Markdown działająca offline: dokumenty jak w Obsidianie i konspekty z dziennikami jak w Logseq, zadania, kalendarz, przypomnienia z alarmami, proste obliczenia i tabele. Notatki są zwykłymi plikami .md w folderze, synchronizowanymi przez Syncthing albo Nextcloud (WebDAV). Import i eksport z innych aplikacji.",
