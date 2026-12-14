@@ -3,7 +3,19 @@
 Actionable engineering backlog for Brulion (100% pure-Rust backend + Tauri v2 + React/TypeScript +
 WebAssembly). Currently running in **bug-fix-only mode**: the parallel hourly orchestrator works
 through `## Backlog` (bug fixes only) and stops automatically once `## Backlog` is empty and all
-open PRs merge. Feature and enhancement items are preserved under `## Deferred Features`.
+open PRs merge. Feature and enhancement items are preserved under `* **Guard remaining media players with `canPlayEmbeddedMedia` and support `.webm` video embeds**
+  *(proposed by Fable 5.2 in PR #388, verified 2026-12-14)*
+  * **Problem:** PR #388 guarded `MediaEmbedTiles.tsx`, but other players (`GymExerciseMedia.tsx`,
+    `MediaNowPlaying.tsx`, `MediaFullscreen.tsx`, Attachments preview, `VoiceNoteStrip.tsx`) still
+    load unguarded media and can crash Linux WebKitGTK when GStreamer plugins are absent; in
+    addition, `AUDIO_EXT_RE` (`web/src/shell/InlineMarkdown.tsx:117`) unconditionally matches
+    `webm`, rendering `![[clip.webm]]` video embeds as an `<audio>` element with no picture.
+  * **Done when:** All audio/video players reuse `canPlayEmbeddedMedia` cleanly without crashing
+    WebKitGTK, and `.webm` embeds can display video rather than being forced into `<audio>`.
+  * **Tests:** Vitest tests covering `canPlayEmbeddedMedia` gating on the remaining media
+    components and `.webm` video rendering in `InlineMarkdown.tsx`.
+
+## Deferred Features`.
 
 ## Rules for AI agents
 
@@ -46,24 +58,6 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
     unaffected; en/pl/de strings.
   * **Tests:** Vitest for `ExtensionViewRenderer` (setting on/off, web and notebook pictures, a
     `javascript:` src refused).
-
-* **Linux desktop: a note's embedded video crashes the WebView's web process** *(proposed by Opus
-  5.5 while adding exercise photos and videos, 2026-12-14)*
-  * **Problem:** On `origin/main` (5d88e6ef9) under `scripts/app-control.sh` (Xvfb, `nix develop`),
-    opening a note with `![[clip.webm]]` or `![[clip.mp4]]` (VP9 / H.264 test clips from
-    `ffmpeg -f lavfi -i testsrc2`) makes WebKitGTK's web process end (`app.log`: "the page's process
-    ended (Crashed); the page is loaded again", `brulion_lib::webview_recovery`), and the app comes
-    back on the journal with the toast "Widok przestał działać…". The `<video preload="metadata">`
-    of `web/src/shell/MediaEmbedTiles.tsx` starts reading the file at once; the Gym view's videos
-    (`preload="none"`) are only read on Play. Whether installed builds (`nix build .#brulion`, the
-    AppImage) crash too, or only this environment (GStreamer plugins missing from the dev shell's
-    WebKitGTK, no GPU), is not known.
-  * **Done when:** The cause is found (GStreamer plugin set of `nix/packages/` and the dev shell,
-    `WEBKIT_DISABLE_DMABUF_RENDERER`, media-source handling of the asset protocol) and fixed, a video
-    that cannot play shows the tile's error instead of taking the web process down, and
-    docs/TAURI.md lists what Linux packages need for video.
-  * **Tests:** A desktop E2E test (`tests/desktop/`) opening a note with a real WebM and MP4 embed and
-    pressing Play, asserting no web-process restart in the app's log and no recovery toast.
 
 * **One device state folder for the app and `brulion-cli`, and documents that say where it is**
   *(proposed by Fable 5.2 while wiring the index cache, 2026-12-14)*

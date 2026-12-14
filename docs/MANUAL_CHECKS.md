@@ -101,7 +101,7 @@ third-party accounts. Delete an entry once verified by hand.
 * **Audio, video, and voice notes** — playback, video poster, MediaRecorder voice notes, and
   microphone permissions on a real Android phone; real browsers (Safari MP4 recording, video over
   scrolling canvas, microphone permission); live transcription while recording a long note on a
-  real Android phone and checking M4A playback in Android players and Obsidian.
+  real Android phone and checking M4A playback in Android players and Obsidian. On Linux, play an embedded MP4 in the installed `.deb`, `.rpm`, and AppImage packages (PR #388).
 * **Photo and scan from camera on a real Android phone** — camera photo and multi-page scan
   (including when Android kills Brulion while camera is in front), corner dragging with finger
   (magnifier check), Done straightening latency on slower phone, page detection on real photos
