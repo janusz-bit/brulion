@@ -65,12 +65,12 @@ import {
   type RichInlineCalc,
 } from '@/rpc';
 import { resolveNoteAssetUrl } from '@/shell/assetUrls';
-import { ReadOnlyTaskChips, taskDisplayText } from '@/shell/BlockItem';
+import { isFlashcardDeckPage, ReadOnlyTaskChips, taskDisplayText } from '@/shell/BlockItem';
 import { BlockOutliner } from '@/shell/BlockOutliner';
 import { FindBar } from '@/shell/FindBar';
 import { foldText } from '@/shell/fuzzy';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
-import { isFlashcardDeckTags } from '@/shell/plainText';
+import { textHasFlashcardTag } from '@/shell/plainText';
 import {
   collectInlineRichKeys,
   detectInlineRichBlock,
@@ -513,6 +513,7 @@ export function PageView({
   const vimStatusText = useAppStore((s) => s.vimStatusText);
   const tree = useAppStore((s) => s.tree);
   const tags = useAppStore((s) => s.tags);
+  const flashcardsSettings = useAppStore((s) => s.flashcardsSettings);
   const vaultPath = useAppStore((s) => s.vaultPath);
   const attachments = useAppStore((s) => s.attachments);
   const loadAttachments = useAppStore((s) => s.loadAttachments);
@@ -1609,8 +1610,8 @@ export function PageView({
     else if (tick.kind === 'agent') void navigate({ destination: 'agents', threadId: tick.targetId });
   };
 
-  // Only a flashcard deck note draws `question::answer` lines as cards (docs/SYNTAX.md §15).
-  const pageIsFlashcardDeck = isFlashcardDeckTags(page.tags);
+  // Only a flashcard deck note draws `question::answer` lines and clozes as cards (docs/SYNTAX.md §15).
+  const pageIsFlashcardDeck = isFlashcardDeckPage(page, flashcardsSettings);
   const cssClassesProp = findPropertyCaseInsensitive(page.properties, ['cssclasses', 'cssclass']);
   const noteCssClasses = (cssClassesProp?.value ?? '')
     .split(/[\s,]+/)
@@ -1875,7 +1876,7 @@ export function PageView({
   const renderReadingInline = (text: string) => (
     <InlineMarkdown
       text={text}
-      flashcardDeck={pageIsFlashcardDeck}
+      flashcardDeck={pageIsFlashcardDeck || textHasFlashcardTag(text)}
       onOpenLink={openLinkedTitle}
       onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
       onOpenImage={openImageInLightbox}
@@ -3883,6 +3884,7 @@ export function PageView({
                       const inlineNode = (
                         <InlineMarkdown
                           text={headingText}
+                          flashcardDeck={pageIsFlashcardDeck || textHasFlashcardTag(headingText)}
                           onOpenLink={openLinkedTitle}
                           onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
                           onOpenImage={openImageInLightbox}
@@ -3930,7 +3932,7 @@ export function PageView({
                         >
                           <InlineMarkdown
                             text={quoteText}
-                            flashcardDeck={pageIsFlashcardDeck}
+                            flashcardDeck={pageIsFlashcardDeck || textHasFlashcardTag(quoteText)}
                             onOpenLink={openLinkedTitle}
                             onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
                             onOpenImage={openImageInLightbox}
@@ -3960,7 +3962,9 @@ export function PageView({
                           <span>
                             <InlineMarkdown
                               text={orderedMatch[2]!}
-                              flashcardDeck={pageIsFlashcardDeck}
+                              flashcardDeck={
+                                pageIsFlashcardDeck || textHasFlashcardTag(orderedMatch[2]!)
+                              }
                               onOpenLink={openLinkedTitle}
                               onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
                               onOpenImage={openImageInLightbox}
@@ -4007,7 +4011,7 @@ export function PageView({
                                 outliner's), never as the note's raw emoji and dates. */}
                             <InlineMarkdown
                               text={taskDisplayText(block, trimmed)}
-                              flashcardDeck={pageIsFlashcardDeck}
+                              flashcardDeck={pageIsFlashcardDeck || textHasFlashcardTag(trimmed)}
                               onOpenLink={openLinkedTitle}
                               onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
                               onOpenImage={openImageInLightbox}
@@ -4038,7 +4042,7 @@ export function PageView({
                       >
                         <InlineMarkdown
                           text={trimmed}
-                          flashcardDeck={pageIsFlashcardDeck}
+                          flashcardDeck={pageIsFlashcardDeck || textHasFlashcardTag(trimmed)}
                           onOpenLink={openLinkedTitle}
                           onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
                           onOpenImage={openImageInLightbox}
@@ -4067,6 +4071,7 @@ export function PageView({
                           <span className="reading-footnotes__body b-footnote-def__body">
                             <InlineMarkdown
                               text={fn.text}
+                              flashcardDeck={pageIsFlashcardDeck || textHasFlashcardTag(fn.text)}
                               onOpenLink={openLinkedTitle}
                               onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
                               onOpenImage={openImageInLightbox}

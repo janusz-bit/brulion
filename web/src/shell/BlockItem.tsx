@@ -38,6 +38,7 @@ import type {
   EditorHeadingRefDto,
   EditorInputRuleResult,
   ExtensionSummary,
+  FlashcardsSettingsDto,
   MarginTick,
   PageRichBlocksResult,
   RichInlineCalc,
@@ -658,6 +659,28 @@ export function stripRenderedTaskMetadata(
     .replace(/^[ \t]+/, '');
 }
 
+const ROOT_FOLDER_IDS = new Set(['', 'pages', 'folder-pages', 'root']);
+const REVIEW_LOG_PATH_RE = /^(?:fiszki\/powt[oó]rki|flashcards\/reviews)\b/i;
+
+/**
+ * Whether `page` is a flashcard deck note (docs/SYNTAX.md §15): tagged with a deck tag, or living
+ * in a non-root folder when `foldersAsDecks` is on (excluding review log pages).
+ */
+export function isFlashcardDeckPage(
+  page:
+    | { id: string; folderId?: string | null; tags?: readonly string[] | null }
+    | null
+    | undefined,
+  settings?: Pick<FlashcardsSettingsDto, 'foldersAsDecks'> | null,
+): boolean {
+  if (!page) return false;
+  if (isFlashcardDeckTags(page.tags)) return true;
+  if (!settings?.foldersAsDecks) return false;
+  if (REVIEW_LOG_PATH_RE.test(page.id)) return false;
+  const folderId = (page.folderId ?? '').trim();
+  return !ROOT_FOLDER_IDS.has(folderId) || page.id.includes('/');
+}
+
 export function BlockItem({
   block,
   displayIndent,
@@ -764,7 +787,7 @@ export function BlockItem({
     (s) =>
       !!s.activePage &&
       (!activePageId || s.activePage.id === activePageId) &&
-      isFlashcardDeckTags(s.activePage.tags),
+      isFlashcardDeckPage(s.activePage, s.flashcardsSettings),
   );
   const flashcardDeck = pageIsFlashcardDeck || textHasFlashcardTag(block.text);
 
@@ -1917,7 +1940,7 @@ export function BlockItem({
   const effectiveIndent = displayIndent ?? block.indent;
   const headingMatch = /^(#{1,3})\s+(.+)$/.exec(block.text);
   const isSeparator = block.text.trim() === '---';
-  const calloutMatch = /^>\s*\[!([A-Z]+)\]\s*(.*)$/.exec(block.text);
+  const calloutMatch = /^>\s*\[!([A-Za-z0-9_-]+)\](?:\s+(.*))?$/.exec(block.text);
   const footnoteDefMatch = !block.isTask
     ? /^\[\^([^\]]+)\]:\s*(.+)$/s.exec(block.text.trim())
     : null;
@@ -2086,7 +2109,7 @@ export function BlockItem({
   };
 
   const detectedRich =
-    !isFocused && !headingMatch && !isSeparator && !footnoteDefMatch
+    !isFocused && !headingMatch && !isSeparator && !footnoteDefMatch && !calloutMatch
       ? detectInlineRichBlock(block.text, richBlocks, richOccurrenceIndex)
       : null;
 
@@ -2426,6 +2449,7 @@ export function BlockItem({
             >
               <InlineMarkdown
                 text={headingMatch[2] ?? ''}
+                flashcardDeck={flashcardDeck}
                 inlineCalcs={pageInlineCalcs}
                 onOpenLink={onOpenLink}
                 onClickTag={onClickTag}
@@ -2457,6 +2481,7 @@ export function BlockItem({
               <span className="b-footnote-def__body" data-caret-root="">
                 <InlineMarkdown
                   text={footnoteDefMatch[2]!}
+                  flashcardDeck={flashcardDeck}
                   inlineCalcs={pageInlineCalcs}
                   onOpenLink={onOpenLink}
                   onClickTag={onClickTag}
@@ -2516,6 +2541,7 @@ export function BlockItem({
               <span data-caret-root="">
                 <InlineMarkdown
                   text={calloutMatch[2] ?? ''}
+                  flashcardDeck={flashcardDeck}
                   inlineCalcs={pageInlineCalcs}
                   onOpenLink={onOpenLink}
                   onClickTag={onClickTag}

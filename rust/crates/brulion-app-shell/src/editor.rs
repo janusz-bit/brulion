@@ -1007,7 +1007,7 @@ impl PageEditorSession {
                 headings.push(OutlineHeading {
                     id: format!("blk-{}", entry.uid),
                     level: 2,
-                    text: truncate_chars(clean, 64),
+                    text: truncate_outline_fallback(clean, OUTLINE_FALLBACK_MAX_CHARS),
                 });
                 if headings.len() >= 5 {
                     break;
@@ -1155,6 +1155,496 @@ fn parse_heading_prefix(body: &str) -> Option<(u8, String)> {
     }
     let level = u8::try_from(hashes.clamp(1, 3)).unwrap_or(3);
     Some((level, text.to_string()))
+}
+
+const OUTLINE_FALLBACK_MAX_CHARS: usize = 64;
+const OUTLINE_FALLBACK_MAX_RAW_CHARS: usize = 256;
+
+struct InlineToken<'a> {
+    raw: &'a str,
+    visible_chars: usize,
+    display_fallback: String,
+}
+
+/// Truncate a fallback outline line to at most `max_visible_chars` display characters without
+/// splitting inline Markdown tokens (`{{c1::…}}`, `[[…]]`, `[label](url)`, `==…==`, `**…**`,
+/// `` `…` ``, `$…$`, etc.) in half. Preserves complete tokens so the frontend outline renderer can
+/// cleanly evaluate clozes and links; snaps cleanly before any token that would exceed the budget.
+fn truncate_outline_fallback(text: &str, max_visible_chars: usize) -> String {
+    let mut out = String::new();
+    let mut visible_used = 0usize;
+    let mut raw_used = 0usize;
+    let mut truncated = false;
+    let mut i = 0usize;
+
+    while i < text.len() {
+        if let Some(tok) = next_inline_markdown_token(text, i) {
+            let tok_raw_chars = tok.raw.chars().count();
+            if visible_used + tok.visible_chars <= max_visible_chars
+                && raw_used + tok_raw_chars <= OUTLINE_FALLBACK_MAX_RAW_CHARS
+            {
+                out.push_str(tok.raw);
+                visible_used += tok.visible_chars;
+                raw_used += tok_raw_chars;
+                i += tok.raw.len();
+                continue;
+            }
+
+            if out.trim().is_empty() {
+                if tok_raw_chars <= OUTLINE_FALLBACK_MAX_RAW_CHARS {
+                    out.push_str(tok.raw);
+                } else {
+                    out.push_str(&truncate_chars(
+                        tok.display_fallback.trim(),
+                        max_visible_chars,
+                    ));
+                }
+                return out;
+            }
+
+            truncated = true;
+            break;
+        }
+
+        let Some(ch) = text[i..].chars().next() else {
+            break;
+        };
+        if visible_used >= max_visible_chars || raw_used >= OUTLINE_FALLBACK_MAX_RAW_CHARS {
+            truncated = true;
+            break;
+        }
+        out.push(ch);
+        visible_used += 1;
+        raw_used += 1;
+        i += ch.len_utf8();
+    }
+
+    if truncated {
+        out.trim_end().to_string()
+    } else {
+        out
+    }
+}
+
+fn next_inline_markdown_token(text: &str, start: usize) -> Option<InlineToken<'_>> {
+    let rest = &text[start..];
+    let line_end = rest.find(['\n', '\r']).unwrap_or(rest.len());
+    let line = &rest[..line_end];
+    if line.is_empty() {
+        return None;
+    }
+
+    // Backslash escape (`\x`).
+    if let Some(after) = line.strip_prefix('\\')
+        && let Some(ch) = after.chars().next()
+    {
+        let raw = &line[..1 + ch.len_utf8()];
+        return Some(InlineToken {
+            raw,
+            visible_chars: 1,
+            display_fallback: ch.to_string(),
+        });
+    }
+
+    // Inline code span (`` `...` ``).
+    if line.starts_with('`')
+        && let Some((raw, inner)) = match_code_span(line)
+    {
+        return Some(InlineToken {
+            raw,
+            visible_chars: inner.chars().count(),
+            display_fallback: inner.to_string(),
+        });
+    }
+
+    // Display math (`$$...$$`) and inline math (`$...$`).
+    if let Some(after) = line.strip_prefix("$$") {
+        if let Some(close) = after.find("$$")
+            && close > 0
+        {
+            let inner = &after[..close];
+            let raw = &line[..2 + close + 2];
+            return Some(InlineToken {
+                raw,
+                visible_chars: inner.chars().count(),
+                display_fallback: inner.to_string(),
+            });
+        }
+    } else if line.starts_with('$')
+        && let Some((raw, inner)) = match_inline_math(line)
+    {
+        return Some(InlineToken {
+            raw,
+            visible_chars: inner.chars().count(),
+            display_fallback: inner.to_string(),
+        });
+    }
+
+    // Tag-wikilink (`#[[...]]`), embed (`![[...]]`), and wikilink (`[[...]]`).
+    let wiki_prefix = if line.starts_with("#[[") {
+        Some((3usize, true))
+    } else if line.starts_with("![[") {
+        Some((3usize, false))
+    } else if line.starts_with("[[") {
+        Some((2usize, false))
+    } else {
+        None
+    };
+    if let Some((prefix_len, is_tag_link)) = wiki_prefix {
+        let after = &line[prefix_len..];
+        if let Some(close) = after.find("]]") {
+            let inner = &after[..close];
+            if !inner.is_empty() && !inner.contains("[[") {
+                let raw = &line[..prefix_len + close + 2];
+                let display = wikilink_display_text(inner, is_tag_link);
+                return Some(InlineToken {
+                    raw,
+                    visible_chars: display.chars().count(),
+                    display_fallback: display,
+                });
+            }
+        }
+    }
+
+    // Curly token (`{{c1::answer::hint}}`, `{{2;;answer;;hint}}`, macros `{{embed ...}}`).
+    if let Some(after) = line.strip_prefix("{{")
+        && let Some(close) = after.find("}}")
+    {
+        let inner = &after[..close];
+        if !inner.is_empty() && !inner.contains("{{") {
+            let raw = &line[..2 + close + 2];
+            let display = curly_display_text(inner);
+            return Some(InlineToken {
+                raw,
+                visible_chars: display.chars().count(),
+                display_fallback: display,
+            });
+        }
+    }
+
+    // Footnote reference (`[^id]`).
+    if let Some(after) = line.strip_prefix("[^")
+        && let Some(close) = after.find(']')
+    {
+        let id = &after[..close];
+        let tail = &after[close + 1..];
+        if !id.is_empty() && !id.chars().any(char::is_whitespace) && !tail.starts_with('(') {
+            let raw = &line[..2 + close + 1];
+            return Some(InlineToken {
+                raw,
+                visible_chars: raw.chars().count(),
+                display_fallback: raw.to_string(),
+            });
+        }
+    }
+
+    // Markdown image / link (`![alt](url)`, `[label](url)`).
+    if (line.starts_with("![") || line.starts_with('['))
+        && let Some((raw, label)) = match_markdown_link(line)
+    {
+        return Some(InlineToken {
+            raw,
+            visible_chars: label.chars().count(),
+            display_fallback: label.to_string(),
+        });
+    }
+
+    // Delimited emphasis / highlight / strikethrough (`***`, `**`, `==`, `~~`, `__`).
+    for delim in ["***", "**", "==", "~~", "__"] {
+        if let Some(after) = line.strip_prefix(delim)
+            && let Some(close) = find_closing_delim(after, delim)
+            && close > 0
+        {
+            let inner = &after[..close];
+            let raw = &line[..delim.len() + close + delim.len()];
+            let display = if delim == "==" || delim == "**" {
+                numbered_cloze_display(inner).unwrap_or_else(|| inner.to_string())
+            } else {
+                inner.to_string()
+            };
+            let visible_chars = inline_visible_len(&display, 1);
+            return Some(InlineToken {
+                raw,
+                visible_chars,
+                display_fallback: display,
+            });
+        }
+    }
+
+    // Single-asterisk italics (`*...*`), respecting word boundaries.
+    if line.starts_with('*')
+        && !line.starts_with("**")
+        && let Some((raw, inner)) = match_single_star_italics(text, start, line)
+    {
+        let visible_chars = inline_visible_len(inner, 1);
+        return Some(InlineToken {
+            raw,
+            visible_chars,
+            display_fallback: inner.to_string(),
+        });
+    }
+
+    None
+}
+
+fn match_code_span(line: &str) -> Option<(&str, &str)> {
+    let ticks = line.bytes().take_while(|&b| b == b'`').count();
+    if ticks == 0 {
+        return None;
+    }
+    let bytes = line.as_bytes();
+    let mut i = ticks;
+    while i < bytes.len() {
+        if bytes[i] == b'`' {
+            let run_start = i;
+            while i < bytes.len() && bytes[i] == b'`' {
+                i += 1;
+            }
+            if i - run_start == ticks && run_start > ticks {
+                return Some((&line[..i], &line[ticks..run_start]));
+            }
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+fn match_inline_math(line: &str) -> Option<(&str, &str)> {
+    let after = line.strip_prefix('$')?;
+    let first = after.chars().next()?;
+    if first.is_whitespace() || first == '$' {
+        return None;
+    }
+    let mut prev_ws = false;
+    let mut chars = after.char_indices().peekable();
+    while let Some((idx, ch)) = chars.next() {
+        if ch == '\\' {
+            prev_ws = false;
+            chars.next();
+            continue;
+        }
+        if ch == '$' && idx > 0 && !prev_ws {
+            return Some((&line[..1 + idx + 1], &after[..idx]));
+        }
+        prev_ws = ch.is_whitespace();
+    }
+    None
+}
+
+fn match_markdown_link(line: &str) -> Option<(&str, &str)> {
+    let prefix_len = if line.starts_with("![") {
+        2
+    } else if line.starts_with('[') {
+        1
+    } else {
+        return None;
+    };
+    let after = &line[prefix_len..];
+    let mut bracket_depth = 0usize;
+    let mut label_end = None;
+    let mut chars = after.char_indices().peekable();
+    while let Some((idx, ch)) = chars.next() {
+        if ch == '\\' {
+            chars.next();
+            continue;
+        }
+        if ch == '[' {
+            bracket_depth += 1;
+        } else if ch == ']' {
+            if bracket_depth == 0 {
+                label_end = Some(idx);
+                break;
+            }
+            bracket_depth -= 1;
+        }
+    }
+    let label_end = label_end?;
+    let after_label = &after[label_end + 1..];
+    let url_part = after_label.strip_prefix('(')?;
+    let mut paren_depth = 0usize;
+    let mut url_chars = url_part.char_indices().peekable();
+    while let Some((idx, ch)) = url_chars.next() {
+        if ch == '\\' {
+            url_chars.next();
+            continue;
+        }
+        if ch == '(' {
+            paren_depth += 1;
+        } else if ch == ')' {
+            if paren_depth == 0 {
+                let raw_end = prefix_len + label_end + 2 + idx + 1;
+                return Some((&line[..raw_end], &after[..label_end]));
+            }
+            paren_depth -= 1;
+        }
+    }
+    None
+}
+
+fn find_closing_delim(s: &str, delim: &str) -> Option<usize> {
+    let mut i = 0usize;
+    while i < s.len() {
+        let rest = &s[i..];
+        if let Some(after_bs) = rest.strip_prefix('\\')
+            && let Some(ch) = after_bs.chars().next()
+        {
+            i += 1 + ch.len_utf8();
+            continue;
+        }
+        if rest.starts_with('`')
+            && let Some((span, _)) = match_code_span(rest)
+        {
+            i += span.len();
+            continue;
+        }
+        if rest.starts_with(delim) {
+            return Some(i);
+        }
+        let ch = rest.chars().next()?;
+        i += ch.len_utf8();
+    }
+    None
+}
+
+fn match_single_star_italics<'a>(
+    text: &'a str,
+    start: usize,
+    line: &'a str,
+) -> Option<(&'a str, &'a str)> {
+    if let Some(prev) = text[..start].chars().next_back()
+        && (prev.is_alphanumeric() || prev == '*')
+    {
+        return None;
+    }
+    let after = &line[1..];
+    let first = after.chars().next()?;
+    if first.is_whitespace() || first == '*' {
+        return None;
+    }
+    let mut i = 0usize;
+    let mut prev_ws = false;
+    while i < after.len() {
+        let rest = &after[i..];
+        if let Some(after_bs) = rest.strip_prefix('\\')
+            && let Some(ch) = after_bs.chars().next()
+        {
+            prev_ws = false;
+            i += 1 + ch.len_utf8();
+            continue;
+        }
+        if rest.starts_with('`')
+            && let Some((span, _)) = match_code_span(rest)
+        {
+            prev_ws = false;
+            i += span.len();
+            continue;
+        }
+        if rest.starts_with('*') && !rest.starts_with("**") && i > 0 && !prev_ws {
+            let next_ch = rest[1..].chars().next();
+            if !next_ch.is_some_and(|c| c.is_alphanumeric() || c == '*') {
+                return Some((&line[..1 + i + 1], &after[..i]));
+            }
+        }
+        let ch = rest.chars().next()?;
+        prev_ws = ch.is_whitespace();
+        i += ch.len_utf8();
+    }
+    None
+}
+
+fn wikilink_display_text(inner: &str, is_tag_link: bool) -> String {
+    if is_tag_link {
+        return format!("#{inner}");
+    }
+    if let Some((target, alias)) = inner.split_once('|') {
+        let alias = alias.trim();
+        if !alias.is_empty() {
+            return alias.to_string();
+        }
+        return target.trim().to_string();
+    }
+    if let Some((target, rest)) = inner.split_once('#') {
+        let target = target.trim();
+        let heading = rest.trim_start_matches('^').trim();
+        if !target.is_empty() && !heading.is_empty() {
+            return format!("{target} › {heading}");
+        }
+        return if target.is_empty() {
+            heading.to_string()
+        } else {
+            target.to_string()
+        };
+    }
+    inner.trim().to_string()
+}
+
+fn curly_display_text(inner: &str) -> String {
+    // Anki cloze: `c1::answer[::hint]` / `1::answer[::hint]` / `C12::answer[::hint]`.
+    let rest_after_c = inner
+        .strip_prefix('c')
+        .or_else(|| inner.strip_prefix('C'))
+        .unwrap_or(inner);
+    let digits = rest_after_c
+        .bytes()
+        .take_while(|b| b.is_ascii_digit())
+        .count();
+    if digits > 0
+        && let Some(after_sep) = rest_after_c[digits..].strip_prefix("::")
+    {
+        let answer = after_sep.split_once("::").map_or(after_sep, |(ans, _)| ans);
+        if !answer.trim().is_empty() {
+            return answer.to_string();
+        }
+    }
+
+    // Numbered/hinted curly cloze (`2;;answer;;hint`), excluding Logseq's `{{cloze ...}}`.
+    if !inner.starts_with("cloze ")
+        && !inner.starts_with("cloze:")
+        && let Some(answer) = numbered_cloze_display(inner)
+    {
+        return answer;
+    }
+
+    inner.to_string()
+}
+
+fn numbered_cloze_display(inner: &str) -> Option<String> {
+    if !inner.contains(";;") {
+        return None;
+    }
+    let digits = inner.bytes().take_while(|b| b.is_ascii_digit()).count();
+    let rest = if digits > 0 {
+        inner[digits..].strip_prefix(";;").unwrap_or(inner)
+    } else {
+        inner
+    };
+    let answer = rest.split_once(";;").map_or(rest, |(ans, _)| ans);
+    if answer.trim().is_empty() {
+        None
+    } else {
+        Some(answer.to_string())
+    }
+}
+
+fn inline_visible_len(text: &str, depth: usize) -> usize {
+    if depth == 0 {
+        return text.chars().count();
+    }
+    let mut total = 0usize;
+    let mut i = 0usize;
+    while i < text.len() {
+        if let Some(tok) = next_inline_markdown_token(text, i) {
+            total += inline_visible_len(&tok.display_fallback, depth - 1);
+            i += tok.raw.len();
+        } else if let Some(ch) = text[i..].chars().next() {
+            total += 1;
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    total
 }
 
 fn truncate_chars(text: &str, max_chars: usize) -> String {
@@ -1518,6 +2008,166 @@ mod tests {
         assert_eq!(
             session.to_editor_blocks(None, today, UiLanguage::En).len(),
             1
+        );
+    }
+
+    #[test]
+    fn outline_headings_fallback_does_not_split_inline_cloze_or_wikilink_tokens_across_64_chars() {
+        let lines = [
+            // `{{c1::…}}` straddles raw char 64 (prefix is 58 Polish chars, answer fits in 64 visible chars).
+            "- Zażółć gęślą jaźń — ważna notatka o najdłuższej rzece: {{c1::Wisła::najdłuższa rzeka w Polsce}} płynie do morza",
+            // `{{c1::…}}` straddles the 64 visible-char boundary (prefix is 61 Polish chars).
+            "- Zażółć gęślą jaźń — bardzo długa notatka o stolicy Polski: {{c1::Warszawa::stolica}} nad Wisłą",
+            // `[[…|…]]` straddles raw char 64.
+            "- Zażółć gęślą jaźń — szczegółowy opis geografii w notatce [[Polska/Geografia/Najdłuższe rzeki|Wisła]]",
+            // `==1;;…;;…==`, `**1;;…;;…**`, and `[label](url)` straddling char 64.
+            "- Zażółć gęślą jaźń — wielka notatka geograficzna o mieście ==1;;Gdańsk;;port nad Motławą== i okolicy",
+            "- Zażółć gęślą jaźń — odnośnik do długiego artykułu o żółwiach [artykuł o żółwiach](https://example.com/polskie-zolwie/opis)",
+        ];
+        let source = format!("{}\n", lines.join("\n"));
+        let session = PageEditorSession::from_source(&source);
+        let headings = session.outline_headings();
+        assert_eq!(headings.len(), 5);
+
+        for heading in &headings {
+            let t = &heading.text;
+            assert!(!t.is_empty(), "fallback outline entry must not be empty");
+            assert_eq!(
+                t.matches("{{").count(),
+                t.matches("}}").count(),
+                "unbalanced cloze braces in outline entry: {t:?}"
+            );
+            assert_eq!(
+                t.matches("[[").count(),
+                t.matches("]]").count(),
+                "unbalanced wikilink brackets in outline entry: {t:?}"
+            );
+            assert_eq!(
+                t.matches("==").count() % 2,
+                0,
+                "unbalanced highlight delimiters in outline entry: {t:?}"
+            );
+            assert!(
+                !t.contains("](")
+                    || t.ends_with(')')
+                    || t.split("](").skip(1).all(|rest| rest.contains(')')),
+                "unbalanced markdown link in outline entry: {t:?}"
+            );
+        }
+
+        // Cloze whose display answer fits in 64 visible chars is preserved intact for the frontend.
+        assert!(
+            headings[0]
+                .text
+                .contains("{{c1::Wisła::najdłuższa rzeka w Polsce}}"),
+            "expected intact Anki cloze token, got: {:?}",
+            headings[0].text
+        );
+        // Cloze that would push past 64 visible chars is omitted cleanly rather than sliced mid-token.
+        assert!(
+            !headings[1].text.contains("{{"),
+            "expected clean cutoff before crossing cloze, got: {:?}",
+            headings[1].text
+        );
+        // Wikilink whose alias fits in 64 visible chars stays intact.
+        assert!(
+            headings[2]
+                .text
+                .contains("[[Polska/Geografia/Najdłuższe rzeki|Wisła]]"),
+            "expected intact wikilink token, got: {:?}",
+            headings[2].text
+        );
+        // Highlight cloze stays intact without unbalanced `==`.
+        assert!(
+            headings[3].text.contains("==1;;Gdańsk;;port nad Motławą==")
+                || !headings[3].text.contains("=="),
+            "expected intact or cleanly omitted highlight cloze, got: {:?}",
+            headings[3].text
+        );
+    }
+
+    #[test]
+    fn outline_headings_fallback_handles_leading_oversized_tokens_and_unclosed_delimiters() {
+        let long_cloze = "- {{c1::Zażółć gęślą jaźń — bardzo długa odpowiedź przekraczająca sześćdziesiąt cztery znaki::podpowiedź}} i koniec\n";
+        let giant_link = format!(
+            "- [Zażółć gęślą jaźń](https://example.com/{})\n",
+            "a".repeat(300)
+        );
+        let unclosed = "- Zażółć gęślą jaźń — bardzo długa linia z niedomkniętym {{c1::tokenem bez zamknięcia aż ponad sześćdziesiąt cztery znaki\n";
+        let source = format!("{long_cloze}{giant_link}{unclosed}");
+
+        let session = PageEditorSession::from_source(&source);
+        let headings = session.outline_headings();
+        assert_eq!(headings.len(), 3);
+
+        // Leading >64-char cloze keeps its closing delimiter instead of emptying or slicing.
+        assert_eq!(
+            headings[0].text.matches("{{").count(),
+            headings[0].text.matches("}}").count(),
+            "leading oversized cloze must stay balanced: {:?}",
+            headings[0].text
+        );
+        assert!(headings[0].text.contains("Zażółć gęślą jaźń"));
+
+        // Pathological >256-char link at start falls back to bounded display text without broken `[...](...`.
+        assert_eq!(headings[1].text, "Zażółć gęślą jaźń");
+
+        // Truly unclosed delimiter truncates cleanly on a UTF-8 char boundary at 64 chars.
+        assert!(headings[2].text.chars().count() <= 64);
+        assert!(headings[2].text.starts_with("Zażółć gęślą jaźń"));
+    }
+
+    #[test]
+    fn outline_headings_fallback_preserves_code_math_embeds_tag_links_and_recovers_after_unclosed()
+    {
+        let lines = [
+            "- Zażółć gęślą jaźń — opis przykładu w notatce z kodem: `{{c1::nie_tnij_kodu}}` dalej",
+            "- Zażółć gęślą jaźń — notatka z osadzonym obrazkiem ![[zdjęcie_żółwia.png|300]] oraz opisem",
+            "- Zażółć gęślą jaźń — kategoria wielowyrazowa z tagiem #[[fiszki do powtórki]] dzisiaj",
+            "- Zażółć gęślą jaźń — wzór fizyczny dla zadania z fizyki: $E = mc^2 + \\alpha$ koniec",
+            "- Zażółć gęślą jaźń — niedomknięte {{a potem prawdziwe {{c1::Wisła::rzeka}} na końcu",
+        ];
+        let source = format!("{}\n", lines.join("\n"));
+        let session = PageEditorSession::from_source(&source);
+        let headings = session.outline_headings();
+        assert_eq!(headings.len(), 5);
+
+        // Code span not split mid-backtick.
+        assert_eq!(
+            headings[0].text.matches('`').count() % 2,
+            0,
+            "unbalanced code span: {:?}",
+            headings[0].text
+        );
+        // Embed `![[...]]` not split mid-bracket.
+        assert_eq!(
+            headings[1].text.matches("[[").count(),
+            headings[1].text.matches("]]").count(),
+            "unbalanced embed: {:?}",
+            headings[1].text
+        );
+        assert!(!headings[1].text.ends_with('!'));
+        // Tag-link `#[[...]]` not split mid-bracket or leaving dangling `#`.
+        assert_eq!(
+            headings[2].text.matches("[[").count(),
+            headings[2].text.matches("]]").count(),
+            "unbalanced tag-link: {:?}",
+            headings[2].text
+        );
+        assert!(!headings[2].text.ends_with('#'));
+        // Inline math `$...$` not split mid-formula.
+        assert_eq!(
+            headings[3].text.matches('$').count() % 2,
+            0,
+            "unbalanced inline math: {:?}",
+            headings[3].text
+        );
+        // After an earlier unclosed `{{`, the later valid `{{c1::Wisła::rzeka}}` is still kept intact.
+        assert!(
+            headings[4].text.contains("{{c1::Wisła::rzeka}}")
+                || !headings[4].text.contains("{{c1::"),
+            "valid cloze after unclosed braces was sliced: {:?}",
+            headings[4].text
         );
     }
 }
