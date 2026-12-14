@@ -1250,6 +1250,7 @@ function currentTargetFromState(state: AppState): NavigateTarget {
 let navSeq = 0;
 let calendarLoadSeq = 0;
 let derivedRefreshSeq = 0;
+let androidReminderSyncSeq = 0;
 let canvasLoadSeq = 0;
 let editorMutationSeq = 0;
 
@@ -1285,6 +1286,7 @@ function resetCoreRefreshCoordination(): void {
   pendingOwnEditorEvents = [];
   editorMutationSeq += 1;
   derivedRefreshSeq += 1;
+  androidReminderSyncSeq += 1;
 }
 
 function consumeOwnEditorVaultEvent(vaultPath: string, reason: string): boolean {
@@ -1365,6 +1367,7 @@ async function syncAndroidRemindersFromBackend(
   if (!isAndroidTauri(platform) || !client) {
     return;
   }
+  const syncSeq = ++androidReminderSyncSeq;
   if (settings && !settings.remindersEnabled) {
     await scheduleAndroidReminders([]).catch(() => {});
     return;
@@ -1377,6 +1380,9 @@ async function syncAndroidRemindersFromBackend(
       end: endIso,
       view: 'month',
     });
+    if (syncSeq !== androidReminderSyncSeq) {
+      return;
+    }
     await syncAndroidRemindersBestEffort(platform, res.items, settings);
   } catch {
     // Best-effort native reminder sync; never crash UI flows.
@@ -3924,6 +3930,13 @@ export const useAppStore = create<AppState>((set, get) => ({
           }
         : {}),
     }));
+    if (
+      mySeq === derivedRefreshSeq &&
+      get().vaultPath === expectedVaultPath &&
+      isAndroidTauri(get().platform)
+    ) {
+      await syncAndroidRemindersFromBackend(client, get().platform, get().settings);
+    }
     return res;
   },
 
