@@ -7,7 +7,7 @@ plugins {
 
 android {
     namespace = "io.github.januszbit.brulion.android"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         // Same as bundle > android > minSdkVersion in src-tauri/tauri.conf.json.

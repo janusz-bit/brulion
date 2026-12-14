@@ -27,8 +27,110 @@ SCRIPT = REPO / "scripts" / "sync-versions.py"
 
 OLD = "0.3.5"
 NEW = "0.4.0"
+RUST_TOOLCHAIN = "1.100.0"
+COMPILE_SDK = 37
+
+FDROID_RECIPE = "packaging/fdroid/io.github.januszbit.brulion.yml"
+TAURI_RUST_TOOLCHAIN = "src-tauri/rust-toolchain.toml"
+ANDROID_PLUGIN_GRADLE = "src-tauri/plugins/brulion-android/android/build.gradle.kts"
 
 PLUGIN_MEMBERS = ("brulion-plugin-sdk", "example-hello", "nawyki", "silownia", "fiszki", "asystent")
+
+
+def fdroid_code(version: str) -> int:
+    major, minor, patch = (int(part) for part in version.split("."))
+    return major * 1_000_000 + minor * 1_000 + patch
+
+
+def rust_toolchain_toml(channel: str = RUST_TOOLCHAIN) -> str:
+    return f"""# Matches rust/rust-toolchain.toml so rustup selects the same toolchain inside src-tauri/.
+[toolchain]
+channel = "{channel}"
+components = ["clippy", "rustfmt"]
+profile = "minimal"
+"""
+
+
+def android_plugin_gradle(compile_sdk: int = COMPILE_SDK) -> str:
+    return f"""plugins {{
+    id("com.android.library")
+    id("org.jetbrains.kotlin.android")
+}}
+
+android {{
+    namespace = "io.github.januszbit.brulion.android"
+    compileSdk = {compile_sdk}
+
+    defaultConfig {{
+        minSdk = 24
+    }}
+}}
+"""
+
+
+def fdroid_recipe(
+    version: str,
+    *,
+    version_code: int | None = None,
+    commit: str | None = None,
+    current_version: str | None = None,
+    current_version_code: int | None = None,
+    rust_toolchain: str = RUST_TOOLCHAIN,
+    sdk_args: str = "'platforms;android-37' 'build-tools;37.0.0' 'platforms;android-36'",
+    older_build: str = "",
+) -> str:
+    code = fdroid_code(version) if version_code is None else version_code
+    tag = f"v{version}" if commit is None else commit
+    cur_ver = version if current_version is None else current_version
+    cur_code = code if current_version_code is None else current_version_code
+    return f"""Categories:
+  - Calendar & Agenda
+  - Note
+  - Task
+  - Writing
+License: AGPL-3.0-or-later
+AuthorName: janusz-bit
+SourceCode: https://github.com/janusz-bit/brulion
+IssueTracker: https://github.com/janusz-bit/brulion/issues
+Changelog: https://github.com/janusz-bit/brulion/releases
+
+AutoName: Brulion
+
+RepoType: git
+Repo: https://github.com/janusz-bit/brulion.git
+
+Builds:
+{older_build}  - versionName: {version}
+    versionCode: {code}
+    commit: {tag}
+    timeout: 7200
+    sudo:
+      - apt-get update
+      - apt-get install -y --no-install-recommends curl pkg-config libssl-dev
+    output: src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk
+    srclibs:
+      - rustup@1.29.3
+    prebuild:
+      - sdkmanager {sdk_args}
+      - RUSTUP_VERSION=1.29.3 $$rustup$$/rustup-init.sh -y --no-modify-path --profile minimal --default-toolchain {rust_toolchain} --target aarch64-linux-android
+      - export PATH="$HOME/.cargo/bin:$PATH"
+      - cargo install tauri-cli --version ^2 --locked
+      - npm --prefix web ci
+    build:
+      - export PATH="$HOME/.cargo/bin:$PATH"
+      - export ANDROID_HOME="$$SDK$$" ANDROID_SDK_ROOT="$$SDK$$" NDK_HOME="$$NDK$$" ANDROID_NDK_HOME="$$NDK$$"
+      - export BRULION_UPDATE_CHECK=0
+      - export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+      - npm --prefix web run build
+      - cargo tauri android init --skip-targets-install --ci || true
+      - cargo tauri android build --apk --target aarch64 --ci
+    ndk: r27c
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags ^v[0-9]+\\.[0-9]+\\.[0-9]+$
+CurrentVersion: {cur_ver}
+CurrentVersionCode: {cur_code}
+"""
 
 
 def rust_toml(version: str) -> str:
@@ -212,6 +314,9 @@ def tree_files(version: str = OLD) -> dict[str, str]:
         "plugins/Cargo.lock": plugins_lock(version),
         "web/package.json": package_json(version),
         "web/package-lock.json": package_lock(version),
+        FDROID_RECIPE: fdroid_recipe(version),
+        TAURI_RUST_TOOLCHAIN: rust_toolchain_toml(),
+        ANDROID_PLUGIN_GRADLE: android_plugin_gradle(),
         "plugins/stala/Cargo.toml": plugin_member_toml("stala", f'version = "{OLD}"'),
         "narzedzie/Cargo.toml": package_toml("narzedzie", OLD),
     }
@@ -232,6 +337,7 @@ MANAGED = (
     "plugins/Cargo.lock",
     "web/package.json",
     "web/package-lock.json",
+    FDROID_RECIPE,
 )
 
 
@@ -310,6 +416,7 @@ class SyncVersionsTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("OK", self.row(proc, "plugins/Cargo.toml"))
         self.assertIn("(6 local)", self.row(proc, "plugins/Cargo.lock"))
+        self.assertIn("OK", self.row(proc, FDROID_RECIPE))
         self.assertIn(f"All {len(MANAGED)} managed files are synchronized at ", proc.stdout)
 
     # --- --check ---------------------------------------------------------------------------
@@ -388,6 +495,72 @@ class SyncVersionsTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 1)
         self.assertIn("plugins/Cargo.toml: [workspace] members entry 'wtyczki/*'", proc.stderr)
 
+    # --- F-Droid recipe (--check) ----------------------------------------------------------
+
+    def test_check_flags_fdroid_version_fields(self) -> None:
+        cases = [
+            ("versionName", fdroid_recipe(OLD, version_code=fdroid_code(OLD), commit=f"v{OLD}", current_version=OLD, current_version_code=fdroid_code(OLD)).replace(f"versionName: {OLD}", "versionName: 0.3.4"), "versionName=0.3.4"),
+            ("versionCode", fdroid_recipe(OLD, version_code=3004), "versionCode=3004"),
+            ("commit", fdroid_recipe(OLD, commit="v0.3.4"), "commit=v0.3.4"),
+            ("CurrentVersion", fdroid_recipe(OLD, current_version="0.3.4"), "CurrentVersion=0.3.4"),
+            ("CurrentVersionCode", fdroid_recipe(OLD, current_version_code=3004), "CurrentVersionCode=3004"),
+        ]
+        for label, recipe_text, expected_detail in cases:
+            with self.subTest(field=label):
+                self.write_tree()
+                self.write(FDROID_RECIPE, recipe_text)
+                proc = self.run_script("--check")
+                self.assertEqual(proc.returncode, 1, proc.stdout)
+                row = self.row(proc, FDROID_RECIPE)
+                self.assertIn("MISMATCH", row)
+                self.assertIn(expected_detail, row)
+
+    def test_check_flags_fdroid_rust_toolchain_drift(self) -> None:
+        self.write_tree()
+        self.write(FDROID_RECIPE, fdroid_recipe(OLD, rust_toolchain="1.99.0"))
+        proc = self.run_script("--check")
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        row = self.row(proc, FDROID_RECIPE)
+        self.assertIn("MISMATCH", row)
+        self.assertIn(f"rust=1.99.0 (expected {RUST_TOOLCHAIN})", row)
+
+    def test_check_flags_fdroid_android_sdk_drift(self) -> None:
+        self.write_tree()
+        # Both platform and build-tools stale at API 36 while build.gradle.kts compiles with API 37.
+        self.write(FDROID_RECIPE, fdroid_recipe(OLD, sdk_args="'platforms;android-36' 'build-tools;36.0.0'"))
+        proc = self.run_script("--check")
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        row = self.row(proc, FDROID_RECIPE)
+        self.assertIn("MISMATCH", row)
+        self.assertIn(f"platforms;android-{COMPILE_SDK}", row)
+        self.assertIn(f"build-tools;{COMPILE_SDK}.*", row)
+
+        # Platform updated to 37, but build-tools still at 36.0.0.
+        self.write(
+            FDROID_RECIPE,
+            fdroid_recipe(OLD, sdk_args="'platforms;android-37' 'build-tools;36.0.0' 'platforms;android-36'"),
+        )
+        proc = self.run_script("--check")
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        row = self.row(proc, FDROID_RECIPE)
+        self.assertIn("MISMATCH", row)
+        self.assertNotIn(f"platforms;android-{COMPILE_SDK}", row)
+        self.assertIn(f"build-tools;{COMPILE_SDK}.*", row)
+
+    def test_check_reads_fdroid_and_toolchain_from_git_ref(self) -> None:
+        self.write_tree()
+        self.git("init", "-q", "-b", "main")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "Initial")
+        # Break F-Droid recipe, Rust toolchain, and Gradle compileSdk in the working tree only.
+        self.write(FDROID_RECIPE, fdroid_recipe("0.3.4", rust_toolchain="1.99.0", sdk_args="'platforms;android-36' 'build-tools;36.0.0'"))
+        self.write(TAURI_RUST_TOOLCHAIN, rust_toolchain_toml("1.101.0"))
+        self.write(ANDROID_PLUGIN_GRADLE, android_plugin_gradle(38))
+        self.assertEqual(self.run_script("--check", "--quiet").returncode, 1)
+        proc = self.run_script("--check", "--git-ref", "HEAD", "--expect", OLD)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("OK", self.row(proc, FDROID_RECIPE))
+
     # --- --set -----------------------------------------------------------------------------
 
     def test_set_bumps_the_plugins_workspace_and_nothing_else_in_it(self) -> None:
@@ -434,6 +607,49 @@ class SyncVersionsTest(unittest.TestCase):
         self.assertEqual(
             self.read("plugins/Cargo.lock"), plugins_lock(NEW, own_version=OLD).replace("\n", "\r\n")
         )
+        self.assertEqual(
+            self.read(FDROID_RECIPE), fdroid_recipe(NEW).replace("\n", "\r\n")
+        )
+
+    def test_set_updates_fdroid_recipe_version_rust_and_sdk(self) -> None:
+        files = tree_files()
+        files[FDROID_RECIPE] = fdroid_recipe(
+            "0.3.4",
+            rust_toolchain="1.99.0",
+            sdk_args="'platforms;android-36' 'build-tools;36.0.0'",
+        )
+        self.write_tree(files)
+        self.assertEqual(self.run_script("--check", "--quiet").returncode, 1)
+        proc = self.run_script("--set", NEW)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.read(FDROID_RECIPE), fdroid_recipe(NEW))
+        self.assertEqual(self.run_script("--check", "--expect", NEW, "--quiet").returncode, 0)
+
+    def test_set_leaves_older_fdroid_builds_entry_untouched(self) -> None:
+        older = """  - versionName: 0.3.4
+    versionCode: 3004
+    commit: v0.3.4
+    prebuild:
+      - sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - RUSTUP_VERSION=1.29.3 $$rustup$$/rustup-init.sh -y --default-toolchain 1.99.0
+    ndk: r27c
+
+"""
+        files = tree_files()
+        files[FDROID_RECIPE] = fdroid_recipe(OLD, older_build=older)
+        self.write_tree(files)
+        proc = self.run_script("--set", NEW)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.read(FDROID_RECIPE), fdroid_recipe(NEW, older_build=older))
+        self.assertEqual(self.run_script("--check", "--expect", NEW, "--quiet").returncode, 0)
+
+    def test_set_refuses_out_of_range_version_code_without_partial_writes(self) -> None:
+        written = self.write_tree()
+        proc = self.run_script("--set", "0.1000.0")
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertIn("minor and patch must be below 1000", proc.stderr)
+        for rel in MANAGED:
+            self.assertEqual(self.read(rel), written[rel], rel)
 
     def test_from_cargo_brings_the_plugins_workspace_along(self) -> None:
         self.write_tree()
@@ -442,6 +658,7 @@ class SyncVersionsTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(self.read("plugins/Cargo.toml"), plugins_toml(NEW, PLUGIN_MEMBERS + ("stala",)))
         self.assertEqual(self.read("plugins/Cargo.lock"), plugins_lock(NEW, own_version=OLD))
+        self.assertEqual(self.read(FDROID_RECIPE), fdroid_recipe(NEW))
 
     def test_set_refuses_a_lock_that_lacks_a_member_and_writes_nothing(self) -> None:
         files = tree_files()
@@ -471,6 +688,7 @@ class SyncVersionsTest(unittest.TestCase):
         self.assertEqual(
             self.read("plugins/Cargo.lock"), cargo_lock({name: NEW for name in sorted(PLUGIN_MEMBERS)})
         )
+        self.assertEqual(self.read(FDROID_RECIPE), fdroid_recipe(NEW))
         self.assertEqual(module.run_check(reader, expected=NEW, quiet=True), 0)
 
 

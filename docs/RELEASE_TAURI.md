@@ -28,16 +28,16 @@ All other workflows under `.github/workflows/` verify code, packages, metadata, 
 
 | Workflow | What it checks |
 |---|---|
-| `.github/workflows/rust.yml` | `rust/` workspace (`Cargo.lock`, `rustfmt`, `clippy -D warnings`, `cargo test`, `cargo-deny` checking `advisories licenses bans sources` via `rust/deny.toml`, `scripts/rust-bridge-check.py`, generated RPC TypeScript freshness) |
+| `.github/workflows/rust.yml` | `rust/` workspace (`Cargo.lock`, `rustfmt`, `clippy -D warnings`, `cargo test`, `cargo-deny` checking `advisories licenses bans sources` via `rust/deny.toml`, `scripts/rust-bridge-check.py` + `tests/scripts/tst_rust_bridge_check.py`, generated RPC TypeScript freshness) |
 | `.github/workflows/web.yml` | `web/` frontend (`tsc --noEmit`, `oxlint --deny-warnings`, `vitest run`, Vite production build) |
 | `.github/workflows/tauri.yml` | `src-tauri/` + `web/dist` (Linux `brulion` binary, workspace tests, `cargo-deny` checking `advisories licenses bans sources` via `../rust/deny.toml`, `e2e` feature Clippy/tests, Android `aarch64-linux-android` Clippy & `libbrulion_lib.so`) |
 | `.github/workflows/desktop-e2e.yml` | Real Tauri desktop app on Linux (Xvfb), macOS, and Windows driven by `tests/desktop/` ([docs/TAURI.md](TAURI.md#desktop-end-to-end-tests)) |
 | `.github/workflows/wasm-shell.yml` | `src-wasm/` (`Cargo.lock`, `rustfmt`, `cargo-deny` checking `advisories licenses bans sources` via `../rust/deny.toml`, native Clippy/tests, `wasm32-unknown-unknown` Clippy & cdylib) |
-| `.github/workflows/plugins.yml` | `plugins/` WASM workspace (`Cargo.lock`, `rustfmt`, `cargo-deny` checking `advisories licenses bans sources` via `../rust/deny.toml`, native + `wasm32` Clippy/tests/builds, built-in `.wasm` + `SOURCE_SHA256` freshness) |
+| `.github/workflows/plugins.yml` | `plugins/` WASM workspace (`Cargo.lock`, `rustfmt`, `cargo-deny` checking `advisories licenses bans sources` via `../rust/deny.toml`, native + `wasm32` Clippy/tests/builds, built-in `.wasm` + `SOURCE_SHA256` freshness, and `tests/scripts/tst_build_wasm_plugins.sh`) |
 | `.github/workflows/web-e2e.yml` | Headless Chromium Playwright E2E suite (`tests/web/wasm-app.e2e.mjs`, Desktop + Mobile) against the built Rust+WASM bundle ([docs/WASM.md](WASM.md#headless-chromium-playwright-e2e-suite)) |
-| `.github/workflows/clipper.yml` | Web Clipper browser extension (`clipper/` unit tests + Chromium E2E with `brulion-cli` in English, Polish, and German via `scripts/web-test.sh --clipper`) |
+| `.github/workflows/clipper.yml` | Web Clipper browser extension (`clipper/` unit tests, `tests/scripts/tst_clipper_pack.sh`, and Chromium E2E with `brulion-cli` in English, Polish, and German via `scripts/web-test.sh --clipper`) |
 | `.github/workflows/android-e2e.yml` | Real Tauri Android app on an API 34 `x86_64` emulator (`tests/android/` over adb + CDP; nightly, `workflow_dispatch`, PRs labelled `e2e-android`; [docs/TAURI.md](TAURI.md#android-end-to-end-tests)) |
-| `.github/workflows/fastlane-metadata.yml` | `scripts/check-fastlane-metadata.sh` and `tests/scripts/tst_check_fastlane_metadata.sh` against `fastlane/metadata/android/` |
+| `.github/workflows/fastlane-metadata.yml` | `scripts/check-fastlane-metadata.sh`, `tests/scripts/tst_check_fastlane_metadata.sh` against `fastlane/metadata/android/`, and `tests/scripts/tst_android_new_keystore.sh` (`scripts/android-new-keystore.sh` + store doc links/paths) |
 | `.github/workflows/nix-rust.yml` | Nix `pre-commit` (`nixfmt`, `statix`, `deadnix`, `gitleaks`), `nix flake check --no-build`, `.#brulion-cli`, `.#brulion`, and `.#checks.x86_64-linux.nixos-module` |
 | `.github/workflows/integration-sync.yml` | Real Radicale (CalDAV) and two-instance Syncthing conflict integration tests (`scripts/caldav-radicale-test.sh`, `scripts/syncthing-conflict-test.sh`) |
 
@@ -201,8 +201,8 @@ What a real run of `scripts/release.sh` does (on `main` with a clean working tre
    `major >= 210` / `minor >= 1000` / `patch >= 1000` (Android `versionCode` limit). Warns if
    `.github/release-notes.md` or the documentation changelogs have not been updated.
 2. **Version sync, built-in WASM plugins & Fastlane changelogs:**
-   - Runs `python3 scripts/sync-versions.py --set X.Y.Z` across all 11 managed manifests and
-     lockfiles (table below).
+   - Runs `python3 scripts/sync-versions.py --set X.Y.Z` across all 12 managed files (6 manifests,
+     5 lockfiles, and the F-Droid recipe; table below).
    - Rebuilds the built-in WebAssembly plugins via `scripts/build-wasm-plugins.sh` (needs Cargo with
      `wasm32-unknown-unknown`, e.g. `nix develop`) and stages the updated `.wasm` artifacts and
      `rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256` so `brulion-wasm-plugins`'s
@@ -224,10 +224,10 @@ What a real run of `scripts/release.sh` does (on `main` with a clean working tre
 ### Cross-Manifest Version Synchronization (`scripts/sync-versions.py`)
 
 `scripts/sync-versions.py` (stdlib-only Python 3) keeps a single canonical SemVer (`X.Y.Z`)
-synchronized across all **6 manifests and 5 lockfiles** (11 files total), with `rust/Cargo.toml`
-(`[workspace.package].version`) as the canonical source of truth:
+synchronized across all **6 manifests, 5 lockfiles, and 1 F-Droid recipe** (12 files total), with
+`rust/Cargo.toml` (`[workspace.package].version`) as the canonical source of truth:
 
-| # | Manifest | Paired Lockfile | Tracked Version Field(s) |
+| # | Manifest / Recipe | Paired Lockfile | Tracked Field(s) |
 |---|---|---|---|
 | 1 | `rust/Cargo.toml` *(canonical)* | `rust/Cargo.lock` | `[workspace.package].version` + local `brulion*` packages (without `source =`) |
 | 2 | `src-tauri/Cargo.toml` | `src-tauri/Cargo.lock` | `[package].version` + local `brulion` / `brulion-*` packages (`tauri-plugin-brulion-android` stays `0.1.0`) |
@@ -235,6 +235,7 @@ synchronized across all **6 manifests and 5 lockfiles** (11 files total), with `
 | 4 | `src-wasm/Cargo.toml` | `src-wasm/Cargo.lock` | `[package].version` + local `brulion-wasm` / `brulion-*` packages |
 | 5 | `plugins/Cargo.toml` | `plugins/Cargo.lock` | `[workspace.package].version` + workspace members inheriting `version.workspace = true` |
 | 6 | `web/package.json` | `web/package-lock.json` | top-level `"version"` and `packages[""].version` |
+| 7 | `packaging/fdroid/io.github.januszbit.brulion.yml` | — | latest `Builds` entry (`versionName`, `versionCode`, `commit`), `CurrentVersion` / `CurrentVersionCode`, plus prebuild Rust toolchain (matching `src-tauri/rust-toolchain.toml`) and Android SDK platform/build-tools (matching `src-tauri/plugins/brulion-android/android/build.gradle.kts`) |
 
 Nix packages read their versions automatically from `src-tauri/tauri.conf.json`
 (`nix/packages/tauri.nix`) and `rust/Cargo.toml` (`nix/packages/cli-rs.nix`), and
@@ -244,10 +245,10 @@ Nix packages read their versions automatically from `src-tauri/tauri.conf.json`
 Common commands:
 
 ```sh
-python3 scripts/sync-versions.py --check         # verify all 11 files match (exit 0 = synced)
-python3 scripts/sync-versions.py --set 0.48.1    # update all 11 files cleanly in place
+python3 scripts/sync-versions.py --check         # verify all 12 files match (exit 0 = synced)
+python3 scripts/sync-versions.py --set 0.48.1    # update all 12 files cleanly in place
 python3 scripts/sync-versions.py --from-cargo    # align all other files to rust/Cargo.toml
-python3 scripts/sync-versions.py --list-files    # print all 11 managed relative paths
+python3 scripts/sync-versions.py --list-files    # print all 12 managed relative paths
 ```
 
 Note: because `rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256` hashes `plugins/Cargo.toml`
@@ -378,12 +379,19 @@ nix shell nixpkgs#shellcheck -c shellcheck scripts/*.sh tests/scripts/*.sh
 python3 tests/scripts/tst_sync_versions.py
 python3 tests/scripts/tst_pages_workflows.py .
 python3 tests/scripts/tst_check_desktop_dictionaries.py .
+python3 tests/scripts/tst_rust_bridge_check.py .
 bash tests/scripts/tst_release.sh
 bash tests/scripts/tst_check_fastlane_metadata.sh
+bash tests/scripts/tst_android_new_keystore.sh
 bash tests/scripts/tst_fdroid_repo.sh
+bash tests/scripts/tst_markdown_page.sh
 bash tests/scripts/tst_tauri_android_helpers.sh
 bash tests/scripts/tst_tauri_android_signing.sh
-bash tests/scripts/tst_store_manifests.sh
+bash tests/scripts/tst_clipper_pack.sh
+bash tests/scripts/tst_store_manifests.sh scripts/store-manifests.py
+bash tests/scripts/tst_ux_bench.sh
+# Rebuilds built-in WASM plugins twice in isolated checkouts (requires nix develop + crates.io):
+bash tests/scripts/tst_build_wasm_plugins.sh
 ```
 
 `tests/scripts/tst_pages_workflows.py` needs PyYAML (`nix shell nixpkgs#python3Packages.pyyaml`); it

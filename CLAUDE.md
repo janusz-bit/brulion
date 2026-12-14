@@ -34,10 +34,10 @@ Read before changing code:
   `Erweiterungen/`), ABI v1, and `brulion-cli wasm` commands.
 * `docs/NOTEBOOK-SETTINGS.md` — the notebook's settings in a note and the interface layout as text.
 * `docs/RELEASE_TAURI.md` — unified Tauri v2 desktop, Android, browser WASM, and `brulion-cli`
-  release packaging, cross-manifest version syncing (`scripts/sync-versions.py`: 6 manifests and
-  5 lockfiles — `rust/`, `src-tauri/`, `src-wasm/`, `plugins/`, `web/`; a version commit by
-  `scripts/release.sh` also rebuilds the built-in WASM plugins and their `builtin/SOURCE_SHA256`),
-  and signing.
+  release packaging, cross-manifest version syncing (`scripts/sync-versions.py`: 6 manifests,
+  5 lockfiles, and `packaging/fdroid/io.github.januszbit.brulion.yml` — `rust/`, `src-tauri/`,
+  `src-wasm/`, `plugins/`, `web/`, `packaging/fdroid/`; a version commit by `scripts/release.sh`
+  also rebuilds the built-in WASM plugins and their `builtin/SOURCE_SHA256`), and signing.
 * `TODO.md` — the live, agent-executable engineering backlog worked through sequentially by the
   hourly orchestrator loop until empty. Any AI agent that discovers a verified bug, regression,
   missing test, or concrete improvement outside its current PR scope should append a concise,
@@ -211,7 +211,7 @@ a full x86_64 workstation) run compilations and test suites.
 
 * `rust.yml` — `rust/` workspace (`Cargo.lock`, `rustfmt`, `clippy -D warnings`, `cargo test`,
   `cargo-deny` checking `advisories licenses bans sources` via `rust/deny.toml`,
-  `scripts/rust-bridge-check.py`).
+  `scripts/rust-bridge-check.py`, `tests/scripts/tst_rust_bridge_check.py`).
 * `web.yml` — `web/` frontend (`typecheck`, `oxlint`, `vitest`, Vite `build`).
 * `tauri.yml` — `src-tauri/` + `web/dist` (Linux `brulion` binary, workspace tests, `cargo-deny`
   checking `advisories licenses bans sources` via `../rust/deny.toml`, the `e2e` feature's Clippy &
@@ -223,11 +223,14 @@ a full x86_64 workstation) run compilations and test suites.
   `../rust/deny.toml`, native Clippy & tests, `wasm32-unknown-unknown` Clippy & cdylib).
 * `plugins.yml` — the `plugins/` workspace (`Cargo.lock`, `rustfmt`, `cargo-deny` checking
   `advisories licenses bans sources` via `../rust/deny.toml`, native and `wasm32-unknown-unknown`
-  `clippy -D warnings`, `cargo test`, release `wasm32` builds of the built-in plugins) and the
-  freshness of the committed `.wasm` blobs and `builtin/SOURCE_SHA256` against `plugins/**`
+  `clippy -D warnings`, `cargo test`, release `wasm32` builds of the built-in plugins),
+  reproducibility (`tests/scripts/tst_build_wasm_plugins.sh`), and the freshness of the committed
+  `.wasm` blobs and `builtin/SOURCE_SHA256` against `plugins/**`
   (`cargo test -p brulion-wasm-plugins --test builtin_freshness`).
 * `fastlane-metadata.yml` — Android store metadata in `fastlane/metadata/android/` (syntax check,
-  `scripts/check-fastlane-metadata.sh`, and `tests/scripts/tst_check_fastlane_metadata.sh`).
+  `scripts/check-fastlane-metadata.sh`, `tests/scripts/tst_check_fastlane_metadata.sh`) and
+  Android keystore/store-doc checks (`scripts/android-new-keystore.sh`,
+  `tests/scripts/tst_android_new_keystore.sh`).
 * `wasm-pages.yml` — `scripts/wasm-web-pack.sh` and a Node 22 WASM runtime smoke test (its `deploy`
   input is refused on a Pages site that holds the F-Droid repository).
 * `fdroid.yml` — the only deployer of GitHub Pages: `scripts/fdroid-repo.sh` builds the download
@@ -237,9 +240,9 @@ a full x86_64 workstation) run compilations and test suites.
   (docs/RELEASE_TAURI.md "GitHub Pages", docs/ANDROID.md "Brulion's own F-Droid repository").
 * `web-e2e.yml` — headless Chromium Playwright E2E suite (Desktop + Mobile) against the built
   Rust+WASM bundle.
-* `clipper.yml` — the Web Clipper (`clipper/`): its unit tests (`node --test clipper/test/*.test.mjs`)
-  and the extension in Chromium with `brulion-cli` as its host, in English, Polish and German
-  (`scripts/web-test.sh --clipper`).
+* `clipper.yml` — the Web Clipper (`clipper/`): its unit tests (`node --test clipper/test/*.test.mjs`),
+  packaging script tests (`tests/scripts/tst_clipper_pack.sh`), and the extension in Chromium with
+  `brulion-cli` as its host, in English, Polish and German (`scripts/web-test.sh --clipper`).
 * `android-e2e.yml` — the real Android app on an API 34 x86_64 emulator: `tauri-android.yml` with
   `e2e: true` builds the WebView-debuggable APK, `tests/android/` drives it over adb + CDP (nightly,
   `workflow_dispatch`, PRs labelled `e2e-android`).
@@ -247,8 +250,10 @@ a full x86_64 workstation) run compilations and test suites.
   `nix flake check --no-build`, `.#brulion-cli`, `.#brulion`, and
   `.#checks.x86_64-linux.nixos-module`.
 * `tauri-desktop.yml`, `tauri-android.yml`, `tauri-release.yml` — multi-platform desktop packages
-  (Linux `.AppImage`/`.deb`/`.rpm`, Windows NSIS/MSI/ZIP, macOS `.dmg`), Android APK/AAB, and
-  unified release publishing (`tauri-release.yml`'s `preflight` checks `scripts/sync-versions.py --check`,
+  (Linux `.AppImage`/`.deb`/`.rpm`, Windows NSIS/MSI/ZIP, macOS `.dmg`, verified with
+  `tests/scripts/tst_check_desktop_dictionaries.py`), Android APK/AAB (with
+  `tests/scripts/tst_tauri_android_helpers.sh` and `tests/scripts/tst_tauri_android_signing.sh`),
+  and unified release publishing (`tauri-release.yml`'s `preflight` checks `scripts/sync-versions.py --check`,
   `sha256sum -c --quiet rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256`, `bash -n scripts/release.sh`,
   workflow YAML syntax, and `tests/scripts/tst_pages_workflows.py`, plus on PRs touching release
   scripts/tests/workflows/`builtin/SOURCE_SHA256`/`docs/RELEASE_TAURI.md`:

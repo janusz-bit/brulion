@@ -15,9 +15,9 @@ RepoType: git
 Repo: https://github.com/janusz-bit/brulion.git
 
 Builds:
-  - versionName: 0.43.0
-    versionCode: 43000
-    commit: v0.43.0
+  - versionName: 0.48.0
+    versionCode: 48000
+    commit: v0.48.0
     timeout: 7200
     sudo:
       - apt-get update
@@ -26,8 +26,8 @@ Builds:
     srclibs:
       - rustup@1.29.3
     prebuild:
-      - sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
-      - RUSTUP_VERSION=1.29.3 $$rustup$$/rustup-init.sh -y --no-modify-path --profile minimal --default-toolchain 1.99.0 --target aarch64-linux-android
+      - sdkmanager 'platforms;android-37' 'build-tools;37.0.0' 'platforms;android-36'
+      - RUSTUP_VERSION=1.29.3 $$rustup$$/rustup-init.sh -y --no-modify-path --profile minimal --default-toolchain 1.100.0 --target aarch64-linux-android
       - export PATH="$HOME/.cargo/bin:$PATH"
       - cargo install tauri-cli --version ^2 --locked
       - npm --prefix web ci
@@ -43,5 +43,5 @@ Builds:
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^v[0-9]+\.[0-9]+\.[0-9]+$
-CurrentVersion: 0.43.0
-CurrentVersionCode: 43000
+CurrentVersion: 0.48.0
+CurrentVersionCode: 48000
