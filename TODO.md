@@ -275,49 +275,6 @@ no open items left.
     (`web/src/views/BackupsBrowserWasm.test.tsx`); Playwright: start fresh over a seeded
     unsupported snapshot, then find, download and delete it in Backups.
 
-* **Sync docs after recent PRs (Todoist guide, Windows loopback IPC, `journal.capture` write guard,
-  bundled Hunspell dictionaries, `brulion-markdown` lone-`\r`, per-ABI Android `versionCode`,
-  backup/GitHub sync, German parity guides/store texts, and four-workspace `cargo-deny` policy)**
-  *(harvested from merged PRs #287, #289, #290, #291, #292, #295, #298, #302, #303, #305, #316,
-  #318, #330, #337, #346, 2026-12-14)*
-  * **Problem:** Several docs lag behind recently merged changes: `docs/guide/{en,pl,de}/Import*.md`
-    (line 54) does not mention that Todoist token import carries completed tasks (`- [x] … ✅ date`)
-    and archived projects; `docs/TAURI.md` and `docs/CLI.md` ("Live changes", `BRULION_APP_SOCKET`)
-    do not document Windows' `tcp://127.0.0.1:<port>` share-grant transport, and `docs/TAURI.md`
-    ("Writing a whole note") does not mention that `journal.capture` fails with `io_error` on
-    unreadable journal files and writes via compare-and-swap, nor does `docs/TAURI.md` document the
-    bundled desktop Hunspell dictionaries (`en_US`/`pl_PL`/`de_DE`), search order, and
-    `BRULION_SPELL_BUNDLED_ONLY`, or that "When the page's process ends" / "When a view fails to
-    render" reloads onto the selected tab's view (`tests/desktop/{recovery,render-errors}.test.mjs`),
-    or the `code_open_preview_window` native command (`src-tauri/src/lib.rs:411,968`, plus mentioning
-    the desktop in-app preview window in `docs/guide/{en,pl,de}/` Code pages);
-    `docs/RUST.md`
-    ("Found while porting `markdown`", ~line 2322) still says the lone-`\r` block-property merge is
-    "kept as the C++ has it", P16 (~line 240) and Phase 8's Windows row (~line 2102) still mention
-    removed `.github/workflows/atrament-rs-windows.yml`, and P14/R13 (~lines 199, 239) plus
-    `CLAUDE.md` still reference
-    `ctest`/`rust_deny` and single-workspace `cargo deny check licenses bans sources` without
-    recording `CDLA-Permissive-2.0` (`webpki-roots`), `advisories`, all four workspaces, or
-    `.github/workflows/fastlane-metadata.yml`; `docs/GOOGLE_PLAY.md` (§4) and
-    `docs/RELEASE_TAURI.md` (line 332 and "Cross-Manifest Version Synchronization") still state
-    the old `major·1000000 + minor·1000 + patch` `versionCode` formula and 9 managed files instead
-    of the per-ABI `(major·1000000 + minor·1000 + patch)·10 + abi_digit` formula and 11 managed
-    files (`plugins/Cargo.{toml,lock}` + `scripts/build-wasm-plugins.sh` rebuild in `release.sh`),
-    and `docs/RELEASE_TAURI.md` + `CLAUDE.md` do not mention the new `tauri-release.yml` preflight
-    checks (`tst_sync_versions.py`, `tst_release.sh`, `builtin/SOURCE_SHA256`) and paths;
-    `docs/SYNTAX.md:1213-1215`, `docs/guide/{en,pl,de}/Backups.md`, and
-    `docs/guide/{en,pl,de}/Spell checking.md` still claim GitHub sync skips comments, backups
-    only carry `.brulion/config.json` (instead of `.brulion/dictionary.txt` and
-    `.brulion/comments/*.md`, never trashed on restore), and do not document the bundled desktop
-    dictionaries; and `docs/guide/{en,pl}/` ("Queries" / "Zapytania") plus
-    `fastlane/metadata/android/{en-US,pl}/full_description.txt:11` still claim only English and
-    Polish query keywords / relative date keywords / weekday names / interface languages exist (now
-    also German).
-  * **Done when:** All seven doc groups accurately reflect the merged behavior on `main` across
-    `en`/`pl`/`de` where applicable.
-  * **Tests:** Verify cross-document links and that no outdated formula/claim remains in the touched
-    sections.
-
 * **Block comments polish: reading-view selection, block menu action, scroll-to-block, and guide
   (`en`/`pl`/`de`)** *(proposed by Fable 5.2 in PR #294, 2026-12-14)*
   * **Problem:** `handleSelectionComment` in `web/src/views/PageView.tsx` passes only the quote text
@@ -625,12 +582,13 @@ no open items left.
 * **Rewrite Qt-era `docs/GOOGLE_PLAY.md`, `packaging/fdroid/README.md`,
   `scripts/android-new-keystore.sh`, and fix broken `tests/bench/` links in `docs/PERFORMANCE.md`**
   *(proposed by Gemini 4 Neon in PR #336, 2026-12-14)*
-  * **Problem:** `docs/GOOGLE_PLAY.md` still references removed `BRULION_PLAY` CMake options,
-    `scripts/android-build.sh`, `.github/workflows/{release,android}.yml`, and Qt/llama.cpp native
-    libs; `packaging/fdroid/README.md` still describes building Qt 6.12.0 & OpenSSL 3.5;
-    `scripts/android-new-keystore.sh` still prints `.github/workflows/{android,release}.yml` and
-    `scripts/android-build.sh`; and `docs/PERFORMANCE.md:4941,4978` link to deleted
-    `../tests/bench/{app,mobile}/README.md`.
+  * **Problem:** `docs/GOOGLE_PLAY.md` (§1, §2, §5, §7, §9) still references removed
+    `BRULION_PLAY` CMake options, `scripts/android-build.sh`, `.github/workflows/{release,android}.yml`,
+    `BRULION_AI_REPORT_EMAIL`, and Qt/OpenSSL/llama.cpp native libs (and omits German `de-DE` Play
+    Console listing guidance); `packaging/fdroid/README.md` still describes building Qt 6.12.0 &
+    OpenSSL 3.5; `scripts/android-new-keystore.sh` still prints
+    `.github/workflows/{android,release}.yml` and `scripts/android-build.sh`; and
+    `docs/PERFORMANCE.md:4941,4978` link to deleted `../tests/bench/{app,mobile}/README.md`.
   * **Done when:** All four files reflect the current Tauri v2/Rust build and workflow setup with
     zero broken links.
   * **Tests:** `bash -n scripts/android-new-keystore.sh`, `shellcheck -S warning`, and markdown
@@ -730,3 +688,17 @@ no open items left.
     them.
   * **Tests:** Query execution tests in `rust/crates/brulion-index/tests/propquery_run.rs` covering
     German checkbox literals (`ja`, `wahr`, `nein`, `falsch`, case-insensitive).
+
+* **Extend `documented_events_and_commands_match_the_code` in `src-tauri/src/lib.rs` to cover all
+  registered Tauri commands and events** *(proposed by Gemini 4 Neon in PR #361, verified
+  2026-12-14)*
+  * **Problem:** `documented_events_and_commands_match_the_code` (`src-tauri/src/lib.rs:968`) only
+    checks an older subset of Tauri commands and events against `docs/TAURI.md`, omitting newer
+    registered commands (`code_pty_*`, `code_git_remote_op`..`code_open_preview_window`,
+    `docscan_*`, `pdf_render_page`/`pdf_search_text`/`pdf_add_visual_annotation`, etc.) and events
+    (`brulion:sync-progress`, `brulion://terminal-output`, automation/supervisor events).
+  * **Done when:** `documented_events_and_commands_match_the_code` asserts every command in
+    `tauri::generate_handler![...]` and every emitted event constant is documented in
+    `docs/TAURI.md` (and documents any currently undocumented command/event in `docs/TAURI.md`).
+  * **Tests:** `cargo test --manifest-path src-tauri/Cargo.toml --locked documented_events_and_commands_match_the_code`
+    (verified failing when a command or event name is removed from `docs/TAURI.md`).
