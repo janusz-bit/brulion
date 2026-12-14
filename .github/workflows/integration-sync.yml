@@ -2,6 +2,8 @@
 # - Radicale (CalDAV) bidirectional tasks & two-device events via `brulion-caldav` + `brulion-cli-rs`
 # - Two-instance Syncthing `*.sync-conflict-*` drawing (SVG + Excalidraw MD) & Polish UTF-8 note
 #   merging + live REST API verification via `brulion-sync` + `brulion-drawing` + `brulion-cli-rs`
+# - Those three conflicts and a JSON Canvas one resolved by `brulion-app-io`'s `ConflictResolver`
+#   over a real vault: the base picked from on-disk History, the copies moved to `.trash/`
 name: Integration Sync (Radicale & Syncthing)
 
 on:
@@ -10,6 +12,7 @@ on:
     paths:
       - scripts/caldav-radicale-test.sh
       - scripts/syncthing-conflict-test.sh
+      - rust/crates/brulion-app-io/**
       - rust/crates/brulion-caldav/**
       - rust/crates/brulion-sync/**
       - .github/workflows/integration-sync.yml
@@ -17,6 +20,7 @@ on:
     paths:
       - scripts/caldav-radicale-test.sh
       - scripts/syncthing-conflict-test.sh
+      - rust/crates/brulion-app-io/**
       - rust/crates/brulion-caldav/**
       - rust/crates/brulion-sync/**
       - .github/workflows/integration-sync.yml

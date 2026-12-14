@@ -33,6 +33,8 @@ jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo", "tzdb-bundl
 regex.workspace = true
 
 [dev-dependencies]
+# The live Syncthing conflict test (tests/conflicts.rs) opens a real on-disk vault and History.
+brulion-vault = { workspace = true, features = ["std-fs"] }
 jiff = { workspace = true, features = ["tzdb-bundle-always"] }
 proptest.workspace = true
 

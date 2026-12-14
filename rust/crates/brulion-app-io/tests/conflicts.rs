@@ -1,4 +1,6 @@
-//! Integration tests for `conflictresolver` (ported from `tests/app/io/tst_appio_conflicts.cpp`).
+//! Integration tests for `conflictresolver` (ported from `tests/app/io/tst_appio_conflicts.cpp`),
+//! and, in [`syncthing_live`], the resolver over a real vault and the conflict copies of two real
+//! Syncthing daemons (`scripts/syncthing-conflict-test.sh`).
 
 use std::fs;
 use std::path::PathBuf;
@@ -638,4 +640,697 @@ fn canvas_conflict_merges_and_conflict_disappearing_clears() {
     r.on_conflicts_changed(Some(&ws), Some(&sync));
     assert!(!r.loaded());
     assert!(r.copy().is_empty());
+}
+
+// ---- Live Syncthing conflicts (scripts/syncthing-conflict-test.sh) ------------------------------
+
+/// `ConflictResolver` over a real notebook: a [`brulion_vault::Vault`] on the real file system
+/// with its `History` in a device state folder, against the `*.sync-conflict-*` copies two real
+/// Syncthing daemons made. Driven by `scripts/syncthing-conflict-test.sh`; `#[ignore]` so a plain
+/// `cargo test` only compiles it.
+mod syncthing_live {
+    use std::cell::RefCell;
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::rc::Rc;
+    use std::sync::Arc;
+
+    use brulion_app_io::conflictresolver::{
+        ConflictDetails, ConflictEvent, ConflictKind, ConflictResolver, ConflictSummary,
+        ConflictSyncHost,
+    };
+    use brulion_app_io::host::WorkspaceHost;
+    use brulion_canvas::{is_canvas_path, read_canvas};
+    use brulion_drawing::drawingfile::{FileFormat, looks_like_drawing_file, read_drawing_file};
+    use brulion_index::VaultIndex;
+    use brulion_sync::conflicts::{ConflictSource, find_conflicts};
+    use brulion_sync::syncengine::is_sync_text_path;
+    use brulion_util::paths;
+    use brulion_vault::config::VaultConfig;
+    use brulion_vault::fs::local_time;
+    use brulion_vault::history::HistoryEntry;
+    use brulion_vault::types::ChangeSource;
+    use brulion_vault::{StdFs, SystemClock, TRASH_FOLDER, Vault, VaultClock};
+    use jiff::civil::DateTime;
+
+    const SVG: &str = "assets/Szkic ćwiczebny.svg";
+    const EXCALIDRAW: &str = "Excalidraw/Szkic ogrodu łąka.excalidraw.md";
+    const NOTE: &str = "Notatki/Zażółć gęślą jaźń.md";
+    const CANVAS: &str = "Tablice/Plan ogródka żółć.canvas";
+
+    fn env_path(name: &str) -> PathBuf {
+        let value = std::env::var(name).unwrap_or_else(|_| {
+            panic!("{name} must be set (run scripts/syncthing-conflict-test.sh)")
+        });
+        PathBuf::from(value)
+    }
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(prefix: &str) -> Self {
+            let path =
+                std::env::temp_dir().join(format!("brulion-{prefix}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).expect("create the test's folder");
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The files below `root` by their "/"-separated relative path; Syncthing's own `.st*` entries
+    /// are left out.
+    fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
+        fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
+            for entry in fs::read_dir(dir).expect("read a folder") {
+                let entry = entry.expect("folder entry");
+                let path = entry.path();
+                if dir == root && entry.file_name().to_string_lossy().starts_with(".st") {
+                    continue;
+                }
+                let kind = entry.file_type().expect("file type");
+                if kind.is_dir() {
+                    walk(root, &path, out);
+                } else if kind.is_file() {
+                    let rel = path.strip_prefix(root).expect("a path below the root");
+                    out.insert(
+                        rel.to_string_lossy().replace('\\', "/"),
+                        fs::read(&path).expect("read a file"),
+                    );
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        if root.is_dir() {
+            walk(root, root, &mut out);
+        }
+        out
+    }
+
+    fn copy_tree(from: &Path, to: &Path) {
+        fs::create_dir_all(to).expect("create the copy's folder");
+        for (rel, bytes) in tree(from) {
+            let target = to.join(&rel);
+            fs::create_dir_all(target.parent().expect("a parent folder")).expect("create folders");
+            fs::write(&target, bytes).expect("write the copy");
+        }
+    }
+
+    /// The notebook as the app opens it: the real file system, the system clock, History and the
+    /// trash's records in `state`.
+    fn open_vault(root: &Path, state: &Path) -> Rc<RefCell<Vault>> {
+        let mut vault = Vault::new(
+            &root.to_string_lossy(),
+            &state.to_string_lossy(),
+            Arc::new(StdFs::new()),
+            Arc::new(SystemClock),
+        );
+        vault.open().expect("open the notebook");
+        assert!(vault.history().is_some(), "the notebook has no History");
+        Rc::new(RefCell::new(vault))
+    }
+
+    /// Runs `write` with History's throttle off, as `brulion-app-sync`'s history-keeping writes
+    /// do: the replaced version is recorded however recent the last snapshot is.
+    fn unthrottled<T>(vault: &mut Vault, write: impl FnOnce(&mut Vault) -> T) -> T {
+        let history = vault.history().cloned();
+        let policy = history.as_ref().map(|h| {
+            let policy = h.policy();
+            let mut immediate = policy;
+            immediate.throttle_seconds = 0;
+            h.set_policy(immediate);
+            policy
+        });
+        let result = write(vault);
+        if let (Some(h), Some(policy)) = (history, policy) {
+            h.set_policy(policy);
+        }
+        result
+    }
+
+    /// `WorkspaceHost` over the real vault (what `ConflictResolver` reads: files, History, clock).
+    struct LiveWorkspace(Rc<RefCell<Vault>>);
+
+    impl LiveWorkspace {
+        fn result(&self, ok: bool) -> Result<(), String> {
+            if ok {
+                Ok(())
+            } else {
+                Err(self.0.borrow().error_string().to_owned())
+            }
+        }
+    }
+
+    impl WorkspaceHost for LiveWorkspace {
+        fn is_open(&self) -> bool {
+            self.0.borrow().is_open()
+        }
+        fn vault_name(&self) -> String {
+            paths::basename(self.0.borrow().root_path()).to_owned()
+        }
+        fn vault_root(&self) -> String {
+            self.0.borrow().root_path().to_owned()
+        }
+        fn state_dir(&self) -> String {
+            self.0.borrow().device_state_path().to_owned()
+        }
+        fn app_data_dir(&self) -> String {
+            String::new()
+        }
+        fn config(&self) -> VaultConfig {
+            self.0.borrow().config().clone()
+        }
+        fn files(&self) -> Vec<String> {
+            let files = self.0.borrow().files();
+            files.into_iter().map(|f| f.path).collect()
+        }
+        fn folders(&self) -> Vec<String> {
+            let folders = self.0.borrow().folders();
+            folders.into_iter().map(|f| f.path).collect()
+        }
+        fn exists(&self, path: &str) -> bool {
+            self.0.borrow_mut().exists(path)
+        }
+        fn file_size(&self, path: &str) -> Option<i64> {
+            self.0.borrow_mut().stat(path).map(|s| s.size)
+        }
+        fn read_text(&self, path: &str) -> Option<String> {
+            self.0.borrow_mut().read_text(path)
+        }
+        fn read_binary(&self, path: &str) -> Option<Vec<u8>> {
+            self.0.borrow_mut().read_binary(path)
+        }
+        fn write_text(
+            &mut self,
+            path: &str,
+            text: &str,
+            source: ChangeSource,
+        ) -> Result<(), String> {
+            let ok = self.0.borrow_mut().write_text(path, text, source);
+            self.result(ok)
+        }
+        fn write_binary(
+            &mut self,
+            path: &str,
+            data: &[u8],
+            source: ChangeSource,
+        ) -> Result<(), String> {
+            let ok = self.0.borrow_mut().write_binary(path, data, source);
+            self.result(ok)
+        }
+        fn remove(&mut self, path: &str, source: ChangeSource) -> Result<(), String> {
+            let ok = self.0.borrow_mut().remove(path, source);
+            self.result(ok)
+        }
+        fn rename(&mut self, from: &str, to: &str, source: ChangeSource) -> Result<(), String> {
+            let ok = self.0.borrow_mut().rename(from, to, source);
+            self.result(ok)
+        }
+        fn list_history(&self, path: &str) -> Vec<HistoryEntry> {
+            let vault = self.0.borrow();
+            vault.history().map(|h| h.list(path)).unwrap_or_default()
+        }
+        fn read_history(&self, id: &str) -> Option<String> {
+            let vault = self.0.borrow();
+            vault.history().and_then(|h| h.read(id))
+        }
+        fn local_time_from_ms(&self, ms: i64) -> DateTime {
+            local_time(ms, &SystemClock.time_zone()).expect("a time within jiff's range")
+        }
+        fn index(&self) -> Option<&VaultIndex> {
+            None
+        }
+        fn now_local(&self) -> DateTime {
+            self.local_time_from_ms(self.now_utc_ms())
+        }
+        fn now_utc_ms(&self) -> i64 {
+            SystemClock.now_ms()
+        }
+    }
+
+    /// `ConflictSyncHost` over the real vault, as `brulion-app-sync`'s `WorkspaceSync` serves it:
+    /// the copies `find_conflicts` names among the vault's files, the merged version written with
+    /// the replaced one kept in History, the copy moved to the vault's trash.
+    struct LiveConflictSync(Rc<RefCell<Vault>>);
+
+    impl LiveConflictSync {
+        fn listed(&self, original: &str, copy: &str) -> bool {
+            let (original, copy) = (paths::normalize(original), paths::normalize(copy));
+            self.conflicts()
+                .iter()
+                .any(|c| c.copy == copy && c.original == original)
+        }
+
+        fn is_drawing(&self, path: &str) -> bool {
+            let bytes = self.0.borrow_mut().read_binary(path);
+            bytes.is_some_and(|b| looks_like_drawing_file(path, &b))
+        }
+    }
+
+    impl ConflictSyncHost for LiveConflictSync {
+        fn conflicts(&self) -> Vec<ConflictSummary> {
+            let files = self.0.borrow().files();
+            find_conflicts(&files)
+                .into_iter()
+                .map(|c| ConflictSummary {
+                    title: paths::page_title(&c.original).to_owned(),
+                    original: c.original,
+                    copy: c.copy,
+                    time: c.time,
+                    device: c.device,
+                    source: match c.source {
+                        ConflictSource::Syncthing => "syncthing".to_owned(),
+                        ConflictSource::Brulion => "brulion".to_owned(),
+                    },
+                })
+                .collect()
+        }
+
+        fn conflict_details(&self, copy_path: &str) -> Option<ConflictDetails> {
+            let copy = paths::normalize(copy_path);
+            let summary = self.conflicts().into_iter().find(|c| c.copy == copy)?;
+            let kind = if self.is_drawing(&summary.copy) || self.is_drawing(&summary.original) {
+                ConflictKind::Drawing
+            } else if is_canvas_path(&summary.original) {
+                ConflictKind::Canvas
+            } else if is_sync_text_path(&summary.copy) {
+                ConflictKind::Text
+            } else {
+                ConflictKind::Binary
+            };
+            let mut vault = self.0.borrow_mut();
+            let textual = matches!(kind, ConflictKind::Text | ConflictKind::Canvas);
+            let ours = vault.read_text(&summary.original).filter(|_| textual);
+            let theirs = vault.read_text(&summary.copy).filter(|_| textual);
+            Some(ConflictDetails {
+                original_exists: Some(vault.exists(&summary.original)),
+                original: summary.original,
+                copy: summary.copy,
+                title: summary.title,
+                time: summary.time,
+                device: summary.device,
+                source: summary.source,
+                kind,
+                ours: ours.unwrap_or_default(),
+                theirs: theirs.unwrap_or_default(),
+            })
+        }
+
+        fn discard_conflict_copy(&mut self, copy_path: &str) -> bool {
+            let copy = paths::normalize(copy_path);
+            if !self.conflicts().iter().any(|c| c.copy == copy) {
+                return false;
+            }
+            self.0.borrow_mut().remove(&copy, ChangeSource::User)
+        }
+
+        fn resolve_conflict(&mut self, original: &str, copy: &str, text: &str) -> bool {
+            if !self.listed(original, copy) {
+                return false;
+            }
+            let written = {
+                let mut vault = self.0.borrow_mut();
+                vault.read_text(original).as_deref() == Some(text)
+                    || unthrottled(&mut vault, |v| {
+                        v.write_text(original, text, ChangeSource::User)
+                    })
+            };
+            written && self.discard_conflict_copy(copy)
+        }
+
+        fn resolve_conflict_bytes(
+            &mut self,
+            original: &str,
+            copy: &str,
+            bytes: &[u8],
+            trash_copy: bool,
+        ) -> bool {
+            if !self.listed(original, copy) {
+                return false;
+            }
+            let written = {
+                let mut vault = self.0.borrow_mut();
+                vault.read_binary(original).as_deref() == Some(bytes)
+                    || unthrottled(&mut vault, |v| {
+                        v.write_binary(original, bytes, ChangeSource::User)
+                    })
+            };
+            written && (!trash_copy || self.discard_conflict_copy(copy))
+        }
+    }
+
+    fn stroke_ids(bytes: &[u8]) -> BTreeSet<String> {
+        let file = read_drawing_file(bytes).expect("a drawing file");
+        file.drawing.strokes.into_iter().map(|s| s.id).collect()
+    }
+
+    /// The newest version History holds of `path`, as bytes.
+    fn newest_snapshot(vault: &Rc<RefCell<Vault>>, path: &str) -> Option<(HistoryEntry, Vec<u8>)> {
+        let vault = vault.borrow();
+        let history = vault.history()?;
+        let entry = history.list(path).into_iter().next()?;
+        let bytes = history.read_bytes(&entry.id)?;
+        Some((entry, bytes))
+    }
+
+    /// One device's offline edits, made as the app makes them: each staged file is written through
+    /// the vault, which records the version it replaces — the one both devices had — in the
+    /// device's on-disk History.
+    #[test]
+    #[ignore = "requires live Syncthing; run scripts/syncthing-conflict-test.sh"]
+    fn offline_edits_record_history() {
+        let vault_dir = env_path("BRULION_SYNCTHING_VAULT_DIR");
+        let state_dir = env_path("BRULION_SYNCTHING_STATE_DIR");
+        let edits = tree(&env_path("BRULION_SYNCTHING_EDITS_DIR"));
+        assert_eq!(
+            edits.keys().map(String::as_str).collect::<Vec<_>>(),
+            [EXCALIDRAW, NOTE, CANVAS, SVG],
+            "the staged edits are not the four files of the test"
+        );
+
+        let before = tree(&vault_dir);
+        let vault = open_vault(&vault_dir, &state_dir);
+        for (path, edited) in &edits {
+            let baseline = before
+                .get(path)
+                .unwrap_or_else(|| panic!("{path} is not in the synced notebook"));
+            assert_ne!(baseline, edited, "{path}: the staged edit changes nothing");
+            let text = std::str::from_utf8(edited).expect("the staged edit is UTF-8");
+            assert!(
+                vault
+                    .borrow_mut()
+                    .write_text(path, text, ChangeSource::User),
+                "{path}: {}",
+                vault.borrow().error_string()
+            );
+            let (entry, recorded) = newest_snapshot(&vault, path)
+                .unwrap_or_else(|| panic!("{path}: the edit left no version in History"));
+            assert_eq!(entry.reason, "user", "{path}");
+            assert_eq!(
+                &recorded, baseline,
+                "{path}: History does not hold the version the edit replaced"
+            );
+        }
+        drop(vault);
+
+        // The edit changed these four files and nothing else in the folder Syncthing shares; the
+        // versions went to the state folder beside it.
+        let mut expected = before;
+        expected.extend(edits);
+        assert_eq!(tree(&vault_dir), expected);
+        assert!(
+            tree(&state_dir)
+                .keys()
+                .any(|p| p.starts_with("history/objects/")),
+            "no History on disk in {}",
+            state_dir.display()
+        );
+    }
+
+    struct Resolved {
+        original_before: Vec<u8>,
+        copy_bytes: Vec<u8>,
+    }
+
+    /// What every resolved conflict leaves: the copy out of the vault's files and the conflict
+    /// list and in `.trash/` with its bytes, the version the merge replaced in History.
+    fn assert_resolved(
+        vault: &Rc<RefCell<Vault>>,
+        sync: &LiveConflictSync,
+        root: &Path,
+        original: &str,
+        copy: &str,
+        was: &Resolved,
+    ) {
+        assert!(
+            sync.conflicts().iter().all(|c| c.copy != copy),
+            "{copy} is still listed as a conflict"
+        );
+        assert!(!root.join(copy).exists(), "{copy} is still in the notebook");
+        let trashed: Vec<String> = {
+            let vault = vault.borrow();
+            let trash = vault.trash();
+            trash
+                .into_iter()
+                .filter(|f| vault.trash_info(&f.path).original == copy)
+                .map(|f| f.path)
+                .collect()
+        };
+        assert_eq!(trashed.len(), 1, "{copy} is not in the trash: {trashed:?}");
+        assert!(trashed[0].starts_with(&format!("{TRASH_FOLDER}/")));
+        assert_eq!(
+            fs::read(root.join(&trashed[0])).expect("read the trashed copy"),
+            was.copy_bytes,
+            "{copy}: the trash holds other bytes"
+        );
+        let (_, previous) = newest_snapshot(vault, original)
+            .unwrap_or_else(|| panic!("{original}: nothing in History after the merge"));
+        assert_eq!(
+            previous, was.original_before,
+            "{original}: History does not hold the version the merge replaced"
+        );
+    }
+
+    #[test]
+    #[ignore = "requires live Syncthing; run scripts/syncthing-conflict-test.sh"]
+    fn conflict_resolver_merges_with_history_base() {
+        let conflict_dir = env_path("BRULION_SYNCTHING_CONFLICT_DIR");
+        let state_dir = env_path("BRULION_SYNCTHING_STATE_DIR");
+        let note_base = fs::read_to_string(env_path("BRULION_SYNCTHING_NOTE_BASE_FILE"))
+            .expect("read the note both devices started from");
+        let canvas_base = fs::read_to_string(env_path("BRULION_SYNCTHING_CANVAS_BASE_FILE"))
+            .expect("read the canvas both devices started from");
+
+        // A copy of the device's notebook and of its state: the running daemons see nothing.
+        let tmp = TempDir::new("syncthing-resolver");
+        let root = tmp.0.join("vault");
+        let state = tmp.0.join("state");
+        copy_tree(&conflict_dir, &root);
+        copy_tree(&state_dir, &state);
+
+        let vault = open_vault(&root, &state);
+        let ws = LiveWorkspace(Rc::clone(&vault));
+        let mut sync = LiveConflictSync(Rc::clone(&vault));
+
+        // What the device's offline edits left in its History: the version both devices had.
+        for (path, base) in [(NOTE, &note_base), (CANVAS, &canvas_base)] {
+            let seeded = newest_snapshot(&vault, path)
+                .map(|(_, bytes)| String::from_utf8_lossy(&bytes).into_owned());
+            assert_eq!(
+                seeded.as_ref(),
+                Some(base),
+                "{path}: the device's History does not hold the version both devices started from"
+            );
+        }
+        // Other versions History may hold beside it, newer ones: none of them is the base.
+        {
+            let vault = vault.borrow();
+            let history = vault.history().expect("History");
+            for (path, decoys) in [
+                (
+                    NOTE,
+                    [
+                        "# Zażółć gęślą jaźń — ąćęłńóśźż\n\n- [ ] Kupić ser\n",
+                        "# Lista lektur\n\n- Pan Tadeusz\n- Lalka\n",
+                    ],
+                ),
+                (CANVAS, ["{}", "to nie jest płótno: ąćęłńóśźż\n"]),
+            ] {
+                for decoy in decoys {
+                    assert!(history.snapshot(path, decoy, "sync"), "{path}");
+                }
+                assert_eq!(history.list(path).len(), 3, "{path}");
+            }
+        }
+
+        let listed = sync.conflicts();
+        assert_eq!(
+            listed
+                .iter()
+                .map(|c| c.original.as_str())
+                .collect::<Vec<_>>(),
+            [EXCALIDRAW, NOTE, CANVAS, SVG],
+            "expected one real Syncthing conflict copy per file: {listed:?}"
+        );
+
+        let mut r = ConflictResolver::new();
+        for conflict in &listed {
+            let (original, copy) = (conflict.original.as_str(), conflict.copy.as_str());
+            assert_eq!(conflict.source, "syncthing");
+            assert!(copy.contains(".sync-conflict-"), "{copy}");
+            assert!(!conflict.time.is_empty() && !conflict.device.is_empty());
+            let was = Resolved {
+                original_before: fs::read(root.join(original)).expect("read the original"),
+                copy_bytes: fs::read(root.join(copy)).expect("read the copy"),
+            };
+
+            r.set_copy(copy, Some(&ws), Some(&sync));
+            assert!(r.loaded(), "{copy} was not loaded");
+            assert!(r.original_exists() && !r.identical(), "{original}");
+            let _ = r.take_events();
+
+            match original {
+                SVG | EXCALIDRAW => {
+                    assert_eq!(r.kind(), ConflictKind::Drawing, "{original}");
+                    assert!(!r.copy_is_older() && !r.notes_differ(), "{original}");
+                    assert!(r.can_merge_drawings(), "{original}");
+                    let counts = r.drawing_counts().expect("the drawings' counts");
+                    assert!(
+                        counts.only_ours > 0 && counts.only_theirs > 0,
+                        "{original}: both devices drew: {counts:?}"
+                    );
+                    let expected: BTreeSet<String> = stroke_ids(&was.original_before)
+                        .into_iter()
+                        .chain(stroke_ids(&was.copy_bytes))
+                        .collect();
+                    assert_eq!(counts.merged, expected.len(), "{original}");
+
+                    assert!(r.merge_drawings(&ws, &mut sync), "{:?}", r.take_events());
+                    let merged = fs::read(root.join(original)).expect("read the merged drawing");
+                    assert_eq!(stroke_ids(&merged), expected, "{original}");
+                    let file = read_drawing_file(&merged).expect("the merged drawing");
+                    if original == EXCALIDRAW {
+                        assert_eq!(file.format, FileFormat::ExcalidrawMarkdown);
+                        assert!(expected.contains("kreska-z-laptopa-ąćęł"), "{expected:?}");
+                        assert!(expected.contains("kreska-z-telefonu-ńóśźż"), "{expected:?}");
+                        let text = String::from_utf8(merged).expect("UTF-8");
+                        assert!(text.contains("Notatka z tyłu: Zażółć gęślą jaźń"));
+                    } else {
+                        assert_eq!(file.format, FileFormat::Svg);
+                    }
+                }
+                NOTE => {
+                    assert_eq!(r.kind(), ConflictKind::Text);
+                    assert!(r.has_base(), "no base picked from History for {NOTE}");
+                    assert_eq!(r.base(), note_base, "the base is not the common version");
+                    assert_eq!(
+                        r.base_when().len(),
+                        "2026-12-14 09:30".len(),
+                        "{}",
+                        r.base_when()
+                    );
+                    assert!(!r.copy_is_older());
+                    assert!(r.clean(), "the devices edited other lines: {:?}", r.hunks());
+                    assert_eq!(r.collisions(), 0);
+                    let merged = r.merged().to_owned();
+                    for line in [
+                        "# Zażółć gęślą jaźń — ąćęłńóśźż",
+                        "- [ ] Kupić żółty ser, ćwikłę i ogórki",
+                        "- [ ] Sprawdzić łącze światłowodowe",
+                        "- [ ] Odebrać książkę od Łucji w środę",
+                        "- [ ] Dodać notatkę z laptopa: ąćęłńóśźż",
+                        "- [ ] Dopisać z telefonu: ĄĆĘŁŃÓŚŹŻ",
+                    ] {
+                        assert_eq!(
+                            merged.lines().filter(|l| *l == line).count(),
+                            1,
+                            "{line:?} in {merged:?}"
+                        );
+                    }
+                    assert_eq!(merged.lines().count(), 7, "{merged:?}");
+
+                    assert!(
+                        r.apply_merged(&merged, &ws, &mut sync),
+                        "{:?}",
+                        r.take_events()
+                    );
+                    assert_eq!(fs::read_to_string(root.join(NOTE)).unwrap(), merged);
+                }
+                CANVAS => {
+                    assert_eq!(r.kind(), ConflictKind::Canvas);
+                    assert!(r.has_base(), "no base picked from History for {CANVAS}");
+                    assert_eq!(r.base(), canvas_base, "the base is not the common version");
+                    assert!(!r.copy_is_older());
+                    assert!(r.can_merge_canvases());
+                    let counts = r.canvas_counts().expect("the canvases' counts");
+                    assert!(
+                        counts.only_ours > 0 && counts.only_theirs > 0 && counts.changed > 0,
+                        "both devices added and changed cards: {counts:?}"
+                    );
+                    // Six cards and four connections: with the base, the card one device deleted
+                    // stays deleted (a union of the two versions would bring it back).
+                    assert_eq!(counts.merged, 10, "{counts:?}");
+
+                    assert!(r.merge_canvases(&ws, &mut sync), "{:?}", r.take_events());
+                    let text = fs::read_to_string(root.join(CANVAS)).unwrap();
+                    let merged = read_canvas(&text).expect("the merged canvas");
+                    let node = |id: &str| {
+                        merged
+                            .node(id)
+                            .unwrap_or_else(|| panic!("no card {id} in {text}"))
+                    };
+                    // One card changed on both devices, field by field: the laptop's text, the
+                    // phone's place.
+                    let bed = node("grzadka");
+                    assert_eq!(bed.text, "Grządka warzywna: ąćęłńóśźż + pomidory (laptop)");
+                    assert_eq!((bed.x, bed.y), (-40.0, -120.0));
+                    assert_eq!(node("sciezka").text, "Ścieżka żwirowa (poszerzyć w środę)");
+                    assert_eq!(
+                        node("szklarnia-laptop-ąćęł").text,
+                        "Szklarnia z laptopa: ąćęłńóśźż"
+                    );
+                    assert_eq!(
+                        node("oczko-telefon-ńóśźż").text,
+                        "Oczko wodne z telefonu: ĄĆĘŁŃÓŚŹŻ"
+                    );
+                    assert!(merged.node("kompost").is_none(), "{text}");
+                    let cards: BTreeSet<&str> =
+                        merged.nodes.iter().map(|n| n.id.as_str()).collect();
+                    assert_eq!(
+                        cards,
+                        BTreeSet::from([
+                            "altana",
+                            "grzadka",
+                            "oczko-telefon-ńóśźż",
+                            "sciezka",
+                            "studnia",
+                            "szklarnia-laptop-ąćęł",
+                        ])
+                    );
+                    let edges: BTreeSet<&str> =
+                        merged.edges.iter().map(|e| e.id.as_str()).collect();
+                    assert_eq!(
+                        edges,
+                        BTreeSet::from([
+                            "altana-oczko",
+                            "grzadka-sciezka",
+                            "grzadka-szklarnia",
+                            "sciezka-altana",
+                        ])
+                    );
+                    assert!(text.contains("Dojście: żółć"), "{text}");
+                }
+                other => panic!("unexpected conflict of {other}"),
+            }
+
+            let events = r.take_events();
+            assert!(
+                events
+                    .iter()
+                    .any(|e| matches!(e, ConflictEvent::Resolved(_))),
+                "{original}: {events:?}"
+            );
+            assert!(!r.loaded() && r.copy().is_empty(), "{original}");
+            assert_resolved(&vault, &sync, &root, original, copy, &was);
+        }
+
+        // Nothing left to resolve; the four copies are in the trash and nowhere else.
+        assert!(sync.conflicts().is_empty(), "{:?}", sync.conflicts());
+        drop((ws, sync, vault));
+        let copies: Vec<String> = tree(&root)
+            .into_keys()
+            .filter(|p| p.contains(".sync-conflict-"))
+            .collect();
+        assert_eq!(copies.len(), 4, "{copies:?}");
+        assert!(
+            copies.iter().all(|p| p.starts_with(".trash/")),
+            "conflict copies outside the trash: {copies:?}"
+        );
+    }
 }
