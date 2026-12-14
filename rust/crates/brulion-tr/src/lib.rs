@@ -8,11 +8,11 @@
 //! # assert_eq!(moved, "Moved Dom.md to Archiwum");
 //! ```
 //!
-//! The catalogs stay Qt's `.ts` files (`i18n/`) while Qt is in the app: `scripts/rust-tr.py` finds
-//! every `tr!` of the crates and adds its text where lupdate collects it (and to the catalogs), and
-//! the host — the bridge, `brulion-bridge` — sets the translator, which asks Qt's
-//! `QCoreApplication::translate` with the same context, text and disambiguation. Without a
-//! translator (tests, a tool without Qt) a text stays English.
+//! Qt's `.ts` catalogs (R12) left with Qt; the texts translated in the pure-Rust app have rows in
+//! the built-in [`CATALOG`] (Polish and German, keyed by the exact context, text and
+//! disambiguation), and [`catalog_translator`] gives the host a translator of one language for
+//! [`set_translator`]. Without a translator (tests, a tool, a host that sets none) a text stays
+//! English, and so does a text the catalog does not have.
 //!
 //! The context and the text are string literals (the script reads them from the source); the
 //! context names where a translator sees the text, as `tr()`'s class does in C++ —
@@ -20,6 +20,10 @@
 //! text, in order: `%1` by the first, `%2` by the second (a marker without an argument stays).
 
 #![forbid(unsafe_code)]
+
+mod catalog;
+
+pub use catalog::{CATALOG, CatalogEntry, CatalogLanguage, catalog_text, catalog_translator};
 
 use std::fmt::Display;
 use std::sync::{Arc, RwLock};
