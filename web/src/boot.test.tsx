@@ -139,4 +139,54 @@ describe('App before its dictionary is loaded', () => {
       window.localStorage.clear();
     }
   });
+
+  it('keeps the app mounted when switching to an unloaded language after startup', async () => {
+    vi.resetModules();
+    let releaseEnglish!: () => void;
+    const englishGate = new Promise<void>((resolve) => {
+      releaseEnglish = resolve;
+    });
+    vi.doMock('@/i18n/en', async (importOriginal: () => Promise<Record<string, unknown>>) => {
+      await englishGate;
+      return importOriginal();
+    });
+    try {
+      const fresh = await import('./boot');
+      const rpc = await import('@/rpc');
+      const store = await import('@/store/appStore');
+      const i18n = await import('@/i18n');
+      await i18n.loadLanguage('pl');
+      expect(i18n.isLanguageLoaded('en')).toBe(false);
+
+      const { el, createRootFn } = mountPoint();
+      const client = new rpc.BrulionClient(rpc.createMockTransport({ language: 'pl' }));
+      await act(async () => {
+        await fresh.startApp(el, { initRuntime: async () => ({ client }), createRootFn });
+      });
+      await waitFor(() => expect(store.useAppStore.getState().ready).toBe(true));
+      const journalBefore = await screen.findByTestId('journal-view');
+      expect(screen.queryByTestId('boot-frame')).toBeNull();
+
+      // Switch UI language to English while its chunk is still loading: the shell must stay
+      // mounted (preserving view/local state such as the active Settings section) rather than
+      // flashing back to BootFrame.
+      act(() => {
+        store.useAppStore.setState({ language: 'en' });
+      });
+      expect(screen.queryByTestId('boot-frame')).toBeNull();
+      expect(screen.getByTestId('journal-view')).toBe(journalBefore);
+
+      await act(async () => {
+        releaseEnglish();
+        await i18n.loadLanguage('en');
+      });
+      expect(screen.getByTestId('journal-view')).toBe(journalBefore);
+      expect(i18n.isLanguageLoaded('en')).toBe(true);
+      expect(window.localStorage.getItem('brulion.uiLanguage')).toBe('en');
+      store.useAppStore.getState().dispose();
+    } finally {
+      vi.doUnmock('@/i18n/en');
+      window.localStorage.clear();
+    }
+  });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { isAnyLanguageLoaded, isLanguageLoaded, loadLanguage, rememberLanguage } from '@/i18n';
 import { useDictionariesRevision } from '@/i18n/useI18n';
 import type { BrulionClient } from '@/rpc';
@@ -26,6 +26,9 @@ export function App({
   const bootstrap = useAppStore((s) => s.bootstrap);
   const language = useAppStore((s) => s.language);
   const settled = useAppStore((s) => s.ready || s.error !== null);
+  const [initialLanguageReady, setInitialLanguageReady] = useState(
+    () => settled && isLanguageLoaded(language),
+  );
   useDictionariesRevision();
 
   useEffect(() => {
@@ -42,6 +45,15 @@ export function App({
     }
   }, [settled, language]);
 
+  const currentLanguageLoaded = isLanguageLoaded(language);
+  const hasInitialLanguage = initialLanguageReady || (settled && currentLanguageLoaded);
+
+  useEffect(() => {
+    if (settled && currentLanguageLoaded && !initialLanguageReady) {
+      setInitialLanguageReady(true);
+    }
+  }, [settled, currentLanguageLoaded, initialLanguageReady]);
+
   const windowParams = useMemo(() => {
     const search = typeof window !== 'undefined' ? window.location.search : '';
     const params = new URLSearchParams(search);
@@ -55,8 +67,12 @@ export function App({
     return { kind, pageId, text };
   }, [windowKindOverride, windowPageIdOverride, windowInitialTextOverride]);
 
-  // Nothing translated may show before a dictionary is loaded, nor the app before its own.
-  const dictionaryReady = settled ? isLanguageLoaded(language) : isAnyLanguageLoaded();
+  // Nothing translated may show before a dictionary is loaded, nor the app before its initial
+  // notebook language is ready. Once shown, switching languages loads the new dictionary in place
+  // so the shell stays mounted and view state (e.g. the open Settings section) is preserved.
+  const dictionaryReady = settled
+    ? hasInitialLanguage && isAnyLanguageLoaded()
+    : isAnyLanguageLoaded();
   const interactive = settled && dictionaryReady;
   useEffect(() => {
     if (interactive) reportInteractive();
