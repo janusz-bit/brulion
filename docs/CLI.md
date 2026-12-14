@@ -1798,7 +1798,11 @@ brulion-cli app changes && brulion-cli app revert          # what changed, and a
   (`value` and `checked` as a user's input would, so the app hears of it) — and answers the value
   before and after. It is a developer's experiment: an inline style **overrides the theme** for
   that item until the app makes the item again; revert writes the old value back (nothing, when
-  the item is gone). Lasting changes belong in the theme, a setting or an extension.
+  the item is gone). Lasting changes belong in the theme, a setting or an extension. One
+  attribute has a meaning of its own, for the app's end-to-end tests: `data-render-fault` with
+  the name of an error boundary (`view`, `inspector`, `root` …) makes that part of the window
+  fail to render until the attribute is written again (docs/TAURI.md "When a view fails to
+  render").
 * **events**: the app keeps its last 500 events while the socket listens — `route` (the main
   view's route), `toast`, `console` (a line of the Luau console), `live` (the live changes
   changed), `extensions` (extensions, commands or UI items changed), `notes` (files of the

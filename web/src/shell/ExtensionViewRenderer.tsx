@@ -21,6 +21,7 @@ import {
   type ExtNodeDto,
   type ExtTimerDto,
 } from '@/rpc';
+import { ViewErrorBoundary } from './ErrorBoundary';
 import { InlineMarkdown } from './InlineMarkdown';
 
 export interface ExtensionViewRendererProps {
@@ -500,7 +501,20 @@ function DeclarativeSvgChart({
   );
 }
 
-export function ExtensionViewRenderer({
+/**
+ * An extension's view, drawn from the tree the extension returned. The tree is the extension's
+ * to get wrong: one that cannot be drawn shows the inline error in the view's place (the host
+ * view's header, with "Reload" and the built-in view, stays), and the next tree is tried anew.
+ */
+export function ExtensionViewRenderer(props: ExtensionViewRendererProps) {
+  return (
+    <ViewErrorBoundary scope="extension-view" name={props.activeViewId} resetKey={props.node}>
+      <ExtensionViewTree {...props} />
+    </ViewErrorBoundary>
+  );
+}
+
+function ExtensionViewTree({
   node,
   activeViewId = '',
   vaultPath = '',

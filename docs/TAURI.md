@@ -663,6 +663,59 @@ of the app, or after a reload — is lost and answered `timeout` when its time i
 the page only briefly and answers without `window` meanwhile: wait for `window` before asking
 the page for anything else.
 
+## When a view fails to render
+
+An error thrown while React renders makes React 19 remove the whole tree it was thrown in: with
+nothing to catch it, a blank window. Error boundaries (`web/src/shell/ErrorBoundary.tsx`) keep
+such a failure where it happened:
+
+| Boundary | Around | What the user sees |
+|---|---|---|
+| `root` (`RootErrorBoundary`, mounted by `web/src/boot.tsx`) | the whole app, in every window | the **recovery screen**: what happened, the error's one line, "Reload", "Copy details" |
+| `view:<destination>` | the destination's view in the sheet (an extension's replacement view too, with "Use built-in view" as another way out) | the inline error in the sheet, "Try again" |
+| `split` | the split pane's page | the inline error, "Try again", "Close" (closes the pane) |
+| `inspector`, `page-tree` | the side panel (also in the tablet's sheet), the page tree | the inline error in the panel's own column |
+| `overlay:<name>` (`OverlayErrorBoundary`) | each dialog, sheet and popover the shell mounts (palette, switcher, shortcuts, settings dialogs, quick capture, the chat pane, …) | a small dialog saying so, "Try again" and "Close" — closing clears the overlay's open flag in the store |
+| `dialog:<label>` | the content of every `Modal` (`web/src/components/Modal.tsx`) | the inline error inside the dialog's frame, which still closes |
+| `extension-view:<view>` | an extension's view tree (`ExtensionViewRenderer`) | the inline error in the view's place; the next tree the extension returns is tried anew |
+
+The rail, the tab strip, the status bar and the phone's chrome have no boundary of their own (a
+failure there is the app's and shows the recovery screen), nor has the lock screen: a lock that
+cannot be drawn must not be closable into the notes.
+
+- **"Try again"** renders the failed content anew. Going elsewhere does the same (another
+  destination, tab or page; a dialog opened again).
+- **What was being typed is saved.** As a boundary catches an error it calls
+  `flushActiveEdits()` (`web/src/shell/draftFlush.ts`, the `brulion:flush-active-edit` window
+  event the app's clean shutdown uses too): every block editor on screen and the "add a block"
+  row hand their text to the shell — the editors of the very content being replaced as well,
+  which is saved once (their clean-up finds it handed over). The recovery screen's "Reload" waits
+  for those saves, a second at most.
+- **The event log** gets one line per failure through `diag_log_event`:
+  `render error (caught) in view:tasks: TypeError: … || stack: … || components: …`. The root is
+  created with `onCaughtError` and `onUncaughtError` (`renderErrorRootOptions`,
+  `web/src/shell/renderErrors.ts`); the boundary reports the same error itself, and one line is
+  written. The same failure of the same place is not written again within five seconds ("Try
+  again" on a view that keeps failing), at most 50 lines per run, and a log that cannot be
+  written is ignored. "Copy details" puts the error, its stack and component stack, the app's
+  version, the platform and the view's name on the clipboard — nothing of the notes; where the
+  clipboard refuses, the text is shown to be selected by hand.
+- **An error nothing caught** (the recovery screen itself failed) leaves the root empty; the
+  root's `onUncaughtError` then puts the plain card of a runtime that cannot start there (the
+  error's message, "Reload").
+- The recovery screen speaks the notebook's language from the loaded dictionary
+  (`web/src/i18n/{en,pl,de}.ts`), and from a copy of those few texts built into it when no
+  dictionary is loaded yet. It keeps answering the remote control.
+
+**For the tests of the real app** a boundary's content can be made to fail: the remote control's
+`setProperty` of the attribute `data-render-fault` on any item, with a boundary's name as its
+value (`view`, `view:journal`, `inspector`, `overlay:shortcuts`, `root`), makes that boundary's
+content throw while it renders until the attribute is written again (another name, `null`,
+`revert`) or the page is loaded again. Nothing else arms such a fault — no setting, command,
+link or global of the page: the one caller is the remote control's DOM bridge
+(`web/src/shell/renderFaults.ts`; `renderFaults.test.tsx` keeps it so), which is off unless the
+app was started with `--remote-control` or the setting, and never fetched before a first request.
+
 ## Desktop end-to-end tests
 
 `tests/desktop/` runs the **real desktop app** — the built `brulion` binary with the real
@@ -732,6 +785,12 @@ Each file starts the app with a new profile and notebook and stops it at its end
 
   Their `todo` tests are gaps known and not fixed yet: a search hit opens its page at the top,
   and Ctrl+Z right after Escape does nothing.
+- `render-errors.test.mjs` — a view made to fail while a block is typed into ("When a view fails
+  to render") shows its error in the sheet, the typing is in the file, the rail, the tabs, the
+  palette and the remote control answer, the event log names the error, and "Spróbuj ponownie"
+  brings the view back once the fault is over; the side panel failing leaves the edited block
+  open with its caret; the app failing as a whole shows the recovery screen, whose "Odśwież"
+  loads the page again with the notes as they were.
 - `cli.test.mjs` (Linux, macOS; needs a built `brulion-cli`) — `brulion-cli app …` finds the
   running app by itself, clicks, types and presses keys into a note, turns the app's errors into
   its exit codes (3, 5, 7), refuses to touch anything with `--read-only`, and says

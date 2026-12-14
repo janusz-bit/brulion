@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import type { ToastItem } from '@/components';
 import { normalizePolishCountdown, translate } from '@/i18n';
 import { findVaultAttachment } from '@/shell/assetUrls';
+import { flushActiveEdits, settleWithin } from '@/shell/draftFlush';
 import { slugifyHeading } from '@/shell/OfmBlocks';
 import {
   canonicalExtensionId,
@@ -1313,26 +1314,7 @@ function consumeOwnEditorVaultEvent(vaultPath: string, reason: string): boolean 
 }
 
 async function flushActiveEditorBeforeQuit(): Promise<void> {
-  const promises: Promise<unknown>[] = [];
-  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
-    try {
-      window.dispatchEvent(
-        new CustomEvent('brulion:flush-active-edit', {
-          detail: { promises },
-        }),
-      );
-    } catch {
-      // Ignore event dispatch errors during shutdown.
-    }
-  }
-  if (promises.length > 0) {
-    await Promise.race([
-      Promise.allSettled(promises),
-      new Promise<void>((resolve) => {
-        setTimeout(resolve, 500);
-      }),
-    ]);
-  }
+  await settleWithin(flushActiveEdits(), 500);
 }
 
 async function syncAndroidRemindersBestEffort(

@@ -13,8 +13,10 @@ import {
   IPC_UI_INTERNAL_METHODS,
   type UiItem,
 } from './ipcDomBridge';
+import { ViewErrorBoundary } from './ErrorBoundary';
 import { inputTimings, parseKeySequence, strokesForText } from './ipcDomInput';
 import { startIpcToastLog } from './ipcToastLog';
+import { clearInjectedRenderFaults } from './renderFaults';
 
 let nextReqId = 1;
 
@@ -834,5 +836,45 @@ describe('one gesture at a time', () => {
     expect(replies[1]!.errorMessage).toMatch(/client left/);
     expect(byId<HTMLInputElement>('a').value).toBe('raz');
     expect(byId<HTMLInputElement>('b').value).toBe('dwa');
+  });
+});
+
+describe('a render fault made on purpose (setProperty of data-render-fault)', () => {
+  afterEach(() => {
+    clearInjectedRenderFaults();
+  });
+
+  it('fails the boundary the attribute names until the attribute is written again', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    render(
+      <div data-testid="shell">
+        <nav data-testid="rail">szyna</nav>
+        <ViewErrorBoundary scope="view" name="tasks">
+          <p data-testid="view">zadania: żółw</p>
+        </ViewErrorBoundary>
+      </div>,
+    );
+    const shell = (await ok<{ items: UiItem[] }>('find', { objectName: 'shell' })).items[0]!;
+
+    let reply!: Record<string, unknown>;
+    await act(async () => {
+      reply = await ok('setProperty', { handle: shell.handle, name: 'data-render-fault', value: 'view' });
+    });
+    expect(reply).toMatchObject({ name: 'data-render-fault', before: null, after: 'view' });
+    expect(document.querySelector('[data-testid="view"]')).toBeNull();
+    const failed = (await ok<{ items: UiItem[] }>('find', { objectName: 'render-error' })).items;
+    expect(failed).toHaveLength(1);
+    // Beside the failed view the window is found and answers as before.
+    expect((await ok<{ items: UiItem[] }>('find', { text: 'szyna' })).items).toHaveLength(1);
+
+    // What `revert` does: the old value written back ends the fault.
+    await act(async () => {
+      reply = await ok('setProperty', { handle: shell.handle, name: 'data-render-fault', value: null });
+    });
+    expect(reply).toMatchObject({ before: 'view', after: null });
+    await act(async () => {
+      await ok('click', { objectName: 'render-error-retry' });
+    });
+    expect(byId('view')).toHaveTextContent('zadania: żółw');
   });
 });

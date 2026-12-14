@@ -10390,3 +10390,161 @@ input[type='checkbox'].b-switch:focus-visible {
 .shell-inspector__tabs .b-segmented__item > span {
   min-width: 0;
 }
+
+/* Render errors (docs/TAURI.md "When a view fails to render"): the inline error of a view, a
+   side panel or a dialog, and the recovery screen of the whole window. Crimson marks the error,
+   the words stay ink; coral is the recovery screen's one action. */
+.render-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--brulion-space-2);
+  min-width: 0;
+  color: var(--brulion-fg);
+  font-family: var(--brulion-font-ui);
+}
+
+.render-error--view {
+  width: 100%;
+  max-width: 560px;
+  margin: 0 auto;
+  padding: var(--brulion-space-12) var(--brulion-space-6);
+}
+
+.render-error--panel {
+  padding: var(--brulion-space-4);
+}
+
+.render-error--dialog {
+  padding: var(--brulion-space-6);
+}
+
+.render-error__title {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--brulion-space-2);
+  margin: 0;
+  font-size: var(--brulion-text-title);
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.render-error--panel .render-error__title {
+  font-size: var(--brulion-text-body);
+}
+
+.render-error__mark {
+  flex: none;
+  margin-top: 0.2em;
+  color: var(--brulion-danger-text);
+}
+
+.render-error__hint {
+  margin: 0;
+  color: var(--brulion-fg-muted);
+  font-size: var(--brulion-text-body);
+  line-height: 1.5;
+}
+
+.render-error__message,
+.recovery-screen__message {
+  margin: 0;
+  max-width: 100%;
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-label);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+  user-select: text;
+}
+
+.render-error__actions,
+.recovery-screen__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--brulion-space-2);
+  margin-top: var(--brulion-space-2);
+}
+
+.render-error__details {
+  width: 100%;
+  margin-top: var(--brulion-space-2);
+  padding: var(--brulion-space-2) var(--brulion-space-3);
+  border: none;
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-sunken);
+  color: var(--brulion-fg);
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-label);
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.b-modal--render-error {
+  max-width: 460px;
+}
+
+.recovery-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(var(--brulion-space-6), var(--brulion-safe-top)) var(--brulion-space-6)
+    max(var(--brulion-space-6), var(--brulion-safe-bottom));
+  overflow-y: auto;
+  background: var(--brulion-bg);
+  color: var(--brulion-fg);
+  font-family: var(--brulion-font-ui);
+}
+
+.recovery-screen__card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--brulion-space-3);
+  width: 100%;
+  max-width: 480px;
+}
+
+.recovery-screen__title {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--brulion-space-2);
+  margin: 0;
+  font-size: var(--brulion-text-day-heading);
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+.recovery-screen__mark {
+  flex: none;
+  margin-top: 0.3em;
+  color: var(--brulion-danger-text);
+}
+
+.recovery-screen__body {
+  margin: 0;
+  color: var(--brulion-fg-muted);
+  font-size: var(--brulion-text-transcript);
+  line-height: 1.55;
+}
+
+:root[data-mobile-shell='true'] .render-error .b-btn,
+:root[data-mobile-shell='true'] .recovery-screen .b-btn {
+  min-height: 44px;
+}
+
+@media (pointer: coarse) {
+  .render-error .b-btn,
+  .recovery-screen .b-btn {
+    min-height: 44px;
+  }
+}

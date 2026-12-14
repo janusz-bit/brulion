@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, type ReactNode } from 'react';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
+import { ViewErrorBoundary } from '@/shell/ErrorBoundary';
 import { useOverlay } from '@/shell/overlayStack';
 
 const FOCUSABLE_SELECTOR = [
@@ -131,7 +132,15 @@ export function Modal({
         tabIndex={-1}
         className={`b-modal ${className}`.trim()}
       >
-        {children}
+        {/* A dialog whose content fails to render says so in its own frame and can be closed. */}
+        <ViewErrorBoundary
+          scope="dialog"
+          name={ariaLabel}
+          layout="dialog"
+          onClose={handleEscapeOrBack}
+        >
+          {children}
+        </ViewErrorBoundary>
       </div>
     </div>
   );
