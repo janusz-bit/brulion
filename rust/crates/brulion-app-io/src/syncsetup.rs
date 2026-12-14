@@ -338,7 +338,7 @@ pub fn describe_connection_error(
                 );
                 hint = tr!(
                     "brulion::ioviews::NextcloudSetup",
-                    "Ways that work: use the Brulion app for Linux or Android (no such limit there); host Brulion's web version on the same server as Nextcloud (on NixOS the module services.brulion-web with its Nextcloud proxy); or add CORS headers for this site on the server. See docs/WEB.md."
+                    "Ways that work: use the Brulion app for Linux or Android (no such limit there); host Brulion's web version on the same server as Nextcloud (on NixOS the module services.brulion-web with its Nextcloud proxy); or add CORS headers for this site on the server. See docs/WASM.md."
                 );
             } else if contains_any_ci(
                 detail,

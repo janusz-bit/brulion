@@ -100,7 +100,7 @@ pub fn write_index_cache_file(fs: &dyn VaultFs, path: &str, bytes: &[u8]) -> Res
 }
 
 /// The largest index cache worth writing where storage has a quota (the browser's IndexedDB,
-/// docs/WEB.md): the cache file it replaces (`replaced` bytes) plus half of what is still free, so
+/// docs/WASM.md): the cache file it replaces (`replaced` bytes) plus half of what is still free, so
 /// notes, History and settings keep the other half — never more than `cap`. Unknown `usage` or
 /// `quota` (< 0, quota 0): `cap`. For [`KeeperPolicy::max_bytes`].
 pub fn index_cache_budget(usage: i64, quota: i64, replaced: i64, cap: i64) -> i64 {

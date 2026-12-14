@@ -1,7 +1,7 @@
 {
   "name": "brulion-web-tests",
   "private": true,
-  "description": "Browser tests of Brulion's web build: pictures from the internet and pen pressure in Chromium and Firefox (docs/WEB.md \"Testy w przeglądarkach\").",
+  "description": "Playwright E2E suites for Brulion's Rust+WASM browser app, Web Clipper, and published pages (docs/WASM.md \"Headless Chromium Playwright E2E Suite\").",
   "type": "module",
   "scripts": {
     "test": "playwright test"

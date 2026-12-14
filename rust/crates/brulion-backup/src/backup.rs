@@ -21,7 +21,7 @@ use jiff::civil::DateTime;
 use sha1::{Digest, Sha1};
 
 pub const DEFAULT_KEEP: i32 = 7;
-/// The browser keeps its files in memory as well as in IndexedDB (docs/WEB.md): fewer copies.
+/// The browser keeps its files in memory as well as in IndexedDB (docs/WASM.md): fewer copies.
 pub const BROWSER_DEFAULT_KEEP: i32 = 2;
 pub const MIN_KEEP: i32 = 1;
 pub const MAX_KEEP: i32 = 100;

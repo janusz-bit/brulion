@@ -1,5 +1,5 @@
 //! Incoming shares and desktop "Open with" handling (`src/app/shell/appshare.cpp`, docs/ANDROID.md,
-//! docs/WEB.md, docs/WINDOWS.md, docs/NIXOS.md): validates and reads shared files, builds dialog
+//! docs/WASM.md, docs/WINDOWS.md, docs/NIXOS.md): validates and reads shared files, builds dialog
 //! previews, detects opened files that already belong to the open notebook, merges consecutive
 //! `--open` shares, saves shares to today's journal or new pages, and safely cleans up temporary
 //! share inbox folders.

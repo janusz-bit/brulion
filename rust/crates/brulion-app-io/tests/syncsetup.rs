@@ -706,6 +706,62 @@ fn webdav_network_tls_and_browser_cors() {
 }
 
 #[test]
+fn browser_cors_hint_references_wasm_docs() {
+    let retired_doc = concat!("docs/", "WEB", ".md");
+
+    let err = WebDavError {
+        code: WebDavErrorCode::Network,
+        status: 0,
+        message: "Błąd połączenia z chmurą żółć".to_owned(),
+        url: String::new(),
+    };
+    let direct = describe_connection_error(&err, true, "https://chmura.zażółć.pl");
+    assert!(!direct.ok);
+    assert_eq!(direct.code, "cors");
+    assert_eq!(direct.details, "Błąd połączenia z chmurą żółć");
+    assert!(
+        direct.hint.contains("docs/WASM.md"),
+        "expected browser CORS hint to point to docs/WASM.md: {}",
+        direct.hint
+    );
+    assert!(
+        !direct.hint.contains(retired_doc),
+        "browser CORS hint must not point to retired browser doc: {}",
+        direct.hint
+    );
+
+    let server = FakeWebDav::new("Łucja", "hasło-źdźbło");
+    server.set_network_error(Some("Połączenie odrzucone przez przeglądarkę"));
+    let transport = server.transport();
+    let loop_handle = ManualLoop::new();
+    let mut form = NextcloudSetup::new(
+        Some(Rc::clone(&transport) as Rc<dyn HttpTransport>),
+        loop_handle.post(),
+        fixed_now(),
+    );
+    form.set_enabled(true);
+    form.set_url("https://chmura.zażółć.pl");
+    form.set_user("Łucja");
+    form.set_password("hasło-źdźbło");
+    form.set_folder("Notatki źródłowe");
+    form.set_browser(true);
+    form.test_connection(None);
+    pump_all(&loop_handle, &transport, &mut form);
+    let via_setup = form.test_result().expect("browser cors result");
+    assert_eq!(via_setup.code, "cors");
+    assert!(
+        via_setup.hint.contains("docs/WASM.md"),
+        "expected NextcloudSetup CORS hint to point to docs/WASM.md: {}",
+        via_setup.hint
+    );
+    assert!(
+        !via_setup.hint.contains(retired_doc),
+        "NextcloudSetup CORS hint must not point to retired browser doc: {}",
+        via_setup.hint
+    );
+}
+
+#[test]
 fn webdav_invalid_form_is_not_sent() {
     let server = FakeWebDav::new("jan", "hasło-źdźbło");
     let transport = server.transport();

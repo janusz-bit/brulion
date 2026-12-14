@@ -84,8 +84,8 @@ pub struct FeedResult {
     pub url: Url,
     /// Failures: network, timeout, auth (a private feed), not found, parse.
     pub error: WebDavError,
-    /// The browser refused the answer: no status at all, typically CORS (docs/WEB.md "Calendars
-    /// in the browser").
+    /// The browser refused the answer: no status at all, typically CORS (docs/WASM.md
+    /// "Browser Capabilities & Limitations").
     pub maybe_cors: bool,
 }
 
