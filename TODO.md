@@ -315,17 +315,6 @@ no open items left.
   * **Tests:** Vitest editor keyboard/autocomplete tests and a desktop E2E test in `tests/desktop/`
     verifying both picking a suggestion and following a link via `Alt+Enter`.
 
-* **Honor selected language (e.g. English) when creating the first-run welcome journal** *(proposed
-  by Opus 5.5 in PR #316, 2026-12-14)*
-  * **Problem:** Picking English in the first-run setup (even with `LANG=en_US.UTF-8`) still writes
-    the Polish welcome starter content ("Witaj w Brulionie — to Twój dzisiejszy dziennik") into
-    today's journal because `welcome_starter_content(language)` in `src-tauri/src/backend.rs`
-    receives the wrong language.
-  * **Done when:** First-run setup passes the user's chosen language (`en`/`pl`/`de`) through to
-    `welcome_starter_content` so today's starter journal is written in the selected language.
-  * **Tests:** Rust test in `src-tauri` for `welcome_starter_content` across `en`/`pl`/`de` and a
-    desktop E2E case in `tests/desktop/first-run.test.mjs` completing setup in English.
-
 * **Avoid exposing host Tailscale tailnet identity in isolated/fresh profiles (`Agents → Devices`)**
   *(proposed by Opus 5.5 in PR #316, 2026-12-14)*
   * **Problem:** An isolated profile (`scripts/app-control.sh` or fresh profile where remote device
