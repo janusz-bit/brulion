@@ -55,6 +55,10 @@
 //!   versions are merged; the C++ store listed each as one more comment, so a comment two devices
 //!   wrote at once showed twice. ([`CommentStore::remove`] still puts one into the trash by its
 //!   id, as it does any file of the folder: the way to discard a copy.)
+//! * An answer joins the thread of the comment it answers wherever the two sort ([`threads_of`]): in
+//!   the same second with its file's name first, or written earlier by a clock that was behind.
+//!   The C++ walked the comments in order and started a thread of its own for an answer to a
+//!   comment not seen yet, so such an answer showed apart from its question.
 //! * [`CommentStore::add_with_extra`] writes a new comment together with keys Brulion does not
 //!   know (the text it quotes: `quote`), in the one write of its file; the C++ store has `add`
 //!   alone, and such a key took a second write of the file.
@@ -438,32 +442,107 @@ fn instant_ms(c: &Comment, zone: &jiff::tz::TimeZone) -> Option<i64> {
     Some(ts.as_millisecond())
 }
 
-/// Threads of `comments` in the order their first comments were written (a local time in
-/// `zone`); an answer to an answer joins the thread; an answer to a comment that is gone (or not
-/// written before it) starts one of its own.
+/// Threads of `comments`: an answer joins the thread of the comment it answers (an answer to an
+/// answer too), wherever the two sort — in the same second, its file's name before its parent's,
+/// or written earlier by a clock that was behind; an answer to a comment that is not in
+/// `comments` (gone) starts a thread of its own.
+///
+/// The order: comments sort by their instant (a local time in `zone`; no time first), equal ones
+/// keeping the order given (the store's: by file name). Threads follow in that order of their
+/// first comments, and the answers of a thread in that order too — except that an answer never
+/// comes before the comment it answers: one that sorts before it follows it directly (its own
+/// such answers after it), ahead of the comments sorted after it.
+///
+/// `reply-to` names the comment of that id sorted last before the answer, else the first after
+/// it (ids are file names: one each in a store). Damaged files that answer each other round in a
+/// circle (or a file itself) make one thread, started by the one of them sorted first.
 pub fn threads_of(mut comments: Vec<Comment>, zone: &jiff::tz::TimeZone) -> Vec<Thread> {
     comments.sort_by_cached_key(|c| instant_ms(c, zone)); // (stable)
-    let mut root_of: HashMap<String, String> = HashMap::new(); // id -> its thread's first comment
-    let mut thread_at: HashMap<String, usize> = HashMap::new();
-    let mut threads: Vec<Thread> = Vec::new();
-    for c in comments {
-        let root = if c.reply_to.is_empty() {
-            String::new()
-        } else {
-            root_of.get(&c.reply_to).cloned().unwrap_or_default()
+    let n = comments.len();
+    // The positions of each id, ascending.
+    let mut at_of: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, c) in comments.iter().enumerate() {
+        at_of.entry(c.id.as_str()).or_default().push(i);
+    }
+    // The comment each answers, by position.
+    let mut parent: Vec<Option<usize>> = comments
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            if c.reply_to.is_empty() {
+                return None;
+            }
+            let at = at_of.get(c.reply_to.as_str())?;
+            let before = at.partition_point(|&j| j < i); // at[..before] sort before it
+            let after = before + usize::from(at.get(before) == Some(&i)); // (not itself)
+            before
+                .checked_sub(1)
+                .map(|k| at[k])
+                .or_else(|| at.get(after).copied())
+        })
+        .collect();
+    drop(at_of);
+    // Each one's thread's first comment, breaking circles at their first member.
+    let mut root: Vec<Option<usize>> = vec![None; n];
+    let mut on_path = vec![false; n];
+    for start in 0..n {
+        let mut path = Vec::new();
+        let mut cur = start;
+        let first = loop {
+            if let Some(r) = root[cur] {
+                break r;
+            }
+            if on_path[cur] {
+                let circle = path.iter().position(|&p| p == cur).unwrap_or(0);
+                let first = path[circle..].iter().copied().min().unwrap_or(cur);
+                parent[first] = None;
+                break first;
+            }
+            on_path[cur] = true;
+            path.push(cur);
+            match parent[cur] {
+                None => break cur,
+                Some(p) => cur = p,
+            }
         };
-        if root.is_empty() {
-            root_of.insert(c.id.clone(), c.id.clone());
-            thread_at.insert(c.id.clone(), threads.len());
+        for p in path {
+            on_path[p] = false;
+            root[p] = Some(first);
+        }
+    }
+    // The threads, then their answers: each placed once the comment it answers is.
+    let mut thread_at: Vec<usize> = vec![0; n];
+    let mut threads: Vec<Thread> = Vec::new();
+    let mut slots: Vec<Option<Comment>> = comments.into_iter().map(Some).collect();
+    for i in 0..n {
+        if parent[i].is_none() {
+            thread_at[i] = threads.len();
             threads.push(Thread {
-                first: c,
+                first: slots[i].take().unwrap_or_default(),
                 replies: Vec::new(),
             });
+        }
+    }
+    let mut placed = vec![false; n];
+    let mut waiting: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for i in 0..n {
+        if let Some(p) = parent[i]
+            && !placed[p]
+        {
+            waiting[p].push(i);
             continue;
         }
-        root_of.insert(c.id.clone(), root.clone());
-        let at = thread_at.get(&root).copied().unwrap_or(0);
-        threads[at].replies.push(c);
+        let mut stack = vec![i];
+        while let Some(x) = stack.pop() {
+            placed[x] = true;
+            if parent[x].is_some() {
+                let thread = thread_at[root[x].unwrap_or(x)];
+                if let Some(c) = slots[x].take() {
+                    threads[thread].replies.push(c);
+                }
+            }
+            stack.extend(std::mem::take(&mut waiting[x]).into_iter().rev());
+        }
     }
     threads
 }
