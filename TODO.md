@@ -183,16 +183,6 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
     `x.conflict-telefon-20261214-101010.json` deterministic primary selection, detection, and
     resolution (including Polish text).
 
-* **Fix dead "Full policy" link in `web/src/views/SettingsM7Dialogs.tsx:798`** *(proposed by Fable
-  5.2 in PR #391, verified 2026-12-14)*
-  * **Problem:** `web/src/views/SettingsM7Dialogs.tsx:798` opens
-    `https://github.com/janusz-bit/brulion/blob/main/PRIVACY.md` (404), whereas the file lives at
-    `docs/PRIVACY.md` (and is published at `https://janusz-bit.github.io/brulion/privacy.html`).
-  * **Done when:** The button opens the live privacy policy URL (`docs/PRIVACY.md` or
-    `https://janusz-bit.github.io/brulion/privacy.html`, matching `docs/GOOGLE_PLAY.md` /
-    `docs/PRIVACY.md`).
-  * **Tests:** Vitest test for the privacy dialog verifying the opened URL.
-
 * **Update Qt-era `nix/packages/android-sign.nix` to Tauri v2 signing env vars and docs** *(proposed
   by Fable 5.2 in PR #391, verified 2026-12-14)*
   * **Problem:** `nix/packages/android-sign.nix` still references removed `nix build
