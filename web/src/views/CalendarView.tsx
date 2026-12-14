@@ -135,6 +135,7 @@ export function CalendarView() {
   const toggleTask = useAppStore((s) => s.toggleTask);
   const updateTask = useAppStore((s) => s.updateTask);
   const pushToast = useAppStore((s) => s.pushToast);
+  const dismissToast = useAppStore((s) => s.dismissToast);
 
   const [mode, setModeState] = useState<CalendarViewMode>(() => readStoredCalendarMode());
   const [cursor, setCursor] = useState<{ year: number; month: number }>(() =>
@@ -417,11 +418,13 @@ export function CalendarView() {
           date: targetDate,
         });
         setDndLiveMsg(message);
+        const toastId = `cal-reschedule-${Date.now()}`;
         pushToast({
-          id: `cal-reschedule-${Date.now()}`,
+          id: toastId,
           message,
           actionLabel: t('baseGridUndo'),
           onAction: () => {
+            dismissToast(toastId);
             void handleUndoReschedule(undoAction);
           },
         });
@@ -435,6 +438,7 @@ export function CalendarView() {
     },
     [
       client,
+      dismissToast,
       handleUndoReschedule,
       pushToast,
       refreshCoreData,

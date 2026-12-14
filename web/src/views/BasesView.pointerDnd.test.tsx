@@ -239,6 +239,7 @@ describe('BasesView Pointer Events drag-and-drop (Board & Calendar)', () => {
         }),
       ]);
     });
+    expect(useAppStore.getState().toasts.some((item) => item.id === toast?.id)).toBe(false);
   });
 
   it('activates board drag on touch long-press (~350ms) and cancels cleanly on touch scroll > 8px', async () => {
@@ -389,6 +390,7 @@ describe('BasesView Pointer Events drag-and-drop (Board & Calendar)', () => {
         valueType: 'datetime',
       },
     ]);
+    expect(useAppStore.getState().toasts.some((item) => item.id === toast?.id)).toBe(false);
 
     // Touch long-press drag itemB (date-only 2026-12-10) onto 2026-12-14
     const itemB = screen.getByTestId(`base-cal-item-${CARD_B}`);

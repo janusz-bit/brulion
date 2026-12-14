@@ -500,14 +500,18 @@ e2e('touch long-press drag moves a Bases board card and reschedules a Calendar t
   );
   await app.screenshot('bases-touch-dnd');
 
-  // Undo restores card back into Do zrobienia.
-  await app.tap('.b-toast-stack button.b-btn--ghost');
+  // Undo restores card back into Do zrobienia and dismisses its toast.
+  await app.tap('.b-toast-stack .b-toast:last-of-type button.b-btn--ghost');
   await app.waitFor(
     (tSel, cSel) => Boolean(document.querySelector(`${tSel} ${cSel}`)),
     {
       args: [tid('base-board-col-Do zrobienia'), cardSel],
       message: 'card to return to Do zrobienia after Undo',
     },
+  );
+  await app.waitFor(
+    () => !document.querySelector('.b-toast-stack button.b-btn--ghost'),
+    { message: 'Bases undo toast to dismiss after tapping Undo' },
   );
 
   // 2. Open Calendar and touch-drag task row from day panel onto another day cell in Month grid.
@@ -551,14 +555,18 @@ e2e('touch long-press drag moves a Bases board card and reschedules a Calendar t
   );
   await app.screenshot('calendar-touch-dnd');
 
-  // Undo restores task to original date.
-  await app.tap('.b-toast-stack button.b-btn--ghost');
+  // Undo restores task to original date and dismisses its toast.
+  await app.tap('.b-toast-stack .b-toast:last-of-type button.b-btn--ghost');
   await waitUntil(
     async () => {
       const range = await app.rpc('calendar.range', { start: fromDate, end: fromDate });
       return range.items.some((it) => it.title.includes('Przenieść zadanie na Androidzie'));
     },
     { timeoutMs: 15_000, message: `calendar task to restore to ${fromDate} after Undo` },
+  );
+  await app.waitFor(
+    () => !document.querySelector('.b-toast-stack button.b-btn--ghost'),
+    { message: 'Calendar undo toast to dismiss after tapping Undo' },
   );
 
   // Return cleanly to Journal for subsequent tests.

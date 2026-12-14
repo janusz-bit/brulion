@@ -275,6 +275,7 @@ describe('CalendarView & CalendarWeekGrid Pointer Events drag-to-reschedule', ()
         ),
       ).toBe(true);
     });
+    expect(useAppStore.getState().toasts.some((item) => item.id === toast?.id)).toBe(false);
   });
 
   it('supports touch long-press drag of a standalone reminder in month view and cancels on scroll > 8px', async () => {

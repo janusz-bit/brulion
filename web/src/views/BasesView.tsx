@@ -392,6 +392,7 @@ export function BaseBlockRenderer({
   const setPageProperty = useAppStore((s) => s.setPageProperty);
   const refreshCoreData = useAppStore((s) => s.refreshCoreData);
   const pushToast = useAppStore((s) => s.pushToast);
+  const dismissToast = useAppStore((s) => s.dismissToast);
 
   const [localKindOverride, setLocalKindOverride] = useState<BaseViewKind | null>(null);
   const [editingCell, setEditingCellState] = useState<EditingCell | null>(null);
@@ -1352,16 +1353,18 @@ export function BaseBlockRenderer({
       }
       const message = t('baseViewBoardDropped', { card: cardTitle, column: toGroup.label });
       setBoardLiveMsg(message);
+      const toastId = `base-board-move-${Date.now()}`;
       pushToast({
-        id: `base-board-move-${Date.now()}`,
+        id: toastId,
         message,
         actionLabel: t('baseGridUndo'),
         onAction: () => {
+          dismissToast(toastId);
           void undoBoardMove(step);
         },
       });
     },
-    [effectiveGroupProp, pushToast, saveSingleBaseProperty, t, undoBoardMove],
+    [dismissToast, effectiveGroupProp, pushToast, saveSingleBaseProperty, t, undoBoardMove],
   );
 
   const boardDnd = usePointerDrag<BoardDragItem, string>({
@@ -1485,16 +1488,18 @@ export function BaseBlockRenderer({
       }
       const message = t('baseViewCalMoved', { item: title, date: targetIso });
       setCalLiveMsg(message);
+      const toastId = `base-cal-move-${Date.now()}`;
       pushToast({
-        id: `base-cal-move-${Date.now()}`,
+        id: toastId,
         message,
         actionLabel: t('baseGridUndo'),
         onAction: () => {
+          dismissToast(toastId);
           void undoBaseCalMove(step);
         },
       });
     },
-    [calDateField, pushToast, saveSingleBaseProperty, t, undoBaseCalMove],
+    [calDateField, dismissToast, pushToast, saveSingleBaseProperty, t, undoBaseCalMove],
   );
 
   const calDnd = usePointerDrag<BaseCalDragItem, string>({
