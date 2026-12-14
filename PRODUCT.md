@@ -6,11 +6,14 @@
 
 adaptive
 
-One product and one design language across the Linux desktop (NixOS, Windows builds), Android
-(F-Droid and Google Play) and the browser (WebAssembly). It is drawn by its own UI, Qt Quick today
-and Atrament (`docs/ATRAMENT.md`) view by view, not by the platforms' native toolkits: "adaptive"
-here means the layout and input adapt (pointer and keyboard; touch, the on-screen keyboard, the
-system's gesture bar and back gesture), not that the look turns into Material or GTK.
+One product and one design language across the desktop (Linux and NixOS, Windows, macOS), Android
+(F-Droid and Google Play) and the browser (WebAssembly). Every platform runs the same pure-Rust
+core (`rust/crates/`, behind `brulion-app-shell`'s typed RPC) under the same React 19 interface
+(`web/`): in a Tauri v2 WebView on the desktop and on Android (`src-tauri/`, docs/TAURI.md), and
+in the browser over the core compiled to WebAssembly (`src-wasm/`, docs/WASM.md). It is drawn by
+its own UI ("Nocny 2", `DESIGN.md`), not by the platforms' native toolkits: "adaptive" here means
+the layout and input adapt (pointer and keyboard; touch, the on-screen keyboard, the system's
+gesture bar and back gesture), not that the look turns into Material or GTK.
 
 ## Users
 
@@ -64,13 +67,15 @@ app, offline, on Linux, Android and the web, with no account and no server of it
   Settings, sync center, onboarding; drawings, canvases, PDFs, media, extension pages.
 - UI text in English with Polish and German translations, all three kept in step; the in-app
   guide notebooks in the three languages.
-- Rendering moves from Qt Quick (QML) to Atrament view by view (8 streams, `docs/ATRAMENT.md`);
-  a new look reaches the views through the theme tokens both read (`ThemePalette`, `Theme`, the
-  Atrament looks), not through a second QML layer.
+- One interface for every platform: the React frontend (`web/`) stays a thin layer over the Rust
+  core; domain, vault, parser and sync logic live in Rust (`rust/crates/`), never in the
+  frontend. A look reaches every view through the design system's tokens (the `--brulion-*` CSS
+  variables of "Nocny 2", `DESIGN.md`, computed by `brulion-app-ui`), not through per-view styles.
 - Theme pages and extensions (`brulion.app.theme`) may override tokens: the token set is a public
   surface of the product.
 - Performance budgets: smooth scrolling of long journals on a phone, a cold start measured in
-  `docs/PERFORMANCE.md`; the browser build has only its bundled fonts.
+  `docs/PERFORMANCE.md` and docs/TAURI.md "The cold start"; the browser build has only its bundled
+  fonts.
 
 ## Brand Commitments
 
@@ -82,9 +87,11 @@ app, offline, on Linux, Android and the web, with no account and no server of it
 
 ## Evidence on Hand
 
-- The sample notebooks (`src/app/shell/demovault.cpp`, Polish, English, German) and the guide
-  notebooks (`src/app/shell/guide/`) — real content for every mock.
-- The audit's screenshots of the current UI in `design/remake/audit/` (this branch).
+- The sample notebooks (`rust/crates/brulion-app-settings/src/demovault_content.rs`, Polish,
+  English, German) and the guide notebooks (`docs/guide/{en,pl,de}/`) — real content for every
+  mock.
+- Screenshots of the running app (`scripts/app-control.sh`, the before/after pictures of every UI
+  pull request) and the UX benchmark's rounds against Obsidian and T3 Code (`docs/UX-BENCHMARK.md`).
 - The author's UX bug reports from the phone: the gesture bar over the message field, the model
   menu cutting names, chips wrapping to three rows, no text selection in the chat.
 - No user research, analytics, testimonials or usage numbers exist: never invent them.
@@ -104,7 +111,9 @@ app, offline, on Linux, Android and the web, with no account and no server of it
 
 ## Accessibility & Inclusion
 
-- Text contrast at least WCAG AA on every surface and in every accent (`tst_ui_themepalette`).
-- Touch targets at least 44 px; reduced motion respected; interface size scaling on the desktop.
-- Screen readers through the accessibility tree (Qt's today, Atrament's own `docs/ATRAMENT.md`
-  "Accessibility").
+- Text contrast at least WCAG AA on every surface and in every accent (`brulion-app-ui`'s
+  palette tests, `rust/crates/brulion-app-ui/tests/palette.rs`).
+- Touch targets at least 44 px; reduced motion respected (`prefers-reduced-motion`); interface
+  size scaling on the desktop.
+- Screen readers through the WebView's accessibility tree: semantic HTML elements and ARIA roles
+  and labels in the React components (the same roles the remote control's `find --type` reads).

@@ -2,8 +2,8 @@
 # prepare.sh <work-dir> — the UX benchmark's shared content (docs/UX-BENCHMARK.md "Content"), made
 # once per round and copied fresh for every scenario run:
 #
-#   <work>/notebook-pristine/Sample     Brulion's English sample notebook, seeded by the app itself
-#                                       (--demo --sample-language en) at the round's clock
+#   <work>/notebook-pristine/Sample     Brulion's English sample notebook at the round's clock
+#                                       (lib/sample-notebook.mjs: the Rust core's sample texts)
 #   <work>/notebook-obsidian/Sample     the same notes as plain Markdown for Obsidian: no .brulion/,
 #                                       an .obsidian/ with daily notes in journals/ (YYYY-MM-DD) and the
 #                                       sample's journal template — Obsidian's core settings otherwise
@@ -12,14 +12,14 @@
 #   <work>/content.sha256               the notes' and the repository's hashes (both apps start from
 #                                       byte-identical files)
 #
-# Environment: BRULION_BIN (the app), UXB_NOW (the clock, "2026-12-04 10:00"). Run inside
-# `nix develop` (the app's Qt plugins). An existing pristine notebook of the same clock is reused.
+# Environment: UXB_NOW (the clock, "YYYY-MM-DD HH:mm"; default today at 10:00 — the Tauri app runs
+# on the real clock, so "today" in the notes is the day of the round), NODE (node). An existing
+# pristine notebook of the same clock is reused.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-repo="$(cd "$here/../.." && pwd)"
 work="${1:?usage: prepare.sh <work-dir>}"
-bin="${BRULION_BIN:-$repo/build-clang/src/app/brulion}"
-now="${UXB_NOW:-2026-12-04 10:00}"
+now="${UXB_NOW:-$(date +%F) 10:00}"
+node="${NODE:-node}"
 mkdir -p "$work"
 work="$(cd "$work" && pwd)"
 pristine="$work/notebook-pristine/Sample"
@@ -29,18 +29,8 @@ if [[ -d "$pristine" && "$(cat "$work/notebook-pristine/now" 2>/dev/null)" == "$
 else
   rm -rf "$work/notebook-pristine"
   mkdir -p "$work/notebook-pristine"
-  seed="$(mktemp -d "$work/seed-home.XXXXXX")"
-  env -u WAYLAND_DISPLAY -u DISPLAY TZ=Europe/Warsaw QML_DISABLE_DISK_CACHE=1 QT_QPA_PLATFORM=offscreen \
-    QT_QUICK_BACKEND=software HOME="$seed" XDG_CONFIG_HOME="$seed/config" XDG_DATA_HOME="$seed/data" \
-    XDG_CACHE_HOME="$seed/cache" XDG_STATE_HOME="$seed/state" XDG_RUNTIME_DIR="$seed" \
-    "$bin" --demo --sample-language en --vault "$pristine" --no-single-instance --size 1440x900 --locale en \
-    --now "$now" --delay 800 --screenshot "$work/notebook-pristine/seed.png" >"$work/notebook-pristine/seed.log" 2>&1 || {
-      echo "prepare: seeding the sample notebook failed:" >&2
-      cat "$work/notebook-pristine/seed.log" >&2
-      exit 1
-    }
-  rm -rf "$seed"
-  [[ -f "$pristine/journals/${now%% *}.md" ]] || { echo "prepare: no journal for ${now%% *} in the seed" >&2; exit 1; }
+  "$node" "$here/lib/sample-notebook.mjs" "$pristine" "$now" >&2
+  [[ -f "$pristine/journals/${now%% *}.md" ]] || { echo "prepare: no journal for ${now%% *} in the sample" >&2; exit 1; }
   echo "$now" > "$work/notebook-pristine/now"
 fi
 

@@ -20,8 +20,11 @@ scripts/ux-bench/run-round.sh --round 2 --variants all      # build, content, ev
 scripts/ux-bench/run-round.sh --round 2 --aggregate         # results/results.md and results.json
 ```
 
-`run-round.sh` re-executes itself in `nix develop`, builds Brulion as the repository says (Clang,
-`build-clang`, 16 jobs; `--skip-build` to use what is there), takes every other tool from the
+`run-round.sh` re-executes itself in `nix develop`, builds Brulion as the repository says — the
+Tauri v2 desktop app (`npm --prefix web run build`, then `src-tauri`'s
+`cargo build --locked --bin brulion --features tauri/custom-protocol`) and `brulion-cli` (`cargo
+build --locked -p brulion-cli`); `--release` for release builds, `--skip-build` to use what is
+there, `BRULION_BIN` / `BRULION_CLI` for other binaries — takes every other tool from the
 repository's nixpkgs (Node 22, Obsidian — unfree, so `NIXPKGS_ALLOW_UNFREE=1 --impure` —, Xvfb,
 Playwright's Chrome headless shell, ImageMagick, git, Python) and the installed T3 Code (the newest
 `/nix/store/*-t3code-<version>/bin/t3`, or `T3CODE_BIN`). Options: `--apps brulion,obsidian,t3code`,
@@ -29,7 +32,8 @@ Playwright's Chrome headless shell, ImageMagick, git, Python) and the installed 
 `phone-dark-new,phone-light-new` for a fix stream's phone shots; the other apps run the same forms and
 themes), `--out DIR` (default
 `~/.cache/brulion-ux-bench/round-<N>`). The three apps run side by side, their scenarios one after
-another; a full round (`--variants all`) takes about 15 minutes on the 16-core machine.
+another. Brulion's runs start the app twice each (the first start goes through the setup, the
+second, measured, opens the sample notebook), about 10 s a scenario.
 
 Output in the round's folder: `work/` (the content and every run's home), `runs/<app>/<variant>/
 <scenario>/` (`NN-<step>.png` and `result.json`: the steps, their counts, the screenshots, timings,
@@ -38,7 +42,9 @@ versions, the content's hashes), `judging/packets/jNN/` (the judges' packets), `
 (which label is which app), `judging/votes/`, `results/`.
 
 The drivers can run alone (each prints its usage in its header): `scripts/ux-bench/brulion.mjs`,
-`obsidian.mjs`, `t3code.mjs`, then `pack.mjs` and `aggregate.mjs`.
+`obsidian.mjs`, `t3code.mjs`, then `pack.mjs` and `aggregate.mjs`. `tests/scripts/tst_ux_bench.sh`
+checks the harness without an app (every script parses, the sample notebook is written whole); a
+smoke run of Brulion alone is `run-round.sh --round 0 --out <dir> --apps brulion`.
 
 ## Isolation
 
@@ -46,12 +52,12 @@ Nothing of a run reaches the user's screen, settings, notes or accounts:
 
 | | Brulion | Obsidian | T3 Code |
 |---|---|---|---|
-| Program | `build-clang/src/app/brulion` of the working tree | nixpkgs' `obsidian` (1.15.0 in round 1), core plugins only | the installed `t3` server (0.1.13 in round 1) and its web client |
-| Display | `QT_QPA_PLATFORM=offscreen`, software rendering | its own Xvfb display (`xvfb-run -a`), X11, no GPU | Chrome's headless shell (Playwright's build from nixpkgs: no extensions — the machine's Chromium policy force-installs some) |
-| Home | fresh `HOME`, `XDG_*` per scenario; a short private `XDG_RUNTIME_DIR` shared with `brulion-cli` (the control socket's path stays under 108 characters) | fresh `HOME`, `XDG_*`, `--user-data-dir` per scenario, one vault registered | fresh `HOME`, `--base-dir` per scenario; a minimal environment (`PATH` of git, Python, the shell and coreutils only, so it finds no installed agent and no credentials) |
-| Driven by | its remote control: `brulion-cli app click / key / type / wait / screenshot` (docs/CLI.md "Remote control"), real input events | the DevTools protocol on a port read back from its own profile, real input events | the DevTools protocol, real input events |
-| Network | none | a dead proxy | the loopback server; T3 Code's own provider probes (npm version checks) in the first-run scenario only |
-| AI | the scripted agent (below) | — | the scripted agent, as an "ACP Registry" provider with a local command; Codex and Claude switched off |
+| Program | the Tauri v2 desktop app of the working tree (`src-tauri/target/{debug,release}/brulion`, with `web/dist`) | nixpkgs' `obsidian` (1.15.0 in round 1), core plugins only | the installed `t3` server (0.1.13 in round 1) and its web client |
+| Display | its own Xvfb display and session bus (`scripts/app-control.sh`), X11, software rendering | its own Xvfb display (`xvfb-run -a`), X11, no GPU | Chrome's headless shell (Playwright's build from nixpkgs: no extensions — the machine's Chromium policy force-installs some) |
+| Home | `scripts/app-control.sh`'s instance (`uxb-<form><theme>`, under the user's runtime folder): fresh `HOME`, `XDG_*` and `XDG_RUNTIME_DIR` per scenario, removed after it; `LANG` English, `TZ` Europe/Warsaw, no update check | fresh `HOME`, `XDG_*`, `--user-data-dir` per scenario, one vault registered | fresh `HOME`, `--base-dir` per scenario; a minimal environment (`PATH` of git, Python, the shell and coreutils only, so it finds no installed agent and no credentials) |
+| Driven by | its remote control: `brulion-cli app click / key / type / wait / screenshot` with the instance's environment (docs/CLI.md "Remote control"), input played as the page's DOM events | the DevTools protocol on a port read back from its own profile, real input events | the DevTools protocol, real input events |
+| Network | none (the update check off in the profile) | a dead proxy | the loopback server; T3 Code's own provider probes (npm version checks) in the first-run scenario only |
+| AI | — (the agent scenarios are not ported to the Tauri app yet: "Variants" → "Agent scenarios") | — | the scripted agent, as an "ACP Registry" provider with a local command; Codex and Claude switched off |
 
 The session's desktop variables (`WAYLAND_DISPLAY`, `DISPLAY`, the session bus, the keyring) are
 removed from every child. Terminals inside the apps start `work/bench-shell` (bash without startup
@@ -61,11 +67,13 @@ files, prompt `\W $`), so a screenshot shows nothing of the machine.
 
 The same content in the three apps (`scripts/ux-bench/prepare.sh`):
 
-* **The notebook**: Brulion's English sample notebook (`src/app/shell/demovault.cpp`), seeded by the
-  app itself at the round's clock (`--demo --sample-language en --now "2026-12-04 10:00"`), and the
-  same files as plain Markdown for Obsidian (no `.brulion/`; daily notes in `journals/` as
-  `YYYY-MM-DD`, the sample's journal template). Obsidian's clock is shifted to the same instant inside
-  its page, so "today" is the same day in both.
+* **The notebook**: Brulion's English sample notebook, written by `scripts/ux-bench/lib/
+  sample-notebook.mjs` from the Rust core's texts (`rust/crates/brulion-app-settings/src/
+  demovault_content.rs`, the paths and dates of `demo_vault_files()`) at the round's clock
+  (`UXB_NOW`, default today at 10:00: the Tauri app runs on the real clock, so the notes' "today"
+  is the day of the round), and the same files as plain Markdown for Obsidian (no `.brulion/`;
+  daily notes in `journals/` as `YYYY-MM-DD`, the sample's journal template). Obsidian's clock is
+  shifted to the same instant inside its page, so "today" is the same day in both.
 * **The repository** `pantry` (`scripts/ux-bench/sample-repo/`): a small Python package (kitchen units,
   recipe scaling) with tests, one commit of a fixed author and date.
 * **The agent** `scripts/ux-bench/fake-agent.mjs`: an Agent Client Protocol agent with no model that
@@ -81,17 +89,21 @@ The same content in the three apps (`scripts/ux-bench/prepare.sh`):
 
 | Variant | Size | Brulion | Obsidian | T3 Code |
 |---|---|---|---|---|
-| `desktop-dark-new` / `desktop-dark` (judged) | 1440×900 | dark, "New look" (Nocny 2) | dark base colour scheme | dark colour scheme |
-| `phone-dark-new` / `phone-dark` (judged: the phone scenario) | 412×915, touch | `--touch` | its phone layout (`EmulateMobile`) | mobile viewport, touch |
+| `desktop-dark-new` / `desktop-dark` (judged) | 1440×900 | dark (Nocny 2) | dark base colour scheme | dark colour scheme |
+| `phone-dark-new` / `phone-dark` (judged: the phone scenario) | 412×915, touch | the window at a phone's size (`--size 412x915`: the phone layout), taps | its phone layout (`EmulateMobile`) | mobile viewport, touch |
 | `desktop-light-new`, `phone-light-new` / `…-light` | as above | light | light | light (desktop) |
-| `desktop-dark-old` | 1440×900 | the old look | — | — |
+
+The Tauri app has one look; Brulion's variants keep the `-new` of the earlier rounds' names (the
+Qt app's `desktop-dark-old` is gone).
 
 `lib/primary.mjs` names the judged variants; the others are shot for comparison (and for later
-rounds: a gap in the light look or the old one shows there). Brulion's phone variants also play the
-six agent scenarios (for comparison, not judged: the agent scenarios are judged on the desktop): the
-pill's Agents, the new conversation's "Notes ▾" chip → the project, Send; the header's Changes and
-terminal toggles; the threads from the drawer (`topBarMenu`). Round 1 shot none of them: the driver
-looked for the desktop's rail (`modeSwitch` / `railAgents`), which the phone has not.
+rounds: a gap in the light look shows there).
+
+**Agent scenarios.** Rounds 1–9 drove the Qt app's Code mode. The six agent scenarios are not
+ported to the Tauri app yet: its Agents view starts a project's thread and answers approvals
+differently, and `brulion-cli app chat start --project` makes no thread there, so `brulion.mjs`
+leaves them out (it says so in its log; the results show "–" for Brulion, never a failed run)
+until the driver plays them in the new view.
 
 ## Scenarios
 
@@ -128,8 +140,9 @@ that a scenario needs but that are not its task are not counted and are noted (T
 in "Full access": "Supervised" is chosen before sending, so its agent asks as Brulion's does by
 default).
 
-**Time to first paint** where it is measurable: Brulion's remote control answering (`controlMs`) and
-the notebook ready (`firstReadyMs`) after the process starts; Obsidian's window (`windowMs`) and its
+**Time to first paint** where it is measurable: Brulion's remote control answering with its window
+(`controlMs`, `scripts/app-control.sh up` returning) and the notebook ready (`firstReadyMs`) after the
+process starts; Obsidian's window (`windowMs`) and its
 workspace laid out (`firstReadyMs`); T3 Code's server ready (`serverMs`) and the web client's first
 contentful paint (`firstContentfulPaintMs`). They measure different things and are reported, not
 scored.
