@@ -9714,10 +9714,19 @@ export interface CodeScriptEntryDto {
   name: string;
   command: string;
   source: string;
+  previewUrl?: string;
+  autoOpenPreview?: boolean;
 }
 
 export interface CodeScriptsResultDto {
   scripts: CodeScriptEntryDto[];
+}
+
+export interface CodeOpenPreviewResultDto {
+  openedInApp: boolean;
+  fallbackToExternal: boolean;
+  url: string;
+  windowLabel?: string;
 }
 
 export interface CodeIdeOptionDto {
@@ -10127,6 +10136,112 @@ export async function codeScriptsSave(
     return { scripts: [] };
   }
   return invoke<CodeScriptsResultDto>('code_scripts_save', { projectId, scripts });
+}
+
+const INTERNAL_TAURI_HOSTS = new Set([
+  'tauri.localhost',
+  'ipc.localhost',
+  'asset.localhost',
+]);
+
+function isInternalTauriHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  if (INTERNAL_TAURI_HOSTS.has(lower)) {
+    return true;
+  }
+  return (
+    lower.endsWith('.tauri.localhost') ||
+    lower.endsWith('.ipc.localhost') ||
+    lower.endsWith('.asset.localhost')
+  );
+}
+
+/**
+ * Validates and normalizes a Code Mode script `previewUrl` strictly to `http://` or `https://`
+ * URLs with a non-empty non-internal host, no control characters, and no raw whitespace.
+ */
+export function normalizeCodePreviewUrl(raw: string): string | null {
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  // Reject ASCII C0/DEL and C1 control characters before trimming.
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) {
+      return null;
+    }
+  }
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048 || /\s/.test(trimmed)) {
+    return null;
+  }
+  // WHATWG URL treats `http:///path` as host `path`; reject empty-authority triple-slash forms.
+  if (/^https?:\/\/\//i.test(trimmed)) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    if (!parsed.hostname || isInternalTauriHost(parsed.hostname)) {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Opens a script's validated `http(s)` `previewUrl` in a dedicated, IPC-isolated in-app Tauri
+ * desktop `WebviewWindow` (`code_open_preview_window`), falling back cleanly to the external
+ * opener (`tauri-plugin-opener` on mobile/Android, `window.open(..., '_blank', 'noopener,noreferrer')`
+ * on web/WASM). Rejects unsafe schemes and malformed URLs before invoking any native or browser API.
+ */
+export async function codeOpenPreviewWindow(
+  url: string,
+  title?: string,
+): Promise<CodeOpenPreviewResultDto> {
+  const normalized = normalizeCodePreviewUrl(url);
+  if (!normalized) {
+    throw new Error('Invalid preview URL: only http:// and https:// URLs with a host are allowed.');
+  }
+
+  if (isTauriRuntime()) {
+    try {
+      const payload = title && title.trim().length > 0 ? { url: normalized, title } : { url: normalized };
+      const res = await invoke<CodeOpenPreviewResultDto>('code_open_preview_window', payload);
+      if (res?.openedInApp) {
+        return res;
+      }
+      const target = (res?.url ? normalizeCodePreviewUrl(res.url) : null) ?? normalized;
+      await openExternalUrl(target);
+      return {
+        openedInApp: false,
+        fallbackToExternal: true,
+        url: target,
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err ?? '');
+      if (msg.includes('EINVAL')) {
+        throw err;
+      }
+      await openExternalUrl(normalized);
+      return {
+        openedInApp: false,
+        fallbackToExternal: true,
+        url: normalized,
+      };
+    }
+  }
+
+  await openExternalUrl(normalized);
+  return {
+    openedInApp: false,
+    fallbackToExternal: true,
+    url: normalized,
+  };
 }
 
 export async function codeOpenInIde(params: {

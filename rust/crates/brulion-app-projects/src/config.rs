@@ -67,12 +67,33 @@ pub fn clean_line(text: &str) -> String {
     simplified(&out)
 }
 
+/// Returns `true` when `host` refers to a reserved Tauri v2 internal pseudo-host
+/// (`tauri.localhost`, `ipc.localhost`, `asset.localhost`, or subdomains thereof).
+fn is_internal_tauri_host(host: &str) -> bool {
+    let lower = host.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "tauri.localhost" | "ipc.localhost" | "asset.localhost"
+    ) || lower.ends_with(".tauri.localhost")
+        || lower.ends_with(".ipc.localhost")
+        || lower.ends_with(".asset.localhost")
+}
+
 /// Validates and normalizes a script's `previewUrl`: only `http` or `https` URLs with a non-empty
-/// host are accepted (`""` for anything else).
+/// host, no control characters, and no internal Tauri pseudo-host are accepted (`""` for anything
+/// else).
 pub fn preview_url_of(text: &str) -> String {
+    if text.chars().any(char::is_control) {
+        return String::new();
+    }
     let url = Url::parse(text.trim(), ParsingMode::Strict);
     let scheme = url.scheme();
-    if !url.is_valid() || url.host().is_empty() || (scheme != "http" && scheme != "https") {
+    let host = url.host();
+    if !url.is_valid()
+        || host.is_empty()
+        || (scheme != "http" && scheme != "https")
+        || is_internal_tauri_host(&host)
+    {
         return String::new();
     }
     url.to_string_removing(false, false, false)
