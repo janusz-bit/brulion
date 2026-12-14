@@ -158,6 +158,41 @@ fn plan() {
             false,
         ),
         row(
+            "the dictionary and comments are never trashed",
+            vec![file_entry("a.md", 3, 11)],
+            vec![
+                file("a.md", 3),
+                file(".brulion/dictionary.txt", 14),
+                file(".brulion/comments/20261129-101200-ania-k3f9.md", 40),
+            ],
+            vec![],
+            vec![],
+            vec![],
+            1,
+            false,
+        ),
+        row(
+            "the dictionary and comments are restored when the backup has them",
+            vec![
+                file_entry(".brulion/dictionary.txt", 14, 99),
+                file_entry(".brulion/comments/20261129-101200-ania-k3f9.md", 40, 98),
+                file_entry(".brulion/comments/20261130-080000-ola-zz11.md", 30, 97),
+            ],
+            vec![
+                file(".brulion/dictionary.txt", 9),
+                file(".brulion/comments/20261129-101200-ania-k3f9.md", 41),
+                file(".brulion/comments/20261201-090000-ewa-q1w2.md", 5),
+            ],
+            vec![
+                ".brulion/dictionary.txt",
+                ".brulion/comments/20261129-101200-ania-k3f9.md",
+            ],
+            vec![".brulion/comments/20261130-080000-ola-zz11.md"],
+            vec![],
+            0,
+            false,
+        ),
+        row(
             "settings are restored when the backup has them",
             vec![file_entry(".brulion/config.json", 3, 99)],
             vec![file(".brulion/config.json", 2)],
@@ -358,6 +393,20 @@ fn an_archive_without_a_file_of_the_notebook_is_refused() {
             "only the settings",
             raw_zip(zip_entries![(b".brulion/config.json", b"{}")], 6),
         ),
+        (
+            "only the settings folder's files",
+            raw_zip(
+                zip_entries![
+                    (b".brulion/config.json", b"{}"),
+                    (b".brulion/dictionary.txt", "zażółć\n".as_bytes()),
+                    (
+                        b".brulion/comments/20261129-101200-ania-k3f9.md",
+                        "gęślą".as_bytes()
+                    )
+                ],
+                6,
+            ),
+        ),
     ];
     for (name, zip) in rows {
         let dir = TempDir::new();
@@ -511,6 +560,141 @@ fn round_trip() {
         assert!(!again.plan.has_changes());
         assert_eq!(again.plan.identical, 5);
     }
+}
+
+/// The notebook's dictionary and comments live in its settings folder (`.brulion`), which no list
+/// of its files shows: a backup must hold them, a restore must bring them back byte for byte.
+#[test]
+fn the_dictionary_and_comments_round_trip() {
+    const DICTIONARY: &str = ".brulion/dictionary.txt";
+    const FIRST: &str = ".brulion/comments/20261129-101200-ania-k3f9.md";
+    const SECOND: &str = ".brulion/comments/20261130-080000-ola-zz11.md";
+    const LATER: &str = ".brulion/comments/20261201-090000-ewa-q1w2.md";
+    for threads in [true, false] {
+        let dir = TempDir::new();
+        let root = dir.file("N");
+        let words = "gęślą\njaźń\nzażółć\nŹdźbło\n".as_bytes();
+        let first = "---\nnote: Żółw.md\nauthor: Ania\n---\nZażółć gęślą jaźń?\n".as_bytes();
+        // (CRLF and no final line break: bytes, not text.)
+        let second = "---\r\nnote: Żółw.md\r\nreply-to: k3f9\r\n---\r\nTak — ąćęłńóśźż".as_bytes();
+        write_file(&format!("{root}/Żółw.md"), "- zażółć\n".as_bytes());
+        write_file(&format!("{root}/{DICTIONARY}"), words);
+        write_file(&format!("{root}/{FIRST}"), first);
+        write_file(&format!("{root}/{SECOND}"), second);
+        // This device's own state in the settings folder never travels.
+        write_file(&format!("{root}/.brulion/cache.json"), b"{}");
+
+        let state = TempDir::new();
+        let mut vault = open_vault(&root, &state.path());
+        let zip = backup_of(&mut vault, &dir.file("kopie"), BACKUP_NAME);
+        let info = brulion_backup::ArchiveReader::new(&zip)
+            .read_entries(&brulion_backup::ArchiveLimits::default());
+        assert!(info.ok(), "{}", info.detail);
+        let mut held: Vec<&str> = info.entries.iter().map(|e| e.path.as_str()).collect();
+        held.sort_unstable();
+        assert_eq!(held, [FIRST, SECOND, DICTIONARY, "Żółw.md"]);
+
+        // The notebook moves on: words removed and added, a comment edited, one deleted, one new.
+        assert!(vault.write_text(DICTIONARY, "jaźń\nnowe\n", ChangeSource::User));
+        assert!(vault.write_text(FIRST, "zmieniony", ChangeSource::User));
+        assert!(vault.remove(SECOND, ChangeSource::User));
+        assert!(vault.write_text(LATER, "po kopii", ChangeSource::User));
+
+        let check = run_checker(
+            threads,
+            &zip,
+            notebook_files(&mut vault),
+            notebook_folders(&vault),
+            RestoreCheckOptions::default(),
+        );
+        assert!(check.ok(), "{}", check.detail);
+        let plan = &check.plan;
+        assert_eq!(targets(&plan.to_change), [FIRST, DICTIONARY]);
+        assert_eq!(targets(&plan.to_recreate), [SECOND]);
+        // A comment written after the backup stays: backups made before comments were in them
+        // hold none, and restoring one must not send every comment to the trash.
+        assert!(plan.to_trash.is_empty(), "{:?}", plan.to_trash);
+        assert!(plan.remove_first.is_empty(), "{:?}", plan.remove_first);
+        assert_eq!(plan.identical, 1);
+
+        let result = apply_to(&mut vault, plan, &zip);
+        assert!(
+            result.ok(),
+            "{} {}",
+            result.detail,
+            result.failed.join(", ")
+        );
+        assert_eq!(
+            (result.changed, result.recreated, result.trashed),
+            (2, 1, 0)
+        );
+        assert_eq!(read_file(&format!("{root}/{DICTIONARY}")), words);
+        assert_eq!(read_file(&format!("{root}/{FIRST}")), first);
+        assert_eq!(read_file(&format!("{root}/{SECOND}")), second);
+        assert_eq!(read_file(&format!("{root}/{LATER}")), b"po kopii");
+        assert_eq!(read_file(&format!("{root}/.brulion/cache.json")), b"{}");
+        assert!(leftovers(&root).is_empty());
+        // What was replaced is in History, as for a note.
+        let history = vault.history().expect("a History").clone();
+        let versions = history.list(DICTIONARY);
+        assert!(!versions.is_empty());
+        assert_eq!(
+            history.read_bytes(&versions[0].id).as_deref(),
+            Some("jaźń\nnowe\n".as_bytes())
+        );
+
+        // Restoring the same backup again finds nothing to do.
+        let again = run_checker(
+            threads,
+            &zip,
+            notebook_files(&mut vault),
+            notebook_folders(&vault),
+            RestoreCheckOptions::default(),
+        );
+        assert!(again.ok(), "{}", again.detail);
+        assert!(!again.plan.has_changes());
+        assert_eq!(again.plan.identical, 4);
+    }
+}
+
+/// A backup written before the dictionary and the comments were in backups holds neither:
+/// restoring it leaves both alone, as it leaves the settings.
+#[test]
+fn a_backup_without_the_dictionary_and_comments_leaves_them_alone() {
+    let dir = TempDir::new();
+    let root = dir.file("N");
+    write_file(&format!("{root}/a.md"), b"nowe");
+    write_file(&format!("{root}/b.md"), b"po kopii");
+    write_file(
+        &format!("{root}/.brulion/dictionary.txt"),
+        "zażółć\n".as_bytes(),
+    );
+    write_file(
+        &format!("{root}/.brulion/comments/20261129-101200-ania-k3f9.md"),
+        "gęślą".as_bytes(),
+    );
+    let mut vault = open_vault(&root, "");
+    let path = dir.file("z.zip");
+    write_file(
+        &path,
+        &with_manifest(raw_zip(zip_entries![(b"a.md", b"stare")], 6), "", true),
+    );
+    let check = check_against(&mut vault, &path, RestoreCheckOptions::default());
+    assert!(check.ok(), "{}", check.detail);
+    assert_eq!(targets(&check.plan.to_change), ["a.md"]);
+    assert_eq!(check.plan.to_trash, ["b.md"]);
+    let result = apply_to(&mut vault, &check.plan, &path);
+    assert!(result.ok(), "{}", result.detail);
+    assert_eq!(
+        read_file(&format!("{root}/.brulion/dictionary.txt")),
+        "zażółć\n".as_bytes()
+    );
+    assert_eq!(
+        read_file(&format!(
+            "{root}/.brulion/comments/20261129-101200-ania-k3f9.md"
+        )),
+        "gęślą".as_bytes()
+    );
 }
 
 #[test]

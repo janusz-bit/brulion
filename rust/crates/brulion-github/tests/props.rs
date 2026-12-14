@@ -147,9 +147,37 @@ proptest! {
 
     #[test]
     fn notebook_paths_are_never_hidden(path in "[a-zA-Z0-9./\\\\ -]{0,20}") {
-        if is_notebook_path(&path) && path != ".brulion/config.json" {
+        if is_notebook_path(&path) && !is_notebook_data_file(&path) {
             prop_assert!(!path.contains('\\'));
             prop_assert!(!path.split('/').any(|s| s.is_empty() || s.starts_with('.')));
+        }
+    }
+
+    /// Of a settings folder only the notebook's own files are the notebook's: the two settings
+    /// files and `.md` files right in the comments folder — whatever else a tree names there.
+    #[test]
+    fn only_the_notebooks_own_files_of_a_settings_folder(
+        prefix in "(|a/|\\./|/)",
+        folder in "(\\.brulion|\\.Brulion|\\.BRULION|BRULIO~1)",
+        rest in "(/|\\\\)(comments/|Comments/|comments|chats/|dictionary\\.txt|config\\.json|\\.\\./)?[a-zA-Z0-9./\\\\ ~ąż-]{0,10}(\\.md|\\.MD|\\.txt)?",
+    ) {
+        let path = format!("{prefix}{folder}{rest}");
+        if is_notebook_path(&path) {
+            prop_assert!(is_notebook_data_file(&path), "{}", path);
+            let comment = path
+                .strip_prefix(".brulion/comments/")
+                .and_then(|name| name.strip_suffix(".md"));
+            match comment {
+                Some(name) => {
+                    prop_assert!(!name.is_empty() && !name.starts_with('.'), "{}", path);
+                    prop_assert!(!name.contains('/') && !name.contains('\\'), "{}", path);
+                }
+                None => prop_assert!(
+                    path == ".brulion/config.json" || path == ".brulion/dictionary.txt",
+                    "{}",
+                    path
+                ),
+            }
         }
     }
 }

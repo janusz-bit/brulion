@@ -2,17 +2,19 @@
 //! free: the port of the C++ module as a pure crate (docs/RUST.md "Before the bridge").
 //!
 //! Backups are plain ZIP archives of the notebook's files exactly as bytes: everything
-//! `Vault::files()` lists, `.brulion/config.json` and the empty folders (directory entries); never
-//! `.trash`, `.git` or other ignored and temporary files. The list recognises a file by its whole
-//! name (`Brulion-<notebook>-yyyy-MM-dd-HHmmss.zip`); whose it is and whether it is complete the
-//! archive's comment says (a small JSON object any ZIP tool ignores), R8: byte for byte what the
-//! C++ writes and reads.
+//! `Vault::files()` lists, the notebook's own files of its settings folder
+//! ([`is_notebook_data_file`]: `.brulion/config.json`, `.brulion/dictionary.txt` and the comments,
+//! `.brulion/comments/*.md`) and the empty folders (directory entries); never `.trash`, `.git`,
+//! anything else under `.brulion` or other ignored and temporary files. The list recognises a
+//! file by its whole name (`Brulion-<notebook>-yyyy-MM-dd-HHmmss.zip`); whose it is and whether it
+//! is complete the archive's comment says (a small JSON object any ZIP tool ignores), R8: byte
+//! for byte what the C++ writes and reads.
 //!
 //! | Module | C++ | What |
 //! |---|---|---|
-//! | [`backup`] | `backup.h` | names: [`backup_file_name`], [`backup_file_time`] (no time: not ours), [`free_backup_path`]; whose it is: [`backup_manifest`] / [`read_backup_manifest`]; the folder: [`list_backups`] newest first, [`backups_to_prune`] / [`prune_backups`], [`remove_stale_partials`], [`is_inside_folder`], [`check_folder_writable`], [`is_case_insensitive_folder`]; what goes in: [`collect_sources`], [`fingerprint`]; the schedule: [`is_due`], [`decide`] |
+//! | [`backup`] | `backup.h` | names: [`backup_file_name`], [`backup_file_time`] (no time: not ours), [`free_backup_path`]; whose it is: [`backup_manifest`] / [`read_backup_manifest`]; the folder: [`list_backups`] newest first, [`backups_to_prune`] / [`prune_backups`], [`remove_stale_partials`], [`is_inside_folder`], [`check_folder_writable`], [`is_case_insensitive_folder`]; what goes in: [`collect_sources`], [`is_notebook_data_file`], [`fingerprint`]; the schedule: [`is_due`], [`decide`] |
 //! | [`zipwriter`] | `zipwriter_p.h` | [`ZipWriter`]: a ZIP written entry by entry, a file's bytes handed over and deflated in pieces, ZIP64 where a size needs it, the manifest as the comment |
-//! | [`archive`] | `archive.h` | [`BackupWriter`] (one ZIP: streamed, files changed during the run read again, written to a temporary file and renamed on success); [`ArchiveReader`] (a backup read with strict checks: [`ArchiveReader::read_entries`], `verify`, `read`, `extract_to`, [`Extraction`]); [`check_entry_path`] (what a backup may contain) |
+//! | [`archive`] | `archive.h` | [`BackupWriter`] (one ZIP: streamed, files changed during the run read again, written to a temporary file and renamed on success); [`ArchiveReader`] (a backup read with strict checks: [`ArchiveReader::read_entries`], `verify`, `read`, `extract_to`, [`Extraction`]); [`check_entry_path`] / [`check_folder_path`] (what a backup may contain) |
 //! | [`restore`] | `restore.h` | [`plan_restore`] (pure: what would change, come back, go to the trash), [`RestoreChecker`] (a backup checked against the notebook), [`RestoreApplier`] (the plan applied through the Vault: History snapshots, the trash) |
 //! | [`task`] | `taskrunner_p.h` | [`Task`]: work that can stop between steps; the host runs it |
 //!
@@ -57,14 +59,15 @@ pub mod zipwriter;
 pub use archive::{
     ArchiveEntry, ArchiveInfo, ArchiveLimits, ArchiveProblem, ArchiveReader, BackupWriter,
     Canceller, EntryPath, Extraction, OnRead, ProgressHandle, Step, WriteError, WriteOptions,
-    WriteResult, check_entry_path, file_crc32,
+    WriteResult, check_entry_path, check_folder_path, file_crc32,
 };
 pub use backup::{
     BROWSER_DEFAULT_KEEP, BackupFile, BackupManifest, DEFAULT_KEEP, Decision, Interval, MAX_KEEP,
     MIN_KEEP, Pruned, ScheduleState, Settings, SourceFile, Sources, backup_file_name,
     backup_file_time, backup_manifest, backups_to_prune, check_folder_writable, collect_sources,
     decide, fingerprint, free_backup_path, is_case_insensitive_folder, is_due, is_inside_folder,
-    list_backups, notebook_file_part, prune_backups, read_backup_manifest, remove_stale_partials,
+    is_notebook_data_file, list_backups, notebook_file_part, prune_backups, read_backup_manifest,
+    remove_stale_partials,
 };
 pub use restore::{
     MAX_RESTORED_ENTRY_BYTES, NotebookFile, PlannedWrite, RestoreApplier, RestoreCheck,

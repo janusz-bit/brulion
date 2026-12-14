@@ -46,6 +46,11 @@ fn with_manifest_of(notebook_id: &str, complete: bool) -> Vec<u8> {
     end
 }
 
+/// A personal dictionary with Polish words, as the app writes it.
+const DICTIONARY: &[u8] = "gęślą\nzażółć\n".as_bytes();
+/// A comment's file name (`brulion-comments`' id).
+const COMMENT: &str = "20261129-101200-ania-k3f9.md";
+
 #[test]
 fn file_names() {
     let rows = [
@@ -315,13 +320,18 @@ fn prune_never_acts_without_an_id() {
 
 #[test]
 fn config_is_not_a_notebook_file() {
+    let settings_folder_file = |path: &str| SourceFile {
+        path: path.into(),
+        absolute_path: String::new(),
+        size: 2,
+        mtime: 0,
+    };
     let mut sources = Sources {
-        files: vec![SourceFile {
-            path: ".brulion/config.json".into(),
-            absolute_path: String::new(),
-            size: 2,
-            mtime: 0,
-        }],
+        files: vec![
+            settings_folder_file(".brulion/config.json"),
+            settings_folder_file(".brulion/dictionary.txt"),
+            settings_folder_file(".brulion/comments/20261129-101200-ania-k3f9.md"),
+        ],
         ..Sources::default()
     };
     assert_eq!(sources.notebook_file_count(), 0);
@@ -459,6 +469,15 @@ fn sources_and_fingerprint() {
     write_file(&format!("{root}/assets/zdjęcie.png"), b"\x89PNG\0\x01");
     write_file(&format!("{root}/.brulion/config.json"), b"{}");
     write_file(&format!("{root}/.brulion/inny.json"), b"{}");
+    // The notebook's own under `.brulion`: its dictionary and its comments …
+    write_file(&format!("{root}/.brulion/dictionary.txt"), DICTIONARY);
+    write_file(&format!("{root}/.brulion/comments/{COMMENT}"), b"komentarz");
+    // … and nothing else found there: other names, folders, hidden and temporary files, chats.
+    write_file(&format!("{root}/.brulion/comments/notatka.txt"), b"x");
+    write_file(&format!("{root}/.brulion/comments/głębiej/a.md"), b"x");
+    write_file(&format!("{root}/.brulion/comments/.ukryty.md"), b"x");
+    write_file(&format!("{root}/.brulion/chats/wątek.json"), b"{}");
+    write_file(&format!("{root}/.brulion/dictionary.txt.part"), b"x");
     write_file(&format!("{root}/.trash/stary.md"), b"stary");
     write_file(&format!("{root}/.git/config"), b"[core]");
     write_file(&format!("{root}/.obsidian/app.json"), b"{}");
@@ -475,14 +494,20 @@ fn sources_and_fingerprint() {
     assert_eq!(
         paths,
         [
+            ".brulion/comments/20261129-101200-ania-k3f9.md",
             ".brulion/config.json",
+            ".brulion/dictionary.txt",
             "Pełne/a.md",
             "assets/zdjęcie.png",
             "Żółw.md"
         ]
     );
     assert_eq!(sources.empty_folders, ["Puste/Głębiej"]);
+    // The settings folder's files do not make a notebook: an empty one is never backed up.
+    assert_eq!(sources.notebook_file_count(), 3);
     let total = 2
+        + "komentarz".len() as u64
+        + DICTIONARY.len() as u64
         + 1
         + 6
         + std::fs::metadata(format!("{root}/Żółw.md"))
@@ -501,7 +526,87 @@ fn sources_and_fingerprint() {
     let after_edit = fingerprint(&collect_sources(&mut vault));
     assert_ne!(after_edit, before);
     assert!(vault.create_folder("Nowy pusty"));
-    assert_ne!(fingerprint(&collect_sources(&mut vault)), after_edit);
+    let after_folder = fingerprint(&collect_sources(&mut vault));
+    assert_ne!(after_folder, after_edit);
+    // A word added to the dictionary and a new comment are changes to back up.
+    assert!(vault.write_text(
+        ".brulion/dictionary.txt",
+        "gęślą\njaźń\nzażółć\n",
+        ChangeSource::User
+    ));
+    let after_word = fingerprint(&collect_sources(&mut vault));
+    assert_ne!(after_word, after_folder);
+    assert!(vault.write_text(
+        ".brulion/comments/20261130-080000-ola-zz11.md",
+        "drugi komentarz",
+        ChangeSource::User
+    ));
+    let sources = collect_sources(&mut vault);
+    assert_ne!(fingerprint(&sources), after_word);
+    assert!(
+        sources
+            .files
+            .iter()
+            .any(|f| f.path == ".brulion/comments/20261130-080000-ola-zz11.md")
+    );
+}
+
+#[test]
+fn what_another_program_put_into_the_settings_folder_is_backed_up() {
+    // The vault does not watch its settings folder (the desktop's watcher skips it): a comment a
+    // sync tool or `brulion-cli` wrote there after the notebook was opened is in the next backup,
+    // and so is a dictionary another program changed.
+    let dir = TempDir::new();
+    let root = dir.file("Notatnik");
+    write_file(&format!("{root}/a.md"), b"a");
+    write_file(&format!("{root}/.brulion/dictionary.txt"), DICTIONARY);
+    let mut vault = open_vault(&root, "");
+    write_file(
+        &format!("{root}/.brulion/dictionary.txt"),
+        "gęślą\njaźń\nzażółć\n".as_bytes(),
+    );
+    write_file(&format!("{root}/.brulion/comments/{COMMENT}"), b"komentarz");
+    #[cfg(unix)]
+    {
+        // (A link in the comments folder is no comment of the notebook.)
+        write_file(&dir.file("poza.md"), b"poza notatnikiem");
+        std::os::unix::fs::symlink(
+            dir.file("poza.md"),
+            format!("{root}/.brulion/comments/20261130-080000-ola-zz11.md"),
+        )
+        .expect("a link");
+    }
+    let sources = collect_sources(&mut vault);
+    let files: Vec<(&str, i64)> = sources
+        .files
+        .iter()
+        .map(|f| (f.path.as_str(), f.size))
+        .collect();
+    assert_eq!(
+        files,
+        [
+            (".brulion/comments/20261129-101200-ania-k3f9.md", 9),
+            (
+                ".brulion/dictionary.txt",
+                "gęślą\njaźń\nzażółć\n".len() as i64
+            ),
+            ("a.md", 1)
+        ]
+    );
+}
+
+#[test]
+fn a_notebook_without_a_settings_folder_has_only_its_files() {
+    let dir = TempDir::new();
+    let root = dir.file("Notatnik");
+    write_file(&format!("{root}/a.md"), b"a");
+    let mut vault = open_vault(&root, "");
+    let paths: Vec<String> = collect_sources(&mut vault)
+        .files
+        .into_iter()
+        .map(|f| f.path)
+        .collect();
+    assert_eq!(paths, ["a.md"]);
 }
 
 #[test]

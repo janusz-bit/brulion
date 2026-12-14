@@ -17,7 +17,8 @@
 //! removed there and unchanged here: to the trash (empty folders left behind removed) — unless
 //! its content arrived under one new name there, then renamed here too (`Vault::rename`); changed
 //! on both sides: text merged three-way against the version both had (`merge3`, the config key by
-//! key, drawings element by element), else this device's version kept and GitHub's saved beside
+//! key, drawings element by element, the personal dictionary as a set of words — sorted, one a
+//! line, never a conflict), else this device's version kept and GitHub's saved beside
 //! it as "Name.conflict-GitHub-<stamp>.ext" — once; removed here and changed there: restored;
 //! changed here and removed there: kept. Files without a token come from
 //! raw.githubusercontent.com, with one through the API. A pull with failures does not count as
@@ -41,6 +42,7 @@ use std::rc::{Rc, Weak};
 
 use brulion_qtjson::{Object, Value, parse};
 use brulion_qurl::Url;
+use brulion_sync::merge::merge_word_set3;
 use brulion_sync::{
     Callback, Post, SyncTime, Task, conflict_copy_path, decode_sync_text, is_sync_text_path,
     is_syncable_path, merge_json3, merge3, parse_brulion_conflict,
@@ -48,9 +50,13 @@ use brulion_sync::{
 use brulion_util::paths;
 use brulion_util::strings::utf16_cmp;
 use brulion_util::unicode::{nfc, to_lower};
-use brulion_vault::config::VAULT_CONFIG_PATH;
+use brulion_vault::config::{
+    COMMENTS_FOLDER, NOTEBOOK_SETTINGS_FILES, VAULT_CONFIG_PATH, VAULT_DICTIONARY_PATH,
+    is_comment_path, is_notebook_settings_file,
+};
 use brulion_vault::localstore::LocalStore;
 use brulion_vault::types::{ChangeSource, FileStat, VaultChange, VaultPath};
+use brulion_vault::util::decode_utf8;
 use brulion_vault::{Vault, WriteOutcome};
 
 use crate::client::{
@@ -121,13 +127,26 @@ impl RepoLink {
     }
 }
 
+/// A file of the settings folder (`.brulion`) that is the notebook's, not this device's: its
+/// settings and its personal dictionary ([`NOTEBOOK_SETTINGS_FILES`]) and a comment of a shared
+/// notebook — a `.md` file right in `.brulion/comments`, hidden names left out as the comments'
+/// store leaves them, never the folder's own name. Exactly these names: another letter case,
+/// another extension or a folder below is something else.
+pub fn is_notebook_data_file(path: &str) -> bool {
+    is_notebook_settings_file(path)
+        || (path != COMMENTS_FOLDER
+            && is_comment_path(path)
+            && !paths::basename(path).starts_with('.'))
+}
+
 /// The files of a repository folder that belong to the notebook: what the vault tracks and syncs
 /// ([`is_syncable_path`]: no .git, .github, .obsidian, .trash, temp files), without hidden files
 /// and folders (".gitignore", ".editorconfig": the repository's, not notes) — except the
-/// notebook's ".brulion/config.json" — and without names holding a backslash (a separator in the
-/// vault: such a name stands for another file there).
+/// notebook's own files of its settings folder ([`is_notebook_data_file`]: ".brulion/config.json",
+/// ".brulion/dictionary.txt" and the comments, ".brulion/comments/<name>.md") — and without names
+/// holding a backslash (a separator in the vault: such a name stands for another file there).
 pub fn is_notebook_path(path: &str) -> bool {
-    if path == VAULT_CONFIG_PATH {
+    if is_notebook_data_file(path) {
         return true;
     }
     // The vault takes a backslash for a separator (paths::normalize): "a\..\.x" would write ".x".
@@ -615,7 +634,8 @@ fn is_json_object(text: &str) -> bool {
 }
 
 /// The three versions merged — the config key by key, drawings element by element, other text
-/// line by line —; `None` when they cannot be merged without the user.
+/// line by line —; `None` when they cannot be merged without the user. (The dictionary never
+/// comes here: [`merge_dictionary`].)
 fn merge_texts(path: &str, base: &str, local: &str, remote: &str, now_ms: i64) -> Option<String> {
     if path == VAULT_CONFIG_PATH {
         let lines = merge3(base, local, remote);
@@ -651,6 +671,42 @@ fn merge_texts(path: &str, base: &str, local: &str, remote: &str, now_ms: i64) -
     }
     let result = merge3(base, local, remote);
     result.clean.then_some(result.text)
+}
+
+/// The personal dictionary changed on both sides: a set of words, merged as one against the
+/// version both had — a word either side added is in, a word either side removed is out —, the
+/// union when there is none (`base`: `None`). Sorted, one word a line; never a conflict, whatever
+/// the bytes (read as the vault reads them: what is no UTF-8 becomes U+FFFD inside its word).
+fn merge_dictionary(base: Option<&[u8]>, local: &str, remote: &[u8]) -> String {
+    let base = base.map(decode_utf8).unwrap_or_default();
+    merge_word_set3(&base, local, &decode_utf8(remote))
+}
+
+/// A file of the settings folder as the vault knows it — after a look at the disk: the vault does
+/// not watch that folder, so a file another program put or changed there (a sync tool,
+/// `brulion-cli`) is read through the vault first, which takes it in as any change it finds (an
+/// External one, reported to the vault's listeners). A link is no file of the notebook.
+fn data_file(vault: &mut Vault, path: &str) -> Option<FileStat> {
+    let known = vault.stat(path).filter(|file| !file.is_dir);
+    let on_disk = vault
+        .fs()
+        .metadata(&vault.absolute_path(path))
+        .filter(|meta| !meta.is_symlink && meta.is_file())
+        .and_then(|meta| meta.target);
+    let Some(on_disk) = on_disk else {
+        return known; // (gone from the disk: the vault says so once it has seen that)
+    };
+    let current = known
+        .as_ref()
+        .is_some_and(|file| file.size == on_disk.size && file.mtime == on_disk.mtime_ms);
+    if current {
+        return known;
+    }
+    // (A read finds the file changed or created behind the vault's back, and the check it asks
+    // for is made now, not on the vault's next turn.)
+    let _read = vault.read_binary(path);
+    vault.process_pending_events();
+    vault.stat(path).filter(|file| !file.is_dir)
 }
 
 fn civil(t: brulion_qt::IsoDateTime) -> jiff::civil::DateTime {
@@ -872,6 +928,31 @@ impl Core {
         Some(sha)
     }
 
+    /// Every file the vault lists, and the notebook's own files of its settings folder, which
+    /// it does not list ([`is_notebook_data_file`]): the settings files, and the comments by the
+    /// names their folder holds ([`data_file`]).
+    pub(crate) fn notebook_files(&self) -> Vec<FileStat> {
+        let Some(vault) = self.vault() else {
+            return Vec::new();
+        };
+        let mut vault = vault.borrow_mut();
+        let mut files: Vec<FileStat> = vault.files();
+        for settings in NOTEBOOK_SETTINGS_FILES {
+            files.extend(data_file(&mut vault, settings));
+        }
+        let comments = vault.absolute_path(COMMENTS_FOLDER);
+        for name in vault.fs().read_dir(&comments).unwrap_or_default() {
+            if name.contains('\\') {
+                continue; // a separator to the vault: the name of another file there
+            }
+            let path = paths::join(COMMENTS_FOLDER, &name);
+            if is_notebook_data_file(&path) {
+                files.extend(data_file(&mut vault, &path));
+            }
+        }
+        files
+    }
+
     /// The notebook files here and their blob ids; `unknown` gets those that cannot be read or
     /// are too large (never taken for removed).
     pub(crate) fn local_shas(
@@ -879,15 +960,7 @@ impl Core {
         mut unknown: Option<&mut HashSet<VaultPath>>,
     ) -> HashMap<VaultPath, String> {
         let mut out = HashMap::new();
-        let Some(vault) = self.vault() else {
-            return out;
-        };
-        let mut files: Vec<FileStat> = vault.borrow().files();
-        let config = vault.borrow_mut().stat(VAULT_CONFIG_PATH);
-        if let Some(config) = config.filter(|c| !c.is_dir) {
-            files.push(config);
-        }
-        for file in files {
+        for file in self.notebook_files() {
             if file.is_dir || !is_notebook_path(&file.path) {
                 continue;
             }
@@ -1813,50 +1886,60 @@ fn apply_download(core: &Rc<Core>, run: &RunRc, job: &Job, remote: &[u8], base: 
         add_error("read-failed", error_string());
         return;
     };
-    if let Some(base) = base.filter(|_| is_sync_text_path(&job.path)) {
+    // The merged text with this device's text it was made from; `None`: not merged.
+    let merged: Option<(String, String)> = if job.path == VAULT_DICTIONARY_PATH {
+        // (Also without a version both had, and whatever the bytes: a copy beside it would be
+        // nobody's dictionary.)
+        let local_text = decode_utf8(&local_bytes);
+        Some((merge_dictionary(base, &local_text, remote), local_text))
+    } else if let Some(base) = base.filter(|_| is_sync_text_path(&job.path)) {
         let texts = (
             decode_sync_text(base),
             decode_sync_text(&local_bytes),
             decode_sync_text(remote),
         );
-        if let (Some(base_text), Some(local_text), Some(remote_text)) = texts {
-            let merged = merge_texts(
+        match texts {
+            (Some(base_text), Some(local_text), Some(remote_text)) => merge_texts(
                 &job.path,
                 &base_text,
                 &local_text,
                 &remote_text,
                 core.now().ms,
-            );
-            if let Some(merged) = merged {
-                let outcome = if merged == local_text {
-                    WriteOutcome::Written
-                } else {
-                    vault.borrow_mut().write_text_if_unchanged(
-                        &job.path,
-                        &merged,
-                        &local_text,
-                        ChangeSource::Sync,
-                    )
-                };
-                core.forget_sha(&job.path);
-                if outcome == WriteOutcome::Changed {
-                    add_error(
-                        "changed-meanwhile",
-                        "Changed here while it was merged".to_owned(),
-                    );
-                    return;
-                }
-                if outcome == WriteOutcome::Failed {
-                    add_error("write-failed", error_string());
-                    return;
-                }
-                let mut r = run.borrow_mut();
-                r.state.files.insert(job.path.clone(), job.remote.clone());
-                r.pull.merged += 1;
-                r.pull.written.push(job.path.clone());
-                return;
-            }
+            )
+            .map(|merged| (merged, local_text)),
+            _ => None,
         }
+    } else {
+        None
+    };
+    if let Some((merged, local_text)) = merged {
+        let outcome = if merged == local_text {
+            WriteOutcome::Written
+        } else {
+            vault.borrow_mut().write_text_if_unchanged(
+                &job.path,
+                &merged,
+                &local_text,
+                ChangeSource::Sync,
+            )
+        };
+        core.forget_sha(&job.path);
+        if outcome == WriteOutcome::Changed {
+            add_error(
+                "changed-meanwhile",
+                "Changed here while it was merged".to_owned(),
+            );
+            return;
+        }
+        if outcome == WriteOutcome::Failed {
+            add_error("write-failed", error_string());
+            return;
+        }
+        let mut r = run.borrow_mut();
+        r.state.files.insert(job.path.clone(), job.remote.clone());
+        r.pull.merged += 1;
+        r.pull.written.push(job.path.clone());
+        return;
     }
     // Not merged: this device's version stays, GitHub's is saved beside it (once).
     if !has_conflict_copy(core, &job.path, remote) {
@@ -1877,12 +1960,8 @@ fn apply_download(core: &Rc<Core>, run: &RunRc, job: &Job, remote: &[u8], base: 
 
 /// GitHub's `content` of `path` is saved beside it already.
 fn has_conflict_copy(core: &Rc<Core>, path: &str, content: &[u8]) -> bool {
-    let Some(vault) = core.vault() else {
-        return false;
-    };
     let mut sha: Option<String> = None; // hashed for the first copy of the same size only
-    let files = vault.borrow().files();
-    for file in files {
+    for file in core.notebook_files() {
         if file.is_dir || file.size != content.len() as i64 {
             continue;
         }

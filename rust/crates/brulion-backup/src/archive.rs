@@ -18,10 +18,9 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
 use brulion_util::paths;
 use brulion_util::unicode::{is_letter, nfc, to_lower};
-use brulion_vault::config::VAULT_CONFIG_PATH;
 use flate2::Crc;
 
-use crate::backup::{SourceFile, Sources, backup_manifest};
+use crate::backup::{SourceFile, Sources, backup_manifest, is_notebook_data_file};
 use crate::task::{Clock, Task};
 use crate::zipread::{self, DirectoryError, PIECE_BYTES, RawEntry};
 use crate::zipwriter::{ZipError, ZipOptions, ZipWriter};
@@ -293,7 +292,7 @@ pub struct BackupWriter {
     zip: Option<ZipWriter<SaveFile>>,
     work_path: String,
     started: bool,
-    /// .brulion/config.json not counted.
+    /// The settings folder's files (`is_notebook_data_file`) not counted.
     archived_notebook_files: i32,
     next_file: usize,
     next_folder: usize,
@@ -459,7 +458,7 @@ impl BackupWriter {
     }
 
     fn add_folder(&mut self, folder: &str) {
-        if check_entry_path(folder) != EntryPath::Ok {
+        if check_folder_path(folder) != EntryPath::Ok {
             self.result.skipped.push(folder.to_owned());
             return;
         }
@@ -604,7 +603,7 @@ impl BackupWriter {
         match how {
             Pumped::Done => {
                 self.result.files += 1;
-                if path != VAULT_CONFIG_PATH {
+                if !is_notebook_data_file(&path) {
                     self.archived_notebook_files += 1;
                 }
             }
@@ -765,11 +764,25 @@ pub enum EntryPath {
     Ok,
     /// Absolute, "..", a backslash, a drive letter, control characters, not NFC, …
     Unsafe,
-    /// .trash, .git, temporary files, … (.brulion/config.json is allowed).
+    /// .trash, .git, temporary files, … Of the settings folder only the notebook's own files
+    /// are allowed ([`is_notebook_data_file`]: .brulion/config.json, .brulion/dictionary.txt and
+    /// the comments, `.brulion/comments/<name>.md`).
     Ignored,
 }
 
+/// What a file's entry may be named.
 pub fn check_entry_path(path: &str) -> EntryPath {
+    check_path(path, false)
+}
+
+/// What a folder's entry may be named (without its "/"): as a file's, but nothing of the settings
+/// folder — its allowed names are files, and a folder in the place of one would take the
+/// notebook's settings, dictionary or a comment away.
+pub fn check_folder_path(path: &str) -> EntryPath {
+    check_path(path, true)
+}
+
+fn check_path(path: &str, folder: bool) -> EntryPath {
     if path.is_empty() || path.starts_with('/') || path.contains('\\') || path.contains('\u{FFFD}')
     {
         return EntryPath::Unsafe;
@@ -792,7 +805,7 @@ pub fn check_entry_path(path: &str) -> EntryPath {
     {
         return EntryPath::Unsafe;
     }
-    if path != VAULT_CONFIG_PATH && paths::is_ignored(path) {
+    if paths::is_ignored(path) && (folder || !is_notebook_data_file(path)) {
         return EntryPath::Ignored;
     }
     EntryPath::Ok
@@ -958,7 +971,12 @@ impl ArchiveReader {
             } else {
                 raw_name.clone()
             };
-            match check_entry_path(&path) {
+            let checked = if folder {
+                check_folder_path(&path)
+            } else {
+                check_entry_path(&path)
+            };
+            match checked {
                 EntryPath::Ok => {}
                 EntryPath::Unsafe => {
                     return refuse(
