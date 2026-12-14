@@ -76,8 +76,13 @@ fn desktop_spell_dictionary_dirs() -> Vec<String> {
         let app_dir = std::env::current_exe()
             .ok()
             .and_then(|p| p.parent().map(Path::to_path_buf));
-        brulion_spell::system_dictionary_dirs(app_dir.as_deref())
-            .into_iter()
+        let dirs = brulion_spell::system_dictionary_dirs(app_dir.as_deref());
+        crate::startup::emit(&spell_dictionaries_line(
+            app_dir.as_deref(),
+            &dirs,
+            &brulion_spell::find_dictionaries(&dirs),
+        ));
+        dirs.into_iter()
             .map(|p| p.to_string_lossy().into_owned())
             .collect()
     }
@@ -85,6 +90,41 @@ fn desktop_spell_dictionary_dirs() -> Vec<String> {
     {
         Vec::new()
     }
+}
+
+/// The start-up line that says which spelling dictionaries the app found (stderr and the
+/// diagnostics log): each language's dictionary and its file, else every folder looked in — what
+/// a missing underline on a user's machine, or on a test runner, is explained by.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn spell_dictionaries_line(
+    app_dir: Option<&Path>,
+    dirs: &[PathBuf],
+    found: &[brulion_spell::SpellDictionary],
+) -> String {
+    let next_to = app_dir.map_or_else(
+        || "no folder of the app".to_owned(),
+        |d| format!("app in {}", d.display()),
+    );
+    if found.is_empty() {
+        let searched: Vec<String> = dirs.iter().map(|d| d.display().to_string()).collect();
+        return format!(
+            "spell: no dictionaries ({next_to}); looked in {}",
+            if searched.is_empty() {
+                "no folders".to_owned()
+            } else {
+                searched.join(", ")
+            }
+        );
+    }
+    let list: Vec<String> = found
+        .iter()
+        .map(|d| format!("{} {} ({})", d.language, d.name, d.aff_path.display()))
+        .collect();
+    format!(
+        "spell: dictionaries {} ({next_to}; {} folders looked in)",
+        list.join(", "),
+        dirs.len()
+    )
 }
 
 /// Detects the current native Tauri host platform for [`ShellConfig::platform`].

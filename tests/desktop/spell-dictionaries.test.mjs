@@ -66,18 +66,46 @@ after(() => {
   }
 });
 
+/**
+ * What the app says about its spell checking, for a failure's message: the page's spell-check
+ * button (pressed = on with a dictionary), the number of misspellings it counts, every
+ * underline on the page (also hidden ones), and the app's own lines about its dictionaries.
+ */
+async function spellDiagnostics(app) {
+  const facts = {};
+  try {
+    const [button] = await app.find({ objectName: 'page-spellcheck-btn', visibleOnly: false });
+    facts.button = button ? { pressed: button.checked, visible: button.visible } : 'none';
+    const [count] = await app.find({ objectName: 'page-spellcheck-count', visibleOnly: false });
+    facts.counted = count ? count.text : 'none';
+    const marks = await app.find({ objectName: 'spell-mark', visibleOnly: false });
+    facts.marks = marks.map((m) => ({ text: m.text, visible: m.visible, geometry: m.geometry }));
+  } catch (err) {
+    facts.error = err.message;
+  }
+  facts.log = app
+    .log()
+    .split(/\r?\n/)
+    .filter((line) => line.includes('spell'));
+  return JSON.stringify(facts, null, 2);
+}
+
 /** The words underlined on the page, once there are `count` of them. */
 async function underlined(app, count, what) {
   let words = [];
-  await until(
-    async () => {
-      const marks = (await app.find({ objectName: 'spell-mark' })).filter((m) => m.visible);
-      words = [...new Set(marks.map((m) => m.text))].sort();
-      return words.length >= count;
-    },
-    `${what} (underlined so far: ${JSON.stringify(words)})`,
-    30_000,
-  );
+  try {
+    await until(
+      async () => {
+        const marks = (await app.find({ objectName: 'spell-mark' })).filter((m) => m.visible);
+        words = [...new Set(marks.map((m) => m.text))].sort();
+        return words.length >= count;
+      },
+      `${what} (underlined so far: ${JSON.stringify(words)})`,
+      30_000,
+    );
+  } catch (err) {
+    throw new Error(`${err.message}\n--- spell checking in the app ---\n${await spellDiagnostics(app)}`);
+  }
   // Nothing else turns up a moment later.
   await app.idle();
   const marks = (await app.find({ objectName: 'spell-mark' })).filter((m) => m.visible);

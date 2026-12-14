@@ -193,6 +193,7 @@ dependencies = [
  "fancy-regex",
  "flate2",
  "jiff",
+ "log",
  "serde",
  "serde_json",
  "sha2",
