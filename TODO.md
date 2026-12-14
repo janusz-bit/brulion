@@ -3,29 +3,7 @@
 Actionable engineering backlog for Brulion (100% pure-Rust backend + Tauri v2 + React/TypeScript +
 WebAssembly). Currently running in **bug-fix-only mode**: the parallel hourly orchestrator works
 through `## Backlog` (bug fixes only) and stops automatically once `## Backlog` is empty and all
-open PRs merge. Feature and enhancement items are preserved under `* **Guard remaining media players with `canPlayEmbeddedMedia` and support `.webm` video embeds**
-  *(proposed by Fable 5.2 in PR #388, verified 2026-12-14)*
-  * **Problem:** PR #388 guarded `MediaEmbedTiles.tsx`, but other players (`GymExerciseMedia.tsx`,
-    `MediaNowPlaying.tsx`, `MediaFullscreen.tsx`, Attachments preview, `VoiceNoteStrip.tsx`) still
-    load unguarded media and can crash Linux WebKitGTK when GStreamer plugins are absent; in
-    addition, `AUDIO_EXT_RE` (`web/src/shell/InlineMarkdown.tsx:117`) unconditionally matches
-    `webm`, rendering `![[clip.webm]]` video embeds as an `<audio>` element with no picture.
-  * **Done when:** All audio/video players reuse `canPlayEmbeddedMedia` cleanly without crashing
-    WebKitGTK, and `.webm` embeds can display video rather than being forced into `<audio>`.
-  * **Tests:** Vitest tests covering `canPlayEmbeddedMedia` gating on the remaining media
-    components and `.webm` video rendering in `InlineMarkdown.tsx`.
-
-* **Stabilize flaky timing test in `web/src/shell/ipcDomBridge.test.tsx:581`** *(observed locally
-  in PR #398 and in CI `Web frontend` on PR #406, verified 2026-12-14)*
-  * **Problem:** `type > waits for what a key the page took asked of the backend, once when no
-    answer comes` (`web/src/shell/ipcDomBridge.test.tsx:581`) relies on a 150 ms real-time wait and
-    flakily fails under CPU load with `AssertionError: expected 'żółwgęś' to be 'żółw'`.
-  * **Done when:** Diagnose the race/timeout in `ipcDomBridge.ts` or `ipcDomBridge.test.tsx` so the
-    test passes deterministically under load without real-time wall-clock flakiness.
-  * **Tests:** Repeated runs of `web/src/shell/ipcDomBridge.test.tsx` and full
-    `npm --prefix web run check`.
-
-## Deferred Features`.
+open PRs merge. Feature and enhancement items are preserved under `## Deferred Features`.
 
 ## Rules for AI agents
 
@@ -149,19 +127,6 @@ open PRs merge. Feature and enhancement items are preserved under `* **Guard rem
   * **Tests:** Rust unit tests in `src-tauri` covering default vs compile-time-disabled update check
     helper behavior.
 
-* **Include German date and recurrence hints in `brulion-cli` help and error messages** *(proposed
-  by Opus 5.5 in PR #340, 2026-12-14)*
-  * **Problem:** `rust/crates/brulion-cli/src/registry/defs.rs` still says `(Polish or English)`
-    for `capture`'s `text` argument (`:581`) and `date`'s summary (`:3138`), and `--every` help
-    texts (`:904`, `:1815`, `:1959`) plus `recurrence_not_understood` examples in
-    `rust/crates/brulion-cli/src/commands/tasks.rs:154-175` list only Polish/English examples
-    (`co tydzień, every weekday`) even though date and recurrence parsing already accept German
-    (`jede Woche`, `morgen`, etc.).
-  * **Done when:** All those `brulion-cli` help strings and recurrence error examples mention
-    German alongside English and Polish.
-  * **Tests:** CLI help and error tests in `rust/crates/brulion-cli/tests/args.rs` and
-    `tests/commands.rs` covering `capture`, `date`, `--every`, and invalid recurrence errors.
-
 * **Accept German habit state words in `nawyki` (WASM + Luau) and `brulion-cli habit set`**
   *(proposed by Opus 5.5 in PR #340, verified 2026-12-14)*
   * **Problem:** `plugins/nawyki/src/model.rs:45-47` and
@@ -257,19 +222,6 @@ open PRs merge. Feature and enhancement items are preserved under `* **Guard rem
     diacritics), triggering sync-source change application, checking `agents.list`, and verifying
     persist does not clobber a newer on-disk revision.
 
-* **Handle `.brulion/chats/*.conflict-*.json` conflict copies in `brulion-app-shell`** *(proposed
-  by Opus 5.5 in PR #359, 2026-12-14)*
-  * **Problem:** `load_persisted_agent_threads` (`rust/crates/brulion-app-shell/src/shell.rs:6026`)
-    deduplicates `.brulion/chats/*.json` by `thread.id` in arbitrary `read_dir` order, so a
-    `<id>.conflict-<device>-<stamp>.json` copy carrying the same `thread.id` can either hide the
-    original thread or disappear silently.
-  * **Done when:** Original chat files deterministically win over `.conflict-*.json` copies, and
-    chat conflict copies are preserved/surfaced (as separate entries and/or counted in conflict
-    status) so neither version is lost.
-  * **Tests:** `brulion-app-shell` tests with both `x.json` and
-    `x.conflict-telefon-20261214-101010.json` (with Polish content) verifying deterministic primary
-    selection and visibility of both versions.
-
 * **Apply editor input rules (`->` → `→`, `--`, `...`) reliably during fast typing and
   `brulion-cli app type`** *(proposed by Fable 5.2 in PR #369, 2026-12-14)*
   * **Problem:** `handleDraftChange` (`web/src/shell/BlockItem.tsx:1131-1135`) evaluates input rules
@@ -331,25 +283,31 @@ open PRs merge. Feature and enhancement items are preserved under `* **Guard rem
   * **Tests:** Vitest test in `web/src/shell/` verifying both `mouseDown` + `click` (fires once)
     and bare `click` (fires once) on `SlashMenu` options.
 
-* **List and resolve `.brulion/config.conflict-*.json` (and `.brulion/chats/*.conflict-*.json`)
-  conflict copies in Sync Center and sync conflict detectors** *(proposed by Gemini 4 Neon in PR
-  #378, verified 2026-12-14)*
+* **List and resolve `.brulion/config.conflict-*.json` and `.brulion/chats/*.conflict-*.json`
+  conflict copies in Sync Center, sync conflict detectors, and `brulion-app-shell`** *(proposed by
+  Opus 5.5 in PR #359 and Gemini 4 Neon in PR #378, merged & verified 2026-12-14)*
   * **Problem:** When `.brulion/config.json` has a conflicting edit on the same JSON key,
     `brulion-github` (`reposync.rs`) and `brulion-sync` (`syncrun.rs`) write
     `.brulion/config.conflict-<device>-<stamp>.json` (and Syncthing writes
     `.brulion/config.sync-conflict-*.json`). Because `Vault::files()` excludes `.brulion/**` and
     `Vault::notebook_data_files()` (`rust/crates/brulion-vault/src/vault.rs:2089`) only lists
     exact paths in `NOTEBOOK_SETTINGS_FILES` plus `.brulion/comments/*.md`, conflict copies of
-    `.brulion/config.json` (and `.brulion/chats/*.json`) remain invisible to `conflicts.list`,
+    `.brulion/config.json` and `.brulion/chats/*.json` remain invisible to `conflicts.list`,
     `count_conflict_copies`, `brulion-github`'s `has_conflict_copy`/`conflicts_pending`, and
-    `brulion-sync`'s `find_conflict_copy`.
+    `brulion-sync`'s `find_conflict_copy`. In addition, `load_persisted_agent_threads`
+    (`rust/crates/brulion-app-shell/src/shell.rs:6026`) deduplicates `.brulion/chats/*.json` by
+    `thread.id` in arbitrary `read_dir` order, so a `<id>.conflict-<device>-<stamp>.json` copy
+    carrying the same `thread.id` can hide the original thread or disappear silently.
   * **Done when:** `brulion-vault` surfaces conflict copies of `.brulion/config.json` and
     `.brulion/chats/*.json` so `conflicts.list`, `conflicts.resolve` (reloading vault config/chat
     threads cleanly after resolution and trashing the resolved copy), `brulion-github`, and
-    `brulion-sync` all detect and resolve them without duplicate copies.
+    `brulion-sync` all detect and resolve them without duplicate copies; and
+    `load_persisted_agent_threads` deterministically lets original chat files win over
+    `.conflict-*.json` copies while keeping conflict copies surfaced so neither version is lost.
   * **Tests:** `brulion-vault`, `brulion-github`, `brulion-sync`, and `brulion-app-shell` tests
-    covering `.brulion/config.conflict-GitHub-*.json` and `.brulion/chats/*.conflict-*.json`
-    detection and resolution (including Polish text).
+    covering `.brulion/config.conflict-GitHub-*.json` and `.brulion/chats/x.json` +
+    `x.conflict-telefon-20261214-101010.json` deterministic primary selection, detection, and
+    resolution (including Polish text).
 
 * **Catch async rejections from Tauri `unlisten()` teardown wrappers in `web/src/rpc/nativeBridge.ts`**
   *(observed in CI `Web frontend` on PR #392, verified 2026-12-14)*
@@ -440,6 +398,28 @@ open PRs merge. Feature and enhancement items are preserved under `* **Guard rem
     becomes ready (matching how `handleDeepLink`/`takeKeptLinks` already keep early deep links).
   * **Tests:** Vitest test in `AppShellNativeEvents.test.tsx` (action emitted before `ready` is
     applied once `ready`), plus a desktop E2E check sending `navigate` right after socket startup.
+
+* **Guard remaining media players with `canPlayEmbeddedMedia` and support `.webm` video embeds**
+  *(proposed by Fable 5.2 in PR #388, verified 2026-12-14)*
+  * **Problem:** PR #388 guarded `MediaEmbedTiles.tsx`, but other players (`GymExerciseMedia.tsx`,
+    `MediaNowPlaying.tsx`, `MediaFullscreen.tsx`, Attachments preview, `VoiceNoteStrip.tsx`) still
+    load unguarded media and can crash Linux WebKitGTK when GStreamer plugins are absent; in
+    addition, `AUDIO_EXT_RE` (`web/src/shell/InlineMarkdown.tsx:117`) unconditionally matches
+    `webm`, rendering `![[clip.webm]]` video embeds as an `<audio>` element with no picture.
+  * **Done when:** All audio/video players reuse `canPlayEmbeddedMedia` cleanly without crashing
+    WebKitGTK, and `.webm` embeds can display video rather than being forced into `<audio>`.
+  * **Tests:** Vitest tests covering `canPlayEmbeddedMedia` gating on the remaining media
+    components and `.webm` video rendering in `InlineMarkdown.tsx`.
+
+* **Stabilize flaky timing test in `web/src/shell/ipcDomBridge.test.tsx:581`** *(observed locally
+  in PR #398 and in CI `Web frontend` on PR #406, verified 2026-12-14)*
+  * **Problem:** `type > waits for what a key the page took asked of the backend, once when no
+    answer comes` (`web/src/shell/ipcDomBridge.test.tsx:581`) relies on a 150 ms real-time wait and
+    flakily fails under CPU load with `AssertionError: expected 'żółwgęś' to be 'żółw'`.
+  * **Done when:** Diagnose the race/timeout in `ipcDomBridge.ts` or `ipcDomBridge.test.tsx` so the
+    test passes deterministically under load without real-time wall-clock flakiness.
+  * **Tests:** Repeated runs of `web/src/shell/ipcDomBridge.test.tsx` and full
+    `npm --prefix web run check`.
 
 ## Deferred Features (paused — bug-fix-only mode)
 
