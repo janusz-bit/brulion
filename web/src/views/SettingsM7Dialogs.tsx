@@ -735,6 +735,9 @@ export function ExtensionSourceModal({
   );
 }
 
+// Published from docs/PRIVACY.md by scripts/fdroid-repo.sh (docs/GOOGLE_PLAY.md).
+const PRIVACY_POLICY_URL = 'https://janusz-bit.github.io/brulion/privacy.html';
+
 export function PrivacyPolicyModal({
   open,
   onClose,
@@ -795,7 +798,7 @@ export function PrivacyPolicyModal({
             size="sm"
             icon={<ExternalLink size={14} />}
             data-testid="privacy-policy-full-link"
-            onClick={() => void openExternalUrl('https://github.com/janusz-bit/brulion/blob/main/PRIVACY.md')}
+            onClick={() => void openExternalUrl(PRIVACY_POLICY_URL)}
           >
             {t('privacyFullPolicy')}
           </Button>
