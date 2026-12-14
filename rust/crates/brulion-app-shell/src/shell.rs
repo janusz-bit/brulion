@@ -2611,8 +2611,9 @@ impl AppShell {
             }
             "conflicts.list" => {
                 let ctx = self.view_context();
+                let now_ms = self.clock.now_utc_ms();
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                let result = list_conflicts(&mut open.vault, &ctx);
+                let result = list_conflicts(&mut open.vault, &ctx, now_ms);
                 open.sync_events();
                 reply::<rpc_method::ConflictsList>(method, result)
             }
@@ -7658,10 +7659,18 @@ impl AppShell {
         &mut self,
         params: &ConflictsResolveParams,
     ) -> Result<ConflictsResolveResult, RpcError> {
+        let now_ms = self.clock.now_utc_ms();
+        let tz = self.time_zone.clone();
         let (result, vault_path) = {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-            let res =
-                resolve_conflict(&mut open.vault, &mut open.index, &mut self.sessions, params)?;
+            let res = resolve_conflict(
+                &mut open.vault,
+                &mut open.index,
+                &mut self.sessions,
+                params,
+                now_ms,
+                &tz,
+            )?;
             if res.resolved {
                 open.stats_cache.mark_reconcile();
             }
