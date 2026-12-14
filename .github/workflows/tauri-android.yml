@@ -232,8 +232,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      # A separate cache for E2E builds: their tauri/wry are compiled with `devtools`.
-      CACHE_PREFIX: ${{ inputs.e2e && 'tauri-android-e2e-rust' || 'tauri-android-rust' }}
+      # A separate cache for E2E builds (their tauri/wry are compiled with `devtools`) and for
+      # Google Play builds (their libbrulion_lib.so is compiled without the update check).
+      CACHE_PREFIX: ${{ inputs.play && 'tauri-android-play-rust' || inputs.e2e && 'tauri-android-e2e-rust' || 'tauri-android-rust' }}
+      # The cache a build may fall back to: a Google Play build reads no other build's cache.
+      CACHE_FALLBACK_PREFIX: ${{ inputs.play && 'tauri-android-play-rust' || 'tauri-android-rust' }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
@@ -272,11 +275,12 @@ jobs:
             ~/.cargo/git
             src-tauri/target
           key: ${{ env.CACHE_PREFIX }}-${{ matrix.target }}-${{ steps.ndk.outputs.version }}-${{ needs.prepare.outputs.deps-hash }}
-          # An E2E build (tauri/devtools) falls back to the release cache of its target.
+          # An E2E build (tauri/devtools) falls back to the release cache of its target; a Google
+          # Play build has only its own.
           restore-keys: |
             ${{ env.CACHE_PREFIX }}-${{ matrix.target }}-${{ steps.ndk.outputs.version }}-
             ${{ env.CACHE_PREFIX }}-${{ matrix.target }}-
-            tauri-android-rust-${{ matrix.target }}-${{ steps.ndk.outputs.version }}-
+            ${{ env.CACHE_FALLBACK_PREFIX }}-${{ matrix.target }}-${{ steps.ndk.outputs.version }}-
 
       - name: Download web frontend bundle
         uses: actions/download-artifact@v8
@@ -298,6 +302,12 @@ jobs:
           BRULION_ANDROID_TARGETS: ${{ matrix.target }}
           BRULION_ANDROID_SKIP_WEB_BUILD: "1"
           BRULION_ANDROID_EXPORT_PROJECT: ${{ matrix.primary && '1' || '0' }}
+          # The flavor of the package stage: a Google Play build compiles the library with
+          # BRULION_UPDATE_CHECK=0 (it never asks GitHub for a newer release), and a flavor the
+          # package stage would refuse is refused here, before anything is compiled.
+          BRULION_ANDROID_PLAY: ${{ inputs.play && '1' || '0' }}
+          BRULION_ANDROID_ID_SUFFIX: ${{ inputs.id_suffix || (inputs.play && '.play' || '') }}
+          BRULION_ANDROID_LABEL: ${{ inputs.app_label || (inputs.play && 'Brulion' || '') }}
           BRULION_ANDROID_E2E: ${{ inputs.e2e && '1' || '0' }}
         run: bash scripts/tauri-android-build.sh
 

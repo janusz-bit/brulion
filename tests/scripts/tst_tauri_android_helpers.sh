@@ -1321,5 +1321,262 @@ else:
         "android/play/AndroidManifest.xml" in wf_text,
     )
 
+# 13b. The rust stage compiles libbrulion_lib.so, so it is the stage that must know a build is the
+#      Google Play one: resolve_flavor_config exports BRULION_UPDATE_CHECK=0 only under
+#      BRULION_ANDROID_PLAY=1 (10b). It gets the flavor the package stage gets, and a Play build's
+#      Cargo cache shares no key with another build's. Read from the workflow's text and evaluated
+#      as GitHub would, so these checks run without PyYAML too.
+import re
+
+
+def gha_eval(template: str, ctx: dict[str, object]) -> str:
+    """A workflow value with its `${{ … }}` evaluated: names, 'strings', `!`, `&&`, `||`, `()`."""
+
+    def truthy(value: object) -> bool:
+        return value not in (None, False, "", 0)
+
+    def render(value: object) -> str:
+        if value is None:
+            return ""
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        return str(value)
+
+    def evaluate(expr: str) -> object:
+        tokens = re.findall(r"'(?:[^']|'')*'|&&|\|\||[!()]|[A-Za-z_][A-Za-z0-9_.-]*|\S", expr)
+        pos = 0
+
+        def peek() -> str | None:
+            return tokens[pos] if pos < len(tokens) else None
+
+        def take() -> str:
+            nonlocal pos
+            if pos >= len(tokens):
+                raise ValueError(f"unexpected end of expression: {expr!r}")
+            pos += 1
+            return tokens[pos - 1]
+
+        def primary() -> object:
+            tok = take()
+            if tok == "(":
+                value = either()
+                if take() != ")":
+                    raise ValueError(f"missing ')' in expression: {expr!r}")
+                return value
+            if tok == "!":
+                return not truthy(primary())
+            if tok.startswith("'"):
+                return tok[1:-1].replace("''", "'")
+            if tok in ("true", "false"):
+                return tok == "true"
+            if tok == "null":
+                return None
+            if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]*", tok) and peek() != "(":
+                return ctx.get(tok)  # An unknown property is null, as on GitHub.
+            raise ValueError(f"this test cannot evaluate {tok!r} in expression: {expr!r}")
+
+        def both() -> object:
+            value = primary()
+            while peek() == "&&":
+                take()
+                right = primary()
+                value = right if truthy(value) else value
+            return value
+
+        def either() -> object:
+            value = both()
+            while peek() == "||":
+                take()
+                right = both()
+                value = value if truthy(value) else right
+            return value
+
+        value = either()
+        if pos != len(tokens):
+            raise ValueError(f"this test cannot evaluate {tokens[pos]!r} in expression: {expr!r}")
+        return value
+
+    return re.sub(r"\$\{\{(.*?)\}\}", lambda m: render(evaluate(m.group(1))), template)
+
+
+def wf_job(name: str) -> str:
+    m = re.search(rf"^  {re.escape(name)}:\n((?:(?:    .*)?\n)+)", wf_text, re.M)
+    return m.group(1) if m else ""
+
+
+def wf_step(job: str, first_line: str) -> str:
+    m = re.search(rf"^      - {re.escape(first_line)}\n((?:(?:        .*)?\n)*)", job, re.M)
+    return m.group(1) if m else ""
+
+
+def wf_env(block: str, indent: int) -> dict[str, str]:
+    """The `NAME: value` lines of the `env:` mapping that starts at `indent` spaces."""
+    pad = " " * indent
+    m = re.search(rf"^{pad}env:\n((?:{pad}  .*\n)+)", block, re.M)
+    env: dict[str, str] = {}
+    for line in m.group(1).splitlines() if m else []:
+        name, sep, value = line.strip().partition(": ")
+        if sep and not name.startswith("#"):
+            env[name] = value.strip().strip('"')
+    return env
+
+
+def wf_cache_keys(step: str) -> list[str]:
+    """A cache step's `key:` followed by its `restore-keys:`, in the order GitHub tries them."""
+    key = re.search(r"^          key: (.+)$", step, re.M)
+    more = re.search(r"^          restore-keys: \|\n((?:            .*\n)+)", step, re.M)
+    keys = [key.group(1).strip()] if key else []
+    return keys + [line.strip() for line in (more.group(1).splitlines() if more else []) if line.strip()]
+
+
+def wf_ctx(play: bool = False, e2e: bool = False, id_suffix: str = "", app_label: str = "") -> dict[str, object]:
+    return {
+        "inputs.play": play,
+        "inputs.e2e": e2e,
+        "inputs.aab": False,
+        "inputs.id_suffix": id_suffix,
+        "inputs.app_label": app_label,
+        "matrix.target": "aarch64",
+        "matrix.triple": "aarch64-linux-android",
+        "matrix.primary": True,
+        "steps.ndk.outputs.version": "29.0.14206865",
+        "needs.prepare.outputs.deps-hash": "0123abcd",
+        "needs.prepare.outputs.build-targets": "aarch64",
+    }
+
+
+rust_job = wf_job("rust")
+rust_build_env = wf_env(wf_step(rust_job, "id: build"), 8)
+apk_build_env = wf_env(wf_step(wf_job("apk"), "id: build"), 8)
+rust_job_env = wf_env(rust_job, 4)
+rust_restore_keys = wf_cache_keys(wf_step(rust_job, "name: Restore Cargo cache"))
+rust_save_keys = wf_cache_keys(wf_step(rust_job, "name: Save Cargo cache"))
+
+check(
+    "tauri-android.yml text: the rust and package build steps and the rust job's cache keys are found",
+    rust_build_env.get("BRULION_ANDROID_STAGE") == "rust"
+    and apk_build_env.get("BRULION_ANDROID_STAGE") == "package"
+    and "CACHE_PREFIX" in rust_job_env
+    and len(rust_restore_keys) > 1
+    and len(rust_save_keys) == 1,
+)
+if yaml is not None:
+    yaml_rust_steps = wf_doc["jobs"]["rust"]["steps"]
+    yaml_rust_build = next(s for s in yaml_rust_steps if s.get("id") == "build")
+    yaml_restore = next(s for s in yaml_rust_steps if s.get("name") == "Restore Cargo cache")["with"]
+    yaml_save = next(s for s in yaml_rust_steps if s.get("name") == "Save Cargo cache")["with"]
+    check(
+        "tauri-android.yml text: what this test reads of the rust job is what PyYAML reads",
+        rust_build_env == {k: str(v) for k, v in yaml_rust_build.get("env", {}).items()}
+        and rust_job_env == {k: str(v) for k, v in wf_doc["jobs"]["rust"].get("env", {}).items()}
+        and rust_restore_keys == [yaml_restore["key"], *yaml_restore["restore-keys"].splitlines()]
+        and rust_save_keys == [yaml_save["key"]],
+    )
+
+check(
+    "tauri-android.yml rust stage passes BRULION_ANDROID_PLAY from the play input",
+    "inputs.play" in rust_build_env.get("BRULION_ANDROID_PLAY", ""),
+)
+
+
+def stage_env(step_env: dict[str, str], ctx: dict[str, object]) -> dict[str, str]:
+    return {k: gha_eval(v, ctx) for k, v in step_env.items() if k.startswith("BRULION_")}
+
+
+def resolve_stage(env: dict[str, str]) -> tuple[int, dict[str, str], str]:
+    res = run_build_fn(
+        'APP_IDENTIFIER="io.github.januszbit.brulion"\n'
+        'APP_PRODUCT_NAME="Brulion"\n'
+        'resolve_flavor_config\n'
+        'printf "PLAY_MODE=%s\\nEXPECTED_PACKAGE_ID=%s\\nEFFECTIVE_LABEL=%s\\n" '
+        '"$PLAY_MODE" "$EXPECTED_PACKAGE_ID" "$EFFECTIVE_LABEL"\n'
+        # What the Cargo build, a child process, sees.
+        'bash -c \'printf "UPDATE_CHECK=%s\\n" "${BRULION_UPDATE_CHECK-<unset>}"\'\n',
+        env_extra=env,
+    )
+    parsed: dict[str, str] = {}
+    if res.returncode == 0:
+        for line in res.stdout.splitlines():
+            k, _, v = line.partition("=")
+            parsed[k] = v
+    return res.returncode, parsed, res.stderr
+
+
+def resolved(play_mode: str, package: str, label: str, update_check: str) -> dict[str, str]:
+    return {"PLAY_MODE": play_mode, "EXPECTED_PACKAGE_ID": package, "EFFECTIVE_LABEL": label, "UPDATE_CHECK": update_check}
+
+
+try:
+    for desc, ctx, want in (
+        ("play=false", wf_ctx(), resolved("0", "io.github.januszbit.brulion", "", "<unset>")),
+        ("play=true", wf_ctx(play=True), resolved("1", "io.github.januszbit.brulion.play", "Brulion", "0")),
+        (
+            "play=true id_suffix=.play app_label=Brulion",
+            wf_ctx(play=True, id_suffix=".play", app_label="Brulion"),
+            resolved("1", "io.github.januszbit.brulion.play", "Brulion", "0"),
+        ),
+        (
+            "play=false id_suffix=.dev",
+            wf_ctx(id_suffix=".dev"),
+            resolved("0", "io.github.januszbit.brulion.dev", "Brulion Dev", "<unset>"),
+        ),
+        (
+            "play=false id_suffix=.dev app_label='Brulion Żółć'",
+            wf_ctx(id_suffix=".dev", app_label="Brulion Żółć"),
+            resolved("0", "io.github.januszbit.brulion.dev", "Brulion Żółć", "<unset>"),
+        ),
+        ("e2e=true", wf_ctx(e2e=True), resolved("0", "io.github.januszbit.brulion", "", "<unset>")),
+    ):
+        rc, got, err = resolve_stage(stage_env(rust_build_env, ctx))
+        check(
+            f"tauri-android.yml rust stage env ({desc}) resolves play mode {want['PLAY_MODE']}, "
+            f"{want['EXPECTED_PACKAGE_ID']} and BRULION_UPDATE_CHECK {want['UPDATE_CHECK']} for the Cargo build",
+            rc == 0 and got == want,
+        )
+        check(
+            f"tauri-android.yml rust stage env ({desc}) resolves the flavor the package stage resolves",
+            (rc, got) == resolve_stage(stage_env(apk_build_env, ctx))[:2],
+        )
+    rc, _, err = resolve_stage(stage_env(rust_build_env, wf_ctx(play=True, id_suffix=".dev")))
+    check(
+        "tauri-android.yml rust stage env (play=true id_suffix=.dev) is refused before anything is compiled",
+        rc != 0 and ".play" in err,
+    )
+
+    def cache_keys(play: bool, e2e: bool) -> tuple[str, list[str]]:
+        """The key a build saves its Cargo cache under and the keys (prefixes) it restores from."""
+        ctx = wf_ctx(play=play, e2e=e2e)
+        ctx.update({f"env.{k}": gha_eval(v, ctx) for k, v in rust_job_env.items()})
+        return gha_eval(rust_save_keys[0], ctx), [gha_eval(k, ctx) for k in rust_restore_keys]
+
+    def may_restore(reader: tuple[str, list[str]], writer: tuple[str, list[str]]) -> bool:
+        return any(writer[0].startswith(prefix) for prefix in reader[1])
+
+    release_cache = cache_keys(play=False, e2e=False)
+    e2e_cache = cache_keys(play=False, e2e=True)
+    play_cache = cache_keys(play=True, e2e=False)
+    check(
+        "tauri-android.yml rust job restores the Cargo cache it saves, for release, E2E and Play builds",
+        all(c[0] == c[1][0] and "aarch64" in c[0] and may_restore(c, c) for c in (release_cache, e2e_cache, play_cache)),
+    )
+    check(
+        "tauri-android.yml rust job saves release, E2E and Play Cargo caches under three different keys",
+        len({release_cache[0], e2e_cache[0], play_cache[0]}) == 3,
+    )
+    check(
+        "tauri-android.yml rust job: an E2E build may fall back to the release Cargo cache (the check below is not idle)",
+        may_restore(e2e_cache, release_cache),
+    )
+    check(
+        "tauri-android.yml rust job: a Play build restores no Cargo cache of a release or E2E build",
+        not may_restore(play_cache, release_cache) and not may_restore(play_cache, e2e_cache),
+    )
+    check(
+        "tauri-android.yml rust job: no release or E2E build restores the Cargo cache of a Play build",
+        not may_restore(release_cache, play_cache) and not may_restore(e2e_cache, play_cache),
+    )
+except (ValueError, IndexError) as exc:
+    check(f"tauri-android.yml rust stage env and cache keys can be evaluated ({exc})", False)
+
 sys.exit(1 if failures else 0)
 PY

@@ -40,22 +40,17 @@ Found while this page was checked against the code. Each is a gap between what t
 and what the repository does today; close them (or decide otherwise) before the first upload, for
 the package name of the first upload is final.
 
-1. **The new-version check.** The Play build asks GitHub for a newer release like the GitHub build
-   (`app_check_update` in `src-tauri/src/platform_desktop.rs`; *Settings → Application → Check for
-   updates automatically*). Google Play updates the app itself, and the privacy policy says the
-   Play app does not check; the build has no switch for it yet (`BRULION_UPDATE_CHECK`, which the
-   store recipes set, is not read).
-2. **The privacy policy against the code.** `docs/PRIVACY.md` (section 6) still lists a microphone
+1. **The privacy policy against the code.** `docs/PRIVACY.md` (section 6) still lists a microphone
    permission, models that run on the phone and a backup that leaves secrets out; the Android
    build declares no microphone permission, runs no model on the device, and its manifest says
    nothing about backups (section 7). The app's *Settings → Security → Privacy policy → Read →
    Full policy* opens `https://github.com/janusz-bit/brulion/blob/main/PRIVACY.md`, where there is
    no file. Bring both in line before giving Play Console the policy's address.
-3. **The address of an AI report.** "Send via Email" of "Report response" writes to
+2. **The address of an AI report.** "Send via Email" of "Report response" writes to
    `security@brulion.app`, fixed in `src-tauri/src/ai.rs`; nothing sets another address. Play's
    policy for AI apps wants reports to arrive somewhere (section 7): make sure that address is the
    developer's, or change it.
-4. **The bundle of a GitHub release is not this app.** `.github/workflows/tauri-release.yml` builds
+3. **The bundle of a GitHub release is not this app.** `.github/workflows/tauri-release.yml` builds
    `brulion-<version>-tauri.aab` without `play`: the GitHub app as a bundle, with "All files
    access", signed with the release key. Never upload it to Google Play.
 
@@ -189,13 +184,15 @@ was deleted, so a rebuilt version goes out as a new patch version.
   `USE_EXACT_ALARM`, and keeps `SCHEDULE_EXACT_ALARM` on all Android versions), defaults
   `BRULION_ANDROID_ID_SUFFIX=.play` and `BRULION_ANDROID_LABEL=Brulion` (merging
   `android/beside/AndroidManifest.xml` and replacing or removing `applicationIdSuffix` and the
-  launcher label cleanly in `src-tauri/gen/android/app/build.gradle.kts` on every run), and makes
-  the build prefer `PLAY_UPLOAD_KEYSTORE_*`. The script verifies each package's signature, ABIs,
-  `versionCode`, the compression of its `.so` files and that no library carries WebView debugging
-  (`scripts/tauri-android-helpers.py`), and checks every built APK/AAB manifest for the expected
-  package ID, launcher label, and (for Play builds) absence of `MANAGE_EXTERNAL_STORAGE`,
-  `READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE`, `USE_EXACT_ALARM`, and
-  `requestLegacyExternalStorage=true`.
+  launcher label cleanly in `src-tauri/gen/android/app/build.gradle.kts` on every run), makes
+  the build prefer `PLAY_UPLOAD_KEYSTORE_*`, and compiles `libbrulion_lib.so` with
+  `BRULION_UPDATE_CHECK=0`, so the Play app never asks GitHub for a newer release (the workflow
+  passes `play` to the stage that compiles the library as well as to the one that packages it).
+  The script verifies each package's signature, ABIs, `versionCode`, the compression of its `.so`
+  files and that no library carries WebView debugging (`scripts/tauri-android-helpers.py`), and
+  checks every built APK/AAB manifest for the expected package ID, launcher label, and (for Play
+  builds) absence of `MANAGE_EXTERNAL_STORAGE`, `READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE`,
+  `USE_EXACT_ALARM`, and `requestLegacyExternalStorage=true`.
 * **Read the bundle before uploading** — the package, the `versionCode` and the permissions:
 
   ```sh
@@ -290,10 +287,10 @@ the site is built: with every published release and every push to `main` that ch
 * Play Console → App content → **Privacy policy**: that address.
 * In the app: *Settings → Security → Privacy policy → Read* shows a summary, and its **Full
   policy** button should open the address above (Play wants the policy reachable inside the app
-  too) — today it opens a page that does not exist ("What the build does not do yet", 2).
+  too) — today it opens a page that does not exist ("What the build does not do yet", 1).
 * Keep it true: a new connection, permission or anything that sends data goes into
   `docs/PRIVACY.md` (both languages, a new date) and into the Data safety form below. Today the
-  policy is ahead of the Android build in places (the same item 2).
+  policy is ahead of the Android build in places (the same item 1).
 
 ## 7. App content
 
@@ -315,8 +312,9 @@ What the Android build does, read from the code and from the packages of v0.48.0
   with their own key (Anthropic, or OpenAI and any compatible server); the AI chat of an agent on
   their own computer (`brulion-cli acp serve`, [docs/CLI.md](CLI.md#ai-agents-for-other-devices));
   one-off imports (Microsoft To Do, OneNote, Todoist, Airtable).
-* **To GitHub, unless the user turns it off**: the new-version check (GitHub sees the IP
-  address; nothing about the user or the notes is sent; "What the build does not do yet", 1).
+* **No new-version check**: the Play app never asks GitHub for a newer release (Google Play
+  updates it; the build compiles it without the check, section 4). The GitHub app asks at most
+  once a day unless the user turns it off.
 * **Downloads on request**: pictures linked in notes, when the user allows pictures from the web.
 * **On-device only**: Syncthing's local API (`127.0.0.1`), "Share → Brulion", automation
   intents; photos are taken by the camera app (Brulion has no camera permission).
@@ -441,7 +439,7 @@ accessibility services, the advertising ID; and in the Play build `MANAGE_EXTERN
   flag offensive AI-generated content without leaving the app**. Brulion's AI chat has "Report
   response" on its answers: an in-app dialog with a reason and a comment, from which the report
   goes as a prefilled public GitHub issue ("Open on GitHub"), by a prefilled e-mail ("Send via
-  Email"; its address: "What the build does not do yet", 3) or is copied. Mention it in the
+  Email"; its address: "What the build does not do yet", 2) or is copied. Mention it in the
   declaration; sending opens the browser or the e-mail app — if the review objects to that, a
   report would need a server of the developer's.
 * **Extensions, plugins and downloaded code.** Play's Device and Network Abuse policy forbids
@@ -472,7 +470,7 @@ accessibility services, the advertising ID; and in the Play build `MANAGE_EXTERN
 **CI never publishes anything to Google Play**, and a release does not build the Play app:
 `.github/workflows/tauri-release.yml` calls `.github/workflows/tauri-android.yml` with `aab` and
 `universal` but without `play`, so the `brulion-<version>-tauri.aab` among a GitHub release's
-files is the GitHub app ("What the build does not do yet", 4).
+files is the GitHub app ("What the build does not do yet", 3).
 
 The Play bundle is a run of the Android workflow by hand, on the release's tag:
 
