@@ -49,8 +49,8 @@
 # of the version's universal package (the .aab; ABI digit 0: 480010.txt for 0.48.1), which
 # scripts/fdroid-repo.sh hands to each ABI's APK under its own versionCode: the news of
 # .github/release-notes.md, from
-# its English "What's new in …" section (en-US and every other locale) or its Polish "Nowości w …"
-# one (pl*), with a link to the release notes. They are written from the notes on every release
+# its English "What's new in …" section (en-US and every other locale), its Polish "Nowości w …"
+# one (pl*) or its German "Neu in …" one (de*), with a link to the release notes. They are written from the notes on every release
 # of the version (also its pre-releases, which share the versionCode): change the notes, not the
 # files. Releasing the version that is already recorded (a
 # further pre-release, or the final release after its pre-releases) makes no version commit when
@@ -294,16 +294,16 @@ esac
 # The notes are published as the release's description: unchanged ones repeat the last release's,
 # which are those of release's commit (named by its tag; the tags v0.3.6 and v0.3.7 sit on merges
 # of main, not on main's "Release v0.3.7" where release starts). Only the news count: the English
-# "What's new in …" and the Polish "Nowości w …" sections without their "From version …" / "Z
-# wersji …" summary lines, so that editing the summaries alone does not hide unchanged news (the
-# whole file when it has no section). A section ends at the next bold line (**…**), heading or
-# HTML line (<details>).
+# "What's new in …", the Polish "Nowości w …" and the German "Neu in …" sections without their
+# "From version …" / "Z wersji …" / "Aus Version …" summary lines, so that editing the summaries
+# alone does not hide unchanged news (the whole file when it has no section). A section ends at the
+# next bold line (**…**), heading or HTML line (<details>).
 notes=.github/release-notes.md
 news_of() {
   git show "$1:$notes" 2>/dev/null | awk '
-    /^\*\*(What'\''s new in|Nowości w) / { on = 1; seen = 1; next }
+    /^\*\*(What'\''s new in|Nowości w|Neu in) / { on = 1; seen = 1; next }
     on && /^(\*\*|#|<)/ { on = 0 }
-    on && !/^(From version|Z wersji) / { news = news $0 "\n" }
+    on && !/^(From version|Z wersji|Aus Version) / { news = news $0 "\n" }
     { all = all $0 "\n" }
     END { printf "%s", seen ? news : all }'
 }
@@ -330,12 +330,16 @@ done
 fastlane=fastlane/metadata/android
 releases_url=https://github.com/janusz-bit/brulion/releases/tag/$final
 changelog_of() { # <locale>: the changelog's text (at most 500 bytes, so 500 characters)
-  # Polish (pl*) from the "Nowości w …" section, every other locale from the English "What's new
-  # in …" one, each with its own heading and link line. Their bullets: a bold lead's text, else
-  # the bullet up to its " — "; those that do not fit end in "• …". Without the locale's section
-  # the other language's section gives the bullets, without either section the whole file's.
+  # Polish (pl*) from the "Nowości w …" section, German (de*) from the "Neu in …" one, every other
+  # locale from the English "What's new in …" one, each with its own heading and link line. Their
+  # bullets: a bold lead's text, else the bullet up to its " — "; those that do not fit end in
+  # "• …". Without the locale's section, English gives the bullets (else Polish or German when
+  # English is missing), without any section the whole file's.
   local own=en
-  case $1 in pl | pl-*) own=pl ;; esac
+  case $1 in
+    pl | pl-*) own=pl ;;
+    de | de-*) own=de ;;
+  esac
   { git show "$main_head:$notes" 2>/dev/null || true; } | LC_ALL=C awk -v own="$own" -v version="$release" -v link="$releases_url" '
     function plain(t,  out) { # [[page|text]], [[page]] and [text](url) give their text
       gsub(/\[\[[^]|]*\|/, "[[", t)
@@ -349,7 +353,7 @@ changelog_of() { # <locale>: the changelog's text (at most 500 bytes, so 500 cha
     BEGIN {
       title["en"] = "What'\''s new in"; foot["en"] = "Full release notes: "
       title["pl"] = "Nowości w"; foot["pl"] = "Pełny opis: "
-      other = own == "pl" ? "en" : "pl"
+      title["de"] = "Neu in"; foot["de"] = "Vollständige Versionshinweise: "
     }
     /^\*\*/ {
       on = ""
@@ -367,8 +371,12 @@ changelog_of() { # <locale>: the changelog's text (at most 500 bytes, so 500 cha
       else if (!any) list["all", ++count["all"]] = item
     }
     END {
-      from = seen[own] ? own : seen[other] ? other : any ? "" : "all"
-      n = from == "" ? 0 : count[from] + 0
+      if (seen[own]) from = own
+      else if (seen["en"]) from = "en"
+      else if (seen["pl"]) from = "pl"
+      else if (seen["de"]) from = "de"
+      else from = "all"
+      n = count[from] + 0
       for (i = 1; i <= n; i++) news[i] = list[from, i]
       tail = foot[own] link "\n"
       if (!n) { printf "Brulion %s.\n\n%s", version, tail; exit }
