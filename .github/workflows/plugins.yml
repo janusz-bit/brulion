@@ -1,0 +1,163 @@
+# Built-in WebAssembly plugins workspace (plugins/, docs/WASM-PLUGINS.md): Cargo.lock check,
+# rustfmt, native clippy (-D warnings) & unit tests, wasm32-unknown-unknown clippy (-D warnings),
+# release wasm32 cdylib builds, and builtin/SOURCE_SHA256 freshness verification against plugins/**
+# and the committed .wasm blobs in rust/crates/brulion-wasm-plugins/.
+name: WASM Plugins
+
+on:
+  push:
+    branches-ignore: [release]
+    paths:
+      - plugins/**
+      - scripts/build-wasm-plugins.sh
+      - scripts/rust-setup.sh
+      - rust/rust-toolchain.toml
+      - rust/crates/brulion-wasm-plugins/builtin/**
+      - rust/crates/brulion-wasm-plugins/tests/fixtures/**
+      - rust/crates/brulion-wasm-plugins/src/source_hash.rs
+      - rust/crates/brulion-wasm-plugins/tests/builtin_freshness.rs
+      - .github/workflows/plugins.yml
+  pull_request:
+    paths:
+      - plugins/**
+      - scripts/build-wasm-plugins.sh
+      - scripts/rust-setup.sh
+      - rust/rust-toolchain.toml
+      - rust/crates/brulion-wasm-plugins/builtin/**
+      - rust/crates/brulion-wasm-plugins/tests/fixtures/**
+      - rust/crates/brulion-wasm-plugins/src/source_hash.rs
+      - rust/crates/brulion-wasm-plugins/tests/builtin_freshness.rs
+      - .github/workflows/plugins.yml
+  workflow_dispatch:
+
+concurrency:
+  group: plugins-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
+jobs:
+  plugins:
+    name: Plugins workspace (lock, fmt, clippy native + wasm32, test, release wasm)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: plugins
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Rust (host + wasm32-unknown-unknown)
+        working-directory: .
+        run: scripts/rust-setup.sh wasm32-unknown-unknown
+
+      - name: Build script syntax, toolchain pin, and sha256sum manifest format
+        working-directory: .
+        run: |
+          bash -n scripts/build-wasm-plugins.sh
+          rust_ch=$(sed -nE 's/^channel *= *"([^"]+)".*/\1/p' rust/rust-toolchain.toml)
+          plug_ch=$(sed -nE 's/^channel *= *"([^"]+)".*/\1/p' plugins/rust-toolchain.toml)
+          if [[ "$rust_ch" != "$plug_ch" ]]; then
+            echo "::error file=plugins/rust-toolchain.toml::channel '$plug_ch' does not match rust/rust-toolchain.toml ('$rust_ch')"
+            exit 1
+          fi
+          sha256sum -c --quiet rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256
+
+      - name: Restore Cargo cache
+        id: restore
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            plugins/target
+          key: plugins-nodbg-${{ hashFiles('plugins/Cargo.lock', 'plugins/rust-toolchain.toml') }}
+          restore-keys: plugins-nodbg-
+
+      - name: Cargo.lock up to date
+        id: lock
+        run: cargo metadata --format-version 1 --locked > /dev/null
+
+      - name: rustfmt
+        run: cargo fmt --all --check
+
+      - name: clippy (native)
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: clippy (wasm32-unknown-unknown)
+        run: cargo clippy --locked --workspace --target wasm32-unknown-unknown -- -D warnings
+
+      - name: test (native)
+        timeout-minutes: 15
+        run: cargo test --locked --workspace
+
+      - name: Build release WASM plugins (wasm32-unknown-unknown)
+        run: |
+          cargo build --locked --release --target wasm32-unknown-unknown --workspace
+          for wasm in nawyki silownia fiszki asystent example_hello; do
+            test -f "target/wasm32-unknown-unknown/release/${wasm}.wasm"
+          done
+          ls -lh target/wasm32-unknown-unknown/release/*.wasm
+
+      - name: Save Cargo cache
+        if: >-
+          ${{ !cancelled() && steps.lock.outcome == 'success' && steps.restore.outputs.cache-hit != 'true' &&
+          (github.ref == 'refs/heads/main' || steps.restore.outputs.cache-matched-key == '') }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            plugins/target
+          key: plugins-nodbg-${{ hashFiles('plugins/Cargo.lock', 'plugins/rust-toolchain.toml') }}
+
+  freshness:
+    name: Built-in WASM blob freshness (brulion-wasm-plugins)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Rust
+        working-directory: .
+        run: scripts/rust-setup.sh
+
+      - name: Restore Cargo cache
+        id: restore
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: plugins-freshness-nodbg-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
+          restore-keys: |
+            rust-linux-nodbg-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
+            plugins-freshness-nodbg-
+            rust-linux-nodbg-
+
+      - name: Verify builtin/SOURCE_SHA256 freshness test
+        timeout-minutes: 20
+        run: cargo test --locked -p brulion-wasm-plugins --test builtin_freshness
+
+      - name: Save Cargo cache
+        if: >-
+          ${{ !cancelled() && steps.restore.outputs.cache-hit != 'true' &&
+          (github.ref == 'refs/heads/main' || steps.restore.outputs.cache-matched-key == '') }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: plugins-freshness-nodbg-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
