@@ -7657,12 +7657,18 @@ export interface ApplyProposedChangeArgs {
   title?: string;
   action?: 'edit' | 'create' | string;
   content: string;
+  /** The note's text the proposal was made from: an edit is written only over this. */
+  baseContent?: string;
 }
 
 export interface ApplyProposedChangeResultDto {
   ok: boolean;
   pageId: string;
   title: string;
+  /** The note changed after the proposal was made: nothing was written. */
+  conflict?: boolean;
+  /** With `conflict`: the note as it is now. */
+  currentContent?: string;
 }
 
 export interface AiBuildReportArgs {
@@ -8041,6 +8047,7 @@ export async function aiApplyProposedChange(
       title: args.title ?? '',
       action: args.action ?? 'edit',
       content: args.content,
+      ...(args.baseContent !== undefined ? { baseContent: args.baseContent } : {}),
     },
   });
 }

@@ -118,32 +118,33 @@ use crate::protocol::{
     LockStatus, LockUnlockParams, LockUnlockResult, MAX_ALARM_RING_MINUTES, MAX_SNOOZE_MINUTES,
     MIN_ALARM_RING_MINUTES, MIN_SNOOZE_MINUTES, MediaModelActionParams, NavigateTarget, NoteMode,
     NotificationItem, NotificationKind, NotificationsListResult, NotificationsMarkAllReadResult,
-    PageCreateParams, PageCreateUniqueParams, PageDeletePropertyParams, PageDeleteResult,
-    PageDetail, PageExtractParams, PageExtractResult, PageFollowLinkParams, PageFollowLinkResult,
-    PageIdParams, PageLinkMentionParams, PageMergeParams, PageMergeResult, PageMoveParams,
-    PageOutlineResult, PagePropertiesResult, PageQrParams, PageQrResult, PageRandomParams,
-    PageRenameParams, PageRichBlocksResult, PageSaveAttachmentParams, PageSetPropertyParams,
-    PageToggleFavoriteResult, PageWriteParams, PagesBulkActionKind, PagesBulkActionParams,
-    PagesBulkActionResult, PagesListMetaParams, PeriodicListParams, PeriodicOpenParams,
-    PeriodicOpenResult, PlatformKind, ProjectsListResult, PropertiesManageParams, QrEncodeParams,
-    QrReceiveParams, QuickCaptureResult, RecentVault, RemindersDismissMissedParams,
-    RemindersDismissMissedResult, RemindersSnoozeParams, RemindersSnoozeResult, ReplaceApplyParams,
-    ReplacePreviewParams, ResolvedOpenRef, RpcError, SearchDeleteParams, SearchQueryParams,
-    SearchSaveParams, SettingsSetParams, ShellEvent, SnippetsDeleteParams, SnippetsSaveParams,
-    SnippetsToggleParams, SpellCheckParams, SpellSetConfigParams, SpellWordParams,
-    StatsSummaryParams, StatsSummaryResult, SyncStateKind, SyncStatus, TabIdParams, TabItem,
-    TableExportCsvParams, TableMutateParams, TableMutateResult, TabsOpenParams, TabsPinParams,
-    TabsState, TagsBlocksParams, TagsRenameParams, TagsRenameResult, TasksAddParams,
-    TasksDeleteQueryParams, TasksListParams, TasksSaveQueryParams, TasksTimeSummaryParams,
-    TasksToggleParams, TasksUpdateParams, TemplateCreatePageParams, TemplateCreatePageResult,
-    TemplateSaveFromPageParams, TemplateSaveFromPageResult, TemplatesInsertParams,
-    ThemeGetCssVariablesParams, ThemeMode, ThemeResponse, ThemesApplyParams, ThemesApplyResult,
-    ToastTone, TrashDeleteResult, TrashEmptyResult, TrashPathParams, TrashRestoreResult, UiDensity,
-    UiLanguage, UiLayoutPatch, UpcomingReminder, VaultChangeReason, VaultCloseResult,
-    VaultConfigPatch, VaultCreateParams, VaultDeleteParams, VaultDeleteResult, VaultDocsResult,
-    VaultOpenDocsParams, VaultOpenParams, VaultStatus, VimFeedParams, VimResetParams,
-    WidgetsApplyInboxParams, WidgetsSnapshotParams, WorkspacesSaveParams, WritingDiffParams,
-    normalize_background_check_minutes,
+    PageAppendParams, PageAppendResult, PageAppendSeparator, PageAppendUndo, PageCreateParams,
+    PageCreateUniqueParams, PageDeletePropertyParams, PageDeleteResult, PageDetail,
+    PageExtractParams, PageExtractResult, PageFollowLinkParams, PageFollowLinkResult, PageIdParams,
+    PageLinkMentionParams, PageMergeParams, PageMergeResult, PageMoveParams, PageOutlineResult,
+    PagePropertiesResult, PageQrParams, PageQrResult, PageRandomParams, PageRenameParams,
+    PageRichBlocksResult, PageSaveAttachmentParams, PageSetPropertyParams,
+    PageToggleFavoriteResult, PageUnappendResult, PageWriteParams, PagesBulkActionKind,
+    PagesBulkActionParams, PagesBulkActionResult, PagesListMetaParams, PeriodicListParams,
+    PeriodicOpenParams, PeriodicOpenResult, PlatformKind, ProjectsListResult,
+    PropertiesManageParams, QrEncodeParams, QrReceiveParams, QuickCaptureResult, RecentVault,
+    RemindersDismissMissedParams, RemindersDismissMissedResult, RemindersSnoozeParams,
+    RemindersSnoozeResult, ReplaceApplyParams, ReplacePreviewParams, ResolvedOpenRef, RpcError,
+    SearchDeleteParams, SearchQueryParams, SearchSaveParams, SettingsSetParams, ShellEvent,
+    SnippetsDeleteParams, SnippetsSaveParams, SnippetsToggleParams, SpellCheckParams,
+    SpellSetConfigParams, SpellWordParams, StatsSummaryParams, StatsSummaryResult, SyncStateKind,
+    SyncStatus, TabIdParams, TabItem, TableExportCsvParams, TableMutateParams, TableMutateResult,
+    TabsOpenParams, TabsPinParams, TabsState, TagsBlocksParams, TagsRenameParams, TagsRenameResult,
+    TasksAddParams, TasksDeleteQueryParams, TasksListParams, TasksSaveQueryParams,
+    TasksTimeSummaryParams, TasksToggleParams, TasksUpdateParams, TemplateCreatePageParams,
+    TemplateCreatePageResult, TemplateSaveFromPageParams, TemplateSaveFromPageResult,
+    TemplatesInsertParams, ThemeGetCssVariablesParams, ThemeMode, ThemeResponse, ThemesApplyParams,
+    ThemesApplyResult, ToastTone, TrashDeleteResult, TrashEmptyResult, TrashPathParams,
+    TrashRestoreResult, UiDensity, UiLanguage, UiLayoutPatch, UpcomingReminder, VaultChangeReason,
+    VaultCloseResult, VaultConfigPatch, VaultCreateParams, VaultDeleteParams, VaultDeleteResult,
+    VaultDocsResult, VaultOpenDocsParams, VaultOpenParams, VaultStatus, VimFeedParams,
+    VimResetParams, WidgetsApplyInboxParams, WidgetsSnapshotParams, WorkspacesSaveParams,
+    WritingDiffParams, normalize_background_check_minutes,
 };
 use crate::rich_blocks::{RichBlocksContext, compute_page_rich_blocks};
 use crate::security::{
@@ -1613,6 +1614,14 @@ impl AppShell {
             "page.write" => {
                 let p: PageWriteParams = parse_params::<rpc_method::PageWrite>(method, params)?;
                 reply::<rpc_method::PageWrite>(method, self.page_write(&p)?)
+            }
+            "page.append" => {
+                let p: PageAppendParams = parse_params::<rpc_method::PageAppend>(method, params)?;
+                reply::<rpc_method::PageAppend>(method, self.page_append(&p)?)
+            }
+            "page.unappend" => {
+                let p: PageAppendUndo = parse_params::<rpc_method::PageUnappend>(method, params)?;
+                reply::<rpc_method::PageUnappend>(method, self.page_unappend(&p)?)
             }
             "page.create" => {
                 let p: PageCreateParams =
@@ -3331,6 +3340,7 @@ impl AppShell {
                     page_id: p.page_id.clone(),
                     content: rewritten,
                     title: None,
+                    base_content: None,
                 })?;
                 let rich_blocks = self.page_rich_blocks(&p.page_id)?;
                 reply::<rpc_method::TableMutate>(method, TableMutateResult { page, rich_blocks })
@@ -3464,6 +3474,7 @@ impl AppShell {
                                         page_id: pid.clone(),
                                         content: next,
                                         title: None,
+                                        base_content: None,
                                     })?;
                                     affected += 1;
                                 }
@@ -4230,9 +4241,117 @@ impl AppShell {
         Ok(detail)
     }
 
+    /// The note's text as a write would replace it: the decrypted text of an unlocked encrypted
+    /// note, the file's text, or what a journal day (week, month) without a note starts with —
+    /// and whether it is only that. A file that is there and cannot be read is an error, never
+    /// an empty note.
+    fn page_text_for_write(&mut self, norm: &str) -> Result<(String, bool), RpcError> {
+        if is_encrypted_note_path(norm) {
+            return match self.resolve_unlocked_encrypted_note(norm)? {
+                Some((plain, _)) => Ok((plain, false)),
+                None => Err(RpcError::new(
+                    "note_locked",
+                    "Encrypted note must be unlocked before editing",
+                )),
+            };
+        }
+        let (now, locale) = self.now_and_locale();
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        match self
+            .unwritten
+            .read_or_start(&mut open.vault, norm, &now, locale)
+        {
+            Some(note) => Ok((note.text, note.unwritten)),
+            None if open.vault.exists(norm) || on_disk(&open.vault, norm) => Err(RpcError::io(
+                format!("Cannot read the note {norm}: nothing was written"),
+            )),
+            None => Err(RpcError::not_found(format!("Page not found: {norm}"))),
+        }
+    }
+
+    fn page_append(&mut self, params: &PageAppendParams) -> Result<PageAppendResult, RpcError> {
+        let norm = normalize_page_id(&params.page_id)?;
+        if params.text.trim().is_empty() {
+            return Err(RpcError::invalid_params(
+                "page.append requires non-empty text",
+            ));
+        }
+        let (current, unwritten) = self.page_text_for_write(&norm)?;
+        let appended = crate::page_append::append_text(
+            &current,
+            &params.text,
+            params.separator == PageAppendSeparator::BlankLine,
+        );
+        let page = self.page_write(&PageWriteParams {
+            page_id: norm.clone(),
+            content: appended.content,
+            title: None,
+            base_content: Some(current.clone()),
+        })?;
+        Ok(PageAppendResult {
+            undo: PageAppendUndo {
+                page_id: page.id.clone(),
+                appended: appended.appended,
+                replaced: appended.replaced,
+                delete_if_restored_to: unwritten.then_some(current),
+            },
+            created: unwritten,
+            page,
+        })
+    }
+
+    fn page_unappend(&mut self, undo: &PageAppendUndo) -> Result<PageUnappendResult, RpcError> {
+        let norm = normalize_page_id(&undo.page_id)?;
+        let (current, unwritten) = self.page_text_for_write(&norm)?;
+        let restored = (!unwritten)
+            .then(|| crate::page_append::remove_appended(&current, &undo.appended, &undo.replaced))
+            .flatten()
+            .ok_or_else(|| {
+                RpcError::page_conflict(
+                    norm.clone(),
+                    current.clone(),
+                    "The appended text was changed or removed since; nothing was undone",
+                )
+            })?;
+        if undo
+            .delete_if_restored_to
+            .as_deref()
+            .is_some_and(|start| crate::page_append::same_note_text(start, &restored))
+        {
+            let deleted = self.page_delete(&norm)?;
+            return Ok(PageUnappendResult {
+                page_id: deleted.page_id,
+                deleted: true,
+                page: None,
+            });
+        }
+        let page = self.page_write(&PageWriteParams {
+            page_id: norm,
+            content: restored,
+            title: None,
+            base_content: Some(current),
+        })?;
+        Ok(PageUnappendResult {
+            page_id: page.id.clone(),
+            deleted: false,
+            page: Some(page),
+        })
+    }
+
     fn page_write(&mut self, params: &PageWriteParams) -> Result<PageDetail, RpcError> {
         let mut norm = normalize_page_id(&params.page_id)?;
         let ctx = self.view_context();
+
+        if let Some(base) = params.base_content.as_deref() {
+            let (current, _) = self.page_text_for_write(&norm)?;
+            if !crate::page_append::same_note_text(base, &current) {
+                return Err(RpcError::page_conflict(
+                    norm,
+                    current,
+                    "The note changed since it was read; nothing was written",
+                ));
+            }
+        }
 
         if is_encrypted_note_path(&norm) {
             let exists = self

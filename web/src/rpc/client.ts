@@ -9,23 +9,51 @@ import type {
 export type TransportKind = 'tauri' | 'wasm' | 'mock';
 
 /**
- * Normalized RPC error carrying an optional backend error code (e.g. `vault_not_open`).
+ * What an error with code `conflict` carries (Rust's `PageConflict`): the note as it is now, after
+ * a `page.write` whose `baseContent` no longer matched or a `page.unappend` whose text was changed.
+ */
+export interface RpcConflict {
+  pageId: string;
+  currentContent: string;
+}
+
+/**
+ * Normalized RPC error carrying an optional backend error code (e.g. `vault_not_open`) and, for
+ * code `conflict`, the note's current text.
  */
 export class RpcCallError extends Error {
   readonly code?: string;
+  readonly conflict?: RpcConflict;
 
-  constructor(message: string, code?: string) {
+  constructor(message: string, code?: string, conflict?: RpcConflict) {
     super(message);
     this.name = 'RpcCallError';
     this.code = code;
+    this.conflict = conflict;
     Object.setPrototypeOf(this, new.target.prototype);
   }
+}
+
+/** The conflict an RPC error carries, if it is one (`code: 'conflict'`). */
+export function rpcConflictOf(err: unknown): RpcConflict | null {
+  const normalized = normalizeRpcError(err);
+  return normalized.code === 'conflict' && normalized.conflict ? normalized.conflict : null;
+}
+
+function conflictFromObject(value: unknown): RpcConflict | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const obj = value as Record<string, unknown>;
+  if (typeof obj.currentContent !== 'string') return undefined;
+  return {
+    pageId: typeof obj.pageId === 'string' ? obj.pageId : '',
+    currentContent: obj.currentContent,
+  };
 }
 
 function extractMessageFromObject(obj: Record<string, unknown>): RpcCallError | null {
   const code = typeof obj.code === 'string' && obj.code.trim().length > 0 ? obj.code : undefined;
   if (typeof obj.message === 'string' && obj.message.trim().length > 0) {
-    return new RpcCallError(obj.message, code);
+    return new RpcCallError(obj.message, code, conflictFromObject(obj.conflict));
   }
   if (typeof obj.error === 'string' && obj.error.trim().length > 0) {
     return new RpcCallError(obj.error, code);

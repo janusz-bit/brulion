@@ -151,6 +151,27 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
       expect(res.blocks.length).toBeGreaterThan(0);
     },
   },
+  'page.append': {
+    params: { pageId: 'page-nocny2', text: 'Parity appended paragraph', separator: 'blankLine' },
+    validate: (res) => {
+      expect(res.page.id).toBe('page-nocny2');
+      expect(res.page.content).toMatch(/\n\nParity appended paragraph\n$/);
+      expect(res.created).toBe(false);
+      expect(res.undo.appended).toBe('\n\nParity appended paragraph\n');
+    },
+  },
+  'page.unappend': {
+    params: {
+      pageId: 'page-nocny2',
+      appended: ' oraz harmonogram w [[Plan wydania 0.35]]',
+      replaced: '',
+    },
+    validate: (res) => {
+      expect(res.deleted).toBe(false);
+      expect(res.page?.content).toContain('Kontrakt powłoki opisany w [[Architektura Tauri]] #design');
+      expect(res.page?.content).not.toContain('Plan wydania 0.35');
+    },
+  },
   'page.create': {
     params: { title: 'Parity Created Page' },
     validate: (res) => {
@@ -1629,17 +1650,17 @@ const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
   webViewer: 'web-viewer-view',
 };
 
-describe('RPC protocol parity (219/219) & DestinationKind render contract', () => {
+describe('RPC protocol parity (221/221) & DestinationKind render contract', () => {
   // `RpcMethods` and `RPC_METHOD_NAMES` are generated from Rust's typed method table
   // (protocol.generated.ts), and the matrix's mapped type makes tsc demand an entry per method.
   it('covers every RPC method of the generated table', () => {
     const matrixMethods = Object.keys(RPC_CONTRACT_MATRIX).sort();
 
-    expect(RPC_METHOD_NAMES).toHaveLength(219);
+    expect(RPC_METHOD_NAMES).toHaveLength(221);
     expect(matrixMethods).toEqual([...RPC_METHOD_NAMES].sort());
   });
 
-  it('handles every single one of the 219 RPC methods in createMockTransport() with well-shaped results', async () => {
+  it('handles every single one of the 221 RPC methods in createMockTransport() with well-shaped results', async () => {
     const methods = Object.keys(RPC_CONTRACT_MATRIX) as RpcMethodName[];
 
     for (const method of methods) {

@@ -2772,6 +2772,10 @@ pub struct ApplyProposedChangeArgs {
     #[serde(default)]
     pub action: String,
     pub content: String,
+    /// The note's text the proposal was made from (its `before`). An edit is written only while
+    /// the note still reads as this (`page.write`'s `baseContent`); left out, it is written as is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_content: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2780,6 +2784,12 @@ pub struct ApplyProposedChangeResultDto {
     pub ok: bool,
     pub page_id: String,
     pub title: String,
+    /// The note changed after the proposal was made: nothing was written.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub conflict: bool,
+    /// With `conflict`: the note as it is now, to diff the proposal against again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_content: Option<String>,
 }
 
 /// Splits a proposed create `page_id` and `title` into `(optional_folder_id, leaf_title)` so a
@@ -2848,12 +2858,29 @@ fn apply_proposed_change_on_backend(
             .map_err(|e| format!("Failed to write new note: {e}"))?;
         (id, title)
     } else {
-        let written = backend
-            .dispatch(
-                "page.write",
-                json!({ "pageId": args.page_id.trim(), "content": args.content }),
-            )
-            .map_err(|e| format!("Failed to write note {}: {e}", args.page_id))?;
+        let mut write_params = json!({ "pageId": args.page_id.trim(), "content": args.content });
+        if let Some(base) = &args.base_content {
+            write_params["baseContent"] = Value::String(base.clone());
+        }
+        let written = match backend.dispatch("page.write", write_params) {
+            Ok(written) => written,
+            Err(e) if e.code == "conflict" => {
+                let conflict = e
+                    .conflict
+                    .unwrap_or_else(|| brulion_app_shell::PageConflict {
+                        page_id: args.page_id.trim().to_owned(),
+                        current_content: String::new(),
+                    });
+                return Ok(ApplyProposedChangeResultDto {
+                    ok: false,
+                    page_id: conflict.page_id,
+                    title: args.title.clone(),
+                    conflict: true,
+                    current_content: Some(conflict.current_content),
+                });
+            }
+            Err(e) => return Err(format!("Failed to write note {}: {e}", args.page_id)),
+        };
         let id = written
             .get("id")
             .and_then(Value::as_str)
@@ -2871,6 +2898,8 @@ fn apply_proposed_change_on_backend(
         ok: true,
         page_id,
         title,
+        conflict: false,
+        current_content: None,
     })
 }
 
@@ -3603,6 +3632,7 @@ mod tests {
                 title: "Summary".to_owned(),
                 action: "create".to_owned(),
                 content: String::new(),
+                base_content: None,
             },
         )
         .expect("create empty note in Notes/");
@@ -3614,6 +3644,75 @@ mod tests {
             .expect("empty existing note must be found");
         assert_eq!(rec.content, "");
         assert!(read_page_record(&mut backend, "Notes/DoesNotExist.md").is_none());
+    }
+
+    #[test]
+    fn apply_proposed_edit_refuses_a_note_changed_since_the_proposal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state_path = tmp.path().join("config").join("shell-state.json");
+        let vault_dir = tmp.path().join("Brulion");
+        let mut backend = AppBackend::with_state_path_and_default_vault(
+            Some(state_path),
+            Some(vault_dir.clone()),
+        );
+        let created = apply_proposed_change_on_backend(
+            &mut backend,
+            &ApplyProposedChangeArgs {
+                page_id: "Zakupy".to_owned(),
+                title: "Zakupy".to_owned(),
+                action: "create".to_owned(),
+                content: "- jabłka\r\n".to_owned(),
+                base_content: None,
+            },
+        )
+        .expect("create the note");
+        let file = vault_dir.join(&created.page_id);
+        // The proposal is made from the note as it is now...
+        let before = read_page_record(&mut backend, &created.page_id)
+            .expect("note")
+            .content;
+        // ...and the user types into it before applying.
+        let typed = "- jabłka\r\n- żółty ser (dopisane później)\r\n";
+        backend
+            .dispatch(
+                "page.write",
+                json!({ "pageId": created.page_id, "content": typed }),
+            )
+            .expect("user edit");
+
+        let res = apply_proposed_change_on_backend(
+            &mut backend,
+            &ApplyProposedChangeArgs {
+                page_id: created.page_id.clone(),
+                title: "Zakupy".to_owned(),
+                action: "edit".to_owned(),
+                content: "- jabłka\r\n- gruszki\r\n".to_owned(),
+                base_content: Some(before.clone()),
+            },
+        )
+        .expect("a conflict is a result, not an error");
+        assert!(!res.ok);
+        assert!(res.conflict);
+        assert_eq!(res.current_content.as_deref(), Some(typed));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), typed);
+
+        // Applied against the note as it is now, the edit is written.
+        let res = apply_proposed_change_on_backend(
+            &mut backend,
+            &ApplyProposedChangeArgs {
+                page_id: created.page_id.clone(),
+                title: "Zakupy".to_owned(),
+                action: "edit".to_owned(),
+                content: "- jabłka\r\n- gruszki\r\n".to_owned(),
+                base_content: Some(typed.to_owned()),
+            },
+        )
+        .expect("apply");
+        assert!(res.ok && !res.conflict);
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "- jabłka\r\n- gruszki\r\n"
+        );
     }
 
     #[test]

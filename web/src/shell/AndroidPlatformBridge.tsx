@@ -25,13 +25,12 @@ import {
   type AndroidInboxSummaryItem,
   type AndroidShareSaveRequest,
 } from './AndroidShareSheet';
-
-function formatLocalIsoDate(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
+import {
+  saveShareToVault,
+  ShareEmptyError,
+  undoShareSave,
+  type ShareSaved,
+} from './androidShareSave';
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
@@ -323,93 +322,21 @@ export function AndroidPlatformBridge() {
       if (!client) return { ok: false, error: 'Client not ready' };
 
       try {
-        let openedPageId: string | undefined;
-        let savedTitle = '';
-        let undoPageId: string | undefined;
-        let undoPreviousContent: string | undefined;
-        let createdPageId: string | undefined;
-
-        if (req.target === 'newPage') {
-          const body = await formatShareContentWithAssets(client, req);
-          if (!body) return { ok: false, error: t('androidShareUnsupported') };
-          const created = await client.call('page.create', {
-            title: req.title.trim() || t('androidShareTitlePlaceholder'),
+        let saved: ShareSaved;
+        try {
+          saved = await saveShareToVault(client, req, {
+            currentPage: activePage ? { id: activePage.id, title: activePage.title } : null,
+            formatBody: (pageId) => formatShareContentWithAssets(client, req, pageId),
+            fallbackTitle: t('androidShareTitlePlaceholder'),
           });
-          await client.call('page.write', {
-            pageId: created.id,
-            content: body,
-            title: created.title,
-          });
-          openedPageId = created.id;
-          createdPageId = created.id;
-          savedTitle = created.title;
-        } else if (req.target === 'currentPage' && activePage) {
-          const body = await formatShareContentWithAssets(client, req, activePage.id);
-          if (!body) return { ok: false, error: t('androidShareUnsupported') };
-          undoPageId = activePage.id;
-          undoPreviousContent = activePage.content;
-          const nextContent = activePage.content
-            ? `${activePage.content.trimEnd()}\n\n${body}\n`
-            : `${body}\n`;
-          await client.call('page.write', { pageId: activePage.id, content: nextContent });
-          openedPageId = activePage.id;
-          savedTitle = activePage.title;
-        } else {
-          const today = formatLocalIsoDate(new Date());
-          let todayPageId: string | undefined;
-          let dayExists = false;
-          try {
-            const dayPage = await client.call('journal.dayPage', { date: today });
-            if (dayPage?.pageId) {
-              todayPageId = dayPage.pageId;
-              dayExists = dayPage.exists;
-            }
-          } catch {
-            // Fall back to journal.list below.
+        } catch (err) {
+          if (err instanceof ShareEmptyError) {
+            return { ok: false, error: t('androidShareUnsupported') };
           }
-          if (!todayPageId) {
-            const journal = await client.call('journal.list', { limit: 1 });
-            const matchedDay =
-              journal.days.find((d) => d.isToday || d.date === today) ?? journal.days[0];
-            todayPageId = matchedDay?.pageId;
-            dayExists = Boolean(todayPageId);
-          }
-
-          const body = await formatShareContentWithAssets(client, req, todayPageId);
-          if (!body) return { ok: false, error: t('androidShareUnsupported') };
-          const bulletBody = `- ${body.replace(/\n/g, '\n  ')}\n`;
-
-          if (todayPageId) {
-            let existingContent = '';
-            if (dayExists) {
-              try {
-                const page = await client.call('page.read', { pageId: todayPageId });
-                existingContent = page.content ?? '';
-              } catch {
-                existingContent = '';
-              }
-            }
-            if (dayExists) {
-              undoPageId = todayPageId;
-              undoPreviousContent = existingContent;
-            } else {
-              createdPageId = todayPageId;
-            }
-            const nextContent = existingContent
-              ? `${existingContent.trimEnd()}\n${bulletBody}`
-              : bulletBody;
-            await client.call('page.write', { pageId: todayPageId, content: nextContent });
-            openedPageId = todayPageId;
-          } else {
-            const created = await client.call('page.create', { title: today });
-            await client.call('page.write', {
-              pageId: created.id,
-              content: bulletBody,
-            });
-            openedPageId = created.id;
-            createdPageId = created.id;
-          }
+          throw err;
         }
+        const openedPageId = saved.pageId;
+        const savedTitle = saved.title;
 
         await refreshCoreData();
         await publishWidgets();
@@ -427,24 +354,23 @@ export function AndroidPlatformBridge() {
             actionLabel: t('commonUndo'),
             onAction: () => {
               void (async () => {
-                try {
-                  if (createdPageId) {
-                    await client.call('page.delete', { pageId: createdPageId });
-                  } else if (undoPageId !== undefined && undoPreviousContent !== undefined) {
-                    await client.call('page.write', {
-                      pageId: undoPageId,
-                      content: undoPreviousContent,
-                    });
-                  }
-                  await refreshCoreData();
-                  pushToast({
-                    id: `android-share-undone-${Date.now()}`,
-                    message: t('androidShareUndone'),
-                    tone: 'neutral',
-                  });
-                } catch {
-                  // Ignore undo failures.
-                }
+                const outcome = await undoShareSave(client, saved);
+                if (outcome === 'undone') await refreshCoreData();
+                pushToast({
+                  id: `android-share-undone-${Date.now()}`,
+                  message:
+                    outcome === 'undone'
+                      ? t('androidShareUndone')
+                      : outcome === 'changed'
+                        ? t('androidShareUndoChanged')
+                        : t('androidShareUndoFailed'),
+                  tone:
+                    outcome === 'undone'
+                      ? 'neutral'
+                      : outcome === 'changed'
+                        ? 'warning'
+                        : 'danger',
+                });
               })();
             },
           });

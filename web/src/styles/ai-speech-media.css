@@ -216,6 +216,30 @@
 .chat-change[data-state='rejected'] .chat-change__more { display: none; }
 .chat-change[data-state='applying'] { opacity: 0.7; }
 
+/* The note changed after the proposal: nothing was written; the diff is against the note now. */
+.chat-change__conflict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-2) var(--brulion-space-2) var(--brulion-space-2) var(--brulion-space-3);
+  background: var(--brulion-warning-bg);
+}
+.chat-change__conflict-text {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--brulion-space-2);
+  flex: 1 1 16rem;
+  min-width: 0;
+  color: var(--brulion-fg);
+  font: 400 var(--brulion-text-label)/1.45 var(--brulion-font-ui);
+}
+.chat-change__conflict-text > svg { flex: none; margin-top: 2px; color: var(--brulion-warning-text); }
+.chat-change__conflict-text strong { display: block; font-weight: 600; color: var(--brulion-warning-text); }
+.chat-change__conflict-text span { color: var(--brulion-fg-muted); }
+.chat-change__conflict-actions { display: flex; flex-wrap: wrap; gap: var(--brulion-space-2); }
+
 .chat-diff {
   margin: 0;
   padding: var(--brulion-space-1) 0;
@@ -997,6 +1021,8 @@ button.chat-fork-chip:hover { text-decoration: underline; }
   .chat-thread-actions { display: none; }
   .chat-change__actions { flex: 1 1 100%; }
   .chat-change__actions .b-btn { flex: 1; min-height: 44px; }
+  .chat-change__conflict-actions { flex: 1 1 100%; }
+  .chat-change__conflict-actions .b-btn { flex: 1; min-height: 44px; }
   .chat-question__opt { min-height: 48px; }
   .chat-question__opt kbd,
   .chat-question__hint { display: none; }

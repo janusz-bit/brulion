@@ -2388,7 +2388,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                       <ChatChanges
                         changes={msg.proposedChanges}
                         onOpenPage={(pid) => void openPage(pid)}
-                        onApply={(c) => applyAiProposedChange(activeThread.id, msg.id, c)}
+                        onApply={(c, o) => applyAiProposedChange(activeThread.id, msg.id, c, o)}
                         onReject={(cid) => rejectAiProposedChange(activeThread.id, msg.id, cid)}
                         onApplyAll={async () => {
                           for (const c of msg.proposedChanges ?? []) {
@@ -2514,8 +2514,8 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                       changes={activeAiStream.proposedChanges}
                       streaming={true}
                       onOpenPage={(pid) => void openPage(pid)}
-                      onApply={(c) =>
-                        applyAiProposedChange(activeThread.id, activeAiStream.messageId, c)
+                      onApply={(c, o) =>
+                        applyAiProposedChange(activeThread.id, activeAiStream.messageId, c, o)
                       }
                       onReject={(cid) =>
                         rejectAiProposedChange(activeThread.id, activeAiStream.messageId, cid)

@@ -1,4 +1,5 @@
-import type { RpcTransport } from '../client';
+import { RpcCallError, type RpcTransport } from '../client';
+import { appendText, removeAppended, sameNoteText } from './pageAppendText';
 import type {
   AccentName,
   AgentProposedChange,
@@ -4890,6 +4891,16 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         // A day without a note is written by this, its first change.
         const { unwritten: wasUnwritten, ...page } = getPageOrUnwrittenDay(p.pageId);
         const enc = encryptedNotes.get(page.id);
+        if (p.baseContent !== undefined) {
+          const current = enc ? enc.plaintext : page.content;
+          if (!sameNoteText(p.baseContent, current)) {
+            throw new RpcCallError(
+              'The note changed since it was read; nothing was written',
+              'conflict',
+              { pageId: page.id, currentContent: current },
+            );
+          }
+        }
         if (enc) {
           if (!unlockedNotes.has(page.id)) {
             throw new Error('Encrypted note must be unlocked before editing');
@@ -4929,6 +4940,56 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           reason: page.folderId === 'folder-journals' ? 'journal' : 'pages',
         });
         return reply<'page.write'>({ ...updated });
+      }
+
+      case 'page.append': {
+        const p = params as RpcParams<'page.append'>;
+        if (!p.text.trim()) {
+          throw new RpcCallError('page.append requires non-empty text', 'invalid_params');
+        }
+        const before = await call('page.read', { pageId: p.pageId });
+        const created = before.unwritten === true;
+        const next = appendText(before.content, p.text, (p.separator ?? 'blankLine') === 'blankLine');
+        const page = await call('page.write', {
+          pageId: p.pageId,
+          content: next.content,
+          baseContent: before.content,
+        });
+        return reply<'page.append'>({
+          page,
+          created,
+          undo: {
+            pageId: page.id,
+            appended: next.appended,
+            replaced: next.replaced,
+            ...(created ? { deleteIfRestoredTo: before.content } : {}),
+          },
+        });
+      }
+
+      case 'page.unappend': {
+        const p = params as RpcParams<'page.unappend'>;
+        const current = await call('page.read', { pageId: p.pageId });
+        const restored = current.unwritten
+          ? null
+          : removeAppended(current.content, p.appended, p.replaced ?? '');
+        if (restored === null) {
+          throw new RpcCallError(
+            'The appended text was changed or removed since; nothing was undone',
+            'conflict',
+            { pageId: p.pageId, currentContent: current.content },
+          );
+        }
+        if (p.deleteIfRestoredTo !== undefined && sameNoteText(p.deleteIfRestoredTo, restored)) {
+          const deleted = await call('page.delete', { pageId: p.pageId });
+          return reply<'page.unappend'>({ pageId: deleted.pageId, deleted: true });
+        }
+        const page = await call('page.write', {
+          pageId: p.pageId,
+          content: restored,
+          baseContent: current.content,
+        });
+        return reply<'page.unappend'>({ pageId: page.id, deleted: false, page });
       }
 
       case 'page.create': {

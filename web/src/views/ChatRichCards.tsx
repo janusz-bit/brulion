@@ -5,6 +5,7 @@ import {
   CircleX,
   FileText,
   Maximize2,
+  RefreshCw,
   X,
 } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
@@ -16,7 +17,7 @@ import type {
   AgentQuestionCard,
 } from '@/rpc';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
-import type { ActiveAiToolStep } from '@/store/appStore';
+import { useAppStore, type ActiveAiToolStep } from '@/store/appStore';
 
 export interface DiffLine {
   kind: 'ctx' | 'add' | 'del';
@@ -279,7 +280,11 @@ export function ChatChanges({
   changes: AgentProposedChange[];
   streaming?: boolean;
   onOpenPage: (pageId: string) => void;
-  onApply: (change: AgentProposedChange) => Promise<boolean> | void;
+  /** `options.baseContent`: apply over the note as it is now (after a conflict). */
+  onApply: (
+    change: AgentProposedChange,
+    options?: { baseContent?: string },
+  ) => Promise<boolean> | void;
   onReject: (changeId: string) => Promise<void> | void;
   onApplyAll?: () => Promise<void> | void;
   onDismissAll?: () => Promise<void> | void;
@@ -287,7 +292,11 @@ export function ChatChanges({
   const { t } = useI18n();
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [applyingIds, setApplyingIds] = useState<Record<string, boolean>>({});
-  const [conflictIds, setConflictIds] = useState<Record<string, boolean>>({});
+  const [failedIds, setFailedIds] = useState<Record<string, boolean>>({});
+  // The note of a proposal changed after it was made: its current text (set by the store when
+  // an apply was refused).
+  const conflicts = useAppStore((s) => s.aiChangeConflicts);
+  const refreshConflict = useAppStore((s) => s.refreshAiChangeConflict);
 
   if (changes.length === 0) return null;
 
@@ -295,13 +304,13 @@ export function ChatChanges({
   const appliedCount = changes.filter((c) => c.status === 'applied').length;
   const rejectedCount = changes.filter((c) => c.status === 'rejected').length;
 
-  const handleApplyOne = async (change: AgentProposedChange) => {
+  const handleApplyOne = async (change: AgentProposedChange, baseContent?: string) => {
     setApplyingIds((prev) => ({ ...prev, [change.id]: true }));
-    setConflictIds((prev) => ({ ...prev, [change.id]: false }));
+    setFailedIds((prev) => ({ ...prev, [change.id]: false }));
     try {
-      const ok = await onApply(change);
-      if (ok === false) {
-        setConflictIds((prev) => ({ ...prev, [change.id]: true }));
+      const ok = await onApply(change, baseContent !== undefined ? { baseContent } : undefined);
+      if (ok === false && !(change.id in useAppStore.getState().aiChangeConflicts)) {
+        setFailedIds((prev) => ({ ...prev, [change.id]: true }));
       }
     } finally {
       setApplyingIds((prev) => ({ ...prev, [change.id]: false }));
@@ -355,17 +364,28 @@ export function ChatChanges({
 
       {changes.map((change, idx) => {
         const isApplying = Boolean(applyingIds[change.id]);
-        const hasConflict = Boolean(conflictIds[change.id]);
-        const state = hasConflict
-          ? 'conflict'
-          : isApplying
-            ? 'applying'
+        const isSettled = change.status === 'applied' || change.status === 'rejected';
+        const currentContent = isSettled ? undefined : conflicts[change.id];
+        const hasConflict = currentContent !== undefined;
+        const hasFailed = !hasConflict && Boolean(failedIds[change.id]);
+        const state = isApplying
+          ? 'applying'
+          : hasConflict || hasFailed
+            ? 'conflict'
             : change.status === 'applied'
               ? 'applied'
               : change.status === 'rejected'
                 ? 'rejected'
                 : 'pending';
-        const diffLines = computeSimpleDiff(change.before, change.after);
+        // After a conflict the diff is made again against the note as it is now: what applying
+        // the proposal would really change.
+        const diffLines = computeSimpleDiff(currentContent ?? change.before, change.after);
+        const added = hasConflict
+          ? diffLines.filter((l) => l.kind === 'add').length
+          : change.addedLines;
+        const removed = hasConflict
+          ? diffLines.filter((l) => l.kind === 'del').length
+          : change.removedLines;
         const expanded = Boolean(expandedIds[change.id]);
         const visibleLines = expanded ? diffLines : diffLines.slice(0, 16);
         const hiddenCount = Math.max(0, diffLines.length - visibleLines.length);
@@ -376,6 +396,7 @@ export function ChatChanges({
             className="chat-change"
             data-testid={`chat-change-${idx}`}
             data-state={state}
+            data-conflict={hasConflict ? 'true' : undefined}
           >
             <header className="chat-change__head">
               <button
@@ -393,13 +414,10 @@ export function ChatChanges({
               ) : null}
               <span
                 className="chat-change__stat"
-                aria-label={t('aiChatChangesStatAria', {
-                  added: change.addedLines,
-                  removed: change.removedLines,
-                })}
+                aria-label={t('aiChatChangesStatAria', { added, removed })}
               >
-                <span data-kind="add">+{change.addedLines}</span>
-                <span data-kind="del">−{change.removedLines}</span>
+                <span data-kind="add">+{added}</span>
+                <span data-kind="del">−{removed}</span>
               </span>
               <div className="chat-change__actions">
                 {state === 'pending' || state === 'conflict' || state === 'applying' ? (
@@ -414,16 +432,18 @@ export function ChatChanges({
                     >
                       {t('aiChatChangesReject')}
                     </Button>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      disabled={isApplying}
-                      data-testid={`chat-change-${idx}-apply`}
-                      onClick={() => void handleApplyOne(change)}
-                    >
-                      {t('aiChatChangesApply')}
-                    </Button>
+                    {hasConflict ? null : (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        disabled={isApplying}
+                        data-testid={`chat-change-${idx}-apply`}
+                        onClick={() => void handleApplyOne(change)}
+                      >
+                        {t('aiChatChangesApply')}
+                      </Button>
+                    )}
                   </>
                 ) : null}
                 {state === 'applied' ? (
@@ -464,9 +484,48 @@ export function ChatChanges({
             ) : null}
 
             {hasConflict ? (
+              <div
+                className="chat-change__conflict"
+                role="alert"
+                data-testid={`chat-change-${idx}-conflict`}
+              >
+                <div className="chat-change__conflict-text">
+                  <CircleAlert size={14} aria-hidden="true" />
+                  <div>
+                    <strong>{t('aiChatChangesConflict')}</strong>
+                    <span>{t('aiChatChangesConflictDiff')}</span>
+                  </div>
+                </div>
+                <div className="chat-change__conflict-actions">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={isApplying}
+                    data-testid={`chat-change-${idx}-refresh`}
+                    onClick={() => void refreshConflict(change)}
+                  >
+                    <RefreshCw size={13} aria-hidden="true" />
+                    {t('aiChatChangesRefresh')}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={isApplying}
+                    data-testid={`chat-change-${idx}-apply-current`}
+                    onClick={() => void handleApplyOne(change, currentContent)}
+                  >
+                    {t('aiChatChangesApplyToCurrent')}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+
+            {hasFailed ? (
               <div className="sp-inline-error" role="alert">
                 <CircleAlert size={13} aria-hidden="true" />
-                <span>{t('aiChatChangesConflict')}</span>
+                <span>{t('aiChatChangesApplyFailed')}</span>
                 <Button
                   type="button"
                   variant="ghost"

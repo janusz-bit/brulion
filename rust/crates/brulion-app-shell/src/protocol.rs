@@ -35,6 +35,20 @@ pub struct NoParams {}
 pub struct RpcError {
     pub code: String,
     pub message: String,
+    /// With code `conflict` (a `page.write` whose `baseContent` is no longer the note's text, a
+    /// `page.unappend` whose appended text was changed): the note as it is now, so the caller
+    /// can show it and diff again instead of writing over it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflict: Option<PageConflict>,
+}
+
+/// The note's current text, carried by an [`RpcError`] with code `conflict`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PageConflict {
+    pub page_id: String,
+    pub current_content: String,
 }
 
 impl RpcError {
@@ -42,6 +56,23 @@ impl RpcError {
         Self {
             code: code.into(),
             message: message.into(),
+            conflict: None,
+        }
+    }
+
+    /// The note at `page_id` is no longer what the caller based its write on.
+    pub fn page_conflict(
+        page_id: impl Into<String>,
+        current_content: impl Into<String>,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            code: "conflict".to_owned(),
+            message: message.into(),
+            conflict: Some(PageConflict {
+                page_id: page_id.into(),
+                current_content: current_content.into(),
+            }),
         }
     }
 
@@ -1113,6 +1144,80 @@ pub struct PageWriteParams {
     pub content: String,
     #[serde(default)]
     pub title: Option<String>,
+    /// Compare-and-swap: the note's text the new `content` was made from (as `page.read` gave
+    /// it). When the note no longer reads as this (line endings aside), nothing is written and
+    /// the call fails with code `conflict`, carrying the current text. Left out, the write is
+    /// unconditional.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_content: Option<String>,
+}
+
+/// How `page.append` separates the appended text from the note's last line.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum PageAppendSeparator {
+    /// A blank line: the text becomes a paragraph (or block) of its own.
+    #[default]
+    BlankLine,
+    /// A line break: the text continues a list (a journal day's bullets). A template's empty
+    /// last bullet ("- ") is filled instead of left above it.
+    Line,
+}
+
+/// `page.append`: adds `text` at the end of the note, reading and writing it in one step of the
+/// backend, so nothing typed into the note in the meantime is lost.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PageAppendParams {
+    pub page_id: String,
+    pub text: String,
+    #[serde(default)]
+    pub separator: PageAppendSeparator,
+}
+
+/// What `page.unappend` needs to take one `page.append` back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PageAppendUndo {
+    pub page_id: String,
+    /// The exact text the append added at the end of the note (separator and line endings
+    /// included).
+    pub appended: String,
+    /// What the append took off the end of the note to put it there (trailing blank lines, a
+    /// template's empty last bullet).
+    #[serde(default)]
+    pub replaced: String,
+    /// When the note was made for the appended text: its text before, so that the undo deletes
+    /// the note again when that is all that is left (a journal day goes back to having no
+    /// note). Left out, the undo only takes the text out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delete_if_restored_to: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PageAppendResult {
+    pub page: PageDetail,
+    /// The note had no file and the append made it (a journal day's first note).
+    pub created: bool,
+    /// Pass to `page.unappend` to take the appended text out again.
+    pub undo: PageAppendUndo,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PageUnappendResult {
+    pub page_id: String,
+    /// The note was made for the appended text and nothing else was left: it is deleted.
+    pub deleted: bool,
+    /// The note after the appended text was taken out (absent when it was deleted).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<PageDetail>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

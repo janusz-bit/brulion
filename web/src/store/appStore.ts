@@ -46,6 +46,7 @@ import {
   isDesktopTauri,
   isTauriRuntime,
   normalizeRpcError,
+  rpcConflictOf,
   runNativeSync,
   scheduleAndroidReminders,
   scheduleList,
@@ -238,6 +239,14 @@ import {
   type WebhookListDto,
 } from '@/rpc';
 import { applyEditorSettingsToDom, applyThemeCssVars, systemPrefersDark } from '@/styles/theme';
+
+/** `record` without `key` (the same object when it has none). */
+function omitKey<T>(record: Record<string, T>, key: string): Record<string, T> {
+  if (!(key in record)) return record;
+  const next = { ...record };
+  delete next[key];
+  return next;
+}
 
 export type InspectorTab = 'outline' | 'links' | 'comments' | 'day' | 'graph' | 'stack';
 
@@ -720,11 +729,22 @@ export interface AppState {
   renameAgentThread: (threadId: string, title: string) => Promise<AgentThread | null>;
   deleteAgentThread: (threadId: string) => Promise<boolean>;
   recordAgentTurn: (params: AgentsRecordTurnParams) => Promise<AgentThread | null>;
+  /**
+   * Applies an approved proposal. An edit is written only while the note still reads as the
+   * proposal's `before` (or `options.baseContent`, the note's text the user chose to apply over):
+   * when it changed, nothing is written, the note's current text goes into `aiChangeConflicts`
+   * and the result is `false`.
+   */
   applyAiProposedChange: (
     threadId: string,
     messageId: string,
     change: AgentProposedChange,
+    options?: { baseContent?: string },
   ) => Promise<boolean>;
+  /** Proposals whose note changed after they were made: change id → the note's current text. */
+  aiChangeConflicts: Record<string, string>;
+  /** Reads the note of a conflicting proposal again, to diff against what it is now. */
+  refreshAiChangeConflict: (change: AgentProposedChange) => Promise<void>;
   rejectAiProposedChange: (
     threadId: string,
     messageId: string,
@@ -1230,6 +1250,7 @@ function currentTargetFromState(state: AppState): NavigateTarget {
 let navSeq = 0;
 let calendarLoadSeq = 0;
 let derivedRefreshSeq = 0;
+let androidReminderSyncSeq = 0;
 let canvasLoadSeq = 0;
 let editorMutationSeq = 0;
 
@@ -1265,6 +1286,7 @@ function resetCoreRefreshCoordination(): void {
   pendingOwnEditorEvents = [];
   editorMutationSeq += 1;
   derivedRefreshSeq += 1;
+  androidReminderSyncSeq += 1;
 }
 
 function consumeOwnEditorVaultEvent(vaultPath: string, reason: string): boolean {
@@ -1345,6 +1367,7 @@ async function syncAndroidRemindersFromBackend(
   if (!isAndroidTauri(platform) || !client) {
     return;
   }
+  const syncSeq = ++androidReminderSyncSeq;
   if (settings && !settings.remindersEnabled) {
     await scheduleAndroidReminders([]).catch(() => {});
     return;
@@ -1357,6 +1380,9 @@ async function syncAndroidRemindersFromBackend(
       end: endIso,
       view: 'month',
     });
+    if (syncSeq !== androidReminderSyncSeq) {
+      return;
+    }
     await syncAndroidRemindersBestEffort(platform, res.items, settings);
   } catch {
     // Best-effort native reminder sync; never crash UI flows.
@@ -2076,6 +2102,7 @@ const INITIAL_DATA_STATE = {
   pendingJumpLine: null as { pageId: string; line: number } | null,
   lastPageRename: null as { from: string; to: string } | null,
   activeAiStream: null as ActiveAiStreamState | null,
+  aiChangeConflicts: {} as Record<string, string>,
   chatSidePaneOpen: false,
   aiReportTarget: null as AiReportTarget | null,
   mediaPlayer: null as GlobalMediaTrack | null,
@@ -3903,6 +3930,13 @@ export const useAppStore = create<AppState>((set, get) => ({
           }
         : {}),
     }));
+    if (
+      mySeq === derivedRefreshSeq &&
+      get().vaultPath === expectedVaultPath &&
+      isAndroidTauri(get().platform)
+    ) {
+      await syncAndroidRemindersFromBackend(client, get().platform, get().settings);
+    }
     return res;
   },
 
@@ -5127,8 +5161,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  applyAiProposedChange: async (threadId, messageId, change) => {
+  applyAiProposedChange: async (threadId, messageId, change, options) => {
     const { client } = get();
+    const isCreate = change.action === 'create';
+    // An edit is made from the note as it was when proposed: write it only over that text.
+    const baseContent = isCreate ? undefined : (options?.baseContent ?? change.before);
+    const markConflict = (currentContent: string) =>
+      set((state) => ({
+        aiChangeConflicts: { ...state.aiChangeConflicts, [change.id]: currentContent },
+      }));
     try {
       if (isTauriRuntime()) {
         const res = await aiApplyProposedChange({
@@ -5136,16 +5177,39 @@ export const useAppStore = create<AppState>((set, get) => ({
           title: change.title,
           action: change.action,
           content: change.after,
+          ...(baseContent !== undefined ? { baseContent } : {}),
         });
+        if (res.conflict) {
+          markConflict(res.currentContent ?? '');
+          return false;
+        }
         if (!res.ok) return false;
       } else if (client) {
-        if (change.action === 'create') {
+        if (isCreate) {
           const created = await client.call('page.create', { title: change.title || change.pageId });
-          await client.call('page.write', { pageId: created.id, content: change.after });
+          await client.call('page.write', {
+            pageId: created.id,
+            content: change.after,
+            baseContent: created.content,
+          });
         } else {
-          await client.call('page.write', { pageId: change.pageId, content: change.after });
+          try {
+            await client.call('page.write', {
+              pageId: change.pageId,
+              content: change.after,
+              ...(baseContent !== undefined ? { baseContent } : {}),
+            });
+          } catch (err) {
+            const conflict = rpcConflictOf(err);
+            if (conflict) {
+              markConflict(conflict.currentContent);
+              return false;
+            }
+            throw err;
+          }
         }
       }
+      set((state) => ({ aiChangeConflicts: omitKey(state.aiChangeConflicts, change.id) }));
       set((state) => ({
         activeAiStream:
           state.activeAiStream && state.activeAiStream.messageId === messageId
@@ -5189,8 +5253,24 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
+  refreshAiChangeConflict: async (change) => {
+    const { client } = get();
+    if (!client || !(change.id in get().aiChangeConflicts)) return;
+    try {
+      const page = await client.call('page.read', { pageId: change.pageId });
+      set((state) =>
+        change.id in state.aiChangeConflicts
+          ? { aiChangeConflicts: { ...state.aiChangeConflicts, [change.id]: page.content } }
+          : {},
+      );
+    } catch {
+      // The note is gone or unreadable: keep the text last seen.
+    }
+  },
+
   rejectAiProposedChange: async (threadId, messageId, changeId) => {
     const { client } = get();
+    set((state) => ({ aiChangeConflicts: omitKey(state.aiChangeConflicts, changeId) }));
     set((state) => ({
       activeAiStream:
         state.activeAiStream && state.activeAiStream.messageId === messageId

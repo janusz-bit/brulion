@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  ANDROID_PLUGIN_NAME,
   BrulionClient,
   createMockTransport,
+  type CalendarItem,
   type RpcMethodName,
   type RpcParams,
   type RpcResult,
@@ -498,5 +500,107 @@ describe('runEditorCommand RPC storm elimination & refreshCoreData coalescing', 
     expect(countByMethod(calls, 'journal.dayContext')).toBe(1);
     expect(countByMethod(calls, 'journal.list')).toBe(0);
     expect(countByMethod(calls, 'stats.summary')).toBe(0);
+  });
+
+  it('re-syncs native Android alarms via schedule_reminders after runEditorCommand mutates a journal block', async () => {
+    const base = createMockTransport({ language: 'pl' });
+    const calls: RecordedCall[] = [];
+    const scheduledBatches: Array<Array<{ id?: string; title?: string; at?: number }>> = [];
+    let cbId = 1;
+    const invoke = vi.fn(async (cmd: string, args: Record<string, unknown> = {}) => {
+      if (cmd === 'plugin:event|listen') return cbId++;
+      if (cmd === `plugin:${ANDROID_PLUGIN_NAME}|schedule_reminders`) {
+        const items = Array.isArray(args.items)
+          ? (args.items as Array<{ id?: string; title?: string; at?: number }>)
+          : [];
+        scheduledBatches.push(items);
+        return { scheduled: items.length, exact: true };
+      }
+      return null;
+    });
+    window.__TAURI_INTERNALS__ = {
+      invoke,
+      convertFileSrc: vi.fn((p: string) => `asset://localhost/${encodeURIComponent(p)}`),
+      transformCallback: vi.fn(() => cbId++),
+      unregisterCallback: vi.fn(),
+    };
+    window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+      unregisterListener: vi.fn(),
+    };
+
+    try {
+      const future = new Date(Date.now() + 90 * 60_000);
+      future.setSeconds(0, 0);
+      const pad = (n: number) => String(n).padStart(2, '0');
+      const futureDate = `${future.getFullYear()}-${pad(future.getMonth() + 1)}-${pad(future.getDate())}`;
+      const futureTime = `${pad(future.getHours())}:${pad(future.getMinutes())}`;
+      let reminderAdded = false;
+
+      const transport: RpcTransport = {
+        kind: 'tauri',
+        call: async <M extends RpcMethodName>(method: M, params: RpcParams<M>) => {
+          calls.push({ method, params });
+          const res = await base.call(method, params);
+          if (method === 'app.bootstrap') {
+            return {
+              ...(res as RpcResult<'app.bootstrap'>),
+              platform: 'android',
+            } as RpcResult<M>;
+          }
+          if (method === 'editor.command') {
+            const cmd = (params as RpcParams<'editor.command'>).command;
+            if ('text' in cmd && typeof cmd.text === 'string' && cmd.text.includes('⏰')) {
+              reminderAdded = true;
+            }
+          }
+          if (method === 'calendar.range' && reminderAdded) {
+            const existing = res as RpcResult<'calendar.range'>;
+            const reminderItem: CalendarItem = {
+              id: 'rem-lucja-1',
+              title: 'Zadzwonić do Łucji',
+              date: futureDate,
+              time: futureTime,
+              kind: 'reminder',
+              done: false,
+              hasReminder: true,
+              isAlarm: false,
+              pageId: 'journals/today.md',
+              line: 10,
+            };
+            return {
+              ...existing,
+              items: [...existing.items, reminderItem],
+            } as RpcResult<M>;
+          }
+          return res;
+        },
+        subscribe: (listener) => base.subscribe(listener),
+        dispose: () => base.dispose?.(),
+      };
+
+      const client = new BrulionClient(transport);
+      await useAppStore.getState().bootstrap(client);
+      await flushAsync();
+
+      const today = useAppStore.getState().journalDays.find((d) => d.isToday)!;
+      calls.length = 0;
+      scheduledBatches.length = 0;
+
+      await useAppStore.getState().runEditorCommand(today.pageId, {
+        type: 'appendBlock',
+        text: `Zadzwonić do Łucji ⏰ ${futureDate} ${futureTime}`,
+        indent: 0,
+      });
+      await flushAsync();
+
+      expect(countByMethod(calls, 'calendar.range')).toBe(1);
+      expect(scheduledBatches.length).toBeGreaterThanOrEqual(1);
+      const lastBatch = scheduledBatches[scheduledBatches.length - 1]!;
+      expect(lastBatch.some((item) => item.title?.includes('Zadzwonić do Łucji'))).toBe(true);
+    } finally {
+      delete window.__TAURI_INTERNALS__;
+      delete (window as { __TAURI_EVENT_PLUGIN_INTERNALS__?: unknown })
+        .__TAURI_EVENT_PLUGIN_INTERNALS__;
+    }
   });
 });
