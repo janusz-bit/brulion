@@ -130,19 +130,6 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
     `x.conflict-telefon-20261214-101010.json` deterministic primary selection, detection, and
     resolution (including Polish text).
 
-* **Exclude Android keychain secrets from Android cloud backup and align `docs/PRIVACY.md` with
-  actual Android permissions** *(proposed by Fable 5.2 in PR #391, verified 2026-12-14)*
-  * **Problem:** `docs/PRIVACY.md` claims secrets are excluded from Android's automatic backup and
-    lists `RECORD_AUDIO` / `MODIFY_AUDIO_SETTINGS` + on-device models, whereas the shipped Android
-    manifest omits `android:allowBackup`/`dataExtractionRules`/`fullBackupContent` (leaving
-    `src-tauri/src/keychain.rs`'s secrets file eligible for default Android backup) and neither
-    requests audio recording permissions nor ships on-device models on Android.
-  * **Done when:** Android manifest/backup rules exclude secrets from cloud/device backup, and
-    `docs/PRIVACY.md` accurately matches the real Android manifest permissions and capabilities (or
-    adds the needed manifest declarations consistently).
-  * **Tests:** Android manifest/backup-rules check test in `tests/scripts/` (or `src-tauri` test)
-    verifying secrets exclusion and permission alignment with `docs/PRIVACY.md`.
-
 * **Render cloze answers in deck note headings/callout titles/footnote definitions and avoid
   splitting inline Markdown in `outline_headings`** *(proposed by Fable 5.2 in PR #384, verified
   2026-12-14)*
