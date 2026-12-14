@@ -2,7 +2,7 @@ import { Check, Minus, Plus } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Chip, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { AppSettingsSnapshot } from '@/rpc';
+import type { AppSettingsSnapshot, BrulionClient, SpellConfigResult } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { FontPickerDialog } from './SettingsM7Dialogs';
 import {
@@ -14,6 +14,21 @@ import {
 } from './SettingsM7Primitives';
 
 type EditorWidthKind = 'narrow' | 'normal' | 'wide' | 'full';
+
+/** The spellcheck settings this section shows and changes, as the engine answers them. */
+type SpellSettings = Pick<SpellConfigResult, 'enabled' | 'languages' | 'dictionaryWords'>;
+
+/** What the section shows until the engine has answered `spell.getConfig`. */
+const SPELL_DEFAULTS: SpellSettings = {
+  enabled: true,
+  languages: ['en', 'pl', 'de'],
+  dictionaryWords: [],
+};
+
+function withLanguage(languages: string[], code: string, on: boolean): string[] {
+  if (!on) return languages.filter((l) => l !== code);
+  return languages.includes(code) ? languages : [...languages, code];
+}
 
 export function SettingsEditorSection({
   isRowHighlighted,
@@ -28,16 +43,19 @@ export function SettingsEditorSection({
   const {
     status: saveStatus,
     isMounted,
-    beginSave,
-    endSave,
     runPatch,
+    runAction,
     retryFailed,
   } = useSaveStatus<Partial<AppSettingsSnapshot>>();
   const [fontPickerOpen, setFontPickerOpen] = useState(false);
-  const [spellEnabled, setSpellEnabled] = useState(true);
-  const [spellLanguages, setSpellLanguages] = useState<string[]>(['en', 'pl', 'de']);
-  const [spellDictionary, setSpellDictionary] = useState<string[]>([]);
+  const [spellEnabled, setSpellEnabled] = useState(SPELL_DEFAULTS.enabled);
+  const [spellLanguages, setSpellLanguages] = useState<string[]>(SPELL_DEFAULTS.languages);
+  const [spellDictionary, setSpellDictionary] = useState<string[]>(SPELL_DEFAULTS.dictionaryWords);
   const [spellMinWarn, setSpellMinWarn] = useState(false);
+  /** The engine's last answer: what the next spellcheck change is worked out from. */
+  const spellKnownRef = useRef<SpellSettings>(SPELL_DEFAULTS);
+  /** Settles once the spellcheck saves on their way have; `null` while none is. */
+  const spellQueueRef = useRef<Promise<void> | null>(null);
   const fontSizeInputRef = useRef<HTMLInputElement | null>(null);
   const lineSpacingInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -48,6 +66,7 @@ export function SettingsEditorSection({
       .call('spell.getConfig', {})
       .then((res) => {
         if (!active) return;
+        spellKnownRef.current = res;
         setSpellEnabled(res.enabled);
         setSpellLanguages(res.languages);
         setSpellDictionary(res.dictionaryWords);
@@ -63,7 +82,8 @@ export function SettingsEditorSection({
     [runPatch, updateSettings],
   );
 
-  const retryFailedPatches = useCallback(
+  /** "Try again": the failed settings patches and the failed spellcheck saves alike. */
+  const retryFailedSaves = useCallback(
     () => retryFailed(updateSettings),
     [retryFailed, updateSettings],
   );
@@ -127,72 +147,90 @@ export function SettingsEditorSection({
   const codeLineNumbers = settings?.codeLineNumbers ?? true;
   const webPicturesShown = settings?.webPicturesShown ?? true;
 
-  const toggleSpellLang = async (code: 'en' | 'pl' | 'de') => {
+  const showSpell = (field: keyof SpellSettings, config: SpellSettings) => {
+    if (!isMounted()) return;
+    if (field === 'enabled') setSpellEnabled(config.enabled);
+    else if (field === 'languages') setSpellLanguages(config.languages);
+    else setSpellDictionary(config.dictionaryWords);
+  };
+
+  /**
+   * Saves one spellcheck change on the status line, where "Try again" runs it again if it fails.
+   *
+   * Spellcheck saves go one at a time, and `send` works its request out from the engine's last
+   * answer when the change's turn comes: the languages and the dictionary travel as whole lists,
+   * so a list worked out earlier — before a neighbouring save was answered, or before the attempt
+   * that failed — would undo what the engine has saved since. `showAhead` shows the change before
+   * the answer; a failed save shows the engine's last answer again.
+   */
+  const saveSpell = (
+    field: keyof SpellSettings,
+    send: (rpc: BrulionClient, known: SpellSettings) => Promise<SpellSettings>,
+    showAhead?: () => void,
+  ) => {
     if (!client) return;
-    const active = spellLanguages.includes(code);
-    if (active && spellLanguages.length <= 1) {
+    const turn = async () => {
+      try {
+        const answer = await send(client, spellKnownRef.current);
+        spellKnownRef.current = answer;
+        showSpell(field, answer);
+      } catch (error) {
+        showSpell(field, spellKnownRef.current);
+        throw error;
+      }
+    };
+    void runAction(() => {
+      showAhead?.();
+      const before = spellQueueRef.current;
+      const saved = before ? before.then(turn) : turn();
+      const settled: Promise<void> = saved
+        .catch(() => {})
+        .then(() => {
+          if (spellQueueRef.current === settled) spellQueueRef.current = null;
+        });
+      spellQueueRef.current = settled;
+      return saved;
+    });
+  };
+
+  const toggleSpellLang = (code: 'en' | 'pl' | 'de') => {
+    if (!client) return;
+    const on = !spellLanguages.includes(code);
+    if (!on && spellLanguages.length <= 1) {
       setSpellMinWarn(true);
       return;
     }
     setSpellMinWarn(false);
-    const prev = spellLanguages;
-    const next = active
-      ? spellLanguages.filter((l) => l !== code)
-      : [...spellLanguages, code];
-    setSpellLanguages(next);
-    beginSave();
-    let ok = true;
-    try {
-      const res = await client.call('spell.setConfig', { languages: next });
-      if (isMounted()) setSpellLanguages(res.languages);
-    } catch {
-      ok = false;
-      if (isMounted()) setSpellLanguages(prev);
-    }
-    endSave(ok);
+    saveSpell(
+      'languages',
+      (rpc, known) =>
+        rpc.call('spell.setConfig', { languages: withLanguage(known.languages, code, on) }),
+      () => setSpellLanguages((shown) => withLanguage(shown, code, on)),
+    );
   };
 
-  const handleToggleSpellEnabled = async (next: boolean) => {
-    const prev = spellEnabled;
-    setSpellEnabled(next);
-    if (!client) return;
-    beginSave();
-    let ok = true;
-    try {
-      const res = await client.call('spell.setConfig', { enabled: next });
-      if (isMounted()) setSpellEnabled(res.enabled);
-    } catch {
-      ok = false;
-      if (isMounted()) setSpellEnabled(prev);
+  const handleToggleSpellEnabled = (next: boolean) => {
+    if (!client) {
+      setSpellEnabled(next);
+      return;
     }
-    endSave(ok);
+    saveSpell(
+      'enabled',
+      (rpc) => rpc.call('spell.setConfig', { enabled: next }),
+      () => setSpellEnabled(next),
+    );
   };
 
-  const handleAddDictWord = async (word: string) => {
-    if (!client) return;
-    beginSave();
-    let ok = true;
-    try {
-      const res = await client.call('spell.addWord', { word });
-      if (isMounted()) setSpellDictionary(res.dictionaryWords);
-    } catch {
-      ok = false;
-    }
-    endSave(ok);
+  const handleAddDictWord = (word: string) => {
+    saveSpell('dictionaryWords', (rpc) => rpc.call('spell.addWord', { word }));
   };
 
-  const handleRemoveDictWord = async (word: string) => {
-    if (!client) return;
-    beginSave();
-    let ok = true;
-    try {
-      const nextWords = spellDictionary.filter((w) => w !== word);
-      const res = await client.call('spell.setConfig', { dictionaryWords: nextWords });
-      if (isMounted()) setSpellDictionary(res.dictionaryWords);
-    } catch {
-      ok = false;
-    }
-    endSave(ok);
+  const handleRemoveDictWord = (word: string) => {
+    saveSpell('dictionaryWords', (rpc, known) =>
+      rpc.call('spell.setConfig', {
+        dictionaryWords: known.dictionaryWords.filter((w) => w !== word),
+      }),
+    );
   };
 
   return (
@@ -202,7 +240,7 @@ export function SettingsEditorSection({
         <SettingsSaveStatus
           status={saveStatus}
           testId="settings-editor-status"
-          onRetry={retryFailedPatches}
+          onRetry={retryFailedSaves}
         />
       </div>
 
@@ -479,7 +517,7 @@ export function SettingsEditorSection({
             checked={spellEnabled}
             testId="settings-editor-spellCheck"
             highlighted={isRowHighlighted?.('editor', 'editor-spellcheck')}
-            onChange={(next) => void handleToggleSpellEnabled(next)}
+            onChange={handleToggleSpellEnabled}
           />
 
           <fieldset className="sp-fieldset" disabled={!spellEnabled}>
@@ -509,7 +547,7 @@ export function SettingsEditorSection({
                         ariaPressed={active}
                         icon={active ? <Check size={12} aria-hidden="true" /> : undefined}
                         data-testid={`settings-spell-lang-${lang.code}`}
-                        onClick={() => void toggleSpellLang(lang.code)}
+                        onClick={() => toggleSpellLang(lang.code)}
                       >
                         {lang.label}
                       </Chip>
@@ -529,8 +567,8 @@ export function SettingsEditorSection({
               </div>
               <TokenField
                 items={spellDictionary}
-                onAdd={(w) => void handleAddDictWord(w)}
-                onRemove={(w) => void handleRemoveDictWord(w)}
+                onAdd={handleAddDictWord}
+                onRemove={handleRemoveDictWord}
                 placeholder={t('editorSetDictPlaceholder')}
                 emptyText={t('editorSetDictEmpty')}
                 inputTestId="settings-spell-dict-input"

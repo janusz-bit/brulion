@@ -24,6 +24,8 @@ interface SaveBurst<TPatch extends object> {
   failed: boolean;
   /** Patches that failed, with the order they were sent in: what "Try again" sends. */
   failedPatches: { order: number; patch: TPatch }[];
+  /** Other saves that failed, with the order they were started in: what "Try again" runs. */
+  failedActions: { order: number; action: () => Promise<unknown> }[];
 }
 
 /**
@@ -32,7 +34,9 @@ interface SaveBurst<TPatch extends object> {
  *   schedule an auto-hide timer;
  * - clears any pending "saved" timer on new saves and on unmount;
  * - keeps "saving" until the last overlapping save settles, then shows "error" if any failed;
- * - merges failed patches from the burst in send order when retrying.
+ * - merges failed patches from the burst in send order when retrying;
+ * - runs the burst's other failed saves (`runAction`) again in the order they were started in, so
+ *   one "Try again" covers every save of the section that failed.
  */
 export function useSaveStatus<TPatch extends object = Record<string, unknown>>(
   hideDelayMs = 2000,
@@ -45,6 +49,7 @@ export function useSaveStatus<TPatch extends object = Record<string, unknown>>(
     sent: 0,
     failed: false,
     failedPatches: [],
+    failedActions: [],
   });
 
   const clearSavedTimer = useCallback(() => {
@@ -71,6 +76,7 @@ export function useSaveStatus<TPatch extends object = Record<string, unknown>>(
       saves.sent = 0;
       saves.failed = false;
       saves.failedPatches = [];
+      saves.failedActions = [];
     }
     saves.inFlight += 1;
     clearSavedTimer();
@@ -119,15 +125,43 @@ export function useSaveStatus<TPatch extends object = Record<string, unknown>>(
     [beginSave, endSave],
   );
 
-  /** Retries failed patches from the last burst merged in send order (a later one wins). */
+  /**
+   * Runs a save that is not a patch (another method, a request worked out when it is sent) on the
+   * status line. `action` rejects when the save failed; it is then kept, and "Try again" calls it
+   * again, so it must send the save anew each time it is called.
+   */
+  const runAction = useCallback(
+    async (action: () => Promise<unknown>) => {
+      const order = beginSave();
+      let ok = true;
+      try {
+        await action();
+      } catch {
+        ok = false;
+        savesRef.current.failedActions.push({ order, action });
+      }
+      endSave(ok);
+    },
+    [beginSave, endSave],
+  );
+
+  /**
+   * Retries what failed in the last burst as one new burst: the failed patches merged in send
+   * order (a later one wins), then the failed actions in the order they were started in. A retry
+   * that fails is kept for the next "Try again"; one that goes through is not sent again.
+   */
   const retryFailed = useCallback(
     (persist: (patch: TPatch) => Promise<unknown>) => {
-      const failed = [...savesRef.current.failedPatches].sort((a, b) => a.order - b.order);
-      if (failed.length === 0) return;
-      const merged = Object.assign({}, ...failed.map((f) => f.patch)) as TPatch;
-      void runPatch(merged, persist);
+      // Copied first: the first save started below begins a new burst and empties both lists.
+      const patches = [...savesRef.current.failedPatches].sort((a, b) => a.order - b.order);
+      const actions = [...savesRef.current.failedActions].sort((a, b) => a.order - b.order);
+      if (patches.length > 0) {
+        const merged = Object.assign({}, ...patches.map((f) => f.patch)) as TPatch;
+        void runPatch(merged, persist);
+      }
+      for (const { action } of actions) void runAction(action);
     },
-    [runPatch],
+    [runAction, runPatch],
   );
 
   return {
@@ -136,6 +170,7 @@ export function useSaveStatus<TPatch extends object = Record<string, unknown>>(
     beginSave,
     endSave,
     runPatch,
+    runAction,
     retryFailed,
   };
 }
