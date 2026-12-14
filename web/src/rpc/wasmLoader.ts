@@ -36,6 +36,7 @@ export interface WasmAppShellInstance {
   write_vault_file?(relPath: string, bytes: Uint8Array): void;
   delete_vault_file?(relPath: string): boolean;
   reload_vault?(): void;
+  build_id?(): string;
   dispose(): void;
   free?(): void;
 }
@@ -44,9 +45,24 @@ export interface WasmAppShellInstance {
  * Structural shape of the ES module emitted by `wasm-pack build ../src-wasm --target web`.
  */
 export interface WasmPackModule {
-  default: () => Promise<unknown>;
+  default: (moduleOrPath?: unknown) => Promise<unknown>;
   WasmAppShell: new (language?: string) => WasmAppShellInstance;
   install_global_bridge?: (shell: WasmAppShellInstance) => void;
+  wasm_build_id?: () => string;
+}
+
+export interface BootstrapWasmOptions {
+  /**
+   * Explicit URL or Request for `brulion_wasm_bg.wasm` (for example carrying `?v=<buildId>`).
+   * Passed to `wasm-bindgen`'s default init as `{ module_or_path }` so query parameters are
+   * preserved instead of stripped by `new URL('brulion_wasm_bg.wasm', import.meta.url)`.
+   */
+  wasmUrl?: string | URL | Request;
+  /**
+   * Optional hook invoked immediately after `mod.default(...)` initializes the WASM binary and
+   * before `WasmAppShell` is instantiated or installed onto `window.__BRULION_WASM__`.
+   */
+  onModuleInitialized?: (mod: WasmPackModule) => void | Promise<void>;
 }
 
 export interface InitWebRuntimeOptions {
@@ -116,16 +132,31 @@ function setGlobalWasmBridge(bridge: WasmBridge): void {
 export async function bootstrapWasmModule(
   mod: WasmPackModule,
   language?: string,
+  options?: BootstrapWasmOptions,
 ): Promise<WasmBridge> {
-  await mod.default();
+  if (options?.wasmUrl !== undefined) {
+    await mod.default({ module_or_path: options.wasmUrl });
+  } else {
+    await mod.default();
+  }
+  if (options?.onModuleInitialized) {
+    await options.onModuleInitialized(mod);
+  }
   const resolvedLanguage =
     language ?? (typeof navigator !== 'undefined' && navigator.language ? navigator.language : 'pl');
   const shell = new mod.WasmAppShell(resolvedLanguage);
+  const wasmBuildId =
+    (typeof mod.wasm_build_id === 'function' ? mod.wasm_build_id().trim() : '') ||
+    (typeof shell.build_id === 'function' ? shell.build_id().trim() : '') ||
+    undefined;
 
   if (typeof mod.install_global_bridge === 'function') {
     mod.install_global_bridge(shell);
     const installed = getGlobalWasmBridge();
     if (installed) {
+      if (wasmBuildId && !('buildId' in installed)) {
+        Object.assign(installed, { buildId: wasmBuildId });
+      }
       return installed;
     }
   }
@@ -163,6 +194,9 @@ export async function bootstrapWasmModule(
       shell.free?.();
     },
   };
+  if (wasmBuildId) {
+    Object.assign(bridge, { buildId: wasmBuildId });
+  }
   setGlobalWasmBridge(bridge);
   return bridge;
 }

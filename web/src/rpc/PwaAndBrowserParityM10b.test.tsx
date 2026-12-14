@@ -108,6 +108,8 @@ describe('Milestone 10B: PWA Assets, Runtime, Browser Feature Parity & UI', () =
 
     const sw = readFileSync(swPath, 'utf8');
     expect(sw).toContain('brulion-pwa-v');
+    expect(sw).toContain('WASM_BUILD_ID');
+    expect(sw).toContain('APP_ASSETS_PRECACHE');
     expect(sw).toContain('SKIP_WAITING');
     expect(sw).toContain('CLEAR_CACHES');
     expect(sw).toContain('notificationclick');
