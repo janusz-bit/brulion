@@ -287,18 +287,23 @@ impl SpellState {
         if !self.languages_explicit {
             self.languages = default_languages_for_ui(ui_language);
         }
-        self.dictionary.clear();
         self.ignored.clear();
-        if let Some(raw) = vault.read_text(DICTIONARY_REL_PATH) {
-            let mut seen = HashSet::new();
-            for line in raw.lines() {
-                let w = normalized_word(line.trim());
-                if !w.is_empty() && seen.insert(w.clone()) {
-                    self.dictionary.push(w);
-                }
-            }
-            self.dictionary.sort();
+        self.dictionary = read_dictionary(vault).unwrap_or_default();
+    }
+
+    /// Reads the personal dictionary (`.brulion/dictionary.txt`) of the open notebook again,
+    /// keeping the languages and the session's ignored words: after a backup is restored or
+    /// another program (a sync, an editor) changed the file. Returns whether the words changed.
+    /// A file that is there but cannot be read keeps the words known so far.
+    pub fn reload_dictionary(&mut self, vault: &mut Vault) -> bool {
+        let Some(words) = read_dictionary(vault) else {
+            return false;
+        };
+        if words == self.dictionary {
+            return false;
         }
+        self.dictionary = words;
+        true
     }
 
     pub fn add_word(
@@ -310,16 +315,18 @@ impl SpellState {
         if word.is_empty() {
             return Err(RpcError::invalid_params("Word must not be empty"));
         }
+        // The file is the dictionary: words another program put there since it was last read (a
+        // sync, a restored backup, an editor) stay, words it took out stay out.
+        self.reload_dictionary(vault);
         if !self.dictionary.iter().any(|w| w == &word) {
             self.dictionary.push(word);
             self.dictionary.sort();
         }
-        let body = if self.dictionary.is_empty() {
-            String::new()
-        } else {
-            format!("{}\n", self.dictionary.join("\n"))
-        };
-        if !vault.write_text(DICTIONARY_REL_PATH, &body, ChangeSource::User) {
+        if !vault.write_text(
+            DICTIONARY_REL_PATH,
+            &dictionary_body(&self.dictionary),
+            ChangeSource::User,
+        ) {
             return Err(RpcError::internal(format!(
                 "Failed to save dictionary: {}",
                 vault.error_string()
@@ -363,19 +370,35 @@ impl SpellState {
                 }
             }
             next.sort();
-            self.dictionary = next;
             if let Some(vault) = vault {
-                let body = if self.dictionary.is_empty() {
-                    String::new()
-                } else {
-                    format!("{}\n", self.dictionary.join("\n"))
-                };
-                if !vault.write_text(DICTIONARY_REL_PATH, &body, ChangeSource::User) {
+                // The list is an edit of the words this state knew: the words it adds or takes
+                // out are applied to the file as it is now, so words another program added to
+                // the file meanwhile (a sync, a restored backup) are not lost.
+                let known = std::mem::take(&mut self.dictionary);
+                let on_disk = read_dictionary(vault).unwrap_or_else(|| known.clone());
+                let mut merged: Vec<String> = on_disk
+                    .into_iter()
+                    .filter(|w| next.contains(w) || !known.contains(w))
+                    .collect();
+                for w in next {
+                    if !merged.contains(&w) {
+                        merged.push(w);
+                    }
+                }
+                merged.sort();
+                self.dictionary = merged;
+                if !vault.write_text(
+                    DICTIONARY_REL_PATH,
+                    &dictionary_body(&self.dictionary),
+                    ChangeSource::User,
+                ) {
                     return Err(RpcError::internal(format!(
                         "Failed to save dictionary: {}",
                         vault.error_string()
                     )));
                 }
+            } else {
+                self.dictionary = next;
             }
         }
         Ok(self.config_snapshot())
@@ -531,6 +554,35 @@ impl SpellState {
             marks,
             dictionary_words: self.dictionary.clone(),
         }
+    }
+}
+
+/// The personal dictionary as `.brulion/dictionary.txt` holds it: normalised, sorted words
+/// without repeats. `Some(empty)` when there is no such file, `None` when the file is there but
+/// cannot be read (the words known so far are then kept rather than lost).
+fn read_dictionary(vault: &mut Vault) -> Option<Vec<String>> {
+    let Some(raw) = vault.read_text(DICTIONARY_REL_PATH) else {
+        let absolute = vault.absolute_path(DICTIONARY_REL_PATH);
+        return vault.fs().metadata(&absolute).is_none().then(Vec::new);
+    };
+    let mut seen = HashSet::new();
+    let mut words = Vec::new();
+    for line in raw.lines() {
+        let w = normalized_word(line.trim());
+        if !w.is_empty() && seen.insert(w.clone()) {
+            words.push(w);
+        }
+    }
+    words.sort();
+    Some(words)
+}
+
+/// The text of `.brulion/dictionary.txt` for `words`: one a line, ending with a newline.
+fn dictionary_body(words: &[String]) -> String {
+    if words.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n", words.join("\n"))
     }
 }
 
