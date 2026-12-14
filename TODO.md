@@ -15,6 +15,16 @@ open PRs merge. Feature and enhancement items are preserved under `* **Guard rem
   * **Tests:** Vitest tests covering `canPlayEmbeddedMedia` gating on the remaining media
     components and `.webm` video rendering in `InlineMarkdown.tsx`.
 
+* **Stabilize flaky timing test in `web/src/shell/ipcDomBridge.test.tsx:581`** *(observed locally
+  in PR #398 and in CI `Web frontend` on PR #406, verified 2026-12-14)*
+  * **Problem:** `type > waits for what a key the page took asked of the backend, once when no
+    answer comes` (`web/src/shell/ipcDomBridge.test.tsx:581`) relies on a 150 ms real-time wait and
+    flakily fails under CPU load with `AssertionError: expected 'żółwgęś' to be 'żółw'`.
+  * **Done when:** Diagnose the race/timeout in `ipcDomBridge.ts` or `ipcDomBridge.test.tsx` so the
+    test passes deterministically under load without real-time wall-clock flakiness.
+  * **Tests:** Repeated runs of `web/src/shell/ipcDomBridge.test.tsx` and full
+    `npm --prefix web run check`.
+
 ## Deferred Features`.
 
 ## Rules for AI agents
@@ -353,21 +363,6 @@ open PRs merge. Feature and enhancement items are preserved under `* **Guard rem
     handles Promise rejections (`void Promise.resolve(unlisten?.()).catch(() => {})` or equivalent).
   * **Tests:** Vitest test in `web/src/rpc/` invoking the returned unsubscribe callback when
     `window.__TAURI_EVENT_PLUGIN_INTERNALS__` is undefined and asserting zero unhandled rejections.
-
-* **Fix Google Play package ID, manifest guard, and sticky `applicationIdSuffix` in
-  `scripts/tauri-android-build.sh` and `tauri-android.yml`** *(proposed by Fable 5.2 in PR #391,
-  verified 2026-12-14)*
-  * **Problem:** `BRULION_ANDROID_PLAY=1` (`scripts/tauri-android-build.sh:762`) copies
-    `android/play/AndroidManifest.xml` without applying `io.github.januszbit.brulion.play` (nor does
-    `.github/workflows/tauri-android.yml` expose an `id_suffix` / `.play` default on `play=true`),
-    and `scripts/tauri-android-build.sh:777` injects `applicationIdSuffix` only when absent, leaving
-    a sticky suffix in a reused `src-tauri/gen/android` directory when switching flavors.
-  * **Done when:** Play builds produce `io.github.januszbit.brulion.play` (label `"Brulion"`)
-    locally and in CI, `tauri-android-build.sh` replaces/removes `applicationIdSuffix` and label
-    cleanly on every run (`.dev` → none → `.play`), and Play packaging refuses bundles containing
-    `MANAGE_EXTERNAL_STORAGE`/`USE_EXACT_ALARM` or the wrong package ID.
-  * **Tests:** `tests/scripts/tst_tauri_android_helpers.sh` covering Gradle suffix transitions and
-    Play manifest/package validation.
 
 * **Fix dead "Full policy" link in `web/src/views/SettingsM7Dialogs.tsx:798`** *(proposed by Fable
   5.2 in PR #391, verified 2026-12-14)*
