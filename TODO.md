@@ -535,3 +535,20 @@ no open items left.
   * **Tests:** Vitest for the storage functions (IndexedDB and `localStorage`) and the view
     (`web/src/views/BackupsBrowserWasm.test.tsx`); Playwright: start fresh over a seeded
     unsupported snapshot, then find, download and delete it in Backups.
+
+* **Quick capture must not write over a journal day it cannot read** *(proposed by Opus 5.5 while
+  guarding whole-note writes, 2026-12-14)*
+  * **Problem:** `AppShell::quick_capture` (`rust/crates/brulion-app-shell/src/shell.rs`, the
+    `journal.capture` RPC, `brulion-cli capture`, the remote control's `app capture`, the quick
+    capture window) reads today's journal with `open.vault.read_text(&path).unwrap_or_default()`
+    after `ensure_journal` said the file is there. A day whose file exists but cannot be read
+    (permissions, a read error, a file over the read limit) is taken for an empty day, and the
+    capture writes only the new line over it — the same loss `page.append` now refuses
+    (docs/TAURI.md "Writing a whole note").
+  * **Done when:** `quick_capture` fails with `io_error` and writes nothing when the day's file is
+    there and cannot be read (as `page.append` does through `page_text_for_write`), and writes
+    with `page.write`'s compare-and-swap or under the same read; the CLI and the capture window
+    show the error.
+  * **Tests:** a `brulion-app-shell` test in `tests/quick_capture.rs` with an unreadable journal
+    file (`MemFs::set_permissions`, as `tests/page_write_guard.rs` does): the call fails, the file
+    is unchanged; the existing quick-capture tests still pass.
