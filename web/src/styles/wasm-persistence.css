@@ -1,0 +1,119 @@
+/* The browser build's "saving is paused" dialog (WasmPersistenceDialog): the stored notebook
+   could not be read or restored, or another tab is the one that saves. Loaded with the dialog. */
+
+.b-modal.b-modal--persistence {
+  max-width: 520px;
+}
+
+.wp-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-3);
+  padding: var(--brulion-space-6);
+  overflow-y: auto;
+}
+
+.wp-dialog__icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-accent-bg);
+  color: var(--brulion-accent-text, var(--brulion-accent));
+}
+
+.wp-dialog__icon--warning {
+  background: var(--brulion-warning-bg);
+  color: var(--brulion-warning-text);
+}
+
+.wp-dialog__title {
+  margin: 0;
+  font-size: var(--brulion-text-title);
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--brulion-fg);
+  text-wrap: balance;
+}
+
+.wp-dialog__body,
+.wp-dialog__hint,
+.wp-dialog__failure,
+.wp-dialog__error {
+  margin: 0;
+  max-width: 65ch;
+  font-size: var(--brulion-text-body);
+  line-height: 1.5;
+}
+
+.wp-dialog__body {
+  color: var(--brulion-fg);
+}
+
+.wp-dialog__hint {
+  color: var(--brulion-fg-muted);
+}
+
+.wp-dialog__error {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-1);
+  padding: var(--brulion-space-2) var(--brulion-space-3);
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-sunken);
+}
+
+.wp-dialog__error-label {
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+}
+
+.wp-dialog__error code {
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-margin);
+  color: var(--brulion-fg);
+  overflow-wrap: anywhere;
+}
+
+.wp-dialog__failure {
+  color: var(--brulion-danger-text);
+}
+
+/* The download on the left (it changes nothing), the choices on the right. When the row is too
+   narrow for both — Polish and German labels are long — the choices move to a row of their own. */
+.wp-dialog__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+  margin-top: var(--brulion-space-2);
+}
+
+.wp-dialog__actions {
+  display: flex;
+  gap: var(--brulion-space-2);
+  margin-left: auto;
+}
+
+@media (max-width: 520px) {
+  .wp-dialog {
+    padding: var(--brulion-space-5) var(--brulion-space-4);
+  }
+
+  .wp-dialog__footer,
+  .wp-dialog__actions {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .wp-dialog__actions {
+    margin-left: 0;
+  }
+
+  .wp-dialog__footer .b-btn {
+    justify-content: center;
+    min-height: 44px;
+  }
+}

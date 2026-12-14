@@ -8,7 +8,7 @@ import { App } from './App';
 
 export interface StartAppOptions {
   /** Creates the RPC runtime (Tauri IPC, the browser's WebAssembly shell or the mock). */
-  initRuntime: () => Promise<Pick<WebRuntime, 'client'>>;
+  initRuntime: () => Promise<Pick<WebRuntime, 'client'> & Partial<Pick<WebRuntime, 'persistence'>>>;
   /** Mounts the root (tests pass their own). */
   createRootFn?: (el: HTMLElement) => Root;
 }
@@ -33,7 +33,7 @@ export function startApp(rootEl: HTMLElement, options: StartAppOptions): Promise
       markStartup('runtime');
       root.render(
         <StrictMode>
-          <App client={runtime.client} />
+          <App client={runtime.client} persistence={runtime.persistence ?? null} />
         </StrictMode>,
       );
     },

@@ -53,12 +53,14 @@ without affecting desktop/Android Vite builds. `web/src/rpc/wasmLoader.ts` (`boo
 `createLocalStorage`):
 
 - On startup, any saved vault snapshot is loaded from IndexedDB (database `brulion-wasm`, object
-  store `vault-snapshots`, key `brulion:wasm:snapshot:v1`; falling back to `localStorage` and
-  in-memory storage when unavailable) and restored via `importSnapshot`, falling back cleanly to
-  the localized demo vault if missing or corrupt.
+  store `vault-snapshots`, key `brulion:wasm:snapshot:v1`; `localStorage` in a browser without
+  IndexedDB, memory without either) and restored via `importSnapshot`. With nothing stored, the
+  localized demo vault stays. A storage that cannot be read and a snapshot the shell rejects are
+  neither: saving is paused until the user chooses ("Snapshot recovery and tabs" below).
 - Whenever `brulion-wasm` emits a `vault.changed` `ShellEvent` (other than `reason: "closed"`),
   `exportSnapshot()` is debounced (500 ms) and persisted automatically, with lifecycle flushes on
   `beforeunload`, `pagehide`, and `visibilitychange` (`hidden`).
+- Only one tab of a browser saves; a second tab is paused until it takes over.
 
 ```ts
 import init, { WasmAppShell, install_global_bridge } from 'brulion-wasm';
@@ -125,9 +127,115 @@ reloading the page always restores the user's own notebooks cleanly:
 }
 ```
 
-`import_snapshot(json)` validates schema version, path safety (rejecting path traversal), and
-base64 payloads before replacing the in-memory vault directories, restoring `recentVaults`, and
-rebuilding the live `VaultIndex`, emitting a `vault.changed` (`reason: "opened"`) `ShellEvent`.
+`import_snapshot(json)` validates schema version, path safety (rejecting path traversal and a path
+that is a file in one entry and a folder in another), and base64 payloads before replacing the
+in-memory vault directories, restoring `recentVaults`, and rebuilding the live `VaultIndex`,
+emitting a `vault.changed` (`reason: "opened"`) `ShellEvent`. A rejected import changes nothing —
+no file, no setting, no revision — and emits no event (`src-wasm/src/bridge.rs`,
+`rejected_import_leaves_the_vault_untouched`).
+
+## Snapshot recovery and tabs
+
+The whole notebook is one stored value, so writing the wrong thing over it loses everything. Two
+rules hold in `web/src/rpc/wasmPersistence.ts`, whatever else fails:
+
+1. **A stored snapshot that was not read, or could not be restored, is never written over.**
+2. **No tab saves a notebook older than the stored one.**
+
+### Keys
+
+Beside the snapshot (`<key>` = `brulion:wasm:snapshot:v1`) the object store — and `localStorage`,
+for the copy kept there — holds:
+
+| Key | Value |
+| --- | --- |
+| `<key>` | The snapshot JSON. |
+| `<key>:savedAt` | When it was written (ms); of an IndexedDB copy and a `localStorage` copy the later one is the stored snapshot. |
+| `<key>:revision` | A counter that grows by one with every write and is never reset (`clear()` keeps it). |
+| `<key>:quarantine:<ISO time>` | A snapshot set aside by "Start fresh". Never read, changed or deleted by the app. |
+| `<key>:unread` | `localStorage` only: the IndexedDB slot holds a snapshot nobody could read (below). |
+| `<key>:tabs` | `localStorage` only: the last message between tabs, where there is no `BroadcastChannel`. |
+
+### Reading: "nothing stored" is not "could not read"
+
+`SnapshotStorage.load()` / `read()` resolve with `null` only when nothing is stored. When IndexedDB
+cannot be opened or read they reject — unless `localStorage` holds a copy: that copy was written
+after IndexedDB last failed (a successful IndexedDB write removes it), so it is the newest one. A
+browser where IndexedDB never works therefore meets the dialog once, and runs on `localStorage`
+from the first "Start fresh" on.
+
+`attachWasmSnapshotPersistence` turns the outcome into `restoreStatus` and
+`getState().blocked`:
+
+| Outcome | `restoreStatus` | `blocked.kind` |
+| --- | --- | --- |
+| Nothing stored | `empty` | — |
+| Restored | `restored` | — |
+| The storage rejected the read | `load_error` | `load_error` |
+| `importSnapshot` rejected the stored text (invalid JSON, another `SNAPSHOT_VERSION`, an unsafe path, invalid base64) | `corrupt` | `unrestorable` |
+
+### While saving is blocked
+
+With `blocked` set, nothing reaches the storage: a change only marks the tab dirty, `flush()`
+returns at once, the `beforeunload` / `pagehide` / `visibilitychange` handlers do nothing, and
+`persistSnapshotNow()` rejects with `SnapshotSavingPausedError`. The stored value is the same bytes
+after any number of edits and reloads.
+
+The shell shows it: `initWebRuntime()` returns the persistence, `boot.tsx` hands it to `App`, and
+`WasmPersistenceGate` (`web/src/shell/`) renders `WasmPersistenceDialog` (en / pl / de) while
+`blocked` is set. The dialog cannot be dismissed; its buttons are the only ways out:
+
+- **Download the stored notebook** — `storedSnapshot()`: the stored text exactly as it is, as
+  `brulion-stored-notebook-<date>.json` (for `load_error` the storage is read again; the dialog
+  says so when it still fails). Chooses nothing.
+- **Retry** — `retry()`: reads and imports again. When that works, the notebook in memory is the
+  stored one, saving resumes and the app loads its state again (`generation` grows, the gate calls
+  `bootstrap()`); otherwise the dialog stays, with the new reason.
+- **Start fresh** — `startFresh()`: first copies the stored text to `<key>:quarantine:<ISO time>`
+  (`SnapshotStorage.quarantine`), then lets the tab save its notebook over the active slot. When
+  the copy cannot be made (quota), nothing is replaced and the dialog says why. For a storage that
+  still cannot be read there is nothing to copy yet: `markUnread()` leaves `<key>:unread`, and the
+  write that first reaches the IndexedDB slot moves what it finds there to a quarantine key in the
+  same transaction.
+
+A quarantined snapshot is reached with the browser's developer tools (Application → IndexedDB →
+`brulion-wasm` → `vault-snapshots`); a build that can read it imports it with Backups → "Import
+snapshot (JSON)".
+
+### The revision: compare-and-swap on every write
+
+Each tab remembers the revision of the stored snapshot its notebook comes from. `write(json,
+baseRevision)` reads the stored revision and writes — snapshot, `savedAt`, revision + 1 — only when
+it still equals `baseRevision`, all inside one IndexedDB `readwrite` transaction; otherwise it
+rejects with `SnapshotStaleError` and the stored snapshot stays. This alone keeps rule 2, with or
+without the coordination below. A refused tab is blocked as `stale`: the dialog offers this tab's
+copy as a download (`currentSnapshot()`) and "Load the newer notebook" (`takeOver()`).
+
+### One writer among the tabs
+
+`web/src/rpc/wasmTabs.ts` (`createSnapshotTabCoordinator`, loaded on the WASM path only) makes the
+refusal rare and tells the user which tab to use:
+
+- The writer holds the Web Lock `<key>:writer` (`navigator.locks`) for as long as it lives. It is
+  asked for before the stored snapshot is read, so a tab never starts from a snapshot the previous
+  writer is still replacing.
+- A tab that finds the lock taken waits 250 ms (a reload asks while the page it replaces still lets
+  go), then is blocked as `other_tab` — the dialog says "Brulion is open in another tab" — and
+  stays in the lock's queue: when the writer is closed, the lock comes to it, it loads the stored
+  snapshot and resumes by itself.
+- **Use it here** — `takeOver()`: the tab posts `takeover` on the `BroadcastChannel` `<key>:tabs`;
+  the writer saves what is pending (`flush()`), blocks itself as `other_tab` and answers
+  `released`; the tab then takes the lock (`steal`), loads the stored snapshot into its shell and
+  saves from then on. A writer that does not answer within 3 s (a frozen tab) loses the lock
+  anyway; a save of its that lands later is refused by the revision.
+- Without `BroadcastChannel` the messages travel as `storage` events of the `localStorage` key
+  `<key>:tabs`. Without Web Locks (an insecure origin such as `http://192.168.…`, an old browser,
+  or a browser that refuses the request — `SecurityError` with site data blocked) the messages
+  alone decide: a starting tab posts `hello`, the writer answers `owner`, and the newer of two
+  writers pauses.
+
+After a takeover two tabs that edited different notes hold both edits: the second tab's notebook
+is the first tab's saved one plus its own changes.
 
 ## `wasm32-unknown-unknown` Target Configuration
 
@@ -209,6 +317,14 @@ The suite starts an ephemeral local HTTP server (`127.0.0.1:0`) serving `$BRULIO
    English language, verifies the debounced IndexedDB snapshot (`brulion-wasm` / `vault-snapshots`
    / `brulion:wasm:snapshot:v1`) is written, and confirms both captured content and completed task
    state survive a full `page.reload()`.
+4. **The stored snapshot is never written over** — a snapshot of an unknown version and a damaged
+   one, put into IndexedDB before the start, open the recovery dialog; edits, `pagehide` and a
+   reload leave the stored bytes as they are; the download is those bytes; "Retry" restores the
+   notebook once the stored value is good; "Start fresh" leaves the old snapshot under a
+   `…:quarantine:…` key.
+5. **Two tabs** — a second page of the same browser context is paused with the notice, takes over,
+   and edits another note; both notes are in the stored snapshot and on screen after a reload, and
+   the paused tab's own changes never reach the storage.
 
 Running locally via `scripts/web-test.sh` (which also handles NixOS `nix-ld` browser libraries
 automatically):

@@ -19,31 +19,6 @@ no open items left.
 
 ## Backlog
 
-* **Browser build: never overwrite an unread or unrestorable notebook snapshot, and guard against
-  two tabs** *(proposed by Fable 5.2 audit, 2026-12-13)*
-  * **Problem:** In the WASM build the whole notebook is one IndexedDB snapshot.
-    `createIndexedDbStorage().load()` (`web/src/rpc/wasmPersistence.ts:288-309`) swallows IndexedDB
-    open/read errors and returns `null`, which `attachWasmSnapshotPersistence` (`:456-479`) treats
-    as "empty"; a snapshot that `import_snapshot_json` rejects (`src-wasm/src/bridge.rs:372-381`,
-    e.g. any `SNAPSHOT_VERSION` mismatch) becomes `restoreStatus = 'corrupt'` (`:475`). In both
-    cases the app boots the demo notebook, nobody reads `restoreStatus`
-    (`web/src/rpc/wasmLoader.ts:189-190`), and the first edit saves the demo notebook over the
-    user's stored one. `wasmPersistence.test.ts:602-618` pins this ("still persists later edits").
-    There is also no cross-tab coordination (no `BroadcastChannel`, Web Locks or `storage` listener
-    in `web/src`): two tabs each hold a full in-memory vault and the last one to save silently
-    discards the other's edits.
-  * **Done when:** A failed load or a rejected import blocks all saving until the user chooses;
-    the stored snapshot is kept under a separate key and offered as a download; the shell shows a
-    localized (en/pl/de) recovery dialog with "Download the stored notebook", "Retry" and "Start
-    fresh"; `load()` distinguishes "nothing stored" from "could not read"; a second tab is either
-    read-only with a notice or takes over through a Web Lock with the first tab reloading its
-    snapshot, so no tab saves a vault older than the stored one; `docs/WASM.md` describes it.
-  * **Tests:** Vitest in `wasmPersistence.test.ts` (failing IndexedDB open/read, unsupported
-    version, corrupt JSON: the stored value is unchanged after later edits; the pinned test
-    replaced); a `src-wasm` test that a rejected import leaves the in-memory vault untouched;
-    Playwright in `tests/web/wasm-app.e2e.mjs` with two pages in one context editing different
-    notes, then a reload showing both edits, and a seeded unsupported snapshot showing the dialog.
-
 * **Guard whole-page writes against stale content (`page.write` compare-and-swap, AI "Apply",
   Android share)** *(proposed by Fable 5.2 audit, 2026-12-13)*
   * **Problem:** Block edits are protected by `baseText`, but `page.write` replaces the file
@@ -577,3 +552,37 @@ no open items left.
     the job summary (`tests/android/summary.mjs`).
   * **Tests:** The new steps in `tests/android/brulion.e2e.test.mjs`, run by the `e2e-android`
     label on the pull request; docs/TAURI.md "Android end-to-end tests" lists them.
+
+* **Browser build: tell the user when the notebook could not be saved** *(proposed by Fable 5.2
+  while guarding the stored snapshot, 2026-12-14)*
+  * **Problem:** A failed save of the browser snapshot is only logged:
+    `attachWasmSnapshotPersistence` (`web/src/rpc/wasmPersistence.ts`, `runSaveLoop`) calls
+    `reportError('save', err)`, which is `console.warn` unless the caller passes `onError`, and
+    `initWebRuntime` (`web/src/rpc/wasmLoader.ts`) passes none. A notebook that outgrows the
+    storage (`QuotaExceededError` from IndexedDB, or from the 5 MB `localStorage` copy used where
+    IndexedDB is missing or refuses the write) therefore stops being saved without a word, and
+    the failed snapshot is not retried until the next edit (`dirty` is cleared before the write).
+  * **Done when:** The persistence state (`WasmPersistenceState`) carries the last save's failure
+    and clears it with the next save that works; the shell shows a localized (en/pl/de) notice
+    that stays while saving fails, with "Retry" and "Export snapshot (JSON)"; a failed save stays
+    pending and is retried; docs/WASM.md "Snapshot recovery and tabs" describes it.
+  * **Tests:** Vitest in `wasmPersistence.test.ts` (a storage whose `write` rejects, then works:
+    the state, the retry, nothing lost) and for the notice (three languages); Playwright in
+    `tests/web/wasm-app.e2e.mjs` with `IDBObjectStore.prototype.put` made to fail through
+    `page.addInitScript`.
+
+* **Browser build: list, download and delete quarantined snapshots in Backups** *(proposed by
+  Fable 5.2 while guarding the stored snapshot, 2026-12-14)*
+  * **Problem:** "Start fresh" in the recovery dialog keeps the stored snapshot under
+    `brulion:wasm:snapshot:v1:quarantine:<ISO time>` (`SnapshotStorage.quarantine`,
+    `web/src/rpc/wasmPersistence.ts`), in IndexedDB or `localStorage`. Nothing in the app shows
+    these copies: they are reached only with the browser's developer tools, and each one is a
+    whole notebook that stays in the browser's storage for good.
+  * **Done when:** `SnapshotStorage` lists, reads and removes quarantined snapshots (both
+    stores); the browser build's Backups view (`web/src/views/BackupsView.tsx`) shows them with
+    their date and size, "Download", "Restore" (through the existing snapshot import, which keeps
+    the current notebook when the shell rejects the file) and "Delete" behind a confirmation;
+    en/pl/de; docs/WASM.md names the place.
+  * **Tests:** Vitest for the storage functions (IndexedDB and `localStorage`) and the view
+    (`web/src/views/BackupsBrowserWasm.test.tsx`); Playwright: start fresh over a seeded
+    unsupported snapshot, then find, download and delete it in Backups.
