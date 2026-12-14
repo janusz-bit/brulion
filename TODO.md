@@ -35,17 +35,6 @@ open PRs merge. Feature and enhancement items are preserved under `* **Guard rem
 
 ## Backlog
 
-* **Add touch drag-and-drop (Pointer Events) to Bases board and Calendar views** *(proposed by Opus
-  5.5)*
-  * **Problem:** Bases board cards use HTML5 `draggable`/`onDragStart` (`web/src/views/BasesView.tsx:1083-1096`),
-    which does not work with touch in Android WebView, and Bases calendar / `CalendarView.tsx` /
-    `CalendarWeekGrid.tsx` have no drag-to-reschedule interaction.
-  * **Done when:** Pointer-Events drag-and-drop (with long-press activation on touch so vertical
-    scrolling stays smooth) moves cards across Bases board columns and reschedules items on Bases
-    calendar and `CalendarView` with Undo, while preserving existing keyboard move controls.
-  * **Tests:** Vitest pointer-event tests, Playwright Mobile touch E2E (`tests/web/wasm-app.e2e.mjs`),
-    and Android E2E (`e2e-android`).
-
 * **Make extension `pictures` nodes respect "Show pictures from the web"** *(proposed by Opus 5.5
   while adding exercise photos and videos, 2026-12-14)*
   * **Problem:** `web/src/shell/ExtensionViewRenderer.tsx` (`case 'pictures'`) loads every web
