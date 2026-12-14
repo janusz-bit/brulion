@@ -389,17 +389,6 @@ no open items left.
   * **Tests:** `node --test clipper/test/extension.test.mjs` and
     `LANG=en_US.UTF-8 scripts/web-test.sh --clipper`.
 
-* **Generate German release changelogs in `scripts/release.sh` and add German tagline to
-  `scripts/play-feature-graphic.sh`** *(proposed by Fable 5.2 in PR #305, 2026-12-14)*
-  * **Problem:** `changelog_of` in `scripts/release.sh` maps `pl*` to Polish and every other locale
-    to English, so the next release will overwrite `fastlane/metadata/android/de/changelogs/<code>.txt`
-    with English; `scripts/play-feature-graphic.sh` has no German tagline (`de` reuses `en-US`).
-  * **Done when:** `.github/release-notes.md` supports a German `Neu in …` section,
-    `scripts/release.sh` writes German release notes into `de/changelogs/<code>.txt` (tested in
-    `tests/scripts/tst_release.sh`), and `scripts/play-feature-graphic.sh` supports a German
-    tagline.
-  * **Tests:** `tests/scripts/tst_release.sh` and `bash -n scripts/play-feature-graphic.sh`.
-
 * **Unify remaining German "Lernkarten" wording and built-in assistant titles across web, plugins,
   and demo vault** *(proposed by Fable 5.2 in PR #305, 2026-12-14)*
   * **Problem:** Several files outside PR #305 still say "Karteikarten" instead of "Lernkarten"
