@@ -42,24 +42,6 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
     folder: a version saved by one is listed by the other, the upgrade path from each old
     location; a doc check that the guide's sentence matches the path the code returns.
 
-* **Browser build: tell the user when the notebook could not be saved** *(proposed by Fable 5.2
-  while guarding the stored snapshot, 2026-12-14)*
-  * **Problem:** A failed save of the browser snapshot is only logged:
-    `attachWasmSnapshotPersistence` (`web/src/rpc/wasmPersistence.ts`, `runSaveLoop`) calls
-    `reportError('save', err)`, which is `console.warn` unless the caller passes `onError`, and
-    `initWebRuntime` (`web/src/rpc/wasmLoader.ts`) passes none. A notebook that outgrows the
-    storage (`QuotaExceededError` from IndexedDB, or from the 5 MB `localStorage` copy used where
-    IndexedDB is missing or refuses the write) therefore stops being saved without a word, and
-    the failed snapshot is not retried until the next edit (`dirty` is cleared before the write).
-  * **Done when:** The persistence state (`WasmPersistenceState`) carries the last save's failure
-    and clears it with the next save that works; the shell shows a localized (en/pl/de) notice
-    that stays while saving fails, with "Retry" and "Export snapshot (JSON)"; a failed save stays
-    pending and is retried; docs/WASM.md "Snapshot recovery and tabs" describes it.
-  * **Tests:** Vitest in `wasmPersistence.test.ts` (a storage whose `write` rejects, then works:
-    the state, the retry, nothing lost) and for the notice (three languages); Playwright in
-    `tests/web/wasm-app.e2e.mjs` with `IDBObjectStore.prototype.put` made to fail through
-    `page.addInitScript`.
-
 * **Unify remaining German "Lernkarten" wording and built-in assistant titles across web, plugins,
   and demo vault** *(proposed by Fable 5.2 in PR #305, 2026-12-14)*
   * **Problem:** Several files outside PR #305 still say "Karteikarten" instead of "Lernkarten"
