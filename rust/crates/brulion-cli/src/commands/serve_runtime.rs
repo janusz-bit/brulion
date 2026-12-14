@@ -138,6 +138,38 @@ fn connect_app(socket: &str) -> Result<(AppStream, i64, i64), String> {
     }
 }
 
+/// Minimal host interface driven by [`AppSocketBridge`], implemented by [`AcpHost`] and test
+/// doubles in `app_bridge_tests`.
+trait AppLinkHost {
+    fn take_app_actions(&mut self) -> Vec<ClientAction>;
+    fn app_connected(&mut self, peer_uid: i64, own_uid: i64);
+    fn app_socket_error(&mut self, why: &str);
+    fn app_closed(&mut self);
+    fn app_received(&mut self, bytes: &[u8]);
+}
+
+impl AppLinkHost for AcpHost {
+    fn take_app_actions(&mut self) -> Vec<ClientAction> {
+        AcpHost::take_app_actions(self)
+    }
+
+    fn app_connected(&mut self, peer_uid: i64, own_uid: i64) {
+        AcpHost::app_connected(self, peer_uid, own_uid);
+    }
+
+    fn app_socket_error(&mut self, why: &str) {
+        AcpHost::app_socket_error(self, why);
+    }
+
+    fn app_closed(&mut self) {
+        AcpHost::app_closed(self);
+    }
+
+    fn app_received(&mut self, bytes: &[u8]) {
+        AcpHost::app_received(self, bytes);
+    }
+}
+
 /// Non-blocking bridge driving `AcpHost`'s `AsyncControlClient` over the desktop app's Unix
 /// socket or, where it has none (Windows), its loopback port ([`LOOPBACK_SHARE_SCHEME`]).
 #[derive(Debug)]
@@ -145,6 +177,7 @@ pub(crate) struct AppSocketBridge {
     socket_path: String,
     stream: Option<AppStream>,
     write_queue: VecDeque<u8>,
+    pending_connect: bool,
 }
 
 impl AppSocketBridge {
@@ -153,36 +186,73 @@ impl AppSocketBridge {
             socket_path,
             stream: None,
             write_queue: VecDeque::new(),
+            pending_connect: false,
         }
     }
 
     pub(crate) fn pump(&mut self, host: &mut AcpHost) -> bool {
-        let mut did_work = false;
-        for action in host.take_app_actions() {
-            did_work = true;
-            match action {
-                ClientAction::Connect => {
-                    self.stream = None;
-                    self.write_queue.clear();
-                    if self.socket_path.is_empty() {
-                        host.app_socket_error("empty control socket path");
-                        continue;
-                    }
-                    match connect_app(&self.socket_path) {
-                        Ok((stream, peer, own)) => {
-                            self.stream = Some(stream);
-                            host.app_connected(peer, own);
-                        }
-                        Err(err) => host.app_socket_error(&err),
-                    }
-                }
-                ClientAction::Write(bytes) => {
+        self.pump_host(host)
+    }
+
+    fn apply_action(&mut self, action: ClientAction) {
+        match action {
+            ClientAction::Connect => {
+                self.stream = None;
+                self.write_queue.clear();
+                self.pending_connect = true;
+            }
+            ClientAction::Write(bytes) => {
+                if self.stream.is_some() || self.pending_connect {
                     self.write_queue.extend(bytes);
                 }
-                ClientAction::Close => {
-                    self.stream = None;
-                    self.write_queue.clear();
-                }
+            }
+            ClientAction::Close => {
+                self.stream = None;
+                self.write_queue.clear();
+                self.pending_connect = false;
+            }
+        }
+    }
+
+    fn drain_actions<H: AppLinkHost>(&mut self, host: &mut H) -> bool {
+        let actions = host.take_app_actions();
+        if actions.is_empty() {
+            return false;
+        }
+        for action in actions {
+            self.apply_action(action);
+        }
+        true
+    }
+
+    fn connect<H: AppLinkHost>(&mut self, host: &mut H) {
+        self.stream = None;
+        if self.socket_path.is_empty() {
+            self.write_queue.clear();
+            host.app_socket_error("empty control socket path");
+            return;
+        }
+        match connect_app(&self.socket_path) {
+            Ok((stream, peer, own)) => {
+                self.stream = Some(stream);
+                host.app_connected(peer, own);
+            }
+            Err(err) => {
+                self.write_queue.clear();
+                host.app_socket_error(&err);
+            }
+        }
+    }
+
+    fn pump_host<H: AppLinkHost>(&mut self, host: &mut H) -> bool {
+        let mut did_work = self.drain_actions(host);
+
+        if self.pending_connect {
+            self.pending_connect = false;
+            did_work = true;
+            self.connect(host);
+            if self.drain_actions(host) {
+                did_work = true;
             }
         }
 
@@ -220,55 +290,44 @@ impl AppSocketBridge {
         }
 
         // Read available responses without blocking.
-        if let Some(stream) = self.stream.as_mut() {
-            let mut buf = [0u8; 16384];
-            let mut closed = false;
-            let mut err_msg: Option<String> = None;
-            for _ in 0..8 {
-                match stream.read(&mut buf) {
-                    Ok(0) => {
-                        closed = true;
-                        did_work = true;
-                        break;
-                    }
-                    Ok(n) => {
-                        host.app_received(&buf[..n]);
-                        did_work = true;
-                    }
-                    Err(err) if err.kind() == ErrorKind::WouldBlock => break,
-                    Err(err) if err.kind() == ErrorKind::Interrupted => continue,
-                    Err(err) => {
-                        err_msg = Some(err.to_string());
-                        did_work = true;
+        let mut buf = [0u8; 16384];
+        for _ in 0..8 {
+            let read_res = match self.stream.as_mut() {
+                Some(stream) => stream.read(&mut buf),
+                None => break,
+            };
+            match read_res {
+                Ok(0) => {
+                    self.stream = None;
+                    self.write_queue.clear();
+                    host.app_closed();
+                    did_work = true;
+                    break;
+                }
+                Ok(n) => {
+                    host.app_received(&buf[..n]);
+                    did_work = true;
+                    if self.drain_actions(host) && self.stream.is_none() {
                         break;
                     }
                 }
-            }
-            if let Some(msg) = err_msg {
-                self.stream = None;
-                self.write_queue.clear();
-                host.app_socket_error(&msg);
-            } else if closed {
-                self.stream = None;
-                self.write_queue.clear();
-                host.app_closed();
+                Err(err) if err.kind() == ErrorKind::WouldBlock => break,
+                Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+                Err(err) => {
+                    self.stream = None;
+                    self.write_queue.clear();
+                    host.app_socket_error(&err.to_string());
+                    did_work = true;
+                    break;
+                }
             }
         }
 
-        // Pump any follow-up actions produced by `app_connected` / `app_received` (e.g. `hello`).
-        let more = host.take_app_actions();
-        if !more.is_empty() {
+        // Pump any follow-up actions produced by `app_closed` / `app_socket_error` (or late
+        // `app_connected` / `app_received` callbacks); any `Connect` stays pending for the next
+        // pump so failed zero-delay retries cannot spin unboundedly inside one call.
+        if self.drain_actions(host) {
             did_work = true;
-            for action in more {
-                match action {
-                    ClientAction::Write(bytes) => self.write_queue.extend(bytes),
-                    ClientAction::Close => {
-                        self.stream = None;
-                        self.write_queue.clear();
-                    }
-                    ClientAction::Connect => {}
-                }
-            }
         }
 
         did_work
@@ -1447,6 +1506,7 @@ mod app_bridge_tests {
 
     use brulion_cli_serve::acp::host::AcpHostOptions;
     use brulion_cli_serve::host::{FsHandle, MemStateFs, SystemClock};
+    use brulion_ipc::async_client::AsyncControlClient;
     use brulion_ipc::server::{ConnId, ControlServer, GrantScope, ServerAction};
     use brulion_qtjson::{Object, Value};
 
@@ -1465,6 +1525,14 @@ mod app_bridge_tests {
 
     impl FakeApp {
         fn start() -> FakeApp {
+            Self::start_with_drop_first(false)
+        }
+
+        fn start_dropping_first() -> FakeApp {
+            Self::start_with_drop_first(true)
+        }
+
+        fn start_with_drop_first(drop_first: bool) -> FakeApp {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             listener.set_nonblocking(true).unwrap();
             let address = format!("{LOOPBACK_SHARE_SCHEME}{}", listener.local_addr().unwrap());
@@ -1478,11 +1546,27 @@ mod app_bridge_tests {
             );
             let reached = Arc::new(Mutex::new(Vec::new()));
             let revoke = Arc::new(AtomicBool::new(false));
+            let drop_first = Arc::new(AtomicBool::new(drop_first));
             let stop = Arc::new(AtomicBool::new(false));
             let worker = {
-                let (reached, revoke, stop, token) =
-                    (reached.clone(), revoke.clone(), stop.clone(), token.clone());
-                thread::spawn(move || serve(listener, server, &token, &reached, &revoke, &stop))
+                let (reached, revoke, drop_first, stop, token) = (
+                    reached.clone(),
+                    revoke.clone(),
+                    drop_first.clone(),
+                    stop.clone(),
+                    token.clone(),
+                );
+                thread::spawn(move || {
+                    serve(
+                        listener,
+                        server,
+                        &token,
+                        &reached,
+                        &revoke,
+                        &drop_first,
+                        &stop,
+                    );
+                })
             };
             FakeApp {
                 address,
@@ -1514,6 +1598,7 @@ mod app_bridge_tests {
         token: &str,
         reached: &Mutex<Vec<String>>,
         revoke: &AtomicBool,
+        drop_first: &AtomicBool,
         stop: &AtomicBool,
     ) {
         let mut conns: HashMap<ConnId, TcpStream> = HashMap::new();
@@ -1523,6 +1608,10 @@ mod app_bridge_tests {
                 let _ = server.revoke_grant(token);
             }
             while let Ok((stream, _)) = listener.accept() {
+                if drop_first.swap(false, Ordering::SeqCst) {
+                    let _ = stream.shutdown(std::net::Shutdown::Both);
+                    continue;
+                }
                 stream.set_nonblocking(true).unwrap();
                 conns.insert(next, stream);
                 server.accept(next, 0, 0);
@@ -1680,5 +1769,406 @@ mod app_bridge_tests {
             |h| h.app_linked()
         ));
         assert!(bridge.stream.is_none());
+    }
+
+    /// Drives a real [`AsyncControlClient`] configured with a zero retry delay and immediate
+    /// `poll(now)` on drop so follow-up actions contain `[Close, Connect]`.
+    struct ZeroDelayAppHost {
+        client: AsyncControlClient,
+        drops: usize,
+    }
+
+    impl ZeroDelayAppHost {
+        fn new(address: &str, token: &str) -> Self {
+            let mut client = AsyncControlClient::new(address, token, "agent sharing");
+            client.set_retry_delays(&[0]);
+            client.start(0);
+            Self { client, drops: 0 }
+        }
+    }
+
+    impl AppLinkHost for ZeroDelayAppHost {
+        fn take_app_actions(&mut self) -> Vec<ClientAction> {
+            self.client.take_actions()
+        }
+
+        fn app_connected(&mut self, peer_uid: i64, own_uid: i64) {
+            self.client.connected(peer_uid, own_uid, 0);
+            self.client.poll(0);
+        }
+
+        fn app_socket_error(&mut self, why: &str) {
+            self.drops += 1;
+            self.client.socket_error(why, 0);
+            self.client.poll(0);
+        }
+
+        fn app_closed(&mut self) {
+            self.drops += 1;
+            self.client.closed(0);
+            self.client.poll(0);
+        }
+
+        fn app_received(&mut self, bytes: &[u8]) {
+            self.client.received(bytes, 0);
+            self.client.poll(0);
+        }
+    }
+
+    /// Scriptable [`AppLinkHost`] mirroring [`AcpHost`]'s action queue for deterministic ordering
+    /// tests of follow-up `ClientAction` batches.
+    #[derive(Default)]
+    struct ScriptedHost {
+        queued: Vec<ClientAction>,
+        on_connected: VecDeque<Vec<ClientAction>>,
+        on_received: VecDeque<Vec<ClientAction>>,
+        on_closed: VecDeque<Vec<ClientAction>>,
+        on_socket_error: VecDeque<Vec<ClientAction>>,
+        connected_count: usize,
+        closed_count: usize,
+        socket_errors: Vec<String>,
+        received: Vec<u8>,
+    }
+
+    impl AppLinkHost for ScriptedHost {
+        fn take_app_actions(&mut self) -> Vec<ClientAction> {
+            std::mem::take(&mut self.queued)
+        }
+
+        fn app_connected(&mut self, _peer_uid: i64, _own_uid: i64) {
+            self.connected_count += 1;
+            if let Some(actions) = self.on_connected.pop_front() {
+                self.queued.extend(actions);
+            }
+        }
+
+        fn app_socket_error(&mut self, why: &str) {
+            self.socket_errors.push(why.to_owned());
+            if let Some(actions) = self.on_socket_error.pop_front() {
+                self.queued.extend(actions);
+            }
+        }
+
+        fn app_closed(&mut self) {
+            self.closed_count += 1;
+            if let Some(actions) = self.on_closed.pop_front() {
+                self.queued.extend(actions);
+            }
+        }
+
+        fn app_received(&mut self, bytes: &[u8]) {
+            self.received.extend_from_slice(bytes);
+            if let Some(actions) = self.on_received.pop_front() {
+                self.queued.extend(actions);
+            }
+        }
+    }
+
+    fn loopback_listener() -> (TcpListener, String) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("{LOOPBACK_SHARE_SCHEME}{}", listener.local_addr().unwrap());
+        (listener, address)
+    }
+
+    fn read_from_peer(stream: &mut TcpStream, expected: &[u8]) -> Vec<u8> {
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut received = Vec::new();
+        let mut buf = [0u8; 1024];
+        while received.len() < expected.len() {
+            let n = stream.read(&mut buf).unwrap();
+            assert!(n > 0, "peer closed before sending expected bytes");
+            received.extend_from_slice(&buf[..n]);
+        }
+        received
+    }
+
+    #[test]
+    fn followup_connect_from_zero_retry_delay_reconnects_to_fake_app() {
+        let app = FakeApp::start_dropping_first();
+        let mut host = ZeroDelayAppHost::new(&app.address, &app.token);
+        let mut bridge = AppSocketBridge::new(app.address.clone());
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            bridge.pump_host(&mut host);
+            if host.client.is_ready() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+
+        assert!(
+            host.drops >= 1,
+            "first connection should have been dropped to trigger a follow-up reconnect"
+        );
+        assert!(
+            host.client.is_ready(),
+            "zero-delay follow-up Connect stalled instead of reconnecting to {}",
+            app.address
+        );
+        assert_eq!(app.reached(), ["hello"]);
+    }
+
+    #[test]
+    fn followup_close_then_connect_reconnects_on_next_pump() {
+        let (listener, address) = loopback_listener();
+        let mut bridge = AppSocketBridge::new(address);
+        let mut host = ScriptedHost::default();
+        host.queued.push(ClientAction::Connect);
+        host.on_received
+            .push_back(vec![ClientAction::Close, ClientAction::Connect]);
+
+        assert!(bridge.pump_host(&mut host));
+        assert_eq!(host.connected_count, 1);
+        let (mut first_peer, _) = listener.accept().unwrap();
+        first_peer.write_all(b"reconnect-now\n").unwrap();
+        first_peer.flush().unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline && host.received.is_empty() {
+            bridge.pump_host(&mut host);
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(host.received, b"reconnect-now\n");
+        // Follow-up `[Close, Connect]` closes the old stream now and defers reconnect to next pump.
+        assert!(bridge.stream.is_none());
+        assert_eq!(host.connected_count, 1);
+
+        // Next pump reconnects without any new actions from the host.
+        assert!(bridge.pump_host(&mut host));
+        assert_eq!(host.connected_count, 2);
+        assert!(bridge.stream.is_some());
+        let (_second_peer, _) = listener.accept().unwrap();
+    }
+
+    #[test]
+    fn followup_connect_then_close_cancels_pending_reconnect() {
+        let (listener, address) = loopback_listener();
+        listener.set_nonblocking(true).unwrap();
+        let mut bridge = AppSocketBridge::new(address);
+        let mut host = ScriptedHost::default();
+        host.queued.push(ClientAction::Connect);
+        host.on_connected
+            .push_back(vec![ClientAction::Connect, ClientAction::Close]);
+
+        assert!(bridge.pump_host(&mut host));
+        assert_eq!(host.connected_count, 1);
+        assert!(bridge.stream.is_none());
+        let (_first_peer, _) = listener.accept().unwrap();
+
+        // `Close` after `Connect` cancels the pending reconnect; the next pump stays idle.
+        assert!(!bridge.pump_host(&mut host));
+        assert_eq!(host.connected_count, 1);
+        assert!(bridge.stream.is_none());
+        assert!(matches!(
+            listener.accept(),
+            Err(err) if err.kind() == ErrorKind::WouldBlock
+        ));
+
+        // `[Close, Connect, Close]` also cancels; `[Connect, Close, Connect]` reconnects.
+        host.queued.push(ClientAction::Connect);
+        host.on_connected.push_back(vec![
+            ClientAction::Close,
+            ClientAction::Connect,
+            ClientAction::Close,
+        ]);
+        assert!(bridge.pump_host(&mut host));
+        assert_eq!(host.connected_count, 2);
+        let (_second_peer, _) = listener.accept().unwrap();
+        assert!(!bridge.pump_host(&mut host));
+        assert_eq!(host.connected_count, 2);
+        assert!(matches!(
+            listener.accept(),
+            Err(err) if err.kind() == ErrorKind::WouldBlock
+        ));
+
+        host.queued.push(ClientAction::Connect);
+        host.on_connected.push_back(vec![
+            ClientAction::Connect,
+            ClientAction::Close,
+            ClientAction::Connect,
+        ]);
+        assert!(bridge.pump_host(&mut host));
+        assert_eq!(host.connected_count, 3);
+        assert!(bridge.stream.is_none());
+        let (_third_peer, _) = listener.accept().unwrap();
+
+        assert!(bridge.pump_host(&mut host));
+        assert_eq!(host.connected_count, 4);
+        assert!(bridge.stream.is_some());
+        let (_fourth_peer, _) = listener.accept().unwrap();
+    }
+
+    #[test]
+    fn followup_write_and_connect_ordering() {
+        let (listener, address) = loopback_listener();
+        let mut bridge = AppSocketBridge::new(address);
+        let mut host = ScriptedHost::default();
+
+        // 1. `[Write(stale), Connect]` discards bytes queued before `Connect`.
+        host.queued.push(ClientAction::Connect);
+        host.on_connected.push_back(vec![
+            ClientAction::Write("stale-zażółć\n".as_bytes().to_vec()),
+            ClientAction::Connect,
+        ]);
+        host.on_connected.push_back(vec![ClientAction::Write(
+            "fresh-gęślą\n".as_bytes().to_vec(),
+        )]);
+
+        assert!(bridge.pump_host(&mut host));
+        assert_eq!(host.connected_count, 1);
+        assert!(bridge.stream.is_none());
+        assert!(bridge.pending_connect);
+        assert!(bridge.write_queue.is_empty());
+        let (mut first_peer, _) = listener.accept().unwrap();
+        first_peer
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut stale_check = Vec::new();
+        first_peer.read_to_end(&mut stale_check).unwrap();
+        assert!(
+            stale_check.is_empty(),
+            "stale bytes leaked before reconnect: {stale_check:?}"
+        );
+
+        // Next pump reconnects and flushes only the fresh payload.
+        assert!(bridge.pump_host(&mut host));
+        assert_eq!(host.connected_count, 2);
+        let (mut second_peer, _) = listener.accept().unwrap();
+        bridge.pump_host(&mut host);
+        assert_eq!(
+            read_from_peer(&mut second_peer, "fresh-gęślą\n".as_bytes()),
+            "fresh-gęślą\n".as_bytes()
+        );
+
+        // 2. `[Connect, Write(after)]` keeps bytes queued after `Connect` for the new socket.
+        host.on_received.push_back(vec![
+            ClientAction::Connect,
+            ClientAction::Write("after-connect-jaźń\n".as_bytes().to_vec()),
+        ]);
+        second_peer.write_all(b"swap\n").unwrap();
+        second_peer.flush().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline && host.received.is_empty() {
+            bridge.pump_host(&mut host);
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(host.received, b"swap\n");
+        assert!(bridge.stream.is_none());
+
+        assert!(bridge.pump_host(&mut host));
+        assert_eq!(host.connected_count, 3);
+        let (mut third_peer, _) = listener.accept().unwrap();
+        assert_eq!(
+            read_from_peer(&mut third_peer, "after-connect-jaźń\n".as_bytes()),
+            "after-connect-jaźń\n".as_bytes()
+        );
+
+        // 3. `[Connect, Write(dropped), Close]` clears bytes and cancels the reconnect.
+        host.on_received.push_back(vec![
+            ClientAction::Connect,
+            ClientAction::Write(b"dropped-by-close\n".to_vec()),
+            ClientAction::Close,
+        ]);
+        third_peer.write_all(b"stop\n").unwrap();
+        third_peer.flush().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline && host.received.len() < b"swap\nstop\n".len() {
+            bridge.pump_host(&mut host);
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert!(bridge.stream.is_none());
+        assert!(bridge.write_queue.is_empty());
+        assert!(!bridge.pump_host(&mut host));
+        assert_eq!(host.connected_count, 3);
+    }
+
+    #[test]
+    fn pending_connect_cancelled_by_close_on_next_pump() {
+        let (listener, address) = loopback_listener();
+        listener.set_nonblocking(true).unwrap();
+        let mut bridge = AppSocketBridge::new(address);
+        let mut host = ScriptedHost::default();
+        host.queued.push(ClientAction::Connect);
+        host.on_connected
+            .push_back(vec![ClientAction::Close, ClientAction::Connect]);
+
+        assert!(bridge.pump_host(&mut host));
+        assert_eq!(host.connected_count, 1);
+        assert!(bridge.stream.is_none());
+        assert!(bridge.pending_connect);
+        let (_first_peer, _) = listener.accept().unwrap();
+
+        // Host stops before the next pump: `Close` must cancel the pending reconnect without
+        // opening a second socket.
+        host.queued.push(ClientAction::Close);
+        assert!(bridge.pump_host(&mut host));
+        assert_eq!(host.connected_count, 1);
+        assert!(bridge.stream.is_none());
+        assert!(!bridge.pending_connect);
+        assert!(matches!(
+            listener.accept(),
+            Err(err) if err.kind() == ErrorKind::WouldBlock
+        ));
+        assert!(!bridge.pump_host(&mut host));
+    }
+
+    #[test]
+    fn followup_connect_after_socket_error_retries_once_per_pump_without_looping() {
+        let mut bridge = AppSocketBridge::new(String::new());
+        let mut host = ScriptedHost::default();
+        host.queued.push(ClientAction::Connect);
+        host.on_socket_error
+            .push_back(vec![ClientAction::Close, ClientAction::Connect]);
+        host.on_socket_error
+            .push_back(vec![ClientAction::Close, ClientAction::Connect]);
+
+        assert!(bridge.pump_host(&mut host));
+        assert_eq!(host.socket_errors.len(), 1);
+
+        assert!(bridge.pump_host(&mut host));
+        assert_eq!(host.socket_errors.len(), 2);
+
+        assert!(bridge.pump_host(&mut host));
+        assert_eq!(host.socket_errors.len(), 3);
+
+        assert!(!bridge.pump_host(&mut host));
+        assert_eq!(host.socket_errors.len(), 3);
+    }
+
+    #[test]
+    fn followup_connect_from_app_received_when_peer_also_closes_socket() {
+        let (listener, address) = loopback_listener();
+        let mut bridge = AppSocketBridge::new(address);
+        let mut host = ScriptedHost::default();
+        host.queued.push(ClientAction::Connect);
+        host.on_received
+            .push_back(vec![ClientAction::Close, ClientAction::Connect]);
+
+        assert!(bridge.pump_host(&mut host));
+        assert_eq!(host.connected_count, 1);
+        let (mut first_peer, _) = listener.accept().unwrap();
+        first_peer.write_all(b"refused\n").unwrap();
+        first_peer.flush().unwrap();
+        let _ = first_peer.shutdown(std::net::Shutdown::Both);
+        drop(first_peer);
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline && host.received.is_empty() {
+            bridge.pump_host(&mut host);
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(host.received, b"refused\n");
+        // Closing the stream immediately after `app_received` must prevent a spurious `app_closed`
+        // from the old socket's EOF.
+        assert_eq!(host.closed_count, 0);
+        assert!(bridge.stream.is_none());
+
+        assert!(bridge.pump_host(&mut host));
+        assert_eq!(host.connected_count, 2);
+        assert!(bridge.stream.is_some());
+        let (_second_peer, _) = listener.accept().unwrap();
     }
 }
