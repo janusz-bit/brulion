@@ -437,6 +437,227 @@ fn the_folder_as_qdir_lists_it() {
     assert_eq!(ids, ["a", "b"]);
 }
 
+/// A comment's file and the copies a sync leaves beside it when two devices wrote it at once.
+const COMMENT_ID: &str = "20261129-101200-ania-k3f9";
+/// What each sync names its copy (the "<id>" of `.brulion/comments/<id>.md`).
+const CONFLICT_COPY_IDS: [&str; 7] = [
+    // GitHub sync (`brulion_github::reposync`: the device name "GitHub").
+    "20261129-101200-ania-k3f9.conflict-GitHub-20261214-101500",
+    // The same second again: the vault makes the name unique with " 2".
+    "20261129-101200-ania-k3f9.conflict-GitHub-20261214-101500 2",
+    // Syncthing.
+    "20261129-101200-ania-k3f9.sync-conflict-20261214-093000-ABCDEFG",
+    // A copy of a copy.
+    "20261129-101200-ania-k3f9.sync-conflict-20261214-093000-ABCDEFG.sync-conflict-20261215-093000-HIJKLMN",
+    // Nextcloud/WebDAV and device-to-device sync (`brulion_sync::conflict_copy_path`).
+    "20261129-101200-ania-k3f9.conflict-Telefon-Łucji-20261214-091500",
+    // The editor's own copy of what could not be saved.
+    "20261129-101200-ania-k3f9.conflict-local-20261214-101500",
+    // The marker in any letter case, as storage that folds case hands it over.
+    "20261129-101200-ania-k3f9.Conflict-Laptop-Żanety-20261214-101112",
+];
+
+fn comment_text(note: &str, said: &str) -> String {
+    format!(
+        "---\nnote: {note}\nauthor: Ania Żółwińska\ncreated: 2026-11-29T10:12:00\n---\n{said}\n"
+    )
+}
+
+#[test]
+fn conflict_copies_are_no_comments() {
+    let mut files = MemFiles::default();
+    files.write_text(
+        &comment_file(COMMENT_ID),
+        &comment_text(
+            "Projekty/Dom.md",
+            "Czy **parter** zostaje? Zażółć gęślą jaźń.",
+        ),
+    );
+    for (i, copy) in CONFLICT_COPY_IDS.iter().enumerate() {
+        files.write_text(
+            &comment_file(copy),
+            &comment_text(
+                "Projekty/Dom.md",
+                &format!("Wersja z drugiego urządzenia nr {i}: źdźbło."),
+            ),
+        );
+    }
+    let before = files.files.clone();
+    files.writes.clear();
+    let mut store = CommentStore::new(files, TimeZone::UTC);
+    assert!(!is_conflict_copy_id(COMMENT_ID));
+    for copy in CONFLICT_COPY_IDS {
+        assert!(is_conflict_copy_id(copy), "{copy}");
+    }
+
+    // One comment was written, one is listed — not one more for every copy.
+    let all = store.all();
+    assert_eq!(
+        all.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+        [COMMENT_ID]
+    );
+    assert_eq!(all[0].text, "Czy **parter** zostaje? Zażółć gęślą jaźń.\n");
+    assert_eq!(all[0].author, "Ania Żółwińska");
+    let threads = store.threads("Projekty/Dom.md");
+    assert_eq!(threads.len(), 1);
+    assert!(threads[0].replies.is_empty());
+    assert_eq!(store.count("Projekty/Dom.md"), 1);
+    assert_eq!(store.open_threads("Projekty/Dom.md"), 1);
+
+    // A copy is no comment by its id either: never resolved (written again) as one.
+    for copy in CONFLICT_COPY_IDS {
+        assert!(!store.set_resolved(copy, true), "{copy}");
+        assert!(!store.set_resolved(copy, false), "{copy}");
+    }
+    assert!(store.files().writes.is_empty());
+
+    // The page renamed: its comment follows; the copies stay byte for byte as the sync wrote
+    // them (GitHub sync tells its copy by its content: a rewritten one would be made again).
+    assert_eq!(
+        store.follow_rename("Projekty/Dom.md", "Projekty/Dom nad jeziorem.md"),
+        1
+    );
+    assert_eq!(store.files().writes, [comment_file(COMMENT_ID)]);
+    assert_eq!(store.count("Projekty/Dom nad jeziorem.md"), 1);
+    assert_eq!(store.count("Projekty/Dom.md"), 0);
+    for copy in CONFLICT_COPY_IDS {
+        let file = comment_file(copy);
+        assert_eq!(store.files().files[&file], before[&file], "{copy}");
+    }
+
+    // The comment itself is resolved as ever; the copies wait for their merge.
+    assert!(store.set_resolved(COMMENT_ID, true));
+    assert_eq!(store.open_threads("Projekty/Dom nad jeziorem.md"), 0);
+
+    // A copy is discarded by its id as any file of the folder is removed: into the trash, the
+    // comment beside it untouched.
+    let discarded = CONFLICT_COPY_IDS[0];
+    assert!(store.remove(discarded));
+    assert_eq!(store.files().trash, [comment_file(discarded)]);
+    assert_eq!(store.count("Projekty/Dom nad jeziorem.md"), 1);
+    assert!(store.remove(COMMENT_ID));
+    assert!(store.all().is_empty());
+    assert_eq!(store.files().files.len(), CONFLICT_COPY_IDS.len() - 1);
+}
+
+#[test]
+fn a_conflict_copy_alone_is_no_comment() {
+    // The comment removed on this device and changed on another: only the copy is left.
+    let mut files = MemFiles::default();
+    files.write_text(
+        &comment_file("20261129-101200-ania-k3f9.sync-conflict-20261214-093000-ABCDEFG"),
+        &comment_text("Żółw.md", "łódź"),
+    );
+    let mut store = CommentStore::new(files, TimeZone::UTC);
+    assert!(store.all().is_empty());
+    assert!(store.threads("Żółw.md").is_empty());
+    assert_eq!(store.count("Żółw.md"), 0);
+    assert_eq!(store.open_threads("Żółw.md"), 0);
+}
+
+#[test]
+fn dots_hyphens_and_polish_letters_hide_no_comment() {
+    // Names people and other tools give comment files: none is a conflict copy.
+    let ids = [
+        COMMENT_ID,
+        "notatka.v2",
+        "a.b-c.d",
+        "2026.12.14-uwaga-do-§-3.1",
+        "zażółć-gęślą.jaźń-ąćęłńóśźż",
+        "ŻÓŁĆ.ĄĆĘŁŃÓŚŹŻ",
+        "konflikt-wersji",
+        "o-konfliktach.sync",
+        // The markers need their dot …
+        "conflict-GitHub-20261214-101500",
+        "sync-conflict-20261214-093000-ABCDEFG",
+        "ania-conflict-GitHub-20261214-101500",
+        // … and their hyphen.
+        "ania.conflicts-of-interest",
+        "ania.conflict_local",
+    ];
+    let mut files = MemFiles::default();
+    for id in ids {
+        files.write_text(
+            &comment_file(id),
+            &comment_text("Żółw.md", &format!("o {id}: ąćęłńóśźż")),
+        );
+    }
+    let before = files.files.clone();
+    let mut store = CommentStore::new(files, TimeZone::UTC);
+    for id in ids {
+        assert!(!is_conflict_copy_id(id), "{id}");
+    }
+
+    let mut listed: Vec<String> = store.all().into_iter().map(|c| c.id).collect();
+    listed.sort();
+    let mut expected: Vec<String> = ids.iter().map(ToString::to_string).collect();
+    expected.sort();
+    assert_eq!(listed, expected);
+    for c in store.all() {
+        assert_eq!(c.note, "Żółw.md");
+        assert_eq!(c.author, "Ania Żółwińska");
+        assert_eq!(c.text, format!("o {}: ąćęłńóśźż\n", c.id));
+        // Read and written again: the file as it was.
+        assert_eq!(
+            serialize_comment(&c, &before[&comment_file(&c.id)]),
+            before[&comment_file(&c.id)]
+        );
+    }
+    assert_eq!(store.count("Żółw.md"), ids.len());
+    assert_eq!(store.threads("Żółw.md").len(), ids.len());
+
+    // Each is a comment by its id too.
+    assert_eq!(store.follow_rename("Żółw.md", "Gęś.v2-ź.md"), ids.len());
+    assert_eq!(store.count("Gęś.v2-ź.md"), ids.len());
+    for id in ids {
+        assert!(store.set_resolved(id, true), "{id}");
+    }
+    assert_eq!(store.open_threads("Gęś.v2-ź.md"), 0);
+    for id in ids {
+        assert!(store.remove(id), "{id}");
+    }
+    assert!(store.all().is_empty());
+}
+
+#[test]
+fn no_author_makes_a_new_comment_a_conflict_copy() {
+    // The id's author part is letters, digits and "-": whatever the author is called, the store
+    // lists what it has just written.
+    let mut store = CommentStore::new(MemFiles::default(), TimeZone::UTC);
+    let mut n = 0u32;
+    store.set_random(move || {
+        n = n.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        n
+    });
+    let authors = [
+        "Łucja Żółć-Kowalska jr.",
+        "dr. inż. Ścibor-Śmigły",
+        "GitHub.conflict-GitHub-20261214-101500",
+        "x.sync-conflict-20261214-093000-ABCDEFG",
+        ".conflict-local-20261214-101500.md",
+    ];
+    let now = at(2026, 12, 14, 10, 15, 0);
+    for author in authors {
+        let c = store
+            .add("Żółw.md", "", author, "Źdźbło.", "", now)
+            .expect(author);
+        assert!(!c.id.contains('.'), "{}", c.id);
+        assert!(
+            store.all().iter().any(|listed| listed.id == c.id),
+            "{}",
+            c.id
+        );
+        assert!(store.set_resolved(&c.id, true), "{}", c.id);
+    }
+    assert_eq!(store.count("Żółw.md"), authors.len());
+    // (Listed by their ids; every author as given.)
+    let mut listed: Vec<String> = store.all().into_iter().map(|c| c.author).collect();
+    listed.sort();
+    let mut expected = authors.map(str::to_string);
+    expected.sort();
+    assert_eq!(listed, expected);
+}
+
 #[test]
 fn created_as_qt_reads_and_writes_it() {
     let c = parse_comment(
