@@ -348,15 +348,6 @@ no open items left.
     brulion-agentusage -p brulion-wasm-plugins` (including `builtin_freshness`), and workspace
     `cargo clippy` / `cargo test` in `rust/`, `src-tauri/`, `src-wasm/`, `plugins/`.
 
-* **Preserve `blockId` in `web/src/rpc/transports/mock.ts` (`comments.add`) and seed a block comment**
-  *(proposed by Fable 5.2 in PR #294, 2026-12-14)*
-  * **Problem:** `web/src/rpc/transports/mock.ts` (`case 'comments.add'`) constructs the mock
-    comment without `p.blockId`, so the plain mock transport never surfaces a block's comment badge
-    and `web/src/shell/BlockComments.test.tsx` has to wrap the transport to remember `blockId`.
-  * **Done when:** The mock transport preserves `blockId` on `comments.add` (and seeds at least one
-    block comment), and the workaround wrapper in `web/src/shell/BlockComments.test.tsx` is removed.
-  * **Tests:** `npm --prefix web run check` including `web/src/shell/BlockComments.test.tsx`.
-
 * **Keep same-second replies attached to their parent thread in `brulion-comments`** *(proposed by
   Fable 5.2 in PR #294, 2026-12-14)*
   * **Problem:** `brulion_comments::threads_of` (`rust/crates/brulion-comments/src/lib.rs`) orders
