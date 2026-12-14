@@ -356,16 +356,6 @@ no open items left.
   * **Tests:** Rust plugin host tests, `plugins/fiszki` PageRank tests (including Polish paths), and
     `brulion-wasm-plugins` `builtin_freshness`.
 
-* **Render cloze answers cleanly in the Page Outline ("Konspekt") instead of raw `{{c1::…}}` /
-  `1;;…`** *(proposed by Opus 5.5 in PR #324, 2026-12-14)*
-  * **Problem:** The right-hand page outline ("Konspekt") still displays raw cloze syntax like
-    `{{c1::gad::zwierzę}}` and `1;;Wisła;;rzeka` instead of stripping syntax to the readable cloze
-    answer.
-  * **Done when:** Page outline heading/block previews strip Anki/Brulion cloze wrappers to show the
-    readable answer text (including Polish diacritics).
-  * **Tests:** Vitest unit test covering `{{c1::…}}`, `{{c1::…::hint}}`, and `1;;…;;…` in the page
-    outline.
-
 * **Stabilize Windows restart idle wait in `tests/desktop/block-comments.test.mjs:149`** *(observed
   three times on Windows CI runners in PR #304, PR #325, and PR #359, 2026-12-14)*
   * **Problem:** `after a restart the badges and the block's comments are read from the files`
@@ -392,18 +382,6 @@ no open items left.
     `docs/ANDROID.md` / `docs/TAURI.md` match.
   * **Tests:** Rust unit tests in `src-tauri` covering default vs compile-time-disabled update check
     helper behavior.
-
-* **Update remaining `docs/WEB.md` references in Rust (`syncsetup.rs`, doc comments) and
-  `tests/web/`** *(proposed by Gemini 4 Neon in PR #336, 2026-12-14)*
-  * **Problem:** After PR #336 folded `docs/WEB.md` into `docs/WASM.md`, the user-facing error
-    message in `rust/crates/brulion-app-io/src/syncsetup.rs:341` still says `See docs/WEB.md.`, and
-    comments in `brulion-app-services/src/appshare.rs:2`, `brulion-backup/src/backup.rs:24`,
-    `brulion-caldav/src/feed.rs:87`, `brulion-notebook/src/indexcachekeeper.rs:103`,
-    `brulion-notebook/src/share.rs:2`, `tests/web/lib/idbfs.mjs:5`, and `tests/web/package.json:4`
-    still reference `docs/WEB.md`.
-  * **Done when:** All those user-facing strings and comments point to `docs/WASM.md` and
-    `grep -rn "docs/WEB\.md" rust/ tests/` is empty.
-  * **Tests:** `cargo test --locked -p brulion-app-io` and repo-wide grep check.
 
 * **Guard post-await copy timers in `RemotePublishPanel.tsx` and `SettingsAndroidSection.tsx` and
   adopt `useSaveStatus` in `SettingsAndroidSection.tsx`** *(proposed by Gemini 4 Neon in PR #326,
@@ -774,3 +752,20 @@ no open items left.
     `docs/RELEASE_TAURI.md` list `tests/scripts/tst_android_new_keystore.sh`.
   * **Tests:** `scripts/sync-versions.py --check`, `tests/scripts/tst_sync_versions.py`, and
     `tests/scripts/tst_android_new_keystore.sh`.
+
+* **Render cloze answers in deck note headings/callout titles/footnote definitions and avoid
+  splitting inline Markdown in `outline_headings`** *(proposed by Fable 5.2 in PR #384, verified
+  2026-12-14)*
+  * **Problem:** In a flashcard deck note (`#fiszki`), `web/src/shell/BlockItem.tsx` only passes
+    `flashcardDeck` to `<InlineMarkdown>` on plain blocks (`:2324`), omitting it on headings
+    (`:2173`), footnote definitions (`:2204`), and callout titles (`:2263`), and reading-mode
+    headings in `web/src/views/PageView.tsx` also omit it; additionally,
+    `EditorSession::outline_headings` (`rust/crates/brulion-app-shell/src/editor.rs:1010`)
+    truncates raw fallback lines at 64 chars (`truncate_chars(clean, 64)`), which can cut through
+    `{{c1::…}}` / `[[…]]` syntax mid-token.
+  * **Done when:** Headings, footnote definitions, and callout titles in both the outliner and
+    reading view render cloze answers cleanly when in a deck note (respecting `foldersAsDecks` if
+    available), and `outline_headings` does not slice inline Markdown tokens in half.
+  * **Tests:** Vitest tests for deck-note heading/callout/footnote cloze rendering in outliner and
+    reading view, plus Rust unit tests in `brulion-app-shell` for long Polish cloze lines in
+    `outline_headings`.
