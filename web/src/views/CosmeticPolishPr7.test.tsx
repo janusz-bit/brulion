@@ -1,6 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '@/App';
@@ -18,9 +15,9 @@ import {
 import { MobileKeyboardBar } from '@/shell/MobileKeyboardBar';
 import { useAppStore } from '@/store/appStore';
 import { CanvasView } from './CanvasView';
+import { readStylesheet } from '@/test/stylesheets';
 
-const stylesDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'styles');
-const css = (name: string) => readFileSync(join(stylesDir, name), 'utf8');
+const css = (name: string) => readStylesheet(name);
 
 /** The declarations of the first rule whose selector list is exactly `selector`. */
 function ruleBody(source: string, selector: string): string {

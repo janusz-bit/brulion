@@ -11,10 +11,10 @@ import {
   executeIpcUiRequest,
   IPC_UI_CONTROL_METHODS,
   IPC_UI_INTERNAL_METHODS,
-  startIpcUiBridge,
   type UiItem,
 } from './ipcDomBridge';
 import { inputTimings, parseKeySequence, strokesForText } from './ipcDomInput';
+import { startIpcToastLog } from './ipcToastLog';
 
 let nextReqId = 1;
 
@@ -788,7 +788,7 @@ describe('inspect and setProperty', () => {
 
 describe('what the window shows (state)', () => {
   it('names the focused item, the open popups, the toasts and the window', async () => {
-    const stop = startIpcUiBridge();
+    const stop = startIpcToastLog();
     try {
       mount(`
         <div role="dialog" aria-label="Paleta poleceń" data-testid="palette"><input data-testid="q" /></div>

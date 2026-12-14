@@ -19,23 +19,6 @@ no open items left.
 
 ## Backlog
 
-* **Split the browser-only parity layer and the remote control's DOM bridge out of the Tauri entry
-  chunk** *(proposed by Opus 5.5 while speeding up the cold start, 2026-12-14)*
-  * **Problem:** The Vite entry chunk (`index-*.js`, 1.21 MB) carries
-    `web/src/rpc/browserParity.ts` (~65 kB of source: WebDAV/AI/GitHub/CalDAV over `fetch`, TF-IDF
-    search, PDF parsing for the browser build), re-exported by `web/src/rpc/index.ts` and imported by
-    `nativeBridge.ts`, and `web/src/shell/ipcDomBridge.ts` + `ipcDomInput.ts` (~87 kB, used only when
-    the desktop remote control is on), imported statically by `shell/useNativeAppEvents.ts`. A
-    Tauri start (Android especially) parses them without using them. The single 774 kB stylesheet
-    (`web/src/main.tsx` imports 20 CSS files) is render-blocking as well.
-  * **Done when:** The browser parity layer is loaded with `import()` only on the WASM/browser path
-    and the DOM bridge only when the remote control starts; the entry chunk shrinks accordingly
-    (sizes before/after in docs/PERFORMANCE.md); view-specific CSS (Settings, Agents, PDF/gym,
-    automation) moves to the lazy chunks that use it where the selectors allow.
-  * **Tests:** Vitest: the remote-control bridge starts after its dynamic import, browser parity
-    calls still work in the WASM transport tests; `npm --prefix web run build` sizes; desktop E2E
-    `remote-control.test.mjs`; Playwright `scripts/web-test.sh` for the browser build.
-
 * **Browser build: never overwrite an unread or unrestorable notebook snapshot, and guard against
   two tabs** *(proposed by Fable 5.2 audit, 2026-12-13)*
   * **Problem:** In the WASM build the whole notebook is one IndexedDB snapshot.

@@ -6,19 +6,6 @@
 
 /* ---- Shared suite-* primitives ---------------------------------------------------------------- */
 
-.suite-toolbar {
-  display: flex;
-  align-items: center;
-  gap: var(--brulion-space-2);
-  overflow-x: auto;
-  flex-wrap: nowrap;
-  scrollbar-width: none;
-  padding-bottom: 2px;
-}
-.suite-toolbar::-webkit-scrollbar {
-  display: none;
-}
-
 .suite-kpi-strip {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
@@ -63,10 +50,6 @@
 
 .suite-meter__fill--accent {
   background: var(--brulion-accent);
-}
-
-.suite-meter__fill--success {
-  background: var(--brulion-success);
 }
 
 .suite-stepper {
@@ -634,59 +617,8 @@
 
 /* ---- 2. Habits upgrades ----------------------------------------------------------------------- */
 
-.habits-header-controls {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--brulion-space-2);
-}
-
 .habit-row--with-edit {
   grid-template-columns: minmax(180px, 1.4fr) auto 128px 84px 32px;
-}
-
-.habit-row__title-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.habit-row__schedule {
-  font-size: 12px;
-  color: var(--brulion-fg-muted);
-}
-
-.habit-row__edit {
-  width: 28px;
-  height: 28px;
-  border: 0;
-  border-radius: var(--brulion-radius-sm);
-  background: transparent;
-  color: var(--brulion-fg-muted);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-}
-
-.habit-row__edit:hover {
-  background: var(--brulion-bg-hover);
-  color: var(--brulion-fg);
-}
-
-.habit-numeric--met .suite-stepper__value {
-  color: var(--brulion-success-text);
-  font-weight: 600;
-}
-
-.habit-heatmap__dot--skipped {
-  background: transparent;
-  border: 1px dashed var(--brulion-border-strong);
-}
-
-.habit-heatmap__dot--partial {
-  background: color-mix(in srgb, var(--brulion-success) 50%, var(--brulion-bg-elevated2));
 }
 
 .habits-month-pager {
@@ -710,182 +642,6 @@
   margin: 0;
 }
 
-.habits-month-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: var(--brulion-space-4);
-}
-
-.habit-month-card {
-  background: var(--brulion-bg-well, var(--brulion-bg-sunken));
-  border-radius: var(--brulion-radius-lg);
-  padding: var(--brulion-space-4);
-  display: flex;
-  flex-direction: column;
-  gap: var(--brulion-space-3);
-  position: relative;
-}
-
-.habit-month-card__head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--brulion-space-2);
-}
-
-.habit-month-card__score {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--brulion-fg-muted);
-  font-size: 12px;
-}
-
-.habit-month {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 4px;
-}
-
-.habit-month__weekday {
-  text-align: center;
-  font-size: 11px;
-  color: var(--brulion-fg-faint);
-  padding-bottom: 4px;
-}
-
-.habit-month__cell {
-  aspect-ratio: 1;
-  min-height: 32px;
-  border: 0;
-  border-radius: var(--brulion-radius-sm);
-  background: var(--brulion-bg-elevated2);
-  color: var(--brulion-fg-muted);
-  font-size: 11px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-}
-
-.habit-month__cell--done {
-  background: var(--brulion-success);
-  color: var(--brulion-bg);
-  font-weight: 600;
-}
-
-.habit-month__cell--partial {
-  background: color-mix(in srgb, var(--brulion-success) 50%, var(--brulion-bg-elevated2));
-  color: var(--brulion-fg);
-}
-
-.habit-month__cell--skipped {
-  background: transparent;
-  border: 1px dashed var(--brulion-border-strong);
-  color: var(--brulion-fg-muted);
-}
-
-.habit-month__cell--today {
-  box-shadow: inset 0 0 0 1.5px var(--brulion-accent);
-}
-
-.habit-month__cell--offday {
-  opacity: 0.5;
-}
-
-.habit-month__cell--future {
-  opacity: 0.35;
-  cursor: not-allowed;
-}
-
-.habit-month__cell--pad {
-  background: transparent;
-  cursor: default;
-}
-
-.habits-year-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--brulion-space-4);
-}
-
-.habit-year {
-  display: flex;
-  flex-direction: column;
-  gap: var(--brulion-space-2);
-}
-
-.habit-year__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--brulion-space-3);
-  flex-wrap: wrap;
-}
-
-.habit-year__stats {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--brulion-space-3);
-  font-size: 12px;
-  color: var(--brulion-fg-muted);
-}
-
-.habit-year__scroll {
-  overflow-x: auto;
-  padding-bottom: 4px;
-}
-
-.habit-year__grid {
-  display: grid;
-  grid-auto-flow: column;
-  grid-template-rows: repeat(7, 11px);
-  gap: 3px;
-  width: max-content;
-}
-
-.habit-year__cell {
-  width: 11px;
-  height: 11px;
-  border: 0;
-  padding: 0;
-  border-radius: 2px;
-  cursor: pointer;
-}
-
-.habit-year__cell--l0 {
-  background: var(--brulion-bg-elevated2);
-}
-
-.habit-year__cell--l1 {
-  background: color-mix(in srgb, var(--brulion-success) 28%, var(--brulion-bg-elevated2));
-}
-
-.habit-year__cell--l2 {
-  background: color-mix(in srgb, var(--brulion-success) 52%, var(--brulion-bg-elevated2));
-}
-
-.habit-year__cell--l3 {
-  background: color-mix(in srgb, var(--brulion-success) 76%, var(--brulion-bg-elevated2));
-}
-
-.habit-year__cell--l4 {
-  background: var(--brulion-success);
-}
-
-.habit-year__cell--skipped {
-  background: transparent;
-  border: 1px dashed var(--brulion-border-strong);
-}
-
-.habit-year__legend {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 11px;
-  color: var(--brulion-fg-muted);
-}
-
 .b-modal--habit-form {
   width: min(520px, 94vw);
 }
@@ -896,33 +652,10 @@
   flex-wrap: wrap;
 }
 
-.habit-form__weekday {
-  width: 38px;
-  height: 38px;
-  border-radius: var(--brulion-radius-full, 999px);
-  border: 1px solid var(--brulion-border);
-  background: transparent;
-  color: var(--brulion-fg-muted);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.habit-form__weekday[aria-pressed='true'] {
-  background: var(--brulion-bg-elevated2);
-  color: var(--brulion-fg);
-  border-color: var(--brulion-border-strong);
-  font-weight: 600;
-}
-
 .habit-form__pair {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: var(--brulion-space-2);
-}
-
-.habit-form__preview {
-  font-size: 12px;
-  color: var(--brulion-fg-muted);
 }
 
 .habit-form__delete-confirm {
@@ -936,30 +669,6 @@
 
 /* ---- 3. Flashcards upgrades ------------------------------------------------------------------- */
 
-.flashcards-header-right {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--brulion-space-2);
-  flex-wrap: wrap;
-}
-
-.flashcard-typed {
-  margin-top: var(--brulion-space-3);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.flashcard-typed__field {
-  background: var(--brulion-bg-sunken);
-  width: 100%;
-}
-
-.flashcard-typed__hint {
-  font-size: 12px;
-  color: var(--brulion-fg-muted);
-}
-
 .flashcard-compare {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -970,116 +679,6 @@
   background: var(--brulion-bg-sunken);
 }
 
-.flashcard-compare--exact {
-  display: flex;
-  align-items: center;
-  gap: var(--brulion-space-2);
-}
-
-.flashcard-compare__row {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.flashcard-compare__label {
-  font-size: 11px;
-  color: var(--brulion-fg-muted);
-}
-
-.flashcard-compare__value {
-  font-size: 14px;
-  color: var(--brulion-fg);
-  line-height: 1.5;
-}
-
-.flashcard-compare__del {
-  background: var(--brulion-diff-del-bg);
-  text-decoration: line-through;
-  text-decoration-color: var(--brulion-diff-del-strong);
-  border-radius: 2px;
-  padding: 0 2px;
-}
-
-.flashcard-compare__ins {
-  background: var(--brulion-diff-add-bg);
-  text-decoration: underline;
-  text-decoration-color: var(--brulion-diff-add-strong);
-  border-radius: 2px;
-  padding: 0 2px;
-}
-
-.flashcard-compare__score {
-  grid-column: 1 / -1;
-  font-size: 12px;
-  color: var(--brulion-fg-muted);
-}
-
-.flashcards-stats {
-  display: flex;
-  flex-direction: column;
-  gap: var(--brulion-space-4);
-  max-width: 860px;
-}
-
-.flashcards-chart-card {
-  background: var(--brulion-bg-well, var(--brulion-bg-sunken));
-  border-radius: var(--brulion-radius-lg);
-  padding: var(--brulion-space-4);
-  display: flex;
-  flex-direction: column;
-  gap: var(--brulion-space-3);
-}
-
-.flashcards-chart__legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--brulion-space-3);
-  font-size: 12px;
-  color: var(--brulion-fg-muted);
-}
-
-.flashcards-chart__legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.flashcards-chart__swatch {
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
-  display: inline-block;
-}
-
-.flashcards-chart__seg--again {
-  fill: var(--brulion-danger);
-  background: var(--brulion-danger);
-}
-
-.flashcards-chart__seg--hard {
-  fill: var(--brulion-warning-text);
-  background: var(--brulion-warning-text);
-}
-
-.flashcards-chart__seg--good {
-  fill: var(--brulion-success);
-  background: var(--brulion-success);
-}
-
-.flashcards-chart__seg--easy {
-  fill: var(--brulion-info);
-  background: var(--brulion-info);
-}
-
-.flashcards-forecast__bar {
-  fill: var(--brulion-fg-muted);
-}
-
-.flashcards-forecast__bar--today {
-  fill: var(--brulion-accent);
-}
-
 .fsrs-card {
   background: var(--brulion-bg-well, var(--brulion-bg-sunken));
   border-radius: var(--brulion-radius-lg);
@@ -1087,20 +686,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--brulion-space-3);
-}
-
-.fsrs-card__status {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--brulion-space-2);
-  flex-wrap: wrap;
-}
-
-.fsrs-card__progress {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
 }
 
 .b-modal--flashcards-settings {
@@ -1131,73 +716,7 @@
   gap: 6px;
 }
 
-.flashcards-settings__fsrs-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--brulion-space-2);
-}
-
 /* ---- 4. GymView ------------------------------------------------------------------------------- */
-
-.gym-header-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--brulion-space-2);
-  flex-wrap: wrap;
-}
-
-.gym-rest {
-  position: sticky;
-  top: 0;
-  z-index: 15;
-  background: var(--brulion-bg-well, var(--brulion-bg-sunken));
-  border-radius: var(--brulion-radius-md);
-  padding: var(--brulion-space-2) var(--brulion-space-3);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--brulion-space-3);
-  flex-wrap: wrap;
-  overflow: hidden;
-}
-
-.gym-rest--done {
-  background: var(--brulion-accent-bg);
-}
-
-.gym-rest__time {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--brulion-text-title, 18px);
-  font-weight: 600;
-  color: var(--brulion-accent-text);
-}
-
-.gym-rest--paused .gym-rest__time {
-  color: var(--brulion-fg-muted);
-}
-
-.gym-rest__presets,
-.gym-rest__controls {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.gym-rest__progress {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 2px;
-  background: var(--brulion-accent);
-  transition: width 250ms linear;
-}
-
-.gym-rest--paused .gym-rest__progress {
-  background: var(--brulion-fg-faint);
-}
 
 .gym-start {
   display: grid;
@@ -1214,43 +733,6 @@
   gap: var(--brulion-space-3);
 }
 
-.gym-plan-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--brulion-space-2);
-}
-
-.gym-plan {
-  border-radius: var(--brulion-radius-md);
-  background: var(--brulion-bg-elevated);
-  padding: var(--brulion-space-3);
-  display: flex;
-  flex-direction: column;
-  gap: var(--brulion-space-2);
-}
-
-.gym-plan__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--brulion-space-2);
-}
-
-.gym-plan__exercises {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 13px;
-  color: var(--brulion-fg-muted);
-}
-
-.gym-plan__ex-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
 .gym-log-form {
   display: flex;
   flex-direction: column;
@@ -1263,134 +745,9 @@
   gap: var(--brulion-space-2);
 }
 
-.gym-workout {
-  background: var(--brulion-bg-well, var(--brulion-bg-sunken));
-  border-radius: var(--brulion-radius-lg);
-  padding: var(--brulion-space-4);
-  display: flex;
-  flex-direction: column;
-  gap: var(--brulion-space-3);
-}
-
-.gym-workout__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--brulion-space-2);
-  flex-wrap: wrap;
-}
-
-.gym-exercise {
-  display: flex;
-  flex-direction: column;
-  gap: var(--brulion-space-2);
-  padding: var(--brulion-space-2) 0;
-}
-
-.gym-exercise__top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--brulion-space-2);
-}
-
-.gym-exercise__left {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--brulion-space-2);
-  min-width: 0;
-}
-
-.gym-exercise__summary {
-  font-size: 12px;
-  color: var(--brulion-fg-muted);
-}
-
-.gym-exercise__sets {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding-left: 28px;
-}
-
-.gym-set {
-  display: flex;
-  align-items: center;
-  gap: var(--brulion-space-2);
-  flex-wrap: wrap;
-}
-
-.gym-set__index {
-  width: 24px;
-  font-size: 12px;
-  color: var(--brulion-fg-muted);
-}
-
-.gym-exercise__footer {
-  display: flex;
-  align-items: center;
-  gap: var(--brulion-space-2);
-  padding-left: 28px;
-  flex-wrap: wrap;
-}
-
 .gym-progress {
   display: grid;
   grid-template-columns: 280px 1fr;
-  gap: var(--brulion-space-4);
-}
-
-.gym-progress__list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--brulion-space-2);
-}
-
-.gym-progress__item {
-  width: 100%;
-  border: 0;
-  background: var(--brulion-bg-well, var(--brulion-bg-sunken));
-  border-radius: var(--brulion-radius-md);
-  padding: var(--brulion-space-2) var(--brulion-space-3);
-  text-align: left;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.gym-progress__item--active {
-  background: var(--brulion-bg-selected);
-}
-
-.gym-progress__detail {
-  display: flex;
-  flex-direction: column;
-  gap: var(--brulion-space-4);
-}
-
-.gym-chart__line {
-  fill: none;
-  stroke: var(--brulion-fg-muted);
-  stroke-width: 2;
-}
-
-.gym-chart__dot {
-  fill: var(--brulion-fg);
-  stroke: var(--brulion-bg);
-  stroke-width: 2;
-}
-
-.gym-chart__dot--pr {
-  fill: var(--brulion-fg);
-  stroke: var(--brulion-bg);
-  stroke-width: 2;
-}
-
-.gym-volume {
-  display: flex;
-  flex-direction: column;
   gap: var(--brulion-space-4);
 }
 
@@ -1408,32 +765,6 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--brulion-space-2);
-}
-
-.gym-volume__delta {
-  font-size: 12px;
-  color: var(--brulion-fg-muted);
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.gym-volume-grid {
-  overflow-x: auto;
-}
-
-.gym-volume-grid__table {
-  border-collapse: separate;
-  border-spacing: 4px;
-  font-size: 12px;
-}
-
-.gym-volume-grid__cell {
-  width: 28px;
-  height: 22px;
-  border-radius: 3px;
-  text-align: center;
-  font-size: 10px;
 }
 
 .gym-volume-grid__cell--l0 {
@@ -1458,86 +789,10 @@
   color: var(--brulion-bg);
 }
 
-.gym-weighin {
-  display: flex;
-  align-items: center;
-  gap: var(--brulion-space-2);
-  flex-wrap: wrap;
-  background: var(--brulion-bg-well, var(--brulion-bg-sunken));
-  padding: var(--brulion-space-3);
-  border-radius: var(--brulion-radius-lg);
-}
-
-.gym-weighin__num {
-  width: 112px;
-}
-
-.gym-weighin__note {
-  flex: 1;
-  min-width: 140px;
-}
-
-.gym-weight-chart__dot {
-  fill: var(--brulion-fg-faint);
-}
-
-.gym-weight-chart__trend {
-  fill: none;
-  stroke: var(--brulion-fg);
-  stroke-width: 2;
-}
-
-.gym-weight-chart__stem {
-  stroke: var(--brulion-border-subtle);
-  stroke-width: 1;
-}
-
-.gym-weight-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.gym-weight-entry {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--brulion-space-3);
-  padding: var(--brulion-space-2) var(--brulion-space-3);
-  border-radius: var(--brulion-radius-md);
-  background: var(--brulion-bg-well, var(--brulion-bg-sunken));
-}
-
 .gym-catalog {
   display: flex;
   flex-direction: column;
   gap: var(--brulion-space-3);
-}
-
-.gym-catalog__filters {
-  display: flex;
-  flex-direction: column;
-  gap: var(--brulion-space-2);
-}
-
-.gym-catalog__row {
-  background: var(--brulion-bg-well, var(--brulion-bg-sunken));
-  border-radius: var(--brulion-radius-md);
-  overflow: hidden;
-}
-
-.gym-catalog__row-btn {
-  width: 100%;
-  min-height: 48px;
-  border: 0;
-  background: transparent;
-  padding: var(--brulion-space-2) var(--brulion-space-3);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--brulion-space-2);
-  text-align: left;
-  cursor: pointer;
 }
 
 .gym-catalog__detail {
@@ -1554,19 +809,6 @@
 
 /* ---- Exercise photos & videos (GymExerciseMedia.tsx) ------------------------------------------ */
 
-.gym-media-thumb {
-  flex: none;
-  width: 40px;
-  height: 40px;
-  border-radius: var(--brulion-radius-sm);
-  overflow: hidden;
-  background: var(--brulion-bg-elevated);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--brulion-fg-muted);
-}
-
 .gym-media-thumb img {
   width: 100%;
   height: 100%;
@@ -1574,107 +816,11 @@
   display: block;
 }
 
-.gym-media {
-  display: flex;
-  flex-direction: column;
-  gap: var(--brulion-space-3);
-  min-width: 0;
-}
-
-.gym-media__frames {
-  margin: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--brulion-space-2);
-  max-width: 420px;
-}
-
-.gym-media__frame-btn,
-.gym-media__thumb {
-  padding: 0;
-  border: 0;
-  background: var(--brulion-bg-elevated);
-  border-radius: var(--brulion-radius-md);
-  overflow: hidden;
-  cursor: zoom-in;
-  display: block;
-  width: 100%;
-}
-
-.gym-media__frame-btn:focus-visible,
-.gym-media__thumb:focus-visible {
-  outline: 2px solid var(--brulion-focus-ring);
-  outline-offset: 2px;
-}
-
-.gym-media__frame-img {
-  display: block;
-  width: 100%;
-  aspect-ratio: 4 / 3;
-  object-fit: contain;
-  background: var(--brulion-bg-elevated);
-}
-
-.gym-media__frame-bar {
-  display: flex;
-  align-items: center;
-  gap: var(--brulion-space-2);
-  flex-wrap: wrap;
-}
-
-.gym-media__caption,
-.gym-media__label {
-  font-size: var(--brulion-text-label);
-  color: var(--brulion-fg-muted);
-  overflow-wrap: anywhere;
-}
-
-.gym-media__fallback {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--brulion-space-2);
-  aspect-ratio: 4 / 3;
-  padding: var(--brulion-space-3);
-  border-radius: var(--brulion-radius-md);
-  background: var(--brulion-bg-elevated);
-  color: var(--brulion-fg-muted);
-  font-size: var(--brulion-text-label);
-  text-align: center;
-}
-
-.gym-media__fallback--thumb {
-  aspect-ratio: 1;
-  padding: 0;
-}
-
-.gym-media__note {
-  display: flex;
-  flex-direction: column;
-  gap: var(--brulion-space-2);
-}
-
-.gym-media__grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
-  gap: var(--brulion-space-2);
-  align-items: start;
-}
-
 .gym-media__thumb img {
   display: block;
   width: 100%;
   aspect-ratio: 1;
   object-fit: cover;
-}
-
-.gym-media__video {
-  margin: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--brulion-space-1);
-  grid-column: span 2;
-  min-width: 0;
 }
 
 .gym-media__video video {
@@ -1685,62 +831,10 @@
   background: var(--brulion-bg-elevated);
 }
 
-.gym-media__video-tile {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--brulion-space-2);
-  grid-column: span 2;
-  min-width: 0;
-  aspect-ratio: 16 / 9;
-  padding: var(--brulion-space-3);
-  border: 0;
-  border-radius: var(--brulion-radius-md);
-  background: var(--brulion-bg-elevated);
-  color: var(--brulion-fg);
-  cursor: pointer;
-}
-
-.gym-media__video-tile:hover {
-  background: var(--brulion-bg-elevated2);
-}
-
-.gym-media__video-tile:focus-visible {
-  outline: 2px solid var(--brulion-focus-ring);
-  outline-offset: 2px;
-}
-
-.gym-media__video-play {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 44px;
-  height: 44px;
-  border-radius: var(--brulion-radius-full);
-  background: var(--brulion-bg-hover);
-  color: var(--brulion-fg);
-}
-
-.gym-media__video-name {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--brulion-space-1);
-  max-width: 100%;
-  font-size: var(--brulion-text-label);
-  color: var(--brulion-fg-muted);
-}
-
 .gym-media__video-name > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.gym-media__link {
-  justify-self: start;
-  max-width: 100%;
 }
 
 .gym-media__missing,
@@ -1753,45 +847,9 @@
   overflow-wrap: anywhere;
 }
 
-.gym-media__web-off {
-  flex-wrap: wrap;
-}
-
-.gym-media--compact .gym-media__frames {
-  max-width: 280px;
-}
-
-.gym-media--compact .gym-media__grid {
-  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-}
-
-.gym-exercise__media {
-  padding-left: 28px;
-}
-
-.gym-exercise__media-toggle--open {
-  background: var(--brulion-bg-selected);
-  color: var(--brulion-fg);
-}
-
 .b-modal.gym-media-lightbox {
   width: min(960px, calc(100vw - 32px));
   max-width: none;
-}
-
-.gym-media-lightbox__body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--brulion-space-2);
-  padding: var(--brulion-space-3);
-  min-height: 0;
-}
-
-.gym-media-lightbox__bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--brulion-space-2);
 }
 
 .gym-media-lightbox__title {
@@ -1802,52 +860,8 @@
   overflow-wrap: anywhere;
 }
 
-.gym-media-lightbox__img {
-  display: block;
-  width: 100%;
-  max-height: calc(76vh - 132px);
-  object-fit: contain;
-  border-radius: var(--brulion-radius-md);
-  background: var(--brulion-bg-elevated);
-}
-
-.gym-media-lightbox__nav {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--brulion-space-3);
-}
-
 .gym-media-lightbox__count {
   color: var(--brulion-fg-muted);
-}
-
-@media (max-width: 600px) {
-  .gym-media__frames,
-  .gym-media--compact .gym-media__frames {
-    max-width: none;
-  }
-
-  .gym-media__grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .gym-media__video,
-  .gym-media__video-tile {
-    grid-column: 1 / -1;
-  }
-
-  .gym-exercise__media {
-    padding-left: 0;
-  }
-
-}
-
-@media (pointer: coarse) {
-  .gym-exercise__media-toggle {
-    min-width: 44px;
-    min-height: 44px;
-  }
 }
 
 /* ---- Mobile responsive (≤ 720px & data-mobile-shell) ------------------------------------------ */
@@ -1869,11 +883,6 @@
   }
 
   .suite-stepper__btn {
-    width: 40px;
-    height: 40px;
-  }
-
-  .habit-form__weekday {
     width: 40px;
     height: 40px;
   }
@@ -1972,14 +981,6 @@
 /* Habits table: the header and every row are separate grids, so an `auto` heatmap column sized
  * itself differently in each. One fixed template keeps the columns under their headers.
  * 261px = 14 dots of 14px + 13 gaps of 5px. */
-.habits-table {
-  --habits-cols: minmax(140px, 1.4fr) 261px minmax(96px, 128px) 88px 32px;
-}
-
-.habits-table__head.habit-row--with-edit,
-.habit-row.habit-row--with-edit {
-  grid-template-columns: var(--habits-cols);
-}
 
 .habits-table__head > span {
   min-width: 0;
@@ -1988,45 +989,14 @@
   white-space: nowrap;
 }
 
-.habits-table__head > span:nth-child(4) {
-  text-align: right;
-}
-
-.habit-row__streak {
-  min-width: 0;
-  white-space: nowrap;
-}
-
 .habit-row__streak .b-chip {
   flex-shrink: 0;
 }
 
 @media (max-width: 860px) {
-  .habits-table__head.habit-row--with-edit {
-    display: none;
-  }
-
-  .habit-row.habit-row--with-edit {
-    grid-template-columns: minmax(0, 1fr) 32px;
-    gap: var(--brulion-space-2);
-  }
 
   .habit-row--with-edit > * {
     grid-column: 1 / -1;
-  }
-
-  .habit-row--with-edit > .habit-row__name-cell {
-    grid-column: 1;
-    grid-row: 1;
-  }
-
-  .habit-row--with-edit > .habit-row__edit {
-    grid-column: 2;
-    grid-row: 1;
-  }
-
-  .habit-row--with-edit > .habit-row__streak {
-    justify-content: flex-start;
   }
 }
 
@@ -2052,11 +1022,6 @@
 
 /* Gym catalog filter pills wrap instead of scrolling under a hidden scrollbar, which cut the
  * last pill ("Shoulders" → "Shoulde") at the right edge. */
-.gym-catalog__chips {
-  flex-wrap: wrap;
-  overflow-x: visible;
-  row-gap: 6px;
-}
 
 .gym-catalog__chips > .b-chip {
   flex-shrink: 0;
@@ -2065,27 +1030,8 @@
 
 /* Calendar: the current-time label stays inside the hour gutter and masks the hour label under
  * it instead of blending with it. */
-.calendar-timeline__hours .calendar-now__gutter {
-  left: 0;
-  right: 0;
-  padding: 2px 8px 2px 0;
-  text-align: right;
-  line-height: 1.3;
-  white-space: nowrap;
-  background: var(--brulion-bg-well, var(--brulion-bg));
-  z-index: 5;
-}
-
-@media (max-width: 720px) {
-  .gym-log-form__grid {
-    grid-template-columns: 1fr;
-  }
-}
 
 /* The range switch ("14 days") never gives up width to the header's title. */
-.habits-view-switch {
-  flex-shrink: 0;
-}
 
 .habits-view-switch .b-segmented__item {
   white-space: nowrap;

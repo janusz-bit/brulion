@@ -6,6 +6,7 @@ import type { HabitEntry, HabitLogState } from '@/rpc';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { useAppStore } from '@/store/appStore';
 import { HabitFormModal, type HabitFormPayload } from './HabitFormModal';
+import '@/styles/views/HabitsView.css';
 
 type HabitsMode = '14d' | 'month' | 'year';
 

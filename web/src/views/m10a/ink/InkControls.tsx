@@ -34,6 +34,7 @@ import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { Button, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { AttachmentItem, DrawingElementDto, DrawingPointDto } from '@/rpc';
+import '@/styles/views/InkControls.css';
 
 export type InkTool =
   | 'select'

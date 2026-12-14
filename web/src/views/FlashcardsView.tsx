@@ -16,6 +16,7 @@ import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import { resolveNoteAssetUrl } from '@/shell/assetUrls';
 import { useAppStore } from '@/store/appStore';
 import { FlashcardsSettingsModal } from './FlashcardsSettingsModal';
+import '@/styles/views/FlashcardsView.css';
 
 type FlashcardsTab = 'review' | 'stats';
 

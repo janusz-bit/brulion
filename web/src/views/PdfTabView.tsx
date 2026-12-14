@@ -3,8 +3,8 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
-  browserPdfInspect,
   isTauriRuntime,
+  loadBrowserParity,
   pdfInspect,
   resolveVaultAssetUrl,
   type AttachmentItem,
@@ -117,7 +117,9 @@ export function PdfTabView() {
           if (!cancelled) setPdfInfo(null);
         });
     } else {
-      setPdfInfo(browserPdfInspect(selectedPath));
+      void loadBrowserParity().then((parity) => {
+        if (!cancelled) setPdfInfo(parity.browserPdfInspect(selectedPath));
+      });
     }
     return () => {
       cancelled = true;
@@ -257,7 +259,9 @@ export function PdfTabView() {
                   .then((info) => setPdfInfo(info))
                   .catch(() => {});
               } else {
-                setPdfInfo(browserPdfInspect(selectedPath));
+                void loadBrowserParity().then((parity) =>
+                  setPdfInfo(parity.browserPdfInspect(selectedPath)),
+                );
               }
             }}
             toolbarLeading={

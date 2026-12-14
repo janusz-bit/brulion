@@ -53,6 +53,7 @@ import type {
   VaultRuleFireResultDto,
 } from './nativeBridge';
 import type { TreePageRef } from './protocol';
+import { getActiveBrowserClient } from './browserClient';
 import { sendWebNotification } from './pwaRuntime';
 
 const KEY_SYNC_CFG = 'brulion:browser-sync-cfg';
@@ -69,15 +70,7 @@ const KEY_CALDAV_EXTRA_SECRET_PREFIX = 'brulion:browser-caldav-extra-secret:';
 const KEY_RULES = 'brulion:browser-automation-rules';
 const KEY_PDF_ANNS = 'brulion:browser-pdf-annotations';
 
-let activeBrowserClient: BrulionClient | null = null;
-
-export function registerActiveBrowserClient(client: BrulionClient | null): void {
-  activeBrowserClient = client;
-}
-
-export function getActiveBrowserClient(): BrulionClient | null {
-  return activeBrowserClient;
-}
+export { getActiveBrowserClient, registerActiveBrowserClient } from './browserClient';
 
 function readJson<T>(key: string, fallback: T): T {
   try {
@@ -492,7 +485,7 @@ export async function browserTestSyncConnection(
 }
 
 export async function browserRunWebdavSync(
-  client: BrulionClient | null = activeBrowserClient,
+  client: BrulionClient | null = getActiveBrowserClient(),
 ): Promise<SyncRunResult> {
   const cfg = getBrowserSyncConfig();
   const stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -839,6 +832,7 @@ export async function browserSendAiMessage(
   }
 
   const systemParts = [cfg.systemPrompt];
+  const activeBrowserClient = getActiveBrowserClient();
   if (args.activePageId && activeBrowserClient) {
     try {
       const detail = await activeBrowserClient.call('page.read', { pageId: args.activePageId });
@@ -1255,7 +1249,7 @@ export function browserListIoCapabilities(): IoCapabilitiesDto {
 
 export async function browserImportTextFiles(
   files: Array<{ name: string; content: string }>,
-  client: BrulionClient | null = activeBrowserClient,
+  client: BrulionClient | null = getActiveBrowserClient(),
   options?: { importerId?: string; targetFolder?: string; dryRun?: boolean },
 ): Promise<ImportRunResult> {
   if (!client) {
@@ -1288,7 +1282,7 @@ export async function browserImportTextFiles(
 
 export async function browserRunImport(
   request: ImportRunRequest,
-  client: BrulionClient | null = activeBrowserClient,
+  client: BrulionClient | null = getActiveBrowserClient(),
 ): Promise<ImportRunResult> {
   if (!client) {
     throw new Error('Browser import requires an active notebook.');
@@ -1489,7 +1483,7 @@ function buildBrl1LockedHtml(title: string, sealed: string, passwordHint?: strin
 
 export async function browserRunExport(
   request: ExportRunRequest,
-  client: BrulionClient | null = activeBrowserClient,
+  client: BrulionClient | null = getActiveBrowserClient(),
 ): Promise<ExportRunResult> {
   if (!client) throw new Error('No active browser vault available.');
   const allPages = await listAllPages(client);
@@ -1532,7 +1526,7 @@ export async function browserRunExport(
 
 export async function browserPublishPreview(
   request: PublishRequest,
-  client: BrulionClient | null = activeBrowserClient,
+  client: BrulionClient | null = getActiveBrowserClient(),
 ): Promise<PublishPreviewResult> {
   if (!client) {
     return { pageCount: 0, assetCount: 0, totalBytes: 0, excludedCount: 0, samplePaths: [] };
@@ -1554,7 +1548,7 @@ export async function browserPublishPreview(
 
 export async function browserPublishStaticSite(
   request: PublishFolderRequest,
-  client: BrulionClient | null = activeBrowserClient,
+  client: BrulionClient | null = getActiveBrowserClient(),
 ): Promise<PublishFolderResult> {
   if (!client) throw new Error('No active browser vault available.');
   const { selected, excludedCount } = await selectPagesForPublish(client, request);
@@ -1607,7 +1601,7 @@ function charTrigrams(text: string): Set<string> {
 }
 
 export async function browserSemanticStatus(
-  client: BrulionClient | null = activeBrowserClient,
+  client: BrulionClient | null = getActiveBrowserClient(),
 ): Promise<SemanticStatusDto> {
   const pages = client ? await listAllPages(client).catch(() => []) : [];
   return {
@@ -1624,7 +1618,7 @@ export async function browserSemanticStatus(
 }
 
 export async function browserSemanticReindex(
-  client: BrulionClient | null = activeBrowserClient,
+  client: BrulionClient | null = getActiveBrowserClient(),
 ): Promise<SemanticReindexResultDto> {
   const t0 = Date.now();
   const pages = client ? await listAllPages(client).catch(() => []) : [];
@@ -1639,7 +1633,7 @@ export async function browserSemanticReindex(
 export async function browserSemanticSearch(
   query: string,
   limit = 20,
-  client: BrulionClient | null = activeBrowserClient,
+  client: BrulionClient | null = getActiveBrowserClient(),
 ): Promise<SemanticSearchResultDto> {
   const trimmed = query.trim();
   if (!trimmed || !client) {

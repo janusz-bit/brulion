@@ -1,0 +1,151 @@
+/*
+ * AttachmentsView: the rules of the entry stylesheets that can only match inside this chunk's own elements,
+ * loaded with its lazy chunk instead of at start (docs/PERFORMANCE.md "Cold start: the entry
+ * chunk and stylesheet"). Each keeps its place relative to the others; moving a rule here puts it after the
+ * entry stylesheet, so a rule stays there when an entry rule after it could style the same
+ * element with the same specificity.
+ */
+/* From app.css */
+.attachments-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--brulion-space-3);
+  padding: var(--brulion-space-3) var(--brulion-space-4);
+  margin-bottom: var(--brulion-space-4);
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-well);
+}
+.attachments-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.attachments-kpi__label {
+  font-size: var(--brulion-text-label);
+  font-weight: 500;
+  color: var(--brulion-fg-muted);
+}
+.attachments-kpi__value {
+  font-size: var(--brulion-text-title);
+  font-weight: 600;
+  color: var(--brulion-fg);
+}
+.filter-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.attachments-search-wrap {
+  position: relative;
+  width: 100%;
+  max-width: 440px;
+}
+.attachments-search-icon {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--brulion-fg-muted);
+  pointer-events: none;
+}
+.attachments-search-input {
+  padding-left: 34px;
+}
+.attachments-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: var(--brulion-space-4);
+}
+.attachments-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+}
+.attachments-header-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--brulion-space-2);
+}
+.attachments-tool-panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+}
+.attachments-tool-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-3);
+}
+.attachments-tool-form__row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--brulion-space-2);
+}
+.attachments-tool-form__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.attachments-tool-form__label {
+  font-size: var(--brulion-text-meta);
+  font-weight: 500;
+  color: var(--brulion-fg-muted);
+}
+.attachments-tool-form__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--brulion-space-2);
+}
+.attachments-tool-feedback {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+  flex-wrap: wrap;
+  padding: var(--brulion-space-2) var(--brulion-space-3);
+  border-radius: var(--brulion-radius-sm);
+  font-size: var(--brulion-text-meta);
+  background: var(--brulion-success-bg);
+  color: var(--brulion-success-text);
+}
+.attachments-tool-feedback--error {
+  background: var(--brulion-danger-bg);
+  color: var(--brulion-danger-text);
+}
+.attachments-tool-notice {
+  margin: 0;
+  padding: var(--brulion-space-2) var(--brulion-space-3);
+  border-radius: var(--brulion-radius-sm);
+  font-size: var(--brulion-text-meta);
+  background: var(--brulion-bg-well);
+  color: var(--brulion-fg-muted);
+}
+.media-player-element {
+  width: 100%;
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-bg-sunken);
+}
+.media-fragment-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--brulion-space-2);
+}
+.media-snippet-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-bg-elevated);
+  border: 1px solid var(--brulion-border);
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-meta);
+  color: var(--brulion-fg);
+}

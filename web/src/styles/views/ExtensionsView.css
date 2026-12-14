@@ -1,0 +1,149 @@
+/*
+ * ExtensionsView: the rules of the entry stylesheets that can only match inside this chunk's own elements,
+ * loaded with its lazy chunk instead of at start (docs/PERFORMANCE.md "Cold start: the entry
+ * chunk and stylesheet"). Each keeps its place relative to the others; moving a rule here puts it after the
+ * entry stylesheet, so a rule stays there when an entry rule after it could style the same
+ * element with the same specificity.
+ */
+/* From app.css */
+.filter-row--wrap {
+  flex-wrap: wrap;
+  overflow-x: visible;
+}
+.extension-row:hover {
+  background: var(--brulion-bg-hover);
+}
+.extension-row__desc {
+  margin: 4px 0 0;
+  font-size: var(--brulion-text-body);
+  color: var(--brulion-fg-muted);
+}
+.extension-row__commands {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  padding-left: 25px;
+}
+.extension-row__commands-label {
+  font-size: var(--brulion-text-label);
+  font-weight: 500;
+  color: var(--brulion-fg-muted);
+}
+.extension-row__command-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.extension-row__controls {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+/* From pdf-gym-polish.css */
+.gym-quick-card {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-3);
+  margin-bottom: var(--brulion-space-4);
+  padding: var(--brulion-space-3) var(--brulion-space-4);
+  border-radius: var(--brulion-radius-lg);
+  background: var(--brulion-bg-well);
+  border: 1px solid var(--brulion-border-subtle);
+  outline: none;
+  transition:
+    border-color var(--brulion-duration) var(--brulion-ease-enter),
+    box-shadow var(--brulion-duration) var(--brulion-ease-enter);
+}
+.gym-quick-card--focused,
+.gym-quick-card:focus-visible {
+  border-color: color-mix(in srgb, var(--brulion-accent) 45%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brulion-accent) 14%, transparent);
+}
+.gym-quick-card__badge {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-accent-bg);
+  color: var(--brulion-accent-text);
+}
+.gym-quick-card__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.gym-quick-card__title-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--brulion-space-2);
+}
+.gym-quick-card__title {
+  margin: 0;
+  font-size: var(--brulion-text-body);
+  font-weight: 600;
+  color: var(--brulion-fg);
+}
+.gym-quick-card__subtitle {
+  margin: 0;
+  font-size: var(--brulion-text-label);
+  line-height: 1.45;
+  color: var(--brulion-fg-muted);
+}
+.gym-quick-card__actions {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--brulion-space-2);
+}
+.extension-row--gym-focused {
+  background: color-mix(in srgb, var(--brulion-accent) 7%, transparent);
+}
+@media (max-width: 720px) {
+  .gym-quick-card {
+    flex-wrap: wrap;
+  }
+  .gym-quick-card__actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+}
+/* From android-mobile.css */
+:root[data-mobile-shell='true'] .extension-row {
+  padding: 12px;
+}
+:root[data-mobile-shell='true'] .extension-row__top {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+:root[data-mobile-shell='true'] .extension-row__controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+}
+:root[data-mobile-shell='true'] .extension-row__commands {
+  padding-left: 0;
+}
+:root[data-mobile-shell='true'] .gym-quick-card {
+  flex-wrap: wrap;
+}
+/* From automation-macros-plugins.css */
+.m9b-approve-btn:hover {
+  background: color-mix(in srgb, var(--brulion-warning-text) 22%, transparent);
+}
+.m9b-approve-btn:active { transform: scale(var(--brulion-press-scale)); }
+:root[data-mobile-shell='true'] .m9b-approve-btn { width: 100%; justify-content: center; }

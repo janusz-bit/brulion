@@ -13,7 +13,8 @@ import {
   type PlatformKind,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
-import { handleIncomingIpcUiRequest, startIpcUiBridge } from './ipcDomBridge';
+import { startIpcToastLog } from './ipcToastLog';
+import { handleIpcUiRequest } from './ipcUiRequests';
 
 const DESTINATIONS = new Set<DestinationKind>([
   'journal',
@@ -208,8 +209,8 @@ export function useNativeAppEvents(ready: boolean, platform: PlatformKind): void
   useEffect(() => {
     if (!isTauriRuntime()) return;
     const stops = [
-      startIpcUiBridge(),
-      subscribeIpcUiRequest(handleIncomingIpcUiRequest),
+      startIpcToastLog(),
+      subscribeIpcUiRequest(handleIpcUiRequest),
       subscribeIpcAction(handleIpcAction),
       subscribeDeepLink(onDeepLink),
       subscribeTrayAction(handleTrayAction),

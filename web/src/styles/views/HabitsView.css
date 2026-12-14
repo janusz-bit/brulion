@@ -1,0 +1,366 @@
+/*
+ * HabitsView: the rules of the entry stylesheets that can only match inside this chunk's own elements,
+ * loaded with its lazy chunk instead of at start (docs/PERFORMANCE.md "Cold start: the entry
+ * chunk and stylesheet"). Each keeps its place relative to the others; moving a rule here puts it after the
+ * entry stylesheet, so a rule stays there when an entry rule after it could style the same
+ * element with the same specificity.
+ */
+/* From app.css */
+.habits-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--brulion-space-3);
+  padding: var(--brulion-space-3) var(--brulion-space-4);
+  margin-bottom: var(--brulion-space-5);
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-well);
+}
+.habits-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.habits-kpi__label {
+  font-size: var(--brulion-text-label);
+  font-weight: 500;
+  color: var(--brulion-fg-muted);
+}
+.habits-kpi__value {
+  font-size: var(--brulion-text-title);
+  font-weight: 600;
+  color: var(--brulion-fg);
+}
+.habit-row:hover {
+  background: var(--brulion-bg-hover);
+}
+@media (max-width: 760px) {
+  .habits-table__head {
+    display: none;
+  }
+}
+.habit-row__title--done {
+  color: var(--brulion-fg-muted);
+}
+.habit-heatmap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.habit-heatmap__dot {
+  width: 14px;
+  height: 14px;
+  border-radius: var(--brulion-radius-xs);
+  background: var(--brulion-bg-elevated2);
+  transition:
+    background-color var(--brulion-duration-fast) var(--brulion-ease-enter),
+    transform var(--brulion-duration-instant) var(--brulion-ease-enter);
+}
+.habit-heatmap__dot:hover {
+  transform: scale(1.15);
+}
+.habit-heatmap__dot--done {
+  background: var(--brulion-success);
+}
+.habit-heatmap__dot--today {
+  background: var(--brulion-accent);
+}
+.habit-heatmap__dot--today-empty {
+  box-shadow: inset 0 0 0 1.5px var(--brulion-accent);
+}
+.habit-row__weekly {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.habit-weekly-bar {
+  width: 100%;
+  height: 5px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-bg-elevated);
+  overflow: hidden;
+}
+.habit-weekly-bar__fill {
+  height: 100%;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-accent);
+}
+.habit-weekly-bar__fill--met {
+  background: var(--brulion-success);
+}
+.habit-row__weekly-text {
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+}
+.habit-row__streak {
+  display: flex;
+  justify-content: flex-end;
+}
+/* From productivity-suite.css */
+.habits-header-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--brulion-space-2);
+}
+.habit-row__title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.habit-row__schedule {
+  font-size: 12px;
+  color: var(--brulion-fg-muted);
+}
+.habit-row__edit {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--brulion-radius-sm);
+  background: transparent;
+  color: var(--brulion-fg-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.habit-row__edit:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+.habit-numeric--met .suite-stepper__value {
+  color: var(--brulion-success-text);
+  font-weight: 600;
+}
+.habit-heatmap__dot--skipped {
+  background: transparent;
+  border: 1px dashed var(--brulion-border-strong);
+}
+.habit-heatmap__dot--partial {
+  background: color-mix(in srgb, var(--brulion-success) 50%, var(--brulion-bg-elevated2));
+}
+.habits-month-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: var(--brulion-space-4);
+}
+.habit-month-card {
+  background: var(--brulion-bg-well, var(--brulion-bg-sunken));
+  border-radius: var(--brulion-radius-lg);
+  padding: var(--brulion-space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-3);
+  position: relative;
+}
+.habit-month-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+}
+.habit-month-card__score {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--brulion-fg-muted);
+  font-size: 12px;
+}
+.habit-month {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+.habit-month__weekday {
+  text-align: center;
+  font-size: 11px;
+  color: var(--brulion-fg-faint);
+  padding-bottom: 4px;
+}
+.habit-month__cell {
+  aspect-ratio: 1;
+  min-height: 32px;
+  border: 0;
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-bg-elevated2);
+  color: var(--brulion-fg-muted);
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.habit-month__cell--done {
+  background: var(--brulion-success);
+  color: var(--brulion-bg);
+  font-weight: 600;
+}
+.habit-month__cell--partial {
+  background: color-mix(in srgb, var(--brulion-success) 50%, var(--brulion-bg-elevated2));
+  color: var(--brulion-fg);
+}
+.habit-month__cell--skipped {
+  background: transparent;
+  border: 1px dashed var(--brulion-border-strong);
+  color: var(--brulion-fg-muted);
+}
+.habit-month__cell--today {
+  box-shadow: inset 0 0 0 1.5px var(--brulion-accent);
+}
+.habit-month__cell--offday {
+  opacity: 0.5;
+}
+.habit-month__cell--future {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.habit-month__cell--pad {
+  background: transparent;
+  cursor: default;
+}
+.habits-year-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-4);
+}
+.habit-year {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+}
+.habit-year__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-3);
+  flex-wrap: wrap;
+}
+.habit-year__stats {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brulion-space-3);
+  font-size: 12px;
+  color: var(--brulion-fg-muted);
+}
+.habit-year__scroll {
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+.habit-year__grid {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(7, 11px);
+  gap: 3px;
+  width: max-content;
+}
+.habit-year__cell {
+  width: 11px;
+  height: 11px;
+  border: 0;
+  padding: 0;
+  border-radius: 2px;
+  cursor: pointer;
+}
+.habit-year__cell--l0 {
+  background: var(--brulion-bg-elevated2);
+}
+.habit-year__cell--l1 {
+  background: color-mix(in srgb, var(--brulion-success) 28%, var(--brulion-bg-elevated2));
+}
+.habit-year__cell--l2 {
+  background: color-mix(in srgb, var(--brulion-success) 52%, var(--brulion-bg-elevated2));
+}
+.habit-year__cell--l3 {
+  background: color-mix(in srgb, var(--brulion-success) 76%, var(--brulion-bg-elevated2));
+}
+.habit-year__cell--l4 {
+  background: var(--brulion-success);
+}
+.habit-year__cell--skipped {
+  background: transparent;
+  border: 1px dashed var(--brulion-border-strong);
+}
+.habit-year__legend {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--brulion-fg-muted);
+}
+.habit-form__weekday {
+  width: 38px;
+  height: 38px;
+  border-radius: var(--brulion-radius-full, 999px);
+  border: 1px solid var(--brulion-border);
+  background: transparent;
+  color: var(--brulion-fg-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.habit-form__weekday[aria-pressed='true'] {
+  background: var(--brulion-bg-elevated2);
+  color: var(--brulion-fg);
+  border-color: var(--brulion-border-strong);
+  font-weight: 600;
+}
+.habit-form__preview {
+  font-size: 12px;
+  color: var(--brulion-fg-muted);
+}
+@media (max-width: 720px) {
+  .habit-form__weekday {
+    width: 40px;
+    height: 40px;
+  }
+}
+.habits-table {
+  --habits-cols: minmax(140px, 1.4fr) 261px minmax(96px, 128px) 88px 32px;
+}
+.habits-table__head.habit-row--with-edit,
+.habit-row.habit-row--with-edit {
+  grid-template-columns: var(--habits-cols);
+}
+.habits-table__head > span:nth-child(4) {
+  text-align: right;
+}
+.habit-row__streak {
+  min-width: 0;
+  white-space: nowrap;
+}
+@media (max-width: 860px) {
+  .habits-table__head.habit-row--with-edit {
+    display: none;
+  }
+  .habit-row.habit-row--with-edit {
+    grid-template-columns: minmax(0, 1fr) 32px;
+    gap: var(--brulion-space-2);
+  }
+  .habit-row--with-edit > .habit-row__name-cell {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .habit-row--with-edit > .habit-row__edit {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .habit-row--with-edit > .habit-row__streak {
+    justify-content: flex-start;
+  }
+}
+.habits-view-switch {
+  flex-shrink: 0;
+}
+/* From android-mobile.css */
+:root[data-mobile-shell='true'] .habits-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+:root[data-mobile-shell='true'] .habits-kpi {
+  justify-content: space-between;
+  min-height: 70px;
+}
+/* From views-parity-m10a.css */
+.suite-danger-text-btn {
+  color: var(--brulion-danger-text);
+}

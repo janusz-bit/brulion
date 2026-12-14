@@ -4,6 +4,7 @@ import { Badge, Button, Kbd, Modal, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { normalizeRpcError, type ReplacePreviewResult } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import '@/styles/views/GlobalReplaceModal.css';
 
 const EMPTY_PREVIEW: ReplacePreviewResult = { totalMatches: 0, files: [] };
 

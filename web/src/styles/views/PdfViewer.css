@@ -1,0 +1,193 @@
+/*
+ * PdfViewer: the rules of the entry stylesheets that can only match inside this chunk's own elements,
+ * loaded with its lazy chunk instead of at start (docs/PERFORMANCE.md "Cold start: the entry
+ * chunk and stylesheet"). Each keeps its place relative to the others; moving a rule here puts it after the
+ * entry stylesheet, so a rule stays there when an entry rule after it could style the same
+ * element with the same specificity.
+ */
+/* From views-parity-m10a.css */
+.pdfv {
+  --m10a-hl-yellow: var(--brulion-mark);
+  --m10a-hl-green: color-mix(in srgb, var(--brulion-success) 34%, transparent);
+  --m10a-hl-blue: color-mix(in srgb, var(--brulion-info) 32%, transparent);
+  --m10a-hl-pink: color-mix(in srgb, var(--brulion-danger) 30%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+  width: 100%;
+  height: 100%;
+  min-height: 420px;
+}
+.pdfv--embedded { min-height: 0; height: clamp(320px, 56vh, 620px); }
+.pdfv-toolbar__spacer { flex: 1; }
+.pdfv-toolbar .pdf-page-input { width: 52px; text-align: center; font-variant-numeric: tabular-nums; }
+.pdfv-hl-dot {
+  --m10a-hl: var(--m10a-hl-yellow);
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--brulion-border-control);
+  border-radius: var(--brulion-radius-full);
+  background: var(--m10a-hl);
+  cursor: pointer;
+}
+.pdfv-hl-dot[data-color='green'],
+.pdfv-hl[data-color='green'] { --m10a-hl: var(--m10a-hl-green); }
+.pdfv-hl-dot[data-color='blue'],
+.pdfv-hl[data-color='blue'] { --m10a-hl: var(--m10a-hl-blue); }
+.pdfv-hl-dot[data-color='pink'],
+.pdfv-hl[data-color='pink'] { --m10a-hl: var(--m10a-hl-pink); }
+.pdfv-hl-dot[aria-checked='true'],
+.pdfv-hl-dot[aria-pressed='true'] { box-shadow: 0 0 0 2px var(--brulion-bg-elevated), 0 0 0 4px var(--brulion-fg); }
+.pdfv-hl-dot:focus-visible { outline: 2px solid var(--brulion-focus-ring); outline-offset: 3px; }
+.pdfv-body[data-rail='closed'] { grid-template-columns: minmax(0, 1fr); }
+.pdfv-rail__panel { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--brulion-scrollbar) transparent; }
+.pdfv-thumbs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--brulion-space-3) var(--brulion-space-2); padding: var(--brulion-space-1); }
+.pdfv-thumb { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.pdfv-thumb__num { font: 400 var(--brulion-text-meta) / 1 var(--brulion-font-mono); font-variant-numeric: tabular-nums; color: var(--brulion-fg-muted); }
+.pdfv-thumb:hover .pdfv-thumb__page { border-color: var(--brulion-border-control); }
+.pdfv-thumb[aria-current='page'] .pdfv-thumb__page { outline: 2px solid var(--brulion-accent); outline-offset: 2px; }
+.pdfv-thumb[aria-current='page'] .pdfv-thumb__num { color: var(--brulion-fg); font-weight: 600; }
+.pdfv-thumb:focus-visible { outline: none; }
+.pdfv-thumb:focus-visible .pdfv-thumb__page { outline: 2px solid var(--brulion-focus-ring); outline-offset: 2px; }
+.pdfv-outline { margin: 0; padding: 0; list-style: none; }
+.pdfv-outline__row:hover { background: var(--brulion-bg-hover); }
+.pdfv-outline__row[aria-current='true'] { background: var(--brulion-bg-selected); font-weight: 600; }
+.pdfv-outline__row:focus-visible { outline: 2px solid var(--brulion-focus-ring); outline-offset: -2px; }
+.pdfv-outline__title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pdfv-outline__page { color: var(--brulion-fg-muted); font: 400 var(--brulion-text-meta) / 1 var(--brulion-font-mono); font-variant-numeric: tabular-nums; }
+.pdfv-annlist { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.pdfv-annrow {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--brulion-space-2);
+  width: 100%;
+  padding: 6px var(--brulion-space-2);
+  border: 0;
+  border-radius: var(--brulion-radius-sm);
+  background: transparent;
+  color: var(--brulion-fg);
+  font: 400 var(--brulion-text-margin) / 1.4 var(--brulion-font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+.pdfv-annrow:hover { background: var(--brulion-bg-hover); }
+.pdfv-annrow[aria-current='true'] { background: var(--brulion-bg-selected); }
+.pdfv-annrow:focus-visible { outline: 2px solid var(--brulion-focus-ring); outline-offset: -2px; }
+.pdfv-annrow__mark { width: 12px; height: 12px; margin-top: 3px; border-radius: var(--brulion-radius-xs); background: var(--m10a-hl, var(--m10a-hl-yellow)); }
+.pdfv-annrow__mark[data-color='green'] { --m10a-hl: var(--m10a-hl-green); }
+.pdfv-annrow__mark[data-color='blue'] { --m10a-hl: var(--m10a-hl-blue); }
+.pdfv-annrow__mark[data-color='pink'] { --m10a-hl: var(--m10a-hl-pink); }
+.pdfv-annrow__text { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.pdfv-annrow__page { color: var(--brulion-fg-muted); font: 400 var(--brulion-text-meta) / 1.6 var(--brulion-font-mono); font-variant-numeric: tabular-nums; }
+.pdfv-stage { position: relative; min-width: 0; min-height: 0; border-radius: var(--brulion-radius-md); background: var(--brulion-bg-sunken); overflow: hidden; }
+.pdfv-scroll {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--brulion-space-4);
+  width: 100%;
+  height: 100%;
+  padding: var(--brulion-space-4);
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--brulion-scrollbar) transparent;
+}
+.pdfv-scroll:focus-visible { outline: 2px solid var(--brulion-focus-ring); outline-offset: -2px; }
+.pdfv-scroll[data-spread='two'] { display: grid; grid-template-columns: repeat(2, max-content); justify-content: center; align-items: start; }
+.pdfv-scroll[data-spread='two'] > .pdfv-page:first-child { grid-column: 2; }
+.pdfv-page {
+  position: relative;
+  flex-shrink: 0;
+  width: var(--m10a-page-w, 100%);
+  aspect-ratio: var(--m10a-page-ratio, 0.707);
+  border: 1px solid var(--brulion-border);
+  background: var(--brulion-bg-elevated);
+  scroll-margin-top: var(--brulion-space-4);
+}
+.pdfv-page[aria-current='page'] { border-color: var(--brulion-border-control); }
+.pdfv-page__canvas { display: block; width: 100%; height: 100%; }
+.pdfv-page__state {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-4);
+  color: var(--brulion-fg-muted);
+  font: 400 var(--brulion-text-body) / 1.4 var(--brulion-font-ui);
+  text-align: center;
+}
+.pdfv-text { position: absolute; inset: 0; overflow: hidden; line-height: 1; text-size-adjust: none; forced-color-adjust: none; }
+.pdfv-text ::selection { background: var(--brulion-selection); color: transparent; }
+.pdfv-stage[data-tool='note'] .pdfv-text > span { cursor: copy; }
+.pdfv-stage[data-tool='note'] .pdfv-page { cursor: copy; }
+.pdfv-hl {
+  --m10a-hl: var(--m10a-hl-yellow);
+  position: absolute;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: var(--m10a-hl);
+  mix-blend-mode: multiply;
+  cursor: pointer;
+}
+.pdfv-hl:focus-visible { outline: 2px solid var(--brulion-focus-ring); outline-offset: 1px; }
+.pdfv-match { position: absolute; border-radius: 2px; background: var(--brulion-mark); mix-blend-mode: multiply; pointer-events: none; }
+.pdfv-match--current { background: var(--brulion-mark-strong); outline: 2px solid var(--brulion-warning-text); outline-offset: 1px; }
+.pdfv-pin {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin: -13px 0 0 -13px;
+  padding: 0;
+  border: 2px solid var(--brulion-fg-inverse);
+  border-radius: var(--brulion-radius-full) var(--brulion-radius-full) var(--brulion-radius-full) var(--brulion-radius-xs);
+  background: var(--brulion-bg-inverse);
+  color: var(--brulion-fg-inverse);
+  cursor: pointer;
+}
+.pdfv-pin:focus-visible { outline: 2px solid var(--brulion-focus-ring); outline-offset: 2px; }
+.pdfv-selpop { position: absolute; z-index: 25; transform: translate(-50%, calc(-100% - 10px)); gap: 6px; padding: 6px 8px; white-space: nowrap; }
+.pdfv-selpop[data-flip='true'] { transform: translate(-50%, 10px); }
+.pdfv-notecard__text {
+  width: 100%;
+  min-height: 84px;
+  padding: var(--brulion-space-2);
+  border: 0;
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-bg-sunken);
+  color: var(--brulion-fg);
+  font: 400 var(--brulion-text-body) / 1.5 var(--brulion-font-ui);
+  resize: vertical;
+}
+.pdfv-notecard__text:focus-visible { outline: 2px solid var(--brulion-focus-ring); outline-offset: 1px; }
+@media (max-width: 899px) {
+  .pdfv-body,
+  .pdfv-body[data-rail='closed'] { grid-template-columns: minmax(0, 1fr); }
+  .pdfv-rail { position: absolute; top: 0; bottom: 0; left: 0; z-index: 28; width: min(264px, 82%); background: var(--brulion-bg-elevated); box-shadow: var(--brulion-shadow-float); }
+  .pdfv-body[data-rail='closed'] .pdfv-rail { display: none; }
+  .pdfv-scroll[data-spread='two'] { display: flex; }
+}
+@media (max-width: 599px) {
+  .pdfv-toolbar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .pdfv-toolbar::-webkit-scrollbar { display: none; }
+  .pdfv-toolbar__spacer { display: none; }
+  .pdfv-scroll { padding: var(--brulion-space-2); gap: var(--brulion-space-2); }
+}
+@media (pointer: coarse) {
+  .pdfv-hl-dot { width: 28px; height: 28px; }
+}
+@media print {
+  .pdfv,
+  .pdfv-body,
+  .pdfv-stage,
+  .pdfv-scroll { display: block; height: auto; overflow: visible; background: transparent; padding: 0; }
+  .pdfv-page { width: 100%; border: 0; break-after: page; }
+}

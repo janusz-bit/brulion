@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BrulionClient, createMockTransport, type RichBaseBlock } from '@/rpc';
@@ -9,6 +7,7 @@ import { BaseBlockRenderer } from './BasesView';
 import { CalendarView } from './CalendarView';
 import { computeRelaxedGraphLayout, GraphView } from './GraphView';
 import { SearchView } from './SearchView';
+import { readStylesheet } from '@/test/stylesheets';
 
 function setViewportSize(width: number, height: number) {
   Object.defineProperty(window, 'innerWidth', {
@@ -25,7 +24,7 @@ function setViewportSize(width: number, height: number) {
 }
 
 function readStyle(name: string): string {
-  return readFileSync(resolve(process.cwd(), 'src/styles', name), 'utf8');
+  return readStylesheet(name);
 }
 
 describe('Wave 4 Mobile Views Polish (Agents, Search, Bases, Calendar, Canvas, Graph, Tasks)', () => {

@@ -1,9 +1,8 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { App } from '@/App';
 import { BrulionClient, createMockTransport } from '@/rpc';
+import { readStylesheet } from '@/test/stylesheets';
 
 function setViewportWidth(width: number) {
   Object.defineProperty(window, 'innerWidth', {
@@ -73,7 +72,7 @@ describe('Canvas view: Sketch / Drawing layout (M5)', () => {
   });
 
   it('styles the inline dock in normal flow, with no absolute or negative positioning', () => {
-    const css = readFileSync(resolve(process.cwd(), 'src/styles/views-parity-m10a.css'), 'utf8');
+    const css = readStylesheet('views-parity-m10a.css');
 
     const dock = ruleBody(css, '.ink-dock.ink-dock--inline');
     expect(dock).toMatch(/position:\s*static/);
@@ -93,7 +92,7 @@ describe('Canvas view: Sketch / Drawing layout (M5)', () => {
   });
 
   it('keeps the Canvas / Sketch switch on one line', () => {
-    const css = readFileSync(resolve(process.cwd(), 'src/styles/app.css'), 'utf8');
+    const css = readStylesheet('app.css');
     expect(ruleBody(css, '.canvas-header-controls .b-segmented__item')).toMatch(/white-space:\s*nowrap/);
   });
 });

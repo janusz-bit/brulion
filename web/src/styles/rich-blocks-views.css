@@ -2345,16 +2345,6 @@
     box-shadow var(--brulion-duration-fast) var(--brulion-ease-enter);
 }
 
-.canvas-node[data-has-color='true'] {
-  background: color-mix(in srgb, var(--canvas-color) 10%, var(--brulion-bg-elevated));
-  border: 1.5px solid color-mix(in srgb, var(--canvas-color) 65%, transparent);
-}
-
-.canvas-node[data-has-color='true'] .canvas-node__bar {
-  background: var(--canvas-color);
-  height: 3px;
-}
-
 .canvas-node--selected {
   z-index: 5;
   border-color: var(--brulion-focus-ring);
@@ -2380,11 +2370,6 @@
   );
   box-shadow: none;
   opacity: 1;
-}
-
-.canvas-node--group.canvas-node--selected {
-  z-index: 1;
-  border-color: var(--brulion-focus-ring);
 }
 
 .canvas-group-pill {
@@ -2447,10 +2432,6 @@
   font-weight: 600;
   text-align: left;
   cursor: pointer;
-}
-
-.canvas-file-preview__head:hover .canvas-file-preview__title {
-  color: var(--brulion-link);
 }
 
 .canvas-file-preview__icon {
@@ -2531,29 +2512,6 @@
 }
 
 /* JSON Canvas standard palette swatch dots (1..6) */
-.canvas-color-dot--accent {
-  background: var(--brulion-danger);
-}
-
-.canvas-color-dot--warning {
-  background: var(--brulion-accent);
-}
-
-.canvas-color-dot--yellow {
-  background: var(--brulion-warning-text);
-}
-
-.canvas-color-dot--success {
-  background: var(--brulion-success);
-}
-
-.canvas-color-dot--link {
-  background: var(--brulion-syntax-type);
-}
-
-.canvas-color-dot--agent {
-  background: var(--brulion-agent);
-}
 
 /* 2. BasesView — Numeric Column Alignment & Tabular Summary Footer */
 
@@ -2782,21 +2740,7 @@
 
 /* 4. GraphView — Crisp Label Halos */
 
-.graph-node-label {
-  paint-order: stroke;
-  stroke: var(--brulion-bg-canvas);
-  stroke-width: 4px;
-  stroke-linejoin: round;
-  pointer-events: none;
-  user-select: none;
-}
-
 /* 5. CalendarView — Prevent Mid-Word Breaking in Month Cells */
-
-.calendar-cell {
-  min-width: 0;
-  overflow: hidden;
-}
 
 .calendar-pill {
   display: block;
@@ -2812,11 +2756,6 @@
   text-overflow: ellipsis;
   -webkit-line-clamp: unset;
   -webkit-box-orient: initial;
-}
-
-.calendar-pill__inner {
-  display: inline;
-  white-space: nowrap;
 }
 
 /* 6. Wave 3 — Obsidian Bases Inline Power Toolbar & Grouped Table Rows */
@@ -3165,42 +3104,6 @@
   }
 
   /* Calendar: inline '+' button in nav row, zero orphan row before mode switch */
-  .view-container[data-testid='calendar-view'] .calendar-header,
-  :root[data-mobile-shell='true'] .view-container[data-testid='calendar-view'] .calendar-header {
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--brulion-space-2);
-    margin-bottom: var(--brulion-space-3);
-  }
-
-  .view-container[data-testid='calendar-view'] .calendar-header__nav,
-  :root[data-mobile-shell='true'] .view-container[data-testid='calendar-view'] .calendar-header__nav {
-    flex: 1 1 100%;
-    width: 100%;
-    flex-wrap: nowrap;
-    gap: 4px;
-  }
-
-  .view-container[data-testid='calendar-view'] .calendar-header__title,
-  :root[data-mobile-shell='true'] .view-container[data-testid='calendar-view'] .calendar-header__title {
-    flex: 1 1 auto;
-    min-width: 0;
-    font-size: var(--brulion-text-title);
-  }
-
-  .view-container[data-testid='calendar-view'] .calendar-header__add-btn,
-  :root[data-mobile-shell='true'] .view-container[data-testid='calendar-view'] .calendar-header__add-btn {
-    flex-shrink: 0;
-    margin-left: 2px;
-  }
-
-  .view-container[data-testid='calendar-view'] .calendar-header__tools,
-  :root[data-mobile-shell='true'] .view-container[data-testid='calendar-view'] .calendar-header__tools {
-    flex: 1 0 100%;
-    width: 100%;
-    flex-wrap: nowrap;
-    gap: var(--brulion-space-2);
-  }
 
   .view-container[data-testid='calendar-view'] .calendar-mode-switch,
   :root[data-mobile-shell='true'] .view-container[data-testid='calendar-view'] .calendar-mode-switch {
@@ -3214,12 +3117,6 @@
     display: none;
   }
 
-  .canvas-view .view-header,
-  :root[data-mobile-shell='true'] .shell-sheet .canvas-view .view-header {
-    margin-bottom: var(--brulion-space-2);
-    gap: var(--brulion-space-2);
-  }
-
   .canvas-view .canvas-toolbar {
     padding: 5px 8px;
     gap: 6px;
@@ -3228,13 +3125,6 @@
 
   .canvas-view .canvas-toolbar__group {
     gap: 4px;
-  }
-
-  .canvas-view,
-  :root[data-mobile-shell='true'] .shell-sheet .view-container.canvas-view {
-    padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
-    padding-bottom: calc(96px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)));
-    box-sizing: border-box;
   }
 
   .canvas-view .canvas-board,
@@ -3247,31 +3137,5 @@
   .graph-view .view-subtitle,
   .view-container[data-testid='graph-view'] .view-subtitle {
     display: none;
-  }
-
-  .graph-view .view-header,
-  :root[data-mobile-shell='true'] .shell-sheet .graph-view .view-header {
-    margin-bottom: var(--brulion-space-2);
-    gap: var(--brulion-space-2);
-  }
-
-  .graph-view .graph-canvas-wrap,
-  :root[data-mobile-shell='true'] .shell-sheet .graph-view .graph-canvas-wrap {
-    display: flex;
-    flex-direction: column;
-    min-height: 440px;
-    height: max(440px, calc(100dvh - 230px));
-  }
-
-  .graph-view .graph-cockpit-body--with-preview .graph-canvas-wrap,
-  :root[data-mobile-shell='true'] .shell-sheet .graph-view .graph-cockpit-body--with-preview .graph-canvas-wrap {
-    height: 440px;
-  }
-
-  .graph-view .graph-canvas--cockpit,
-  :root[data-mobile-shell='true'] .shell-sheet .graph-view .graph-canvas--cockpit {
-    flex: 1 1 auto;
-    height: 100%;
-    min-height: 400px;
   }
 }

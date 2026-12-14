@@ -1,0 +1,115 @@
+/*
+ * CanvasView: the rules of the entry stylesheets that can only match inside this chunk's own elements,
+ * loaded with its lazy chunk instead of at start (docs/PERFORMANCE.md "Cold start: the entry
+ * chunk and stylesheet"). Each keeps its place relative to the others; moving a rule here puts it after the
+ * entry stylesheet, so a rule stays there when an entry rule after it could style the same
+ * element with the same specificity.
+ */
+/* From app.css */
+.canvas-board:active {
+  cursor: grabbing;
+}
+.canvas-edge-line {
+  stroke: var(--brulion-fg-faint);
+  stroke-width: 1.75;
+}
+.canvas-node--accent .canvas-node__bar {
+  background: var(--brulion-accent);
+}
+.canvas-node--link .canvas-node__bar {
+  background: var(--brulion-link);
+}
+.canvas-node--agent .canvas-node__bar {
+  background: var(--brulion-agent);
+}
+.canvas-node--success .canvas-node__bar {
+  background: var(--brulion-success);
+}
+.canvas-node--warning .canvas-node__bar {
+  background: var(--brulion-warning-text);
+}
+.canvas-node__link:hover {
+  color: var(--brulion-link-hover);
+}
+/* From views-polish.css */
+.canvas-edge-group--selected .canvas-edge-line {
+  stroke: var(--brulion-accent);
+  stroke-width: 2.5;
+}
+/* From rich-blocks-views.css */
+.canvas-node[data-has-color='true'] {
+  background: color-mix(in srgb, var(--canvas-color) 10%, var(--brulion-bg-elevated));
+  border: 1.5px solid color-mix(in srgb, var(--canvas-color) 65%, transparent);
+}
+.canvas-node[data-has-color='true'] .canvas-node__bar {
+  background: var(--canvas-color);
+  height: 3px;
+}
+.canvas-node--group.canvas-node--selected {
+  z-index: 1;
+  border-color: var(--brulion-focus-ring);
+}
+.canvas-file-preview__head:hover .canvas-file-preview__title {
+  color: var(--brulion-link);
+}
+.canvas-color-dot--accent {
+  background: var(--brulion-danger);
+}
+.canvas-color-dot--warning {
+  background: var(--brulion-accent);
+}
+.canvas-color-dot--yellow {
+  background: var(--brulion-warning-text);
+}
+.canvas-color-dot--success {
+  background: var(--brulion-success);
+}
+.canvas-color-dot--link {
+  background: var(--brulion-syntax-type);
+}
+.canvas-color-dot--agent {
+  background: var(--brulion-agent);
+}
+@media (max-width: 600px) {
+  .canvas-view .view-header,
+  :root[data-mobile-shell='true'] .shell-sheet .canvas-view .view-header {
+    margin-bottom: var(--brulion-space-2);
+    gap: var(--brulion-space-2);
+  }
+  .canvas-view,
+  :root[data-mobile-shell='true'] .shell-sheet .view-container.canvas-view {
+    padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(96px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)));
+    box-sizing: border-box;
+  }
+}
+/* From android-mobile.css */
+:root[data-mobile-shell='true'] .canvas-header-controls {
+  width: 100%;
+  justify-content: space-between;
+}
+:root[data-mobile-shell='true'] .canvas-header-controls .b-segmented__item {
+  white-space: nowrap;
+}
+:root[data-mobile-shell='true'] .canvas-board {
+  min-height: 58dvh;
+}
+/* From views-parity-m10a.css */
+.canvas-view > .drawing-board--sketch .ink-workspace { flex: 1 1 auto; height: auto; min-height: 300px; }
+.canvas-view > .drawing-board--sketch .ink-stage { min-height: 0; }
+.canvas-view > .drawing-board--sketch .drawing-svg { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; }
+.ink-toolbar__history { flex-wrap: nowrap; flex-shrink: 0; margin-left: auto; }
+.ink-dock--inline::-webkit-scrollbar { display: none; }
+.ink-dock--inline .ink-dock__label { display: none; }
+.ink-save { display: inline-flex; align-items: center; gap: var(--brulion-space-2); flex-wrap: wrap; }
+.ink-save__path { min-width: 220px; flex: 1; }
+.cvs-marquee { position: absolute; z-index: 5; border: 1px solid var(--brulion-accent); border-radius: var(--brulion-radius-xs); background: var(--brulion-accent-bg); pointer-events: none; }
+.cvs-selbox { position: absolute; z-index: 4; border: 1.5px dashed var(--brulion-accent); border-radius: var(--brulion-radius-md); pointer-events: none; }
+.canvas-node[data-multi='true'] { outline: 2px solid var(--brulion-accent); outline-offset: 2px; }
+.cvs-selbar { position: absolute; z-index: 12; transform: translate(-50%, calc(-100% - 12px)); white-space: nowrap; }
+.cvs-selbar[data-flip='true'] { transform: translate(-50%, 12px); }
+.cvs-selbar .canvas-color-dot { flex-shrink: 0; }
+.canvas-board[data-marquee='true'] { cursor: crosshair; user-select: none; }
+@media (max-width: 599px) {
+  .cvs-selbar { position: sticky; top: var(--brulion-space-2); left: var(--brulion-space-2); transform: none; max-width: calc(100% - 2 * var(--brulion-space-2)); overflow-x: auto; }
+}

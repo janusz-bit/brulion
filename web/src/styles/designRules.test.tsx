@@ -1,7 +1,4 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { ToastStack } from '@/components';
 import { CommandPalette } from '@/shell/CommandPalette';
@@ -11,11 +8,11 @@ import { BrulionClient, createMockTransport } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { de } from '@/i18n/de';
 import { pl } from '@/i18n/pl';
+import { readStylesheet } from '@/test/stylesheets';
 
 // Rules of DESIGN.md that a stylesheet or a component broke once, pinned where they live.
 
-const STYLES = dirname(fileURLToPath(import.meta.url));
-const css = (name: string) => readFileSync(resolve(STYLES, name), 'utf8');
+const css = (name: string) => readStylesheet(name);
 
 /** The declarations of the first rule whose selector is exactly `selector`. */
 function rule(source: string, selector: string): string {

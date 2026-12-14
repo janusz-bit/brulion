@@ -190,6 +190,7 @@ import {
   SyncLiveProgress,
 } from './SyncPanels';
 import { WebClipperCard } from './WebClipperCard';
+import '@/styles/views/SettingsView.css';
 
 type SettingsSection = SettingsSectionId;
 type SettingsStatusTone = 'accent' | 'success' | 'warning' | 'agent' | 'danger';

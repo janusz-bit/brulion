@@ -37,6 +37,7 @@ import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { InlineConfirm } from './SettingsM7Primitives';
 import { PdfVisualPreview, PDF_ZOOM_LEVELS, type PdfZoomLevel } from './PdfVisualPreview';
 import { useAppStore } from '@/store/appStore';
+import '@/styles/views/AttachmentsView.css';
 
 const VIDEO_EXT_RE = /\.(mp4|webm|mov|mkv|m4v|ogv)$/i;
 const EMPTY_PDF_OUTLINE: PdfOutlineEntryDto[] = [];
