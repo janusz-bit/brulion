@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { act, render } from '@testing-library/react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BrulionClient, type IpcUiReplyPayload, type RpcTransport } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
@@ -457,6 +457,153 @@ describe('type', () => {
       ['insertText', 'ę'],
     ]);
     expect(note.value).toBe('ąę');
+  });
+
+  // The block editor's own way with brackets (`BlockItem.tsx`): the key is taken, React is given
+  // the text with the pair closed, and the next frame puts the caret between the two.
+  function PairingEditor() {
+    const [draft, setDraft] = useState('');
+    const field = useRef<HTMLTextAreaElement>(null);
+    const pairs: Record<string, string> = { '(': ')', '[': ']', '"': '"', '`': '`' };
+    return (
+      <textarea
+        data-testid="block"
+        ref={field}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(event) => {
+          const start = event.currentTarget.selectionStart;
+          const end = event.currentTarget.selectionEnd;
+          // The closing character that already stands at the caret is stepped over.
+          if (Object.values(pairs).includes(event.key) && start === end && draft[start] === event.key) {
+            event.preventDefault();
+            event.currentTarget.setSelectionRange(start + 1, start + 1);
+            return;
+          }
+          const quoteAfterWord = event.key === '"' && /[\p{L}\p{N}]/u.test(draft[start - 1] ?? '');
+          if (event.key in pairs && !quoteAfterWord && !/[A-Za-z0-9]/.test(draft[end] ?? '')) {
+            event.preventDefault();
+            const inner = draft.slice(start, end);
+            setDraft(`${draft.slice(0, start)}${event.key}${inner}${pairs[event.key]}${draft.slice(end)}`);
+            requestAnimationFrame(() => {
+              field.current?.setSelectionRange(start + 1, start + 1 + inner.length);
+            });
+          }
+        }}
+      />
+    );
+  }
+
+  /** A request while React commits in its own time, as in the app (no `act` around it). */
+  async function askLive(method: string, params: Record<string, unknown>) {
+    const scope = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const before = scope.IS_REACT_ACT_ENVIRONMENT;
+    scope.IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      const reply = await executeIpcUiRequest({ reqId: nextReqId++, method, params });
+      expect(reply.errorMessage ?? '').toBe('');
+      return reply.result as { keys: number; focusedItem: UiItem };
+    } finally {
+      scope.IS_REACT_ACT_ENVIRONMENT = before;
+    }
+  }
+
+  it('waits for an editor that closes a bracket before it types on', async () => {
+    render(<PairingEditor />);
+    const block = byId<HTMLTextAreaElement>('block');
+    const typedInto = async (text: string) => {
+      block.focus();
+      await askLive('key', { sequence: 'Ctrl+A, Delete' });
+      return askLive('type', { text });
+    };
+
+    // One command, as a person types it: `[[` becomes `[[]]` and the name goes between.
+    const typed = await typedInto('Shopping for [[Rec');
+    expect(block.value).toBe('Shopping for [[Rec]]');
+    expect([block.selectionStart, block.selectionEnd]).toEqual([18, 18]);
+    expect(typed.keys).toBe(18);
+    expect(typed.focusedItem.text).toBe('Shopping for [[Rec]]');
+
+    // Polish letters between pairs, a closing character typed over the one that stands there.
+    await typedInto('Zakupy (ąćę) [[łńó');
+    expect(block.value).toBe('Zakupy (ąćę) [[łńó]]');
+    await typedInto('"śźż" i `kod`, ((blok');
+    expect(block.value).toBe('"śźż" i `kod`, ((blok))');
+    // Nothing closes a star, or a quote after a letter.
+    await typedInto('**Zażółć** 12" gęślą jaźń');
+    expect(block.value).toBe('**Zażółć** 12" gęślą jaźń');
+    // The last key of a command is waited for as well: the next command types between the pair.
+    await typedInto('Przepis [[');
+    expect(block.value).toBe('Przepis [[]]');
+    await askLive('type', { text: 'Żurek' });
+    expect(block.value).toBe('Przepis [[Żurek]]');
+  });
+
+  it('waits for what a key the page took asked of the backend, once when no answer comes', async () => {
+    const asked: ((value: unknown) => void)[] = [];
+    const answer = () => asked.splice(0).forEach((resolve) => resolve({}));
+    const client = new BrulionClient({
+      kind: 'mock',
+      call: () => new Promise((resolve) => asked.push(resolve)) as never,
+      subscribe: () => () => undefined,
+    });
+    const calls: Promise<unknown>[] = [];
+    // Enter in a line asks the backend for the next one, which then takes the keyboard.
+    function Lines() {
+      const [count, setCount] = useState(1);
+      return (
+        <>
+          {Array.from({ length: count }, (_, index) => (
+            <input
+              key={index}
+              data-testid={`line${index}`}
+              autoFocus={index > 0}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  calls.push(client.call('vault.status', {}).then(() => setCount(index + 2)));
+                }
+              }}
+            />
+          ))}
+        </>
+      );
+    }
+    render(<Lines />);
+    byId('line0').focus();
+    try {
+      bridgeTimings.settleMax = 5000;
+      const typing = askLive('type', { text: 'żółw\ngęś' });
+      await new Promise((resolve) => window.setTimeout(resolve, 150));
+      expect(byId<HTMLInputElement>('line0').value).toBe('żółw');
+      answer();
+      expect((await typing).focusedItem.objectName).toBe('line1');
+      expect(byId<HTMLInputElement>('line0').value).toBe('żółw');
+      expect(byId<HTMLInputElement>('line1').value).toBe('gęś');
+
+      // A call that outlasts the wait is waited for once in a command, not after every key.
+      bridgeTimings.settleMax = 300;
+      const started = performance.now();
+      await askLive('type', { text: 'a\nb\nc\nd\ne\nf\ng\nh' });
+      expect(byId<HTMLInputElement>('line1').value).toBe('gęśabcdefgh');
+      expect(performance.now() - started).toBeGreaterThanOrEqual(300);
+      expect(performance.now() - started).toBeLessThan(1500);
+    } finally {
+      // (Unanswered, the calls would leave the page busy for the tests after this one.)
+      answer();
+      await act(() => Promise.all(calls));
+    }
+  });
+
+  it('waits for no frame after keys the page left alone', async () => {
+    mount(`<textarea data-testid="note"></textarea>`);
+    const note = byId<HTMLTextAreaElement>('note');
+    note.focus();
+    const frames = vi.spyOn(window, 'requestAnimationFrame');
+    const text = 'Zażółć gęślą jaźń [[bez]] (pary). '.repeat(20);
+    await ok('type', { text });
+    expect(note.value).toBe(text);
+    expect(frames).not.toHaveBeenCalled();
   });
 });
 
