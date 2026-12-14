@@ -129,13 +129,26 @@ test('restoring the backup brings the dictionary words and the comment back', as
   assert.equal(fs.readFileSync(path.join(vault, ...COMMENT.split('/')), 'utf8'), COMMENT_TEXT);
 });
 
-test('the restored words are the dictionary the app starts with', async () => {
-  // (Started again: the running app's spelling keeps the list it read when the notebook opened.)
-  const app = await session.restart();
+test('the running app uses the restored words and keeps them when a word is added', async () => {
+  // (No restart: the restore read the dictionary again. Settings are opened anew, so the page
+  // asks for the dictionary as it is now.)
+  const app = await session.app();
   const vault = await app.vault();
+  await app.control.call('navigate', { route: 'journal' });
+  await app.waitFor({ route: 'journal' });
   await openSpelling(app);
   for (const word of WORDS) {
     await app.waitFor({ objectName: `settings-spell-dict-word-${word}` });
   }
-  assert.deepEqual(words(vault), [...WORDS].sort());
+
+  // A word added now joins the restored ones: the file is not written from the list the app
+  // had before the restore.
+  const added = 'ąćęłńóśźż';
+  await app.click({ objectName: 'settings-spell-dict-input' });
+  await app.type(added);
+  await app.key('Return');
+  await app.waitFor({ objectName: `settings-spell-dict-word-${added}` });
+  const expected = [...WORDS, added].sort();
+  await until(() => words(vault).length === expected.length, 'the word is in the dictionary file');
+  assert.deepEqual(words(vault), expected);
 });

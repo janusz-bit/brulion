@@ -970,6 +970,17 @@ impl AppShell {
         self.relocalize_tabs();
     }
 
+    /// Reads the open notebook's personal dictionary (`.brulion/dictionary.txt`) again, after
+    /// something other than `spell.*` replaced it in place (a restored backup); a refresh of the
+    /// whole notebook (`open_vault` after a sync or an external change) reads it anyway. Returns
+    /// whether its words changed.
+    pub fn reload_spell_dictionary(&mut self) -> bool {
+        match self.open.as_mut() {
+            Some(open) => self.spell.reload_dictionary(&mut open.vault),
+            None => false,
+        }
+    }
+
     /// Explicit user spell-check toggle persisted by host adapters (`None` = auto default).
     pub fn spell_explicit_enabled(&self) -> Option<bool> {
         self.spell.explicit_enabled()
@@ -3158,6 +3169,7 @@ impl AppShell {
                 };
                 if !result.dry_run {
                     self.sessions.clear();
+                    self.reload_spell_dictionary();
                     self.emit(ShellEvent::VaultChanged {
                         vault_path,
                         reason: VaultChangeReason::Pages,
@@ -3220,6 +3232,7 @@ impl AppShell {
                 };
                 if !result.dry_run {
                     self.sessions.clear();
+                    self.reload_spell_dictionary();
                     self.emit(ShellEvent::VaultChanged {
                         vault_path,
                         reason: VaultChangeReason::Pages,

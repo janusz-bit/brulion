@@ -1288,11 +1288,13 @@ impl AppBackend {
                     .find(|(idx, echo)| {
                         if echo.is_prefix {
                             // Never let a blanket `.brulion` prefix echo swallow externally synced
-                            // `.brulion/chats/*.json` files from another device; Brulion's own
-                            // chat writes are already tracked per-file via `TrackingFs`.
+                            // `.brulion/chats/*.json` files or the personal dictionary
+                            // (`.brulion/dictionary.txt`) from another device; Brulion's own writes
+                            // of them are already tracked per-file via `TrackingFs`.
                             if echo.path == ".brulion"
                                 && (clean == ".brulion/chats"
-                                    || clean.starts_with(".brulion/chats/"))
+                                    || clean.starts_with(".brulion/chats/")
+                                    || clean == ".brulion/dictionary.txt")
                             {
                                 false
                             } else {
@@ -4765,6 +4767,42 @@ mod tests {
             backend.drain_events().is_empty(),
             "own write via TrackingFs must suppress its filesystem watcher echo without a manual RPC allowlist"
         );
+    }
+
+    #[test]
+    fn external_synced_dictionary_is_not_swallowed_by_own_write_brulion_prefix_echo() {
+        let dir = tempfile::tempdir().unwrap();
+        let state_path = dir.path().join("shell-state.json");
+        let vault_dir = dir.path().join("vault");
+        std::fs::create_dir_all(&vault_dir).unwrap();
+
+        let mut backend = AppBackend::with_paths(Some(state_path), Some(vault_dir.clone()), None);
+        let root = backend.active_vault_path().unwrap().to_owned();
+        let _ = backend.drain_events();
+
+        // A page saved in the app: its echo covers the whole `.brulion` folder for a moment.
+        let _ = backend
+            .dispatch("page.create", json!({ "title": "Żółw", "mode": "outline" }))
+            .unwrap();
+        let _ = backend.drain_events();
+
+        // Right then a sync brings the personal dictionary from another device.
+        let brulion_dir = vault_dir.join(".brulion");
+        std::fs::create_dir_all(&brulion_dir).unwrap();
+        std::fs::write(brulion_dir.join("dictionary.txt"), "gęślą\nźdźbło\n").unwrap();
+        let external = vec![FsEventDto {
+            kind: crate::watch::FsEventType::Modify,
+            path: ".brulion/dictionary.txt".into(),
+            old_path: None,
+        }];
+        backend.on_watcher_events(&root, &external, false);
+        assert!(
+            !backend.drain_events().is_empty(),
+            "an externally synced .brulion/dictionary.txt must reload the notebook even right after a local write"
+        );
+
+        let config = backend.dispatch("spell.getConfig", json!({})).unwrap();
+        assert_eq!(config["dictionaryWords"], json!(["gęślą", "źdźbło"]));
     }
 
     #[test]
