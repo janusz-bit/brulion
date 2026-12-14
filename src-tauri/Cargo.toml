@@ -111,6 +111,7 @@ brulion-sync = { path = "../rust/crates/brulion-sync" }
 brulion-tailscale = { path = "../rust/crates/brulion-tailscale" }
 brulion-text = { path = "../rust/crates/brulion-text" }
 brulion-term = { path = "../rust/crates/brulion-term" }
+brulion-tr = { path = "../rust/crates/brulion-tr" }
 brulion-util = { path = "../rust/crates/brulion-util" }
 brulion-vault = { path = "../rust/crates/brulion-vault", features = ["std-fs"] }
 brulion-webhook = { path = "../rust/crates/brulion-webhook" }

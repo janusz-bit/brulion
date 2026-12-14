@@ -503,4 +503,132 @@ mod tests {
             assert_eq!(BUILD_ID, env!("CARGO_PKG_VERSION"));
         }
     }
+
+    /// A Todoist import warning, a Todoist error with an argument and a progress label, as
+    /// `brulion-cloudimport`'s `tr!` calls give them right now.
+    fn todoist_texts() -> [String; 3] {
+        [
+            brulion_tr::tr!(
+                "CloudMessages",
+                "Todoist's completed tasks could not be downloaded: only the active tasks were imported."
+            ),
+            brulion_tr::tr!(
+                "CloudMessages",
+                "%1 sent an answer Brulion does not understand.",
+                "Todoist"
+            ),
+            brulion_tr::tr!("CloudMessages", "Todoist's completed tasks"),
+        ]
+    }
+
+    const POLISH: [&str; 3] = [
+        "Nie udało się pobrać ukończonych zadań z Todoist: zaimportowano tylko aktywne zadania.",
+        "Brulion nie rozumie odpowiedzi, którą przysłał serwis Todoist.",
+        "Ukończone zadania z Todoist",
+    ];
+    const GERMAN: [&str; 3] = [
+        "Die erledigten Aufgaben aus Todoist ließen sich nicht herunterladen: Nur die aktiven Aufgaben wurden importiert.",
+        "Todoist hat eine Antwort gesendet, die Brulion nicht versteht.",
+        "Erledigte Aufgaben aus Todoist",
+    ];
+    const ENGLISH: [&str; 3] = [
+        "Todoist's completed tasks could not be downloaded: only the active tasks were imported.",
+        "Todoist sent an answer Brulion does not understand.",
+        "Todoist's completed tasks",
+    ];
+
+    fn fixed_clock() -> std::sync::Arc<BrowserClock> {
+        std::sync::Arc::new(BrowserClock::fixed(
+            jiff::civil::date(2026, 12, 14).at(12, 0, 0, 0),
+            1_797_249_600_000,
+            jiff::tz::TimeZone::UTC,
+        ))
+    }
+
+    /// The browser shell keeps `tr!` in the interface's language: when the page starts (the demo
+    /// notebook, or an empty one before a snapshot), when a snapshot brings the saved settings
+    /// back, and when `settings.set` changes the language — each of pl, de and en from the
+    /// others.
+    #[test]
+    fn tr_follows_the_browser_shells_language() {
+        // The translator is the process's and every shell of this binary's other tests sets it:
+        // this thread asks one of its own.
+        let _isolated = brulion_tr::isolate_thread();
+        assert_eq!(todoist_texts(), ENGLISH, "before any shell");
+
+        // The page starts in the browser's language.
+        for (language, texts) in [("pl", POLISH), ("de", GERMAN), ("en", ENGLISH)] {
+            brulion_tr::set_translator(None);
+            let _demo = BrowserShell::new_demo_with_clock(language, fixed_clock());
+            assert_eq!(todoist_texts(), texts, "demo notebook in {language}");
+            brulion_tr::set_translator(None);
+            let _empty = BrowserShell::new_empty(language, fixed_clock());
+            assert_eq!(todoist_texts(), texts, "empty notebook in {language}");
+        }
+        // A tag the app has no language for starts in the default one, as the interface does.
+        let mut shell = BrowserShell::new_demo_with_clock("fr-FR", fixed_clock());
+        let boot: brulion_app_shell::BootstrapResult =
+            serde_json::from_str(&shell.rpc_json("app.bootstrap", "{}").unwrap()).unwrap();
+        let default_texts = match boot.language {
+            brulion_app_shell::UiLanguage::Pl => POLISH,
+            brulion_app_shell::UiLanguage::De => GERMAN,
+            brulion_app_shell::UiLanguage::En => ENGLISH,
+        };
+        assert_eq!(todoist_texts(), default_texts, "an unknown tag");
+
+        // The language is changed in the settings: live, every language from every other.
+        let all = [("pl", POLISH), ("de", GERMAN), ("en", ENGLISH)];
+        for (from, from_texts) in all {
+            for (to, to_texts) in all {
+                shell
+                    .rpc_json(
+                        "settings.set",
+                        &format!(r#"{{"patch":{{"language":"{from}"}}}}"#),
+                    )
+                    .unwrap();
+                assert_eq!(todoist_texts(), from_texts, "set to {from}");
+                shell
+                    .rpc_json(
+                        "settings.set",
+                        &format!(r#"{{"patch":{{"language":"{to}"}}}}"#),
+                    )
+                    .unwrap();
+                assert_eq!(todoist_texts(), to_texts, "set to {to} after {from}");
+            }
+        }
+        // A language the app does not have is refused and changes nothing.
+        shell
+            .rpc_json("settings.set", r#"{"patch":{"language":"de"}}"#)
+            .unwrap();
+        assert!(
+            shell
+                .rpc_json("settings.set", r#"{"patch":{"language":"żółw"}}"#)
+                .is_err()
+        );
+        assert_eq!(todoist_texts(), GERMAN, "after a refused language");
+
+        // A reload: the page starts in the browser's language (English), then the snapshot
+        // brings the saved German back; and a Polish snapshot into a German page.
+        let german_snapshot = shell.export_snapshot_json().unwrap();
+        shell
+            .rpc_json("settings.set", r#"{"patch":{"language":"pl"}}"#)
+            .unwrap();
+        let polish_snapshot = shell.export_snapshot_json().unwrap();
+        let mut reloaded = BrowserShell::new_empty("en", fixed_clock());
+        assert_eq!(
+            todoist_texts(),
+            ENGLISH,
+            "the reloaded page before its snapshot"
+        );
+        reloaded.import_snapshot_json(&german_snapshot).unwrap();
+        assert_eq!(todoist_texts(), GERMAN, "after the German snapshot");
+        reloaded.import_snapshot_json(&polish_snapshot).unwrap();
+        assert_eq!(todoist_texts(), POLISH, "after the Polish snapshot");
+        // `app.bootstrap` of the restored page keeps it.
+        brulion_tr::set_translator(None);
+        let boot: brulion_app_shell::BootstrapResult =
+            serde_json::from_str(&reloaded.rpc_json("app.bootstrap", "{}").unwrap()).unwrap();
+        assert_eq!(boot.language, brulion_app_shell::UiLanguage::Pl);
+        assert_eq!(todoist_texts(), POLISH, "after app.bootstrap");
+    }
 }
