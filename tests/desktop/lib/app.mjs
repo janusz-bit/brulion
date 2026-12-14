@@ -163,9 +163,10 @@ export class App {
   }
 
   /**
-   * Starts the app with `profile` and waits until its window answers. On Linux this refuses to
-   * run outside scripts/desktop-test.sh: the window would open on the user's own screen and the
-   * app would talk to their session.
+   * Starts the app with `profile` and waits until its window answers and is idle — its notebook
+   * loaded: the page drops the shell's `open` and `navigate` before that. On Linux this refuses
+   * to run outside scripts/desktop-test.sh: the window would open on the user's own screen and
+   * the app would talk to their session.
    */
   static async start(profile, args = []) {
     if (process.platform === 'linux' && process.env.BRULION_E2E_DISPLAY !== process.env.DISPLAY) {
@@ -215,8 +216,12 @@ export class App {
       throw new Error(`${err.message}\n--- the app's output ---\n${output.join('')}`);
     }
     const app = new App(profile, child, control, output);
-    // The page is up once `state` holds what the window shows.
+    // The page is up once `state` holds what the window shows …
     await until(async () => (await app.state()).window, 'the window answers', 60_000);
+    // … and acts on what it is told once it has loaded its notebook, which `idle` waits for: an
+    // `open` sent before that is answered by the shell but dropped by the page, which stays on
+    // the journal (on Windows the window can answer before the page is ready).
+    await app.idle(60_000);
     return app;
   }
 

@@ -1194,6 +1194,9 @@ async function waitFor(params: Params, reqId: number): Promise<Json> {
     if (now() - started >= ms) {
       fail('timeout', `The condition did not hold within ${ms} ms`, {
         route: currentRoute(),
+        // The shell's `open` and `navigate` are dropped by a page that has not loaded its
+        // notebook yet (useNativeAppEvents): a route that never came may be one of them.
+        ready: useAppStore.getState().ready,
         idle: isIdle(),
       });
     }
@@ -1501,6 +1504,10 @@ async function run(req: IpcUiRequestPayload): Promise<unknown> {
 }
 
 export async function executeIpcUiRequest(req: IpcUiRequestPayload): Promise<IpcUiReplyPayload> {
+  // The page's quiet is counted from the bridge's first request, whatever it asks: started by the
+  // first `idle` instead, a wait that never asked for one (a route's) would report the page busy
+  // when it gave up — its changes counted from that very moment.
+  watchChanges();
   try {
     const result = await run(req);
     return { reqId: req.reqId, ok: true, result };
