@@ -29,10 +29,14 @@ export function SettingsFlashcardsCard({
   const client = useAppStore((s) => s.client);
   const vaultPath = useAppStore((s) => s.vaultPath);
 
-  const [cfg, setCfg] = useState<FlashcardsSettingsDto | null>(null);
+  // The notebook's flashcard settings live in the store: the editor draws a deck note's clozes from
+  // them, so every change made here has to land there for open notes to redraw at once. `cfg` is
+  // the card's working copy of them, holding the drafts of the text fields until they are saved.
+  const storeCfg = useAppStore((s) => s.flashcardsSettings);
+  const saveFlashcardsSettings = useAppStore((s) => s.saveFlashcardsSettings);
+  const [cfg, setCfg] = useState<FlashcardsSettingsDto | null>(storeCfg);
   const {
     status: saveStatus,
-    isMounted,
     runPatch,
     retryFailed,
   } = useSaveStatus<FlashcardsSaveSettingsParams>();
@@ -57,7 +61,7 @@ export function SettingsFlashcardsCard({
       client.call('flashcards.stats', {}).catch(() => null),
     ]).then(([s, stats]) => {
       if (!active) return;
-      if (s) setCfg(s);
+      if (s) useAppStore.setState({ flashcardsSettings: s });
       if (stats) {
         setLoggedReviews(stats.loggedReviews);
         setMinReviews(stats.minReviewsForFit);
@@ -69,6 +73,11 @@ export function SettingsFlashcardsCard({
       active = false;
     };
   }, [client, vaultPath]);
+
+  // Follows the store: this card's own loads, saves and fits, and changes made elsewhere.
+  useEffect(() => {
+    if (storeCfg) setCfg(storeCfg);
+  }, [storeCfg]);
 
   useEffect(() => {
     if (!cfg) return;
@@ -89,11 +98,10 @@ export function SettingsFlashcardsCard({
 
   const sendPatch = useCallback(
     async (patch: FlashcardsSaveSettingsParams) => {
-      if (!client) return;
-      const next = await client.call('flashcards.saveSettings', patch);
-      if (isMounted()) setCfg(next);
+      // Throws when the save fails, so the status line shows the error and offers a retry.
+      await saveFlashcardsSettings(patch);
     },
-    [client, isMounted],
+    [saveFlashcardsSettings],
   );
 
   const savePatch = useCallback(
@@ -236,7 +244,9 @@ export function SettingsFlashcardsCard({
       const res = await client.call('flashcards.fitFsrs', { resetToDefaults });
       setFitResult(res);
       const refreshed = await client.call('flashcards.getSettings', {});
-      setCfg(refreshed);
+      if (useAppStore.getState().client === client) {
+        useAppStore.setState({ flashcardsSettings: refreshed });
+      }
     } catch (err) {
       setFitError(err instanceof Error ? err.message : String(err));
     } finally {
