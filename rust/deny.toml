@@ -55,23 +55,4 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zbus 5 under Tauri plugins (notification, opener, single-instance); merged into zbus 6" },
     { id = "RUSTSEC-2026-0371", reason = "zbus 5 under Tauri plugins (notification, opener, single-instance); merged into zbus 6" },
     { id = "RUSTSEC-2026-0372", reason = "zbus 5 under Tauri plugins (notification, opener, single-instance); merged into zbus 6" },
-
-    # --- Tracked lockfile upgrades (audited; scheduled for follow-up lockfile refresh + removal) ---
-    # ruzstd 0.8.3 (`rust/`, `src-tauri/`): used only by `brulion-agentusage` on local Codex
-    # rollout logs; fix requires breaking bump `ruzstd = "0.8"` -> `>=0.9.1` in `rust/Cargo.toml`.
-    { id = "RUSTSEC-2026-0344", reason = "ruzstd 0.8.3 in brulion-agentusage (local Codex logs only); tracked for 0.9.1+ upgrade" },
-    # serde_json 1.0.154 (`rust/` only; `src-tauri/`, `src-wasm/`, `plugins/` are on 1.0.157):
-    # Brulion does not use `serde_json::value::RawValue` (0649) or `HashMap<bool, _>` (0659);
-    # 0650 affects nested `$serde_json::private::RawValue` in `Value` parsing. Tracked for
-    # `cargo update -p serde_json` to >=1.0.157 in `rust/Cargo.lock`.
-    { id = "RUSTSEC-2026-0649", reason = "serde_json 1.0.154 in rust/ (RawValue unused); tracked for >=1.0.157 lockfile bump" },
-    { id = "RUSTSEC-2026-0650", reason = "serde_json 1.0.154 in rust/; tracked for >=1.0.157 lockfile bump" },
-    { id = "RUSTSEC-2026-0659", reason = "serde_json 1.0.154 in rust/ (bool map keys unused); tracked for >=1.0.157 lockfile bump" },
-    # serde / serde_core / serde_derive 1.0.229 (all four lockfiles, including `plugins/Cargo.lock`
-    # hashed by `builtin/SOURCE_SHA256`): yanked only for MSRV metadata mismatch (1.56 vs 1.71+,
-    # not a security issue; Brulion pins Rust 1.99). Tracked for coordinated lockfile bump to
-    # >=1.0.230 + built-in WASM plugin rebuild.
-    { crate = "serde@1.0.229", reason = "yanked for MSRV metadata mismatch (1.56 vs 1.71+), not security; tracked for >=1.0.230 bump" },
-    { crate = "serde_core@1.0.229", reason = "yanked for MSRV metadata mismatch (1.56 vs 1.71+), not security; tracked for >=1.0.230 bump" },
-    { crate = "serde_derive@1.0.229", reason = "yanked for MSRV metadata mismatch (1.56 vs 1.71+), not security; tracked for >=1.0.230 bump" },
 ]
