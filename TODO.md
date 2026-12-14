@@ -89,20 +89,6 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
   * **Tests:** `cargo test` in `rust/`, `src-tauri/`, and `plugins/` (including
     `brulion-wasm-plugins` `builtin_freshness`), plus `npm --prefix web run check`.
 
-* **Accept German habit state words in `nawyki` (WASM + Luau) and `brulion-cli habit set`**
-  *(proposed by Opus 5.5 in PR #340, verified 2026-12-14)*
-  * **Problem:** `plugins/nawyki/src/model.rs:45-47` and
-    `rust/crates/brulion-extensions/builtin/nawyki.luau:1174-1176` only parse English and Polish
-    habit state words (`done`/`zrobione`, `skipped`/`pominięte`, `open`/`brak`), and
-    `plugins/nawyki/src/i18n.rs:303`, `rust/crates/brulion-cli/src/registry/defs.rs:1480`, and
-    `rust/crates/brulion-cli/src/commands/habits.rs:284` list no German habit state words.
-  * **Done when:** Both the WASM `nawyki` plugin and Luau `nawyki.luau` accept German habit state
-    words (e.g. `erledigt`, `ja`, `übersprungen`/`uebersprungen`/`abgebrochen`, `offen`/`keine`),
-    the German/CLI help and error messages list them, and `nawyki.wasm` + `builtin/SOURCE_SHA256`
-    are rebuilt via `scripts/build-wasm-plugins.sh`.
-  * **Tests:** `plugins/nawyki` unit tests, `brulion-wasm-plugins` `builtin_freshness`, and
-    `brulion-cli` `habit set` integration tests with German words (including umlauts).
-
 * **Wire `brulion_tr::set_translator` to the active UI language across `brulion-app-shell`,
   `src-tauri`, and `src-wasm`** *(proposed by Opus 5.5 in PR #357, 2026-12-14)*
   * **Problem:** No production host calls `brulion_tr::set_translator(brulion_tr::catalog_translator(lang))`
