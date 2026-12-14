@@ -112,27 +112,6 @@ no open items left.
     names); Playwright in `tests/web/` against a small Node WebDAV fixture server, checking the
     tree after two runs and after a remote delete.
 
-* **Stop the RPC storm and the whole-vault word count after every editor command** *(proposed by
-  Fable 5.2 audit, 2026-12-13)*
-  * **Problem:** One editor command on a page (Enter, Tab, a task toggle, a blur that saves a
-    draft) costs about 25 RPCs through the single `Mutex<AppBackend>`: `runEditorCommand` issues 8
-    derived calls (`web/src/store/appStore.ts:3635-3651`), and the `vault.changed` event the same
-    command emits triggers an uncoalesced `refreshCoreData()` (`:2194-2198`) with 9 more
-    (`:2680-2712`) plus 7 for the open page including a second `page.read` (`:2744-2755`). Two of
-    them are `stats.summary`, whose vault half runs `count_markdown` over every Markdown file
-    (`rust/crates/brulion-app-shell/src/lifecycle.rs:867-884`), so each command costs time
-    proportional to the whole notebook. This is worst on Android and in the WASM build.
-  * **Done when:** Vault totals are kept incrementally (per-file counts cached by content key and
-    updated in `sync_vault_events`), or page stats and vault stats are split so editing asks only
-    for page stats; `refreshCoreData` is coalesced (one in flight, one queued) and skips what the
-    originating command already refreshed; one editor command on a page causes at most one
-    `stats.summary` and no duplicate `tree.list`/`tasks.list`/`tags.list`; the frontend keeps its
-    "no roll-back while typing" guarantees (`derivedRefreshSeq`, `ownCommandsRef`).
-  * **Tests:** A `brulion-app-shell` test with a counting hook showing that `stats.summary` after
-    one edit recounts only the changed file, with totals equal to a full recount (Polish text,
-    rename, delete, external change); Vitest counting RPCs per `runEditorCommand` and per burst of
-    `vault.changed` events; before/after timings on a generated 5,000-note vault in the PR.
-
 * **Contain render errors: React error boundaries around the app and each view** *(proposed by
   Fable 5.2 audit, 2026-12-13)*
   * **Problem:** `web/src` has no error boundary (`createRoot(rootEl).render(...)` in

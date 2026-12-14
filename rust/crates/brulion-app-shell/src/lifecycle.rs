@@ -6,22 +6,22 @@
 //! time queries use the injected [`LifecycleContext`], ensuring 100% deterministic parity across
 //! desktop, Android, and WebAssembly (`wasm32`) targets.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use brulion_dates::{Date, Now, UiLocale, Weekday, add_days, days_to, iso_date, parse_iso_date};
-use brulion_index::VaultIndex;
+use brulion_index::{VaultIndex, content_key, is_indexable};
 use brulion_markdown::templates::{TemplateVars, apply_template};
 use brulion_markdown::{TaskStatus, find_frontmatter, is_encrypted_note_path};
 use brulion_notebook::cleanup::unreferenced_files;
 use brulion_notebook::create_page;
 use brulion_notebook::periodicnotes::periodic_file_for;
 use brulion_periodic::{Period, date_from_path, parse_period_phrase, period_label, period_start};
-use brulion_stats::{CountOptions, count_markdown, reading_minutes};
+use brulion_stats::{CountOptions, TextStats, count_markdown, reading_minutes};
 use brulion_util::paths;
 use brulion_util::unicode::to_lower;
 use brulion_vault::config::VaultConfig;
 use brulion_vault::util::{is_strictly_within, is_within};
-use brulion_vault::{ChangeSource, TRASH_FOLDER, Vault};
+use brulion_vault::{ChangeSource, ChangeType, TRASH_FOLDER, Vault, VaultEvent};
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 
@@ -800,16 +800,450 @@ fn template_preview(content: &str) -> String {
 
 // ---- Page & Vault Statistics (`brulion-stats`) --------------------------------------------------
 
+/// Cached word/character counts for a single Markdown file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FileTextCounts {
+    pub words: usize,
+    pub characters: usize,
+    pub characters_no_spaces: usize,
+}
+
+impl From<TextStats> for FileTextCounts {
+    fn from(stats: TextStats) -> Self {
+        Self {
+            words: stats.words,
+            characters: stats.characters,
+            characters_no_spaces: stats.characters_no_spaces,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CachedFileStats {
+    /// Content hash (`brulion_index::content_key`) of the Markdown text counted, or `None` when
+    /// the file existed in `vault.markdown_files()` but could not be read.
+    content_key: Option<u64>,
+    counts: FileTextCounts,
+    /// `true` when this entry tracks an indexed note in [`VaultIndex`]; `false` for unindexed
+    /// Markdown files such as sync conflict copies.
+    indexed: bool,
+}
+
+/// Incremental per-file Markdown statistics cache for an open vault.
+///
+/// Populated lazily on the first `stats.summary` request (so opening a vault incurs zero extra
+/// `count_markdown` work on cold start), then updated incrementally via
+/// [`VaultIndex::changes_since`] and [`VaultEvent`]s so editing one note recounts only that note
+/// instead of every Markdown file in the vault. Across a same-vault reload (e.g. external edits),
+/// the previous cache is carried forward and reconciled by `(path, content_key)` so unchanged
+/// files are not recounted either.
+#[derive(Debug, Clone)]
+pub struct VaultStatsCache {
+    initialized: bool,
+    needs_reconcile: bool,
+    options: CountOptions,
+    files: HashMap<String, CachedFileStats>,
+    total_words: u64,
+    total_chars: u64,
+    total_chars_no_spaces: u64,
+    index_serial: u64,
+    index_version: Option<i64>,
+    dirty_unindexed: HashSet<String>,
+}
+
+impl Default for VaultStatsCache {
+    fn default() -> Self {
+        Self {
+            initialized: false,
+            needs_reconcile: false,
+            options: CountOptions { page: true },
+            files: HashMap::new(),
+            total_words: 0,
+            total_chars: 0,
+            total_chars_no_spaces: 0,
+            index_serial: 0,
+            index_version: None,
+            dirty_unindexed: HashSet::new(),
+        }
+    }
+}
+
+impl VaultStatsCache {
+    /// Carries previously cached `(path, content_key) -> counts` entries across a same-vault
+    /// reload (external file changes) so unchanged notes do not need to be recounted on the next
+    /// `stats.summary` call.
+    pub fn carry_across_reload(mut self) -> Self {
+        if !self.initialized {
+            return Self::default();
+        }
+        self.needs_reconcile = true;
+        self.dirty_unindexed.clear();
+        self
+    }
+
+    /// Forces the next [`Self::sync_with`] call to reconcile against `vault.markdown_files()`,
+    /// still reusing cached entries whose `(path, content_key)` and [`CountOptions`] match.
+    pub fn mark_reconcile(&mut self) {
+        if self.initialized {
+            self.needs_reconcile = true;
+        }
+    }
+
+    /// Records [`VaultEvent`]s observed during `sync_vault_events` so non-indexed Markdown files
+    /// (such as sync conflict copies) stay accurately synchronized alongside [`VaultIndex`].
+    pub fn note_vault_events(&mut self, events: &[VaultEvent]) {
+        if !self.initialized {
+            return;
+        }
+        for event in events {
+            match event {
+                VaultEvent::Changed { changes, .. } => {
+                    for c in changes {
+                        match c.kind {
+                            ChangeType::Created | ChangeType::Modified => {
+                                if paths::is_markdown(&c.path) && !is_indexable(&c.path) {
+                                    self.dirty_unindexed.insert(c.path.clone());
+                                }
+                            }
+                            ChangeType::Deleted => {
+                                if paths::is_markdown(&c.path)
+                                    && (!is_indexable(&c.path)
+                                        || self.files.get(&c.path).is_some_and(|e| !e.indexed))
+                                {
+                                    self.dirty_unindexed.insert(c.path.clone());
+                                }
+                            }
+                            ChangeType::Renamed => {
+                                if paths::is_markdown(&c.old_path)
+                                    && (!is_indexable(&c.old_path)
+                                        || self.files.get(&c.old_path).is_some_and(|e| !e.indexed))
+                                {
+                                    self.dirty_unindexed.insert(c.old_path.clone());
+                                }
+                                if paths::is_markdown(&c.path) && !is_indexable(&c.path) {
+                                    self.dirty_unindexed.insert(c.path.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+                VaultEvent::ConfigChanged => {
+                    // Vault config changes may reclassify ignored/journal/dialect behavior;
+                    // reconcile cheaply by content_key on the next stats request.
+                    self.needs_reconcile = true;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Brings the cache up to date with `vault` and `index` under `options`, invoking `count_fn`
+    /// only for Markdown files whose content or `options` changed.
+    pub fn sync_with<F>(
+        &mut self,
+        vault: &mut Vault,
+        index: &VaultIndex,
+        options: CountOptions,
+        mut count_fn: F,
+    ) where
+        F: FnMut(&str, &CountOptions) -> TextStats,
+    {
+        if !self.initialized
+            || self.needs_reconcile
+            || self.options != options
+            || self.index_serial != index.serial()
+            || self.index_version.is_none()
+        {
+            self.reconcile(vault, index, options, &mut count_fn);
+            return;
+        }
+
+        let prev_ver = self.index_version.expect("checked is_some above");
+        if prev_ver != index.version() {
+            let changes = index.changes_since(prev_ver);
+            if !changes.complete {
+                self.reconcile(vault, index, options, &mut count_fn);
+                return;
+            }
+            for path in &changes.notes {
+                if !paths::is_markdown(path) {
+                    continue;
+                }
+                if let Some(idx_entry) = index.shared_entry(path) {
+                    let ck = Some(idx_entry.content_key);
+                    if self
+                        .files
+                        .get(path.as_ref())
+                        .is_some_and(|prev| prev.content_key == ck && prev.indexed)
+                    {
+                        continue;
+                    }
+                    let counts = FileTextCounts::from(count_fn(&idx_entry.content, &options));
+                    self.upsert_entry(
+                        path.to_string(),
+                        CachedFileStats {
+                            content_key: ck,
+                            counts,
+                            indexed: true,
+                        },
+                    );
+                } else if vault.exists(path) && !paths::is_ignored(path) {
+                    self.dirty_unindexed.insert(path.to_string());
+                } else {
+                    self.remove_entry(path);
+                }
+            }
+            self.index_version = Some(index.version());
+        }
+
+        if !self.dirty_unindexed.is_empty() {
+            let dirty: Vec<String> = self.dirty_unindexed.drain().collect();
+            for path in dirty {
+                if !paths::is_markdown(&path) || paths::is_ignored(&path) || !vault.exists(&path) {
+                    self.remove_entry(&path);
+                    continue;
+                }
+                if let Some(idx_entry) = index.shared_entry(&path) {
+                    let ck = Some(idx_entry.content_key);
+                    if self
+                        .files
+                        .get(&path)
+                        .is_some_and(|prev| prev.content_key == ck && prev.indexed)
+                    {
+                        continue;
+                    }
+                    let counts = FileTextCounts::from(count_fn(&idx_entry.content, &options));
+                    self.upsert_entry(
+                        path,
+                        CachedFileStats {
+                            content_key: ck,
+                            counts,
+                            indexed: true,
+                        },
+                    );
+                } else if let Some(text) = vault.read_text_shared(&path) {
+                    let ck = Some(content_key(&text));
+                    if self
+                        .files
+                        .get(&path)
+                        .is_some_and(|prev| prev.content_key == ck && !prev.indexed)
+                    {
+                        continue;
+                    }
+                    let counts = FileTextCounts::from(count_fn(&text, &options));
+                    self.upsert_entry(
+                        path,
+                        CachedFileStats {
+                            content_key: ck,
+                            counts,
+                            indexed: false,
+                        },
+                    );
+                } else {
+                    self.upsert_entry(
+                        path,
+                        CachedFileStats {
+                            content_key: None,
+                            counts: FileTextCounts::default(),
+                            indexed: false,
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    fn reconcile<F>(
+        &mut self,
+        vault: &mut Vault,
+        index: &VaultIndex,
+        options: CountOptions,
+        count_fn: &mut F,
+    ) where
+        F: FnMut(&str, &CountOptions) -> TextStats,
+    {
+        let reuse_prev = self.initialized && self.options == options;
+        let mut prev_files = if reuse_prev {
+            std::mem::take(&mut self.files)
+        } else {
+            self.files.clear();
+            HashMap::new()
+        };
+        self.dirty_unindexed.clear();
+
+        let markdown_files = vault.markdown_files();
+        let mut next_files = HashMap::with_capacity(markdown_files.len());
+        let mut total_words: u64 = 0;
+        let mut total_chars: u64 = 0;
+        let mut total_chars_no_spaces: u64 = 0;
+
+        for file in markdown_files {
+            let entry = if let Some(idx_entry) = index.shared_entry(&file.path) {
+                let ck = Some(idx_entry.content_key);
+                if let Some(prev) = prev_files.remove(&file.path)
+                    && prev.content_key == ck
+                {
+                    CachedFileStats {
+                        content_key: ck,
+                        counts: prev.counts,
+                        indexed: true,
+                    }
+                } else {
+                    let counts = FileTextCounts::from(count_fn(&idx_entry.content, &options));
+                    CachedFileStats {
+                        content_key: ck,
+                        counts,
+                        indexed: true,
+                    }
+                }
+            } else if let Some(text) = vault.read_text_shared(&file.path) {
+                let ck = Some(content_key(&text));
+                if let Some(prev) = prev_files.remove(&file.path)
+                    && prev.content_key == ck
+                {
+                    CachedFileStats {
+                        content_key: ck,
+                        counts: prev.counts,
+                        indexed: false,
+                    }
+                } else {
+                    let counts = FileTextCounts::from(count_fn(&text, &options));
+                    CachedFileStats {
+                        content_key: ck,
+                        counts,
+                        indexed: false,
+                    }
+                }
+            } else {
+                CachedFileStats {
+                    content_key: None,
+                    counts: FileTextCounts::default(),
+                    indexed: false,
+                }
+            };
+
+            total_words = total_words.saturating_add(entry.counts.words as u64);
+            total_chars = total_chars.saturating_add(entry.counts.characters as u64);
+            total_chars_no_spaces =
+                total_chars_no_spaces.saturating_add(entry.counts.characters_no_spaces as u64);
+            next_files.insert(file.path, entry);
+        }
+
+        self.files = next_files;
+        self.total_words = total_words;
+        self.total_chars = total_chars;
+        self.total_chars_no_spaces = total_chars_no_spaces;
+        self.options = options;
+        self.index_serial = index.serial();
+        self.index_version = Some(index.version());
+        self.initialized = true;
+        self.needs_reconcile = false;
+    }
+
+    fn remove_entry(&mut self, path: &str) {
+        if let Some(old) = self.files.remove(path) {
+            self.total_words = self.total_words.saturating_sub(old.counts.words as u64);
+            self.total_chars = self
+                .total_chars
+                .saturating_sub(old.counts.characters as u64);
+            self.total_chars_no_spaces = self
+                .total_chars_no_spaces
+                .saturating_sub(old.counts.characters_no_spaces as u64);
+        }
+    }
+
+    fn upsert_entry(&mut self, path: String, next: CachedFileStats) {
+        if let Some(old) = self.files.insert(path, next) {
+            self.total_words = self.total_words.saturating_sub(old.counts.words as u64);
+            self.total_chars = self
+                .total_chars
+                .saturating_sub(old.counts.characters as u64);
+            self.total_chars_no_spaces = self
+                .total_chars_no_spaces
+                .saturating_sub(old.counts.characters_no_spaces as u64);
+        }
+        self.total_words = self.total_words.saturating_add(next.counts.words as u64);
+        self.total_chars = self
+            .total_chars
+            .saturating_add(next.counts.characters as u64);
+        self.total_chars_no_spaces = self
+            .total_chars_no_spaces
+            .saturating_add(next.counts.characters_no_spaces as u64);
+    }
+
+    fn cached_counts_for(
+        &self,
+        path: &str,
+        index: &VaultIndex,
+        content: &str,
+    ) -> Option<FileTextCounts> {
+        let entry = self.files.get(path)?;
+        if entry.indexed
+            && let Some(idx_entry) = index.shared_entry(path)
+            && &*idx_entry.content == content
+            && entry.content_key == Some(idx_entry.content_key)
+        {
+            return Some(entry.counts);
+        }
+        if entry.content_key == Some(content_key(content)) {
+            return Some(entry.counts);
+        }
+        None
+    }
+
+    pub fn total_pages(&self) -> usize {
+        self.files.len()
+    }
+
+    pub fn totals(&self) -> FileTextCounts {
+        FileTextCounts {
+            words: usize::try_from(self.total_words).unwrap_or(usize::MAX),
+            characters: usize::try_from(self.total_chars).unwrap_or(usize::MAX),
+            characters_no_spaces: usize::try_from(self.total_chars_no_spaces).unwrap_or(usize::MAX),
+        }
+    }
+}
+
 pub fn build_stats_summary(
     vault: &mut Vault,
     index: &VaultIndex,
+    stats_cache: &mut VaultStatsCache,
     params: &StatsSummaryParams,
     today: Date,
     override_page_content: Option<&str>,
+    markdown_count_calls: &mut u64,
 ) -> Result<StatsSummaryResult, RpcError> {
+    build_stats_summary_with_counter(
+        vault,
+        index,
+        stats_cache,
+        params,
+        today,
+        override_page_content,
+        |text, options| {
+            *markdown_count_calls = markdown_count_calls.saturating_add(1);
+            count_markdown(text, options)
+        },
+    )
+}
+
+pub fn build_stats_summary_with_counter<F>(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    stats_cache: &mut VaultStatsCache,
+    params: &StatsSummaryParams,
+    today: Date,
+    override_page_content: Option<&str>,
+    mut count_fn: F,
+) -> Result<StatsSummaryResult, RpcError>
+where
+    F: FnMut(&str, &CountOptions) -> TextStats,
+{
     let count_options = CountOptions { page: true };
 
-    let page = match params
+    // Validate pageId before touching the vault stats cache so invalid/missing pages return the
+    // exact same errors as before.
+    let requested_page = match params
         .page_id
         .as_deref()
         .map(str::trim)
@@ -817,72 +1251,76 @@ pub fn build_stats_summary(
     {
         Some(raw) => {
             let norm = normalize_vault_path(raw, "pageId")?;
-            let content = if let Some(decrypted) = override_page_content {
-                decrypted.to_string()
+            let page_source = if let Some(decrypted) = override_page_content {
+                PageStatsSource::Override(decrypted)
             } else if is_encrypted_note_path(&norm) {
                 if !vault.exists(&norm) {
                     return Err(RpcError::not_found(format!("Page not found: {norm}")));
                 }
-                String::new()
+                PageStatsSource::LockedEncrypted
             } else {
-                vault
-                    .read_text(&norm)
-                    .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?
+                let text = vault
+                    .read_text_shared(&norm)
+                    .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?;
+                PageStatsSource::VaultText(text)
             };
-            let stats = count_markdown(&content, &count_options);
-            let lines = if content.is_empty() {
-                0
-            } else {
-                content.split('\n').count()
-            };
-            let page_tasks = index.tasks_of(&norm);
-            let open_tasks = page_tasks
-                .iter()
-                .filter(|t| is_open_task(t.task.status))
-                .count();
-            let done_tasks = page_tasks
-                .iter()
-                .filter(|t| t.task.status == TaskStatus::Done)
-                .count();
-            let outgoing_links = index.outgoing_links(&norm).len();
-            let backlinks = index.backlinks(&norm).len();
-
-            Some(PageStatsDto {
-                page_id: norm.clone(),
-                title: note_display_title(&norm),
-                words: stats.words,
-                characters: stats.characters,
-                characters_no_spaces: stats.characters_no_spaces,
-                reading_minutes: stats.reading_minutes,
-                lines,
-                open_tasks,
-                done_tasks,
-                outgoing_links,
-                backlinks,
-            })
+            Some((norm, page_source))
         }
         None => None,
     };
 
-    let markdown_files = vault.markdown_files();
-    let total_pages = markdown_files.len();
-    let mut total_words: usize = 0;
-    let mut total_chars: usize = 0;
-    let mut total_chars_no_spaces: usize = 0;
+    // Bring incremental vault totals up to date first (recounting only changed files), so an open
+    // Markdown page can reuse its cached counts with zero redundant `count_markdown` call.
+    stats_cache.sync_with(vault, index, count_options, &mut count_fn);
 
-    for file in &markdown_files {
-        let stats = if let Some(cached) = index.content(&file.path) {
-            count_markdown(&cached, &count_options)
-        } else if let Some(text) = vault.read_text(&file.path) {
-            count_markdown(&text, &count_options)
-        } else {
-            continue;
+    let page = requested_page.map(|(norm, source)| {
+        let (counts, lines) = match source {
+            PageStatsSource::Override(text) => {
+                let stats = FileTextCounts::from(count_fn(text, &count_options));
+                let lines = count_lines(text);
+                (stats, lines)
+            }
+            PageStatsSource::LockedEncrypted => (FileTextCounts::default(), 0),
+            PageStatsSource::VaultText(text) => {
+                let counts = stats_cache
+                    .cached_counts_for(&norm, index, &text)
+                    .unwrap_or_else(|| FileTextCounts::from(count_fn(&text, &count_options)));
+                let lines = count_lines(&text);
+                (counts, lines)
+            }
         };
-        total_words = total_words.saturating_add(stats.words);
-        total_chars = total_chars.saturating_add(stats.characters);
-        total_chars_no_spaces = total_chars_no_spaces.saturating_add(stats.characters_no_spaces);
-    }
+        let page_tasks = index.tasks_of(&norm);
+        let open_tasks = page_tasks
+            .iter()
+            .filter(|t| is_open_task(t.task.status))
+            .count();
+        let done_tasks = page_tasks
+            .iter()
+            .filter(|t| t.task.status == TaskStatus::Done)
+            .count();
+        let outgoing_links = index.outgoing_links(&norm).len();
+        let backlinks = index.backlinks(&norm).len();
 
+        PageStatsDto {
+            page_id: norm.clone(),
+            title: note_display_title(&norm),
+            words: counts.words,
+            characters: counts.characters,
+            characters_no_spaces: counts.characters_no_spaces,
+            reading_minutes: reading_minutes(counts.words),
+            lines,
+            open_tasks,
+            done_tasks,
+            outgoing_links,
+            backlinks,
+        }
+    });
+
+    let total_pages = stats_cache.total_pages();
+    let totals = stats_cache.totals();
+    let total_words = totals.words;
+    let total_chars = totals.characters;
+    let total_chars_no_spaces = totals.characters_no_spaces;
     let total_reading_minutes = reading_minutes(total_words);
     let all_tasks = index.tasks();
     let total_tasks_open = all_tasks
@@ -918,6 +1356,20 @@ pub fn build_stats_summary(
             longest_journal_streak_days,
         },
     })
+}
+
+enum PageStatsSource<'a> {
+    Override(&'a str),
+    LockedEncrypted,
+    VaultText(std::sync::Arc<str>),
+}
+
+fn count_lines(content: &str) -> usize {
+    if content.is_empty() {
+        0
+    } else {
+        content.split('\n').count()
+    }
 }
 
 fn is_open_task(status: TaskStatus) -> bool {
@@ -989,4 +1441,172 @@ fn format_local_datetime(ms: i64, tz: &TimeZone) -> String {
         dt.hour(),
         dt.minute()
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use brulion_notebook::dialect_config;
+    use brulion_vault::{MemFs, VaultClock};
+
+    use super::*;
+    use crate::vault_ops::sync_vault_events_with_stats;
+
+    struct TestVaultClock;
+
+    impl VaultClock for TestVaultClock {
+        fn now_ms(&self) -> i64 {
+            1_796_652_000_000
+        }
+
+        fn time_zone(&self) -> TimeZone {
+            TimeZone::UTC
+        }
+    }
+
+    fn open_test_vault(fs: &MemFs) -> (Vault, VaultIndex) {
+        let clock: Arc<dyn VaultClock> = Arc::new(TestVaultClock);
+        let mut vault = Vault::new(
+            "/vault",
+            "/vault/.brulion/state",
+            Arc::new(fs.clone()),
+            clock,
+        );
+        vault.open().expect("open vault");
+        let mut index = VaultIndex::new(dialect_config(vault.config()));
+        for file in vault.markdown_files() {
+            if let Some(text) = vault.read_text(&file.path) {
+                index.update(&file.path, &text);
+            }
+        }
+        (vault, index)
+    }
+
+    fn reference_full_totals(
+        vault: &mut Vault,
+        index: &VaultIndex,
+        options: &CountOptions,
+    ) -> (usize, FileTextCounts) {
+        let files = vault.markdown_files();
+        let mut totals = FileTextCounts::default();
+        for f in &files {
+            let stats = if let Some(cached) = index.content(&f.path) {
+                count_markdown(&cached, options)
+            } else if let Some(text) = vault.read_text(&f.path) {
+                count_markdown(&text, options)
+            } else {
+                continue;
+            };
+            totals.words = totals.words.saturating_add(stats.words);
+            totals.characters = totals.characters.saturating_add(stats.characters);
+            totals.characters_no_spaces = totals
+                .characters_no_spaces
+                .saturating_add(stats.characters_no_spaces);
+        }
+        (files.len(), totals)
+    }
+
+    #[test]
+    fn vault_stats_cache_recounts_only_changed_file_and_invalidates_on_count_options_change() {
+        let fs = MemFs::new();
+        fs.mkdir_p("/vault");
+        fs.write_file(
+            "/vault/Front.md",
+            b"---\ntitle: Zaz\xc3\xb3\xc5\x82\xc4\x87\ntags: [test]\n---\n# Nag\xc5\x82\xc3\xb3wek\nS\xc5\x82owa polskie \xc4\x85\xc4\x87\xc4\x99\xc5\x82\xc5\x84\xc3\xb3\xc5\x9b\xc5\xba\xc5\xbc.\n",
+            None,
+        );
+        for i in 1..=8 {
+            fs.write_file(
+                &format!("/vault/Note{i}.md"),
+                format!("# Notatka {i}\nTreść numer {i}: żółw i gęś.\n").as_bytes(),
+                None,
+            );
+        }
+
+        let (mut vault, mut index) = open_test_vault(&fs);
+        let mut cache = VaultStatsCache::default();
+
+        // 1. Cold sync counts every markdown file once (9 files).
+        let mut calls = 0usize;
+        cache.sync_with(&mut vault, &index, CountOptions { page: true }, |t, o| {
+            calls += 1;
+            count_markdown(t, o)
+        });
+        assert_eq!(calls, 9);
+        assert_eq!(
+            (cache.total_pages(), cache.totals()),
+            reference_full_totals(&mut vault, &index, &CountOptions { page: true })
+        );
+
+        // 2. Edit one note -> hook fires exactly ONCE.
+        assert!(vault.write_text(
+            "Note3.md",
+            "# Notatka 3\nZmieniona treść z 1\u{00A0}500 słowami: ąćęłńóśźż.\n",
+            ChangeSource::User
+        ));
+        sync_vault_events_with_stats(&mut vault, &mut index, &mut cache);
+        calls = 0;
+        cache.sync_with(&mut vault, &index, CountOptions { page: true }, |t, o| {
+            calls += 1;
+            count_markdown(t, o)
+        });
+        assert_eq!(calls, 1, "editing 1 note must recount only that 1 note");
+        assert_eq!(
+            (cache.total_pages(), cache.totals()),
+            reference_full_totals(&mut vault, &index, &CountOptions { page: true })
+        );
+
+        // 3. Changing CountOptions (`page: true` -> `page: false`) forces a full recount so
+        //    frontmatter lines in Front.md are counted accurately.
+        calls = 0;
+        cache.sync_with(&mut vault, &index, CountOptions { page: false }, |t, o| {
+            calls += 1;
+            count_markdown(t, o)
+        });
+        assert_eq!(
+            calls, 9,
+            "CountOptions change must recount all cached files"
+        );
+        let (ref_pages, ref_totals) =
+            reference_full_totals(&mut vault, &index, &CountOptions { page: false });
+        assert_eq!(
+            (cache.total_pages(), cache.totals()),
+            (ref_pages, ref_totals)
+        );
+        assert!(
+            ref_totals.words
+                > reference_full_totals(&mut vault, &index, &CountOptions { page: true })
+                    .1
+                    .words
+        );
+
+        // 4. Non-indexed conflict copy created & removed via sync_vault_events_with_stats stays exact.
+        let conflict = "Note1.sync-conflict-20261207-140000-ABCDEFG.md";
+        assert!(vault.write_text(conflict, "Konfliktowa treść: źdźbło.\n", ChangeSource::User));
+        sync_vault_events_with_stats(&mut vault, &mut index, &mut cache);
+        calls = 0;
+        cache.sync_with(&mut vault, &index, CountOptions { page: false }, |t, o| {
+            calls += 1;
+            count_markdown(t, o)
+        });
+        assert_eq!(calls, 1);
+        assert_eq!(
+            (cache.total_pages(), cache.totals()),
+            reference_full_totals(&mut vault, &index, &CountOptions { page: false })
+        );
+
+        assert!(vault.remove_permanently(conflict, ChangeSource::User));
+        sync_vault_events_with_stats(&mut vault, &mut index, &mut cache);
+        calls = 0;
+        cache.sync_with(&mut vault, &index, CountOptions { page: false }, |t, o| {
+            calls += 1;
+            count_markdown(t, o)
+        });
+        assert_eq!(calls, 0, "deleting a conflict copy needs zero recounts");
+        assert_eq!(
+            (cache.total_pages(), cache.totals()),
+            reference_full_totals(&mut vault, &index, &CountOptions { page: false })
+        );
+    }
 }

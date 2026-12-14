@@ -1,0 +1,502 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  BrulionClient,
+  createMockTransport,
+  type RpcMethodName,
+  type RpcParams,
+  type RpcResult,
+  type RpcTransport,
+  type ShellEvent,
+} from '@/rpc';
+import { useAppStore } from './appStore';
+
+interface RecordedCall {
+  method: RpcMethodName;
+  params: unknown;
+}
+
+function countByMethod(calls: RecordedCall[], method: RpcMethodName): number {
+  return calls.filter((c) => c.method === method).length;
+}
+
+function createDeferred() {
+  let resolve!: () => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<void>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+async function flushAsync(ms = 30): Promise<void> {
+  await new Promise((r) => setTimeout(r, ms));
+}
+
+describe('runEditorCommand RPC storm elimination & refreshCoreData coalescing', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  afterEach(() => {
+    useAppStore.getState().dispose();
+    vi.restoreAllMocks();
+  });
+
+  it('issues at most one stats.summary and zero duplicate tree/tasks/tags/page.read RPCs per runEditorCommand on a page (sync event-first transport)', async () => {
+    const base = createMockTransport({ language: 'pl' });
+    const calls: RecordedCall[] = [];
+    const transport: RpcTransport = {
+      kind: base.kind,
+      call: async <M extends RpcMethodName>(method: M, params: RpcParams<M>) => {
+        calls.push({ method, params });
+        return base.call(method, params);
+      },
+      subscribe: (listener) => base.subscribe(listener),
+      dispose: () => base.dispose?.(),
+    };
+
+    const client = new BrulionClient(transport);
+    await useAppStore.getState().bootstrap(client);
+
+    const page = useAppStore
+      .getState()
+      .tree!.folders.flatMap((f) => f.pages)
+      .find((p) => !p.isJournal)!;
+    await useAppStore.getState().openPage(page.id);
+    await flushAsync();
+
+    calls.length = 0;
+
+    const res = await useAppStore.getState().runEditorCommand(page.id, {
+      type: 'appendBlock',
+      text: 'Zażółć gęślą jaźń #test',
+      indent: 0,
+    });
+    await flushAsync();
+
+    expect(res).not.toBeNull();
+    expect(useAppStore.getState().activePage?.blocks.some((b) => b.text.includes('Zażółć'))).toBe(
+      true,
+    );
+
+    expect(countByMethod(calls, 'editor.command')).toBe(1);
+    expect(countByMethod(calls, 'stats.summary')).toBeLessThanOrEqual(1);
+    expect(countByMethod(calls, 'tree.list')).toBe(1);
+    expect(countByMethod(calls, 'tasks.list')).toBe(1);
+    expect(countByMethod(calls, 'tags.list')).toBe(1);
+    expect(countByMethod(calls, 'page.backlinks')).toBe(1);
+    expect(countByMethod(calls, 'page.outline')).toBe(1);
+    expect(countByMethod(calls, 'page.richBlocks')).toBe(1);
+    expect(countByMethod(calls, 'page.read')).toBe(0);
+    expect(countByMethod(calls, 'journal.list')).toBe(0);
+    expect(countByMethod(calls, 'tabs.state')).toBe(0);
+    expect(countByMethod(calls, 'notifications.list')).toBe(0);
+    expect(countByMethod(calls, 'agents.list')).toBe(0);
+    expect(countByMethod(calls, 'calendar.range')).toBe(0);
+    expect(calls.length).toBeLessThanOrEqual(8);
+  });
+
+  it('skips duplicate refreshCoreData when vault.changed arrives asynchronously AFTER editor.command resolves (Tauri IPC ordering) while still reacting to genuine external changes', async () => {
+    const base = createMockTransport({ language: 'pl' });
+    const calls: RecordedCall[] = [];
+    const listeners = new Set<(ev: ShellEvent) => void>();
+    let delayVaultChangedFromEditor = false;
+    let deferredOwnEvent: ShellEvent | null = null;
+
+    base.subscribe((ev) => {
+      if (delayVaultChangedFromEditor && ev.type === 'vault.changed') {
+        deferredOwnEvent = ev;
+        return;
+      }
+      for (const listener of listeners) {
+        listener(ev);
+      }
+    });
+
+    const emitManual = (ev: ShellEvent) => {
+      for (const listener of listeners) {
+        listener(ev);
+      }
+    };
+
+    const transport: RpcTransport = {
+      kind: 'tauri',
+      call: async <M extends RpcMethodName>(method: M, params: RpcParams<M>) => {
+        calls.push({ method, params });
+        if (method === 'editor.command') {
+          delayVaultChangedFromEditor = true;
+          try {
+            const out = await base.call(method, params);
+            const evToDelay = deferredOwnEvent;
+            deferredOwnEvent = null;
+            if (evToDelay) {
+              setTimeout(() => emitManual(evToDelay), 5);
+            }
+            return out;
+          } finally {
+            delayVaultChangedFromEditor = false;
+          }
+        }
+        return base.call(method, params);
+      },
+      subscribe: (listener) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+      dispose: () => {
+        listeners.clear();
+        base.dispose?.();
+      },
+    };
+
+    const client = new BrulionClient(transport);
+    await useAppStore.getState().bootstrap(client);
+    const page = useAppStore
+      .getState()
+      .tree!.folders.flatMap((f) => f.pages)
+      .find((p) => !p.isJournal)!;
+    await useAppStore.getState().openPage(page.id);
+    await flushAsync();
+
+    calls.length = 0;
+
+    await useAppStore.getState().runEditorCommand(page.id, {
+      type: 'appendBlock',
+      text: 'Edycja Tauri ąćęłńóśźż',
+      indent: 0,
+    });
+    // Wait past the 5ms delayed IPC event delivery.
+    await flushAsync(40);
+
+    expect(countByMethod(calls, 'stats.summary')).toBe(1);
+    expect(countByMethod(calls, 'tree.list')).toBe(1);
+    expect(countByMethod(calls, 'tasks.list')).toBe(1);
+    expect(countByMethod(calls, 'tags.list')).toBe(1);
+    expect(countByMethod(calls, 'page.read')).toBe(0);
+    expect(calls.length).toBeLessThanOrEqual(8);
+
+    // Now simulate a genuine external disk change (watcher -> vault.changed).
+    calls.length = 0;
+    const vaultPath = useAppStore.getState().vaultPath!;
+    emitManual({ type: 'vault.changed', vaultPath, reason: 'pages' });
+    await flushAsync(40);
+
+    expect(countByMethod(calls, 'tree.list')).toBe(1);
+    expect(countByMethod(calls, 'page.read')).toBe(1);
+    expect(countByMethod(calls, 'stats.summary')).toBe(1);
+  });
+
+  it('does not swallow a subsequent external vault.changed after a non-mutating toggleBlockFold that emits no event', async () => {
+    const base = createMockTransport({ language: 'pl' });
+    const calls: RecordedCall[] = [];
+    const listeners = new Set<(ev: ShellEvent) => void>();
+    let suppressMockEvent = false;
+
+    base.subscribe((ev) => {
+      if (suppressMockEvent && ev.type === 'vault.changed') return;
+      for (const l of listeners) l(ev);
+    });
+
+    const emitManual = (ev: ShellEvent) => {
+      for (const l of listeners) l(ev);
+    };
+
+    const transport: RpcTransport = {
+      kind: 'tauri',
+      call: async <M extends RpcMethodName>(method: M, params: RpcParams<M>) => {
+        calls.push({ method, params });
+        if (
+          method === 'editor.command' &&
+          (params as RpcParams<'editor.command'>).command.type === 'toggleBlockFold'
+        ) {
+          suppressMockEvent = true;
+          try {
+            return await base.call(method, params);
+          } finally {
+            suppressMockEvent = false;
+          }
+        }
+        return base.call(method, params);
+      },
+      subscribe: (listener) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+      dispose: () => {
+        listeners.clear();
+        base.dispose?.();
+      },
+    };
+
+    const client = new BrulionClient(transport);
+    await useAppStore.getState().bootstrap(client);
+    const page = useAppStore
+      .getState()
+      .tree!.folders.flatMap((f) => f.pages)
+      .find((p) => !p.isJournal)!;
+    await useAppStore.getState().openPage(page.id);
+    await flushAsync();
+
+    const firstBlockId = useAppStore.getState().activePage!.blocks[0]!.id;
+    calls.length = 0;
+
+    await useAppStore.getState().runEditorCommand(page.id, {
+      type: 'toggleBlockFold',
+      blockId: firstBlockId,
+    });
+    await flushAsync(20);
+
+    // Non-mutating fold should not trigger a derived RPC storm.
+    expect(countByMethod(calls, 'editor.command')).toBe(1);
+    expect(countByMethod(calls, 'stats.summary')).toBe(0);
+    expect(countByMethod(calls, 'page.read')).toBe(0);
+
+    // Immediately afterward, an external change arrives and MUST trigger refreshCoreData.
+    calls.length = 0;
+    emitManual({
+      type: 'vault.changed',
+      vaultPath: useAppStore.getState().vaultPath!,
+      reason: 'pages',
+    });
+    await flushAsync(40);
+
+    expect(countByMethod(calls, 'tree.list')).toBe(1);
+    expect(countByMethod(calls, 'page.read')).toBe(1);
+  });
+
+  it('coalesces a burst of vault.changed events to at most one refreshCoreData in flight and at most one queued follow-up', async () => {
+    const base = createMockTransport({ language: 'pl' });
+    const listeners = new Set<(ev: ShellEvent) => void>();
+    base.subscribe((ev) => {
+      for (const l of listeners) l(ev);
+    });
+    const emitManual = (ev: ShellEvent) => {
+      for (const l of listeners) l(ev);
+    };
+
+    let treeCallCount = 0;
+    let inFlightTrees = 0;
+    let maxConcurrentTrees = 0;
+    let gatePass1: ReturnType<typeof createDeferred> | null = null;
+    let gatePass2: ReturnType<typeof createDeferred> | null = null;
+    let gateEnabled = false;
+
+    const transport: RpcTransport = {
+      kind: base.kind,
+      call: async <M extends RpcMethodName>(method: M, params: RpcParams<M>) => {
+        if (gateEnabled && method === 'tree.list') {
+          treeCallCount += 1;
+          const callNo = treeCallCount;
+          inFlightTrees += 1;
+          maxConcurrentTrees = Math.max(maxConcurrentTrees, inFlightTrees);
+          try {
+            if (callNo === 1 && gatePass1) {
+              await gatePass1.promise;
+            } else if (callNo === 2 && gatePass2) {
+              await gatePass2.promise;
+            }
+            return await base.call(method, params);
+          } finally {
+            inFlightTrees -= 1;
+          }
+        }
+        return base.call(method, params);
+      },
+      subscribe: (listener) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+      dispose: () => {
+        listeners.clear();
+        base.dispose?.();
+      },
+    };
+
+    const client = new BrulionClient(transport);
+    await useAppStore.getState().bootstrap(client);
+    await flushAsync();
+
+    const vaultPath = useAppStore.getState().vaultPath!;
+    gatePass1 = createDeferred();
+    gatePass2 = createDeferred();
+    gateEnabled = true;
+
+    // Emit a burst of 6 vault.changed events while pass 1 is held in flight.
+    for (let i = 0; i < 6; i += 1) {
+      emitManual({ type: 'vault.changed', vaultPath, reason: 'pages' });
+    }
+    await flushAsync(15);
+
+    // Exactly 1 pass must be in flight (never 6 concurrent passes!).
+    expect(treeCallCount).toBe(1);
+    expect(maxConcurrentTrees).toBe(1);
+
+    // Also verify an explicit awaited refreshCoreData() shares the single queued follow-up pass.
+    let awaitedResolved = false;
+    const awaitedRefresh = useAppStore
+      .getState()
+      .refreshCoreData()
+      .then(() => {
+        awaitedResolved = true;
+      });
+
+    // Release pass 1 -> pass 2 (the single queued follow-up) starts, awaitedRefresh still waits.
+    gatePass1.resolve();
+    await flushAsync(15);
+    expect(treeCallCount).toBe(2);
+    expect(maxConcurrentTrees).toBe(1);
+    expect(awaitedResolved).toBe(false);
+
+    // Release pass 2 -> everything settles at exactly 2 passes total (1 in flight + 1 queued).
+    gatePass2.resolve();
+    await awaitedRefresh;
+    await flushAsync(15);
+
+    expect(awaitedResolved).toBe(true);
+    expect(treeCallCount).toBe(2);
+    expect(maxConcurrentTrees).toBe(1);
+  });
+
+  it('never rolls back authoritative editor.command blocks when an older refreshCoreData page.read resolves late', async () => {
+    const base = createMockTransport({ language: 'pl' });
+    const staleReadGate = createDeferred();
+    let holdNextPageRead = false;
+    let staleReadSnapshot: RpcResult<'page.read'> | null = null;
+
+    const transport: RpcTransport = {
+      kind: base.kind,
+      call: async <M extends RpcMethodName>(method: M, params: RpcParams<M>) => {
+        if (method === 'page.read' && holdNextPageRead) {
+          holdNextPageRead = false;
+          // Read the OLD pre-edit content immediately, then delay returning it until after edit!
+          staleReadSnapshot = (await base.call(method, params)) as RpcResult<'page.read'>;
+          await staleReadGate.promise;
+          return staleReadSnapshot as RpcResult<M>;
+        }
+        return base.call(method, params);
+      },
+      subscribe: (listener) => base.subscribe(listener),
+      dispose: () => base.dispose?.(),
+    };
+
+    const client = new BrulionClient(transport);
+    await useAppStore.getState().bootstrap(client);
+    const page = useAppStore
+      .getState()
+      .tree!.folders.flatMap((f) => f.pages)
+      .find((p) => !p.isJournal)!;
+    await useAppStore.getState().openPage(page.id);
+    await flushAsync();
+
+    // Start an external refreshCoreData whose page.read captures pre-edit blocks and stalls.
+    holdNextPageRead = true;
+    const refreshPromise = useAppStore.getState().refreshCoreData();
+    await flushAsync(20);
+    expect(staleReadSnapshot).not.toBeNull();
+
+    // While the stale page.read is still in flight, the user appends a new block.
+    await useAppStore.getState().runEditorCommand(page.id, {
+      type: 'appendBlock',
+      text: 'Świeżo wpisany blok ąćęłńóśźż',
+      indent: 0,
+    });
+    // Let any reactions to the edit settle BEFORE the older refreshCoreData's page.read arrives.
+    await flushAsync(20);
+    expect(
+      useAppStore
+        .getState()
+        .activePage?.blocks.some((b) => b.text === 'Świeżo wpisany blok ąćęłńóśźż'),
+    ).toBe(true);
+
+    // Release the stale page.read -> activePage must NOT roll back to pre-edit blocks!
+    staleReadGate.resolve();
+    await refreshPromise;
+    await flushAsync(20);
+
+    expect(
+      useAppStore
+        .getState()
+        .activePage?.blocks.some((b) => b.text === 'Świeżo wpisany blok ąćęłńóśźż'),
+    ).toBe(true);
+  });
+
+  it('preserves split pane updates, journal day updates, and clears unwritten flag on first edit without duplicate page.read', async () => {
+    const base = createMockTransport({ language: 'pl' });
+    const calls: RecordedCall[] = [];
+    const transport: RpcTransport = {
+      kind: base.kind,
+      call: async <M extends RpcMethodName>(method: M, params: RpcParams<M>) => {
+        calls.push({ method, params });
+        return base.call(method, params);
+      },
+      subscribe: (listener) => base.subscribe(listener),
+      dispose: () => base.dispose?.(),
+    };
+
+    const client = new BrulionClient(transport);
+    await useAppStore.getState().bootstrap(client);
+
+    // 1. Open a page AND open the same page in split pane; mark it unwritten to simulate an
+    //    unwritten journal day opened as a page.
+    const page = useAppStore
+      .getState()
+      .tree!.folders.flatMap((f) => f.pages)
+      .find((p) => !p.isJournal)!;
+    await useAppStore.getState().openPage(page.id);
+    await useAppStore.getState().openInSplitPane(page.id);
+    useAppStore.setState((state) => ({
+      activePage: state.activePage ? { ...state.activePage, unwritten: true } : null,
+      splitPage: state.splitPage ? { ...state.splitPage, unwritten: true } : null,
+    }));
+    await flushAsync();
+
+    calls.length = 0;
+    await useAppStore.getState().runEditorCommand(page.id, {
+      type: 'appendBlock',
+      text: 'Pierwszy wpis w dniu: żółw',
+      indent: 0,
+    });
+    await flushAsync();
+
+    expect(useAppStore.getState().activePage?.unwritten).toBeFalsy();
+    expect(useAppStore.getState().splitPage?.unwritten).toBeFalsy();
+    expect(
+      useAppStore
+        .getState()
+        .splitPage?.blocks.some((b) => b.text === 'Pierwszy wpis w dniu: żółw'),
+    ).toBe(true);
+    expect(countByMethod(calls, 'page.read')).toBe(0);
+    expect(countByMethod(calls, 'stats.summary')).toBe(1);
+
+    // 2. Navigate to Journal and run an editor command on today's journal day.
+    await useAppStore.getState().navigate({ destination: 'journal' });
+    await flushAsync();
+    const today = useAppStore.getState().journalDays.find((d) => d.isToday)!;
+    calls.length = 0;
+
+    await useAppStore.getState().runEditorCommand(today.pageId, {
+      type: 'appendBlock',
+      text: 'Wpis w dzienniku: gęś',
+      indent: 0,
+    });
+    await flushAsync();
+
+    const updatedToday = useAppStore
+      .getState()
+      .journalDays.find((d) => d.pageId === today.pageId)!;
+    expect(updatedToday.blocks.some((b) => b.text === 'Wpis w dzienniku: gęś')).toBe(true);
+    expect(countByMethod(calls, 'tree.list')).toBe(1);
+    expect(countByMethod(calls, 'tasks.list')).toBe(1);
+    expect(countByMethod(calls, 'tags.list')).toBe(1);
+    expect(countByMethod(calls, 'journal.dayContext')).toBe(1);
+    expect(countByMethod(calls, 'journal.list')).toBe(0);
+    expect(countByMethod(calls, 'stats.summary')).toBe(0);
+  });
+});
