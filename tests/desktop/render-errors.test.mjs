@@ -42,6 +42,35 @@ async function eventLogHas(app, text) {
   return found;
 }
 
+/** The tab strip's selected tab: its name. */
+async function selectedTab(app) {
+  const tabs = await app.find({ type: 'tab', within: await app.handleOf('tab-strip') });
+  const selected = tabs.filter((tab) => tab.checked);
+  assert.equal(selected.length, 1, `one tab is selected: ${JSON.stringify(tabs)}`);
+  return selected[0].text;
+}
+
+/**
+ * Clicks the recovery screen's "Odśwież" and waits until the page loaded after it shows the
+ * app's window again (the click's own answer goes down with the old page).
+ */
+async function reload(app) {
+  app.click({ objectName: 'recovery-reload' }).catch(() => {});
+  await until(
+    async () => {
+      try {
+        const found = await app.control.call('find', { objectName: 'app-shell' }, 5_000);
+        return found.items.length > 0;
+      } catch {
+        // A request that arrives while the page loads is lost.
+        return false;
+      }
+    },
+    'the app\'s window is shown again',
+    90_000,
+  );
+}
+
 /** The rail's button for a destination, by its name. */
 async function railButton(app, name) {
   const rail = await app.handleOf('desktop-rail');
@@ -164,22 +193,12 @@ test('the app failing as a whole shows the recovery screen, and "Odśwież" load
   assert.ok((await app.state()).window);
   await journalHas(app, journal, '- przed awarią całego okna: źdźbło');
 
-  // "Odśwież" loads the page again: the click's own answer goes down with the old page.
-  app.click({ objectName: 'recovery-reload' }).catch(() => {});
-  await until(
-    async () => {
-      try {
-        const found = await app.control.call('find', { objectName: 'journal-view' }, 5_000);
-        return found.items.length > 0;
-      } catch {
-        // A request that arrives while the page loads is lost.
-        return false;
-      }
-    },
-    'the journal is shown again',
-    90_000,
-  );
+  // "Odśwież" loads the page again, on the view it failed on.
+  await reload(app);
+  await app.waitFor({ objectName: 'journal-view' });
   assert.equal(await app.exists({ objectName: 'recovery-screen' }), false);
+  assert.equal((await app.state()).currentRoute.view, 'journal');
+  assert.equal(await selectedTab(app), 'Dziennik');
   await app.waitFor({ text: 'przed awarią całego okna: źdźbło', exact: true });
   await app.waitFor({ text: 'Pierwszy wpis: żółw — dopisane i dalej', exact: true });
 
@@ -194,4 +213,43 @@ test('the app failing as a whole shows the recovery screen, and "Odśwież" load
     await eventLogHas(app, 'render error (caught) in root: Error: Render fault injected'),
     'the event log names the render error',
   );
+});
+
+test('"Odśwież" comes back to the view of the selected tab, not to the journal under it', async () => {
+  const app = await session.app();
+  await app.click({ handle: (await railButton(app, 'Zadania')).handle });
+  await app.waitFor({ route: 'tasks' });
+  await app.waitFor({ objectName: 'tasks-view' });
+  assert.equal(await selectedTab(app), 'Zadania');
+
+  await fault(app, 'root');
+  await app.waitFor({ objectName: 'recovery-screen' });
+  await reload(app);
+  await app.waitFor({ objectName: 'tasks-view' });
+  assert.equal(await app.exists({ objectName: 'recovery-screen' }), false);
+  let state = await app.state();
+  assert.equal(state.status, 'ready');
+  assert.deepEqual(state.currentRoute, { view: 'tasks' });
+  assert.equal(await selectedTab(app), 'Zadania');
+  assert.equal(await app.exists({ objectName: 'journal-view' }), false);
+
+  // A page with Polish letters in its name: read again, with its text, under its own tab.
+  await app.writeNote('Notatki/Żółta łódź.md', '# Żółta łódź\n\n- Wiosła: sześć, żagiel: jeden\n');
+  await app.control.call('open', { ref: 'Notatki/Żółta łódź' });
+  await app.waitFor({ text: 'Wiosła: sześć, żagiel: jeden', exact: true });
+  assert.equal(await selectedTab(app), 'Żółta łódź');
+
+  await fault(app, 'root');
+  await app.waitFor({ objectName: 'recovery-screen' });
+  await reload(app);
+  await app.waitFor({ text: 'Wiosła: sześć, żagiel: jeden', exact: true });
+  state = await app.state();
+  assert.deepEqual(state.currentRoute, { view: 'page', path: 'Notatki/Żółta łódź.md' });
+  assert.equal(await selectedTab(app), 'Żółta łódź');
+
+  // The journal is one click away and as it was left.
+  await app.click({ handle: (await railButton(app, 'Dziennik')).handle });
+  await app.waitFor({ route: 'journal' });
+  await app.waitFor({ text: 'po odświeżeniu: działa', exact: true });
+  assert.equal(await selectedTab(app), 'Dziennik');
 });

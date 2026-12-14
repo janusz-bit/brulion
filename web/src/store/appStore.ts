@@ -1273,6 +1273,45 @@ function currentTargetFromState(state: AppState): NavigateTarget {
   };
 }
 
+/**
+ * Whether `target` may be shown: a destination owned by an extension that is switched off
+ * (built-in or the user's) may not.
+ */
+function targetIsEnabled(
+  state: Pick<AppState, 'extensions' | 'platform'>,
+  target: NavigateTarget,
+): boolean {
+  if (
+    target.destination === 'extension' &&
+    target.extensionId &&
+    !isExtensionEnabled(state.extensions, target.extensionId)
+  ) {
+    return false;
+  }
+  return isDestinationEnabled(target.destination, state.extensions, state.platform);
+}
+
+/**
+ * Whether the view `state` shows is the one `target` stands for (a tab's target): the same
+ * destination, page and extension view, and whatever else the target names of what the store
+ * holds. A PDF's file and a web viewer's address are read from the selected tab itself.
+ */
+function showsTarget(state: AppState, target: NavigateTarget): boolean {
+  const shown = (wanted: string | undefined, held: string | null | undefined) =>
+    !wanted || wanted === held;
+  return (
+    state.activeDestination === target.destination &&
+    (target.pageId ?? null) === state.activePageId &&
+    (target.extensionId ?? null) === state.activeExtensionId &&
+    (target.viewId ?? null) === state.activeExtensionViewId &&
+    shown(target.baseId, state.activeBasePath) &&
+    shown(target.canvasId, state.activeCanvas?.id) &&
+    shown(target.threadId, state.activeThreadId) &&
+    shown(target.tag, state.activeTag) &&
+    shown(target.date, state.selectedCalendarDate)
+  );
+}
+
 let navSeq = 0;
 let calendarLoadSeq = 0;
 let derivedRefreshSeq = 0;
@@ -2131,6 +2170,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   ...INITIAL_DATA_STATE,
 
   bootstrap: async (providedClient) => {
+    // A page that starts has shown no view yet; a store that is set up again while it shows
+    // one (the browser build after a notebook was restored from a file) keeps that view.
+    const pageStarts = !get().ready;
     get().unsubscribe?.();
     get().nativeCleanup?.();
     if (providedClient) {
@@ -2648,6 +2690,29 @@ export const useAppStore = create<AppState>((set, get) => ({
         notificationsUnreadCount: notificationsRes.unreadCount,
       });
 
+      // The shell outlives the page. When the page is loaded again within one run of the app
+      // (the WebView's recovery, the recovery screen's "Reload") the shell still has its tabs
+      // and which of them is selected, while this store starts on the journal: the view follows
+      // the selected tab — its destination, page or extension view — loaded as when the tab is
+      // selected by hand, and in the same turn as the state above, so the journal is not drawn
+      // first. A new start of the app has the journal's tab selected: nothing to do.
+      const selectedTab = pageStarts
+        ? tabsRes.tabs.find((tab) => tab.id === tabsRes.activeTabId)
+        : undefined;
+      let restoringView: Promise<void> | null = null;
+      if (selectedTab && !showsTarget(get(), selectedTab.target)) {
+        restoringView = (
+          targetIsEnabled(get(), selectedTab.target)
+            ? get().navigate(selectedTab.target, { openTab: false, recordHistory: false })
+            : // A tab of an extension that is switched off cannot be shown: the journal, and
+              // the tabs follow the view (the journal's tab, or this one turned into it).
+              get().navigate({ destination: 'journal' }, { recordHistory: false })
+        )
+          // A page that cannot be read has said so itself (`navigate`); nothing here takes
+          // the started app back.
+          .catch(() => {});
+      }
+
       applyEditorSettingsToDom(settingsRes);
 
       void Promise.all([
@@ -2739,6 +2804,9 @@ export const useAppStore = create<AppState>((set, get) => ({
           })
           .catch(() => {});
       }
+
+      // Whoever waits for the start gets the tab's view loaded.
+      await restoringView;
     } catch (err) {
       set({
         ready: false,
@@ -3005,12 +3073,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     // Central P0-1 gate: never allow history, stale tabs, or command navigation to enter a
     // destination owned by a disabled built-in or user extension.
-    if (
-      (target.destination === 'extension' &&
-        target.extensionId &&
-        !isExtensionEnabled(state.extensions, target.extensionId)) ||
-      !isDestinationEnabled(target.destination, state.extensions, state.platform)
-    ) {
+    if (!targetIsEnabled(state, target)) {
       target = { destination: 'journal' };
     }
 
