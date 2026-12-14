@@ -10,7 +10,7 @@
 
 # Brulion — privacy policy
 
-Effective date: 23 November 2026. [Polska wersja poniżej.](#polityka-prywatnosci)
+Effective date: 14 December 2026. [Polska wersja poniżej.](#polityka-prywatnosci)
 
 Brulion is a notes app that works offline: your notes are plain Markdown files on your device. It
 is free software (AGPL-3.0-or-later) made by an individual developer, janusz-bit
@@ -48,7 +48,7 @@ version.
 * **Android's own backup**: Brulion allows Android to back up its data to your Google account and
   to move it to a new phone, under your system settings. On Android 12 and newer a cloud backup
   includes your notes only when it is end-to-end encrypted; passwords, tokens and downloaded
-  models are always left out.
+  models are always left out, and after a restore Brulion asks for the passwords and tokens again.
 
 ## When Brulion connects to the internet
 
@@ -72,10 +72,11 @@ your notes anywhere on its own.
   any compatible server whose address you enter. That provider's own terms and privacy policy
   apply to what it receives. Extensions in your notebook may use the assistant only after you
   approve it.
-* **A model on your device**: Brulion can run an AI model, the model of search by meaning and the
-  speech recognition model (Whisper) on the device itself; what they read never leaves it. Their
-  files are downloaded from Hugging Face (`huggingface.co`) only when you press the download
-  button; Hugging Face sees your IP address, nothing about your notes.
+* **A model on your computer**: Brulion can run an AI model, the model of search by meaning and
+  the speech recognition model (Whisper) on the computer itself; what they read never leaves it.
+  Their files are downloaded from Hugging Face (`huggingface.co`) only when you press the download
+  button; Hugging Face sees your IP address, nothing about your notes. The Android app does not
+  run these models.
 * **An AI agent on a computer of yours** (when you connect one): the AI chat talks to
   `brulion-cli` running on your own computer, at the address you give; your messages and the
   notes the agent works with go to that computer, and pairing tells it your device's name. While
@@ -120,7 +121,7 @@ which stays on your device.
 
 | Permission | What Brulion uses it for |
 |---|---|
-| Internet, network state | The features above that connect to a server; waiting for a network before syncing |
+| Internet | The features above that connect to a server |
 | Notifications | Reminders, and the notification of an AI agent at work |
 | Alarms & reminders (exact alarms) | Reminders and alarms at the exact minute |
 | Full-screen notifications | The alarm screen over the lock screen |
@@ -128,12 +129,9 @@ which stays on your device.
 | Vibration | Reminders and alarms |
 | Keep the device awake, foreground service (data sync) | An AI agent on your computer answering while the screen is off |
 | Biometrics | The app lock with your fingerprint, face or screen lock |
-| Microphone | Voice notes, recorded only while you record; they are saved in your notebook and transcribed on the device |
-| Change audio settings | Playing and recording sound through the right speaker or headset |
 
-Brulion has no camera permission: a photo for the AI chat is taken by your camera app. Dictation
-in the AI chat uses your phone's speech recognition app, which handles the sound under its own
-terms; Brulion receives only the text. Notes and files shared to Brulion from other apps
+Brulion for Android has no microphone and no camera permission: it records no sound, and a photo
+for the AI chat is taken by your camera app. Notes and files shared to Brulion from other apps
 ("Share → Brulion") and automation apps' commands stay on the device. The app from GitHub and
 F-Droid also asks for "All files access" (a notebook folder on the shared storage) and has the
 "alarms" permission for alarm clocks; the app from Google Play has neither.
@@ -164,7 +162,7 @@ address shown on Brulion's page in Google Play.
 
 # Polityka prywatności
 
-Obowiązuje od 23 listopada 2026 r.
+Obowiązuje od 14 grudnia 2026 r.
 
 Brulion to aplikacja do notatek, która działa offline: notatki są zwykłymi plikami Markdown na
 Twoim urządzeniu. To wolne oprogramowanie (AGPL-3.0-or-later) tworzone przez jedną osobę, janusz-bit
@@ -202,7 +200,7 @@ przeglądarce.
 * **Kopia zapasowa Androida**: Brulion pozwala Androidowi kopiować swoje dane na Twoje konto
   Google i przenosić je na nowy telefon, zgodnie z ustawieniami systemu. Na Androidzie 12 i nowszym
   kopia w chmurze obejmuje notatki tylko wtedy, gdy jest szyfrowana end-to-end; hasła, tokeny i
-  pobrane modele są zawsze pomijane.
+  pobrane modele są zawsze pomijane, a po przywróceniu Brulion prosi o hasła i tokeny ponownie.
 
 ## Kiedy Brulion łączy się z internetem
 
@@ -227,10 +225,11 @@ nigdy sam z siebie nie wysyła nigdzie Twoich notatek.
   (`api.openai.com`) albo zgodnego serwera, którego adres podasz. Do tego, co dostaje dostawca,
   stosują się jego własne warunki i polityka prywatności. Rozszerzenia w notatniku mogą korzystać
   z asystenta dopiero po Twojej zgodzie.
-* **Model na urządzeniu**: Brulion może uruchamiać na samym urządzeniu model AI, model
+* **Model na komputerze**: Brulion może uruchamiać na samym komputerze model AI, model
   wyszukiwania po znaczeniu i model rozpoznawania mowy (Whisper); to, co czytają, nie opuszcza
-  urządzenia. Ich pliki są pobierane z Hugging Face (`huggingface.co`) dopiero po naciśnięciu
-  przycisku pobierania; Hugging Face widzi Twój adres IP, nic o notatkach.
+  komputera. Ich pliki są pobierane z Hugging Face (`huggingface.co`) dopiero po naciśnięciu
+  przycisku pobierania; Hugging Face widzi Twój adres IP, nic o notatkach. Aplikacja na Androida
+  nie uruchamia tych modeli.
 * **Agent AI na Twoim komputerze** (gdy go podłączysz): czat AI rozmawia z `brulion-cli`
   uruchomionym na Twoim komputerze, pod podanym adresem; Twoje wiadomości i notatki, nad którymi
   pracuje agent, trafiają na ten komputer, a przy parowaniu poznaje on nazwę urządzenia. Gdy agent
@@ -275,7 +274,7 @@ Odpowiedź możesz też oznaczyć albo ukryć w aplikacji, co zostaje na Twoim u
 
 | Uprawnienie | Do czego Brulion go używa |
 |---|---|
-| Internet, stan sieci | Opisane wyżej funkcje, które łączą się z serwerem; czekanie na sieć przed synchronizacją |
+| Internet | Opisane wyżej funkcje, które łączą się z serwerem |
 | Powiadomienia | Przypomnienia i powiadomienie o pracującym agencie AI |
 | Alarmy i przypomnienia (dokładne alarmy) | Przypomnienia i alarmy co do minuty |
 | Powiadomienia pełnoekranowe | Ekran alarmu na ekranie blokady |
@@ -283,12 +282,9 @@ Odpowiedź możesz też oznaczyć albo ukryć w aplikacji, co zostaje na Twoim u
 | Wibracje | Przypomnienia i alarmy |
 | Zapobieganie uśpieniu, usługa na pierwszym planie (synchronizacja danych) | Agent AI na Twoim komputerze odpowiadający przy wyłączonym ekranie |
 | Biometria | Blokada aplikacji odciskiem palca, twarzą albo blokadą ekranu |
-| Mikrofon | Notatki głosowe, nagrywane tylko w trakcie nagrywania; zapisywane w notatniku i przepisywane na tekst na urządzeniu |
-| Zmiana ustawień dźwięku | Odtwarzanie i nagrywanie dźwięku przez właściwy głośnik albo słuchawki |
 
-Brulion nie ma uprawnienia do aparatu: zdjęcie do czatu AI robi aplikacja aparatu. Dyktowanie w
-czacie AI korzysta z aplikacji rozpoznawania mowy w telefonie, która obsługuje dźwięk na własnych
-warunkach; Brulion dostaje tylko tekst. Notatki i pliki udostępnione Brulionowi przez inne
+Brulion na Androida nie ma uprawnienia do mikrofonu ani do aparatu: nie nagrywa dźwięku, a
+zdjęcie do czatu AI robi aplikacja aparatu. Notatki i pliki udostępnione Brulionowi przez inne
 aplikacje („Udostępnij → Brulion”) i polecenia aplikacji do automatyzacji zostają na urządzeniu.
 Aplikacja z GitHuba i F-Droid prosi też o „Dostęp do wszystkich plików” (folder notatnika w pamięci
 współdzielonej) i ma uprawnienie „alarmy” przeznaczone dla budzików; aplikacja z Google Play nie
