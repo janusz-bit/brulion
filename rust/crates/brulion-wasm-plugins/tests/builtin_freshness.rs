@@ -6,6 +6,9 @@
 //!    canonical formatting emitted by `scripts/build-wasm-plugins.sh`.
 //! 2. Any drift or tampering (modified/added/deleted `plugins/` source file, modified `Cargo.lock`,
 //!    tampered `.wasm` blob, or malformed/tampered `SOURCE_SHA256`) fails verification cleanly.
+//! 3. The committed `.wasm` blobs hold no builder's absolute path (a home folder, a `CARGO_HOME`
+//!    registry, a temporary folder): `scripts/build-wasm-plugins.sh` remaps them so the blobs are
+//!    the same on every machine (`tests/scripts/tst_build_wasm_plugins.sh` checks the rebuild).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -129,6 +132,65 @@ fn builtin_wasm_blobs_match_source_sha256_manifest() {
             "manifest must cover {wasm_rel}"
         );
     }
+}
+
+/// Byte strings that only a builder's machine puts into a binary: a panic location under a home
+/// folder, an unmapped `CARGO_HOME` registry or a temporary folder. The remapped ones read
+/// `/cargo/registry/...` and the standard library's `/rustc/<commit>/...`.
+const BUILDER_PATH_MARKERS: &[&[u8]] = &[
+    b"/home/",
+    b"/Users/",
+    b"\\Users\\",
+    b"/root/",
+    b"/.cargo/",
+    b"/.rustup/",
+    b"/tmp/",
+    b"/nix/store/",
+];
+
+fn builder_paths_in(bytes: &[u8]) -> Vec<String> {
+    BUILDER_PATH_MARKERS
+        .iter()
+        .filter(|marker| bytes.windows(marker.len()).any(|window| window == **marker))
+        .map(|marker| String::from_utf8_lossy(marker).into_owned())
+        .collect()
+}
+
+#[test]
+fn builtin_wasm_blobs_hold_no_builder_paths() {
+    let root = repo_root();
+    let mut problems = Vec::new();
+    for &wasm_rel in BUILTIN_WASM_OUTPUTS {
+        let bytes = fs::read(root.join(wasm_rel)).expect("read committed .wasm blob");
+        let found = builder_paths_in(&bytes);
+        if !found.is_empty() {
+            problems.push(format!("{wasm_rel} holds {}", found.join(", ")));
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "Built-in WASM plugin blobs hold a builder's absolute path, so they differ per machine.\n\
+         Rebuild them with `./scripts/build-wasm-plugins.sh` (inside `nix develop`), which remaps those paths.\n\
+         Problems:\n  - {}",
+        problems.join("\n  - ")
+    );
+}
+
+#[test]
+fn builder_path_markers_catch_unmapped_paths_only() {
+    let leaked = "\0panicked at /home/zażółć/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.157/src/de.rs".as_bytes();
+    assert_eq!(builder_paths_in(leaked), ["/home/", "/.cargo/"]);
+    assert_eq!(
+        builder_paths_in("C:\\Users\\gęś\\.cargo\\registry".as_bytes()),
+        ["\\Users\\"]
+    );
+    assert_eq!(
+        builder_paths_in(b"/tmp/nix-shell.x/one/brulion/plugins"),
+        ["/tmp/"]
+    );
+    let remapped = b"/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.157/src/de.rs\0\
+        /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/alloc/src/fmt.rs\0nawyki/src/lib.rs";
+    assert!(builder_paths_in(remapped).is_empty());
 }
 
 #[test]

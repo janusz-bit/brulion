@@ -350,13 +350,26 @@ nix develop --command ./scripts/build-wasm-plugins.sh
 ```
 
 The script compiles every built-in plugin (and the `example-hello` test fixture) with
-`--release --target wasm32-unknown-unknown`, runs `wasm-opt -Os` if available, stages the
-artifacts into `rust/crates/brulion-wasm-plugins/builtin/*.wasm` and
+`--locked --release --target wasm32-unknown-unknown`, stages the artifacts unchanged into `rust/crates/brulion-wasm-plugins/builtin/*.wasm` and
 `rust/crates/brulion-wasm-plugins/tests/fixtures/example_hello.wasm`, and writes a deterministic
 `rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256` manifest (`sha256sum -c` compatible,
 sorted by POSIX path). The manifest hashes every non-hidden source/config file under `plugins/`
 (excluding `target/`, including `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, and `.cargo/`
 if present) together with all five staged `.wasm` binaries.
+
+The build is **reproducible**: the same sources and the toolchain pinned by
+`plugins/rust-toolchain.toml` (the one of `nix develop` and of CI) give the same bytes on every
+machine, whatever the checkout's path and `CARGO_HOME`:
+
+* the checkout and `CARGO_HOME` are remapped with `--remap-path-prefix` to `/brulion` and `/cargo`,
+  so no builder's absolute path (a home folder, a registry) lands in a panic location; workspace
+  members already compile with paths relative to `plugins/`, and the standard library's read
+  `/rustc/<commit>/`. The flags go through `CARGO_ENCODED_RUSTFLAGS`, which also keeps a builder's
+  `RUSTFLAGS` and `build.rustflags` out of the build;
+* there is no post-processing: the script does not run `wasm-opt` (Binaryen is in neither
+  `nix develop` nor CI, and running it only where it happened to be on `PATH` gave different bytes
+  per machine);
+* a staged binary that still holds the checkout's, `CARGO_HOME`'s or `HOME`'s path fails the build.
 
 At build time, `brulion-wasm-plugins/build.rs` compresses the four built-in `.wasm` binaries with
 raw DEFLATE and embeds them lazily into every Brulion binary (desktop, Android, CLI, and browser
@@ -372,13 +385,26 @@ both the rebuilt `.wasm` binaries and the updated `builtin/SOURCE_SHA256`.
   (cd rust && cargo test -p brulion-wasm-plugins --test builtin_freshness)
   ```
   Verifies that `builtin/SOURCE_SHA256` matches every tracked file under `plugins/` (catching
-  modified, added, or deleted files) and every committed `.wasm` binary byte-for-byte.
+  modified, added, or deleted files) and every committed `.wasm` binary byte-for-byte, and that no
+  committed `.wasm` binary holds a builder's absolute path.
+* **Reproducibility check:**
+  ```bash
+  nix develop --command bash tests/scripts/tst_build_wasm_plugins.sh
+  ```
+  Copies the workspace and the script into two checkouts at different paths (one with spaces and
+  Polish letters), builds in each with an empty `CARGO_HOME` of its own, and expects the five
+  `.wasm` files and `builtin/SOURCE_SHA256` of both builds to equal each other and the committed
+  files byte-for-byte, with no checkout's, `CARGO_HOME`'s or `HOME`'s path in any binary. It needs
+  the network for the crates.
 * **CI workflow (`.github/workflows/plugins.yml`):** Triggered on changes to `plugins/**`,
   `scripts/build-wasm-plugins.sh`, `rust/crates/brulion-wasm-plugins/builtin/**`,
-  `rust/crates/brulion-wasm-plugins/tests/fixtures/**`, and the freshness verifier/workflow files.
-  Runs `cargo metadata --locked`, `cargo fmt --all --check`, native and `wasm32-unknown-unknown`
-  `cargo clippy -- -D warnings`, `cargo test --workspace`, release `wasm32-unknown-unknown` builds,
-  and the `brulion-wasm-plugins` `builtin_freshness` test.
+  `rust/crates/brulion-wasm-plugins/tests/fixtures/**`, `tests/scripts/tst_build_wasm_plugins.sh`,
+  and the freshness verifier/workflow files. Runs `cargo metadata --locked`,
+  `cargo fmt --all --check`, native and `wasm32-unknown-unknown` `cargo clippy -- -D warnings`,
+  `cargo test --workspace`, then rebuilds the built-in plugins in place with
+  `scripts/build-wasm-plugins.sh` and fails if any `.wasm` file or `builtin/SOURCE_SHA256` differs
+  from the committed one, runs `tests/scripts/tst_build_wasm_plugins.sh`, and the
+  `brulion-wasm-plugins` `builtin_freshness` test.
 
 ---
 

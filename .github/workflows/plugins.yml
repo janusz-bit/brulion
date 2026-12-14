@@ -1,6 +1,9 @@
 # Built-in WebAssembly plugins workspace (plugins/, docs/WASM-PLUGINS.md): Cargo.lock check,
 # rustfmt, cargo-deny (advisories, licenses, bans, sources), native clippy (-D warnings) & unit
-# tests, wasm32-unknown-unknown clippy (-D warnings), release wasm32 cdylib builds, and
+# tests, wasm32-unknown-unknown clippy (-D warnings), the release wasm32 rebuild of the built-in
+# plugins with scripts/build-wasm-plugins.sh, which must give the committed .wasm blobs and
+# builtin/SOURCE_SHA256 byte for byte, the same rebuild from two other paths with two other
+# CARGO_HOMEs (tests/scripts/tst_build_wasm_plugins.sh: the build is reproducible), and
 # builtin/SOURCE_SHA256 freshness verification against plugins/** and the committed .wasm blobs
 # in rust/crates/brulion-wasm-plugins/.
 name: WASM Plugins
@@ -19,6 +22,7 @@ on:
       - rust/crates/brulion-wasm-plugins/tests/fixtures/**
       - rust/crates/brulion-wasm-plugins/src/source_hash.rs
       - rust/crates/brulion-wasm-plugins/tests/builtin_freshness.rs
+      - tests/scripts/tst_build_wasm_plugins.sh
       - .github/workflows/plugins.yml
   pull_request:
     paths:
@@ -32,6 +36,7 @@ on:
       - rust/crates/brulion-wasm-plugins/tests/fixtures/**
       - rust/crates/brulion-wasm-plugins/src/source_hash.rs
       - rust/crates/brulion-wasm-plugins/tests/builtin_freshness.rs
+      - tests/scripts/tst_build_wasm_plugins.sh
       - .github/workflows/plugins.yml
   workflow_dispatch:
 
@@ -52,7 +57,7 @@ jobs:
   plugins:
     name: Plugins workspace (lock, fmt, cargo-deny, clippy native + wasm32, test, release wasm)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: plugins
@@ -116,13 +121,27 @@ jobs:
         timeout-minutes: 15
         run: cargo test --locked --workspace
 
-      - name: Build release WASM plugins (wasm32-unknown-unknown)
+      # The committed blobs must be what the committed sources give: rebuild them in place and
+      # fail on any byte that differs (or on a staged file git does not know).
+      - name: Rebuild the built-in WASM plugins (scripts/build-wasm-plugins.sh) and compare with the committed files
+        working-directory: .
         run: |
-          cargo build --locked --release --target wasm32-unknown-unknown --workspace
-          for wasm in nawyki silownia fiszki asystent example_hello; do
-            test -f "target/wasm32-unknown-unknown/release/${wasm}.wasm"
-          done
-          ls -lh target/wasm32-unknown-unknown/release/*.wasm
+          scripts/build-wasm-plugins.sh
+          ls -l rust/crates/brulion-wasm-plugins/builtin/*.wasm rust/crates/brulion-wasm-plugins/tests/fixtures/example_hello.wasm
+          staged=(rust/crates/brulion-wasm-plugins/builtin rust/crates/brulion-wasm-plugins/tests/fixtures)
+          if [[ -n "$(git status --porcelain -- "${staged[@]}")" ]]; then
+            git status --short -- "${staged[@]}"
+            git diff -- rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256
+            echo "::error file=rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256::the rebuilt built-in WASM plugins differ from the committed ones: run scripts/build-wasm-plugins.sh (nix develop) and commit the .wasm files and builtin/SOURCE_SHA256"
+            exit 1
+          fi
+
+      # The same build from two other paths with two other (empty) CARGO_HOMEs gives the same
+      # bytes, and no binary holds a builder's path.
+      - name: Reproducible across checkout paths and CARGO_HOMEs (tests/scripts/tst_build_wasm_plugins.sh)
+        working-directory: .
+        timeout-minutes: 20
+        run: bash tests/scripts/tst_build_wasm_plugins.sh
 
       - name: Save Cargo cache
         if: >-
