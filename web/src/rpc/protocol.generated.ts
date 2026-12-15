@@ -479,6 +479,21 @@ export interface BaseCellDto {
   text: string;
 }
 
+export interface BaseCellEditDto {
+  property: string;
+  rowPageId: string;
+  value?: string;
+  valueType?: string;
+}
+
+export interface BaseCellSaveOutcomeDto {
+  error?: string;
+  index: number;
+  ok: boolean;
+  property: string;
+  rowPageId: string;
+}
+
 export interface BaseColumnDto {
   editable: boolean;
   id: string;
@@ -552,6 +567,18 @@ export interface BasesEvaluateResult {
 
 export interface BasesListResult {
   bases: BaseFileSummaryDto[];
+}
+
+export interface BasesSaveCellsParams {
+  cells: BaseCellEditDto[];
+}
+
+export interface BasesSaveCellsResult {
+  modifiedPages: number;
+  ok: boolean;
+  refusedCount: number;
+  results: BaseCellSaveOutcomeDto[];
+  savedCount: number;
 }
 
 export interface BasesSaveParams {
@@ -4555,6 +4582,7 @@ export interface RpcMethods {
   'bases.evaluate': { params: BasesEvaluateParams; result: BasesEvaluateResult };
   'bases.list': { params: NoParams; result: BasesListResult };
   'bases.save': { params: BasesSaveParams; result: BasesSaveResult };
+  'bases.saveCells': { params: BasesSaveCellsParams; result: BasesSaveCellsResult };
   'bookmarks.list': { params: NoParams; result: BookmarksListResult };
   'bookmarks.save': { params: BookmarksSaveParams; result: BookmarksListResult };
   'calendar.range': { params: CalendarRangeParams; result: CalendarRangeResult };
@@ -4781,6 +4809,7 @@ export const RPC_METHOD_NAMES = [
   'bases.evaluate',
   'bases.list',
   'bases.save',
+  'bases.saveCells',
   'bookmarks.list',
   'bookmarks.save',
   'calendar.range',

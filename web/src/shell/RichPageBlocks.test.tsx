@@ -1,7 +1,17 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
-import { BrulionClient, createMockTransport, type PageRichBlocksResult } from '@/rpc';
+import {
+  BrulionClient,
+  createMockTransport,
+  type PageRichBlocksResult,
+  type RichBaseBlock,
+  type RpcMethodName,
+  type RpcParams,
+  type RpcResult,
+  type RpcTransport,
+} from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { hasRichBlocks, RichPageBlocks } from './RichPageBlocks';
 
@@ -252,5 +262,169 @@ describe('RichPageBlocks & PageView Reading Mode', () => {
     await waitFor(() => {
       expect(within(pageView).queryByTestId('page-reading-view')).not.toBeInTheDocument();
     });
+  });
+
+  it('batches embedded base multi-cell paste and undo into one bases.saveCells RPC and one reload', async () => {
+    const ROW_A = 'Projekty/Żółć.md';
+    const ROW_B = 'Projekty/Ćma.md';
+    const cellOf = (text: string, pageId?: string) => ({
+      text,
+      empty: text === '',
+      markdown: text,
+      error: false,
+      ...(pageId ? { pageId } : {}),
+    });
+    let currentBase: RichBaseBlock = {
+      index: 0,
+      startLine: 0,
+      title: 'Projekty',
+      kind: 'table',
+      activeView: 0,
+      views: [{ index: 0, name: 'Table', kind: 'table' }],
+      columns: [
+        { id: 'file.name', label: 'Projekt', property: 'file.name', typeName: 'text', editable: false },
+        { id: 'note.status', label: 'Status', property: 'status', typeName: 'text', editable: true },
+        { id: 'note.priority', label: 'Priorytet', property: 'priority', typeName: 'text', editable: true },
+      ],
+      rows: [
+        {
+          path: ROW_A,
+          title: 'Żółć',
+          cells: [cellOf('Żółć', ROW_A), cellOf('W trakcie'), cellOf('Wysoki')],
+        },
+        {
+          path: ROW_B,
+          title: 'Ćma',
+          cells: [cellOf('Ćma', ROW_B), cellOf('Gotowe'), cellOf('Średni')],
+        },
+      ],
+      groups: [],
+      total: 2,
+      limited: false,
+    };
+
+    const applyCell = (rowPageId: string, property: string, value: string) => {
+      currentBase = {
+        ...currentBase,
+        rows: currentBase.rows.map((row) =>
+          row.path !== rowPageId
+            ? row
+            : {
+                ...row,
+                cells: row.cells.map((c, idx) =>
+                  currentBase.columns[idx]?.property === property
+                    ? { ...c, text: value, markdown: value, empty: value === '' }
+                    : c,
+                ),
+              },
+        ),
+      };
+    };
+
+    const baseTransport = createMockTransport({ language: 'pl' });
+    const calls: Array<{ method: string; params: unknown }> = [];
+    const transport: RpcTransport = {
+      kind: 'mock',
+      async call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
+        calls.push({ method, params });
+        if (method === 'bases.saveCells') {
+          const p = params as RpcParams<'bases.saveCells'>;
+          const modified = new Set<string>();
+          const results = p.cells.map((c, index) => {
+            if (c.value === 'odmowa') {
+              return { index, rowPageId: c.rowPageId, property: c.property, ok: false, error: 'refused' };
+            }
+            applyCell(c.rowPageId, c.property, c.value ?? '');
+            modified.add(c.rowPageId);
+            return { index, rowPageId: c.rowPageId, property: c.property, ok: true };
+          });
+          const savedCount = results.filter((r) => r.ok).length;
+          return {
+            ok: savedCount === results.length,
+            results,
+            savedCount,
+            refusedCount: results.length - savedCount,
+            modifiedPages: modified.size,
+          } as unknown as RpcResult<M>;
+        }
+        if (method === 'bases.save') {
+          const p = params as RpcParams<'bases.save'>;
+          if (p.rowPageId && p.property) {
+            if (p.value === 'odmowa') throw new Error('refused');
+            applyCell(p.rowPageId, p.property, p.value ?? '');
+          }
+          return { ok: true } as unknown as RpcResult<M>;
+        }
+        return baseTransport.call(method, params);
+      },
+      subscribe: baseTransport.subscribe.bind(baseTransport),
+    };
+
+    const client = new BrulionClient(transport);
+    useAppStore.setState({ client, language: 'pl' });
+
+    const makeRich = (base: RichBaseBlock): PageRichBlocksResult => ({
+      pageId: 'panel.md',
+      calcBlocks: [],
+      inlineCalcs: [],
+      tables: [],
+      dataviews: [],
+      bases: [base],
+      diagrams: [],
+      charts: [],
+      transclusions: [],
+    });
+
+    const reloadSpy = vi.fn();
+    function Host() {
+      const [rich, setRich] = useState<PageRichBlocksResult>(() => makeRich(currentBase));
+      return (
+        <RichPageBlocks
+          richBlocks={rich}
+          pageId="panel.md"
+          onRichBlocksReload={async () => {
+            reloadSpy();
+            setRich(makeRich(currentBase));
+          }}
+        />
+      );
+    }
+
+    render(<Host />);
+    const startCell = await screen.findByTestId(`base-cell-${ROW_A}-note.status`);
+    act(() => startCell.focus());
+
+    // Paste 2x2 TSV (3 accepted + 1 refused): must issue 1 bases.saveCells, 0 bases.save, 1 reload.
+    calls.length = 0;
+    reloadSpy.mockClear();
+    fireEvent.paste(document.activeElement ?? document.body, {
+      clipboardData: {
+        getData: (type: string) =>
+          type === 'text/plain' || type === 'text' ? 'Nowy żółć\tŁoś\nodmowa\tŹrebię' : '',
+        setData: () => {},
+      },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId(`base-cell-${ROW_B}-note.priority`)).toHaveTextContent('Źrebię'),
+    );
+    expect(calls.filter((c) => c.method === 'bases.save')).toHaveLength(0);
+    expect(calls.filter((c) => c.method === 'bases.saveCells')).toHaveLength(1);
+    expect(reloadSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId(`base-cell-${ROW_A}-note.status`)).toHaveTextContent('Nowy żółć');
+    expect(screen.getByTestId(`base-cell-${ROW_B}-note.status`)).toHaveTextContent('Gotowe');
+    expect(screen.getByTestId(`base-cell-${ROW_B}-note.status`)).toHaveClass('bv-cell--error');
+
+    // Undo (3 cells): 1 bases.saveCells, 0 bases.save, 1 reload.
+    calls.length = 0;
+    reloadSpy.mockClear();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId(`base-cell-${ROW_A}-note.status`)));
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'z', ctrlKey: true });
+    await waitFor(() =>
+      expect(screen.getByTestId(`base-cell-${ROW_A}-note.status`)).toHaveTextContent('W trakcie'),
+    );
+    expect(calls.filter((c) => c.method === 'bases.save')).toHaveLength(0);
+    expect(calls.filter((c) => c.method === 'bases.saveCells')).toHaveLength(1);
+    expect(reloadSpy).toHaveBeenCalledTimes(1);
   });
 });

@@ -2969,33 +2969,36 @@ export function BasesView() {
     setEvaluated(res.result);
   };
 
-  /** A step of several cells (a paste, a cleared range, an undo): each cell saved, the view
-   * evaluated once. The flags say which cells were written. */
+  /** A step of one or more cells (paste, cut, clear, undo, edit): sent in one `bases.saveCells`
+   * batch RPC, then the view is evaluated once if any cell succeeded. The flags say which cells
+   * were written. */
   const handleCellsSave = async (changes: BaseCellChange[]): Promise<boolean[]> => {
-    if (!client) return changes.map(() => false);
-    const written: boolean[] = [];
-    for (const change of changes) {
-      try {
-        await client.call('bases.save', {
+    if (!client || changes.length === 0) return changes.map(() => false);
+    let written: boolean[];
+    try {
+      const saved = await client.call('bases.saveCells', {
+        cells: changes.map((change) => ({
           rowPageId: change.rowPageId,
           property: change.property,
           value: change.value,
           ...(change.valueType ? { valueType: change.valueType } : {}),
-        });
-        written.push(true);
-      } catch {
-        written.push(false);
-      }
-    }
-    try {
-      const res = await client.call('bases.evaluate', {
-        ...(activePath ? { path: activePath } : {}),
-        yaml,
-        viewIndex,
+        })),
       });
-      setEvaluated(res.result);
-    } catch (err) {
-      reportError(err);
+      written = changes.map((_, idx) => saved.results[idx]?.ok ?? false);
+    } catch {
+      return changes.map(() => false);
+    }
+    if (written.some(Boolean)) {
+      try {
+        const res = await client.call('bases.evaluate', {
+          ...(activePath ? { path: activePath } : {}),
+          yaml,
+          viewIndex,
+        });
+        setEvaluated(res.result);
+      } catch (err) {
+        reportError(err);
+      }
     }
     return written;
   };

@@ -87,8 +87,8 @@ use crate::obsidian_features::{
     link_unlinked_mention, list_bases, list_bookmarks, list_hotkeys, list_snippets,
     list_vault_properties, list_workspaces, manage_vault_properties, merge_pages_in_vault,
     pick_random_page, reset_all_hotkeys, restore_vault_backup, restore_vault_backup_from_file,
-    run_notebook_search, save_base_or_row_edit, save_base64_attachment, save_bookmarks,
-    save_graph_config, save_snippet, save_workspace, set_hotkey, toggle_snippet,
+    run_notebook_search, save_base_cells, save_base_or_row_edit, save_base64_attachment,
+    save_bookmarks, save_graph_config, save_snippet, save_workspace, set_hotkey, toggle_snippet,
 };
 use crate::planning::{
     PlanningContext, add_task_item, build_calendar_range, build_journal_list, build_tasks_list,
@@ -102,41 +102,41 @@ use crate::protocol::{
     AgentsSendResult, AppSettingsSnapshot, AppearanceParams, AttachmentsListParams,
     BackupIntervalKind, BackupsCreateResult, BackupsDeleteParams, BackupsListResult,
     BackupsRestoreFromFileParams, BackupsRestoreParams, BackupsRunScheduledResult,
-    BackupsSaveConfigParams, BasesEvaluateParams, BasesSaveParams, BookmarksSaveParams,
-    BootstrapResult, CalendarRangeParams, CanvasReadParams, CanvasSaveParams, CleanupTrashParams,
-    CleanupTrashResult, CodeProjectSummary, CommandRunResult, CommandsListParams,
-    CommandsRunParams, CommentsAddParams, CommentsDeleteParams, CommentsResolveParams,
-    ConflictResolutionChoice, ConflictsResolveParams, ConflictsResolveResult, DatesParseParams,
-    DestinationKind, DrawingImportExcalidrawParams, DrawingReadParams, DrawingSaveParams,
-    EditorBlocksParams, EditorCommandParams, EditorHeadingsParams, EditorInputRuleParams,
-    EditorOpenParams, EditorStateResult, EncryptionDecryptInlineParams,
-    EncryptionDecryptInlineResult, EncryptionDecryptNoteParams, EncryptionEncryptInlineParams,
-    EncryptionEncryptInlineResult, EncryptionEncryptNoteParams, EncryptionLockNoteParams,
-    EncryptionLockNoteResult, EncryptionNoteTransformResult, EncryptionStatusResult,
-    EncryptionUnlockNoteParams, EncryptionUnlockNoteResult, ExtensionAppOverlayDto,
-    ExtensionIdParams, ExtensionSaveSourceParams, ExtensionsListResult, ExtensionsRunCommandParams,
-    ExtensionsRunCommandResult, ExtensionsToggleParams, ExtensionsToggleResult,
-    FlashcardReviewParams, FlashcardsFitParams, FlashcardsSaveOcclusionParams,
-    FlashcardsSaveOcclusionResult, FlashcardsSaveSettingsParams, FolderCreateParams,
-    FolderCreateResult, FormatConvertParams, GraphDataParams, GraphSaveConfigParams,
-    GymLogSetParams, GymLogWeightParams, GymStartPlanParams, GymSummaryParams,
-    GymToggleExerciseParams, HabitsCreateParams, HabitsDeleteParams, HabitsLogParams,
-    HabitsToggleParams, HabitsUpdateParams, HistorySnapshotParams, HotkeysSetParams,
-    IoAnalyzeCsvParams, IoExportPageParams, IoExportPlanParams, IoImportFilesParams,
-    JournalCaptureParams, JournalDayContextParams, JournalDayPageParams, JournalDayPageResult,
-    JournalListParams, LinkedDevice, LockActivityParams, LockConfigureParams, LockLockResult,
-    LockStatus, LockUnlockParams, LockUnlockResult, MAX_ALARM_RING_MINUTES, MAX_SNOOZE_MINUTES,
-    MIN_ALARM_RING_MINUTES, MIN_SNOOZE_MINUTES, MediaModelActionParams, NavigateTarget, NoteMode,
-    NotificationItem, NotificationKind, NotificationsListResult, NotificationsMarkAllReadResult,
-    PageAppendParams, PageAppendResult, PageAppendSeparator, PageAppendUndo, PageCreateParams,
-    PageCreateUniqueParams, PageDeletePropertyParams, PageDeleteResult, PageDetail,
-    PageExtractParams, PageExtractResult, PageFollowLinkParams, PageFollowLinkResult, PageIdParams,
-    PageLinkMentionParams, PageMergeParams, PageMergeResult, PageMoveParams, PageOutlineResult,
-    PagePropertiesResult, PageQrParams, PageQrResult, PageRandomParams, PageRenameParams,
-    PageRichBlocksResult, PageSaveAttachmentParams, PageSetPropertyParams,
-    PageToggleFavoriteResult, PageUnappendResult, PageWriteParams, PagesBulkActionKind,
-    PagesBulkActionParams, PagesBulkActionResult, PagesListMetaParams, PeriodicListParams,
-    PeriodicOpenParams, PeriodicOpenResult, PlatformKind, ProjectsListResult,
+    BackupsSaveConfigParams, BasesEvaluateParams, BasesSaveCellsParams, BasesSaveParams,
+    BookmarksSaveParams, BootstrapResult, CalendarRangeParams, CanvasReadParams, CanvasSaveParams,
+    CleanupTrashParams, CleanupTrashResult, CodeProjectSummary, CommandRunResult,
+    CommandsListParams, CommandsRunParams, CommentsAddParams, CommentsDeleteParams,
+    CommentsResolveParams, ConflictResolutionChoice, ConflictsResolveParams,
+    ConflictsResolveResult, DatesParseParams, DestinationKind, DrawingImportExcalidrawParams,
+    DrawingReadParams, DrawingSaveParams, EditorBlocksParams, EditorCommandParams,
+    EditorHeadingsParams, EditorInputRuleParams, EditorOpenParams, EditorStateResult,
+    EncryptionDecryptInlineParams, EncryptionDecryptInlineResult, EncryptionDecryptNoteParams,
+    EncryptionEncryptInlineParams, EncryptionEncryptInlineResult, EncryptionEncryptNoteParams,
+    EncryptionLockNoteParams, EncryptionLockNoteResult, EncryptionNoteTransformResult,
+    EncryptionStatusResult, EncryptionUnlockNoteParams, EncryptionUnlockNoteResult,
+    ExtensionAppOverlayDto, ExtensionIdParams, ExtensionSaveSourceParams, ExtensionsListResult,
+    ExtensionsRunCommandParams, ExtensionsRunCommandResult, ExtensionsToggleParams,
+    ExtensionsToggleResult, FlashcardReviewParams, FlashcardsFitParams,
+    FlashcardsSaveOcclusionParams, FlashcardsSaveOcclusionResult, FlashcardsSaveSettingsParams,
+    FolderCreateParams, FolderCreateResult, FormatConvertParams, GraphDataParams,
+    GraphSaveConfigParams, GymLogSetParams, GymLogWeightParams, GymStartPlanParams,
+    GymSummaryParams, GymToggleExerciseParams, HabitsCreateParams, HabitsDeleteParams,
+    HabitsLogParams, HabitsToggleParams, HabitsUpdateParams, HistorySnapshotParams,
+    HotkeysSetParams, IoAnalyzeCsvParams, IoExportPageParams, IoExportPlanParams,
+    IoImportFilesParams, JournalCaptureParams, JournalDayContextParams, JournalDayPageParams,
+    JournalDayPageResult, JournalListParams, LinkedDevice, LockActivityParams, LockConfigureParams,
+    LockLockResult, LockStatus, LockUnlockParams, LockUnlockResult, MAX_ALARM_RING_MINUTES,
+    MAX_SNOOZE_MINUTES, MIN_ALARM_RING_MINUTES, MIN_SNOOZE_MINUTES, MediaModelActionParams,
+    NavigateTarget, NoteMode, NotificationItem, NotificationKind, NotificationsListResult,
+    NotificationsMarkAllReadResult, PageAppendParams, PageAppendResult, PageAppendSeparator,
+    PageAppendUndo, PageCreateParams, PageCreateUniqueParams, PageDeletePropertyParams,
+    PageDeleteResult, PageDetail, PageExtractParams, PageExtractResult, PageFollowLinkParams,
+    PageFollowLinkResult, PageIdParams, PageLinkMentionParams, PageMergeParams, PageMergeResult,
+    PageMoveParams, PageOutlineResult, PagePropertiesResult, PageQrParams, PageQrResult,
+    PageRandomParams, PageRenameParams, PageRichBlocksResult, PageSaveAttachmentParams,
+    PageSetPropertyParams, PageToggleFavoriteResult, PageUnappendResult, PageWriteParams,
+    PagesBulkActionKind, PagesBulkActionParams, PagesBulkActionResult, PagesListMetaParams,
+    PeriodicListParams, PeriodicOpenParams, PeriodicOpenResult, PlatformKind, ProjectsListResult,
     PropertiesManageParams, QrEncodeParams, QrReceiveParams, QuickCaptureResult, RecentVault,
     RemindersDismissMissedParams, RemindersDismissMissedResult, RemindersSnoozeParams,
     RemindersSnoozeResult, ReplaceApplyParams, ReplacePreviewParams, ResolvedOpenRef, RpcError,
@@ -3134,6 +3134,31 @@ impl AppShell {
                     reason: VaultChangeReason::Pages,
                 });
                 reply::<rpc_method::BasesSave>(method, result)
+            }
+            "bases.saveCells" => {
+                let p: BasesSaveCellsParams =
+                    parse_params::<rpc_method::BasesSaveCells>(method, params)?;
+                let today = self.clock.now_local().date();
+                let (result, written_pages, vault_path) = {
+                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    let (res, written) = save_base_cells(&mut open.vault, &p, today);
+                    if !written.is_empty() {
+                        open.sync_events();
+                    }
+                    (res, written, open.vault.root_path().to_string())
+                };
+                for (norm_path, content) in written_pages {
+                    if let Some(session) = self.sessions.get_mut(&norm_path) {
+                        session.sync_from_source(&content);
+                    }
+                }
+                if result.modified_pages > 0 {
+                    self.emit(ShellEvent::VaultChanged {
+                        vault_path,
+                        reason: VaultChangeReason::Pages,
+                    });
+                }
+                reply::<rpc_method::BasesSaveCells>(method, result)
             }
             "properties.list" => {
                 let fs = Arc::clone(&self.fs);

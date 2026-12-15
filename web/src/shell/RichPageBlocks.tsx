@@ -24,7 +24,7 @@ import type {
 
 import { InlineMarkdown } from './InlineMarkdown';
 import { InteractiveTableBlock } from './InteractiveTableBlock';
-import { BaseBlockRenderer } from '@/views/BasesView';
+import { BaseBlockRenderer, type BaseCellChange } from '@/views/BasesView';
 import { useAppStore } from '@/store/appStore';
 
 export interface RichPageBlocksProps {
@@ -778,6 +778,36 @@ export function RichPageBlocks({
     }
   };
 
+  const handleBaseCellsSave = async (changes: BaseCellChange[]): Promise<boolean[]> => {
+    if (!client || changes.length === 0) return changes.map(() => false);
+    let written: boolean[];
+    try {
+      const saved = await client.call('bases.saveCells', {
+        cells: changes.map((change) => ({
+          rowPageId: change.rowPageId,
+          property: change.property,
+          value: change.value,
+          ...(change.valueType ? { valueType: change.valueType } : {}),
+        })),
+      });
+      written = changes.map((_, idx) => saved.results[idx]?.ok ?? false);
+    } catch {
+      return changes.map(() => false);
+    }
+    if (written.some(Boolean)) {
+      try {
+        if (onRichBlocksReload) {
+          await onRichBlocksReload();
+        } else if (resolvedPageId) {
+          await loadPageRichBlocks(resolvedPageId);
+        }
+      } catch {
+        // Reload failure must not mark already-saved cells as refused.
+      }
+    }
+    return written;
+  };
+
   return (
     <div
       className={compact ? 'rich-blocks rich-blocks--compact' : 'rich-blocks'}
@@ -814,6 +844,7 @@ export function RichPageBlocks({
             key={`base-${base.index}`}
             block={base}
             onCellSave={handleBaseCellSave}
+            onCellsSave={handleBaseCellsSave}
             onOpenPage={onOpenPage}
           />
         ))}
