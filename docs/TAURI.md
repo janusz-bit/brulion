@@ -1132,6 +1132,17 @@ the previous one left:
    `<notebook>/.brulion/state` (Polish version history and `store.json`) adopts it into private
    `<app data>/vaults/<id>`, removes `.brulion/state`, keeps new history and App Lock out of the
    synced folder, and preserves both across `am force-stop` and relaunch.
+9. **Index cache on background & cold start**: seeds 220 Polish notes (above the 200-note cache
+   threshold) into a shared-storage notebook before a cold start, reads the start's `startup:
+   index:` line (`cache absent`, from logcat or `diag_get_logs` through the WebView), sends the app
+   to the background (`input keyevent KEYCODE_HOME`) so `WindowEvent::Suspended` saves
+   `index-cache.bin` into private `<app data>/vaults/<id>` (never into `<notebook>/.brulion/state`),
+   then force-stops and restarts so the next cold start logs `… from the index cache, 0 parsed
+   (cache used; full-text index from the cache)` and Search answers from it — recording both
+   cold-start times in the job summary (`tests/android/summary.mjs`). A follow-up edit and
+   `KEYCODE_HOME` verify that `WindowEvent::Suspended` rewrites `index-cache.bin` immediately
+   (without waiting for the 10-minute periodic dirty timer) and the next cold start still parses
+   0 notes.
 
 Typed and shared text is Polish with diacritics. Every step saves a screenshot (CDP
 `Page.captureScreenshot`, or `adb exec-out screencap` outside the app) to `dist-android-e2e/`;
@@ -1146,6 +1157,11 @@ the whole `logcat.txt`.
   `ANDROID_SERIAL`), else the only running emulator; a phone is used only when named.
 - `cdp.mjs` — a small CDP client. `/json` on the forwarded port lists targets; the WebSocket opens
   **without an `Origin` header** (Node sends none), as Chromium refuses unknown origins.
+- `index-cache.mjs` — parsing `startup: index:` lines from logcat (`RustStdoutStderr`, scoped by
+  PID) or `diag_get_logs`, formatting/parsing cold-start diagnostics shared with `summary.mjs`, and
+  inspecting private `<app data>/vaults/<id>` files (via direct root shell, `run-as`, `su`, or
+  `adb root` on AOSP `userdebug` emulators). Pure unit tests live in `tests/android/unit/`
+  (`node --test tests/android/unit/*.test.mjs`).
 - `app.mjs` — `BrulionApp`: `launch`, `forceStop`, `clearData`, `connect` (`pidof` →
   `adb forward tcp:<port> localabstract:webview_devtools_remote_<pid>` → `/json` →
   `webSocketDebuggerUrl` of the `http://tauri.localhost` page), `evaluate`, `waitFor`,
@@ -1205,9 +1221,9 @@ labelled `e2e-android`. Its `build` job calls `tauri-android.yml` with `e2e: tru
 job with its own `tauri-android-e2e-rust-*` cache falling back to the release cache, packaging
 without signing secrets, no Kotlin lint; artifact `brulion-tauri-android-e2e`). The `emulator` job
 enables KVM, boots an API 34 x86_64 AOSP image (no Play services, cached), runs the tests with the
-spec and JUnit reporters, writes the passed and failed steps to the job summary
-(`tests/android/summary.mjs`) and uploads `android-e2e-results` (screenshots, logcat, the JUnit
-report, the emulator log).
+spec and JUnit reporters, writes the passed/failed steps and cold-start timings (with and without
+the index cache) to the job summary (`tests/android/summary.mjs`) and uploads `android-e2e-results`
+(screenshots, logcat, the JUnit report, the emulator log).
 
 ## Building & CI Verification
 

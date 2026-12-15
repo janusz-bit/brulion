@@ -23,6 +23,15 @@ import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Adb, PACKAGE, resolveSerial, sleep } from './lib/adb.mjs';
 import { BrulionApp, tid, waitUntil } from './lib/app.mjs';
+import {
+  buildPrivateFileProbe,
+  findStartupIndexInDiagLogs,
+  findStartupIndexInLogcat,
+  formatColdStartDiagnostic,
+  parsePrivateFileProbe,
+  resolvePrivateShell,
+  shellQuote,
+} from './lib/index-cache.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const OUT = path.resolve(process.env.BRULION_E2E_OUT || path.join(ROOT, 'dist-android-e2e'));
@@ -141,6 +150,90 @@ function hasNoHorizontalOverflow() {
   });
 }
 
+function readWebViewMarks() {
+  return app.evaluate(() =>
+    Object.fromEntries(
+      ['boot', 'runtime', 'interactive'].map((name) => [
+        name,
+        Math.round(performance.getEntriesByName(`brulion:${name}`, 'mark')[0]?.startTime ?? -1),
+      ]),
+    ),
+  );
+}
+
+/**
+ * Reads the current start's `startup: index: …` line from logcat (scoped to `pid`), falling back
+ * to the app's diagnostics log (`diag_get_logs`) through the WebView if the line did not reach
+ * logcat.
+ */
+async function readStartupIndex(pid) {
+  return waitUntil(
+    async () => {
+      const logcat = await adb.logcat().catch(() => '');
+      const fromLogcat = findStartupIndexInLogcat(logcat, pid);
+      if (fromLogcat) return { ...fromLogcat, source: 'logcat' };
+      const diag = await app
+        .evaluate(() =>
+          window.__TAURI_INTERNALS__.invoke('diag_get_logs', {
+            request: { search: 'startup: index:', limit: 20 },
+          }),
+        )
+        .catch(() => null);
+      const fromDiag = findStartupIndexInDiagLogs(diag);
+      return fromDiag ? { ...fromDiag, source: 'diagnostics' } : null;
+    },
+    { timeoutMs: 15_000, message: `startup: index: line for pid ${pid}` },
+  );
+}
+
+async function readAppDataDir() {
+  const logs = await app.evaluate(() =>
+    window.__TAURI_INTERNALS__.invoke('diag_get_logs', { request: { limit: 1 } }),
+  );
+  assert.ok(logs?.logDir, `diag_get_logs returned logDir: ${JSON.stringify(logs)}`);
+  return path.posix.dirname(logs.logDir);
+}
+
+async function readDeviceStateLog() {
+  const logs = await app.evaluate(() =>
+    window.__TAURI_INTERNALS__.invoke('diag_get_logs', {
+      request: { search: 'device state:', limit: 20 },
+    }),
+  );
+  assert.ok(logs?.logDir, `diag_get_logs returned logDir: ${JSON.stringify(logs)}`);
+  const appDataDir = path.posix.dirname(logs.logDir);
+  const stateEntry = logs.entries?.findLast((e) => !e.earlier && e.message?.startsWith('device state: '));
+  assert.ok(stateEntry, `expected "device state:" startup log entry in ${JSON.stringify(logs.entries)}`);
+  return {
+    appDataDir,
+    resolvedStateDir: stateEntry.message.slice('device state: '.length),
+  };
+}
+
+async function sendToBackground() {
+  await adb.shell('input keyevent KEYCODE_HOME');
+  await waitUntil(async () => !(await app.isForeground()), {
+    timeoutMs: 15_000,
+    message: 'KEYCODE_HOME to send the app to the background',
+  });
+}
+
+async function measureColdStart(t, label, { emitDiagnostic = true } = {}) {
+  await app.forceStop();
+  assert.equal(await adb.pidOf(), null, 'the process is gone');
+  const startedAt = Date.now();
+  await app.launch();
+  await app.waitForSelector(tid('journal-day-today'), { timeoutMs: 60_000 });
+  const journalMs = Date.now() - startedAt;
+  const marks = await readWebViewMarks();
+  assert.ok(marks.interactive >= 0, 'the WebView marks itself interactive');
+  const index = await readStartupIndex(app.pid);
+  const timing = formatColdStartDiagnostic({ label, journalMs, marks, index });
+  if (emitDiagnostic) t.diagnostic(timing);
+  console.log(`${timing} [source=${index.source}]`);
+  return { journalMs, marks, index };
+}
+
 // --- tests ------------------------------------------------------------------------------------
 
 e2e('first run: onboarding leads to a usable notebook', async () => {
@@ -198,15 +291,8 @@ e2e('the entry survives a force-stop and relaunch', async (t) => {
   // Cold-start timing, recorded in the job log (docs/PERFORMANCE.md "Cold start"): from
   // `am start` to today's journal on screen, and the WebView's own marks (web/src/shell/startupTiming.ts).
   const journalMs = Date.now() - coldStart;
-  const marks = await app.evaluate(() =>
-    Object.fromEntries(
-      ['boot', 'runtime', 'interactive'].map((name) => [
-        name,
-        Math.round(performance.getEntriesByName(`brulion:${name}`, 'mark')[0]?.startTime ?? -1),
-      ]),
-    ),
-  );
-  const timing = `cold start: journal on screen ${journalMs} ms after am start; WebView marks (ms after navigation start): script ${marks.boot}, runtime ${marks.runtime}, interactive ${marks.interactive}`;
+  const marks = await readWebViewMarks();
+  const timing = formatColdStartDiagnostic({ journalMs, marks });
   t.diagnostic(timing);
   console.log(timing);
   assert.ok(marks.interactive >= 0, 'the WebView marks itself interactive');
@@ -637,10 +723,6 @@ e2e('rotation and window size changes keep the page usable', async () => {
   }
 });
 
-function shellQuote(s) {
-  return `'${s.replaceAll("'", `'\\''`)}'`;
-}
-
 /** 64-bit FNV-1a lowercase hex digest (matches `brulion_text::fnv1a64_hex`). */
 function fnv1a64Hex(text) {
   let hash = 0xcbf29ce484222325n;
@@ -825,6 +907,219 @@ e2e('opening a notebook adopts legacy .brulion/state into private app storage', 
     }
     await adb.shell(`rm -rf ${shellQuote(legacyVault)}`).catch(() => {});
     await adb.shell(`appops set ${PACKAGE} MANAGE_EXTERNAL_STORAGE default`).catch(() => {});
+    await rm(localTmp, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+e2e('the index cache is written on background and used by the next cold start', async (t) => {
+  // The cache is kept for notebooks of 200 notes or more (docs/TAURI.md "The index cache").
+  const NOTES = 220;
+  const folder = 'Archiwum';
+  const cacheVault = '/storage/emulated/0/BrulionIndexCacheE2E';
+  const vaultStateDir = `${cacheVault}/.brulion/state`;
+
+  await app.launch();
+  await app.waitForSelector(tid('journal-day-today'), { timeoutMs: 30_000 });
+  const prevVault = (await app.rpc('vault.status')).path;
+  const appDataDir = await readAppDataDir();
+
+  const localTmp = await mkdtemp(path.join(os.tmpdir(), 'brulion-android-index-cache-'));
+  let privateShell = null;
+  let resolvedStateDir = null;
+
+  try {
+    // Stop before changing MANAGE_EXTERNAL_STORAGE so the relaunched process gets a fresh FUSE
+    // storage mount namespace on Android 14 (API 34).
+    await app.forceStop();
+    await adb.shell(`appops set ${PACKAGE} MANAGE_EXTERNAL_STORAGE allow`);
+    await adb.shell(`rm -rf ${shellQuote(cacheVault)} && mkdir -p ${shellQuote(`${cacheVault}/.brulion`)}`);
+    const localConfig = path.join(localTmp, 'config.json');
+    await writeFile(localConfig, '{}\n', 'utf8');
+    await adb.run(['push', localConfig, `${cacheVault}/.brulion/config.json`]);
+
+    // Open the empty notebook once so `shell-state.json` persists it as `lastVault` without
+    // creating an index cache (< 200 notes), then stop and seed 220 notes before the cold start.
+    await app.launch();
+    await app.waitForSelector(tid('journal-day-today'), { timeoutMs: 30_000 });
+    const access = await app.evaluate(() =>
+      window.__TAURI_INTERNALS__.invoke('plugin:brulion-android|has_all_files_access'),
+    );
+    assert.equal(access?.granted, true, `expected MANAGE_EXTERNAL_STORAGE grant, got ${JSON.stringify(access)}`);
+    const opened = await app.rpc('vault.open', { path: cacheVault });
+    assert.equal(opened.open, true, 'index-cache test notebook opened');
+    assert.equal(opened.path, cacheVault);
+
+    await app.forceStop();
+    const localNotesDir = path.join(localTmp, folder);
+    await mkdir(localNotesDir, { recursive: true });
+    for (let i = 0; i < NOTES; i += 1) {
+      await writeFile(
+        path.join(localNotesDir, `Notatka ${i} zażółć.md`),
+        `- TODO Wpis numer ${i} o gęślej jaźni #pilne\n- słowo-klucz-${i}-kaczeńce [[Notatka ${(i + 1) % NOTES} zażółć]]\n`,
+        'utf8',
+      );
+    }
+    await adb.run(['push', localNotesDir, cacheVault]);
+    const seededCount = Number(
+      (
+        await adb.shell(
+          `find ${shellQuote(`${cacheVault}/${folder}`)} -maxdepth 1 -type f -name '*.md' | wc -l`,
+        )
+      ).trim(),
+    );
+    assert.equal(seededCount, NOTES, `expected ${NOTES} seeded notes in ${cacheVault}/${folder}`);
+
+    privateShell = await resolvePrivateShell(adb, appDataDir);
+    await privateShell.run(`rm -f ${shellQuote(`${appDataDir}/vaults`)}/*/index-cache.bin`);
+
+    // 1. Cold start without a cache: every note is parsed (`cache absent`).
+    const cold = await measureColdStart(t, 'index cache absent');
+    assert.ok(cold.index.notes >= NOTES, `expected at least ${NOTES} notes, got ${JSON.stringify(cold.index)}`);
+    assert.deepEqual(
+      { fromCache: cold.index.fromCache, parsed: cold.index.parsed, cache: cold.index.cache },
+      { fromCache: 0, parsed: cold.index.notes, cache: 'absent' },
+      cold.index.raw,
+    );
+
+    const stateLog = await readDeviceStateLog();
+    resolvedStateDir = stateLog.resolvedStateDir;
+    assert.ok(
+      resolvedStateDir.startsWith(`${appDataDir}/vaults/`),
+      `expected device state under ${appDataDir}/vaults/, got ${resolvedStateDir}`,
+    );
+    assert.match(
+      resolvedStateDir,
+      /\/vaults\/[0-9a-f]{16}$/,
+      `expected 16-hex vault id suffix, got ${resolvedStateDir}`,
+    );
+    assert.ok(
+      !resolvedStateDir.startsWith(cacheVault),
+      `device state must live outside the synced notebook folder: ${resolvedStateDir}`,
+    );
+
+    // Query search once so all pending full-text documents are flushed synchronously before
+    // pausing, guaranteeing the background snapshot carries the complete full-text index.
+    const coldSearch = await app.rpc('search.query', { query: 'słowo-klucz-137-kaczeńce' });
+    assert.ok(
+      coldSearch.results.some((hit) => hit.pageId === `${folder}/Notatka 137 zażółć.md`),
+      `expected search hit on cold start, got ${JSON.stringify(coldSearch)}`,
+    );
+
+    // 2. Send the app to the background (`KEYCODE_HOME`): `WindowEvent::Suspended` saves
+    // `index-cache.bin` into private `<app data>/vaults/<id>` (never into `.brulion/state`).
+    const cacheFile = `${resolvedStateDir}/index-cache.bin`;
+    await sendToBackground();
+    const savedCache = await waitUntil(
+      async () => {
+        const info = parsePrivateFileProbe(await privateShell.run(buildPrivateFileProbe(cacheFile)));
+        return info && info.size > 0 ? info : null;
+      },
+      {
+        timeoutMs: 20_000,
+        message: `index-cache.bin in private device state (${cacheFile}, via ${privateShell.method})`,
+      },
+    );
+    assert.ok(savedCache.size > 0, `expected non-empty ${cacheFile}`);
+
+    const vaultLocalCache = (
+      await adb.shell(
+        `if [ -e ${shellQuote(`${vaultStateDir}/index-cache.bin`)} ]; then echo present; else echo absent; fi`,
+      )
+    ).trim();
+    assert.equal(vaultLocalCache, 'absent', 'index-cache.bin must not be written inside <notebook>/.brulion/state');
+
+    // 3. Force-stop and relaunch: every note and the full-text index come from the cache.
+    const warm = await measureColdStart(t, 'index cache used');
+    assert.ok(
+      warm.index.raw.includes('from the index cache, 0 parsed (cache used'),
+      `expected cached startup line, got: ${warm.index.raw}`,
+    );
+    assert.deepEqual(
+      {
+        notes: warm.index.notes,
+        fromCache: warm.index.fromCache,
+        parsed: warm.index.parsed,
+        cache: warm.index.cache,
+        fullText: warm.index.fullText,
+      },
+      {
+        notes: cold.index.notes,
+        fromCache: cold.index.notes,
+        parsed: 0,
+        cache: 'used',
+        fullText: 'from the cache',
+      },
+      warm.index.raw,
+    );
+
+    const warmSearch = await app.rpc('search.query', { query: 'słowo-klucz-137-kaczeńce' });
+    assert.ok(
+      warmSearch.results.some((hit) => hit.pageId === `${folder}/Notatka 137 zażółć.md`),
+      `expected cached search hit, got ${JSON.stringify(warmSearch)}`,
+    );
+    await app.screenshot('index-cache-warm-start');
+
+    // 4. Edit one note on the clean cached start (which schedules the periodic save 10 minutes
+    // ahead) and press Home: only `WindowEvent::Suspended` -> `index_cache::save_now` can rewrite
+    // `index-cache.bin` immediately, keeping the following cold start at 0 parsed.
+    const editedPageId = `${folder}/Notatka 5 zażółć.md`;
+    const editedMarker = 'zmiana-w-tle-zażółć-gęślą-jaźń';
+    await app.rpc('page.write', {
+      pageId: editedPageId,
+      content: `- Edycja przed przejściem w tło: ${editedMarker}\n`,
+    });
+    await sendToBackground();
+    const updatedCache = await waitUntil(
+      async () => {
+        const info = parsePrivateFileProbe(await privateShell.run(buildPrivateFileProbe(cacheFile)));
+        return info && info.size > 0 && (info.digest !== savedCache.digest || info.inode !== savedCache.inode)
+          ? info
+          : null;
+      },
+      {
+        timeoutMs: 15_000,
+        message: `WindowEvent::Suspended to rewrite ${cacheFile} after page.write`,
+      },
+    );
+    assert.ok(updatedCache.size > 0);
+
+    const afterEdit = await measureColdStart(t, 'index cache after background edit', { emitDiagnostic: false });
+    assert.deepEqual(
+      {
+        notes: afterEdit.index.notes,
+        fromCache: afterEdit.index.fromCache,
+        parsed: afterEdit.index.parsed,
+        cache: afterEdit.index.cache,
+      },
+      {
+        notes: cold.index.notes,
+        fromCache: cold.index.notes,
+        parsed: 0,
+        cache: 'used',
+      },
+      afterEdit.index.raw,
+    );
+    const editSearch = await app.rpc('search.query', { query: editedMarker });
+    assert.ok(
+      editSearch.results.some((hit) => hit.pageId === editedPageId),
+      `expected edited note in cached search after background save, got ${JSON.stringify(editSearch)}`,
+    );
+  } finally {
+    if (prevVault) {
+      if (!app.cdp || app.cdp.closed) {
+        await app.launch().catch(() => {});
+      }
+      await app.rpc('vault.open', { path: prevVault }).catch(() => {});
+    }
+    await app.forceStop().catch(() => {});
+    await adb.shell(`rm -rf ${shellQuote(cacheVault)}`).catch(() => {});
+    if (privateShell && resolvedStateDir) {
+      await privateShell.run(`rm -rf ${shellQuote(resolvedStateDir)}`).catch(() => {});
+    }
+    await adb.shell(`appops set ${PACKAGE} MANAGE_EXTERNAL_STORAGE default`).catch(() => {});
+    if (privateShell) {
+      await privateShell.cleanup().catch(() => {});
+    }
     await rm(localTmp, { recursive: true, force: true }).catch(() => {});
   }
 });
