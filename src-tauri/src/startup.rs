@@ -7,8 +7,15 @@
 //! that arrives early ([`StartupGate::run_when_ready`]); the queue runs in order on the main thread
 //! as the gate opens. Async code that needs the state can also [`wait_ready`].
 //!
+//! The gate opens as soon as every runtime state is managed: [`open_gate_and_defer`] runs the
+//! queued commands first and only then hands the startup work that can wait (the webhook, MCP and
+//! Chat Hooks servers, the device publisher) to a thread of its own, so neither the queued
+//! `app.bootstrap` nor the main thread waits for it.
+//!
 //! [`StartupTimeline`] times the phases of the setup and [`log_first_bootstrap`] the first
-//! `app.bootstrap`; both log one line (docs/TAURI.md "The cold start").
+//! `app.bootstrap`; both log one line (docs/TAURI.md "The cold start"). The `startup: setup:`
+//! line keeps its phase names; finer lines (`startup: backend:`, `startup: after-ready:`,
+//! `startup: services:`) break its longer phases down.
 
 #![forbid(unsafe_code)]
 
@@ -238,6 +245,47 @@ where
     }
 }
 
+/// Startup work [`open_gate_and_defer`] hands to a thread of its own.
+type DeferredWork = Box<dyn FnOnce() + Send + 'static>;
+
+/// Opens the startup gate (running every command queued meanwhile, in order, on this thread),
+/// marks `queued-commands` on `timeline`, then runs `deferred` on a new thread named
+/// `thread_name` — after the queued commands, never before them, and never holding up the caller
+/// (the main thread in `finish_setup`). Returns whether `deferred` got its own thread; when no
+/// thread can be started it runs here instead, late but not lost.
+pub fn open_gate_and_defer(
+    guard: StartupGuard,
+    timeline: &mut StartupTimeline,
+    thread_name: &str,
+    deferred: impl FnOnce() + Send + 'static,
+) -> bool {
+    guard.mark_ready();
+    timeline.mark("queued-commands");
+    // The closure goes to the thread through a slot, so it is still here to run in place when
+    // the thread cannot be started.
+    let slot: Arc<Mutex<Option<DeferredWork>>> = Arc::new(Mutex::new(Some(Box::new(deferred))));
+    let for_thread = Arc::clone(&slot);
+    let spawned = std::thread::Builder::new()
+        .name(thread_name.to_owned())
+        .spawn(move || {
+            let work = for_thread.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some(work) = work {
+                work();
+            }
+        });
+    match spawned {
+        Ok(_) => true,
+        Err(e) => {
+            log::warn!("cannot start the {thread_name} thread, running its work in place: {e}");
+            let work = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some(work) = work {
+                work();
+            }
+            false
+        }
+    }
+}
+
 /// Awaits [`StartupGate`] when managed on `app`.
 ///
 /// If no gate is managed (for example in isolated unit tests), returns `Ok(())` immediately.
@@ -309,6 +357,11 @@ impl StartupTimeline {
     /// The phases recorded so far, in order.
     pub fn phases(&self) -> &[(&'static str, Duration)] {
         &self.phases
+    }
+
+    /// The names of the phases recorded so far, in order.
+    pub fn phase_names(&self) -> Vec<&'static str> {
+        self.phases.iter().map(|(name, _)| *name).collect()
     }
 
     /// Total time since [`StartupTimeline::new`] up to the last mark.
@@ -492,6 +545,95 @@ mod tests {
             ran2.store(true, Ordering::Release);
         });
         assert!(ran.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn deferred_startup_work_runs_after_the_queued_commands_on_a_thread_of_its_own() {
+        let gate = StartupGate::new();
+        let guard = gate.begin_setup();
+        let order = Arc::new(Mutex::new(Vec::<String>::new()));
+        let caller = std::thread::current().id();
+        for n in 0..2 {
+            let order = Arc::clone(&order);
+            gate.run_when_ready(move |res| {
+                assert_eq!(res, Ok(()));
+                order.lock().unwrap().push(format!("command {n}"));
+            });
+        }
+        let mut timeline = StartupTimeline::new();
+        timeline.mark("services");
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let order_for_deferred = Arc::clone(&order);
+        let gate_for_deferred = gate.clone();
+        // The deferred work blocks until the caller has returned, so it cannot have run inline.
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let spawned =
+            open_gate_and_defer(guard, &mut timeline, "brulion-test-deferred", move || {
+                let _ = release_rx.recv_timeout(Duration::from_secs(5));
+                let thread = std::thread::current();
+                order_for_deferred.lock().unwrap().push(format!(
+                    "deferred on {} (gate open: {})",
+                    thread.name().unwrap_or_default(),
+                    gate_for_deferred.is_ready()
+                ));
+                done_tx.send(thread.id()).unwrap();
+            });
+        assert!(spawned, "the deferred work gets a thread of its own");
+        assert!(gate.is_ready(), "the gate is open when the caller goes on");
+        assert_eq!(
+            *order.lock().unwrap(),
+            ["command 0", "command 1"],
+            "the queued commands ran before the caller went on, and the deferred work did not"
+        );
+        assert_eq!(timeline.phase_names(), ["services", "queued-commands"]);
+        release_tx.send(()).unwrap();
+        let ran_on = done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the deferred work ran");
+        assert_ne!(
+            ran_on, caller,
+            "the deferred work never runs on the caller's thread"
+        );
+        assert_eq!(
+            *order.lock().unwrap(),
+            [
+                "command 0",
+                "command 1",
+                "deferred on brulion-test-deferred (gate open: true)"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_sub_timeline_logs_its_own_label_and_phases() {
+        let mut backend = StartupTimeline::new();
+        for phase in [
+            "legacy-import",
+            "shell-config",
+            "open-notebook",
+            "asset-scopes",
+        ] {
+            backend.mark(phase);
+        }
+        let line = backend.summary("startup: backend");
+        assert!(
+            line.starts_with("startup: backend: legacy-import "),
+            "{line}"
+        );
+        assert!(line.contains(", open-notebook "), "{line}");
+        assert!(
+            !line.contains("startup: setup"),
+            "a detail line never reads as the setup line the desktop E2E test parses: {line}"
+        );
+        assert_eq!(
+            backend.phase_names(),
+            [
+                "legacy-import",
+                "shell-config",
+                "open-notebook",
+                "asset-scopes"
+            ]
+        );
     }
 
     #[test]
