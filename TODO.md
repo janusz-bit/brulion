@@ -90,23 +90,6 @@ empty and all open PRs merge.
     Vitest for the catalog with the WASM transport, and Playwright (`tests/web/wasm-app.e2e.mjs`)
     searching the catalog in the browser build.
 
-* **Block comments polish: reading-view selection, block menu action, scroll-to-block, and guide
-  (`en`/`pl`/`de`)** *(proposed by Fable 5.2 in PR #294, 2026-12-14)*
-  * **Scope:** `web/src/views/PageView.tsx`, `web/src/shell/BlockComments.test.tsx`,
-    `web/src/i18n/{en,pl,de}.ts`, `docs/guide/{en,pl,de}/`, `tests/desktop/block-comments.test.mjs`
-  * **Problem:** `handleSelectionComment` in `web/src/views/PageView.tsx` passes only the quote text
-    in reading/source view (creating a page comment instead of targeting the block), `BlockMenu` has
-    no "Comment on block" action without selecting text, clicking a comment thread's block label
-    only filters without scrolling to the block, and `docs/guide/{en,pl,de}/` has no section
-    covering page/block comments.
-  * **Done when:** Reading-view "Comment on selection" passes the containing block's ID (ensuring
-    `^id` on send as the outliner does), `BlockMenu` includes "Comment on block", clicking the
-    block label scrolls the note to that block, `web/src/i18n/{en,pl,de}.ts` and
-    `docs/guide/{en,pl,de}/` are updated.
-  * **Tests:** Vitest tests in `web/src/shell/BlockComments.test.tsx` / `PageView`, desktop E2E in
-    `tests/desktop/block-comments.test.mjs`, and before/after desktop+mobile screenshots via
-    `scripts/app-control.sh`.
-
 * **Add touch range selection and Copy/Paste/Clear bar to Bases table** *(proposed by Fable 5.2 in
   PR #314, 2026-12-14)*
   * **Scope:** `web/src/views/BasesView.tsx`, `web/src/i18n/{en,pl,de}.ts`,
