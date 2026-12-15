@@ -10,9 +10,13 @@ import {
   createWasmTransport,
   detectRuntimeTransport,
   initWebRuntime,
+  listQuarantinedSnapshots,
   persistSnapshotNow,
+  readQuarantinedSnapshot,
+  removeQuarantinedSnapshot,
   SnapshotSavingPausedError,
   SnapshotStaleError,
+  type QuarantinedSnapshot,
   type ShellEvent,
   type SnapshotStorage,
   type WasmAppShellInstance,
@@ -172,6 +176,8 @@ interface FakeIndexedDbControl {
   failRead?: boolean;
   /** Every `put` fails and aborts its transaction. */
   failWrite?: boolean;
+  /** Every `delete` fails and aborts its transaction. */
+  failDelete?: boolean;
 }
 
 interface FakeIndexedDb {
@@ -266,10 +272,12 @@ function createFakeIndexedDb(control: FakeIndexedDbControl = {}): FakeIndexedDb 
                   return key;
                 }),
               delete: (key: IDBValidKey) =>
-                request(null, () => {
+                request(control.failDelete ? 'Failed to delete' : null, () => {
                   store.delete(key);
                   return undefined;
                 }),
+              getAllKeys: () =>
+                request(control.failRead ? 'Failed to read' : null, () => [...store.keys()]),
             }),
           };
           const abort = (error: Error) => {
@@ -1554,6 +1562,321 @@ describe('the stored revision: no tab saves a notebook older than the stored one
 
     tabA.dispose();
     tabB.dispose();
+  });
+});
+
+describe('quarantined snapshots: listing, reading and removing', () => {
+  /** What "Start fresh" sets aside: a whole notebook, here one this build cannot open. */
+  const OLDER = snapshotOf({ 'Zażółć gęślą jaźń.md': '- ąćęłńóśźż ĄĆĘŁŃÓŚŹŻ 🦔\n' }, 99);
+  const NEWER = snapshotOf({ 'Pchnąć w tę łódź jeża.md': '- lub ośm skrzyń fig\n' }, 99);
+  const ACTIVE = snapshotOf({ 'Dziennik.md': '- bieżący brulion\n' });
+  const OLDER_AT = '2026-12-13T21:05:09.007Z';
+  const NEWER_AT = '2026-12-14T08:15:30.250Z';
+  const bytesOf = (text: string) => new TextEncoder().encode(text).length;
+
+  /** Sets `json` aside as "Start fresh" does, at the moment `iso`. */
+  const quarantineAt = async (storage: SnapshotStorage, iso: string, json: string) => {
+    vi.setSystemTime(new Date(iso));
+    return await storage.quarantine!(json);
+  };
+
+  it.each([
+    ['IndexedDB', 'indexedDb', () => createIndexedDbStorage('db', 'snapshots', 'k')],
+    ['localStorage', 'localStorage', () => createLocalStorage('k')],
+  ] as const)(
+    '%s lists the snapshots set aside, newest first, reads one back and removes only that one',
+    async (_name, store, open) => {
+      vi.useFakeTimers();
+      useIndexedDb(createFakeIndexedDb().factory);
+      const storage = open();
+      await storage.save(ACTIVE);
+      expect(await storage.listQuarantined!()).toEqual({ snapshots: [], error: null });
+
+      const olderKey = await quarantineAt(storage, OLDER_AT, OLDER);
+      const newerKey = await quarantineAt(storage, NEWER_AT, NEWER);
+      expect(olderKey).toBe(`k:quarantine:${OLDER_AT}`);
+
+      // Another tab's storage object sees the same list: nothing is kept in memory.
+      const listing = await open().listQuarantined!();
+      expect(listing).toEqual({
+        snapshots: [
+          { key: newerKey, store, quarantinedAt: Date.parse(NEWER_AT), sizeBytes: bytesOf(NEWER) },
+          { key: olderKey, store, quarantinedAt: Date.parse(OLDER_AT), sizeBytes: bytesOf(OLDER) },
+        ],
+        error: null,
+      });
+      // The size is the file's (UTF-8), not the count of UTF-16 units.
+      expect(listing.snapshots[1]!.sizeBytes).toBeGreaterThan(OLDER.length);
+
+      expect(await storage.readQuarantined!({ key: olderKey, store })).toBe(OLDER);
+      expect(await storage.readQuarantined!({ key: newerKey, store })).toBe(NEWER);
+
+      await storage.removeQuarantined!({ key: olderKey, store });
+      expect((await storage.listQuarantined!()).snapshots.map((s) => s.key)).toEqual([newerKey]);
+      expect(await storage.readQuarantined!({ key: olderKey, store })).toBeNull();
+      expect(await storage.readQuarantined!({ key: newerKey, store })).toBe(NEWER);
+      // The notebook in use and its revision are not touched.
+      expect(await storage.read!()).toEqual({ json: ACTIVE, revision: 1 });
+
+      // Removing one that is gone already is not an error.
+      await storage.removeQuarantined!({ key: olderKey, store });
+    },
+  );
+
+  it.each([
+    ['IndexedDB', 'indexedDb', () => createIndexedDbStorage('db', 'snapshots', 'k')],
+    ['localStorage', 'localStorage', () => createLocalStorage('k')],
+  ] as const)(
+    '%s reads and removes nothing but quarantine keys of its own snapshot',
+    async (_name, store, open) => {
+      useIndexedDb(createFakeIndexedDb().factory);
+      const storage = open();
+      await storage.save(ACTIVE);
+      await createIndexedDbStorage('db', 'snapshots', 'other').quarantine!(OLDER);
+      await createLocalStorage('other').quarantine!(OLDER);
+
+      for (const key of ['k', 'k:revision', 'k:savedAt', 'other:quarantine:2026-12-14T08:15:30.250Z']) {
+        await expect(storage.removeQuarantined!({ key, store })).rejects.toThrow(
+          /not a quarantined snapshot/,
+        );
+        await expect(storage.readQuarantined!({ key, store })).rejects.toThrow(
+          /not a quarantined snapshot/,
+        );
+      }
+      expect(await storage.read!()).toEqual({ json: ACTIVE, revision: 1 });
+      // Another snapshot's quarantine is not this one's to list.
+      expect(await storage.listQuarantined!()).toEqual({ snapshots: [], error: null });
+    },
+  );
+
+  it('IndexedDB lists the copies of both stores and removes each from its own', async () => {
+    vi.useFakeTimers();
+    const idb = createFakeIndexedDb();
+    useIndexedDb(idb.factory);
+    const storage = createIndexedDbStorage('db', 'snapshots', 'k');
+    await storage.save(ACTIVE);
+    const inIdb = await quarantineAt(storage, OLDER_AT, OLDER);
+    // IndexedDB refuses: the copy is kept in localStorage instead.
+    idb.control.failOpen = true;
+    const inLocal = await quarantineAt(
+      createIndexedDbStorage('db', 'snapshots', 'k'),
+      NEWER_AT,
+      NEWER,
+    );
+    expect(window.localStorage.getItem(inLocal)).toBe(NEWER);
+    idb.control.failOpen = false;
+
+    const fresh = createIndexedDbStorage('db', 'snapshots', 'k');
+    expect(await fresh.listQuarantined!()).toEqual({
+      snapshots: [
+        {
+          key: inLocal,
+          store: 'localStorage',
+          quarantinedAt: Date.parse(NEWER_AT),
+          sizeBytes: bytesOf(NEWER),
+        },
+        {
+          key: inIdb,
+          store: 'indexedDb',
+          quarantinedAt: Date.parse(OLDER_AT),
+          sizeBytes: bytesOf(OLDER),
+        },
+      ],
+      error: null,
+    });
+    expect(await fresh.readQuarantined!({ key: inLocal, store: 'localStorage' })).toBe(NEWER);
+    expect(await fresh.readQuarantined!({ key: inIdb, store: 'indexedDb' })).toBe(OLDER);
+    // A copy is looked for in the store it was listed in, nowhere else.
+    expect(await fresh.readQuarantined!({ key: inIdb, store: 'localStorage' })).toBeNull();
+
+    await fresh.removeQuarantined!({ key: inLocal, store: 'localStorage' });
+    expect(window.localStorage.getItem(inLocal)).toBeNull();
+    expect(idb.store('db', 'snapshots').get(inIdb)).toBe(OLDER);
+
+    await fresh.removeQuarantined!({ key: inIdb, store: 'indexedDb' });
+    expect(idb.store('db', 'snapshots').has(inIdb)).toBe(false);
+    expect(idb.store('db', 'snapshots').get('k')).toBe(ACTIVE);
+    expect(await fresh.listQuarantined!()).toEqual({ snapshots: [], error: null });
+  });
+
+  it('lists the snapshot a write moved aside after a storage that could not be read', async () => {
+    const idb = createFakeIndexedDb();
+    useIndexedDb(idb.factory);
+    const storage = createIndexedDbStorage('db', 'snapshots', 'k');
+    await storage.save(OLDER);
+    storage.markUnread!();
+    await storage.save(ACTIVE);
+
+    const { snapshots } = await storage.listQuarantined!();
+    expect(snapshots).toHaveLength(1);
+    expect(snapshots[0]!.store).toBe('indexedDb');
+    expect(await storage.readQuarantined!(snapshots[0]!)).toBe(OLDER);
+  });
+
+  it('says so when IndexedDB cannot be read, and still lists what localStorage holds', async () => {
+    vi.useFakeTimers();
+    const idb = createFakeIndexedDb();
+    useIndexedDb(idb.factory);
+    const storage = createIndexedDbStorage('db', 'snapshots', 'k');
+    const inIdb = await quarantineAt(storage, OLDER_AT, OLDER);
+    idb.control.failOpen = true;
+    const blocked = createIndexedDbStorage('db', 'snapshots', 'k');
+    const inLocal = await quarantineAt(blocked, NEWER_AT, NEWER);
+
+    const listing = await blocked.listQuarantined!();
+    expect(listing.snapshots.map((s) => [s.key, s.store])).toEqual([[inLocal, 'localStorage']]);
+    expect(listing.error).toBe('IndexedDB blocked in private mode');
+    await expect(blocked.readQuarantined!({ key: inIdb, store: 'indexedDb' })).rejects.toThrow(
+      'IndexedDB blocked in private mode',
+    );
+    await expect(blocked.removeQuarantined!({ key: inIdb, store: 'indexedDb' })).rejects.toThrow(
+      'IndexedDB blocked in private mode',
+    );
+
+    // A read that fails inside the transaction is reported the same way.
+    idb.control.failOpen = false;
+    idb.control.failRead = true;
+    const unreadable = createIndexedDbStorage('db', 'snapshots', 'k');
+    const second = await unreadable.listQuarantined!();
+    expect(second.snapshots.map((s) => s.key)).toEqual([inLocal]);
+    expect(second.error).toBe('Failed to read');
+    await expect(unreadable.readQuarantined!({ key: inIdb, store: 'indexedDb' })).rejects.toThrow(
+      'Failed to read',
+    );
+  });
+
+  it('rejects, keeping the snapshot, when IndexedDB refuses the removal', async () => {
+    const idb = createFakeIndexedDb();
+    useIndexedDb(idb.factory);
+    const storage = createIndexedDbStorage('db', 'snapshots', 'k');
+    const key = await storage.quarantine!(OLDER);
+
+    idb.control.failDelete = true;
+    await expect(storage.removeQuarantined!({ key, store: 'indexedDb' })).rejects.toThrow(
+      'Failed to delete',
+    );
+    expect(idb.store('db', 'snapshots').get(key)).toBe(OLDER);
+
+    idb.control.failDelete = false;
+    await storage.removeQuarantined!({ key, store: 'indexedDb' });
+    expect(idb.store('db', 'snapshots').has(key)).toBe(false);
+  });
+
+  it('lists a key whose time cannot be read last, and skips what is not text', async () => {
+    vi.useFakeTimers();
+    const idb = createFakeIndexedDb();
+    useIndexedDb(idb.factory);
+    const storage = createIndexedDbStorage('db', 'snapshots', 'k');
+    const dated = await quarantineAt(storage, OLDER_AT, OLDER);
+    const store = idb.store('db', 'snapshots');
+    store.set('k:quarantine:kiedyś', NEWER);
+    store.set('k:quarantine:2026-12-14T08:15:30.250Z', { not: 'text' });
+    window.localStorage.setItem('k:quarantine:', '');
+
+    expect(await storage.listQuarantined!()).toEqual({
+      snapshots: [
+        {
+          key: dated,
+          store: 'indexedDb',
+          quarantinedAt: Date.parse(OLDER_AT),
+          sizeBytes: bytesOf(OLDER),
+        },
+        { key: 'k:quarantine:', store: 'localStorage', quarantinedAt: null, sizeBytes: 0 },
+        {
+          key: 'k:quarantine:kiedyś',
+          store: 'indexedDb',
+          quarantinedAt: null,
+          sizeBytes: bytesOf(NEWER),
+        },
+      ],
+      error: null,
+    });
+  });
+
+  it('counts a size as the bytes of the downloaded file', async () => {
+    const storage = createMemoryStorage();
+    const texts = ['', 'abc', 'ąćęłńóśźż', '€', '🦔🦔', 'a\ud83d', '\udc00b', 'x߿ࠀ￿'];
+    for (const text of texts) {
+      const key = await storage.quarantine!(text);
+      const { snapshots } = await storage.listQuarantined!();
+      expect(snapshots.find((s) => s.key === key)?.sizeBytes, JSON.stringify(text)).toBe(
+        bytesOf(text),
+      );
+      await storage.removeQuarantined!({ key, store: 'localStorage' });
+    }
+  });
+
+  it('a localStorage that cannot list its keys is an error, not an empty list', async () => {
+    const values = new Map<string, string>();
+    const storage = createLocalStorage('k', {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => void values.set(key, value),
+      removeItem: (key) => void values.delete(key),
+    });
+    const key = await storage.quarantine!(OLDER);
+    const listing = await storage.listQuarantined!();
+    expect(listing.snapshots).toEqual([]);
+    expect(listing.error).toMatch(/cannot list its keys/);
+    // What is known by its key is still read and removed.
+    expect(await storage.readQuarantined!({ key, store: 'localStorage' })).toBe(OLDER);
+    await storage.removeQuarantined!({ key, store: 'localStorage' });
+    expect(values.has(key)).toBe(false);
+  });
+
+  it('the module functions reach the storage of the attached persistence', async () => {
+    const fake = createFakeWasmBridge({ initialSnapshot: ACTIVE });
+    const storage = createMemoryStorage('{not valid json!!!');
+    const persistence = await attachWasmSnapshotPersistence(fake.bridge, storage, {
+      onError: () => {},
+    });
+    expect(await listQuarantinedSnapshots()).toEqual({ snapshots: [], error: null });
+    await persistence.startFresh();
+
+    const { snapshots, error } = await listQuarantinedSnapshots();
+    expect(error).toBeNull();
+    expect(snapshots).toHaveLength(1);
+    expect(snapshots[0]!.sizeBytes).toBe('{not valid json!!!'.length);
+    expect(await readQuarantinedSnapshot(snapshots[0]!)).toBe('{not valid json!!!');
+    // Nothing of it reached the browser's own storage.
+    expect(window.localStorage.length).toBe(0);
+
+    await removeQuarantinedSnapshot(snapshots[0]!);
+    expect(await storage.listQuarantined!()).toEqual({ snapshots: [], error: null });
+    expect(await storage.load()).toBe(ACTIVE);
+    persistence.dispose();
+  });
+
+  it('the module functions use the default storage with no persistence attached, or the one given', async () => {
+    // jsdom has no IndexedDB: the default storage keeps everything in localStorage.
+    const key = `brulion:wasm:snapshot:v1:quarantine:${NEWER_AT}`;
+    window.localStorage.setItem(key, NEWER);
+    const expected: QuarantinedSnapshot = {
+      key,
+      store: 'localStorage',
+      quarantinedAt: Date.parse(NEWER_AT),
+      sizeBytes: bytesOf(NEWER),
+    };
+    expect(await listQuarantinedSnapshots()).toEqual({ snapshots: [expected], error: null });
+    expect(await readQuarantinedSnapshot(expected)).toBe(NEWER);
+    await removeQuarantinedSnapshot(expected);
+    expect(window.localStorage.getItem(key)).toBeNull();
+
+    const memory = createMemoryStorage();
+    const kept = await memory.quarantine!(OLDER);
+    expect((await listQuarantinedSnapshots(memory)).snapshots.map((s) => s.key)).toEqual([kept]);
+    expect(await readQuarantinedSnapshot({ key: kept, store: 'localStorage' }, memory)).toBe(OLDER);
+    await removeQuarantinedSnapshot({ key: kept, store: 'localStorage' }, memory);
+    expect(await listQuarantinedSnapshots(memory)).toEqual({ snapshots: [], error: null });
+
+    // A storage that keeps nothing aside has nothing to list, and nothing to remove.
+    const plain: SnapshotStorage = {
+      load: async () => null,
+      save: async () => {},
+      clear: async () => {},
+    };
+    expect(await listQuarantinedSnapshots(plain)).toEqual({ snapshots: [], error: null });
+    expect(await readQuarantinedSnapshot(expected, plain)).toBeNull();
+    await expect(removeQuarantinedSnapshot(expected, plain)).rejects.toThrow(/cannot remove/);
   });
 });
 

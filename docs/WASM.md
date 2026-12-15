@@ -295,7 +295,7 @@ for the copy kept there — holds:
 | `<key>` | The snapshot JSON. |
 | `<key>:savedAt` | When it was written (ms); of an IndexedDB copy and a `localStorage` copy the later one is the stored snapshot. |
 | `<key>:revision` | A counter that grows by one with every write and is never reset (`clear()` keeps it). |
-| `<key>:quarantine:<ISO time>` | A snapshot set aside by "Start fresh". Never read, changed or deleted by the app. |
+| `<key>:quarantine:<ISO time>` | A snapshot set aside by "Start fresh". Never changed by the app; listed in Backups, where the user downloads, restores or deletes it (below). |
 | `<key>:unread` | `localStorage` only: the IndexedDB slot holds a snapshot nobody could read (below). |
 | `<key>:tabs` | `localStorage` only: the last message between tabs, where there is no `BroadcastChannel`. |
 
@@ -341,9 +341,42 @@ The shell shows it: `initWebRuntime()` returns the persistence, `boot.tsx` hands
   write that first reaches the IndexedDB slot moves what it finds there to a quarantine key in the
   same transaction.
 
-A quarantined snapshot is reached with the browser's developer tools (Application → IndexedDB →
-`brulion-wasm` → `vault-snapshots`); a build that can read it imports it with Backups → "Import
-snapshot (JSON)".
+### Quarantined snapshots in Backups
+
+Each quarantined snapshot is a whole notebook that stays in the browser's storage until the user
+deletes it. **Backups** shows them — Settings → Backups, and the Backups tab of the maintenance
+window (`BackupsView`) — in the card "Notebooks set aside by “Start fresh”"
+(`BrowserQuarantinedSnapshots` in `web/src/views/BackupsView.tsx`, rendered under the browser
+snapshot card). The card is there only in the browser build and only while a snapshot is set
+aside (or while a store could not be listed). The recovery dialog's hint names the place.
+
+`SnapshotStorage` reaches them in both stores — the IndexedDB object store and `localStorage`,
+which holds the copies made while IndexedDB refused:
+
+| Function | What it does |
+| --- | --- |
+| `listQuarantined()` | Every `<key>:quarantine:…` entry of both stores, newest first: its key, its store (`indexedDb` / `localStorage`), the time in the key (`null` when the key names none) and the size of its text as a file (UTF-8 bytes). It never rejects: a store that could not be read is named in `error` beside what the other holds, so "nothing set aside" and "could not look" are different answers, and the card says the list may be incomplete. |
+| `readQuarantined(ref)` | The stored text, `null` when it is gone (another tab deleted it). Rejects when the store cannot be read. |
+| `removeQuarantined(ref)` | Deletes that one entry. Rejects, removing nothing, when the store refuses. |
+
+`ref` is a listed entry's key and store. `readQuarantined` and `removeQuarantined` refuse every
+key that is not a quarantine key of this snapshot, so the snapshot in use, its revision and another
+snapshot's entries cannot be read or removed this way. The view calls them through
+`listQuarantinedSnapshots()`, `readQuarantinedSnapshot()` and `removeQuarantinedSnapshot()`, which
+use the storage of the attached persistence (the default storage when none is attached).
+
+A row shows the date and the size, and three actions:
+
+- **Download** — the stored text exactly as it is, as
+  `brulion-stored-notebook-<ISO time, ":" and "." as "-">.json`. Changes nothing.
+- **Restore** — after a confirmation dialog, the text goes through the same import as "Import
+  snapshot (JSON)": the notebook in memory is exported first, `importSnapshot` is called, and when
+  the shell rejects the text (the usual case for a snapshot of another `SNAPSHOT_VERSION`, which is
+  why it was set aside) the exported notebook is put back and a toast carries the shell's reason.
+  On success the snapshot is saved (`persistSnapshotNow`) and the app loads its state again. The
+  quarantined copy is kept either way.
+- **Delete** — after a confirmation dialog (`alertdialog`, focus on "Cancel", Escape cancels),
+  `removeQuarantined`. This is the only way the app removes a quarantined snapshot.
 
 ### The revision: compare-and-swap on every write
 
@@ -605,7 +638,9 @@ The suite starts an ephemeral local HTTP server (`127.0.0.1:0`) serving `$BRULIO
    one, put into IndexedDB before the start, open the recovery dialog; edits, `pagehide` and a
    reload leave the stored bytes as they are; the download is those bytes; "Retry" restores the
    notebook once the stored value is good; "Start fresh" leaves the old snapshot under a
-   `…:quarantine:…` key.
+   `…:quarantine:…` key; Settings → Backups then lists it with its date and size, downloads those
+   bytes, keeps the notebook in use when "Restore" is refused, and deletes it only after the
+   confirmation dialog.
 5. **Two tabs** — a second page of the same browser context is paused with the notice, takes over,
    and edits another note; both notes are in the stored snapshot and on screen after a reload, and
    the paused tab's own changes never reach the storage.

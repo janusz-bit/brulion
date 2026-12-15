@@ -16,20 +16,28 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
-import { Badge, Button, EmptyState, SegmentedControl } from '@/components';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Badge, Button, EmptyState, Modal, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
+import { useViewport } from '@/shell/useViewport';
 import {
   backupRevealFile,
   getGlobalWasmBridge,
   isAndroidTauri,
   isTauriRuntime,
+  listQuarantinedSnapshots,
   pickImportFile,
   persistSnapshotNow,
   pickVaultDirectory,
+  readQuarantinedSnapshot,
+  removeQuarantinedSnapshot,
   type BackupEntry,
   type BackupIntervalKind,
+  type QuarantinedSnapshot,
+  type QuarantineListing,
+  type WasmBridge,
 } from '@/rpc';
 import { useAppStore, type MaintenanceTab } from '@/store/appStore';
 import { BackupRestoreDialog, type BackupRestoreTarget } from './BackupRestoreDialog';
@@ -76,6 +84,44 @@ function readFileText(file: File): Promise<string> {
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * Replaces the browser's notebook with the snapshot `text` and saves it for the next reload. When
+ * `text` is no snapshot, or the shell rejects it, the notebook stays as it was and this rejects.
+ */
+async function importBrowserSnapshot(
+  bridge: WasmBridge,
+  text: string,
+  invalidMessage: string,
+  bootstrap: () => Promise<unknown>,
+): Promise<void> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error(invalidMessage);
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(invalidMessage);
+  }
+  if (!bridge.importSnapshot || !bridge.exportSnapshot) {
+    throw new Error(invalidMessage);
+  }
+  // Kept to put the vault back if the shell rejects the file half-way.
+  const previous = bridge.exportSnapshot();
+  try {
+    bridge.importSnapshot(text);
+  } catch (err) {
+    try {
+      bridge.importSnapshot(previous);
+    } catch {
+      // The shell refused its own snapshot; nothing more to restore.
+    }
+    throw err;
+  }
+  await persistSnapshotNow(text);
+  await bootstrap();
 }
 
 /**
@@ -161,32 +207,7 @@ export function BrowserSnapshotCard() {
     setImporting(true);
     try {
       const text = await readFileText(file);
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        throw new Error(t('snapshotImportInvalid'));
-      }
-      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        throw new Error(t('snapshotImportInvalid'));
-      }
-      if (!bridge.importSnapshot) {
-        throw new Error(t('snapshotImportInvalid'));
-      }
-      // Kept to put the vault back if the shell rejects the file half-way.
-      const previous = bridge.exportSnapshot!();
-      try {
-        bridge.importSnapshot(text);
-      } catch (err) {
-        try {
-          bridge.importSnapshot(previous);
-        } catch {
-          // The shell refused its own snapshot; nothing more to restore.
-        }
-        throw err;
-      }
-      await persistSnapshotNow(text);
-      await bootstrap();
+      await importBrowserSnapshot(bridge, text, t('snapshotImportInvalid'), bootstrap);
       pushToast({
         id: `snapshot-import-${Date.now()}`,
         message: t('snapshotImportDone', { name: file.name }),
@@ -204,47 +225,333 @@ export function BrowserSnapshotCard() {
   };
 
   return (
-    <div className="format-converter-card" data-testid="settings-browser-snapshot-card">
-      <div className="format-converter-card__head">
-        <strong>{t('snapshotCardTitle')}</strong>
-        <span className="settings-field-desc">{t('snapshotCardDesc')}</span>
+    <>
+      <div className="format-converter-card" data-testid="settings-browser-snapshot-card">
+        <div className="format-converter-card__head">
+          <strong>{t('snapshotCardTitle')}</strong>
+          <span className="settings-field-desc">{t('snapshotCardDesc')}</span>
+        </div>
+        <div className="format-converter-card__actions">
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={<Download size={14} />}
+            data-testid="settings-snapshot-export-btn"
+            onClick={handleExport}
+          >
+            {t('snapshotExportBtn')}
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={importing}
+            disabled={!bridge.importSnapshot}
+            icon={<Upload size={14} />}
+            data-testid="settings-snapshot-import-btn"
+            onClick={() => inputRef.current?.click()}
+          >
+            {t('snapshotImportBtn')}
+          </Button>
+          <input
+            ref={inputRef}
+            type="file"
+            accept="application/json,.json"
+            hidden
+            data-testid="settings-snapshot-import-input"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (file) void handleImportFile(file);
+            }}
+          />
+        </div>
+        <span className="settings-field-desc">{t('snapshotImportWarning')}</span>
       </div>
-      <div className="format-converter-card__actions">
-        <Button
-          variant="secondary"
-          size="sm"
-          icon={<Download size={14} />}
-          data-testid="settings-snapshot-export-btn"
-          onClick={handleExport}
-        >
-          {t('snapshotExportBtn')}
-        </Button>
-        <Button
-          variant="secondary"
-          size="sm"
-          loading={importing}
-          disabled={!bridge.importSnapshot}
-          icon={<Upload size={14} />}
-          data-testid="settings-snapshot-import-btn"
-          onClick={() => inputRef.current?.click()}
-        >
-          {t('snapshotImportBtn')}
-        </Button>
-        <input
-          ref={inputRef}
-          type="file"
-          accept="application/json,.json"
-          hidden
-          data-testid="settings-snapshot-import-input"
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            e.target.value = '';
-            if (file) void handleImportFile(file);
-          }}
-        />
+      <BrowserQuarantinedSnapshots />
+    </>
+  );
+}
+
+type QuarantineAction = 'restore' | 'delete';
+
+function quarantineRowId(snapshot: QuarantinedSnapshot): string {
+  return `${snapshot.store}:${snapshot.key}`;
+}
+
+/** `brulion-stored-notebook-<the time it was set aside>.json`, with no character a file name refuses. */
+function quarantineFileName(snapshot: QuarantinedSnapshot): string {
+  const stamp =
+    snapshot.quarantinedAt !== null
+      ? new Date(snapshot.quarantinedAt).toISOString().replace(/[:.]/g, '-')
+      : localIsoDate();
+  return `brulion-stored-notebook-${stamp}.json`;
+}
+
+/**
+ * Browser WASM only: the notebooks "Start fresh" set aside in the browser's storage
+ * (`SnapshotStorage.quarantine`), each with its date and size, a download, a restore through the
+ * snapshot import and a delete. Renders nothing without a snapshot-capable bridge, and nothing
+ * while no notebook is set aside.
+ */
+export function BrowserQuarantinedSnapshots() {
+  const { t, language } = useI18n();
+  const pushToast = useAppStore((s) => s.pushToast);
+  const bootstrap = useAppStore((s) => s.bootstrap);
+  const [listing, setListing] = useState<QuarantineListing | null>(null);
+  const [pending, setPending] = useState<{
+    action: QuarantineAction;
+    snapshot: QuarantinedSnapshot;
+  } | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
+  const mountedRef = useRef(true);
+  // At phone width the actions are icons, so the date beside them is never cut short.
+  const compact = useViewport().mode === 'phone';
+  const bridge = getGlobalWasmBridge();
+  const available = Boolean(bridge?.exportSnapshot);
+
+  const refresh = useCallback(async () => {
+    let next: QuarantineListing;
+    try {
+      next = await listQuarantinedSnapshots();
+    } catch (err) {
+      next = { snapshots: [], error: errorText(err) };
+    }
+    if (mountedRef.current) setListing(next);
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    if (available) void refresh();
+    return () => {
+      mountedRef.current = false;
+    };
+  }, [available, refresh]);
+
+  useEffect(() => {
+    if (pending) cancelBtnRef.current?.focus();
+  }, [pending]);
+
+  if (!bridge?.exportSnapshot || !listing) return null;
+  if (listing.snapshots.length === 0 && listing.error === null) return null;
+
+  const dateOf = (snapshot: QuarantinedSnapshot): string =>
+    snapshot.quarantinedAt !== null
+      ? new Date(snapshot.quarantinedAt).toLocaleString(language, {
+          dateStyle: 'medium',
+          timeStyle: 'short',
+        })
+      : t('quarantineUnknownDate');
+
+  const toast = (message: string, tone: 'success' | 'danger') => {
+    pushToast({ id: `quarantine-${tone}-${Date.now()}`, message, tone });
+  };
+
+  const handleDownload = async (snapshot: QuarantinedSnapshot) => {
+    setBusyId(quarantineRowId(snapshot));
+    try {
+      const text = await readQuarantinedSnapshot(snapshot);
+      if (text === null) {
+        toast(t('quarantineGone'), 'danger');
+        await refresh();
+        return;
+      }
+      downloadBrowserFile(text, quarantineFileName(snapshot), 'application/json');
+    } catch (err) {
+      toast(t('quarantineDownloadFailed', { error: errorText(err) }), 'danger');
+    } finally {
+      if (mountedRef.current) setBusyId(null);
+    }
+  };
+
+  const handleConfirm = async () => {
+    if (!pending || busyId !== null) return;
+    const { action, snapshot } = pending;
+    const date = dateOf(snapshot);
+    setBusyId(quarantineRowId(snapshot));
+    try {
+      if (action === 'delete') {
+        await removeQuarantinedSnapshot(snapshot);
+        toast(t('quarantineDeleteDone', { date }), 'success');
+      } else {
+        const text = await readQuarantinedSnapshot(snapshot);
+        if (text === null) {
+          toast(t('quarantineGone'), 'danger');
+        } else {
+          // The copy itself is kept: only "Delete" removes a notebook from the storage.
+          await importBrowserSnapshot(bridge, text, t('snapshotImportInvalid'), bootstrap);
+          toast(t('quarantineRestoreDone', { date }), 'success');
+        }
+      }
+    } catch (err) {
+      toast(
+        t(action === 'delete' ? 'quarantineDeleteFailed' : 'quarantineRestoreFailed', {
+          error: errorText(err),
+        }),
+        'danger',
+      );
+    } finally {
+      if (mountedRef.current) {
+        setBusyId(null);
+        setPending(null);
+      }
+      await refresh();
+    }
+  };
+
+  const busy = busyId !== null;
+  const closeConfirm = () => {
+    if (!busy) setPending(null);
+  };
+  const confirmTitle = pending
+    ? t(pending.action === 'delete' ? 'quarantineDeleteTitle' : 'quarantineRestoreTitle')
+    : '';
+
+  return (
+    <>
+      <div className="format-converter-card" data-testid="quarantined-snapshots">
+        <div className="format-converter-card__head">
+          <strong>{t('quarantineTitle')}</strong>
+          <span className="settings-field-desc">{t('quarantineDesc')}</span>
+        </div>
+        {listing.error !== null ? (
+          <span className="b-field-error" role="alert" data-testid="quarantined-snapshots-error">
+            {t('quarantineListError', { error: listing.error })}
+          </span>
+        ) : null}
+        {listing.snapshots.length > 0 ? (
+          <div className="sheet-list">
+            {listing.snapshots.map((snapshot) => {
+              const id = quarantineRowId(snapshot);
+              const date = dateOf(snapshot);
+              return (
+                <div
+                  key={id}
+                  className="sheet-row lifecycle-row"
+                  data-testid="quarantined-snapshot-row"
+                  data-key={snapshot.key}
+                  data-store={snapshot.store}
+                >
+                  <div className="lifecycle-row__main">
+                    <div className="lifecycle-row__title" data-testid="quarantined-snapshot-date">
+                      {date}
+                    </div>
+                    <div className="lifecycle-row__meta voice-meta">
+                      <span data-testid="quarantined-snapshot-size">
+                        {formatBytes(snapshot.sizeBytes)}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="lifecycle-row__actions">
+                    <Button
+                      variant={compact ? 'icon' : 'secondary'}
+                      size="sm"
+                      disabled={busy}
+                      loading={busyId === id && pending === null}
+                      aria-label={`${t('quarantineDownload')}: ${date}`}
+                      title={compact ? t('quarantineDownload') : undefined}
+                      icon={<Download size={compact ? 14 : 13} />}
+                      data-testid="quarantined-snapshot-download"
+                      onClick={() => void handleDownload(snapshot)}
+                    >
+                      {compact ? null : t('quarantineDownload')}
+                    </Button>
+                    <Button
+                      variant={compact ? 'icon' : 'secondary'}
+                      size="sm"
+                      disabled={busy}
+                      aria-label={`${t('quarantineRestore')}: ${date}`}
+                      title={compact ? t('quarantineRestore') : undefined}
+                      icon={<RotateCcw size={compact ? 14 : 13} />}
+                      data-testid="quarantined-snapshot-restore"
+                      onClick={() => setPending({ action: 'restore', snapshot })}
+                    >
+                      {compact ? null : t('quarantineRestore')}
+                    </Button>
+                    <Button
+                      variant="icon"
+                      size="sm"
+                      className="lifecycle-row__action--danger"
+                      disabled={busy}
+                      aria-label={`${t('quarantineDelete')}: ${date}`}
+                      title={t('quarantineDelete')}
+                      icon={<Trash2 size={14} />}
+                      data-testid="quarantined-snapshot-delete"
+                      onClick={() => setPending({ action: 'delete', snapshot })}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
       </div>
-      <span className="settings-field-desc">{t('snapshotImportWarning')}</span>
-    </div>
+
+      <Modal
+        open={pending !== null}
+        onClose={closeConfirm}
+        ariaLabel={confirmTitle}
+        role="alertdialog"
+      >
+        {pending ? (
+          <div
+            className="backup-restore"
+            data-testid="quarantined-snapshot-confirm"
+            data-action={pending.action}
+          >
+            <header className="modal-header">
+              <div className="modal-header__title-group">
+                {pending.action === 'delete' ? (
+                  <Trash2 size={18} className="modal-header__icon" aria-hidden="true" />
+                ) : (
+                  <RotateCcw size={18} className="modal-header__icon" aria-hidden="true" />
+                )}
+                <h2 className="modal-header__title">{confirmTitle}</h2>
+              </div>
+              <Button
+                variant="icon"
+                aria-label={t('close')}
+                icon={<X size={16} />}
+                disabled={busy}
+                onClick={closeConfirm}
+              />
+            </header>
+            <div data-testid="quarantined-snapshot-confirm-body">
+              {t(pending.action === 'delete' ? 'quarantineDeleteBody' : 'quarantineRestoreBody', {
+                date: dateOf(pending.snapshot),
+                size: formatBytes(pending.snapshot.sizeBytes),
+              })}
+            </div>
+            <footer className="git-wizard__footer">
+              <span className="conflict-footer__spacer" aria-hidden="true" />
+              <Button
+                ref={cancelBtnRef}
+                variant="secondary"
+                size="sm"
+                disabled={busy}
+                data-testid="quarantined-snapshot-confirm-cancel"
+                onClick={closeConfirm}
+              >
+                {t('cancel')}
+              </Button>
+              <Button
+                variant={pending.action === 'delete' ? 'danger' : 'primary'}
+                size="sm"
+                loading={busy}
+                data-testid="quarantined-snapshot-confirm-ok"
+                onClick={() => void handleConfirm()}
+              >
+                {t(
+                  pending.action === 'delete'
+                    ? 'quarantineDeleteConfirm'
+                    : 'quarantineRestoreConfirm',
+                )}
+              </Button>
+            </footer>
+          </div>
+        ) : null}
+      </Modal>
+    </>
   );
 }
 
