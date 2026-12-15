@@ -475,7 +475,7 @@
 }
 .occlusion-editor__body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 280px;
+  grid-template-columns: minmax(0, 2fr) minmax(240px, 1fr);
   gap: var(--brulion-space-4);
   align-items: start;
 }

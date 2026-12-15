@@ -128,8 +128,13 @@ test("a grade updates the recall fork's tracked_files.json item and keeps the re
   await app.writeNote('Hiszpański.md', '#fiszki\n\nel perro::pies\n');
 
   await app.control.call('navigate', { route: 'flashcards' });
+  // (The view keeps the tab the first test left open.)
+  await app.waitFor({ objectName: 'flashcards-tab-review' }, 20_000);
+  await app.click({ objectName: 'flashcards-tab-review' });
+  // A review card due (the store's) comes before the new cards of the first test.
   await app.waitFor({ text: 'el perro', exact: true }, 20_000);
-  await app.key('Space');
+  // (Space on the tab just clicked would press the tab: the view's button instead.)
+  await app.click({ text: 'Pokaż odpowiedź', type: 'button' });
   await app.waitFor({ objectName: 'flashcard-rate-3' });
   await app.click({ objectName: 'flashcard-rate-3' });
 
