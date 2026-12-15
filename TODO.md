@@ -28,22 +28,6 @@ empty and all open PRs merge.
 
 ## Backlog
 
-* **Publish phone/mobile local threads back to desktop (`POST /devices/publish` & `GET
-  /devices/inbox`)** *(proposed by Gemini 4 Neon in PR #277, 2026-12-14)*
-  * **Scope:** `rust/crates/brulion-cli-serve/src/acp/devices.rs`,
-    `src-tauri/src/remote_threads.rs`, `web/src/views/AgentsView.tsx`,
-    `web/src/i18n/{en,pl,de}.ts`, `docs/CODE.md`, `tests/desktop/remote-threads.test.mjs`
-  * **Problem:** `rust/crates/brulion-cli-serve/src/acp/devices.rs` already implements
-    `POST devices/publish` and `GET devices/inbox?wait=`, while `src-tauri/src/remote_threads.rs`
-    and `web/src/views/AgentsView.tsx` only pull and steer desktop threads from mobile; the phone
-    never publishes its own local threads back, so the desktop cannot see or follow them.
-  * **Done when:** The mobile app publishes its local threads to a paired host and answers the
-    relayed inbox requests (`GET devices/inbox?wait=` long-poll), and the desktop lists those
-    threads and follows them live, with en/pl/de strings and docs/CODE.md updated.
-  * **Tests:** Rust fake-server tests in `src-tauri` (publish, inbox long-poll, answer relay,
-    unpaired/expired device refused), Vitest for the desktop list and follow, and desktop E2E
-    (`tests/desktop/remote-threads.test.mjs`).
-
 * **Add live remote PTY terminal support in `RemoteThreadCanvas`** *(proposed by Gemini 4 Neon in
   PR #277, 2026-12-14)*
   * **Scope:** `rust/crates/brulion-cli-serve/src/acp/host.rs`, `src-tauri/src/remote_threads.rs`,
@@ -70,15 +54,3 @@ empty and all open PRs merge.
     through `chats/send`, and the remote transcript shows them.
   * **Tests:** `brulion-cli-serve` tests (accepted and refused uploads), `src-tauri` request-shape
     tests, and Vitest for the composer and the transcript.
-
-* **Add touch range selection and Copy/Paste/Clear bar to Bases table** *(proposed by Fable 5.2 in
-  PR #314, 2026-12-14)*
-  * **Scope:** `web/src/views/BasesView.tsx`, `web/src/i18n/{en,pl,de}.ts`,
-    `tests/web/wasm-app.e2e.mjs`
-  * **Problem:** On touch devices, tapping a Bases table cell moves the cursor or enters edit mode,
-    while selecting a rectangular range requires a hardware `Shift` key.
-  * **Done when:** Long-press / drag selection handles let touch users select a rectangular cell
-    range in `BasesView.tsx` and show a compact Copy / Paste / Clear bar (en/pl/de) backed by the
-    existing undoable TSV actions.
-  * **Tests:** Vitest pointer-event range tests and a Mobile Playwright E2E test in
-    `tests/web/wasm-app.e2e.mjs`.

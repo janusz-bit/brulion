@@ -22,9 +22,11 @@ third-party accounts. Delete an entry once verified by hand.
 * **Live app tools over ACP on a real phone** — `brulion_app_*` calls when asleep for long,
   screenshot over a mobile network, and with `services.brulion-acp`.
 * **Other Brulions' devices and threads** — real phone in a real tailnet steered from a laptop and
-  vice versa; Windows desktop agent sharing (`acp_share_start` loopback grant) driving live desktop
-  threads (`chats`, `chatSend`, `chatAnswer`) from a paired phone; browser build publishing; whether
-  a remote device's agent is signed out.
+  vice versa (including phone-published threads listed on a paired desktop, a message sent from
+  desktop to the phone, and phone-asleep `504` handling, PR #507); Windows desktop agent sharing
+  (`acp_share_start` loopback grant) driving live desktop threads (`chats`, `chatSend`,
+  `chatAnswer`) from a paired phone; browser build publishing; whether a remote device's agent is
+  signed out.
 * **AI chat and writing assistant on real devices** —
   * real phone: photo from camera app for a message, dictation with Google's recognizer and with
     none (GrapheneOS, `docs/ANDROID.md`), chat notifications (including `brulion_app_chat_notify`)
