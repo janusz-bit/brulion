@@ -56,6 +56,66 @@ interface TermTab {
   error?: string;
 }
 
+/** How long the keys after a paste wait for the clipboard's answer. */
+const PASTE_WAIT_MS = 5_000;
+
+type PtyInputPayload = Omit<Parameters<typeof codePtyInput>[0], 'sessionId'>;
+
+interface PtyInputQueue {
+  /** Settles when everything queued so far has been written (or has failed). */
+  tail: Promise<void>;
+  /** The session was closed: what is still queued is dropped, not sent. */
+  closed: boolean;
+}
+
+/**
+ * A terminal session's input, written strictly in the order it was given. Each key used to be
+ * an invoke of its own, none waiting for the one before, and they overtook one another on the way
+ * to the shell ("git status" arrived as "igt status"). Now each write waits for the previous one.
+ * `send` takes its place in the queue when called, even when its payload is still on the way (a
+ * paste waiting for the clipboard); a failed write rejects its own promise and the queue goes on;
+ * `drop` forgets a closed session's queue and what is still in it.
+ */
+function usePtyInputQueue() {
+  const queuesRef = useRef(new Map<string, PtyInputQueue>());
+
+  const send = useCallback(
+    (
+      sessionId: string,
+      payload: PtyInputPayload | Promise<PtyInputPayload | null>,
+    ): Promise<void> => {
+      const queues = queuesRef.current;
+      let queue = queues.get(sessionId);
+      if (!queue) {
+        queue = { tail: Promise.resolve(), closed: false };
+        queues.set(sessionId, queue);
+      }
+      const own = queue;
+      const pending = Promise.resolve(payload);
+      // (Handled here too, so a payload that fails before its turn is no unhandled rejection.)
+      pending.catch(() => {});
+      const written = own.tail.then(async () => {
+        if (own.closed) return;
+        const input = await pending;
+        if (!input || own.closed) return;
+        await codePtyInput({ ...input, sessionId });
+      });
+      own.tail = written.catch(() => {});
+      return written;
+    },
+    [],
+  );
+
+  const drop = useCallback((sessionId: string) => {
+    const queue = queuesRef.current.get(sessionId);
+    if (!queue) return;
+    queue.closed = true;
+    queuesRef.current.delete(sessionId);
+  }, []);
+
+  return { send, drop };
+}
+
 const ANSI_NAME_TO_IDX: Record<string, number> = {
   black: 0,
   red: 1,
@@ -210,6 +270,7 @@ export function EnhancedCodeTerminalPanel({
   tabsRef.current = tabs;
   const panesContainerRef = useRef<HTMLDivElement | null>(null);
   const lastResizeSizeRef = useRef<Map<string, { cols: number; rows: number }>>(new Map());
+  const { send: sendPtyInput, drop: dropPtyInput } = usePtyInputQueue();
 
   const computePtyDimensions = useCallback(
     (container: HTMLElement | null, splitMode: TerminalSplit, fSize: number) => {
@@ -275,10 +336,11 @@ export function EnhancedCodeTerminalPanel({
   const closeAllOpenPtys = useCallback(() => {
     for (const tb of tabsRef.current) {
       if (tb.sessionId) {
+        dropPtyInput(tb.sessionId);
         void codePtyClose(tb.sessionId).catch(() => {});
       }
     }
-  }, []);
+  }, [dropPtyInput]);
 
   useEffect(() => {
     return () => {
@@ -463,6 +525,7 @@ export function EnhancedCodeTerminalPanel({
   const actuallyCloseTab = async (id: string) => {
     const target = tabs.find((tb) => tb.id === id);
     if (target?.sessionId) {
+      dropPtyInput(target.sessionId);
       void codePtyClose(target.sessionId).catch(() => {});
     }
     setTabs((prev) => {
@@ -489,6 +552,7 @@ export function EnhancedCodeTerminalPanel({
   const handleRestartTab = async (tb: TermTab) => {
     if (!activeProject) return;
     if (tb.sessionId) {
+      dropPtyInput(tb.sessionId);
       void codePtyClose(tb.sessionId).catch(() => {});
     }
     setTabs((prev) =>
@@ -572,16 +636,17 @@ export function EnhancedCodeTerminalPanel({
       }
       if (k === 'v' && typeof navigator !== 'undefined' && navigator.clipboard?.readText) {
         e.preventDefault();
-        void navigator.clipboard
-          .readText()
-          .then((txt) => {
-            if (txt && tb.sessionId) {
-              void codePtyInput({ sessionId: tb.sessionId, data: txt, isPaste: true }).catch(
-                () => {},
-              );
-            }
-          })
-          .catch(() => {});
+        if (tb.sessionId) {
+          // The paste keeps its place among the keys while the clipboard answers (if it does not
+          // within a few seconds, the keys after it go on without it).
+          const pasted = Promise.race([
+            navigator.clipboard
+              .readText()
+              .then((txt): PtyInputPayload | null => (txt ? { data: txt, isPaste: true } : null)),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), PASTE_WAIT_MS)),
+          ]);
+          void sendPtyInput(tb.sessionId, pasted).catch(() => {});
+        }
         return;
       }
     }
@@ -597,9 +662,9 @@ export function EnhancedCodeTerminalPanel({
       meta: e.metaKey,
     };
     if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
-      void codePtyInput({ sessionId: tb.sessionId, data: e.key }).catch(() => {});
+      void sendPtyInput(tb.sessionId, { data: e.key }).catch(() => {});
     } else {
-      void codePtyInput({ sessionId: tb.sessionId, keyName: e.key, modifiers }).catch(() => {});
+      void sendPtyInput(tb.sessionId, { keyName: e.key, modifiers }).catch(() => {});
     }
   };
 
@@ -625,7 +690,7 @@ export function EnhancedCodeTerminalPanel({
       if (!cmd) return;
       setTermCommand('');
       try {
-        await codePtyInput({ sessionId: focusedTab.sessionId, data: `${cmd}\r` });
+        await sendPtyInput(focusedTab.sessionId, { data: `${cmd}\r` });
       } catch {
         setTermCommand(cmd);
       }
@@ -909,7 +974,7 @@ export function EnhancedCodeTerminalPanel({
             onClick={() => {
               setTermEntries([]);
               if (ptyAvailable && focusedTab?.sessionId) {
-                void codePtyInput({ sessionId: focusedTab.sessionId, data: '\x0c' });
+                void sendPtyInput(focusedTab.sessionId, { data: '\x0c' }).catch(() => {});
               }
             }}
             data-testid="code-terminal-clear-btn"

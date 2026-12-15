@@ -14,7 +14,7 @@ use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, TryLockError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -680,7 +680,42 @@ struct PtySessionHandle {
     exit_code: Arc<Mutex<Option<i32>>>,
     terminal: Arc<Mutex<Terminal>>,
     stdin: Arc<Mutex<Option<ChildStdin>>>,
+    /// The user's input (keys, pastes, command lines) on its way to `stdin`, in the order
+    /// `send_input` was called; `None` once the session is terminated.
+    input: Mutex<Option<mpsc::Sender<Vec<u8>>>>,
     child: Arc<Mutex<Option<Child>>>,
+}
+
+/// Writes `bytes` to the session's stdin, all of them under one lock (nothing else is written in
+/// between).
+fn write_stdin(stdin: &Mutex<Option<ChildStdin>>, bytes: &[u8]) -> Result<(), String> {
+    if bytes.is_empty() {
+        return Ok(());
+    }
+    let mut guard = stdin.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(stdin) = guard.as_mut() else {
+        return Err("Terminal session stdin is closed".to_owned());
+    };
+    stdin
+        .write_all(bytes)
+        .and_then(|_| stdin.flush())
+        .map_err(|e| format!("Failed writing to terminal session: {e}"))
+}
+
+/// The session's input writer: one thread that writes what it is given in the order it was given.
+/// `code_pty_input` only queues (so a shell that reads nothing never blocks the window's thread,
+/// where that command runs), and the writes cannot overtake one another. It ends when the sender is
+/// dropped (the session terminated) or a write fails (the shell is gone).
+fn spawn_input_writer(stdin: Arc<Mutex<Option<ChildStdin>>>) -> mpsc::Sender<Vec<u8>> {
+    let (tx, rx) = mpsc::channel::<Vec<u8>>();
+    thread::spawn(move || {
+        for bytes in rx {
+            if write_stdin(&stdin, &bytes).is_err() {
+                break;
+            }
+        }
+    });
+    tx
 }
 
 impl PtySessionHandle {
@@ -728,25 +763,32 @@ impl PtySessionHandle {
     }
 
     fn write_bytes(&self, bytes: &[u8]) -> Result<(), String> {
+        write_stdin(&self.stdin, bytes)
+    }
+
+    /// Queues the user's input behind what was queued before it (see `spawn_input_writer`).
+    fn queue_input(&self, bytes: Vec<u8>) -> Result<(), String> {
         if bytes.is_empty() {
             return Ok(());
         }
-        let mut guard = self.stdin.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(stdin) = guard.as_mut() else {
-            return Err("Terminal session stdin is closed".to_owned());
-        };
-        stdin
-            .write_all(bytes)
-            .and_then(|_| stdin.flush())
-            .map_err(|e| format!("Failed writing to terminal session: {e}"))
+        let guard = self.input.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .as_ref()
+            .and_then(|tx| tx.send(bytes).ok())
+            .ok_or_else(|| "Terminal session stdin is closed".to_owned())
     }
 
     fn terminate(&self) {
         self.running.store(false, Ordering::SeqCst);
+        // The input writer ends with its sender (after the write it may be in).
+        self.input.lock().unwrap_or_else(|e| e.into_inner()).take();
         // Drop stdin first so UNIX_PTY_BRIDGE_PY observes EOF and sends SIGHUP to the child
-        // process group before we fall back to SIGKILL.
-        if let Ok(mut stdin_guard) = self.stdin.lock() {
-            *stdin_guard = None;
+        // process group before we fall back to SIGKILL. (Not when the input writer is stuck in a
+        // write the shell does not read: the kill below ends that write, and with it the lock.)
+        match self.stdin.try_lock() {
+            Ok(mut stdin_guard) => *stdin_guard = None,
+            Err(TryLockError::Poisoned(poisoned)) => *poisoned.into_inner() = None,
+            Err(TryLockError::WouldBlock) => {}
         }
         // Take the child handle out of the mutex BEFORE waiting/killing so we never hold
         // `self.child` across blocking waits or sleeps.
@@ -948,6 +990,8 @@ impl PtyTerminalRuntime {
             term.screen_mut().set_new_line_mode(true);
         }
 
+        let stdin = Arc::new(Mutex::new(stdin));
+        let input = spawn_input_writer(Arc::clone(&stdin));
         let handle = Arc::new(PtySessionHandle {
             session_id: session_id.clone(),
             project_id: project_id.to_owned(),
@@ -958,7 +1002,8 @@ impl PtyTerminalRuntime {
             running: Arc::new(AtomicBool::new(true)),
             exit_code: Arc::new(Mutex::new(None)),
             terminal: Arc::new(Mutex::new(term)),
-            stdin: Arc::new(Mutex::new(stdin)),
+            stdin,
+            input: Mutex::new(Some(input)),
             child: Arc::new(Mutex::new(Some(child))),
         });
 
@@ -1147,7 +1192,7 @@ impl PtyTerminalRuntime {
             Vec::new()
         };
 
-        handle.write_bytes(&bytes)
+        handle.queue_input(bytes)
     }
 
     pub fn resize_session(
@@ -1285,8 +1330,12 @@ pub async fn code_pty_spawn<R: Runtime>(
     )
 }
 
+/// Not `async`: Tauri runs a synchronous command on the window's thread, one at a time in the order
+/// the calls arrive, where `async` ones raced on the runtime's threads and a burst of keys reached
+/// the shell out of order ("git status" as "igt status"). It only queues the bytes for the
+/// session's input writer, so it never waits for the shell.
 #[tauri::command]
-pub async fn code_pty_input<R: Runtime>(
+pub fn code_pty_input<R: Runtime>(
     app: AppHandle<R>,
     session_id: String,
     data: Option<String>,
@@ -1643,6 +1692,90 @@ mod tests {
             started.elapsed() < Duration::from_secs(2),
             "terminate stalled for {:?}",
             started.elapsed()
+        );
+    }
+
+    /// Polls `file` until it holds `want` (or a few seconds pass); returns what it holds.
+    fn wait_for_file(file: &std::path::Path, want: &str) -> String {
+        let mut got = String::new();
+        for _ in 0..200 {
+            got = std::fs::read_to_string(file).unwrap_or_default();
+            if got == want {
+                break;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        got
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keys_sent_one_at_a_time_reach_the_shell_in_order() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rt = PtyTerminalRuntime::new();
+        let info = rt
+            .spawn_session(
+                "proj-order",
+                &dir.path().to_path_buf(),
+                Some("/bin/sh"),
+                Some("IFS= read -r line; printf '%s' \"$line\" > typed.txt; sleep 2"),
+                Some(80),
+                Some(24),
+                Some("Order Test"),
+                None,
+            )
+            .expect("spawn session");
+        let text = "git status -- Zażółć gęślą jaźń, 0-9!";
+        for ch in text.chars() {
+            rt.send_input(&info.session_id, Some(&ch.to_string()), None, None, false)
+                .expect("send key");
+        }
+        rt.send_input(&info.session_id, None, Some("Enter"), None, false)
+            .expect("send Enter");
+        let got = wait_for_file(&dir.path().join("typed.txt"), text);
+        assert_eq!(got, text);
+        assert!(rt.close_session(&info.session_id));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn input_never_waits_for_a_shell_that_reads_nothing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rt = PtyTerminalRuntime::new();
+        let info = rt
+            .spawn_session(
+                "proj-full",
+                &dir.path().to_path_buf(),
+                Some("/bin/sh"),
+                // (Raw mode: the terminal keeps all input for a reader instead of dropping a
+                // line's excess, so its buffer fills, then the bridge's, then the pipe's.)
+                Some("stty raw -echo 2>/dev/null; sleep 4"),
+                Some(80),
+                Some(24),
+                Some("Full Pipe Test"),
+                None,
+            )
+            .expect("spawn session");
+        // Far more than a pipe and a terminal's input buffer hold: written directly, this blocked
+        // the caller (the window's thread, for `code_pty_input`) until the shell went away.
+        let paste = "ą".repeat(512 * 1024);
+        let started = Instant::now();
+        rt.send_input(&info.session_id, Some(&paste), None, None, true)
+            .expect("queue paste");
+        rt.send_input(&info.session_id, Some("x"), None, None, false)
+            .expect("queue key");
+        assert!(
+            started.elapsed() < Duration::from_millis(1500),
+            "send_input waited {:?} for the shell",
+            started.elapsed()
+        );
+        // Closing does not wait for the writer stuck behind the shell either.
+        let closing = Instant::now();
+        assert!(rt.close_session(&info.session_id));
+        assert!(
+            closing.elapsed() < Duration::from_secs(2),
+            "close waited {:?}",
+            closing.elapsed()
         );
     }
 }
