@@ -6374,6 +6374,90 @@ pub struct GymMutationResult {
     pub summary: GymSummaryResult,
 }
 
+/// `gym.exercises`: a search of the full bundled exercise catalog (`exercises.json`, 879
+/// exercises, with their instructions and free-exercise-db frames). Needs no open notebook.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct GymExercisesParams {
+    /// Words every one of which an exercise's id, Polish or English name, alias, muscles,
+    /// equipment or category contains (any case, any diacritics); exact and prefix name matches
+    /// first.
+    #[serde(default)]
+    pub query: Option<String>,
+    /// Primary muscle groups, any of which an exercise works (an id such as `chest`, or a Polish
+    /// or English label or synonym such as `klatka piersiowa`).
+    #[serde(default)]
+    pub muscles: Vec<String>,
+    /// One muscle group an exercise works as a primary or a secondary muscle.
+    #[serde(default)]
+    pub muscle_group: Option<String>,
+    /// Equipment ids (`barbell`, `kettlebell`, `body-only`), any of which an exercise uses.
+    #[serde(default)]
+    pub equipment: Vec<String>,
+    /// `pl`, `en` or `de` (German labels fall back to English); the shell's language when absent.
+    #[serde(default)]
+    pub locale: Option<String>,
+    /// At most this many items (1–1000, default 40); `total` counts them all.
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+/// One value of a catalog filter (a muscle group, a piece of equipment): its id, its label in the
+/// result's language and how many exercises have it (as a primary muscle).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct GymExerciseFacetDto {
+    pub id: String,
+    pub label: String,
+    pub count: usize,
+}
+
+/// One exercise of the bundled catalog.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct GymExerciseItemDto {
+    pub id: String,
+    /// The name in the result's language.
+    pub name: String,
+    pub name_pl: String,
+    pub name_en: String,
+    pub aliases: Vec<String>,
+    pub primary_muscles: Vec<String>,
+    pub primary_muscle_labels: Vec<String>,
+    pub secondary_muscles: Vec<String>,
+    pub secondary_muscle_labels: Vec<String>,
+    pub equipment: String,
+    pub equipment_label: String,
+    pub category: String,
+    pub category_label: String,
+    pub level: String,
+    pub level_label: String,
+    /// The steps in the result's language (Polish, else English).
+    pub instructions: Vec<String>,
+    /// The free-exercise-db frames (start, end) as `https://` addresses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct GymExercisesResult {
+    /// How many exercises match (all of them, not only the items returned).
+    pub total: usize,
+    /// The language of names, labels and instructions: `pl`, `en` or `de`.
+    pub locale: String,
+    /// Every muscle group of the catalog, by label.
+    pub muscles: Vec<GymExerciseFacetDto>,
+    /// Every piece of equipment of the catalog, by label.
+    #[serde(default)]
+    pub equipment: Vec<GymExerciseFacetDto>,
+    pub items: Vec<GymExerciseItemDto>,
+}
+
 // ---- Milestone 4B: QR Codes (Block/Pairing/Receive), CSV Analysis, WASM Import & Single-Page Export ----
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

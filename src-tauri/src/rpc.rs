@@ -45,8 +45,8 @@ mod tests {
     }
 
     #[test]
-    fn rpc_methods_catalog_reexports_all_223_methods() {
-        assert_eq!(RPC_METHODS.len(), 223);
+    fn rpc_methods_catalog_reexports_all_224_methods() {
+        assert_eq!(RPC_METHODS.len(), 224);
         assert!(RPC_METHODS.contains(&"reminders.snooze"));
         assert!(RPC_METHODS.contains(&"reminders.dismissMissed"));
         assert!(RPC_METHODS.contains(&"folder.create"));

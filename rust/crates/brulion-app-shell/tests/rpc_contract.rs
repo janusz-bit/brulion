@@ -104,8 +104,8 @@ fn new_seeded_shell() -> (AppShell, MemFs, Arc<FixedClock>) {
 }
 
 #[test]
-fn rpc_method_catalog_has_all_223_methods() {
-    assert_eq!(RPC_METHODS.len(), 223);
+fn rpc_method_catalog_has_all_224_methods() {
+    assert_eq!(RPC_METHODS.len(), 224);
     let unique: std::collections::BTreeSet<&str> = RPC_METHODS.iter().copied().collect();
     assert_eq!(unique.len(), RPC_METHODS.len(), "a method is listed twice");
     assert!(RPC_METHODS.contains(&"folder.create"));
@@ -114,6 +114,7 @@ fn rpc_method_catalog_has_all_223_methods() {
     assert!(RPC_METHODS.contains(&"bases.saveCells"));
     assert!(RPC_METHODS.contains(&"reminders.snooze"));
     assert!(RPC_METHODS.contains(&"reminders.dismissMissed"));
+    assert!(RPC_METHODS.contains(&"gym.exercises"));
 }
 
 /// Calls every method of the typed table (`brulion_app_shell::visit_rpc_methods`) on a seeded

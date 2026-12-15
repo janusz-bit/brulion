@@ -176,6 +176,7 @@ rpc_methods! {
     "gym.startPlan" => GymStartPlan(GymStartPlanParams) -> GymMutationResult;
     "gym.toggleExercise" => GymToggleExercise(GymToggleExerciseParams) -> GymMutationResult;
     "gym.logWeight" => GymLogWeight(GymLogWeightParams) -> GymMutationResult;
+    "gym.exercises" => GymExercises(GymExercisesParams) -> GymExercisesResult;
     "canvas.read" => CanvasRead(CanvasReadParams) -> CanvasDocument;
     "canvas.save" => CanvasSave(CanvasSaveParams) -> CanvasDocument;
     "conflicts.list" => ConflictsList(NoParams) -> ConflictsListResult;

@@ -1,7 +1,7 @@
 # Brulion Tauri v2 Shell & IPC Contract
 
 `src-tauri/` is Brulion's standalone Tauri v2 desktop (Linux, Windows, macOS) and Android shell.
-It delegates the full 223-method typed JSON-RPC and `ShellEvent` contract directly to the shared
+It delegates the full 224-method typed JSON-RPC and `ShellEvent` contract directly to the shared
 pure-Rust `brulion-app-shell` crate (`../rust/crates/brulion-app-shell`), layering native desktop
 and Android host capabilities beside it (OS filesystem `StdFs`, system clock, persisted
 `recentVaults` / `lastVault`, recursive filesystem watching, asset-protocol scoping, desktop tray,
@@ -125,7 +125,7 @@ and the `brulion-android` plugin).
 | `ext_vm_eval_console` | `{ code, extensionId? }` | `{ ok, status, output, value, logs, elapsedMs, mutatedPaths, error? }`; evaluates an ad-hoc Luau snippet in the sandboxed Interactive Luau Console with timeout and memory limits and live vault `brulion` API access |
 | `ext_vm_eval_macro` | `{ extensionId, macroName, arguments?, pagePath? }` | `{ ok, text, state, error? }`; evaluates an extension macro (`{{ext:id/name args}}`) inside the native Luau / WASM VM |
 | `ext_vm_answer_question` | `{ callId, isWasm?, cancelled?, answer? }` | `ExtCommandResultDto`; resumes or cancels a suspended interactive extension prompt (`brulion.ask`, `choose`, `form`) |
-| `ext_vm_exercises_search` | `{ query?, muscleGroup?, locale?, limit? }` | `{ total, locale, muscles, items }`; offline diacritic-folded search over the bundled Gym Log `exercises.json` catalog with localized Polish/English instructions; each item's `pictures` are its free-exercise-db start and end frames (`https://`, absent when none) |
+| `ext_vm_exercises_search` | `{ query?, muscleGroup?, locale?, limit? }` | `{ total, locale, muscles, equipment, items }` when the built-in `silownia` extension is switched on (an error otherwise): the `gym.exercises` RPC's search (`brulion-app-shell`'s `search_gym_exercises`, the same as the browser build's) — offline, diacritic-folded, over the bundled Gym Log `exercises.json` catalog with localized Polish/English instructions; an absent locale is Polish; each item's `pictures` are its free-exercise-db start and end frames (`https://`, absent when none) |
 | `mcp_supervisor_status` | – | `McpSupervisorStatusDto`; reports Remote MCP Server Supervisor (`brulion_app_services::mcpserver`) state, endpoint, read-only mode, failure backoff, and bounded log |
 | `mcp_supervisor_configure` | `{ input }` | Updated `McpSupervisorStatusDto`; saves and applies Remote MCP Server settings (port, public URL, read-only, sign-in password) |
 | `mcp_supervisor_restart` | – | Updated `McpSupervisorStatusDto`; restarts the Remote MCP Server and resets backoff |
@@ -290,7 +290,7 @@ and the `brulion-android` plugin).
 
 ## Typed RPC Methods (`invoke('rpc', { method, params })`)
 
-All 223 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
+All 224 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
 `brulion-wasm`. Every text position exchanged over this JSON-RPC contract (offsets, cursors,
 columns, and ranges) is measured in **UTF-16 code units** (JavaScript string indices) of the string
 the web frontend holds; `brulion-app-shell` converts to and from internal UTF-8 byte offsets at the
@@ -326,6 +326,7 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `projects.list` | Code project summaries |
 | `flashcards.due` / `flashcards.review` | Spaced-repetition flashcards extracted from notes and scheduled with FSRS-6 via `brulion-fsrsfit` |
 | `habits.summary` / `habits.toggle` | Habit streaks and 14-day check-in grids persisted in `.brulion/habits.json` with Markdown `habit::`/`nawyk::` discovery |
+| `gym.exercises` | The full bundled exercise catalog (879 exercises of `brulion-extensions/builtin/exercises.json` with their Polish/English instructions and free-exercise-db `pictures`): `{ query?, muscles?, muscleGroup?, equipment?, locale?, limit? }` → `{ total, locale, muscles, equipment, items }`, case- and diacritic-folded matching of ids, names and aliases (exact, then prefix, then words), primary-muscle and equipment filters (any of each), no notebook needed; the Gym view's Catalog tab on every platform |
 | `canvas.read` / `canvas.save` | JSON Canvas 1.0 `.canvas` read/write via `brulion-canvas` |
 | `conflicts.list` / `conflicts.resolve` | Sync conflict sibling discovery and resolution (`local`, `remote`, `both`) |
 | `replace.preview` / `replace.apply` | Global literal/regex search-and-replace across vault notes with live `VaultIndex` refresh |
