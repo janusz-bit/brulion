@@ -288,6 +288,14 @@ describe('Milestone 3 — Productivity Suite (Tasks, Habits, Flashcards FSRS & G
     fireEvent.change(within(catalogTab).getByTestId('gym-catalog-search'), {
       target: { value: 'Chest' },
     });
+    // The shell searches the full catalog (`gym.exercises`): wait for its answer.
+    await waitFor(() => {
+      expect(callSpy).toHaveBeenCalledWith(
+        'gym.exercises',
+        expect.objectContaining({ query: 'Chest' }),
+      );
+      expect(catalogTab.querySelector('[data-testid="gym-catalog-row-bench-press"]')).not.toBeNull();
+    });
     const firstCatalogRow = catalogTab.querySelector<HTMLElement>('[data-testid^="gym-catalog-row-"]');
     expect(firstCatalogRow).not.toBeNull();
     const rowId = firstCatalogRow!.getAttribute('data-testid')!.replace(/^gym-catalog-row-/, '');

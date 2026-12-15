@@ -30,20 +30,20 @@ use std::fs;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Instant;
 
 use brulion_app_shell::ext_registry::builtin_extension_title;
 use brulion_app_shell::{
     ExtensionAppOverlayDto, ExtensionContributionDto, ExtensionDestinationDto,
-    ExtensionInputRuleDto, ExtensionTagStyleDto, ExtensionViewReplacementDto, ShellEvent,
-    UiLanguage, VaultChangeReason,
+    ExtensionInputRuleDto, ExtensionTagStyleDto, ExtensionViewReplacementDto, GymExercisesParams,
+    GymExercisesResult, ShellEvent, UiLanguage, VaultChangeReason, search_gym_exercises,
 };
 use brulion_extensions::appapi::{
     Contribution, notebook_setting, notebook_setting_rows, notebook_setting_value,
 };
-use brulion_extensions::builtin::{builtin_extension, builtin_extensions, builtin_for};
+use brulion_extensions::builtin::{builtin_extensions, builtin_for};
 use brulion_extensions::notebookhost::{ModuleAllowedFn, NotebookHost, Options as HostOptions};
 use brulion_extensions::pageextension::{
     PageExtension, extension_code, extension_id, is_extension_page, read_page_extension,
@@ -53,8 +53,8 @@ use brulion_extensions::viewtree::{
     check_state_name, day_state_name, parse_view, tone_name,
 };
 use brulion_extensions::{
-    CallResult, DataValue, Engine, Extension, Host, Limits, Status, Variant, VariantExt,
-    VariantMap, ViewInfo, vtext,
+    CallResult, Engine, Extension, Host, Limits, Status, Variant, VariantExt, VariantMap, ViewInfo,
+    vtext,
 };
 use brulion_index::{Links, VaultIndex, reads_text};
 use brulion_notebook::dialect_config;
@@ -94,12 +94,7 @@ const MAX_CAPTURE_LOGS: usize = 200;
 /// Maximum formatted output bytes returned from console or command execution.
 const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 
-/// Default and hard maximum result limits for exercise catalog search.
-const DEFAULT_EXERCISES_LIMIT: usize = 40;
-const MAX_EXERCISES_LIMIT: usize = 200;
-
 type EnabledMap = HashMap<String, bool>;
-type ExerciseInstructionsMap = HashMap<String, Vec<String>>;
 type ViewParamsCache = HashMap<(String, String), VariantMap>;
 
 // ---------------------------------------------------------------------------
@@ -586,50 +581,6 @@ pub struct ExtMacroEvalResultDto {
     pub state: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-}
-
-/// Localized muscle group option for exercise catalog filtering.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExerciseMuscleGroupDto {
-    pub id: String,
-    pub label: String,
-    pub count: usize,
-}
-
-/// One exercise returned by `ext_vm_exercises_search`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExerciseItemDto {
-    pub id: String,
-    pub name: String,
-    pub name_pl: String,
-    pub name_en: String,
-    pub aliases: Vec<String>,
-    pub primary_muscles: Vec<String>,
-    pub primary_muscle_labels: Vec<String>,
-    pub secondary_muscles: Vec<String>,
-    pub secondary_muscle_labels: Vec<String>,
-    pub equipment: String,
-    pub equipment_label: String,
-    pub category: String,
-    pub category_label: String,
-    pub level: String,
-    pub level_label: String,
-    pub instructions: Vec<String>,
-    /// The free-exercise-db frames (start, end) as `https://` addresses.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub pictures: Vec<String>,
-}
-
-/// Result of `ext_vm_exercises_search`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExerciseSearchResultDto {
-    pub total: usize,
-    pub locale: String,
-    pub muscles: Vec<ExerciseMuscleGroupDto>,
-    pub items: Vec<ExerciseItemDto>,
 }
 
 // ---------------------------------------------------------------------------
@@ -3914,391 +3865,25 @@ fn spawn_vm_worker() -> Result<mpsc::Sender<WorkerCommand>, String> {
 }
 
 // ---------------------------------------------------------------------------
-// Offline Gym Log Exercise Catalog (`exercises.json` + PL/EN instructions)
+// Offline Gym Log Exercise Catalog (`brulion-app-shell`'s `gym.exercises`)
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Deserialize)]
-struct RawLocalizedLabel {
-    #[serde(default)]
-    pl: String,
-    #[serde(default)]
-    en: String,
-    #[serde(default)]
-    names: Vec<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-struct RawExerciseEntry {
-    id: String,
-    #[serde(default)]
-    pl: String,
-    #[serde(default)]
-    en: String,
-    #[serde(default)]
-    aliases: Vec<String>,
-    #[serde(default)]
-    primary: Vec<String>,
-    #[serde(default)]
-    secondary: Vec<String>,
-    #[serde(default)]
-    equipment: Option<String>,
-    #[serde(default)]
-    category: String,
-    #[serde(default)]
-    level: String,
-    #[serde(default)]
-    source: Option<String>,
-    #[serde(default)]
-    pictures: usize,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-struct RawExerciseSource {
-    #[serde(default)]
-    pictures: String,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-struct RawExerciseCatalog {
-    #[serde(default)]
-    source: RawExerciseSource,
-    #[serde(default)]
-    muscles: BTreeMap<String, RawLocalizedLabel>,
-    #[serde(default)]
-    equipment: BTreeMap<String, RawLocalizedLabel>,
-    #[serde(default)]
-    categories: BTreeMap<String, RawLocalizedLabel>,
-    #[serde(default)]
-    levels: BTreeMap<String, RawLocalizedLabel>,
-    #[serde(default)]
-    exercises: Vec<RawExerciseEntry>,
-}
-
-#[derive(Debug)]
-struct IndexedExercise {
-    entry: RawExerciseEntry,
-    folded_id: String,
-    folded_pl: String,
-    folded_en: String,
-    folded_aliases: Vec<String>,
-    folded_extra: String,
-}
-
-#[derive(Debug)]
-struct ExerciseCatalog {
-    pictures_base: String,
-    muscles: BTreeMap<String, RawLocalizedLabel>,
-    equipment: BTreeMap<String, RawLocalizedLabel>,
-    categories: BTreeMap<String, RawLocalizedLabel>,
-    levels: BTreeMap<String, RawLocalizedLabel>,
-    muscle_counts: HashMap<String, usize>,
-    exercises: Vec<IndexedExercise>,
-    instructions_en: ExerciseInstructionsMap,
-    instructions_pl: ExerciseInstructionsMap,
-}
-
-static EXERCISE_CATALOG: OnceLock<ExerciseCatalog> = OnceLock::new();
-
-fn embedded_data_text(
-    data: &BTreeMap<String, DataValue>,
-    key: &str,
-) -> std::borrow::Cow<'static, str> {
-    data.get(key)
-        .and_then(DataValue::embedded_text)
-        .unwrap_or(std::borrow::Cow::Borrowed(""))
-}
-
-fn load_exercise_catalog() -> &'static ExerciseCatalog {
-    EXERCISE_CATALOG.get_or_init(|| {
-        let gym = builtin_extension("silownia");
-        let exercises_raw = embedded_data_text(&gym.data, "exercises");
-        let instr_en_raw = embedded_data_text(&gym.data, "instructions");
-        let instr_pl_raw = embedded_data_text(&gym.data, "instructions-pl");
-
-        let parsed: RawExerciseCatalog = serde_json::from_str(&exercises_raw).unwrap_or_default();
-        let instructions_en: ExerciseInstructionsMap =
-            serde_json::from_str(&instr_en_raw).unwrap_or_default();
-        let instructions_pl: ExerciseInstructionsMap =
-            serde_json::from_str(&instr_pl_raw).unwrap_or_default();
-
-        let mut muscle_counts: HashMap<String, usize> = HashMap::new();
-        let mut exercises = Vec::with_capacity(parsed.exercises.len());
-
-        for entry in parsed.exercises {
-            for m in &entry.primary {
-                *muscle_counts.entry(m.clone()).or_insert(0) += 1;
-            }
-            let mut extra_parts: Vec<String> = Vec::new();
-            for m in entry.primary.iter().chain(entry.secondary.iter()) {
-                extra_parts.push(m.clone());
-                if let Some(info) = parsed.muscles.get(m) {
-                    extra_parts.push(info.pl.clone());
-                    extra_parts.push(info.en.clone());
-                    extra_parts.extend(info.names.iter().cloned());
-                }
-            }
-            if let Some(eq) = entry.equipment.as_deref() {
-                extra_parts.push(eq.to_owned());
-                if let Some(info) = parsed.equipment.get(eq) {
-                    extra_parts.push(info.pl.clone());
-                    extra_parts.push(info.en.clone());
-                }
-            }
-            if !entry.category.is_empty() {
-                extra_parts.push(entry.category.clone());
-                if let Some(info) = parsed.categories.get(&entry.category) {
-                    extra_parts.push(info.pl.clone());
-                    extra_parts.push(info.en.clone());
-                }
-            }
-
-            let folded_id = fold_key(&entry.id);
-            let folded_pl = fold_key(&entry.pl);
-            let folded_en = fold_key(&entry.en);
-            let folded_aliases = entry.aliases.iter().map(|a| fold_key(a)).collect();
-            let folded_extra = fold_key(&extra_parts.join(" "));
-
-            exercises.push(IndexedExercise {
-                entry,
-                folded_id,
-                folded_pl,
-                folded_en,
-                folded_aliases,
-                folded_extra,
-            });
-        }
-
-        ExerciseCatalog {
-            pictures_base: parsed.source.pictures,
-            muscles: parsed.muscles,
-            equipment: parsed.equipment,
-            categories: parsed.categories,
-            levels: parsed.levels,
-            muscle_counts,
-            exercises,
-            instructions_en,
-            instructions_pl,
-        }
-    })
-}
-
-fn localized_map_label(
-    table: &BTreeMap<String, RawLocalizedLabel>,
-    key: &str,
-    locale: &str,
-) -> String {
-    match table.get(key) {
-        Some(entry) => {
-            if locale == "pl" && !entry.pl.is_empty() {
-                entry.pl.clone()
-            } else if !entry.en.is_empty() {
-                entry.en.clone()
-            } else {
-                key.to_owned()
-            }
-        }
-        None => key.to_owned(),
-    }
-}
-
-fn resolve_muscle_filter(catalog: &ExerciseCatalog, raw: &str) -> Option<String> {
-    let folded = fold_key(raw.trim());
-    if folded.is_empty() {
-        return None;
-    }
-    for (id, info) in &catalog.muscles {
-        if fold_key(id) == folded
-            || fold_key(&info.pl) == folded
-            || fold_key(&info.en) == folded
-            || info.names.iter().any(|n| fold_key(n) == folded)
-        {
-            return Some(id.clone());
-        }
-    }
-    Some(folded)
-}
-
-/// Pure offline search across the bundled Gym Log exercise catalog (`exercises.json` + localized
-/// instructions).
+/// The bundled Gym Log exercise catalog searched by `brulion-app-shell` (`gym.exercises`, the same
+/// search the browser WASM build runs); an absent locale is Polish.
 pub fn search_exercises(
     query: Option<&str>,
     muscle_group: Option<&str>,
     locale: Option<&str>,
     limit: Option<usize>,
-) -> ExerciseSearchResultDto {
-    let catalog = load_exercise_catalog();
-    let lang = normalize_locale(locale);
-    let max_items = limit
-        .unwrap_or(DEFAULT_EXERCISES_LIMIT)
-        .clamp(1, MAX_EXERCISES_LIMIT);
-
-    let muscle_filter = muscle_group.and_then(|m| resolve_muscle_filter(catalog, m));
-    let query_tokens: Vec<String> = query
-        .unwrap_or_default()
-        .split_whitespace()
-        .map(fold_key)
-        .filter(|t| !t.is_empty())
-        .collect();
-    let query_folded = query_tokens.join(" ");
-
-    let mut ranked: Vec<(u8, usize, &IndexedExercise)> = Vec::new();
-    for (idx, ex) in catalog.exercises.iter().enumerate() {
-        if let Some(mf) = muscle_filter.as_deref() {
-            let matches_muscle = ex.entry.primary.iter().any(|m| fold_key(m) == mf)
-                || ex.entry.secondary.iter().any(|m| fold_key(m) == mf);
-            if !matches_muscle {
-                continue;
-            }
-        }
-
-        if query_tokens.is_empty() {
-            ranked.push((3, idx, ex));
-            continue;
-        }
-
-        let exact = ex.folded_id == query_folded
-            || ex.folded_pl == query_folded
-            || ex.folded_en == query_folded
-            || ex.folded_aliases.iter().any(|a| a == &query_folded);
-        if exact {
-            ranked.push((0, idx, ex));
-            continue;
-        }
-
-        let prefix = ex.folded_pl.starts_with(query_folded.as_str())
-            || ex.folded_en.starts_with(query_folded.as_str())
-            || ex
-                .folded_aliases
-                .iter()
-                .any(|a| a.starts_with(query_folded.as_str()));
-        if prefix {
-            ranked.push((1, idx, ex));
-            continue;
-        }
-
-        let name_match = query_tokens.iter().all(|tok| {
-            let needle = tok.as_str();
-            ex.folded_id.contains(needle)
-                || ex.folded_pl.contains(needle)
-                || ex.folded_en.contains(needle)
-                || ex.folded_aliases.iter().any(|a| a.contains(needle))
-        });
-        if name_match {
-            ranked.push((2, idx, ex));
-            continue;
-        }
-
-        let any_match = query_tokens.iter().all(|tok| {
-            let needle = tok.as_str();
-            ex.folded_id.contains(needle)
-                || ex.folded_pl.contains(needle)
-                || ex.folded_en.contains(needle)
-                || ex.folded_aliases.iter().any(|a| a.contains(needle))
-                || ex.folded_extra.contains(needle)
-        });
-        if any_match {
-            ranked.push((3, idx, ex));
-        }
-    }
-
-    ranked.sort_by_key(|(rank, idx, _)| (*rank, *idx));
-    let total = ranked.len();
-
-    let items: Vec<ExerciseItemDto> = ranked
-        .into_iter()
-        .take(max_items)
-        .map(|(_, _, ex)| {
-            let e = &ex.entry;
-            let name = if lang == "pl" && !e.pl.is_empty() {
-                e.pl.clone()
-            } else if !e.en.is_empty() {
-                e.en.clone()
-            } else {
-                e.id.clone()
-            };
-            let primary_muscle_labels = e
-                .primary
-                .iter()
-                .map(|m| localized_map_label(&catalog.muscles, m, &lang))
-                .collect();
-            let secondary_muscle_labels = e
-                .secondary
-                .iter()
-                .map(|m| localized_map_label(&catalog.muscles, m, &lang))
-                .collect();
-            let equipment = e.equipment.clone().unwrap_or_default();
-            let equipment_label = if equipment.is_empty() {
-                String::new()
-            } else {
-                localized_map_label(&catalog.equipment, &equipment, &lang)
-            };
-            let category_label = localized_map_label(&catalog.categories, &e.category, &lang);
-            let level_label = localized_map_label(&catalog.levels, &e.level, &lang);
-            let instructions = if lang == "pl" {
-                catalog
-                    .instructions_pl
-                    .get(&e.id)
-                    .or_else(|| catalog.instructions_en.get(&e.id))
-                    .cloned()
-                    .unwrap_or_default()
-            } else {
-                catalog
-                    .instructions_en
-                    .get(&e.id)
-                    .or_else(|| catalog.instructions_pl.get(&e.id))
-                    .cloned()
-                    .unwrap_or_default()
-            };
-
-            ExerciseItemDto {
-                id: e.id.clone(),
-                name,
-                name_pl: e.pl.clone(),
-                name_en: e.en.clone(),
-                aliases: e.aliases.clone(),
-                primary_muscles: e.primary.clone(),
-                primary_muscle_labels,
-                secondary_muscles: e.secondary.clone(),
-                secondary_muscle_labels,
-                equipment,
-                equipment_label,
-                category: e.category.clone(),
-                category_label,
-                level: e.level.clone(),
-                level_label,
-                instructions,
-                pictures: e
-                    .source
-                    .as_deref()
-                    .map(|source| {
-                        brulion_app_shell::gym_picture_urls(
-                            &catalog.pictures_base,
-                            source,
-                            e.pictures,
-                        )
-                    })
-                    .unwrap_or_default(),
-            }
-        })
-        .collect();
-
-    let mut muscles: Vec<ExerciseMuscleGroupDto> = catalog
-        .muscles
-        .keys()
-        .map(|id| ExerciseMuscleGroupDto {
-            id: id.clone(),
-            label: localized_map_label(&catalog.muscles, id, &lang),
-            count: catalog.muscle_counts.get(id).copied().unwrap_or(0),
-        })
-        .collect();
-    muscles.sort_by_key(|a| a.label.to_lowercase());
-
-    ExerciseSearchResultDto {
-        total,
-        locale: lang,
-        muscles,
-        items,
-    }
+) -> GymExercisesResult {
+    let params = GymExercisesParams {
+        query: query.map(str::to_owned),
+        muscle_group: muscle_group.map(str::to_owned),
+        locale: locale.map(str::to_owned),
+        limit,
+        ..GymExercisesParams::default()
+    };
+    search_gym_exercises(&params, UiLanguage::Pl)
 }
 
 // ---------------------------------------------------------------------------
@@ -4751,7 +4336,7 @@ fn search_exercises_if_enabled(
     muscle_group: Option<&str>,
     locale: Option<&str>,
     limit: Option<usize>,
-) -> Result<ExerciseSearchResultDto, String> {
+) -> Result<GymExercisesResult, String> {
     if !builtin_enabled(enabled_map, "silownia") {
         return Err("Extension \"silownia\" is switched off on this device.".to_owned());
     }
@@ -4759,7 +4344,8 @@ fn search_exercises_if_enabled(
 }
 
 /// Searches the offline bundled Gym Log exercise catalog (`exercises.json` + localized PL/EN
-/// instructions) when the built-in `silownia` extension is enabled.
+/// instructions) when the built-in `silownia` extension is enabled: `brulion-app-shell`'s
+/// `gym.exercises` search behind the extension's switch.
 #[tauri::command]
 pub async fn ext_vm_exercises_search<R: Runtime>(
     app: AppHandle<R>,
@@ -4767,7 +4353,7 @@ pub async fn ext_vm_exercises_search<R: Runtime>(
     muscle_group: Option<String>,
     locale: Option<String>,
     limit: Option<usize>,
-) -> Result<ExerciseSearchResultDto, String> {
+) -> Result<GymExercisesResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let ctx = read_backend_context(&app, locale.as_deref());
         search_exercises_if_enabled(

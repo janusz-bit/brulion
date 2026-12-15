@@ -1,7 +1,7 @@
 # Brulion Browser WebAssembly Shell (`src-wasm/`)
 
 `src-wasm/` builds the standalone **`brulion-wasm`** crate (`cdylib` + `rlib`), wrapping Brulion's
-shared pure-Rust `brulion-app-shell` crate (all **223 typed JSON-RPC methods** and **9 `ShellEvent`
+shared pure-Rust `brulion-app-shell` crate (all **224 typed JSON-RPC methods** and **9 `ShellEvent`
 variants**, identical to `src-tauri/` and `web/src/rpc/protocol.ts`) over `wasm-bindgen` as
 Brulion's sole browser runtime (without a native Tauri host), including multi-notebook
 creation/deletion and the embedded offline **Brulion Documentation** (`docs/guide/{en,pl,de}`).
@@ -526,6 +526,12 @@ for features that otherwise use native Tauri commands:
   Obsidian / Logseq / CSV import, export, static HTML and password-protected `BRL1` Web Crypto
   publishing, pure-TypeScript hybrid TF-IDF + trigram semantic search, `localStorage`-persisted
   vault automations, and PDF metadata/outline inspection with persistent annotations.
+- **Gym exercise catalog:** the Gym view's Catalog tab searches the full bundled catalog (879
+  exercises, Polish/English instructions, free-exercise-db photos) through `gym.exercises`, which
+  `brulion-app-shell` answers inside `brulion_wasm.wasm` exactly as in the native apps; the catalog
+  was already compiled in (the built-in `silownia` extension's deflated data), so the bundle grows
+  only by the search code. The photos themselves load from `raw.githubusercontent.com` (CORS-free
+  `<img>`), subject to the "Pictures from the internet" setting.
 - **WebAssembly plugins (`wasmi`):** pure-Rust `wasmi` runs inside `brulion_wasm.wasm`, so
   built-in and notebook-folder WASM plugins (`Plugins/`, `Wtyczki/`, `Erweiterungen/`) run directly
   in the browser over `MemFs` ([docs/WASM-PLUGINS.md](WASM-PLUGINS.md)). Luau scripting

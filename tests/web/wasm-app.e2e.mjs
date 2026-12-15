@@ -2411,6 +2411,99 @@ test('structural WASM persistence saves habit mutations across reload and openin
 
 
 
+test('Gym catalog searches the full bundled exercise catalog (879 exercises, instructions, photos) in the browser build', async ({
+  page,
+}, testInfo) => {
+  const isMobile = testInfo.project.name === 'mobile';
+  const errors = attachErrorCollectors(page);
+  // free-exercise-db frames: answered locally, so the test never reaches the network.
+  const onePixelPng = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+    'base64',
+  );
+  await page.route('https://raw.githubusercontent.com/**', (route) =>
+    route.fulfill({ status: 200, contentType: 'image/png', body: onePixelPng }),
+  );
+
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+
+  // The shell inside brulion_wasm answers `gym.exercises` over the whole catalog.
+  const direct = await page.evaluate(async () => {
+    const raw = await window.__BRULION_WASM__.rpc(
+      'gym.exercises',
+      JSON.stringify({ query: 'wyciskanie lezac', locale: 'pl', limit: 5 }),
+    );
+    const all = JSON.parse(
+      await window.__BRULION_WASM__.rpc('gym.exercises', JSON.stringify({ limit: 1 })),
+    );
+    return { found: JSON.parse(raw), total: all.total };
+  });
+  expect(direct.total).toBe(879);
+  expect(direct.found.items[0].id).toBe('bench-press');
+  expect(direct.found.items[0].name).toBe('Wyciskanie sztangi leżąc');
+
+  await navigateViaChrome(page, isMobile, {
+    id: 'gym',
+    label: 'Siłownia',
+    viewTestId: 'gym-view',
+    mobileVia: 'drawer',
+  });
+  await page.getByTestId('gym-tab-catalog').click();
+  const catalog = page.getByTestId('gym-catalog');
+  await expect(catalog).toBeVisible();
+
+  // More than the 16 built-in exercises: the first page of 50, and more to load.
+  await expect(catalog.locator('.gym-catalog__row')).toHaveCount(50);
+  await expect(page.getByTestId('gym-catalog-more')).toBeVisible();
+
+  // A query without Polish diacritics finds the Polish name.
+  const search = page.getByTestId('gym-catalog-search');
+  await search.fill('wyciskanie lezac');
+  await expect(catalog.locator('.gym-catalog__row').first()).toHaveAttribute(
+    'data-testid',
+    'gym-catalog-row-bench-press',
+  );
+  await expect(page.getByTestId('gym-catalog-row-bench-press')).toContainText(
+    'Wyciskanie sztangi leżąc',
+  );
+
+  // An alias finds its exercise.
+  await search.fill('Squats');
+  await expect(catalog.locator('.gym-catalog__row').first()).toHaveAttribute(
+    'data-testid',
+    'gym-catalog-row-back-squat',
+  );
+
+  // An exercise of the full catalog only: its Polish instructions and its photos.
+  await search.fill('Barbell Rear Delt Row');
+  const rowBtn = page.getByTestId('gym-catalog-row-btn-barbell-rear-delt-row');
+  await expect(rowBtn).toBeVisible();
+  await rowBtn.click();
+  const detail = page.getByTestId('gym-catalog-detail-barbell-rear-delt-row');
+  await expect(detail).toBeVisible();
+  await expect(detail.locator('.gym-catalog__steps li')).toHaveCount(5);
+  await expect(page.getByTestId('gym-catalog-media-barbell-rear-delt-row')).toBeVisible();
+
+  // Filters run in the shell: the calves chip (Polish label) narrows the whole catalog to 28.
+  await search.fill('');
+  const calves = page.getByTestId('gym-catalog-muscle-calves');
+  await expect(calves).toHaveText('łydki');
+  await scrollCenter(calves);
+  await calves.click();
+  await expect(calves).toHaveAttribute('aria-pressed', 'true');
+  await expect(catalog.locator('.gym-catalog__row')).toHaveCount(28);
+  await expect(page.getByTestId('gym-catalog-more')).toHaveCount(0);
+  // Calf exercises on a machine: 6 of them.
+  const machine = page.getByTestId('gym-catalog-equipment-machine');
+  await scrollCenter(machine);
+  await machine.click();
+  await expect(catalog.locator('.gym-catalog__row')).toHaveCount(6);
+
+  await assertNoObjectObjectText(page);
+  errors.assertClean();
+});
+
 // ---- The stored snapshot is never written over unread, and only one tab saves ------------------
 
 /** Every key of the snapshot object store with its value. */

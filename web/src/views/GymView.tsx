@@ -20,10 +20,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, Chip, EmptyState, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
-  extVmExercisesSearch,
-  isTauriRuntime,
   type GymCatalogExerciseDto,
   type GymExerciseEntryDto,
+  type GymExerciseFacetDto,
+  type GymExerciseItemDto,
   type GymUnit,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
@@ -32,8 +32,32 @@ import '@/styles/views/GymView.css';
 
 type GymTab = 'today' | 'progress' | 'volume' | 'weight' | 'catalog';
 
-/** A catalog row: the full catalog's (Tauri) carries the names an exercise note may have. */
+/** A catalog row: the full catalog's (`gym.exercises`) carries the names an exercise note may have. */
 type CatalogRow = GymCatalogExerciseDto & { matchNames?: string[] };
+
+/** One page of the full bundled catalog (`gym.exercises`), searched and filtered by the shell. */
+interface FullCatalog {
+  rows: CatalogRow[];
+  total: number;
+  muscles: GymExerciseFacetDto[];
+  equipment: GymExerciseFacetDto[];
+}
+
+/** A full-catalog exercise as a catalog row: its labels in the view's language for display. */
+function catalogRowOf(item: GymExerciseItemDto): CatalogRow {
+  return {
+    id: item.id,
+    name: item.name,
+    primaryMuscles: item.primaryMuscleLabels,
+    secondaryMuscles: item.secondaryMuscleLabels,
+    equipment: item.equipmentLabel,
+    category: item.categoryLabel,
+    level: item.levelLabel,
+    instructions: item.instructions,
+    pictures: item.pictures ?? [],
+    matchNames: [item.name, item.namePl, item.nameEn, ...item.aliases].filter(Boolean),
+  };
+}
 type WeightRange = '30' | '90' | '365' | 'all';
 
 const REST_PRESETS = [60, 90, 120, 180] as const;
@@ -182,7 +206,7 @@ export function GymView() {
   const [catalogEquipment, setCatalogEquipment] = useState<string[]>([]);
   const [expandedCatalogId, setExpandedCatalogId] = useState<string | null>(null);
   const [catalogLimit, setCatalogLimit] = useState(50);
-  const [nativeCatalog, setNativeCatalog] = useState<CatalogRow[] | null>(null);
+  const [fullCatalog, setFullCatalog] = useState<FullCatalog | null>(null);
   const [mediaOpenIds, setMediaOpenIds] = useState<Set<string>>(() => new Set());
   const catalogSearchRef = useRef<HTMLInputElement | null>(null);
   const logExerciseRef = useRef<HTMLInputElement | null>(null);
@@ -216,39 +240,37 @@ export function GymView() {
     void refresh();
   }, [refresh]);
 
-  // Enrich offline catalog with the 879-exercise database when running under Tauri.
+  // The full bundled catalog (879 exercises with instructions and photos), searched and filtered
+  // by the shell's `gym.exercises` on every platform: Tauri desktop and mobile, the browser build.
+  // Until it answers (or if it fails), the 16 exercises of `gym.summary` stand in.
   useEffect(() => {
-    if (activeTab !== 'catalog' || !isTauriRuntime()) return;
+    if (activeTab !== 'catalog' || !client) return;
     let cancelled = false;
-    void extVmExercisesSearch({
-      query: catalogSearch,
-      locale: language,
-      limit: 100,
-    })
+    const query = catalogSearch.trim();
+    void client
+      .call('gym.exercises', {
+        ...(query ? { query } : {}),
+        muscles: catalogMuscles,
+        equipment: catalogEquipment,
+        locale: language,
+        limit: catalogLimit,
+      })
       .then((res) => {
-        if (cancelled || !res.items.length) return;
-        setNativeCatalog(
-          res.items.map((item) => ({
-            id: item.id,
-            name: item.name,
-            primaryMuscles: item.primaryMuscles,
-            secondaryMuscles: item.secondaryMuscles,
-            equipment: item.equipment,
-            category: item.category,
-            level: item.level,
-            instructions: item.instructions,
-            pictures: item.pictures ?? [],
-            matchNames: [item.name, item.namePl, item.nameEn, ...item.aliases].filter(Boolean),
-          })),
-        );
+        if (cancelled) return;
+        setFullCatalog({
+          rows: res.items.map(catalogRowOf),
+          total: res.total,
+          muscles: res.muscles,
+          equipment: res.equipment ?? [],
+        });
       })
       .catch(() => {
-        // Keep built-in Rust catalog as fallback
+        if (!cancelled) setFullCatalog(null);
       });
     return () => {
       cancelled = true;
     };
-  }, [activeTab, catalogSearch, language]);
+  }, [activeTab, client, catalogSearch, catalogMuscles, catalogEquipment, catalogLimit, language]);
 
   // Rest timer ticker
   useEffect(() => {
@@ -733,7 +755,7 @@ export function GymView() {
   const exerciseMedia = summary?.exerciseMedia;
   const catalogSource = useMemo<CatalogRow[]>(
     () =>
-      (nativeCatalog ?? summary?.catalog ?? []).map((item: CatalogRow) =>
+      (fullCatalog?.rows ?? summary?.catalog ?? []).map((item: CatalogRow) =>
         item.media && item.media.length > 0
           ? item
           : {
@@ -745,25 +767,35 @@ export function GymView() {
               ),
             },
       ),
-    [nativeCatalog, summary?.catalog, exerciseMedia],
+    [fullCatalog?.rows, summary?.catalog, exerciseMedia],
   );
-  const allCatalogMuscles = useMemo(() => {
+  // The filter chips: the full catalog's muscle groups and equipment (ids, labels in the view's
+  // language), else the values of the stand-in rows.
+  const allCatalogMuscles = useMemo<GymExerciseFacetDto[]>(() => {
+    if (fullCatalog) return fullCatalog.muscles;
     const set = new Set<string>();
     for (const item of catalogSource) {
       for (const m of item.primaryMuscles) set.add(m);
     }
-    return Array.from(set).sort();
-  }, [catalogSource]);
+    return Array.from(set)
+      .sort()
+      .map((m) => ({ id: m, label: m, count: 0 }));
+  }, [fullCatalog, catalogSource]);
 
-  const allCatalogEquipment = useMemo(() => {
+  const allCatalogEquipment = useMemo<GymExerciseFacetDto[]>(() => {
+    if (fullCatalog) return fullCatalog.equipment;
     const set = new Set<string>();
     for (const item of catalogSource) {
       if (item.equipment) set.add(item.equipment);
     }
-    return Array.from(set).sort();
-  }, [catalogSource]);
+    return Array.from(set)
+      .sort()
+      .map((eq) => ({ id: eq, label: eq, count: 0 }));
+  }, [fullCatalog, catalogSource]);
 
   const filteredCatalog = useMemo(() => {
+    // The shell already searched and filtered the full catalog (diacritics, aliases, ids).
+    if (fullCatalog) return catalogSource;
     const q = catalogSearch.trim().toLowerCase();
     return catalogSource.filter((item) => {
       if (
@@ -785,7 +817,8 @@ export function GymView() {
       }
       return true;
     });
-  }, [catalogSource, catalogSearch, catalogMuscles, catalogEquipment]);
+  }, [fullCatalog, catalogSource, catalogSearch, catalogMuscles, catalogEquipment]);
+  const catalogTotal = fullCatalog ? fullCatalog.total : filteredCatalog.length;
 
   const handleCatalogAddToday = async (item: GymCatalogExerciseDto) => {
     setBusy(true);
@@ -2152,7 +2185,7 @@ export function GymView() {
               aria-label={t('gymCatalogMuscles')}
               data-testid="gym-catalog-muscles"
             >
-              {allCatalogMuscles.map((muscle) => {
+              {allCatalogMuscles.map(({ id: muscle, label }) => {
                 const active = catalogMuscles.includes(muscle);
                 return (
                   <button
@@ -2161,15 +2194,16 @@ export function GymView() {
                     className={`b-chip b-chip--interactive ${active ? 'b-chip--active' : ''}`.trim()}
                     data-testid={`gym-catalog-muscle-${slugify(muscle)}`}
                     aria-pressed={active}
-                    onClick={() =>
+                    onClick={() => {
                       setCatalogMuscles((prev) =>
                         prev.includes(muscle)
                           ? prev.filter((m) => m !== muscle)
                           : [...prev, muscle],
-                      )
-                    }
+                      );
+                      setCatalogLimit(50);
+                    }}
                   >
-                    {muscle}
+                    {label}
                   </button>
                 );
               })}
@@ -2181,7 +2215,7 @@ export function GymView() {
               aria-label={t('gymCatalogEquipment')}
               data-testid="gym-catalog-equipment"
             >
-              {allCatalogEquipment.map((eq) => {
+              {allCatalogEquipment.map(({ id: eq, label }) => {
                 const active = catalogEquipment.includes(eq);
                 return (
                   <button
@@ -2190,13 +2224,14 @@ export function GymView() {
                     className={`b-chip b-chip--interactive ${active ? 'b-chip--active' : ''}`.trim()}
                     data-testid={`gym-catalog-equipment-${slugify(eq)}`}
                     aria-pressed={active}
-                    onClick={() =>
+                    onClick={() => {
                       setCatalogEquipment((prev) =>
                         prev.includes(eq) ? prev.filter((x) => x !== eq) : [...prev, eq],
-                      )
-                    }
+                      );
+                      setCatalogLimit(50);
+                    }}
                   >
-                    {eq}
+                    {label}
                   </button>
                 );
               })}
@@ -2296,7 +2331,7 @@ export function GymView() {
                 );
               })}
 
-              {filteredCatalog.length > catalogLimit ? (
+              {catalogTotal > catalogLimit ? (
                 <div>
                   <Button
                     type="button"

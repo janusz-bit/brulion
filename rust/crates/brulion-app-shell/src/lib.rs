@@ -39,6 +39,7 @@ pub mod ext_registry;
 mod extensions_m9b;
 pub mod external_changes;
 mod gym;
+mod gym_catalog;
 mod gym_media;
 mod index_cache;
 pub mod io_bridge;
@@ -75,6 +76,7 @@ pub use extensions_m9b::{approval_fingerprint_bytes, source_fingerprint};
 pub use external_changes::{
     ExternalChange, ExternalChangeKind, ExternalChangesApplied, FullReloadReason,
 };
+pub use gym_catalog::search_gym_exercises;
 pub use gym_media::picture_urls as gym_picture_urls;
 pub use index_cache::{INDEX_CACHE_FILE, IndexCacheConfig, IndexCacheStep, index_cache_path};
 pub use paper_pdf::{PaperPdfOptions, PaperPdfRenderer, render_paper_document_to_pdf};

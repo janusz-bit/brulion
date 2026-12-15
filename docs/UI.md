@@ -1131,7 +1131,7 @@ views in a ```` ```view ```` block or a panel are themselves only.
   outside the catalog.
 * **Exercise photos and videos in the Gym view** (`web/src/views/GymView.tsx`,
   `GymExerciseMedia.tsx`; data from `gym.summary` — `pictures`, `media`, `exerciseMedia` — and
-  `ext_vm_exercises_search`'s `pictures`): a catalog row has a 40-px start frame (decorative, lazy);
+  `gym.exercises`' `pictures`): a catalog row has a 40-px start frame (decorative, lazy);
   the catalog's details open with the gallery — the frame at 4:3 (`object-fit: contain`) in a button
   that opens the **lightbox** (the `Modal`; ← / → and the ‹ › buttons go through the frames and the
   note's photos, "2 / 3" between them, Esc or × closes), under it **Start · End** (a segmented

@@ -2202,6 +2202,40 @@ export interface GymExerciseEntryDto {
 }
 
 /**
+ * One value of a catalog filter (a muscle group, a piece of equipment): its id, its label in the
+ * result's language and how many exercises have it (as a primary muscle).
+ */
+export interface GymExerciseFacetDto {
+  count: number;
+  id: string;
+  label: string;
+}
+
+/** One exercise of the bundled catalog. */
+export interface GymExerciseItemDto {
+  aliases: string[];
+  category: string;
+  categoryLabel: string;
+  equipment: string;
+  equipmentLabel: string;
+  id: string;
+  /** The steps in the result's language (Polish, else English). */
+  instructions: string[];
+  level: string;
+  levelLabel: string;
+  /** The name in the result's language. */
+  name: string;
+  nameEn: string;
+  namePl: string;
+  /** The free-exercise-db frames (start, end) as `https://` addresses. */
+  pictures?: string[];
+  primaryMuscleLabels: string[];
+  primaryMuscles: string[];
+  secondaryMuscleLabels: string[];
+  secondaryMuscles: string[];
+}
+
+/**
  * An exercise note with media: its title, aliases and the catalog exercise it names, so the
  * view finds it for any exercise of that name (`gym.summary`'s `exerciseMedia`).
  */
@@ -2220,6 +2254,44 @@ export interface GymExerciseProgressDto {
   pr1rm: number;
   prWeight: number;
   sessions: number;
+}
+
+/**
+ * `gym.exercises`: a search of the full bundled exercise catalog (`exercises.json`, 879
+ * exercises, with their instructions and free-exercise-db frames). Needs no open notebook.
+ */
+export interface GymExercisesParams {
+  /** Equipment ids (`barbell`, `kettlebell`, `body-only`), any of which an exercise uses. */
+  equipment?: string[];
+  /** At most this many items (1–1000, default 40); `total` counts them all. */
+  limit?: number;
+  /** `pl`, `en` or `de` (German labels fall back to English); the shell's language when absent. */
+  locale?: string;
+  /** One muscle group an exercise works as a primary or a secondary muscle. */
+  muscleGroup?: string;
+  /**
+   * Primary muscle groups, any of which an exercise works (an id such as `chest`, or a Polish
+   * or English label or synonym such as `klatka piersiowa`).
+   */
+  muscles?: string[];
+  /**
+   * Words every one of which an exercise's id, Polish or English name, alias, muscles,
+   * equipment or category contains (any case, any diacritics); exact and prefix name matches
+   * first.
+   */
+  query?: string;
+}
+
+export interface GymExercisesResult {
+  /** Every piece of equipment of the catalog, by label. */
+  equipment: GymExerciseFacetDto[];
+  items: GymExerciseItemDto[];
+  /** The language of names, labels and instructions: `pl`, `en` or `de`. */
+  locale: string;
+  /** Every muscle group of the catalog, by label. */
+  muscles: GymExerciseFacetDto[];
+  /** How many exercises match (all of them, not only the items returned). */
+  total: number;
 }
 
 export interface GymLogSetParams {
@@ -4644,6 +4716,7 @@ export interface RpcMethods {
   'format.convert': { params: FormatConvertParams; result: FormatConvertResult };
   'graph.data': { params: GraphDataParams; result: GraphDataResult };
   'graph.saveConfig': { params: GraphSaveConfigParams; result: GraphConfigDto };
+  'gym.exercises': { params: GymExercisesParams; result: GymExercisesResult };
   'gym.logSet': { params: GymLogSetParams; result: GymMutationResult };
   'gym.logWeight': { params: GymLogWeightParams; result: GymMutationResult };
   'gym.startPlan': { params: GymStartPlanParams; result: GymMutationResult };
@@ -4871,6 +4944,7 @@ export const RPC_METHOD_NAMES = [
   'format.convert',
   'graph.data',
   'graph.saveConfig',
+  'gym.exercises',
   'gym.logSet',
   'gym.logWeight',
   'gym.startPlan',

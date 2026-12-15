@@ -70,6 +70,7 @@ use crate::external_changes::{self, ExternalChange, ExternalChangesApplied, Full
 use crate::gym::{
     build_gym_summary, log_gym_set, log_gym_weight, start_gym_plan, toggle_gym_exercise,
 };
+use crate::gym_catalog::search_gym_exercises;
 use crate::index_cache::{
     IndexCacheConfig, IndexCacheState, IndexCacheStep, index_cache_path, load_index,
 };
@@ -119,24 +120,25 @@ use crate::protocol::{
     ExtensionsToggleResult, FlashcardReviewParams, FlashcardsFitParams,
     FlashcardsSaveOcclusionParams, FlashcardsSaveOcclusionResult, FlashcardsSaveSettingsParams,
     FolderCreateParams, FolderCreateResult, FormatConvertParams, GraphDataParams,
-    GraphSaveConfigParams, GymLogSetParams, GymLogWeightParams, GymStartPlanParams,
-    GymSummaryParams, GymToggleExerciseParams, HabitsCreateParams, HabitsDeleteParams,
-    HabitsLogParams, HabitsToggleParams, HabitsUpdateParams, HistorySnapshotParams,
-    HotkeysSetParams, IoAnalyzeCsvParams, IoExportPageParams, IoExportPlanParams,
-    IoImportFilesParams, JournalCaptureParams, JournalDayContextParams, JournalDayPageParams,
-    JournalDayPageResult, JournalListParams, LinkedDevice, LockActivityParams, LockConfigureParams,
-    LockLockResult, LockStatus, LockUnlockParams, LockUnlockResult, MAX_ALARM_RING_MINUTES,
-    MAX_SNOOZE_MINUTES, MIN_ALARM_RING_MINUTES, MIN_SNOOZE_MINUTES, MediaModelActionParams,
-    NavigateTarget, NoteMode, NotificationItem, NotificationKind, NotificationsListResult,
-    NotificationsMarkAllReadResult, PageAppendParams, PageAppendResult, PageAppendSeparator,
-    PageAppendUndo, PageCreateParams, PageCreateUniqueParams, PageDeletePropertyParams,
-    PageDeleteResult, PageDetail, PageExtractParams, PageExtractResult, PageFollowLinkParams,
-    PageFollowLinkResult, PageIdParams, PageLinkMentionParams, PageMergeParams, PageMergeResult,
-    PageMoveParams, PageOutlineResult, PagePropertiesResult, PageQrParams, PageQrResult,
-    PageRandomParams, PageRenameParams, PageRichBlocksResult, PageSaveAttachmentParams,
-    PageSetPropertyParams, PageToggleFavoriteResult, PageUnappendResult, PageWriteParams,
-    PagesBulkActionKind, PagesBulkActionParams, PagesBulkActionResult, PagesListMetaParams,
-    PeriodicListParams, PeriodicOpenParams, PeriodicOpenResult, PlatformKind, ProjectsListResult,
+    GraphSaveConfigParams, GymExercisesParams, GymLogSetParams, GymLogWeightParams,
+    GymStartPlanParams, GymSummaryParams, GymToggleExerciseParams, HabitsCreateParams,
+    HabitsDeleteParams, HabitsLogParams, HabitsToggleParams, HabitsUpdateParams,
+    HistorySnapshotParams, HotkeysSetParams, IoAnalyzeCsvParams, IoExportPageParams,
+    IoExportPlanParams, IoImportFilesParams, JournalCaptureParams, JournalDayContextParams,
+    JournalDayPageParams, JournalDayPageResult, JournalListParams, LinkedDevice,
+    LockActivityParams, LockConfigureParams, LockLockResult, LockStatus, LockUnlockParams,
+    LockUnlockResult, MAX_ALARM_RING_MINUTES, MAX_SNOOZE_MINUTES, MIN_ALARM_RING_MINUTES,
+    MIN_SNOOZE_MINUTES, MediaModelActionParams, NavigateTarget, NoteMode, NotificationItem,
+    NotificationKind, NotificationsListResult, NotificationsMarkAllReadResult, PageAppendParams,
+    PageAppendResult, PageAppendSeparator, PageAppendUndo, PageCreateParams,
+    PageCreateUniqueParams, PageDeletePropertyParams, PageDeleteResult, PageDetail,
+    PageExtractParams, PageExtractResult, PageFollowLinkParams, PageFollowLinkResult, PageIdParams,
+    PageLinkMentionParams, PageMergeParams, PageMergeResult, PageMoveParams, PageOutlineResult,
+    PagePropertiesResult, PageQrParams, PageQrResult, PageRandomParams, PageRenameParams,
+    PageRichBlocksResult, PageSaveAttachmentParams, PageSetPropertyParams,
+    PageToggleFavoriteResult, PageUnappendResult, PageWriteParams, PagesBulkActionKind,
+    PagesBulkActionParams, PagesBulkActionResult, PagesListMetaParams, PeriodicListParams,
+    PeriodicOpenParams, PeriodicOpenResult, PlatformKind, ProjectsListResult,
     PropertiesManageParams, QrEncodeParams, QrReceiveParams, QuickCaptureResult, RecentVault,
     RemindersDismissMissedParams, RemindersDismissMissedResult, RemindersSnoozeParams,
     RemindersSnoozeResult, ReplaceApplyParams, ReplacePreviewParams, ResolvedOpenRef, RpcError,
@@ -2720,6 +2722,14 @@ impl AppShell {
                     reason: VaultChangeReason::Journal,
                 });
                 reply::<rpc_method::GymLogWeight>(method, result)
+            }
+            "gym.exercises" => {
+                let p: GymExercisesParams =
+                    parse_optional_params::<rpc_method::GymExercises>(method, params)?;
+                reply::<rpc_method::GymExercises>(
+                    method,
+                    search_gym_exercises(&p, self.settings.language),
+                )
             }
             "canvas.read" => {
                 let p: CanvasReadParams = parse_params::<rpc_method::CanvasRead>(method, params)?;

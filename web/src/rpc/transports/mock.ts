@@ -9259,6 +9259,73 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         });
       }
 
+      case 'gym.exercises': {
+        // A stand-in for the shell's search of the bundled catalog: the mock's few exercises,
+        // matched ignoring case and diacritics.
+        const p = (params ?? {}) as RpcParams<'gym.exercises'>;
+        const fold = (text: string) =>
+          text
+            .normalize('NFD')
+            .replace(/\p{M}/gu, '')
+            .replace(/ł/g, 'l')
+            .replace(/Ł/g, 'L')
+            .toLowerCase();
+        const words = fold(p.query ?? '')
+          .split(/\s+/)
+          .filter(Boolean);
+        const muscles = p.muscles ?? [];
+        const equipment = p.equipment ?? [];
+        const matches = mockGymCatalog.filter(
+          (item) =>
+            words.every((w) =>
+              fold(
+                [
+                  item.id,
+                  item.name,
+                  ...item.primaryMuscles,
+                  ...item.secondaryMuscles,
+                  item.equipment,
+                ].join(' '),
+              ).includes(w),
+            ) &&
+            (muscles.length === 0 || item.primaryMuscles.some((m) => muscles.includes(m))) &&
+            (equipment.length === 0 || equipment.includes(item.equipment)),
+        );
+        const facet = (values: string[]) =>
+          Array.from(new Set(values))
+            .sort()
+            .map((id) => ({
+              id,
+              label: id,
+              count: values.filter((v) => v === id).length,
+            }));
+        return reply<'gym.exercises'>({
+          total: matches.length,
+          locale: p.locale ?? 'pl',
+          muscles: facet(mockGymCatalog.flatMap((item) => item.primaryMuscles)),
+          equipment: facet(mockGymCatalog.map((item) => item.equipment)),
+          items: matches.slice(0, Math.max(1, p.limit ?? 40)).map((item) => ({
+            id: item.id,
+            name: item.name,
+            namePl: item.name,
+            nameEn: item.name,
+            aliases: [],
+            primaryMuscles: item.primaryMuscles,
+            primaryMuscleLabels: item.primaryMuscles,
+            secondaryMuscles: item.secondaryMuscles,
+            secondaryMuscleLabels: item.secondaryMuscles,
+            equipment: item.equipment,
+            equipmentLabel: item.equipment,
+            category: item.category,
+            categoryLabel: item.category,
+            level: item.level,
+            levelLabel: item.level,
+            instructions: item.instructions,
+            ...(item.pictures?.length ? { pictures: item.pictures } : {}),
+          })),
+        });
+      }
+
       case 'qr.encode': {
         const p = params as RpcParams<'qr.encode'>;
         const text = p.text.trim() || 'empty';
