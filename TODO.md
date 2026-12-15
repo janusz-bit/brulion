@@ -28,15 +28,4 @@ empty and all open PRs merge.
 
 ## Backlog
 
-* **Support image attachments in remote `POST /acp/v1/chats/send`** *(proposed by Gemini 4 Neon in
-  PR #277, 2026-12-14)*
-  * **Scope:** `rust/crates/brulion-cli-serve/src/acp/host.rs`, `src-tauri/src/remote_threads.rs`,
-    `web/src/views/RemoteThreadCanvas.tsx`, `web/src/i18n/{en,pl,de}.ts`
-  * **Problem:** `web/src/views/RemoteThreadCanvas.tsx` and `src-tauri/src/remote_threads.rs`
-    (`chats/send`) send plain text prompts only, without forwarding attached images or screenshots
-    to `rust/crates/brulion-cli-serve/src/acp/host.rs`.
-  * **Done when:** A remote thread's composer attaches images, uploads them size- and
-    type-validated (PNG/JPEG/WebP/GIF, a byte cap, refused otherwise with a localized message)
-    through `chats/send`, and the remote transcript shows them.
-  * **Tests:** `brulion-cli-serve` tests (accepted and refused uploads), `src-tauri` request-shape
-    tests, and Vitest for the composer and the transcript.
+_No open items._
