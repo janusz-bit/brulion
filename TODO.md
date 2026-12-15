@@ -66,6 +66,48 @@ empty and all open PRs merge.
     (including Polish diacritics), Vitest tests for `SearchView`, and a desktop E2E test in
     `tests/desktop/finding.test.mjs`.
 
+* **P1: Preserve terminal keystroke order in `CodeTerminalPanel` and `code_pty`** *(proposed by
+  Fable 5.2 in PR #482, verified 2026-12-15)*
+  * **Scope:** `web/src/views/m10a/code/CodeTerminalPanel.tsx`, `src-tauri/src/code_pty.rs`,
+    `tests/desktop/code-terminal-order.test.mjs`
+  * **Problem:** `CodeTerminalPanel.tsx:600-602` sends every keydown as an un-awaited
+    `void codePtyInput(...)` invoke and `src-tauri/src/code_pty.rs:1289` is an `async` Tauri
+    command, so concurrent invokes race and deliver keystrokes out of order (observed in UX-bench:
+    `git status` arrived as `igt status`).
+  * **Done when:** Keystrokes for a PTY session are serialized strictly in press order (single
+    per-session queue/ordering guarantee without dropping rapid bursts or pastes).
+  * **Tests:** Vitest ordering test for `CodeTerminalPanel` (with staggered mock `codePtyInput`
+    latencies) and a desktop E2E test in `tests/desktop/` typing a 40-character command in one
+    `app type` call and asserting exact output order in the terminal.
+
+* **P1: Reload Agents view Changes panel on open and when an agent turn ends** *(proposed by Fable
+  5.2 in PR #482, verified 2026-12-15)*
+  * **Scope:** `web/src/views/CodeView.tsx`, `web/src/views/AgentsView.tsx`,
+    `tests/desktop/agents-changes-reload.test.mjs`
+  * **Problem:** Git status is only loaded when `activeProjectId` changes (`CodeView.tsx:489`);
+    toggling the Changes panel (`AgentsView.tsx:2167`) or finishing an ACP/agent turn does not
+    reload git status, leaving the panel showing "Working tree is clean" after an agent edits
+    project files.
+  * **Done when:** Opening the Changes panel and completing an agent turn both refresh git status
+    for the active project so modified/untracked files and badge counts appear immediately.
+  * **Tests:** Vitest reload tests for `AgentsView`/`CodeView` and a desktop E2E test with the
+    scripted agent editing a repo file and verifying the Changes panel shows the modified file.
+
+* **P1: Route project thread composer messages to its linked live ACP agent session** *(proposed by
+  Fable 5.2 in PR #482, verified 2026-12-15)*
+  * **Scope:** `web/src/store/appStore.ts`, `web/src/views/AgentsView.tsx`,
+    `src-tauri/src/remote_threads.rs`, `tests/desktop/agents-thread-composer-acp.test.mjs`
+  * **Problem:** Sending a message from a thread composer (`web/src/store/appStore.ts:4922,5340`)
+    always targets the built-in AI provider or falls back to `agents.send` (which replies
+    "Recorded message in … (no external AI provider configured)" at
+    `rust/crates/brulion-app-shell/src/shell.rs`), even when the thread is linked to a live ACP
+    agent session (e.g., created by `app chat start --project`).
+  * **Done when:** Sending a message in a project thread linked to an ACP agent session forwards
+    the prompt to that ACP session (`threadPath` ↔ `path` from `chatStart` / `chatLive`) and
+    streams/records the agent's reply in the thread.
+  * **Tests:** Vitest routing tests for `sendAgentMessage` and a desktop E2E test with the scripted
+    ACP agent replying to a follow-up typed into the thread's composer.
+
 * **Flashcards: support recall-fork `tracked_files.json` FSRS state and picture occlusion cards**
   *(existing TODO, verified by Opus 5.5 & Sonnet 5.5)*
   * **Scope:** `plugins/fiszki/`,
@@ -212,20 +254,6 @@ empty and all open PRs merge.
   * **Tests:** Vitest tests in `web/src/shell/BlockComments.test.tsx` / `PageView`, desktop E2E in
     `tests/desktop/block-comments.test.mjs`, and before/after desktop+mobile screenshots via
     `scripts/app-control.sh`.
-
-* **Port the six UX-bench agent scenarios to the Agents view, fix `app chat start --project`, and
-  wire `tst_ux_bench.sh` into CI** *(proposed by Opus 5.5 in PR #316, 2026-12-14)*
-  * **Scope:** `src-tauri/src/{ipc_server.rs,remote_threads.rs}`, `scripts/ux-bench/brulion.mjs`,
-    `tests/scripts/tst_ux_bench.sh`, `.github/workflows/`, `tests/desktop/`
-  * **Problem:** The six agent scenarios in `scripts/ux-bench/brulion.mjs` are currently skipped
-    because `brulion-cli app chat start --project` returns `ok` without creating a visible thread in
-    the Agents view (`chat list` stays empty), and `tests/scripts/tst_ux_bench.sh` is not yet wired
-    into any GitHub Actions workflow.
-  * **Done when:** `app chat start --project` creates a visible thread in the Agents view, the six
-    agent scenarios run cleanly against the Tauri Agents view using a scripted ACP command, and CI
-    runs `tests/scripts/tst_ux_bench.sh` on `scripts/ux-bench/**` changes.
-  * **Tests:** `tests/scripts/tst_ux_bench.sh`, desktop E2E verifying `app chat start --project`
-    creates a listed thread, and a UX-bench smoke run covering the agent scenarios.
 
 * **Batch multi-cell Bases writes in one `bases.saveCells` RPC and wire `onCellsSave` to embedded
   bases** *(proposed by Fable 5.2 in PR #314, 2026-12-14)*
