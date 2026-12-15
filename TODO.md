@@ -201,26 +201,6 @@ empty and all open PRs merge.
     loads; `src-tauri`: a notebook opened with the pool; the cold and warm open measured before
     and after with `scripts/bench-notebook.py` (release build), recorded in docs/PERFORMANCE.md.
 
-* **Android E2E: the index cache is written when the app goes to the background and used by the
-  next cold start** *(proposed by Fable 5.2 while wiring the index cache, 2026-12-14)*
-  * **Scope:** `tests/android/brulion.e2e.test.mjs`, `tests/android/summary.mjs`, `docs/TAURI.md`
-    ("Android end-to-end tests"; label PR `e2e-android`)
-  * **Problem:** On Android the notebook's index cache is saved when the activity pauses
-    (`WindowEvent::Suspended` in `src-tauri/src/lib.rs` → `index_cache::save_now`), since the
-    system may end a paused app at any time. Rust tests cover the shell's and the host's parts
-    and `tests/desktop/index-cache.test.mjs` the desktop app, but nothing runs the Android hook:
-    `tests/android/brulion.e2e.test.mjs` never has 200 notes (the cache's lower limit) and never
-    reads the `startup: index:` line.
-  * **Done when:** The Android lane gives the app a notebook of at least 200 notes before a
-    start, reads that start's `startup: index:` line (`cache absent`; from logcat or, where the
-    line does not reach it, from the app's diagnostics log through the WebView), sends the app to
-    the background (`input keyevent KEYCODE_HOME`) and finds `index-cache.bin` in the app's private
-    device state folder (`<app data>/vaults/<id>` per PR #465), then force-stops and starts the app
-    and reads `… from the index cache, 0 parsed (cache used` — with the cold-start time of both
-    starts in the job summary (`tests/android/summary.mjs`).
-  * **Tests:** The new steps in `tests/android/brulion.e2e.test.mjs`, run by the `e2e-android`
-    label on the pull request; docs/TAURI.md "Android end-to-end tests" lists them.
-
 * **Browser build: list, download and delete quarantined snapshots in Backups** *(proposed by
   Fable 5.2 while guarding the stored snapshot, 2026-12-14)*
   * **Scope:** `web/src/rpc/wasmPersistence.ts`, `web/src/views/BackupsView.tsx`,
