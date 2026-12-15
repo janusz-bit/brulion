@@ -1,0 +1,6 @@
+Nowości w 0.50.1:
+• Znacznie szybszy zimny start na Androidzie
+• Płynne przybliżanie, przesuwanie i gest uszczypnięcia na zdjęciach
+• Dziennik na telefonie bez przewijania na boki
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.50.1

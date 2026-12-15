@@ -934,7 +934,7 @@ export async function browserRunExport(
             `<article><h1>${escapeHtml(e.title)}</h1><pre>${escapeHtml(e.markdown)}</pre></article>`,
         )
         .join('\n')}</body></html>`
-    : JSON.stringify({ version: '0.50.0', pages: exported }, null, 2);
+    : JSON.stringify({ version: '0.50.1', pages: exported }, null, 2);
   const outName = isHtml ? 'brulion-export.html' : 'brulion-export.json';
   triggerBrowserDownload(
     outName,

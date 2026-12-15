@@ -8501,7 +8501,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const msg = normalizeRpcError(err).message;
       const prev = get().updateStatus;
       const failed: AppUpdateStatusDto = {
-        currentVersion: prev?.currentVersion ?? get().desktopSettings?.appVersion ?? '0.50.0',
+        currentVersion: prev?.currentVersion ?? get().desktopSettings?.appVersion ?? '0.50.1',
         latestVersion: prev?.latestVersion ?? '',
         updateAvailable: false,
         releaseUrl: prev?.releaseUrl ?? 'https://github.com/janusz-bit/brulion/releases',

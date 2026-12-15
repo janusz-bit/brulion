@@ -1,0 +1,6 @@
+Neu in 0.50.1:
+• Deutlich schnellerer Android-Kaltstart
+• Flüssiges Zoomen, Verschieben & Pinch-to-Zoom für Bilder
+• Kein horizontales Scrollen mehr im mobilen Journal
+
+Vollständige Versionshinweise: https://github.com/janusz-bit/brulion/releases/tag/v0.50.1

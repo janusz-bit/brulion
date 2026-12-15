@@ -7,6 +7,17 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.50.1 — 16. Dezember 2026
+
+**Android-Kaltstartleistung**
+- **Schnellpfad im Backend (`brulion-app-shell`)** — vermeidet das synchrone Kompilieren der vier integrierten WASM-Plugins bei `extensions.list`, begrenzt `journal.list`-Dateizugriffe auf das angeforderte Limit statt der gesamten Journalhistorie und speichert Erweiterungs-Overlay-Scans während `app.bootstrap` zwischen.
+- **Nativer Android- & Tauri-Start (`src-tauri`)** — verlagert Binder-Aufrufe aus `BrulionAndroidPlugin.load` (`ReminderNotifier.ensureChannels`, Standard-Launcher-Verknüpfungen und das Entfernen angetippter Benachrichtigungen) über `OffMainThread` auf den Worker-Thread, gibt Asset-Bereiche für Notizbuch und Trainingsfotos vor dem Öffnen des Starttors frei und öffnet `StartupGate` in `finish_setup` sofort, während Webhooks, MCP/Chat-Hooks-Autostart und der Geräte-Publisher in einem Hintergrund-Startthread laufen.
+- **Zweistufiger Frontend-Bootstrap & verzögerte Ansichten (`web`)** — teilt `useAppStore.bootstrap()` in 7 kritische First-Paint-RPCs (`app.bootstrap`, `tree.list`, `journal.list`, `tabs.state`, `settings.get`, `lock.status`, `layout.get`) plus asynchrone Phase-2-Hydrierung mit Schutz vor veralteten Antworten bei Tresorwechsel und parallelen View-Ladern; lagert `TasksView`, `SearchView`, `AllPagesView`, `TagsView`, `CommandPalette` und `ChatSidePane` über `lazyWithPreload` aus (Haupt-JS-Bundle von 1 284 kB auf 1 145 kB verkleinert); staffelt das Idle-Preloading und verschiebt den Android-Verknüpfungs-/Widget-Abgleich hinter den ersten Frame.
+
+**Korrekturen für mobiles Journal & Bildbetrachter**
+- **Vollbild-Bildbetrachter mit Zoom, Schwenken & Pinch-to-Zoom** — `ImageLightbox` nutzt nun begrenztes `translate3d + scale`, sodass vergrößerte Bilder oben/links nicht abgeschnitten werden und die Werkzeugleiste frei bleibt; unterstützt Pinch-to-Zoom, Mausrad-Zoom um den Mauszeiger, Doppeltippen/Doppelklick, Ziehen zum Verschieben, Zurücksetzen per Klick auf die Prozentanzeige sowie `+`/`-`/`0`-Kürzel; Journal und Anhänge öffnen nun denselben Vollbildbetrachter.
+- **Kein horizontales Scrollen im mobilen Journal** — begrenzt `.ofm-embed`-Container, Bilder mit expliziter Breite (z. B. `![[foto.png|800]]`), mobile Größengriffe sowie lange URLs und Inline-Code (`overflow-wrap: anywhere`) innerhalb von `.note-canvas--mobile` und dem mobilen Scroll-Container, sodass Tagesüberschriften und Trennlinien sauber ausgerichtet bleiben.
+
 ## 0.50.0 — 15. Dezember 2026
 
 **Geräteübergreifende Agenten & Code-Modus**

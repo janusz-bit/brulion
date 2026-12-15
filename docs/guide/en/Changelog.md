@@ -7,6 +7,17 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.50.1 — December 16, 2026
+
+**Android Cold-Start Performance**
+- **Backend shell fast path (`brulion-app-shell`)** — eliminated synchronous compilation of the four built-in WASM plugins during `extensions.list`, capped `journal.list` file reads to the requested limit instead of scanning the entire journal history, and cached extension overlay scans during `app.bootstrap`.
+- **Native Android & Tauri startup (`src-tauri`)** — moved `BrulionAndroidPlugin.load` Binder calls (`ReminderNotifier.ensureChannels`, default launcher shortcuts, and tapped notification cancellation) onto the background worker thread via `OffMainThread`, allowed vault and gym photo asset scopes before gate opening, and opened `StartupGate` immediately in `finish_setup` while deferring webhooks, MCP/Chat Hooks auto-start, and the device publisher onto a background startup thread.
+- **Two-phase frontend bootstrap & lazy views (`web`)** — split `useAppStore.bootstrap()` into 7 critical first-paint RPCs (`app.bootstrap`, `tree.list`, `journal.list`, `tabs.state`, `settings.get`, `lock.status`, `layout.get`) plus asynchronous Phase 2 hydration with stale-response guards across vault switches and concurrent view loaders; code-split `TasksView`, `SearchView`, `AllPagesView`, `TagsView`, `CommandPalette`, and `ChatSidePane` via `lazyWithPreload` (shrinking the entry JS bundle from 1 284 kB to 1 145 kB); staggered idle chunk preloads and deferred Android shortcut/widget sync past initial paint.
+
+**Mobile Journal & Image Viewer Fixes**
+- **Fullscreen image lightbox zoom, pan & pinch** — rebuilt `ImageLightbox` with bounded `translate3d + scale` transforms so zoomed images stay within bounds without clipping at the top/left or covering the toolbar; added pinch-to-zoom, cursor-centred wheel zoom, double-tap/double-click zoom toggle, drag panning, percentage click-to-reset, and `+`/`-`/`0` keyboard shortcuts; wired both Journal and Attachments to open the shared fullscreen viewer.
+- **Mobile Journal horizontal overflow** — constrained `.ofm-embed` containers, images with explicit widths (such as `![[photo.png|800]]`), mobile resize handles, and long URLs or inline code spans (`overflow-wrap: anywhere`) inside `.note-canvas--mobile` and the phone scroll sheet so day headings and dividers no longer shift off screen.
+
 ## 0.50.0 — December 15, 2026
 
 **Cross-Device Agents & Code Mode**
