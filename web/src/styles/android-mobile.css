@@ -630,6 +630,12 @@
 
 .note-canvas--mobile {
   padding: 12px 16px calc(116px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)));
+  /* Nothing in a note or the journal widens the phone's page: `clip` cuts without making the
+   * canvas a scroller, so the sheet's scrollWidth stays its width and sticky parts still stick.
+   * Tables, code and diagrams keep their own horizontal scrollers. */
+  box-sizing: border-box;
+  min-width: 0;
+  overflow-x: clip;
 }
 
 .note-canvas--mobile.journal-stream {
@@ -1234,6 +1240,13 @@ input[type='search']::-webkit-search-decoration {
   width: 0;
   height: 0;
   display: none;
+}
+
+:root[data-mobile-shell='true'] .shell-sheet,
+.shell-sheet-wrap--mobile .shell-sheet {
+  /* `overflow-y: auto` alone computes `overflow-x: auto`: the phone's sheet scrolls only up and
+   * down, whatever a view inside it holds. */
+  overflow-x: hidden;
 }
 
 :root[data-mobile-shell='true'] .shell-sheet {

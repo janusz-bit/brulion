@@ -594,6 +594,12 @@
   outline: none;
 }
 
+/* A long address, code span or word in a block's rendered text breaks inside the block's column
+ * instead of widening the note (and, on a phone, scrolling the journal sideways). */
+.block-text {
+  overflow-wrap: anywhere;
+}
+
 .block-input {
   box-sizing: border-box;
   min-width: 0;

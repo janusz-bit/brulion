@@ -1171,10 +1171,24 @@
    5. MediaEmbedTiles (ImageEmbed, PdfEmbedTile, MediaEmbedTile)
    ═══════════════════════════════════════════════════════════════════════════ */
 
+/* An embed (`.ofm-embed`, an inline flex box from views-polish.css) never grows past its block's
+ * column: a picture's figure is its flex item, so without these the figure's written width
+ * (`![[a.png|800]]`) or the picture's own pixels pushed the whole journal sideways on a phone. */
+.ofm-embed {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.ofm-embed--image > .met-img {
+  flex: 0 1 auto;
+}
+
 .met-img {
   position: relative;
   display: inline-block;
+  box-sizing: border-box;
   max-width: 100%;
+  min-width: 0;
   margin: var(--brulion-space-2) 0;
   border-radius: var(--brulion-radius-sm);
 }
@@ -1182,6 +1196,7 @@
 .met-img__el {
   display: block;
   width: 100%;
+  max-width: 100%;
   height: auto;
   border-radius: inherit;
 }
@@ -2207,6 +2222,16 @@
 :root[data-mobile-shell='true'] .met-img__bar {
   position: static;
   margin-top: var(--brulion-space-2);
+}
+
+/* On a phone the resize handles sit inside the picture's box: one that stuck out past the right
+ * edge of a full-width picture widened the journal. */
+:root[data-mobile-shell='true'] .met-img__handle--e {
+  right: 0;
+}
+
+:root[data-mobile-shell='true'] .met-img__handle--s {
+  bottom: 0;
 }
 
 :root[data-mobile-shell='true'] .met-pdf {
