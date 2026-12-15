@@ -1,9 +1,9 @@
 //! Live Syncthing integration tests against real two-instance Syncthing daemons and `brulion-cli-rs`.
 //!
 //! Driven by `scripts/syncthing-conflict-test.sh`, which launches two isolated Syncthing daemons
-//! over `127.0.0.1`, mutates a Brulion SVG drawing, an Obsidian `.excalidraw.md` drawing, and a
-//! Polish UTF-8 Markdown note on both sides while paused, resumes them until real
-//! `*.sync-conflict-*` copies appear on both devices, and invokes these tests.
+//! over `127.0.0.1`, mutates a Brulion SVG drawing, an Obsidian `.excalidraw.md` drawing, a
+//! Polish UTF-8 Markdown note, and a JSON Canvas on both sides while paused, resumes them until
+//! real `*.sync-conflict-*` copies appear on both devices, and invokes these tests.
 //! Marked `#[ignore]` so regular `cargo test --workspace` compiles them without running daemons.
 
 #![forbid(unsafe_code)]
@@ -20,6 +20,9 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use brulion_canvas::{
+    is_canvas_path, merge_canvas_files, merge_counts as canvas_merge_counts, read_canvas,
+};
 use brulion_drawing::drawingfile::{
     FileFormat, looks_like_drawing_file, read_drawing_file, reads_back, write_drawing_file,
 };
@@ -521,6 +524,10 @@ fn syncthing_live_conflict_merge_drawings_and_notes() {
         std::env::var("BRULION_SYNCTHING_NOTE_BASE_FILE")
             .expect("BRULION_SYNCTHING_NOTE_BASE_FILE must be set"),
     );
+    let canvas_base_path = PathBuf::from(
+        std::env::var("BRULION_SYNCTHING_CANVAS_BASE_FILE")
+            .expect("BRULION_SYNCTHING_CANVAS_BASE_FILE must be set"),
+    );
     let cli_bin =
         PathBuf::from(std::env::var("BRULION_CLI_BIN").expect("BRULION_CLI_BIN must be set"));
     assert!(
@@ -534,12 +541,18 @@ fn syncthing_live_conflict_merge_drawings_and_notes() {
         note_base_path.display()
     );
     assert!(
+        canvas_base_path.is_file(),
+        "missing base canvas: {}",
+        canvas_base_path.display()
+    );
+    assert!(
         cli_bin.is_file(),
         "missing brulion-cli-rs: {}",
         cli_bin.display()
     );
 
     let note_base = fs::read_to_string(&note_base_path).expect("read base note");
+    let canvas_base = fs::read_to_string(&canvas_base_path).expect("read base canvas");
 
     // Work on an isolated copy of the live Syncthing folder so the running daemons are untouched.
     let tmp = TempDir::new("syncthing-merge");
@@ -552,8 +565,8 @@ fn syncthing_live_conflict_merge_drawings_and_notes() {
     let conflicts = find_conflicts(&stats);
     assert_eq!(
         conflicts.len(),
-        3,
-        "expected exactly 3 real Syncthing conflict copies (SVG, Excalidraw MD, Polish MD), got: {conflicts:?}"
+        4,
+        "expected exactly 4 real Syncthing conflict copies (SVG, Excalidraw MD, Polish MD, JSON Canvas), got: {conflicts:?}"
     );
 
     let now_ms = SystemTime::now()
@@ -563,6 +576,7 @@ fn syncthing_live_conflict_merge_drawings_and_notes() {
     let mut merged_svg = false;
     let mut merged_excalidraw = false;
     let mut merged_note = false;
+    let mut merged_canvas = false;
 
     for conflict in &conflicts {
         assert_eq!(conflict.source, ConflictSource::Syncthing);
@@ -675,6 +689,84 @@ fn syncthing_live_conflict_merge_drawings_and_notes() {
                 }
                 FileFormat::Excalidraw => panic!("unexpected .excalidraw conflict"),
             }
+        } else if is_canvas_path(&conflict.original) {
+            // JSON Canvas conflict with Polish UTF-8 cards, field-level edit, deletion, and edges.
+            assert_eq!(conflict.original, "Tablice/Plan ogródka żółć.canvas");
+            let ours_text = String::from_utf8(ours_bytes).expect("UTF-8 original canvas");
+            let theirs_text = String::from_utf8(theirs_bytes).expect("UTF-8 conflict copy canvas");
+            assert_ne!(ours_text, theirs_text, "both devices must have diverged");
+            assert_ne!(ours_text, canvas_base);
+            assert_ne!(theirs_text, canvas_base);
+
+            let ours_canvas = read_canvas(&ours_text).expect("parse original canvas");
+            let theirs_canvas = read_canvas(&theirs_text).expect("parse conflict copy canvas");
+
+            let merged_text = merge_canvas_files(&canvas_base, &ours_text, &theirs_text)
+                .expect("3-way merge of JSON Canvas conflict");
+
+            fs::write(&orig_path, merged_text.as_bytes()).expect("write merged canvas");
+            fs::remove_file(&copy_path).expect("remove merged canvas conflict copy");
+
+            let reread_text = fs::read_to_string(&orig_path).expect("re-read merged canvas");
+            let merged = read_canvas(&reread_text).expect("parse merged canvas");
+            let counts = canvas_merge_counts(&ours_canvas, &theirs_canvas, &merged);
+            assert!(
+                counts.only_ours > 0 && counts.only_theirs > 0 && counts.changed > 0,
+                "expected unique and changed canvas items on both sides: {counts:?}"
+            );
+            // Six cards and four edges: with the base, the card deleted on device A stays deleted.
+            assert_eq!(counts.merged, 10, "{counts:?}");
+
+            let node = |id: &str| {
+                merged
+                    .node(id)
+                    .unwrap_or_else(|| panic!("missing card {id} in {reread_text}"))
+            };
+            // Card edited on both devices (text on laptop, position on phone) keeps both fields.
+            let bed = node("grzadka");
+            assert_eq!(bed.text, "Grządka warzywna: ąćęłńóśźż + pomidory (laptop)");
+            assert_eq!((bed.x, bed.y), (-40.0, -120.0));
+            assert_eq!(node("sciezka").text, "Ścieżka żwirowa (poszerzyć w środę)");
+            assert_eq!(
+                node("szklarnia-laptop-ąćęł").text,
+                "Szklarnia z laptopa: ąćęłńóśźż"
+            );
+            assert_eq!(
+                node("oczko-telefon-ńóśźż").text,
+                "Oczko wodne z telefonu: ĄĆĘŁŃÓŚŹŻ"
+            );
+            assert!(
+                merged.node("kompost").is_none(),
+                "deleted card must stay deleted: {reread_text}"
+            );
+
+            let actual_nodes: BTreeSet<&str> = merged.nodes.iter().map(|n| n.id.as_str()).collect();
+            assert_eq!(
+                actual_nodes,
+                BTreeSet::from([
+                    "altana",
+                    "grzadka",
+                    "oczko-telefon-ńóśźż",
+                    "sciezka",
+                    "studnia",
+                    "szklarnia-laptop-ąćęł",
+                ])
+            );
+            let actual_edges: BTreeSet<&str> = merged.edges.iter().map(|e| e.id.as_str()).collect();
+            assert_eq!(
+                actual_edges,
+                BTreeSet::from([
+                    "altana-oczko",
+                    "grzadka-sciezka",
+                    "grzadka-szklarnia",
+                    "sciezka-altana",
+                ])
+            );
+            assert!(
+                reread_text.contains("Dojście: żółć"),
+                "canvas edge Polish label was lost: {reread_text}"
+            );
+            merged_canvas = true;
         } else {
             // Markdown note conflict with Polish UTF-8 diacritics (ąćęłńóśźż / ĄĆĘŁŃÓŚŹŻ).
             assert_eq!(conflict.original, "Notatki/Zażółć gęślą jaźń.md");
@@ -709,6 +801,7 @@ fn syncthing_live_conflict_merge_drawings_and_notes() {
         "Obsidian Excalidraw Markdown drawing conflict was not merged"
     );
     assert!(merged_note, "Polish Markdown note conflict was not merged");
+    assert!(merged_canvas, "JSON Canvas conflict was not merged");
 
     // Verify zero conflicts remain after resolution.
     let after_stats = scan_stats(&work_vault);
@@ -773,4 +866,10 @@ fn syncthing_live_conflict_merge_drawings_and_notes() {
             if local == &["- [ ] Kupić żółty ser kozi (ąćęł)"]
                 && remote == &["- [ ] Kupić żółty ser owczy (ńóśźż)"]
     )));
+
+    // Malformed JSON canvas must be refused (never silently overwriting a valid version).
+    assert!(
+        merge_canvas_files(&canvas_base, "{broken json", &canvas_base).is_none(),
+        "malformed canvas JSON must return None"
+    );
 }
