@@ -392,8 +392,8 @@ Never compute a hash yourself.
 | `app revert` | `[--who W]` | undo the live changes (one client's or all), newest first: `{undone, changes}` | yes |
 | `app chat list` | `[--parent C] [--limit N]` | the app's AI conversations, newest change first: `{conversations [{path, name, partner, partnerName, state, failure?, question?, parent?, messages, changed}], total}` ("Conversations" below) | |
 | `app chat read <conversation>` | `[--from N] [--limit N] [--offset N]` | its messages `{…, total, messages [{position, role, time?, text, length, offset?, cut?}], next?, partial?}`, 30 000 characters at once | |
-| `app chat start <text>` | `[--partner P] [--page P] [--parent C] [--project ID] [--worktree DIR] [--branch B] [--pictures F,…] [--wake] [--wait] [--timeout MS] [--stdin]` | a new conversation with a partner (none: the default partner), its turn started (an agent the app started: a sub-conversation of its own); `--project`: a thread of Code mode in that project, answered by an AI agent working in its folder — or, `--worktree`, in a git worktree of it (`--branch` its branch); `--pictures`: picture files sent with the message (comma-separated; 8 at most, 4 MiB each, 8 MiB in all: exit 2 `bad_pictures`), stored in the notebook as a picked picture is | yes |
-| `app chat send <conversation> <text>` | `[--queue \| --steer] [--pictures F,…] [--wait] [--timeout MS] [--stdin]` | its next message (with `--pictures`, as `start`'s; a message of pictures alone too: `""` its text); exit 4 `busy` while its turn runs — `--queue` puts it in line instead, sent when the answer is written (docs/UI.md "AI chat": writing on while it answers; `--wait` then waits for the turn that runs), `--steer` sends it now (the running turn stopped first, ahead of the waiting ones) | yes |
+| `app chat start <text>` | `[--partner P] [--page P] [--parent C] [--project ID] [--worktree DIR] [--branch B] [--pictures F,…] [--wake] [--wait] [--timeout MS] [--stdin]` | a new conversation with a partner (none: the default partner), its turn started (an agent the app started: a sub-conversation of its own); `--project`: a thread of Code mode in that project, answered by an AI agent working in its folder — or, `--worktree`, in a git worktree of it (`--branch` its branch); `--pictures`: picture files sent with the message (comma-separated; PNG, JPEG, WebP or GIF by their bytes, 8 at most, 4 MiB each, 8 MiB in all: exit 2 `bad_pictures`) — the app takes pictures with `app chat send` and refuses a first message with pictures (exit 2 `bad_pictures`) rather than drop them: start the conversation with its text, send the pictures next | yes |
+| `app chat send <conversation> <text>` | `[--queue \| --steer] [--pictures F,…] [--wait] [--timeout MS] [--stdin]` | its next message (with `--pictures`: picture files — PNG, JPEG, WebP or GIF by their bytes, 8 at most, 4 MiB each, 8 MiB in all, exit 2 `bad_pictures` — kept among the notebook's attachments and named in the message; a message of pictures alone too: `""` its text); exit 4 `busy` while its turn runs — `--queue` puts it in line instead, sent when the answer is written (docs/UI.md "AI chat": writing on while it answers; `--wait` then waits for the turn that runs), `--steer` sends it now (the running turn stopped first, ahead of the waiting ones) | yes |
 | `app chat option <conversation> <option> <value>` | | set one of its AI agent's options (its model, mode, reasoning effort …: `live --path`'s `detail.options`) to one of its choices' values (`true` / `false` for one on or off): `{path, option, value}`; exit 2 `bad_option` (with `options` or `values`) | yes |
 | `app chat resume <conversation>` | | the messages held after its turn stopped or failed go on — the first sent now (`live --path`'s `detail.held`): `{path, resumed}`; exit 4 `not_held` | yes |
 | `app chat wait <conversation>` | `[--timeout MS]` | until its turn ends: `{state, answer}`; exit 1 `turn_failed`, 5 `waiting_for_user`, 3 `timeout` | |
@@ -1124,11 +1124,27 @@ written, its plan and steps, the diffs of files, its questions, its model and mo
     description?, boolean?, current, currentName?, choices?: [{value, name, group?}]}`); `POST
     chats/resume {path}` → `{path, resumed}` — its messages held after its turn stopped or failed
     (`detail.held`) go on.
-  * `pictures`: `[{name, data}]` — a picture's file name (its folders are dropped; a picture's
-    extension) and its bytes in base64, as the phone prepared it for the model (at most 1568 pixels a
-    side): 8 at most, 4 MiB each, 8 MiB in all (the body of chats/send and chats/start: 11 MiB at
-    most). Checked here (400 `bad_pictures`), passed on to the app, which stores them in its notebook
-    as a picked picture is and sends them with the text (a message of pictures alone is one too).
+  * `pictures`: `[{name, data}]` — a picture's file name (its folders are dropped) and its bytes in
+    base64: a **PNG, JPEG, WebP or GIF** file, by the name's extension and by the bytes' own
+    signature (an SVG drawing, a page or anything else called `a.png` is none; a name that says
+    another of the four formats is given the extension of what the bytes are), 8 at most, 4 MiB
+    each, 8 MiB in all (the body of chats/send and chats/start: 11 MiB at most, 413 beyond).
+    Checked here (400 `bad_pictures`, nothing reaches the app) and passed on to the app, which checks
+    them again, keeps each among its notebook's attachments as `chat-<16 hex digits>-<name>` and
+    names it in the message, a line each (`![[assets/chat-…-photo.jpg]]`): the conversation's page
+    carries them, an AI agent gets them with the prompt (image blocks; a link to the file for an
+    agent that takes no pictures). A message of pictures alone is one too. The app takes them with
+    chats/send; the first message of a conversation (chats/start) with pictures it refuses (400
+    `bad_pictures`) rather than drop them. A device that publishes
+    its conversations through this host takes none (400 `bad_pictures`: its inbox carries a few
+    kilobytes a request).
+  * `GET chats/picture?name=N` → the bytes of a picture sent to a conversation, `N` as its page
+    names it (scope `see`): only a file named `chat-<16 hex digits>-….{png,jpg,jpeg,gif,webp}` in
+    folders that are not hidden, inside the notebook, 4 MiB at most (413 `too_large`) and a picture
+    of the four formats by its bytes — anything else of the notebook is 404 `not_found`. The answer's
+    `Content-Type` is the format the bytes are, with `X-Content-Type-Options: nosniff`. The random
+    part of the name is known only to who read the conversation. A published device's pictures come
+    with the notebook's sync (404 with `device=`).
   * Errors: the app not linked — 503 `app_unavailable`; the app's own, with its message — `not_found`
     404, `busy` 409 (a turn runs: send with mode `queue` or `steer`), `no_question` 409, `not_held`
     409, `bad_option`, `bad_pictures`, `bad_params` and `ambiguous_ref` 400, `refused` 403,

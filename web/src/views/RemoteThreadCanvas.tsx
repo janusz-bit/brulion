@@ -1,6 +1,7 @@
 import {
   Check,
   GitBranch,
+  ImagePlus,
   Maximize2,
   Minimize2,
   Play,
@@ -18,6 +19,7 @@ import {
   useState,
   type ClipboardEvent as ReactClipboardEvent,
   type CSSProperties,
+  type DragEvent as ReactDragEvent,
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
@@ -59,6 +61,20 @@ import {
   type TerminalInputPayload,
 } from '@/views/m10a/code/terminalShared';
 import { ChatThinking, computeSimpleDiff } from './ChatRichCards';
+import {
+  ComposerPictureStrip,
+  RemoteMessagePictures,
+  pictureRefusalText,
+  picturesRefusedText,
+} from './RemoteThreadPictures';
+import {
+  REMOTE_PICTURE_ACCEPT,
+  REMOTE_PICTURE_MAX_BYTES,
+  addComposerPictures,
+  isPicturesRefusal,
+  pictureFilesOf,
+  type ComposerPicture,
+} from './remotePictures';
 
 function RemoteMarkdownBody({ text }: { text: string }) {
   const parts: Array<{ kind: 'text' | 'code'; content: string; lang?: string }> = [];
@@ -734,6 +750,9 @@ export function RemoteThreadCanvas({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
+  const [pictures, setPictures] = useState<ComposerPicture[]>([]);
+  const [pictureError, setPictureError] = useState<string | null>(null);
+  const [attaching, setAttaching] = useState(0);
   const [busy, setBusy] = useState(false);
   const [changesOpen, setChangesOpen] = useState(false);
   const [changesLoading, setChangesLoading] = useState(false);
@@ -745,6 +764,10 @@ export function RemoteThreadCanvas({
   const lastMsgCountRef = useRef<number>(-1);
   const prevActiveRef = useRef<boolean>(false);
   const transcriptRef = useRef<HTMLDivElement | null>(null);
+  const pictureInputRef = useRef<HTMLInputElement | null>(null);
+  const picturesRef = useRef<ComposerPicture[]>([]);
+  picturesRef.current = pictures;
+  const attachQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   const loadSnapshot = useCallback(
     async (opts?: { includePage?: boolean; waitSecs?: number }) => {
@@ -825,6 +848,8 @@ export function RemoteThreadCanvas({
     setChangesOpen(false);
     setChanges([]);
     setTerminalOpen(false);
+    setPictures([]);
+    setPictureError(null);
 
     const run = async () => {
       await loadSnapshot({ includePage: true, waitSecs: 0 });
@@ -848,6 +873,11 @@ export function RemoteThreadCanvas({
   const branch = summary?.branch || '';
   const worktree = summary?.worktree || '';
   const canUseTerminal = Boolean(project) && !host.viaDeviceId;
+  // (A device that publishes through a host takes what is asked of it from an inbox of a few
+  // kilobytes a request: no pictures.)
+  const canAttachPictures = !host.viaDeviceId;
+  // (A message does not leave while a file attached to it is still being read.)
+  const canSend = (draft.trim().length > 0 || pictures.length > 0) && !busy && attaching === 0;
   const title = summary?.name || path.split('/').pop()?.replace(/\.md$/i, '') || path;
 
   const stateLabel = (() => {
@@ -895,30 +925,90 @@ export function RemoteThreadCanvas({
     }
   };
 
+  const attachPictures = (files: File[]) => {
+    if (files.length === 0 || !canAttachPictures) return;
+    setAttaching((n) => n + 1);
+    // One after another: each reads the pictures the one before it left.
+    attachQueueRef.current = attachQueueRef.current
+      .then(async () => {
+        const added = await addComposerPictures(picturesRef.current, files);
+        picturesRef.current = added.pictures;
+        setPictures(added.pictures);
+        const refusal = added.refusals[0];
+        setPictureError(refusal ? pictureRefusalText(refusal, t) : null);
+      })
+      .catch(() => {})
+      .finally(() => setAttaching((n) => n - 1));
+  };
+
+  const removePicture = (id: string) => {
+    setPictures((list) => list.filter((p) => p.id !== id));
+    setPictureError(null);
+  };
+
+  const handleComposerPaste = (e: ReactClipboardEvent<HTMLTextAreaElement>) => {
+    const files = pictureFilesOf(e.clipboardData);
+    if (files.length === 0 || !canAttachPictures) return;
+    e.preventDefault();
+    attachPictures(files);
+  };
+
+  const handleComposerDrop = (e: ReactDragEvent<HTMLFormElement>) => {
+    const files = pictureFilesOf(e.dataTransfer);
+    if (files.length === 0 || !canAttachPictures) return;
+    e.preventDefault();
+    attachPictures(files);
+  };
+
   const handleSend = async (mode: '' | 'queue' | 'steer', event?: FormEvent) => {
     event?.preventDefault();
     const text = draft.trim();
-    if (!text || busy) return;
+    if ((!text && pictures.length === 0) || busy || attaching > 0) return;
     setBusy(true);
     setError(null);
+    setPictureError(null);
     try {
       await acpRemoteThreadSend({
         deviceId: host.deviceId,
         path,
         text,
         ...(mode ? { mode } : {}),
+        ...(pictures.length > 0
+          ? { pictures: pictures.map((p) => ({ name: p.name, data: p.data })) }
+          : {}),
       });
       setDraft('');
+      setPictures([]);
       await loadSnapshot({ includePage: true, waitSecs: 0 });
       onRefreshOverview();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setError(msg);
-      onNotify(msg, 'danger');
+      const raw = err instanceof Error ? err.message : String(err);
+      if (isPicturesRefusal(raw)) {
+        // The host's own words are English: its refusal is said in the user's language.
+        const msg = picturesRefusedText(host.name, t);
+        setPictureError(msg);
+        onNotify(msg, 'danger');
+      } else {
+        setError(raw);
+        onNotify(raw, 'danger');
+      }
     } finally {
       setBusy(false);
     }
   };
+
+  const keepTranscriptAtEnd = useCallback(() => {
+    const el = transcriptRef.current;
+    if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 480) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, []);
+
+  // The composer grows with what is attached (and with a refusal's words): the end of the
+  // conversation stays in view above it.
+  useEffect(() => {
+    keepTranscriptAtEnd();
+  }, [pictures.length, pictureError, keepTranscriptAtEnd]);
 
   const handleStop = async () => {
     if (busy) return;
@@ -1168,6 +1258,13 @@ export function RemoteThreadCanvas({
         {messages.map((msg) =>
           msg.role === 'user' ? (
             <div key={msg.id} className="agent-msg-user" data-testid="remote-msg-user">
+              {msg.pictures && msg.pictures.length > 0 ? (
+                <RemoteMessagePictures
+                  deviceId={host.deviceId}
+                  pictures={msg.pictures}
+                  onShown={keepTranscriptAtEnd}
+                />
+              ) : null}
               {msg.text}
             </div>
           ) : (
@@ -1375,8 +1472,20 @@ export function RemoteThreadCanvas({
         className="agents-composer-wrap"
         data-testid="remote-thread-composer"
         onSubmit={(e) => void handleSend(isActive ? 'queue' : '', e)}
+        onDragOver={(e) => {
+          if (canAttachPictures && Array.from(e.dataTransfer.types).includes('Files')) {
+            e.preventDefault();
+          }
+        }}
+        onDrop={handleComposerDrop}
       >
         <div className="agents-composer">
+          <ComposerPictureStrip pictures={pictures} disabled={busy} onRemove={removePicture} />
+          {pictureError ? (
+            <div className="remote-composer-picture-error" role="alert" data-testid="remote-picture-error">
+              {pictureError}
+            </div>
+          ) : null}
           <textarea
             className="agents-composer__input"
             placeholder={t('agentsRemoteComposerPlaceholder', { device: host.name })}
@@ -1384,10 +1493,11 @@ export function RemoteThreadCanvas({
             data-testid="remote-composer-input"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
+            onPaste={handleComposerPaste}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
-                if (draft.trim() && !busy) {
+                if (canSend) {
                   void handleSend(isActive ? 'queue' : '');
                 }
               }
@@ -1395,6 +1505,38 @@ export function RemoteThreadCanvas({
           />
           <div className="agents-composer__foot remote-composer-foot">
             <div className="agents-composer__chips">
+              {canAttachPictures ? (
+                <>
+                  <input
+                    ref={pictureInputRef}
+                    type="file"
+                    accept={REMOTE_PICTURE_ACCEPT}
+                    multiple
+                    hidden
+                    tabIndex={-1}
+                    aria-hidden="true"
+                    data-testid="remote-attach-input"
+                    onChange={(e) => {
+                      const files = Array.from(e.target.files ?? []);
+                      e.target.value = '';
+                      attachPictures(files);
+                    }}
+                  />
+                  <Button
+                    type="button"
+                    variant="icon"
+                    className="remote-attach-btn"
+                    disabled={busy}
+                    aria-label={t('agentsRemoteAttachPictures')}
+                    title={t('agentsRemoteAttachPicturesHint', {
+                      limit: REMOTE_PICTURE_MAX_BYTES / (1024 * 1024),
+                    })}
+                    data-testid="remote-attach-btn"
+                    icon={<ImagePlus size={15} aria-hidden="true" />}
+                    onClick={() => pictureInputRef.current?.click()}
+                  />
+                </>
+              ) : null}
               <Chip kind="neutral" icon={<BrulionIcon name="server" size={12} />}>
                 {host.name}
               </Chip>
@@ -1418,7 +1560,7 @@ export function RemoteThreadCanvas({
                     type="button"
                     variant="secondary"
                     size="sm"
-                    disabled={!draft.trim() || busy}
+                    disabled={!canSend}
                     data-testid="remote-queue-btn"
                     onClick={() => void handleSend('queue')}
                   >
@@ -1428,7 +1570,7 @@ export function RemoteThreadCanvas({
                     type="button"
                     variant="primary"
                     size="sm"
-                    disabled={!draft.trim() || busy}
+                    disabled={!canSend}
                     data-testid="remote-steer-btn"
                     icon={<Send size={12} />}
                     onClick={() => void handleSend('steer')}
@@ -1439,9 +1581,9 @@ export function RemoteThreadCanvas({
               ) : (
                 <Button
                   type="submit"
-                  variant={draft.trim() ? 'primary' : 'secondary'}
+                  variant={draft.trim() || pictures.length > 0 ? 'primary' : 'secondary'}
                   size="sm"
-                  disabled={!draft.trim() || busy}
+                  disabled={!canSend}
                   loading={busy}
                   data-testid="remote-send-btn"
                   icon={<Send size={12} />}

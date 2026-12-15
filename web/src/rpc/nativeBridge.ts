@@ -8308,11 +8308,35 @@ export interface RemoteOverviewDto {
   devices: RemoteHostStateDto[];
 }
 
+/** A picture sent with a message of a remote thread, as its host's notebook names it. */
+export interface RemoteThreadPictureDto {
+  /** Its file in the host's notebook (`assets/chat-<token>-photo.jpg`). */
+  path: string;
+  /** Its own name (`photo.jpg`). */
+  name: string;
+}
+
 export interface RemoteThreadMessageDto {
   id: string;
   role: 'user' | 'assistant' | string;
+  /** The message without its pictures' lines. */
   text: string;
   timestamp: string;
+  pictures?: RemoteThreadPictureDto[];
+}
+
+/** A picture the composer sends with a message: its file's name and bytes in base64. */
+export interface RemotePictureInput {
+  name: string;
+  data: string;
+}
+
+/** The bytes of a remote thread's picture (`acp_remote_thread_picture`). */
+export interface RemotePictureDto {
+  path: string;
+  mimeType: string;
+  /** Base64. */
+  data: string;
 }
 
 export interface RemoteThreadSnapshotDto {
@@ -8614,11 +8638,17 @@ export async function acpRemoteThreadRead(args: {
   };
 }
 
+/**
+ * Sends, queues or steers a message in a remote thread, with the pictures attached to it. Pictures
+ * the host refuses (no PNG, JPEG, WebP or GIF, or too large) fail with an error that starts with
+ * `bad_pictures:`.
+ */
 export async function acpRemoteThreadSend(args: {
   deviceId: string;
   path: string;
   text: string;
   mode?: '' | 'queue' | 'steer';
+  pictures?: RemotePictureInput[];
 }): Promise<RemoteActionResultDto> {
   if (!isTauriRuntime()) {
     throw new Error('Remote threads require the desktop or Android app.');
@@ -8628,6 +8658,21 @@ export async function acpRemoteThreadSend(args: {
     path: args.path,
     text: args.text,
     ...(args.mode ? { mode: args.mode } : {}),
+    ...(args.pictures && args.pictures.length > 0 ? { pictures: args.pictures } : {}),
+  });
+}
+
+/** Reads a picture sent with a message of a remote thread (`GET /acp/v1/chats/picture`). */
+export async function acpRemoteThreadPicture(args: {
+  deviceId: string;
+  picturePath: string;
+}): Promise<RemotePictureDto> {
+  if (!isTauriRuntime()) {
+    throw new Error('Remote threads require the desktop or Android app.');
+  }
+  return invoke<RemotePictureDto>('acp_remote_thread_picture', {
+    deviceId: args.deviceId,
+    picturePath: args.picturePath,
   });
 }
 

@@ -38,9 +38,12 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use brulion_acp::appchats::{
-    MAX_LIVE_TEXT_CHARS, MAX_LIVE_THOUGHTS_CHARS, MAX_REMOTE_CHATS, MAX_REMOTE_PAGE_BYTES,
-    RemoteChat, RemoteChatChoice, RemoteChatDetail, RemoteChatOption, RemoteChatPartner,
-    RemoteChatQuestion, RemoteChatStep, RemoteChatTool, RemoteChats, is_remote_chat_path, keep_end,
+    CHAT_PICTURE_TOKEN_CHARS, MAX_LIVE_TEXT_CHARS, MAX_LIVE_THOUGHTS_CHARS, MAX_REMOTE_CHATS,
+    MAX_REMOTE_PAGE_BYTES, RemoteChat, RemoteChatChoice, RemoteChatDetail, RemoteChatOption,
+    RemoteChatPartner, RemoteChatQuestion, RemoteChatStep, RemoteChatTool, RemoteChats,
+    RemotePicture, chat_picture_display_name, chat_picture_file_name, is_chat_picture_path,
+    is_remote_chat_path, keep_end, pictures_json, remote_picture_mime, remote_pictures_from_json,
+    split_chat_pictures, with_chat_pictures,
 };
 use brulion_acp::isotime::iso_ms;
 use brulion_acp::{
@@ -65,7 +68,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::acp_agents::{
     AcpActivityDto, AcpAgentsRuntime, AcpApprovalRequestDto, AcpLiveSessionSnapshot, AcpMessageDto,
-    build_no_redirect_http_client, bump_chat_live_revision, chat_live_revision,
+    AcpPromptPicture, build_no_redirect_http_client, bump_chat_live_revision, chat_live_revision,
 };
 use crate::ai::{AiChatMessageInput, AiStreamRuntime, AiStreamSendArgs, ai_send_message_stream};
 use crate::backend::AppBackend;
@@ -81,6 +84,11 @@ const THREAD_PATH_PREFIX: &str = "AI/thread--";
 const REMOTE_HTTP_MAX_BODY_BYTES: usize = MAX_REMOTE_PAGE_BYTES + 256 * 1024;
 const DEFAULT_OVERVIEW_TIMEOUT_SECS: u64 = 6;
 const DEFAULT_ACTION_TIMEOUT_SECS: u64 = 30;
+/// A message with pictures (megabytes, over a phone's connection) is given this long.
+const PICTURES_ACTION_TIMEOUT_SECS: u64 = 120;
+/// The code of a refusal of a message's pictures (`chats/send`'s `bad_pictures`): what a remote
+/// command's error starts with, so the interface says it in the user's language.
+const BAD_PICTURES: &str = "bad_pictures";
 const MAX_LONG_POLL_SECS: u32 = 20;
 /// How often a conversation with an AI agent is looked at for messages its thread lacks.
 const ACP_THREAD_MIRROR_POLL: Duration = Duration::from_millis(200);
@@ -1836,6 +1844,14 @@ pub(crate) fn host_chat_start<R: Runtime>(
         .unwrap_or_default()
         .trim()
         .to_owned();
+    // (Said, not dropped: a conversation's pictures come with `chatSend`.)
+    if !chat_pictures_of(params)?.is_empty() {
+        return Err((
+            BAD_PICTURES.to_owned(),
+            "A conversation's first message takes no pictures: send them with the next one"
+                .to_owned(),
+        ));
+    }
     let project = params
         .get("project")
         .and_then(Value::as_str)
@@ -2016,8 +2032,125 @@ pub(crate) fn host_chat_start<R: Runtime>(
     }))
 }
 
+/// `chatSend`'s `pictures`, read as the host reads them where they come in
+/// ([`remote_pictures_from_json`]: PNG, JPEG, WebP or GIF by their bytes, within the limits).
+fn chat_pictures_of(params: &Value) -> Result<Vec<RemotePicture>, (String, String)> {
+    let Some(value) = params.get("pictures").filter(|v| !v.is_null()) else {
+        return Ok(Vec::new());
+    };
+    let refused = |why: String| (BAD_PICTURES.to_owned(), why);
+    let bytes = serde_json::to_vec(value).map_err(|e| refused(e.to_string()))?;
+    let value = parse_qt_json(&bytes).map_err(|_| refused("pictures is a list".to_owned()))?;
+    remote_pictures_from_json(&value).map_err(refused)
+}
+
+/// A message's picture kept in the notebook: where, and what goes to an AI agent with the prompt.
+struct KeptPicture {
+    path: String,
+    prompt: AcpPromptPicture,
+}
+
+/// The address of a file of the notebook for an agent that takes no pictures ("" where the
+/// notebook is no folder of this computer's files: Android's document trees).
+fn notebook_file_uri(vault_root: Option<&str>, path: &str) -> String {
+    let Some(root) = vault_root.map(str::trim).filter(|r| !r.is_empty()) else {
+        return String::new();
+    };
+    let root = root.replace('\\', "/");
+    let absolute = root.starts_with('/') || root.as_bytes().get(1) == Some(&b':');
+    if !absolute || root.contains("://") {
+        return String::new();
+    }
+    let full = format!("{}/{path}", root.trim_end_matches('/'));
+    let encoded = full
+        .split('/')
+        .map(percent_encoded)
+        .collect::<Vec<_>>()
+        .join("/");
+    if encoded.starts_with('/') {
+        format!("file://{encoded}")
+    } else {
+        // (A drive's letter: "C:/…" — its colon stays as it is.)
+        format!("file:///{}", encoded.replacen("%3A", ":", 1))
+    }
+}
+
+/// Keeps a message's pictures among the notebook's attachments (`page.saveAttachment`), each
+/// under a name only who reads the conversation knows ([`chat_picture_file_name`]) — so the
+/// conversation shows them wherever the notebook is, and `GET chats/picture` gives them.
+fn keep_chat_pictures<R: Runtime>(
+    app: &AppHandle<R>,
+    pictures: Vec<RemotePicture>,
+) -> Result<Vec<KeptPicture>, (String, String)> {
+    if pictures.is_empty() {
+        return Ok(Vec::new());
+    }
+    let vault_root = app.try_state::<Mutex<AppBackend>>().and_then(|state| {
+        let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        backend.active_vault_path().map(str::to_owned)
+    });
+    let mut kept = Vec::with_capacity(pictures.len());
+    for picture in pictures {
+        let Some(mime_type) = remote_picture_mime(&picture.data) else {
+            return Err((
+                BAD_PICTURES.to_owned(),
+                "a picture is a PNG, JPEG, WebP or GIF file".to_owned(),
+            ));
+        };
+        let token =
+            brulion_util::strings::random_text("0123456789abcdef", CHAT_PICTURE_TOKEN_CHARS);
+        let saved = dispatch_backend_json(
+            app,
+            "page.saveAttachment",
+            json!({
+                "filename": chat_picture_file_name(&token, &picture.name),
+                "base64Data": base64::encode(&picture.data),
+            }),
+        )
+        .map_err(|(code, why)| {
+            let code = if code == control_error::NOT_READY {
+                code
+            } else {
+                BAD_PICTURES.to_owned()
+            };
+            (code, format!("The picture could not be kept: {why}"))
+        })?;
+        let path = saved
+            .get("path")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        if !is_chat_picture_path(&path) {
+            return Err((
+                BAD_PICTURES.to_owned(),
+                "The picture could not be kept in the notebook's attachments".to_owned(),
+            ));
+        }
+        kept.push(KeptPicture {
+            prompt: AcpPromptPicture {
+                name: picture.name,
+                mime_type: mime_type.to_owned(),
+                uri: notebook_file_uri(vault_root.as_deref(), &path),
+                data: picture.data,
+            },
+            path,
+        });
+    }
+    Ok(kept)
+}
+
+/// A message's text with the pictures kept for it ([`with_chat_pictures`]), and what of them goes
+/// to an AI agent.
+fn message_with_pictures(text: &str, kept: Vec<KeptPicture>) -> (String, Vec<AcpPromptPicture>) {
+    let paths: Vec<&str> = kept.iter().map(|k| k.path.as_str()).collect();
+    let text = with_chat_pictures(text, &paths);
+    (text, kept.into_iter().map(|k| k.prompt).collect())
+}
+
 /// Handles IPC `chatSend`: sends, queues, or steers a message in a live ACP session or saved
-/// conversation.
+/// conversation. Its `pictures` (`[{name, data}]`, base64 — PNG, JPEG, WebP or GIF) are kept among
+/// the notebook's attachments and named in the message, one line each; an AI agent gets them with
+/// the prompt.
 pub(crate) fn host_chat_send<R: Runtime>(
     app: &AppHandle<R>,
     params: &Value,
@@ -2044,7 +2177,8 @@ pub(crate) fn host_chat_send<R: Runtime>(
         .unwrap_or_default()
         .trim()
         .to_owned();
-    if text.is_empty() {
+    let pictures = chat_pictures_of(params)?;
+    if text.is_empty() && pictures.is_empty() {
         return Err((
             control_error::BAD_PARAMS.to_owned(),
             "text is required".to_owned(),
@@ -2082,8 +2216,10 @@ pub(crate) fn host_chat_send<R: Runtime>(
             ));
         }
         let eff_mode = if mode == "now" { "" } else { mode };
+        // (Kept only now: a message that is refused leaves no picture behind.)
+        let (text, pictures) = message_with_pictures(&text, keep_chat_pictures(app, pictures)?);
         reset_acp_link_failure(app, &sid);
-        acp.session_send_with_mode(&sid, text, eff_mode)
+        acp.session_send_with_pictures(&sid, text, eff_mode, pictures)
             .map_err(|e| (control_error::FAILED.to_owned(), e))?;
         // Mirror the just-recorded user prompt immediately and ensure the watcher follows the reply.
         let _ = mirror_acp_session(app, &sid);
@@ -2109,6 +2245,14 @@ pub(crate) fn host_chat_send<R: Runtime>(
     let is_running = ai_rt
         .as_deref()
         .is_some_and(|rt| rt.is_thread_running(&thread.id));
+    if is_running && !matches!(mode, "queue" | "steer") {
+        return Err((
+            "busy".to_owned(),
+            "A turn is already running in this conversation (use mode queue or steer)".to_owned(),
+        ));
+    }
+    // The built-in assistant reads text: its message names the pictures, kept in the notebook.
+    let (text, _) = message_with_pictures(&text, keep_chat_pictures(app, pictures)?);
     if is_running {
         match mode {
             "queue" => {
@@ -2615,7 +2759,7 @@ impl From<RemoteChatDetail> for RemoteThreadDetailDto {
                 })
                 .collect(),
             question,
-            waiting: d.waiting,
+            waiting: d.waiting.iter().map(|w| waiting_line(w)).collect(),
             held: d.held,
             options: d
                 .options
@@ -2711,8 +2855,83 @@ pub struct RemoteOverviewDto {
 pub struct RemoteThreadMessageDto {
     pub id: String,
     pub role: String,
+    /// The message without its pictures' lines.
     pub text: String,
     pub timestamp: String,
+    /// The pictures sent with the message, as the notebook names them
+    /// ([`is_chat_picture_path`]; `acp_remote_thread_picture` gives each).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<RemoteThreadPictureDto>,
+}
+
+/// A picture of a remote thread's message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteThreadPictureDto {
+    /// Its file in the host's notebook ("assets/chat-<token>-photo.jpg").
+    pub path: String,
+    /// Its own name ("photo.jpg").
+    pub name: String,
+}
+
+/// A message as a remote thread shows it: its text, and the pictures named in it apart.
+fn remote_thread_message(
+    id: String,
+    role: &str,
+    text: &str,
+    timestamp: String,
+) -> RemoteThreadMessageDto {
+    let (text, pictures) = split_chat_pictures(text);
+    RemoteThreadMessageDto {
+        id,
+        role: role.to_owned(),
+        text,
+        timestamp,
+        pictures: pictures
+            .into_iter()
+            .map(|path| RemoteThreadPictureDto {
+                name: chat_picture_display_name(&path),
+                path,
+            })
+            .collect(),
+    }
+}
+
+/// A message that waits its turn, in a line: its text, its pictures by their names.
+fn waiting_line(text: &str) -> String {
+    let (text, pictures) = split_chat_pictures(text);
+    if pictures.is_empty() {
+        return text;
+    }
+    let names = pictures
+        .iter()
+        .map(|p| chat_picture_display_name(p))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if text.is_empty() {
+        names
+    } else {
+        format!("{text} ({names})")
+    }
+}
+
+/// The bytes of a remote thread's picture (`acp_remote_thread_picture`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemotePictureDto {
+    pub path: String,
+    /// "image/png", "image/jpeg", "image/gif" or "image/webp": by the bytes.
+    pub mime_type: String,
+    /// The bytes, in base64.
+    pub data: String,
+}
+
+/// A picture the interface sends with a message: its file's name and bytes in base64.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemotePictureInput {
+    pub name: String,
+    pub data: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2942,14 +3161,12 @@ fn local_thread_messages<R: Runtime>(
         thread
             .messages
             .iter()
-            .map(|m| RemoteThreadMessageDto {
-                id: m.id.clone(),
-                role: match m.role {
-                    AgentMessageRole::User => "user".to_owned(),
-                    AgentMessageRole::Assistant => "assistant".to_owned(),
-                },
-                text: m.text.clone(),
-                timestamp: m.timestamp.clone(),
+            .map(|m| {
+                let role = match m.role {
+                    AgentMessageRole::User => "user",
+                    AgentMessageRole::Assistant => "assistant",
+                };
+                remote_thread_message(m.id.clone(), role, &m.text, m.timestamp.clone())
             })
             .collect(),
     )
@@ -3100,17 +3317,16 @@ fn parse_markdown_messages(text: &str) -> Vec<RemoteThreadMessageDto> {
     conv.messages
         .into_iter()
         .enumerate()
-        .map(|(idx, m)| RemoteThreadMessageDto {
-            id: format!("remote-msg-{}", idx + 1),
-            role: match m.role {
-                ChatRole::User => "user".to_owned(),
-                ChatRole::Assistant => "assistant".to_owned(),
-            },
-            text: m.text,
-            timestamp: m
+        .map(|(idx, m)| {
+            let role = match m.role {
+                ChatRole::User => "user",
+                ChatRole::Assistant => "assistant",
+            };
+            let timestamp = m
                 .time
                 .map(|dt| format!("{:02}:{:02}", dt.hour(), dt.minute()))
-                .unwrap_or_default(),
+                .unwrap_or_default();
+            remote_thread_message(format!("remote-msg-{}", idx + 1), role, &m.text, timestamp)
         })
         .collect()
 }
@@ -3885,47 +4101,75 @@ async fn read_remote_thread(
     })
 }
 
-/// Sends, queues, or steers a message in a remote thread (`POST /acp/v1/chats/send`).
-#[tauri::command]
-pub async fn acp_remote_thread_send<R: Runtime>(
-    app: AppHandle<R>,
-    device_id: String,
-    path: String,
-    text: String,
-    mode: Option<String>,
-) -> Result<RemoteActionResultDto, String> {
-    let target = find_remote_target(&app, &device_id)?;
-    let dev = &target.host;
-    let trimmed_path = path.trim();
-    if !is_remote_chat_path(trimmed_path) {
-        return Err("Invalid remote thread path".to_owned());
-    }
-    if text.trim().is_empty() {
+/// `chats/send`'s body for a remote thread: `Err` for a message of neither text nor pictures,
+/// for pictures the host would refuse (said as it says it: [`BAD_PICTURES`]) and for pictures to
+/// a device that publishes through a host (its inbox takes none).
+fn remote_send_body(
+    target: &RemoteTarget,
+    path: &str,
+    text: &str,
+    mode: Option<&str>,
+    pictures: &[RemotePictureInput],
+) -> Result<serde_json::Map<String, Value>, String> {
+    if text.trim().is_empty() && pictures.is_empty() {
         return Err("Message text cannot be empty".to_owned());
     }
-    let client = build_no_redirect_http_client(5, DEFAULT_ACTION_TIMEOUT_SECS)?;
     let mut body = serde_json::Map::new();
-    body.insert("path".to_owned(), Value::String(trimmed_path.to_owned()));
-    body.insert("text".to_owned(), Value::String(text));
+    body.insert("path".to_owned(), Value::String(path.to_owned()));
+    body.insert("text".to_owned(), Value::String(text.to_owned()));
     if let Some(m) = mode
-        .as_deref()
         .map(str::trim)
         .filter(|m| matches!(*m, "queue" | "steer"))
     {
         body.insert("mode".to_owned(), Value::String(m.to_owned()));
     }
+    if !pictures.is_empty() {
+        if target.relay.is_some() {
+            return Err(format!(
+                "{BAD_PICTURES}: A device that publishes its conversations takes no pictures"
+            ));
+        }
+        let list = serde_json::to_vec(pictures).map_err(|e| e.to_string())?;
+        let checked = parse_qt_json(&list)
+            .map_err(|_| "pictures is a list".to_owned())
+            .and_then(|value| remote_pictures_from_json(&value))
+            .map_err(|why| format!("{BAD_PICTURES}: {why}"))?;
+        let sent = QtValue::Array(pictures_json(&checked));
+        body.insert("pictures".to_owned(), qt_to_serde(&sent));
+    }
     target.name_in(&mut body);
+    Ok(body)
+}
+
+/// `acp_remote_thread_send` for a target: the message, with its pictures, to its host.
+async fn send_remote_message(
+    target: &RemoteTarget,
+    path: &str,
+    text: String,
+    mode: Option<&str>,
+    pictures: &[RemotePictureInput],
+) -> Result<RemoteActionResultDto, String> {
+    let dev = &target.host;
+    let trimmed_path = path.trim();
+    if !is_remote_chat_path(trimmed_path) {
+        return Err("Invalid remote thread path".to_owned());
+    }
+    let body = remote_send_body(target, trimmed_path, &text, mode, pictures)?;
+    let timeout = if pictures.is_empty() {
+        DEFAULT_ACTION_TIMEOUT_SECS
+    } else {
+        PICTURES_ACTION_TIMEOUT_SECS
+    };
+    let client = build_no_redirect_http_client(5, timeout)?;
     let url = endpoint_url(&dev.url, "chats/send");
-    let (status, resp_body) = http_post_json_bounded(
-        &client,
-        &url,
-        &dev.token,
-        &Value::Object(body),
-        DEFAULT_ACTION_TIMEOUT_SECS,
-    )
-    .await?;
+    let (status, resp_body) =
+        http_post_json_bounded(&client, &url, &dev.token, &Value::Object(body), timeout).await?;
     if status != 200 {
-        let (_code, msg) = extract_api_error_message(status, &resp_body);
+        let (code, msg) = extract_api_error_message(status, &resp_body);
+        // (413: more than the host reads of a message at all — its pictures.)
+        if code == BAD_PICTURES || (status == 413 && !pictures.is_empty()) {
+            return Err(format!("{BAD_PICTURES}: {msg}"));
+        }
         return Err(msg);
     }
     Ok(RemoteActionResultDto {
@@ -3934,6 +4178,74 @@ pub async fn acp_remote_thread_send<R: Runtime>(
         flag: None,
         message: None,
     })
+}
+
+/// Sends, queues, or steers a message in a remote thread (`POST /acp/v1/chats/send`), with the
+/// pictures attached to it (`pictures`: `[{name, data}]`, base64 — PNG, JPEG, WebP or GIF within
+/// the host's limits; refused ones fail with an error that starts with `bad_pictures:`).
+#[tauri::command]
+pub async fn acp_remote_thread_send<R: Runtime>(
+    app: AppHandle<R>,
+    device_id: String,
+    path: String,
+    text: String,
+    mode: Option<String>,
+    pictures: Option<Vec<RemotePictureInput>>,
+) -> Result<RemoteActionResultDto, String> {
+    let target = find_remote_target(&app, &device_id)?;
+    send_remote_message(
+        &target,
+        &path,
+        text,
+        mode.as_deref(),
+        pictures.as_deref().unwrap_or_default(),
+    )
+    .await
+}
+
+/// `acp_remote_thread_picture` for a target: `GET chats/picture?name=` of its host, taken only
+/// when its bytes are a picture's.
+async fn fetch_remote_picture(
+    target: &RemoteTarget,
+    picture_path: &str,
+) -> Result<RemotePictureDto, String> {
+    let name = picture_path.trim();
+    if !is_chat_picture_path(name) {
+        return Err("No picture of a conversation".to_owned());
+    }
+    if target.relay.is_some() {
+        return Err("A device's pictures come with the notebook's sync".to_owned());
+    }
+    let dev = &target.host;
+    let client = build_no_redirect_http_client(5, PICTURES_ACTION_TIMEOUT_SECS)?;
+    let endpoint = format!("chats/picture?name={}", percent_encoded(name));
+    let url = endpoint_url(&dev.url, &endpoint);
+    let (status, body) =
+        http_get_bounded(&client, &url, &dev.token, PICTURES_ACTION_TIMEOUT_SECS).await?;
+    if status != 200 {
+        let (_code, msg) = extract_api_error_message(status, &body);
+        return Err(msg);
+    }
+    let Some(mime_type) = remote_picture_mime(&body) else {
+        return Err("The host's answer is no picture".to_owned());
+    };
+    Ok(RemotePictureDto {
+        path: name.to_owned(),
+        mime_type: mime_type.to_owned(),
+        data: base64::encode(&body),
+    })
+}
+
+/// Reads a picture sent with a message of a remote thread (`GET /acp/v1/chats/picture`): its
+/// bytes in base64 and their type, for the transcript to show.
+#[tauri::command]
+pub async fn acp_remote_thread_picture<R: Runtime>(
+    app: AppHandle<R>,
+    device_id: String,
+    picture_path: String,
+) -> Result<RemotePictureDto, String> {
+    let target = find_remote_target(&app, &device_id)?;
+    fetch_remote_picture(&target, &picture_path).await
 }
 
 /// Starts a new thread on a paired remote computer (`POST /acp/v1/chats/start`), optionally
@@ -6703,15 +7015,27 @@ mod tests {
                         log.lock().unwrap().push(request.clone());
                         let (status, body) = handler(&request);
                         let response = if status == 204 {
-                            "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".to_owned()
+                            b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".to_vec()
+                        } else if let Some(raw) = body.get("__raw").and_then(Value::as_str) {
+                            // (A body that is no JSON: `raw_body`.)
+                            let bytes = base64::decode_strict(raw.as_bytes()).unwrap_or_default();
+                            let kind = body["__type"].as_str().unwrap_or_default();
+                            let mut response = format!(
+                                "HTTP/1.1 {status} X\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                bytes.len()
+                            )
+                            .into_bytes();
+                            response.extend_from_slice(&bytes);
+                            response
                         } else {
                             let body = body.to_string();
                             format!(
                                 "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                                 body.len()
                             )
+                            .into_bytes()
                         };
-                        let _ = stream.write_all(response.as_bytes());
+                        let _ = stream.write_all(&response);
                     });
                 }
             });
@@ -6749,6 +7073,11 @@ mod tests {
 
     fn api_error_body(code: &str, message: &str) -> Value {
         json!({ "error": { "code": code, "message": message } })
+    }
+
+    /// What a [`FakeHost`]'s handler answers with bytes that are no JSON.
+    fn raw_body(content_type: &str, bytes: &[u8]) -> Value {
+        json!({ "__raw": base64::encode(bytes), "__type": content_type })
     }
 
     fn wait_for<T>(what: &str, mut check: impl FnMut() -> Option<T>) -> T {
@@ -7315,6 +7644,7 @@ mod tests {
             role: "user".to_owned(),
             text: "Zrób listę zakupów na święta".to_owned(),
             timestamp: "10:15".to_owned(),
+            pictures: Vec::new(),
         }];
         let snapshot = tauri::async_runtime::block_on(read_remote_thread(
             &target,
@@ -7416,6 +7746,353 @@ mod tests {
             split_remote_device_id("self~dev_phone").unwrap(),
             ("self", Some("dev_phone"))
         );
+    }
+
+    const PNG_BYTES: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+    const JPEG_BYTES: &[u8] = b"\xff\xd8\xff\xe0\0\x10JFIF\0\x01";
+    const SVG_BYTES: &[u8] =
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>";
+
+    fn picture_input(name: &str, bytes: &[u8]) -> RemotePictureInput {
+        RemotePictureInput {
+            name: name.to_owned(),
+            data: base64::encode(bytes),
+        }
+    }
+
+    #[test]
+    fn a_message_goes_to_its_host_with_its_pictures_or_is_refused_before_it_leaves() {
+        let host = FakeHost::start(|request| {
+            if request.target != "chats/send" {
+                return (404, api_error_body("not_found", "Not found"));
+            }
+            match request.body["text"].as_str() {
+                Some("odrzuć") => (
+                    400,
+                    api_error_body("bad_pictures", "a picture is a PNG, JPEG, WebP or GIF file"),
+                ),
+                Some("za dużo") => (413, json!("The request body is too large")),
+                Some("zajęty") => (
+                    409,
+                    api_error_body("busy", "A turn is already running in this conversation"),
+                ),
+                _ => (200, json!({ "path": THREAD_PATH })),
+            }
+        });
+        let own = RemoteTarget {
+            host: host.device("dev_nixos", "nixos"),
+            relay: None,
+        };
+        let send = |text: &str, mode: Option<&str>, pictures: &[RemotePictureInput]| {
+            tauri::async_runtime::block_on(send_remote_message(
+                &own,
+                THREAD_PATH,
+                text.to_owned(),
+                mode,
+                pictures,
+            ))
+        };
+
+        // Text alone: the request as it always was — no `pictures` named.
+        assert!(send("Jeszcze masło", None, &[]).unwrap().ok);
+        // With pictures, queued: each by its name and its bytes in base64; one called after
+        // another format goes named after what it is.
+        let pictures = [
+            picture_input("Paragon żabki.jpg", JPEG_BYTES),
+            picture_input("C:\\Zdjęcia\\zrzut ekranu.png", JPEG_BYTES),
+            picture_input("ekran.PNG", PNG_BYTES),
+        ];
+        assert!(send("Co tu widać?", Some("queue"), &pictures).unwrap().ok);
+        // Pictures alone are a message.
+        assert!(send("", None, &pictures[..1]).unwrap().ok);
+        let asked = host.asked("POST", "chats/send");
+        assert_eq!(asked.len(), 3);
+        assert_eq!(asked[0].auth, "Bearer bat_phone_token");
+        assert_eq!(
+            asked[0].body,
+            json!({ "path": THREAD_PATH, "text": "Jeszcze masło" })
+        );
+        assert_eq!(
+            asked[1].body,
+            json!({
+                "path": THREAD_PATH,
+                "text": "Co tu widać?",
+                "mode": "queue",
+                "pictures": [
+                    { "name": "Paragon żabki.jpg", "data": base64::encode(JPEG_BYTES) },
+                    { "name": "zrzut ekranu.jpg", "data": base64::encode(JPEG_BYTES) },
+                    { "name": "ekran.PNG", "data": base64::encode(PNG_BYTES) },
+                ],
+            })
+        );
+        assert_eq!(
+            asked[2].body,
+            json!({
+                "path": THREAD_PATH,
+                "text": "",
+                "pictures": [{ "name": "Paragon żabki.jpg", "data": base64::encode(JPEG_BYTES) }],
+            })
+        );
+
+        // What the host would refuse does not leave: said as the host says it.
+        let large = {
+            let mut bytes = PNG_BYTES.to_vec();
+            bytes.resize(brulion_acp::MAX_REMOTE_PICTURE_BYTES + 1, b'x');
+            bytes
+        };
+        let nine: Vec<RemotePictureInput> = (0..9)
+            .map(|i| picture_input(&format!("a{i}.png"), PNG_BYTES))
+            .collect();
+        let refused: Vec<(&str, Vec<RemotePictureInput>)> = vec![
+            ("a drawing", vec![picture_input("a.svg", SVG_BYTES)]),
+            (
+                "a drawing called a picture",
+                vec![picture_input("a.png", SVG_BYTES)],
+            ),
+            (
+                "a page called a picture",
+                vec![picture_input("a.jpg", b"<!DOCTYPE html><html></html>")],
+            ),
+            ("a script", vec![picture_input("skrypt.sh", PNG_BYTES)]),
+            ("too large", vec![picture_input("a.png", &large)]),
+            ("too many", nine),
+            (
+                "no base64",
+                vec![RemotePictureInput {
+                    name: "a.png".to_owned(),
+                    data: "!!!*".to_owned(),
+                }],
+            ),
+        ];
+        for (what, pictures) in refused {
+            let error = send("Co tu widać?", None, &pictures).unwrap_err();
+            assert!(error.starts_with("bad_pictures: "), "{what}: {error}");
+        }
+        assert_eq!(
+            send("  ", None, &[]).unwrap_err(),
+            "Message text cannot be empty"
+        );
+        assert_eq!(host.asked("POST", "chats/send").len(), 3);
+
+        // The host's own refusal of pictures — or of a body larger than it reads — is told
+        // apart from any other; a refusal of something else keeps the host's words.
+        let picture = [picture_input("a.png", PNG_BYTES)];
+        assert_eq!(
+            send("odrzuć", None, &picture).unwrap_err(),
+            "bad_pictures: a picture is a PNG, JPEG, WebP or GIF file"
+        );
+        assert!(
+            send("za dużo", None, &picture)
+                .unwrap_err()
+                .starts_with("bad_pictures: ")
+        );
+        assert_eq!(
+            send("zajęty", None, &picture).unwrap_err(),
+            "A turn is already running in this conversation"
+        );
+        assert_eq!(send("za dużo", None, &[]).unwrap_err(), "HTTP 413");
+
+        // A device that publishes through the host takes none: nothing is asked of the host.
+        let relayed = RemoteTarget {
+            host: own.host.clone(),
+            relay: Some("dev_phone".to_owned()),
+        };
+        let before = host.asked("POST", "chats/send").len();
+        let error = tauri::async_runtime::block_on(send_remote_message(
+            &relayed,
+            THREAD_PATH,
+            "Co tu widać?".to_owned(),
+            None,
+            &picture,
+        ))
+        .unwrap_err();
+        assert!(error.starts_with("bad_pictures: "), "{error}");
+        assert_eq!(host.asked("POST", "chats/send").len(), before);
+        // (Its text goes as before, the device named.)
+        assert_eq!(
+            Value::Object(
+                remote_send_body(&relayed, THREAD_PATH, "Jeszcze masło", Some("steer"), &[])
+                    .unwrap()
+            ),
+            json!({ "path": THREAD_PATH, "text": "Jeszcze masło", "mode": "steer", "device": "dev_phone" })
+        );
+    }
+
+    #[test]
+    fn a_threads_pictures_are_told_from_its_text_and_read_from_its_host() {
+        const PICTURE: &str = "assets/chat-0123456789abcdef-Paragon żabki.jpg";
+        const DRAWING: &str = "assets/chat-0123456789abcdef-rysunek.png";
+
+        // The page of a thread: a message's pictures apart from its text.
+        let page = format!(
+            "---\ntasks: ignore\n---\n{}{}{}",
+            format_message(
+                ChatRole::User,
+                &with_chat_pictures(
+                    "Co tu widać?\nI ile to kosztowało?",
+                    &[PICTURE, "Załączniki/chat-fedcba9876543210-ekran.png"]
+                ),
+                "\n",
+                None,
+                "en"
+            ),
+            format_message(ChatRole::Assistant, "Paragon z Żabki.", "\n", None, "en"),
+            format_message(
+                ChatRole::User,
+                &with_chat_pictures("", &[PICTURE]),
+                "\n",
+                None,
+                "en"
+            ),
+        );
+        let messages = parse_markdown_messages(&page);
+        assert_eq!(messages.len(), 3, "{messages:?}");
+        assert_eq!(messages[0].text, "Co tu widać?\nI ile to kosztowało?");
+        assert_eq!(
+            messages[0].pictures,
+            vec![
+                RemoteThreadPictureDto {
+                    path: PICTURE.to_owned(),
+                    name: "Paragon żabki.jpg".to_owned(),
+                },
+                RemoteThreadPictureDto {
+                    path: "Załączniki/chat-fedcba9876543210-ekran.png".to_owned(),
+                    name: "ekran.png".to_owned(),
+                },
+            ]
+        );
+        assert_eq!(messages[1].text, "Paragon z Żabki.");
+        assert!(messages[1].pictures.is_empty());
+        assert_eq!(messages[2].text, "");
+        assert_eq!(messages[2].pictures.len(), 1);
+        // A name as a camera or a screenshot gives it comes back from the page as it went in.
+        let dated = format!(
+            "assets/{}",
+            chat_picture_file_name(
+                "0123456789abcdef",
+                "Zrzut ekranu 2026-12-15 10.30.45 (@jutro) ⏰.png"
+            )
+        );
+        let page = format_message(
+            ChatRole::User,
+            &with_chat_pictures("", &[dated.as_str()]),
+            "\n",
+            None,
+            "pl",
+        );
+        assert_eq!(
+            parse_markdown_messages(&page)[0].pictures,
+            vec![RemoteThreadPictureDto {
+                name: "Zrzut ekranu 2026-12-15 10.30.45 (jutro).png".to_owned(),
+                path: dated,
+            }]
+        );
+        // (A message without pictures is serialized as it always was.)
+        assert_eq!(
+            serde_json::to_value(&messages[1]).unwrap(),
+            json!({ "id": "remote-msg-2", "role": "assistant", "text": "Paragon z Żabki.", "timestamp": "" })
+        );
+        assert_eq!(
+            serde_json::to_value(&messages[2]).unwrap()["pictures"],
+            json!([{ "path": PICTURE, "name": "Paragon żabki.jpg" }])
+        );
+        // A message that waits its turn names its pictures in its line.
+        assert_eq!(
+            waiting_line(&with_chat_pictures("Co tu widać?", &[PICTURE])),
+            "Co tu widać? (Paragon żabki.jpg)"
+        );
+        assert_eq!(
+            waiting_line(&with_chat_pictures("", &[PICTURE])),
+            "Paragon żabki.jpg"
+        );
+        assert_eq!(waiting_line("Jeszcze masło"), "Jeszcze masło");
+
+        // Its bytes: asked of the host by the name the notebook keeps it under.
+        let host = FakeHost::start(|request| {
+            if request.target.contains("rysunek") {
+                return (200, raw_body("image/png", SVG_BYTES));
+            }
+            if request.target.contains("brak") {
+                return (
+                    404,
+                    api_error_body("not_found", "No such picture of a conversation here"),
+                );
+            }
+            (200, raw_body("image/jpeg", JPEG_BYTES))
+        });
+        let own = RemoteTarget {
+            host: host.device("dev_nixos", "nixos"),
+            relay: None,
+        };
+        let fetch = |target: &RemoteTarget, path: &str| {
+            tauri::async_runtime::block_on(fetch_remote_picture(target, path))
+        };
+        assert_eq!(
+            fetch(&own, PICTURE).unwrap(),
+            RemotePictureDto {
+                path: PICTURE.to_owned(),
+                mime_type: "image/jpeg".to_owned(),
+                data: base64::encode(JPEG_BYTES),
+            }
+        );
+        let asked = host.asked("GET", "chats/picture");
+        assert_eq!(asked.len(), 1);
+        assert_eq!(
+            asked[0].target,
+            "chats/picture?name=assets%2Fchat-0123456789abcdef-Paragon%20%C5%BCabki.jpg"
+        );
+        assert_eq!(asked[0].auth, "Bearer bat_phone_token");
+        // What the host gives is taken for a picture only when it is one, whatever it is called.
+        assert_eq!(
+            fetch(&own, DRAWING).unwrap_err(),
+            "The host's answer is no picture"
+        );
+        assert_eq!(
+            fetch(&own, "assets/chat-0123456789abcdef-brak.png").unwrap_err(),
+            "No such picture of a conversation here"
+        );
+        // Nothing but a conversation's picture is asked for at all.
+        let before = host.asked("GET", "chats/picture").len();
+        for path in [
+            "assets/photo.png",
+            "Notatka.md",
+            "../chat-0123456789abcdef-a.png",
+            ".brulion/chat-0123456789abcdef-a.png",
+            "",
+        ] {
+            assert!(fetch(&own, path).is_err(), "{path:?}");
+        }
+        let relayed = RemoteTarget {
+            host: own.host.clone(),
+            relay: Some("dev_phone".to_owned()),
+        };
+        assert!(fetch(&relayed, PICTURE).is_err());
+        assert_eq!(host.asked("GET", "chats/picture").len(), before);
+    }
+
+    #[test]
+    fn a_kept_picture_is_linked_for_an_agent_by_its_file_where_the_notebook_is_a_folder() {
+        let path = "assets/chat-0123456789abcdef-Paragon żabki.jpg";
+        assert_eq!(
+            notebook_file_uri(Some("/home/jan/Notatki żółwia/"), path),
+            "file:///home/jan/Notatki%20%C5%BC%C3%B3%C5%82wia/assets/chat-0123456789abcdef-Paragon%20%C5%BCabki.jpg"
+        );
+        assert_eq!(
+            notebook_file_uri(
+                Some("C:\\Users\\Jan\\Notes"),
+                "assets/chat-0123456789abcdef-a.png"
+            ),
+            "file:///C:/Users/Jan/Notes/assets/chat-0123456789abcdef-a.png"
+        );
+        // (Android's document tree, no notebook: no link — the picture goes as a picture.)
+        for root in [
+            Some("content://com.android.externalstorage.documents/tree/primary%3ANotes"),
+            Some("Notes"),
+            Some(" "),
+            None,
+        ] {
+            assert_eq!(notebook_file_uri(root, path), "", "{root:?}");
+        }
     }
 
     #[test]

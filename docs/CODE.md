@@ -595,6 +595,23 @@ other devices" → "The app's own conversations").
   threads") — with the device's name and what it does or asks — above the chat's list of conversations and in
   Code mode's sidebar; a row opens it (also one this device has no page of yet: the computer's is
   shown).
+* **Pictures in a remote thread** (`web/src/views/RemoteThreadCanvas.tsx`, `remotePictures.ts`,
+  `RemoteThreadPictures.tsx`; `remote_threads.rs`): the canvas's composer attaches pictures — the
+  picture button, a pasted screenshot, files dropped on it — as thumbnails with a button that takes
+  each off again, and sends them with the message (`acp_remote_thread_send`'s `pictures`, POST
+  chats/send), also a message of pictures alone. PNG, JPEG, WebP and GIF by their bytes, 8 at most,
+  4 MiB each, 8 MiB in all: checked when attached (the refusal said at once, in English, Polish or
+  German), again in Rust before the message leaves, and by the host, whose own refusal
+  (`bad_pictures`) the composer says in the user's language. The app that runs the conversation
+  keeps each picture among its notebook's attachments as `chat-<16 random hex digits>-<name>`
+  (`keep_chat_pictures`, `page.saveAttachment`) and names it in the message, a line each
+  (`brulion_acp::with_chat_pictures`): an AI agent gets the pictures with the prompt (ACP image
+  blocks, also for a message that waited in the queue; a link to the file for an agent that takes
+  none), the built-in assistant the text that names them. The transcript reads the lines back as
+  the message's pictures (`split_chat_pictures`) and shows each from the host (`GET chats/picture`,
+  `acp_remote_thread_picture`); the app's own Agents view shows them from the notebook. A device
+  that publishes through a host takes no pictures (its inbox carries a few kilobytes a request):
+  its canvas offers none.
 * **One agent, both screens**: a thread of a project of a computer whose app shares its
   conversations — and any conversation that app runs or ended lately — runs its next turn **in that
   app** (`computerFor()`; POST chats/send) — its agent, its session, seen on both screens — instead of
@@ -801,7 +818,8 @@ phone                         host (acp serve of a paired computer)        deskt
   Every `acp_remote_thread_*` command takes the `<host>~<device>` id and names the device to the
   host (`device=` in the query of `GET chats`, `device` in the body of `chats/…`), so the canvas
   long-polls `GET chats?device=…&since=&wait=&path=` (which also makes the phone publish that
-  thread's details) and its composer, Stop, answers and options go to the phone's inbox. A phone
+  thread's details) and its composer, Stop, answers and options go to the phone's inbox (text
+  only: a published device takes no pictures, "Pictures in a remote thread"). A phone
   asleep answers nothing: the host's "The device did not answer: it may be asleep" is shown.
   The open canvas starts from the thread's row as it was when opened and keeps itself current
   from then on: the list's own look every 8 s does not restart it (its transcript was cleared and

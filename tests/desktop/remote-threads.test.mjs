@@ -8,11 +8,17 @@
 //    host it is paired with (`POST devices/publish`), takes what other devices ask of it from its
 //    inbox there (`GET devices/inbox?wait=`) and answers each request (`POST devices/done`); and
 //    the Agents view lists a phone that host relays, follows its thread live and steers it.
+// 4. Pictures (docs/CODE.md "Pictures in a remote thread"): a message that comes with pictures
+//    (`chatSend`'s `pictures`, as `acp serve` hands them over) keeps them among the notebook's
+//    attachments and names them in the conversation; what is no picture is refused whole; the
+//    thread shows them in the app that runs it, and in a remote thread's transcript, where each
+//    is read from the thread's host (`GET chats/picture`).
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
+import zlib from 'node:zlib';
 import { until, useApp } from './lib/app.mjs';
 
 const session = useApp(
@@ -26,6 +32,35 @@ const HOST_TOKEN = 'bat_e2e_host_token';
 const APP_ID = 'dev_e2e_app';
 const PHONE_ID = 'dev_pixel';
 const PHONE_THREAD = 'AI/thread--zakupy.md';
+/** A thread of the host's own app, which the fake host has once `state.hostThread` is set. */
+const HOST_THREAD = 'AI/thread--paragon.md';
+
+/** A real picture: `width`×`height` pixels of one colour, as a PNG file's bytes. */
+function pngOf(width, height, rgb) {
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(zlib.crc32(body));
+    return Buffer.concat([length, body, crc]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8; // bits a channel
+  header[9] = 2; // RGB
+  const row = Buffer.alloc(1 + width * 3);
+  for (let x = 0; x < width; x += 1) {
+    row.set(rgb, 1 + x * 3);
+  }
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', header),
+    chunk('IDAT', zlib.deflateSync(Buffer.concat(Array.from({ length: height }, () => row)))),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
 
 /**
  * An `acp serve` of another computer, as far as publishing goes: pairs the app, takes its
@@ -44,6 +79,9 @@ async function startFakeHost() {
     queue: [],
     waiting: [],
     phone: { revision: 21, state: 'running' },
+    /** `{ text, pictures: { <name in the notebook>: <bytes> } }` of the host's own thread. */
+    hostThread: null,
+    pictureReads: [],
   };
   const answer = (res, status, body) => {
     const text = JSON.stringify(body);
@@ -145,6 +183,25 @@ async function startFakeHost() {
         });
       }
       if (req.method === 'GET' && endpoint === 'chats') {
+        if (!device && state.hostThread) {
+          const chat = {
+            path: HOST_THREAD,
+            name: 'Paragon z Żabki',
+            partner: '',
+            partnerName: 'Assistant',
+            state: 'idle',
+            status: '',
+            messages: 2,
+          };
+          return answer(res, 200, {
+            revision: 2,
+            chats: [chat],
+            agents: [{ id: '', name: 'Assistant', running: 0 }],
+            ...(url.searchParams.get('path') === HOST_THREAD
+              ? { detail: { path: HOST_THREAD, state: 'idle', messages: 2 } }
+              : {}),
+          });
+        }
         if (!device) {
           return answer(res, 200, { revision: 1, chats: [], agents: [] });
         }
@@ -161,7 +218,24 @@ async function startFakeHost() {
         return reply();
       }
       if (req.method === 'GET' && endpoint === 'chats/page') {
+        if (!device && state.hostThread && url.searchParams.get('path') === HOST_THREAD) {
+          return answer(res, 200, { path: HOST_THREAD, text: state.hostThread.text });
+        }
         return refuse(res, 404, 'not_found', "A device's page comes with the notebook's sync");
+      }
+      if (req.method === 'GET' && endpoint === 'chats/picture') {
+        const name = url.searchParams.get('name');
+        state.pictureReads.push({ name, device });
+        const bytes = device ? undefined : state.hostThread?.pictures[name];
+        if (!bytes) {
+          return refuse(res, 404, 'not_found', 'No such picture of a conversation here');
+        }
+        res.writeHead(200, {
+          'Content-Type': 'image/png',
+          'X-Content-Type-Options': 'nosniff',
+          'Content-Length': bytes.length,
+        });
+        return res.end(bytes);
       }
       if (req.method === 'POST' && endpoint === 'devices/publish') {
         state.published.push({ auth: req.headers.authorization, body });
@@ -299,7 +373,7 @@ test('desktop app exposes live threads over chatLive/chatRead/chatSend and reloa
   }, 'synced thread appears in Agents view', 20_000);
 });
 
-test('an app that publishes sends its threads to a paired host and answers its inbox; the Agents view lists a phone that host relays, follows its thread and steers it', async (t) => {
+test('an app that publishes sends its threads to a paired host and answers its inbox; the Agents view lists a phone that host relays, follows its thread and steers it; pictures sent with a message are kept, refused when they are none, and shown in the thread here and in a remote one', async (t) => {
   const host = await startFakeHost();
   t.after(() => host.close());
   const app = await session.app();
@@ -455,4 +529,72 @@ test('an app that publishes sends its threads to a paired host and answers its i
     20_000,
   );
   assert.deepEqual(answered.body, { path: PHONE_THREAD, option: 'Tak', device: PHONE_ID });
+
+  // 9. A message with a picture comes to a thread of this app, as `acp serve` hands over what a
+  //    paired device sent (`POST chats/send` with `pictures`): the picture is kept among the
+  //    notebook's attachments under a name of its own, and the conversation names it.
+  const picture = pngOf(48, 32, [255, 122, 102]);
+  await app.control.call('chatSend', {
+    path: own.path,
+    text: 'Co tu widać? Zażółć gęślą jaźń',
+    pictures: [{ name: 'Paragon żabki.png', data: picture.toString('base64') }],
+  });
+  const withPicture = await app.control.call('chatRead', { path: own.path });
+  const named = /!\[\[([^\]\n]*chat-[0-9a-f]{16}-Paragon żabki\.png)\]\]/.exec(withPicture.text);
+  assert.ok(named, withPicture.text);
+  const vault = await app.vault();
+  const kept = path.join(vault, ...named[1].split('/'));
+  assert.deepEqual(fs.readFileSync(kept), picture);
+  const keptPictures = () =>
+    fs.readdirSync(path.dirname(kept)).filter((name) => /^chat-[0-9a-f]{16}-/.test(name));
+  assert.equal(keptPictures().length, 1);
+
+  // 10. What is no picture is refused whole, whatever it is called: no message, nothing kept.
+  const drawing = Buffer.from(
+    '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
+  );
+  for (const [name, bytes] of [
+    ['rysunek.png', drawing],
+    ['rysunek.svg', drawing],
+    ['strona.jpg', Buffer.from('<!DOCTYPE html><html><script>alert(1)</script></html>')],
+  ]) {
+    await assert.rejects(
+      app.control.call('chatSend', {
+        path: own.path,
+        text: 'A to?',
+        pictures: [
+          { name: 'dobry.png', data: picture.toString('base64') },
+          { name, data: bytes.toString('base64') },
+        ],
+      }),
+      (err) => err.code === 'bad_pictures',
+      name,
+    );
+  }
+  assert.equal((await app.control.call('chatRead', { path: own.path })).text, withPicture.text);
+  assert.equal(keptPictures().length, 1);
+
+  // 11. That page on another computer: its thread's transcript here shows the picture — read
+  //     from the host by the name the page gives it — and the message's own words, not the line
+  //     that names the picture. The composer offers pictures for a host's own thread.
+  host.state.hostThread = { text: withPicture.text, pictures: { [named[1]]: picture } };
+  await app.waitFor({ objectName: `agents-remote-thread-${APP_ID}-0` }, 30_000);
+  await app.click({ objectName: `agents-remote-thread-${APP_ID}-0` });
+  await app.waitFor({ text: 'Co tu widać? Zażółć gęślą jaźń' }, 20_000);
+  const canvas = await app.handleOf('remote-thread-canvas');
+  const shown = await until(
+    async () => (await app.find({ objectName: 'chat-picture', within: canvas }))[0],
+    'the picture of the remote thread\'s message is shown',
+    20_000,
+  );
+  // (Drawn as the picture it is: 48×32 pixels, named for who cannot see it.)
+  assert.deepEqual(
+    { width: shown.geometry.width, height: shown.geometry.height, text: shown.text },
+    { width: 48, height: 32, text: 'Obraz: Paragon żabki.png' },
+    JSON.stringify(shown),
+  );
+  assert.deepEqual(host.state.pictureReads, [{ name: named[1], device: null }]);
+  assert.equal((await app.find({ text: '![[', within: canvas })).length, 0);
+  assert.equal(await app.exists({ objectName: 'chat-picture-failed', within: canvas }), false);
+  assert.ok(await app.exists({ objectName: 'remote-attach-btn', within: canvas }));
 });

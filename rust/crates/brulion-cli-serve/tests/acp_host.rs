@@ -1801,6 +1801,437 @@ fn app_chats_relay_to_desktop_app() {
     );
 }
 
+/// A host whose desktop app is linked (the `hello` of its IPC answered).
+fn host_with_linked_app() -> HostHarness {
+    let mut h = HostHarness::new(AcpHostOptions {
+        app_socket: "desktop-app-sock".to_owned(),
+        app_token: "app-chat-tok".to_owned(),
+        ..AcpHostOptions::default()
+    });
+    h.start();
+    let _ = h.host.take_app_actions();
+    h.host.app_connected(1000, 1000);
+    let hello = next_app_request(&mut h).expect("app hello write");
+    assert_eq!(hello.value("method").to_qstring(), "hello");
+    let hello_reply = format!(
+        "{{\"id\":{},\"ok\":true,\"result\":{{\"protocol\":1,\"version\":\"0-test\"}}}}\n",
+        hello.value("id").to_int()
+    );
+    h.host.app_received(hello_reply.as_bytes());
+    assert!(h.host.app_linked());
+    h
+}
+
+/// What the host asked of the app since the last look (`None`: nothing).
+fn next_app_request(h: &mut HostHarness) -> Option<Object> {
+    let line = h.host.take_app_actions().iter().find_map(|a| match a {
+        ClientAction::Write(b) => Some(from_utf8(b)),
+        _ => None,
+    })?;
+    Some(parse(line.as_bytes()).expect("valid json").to_object())
+}
+
+/// A picture's bytes of `len` in all: the format's signature, then filler.
+fn picture_bytes(signature: &[u8], len: usize) -> Vec<u8> {
+    let mut data = signature.to_vec();
+    data.resize(len.max(signature.len()), b'x');
+    data
+}
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
+const JPEG: &[u8] = b"\xff\xd8\xff\xe0";
+const GIF: &[u8] = b"GIF89a";
+const WEBP: &[u8] = b"RIFF\x24\0\0\0WEBPVP8 ";
+
+fn picture_json(name: &str, bytes: &[u8]) -> Value {
+    let mut o = Object::new();
+    o.insert("name", name);
+    o.insert("data", base64::encode(bytes).as_str());
+    Value::Object(o)
+}
+
+fn send_body(text: &str, pictures: Vec<Value>) -> Object {
+    let mut body = Object::new();
+    body.insert("path", "AI/thread--t1.md");
+    body.insert("text", text);
+    body.insert("pictures", Value::Array(pictures));
+    body
+}
+
+#[test]
+fn chats_send_takes_pictures_of_four_formats() {
+    let mut h = host_with_linked_app();
+    let (token, _id) = h.pair_device("Telefon");
+    let auth = format!("Bearer {token}");
+    let post = |h: &mut HostHarness, body: &Object| {
+        let bytes = to_json(&Value::Object(body.clone()), JsonFormat::Compact).into_bytes();
+        h.open_request(
+            "POST",
+            "/acp/v1/chats/send",
+            &[
+                ("Authorization", &auth),
+                ("Content-Type", "application/json"),
+            ],
+            &bytes,
+        )
+    };
+
+    // A message with a picture of each format goes to the app as it came.
+    let sent = [
+        ("Paragon żabki.jpg", JPEG),
+        ("EKRAN.PNG", PNG),
+        ("kot.gif", GIF),
+        ("zrzut.webp", WEBP),
+    ];
+    let body = send_body(
+        "Co tu widać?",
+        sent.iter().map(|(n, b)| picture_json(n, b)).collect(),
+    );
+    let conn = post(&mut h, &body);
+    let req = next_app_request(&mut h).expect("chatSend goes to the app");
+    assert_eq!(req.value("method").to_qstring(), "chatSend");
+    let params = req.value("params").to_object();
+    assert_eq!(params.value("path").to_qstring(), "AI/thread--t1.md");
+    assert_eq!(params.value("text").to_qstring(), "Co tu widać?");
+    let pictures = params.value("pictures").items();
+    assert_eq!(pictures.len(), sent.len());
+    for (got, (name, bytes)) in pictures.iter().zip(sent) {
+        let got = got.to_object();
+        assert_eq!(got.value("name").to_qstring(), name);
+        assert_eq!(
+            base64::decode_strict(got.value("data").to_qstring().as_bytes()).as_deref(),
+            Some(bytes)
+        );
+    }
+    let reply = format!(
+        "{{\"id\":{},\"ok\":true,\"result\":{{\"path\":\"AI/thread--t1.md\"}}}}\n",
+        req.value("id").to_int()
+    );
+    h.host.app_received(reply.as_bytes());
+    let resp = h.take_response(conn).expect("send answered");
+    assert_eq!(resp.status, 200);
+    assert_eq!(resp.json().value("path").to_qstring(), "AI/thread--t1.md");
+
+    // A picture alone is a message; one called after another format is named after its bytes.
+    let conn = post(
+        &mut h,
+        &send_body("", vec![picture_json("zrzut ekranu.png", JPEG)]),
+    );
+    let req = next_app_request(&mut h).expect("a picture alone goes to the app");
+    let params = req.value("params").to_object();
+    assert_eq!(params.value("text").to_qstring(), "");
+    assert_eq!(
+        params.value("pictures").items()[0]
+            .to_object()
+            .value("name")
+            .to_qstring(),
+        "zrzut ekranu.jpg"
+    );
+    let reply = format!(
+        "{{\"id\":{},\"ok\":true,\"result\":{{}}}}\n",
+        req.value("id").to_int()
+    );
+    h.host.app_received(reply.as_bytes());
+    assert_eq!(h.take_response(conn).expect("answered").status, 200);
+
+    // What the app says of the pictures (it could not keep them) is a refusal of them.
+    let conn = post(&mut h, &send_body("", vec![picture_json("a.png", PNG)]));
+    let req = next_app_request(&mut h).expect("goes to the app");
+    let reply = format!(
+        "{{\"id\":{},\"ok\":false,\"error\":{{\"code\":\"bad_pictures\",\"message\":\"The picture could not be kept\"}}}}\n",
+        req.value("id").to_int()
+    );
+    h.host.app_received(reply.as_bytes());
+    let resp = h.take_response(conn).expect("answered");
+    assert_eq!(resp.status, 400);
+    assert_eq!(resp.error_code(), "bad_pictures");
+}
+
+#[test]
+fn chats_send_refuses_what_is_no_picture() {
+    let mut h = host_with_linked_app();
+    let (token, _id) = h.pair_device("Telefon");
+    let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>";
+    let page = b"<!DOCTYPE html><html><script>alert(1)</script></html>";
+    let nine: Vec<Value> = (0..9)
+        .map(|i| picture_json(&format!("a{i}.png"), PNG))
+        .collect();
+    let largest = brulion_acp::MAX_REMOTE_PICTURE_BYTES;
+    let mut no_base64 = Object::new();
+    no_base64.insert("name", "a.png");
+    no_base64.insert("data", "!!!*");
+    let refused: Vec<(&str, Vec<Value>)> = vec![
+        ("a drawing", vec![picture_json("a.svg", svg)]),
+        (
+            "a drawing called a picture",
+            vec![picture_json("a.png", svg)],
+        ),
+        ("a page called a picture", vec![picture_json("a.jpg", page)]),
+        ("text", vec![picture_json("a.gif", "zażółć".as_bytes())]),
+        (
+            "a bitmap",
+            vec![picture_json("a.bmp", b"BM\x46\0\0\0\0\0\0\0")],
+        ),
+        ("a script", vec![picture_json("skrypt.sh", PNG)]),
+        ("no name", vec![picture_json("", PNG)]),
+        ("no base64", vec![Value::Object(no_base64)]),
+        ("no object", vec![Value::from("a.png")]),
+        ("too many", nine),
+        (
+            "one too large",
+            vec![picture_json("a.png", &picture_bytes(PNG, largest + 1))],
+        ),
+        (
+            "too large in all",
+            vec![
+                picture_json("a.png", &picture_bytes(PNG, largest)),
+                picture_json("b.png", &picture_bytes(PNG, largest)),
+                picture_json("c.png", PNG),
+            ],
+        ),
+    ];
+    for (what, pictures) in refused {
+        let resp = h.json_req(
+            "POST",
+            "/acp/v1/chats/send",
+            Some(&token),
+            Some(&send_body("Co tu widać?", pictures)),
+        );
+        assert_eq!(resp.status, 400, "{what}");
+        assert_eq!(resp.error_code(), "bad_pictures", "{what}");
+        assert!(
+            next_app_request(&mut h).is_none(),
+            "{what}: the app hears nothing"
+        );
+    }
+
+    // `pictures` that is no list; neither text nor a picture.
+    let mut body = send_body("Co tu widać?", Vec::new());
+    body.insert("pictures", "a.png");
+    let resp = h.json_req("POST", "/acp/v1/chats/send", Some(&token), Some(&body));
+    assert_eq!(
+        (resp.status, resp.error_code().as_str()),
+        (400, "bad_pictures")
+    );
+    let resp = h.json_req(
+        "POST",
+        "/acp/v1/chats/send",
+        Some(&token),
+        Some(&send_body("  ", Vec::new())),
+    );
+    assert_eq!(
+        (resp.status, resp.error_code().as_str()),
+        (400, "bad_request")
+    );
+
+    // More than a message's pictures may weigh at all: refused before it is read.
+    let resp = h.json_req(
+        "POST",
+        "/acp/v1/chats/send",
+        Some(&token),
+        Some(&send_body(
+            "",
+            (0..3)
+                .map(|i| picture_json(&format!("a{i}.png"), &picture_bytes(PNG, largest)))
+                .collect(),
+        )),
+    );
+    assert_eq!(resp.status, 413);
+    assert!(next_app_request(&mut h).is_none());
+
+    // The first message of a conversation: the same pictures, the same refusals.
+    let mut start = Object::new();
+    start.insert("text", "Jak na zdjęciu");
+    start.insert("pictures", Value::Array(vec![picture_json("a.png", svg)]));
+    let resp = h.json_req("POST", "/acp/v1/chats/start", Some(&token), Some(&start));
+    assert_eq!(
+        (resp.status, resp.error_code().as_str()),
+        (400, "bad_pictures")
+    );
+    assert!(next_app_request(&mut h).is_none());
+}
+
+#[test]
+fn a_device_that_publishes_takes_no_pictures() {
+    let mut h = HostHarness::new(AcpHostOptions::default());
+    h.start();
+    let (tok_a, id_a) = h.pair_device("Telefon");
+    let (tok_b, _id_b) = h.pair_device("Laptop");
+    let mut allow = Object::new();
+    allow.insert(
+        "*",
+        Value::Array(vec![Value::from("see"), Value::from("steer")]),
+    );
+    let mut published = Object::new();
+    published.insert("revision", 1_i64);
+    published.insert("chats", Value::Array(Vec::new()));
+    published.insert("allow", allow);
+    let resp = h.json_req(
+        "POST",
+        "/acp/v1/devices/publish",
+        Some(&tok_a),
+        Some(&published),
+    );
+    assert_eq!(resp.status, 200);
+
+    // Its inbox takes a request of a few kilobytes: a picture is refused, and says so.
+    for endpoint in ["chats/send", "chats/start"] {
+        let mut body = send_body("Co tu widać?", vec![picture_json("a.png", PNG)]);
+        body.insert("device", id_a.as_str());
+        let resp = h.json_req(
+            "POST",
+            &format!("/acp/v1/{endpoint}"),
+            Some(&tok_b),
+            Some(&body),
+        );
+        assert_eq!(resp.status, 400, "{endpoint}");
+        assert_eq!(resp.error_code(), "bad_pictures", "{endpoint}");
+    }
+    let inbox = h.json_req("GET", "/acp/v1/devices/inbox", Some(&tok_a), None);
+    assert_eq!(inbox.status, 200);
+    assert!(inbox.json().value("requests").items().is_empty());
+
+    // The text alone goes to its inbox as before.
+    let mut body = send_body("Co tu widać?", Vec::new());
+    body.insert("device", id_a.as_str());
+    let auth = format!("Bearer {tok_b}");
+    let bytes = to_json(&Value::Object(body), JsonFormat::Compact).into_bytes();
+    let _waiting = h.open_request(
+        "POST",
+        "/acp/v1/chats/send",
+        &[
+            ("Authorization", &auth),
+            ("Content-Type", "application/json"),
+        ],
+        &bytes,
+    );
+    let inbox = h.json_req("GET", "/acp/v1/devices/inbox", Some(&tok_a), None);
+    let inbox = inbox.json();
+    let requests = inbox.value("requests").items();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0].to_object().value("endpoint").to_qstring(),
+        "chats/send"
+    );
+
+    // Its pictures come with the notebook's sync, as its pages do.
+    let resp = h.json_req(
+        "GET",
+        &format!("/acp/v1/chats/picture?device={id_a}&name=assets/chat-0123456789abcdef-a.png"),
+        Some(&tok_b),
+        None,
+    );
+    assert_eq!(resp.status, 404);
+}
+
+#[test]
+fn chats_picture_gives_only_pictures_sent_to_conversations() {
+    let mut h = host_with_linked_app();
+    let (token, id) = h.pair_device("Telefon");
+    let jpeg = picture_bytes(JPEG, 2048);
+    {
+        let mut mem = h.mem.borrow_mut();
+        mem.insert_dir("/vault/assets");
+        mem.insert_dir("/vault/Załączniki");
+        mem.insert_file(
+            "/vault/assets/chat-0123456789abcdef-Paragon żabki.jpg",
+            jpeg.clone(),
+        );
+        mem.insert_file("/vault/Załączniki/chat-fedcba9876543210-kot.gif", GIF);
+        mem.insert_file("/vault/assets/photo.png", PNG);
+        mem.insert_file("/vault/assets/chat-photo.png", PNG);
+        // (Called as a conversation's picture, but none by its bytes.)
+        mem.insert_file(
+            "/vault/assets/chat-0123456789abcdef-strona.png",
+            b"<!DOCTYPE html><script>alert(1)</script>",
+        );
+        mem.insert_file(
+            "/vault/assets/chat-0123456789abcdef-wielki.png",
+            picture_bytes(PNG, brulion_acp::MAX_REMOTE_PICTURE_BYTES + 1),
+        );
+        mem.insert_file("/secret-chat-0123456789abcdef-a.png", PNG);
+    }
+    let picture = |h: &mut HostHarness, name: &str, token: Option<&str>| {
+        h.json_req(
+            "GET",
+            &format!("/acp/v1/chats/picture?name={name}"),
+            token,
+            None,
+        )
+    };
+
+    // A picture sent to a conversation: its bytes, said to be what they are and nothing else.
+    let resp = picture(
+        &mut h,
+        "assets/chat-0123456789abcdef-Paragon%20%C5%BCabki.jpg",
+        Some(&token),
+    );
+    assert_eq!(resp.status, 200);
+    assert_eq!(resp.header("Content-Type"), "image/jpeg");
+    assert_eq!(resp.header("X-Content-Type-Options"), "nosniff");
+    assert_eq!(resp.body, jpeg);
+    // (The notebook's folder of attachments is the user's choice.)
+    let resp = picture(
+        &mut h,
+        "Za%C5%82%C4%85czniki/chat-fedcba9876543210-kot.gif",
+        Some(&token),
+    );
+    assert_eq!(resp.status, 200);
+    assert_eq!(resp.header("Content-Type"), "image/gif");
+    assert_eq!(resp.body, GIF);
+
+    // Nobody without a pairing, and nothing else of the notebook or beside it.
+    assert_eq!(
+        picture(
+            &mut h,
+            "assets/chat-0123456789abcdef-Paragon%20%C5%BCabki.jpg",
+            None
+        )
+        .status,
+        401
+    );
+    for name in [
+        "assets/photo.png",
+        "assets/chat-photo.png",
+        "Notatka.md",
+        "assets/chat-0123456789abcdef-brak.png",
+        "assets/chat-0123456789abcdef-strona.png",
+        "../secret-chat-0123456789abcdef-a.png",
+        "/secret-chat-0123456789abcdef-a.png",
+        "assets/../../secret-chat-0123456789abcdef-a.png",
+        "",
+    ] {
+        let resp = picture(&mut h, name, Some(&token));
+        assert_eq!(resp.status, 404, "{name:?}");
+        assert_eq!(resp.error_code(), "not_found", "{name:?}");
+    }
+    let resp = picture(
+        &mut h,
+        "assets/chat-0123456789abcdef-wielki.png",
+        Some(&token),
+    );
+    assert_eq!(
+        (resp.status, resp.error_code().as_str()),
+        (413, "too_large")
+    );
+    let resp = h.json_req(
+        "POST",
+        "/acp/v1/chats/picture?name=assets/chat-0123456789abcdef-a.png",
+        Some(&token),
+        None,
+    );
+    assert_eq!(resp.status, 405);
+
+    // A device that may not see the conversations sees none of their pictures.
+    assert!(acp_grant("/state/acp-remote.json", &id, "steer", h.fs.clone()).ok);
+    let resp = picture(
+        &mut h,
+        "assets/chat-0123456789abcdef-Paragon%20%C5%BCabki.jpg",
+        Some(&token),
+    );
+    assert_eq!((resp.status, resp.error_code().as_str()), (403, "scope"));
+}
+
 #[test]
 fn app_linked_host_starts_without_cli_agents_configured() {
     let mem = Rc::new(RefCell::new(MemStateFs::new()));

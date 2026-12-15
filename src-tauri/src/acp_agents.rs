@@ -1030,15 +1030,18 @@ enum SessionMsg {
     Prompt {
         turn_id: String,
         prompt: String,
+        pictures: Vec<AcpPromptPicture>,
         mode: Option<String>,
         reply: mpsc::Sender<Result<(), String>>,
     },
     QueuePrompt {
         prompt: String,
+        pictures: Vec<AcpPromptPicture>,
         reply: mpsc::Sender<Result<(), String>>,
     },
     SteerPrompt {
         prompt: String,
+        pictures: Vec<AcpPromptPicture>,
         reply: mpsc::Sender<Result<(), String>>,
     },
     ResumeQueue {
@@ -1061,6 +1064,16 @@ enum SessionMsg {
     Stop {
         reply: mpsc::Sender<()>,
     },
+}
+
+/// A picture that goes to the agent with a prompt: an image block where the agent takes pictures,
+/// else a link to its file (`uri`, "" none).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AcpPromptPicture {
+    pub name: String,
+    pub mime_type: String,
+    pub uri: String,
+    pub data: Vec<u8>,
 }
 
 /// Snapshot of one live desktop ACP session exposed to `remote_threads` for `chatLive` / `chatRead`.
@@ -1479,6 +1492,21 @@ struct SessionThreadCtx<R: Runtime> {
     child: Arc<Mutex<Option<Child>>>,
     remote_transport: Option<Arc<RemoteAcpStreamTransport>>,
     startup_tx: Option<StartupReply>,
+    /// The pictures of the prompts that wait in the queue, by the prompt's text (which names
+    /// them: `remote_threads::keep_chat_pictures`).
+    queued_pictures: HashMap<String, Vec<AcpPromptPicture>>,
+}
+
+impl<R: Runtime> SessionThreadCtx<R> {
+    fn keep_queued_pictures(&mut self, prompt: &str, pictures: Vec<AcpPromptPicture>) {
+        if !pictures.is_empty() {
+            self.queued_pictures.insert(prompt.to_owned(), pictures);
+        }
+    }
+
+    fn take_queued_pictures(&mut self, prompt: &str) -> Vec<AcpPromptPicture> {
+        self.queued_pictures.remove(prompt).unwrap_or_default()
+    }
 }
 
 struct TurnTracker {
@@ -1922,8 +1950,16 @@ fn handle_client_events<R: Runtime>(
                 };
                 if let Some(next_prompt) = next_queued {
                     let next_turn = next_id("turn");
-                    let _ =
-                        dispatch_prompt_turn(ctx, client, tracker, next_turn, next_prompt, None);
+                    let pictures = ctx.take_queued_pictures(&next_prompt);
+                    let _ = dispatch_prompt_turn(
+                        ctx,
+                        client,
+                        tracker,
+                        next_turn,
+                        next_prompt,
+                        pictures,
+                        None,
+                    );
                 }
             }
             ClientEvent::Failed { failure, .. } => {
@@ -2064,24 +2100,36 @@ fn handle_client_events<R: Runtime>(
     }
 }
 
+/// A prompt's blocks: its text, then its pictures.
+fn prompt_blocks(prompt: &str, pictures: &[AcpPromptPicture]) -> Vec<Block> {
+    let mut blocks = vec![Block::text_block(prompt)];
+    blocks.extend(
+        pictures
+            .iter()
+            .map(|p| Block::image(&p.data, &p.mime_type, &p.uri, &p.name)),
+    );
+    blocks
+}
+
 fn dispatch_prompt_turn<R: Runtime>(
     ctx: &mut SessionThreadCtx<R>,
     client: &mut Client,
     tracker: &mut TurnTracker,
     turn_id: String,
     prompt: String,
+    pictures: Vec<AcpPromptPicture>,
     mode: Option<String>,
 ) -> Result<(), String> {
     let mut config = BTreeMap::new();
     if let Some(m) = mode.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
         config.insert("mode".to_owned(), QtValue::from(m));
     }
-    let block = Block::text_block(&prompt);
+    let blocks = prompt_blocks(&prompt, &pictures);
     let input = TurnInput {
         cwd: ctx.working_dir.clone(),
         mcp_servers: ctx.mcp_servers.clone(),
-        first_prompt: vec![block.clone()],
-        prompt: vec![block],
+        first_prompt: blocks.clone(),
+        prompt: blocks,
         config,
         turn_id: turn_id.clone(),
         ..TurnInput::default()
@@ -2176,6 +2224,7 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
             Ok(SessionMsg::Prompt {
                 turn_id,
                 prompt,
+                pictures,
                 mode,
                 reply,
             }) => {
@@ -2185,6 +2234,7 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                     &mut tracker,
                     turn_id,
                     prompt,
+                    pictures,
                     mode,
                 );
                 if res.is_ok() {
@@ -2192,7 +2242,11 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                 }
                 let _ = reply.send(res);
             }
-            Ok(SessionMsg::QueuePrompt { prompt, reply }) => {
+            Ok(SessionMsg::QueuePrompt {
+                prompt,
+                pictures,
+                reply,
+            }) => {
                 if !client.running(&ctx.session_id) {
                     let turn_id = next_id("turn");
                     let res = dispatch_prompt_turn(
@@ -2201,6 +2255,7 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                         &mut tracker,
                         turn_id,
                         prompt,
+                        pictures,
                         None,
                     );
                     if res.is_ok() {
@@ -2214,13 +2269,18 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                             let _ = reply.send(Err("Too many queued messages".to_owned()));
                             continue;
                         }
-                        guard.queued_prompts.push_back(prompt);
+                        guard.queued_prompts.push_back(prompt.clone());
                     }
+                    ctx.keep_queued_pictures(&prompt, pictures);
                     bump_chat_live_revision();
                     let _ = reply.send(Ok(()));
                 }
             }
-            Ok(SessionMsg::SteerPrompt { prompt, reply }) => {
+            Ok(SessionMsg::SteerPrompt {
+                prompt,
+                pictures,
+                reply,
+            }) => {
                 if client.running(&ctx.session_id) {
                     client.cancel(&ctx.session_id);
                     tracker.reset();
@@ -2239,6 +2299,7 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                         &mut tracker,
                         turn_id,
                         prompt,
+                        pictures,
                         None,
                     );
                     if r.is_ok() {
@@ -2246,9 +2307,12 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                     }
                     r
                 } else {
-                    let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
-                    guard.queued_prompts.push_front(prompt);
-                    guard.queue_held = false;
+                    {
+                        let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.queued_prompts.push_front(prompt.clone());
+                        guard.queue_held = false;
+                    }
+                    ctx.keep_queued_pictures(&prompt, pictures);
                     bump_chat_live_revision();
                     Ok(())
                 };
@@ -2267,12 +2331,14 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                 bump_chat_live_revision();
                 if let Some(prompt) = next {
                     let turn_id = next_id("turn");
+                    let pictures = ctx.take_queued_pictures(&prompt);
                     let res = dispatch_prompt_turn(
                         &mut ctx,
                         &mut client,
                         &mut tracker,
                         turn_id,
                         prompt,
+                        pictures,
                         None,
                     );
                     if res.is_ok() {
@@ -2772,6 +2838,17 @@ impl AcpAgentsRuntime {
         prompt: String,
         mode: &str,
     ) -> Result<(), String> {
+        self.session_send_with_pictures(session_id, prompt, mode, Vec::new())
+    }
+
+    /// [`Self::session_send_with_mode`] with the pictures the prompt comes with.
+    pub(crate) fn session_send_with_pictures(
+        &self,
+        session_id: &str,
+        prompt: String,
+        mode: &str,
+        pictures: Vec<AcpPromptPicture>,
+    ) -> Result<(), String> {
         let handle = {
             let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
             sessions
@@ -2783,15 +2860,18 @@ impl AcpAgentsRuntime {
         let msg = match mode.trim() {
             "queue" => SessionMsg::QueuePrompt {
                 prompt,
+                pictures,
                 reply: reply_tx,
             },
             "steer" => SessionMsg::SteerPrompt {
                 prompt,
+                pictures,
                 reply: reply_tx,
             },
             _ => SessionMsg::Prompt {
                 turn_id: next_id("turn"),
                 prompt,
+                pictures,
                 mode: None,
                 reply: reply_tx,
             },
@@ -3089,6 +3169,7 @@ impl AcpAgentsRuntime {
             child: child_arc,
             remote_transport: None,
             startup_tx: Some(startup_tx),
+            queued_pictures: HashMap::new(),
         };
         thread::spawn(move || run_session_thread(ctx));
 
@@ -4665,6 +4746,7 @@ pub async fn acp_session_start<R: Runtime>(
             child: child_arc,
             remote_transport,
             startup_tx: Some(startup_tx),
+            queued_pictures: HashMap::new(),
         };
         thread::spawn(move || run_session_thread(ctx));
 
@@ -4726,6 +4808,7 @@ pub async fn acp_session_send<R: Runtime>(
         handle.send_msg(SessionMsg::Prompt {
             turn_id: turn_id.clone(),
             prompt: trimmed_prompt.to_owned(),
+            pictures: Vec::new(),
             mode,
             reply: reply_tx,
         })?;

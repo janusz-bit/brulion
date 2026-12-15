@@ -10,9 +10,11 @@ use brulion_acp::{
     MAX_REMOTE_CHATS, MAX_REMOTE_PARTNERS, MAX_REMOTE_PICTURE_BYTES, MAX_REMOTE_PICTURES,
     REMOTE_WAIT_SECONDS, RemoteChat, RemoteChatChoice, RemoteChatDetail, RemoteChatOption,
     RemoteChatPartner, RemoteChatStep, RemoteChatTool, RemoteChats, RemoteError, RemoteErrorKind,
-    RemotePicture, SendMode, answer_remote_chat, fetch_remote_chat_page, fetch_remote_chats,
-    is_remote_chat_path, keep_end, pictures_json, remote_pictures_from_json, resume_remote_chat,
-    send_remote_chat, set_remote_chat_option, start_remote_thread, stop_remote_chat,
+    RemotePicture, SendMode, answer_remote_chat, chat_picture_display_name, chat_picture_embed,
+    chat_picture_file_name, fetch_remote_chat_page, fetch_remote_chats, is_chat_picture_path,
+    is_remote_chat_path, keep_end, pictures_json, remote_picture_mime, remote_pictures_from_json,
+    resume_remote_chat, send_remote_chat, set_remote_chat_option, split_chat_pictures,
+    start_remote_thread, stop_remote_chat, with_chat_pictures,
 };
 use brulion_qt::base64;
 use brulion_qtjson::{JsonFormat, Object, Value, parse, to_json};
@@ -648,13 +650,26 @@ fn choices_need_values() {
     assert!(RemoteChatOption::from_json(&jo(r#"{"id":"x","choices":[{"name":"Bez"}]}"#)).is_none());
 }
 
+/// A picture's bytes of `len` in all: the format's signature, then filler.
+fn picture_bytes(signature: &[u8], len: usize) -> Vec<u8> {
+    let mut data = signature.to_vec();
+    data.resize(len.max(signature.len()), b'x');
+    data
+}
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
+const JPEG: &[u8] = b"\xff\xd8\xff\xe0";
+const GIF: &[u8] = b"GIF89a";
+const WEBP: &[u8] = b"RIFF\x24\0\0\0WEBPVP8 ";
+
 #[test]
 fn pictures() {
-    let jpeg = base64::encode("\u{ff}\u{d8}\u{ff} zdjęcie".as_bytes());
+    let jpeg = base64::encode(&picture_bytes(JPEG, 24));
     let one = |name: &str, data: &str| format!(r#"{{"name":{},"data":{data}}}"#, q(name));
+    let of = |bytes: &[u8]| q(&base64::encode(bytes));
     let jpeg_json = q(&jpeg);
-    let big = q(&base64::encode(&vec![b'x'; MAX_REMOTE_PICTURE_BYTES + 1]));
-    let half = q(&base64::encode(&vec![b'x'; MAX_REMOTE_PICTURE_BYTES]));
+    let big = of(&picture_bytes(PNG, MAX_REMOTE_PICTURE_BYTES + 1));
+    let half = of(&picture_bytes(PNG, MAX_REMOTE_PICTURE_BYTES));
     let many: Vec<String> = (0..=MAX_REMOTE_PICTURES)
         .map(|i| one(&format!("a{i}.jpg"), &jpeg_json))
         .collect();
@@ -665,11 +680,11 @@ fn pictures() {
         ("null", Value::Null, 0),
         ("empty list", j("[]"), 0),
         ("one", j(&list(&[one("Paragon żabki.jpg", &jpeg_json)])), 1),
-        (
-            "png upper case",
-            j(&list(&[one("EKRAN.PNG", &jpeg_json)])),
-            1,
-        ),
+        ("png upper case", j(&list(&[one("EKRAN.PNG", &of(PNG))])), 1),
+        ("gif", j(&list(&[one("kot.gif", &of(GIF))])), 1),
+        ("old gif", j(&list(&[one("kot.gif", &of(b"GIF87a"))])), 1),
+        ("webp", j(&list(&[one("zrzut.webp", &of(WEBP))])), 1),
+        ("jpeg", j(&list(&[one("zdjęcie.JPEG", &jpeg_json)])), 1),
         ("not a list", Value::from("x"), -1),
         ("no object", j(r#"["a.jpg"]"#), -1),
         ("no picture", j(&list(&[one("skrypt.sh", &jpeg_json)])), -1),
@@ -677,18 +692,63 @@ fn pictures() {
         ("no data", j(&list(&[one("a.jpg", r#""""#)])), -1),
         ("data no string", j(&list(&[one("a.jpg", "7")])), -1),
         ("not base64", j(&list(&[one("a.jpg", r#""!!!*""#)])), -1),
+        // A picture is one by its bytes, whatever it is called …
+        (
+            "a page called a picture",
+            j(&list(&[one(
+                "a.png",
+                &of(b"<!DOCTYPE html><script>alert(1)</script>"),
+            )])),
+            -1,
+        ),
+        (
+            "a drawing called a picture",
+            j(&list(&[one(
+                "a.png",
+                &of(b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>"),
+            )])),
+            -1,
+        ),
+        (
+            "text",
+            j(&list(&[one("a.jpg", &of("zażółć".as_bytes()))])),
+            -1,
+        ),
+        (
+            "a cut signature",
+            j(&list(&[one("a.png", &of(b"\x89PNG"))])),
+            -1,
+        ),
+        (
+            "riff, no webp",
+            j(&list(&[one("a.webp", &of(b"RIFF\x24\0\0\0WAVEfmt "))])),
+            -1,
+        ),
+        // … and of the four formats only, by its name too.
+        (
+            "svg",
+            j(&list(&[one(
+                "a.svg",
+                &of(b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>"),
+            )])),
+            -1,
+        ),
+        ("svg name", j(&list(&[one("a.svg", &of(PNG))])), -1),
+        ("bmp name", j(&list(&[one("a.bmp", &of(PNG))])), -1),
+        ("ico name", j(&list(&[one("a.ico", &of(PNG))])), -1),
+        ("avif name", j(&list(&[one("a.avif", &of(PNG))])), -1),
         ("too many", j(&list(&many)), -1),
-        ("one too large", j(&list(&[one("a.jpg", &big)])), -1),
+        ("one too large", j(&list(&[one("a.png", &big)])), -1),
         (
             "two at the limit",
-            j(&list(&[one("a.jpg", &half), one("b.jpg", &half)])),
+            j(&list(&[one("a.png", &half), one("b.png", &half)])),
             2,
         ),
         (
             "all too large",
             j(&list(&[
-                one("a.jpg", &half),
-                one("b.jpg", &half),
+                one("a.png", &half),
+                one("b.png", &half),
                 one("c.jpg", &jpeg_json),
             ])),
             -1,
@@ -703,15 +763,54 @@ fn pictures() {
 }
 
 #[test]
+fn a_picture_is_named_after_its_bytes() {
+    let read = |name: &str, bytes: &[u8]| {
+        let value = j(&format!(
+            r#"[{{"name":{},"data":{}}}]"#,
+            q(name),
+            q(&base64::encode(bytes))
+        ));
+        remote_pictures_from_json(&value).unwrap()[0].name.clone()
+    };
+    // The name stays when it tells the truth (in any case, "jpg" as "jpeg") …
+    assert_eq!(read("Paragon żabki.JPG", JPEG), "Paragon żabki.JPG");
+    assert_eq!(read("zdjęcie.jpeg", JPEG), "zdjęcie.jpeg");
+    assert_eq!(read("EKRAN.PNG", PNG), "EKRAN.PNG");
+    // … and takes the extension of what the bytes are when it does not.
+    assert_eq!(read("ekran.png", JPEG), "ekran.jpg");
+    assert_eq!(read("kot.jpg", GIF), "kot.gif");
+    assert_eq!(read("zrzut.gif", WEBP), "zrzut.webp");
+    assert_eq!(read("zdjęcie.webp", PNG), "zdjęcie.png");
+
+    for (bytes, mime) in [
+        (PNG, "image/png"),
+        (JPEG, "image/jpeg"),
+        (GIF, "image/gif"),
+        (WEBP, "image/webp"),
+    ] {
+        assert_eq!(remote_picture_mime(bytes), Some(mime));
+    }
+    for bytes in [
+        &b""[..],
+        b"BM\x46\0\0\0\0\0\0\0",
+        b"<svg/>",
+        b"%PDF-1.7",
+        b"\0\0\x01\0\x01\0",
+    ] {
+        assert_eq!(remote_picture_mime(bytes), None, "{bytes:?}");
+    }
+}
+
+#[test]
 fn pictures_round_trip() {
     let sent = vec![
         RemotePicture {
             name: s("Paragon żabki.jpg"),
-            data: vec![0xff, 0xd8, 0xff, 0x00, 0x01],
+            data: picture_bytes(JPEG, 5),
         },
         RemotePicture {
             name: s("ekran.png"),
-            data: b"\x89PNG".to_vec(),
+            data: PNG.to_vec(),
         },
     ];
     assert_eq!(
@@ -721,12 +820,117 @@ fn pictures_round_trip() {
     // A name's folders are dropped: only its file name is taken.
     let odd = j(&format!(
         r#"[{{"name":"../../.ssh/id.jpg","data":{}}},{{"name":"C:\\Users\\a.jpg","data":{}}}]"#,
-        q(&base64::encode(b"x")),
-        q(&base64::encode(b"y"))
+        q(&base64::encode(JPEG)),
+        q(&base64::encode(JPEG))
     ));
     let read = remote_pictures_from_json(&odd).unwrap();
     assert_eq!(read[0].name, "id.jpg");
     assert_eq!(read[1].name, "a.jpg");
+}
+
+#[test]
+fn chat_picture_names() {
+    let token = "0123456789abcdef";
+    let name = chat_picture_file_name(token, "Paragon żabki.jpg");
+    assert_eq!(name, "chat-0123456789abcdef-Paragon żabki.jpg");
+    // (What a file's name may not hold is taken out of it.)
+    assert_eq!(
+        chat_picture_file_name(token, "a/b:c[1]#x.png"),
+        "chat-0123456789abcdef-a b c 1 x.png"
+    );
+    assert_eq!(
+        chat_picture_file_name(token, " ...jpg"),
+        "chat-0123456789abcdef-Untitled.jpg"
+    );
+    // (Nor what a conversation's page would write as a reminder.)
+    assert_eq!(
+        chat_picture_file_name(token, "Paragon ⏰ jutro (@2026-12-20) `x`.png"),
+        "chat-0123456789abcdef-Paragon jutro (2026-12-20) x.png"
+    );
+    let yes = [
+        "assets/chat-0123456789abcdef-Paragon żabki.jpg",
+        "chat-0123456789abcdef-a.png",
+        "Załączniki/2026/chat-ffffffffffffffff-kot.GIF",
+        "assets/chat-0123456789abcdef-zrzut.webp",
+        "assets/chat-0123456789abcdef-zdjęcie.jpeg",
+    ];
+    for path in yes {
+        assert!(is_chat_picture_path(path), "{path}");
+        assert_eq!(
+            split_chat_pictures(&chat_picture_embed(path)),
+            (String::new(), vec![s(path)]),
+            "{path}"
+        );
+    }
+    let no = [
+        "",
+        "assets/photo.png",
+        "assets/chat-photo.png",
+        // (A token of 16 hexadecimal digits, lower case.)
+        "assets/chat-0123456789abcde-a.png",
+        "assets/chat-0123456789ABCDEF-a.png",
+        "assets/chat-0123456789abcdeg-a.png",
+        "assets/chat-0123456789abcdef-.png",
+        "assets/chat-0123456789abcdef-a.svg",
+        "assets/chat-0123456789abcdef-a.md",
+        "assets/chat-0123456789abcdef-a",
+        "/assets/chat-0123456789abcdef-a.png",
+        "../chat-0123456789abcdef-a.png",
+        "assets/../chat-0123456789abcdef-a.png",
+        "assets/./chat-0123456789abcdef-a.png",
+        "assets//chat-0123456789abcdef-a.png",
+        "assets\\chat-0123456789abcdef-a.png",
+        "assets/chat-0123456789abcdef-a.png\0",
+        ".brulion/chat-0123456789abcdef-a.png",
+        "assets/.hidden/chat-0123456789abcdef-a.png",
+        "assets/chat-0123456789abcdef-a.png]]",
+        "assets/chat-0123456789abcdef-a|b.png",
+    ];
+    for path in no {
+        assert!(!is_chat_picture_path(path), "{path:?}");
+    }
+    assert_eq!(
+        chat_picture_display_name("assets/chat-0123456789abcdef-Paragon żabki.jpg"),
+        "Paragon żabki.jpg"
+    );
+    assert_eq!(chat_picture_display_name("assets/photo.png"), "photo.png");
+}
+
+#[test]
+fn chat_pictures_in_a_message() {
+    let a = "assets/chat-0123456789abcdef-Paragon żabki.jpg";
+    let b = "assets/chat-fedcba9876543210-ekran.png";
+    let with = |text: &str, pictures: &[&str]| with_chat_pictures(text, pictures);
+    assert_eq!(with("Co tu widać?", &[]), "Co tu widać?");
+    assert_eq!(
+        with("Co tu widać?", &[a, b]),
+        format!("Co tu widać?\n\n![[{a}]]\n![[{b}]]")
+    );
+    assert_eq!(with("  ", &[a]), format!("![[{a}]]"));
+
+    let split = |text: &str| split_chat_pictures(text);
+    assert_eq!(
+        split(&with("Co tu widać?\nI tu?", &[a, b])),
+        (s("Co tu widać?\nI tu?"), vec![s(a), s(b)])
+    );
+    assert_eq!(split(&with("", &[a])), (String::new(), vec![s(a)]));
+    // (Line ends of any kind; a picture between the lines keeps the lines.)
+    assert_eq!(
+        split(&format!("Przed\r\n![[{a}]]\r\nPo")),
+        (s("Przed\r\nPo"), vec![s(a)])
+    );
+    // What is no picture of a conversation stays in the text.
+    for text in [
+        "Zwykły tekst",
+        "![[assets/photo.png]]",
+        "![[Notatka]]",
+        "Zobacz ![[assets/chat-0123456789abcdef-a.png]] w tekście",
+        "![[assets/chat-0123456789abcdef-a.svg]]",
+        "![[../chat-0123456789abcdef-a.png]]",
+        "```\nkod\n```",
+    ] {
+        assert_eq!(split(text), (s(text), Vec::new()), "{text}");
+    }
 }
 
 #[test]
@@ -735,7 +939,7 @@ fn send_with_pictures() {
     let error: Slot<RemoteError> = slot();
     let pictures = vec![RemotePicture {
         name: s("zdjęcie.jpg"),
-        data: vec![0xff, 0xd8],
+        data: picture_bytes(JPEG, 12),
     }];
     send_remote_chat(
         &*host,
