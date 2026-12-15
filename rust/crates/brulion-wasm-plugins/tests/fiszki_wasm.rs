@@ -1098,6 +1098,30 @@ fn review_session_queue_stats_and_views() {
         ),
         "Antwort zeigen"
     );
+    // The German flashcards are "Lernkarten", as the app's sidebar and settings call them: the
+    // plugin's name, its page's header, the tabs' label and the empty state.
+    assert_eq!(
+        c_de.engine.manifest_of(ID).expect("de manifest").name,
+        "Lernkarten"
+    );
+    let page = params([("shown", vtext("page"))]);
+    let decks_de = c_de.render("decks", &page);
+    assert_eq!(
+        t(&first_of_type(&decks_de, "header", ""), "title"),
+        "Lernkarten"
+    );
+    assert_eq!(
+        t(&first_of_type(&decks_de, "tabs", ""), "label"),
+        "Ansichten der Lernkarten"
+    );
+    let none_de = open_in(&[], "de");
+    assert_eq!(
+        t(
+            &first_of_type(&none_de.render("decks", &page), "empty", ""),
+            "title"
+        ),
+        "Noch keine Lernkarten"
+    );
 
     // typeAnswer on a basic card (wrong answer shows warning + diff, right answer shows success)
     let c_type = open(&[("Nauka.md", "#fiszki\n\nStolica Peru::Lima\n")]);

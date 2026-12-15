@@ -34,10 +34,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Instant;
 
+use brulion_app_shell::ext_registry::builtin_extension_title;
 use brulion_app_shell::{
     ExtensionAppOverlayDto, ExtensionContributionDto, ExtensionDestinationDto,
     ExtensionInputRuleDto, ExtensionTagStyleDto, ExtensionViewReplacementDto, ShellEvent,
-    VaultChangeReason,
+    UiLanguage, VaultChangeReason,
 };
 use brulion_extensions::appapi::{
     Contribution, notebook_setting, notebook_setting_rows, notebook_setting_value,
@@ -1231,18 +1232,16 @@ fn extract_view_title(root: &ExtNodeDto, fallback: &str) -> String {
 // Localized labels for built-in extensions and views
 // ---------------------------------------------------------------------------
 
-fn builtin_name(id: &str, title_pl: &str, title_en: &str, locale: &str) -> String {
-    match locale {
-        "pl" => title_pl.to_owned(),
-        "de" => match id {
-            "silownia" => "Training".to_owned(),
-            "asystent" => "KI-Assistent".to_owned(),
-            "nawyki" => "Gewohnheiten".to_owned(),
-            "fiszki" => "Lernkarten".to_owned(),
-            _ => title_en.to_owned(),
-        },
-        _ => title_en.to_owned(),
-    }
+/// A built-in extension's name in the interface's language, from the one table of the built-in
+/// titles (`brulion-app-shell`'s `builtin_extension_title`): the list of extensions says what the
+/// sidebar, the settings and the extension's own page say.
+fn builtin_name(id: &str, locale: &str) -> String {
+    let lang = match locale {
+        "pl" => UiLanguage::Pl,
+        "de" => UiLanguage::De,
+        _ => UiLanguage::En,
+    };
+    builtin_extension_title(id, lang)
 }
 
 fn builtin_description(id: &str, locale: &str) -> String {
@@ -1272,7 +1271,7 @@ fn builtin_description(id: &str, locale: &str) -> String {
             "Powtórki rozłożone w czasie FSRS-6 dla fiszek i notatek z notesu.".to_owned()
         }
         ("fiszki", "de") => {
-            "FSRS-6 Karteikarten-Wiederholung aus Notizbuch-Seiten.".to_owned()
+            "FSRS-6 Lernkarten-Wiederholung aus Notizbuch-Seiten.".to_owned()
         }
         ("fiszki", _) => {
             "FSRS-6 spaced-repetition flashcards and note reviews extracted from your vault."
@@ -2423,7 +2422,7 @@ impl VmSession {
         let mut out: Vec<Candidate> = Vec::new();
         for builtin in builtin_extensions() {
             let id = builtin.extension.id.clone();
-            let name = builtin_name(&id, builtin.title_pl, builtin.title_en, &self.locale);
+            let name = builtin_name(&id, &self.locale);
             let mut meta = LoadedExtensionMeta {
                 id: id.clone(),
                 name: name.clone(),
@@ -3694,7 +3693,7 @@ fn list_without_vault(locale: &str, enabled_map: &EnabledMap) -> ExtVmListDto {
             let id = b.extension.id;
             let enabled = builtin_enabled(enabled_map, &id);
             ExtensionRuntimeDto {
-                name: builtin_name(&id, b.title_pl, b.title_en, &lang),
+                name: builtin_name(&id, &lang),
                 description: builtin_description(&id, &lang),
                 builtin: true,
                 enabled,
@@ -4792,6 +4791,51 @@ mod tests {
     use super::*;
     use serde_json::json;
     use tempfile::tempdir;
+
+    /// The list of extensions names the built-ins as the rest of the interface does
+    /// (`brulion-app-shell`'s `builtin_extension_title`), and the German flashcards are
+    /// "Lernkarten" in their description too.
+    #[test]
+    fn builtin_names_come_from_the_shell_registry() {
+        for (locale, lang) in [
+            ("pl", UiLanguage::Pl),
+            ("en", UiLanguage::En),
+            ("de", UiLanguage::De),
+        ] {
+            let list = list_without_vault(locale, &EnabledMap::new());
+            for id in ["silownia", "asystent", "nawyki", "fiszki"] {
+                let ext = list
+                    .extensions
+                    .iter()
+                    .find(|e| e.id == id)
+                    .unwrap_or_else(|| panic!("{id} ({locale})"));
+                assert_eq!(
+                    ext.name,
+                    builtin_extension_title(id, lang),
+                    "{id} ({locale})"
+                );
+                assert!(!ext.description.trim().is_empty(), "{id} ({locale})");
+                assert!(
+                    !format!("{} {}", ext.name, ext.description).contains("Karteikarte"),
+                    "{id} ({locale}): {} — {}",
+                    ext.name,
+                    ext.description
+                );
+            }
+        }
+        let german = list_without_vault("de", &EnabledMap::new());
+        let cards = german
+            .extensions
+            .iter()
+            .find(|e| e.id == "fiszki")
+            .expect("fiszki");
+        assert_eq!(cards.name, "Lernkarten");
+        assert!(
+            cards.description.contains("Lernkarten"),
+            "{}",
+            cards.description
+        );
+    }
 
     /// Records the approval `extensions.approveVersion` writes for the file as it is now.
     fn approve(root: &Path, rel: &str) {

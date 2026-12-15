@@ -892,8 +892,8 @@ Der Modus steht in der Notiz selbst (die Eigenschaft `brulion: document` oder `b
 - Daten schreibst du einfach auf Deutsch: „morgen um 9“, „Freitag um 18 Uhr“, „in 2 Stunden“ — in der Datei steht immer `JJJJ-MM-TT HH:MM`.
 - Auf dem Handy funktionieren Erinnerungen auch dann, wenn die App geschlossen ist.
 
-## Karteikarten
-Die Seite [[Spanisch]] ist ein Stapel Karteikarten: Die Zeile `el perro::der Hund` ist eine Frage mit ihrer Antwort, und eine ==Hervorhebung== in einem Absatz ist eine Lücke zum Ausfüllen. Öffne **Karteikarten** in der Seitenleiste, deck die Antwort mit der Leertaste auf und bewerte mit 1–4, wie gut du sie wusstest — Brulion fragt erneut, kurz bevor du sie vergessen würdest, und speichert die Wiederholung neben der Karte.
+## Lernkarten
+Die Seite [[Spanisch]] ist ein Stapel Lernkarten: Die Zeile `el perro::der Hund` ist eine Frage mit ihrer Antwort, und eine ==Hervorhebung== in einem Absatz ist eine Lücke zum Ausfüllen. Öffne **Lernkarten** in der Seitenleiste, deck die Antwort mit der Leertaste auf und bewerte mit 1–4, wie gut du sie wusstest — Brulion fragt erneut, kurz bevor du sie vergessen würdest, und speichert die Wiederholung neben der Karte.
 
 ## Rechnungen
 Ein `calc`-Block rechnet Zeile für Zeile, mit Einheiten, Prozenten, Variablen und Dezimalkomma:
@@ -1205,7 +1205,7 @@ tags: [flashcards/spanisch]
 ---
 # Spanisch
 
-Wörter für die erste Woche. Jede Zeile mit `::` ist eine Karteikarte — öffne **Karteikarten** in der Seitenleiste, um sie zu lernen. Eine Zeile mit `:::` funktioniert in beide Richtungen, und eine Frage mit einer Zeile `?` und der Antwort darunter ist eine Karte über mehrere Zeilen.
+Wörter für die erste Woche. Jede Zeile mit `::` ist eine Lernkarte — öffne **Lernkarten** in der Seitenleiste, um sie zu lernen. Eine Zeile mit `:::` funktioniert in beide Richtungen, und eine Frage mit einer Zeile `?` und der Antwort darunter ist eine Karte über mehrere Zeilen.
 
 ## Tiere
 el perro::der Hund <!--SR:!{today},4,250-->

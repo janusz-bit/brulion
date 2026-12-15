@@ -1499,6 +1499,26 @@ fn views() {
         ),
         "Antwort zeigen"
     );
+    // The German flashcards are "Lernkarten", as the app's sidebar and settings call them: the
+    // page's header, the tabs' label and the empty state.
+    let page = params([("shown", vtext("page"))]);
+    let decks_de = c.render("decks", &page);
+    assert_eq!(
+        t(&first_of_type(&decks_de, "header", ""), "title"),
+        "Lernkarten"
+    );
+    assert_eq!(
+        t(&first_of_type(&decks_de, "tabs", ""), "label"),
+        "Ansichten der Lernkarten"
+    );
+    let none_de = open_in(&[], "de");
+    assert_eq!(
+        t(
+            &first_of_type(&none_de.render("decks", &page), "empty", ""),
+            "title"
+        ),
+        "Noch keine Lernkarten"
+    );
     let studied: Vec<String> = nodes(&c.render0("decks"))
         .into_iter()
         .filter(|n| t(n, "type") == "open" && t(n, "view") == "review")

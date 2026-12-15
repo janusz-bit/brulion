@@ -177,6 +177,19 @@ describe('i18n dictionary parity (pl / en / de) & useI18n', () => {
     }
   });
 
+  it('calls the German flashcards "Lernkarten" everywhere, never "Karteikarten"', () => {
+    // One name on every screen: the sidebar (navFlashcards) says "Lernkarten", so the settings,
+    // the empty states and the buttons do too.
+    expect(de.navFlashcards).toBe('Lernkarten');
+    const other = collectLeafEntries(de)
+      .filter((entry) => typeof entry.value === 'string' && /karteikarte/i.test(entry.value))
+      .map((entry) => `${entry.path}: ${String(entry.value)}`);
+    expect(other).toEqual([]);
+    expect(de.flashcardsNoCardsTitle).toBe('Noch keine Lernkarten');
+    expect(de.flashcardsSettingsTitle).toBe('Lernkarten-Einstellungen');
+    expect(de.fcSetTitle).toBe('Lernkarten & FSRS');
+  });
+
   it('declares SUPPORTED_LANGUAGES matching pl/en/de and safely falls back on unknown runtime language', () => {
     expect(SUPPORTED_LANGUAGES.map((entry) => entry.code)).toEqual(['pl', 'en', 'de']);
     for (const entry of SUPPORTED_LANGUAGES) {

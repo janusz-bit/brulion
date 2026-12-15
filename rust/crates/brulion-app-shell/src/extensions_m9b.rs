@@ -20,6 +20,7 @@ use jiff::civil::{Date, Time};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as JsonValue, json};
 
+use crate::ext_registry::builtin_extension_title;
 use crate::protocol::{
     ExtensionActivateContributionParams, ExtensionActivateContributionResult,
     ExtensionAnswerQuestionParams, ExtensionAnswerQuestionResult, ExtensionApprovalReviewParams,
@@ -71,26 +72,6 @@ fn write_vault_json<T: Serialize>(
         .write_all(&bytes)
         .map_err(|e| RpcError::new("io_error", format!("Cannot write {rel}: {e}")))?;
     Ok(())
-}
-
-/// A built-in extension's title on its sandbox page. The flashcards are "Lernkarten" in German, as
-/// everywhere else in the interface ([`builtin_extension_title`], the sidebar, the settings).
-fn builtin_title_for(id: &str, lang: UiLanguage) -> String {
-    match (id, lang) {
-        ("silownia", UiLanguage::Pl) => "Siłownia".into(),
-        ("silownia", UiLanguage::De) => "Training".into(),
-        ("silownia", _) => "Gym".into(),
-        ("nawyki", UiLanguage::Pl) => "Nawyki".into(),
-        ("nawyki", UiLanguage::De) => "Gewohnheiten".into(),
-        ("nawyki", _) => "Habits".into(),
-        ("fiszki", UiLanguage::Pl) => "Fiszki".into(),
-        ("fiszki", UiLanguage::De) => "Lernkarten".into(),
-        ("fiszki", _) => "Flashcards".into(),
-        ("asystent", UiLanguage::Pl) => "Asystent".into(),
-        ("asystent", UiLanguage::De) => "Assistent".into(),
-        ("asystent", _) => "Assistant".into(),
-        _ => id.to_owned(),
-    }
 }
 
 /// Cryptographic SHA-256 hex digest for approval version tracking (pure Rust, WASM-safe).
@@ -499,7 +480,7 @@ pub fn macros_expand(
         let builtin = builtin_extension(ext_id);
         let is_builtin = !builtin.id.is_empty();
         let ext_title = if is_builtin {
-            builtin_title_for(&builtin.id, lang)
+            builtin_extension_title(&builtin.id, lang)
         } else {
             ext_id.to_owned()
         };
@@ -700,7 +681,7 @@ fn read_extension_source_and_meta(
                 .flatten()
                 .and_then(|b| String::from_utf8(b).ok())
         });
-        let title = builtin_title_for(&builtin.id, lang);
+        let title = builtin_extension_title(&builtin.id, lang);
         let default_src = builtin.embedded_source.unwrap_or_default().to_owned();
         let src = override_src.unwrap_or_else(|| default_src.clone());
         return Some((builtin.id.to_owned(), override_rel, title, src, default_src));
@@ -1169,7 +1150,7 @@ fn is_extension_enabled(
 fn extension_disabled_message(ext_id: &str, lang: UiLanguage) -> String {
     let cid = canonical_ext_id(ext_id.trim());
     let title = if !builtin_extension(cid).id.is_empty() {
-        builtin_title_for(cid, lang)
+        builtin_extension_title(cid, lang)
     } else {
         cid.to_owned()
     };
@@ -1187,7 +1168,7 @@ fn declared_settings_schema(
     let cid = canonical_ext_id(ext_id);
     let builtin = builtin_extension(cid);
     let title = if !builtin.id.is_empty() {
-        builtin_title_for(&builtin.id, lang)
+        builtin_extension_title(&builtin.id, lang)
     } else {
         cid.to_owned()
     };
@@ -1504,7 +1485,7 @@ pub fn extensions_contributions(
     };
     let mut items = Vec::new();
     if is_on("silownia") {
-        let ext_title = crate::ext_registry::builtin_extension_title("silownia", lang);
+        let ext_title = builtin_extension_title("silownia", lang);
         items.push(ExtensionContributionDto {
             extension: "silownia".into(),
             extension_title: ext_title.clone(),
@@ -1545,7 +1526,7 @@ pub fn extensions_contributions(
         });
     }
     if is_on("nawyki") {
-        let ext_title = crate::ext_registry::builtin_extension_title("nawyki", lang);
+        let ext_title = builtin_extension_title("nawyki", lang);
         items.push(ExtensionContributionDto {
             extension: "nawyki".into(),
             extension_title: ext_title.clone(),
@@ -1568,7 +1549,7 @@ pub fn extensions_contributions(
         });
     }
     if is_on("fiszki") {
-        let ext_title = crate::ext_registry::builtin_extension_title("fiszki", lang);
+        let ext_title = builtin_extension_title("fiszki", lang);
         items.push(ExtensionContributionDto {
             extension: "fiszki".into(),
             extension_title: ext_title.clone(),
@@ -1604,7 +1585,7 @@ pub fn extensions_contributions(
         });
     }
     if is_on("asystent") {
-        let ext_title = crate::ext_registry::builtin_extension_title("asystent", lang);
+        let ext_title = builtin_extension_title("asystent", lang);
         items.push(ExtensionContributionDto {
             extension: "asystent".into(),
             extension_title: ext_title.clone(),
@@ -2031,7 +2012,7 @@ pub fn extensions_sandbox_render_view(
         index,
     ) {
         let title = if !builtin_extension(cid).id.is_empty() {
-            builtin_title_for(cid, lang)
+            builtin_extension_title(cid, lang)
         } else if cid.is_empty() {
             tr_sandbox(lang, "Rozszerzenie", "Extension", "Erweiterung").to_owned()
         } else {
@@ -2203,7 +2184,7 @@ pub fn extensions_sandbox_render_view(
 
     let (title, mut children) = match cid {
         "silownia" => (
-            builtin_title_for("silownia", lang),
+            builtin_extension_title("silownia", lang),
             vec![
                 ui_header(
                     tr_sandbox(
@@ -2254,7 +2235,7 @@ pub fn extensions_sandbox_render_view(
             ],
         ),
         "nawyki" => (
-            builtin_title_for("nawyki", lang),
+            builtin_extension_title("nawyki", lang),
             vec![
                 ui_header(
                     tr_sandbox(
@@ -2320,7 +2301,7 @@ pub fn extensions_sandbox_render_view(
             ],
         ),
         "fiszki" => (
-            builtin_title_for("fiszki", lang),
+            builtin_extension_title("fiszki", lang),
             vec![
                 ui_header(
                     tr_sandbox(lang, "Fiszki FSRS", "FSRS Flashcards", "FSRS-Lernkarten"),
@@ -2366,7 +2347,7 @@ pub fn extensions_sandbox_render_view(
             ],
         ),
         "asystent" => (
-            builtin_title_for("asystent", lang),
+            builtin_extension_title("asystent", lang),
             vec![
                 ui_header(
                     tr_sandbox(lang, "Asystent AI", "AI Assistant", "KI-Assistent"),
@@ -3056,7 +3037,7 @@ mod tests {
             date,
             44,
         );
-        assert_eq!(assistant_en.title, "Assistant");
+        assert_eq!(assistant_en.title, "AI Assistant");
         assert_eq!(
             assistant_en.message.as_deref(),
             Some("Context ready: 0 pages, 0 open tasks.")
@@ -3088,19 +3069,10 @@ mod tests {
     fn german_flashcards_have_one_name() {
         // "Lernkarten", as the sidebar and the settings say (web/src/i18n/de.ts navFlashcards),
         // never "Karteikarten" on one screen and "Lernkarten" on the next.
-        let registry = crate::ext_registry::builtin_extension_title("fiszki", UiLanguage::De);
-        assert_eq!(registry, "Lernkarten");
-        assert_eq!(builtin_title_for("fiszki", UiLanguage::De), registry);
-        // The other built-in titles of the two tables that already agree stay agreeing.
-        for lang in [UiLanguage::En, UiLanguage::Pl, UiLanguage::De] {
-            for id in ["silownia", "nawyki", "fiszki"] {
-                assert_eq!(
-                    builtin_title_for(id, lang),
-                    crate::ext_registry::builtin_extension_title(id, lang),
-                    "{id} ({lang:?})"
-                );
-            }
-        }
+        assert_eq!(
+            builtin_extension_title("fiszki", UiLanguage::De),
+            "Lernkarten"
+        );
 
         let date = Date::constant(2026, 12, 10);
         let enabled = HashMap::new();
@@ -3129,6 +3101,61 @@ mod tests {
         );
         assert!(shown.contains("FSRS-Lernkarten"), "{shown}");
         assert!(!shown.contains("Karteikarte"), "{shown}");
+    }
+
+    #[test]
+    fn builtin_titles_come_from_the_registry() {
+        // One table names the built-in extensions (`ext_registry::builtin_extension_title`): the
+        // sandbox page, its settings and the "disabled" message say "KI-Assistent" and "Asystent
+        // AI" like the sidebar and the settings do, never a shorter name of their own.
+        let date = Date::constant(2026, 12, 10);
+        let enabled = HashMap::new();
+        for lang in [UiLanguage::En, UiLanguage::Pl, UiLanguage::De] {
+            for id in ["silownia", "nawyki", "fiszki", "asystent"] {
+                let registry = builtin_extension_title(id, lang);
+                let view = extensions_sandbox_render_view(
+                    &enabled,
+                    None,
+                    None,
+                    &ExtensionSandboxRenderViewParams {
+                        extension_id: id.into(),
+                        view_id: None,
+                        action: None,
+                        payload: None,
+                    },
+                    lang,
+                    date,
+                    47,
+                );
+                assert!(view.ok, "{id} ({lang:?})");
+                assert_eq!(view.title, registry, "{id} ({lang:?})");
+                assert_eq!(
+                    declared_settings_schema(id, lang).0,
+                    registry,
+                    "{id} ({lang:?})"
+                );
+                assert!(
+                    extension_disabled_message(id, lang).contains(&registry),
+                    "{id} ({lang:?})"
+                );
+            }
+        }
+        assert_eq!(
+            builtin_extension_title("asystent", UiLanguage::De),
+            "KI-Assistent"
+        );
+        assert_eq!(
+            builtin_extension_title("asystent", UiLanguage::Pl),
+            "Asystent AI"
+        );
+        assert_eq!(
+            extension_disabled_message("asystent", UiLanguage::De),
+            "Erweiterung KI-Assistent ist deaktiviert."
+        );
+        assert_eq!(
+            extension_disabled_message("asystent", UiLanguage::Pl),
+            "Rozszerzenie Asystent AI jest wyłączone."
+        );
     }
 
     #[test]
