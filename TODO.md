@@ -159,18 +159,6 @@ empty and all open PRs merge.
     Polish diacritics) and Vitest call-count tests for `BasesView`, `RichPageBlocks`, and
     `InlineRichBlock`.
 
-* **Document Bases table keyboard grid in guides (`en`/`pl`/`de`), `ShortcutsModal.tsx`, and
-  `DESIGN.md`** *(proposed by Fable 5.2 in PR #314, 2026-12-14)*
-  * **Scope:** `docs/guide/{en,pl,de}/`, `web/src/shell/ShortcutsModal.tsx`,
-    `web/src/i18n/{en,pl,de}.ts`, `DESIGN.md`
-  * **Problem:** The Bases pages in `docs/guide/{en,pl,de}/`, `web/src/shell/ShortcutsModal.tsx`,
-    and `DESIGN.md` do not document the new Bases table keyboard grid shortcuts (`Arrow`/`Tab`/
-    `Home`/`End`/`F2`/`Shift+Arrow`/`Ctrl+A`/`Ctrl+C`/`V`/`X`/`Delete`/`Ctrl+Z`) or cursor/range
-    visual states.
-  * **Done when:** All three guides, `ShortcutsModal.tsx` (with `en`/`pl`/`de` i18n), and
-    `DESIGN.md` accurately describe the Bases table keyboard grid.
-  * **Tests:** `npm --prefix web run check` and link/consistency check across `docs/guide/{en,pl,de}/`.
-
 * **Add touch range selection and Copy/Paste/Clear bar to Bases table** *(proposed by Fable 5.2 in
   PR #314, 2026-12-14)*
   * **Scope:** `web/src/views/BasesView.tsx`, `web/src/i18n/{en,pl,de}.ts`,
