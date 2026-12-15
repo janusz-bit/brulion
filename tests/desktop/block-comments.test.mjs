@@ -154,3 +154,127 @@ test('after a restart the badges and the block\'s comments are read from the fil
   await app.waitFor({ text: badge(1, 1), exact: true }, 20_000);
   assert.equal((await app.find({ text: 'Komentarze do tego bloku', type: 'button' })).length, 2);
 });
+
+const OGROD_TEXT = 'Ogród: żywopłot z grabu, ścieżka z żółtego żwiru';
+
+test('the block menu\'s "Comment on block" writes a comment about the whole block, nothing selected', async () => {
+  const app = await session.app();
+  const vault = await app.vault();
+  const noteFile = path.join(vault, ...NOTE.split('/'));
+  await app.control.call('open', { ref: 'Projekty/Dom nad jeziorem' });
+  await app.waitFor({ route: { view: 'page', path: NOTE } });
+  await app.waitFor({ text: OGROD_TEXT, exact: true }, 20_000);
+  const before = fs.readFileSync(noteFile, 'utf8');
+  const filesBefore = commentFiles(vault);
+
+  // A right click on the block opens its menu; "Comment on block" opens Comments about it.
+  await app.click({ text: OGROD_TEXT, exact: true }, { button: 'right' });
+  await app.waitFor({ objectName: 'block-menu-comment' });
+  const [action] = await app.find({ objectName: 'block-menu-comment' });
+  assert.match(action.text, /Skomentuj blok/);
+  await app.click({ objectName: 'block-menu-comment' });
+  await app.waitFor({ objectName: 'comment-target-block' });
+  await app.waitFor({ objectName: 'block-menu', gone: true });
+  const [target] = await app.find({ objectName: 'comment-target-block-label' });
+  assert.match(target.text, /^Ogród:/);
+  // No quote: the field shows its placeholder (an empty field is named by it).
+  const [quote] = await app.find({ objectName: 'comment-quote-input' });
+  assert.equal(quote.text, 'Cytowany fragment (opcjonalnie)…');
+  await app.idle();
+  // Not sent yet: nothing is written.
+  assert.equal(fs.readFileSync(noteFile, 'utf8'), before);
+  assert.deepEqual(commentFiles(vault), filesBefore);
+
+  const said = 'Grab czy buk? Żółty żwir zostaje — ąćęłńóśźż';
+  await app.click({ objectName: 'comment-body-input' });
+  await app.type(said);
+  await app.click({ objectName: 'comment-submit-btn' });
+
+  // The block's line got its `^id`, every other line as it was.
+  const id = await until(() => {
+    const found = /^- Ogród: żywopłot z grabu, ścieżka z żółtego żwiru \^([A-Za-z0-9-]+)$/m.exec(
+      fs.readFileSync(noteFile, 'utf8'),
+    );
+    return found ? found[1] : null;
+  }, 'the block has an id in the note');
+  assert.equal(
+    fs.readFileSync(noteFile, 'utf8'),
+    before.replace(`- ${OGROD_TEXT}\n`, `- ${OGROD_TEXT} ^${id}\n`),
+  );
+  // One new comment file: the page, the block, no quote, the text whole.
+  const [made] = await until(() => {
+    const added = commentFiles(vault).filter((name) => !filesBefore.includes(name));
+    return added.length > 0 ? added : null;
+  }, 'the comment has a file');
+  const lines = fs.readFileSync(path.join(vault, COMMENTS, made), 'utf8').split('\n');
+  assert.equal(lines[1], 'note: Projekty/Dom nad jeziorem.md');
+  assert.equal(lines[2], `block: ${id}`);
+  assert.equal(lines.some((line) => line.startsWith('quote:')), false);
+  assert.equal(lines.slice(lines.indexOf('---', 1) + 1).join('\n'), `${said}\n`);
+  await app.waitFor({ text: badge(1, 1), exact: true }, 20_000);
+});
+
+// A long note whose last block is commented: it starts far below the window.
+const LONG = 'Projekty/Długa lista.md';
+const FAR_TEXT = 'Ostatni punkt: żółta łódka przy pomoście';
+const FAR_ID = 'dalekiblok';
+const LONG_TEXT = `${Array.from({ length: 90 }, (_, i) => `- Punkt ${i + 1}: zażółć gęślą jaźń`).join('\n')}\n- ${FAR_TEXT} ^${FAR_ID}\n`;
+const FAR_COMMENT = 'Czy łódka zostaje na zimę?';
+
+/** Whether the note (not the Comments panel, which names the block too) shows the last block. */
+async function farBlockOnScreen(app) {
+  const items = await app.find({ text: FAR_TEXT, exact: false, within: await app.handleOf('page-view') });
+  return items.some((item) => item.onScreen);
+}
+
+/** Opens the page's Comments from its menu (no click on the note, which would scroll it). */
+async function openCommentsFromMenu(app) {
+  await app.click({ objectName: 'page-desktop-more-btn' });
+  await app.waitFor({ objectName: 'page-comments-btn' });
+  await app.click({ objectName: 'page-comments-btn' });
+  await app.waitFor({ objectName: 'comments-panel' });
+}
+
+test('a thread\'s block name scrolls the outline to its block, and Reading mode too', async () => {
+  const app = await session.app();
+  const vault = await app.vault();
+  fs.writeFileSync(
+    path.join(vault, COMMENTS, '20261214-080000-ola-bbbb.md'),
+    `---\nnote: ${LONG}\nblock: ${FAR_ID}\nauthor: Ola\ncreated: 2026-12-14T08:00:00\n---\n${FAR_COMMENT}\n`,
+  );
+  await app.writeNote(LONG, LONG_TEXT);
+  await app.control.call('open', { ref: 'Projekty/Długa lista' });
+  await app.waitFor({ route: { view: 'page', path: LONG } });
+  await app.waitFor({ text: 'Punkt 1: zażółć gęślą jaźń', exact: true }, 20_000);
+  await app.idle();
+  assert.equal(await farBlockOnScreen(app), false, 'the last block starts below the window');
+
+  await openCommentsFromMenu(app);
+  await app.waitFor({ text: FAR_COMMENT, exact: true }, 20_000);
+  // The thread names its block; pressing the name filters the panel and scrolls the note.
+  const [name] = await app.find({
+    text: FAR_TEXT,
+    exact: false,
+    type: 'button',
+    within: await panel(app),
+  });
+  assert.ok(name, 'the thread names its block');
+  await app.click({ handle: name.handle });
+  await app.waitFor({ objectName: 'comments-block-filter' });
+  await until(() => farBlockOnScreen(app), 'the outline shows the block');
+  // Going to the block changes nothing in the note.
+  await app.idle();
+  assert.equal(await app.read(LONG), LONG_TEXT);
+
+  // Reading mode, scrolled back to the top: the filter's block name brings the block in again.
+  await app.key('Ctrl+Shift+E');
+  await app.waitFor({ objectName: 'page-reading-view' });
+  await app.idle();
+  const [body] = await app.find({ objectName: 'page-reading-view' });
+  await app.control.call('scroll', { x: Math.round(body.geometry.x + 40), y: 400, dy: -99_000 });
+  await until(async () => !(await farBlockOnScreen(app)), 'Reading mode is back at the top');
+  await app.click({ objectName: 'comments-block-filter-label' });
+  await until(() => farBlockOnScreen(app), 'Reading mode shows the block');
+  await app.key('Ctrl+Shift+E');
+  await app.waitFor({ objectName: 'page-reading-view', gone: true });
+});

@@ -38,6 +38,8 @@ import {
   X,
 } from 'lucide-react';
 import {
+  cloneElement,
+  isValidElement,
   useCallback,
   useEffect,
   useMemo,
@@ -46,6 +48,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactElement,
   type ReactNode,
 } from 'react';
 import { Badge, BrulionIcon, Button, Chip, SegmentedControl } from '@/components';
@@ -523,6 +526,7 @@ export function PageView({
   const pendingInlineEncrypt = useAppStore((s) => s.pendingInlineEncrypt);
   const clearPendingInlineEncrypt = useAppStore((s) => s.clearPendingInlineEncrypt);
   const setPendingCommentQuote = useAppStore((s) => s.setPendingCommentQuote);
+  const setPendingCommentBlock = useAppStore((s) => s.setPendingCommentBlock);
   const setPendingAgentPrompt = useAppStore((s) => s.setPendingAgentPrompt);
   const renamePage = useAppStore((s) => s.renamePage);
   const togglePageFavorite = useAppStore((s) => s.togglePageFavorite);
@@ -596,6 +600,8 @@ export function PageView({
     null,
   );
   const [readingSelection, setReadingSelection] = useState('');
+  // The block (editor id) Reading mode's selection starts in, when it is one block's text.
+  const readingSelectionBlockRef = useRef<string | null>(null);
   const [focusFirstBlockTick, setFocusFirstBlockTick] = useState(0);
   // Both note modes edit through the block editor (document mode draws it as a document);
   // Source and Reading are views the user switches to.
@@ -1684,6 +1690,17 @@ export function PageView({
     handleOpenComments();
   };
 
+  // "Comment on selection" in Reading mode: the comment is about the block the selection is in,
+  // as in the outline; the block's `^id` is written when the comment is sent (`CommentsPanel`).
+  const handleReadingSelectionComment = (selectedText: string) => {
+    const editorBlockId = readingSelectionBlockRef.current;
+    const block = editorBlockId ? page.blocks.find((b) => b.id === editorBlockId) : undefined;
+    setPendingCommentBlock(
+      block ? { pageId: page.id, editorBlockId: block.id, blockId: block.blockId ?? null } : null,
+    );
+    handleSelectionComment(selectedText);
+  };
+
   const handleSelectionAskAi = (selectedText: string) => {
     setPendingAgentPrompt(selectedText);
     setReadingSelection('');
@@ -1732,6 +1749,13 @@ export function PageView({
       setReadingSelection('');
       return;
     }
+    const start = sel.rangeCount > 0 ? sel.getRangeAt(0).startContainer : sel.anchorNode;
+    const startEl = start instanceof Element ? start : (start?.parentElement ?? null);
+    const blockEl = startEl?.closest<HTMLElement>('[data-reading-block]') ?? null;
+    readingSelectionBlockRef.current =
+      blockEl && readingBodyRef.current.contains(blockEl)
+        ? (blockEl.dataset.readingBlock ?? null)
+        : null;
     setReadingSelection(sel.toString().trim());
   };
 
@@ -1841,6 +1865,21 @@ export function PageView({
     if (detected.richKey && detected.kind !== 'base') readingRichKeys.add(detected.richKey);
   }
   const inlineCalcs = activeRich?.inlineCalcs ?? [];
+  // Reading mode's element of one block names it (`data-reading-block`), so a selection in it
+  // and a comment's "go to the block" find it. Lines shown together (a fence, a table, a callout)
+  // and rich blocks are no one block's text: they name none.
+  const readingBlockById = new Map(readingBlocks.map((b) => [b.id, b]));
+  const sourceBlockText = new Map(blocksWithoutTitle.map((b) => [b.id, b.text]));
+  const markReadingBlock = (node: ReactNode): ReactNode => {
+    if (!isValidElement(node) || typeof node.type !== 'string' || node.key === null) return node;
+    const block = readingBlockById.get(String(node.key));
+    if (!block || readingRich.has(block.id) || sourceBlockText.get(block.id) !== block.text) {
+      return node;
+    }
+    return cloneElement(node as ReactElement<Record<string, unknown>>, {
+      'data-reading-block': block.id,
+    });
+  };
   const noteFootnotes = extractNoteFootnotes(page.content);
   const noteRefLinks = extractReferenceLinks(page.content);
 
@@ -3833,7 +3872,7 @@ export function PageView({
               canFormat={false}
               selectedText={readingSelection}
               onEncryptInline={!isSplitPane ? handleSelectionEncrypt : undefined}
-              onComment={!isSplitPane ? handleSelectionComment : undefined}
+              onComment={!isSplitPane ? handleReadingSelectionComment : undefined}
               onAskAi={handleSelectionAskAi}
             />
           ) : null}
@@ -4057,7 +4096,7 @@ export function PageView({
                     );
                     idx += 1;
                   }
-                  return rendered;
+                  return rendered.map(markReadingBlock);
                 })()}
               </div>
 

@@ -9767,7 +9767,29 @@ input[type='checkbox'].b-switch:focus-visible {
   color: var(--brulion-fg);
 }
 
+/* The filter's block name takes the note to the block. */
+.comments-panel__block-link {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.comments-panel__block-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* A block of Reading mode brought into view from Comments: marked as a moved outline row is. */
+.page-reading-body .reading-block--revealed {
+  border-radius: var(--brulion-radius-sm);
+  animation: eo-just-moved var(--brulion-duration-slow) var(--brulion-ease-enter);
+}
+
 .comment-card__block:focus-visible,
+.comments-panel__block-link:focus-visible,
 .comments-panel__filter-clear:focus-visible,
 .comments-panel__target-clear:focus-visible,
 .block-comment-badge:focus-visible {
