@@ -51,7 +51,7 @@ use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 
 use crate::commands::serve_runtime::{
-    AppSocketBridge, ProcEvent, StdAgentSpawner, StdCommandSpawner, StdGitBackend,
+    AppSocketBridge, ProcEvent, StdAgentSpawner, StdCommandSpawner, StdGitBackend, StdPtyFactory,
     drain_proc_events, probe_tailscale,
 };
 use crate::context::{Call, Context, parse_fixed_now};
@@ -1390,7 +1390,8 @@ pub(crate) fn serve_acp_host(
         log_sink_buf.borrow_mut().push(line.to_owned());
     }));
     host.set_agent_spawner(Box::new(StdAgentSpawner::new(proc_tx.clone())));
-    host.set_command_spawner(Box::new(StdCommandSpawner::new(proc_tx)));
+    host.set_command_spawner(Box::new(StdCommandSpawner::new(proc_tx.clone())));
+    host.set_pty_factory(Box::new(StdPtyFactory::new(proc_tx)));
     host.set_git(Box::new(StdGitBackend));
     host.set_sync(sync_hook);
 

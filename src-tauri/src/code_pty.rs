@@ -493,7 +493,7 @@ fn encode_line_dto(line: &Line, index: isize, columns: usize) -> PtyRowDto {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn snapshot_screen(
+pub(crate) fn snapshot_screen(
     session_id: &str,
     project_id: &str,
     fallback_title: &str,

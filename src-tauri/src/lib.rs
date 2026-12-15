@@ -178,6 +178,7 @@ pub fn run() {
         .manage(extensions_vm::ExtensionsVmRuntime::new())
         .manage(cloud_import::CloudImportRuntime::new())
         .manage(code_pty::PtyTerminalRuntime::new())
+        .manage(remote_threads::RemoteTerminalRuntime::new())
         .manage(local_ai::LocalLlamaRuntime::default())
         .manage(ai::AiStreamRuntime::default())
         .manage(speech::SpeechDictationRuntime::default())
@@ -350,6 +351,11 @@ pub fn run() {
                 remote_threads::acp_remote_thread_resume,
                 remote_threads::acp_remote_project_branches,
                 remote_threads::acp_remote_project_changes,
+                remote_threads::acp_remote_terminal_open,
+                remote_threads::acp_remote_terminal_input,
+                remote_threads::acp_remote_terminal_resize,
+                remote_threads::acp_remote_terminal_snapshot,
+                remote_threads::acp_remote_terminal_close,
                 remote_threads::acp_device_publish_status,
                 media_semantic::pdf_inspect,
                 media_semantic::pdf_add_annotation,
@@ -580,6 +586,8 @@ pub fn run() {
             // The app ends: the open notebook's index cache is written, and the write waited
             // for, so the next start parses nothing again.
             if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<remote_threads::RemoteTerminalRuntime>()
+                    .close_all();
                 index_cache::on_exit(app);
             }
         });
