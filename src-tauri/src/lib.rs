@@ -977,251 +977,1302 @@ mod config_tests {
         );
     }
 
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    enum RustToken {
+        Ident(String),
+        Str(String),
+        Punct(char),
+        /// Non-string literals (numbers, chars, byte/C strings) kept as placeholders so argument
+        /// counts stay accurate in calls like `app.emit("event", 0)`.
+        Other,
+    }
+
+    fn is_ident_start(c: char) -> bool {
+        c == '_' || c.is_alphabetic()
+    }
+
+    fn is_ident_continue(c: char) -> bool {
+        c == '_' || c.is_alphanumeric()
+    }
+
+    fn parse_raw_string(chars: &[char], start: usize) -> Option<(String, usize)> {
+        let mut i = start;
+        let mut hashes = 0usize;
+        while i < chars.len() && chars[i] == '#' {
+            hashes += 1;
+            i += 1;
+        }
+        if i >= chars.len() || chars[i] != '"' {
+            return None;
+        }
+        i += 1;
+        let content_start = i;
+        while i < chars.len() {
+            if chars[i] == '"' {
+                let mut h = 0usize;
+                while h < hashes && i + 1 + h < chars.len() && chars[i + 1 + h] == '#' {
+                    h += 1;
+                }
+                if h == hashes {
+                    let s: String = chars[content_start..i].iter().collect();
+                    return Some((s, i + 1 + hashes));
+                }
+            }
+            i += 1;
+        }
+        None
+    }
+
+    fn parse_quoted_string(chars: &[char], quote_idx: usize) -> (String, usize) {
+        let mut i = quote_idx + 1;
+        let mut out = String::new();
+        while i < chars.len() {
+            let c = chars[i];
+            if c == '"' {
+                return (out, i + 1);
+            }
+            if c == '\\' {
+                i += 1;
+                if i >= chars.len() {
+                    break;
+                }
+                match chars[i] {
+                    'n' => {
+                        out.push('\n');
+                        i += 1;
+                    }
+                    'r' => {
+                        out.push('\r');
+                        i += 1;
+                    }
+                    't' => {
+                        out.push('\t');
+                        i += 1;
+                    }
+                    '0' => {
+                        out.push('\0');
+                        i += 1;
+                    }
+                    '\\' => {
+                        out.push('\\');
+                        i += 1;
+                    }
+                    '"' => {
+                        out.push('"');
+                        i += 1;
+                    }
+                    '\'' => {
+                        out.push('\'');
+                        i += 1;
+                    }
+                    '\n' | '\r' => {
+                        while i < chars.len() && chars[i].is_whitespace() {
+                            i += 1;
+                        }
+                    }
+                    'x' if i + 2 < chars.len() => {
+                        let hex: String = chars[i + 1..i + 3].iter().collect();
+                        if let Ok(byte) = u8::from_str_radix(&hex, 16) {
+                            out.push(byte as char);
+                        }
+                        i += 3;
+                    }
+                    'u' if i + 1 < chars.len() && chars[i + 1] == '{' => {
+                        let mut end = i + 2;
+                        while end < chars.len() && chars[end] != '}' {
+                            end += 1;
+                        }
+                        let hex: String =
+                            chars[i + 2..end].iter().filter(|&&ch| ch != '_').collect();
+                        if let Ok(code) = u32::from_str_radix(&hex, 16)
+                            && let Some(decoded) = char::from_u32(code)
+                        {
+                            out.push(decoded);
+                        }
+                        i = (end + 1).min(chars.len());
+                    }
+                    other => {
+                        out.push(other);
+                        i += 1;
+                    }
+                }
+            } else {
+                out.push(c);
+                i += 1;
+            }
+        }
+        (out, i)
+    }
+
+    fn skip_char_literal(chars: &[char], quote_idx: usize) -> Option<usize> {
+        let next = *chars.get(quote_idx + 1)?;
+        if next == '\\' {
+            let mut i = quote_idx + 2;
+            if i < chars.len() {
+                i += 1;
+            }
+            while i < chars.len() && chars[i] != '\'' {
+                i += 1;
+            }
+            return (i < chars.len()).then_some(i + 1);
+        }
+        if chars.get(quote_idx + 2) == Some(&'\'') {
+            return Some(quote_idx + 3);
+        }
+        None
+    }
+
+    fn tokenize_rust(src: &str) -> Vec<RustToken> {
+        let chars: Vec<char> = src.chars().collect();
+        let mut tokens = Vec::new();
+        let mut i = 0usize;
+        while i < chars.len() {
+            let c = chars[i];
+            if c.is_whitespace() {
+                i += 1;
+                continue;
+            }
+            // Line comment.
+            if c == '/' && chars.get(i + 1) == Some(&'/') {
+                i += 2;
+                while i < chars.len() && chars[i] != '\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            // Nested block comment.
+            if c == '/' && chars.get(i + 1) == Some(&'*') {
+                let mut depth = 1usize;
+                i += 2;
+                while i < chars.len() && depth > 0 {
+                    if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
+                        depth += 1;
+                        i += 2;
+                    } else if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
+                        depth -= 1;
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                }
+                continue;
+            }
+            // Byte/C raw string literals: br"...", br#"..."#, cr"...", cr#"..."#.
+            if matches!(c, 'b' | 'c')
+                && chars.get(i + 1) == Some(&'r')
+                && let Some((_, end)) = parse_raw_string(&chars, i + 2)
+            {
+                tokens.push(RustToken::Other);
+                i = end;
+                continue;
+            }
+            // Byte/C string literals: b"...", c"...".
+            if matches!(c, 'b' | 'c') && chars.get(i + 1) == Some(&'"') {
+                let (_, end) = parse_quoted_string(&chars, i + 1);
+                tokens.push(RustToken::Other);
+                i = end;
+                continue;
+            }
+            // Byte character literal: b'x', b'\''...
+            if c == 'b'
+                && chars.get(i + 1) == Some(&'\'')
+                && let Some(end) = skip_char_literal(&chars, i + 1)
+            {
+                tokens.push(RustToken::Other);
+                i = end;
+                continue;
+            }
+            // Raw string literal: r"...", r#"..."#.
+            if c == 'r'
+                && let Some((s, end)) = parse_raw_string(&chars, i + 1)
+            {
+                tokens.push(RustToken::Str(s));
+                i = end;
+                continue;
+            }
+            // Raw identifier: r#ident.
+            if c == 'r'
+                && chars.get(i + 1) == Some(&'#')
+                && chars.get(i + 2).is_some_and(|&ch| is_ident_start(ch))
+            {
+                let start = i + 2;
+                i = start + 1;
+                while i < chars.len() && is_ident_continue(chars[i]) {
+                    i += 1;
+                }
+                tokens.push(RustToken::Ident(chars[start..i].iter().collect()));
+                continue;
+            }
+            // Normal string literal.
+            if c == '"' {
+                let (s, end) = parse_quoted_string(&chars, i);
+                tokens.push(RustToken::Str(s));
+                i = end;
+                continue;
+            }
+            // Character literal vs lifetime.
+            if c == '\'' {
+                if let Some(end) = skip_char_literal(&chars, i) {
+                    tokens.push(RustToken::Other);
+                    i = end;
+                    continue;
+                }
+                tokens.push(RustToken::Punct('\''));
+                i += 1;
+                continue;
+            }
+            // Numeric literal (kept out of Ident so suffixes like `0u8` do not mimic identifiers).
+            if c.is_ascii_digit() {
+                i += 1;
+                while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
+                    i += 1;
+                }
+                tokens.push(RustToken::Other);
+                continue;
+            }
+            // Identifier.
+            if is_ident_start(c) {
+                let start = i;
+                i += 1;
+                while i < chars.len() && is_ident_continue(chars[i]) {
+                    i += 1;
+                }
+                tokens.push(RustToken::Ident(chars[start..i].iter().collect()));
+                continue;
+            }
+            tokens.push(RustToken::Punct(c));
+            i += 1;
+        }
+        tokens
+    }
+
+    fn closing_delim(open: char) -> Option<char> {
+        match open {
+            '(' => Some(')'),
+            '[' => Some(']'),
+            '{' => Some('}'),
+            _ => None,
+        }
+    }
+
+    /// Returns the index right after the matching closing delimiter for `tokens[open_idx]`.
+    fn find_matching_delim(tokens: &[RustToken], open_idx: usize) -> Option<usize> {
+        let RustToken::Punct(open) = tokens.get(open_idx)? else {
+            return None;
+        };
+        let close = closing_delim(*open)?;
+        let mut depth = 0usize;
+        for (idx, tok) in tokens.iter().enumerate().skip(open_idx) {
+            match tok {
+                RustToken::Punct(ch) if *ch == *open => depth += 1,
+                RustToken::Punct(ch) if *ch == close => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(idx + 1);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// Splits a token slice on top-level commas (outside `()`, `[]`, `{}`).
+    fn split_top_level_commas(tokens: &[RustToken]) -> Vec<&[RustToken]> {
+        let mut parts = Vec::new();
+        let mut start = 0usize;
+        let mut paren = 0usize;
+        let mut bracket = 0usize;
+        let mut brace = 0usize;
+        for (idx, tok) in tokens.iter().enumerate() {
+            match tok {
+                RustToken::Punct('(') => paren += 1,
+                RustToken::Punct(')') => paren = paren.saturating_sub(1),
+                RustToken::Punct('[') => bracket += 1,
+                RustToken::Punct(']') => bracket = bracket.saturating_sub(1),
+                RustToken::Punct('{') => brace += 1,
+                RustToken::Punct('}') => brace = brace.saturating_sub(1),
+                RustToken::Punct(',') if paren == 0 && bracket == 0 && brace == 0 => {
+                    parts.push(&tokens[start..idx]);
+                    start = idx + 1;
+                }
+                _ => {}
+            }
+        }
+        if start < tokens.len() {
+            parts.push(&tokens[start..]);
+        }
+        parts
+    }
+
+    /// True if a `cfg(...)` inner predicate is strictly test-only (`test` or `all(..., test, ...)`),
+    /// returning false for `any(..., test)` and `not(test)`.
+    fn is_test_only_cfg_predicate(pred: &[RustToken]) -> bool {
+        if matches!(pred, [RustToken::Ident(id)] if id == "test") {
+            return true;
+        }
+        if matches!(pred.first(), Some(RustToken::Ident(id)) if id == "all")
+            && matches!(pred.get(1), Some(RustToken::Punct('(')))
+            && find_matching_delim(pred, 1) == Some(pred.len())
+        {
+            return split_top_level_commas(&pred[2..pred.len() - 1])
+                .into_iter()
+                .any(is_test_only_cfg_predicate);
+        }
+        false
+    }
+
+    fn is_cfg_test_attr_inner(inner: &[RustToken]) -> bool {
+        matches!(inner.first(), Some(RustToken::Ident(id)) if id == "cfg")
+            && matches!(inner.get(1), Some(RustToken::Punct('(')))
+            && find_matching_delim(inner, 1) == Some(inner.len())
+            && is_test_only_cfg_predicate(&inner[2..inner.len() - 1])
+    }
+
+    fn skip_single_item(tokens: &[RustToken], mut i: usize) -> usize {
+        // Consume any additional outer attributes on the same item.
+        while i + 1 < tokens.len()
+            && tokens[i] == RustToken::Punct('#')
+            && tokens[i + 1] == RustToken::Punct('[')
+            && let Some(end) = find_matching_delim(tokens, i + 1)
+        {
+            i = end;
+        }
+        // Skip visibility and qualifiers so we can distinguish `const NAME = ...;` from `const fn`.
+        loop {
+            match tokens.get(i) {
+                Some(RustToken::Ident(id)) if id == "pub" => {
+                    i += 1;
+                    if tokens.get(i) == Some(&RustToken::Punct('('))
+                        && let Some(end) = find_matching_delim(tokens, i)
+                    {
+                        i = end;
+                    }
+                }
+                Some(RustToken::Ident(id))
+                    if matches!(id.as_str(), "default" | "async" | "unsafe" | "extern") =>
+                {
+                    i += 1;
+                    if id == "extern" && matches!(tokens.get(i), Some(RustToken::Str(_))) {
+                        i += 1;
+                    }
+                }
+                _ => break,
+            }
+        }
+        let semicolon_only = match tokens.get(i) {
+            Some(RustToken::Ident(id)) if matches!(id.as_str(), "use" | "type" | "static") => true,
+            Some(RustToken::Ident(id)) if id == "const" => {
+                !matches!(tokens.get(i + 1), Some(RustToken::Ident(next)) if next == "fn")
+            }
+            _ => false,
+        };
+        let mut paren = 0usize;
+        let mut bracket = 0usize;
+        let mut brace = 0usize;
+        while i < tokens.len() {
+            match tokens[i] {
+                RustToken::Punct('(') => paren += 1,
+                RustToken::Punct(')') => paren = paren.saturating_sub(1),
+                RustToken::Punct('[') => bracket += 1,
+                RustToken::Punct(']') => bracket = bracket.saturating_sub(1),
+                RustToken::Punct('{') if !semicolon_only && paren == 0 && bracket == 0 => {
+                    return find_matching_delim(tokens, i).unwrap_or(tokens.len());
+                }
+                RustToken::Punct('{') => brace += 1,
+                RustToken::Punct('}') => brace = brace.saturating_sub(1),
+                RustToken::Punct(';') if paren == 0 && bracket == 0 && brace == 0 => {
+                    return i + 1;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        tokens.len()
+    }
+
+    /// Removes `#[cfg(test)]` (and `#[cfg(all(test, ...))]`) items while keeping production code
+    /// and `#[cfg(any(..., test))]` items intact.
+    fn strip_cfg_test_items(tokens: &[RustToken]) -> Vec<RustToken> {
+        let mut out = Vec::with_capacity(tokens.len());
+        let mut i = 0usize;
+        while i < tokens.len() {
+            if tokens[i] == RustToken::Punct('#') {
+                // Inner attribute `#![cfg(test)]` marks the whole module test-only.
+                if tokens.get(i + 1) == Some(&RustToken::Punct('!'))
+                    && tokens.get(i + 2) == Some(&RustToken::Punct('['))
+                    && let Some(end) = find_matching_delim(tokens, i + 2)
+                    && is_cfg_test_attr_inner(&tokens[i + 3..end - 1])
+                {
+                    return Vec::new();
+                }
+                if tokens.get(i + 1) == Some(&RustToken::Punct('['))
+                    && let Some(end) = find_matching_delim(tokens, i + 1)
+                    && is_cfg_test_attr_inner(&tokens[i + 2..end - 1])
+                {
+                    i = skip_single_item(tokens, end);
+                    continue;
+                }
+            }
+            out.push(tokens[i].clone());
+            i += 1;
+        }
+        out
+    }
+
+    fn parse_rust_path(tokens: &[RustToken]) -> Option<Vec<String>> {
+        let mut i = 0usize;
+        if tokens.len() >= 2
+            && tokens[0] == RustToken::Punct(':')
+            && tokens[1] == RustToken::Punct(':')
+        {
+            i = 2;
+        }
+        let mut segments = Vec::new();
+        loop {
+            let RustToken::Ident(seg) = tokens.get(i)? else {
+                return None;
+            };
+            segments.push(seg.clone());
+            i += 1;
+            if i == tokens.len() {
+                return Some(segments);
+            }
+            if tokens.get(i) == Some(&RustToken::Punct(':'))
+                && tokens.get(i + 1) == Some(&RustToken::Punct(':'))
+            {
+                i += 2;
+            } else {
+                return None;
+            }
+        }
+    }
+
+    /// Extracts every Tauri command registered in any `generate_handler![...]` invocation in
+    /// production code (including `#[cfg(...)]`-gated entries).
+    fn extract_registered_commands(src: &str) -> Result<Vec<String>, String> {
+        let tokens = strip_cfg_test_items(&tokenize_rust(src));
+        let mut commands = Vec::new();
+        let mut handler_blocks = 0usize;
+        let mut i = 0usize;
+        while i + 2 < tokens.len() {
+            if matches!(&tokens[i], RustToken::Ident(id) if id == "generate_handler")
+                && tokens[i + 1] == RustToken::Punct('!')
+                && matches!(
+                    tokens[i + 2],
+                    RustToken::Punct('[') | RustToken::Punct('(') | RustToken::Punct('{')
+                )
+            {
+                let end = find_matching_delim(&tokens, i + 2)
+                    .ok_or_else(|| "unterminated generate_handler! invocation".to_owned())?;
+                handler_blocks += 1;
+                for entry in split_top_level_commas(&tokens[i + 3..end - 1]) {
+                    let mut pos = 0usize;
+                    while pos + 1 < entry.len()
+                        && entry[pos] == RustToken::Punct('#')
+                        && entry[pos + 1] == RustToken::Punct('[')
+                    {
+                        pos = find_matching_delim(entry, pos + 1).ok_or_else(|| {
+                            "unterminated attribute inside generate_handler!".to_owned()
+                        })?;
+                    }
+                    let rest = &entry[pos..];
+                    if rest.is_empty() {
+                        continue;
+                    }
+                    let path = parse_rust_path(rest).ok_or_else(|| {
+                        format!("unexpected entry inside generate_handler!: {rest:?}")
+                    })?;
+                    let cmd = path
+                        .last()
+                        .ok_or_else(|| "empty command path in generate_handler!".to_owned())?;
+                    commands.push(cmd.clone());
+                }
+                i = end;
+                continue;
+            }
+            i += 1;
+        }
+        if handler_blocks == 0 {
+            return Err("no tauri::generate_handler![...] invocation found".to_owned());
+        }
+        Ok(commands)
+    }
+
+    fn module_path_for_file(src_root: &std::path::Path, file: &std::path::Path) -> String {
+        let rel = file.strip_prefix(src_root).unwrap_or(file);
+        let mut parts: Vec<String> = rel
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect();
+        if let Some(last) = parts.last_mut()
+            && let Some(stem) = last.strip_suffix(".rs")
+        {
+            *last = stem.to_owned();
+        }
+        if matches!(
+            parts.last().map(String::as_str),
+            Some("lib" | "main" | "mod")
+        ) {
+            parts.pop();
+        }
+        parts.join("::")
+    }
+
+    fn normalize_mod_and_item(current_mod: &str, segments: &[String]) -> Option<(String, String)> {
+        if segments.is_empty() {
+            return None;
+        }
+        let mut resolved: Vec<String> = match segments[0].as_str() {
+            "crate" => Vec::new(),
+            "self" => {
+                if current_mod.is_empty() {
+                    Vec::new()
+                } else {
+                    current_mod.split("::").map(str::to_owned).collect()
+                }
+            }
+            "super" => {
+                let mut base: Vec<String> = if current_mod.is_empty() {
+                    Vec::new()
+                } else {
+                    current_mod.split("::").map(str::to_owned).collect()
+                };
+                base.pop();
+                base
+            }
+            _ => Vec::new(),
+        };
+        let start = if matches!(segments[0].as_str(), "crate" | "self" | "super") {
+            1
+        } else {
+            0
+        };
+        for seg in &segments[start..] {
+            if seg == "super" {
+                resolved.pop();
+            } else if seg != "self" {
+                resolved.push(seg.clone());
+            }
+        }
+        let item = resolved.pop()?;
+        Some((resolved.join("::"), item))
+    }
+
+    fn collect_use_tree(
+        current_mod: &str,
+        prefix: &[String],
+        tree: &[RustToken],
+        out: &mut std::collections::BTreeMap<String, (String, String)>,
+    ) {
+        let mut i = 0usize;
+        if tree.len() >= 2 && tree[0] == RustToken::Punct(':') && tree[1] == RustToken::Punct(':') {
+            i = 2;
+        }
+        let mut segs = prefix.to_vec();
+        while i < tree.len() {
+            match &tree[i] {
+                RustToken::Ident(id) if id == "as" => {
+                    if let Some(RustToken::Ident(alias)) = tree.get(i + 1)
+                        && alias != "_"
+                        && let Some(target) = normalize_mod_and_item(current_mod, &segs)
+                    {
+                        out.insert(alias.clone(), target);
+                    }
+                    return;
+                }
+                RustToken::Ident(id) => {
+                    segs.push(id.clone());
+                    i += 1;
+                    if tree.get(i) == Some(&RustToken::Punct(':'))
+                        && tree.get(i + 1) == Some(&RustToken::Punct(':'))
+                    {
+                        i += 2;
+                    }
+                }
+                RustToken::Punct('{') => {
+                    if let Some(end) = find_matching_delim(tree, i) {
+                        for sub in split_top_level_commas(&tree[i + 1..end - 1]) {
+                            if !sub.is_empty() {
+                                collect_use_tree(current_mod, &segs, sub, out);
+                            }
+                        }
+                    }
+                    return;
+                }
+                RustToken::Punct('*') => return,
+                _ => return,
+            }
+        }
+        if let Some(last) = segs.last()
+            && last != "self"
+            && let Some(target) = normalize_mod_and_item(current_mod, &segs)
+        {
+            out.insert(target.1.clone(), target);
+        }
+    }
+
+    fn extract_use_imports(
+        current_mod: &str,
+        tokens: &[RustToken],
+    ) -> std::collections::BTreeMap<String, (String, String)> {
+        let mut imports = std::collections::BTreeMap::new();
+        let mut i = 0usize;
+        while i < tokens.len() {
+            if matches!(&tokens[i], RustToken::Ident(id) if id == "use") {
+                let mut end = i + 1;
+                let mut depth = 0usize;
+                while end < tokens.len() {
+                    match tokens[end] {
+                        RustToken::Punct('{') => depth += 1,
+                        RustToken::Punct('}') => depth = depth.saturating_sub(1),
+                        RustToken::Punct(';') if depth == 0 => break,
+                        _ => {}
+                    }
+                    end += 1;
+                }
+                if end < tokens.len() {
+                    collect_use_tree(current_mod, &[], &tokens[i + 1..end], &mut imports);
+                    i = end + 1;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        imports
+    }
+
+    fn is_event_const_name(name: &str) -> bool {
+        name == "EVENT" || name.starts_with("EVENT_") || name.ends_with("_EVENT")
+    }
+
+    /// Scans `const NAME: &['static] str = "literal" | PATH;` declarations.
+    fn extract_str_consts(
+        tokens: &[RustToken],
+    ) -> (
+        std::collections::BTreeMap<String, String>,
+        std::collections::BTreeMap<String, Vec<String>>,
+    ) {
+        let mut literals = std::collections::BTreeMap::new();
+        let mut aliases = std::collections::BTreeMap::new();
+        let mut i = 0usize;
+        while i < tokens.len() {
+            if matches!(&tokens[i], RustToken::Ident(id) if id == "const")
+                && let Some(RustToken::Ident(name)) = tokens.get(i + 1)
+                && tokens.get(i + 2) == Some(&RustToken::Punct(':'))
+                && tokens.get(i + 3) == Some(&RustToken::Punct('&'))
+            {
+                let mut pos = i + 4;
+                if tokens.get(pos) == Some(&RustToken::Punct('\''))
+                    && matches!(tokens.get(pos + 1), Some(RustToken::Ident(lt)) if lt == "static")
+                {
+                    pos += 2;
+                }
+                if matches!(tokens.get(pos), Some(RustToken::Ident(ty)) if ty == "str")
+                    && tokens.get(pos + 1) == Some(&RustToken::Punct('='))
+                {
+                    let val_start = pos + 2;
+                    let mut semi = val_start;
+                    while semi < tokens.len() && tokens[semi] != RustToken::Punct(';') {
+                        semi += 1;
+                    }
+                    if semi < tokens.len() {
+                        let rhs = &tokens[val_start..semi];
+                        if let [RustToken::Str(val)] = rhs {
+                            literals.insert(name.clone(), val.clone());
+                        } else if let Some(path) = parse_rust_path(rhs) {
+                            aliases.insert(name.clone(), path);
+                        }
+                        i = semi + 1;
+                        continue;
+                    }
+                }
+            }
+            i += 1;
+        }
+        (literals, aliases)
+    }
+
+    fn tauri_emit_spec(method: &str) -> Option<(usize, usize)> {
+        match method {
+            "emit" | "emit_str" => Some((2, 0)),
+            "emit_to" | "emit_str_to" => Some((3, 1)),
+            "emit_filter" | "emit_str_filter" => Some((3, 0)),
+            _ => None,
+        }
+    }
+
+    fn skip_optional_turbofish(tokens: &[RustToken], mut pos: usize) -> usize {
+        if tokens.get(pos) == Some(&RustToken::Punct(':'))
+            && tokens.get(pos + 1) == Some(&RustToken::Punct(':'))
+            && tokens.get(pos + 2) == Some(&RustToken::Punct('<'))
+        {
+            pos += 3;
+            let mut depth = 1usize;
+            while pos < tokens.len() && depth > 0 {
+                match tokens[pos] {
+                    RustToken::Punct('<') => depth += 1,
+                    RustToken::Punct('>') => depth -= 1,
+                    _ => {}
+                }
+                pos += 1;
+            }
+        }
+        pos
+    }
+
+    struct SourceModule {
+        label: String,
+        mod_path: String,
+        tokens: Vec<RustToken>,
+    }
+
+    fn resolve_const_path(
+        current_mod: &str,
+        imports: &std::collections::BTreeMap<String, (String, String)>,
+        consts: &std::collections::BTreeMap<(String, String), String>,
+        segments: &[String],
+    ) -> Option<String> {
+        if segments.len() == 1 {
+            let name = &segments[0];
+            if let Some(val) = consts.get(&(current_mod.to_owned(), name.clone())) {
+                return Some(val.clone());
+            }
+            if let Some((target_mod, target_name)) = imports.get(name)
+                && let Some(val) = consts.get(&(target_mod.clone(), target_name.clone()))
+            {
+                return Some(val.clone());
+            }
+            // Fallback for glob imports: accept only if unique across all modules.
+            let mut matches = consts
+                .iter()
+                .filter(|((_, cname), _)| cname == name)
+                .map(|(_, val)| val);
+            let first = matches.next()?;
+            if matches.next().is_none() {
+                return Some(first.clone());
+            }
+            return None;
+        }
+        if let Some(key) = normalize_mod_and_item(current_mod, segments)
+            && let Some(val) = consts.get(&key)
+        {
+            return Some(val.clone());
+        }
+        // Handle imported module alias like `use crate::foo as bar; bar::MY_EVENT`.
+        if segments.len() == 2
+            && let Some((target_parent, target_mod)) = imports.get(&segments[0])
+        {
+            let full_mod = if target_parent.is_empty() {
+                target_mod.clone()
+            } else {
+                format!("{target_parent}::{target_mod}")
+            };
+            if let Some(val) = consts.get(&(full_mod, segments[1].clone())) {
+                return Some(val.clone());
+            }
+        }
+        None
+    }
+
+    /// Extracts every Tauri event name defined as an `EVENT` / `EVENT_*` / `*_EVENT` `&str`
+    /// constant or emitted via `.emit*` / `Emitter::emit*` across the supplied Rust modules.
+    fn extract_tauri_events_from_modules(
+        modules: &[SourceModule],
+    ) -> Result<std::collections::BTreeSet<String>, String> {
+        let mut consts: std::collections::BTreeMap<(String, String), String> =
+            std::collections::BTreeMap::new();
+        let mut aliases: Vec<(String, String, Vec<String>)> = Vec::new();
+        let mut imports_by_mod: std::collections::BTreeMap<
+            String,
+            std::collections::BTreeMap<String, (String, String)>,
+        > = std::collections::BTreeMap::new();
+        let mut event_const_keys: Vec<(String, String)> = Vec::new();
+
+        for m in modules {
+            let imports = extract_use_imports(&m.mod_path, &m.tokens);
+            imports_by_mod.insert(m.mod_path.clone(), imports);
+            let (lits, mod_aliases) = extract_str_consts(&m.tokens);
+            for (name, val) in lits {
+                if is_event_const_name(&name) {
+                    event_const_keys.push((m.mod_path.clone(), name.clone()));
+                }
+                consts.insert((m.mod_path.clone(), name), val);
+            }
+            for (name, target) in mod_aliases {
+                if is_event_const_name(&name) {
+                    event_const_keys.push((m.mod_path.clone(), name.clone()));
+                }
+                aliases.push((m.mod_path.clone(), name, target));
+            }
+        }
+
+        // Resolve const-to-const aliases (e.g., `const MY_EVENT: &str = crate::rpc::SHELL_EVENT;`).
+        for _ in 0..8 {
+            let mut progressed = false;
+            for (mod_path, name, target) in &aliases {
+                let key = (mod_path.clone(), name.clone());
+                if consts.contains_key(&key) {
+                    continue;
+                }
+                let empty = std::collections::BTreeMap::new();
+                let imports = imports_by_mod.get(mod_path).unwrap_or(&empty);
+                if let Some(val) = resolve_const_path(mod_path, imports, &consts, target) {
+                    consts.insert(key, val);
+                    progressed = true;
+                }
+            }
+            if !progressed {
+                break;
+            }
+        }
+
+        let mut events = std::collections::BTreeSet::new();
+        for key in &event_const_keys {
+            if let Some(val) = consts.get(key) {
+                events.insert(val.clone());
+            }
+        }
+
+        // Inspect every Tauri `Emitter` call site (`.emit`, `.emit_to`, `.emit_str`, `.emit_str_to`,
+        // `.emit_filter`, `.emit_str_filter`, plus UFCS `Emitter::emit*`).
+        for m in modules {
+            let empty = std::collections::BTreeMap::new();
+            let imports = imports_by_mod.get(&m.mod_path).unwrap_or(&empty);
+            let toks = &m.tokens;
+            let mut i = 0usize;
+            while i < toks.len() {
+                let call = if toks[i] == RustToken::Punct('.')
+                    && let Some(RustToken::Ident(method)) = toks.get(i + 1)
+                    && let Some((arity, event_arg_idx)) = tauri_emit_spec(method)
+                {
+                    let lparen = skip_optional_turbofish(toks, i + 2);
+                    (toks.get(lparen) == Some(&RustToken::Punct('('))).then_some((
+                        method.as_str(),
+                        lparen,
+                        arity,
+                        event_arg_idx,
+                    ))
+                } else if matches!(&toks[i], RustToken::Ident(id) if id == "Emitter")
+                    && toks.get(i + 1) == Some(&RustToken::Punct(':'))
+                    && toks.get(i + 2) == Some(&RustToken::Punct(':'))
+                    && let Some(RustToken::Ident(method)) = toks.get(i + 3)
+                    && let Some((arity, event_arg_idx)) = tauri_emit_spec(method)
+                {
+                    let lparen = skip_optional_turbofish(toks, i + 4);
+                    (toks.get(lparen) == Some(&RustToken::Punct('('))).then_some((
+                        method.as_str(),
+                        lparen,
+                        arity + 1,
+                        event_arg_idx + 1,
+                    ))
+                } else {
+                    None
+                };
+
+                if let Some((method, lparen, expected_arity, event_arg_idx)) = call
+                    && let Some(end) = find_matching_delim(toks, lparen)
+                {
+                    let mut args = split_top_level_commas(&toks[lparen + 1..end - 1]);
+                    if args.last().is_some_and(|a| a.is_empty()) {
+                        args.pop();
+                    }
+                    if args.len() == expected_arity {
+                        let mut event_expr = args[event_arg_idx];
+                        while event_expr.first() == Some(&RustToken::Punct('&')) {
+                            event_expr = &event_expr[1..];
+                        }
+                        match event_expr {
+                            [RustToken::Str(lit)] => {
+                                events.insert(lit.clone());
+                            }
+                            _ => {
+                                let resolved = parse_rust_path(event_expr).and_then(|segs| {
+                                    resolve_const_path(&m.mod_path, imports, &consts, &segs)
+                                });
+                                let Some(event_name) = resolved else {
+                                    return Err(format!(
+                                        "unresolvable Tauri `{method}` event argument in {}: {event_expr:?}",
+                                        m.label
+                                    ));
+                                };
+                                events.insert(event_name);
+                            }
+                        }
+                    }
+                }
+                i += 1;
+            }
+        }
+        Ok(events)
+    }
+
+    fn collect_tauri_events_in_src() -> std::collections::BTreeSet<String> {
+        let src_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files: Vec<std::path::PathBuf> = walkdir::WalkDir::new(&src_root)
+            .into_iter()
+            .map(|entry| entry.expect("walk src-tauri/src"))
+            .filter(|entry| {
+                entry.file_type().is_file()
+                    && entry.path().extension().and_then(|e| e.to_str()) == Some("rs")
+            })
+            .map(|entry| entry.into_path())
+            .collect();
+        files.sort();
+        assert!(
+            !files.is_empty(),
+            "expected Rust sources under src-tauri/src"
+        );
+
+        let modules: Vec<SourceModule> = files
+            .iter()
+            .map(|path| {
+                let raw = std::fs::read_to_string(path)
+                    .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+                let rel = path
+                    .strip_prefix(&src_root)
+                    .unwrap_or(path)
+                    .display()
+                    .to_string();
+                SourceModule {
+                    label: format!("src-tauri/src/{rel}"),
+                    mod_path: module_path_for_file(&src_root, path),
+                    tokens: strip_cfg_test_items(&tokenize_rust(&raw)),
+                }
+            })
+            .collect();
+
+        extract_tauri_events_from_modules(&modules)
+            .unwrap_or_else(|e| panic!("failed to extract Tauri events from src-tauri/src: {e}"))
+    }
+
+    fn markdown_section<'a>(
+        doc: &'a str,
+        heading: &str,
+        stop_prefixes: &[&str],
+    ) -> Result<&'a str, String> {
+        let mut in_section = false;
+        let mut start_offset = 0usize;
+        let mut offset = 0usize;
+        for line in doc.split_inclusive('\n') {
+            let trimmed = line.trim_end_matches(['\r', '\n']);
+            if !in_section {
+                if trimmed == heading {
+                    in_section = true;
+                    start_offset = offset + line.len();
+                }
+            } else if stop_prefixes
+                .iter()
+                .any(|prefix| trimmed.starts_with(prefix))
+            {
+                return Ok(&doc[start_offset..offset]);
+            }
+            offset += line.len();
+        }
+        if in_section {
+            Ok(&doc[start_offset..])
+        } else {
+            Err(format!("docs/TAURI.md lacks section `{heading}`"))
+        }
+    }
+
+    fn extract_documented_commands(doc: &str) -> Result<Vec<String>, String> {
+        let section = markdown_section(doc, "## Native Shell Commands", &["## ", "### "])?;
+        let mut cmds = Vec::new();
+        for line in section.lines() {
+            let trimmed = line.trim();
+            if let Some(rest) = trimmed.strip_prefix("| `")
+                && let Some((cmd, after)) = rest.split_once("` |")
+                && !cmd.is_empty()
+                && !after.is_empty()
+            {
+                cmds.push(cmd.to_owned());
+            }
+        }
+        Ok(cmds)
+    }
+
+    fn extract_documented_events(doc: &str) -> Result<Vec<String>, String> {
+        let section = markdown_section(doc, "### Shell Events", &["## ", "### "])?;
+        let mut events = Vec::new();
+        for line in section.lines() {
+            let trimmed = line.trim_start();
+            let rest = trimmed
+                .strip_prefix("* `")
+                .or_else(|| trimmed.strip_prefix("- `"));
+            if let Some(rest) = rest
+                && let Some((name, _)) = rest.split_once('`')
+                && !name.is_empty()
+            {
+                events.push(name.to_owned());
+            }
+        }
+        Ok(events)
+    }
+
+    fn verify_documented_contract(
+        doc: &str,
+        registered_commands: &[String],
+        code_events: &std::collections::BTreeSet<String>,
+        rpc_method_count: usize,
+    ) -> Result<(), String> {
+        let mut errors = Vec::new();
+
+        let mut registered_set = std::collections::BTreeSet::new();
+        for cmd in registered_commands {
+            if !registered_set.insert(cmd.clone()) {
+                errors.push(format!("duplicate command `{cmd}` in generate_handler!"));
+            }
+        }
+
+        let documented_commands = extract_documented_commands(doc)?;
+        let mut documented_cmd_set = std::collections::BTreeSet::new();
+        for cmd in &documented_commands {
+            if !documented_cmd_set.insert(cmd.clone()) {
+                errors.push(format!(
+                    "duplicate command `{cmd}` in docs/TAURI.md Native Shell Commands"
+                ));
+            }
+        }
+
+        let missing_cmds: Vec<&String> = registered_set.difference(&documented_cmd_set).collect();
+        if !missing_cmds.is_empty() {
+            errors.push(format!(
+                "registered Tauri commands missing from docs/TAURI.md `## Native Shell Commands`: {missing_cmds:?}"
+            ));
+        }
+        let stale_cmds: Vec<&String> = documented_cmd_set.difference(&registered_set).collect();
+        if !stale_cmds.is_empty() {
+            errors.push(format!(
+                "commands documented in docs/TAURI.md `## Native Shell Commands` but not registered in generate_handler!: {stale_cmds:?}"
+            ));
+        }
+
+        let documented_events = extract_documented_events(doc)?;
+        let mut documented_event_set = std::collections::BTreeSet::new();
+        for ev in &documented_events {
+            if !documented_event_set.insert(ev.clone()) {
+                errors.push(format!(
+                    "duplicate event `{ev}` in docs/TAURI.md `### Shell Events`"
+                ));
+            }
+        }
+
+        let missing_events: Vec<&String> = code_events.difference(&documented_event_set).collect();
+        if !missing_events.is_empty() {
+            errors.push(format!(
+                "emitted Tauri events missing from docs/TAURI.md `### Shell Events`: {missing_events:?}"
+            ));
+        }
+        let stale_events: Vec<&String> = documented_event_set.difference(code_events).collect();
+        if !stale_events.is_empty() {
+            errors.push(format!(
+                "events documented in docs/TAURI.md `### Shell Events` but not emitted in src-tauri/src: {stale_events:?}"
+            ));
+        }
+
+        if !doc.contains(&format!("{rpc_method_count}-method")) {
+            errors.push(format!(
+                "docs/TAURI.md does not say the contract has {rpc_method_count} methods"
+            ));
+        }
+
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("\n"))
+        }
+    }
+
     #[test]
     fn documented_events_and_commands_match_the_code() {
         let doc = include_str!("../../docs/TAURI.md");
-        for name in [
-            crate::rpc::SHELL_EVENT,
-            crate::watch::EVENT,
-            crate::tray::QUIT_EVENT,
-            crate::acp_agents::ACP_EVENT,
-            crate::platform_desktop::DEEP_LINK_EVENT,
-            crate::platform_desktop::TRAY_ACTION_EVENT,
-            crate::ipc_server::IPC_UI_REQUEST_EVENT,
-            crate::ipc_server::IPC_ACTION_EVENT,
-            crate::local_ai::LOCAL_MODEL_PROGRESS_EVENT,
-            crate::ai::AI_STREAM_EVENT,
-            crate::speech::SPEECH_PROGRESS_EVENT,
-            crate::speech::DICTATION_UPDATE_EVENT,
-        ] {
-            assert!(
-                doc.contains(&format!("`{name}`")),
-                "{name} not in docs/TAURI.md"
-            );
-        }
-        for cmd in [
-            "rpc",
-            "backup_reveal_file",
-            "default_vault_dir",
-            "allow_vault_assets",
-            "watch_start",
-            "watch_stop",
-            "set_close_to_tray",
-            "quit_app",
-            "show_main_window",
-            "sync_get_config",
-            "sync_save_config",
-            "sync_test_connection",
-            "sync_run_now",
-            "sync_cancel",
-            "sync_get_pending_deletions",
-            "sync_resolve_deletion_guard",
-            "sync_get_history",
-            "sync_clear_history",
-            "sync_keychain_status",
-            "ai_get_config",
-            "ai_save_config",
-            "ai_test_connection",
-            "ai_send_message",
-            "ai_local_models_status",
-            "ai_local_model_download",
-            "ai_local_model_pause",
-            "ai_local_model_delete",
-            "ai_local_model_add_custom",
-            "ai_local_model_set_projector",
-            "ai_local_stop_server",
-            "ai_send_message_stream",
-            "ai_cancel_stream",
-            "ai_apply_proposed_change",
-            "ai_build_report",
-            "acp_share_status",
-            "acp_share_start",
-            "acp_share_stop",
-            "acp_share_create_pairing_code",
-            "acp_share_revoke_device",
-            "acp_share_update_scopes",
-            "acp_remote_overview",
-            "acp_remote_thread_read",
-            "acp_remote_thread_send",
-            "acp_remote_thread_start",
-            "acp_remote_thread_stop",
-            "acp_remote_thread_answer",
-            "acp_remote_thread_option",
-            "acp_remote_thread_resume",
-            "acp_remote_project_branches",
-            "acp_remote_project_changes",
-            "semantic_models_status",
-            "semantic_model_download",
-            "semantic_model_pause",
-            "semantic_model_delete",
-            "speech_models_status",
-            "speech_model_download",
-            "speech_model_pause",
-            "speech_model_delete",
-            "speech_transcribe_file",
-            "speech_dictation_start",
-            "speech_dictation_push_pcm",
-            "speech_dictation_stop",
-            "io_list_capabilities",
-            "io_run_import",
-            "io_analyze_csv_file",
-            "io_run_export",
-            "publish_preview",
-            "publish_to_folder",
-            "publish_list_targets",
-            "publish_save_target",
-            "publish_delete_target",
-            "publish_test_target",
-            "publish_run_target",
-            "publish_unpublish_target",
-            "cloud_mstodo_start_auth",
-            "cloud_mstodo_poll_auth",
-            "cloud_mstodo_cancel_auth",
-            "cloud_mstodo_import",
-            "cloud_onenote_list_notebooks",
-            "cloud_onenote_import",
-            "cloud_todoist_verify",
-            "cloud_todoist_import",
-            "cloud_airtable_list_bases",
-            "cloud_airtable_list_tables",
-            "cloud_airtable_import",
-            "clipper_get_status",
-            "clipper_install_host",
-            "clipper_uninstall_host",
-            "clipper_save_config",
-            "clipper_preview_clip",
-            "github_get_config",
-            "github_save_config",
-            "github_test_connection",
-            "github_sync_now",
-            "github_local_changes",
-            "github_commit_changes",
-            "github_clone_as_vault",
-            "caldav_get_config",
-            "caldav_save_config",
-            "caldav_test_connection",
-            "caldav_sync_now",
-            "caldav_list_events",
-            "caldav_create_event",
-            "caldav_update_event",
-            "caldav_delete_event",
-            "caldav_rsvp_event",
-            "syncthing_get_config",
-            "syncthing_save_config",
-            "syncthing_status",
-            "syncthing_write_stignore",
-            "schedule_list",
-            "schedule_save",
-            "schedule_delete",
-            "schedule_run_now",
-            "schedule_check_due",
-            "webhook_list",
-            "webhook_save",
-            "webhook_delete",
-            "webhook_set_listener",
-            "webhook_test_trigger",
-            "ext_vm_list",
-            "ext_vm_render_view",
-            "ext_vm_dispatch_action",
-            "ext_vm_run_command",
-            "ext_vm_eval_console",
-            "ext_vm_exercises_search",
-            "code_projects_list",
-            "code_projects_add",
-            "code_projects_remove",
-            "code_git_status",
-            "code_git_diff",
-            "code_git_stage",
-            "code_git_discard",
-            "code_git_commit",
-            "code_git_switch_branch",
-            "code_git_checkpoint",
-            "code_files_list",
-            "code_file_read",
-            "code_terminal_exec",
-            "acp_discover_agents",
-            "acp_session_start",
-            "acp_session_send",
-            "acp_session_respond_permission",
-            "acp_session_stop",
-            "acp_session_poll",
-            "agent_usage_summary",
-            "agent_limits_status",
-            "secret_drop_create",
-            "secret_drop_list_or_discard",
-            "acp_devices_manage",
-            "pdf_inspect",
-            "pdf_add_annotation",
-            "media_inspect",
-            "media_save_transcript",
-            "webpicture_download",
-            "docscan_to_pdf",
-            "semantic_status",
-            "semantic_reindex",
-            "semantic_search",
-            "reminders_status",
-            "reminders_preview_sound",
-            "reminders_send_test",
-            "reminders_dismiss_missed",
-            "diag_get_logs",
-            "diag_set_detailed",
-            "diag_clear_logs",
-            "diag_export_logs",
-            "diag_log_event",
-            "desktop_get_settings",
-            "desktop_save_settings",
-            "desktop_take_pending_deep_links",
-            "desktop_open_page_window",
-            "desktop_open_quick_capture",
-            "desktop_open_tray_calendar",
-            "desktop_return_to_main",
-            "app_check_update",
-            "app_dismiss_update",
-            "ipc_get_status",
-            "ipc_set_enabled",
-            "ipc_ui_reply",
-            "ipc_report_ui_state",
-            "ipc_take_pending_actions",
-            "webview_recovery_take",
-            "clipboard_copy_secret",
-        ] {
-            assert!(
-                doc.contains(&format!("| `{cmd}` |")),
-                "{cmd} not in docs/TAURI.md"
-            );
-        }
-        // The contract's size as the document states it is the method table's.
-        let methods = crate::rpc::RPC_METHODS.len();
+        let registered_commands = extract_registered_commands(include_str!("lib.rs"))
+            .expect("extract registered Tauri commands from src-tauri/src/lib.rs");
         assert!(
-            doc.contains(&format!("{methods}-method")),
-            "docs/TAURI.md does not say the contract has {methods} methods"
+            !registered_commands.is_empty(),
+            "expected registered Tauri commands in src-tauri/src/lib.rs"
+        );
+        let code_events = collect_tauri_events_in_src();
+        assert!(
+            !code_events.is_empty(),
+            "expected emitted Tauri events in src-tauri/src"
+        );
+
+        if let Err(err) = verify_documented_contract(
+            doc,
+            &registered_commands,
+            &code_events,
+            crate::rpc::RPC_METHODS.len(),
+        ) {
+            panic!("{err}");
+        }
+    }
+
+    #[test]
+    fn contract_extractors_handle_cfg_commands_all_emit_forms_and_doc_drift() {
+        let sample_lib = r##"
+            fn run() {
+                let _ = tauri::generate_handler![
+                    commands::rpc,
+                    #[cfg(desktop)]
+                    platform_desktop::desktop_only_cmd,
+                    #[cfg(all(unix, not(target_os = "android")))]
+                    unix_mod::sub::nested_cmd,
+                    // commented::ignored_cmd,
+                    /* multi-line /* nested */ block::ignored_cmd, */
+                ];
+                #[cfg(feature = "extra")]
+                let _ = generate_handler!(extra::feature_cmd);
+            }
+
+            #[cfg(test)]
+            mod tests {
+                fn fake() {
+                    let _ = tauri::generate_handler![tests::must_not_be_extracted];
+                }
+            }
+        "##;
+        let cmds = extract_registered_commands(sample_lib).expect("extract sample commands");
+        assert_eq!(
+            cmds,
+            vec!["rpc", "desktop_only_cmd", "nested_cmd", "feature_cmd"]
+        );
+
+        let sample_modules = vec![
+            SourceModule {
+                label: "src-tauri/src/alpha.rs".to_owned(),
+                mod_path: "alpha".to_owned(),
+                tokens: strip_cfg_test_items(&tokenize_rust(
+                    r##"
+                    pub const EVENT_ALPHA: &str = "brulion://alpha";
+                    const UNEMITTED_EVENT: &str = "brulion://const-only";
+                    const NON_EVENT_LABEL: &str = "hello";
+                    fn emit_stuff() {
+                        let quote = '"';
+                        let _raw = r#"app.emit("brulion://inside-raw-string", ())"#;
+                        /* /* app.emit("brulion://inside-comment", ()); */ */
+                        app.emit("brulion://literal-emit", 1);
+                        app.emit("brulion://char-payload-emit", 'x');
+                        window.emit_to("main", EVENT_ALPHA, 2,);
+                        app.emit_filter::<&str>("brulion://filtered-emit", 3, |_| true);
+                        tauri::Emitter::emit_str(&app, "brulion://ufcs-emit", "{}");
+                    }
+                    #[cfg(any(unix, test))]
+                    fn unix_and_test_emit() {
+                        app.emit("brulion://unix-any-test", ());
+                    }
+                    #[cfg(test)]
+                    fn test_only_helper() {
+                        app.emit("brulion://must-ignore-test-fn", ());
+                    }
+                    #[cfg(all(test, unix))]
+                    mod tests {
+                        const TEST_EVENT: &str = "brulion://must-ignore-test-mod";
+                        fn t() {
+                            app.emit(TEST_EVENT, ());
+                        }
+                    }
+                    "##,
+                )),
+            },
+            SourceModule {
+                label: "src-tauri/src/beta.rs".to_owned(),
+                mod_path: "beta".to_owned(),
+                tokens: strip_cfg_test_items(&tokenize_rust(
+                    r#"
+                    use crate::alpha::EVENT_ALPHA as ALIASED_ALPHA;
+                    pub const EVENT: &str = "brulion://beta-watch";
+                    fn fire() {
+                        app.emit(ALIASED_ALPHA, ());
+                        app.emit(EVENT, ());
+                        app.emit(crate::alpha::EVENT_ALPHA, ());
+                    }
+                    "#,
+                )),
+            },
+        ];
+        let events =
+            extract_tauri_events_from_modules(&sample_modules).expect("extract sample events");
+        let expected: std::collections::BTreeSet<String> = [
+            "brulion://alpha",
+            "brulion://const-only",
+            "brulion://literal-emit",
+            "brulion://char-payload-emit",
+            "brulion://filtered-emit",
+            "brulion://ufcs-emit",
+            "brulion://unix-any-test",
+            "brulion://beta-watch",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        assert_eq!(events, expected);
+
+        // Dynamic/unresolvable emit argument must fail loudly rather than silently passing.
+        let unresolvable = vec![SourceModule {
+            label: "src-tauri/src/bad.rs".to_owned(),
+            mod_path: "bad".to_owned(),
+            tokens: strip_cfg_test_items(&tokenize_rust(
+                r#"fn bad(name: &str) { app.emit(name, ()); }"#,
+            )),
+        }];
+        let err = extract_tauri_events_from_modules(&unresolvable)
+            .expect_err("dynamic event name must fail extraction");
+        assert!(err.contains("unresolvable"), "unexpected error: {err}");
+
+        // Doc verification must fail when either a command or an event is missing or stale.
+        let good_doc = "\
+221-method contract
+
+## Native Shell Commands
+
+| Command | Args | Returns |
+|---|---|---|
+| `rpc` | – | ok |
+| `desktop_only_cmd` | – | ok |
+| `nested_cmd` | – | ok |
+| `feature_cmd` | – | ok |
+
+### Shell Events
+
+* `brulion://alpha` — alpha.
+* `brulion://beta-watch` — beta.
+* `brulion://char-payload-emit` — char.
+* `brulion://const-only` — const.
+* `brulion://filtered-emit` — filtered.
+* `brulion://literal-emit` — literal.
+* `brulion://ufcs-emit` — ufcs.
+* `brulion://unix-any-test` — unix.
+
+## Typed RPC Methods
+";
+        verify_documented_contract(good_doc, &cmds, &events, 221).expect("matching doc passes");
+
+        let missing_cmd_doc = good_doc.replace("| `feature_cmd` | – | ok |\n", "");
+        let cmd_err = verify_documented_contract(&missing_cmd_doc, &cmds, &events, 221)
+            .expect_err("missing command must fail");
+        assert!(
+            cmd_err.contains("feature_cmd"),
+            "unexpected error: {cmd_err}"
+        );
+
+        let missing_event_doc = good_doc.replace("* `brulion://beta-watch` — beta.\n", "");
+        let ev_err = verify_documented_contract(&missing_event_doc, &cmds, &events, 221)
+            .expect_err("missing event must fail");
+        assert!(
+            ev_err.contains("brulion://beta-watch"),
+            "unexpected error: {ev_err}"
         );
     }
 
     #[test]
     fn all_tauri_event_names_are_valid_tauri_v2_identifiers() {
         // Tauri v2 strictly allows only [A-Za-z0-9\-/:_] in event names (dots fail with
-        // IllegalEventName at runtime). Guard every emitted event constant here.
-        for name in [
-            crate::rpc::SHELL_EVENT,
-            crate::watch::EVENT,
-            crate::tray::QUIT_EVENT,
-            crate::acp_agents::ACP_EVENT,
-            crate::platform_desktop::DEEP_LINK_EVENT,
-            crate::platform_desktop::TRAY_ACTION_EVENT,
-            crate::ipc_server::IPC_UI_REQUEST_EVENT,
-            crate::ipc_server::IPC_ACTION_EVENT,
-            crate::local_ai::LOCAL_MODEL_PROGRESS_EVENT,
-            crate::ai::AI_STREAM_EVENT,
-            crate::speech::SPEECH_PROGRESS_EVENT,
-            crate::speech::DICTATION_UPDATE_EVENT,
-            crate::automation::AUTOMATION_RULE_FIRED_EVENT,
-            crate::automation::SCHEDULE_RAN_EVENT,
-            crate::code_pty::EVENT_TERMINAL_OUTPUT,
-            crate::services::MCP_STATUS_EVENT,
-            crate::services::HOOK_SERVER_STATUS_EVENT,
-            crate::sync::SYNC_PROGRESS_EVENT,
-        ] {
+        // IllegalEventName at runtime). Guard every emitted event and event constant here.
+        let events = collect_tauri_events_in_src();
+        assert!(!events.is_empty(), "expected at least one Tauri event");
+        for name in &events {
             assert!(
                 !name.is_empty()
                     && name
