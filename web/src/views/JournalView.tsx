@@ -1,10 +1,11 @@
 import { AlarmClock, Bell, Check, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BrulionIcon, Button, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { normalizeRpcError, type MarginTick } from '@/rpc';
 import { resolveNoteAssetUrl } from '@/shell/assetUrls';
 import { BlockOutliner } from '@/shell/BlockOutliner';
+import { collectLightboxGallery, ImageLightbox, type LightboxImageItem } from '@/shell/OfmBlocks';
 import { markdownToPreviewText } from '@/shell/plainText';
 import { useAppStore } from '@/store/appStore';
 import { useJournalRichBlocks } from './journalRichBlocks';
@@ -93,7 +94,13 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
   const journalDayContext = useAppStore((s) => s.journalDayContext);
   const attachments = useAppStore((s) => s.attachments);
   const pushToast = useAppStore((s) => s.pushToast);
-  const [lightboxImage, setLightboxImage] = useState<{ src: string; alt: string } | null>(null);
+  // The shared fullscreen viewer, with every picture the stream shows as its gallery.
+  const [lightbox, setLightbox] = useState<{ images: LightboxImageItem[]; index: number } | null>(
+    null,
+  );
+  const streamRef = useRef<HTMLDivElement | null>(null);
+  // The picture last clicked: tells two embeds of one file apart when the gallery opens.
+  const clickedImageRef = useRef<Element | null>(null);
   const resolveAssetUrl = (target: string): string | null =>
     resolveNoteAssetUrl(target, vaultPath, attachments);
   const openPage = useAppStore((s) => s.openPage);
@@ -244,7 +251,14 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
   // day's plan and tasks are in the side panel's "Day" tab, the weekly and monthly notes and
   // the quick capture in the command palette.
   return (
-    <div className={canvasClass} data-testid="journal-view">
+    <div
+      ref={streamRef}
+      className={canvasClass}
+      data-testid="journal-view"
+      onClickCapture={(e) => {
+        clickedImageRef.current = e.target instanceof HTMLImageElement ? e.target : null;
+      }}
+    >
       {!missedBannerDismissed && visibleMissed.length > 0 ? (
         <div
           className="jv-missed"
@@ -494,7 +508,11 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
               richBlocks={dayRichBlocks[day.pageId] ?? null}
               onOpenLink={(title) => openLinkedTitle(title, day.heading, day.pageId)}
               onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
-              onOpenImage={(src, alt) => setLightboxImage({ src, alt })}
+              onOpenImage={(src, alt) =>
+                setLightbox(
+                  collectLightboxGallery(streamRef.current, { src, alt }, clickedImageRef.current),
+                )
+              }
               resolveAssetUrl={resolveAssetUrl}
               onClickTick={handleTickClick}
             />
@@ -502,21 +520,13 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
         );
       })}
 
-      <Modal
-        open={lightboxImage !== null}
-        onClose={() => setLightboxImage(null)}
-        ariaLabel={lightboxImage?.alt ?? ''}
-      >
-        {lightboxImage ? (
-          <div className="image-lightbox" data-testid="journal-image-lightbox">
-            <img
-              src={lightboxImage.src}
-              alt={lightboxImage.alt}
-              className="image-lightbox__img"
-            />
-          </div>
-        ) : null}
-      </Modal>
+      {lightbox ? (
+        <ImageLightbox
+          images={lightbox.images}
+          initialIndex={lightbox.index}
+          onClose={() => setLightbox(null)}
+        />
+      ) : null}
 
       <Modal
         open={jumpOpen}

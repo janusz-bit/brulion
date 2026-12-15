@@ -35,6 +35,7 @@ import {
 } from '@/rpc';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { canPlayEmbeddedMedia, embeddedMediaKind } from '@/shell/MediaEmbedTiles';
+import { ImageLightbox } from '@/shell/OfmBlocks';
 import { InlineConfirm } from './SettingsM7Primitives';
 import { PdfVisualPreview, PDF_ZOOM_LEVELS, type PdfZoomLevel } from './PdfVisualPreview';
 import { useAppStore } from '@/store/appStore';
@@ -145,6 +146,8 @@ export function AttachmentsView() {
 
   const [layout, setLayout] = useState<'grid' | 'list'>('grid');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // The drawer's picture opened in the fullscreen viewer (zoom, pan, pinch).
+  const [imageViewerOpen, setImageViewerOpen] = useState(false);
   const [activePdfPage, setActivePdfPage] = useState(1);
   const [pdfZoom, setPdfZoom] = useState<PdfZoomLevel>(100);
   const [pdfPreviewVisible, setPdfPreviewVisible] = useState(true);
@@ -317,6 +320,11 @@ export function AttachmentsView() {
     setSelectedId(null);
   });
 
+  // The viewer belongs to the attachment it was opened for.
+  useEffect(() => {
+    setImageViewerOpen(false);
+  }, [selectedId]);
+
   // Load real PDF outline & annotations via Tauri when a PDF attachment is selected
   useEffect(() => {
     if (!selectedItem || selectedItem.kind !== 'pdf' || !isNative) {
@@ -430,6 +438,8 @@ export function AttachmentsView() {
   useEffect(() => {
     if (!selectedItem) return;
     const onKeyDown = (event: KeyboardEvent) => {
+      // The fullscreen viewer is on top and has its own keys (Escape closes it, not the drawer).
+      if (imageViewerOpen) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         setSelectedId(null);
@@ -452,7 +462,7 @@ export function AttachmentsView() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedItem]);
+  }, [selectedItem, imageViewerOpen]);
 
   const pdfCount = useMemo(
     () => attachments.filter((item) => item.kind === 'pdf').length,
@@ -1183,12 +1193,27 @@ export function AttachmentsView() {
             <div className="attachment-drawer__body">
               {selectedItem.kind === 'image' && selectedPreviewUrl ? (
                 <div className="attachment-lightbox__frame" data-testid="attachment-image-preview">
-                  <img
-                    src={selectedPreviewUrl}
-                    alt={selectedItem.name}
-                    className="attachment-lightbox__img"
-                  />
+                  <button
+                    type="button"
+                    className="attachment-lightbox__open"
+                    data-testid="attachment-image-open"
+                    aria-label={`${t('mediaImageOpen')}: ${selectedItem.name}`}
+                    onClick={() => setImageViewerOpen(true)}
+                  >
+                    <img
+                      src={selectedPreviewUrl}
+                      alt={selectedItem.name}
+                      className="attachment-lightbox__img"
+                    />
+                  </button>
                 </div>
+              ) : null}
+              {imageViewerOpen && selectedItem.kind === 'image' && selectedPreviewUrl ? (
+                <ImageLightbox
+                  images={[{ src: selectedPreviewUrl, alt: selectedItem.name }]}
+                  initialIndex={0}
+                  onClose={() => setImageViewerOpen(false)}
+                />
               ) : null}
 
               {selectedItem.kind === 'pdf' ? (
