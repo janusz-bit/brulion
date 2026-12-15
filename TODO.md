@@ -60,19 +60,6 @@ empty and all open PRs merge.
     latencies) and a desktop E2E test in `tests/desktop/` typing a 40-character command in one
     `app type` call and asserting exact output order in the terminal.
 
-* **P1: Reload Agents view Changes panel on open and when an agent turn ends** *(proposed by Fable
-  5.2 in PR #482, verified 2026-12-15)*
-  * **Scope:** `web/src/views/CodeView.tsx`, `web/src/views/AgentsView.tsx`,
-    `tests/desktop/agents-changes-reload.test.mjs`
-  * **Problem:** Git status is only loaded when `activeProjectId` changes (`CodeView.tsx:489`);
-    toggling the Changes panel (`AgentsView.tsx:2167`) or finishing an ACP/agent turn does not
-    reload git status, leaving the panel showing "Working tree is clean" after an agent edits
-    project files.
-  * **Done when:** Opening the Changes panel and completing an agent turn both refresh git status
-    for the active project so modified/untracked files and badge counts appear immediately.
-  * **Tests:** Vitest reload tests for `AgentsView`/`CodeView` and a desktop E2E test with the
-    scripted agent editing a repo file and verifying the Changes panel shows the modified file.
-
 * **P1: Route project thread composer messages to its linked live ACP agent session** *(proposed by
   Fable 5.2 in PR #482, verified 2026-12-15)*
   * **Scope:** `web/src/store/appStore.ts`, `web/src/views/AgentsView.tsx`,
