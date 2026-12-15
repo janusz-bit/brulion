@@ -327,7 +327,7 @@ describe('Bases table touch range selection', () => {
 
     fireEvent.click(screen.getByTestId('base-grid-bar-copy'));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('W trakcie\tWysoki\nGotowe\tŚredni'));
-    expect(screen.getByTestId('base-grid-live')).toHaveTextContent('4');
+    await waitFor(() => expect(screen.getByTestId('base-grid-live')).toHaveTextContent('4'));
 
     fireEvent.click(screen.getByTestId('base-grid-bar-clear'));
     await waitFor(() => expect(batches).toHaveLength(1));
