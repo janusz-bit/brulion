@@ -99,12 +99,21 @@ pub struct IndexCacheStep {
 /// matches the text just read (size and content key), parsed otherwise; a cache that is missing,
 /// damaged or written for another notebook, configuration, version or time zone is not used at
 /// all. `cache` = `None` reads no cache. The full-text index comes from the cache's section when
-/// it has one; the documents of notes parsed here are left for the first search or
-/// [`crate::AppShell::warm_search_index`].
+/// it has one.
+///
+/// `workers` (`ShellConfig::index_load_workers`) read, decode and parse the notes and prepare
+/// their full-text documents while this thread merges (docs/PERFORMANCE.md "Cold start on worker
+/// threads"); the call returns when every note is in (`IndexLoader::finish`), the documents set
+/// on the full-text index with them, so [`crate::AppShell::warm_search_index`] has nothing left
+/// (but for a cache whose full-text section was saved before it was complete: the workers make
+/// no document of a note taken from a cache with a section). Without threads (the default pool:
+/// the browser build) everything runs here and the documents of notes parsed here are left for
+/// the first search or `warm_search_index`.
 pub(crate) fn load_index(
     vault: &mut Vault,
     zone: &TimeZone,
     cache: Option<(&IndexCacheConfig, &str)>,
+    workers: &WorkerPool,
 ) -> (VaultIndex, LoaderStats) {
     let mut index = VaultIndex::new(dialect_config(vault.config()));
     // Before any note is read: task clocks are local wall-clock times.
@@ -117,9 +126,9 @@ pub(crate) fn load_index(
             .unwrap_or_default(),
         ..LoaderOptions::default()
     };
-    // Inline: the notes are read and merged on this thread (the open already runs beside the
-    // window, docs/TAURI.md "The cold start").
-    let mut loader = IndexLoader::new(WorkerPool::default(), options);
+    // The open already runs beside the window (docs/TAURI.md "The cold start"); `finish` waits
+    // for the workers and takes the files none of them started itself.
+    let mut loader = IndexLoader::new(workers.clone(), options);
     let files = vault.files();
     loader.start(vault, &mut index, &files);
     loader.finish(vault, &mut index);

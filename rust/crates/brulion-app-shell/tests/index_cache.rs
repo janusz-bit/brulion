@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 use std::io::Read;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use brulion_app_shell::{
@@ -51,10 +51,16 @@ impl Clock for ManualClock {
     }
 }
 
+/// Something [`CountingFs`] does the first time `path` is looked at after the notebook's folder
+/// was listed (`Vault::open`'s scan): a change by another program while the index loads.
+type StatHook = (String, Box<dyn FnOnce() + Send>);
+
 /// Counts the whole-file reads of every path (the notes an open reads).
 struct CountingFs {
     inner: MemFs,
     reads: Mutex<HashMap<String, u32>>,
+    listed: AtomicBool,
+    on_stat: Mutex<Option<StatHook>>,
 }
 
 impl CountingFs {
@@ -62,7 +68,19 @@ impl CountingFs {
         Arc::new(Self {
             inner,
             reads: Mutex::new(HashMap::new()),
+            listed: AtomicBool::new(false),
+            on_stat: Mutex::new(None),
         })
+    }
+
+    /// Runs `hook` once, when `path` is first looked at after the notebook's folder was listed.
+    fn on_stat_after_scan(&self, path: &str, hook: impl FnOnce() + Send + 'static) {
+        *self.on_stat.lock().unwrap() = Some((path.to_owned(), Box::new(hook)));
+    }
+
+    /// Whether the hook of [`Self::on_stat_after_scan`] ran.
+    fn hook_ran(&self) -> bool {
+        self.on_stat.lock().unwrap().is_none()
     }
 
     fn count(&self, path: &str) {
@@ -85,12 +103,27 @@ impl CountingFs {
 
 impl VaultFs for CountingFs {
     fn metadata(&self, path: &str) -> Option<Meta> {
+        if self.listed.load(Ordering::SeqCst) {
+            let hook = {
+                let mut slot = self.on_stat.lock().unwrap();
+                match slot.as_ref() {
+                    Some((at, _)) if at == path => slot.take().map(|(_, hook)| hook),
+                    _ => None,
+                }
+            };
+            if let Some(hook) = hook {
+                hook();
+            }
+        }
         self.inner.metadata(path)
     }
     fn canonical_path(&self, path: &str) -> Option<String> {
         self.inner.canonical_path(path)
     }
     fn read_dir(&self, path: &str) -> Result<Vec<String>, String> {
+        if path.trim_end_matches('/') == VAULT {
+            self.listed.store(true, Ordering::SeqCst);
+        }
         self.inner.read_dir(path)
     }
     fn read(&self, path: &str, limit: u64) -> Result<Option<Vec<u8>>, String> {
@@ -207,6 +240,16 @@ fn open_with(
     root: &str,
     index_cache: Option<IndexCacheConfig>,
 ) -> AppShell {
+    open_with_workers(fs, clock, root, index_cache, WorkerPool::default())
+}
+
+fn open_with_workers(
+    fs: Arc<dyn VaultFs>,
+    clock: &Arc<ManualClock>,
+    root: &str,
+    index_cache: Option<IndexCacheConfig>,
+    index_load_workers: WorkerPool,
+) -> AppShell {
     let shell = AppShell::new(
         fs,
         Arc::clone(clock) as Arc<dyn Clock>,
@@ -216,6 +259,7 @@ fn open_with(
             vault_path: Some(root.to_owned()),
             time_zone: TimeZone::get("Europe/Warsaw").expect("zone"),
             index_cache,
+            index_load_workers,
             ..ShellConfig::default()
         },
     );
@@ -568,6 +612,215 @@ fn a_cache_without_the_full_text_section_gives_the_same_answers() {
     // (The section is there, with no document in it yet.)
     assert_eq!(pending_search(&warm), MARKDOWN_NOTES);
     assert_same_answers(&mut warm, &mut open_plain(&fs));
+}
+
+// ---- loading on the host's threads ----------------------------------------------------------------
+
+/// How many threads the tests' load pool lends.
+const LOAD_THREADS: usize = 3;
+
+/// A host's pool of real threads (as `src-tauri` lends them to an open), counting its jobs.
+fn load_pool() -> (WorkerPool, Arc<AtomicUsize>) {
+    let started = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&started);
+    let pool = WorkerPool::new(LOAD_THREADS, move |job: WorkerJob| {
+        count.fetch_add(1, Ordering::SeqCst);
+        std::thread::Builder::new()
+            .name("test-index-load".to_owned())
+            .spawn(job)
+            .expect("a load thread");
+    });
+    (pool, started)
+}
+
+/// Opens `fs` with the load pool and checks that its threads did the work.
+fn open_on_threads(fs: Arc<dyn VaultFs>, index_cache: Option<IndexCacheConfig>) -> AppShell {
+    let (pool, started) = load_pool();
+    let shell = open_with_workers(fs, &ManualClock::new(), VAULT, index_cache, pool);
+    let s = stats(&shell);
+    assert_eq!(s.workers, LOAD_THREADS, "{s:?}");
+    assert_eq!(
+        started.load(Ordering::SeqCst),
+        LOAD_THREADS,
+        "every lent thread got a job"
+    );
+    shell
+}
+
+/// [`open_on_threads`], and the full-text documents the workers prepared came with the notes:
+/// nothing is left for `warm_search_index`.
+fn open_threaded(fs: Arc<dyn VaultFs>, index_cache: Option<IndexCacheConfig>) -> AppShell {
+    let mut shell = open_on_threads(fs, index_cache);
+    assert_eq!(
+        pending_search(&shell),
+        0,
+        "the workers' full-text documents were adopted: {:?}",
+        stats(&shell)
+    );
+    assert!(
+        !shell.warm_search_index(1_000),
+        "nothing is left for the warm-up"
+    );
+    shell
+}
+
+#[test]
+fn a_threaded_open_without_a_cache_gives_the_answers_of_an_inline_one() {
+    let fs = notebook();
+    let mut threaded = open_threaded(Arc::new(fs.clone()), None);
+    let s = stats(&threaded);
+    assert_eq!(s.cache, "none");
+    assert_eq!((s.parsed, s.from_cache), (MARKDOWN_NOTES, 0), "{s:?}");
+    assert!(!s.search_from_cache);
+    assert_same_answers(&mut threaded, &mut open_plain(&fs));
+
+    // The cache on but no file yet: the same.
+    let mut cold = open_threaded(Arc::new(fs.clone()), Some(cache_config()));
+    assert_eq!(stats(&cold).cache, "absent");
+    assert_same_answers(&mut cold, &mut open_plain(&fs));
+    // A cache written after a threaded open is the one an inline open writes.
+    assert!(cold.save_index_cache().saved_bytes.is_some());
+    drop(cold);
+    let mut warm = open_cached(&fs, &ManualClock::new());
+    let w = stats(&warm);
+    assert_eq!((w.parsed, w.from_cache), (0, MARKDOWN_NOTES), "{w:?}");
+    assert!(w.search_from_cache);
+    assert_eq!(pending_search(&warm), 0);
+    assert_same_answers(&mut warm, &mut open_plain(&fs));
+}
+
+#[test]
+fn a_threaded_open_from_the_cache_gives_the_answers_of_an_inline_one() {
+    let fs = notebook();
+    write_cache(&fs);
+    let mut threaded = open_threaded(Arc::new(fs.clone()), Some(cache_config()));
+    let s = stats(&threaded);
+    assert_eq!(s.cache, "used");
+    assert_eq!((s.parsed, s.from_cache), (0, MARKDOWN_NOTES), "{s:?}");
+    assert!(s.search_from_cache);
+    let mut inline = open_cached(&fs, &ManualClock::new());
+    assert_same_answers(&mut threaded, &mut inline);
+    assert_same_answers(&mut threaded, &mut open_plain(&fs));
+
+    // One note changed, one new, one gone since the cache was written: those are parsed on the
+    // threads, their documents set on the cache's full-text index.
+    fs.write_file(
+        &note_path(VAULT, 5),
+        "# Notatka 5\n- Zupełnie nowa treść: źdźbło trawy [[Notatka 9]] #świeży\n".as_bytes(),
+        None,
+    );
+    fs.write_file(
+        &format!("{VAULT}/Zupełnie nowa.md"),
+        "# Zupełnie nowa\n- TODO Świeże zadanie z linkiem [[Notatka 1]] #nowy\n".as_bytes(),
+        None,
+    );
+    assert!(fs.remove_file(&note_path(VAULT, 11)));
+    let mut threaded = open_threaded(Arc::new(fs.clone()), Some(cache_config()));
+    let s = stats(&threaded);
+    assert_eq!((s.parsed, s.from_cache), (2, MARKDOWN_NOTES - 2), "{s:?}");
+    let found = rpc(&mut threaded, "search.query", json!({ "query": "źdźbło" }));
+    assert_eq!(result_pages(&found), vec!["Notatka 5.md".to_owned()]);
+    let gone = rpc(
+        &mut threaded,
+        "search.query",
+        json!({ "query": "znacznik011" }),
+    );
+    assert!(
+        !result_pages(&gone).contains(&"Notatka 11.md".to_owned()),
+        "{gone}"
+    );
+    assert_same_answers(&mut threaded, &mut open_cached(&fs, &ManualClock::new()));
+    assert_same_answers(&mut threaded, &mut open_plain(&fs));
+}
+
+#[test]
+fn a_threaded_open_of_a_cache_saved_before_the_full_text_index_was_built() {
+    let fs = notebook();
+    // Saved before the full-text index was built: the notes only.
+    let mut shell = open_cached(&fs, &ManualClock::new());
+    assert!(shell.save_index_cache().saved_bytes.is_some());
+    drop(shell);
+
+    // The notes come from the cache; its section has no document of them, and the workers make
+    // none for a note from a cache with a section: as after an inline open, the warm-up builds
+    // them (not on the thread that opens the notebook).
+    let mut threaded = open_on_threads(Arc::new(fs.clone()), Some(cache_config()));
+    let s = stats(&threaded);
+    assert_eq!((s.parsed, s.from_cache), (0, MARKDOWN_NOTES), "{s:?}");
+    assert_eq!(pending_search(&threaded), MARKDOWN_NOTES);
+    assert_same_answers(&mut threaded, &mut open_plain(&fs));
+    warm_search(&mut threaded);
+    assert_same_answers(&mut threaded, &mut open_plain(&fs));
+}
+
+/// The new text of "Notatka 3", written by another program while the notebook loads.
+const CHANGED_WHILE_LOADING: &str = "# Notatka 3\n- Przepisana w trakcie otwierania: źdźbło [[Notatka 4]] #świeży\n- TODO Nowe zadanie\n";
+
+/// Opens the notebook with `workers` while another program rewrites "Notatka 3" — after the
+/// open listed the folder, before any note is read — and checks that the index holds the new
+/// text.
+fn open_with_a_change_while_loading(mem: &MemFs, workers: WorkerPool) -> AppShell {
+    let fs = CountingFs::new(mem.clone());
+    let disk = mem.clone();
+    fs.on_stat_after_scan(&cache_file(VAULT), move || {
+        disk.write_file(&note_path(VAULT, 3), CHANGED_WHILE_LOADING.as_bytes(), None);
+    });
+    let mut shell = open_with_workers(
+        fs.clone(),
+        &ManualClock::new(),
+        VAULT,
+        Some(cache_config()),
+        workers,
+    );
+    assert!(fs.hook_ran(), "the note changed while the index loaded");
+    let found = rpc(&mut shell, "search.query", json!({ "query": "źdźbło" }));
+    assert_eq!(result_pages(&found), vec!["Notatka 3.md".to_owned()]);
+    let page = rpc(&mut shell, "page.read", json!({ "pageId": "Notatka 3.md" }));
+    assert!(
+        page.to_string().contains("Przepisana w trakcie otwierania"),
+        "{page}"
+    );
+    shell
+}
+
+#[test]
+fn a_note_changed_while_a_threaded_open_loads_is_indexed_as_an_inline_open_does() {
+    for with_cache in [false, true] {
+        let disk = || {
+            let fs = notebook();
+            if with_cache {
+                write_cache(&fs);
+            }
+            fs
+        };
+        let (threaded_disk, inline_disk) = (disk(), disk());
+
+        let (pool, _) = load_pool();
+        let mut threaded = open_with_a_change_while_loading(&threaded_disk, pool);
+        let s = stats(&threaded);
+        assert_eq!(s.workers, LOAD_THREADS);
+        if with_cache {
+            assert_eq!(s.cache, "used");
+            assert_eq!((s.parsed, s.from_cache), (1, MARKDOWN_NOTES - 1), "{s:?}");
+        } else {
+            assert_eq!(s.cache, "absent");
+        }
+        assert_eq!(pending_search(&threaded), 0, "{s:?}");
+        let mut inline = open_with_a_change_while_loading(&inline_disk, WorkerPool::default());
+        assert_eq!(stats(&inline).parsed, s.parsed);
+        assert_same_answers(&mut threaded, &mut inline);
+        assert_same_answers(&mut threaded, &mut open_plain(&threaded_disk));
+
+        // The vault knows the text the workers read: an edit in the app is no conflict.
+        rpc(
+            &mut threaded,
+            "page.write",
+            json!({ "pageId": "Notatka 3.md", "content": "# Notatka 3\n- Po zmianie w aplikacji: żuraw\n" }),
+        );
+        let written = String::from_utf8(threaded_disk.file(&note_path(VAULT, 3)).expect("note"))
+            .expect("utf-8");
+        assert!(written.contains("żuraw"), "{written}");
+    }
 }
 
 // ---- a cache that cannot be trusted ----------------------------------------------------------------
@@ -1087,4 +1340,123 @@ fn without_the_setting_no_cache_is_read_or_written() {
     assert_eq!(shell.save_index_cache(), Default::default());
     rpc(&mut shell, "vault.close", json!({}));
     assert_eq!(cache_bytes(&fs), Some(cache));
+}
+
+// ---- measurement --------------------------------------------------------------------------------
+
+/// Copies the folder `from` on disk into `to` (its notes only, no `.brulion`).
+fn copy_into(mem: &MemFs, from: &std::path::Path, to: &str) {
+    mem.mkdir_p(to);
+    for entry in std::fs::read_dir(from).expect("folder") {
+        let entry = entry.expect("entry");
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        let path = format!("{to}/{name}");
+        if entry.file_type().expect("type").is_dir() {
+            copy_into(mem, &entry.path(), &path);
+        } else {
+            mem.write_file(&path, &std::fs::read(entry.path()).expect("file"), None);
+        }
+    }
+}
+
+/// Opens a notebook inline and on 1, 2 and 4 load threads, without and with the index cache,
+/// interleaved, and prints the medians (docs/PERFORMANCE.md "Cold start on worker threads").
+/// The notebook is read into memory first (`MemFs`: no disk in the numbers).
+/// `BRULION_BENCH_NOTEBOOK=<folder of scripts/bench-notebook.py> cargo test --release --locked -p
+/// brulion-app-shell --test index_cache -- --ignored --nocapture open_on_load_threads_measured`.
+#[test]
+#[ignore = "a measurement: needs BRULION_BENCH_NOTEBOOK and a release build"]
+fn open_on_load_threads_measured() {
+    use std::time::Instant;
+
+    let folder = std::env::var("BRULION_BENCH_NOTEBOOK").expect("BRULION_BENCH_NOTEBOOK");
+    let rounds: usize = std::env::var("BRULION_BENCH_ROUNDS")
+        .ok()
+        .and_then(|r| r.parse().ok())
+        .unwrap_or(9);
+    let root = VAULT.to_owned();
+    let mem = MemFs::new();
+    copy_into(&mem, std::path::Path::new(&folder), &root);
+    let fs: Arc<dyn VaultFs> = Arc::new(mem.clone());
+    let cache = cache_file(&root);
+    let config = IndexCacheConfig {
+        min_notes: 0,
+        ..IndexCacheConfig::default()
+    };
+    let pool = |threads: usize| {
+        if threads == 0 {
+            return WorkerPool::default();
+        }
+        WorkerPool::new(threads, |job: WorkerJob| {
+            std::thread::Builder::new()
+                .name("bench-index-load".to_owned())
+                .spawn(job)
+                .expect("a load thread");
+        })
+    };
+    // (threads, from the cache) → [open ms], [warm-up ms]
+    type Samples = ((usize, bool), Vec<f64>, Vec<f64>);
+    let mut times: Vec<Samples> = Vec::new();
+    for from_cache in [false, true] {
+        for threads in [0, 1, 2, 4] {
+            times.push(((threads, from_cache), Vec::new(), Vec::new()));
+        }
+    }
+    let mut cache_bytes: Option<Vec<u8>> = None;
+    for round in 0..=rounds {
+        for (key, open_ms, warm_ms) in &mut times {
+            let (threads, from_cache) = *key;
+            if from_cache {
+                let bytes = cache_bytes.as_ref().expect("written by the first open");
+                mem.write_file(&cache, bytes, None);
+            } else {
+                let _ = mem.remove_file(&cache);
+            }
+            let started = Instant::now();
+            let mut shell = open_with_workers(
+                Arc::clone(&fs),
+                &ManualClock::new(),
+                &root,
+                Some(config.clone()),
+                pool(threads),
+            );
+            let open = started.elapsed().as_secs_f64() * 1e3;
+            let s = stats(&shell);
+            assert_eq!(s.cache, if from_cache { "used" } else { "absent" });
+            assert_eq!(s.workers, threads);
+            let started = Instant::now();
+            while shell.warm_search_index(8) {}
+            let warm = started.elapsed().as_secs_f64() * 1e3;
+            if cache_bytes.is_none() {
+                assert!(shell.save_index_cache().saved_bytes.is_some());
+                cache_bytes = Some(mem.file(&cache).expect("cache written"));
+            }
+            drop(shell);
+            if round > 0 {
+                // (The first round warms the page cache.)
+                open_ms.push(open);
+                warm_ms.push(warm);
+            }
+        }
+    }
+    let median = |v: &mut Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        format!(
+            "{:.0} ms [{:.0}–{:.0}]",
+            v[v.len() / 2],
+            v[0],
+            v[v.len() - 1]
+        )
+    };
+    for ((threads, from_cache), mut open, mut warm) in times {
+        println!(
+            "{} {threads} threads: open {}, full-text index after it {}",
+            if from_cache { "cache   " } else { "no cache" },
+            median(&mut open),
+            median(&mut warm)
+        );
+    }
 }
