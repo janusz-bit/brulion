@@ -23,6 +23,30 @@ export interface StoredSnapshot {
   revision: number;
 }
 
+/** Where a quarantined snapshot is kept; `localStorage` stands for memory too where there is none. */
+export type QuarantineStore = 'indexedDb' | 'localStorage';
+
+/** A snapshot "Start fresh" set aside: a whole notebook under a key of its own. */
+export interface QuarantinedSnapshot {
+  /** The key it is kept under: `<key>:quarantine:<ISO time>`. */
+  key: string;
+  store: QuarantineStore;
+  /** When it was set aside (ms since the epoch); `null` when the key names no time. */
+  quarantinedAt: number | null;
+  /** The size of its text as a file (UTF-8 bytes). */
+  sizeBytes: number;
+}
+
+/** Names one quarantined snapshot: its key and the store it was listed in. */
+export type QuarantinedSnapshotRef = Pick<QuarantinedSnapshot, 'key' | 'store'>;
+
+export interface QuarantineListing {
+  /** Newest first; those whose key names no time come last. */
+  snapshots: QuarantinedSnapshot[];
+  /** Why the list may be incomplete (a store could not be read); `null` when every store answered. */
+  error: string | null;
+}
+
 /** A write was refused: the stored snapshot is not the one this tab's notebook comes from. */
 export class SnapshotStaleError extends Error {
   readonly storedRevision: number;
@@ -66,6 +90,22 @@ export interface SnapshotStorage {
   write?(json: string, baseRevision: number | null): Promise<number>;
   /** Keeps `json` under a key of its own beside the snapshot's and returns that key. */
   quarantine?(json: string): Promise<string>;
+  /**
+   * The snapshots kept by `quarantine()`, in every store this storage writes to. Never rejects: a
+   * store that could not be read is named in `error`, beside what the others hold.
+   */
+  listQuarantined?(): Promise<QuarantineListing>;
+  /**
+   * The text of one quarantined snapshot, `null` when it is no longer there. Rejects when its store
+   * could not be read, and for a key that is not a quarantine key of this snapshot.
+   */
+  readQuarantined?(ref: QuarantinedSnapshotRef): Promise<string | null>;
+  /**
+   * Removes one quarantined snapshot for good (one that is gone already is not an error). Rejects,
+   * removing nothing, when its store refused, and for a key that is not a quarantine key of this
+   * snapshot: the snapshot in use is never removed this way.
+   */
+  removeQuarantined?(ref: QuarantinedSnapshotRef): Promise<void>;
   /**
    * Marks the slot as holding a snapshot that could not be read, so the next write that reaches
    * it moves what it finds there to a quarantine key first.
@@ -183,7 +223,8 @@ export interface WasmSnapshotPersistence {
   dispose(): void;
 }
 
-type SyncKeyValueStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+type SyncKeyValueStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> &
+  Partial<Pick<Storage, 'length' | 'key'>>;
 
 function formatError(err: unknown): string {
   if (err instanceof Error || (typeof DOMException !== 'undefined' && err instanceof DOMException)) {
@@ -241,6 +282,8 @@ interface KeyValueSlot {
   get(key: string): string | null;
   set(key: string, value: string): void;
   remove(key: string): void;
+  /** Every key of the store. */
+  keys(): string[];
 }
 
 function createMemorySlot(): KeyValueSlot {
@@ -253,6 +296,7 @@ function createMemorySlot(): KeyValueSlot {
     remove: (key) => {
       values.delete(key);
     },
+    keys: () => [...values.keys()],
   };
 }
 
@@ -278,6 +322,19 @@ function createBrowserSlot(backing?: SyncKeyValueStore): KeyValueSlot {
       if (store) store.removeItem(key);
       else memory.remove(key);
     },
+    keys() {
+      const store = resolveStore();
+      if (!store) return memory.keys();
+      if (typeof store.key !== 'function' || typeof store.length !== 'number') {
+        throw new Error('This storage cannot list its keys');
+      }
+      const keys: string[] = [];
+      for (let i = 0; i < store.length; i += 1) {
+        const key = store.key(i);
+        if (key !== null) keys.push(key);
+      }
+      return keys;
+    },
   };
 }
 
@@ -298,6 +355,78 @@ function readSlotCopy(slot: KeyValueSlot, key: string): SnapshotCopy {
 
 function quarantineKeyFor(key: string): string {
   return `${key}${SNAPSHOT_QUARANTINE_SUFFIX}${new Date().toISOString()}`;
+}
+
+/** The size of `text` written out as UTF-8, counted without making that copy of a whole notebook. */
+function utf8ByteLength(text: string): number {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const unit = text.charCodeAt(i);
+    if (unit < 0x80) {
+      bytes += 1;
+    } else if (unit < 0x800) {
+      bytes += 2;
+    } else if (unit >= 0xd800 && unit <= 0xdbff) {
+      const next = i + 1 < text.length ? text.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        // A lone surrogate is written as U+FFFD.
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
+function describeQuarantined(
+  snapshotKey: string,
+  quarantineKey: string,
+  store: QuarantineStore,
+  text: string,
+): QuarantinedSnapshot {
+  const at = Date.parse(quarantineKey.slice(snapshotKey.length + SNAPSHOT_QUARANTINE_SUFFIX.length));
+  return {
+    key: quarantineKey,
+    store,
+    quarantinedAt: Number.isFinite(at) ? at : null,
+    sizeBytes: utf8ByteLength(text),
+  };
+}
+
+function sortQuarantined(snapshots: QuarantinedSnapshot[]): QuarantinedSnapshot[] {
+  return snapshots.sort((a, b) => {
+    if (a.quarantinedAt !== b.quarantinedAt) {
+      if (a.quarantinedAt === null) return 1;
+      if (b.quarantinedAt === null) return -1;
+      return b.quarantinedAt - a.quarantinedAt;
+    }
+    return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+  });
+}
+
+/** Refuses every key but `<snapshotKey>:quarantine:…`: the snapshot in use is not read or removed here. */
+function assertQuarantineKey(snapshotKey: string, candidate: string): void {
+  if (!candidate.startsWith(`${snapshotKey}${SNAPSHOT_QUARANTINE_SUFFIX}`)) {
+    throw new Error(`"${candidate}" is not a quarantined snapshot of "${snapshotKey}"`);
+  }
+}
+
+/** The quarantined snapshots a key-value slot holds; throws when the slot cannot be read. */
+function listSlotQuarantined(slot: KeyValueSlot, key: string): QuarantinedSnapshot[] {
+  const prefix = `${key}${SNAPSHOT_QUARANTINE_SUFFIX}`;
+  const found: QuarantinedSnapshot[] = [];
+  for (const candidate of slot.keys()) {
+    if (!candidate.startsWith(prefix)) continue;
+    const text = slot.get(candidate);
+    if (text !== null) {
+      found.push(describeQuarantined(key, candidate, 'localStorage', text));
+    }
+  }
+  return found;
 }
 
 function createSlotStorage(slot: KeyValueSlot, key: string): SnapshotStorage {
@@ -331,6 +460,21 @@ function createSlotStorage(slot: KeyValueSlot, key: string): SnapshotStorage {
       const quarantineKey = quarantineKeyFor(key);
       slot.set(quarantineKey, json);
       return quarantineKey;
+    },
+    async listQuarantined() {
+      try {
+        return { snapshots: sortQuarantined(listSlotQuarantined(slot, key)), error: null };
+      } catch (err) {
+        return { snapshots: [], error: formatError(err) };
+      }
+    },
+    async readQuarantined(ref) {
+      assertQuarantineKey(key, ref.key);
+      return ref.store === 'localStorage' ? slot.get(ref.key) : null;
+    },
+    async removeQuarantined(ref) {
+      assertQuarantineKey(key, ref.key);
+      if (ref.store === 'localStorage') slot.remove(ref.key);
     },
   };
 }
@@ -677,6 +821,112 @@ export function createIndexedDbStorage(
       return quarantineKey;
     },
 
+    async listQuarantined() {
+      const prefix = `${key}${SNAPSHOT_QUARANTINE_SUFFIX}`;
+      const snapshots: QuarantinedSnapshot[] = [];
+      let error: string | null = null;
+      try {
+        const db = await openDatabase();
+        if (db) {
+          const inIdb = await new Promise<QuarantinedSnapshot[]>((resolve, reject) => {
+            const tx = db.transaction(storeName, 'readonly');
+            const found: QuarantinedSnapshot[] = [];
+            const fail = () =>
+              reject(
+                tx.error ??
+                  new Error(`Failed to list quarantined snapshots in IndexedDB "${dbName}"`),
+              );
+            tx.oncomplete = () => resolve(found);
+            tx.onerror = fail;
+            tx.onabort = fail;
+            const store = tx.objectStore(storeName);
+            // The store holds a handful of keys: the snapshot's own and one per quarantined copy.
+            const keysReq = store.getAllKeys();
+            keysReq.onsuccess = () => {
+              for (const candidate of keysReq.result) {
+                if (typeof candidate !== 'string' || !candidate.startsWith(prefix)) continue;
+                const valueReq = store.get(candidate);
+                valueReq.onsuccess = () => {
+                  const text: unknown = valueReq.result;
+                  if (typeof text === 'string') {
+                    found.push(describeQuarantined(key, candidate, 'indexedDb', text));
+                  }
+                };
+              }
+            };
+          });
+          snapshots.push(...inIdb);
+        }
+      } catch (err) {
+        dbPromise = null;
+        error = formatError(err);
+      }
+      try {
+        snapshots.push(...listSlotQuarantined(fallback, key));
+      } catch (err) {
+        error ??= formatError(err);
+      }
+      return { snapshots: sortQuarantined(snapshots), error };
+    },
+
+    async readQuarantined(ref) {
+      assertQuarantineKey(key, ref.key);
+      if (ref.store === 'localStorage') {
+        return fallback.get(ref.key);
+      }
+      try {
+        const db = await openDatabase();
+        if (!db) return null;
+        return await new Promise<string | null>((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readonly');
+          let text: string | null = null;
+          const fail = () =>
+            reject(
+              tx.error ??
+                new Error(`Failed to read a quarantined snapshot from IndexedDB "${dbName}"`),
+            );
+          tx.oncomplete = () => resolve(text);
+          tx.onerror = fail;
+          tx.onabort = fail;
+          const req = tx.objectStore(storeName).get(ref.key);
+          req.onsuccess = () => {
+            const raw: unknown = req.result;
+            text = typeof raw === 'string' ? raw : null;
+          };
+        });
+      } catch (err) {
+        dbPromise = null;
+        throw asError(err, `Failed to read a quarantined snapshot from IndexedDB "${dbName}"`);
+      }
+    },
+
+    async removeQuarantined(ref) {
+      assertQuarantineKey(key, ref.key);
+      if (ref.store === 'localStorage') {
+        fallback.remove(ref.key);
+        return;
+      }
+      try {
+        const db = await openDatabase();
+        if (!db) return;
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readwrite');
+          const fail = () =>
+            reject(
+              tx.error ??
+                new Error(`Failed to remove a quarantined snapshot from IndexedDB "${dbName}"`),
+            );
+          tx.oncomplete = () => resolve();
+          tx.onerror = fail;
+          tx.onabort = fail;
+          tx.objectStore(storeName).delete(ref.key);
+        });
+      } catch (err) {
+        dbPromise = null;
+        throw asError(err, `Failed to remove a quarantined snapshot from IndexedDB "${dbName}"`);
+      }
+    },
+
     markUnread() {
       try {
         fallback.set(unreadKey, '1');
@@ -696,7 +946,49 @@ export function createDefaultSnapshotStorage(): SnapshotStorage {
 }
 
 /** The persistence attached to the running shell, if any (`persistSnapshotNow`). */
-let activePersistence: { persistNow(snapshotJson: string): Promise<void> } | null = null;
+let activePersistence: {
+  persistNow(snapshotJson: string): Promise<void>;
+  storage: SnapshotStorage;
+} | null = null;
+
+/** The storage the running shell saves to; the default one when no persistence is attached. */
+function currentSnapshotStorage(storage?: SnapshotStorage): SnapshotStorage {
+  return storage ?? activePersistence?.storage ?? createDefaultSnapshotStorage();
+}
+
+/**
+ * The snapshots "Start fresh" set aside (Backups lists them), from `storage` or, without one,
+ * from the storage of the attached persistence. A storage that keeps nothing aside lists nothing.
+ */
+export async function listQuarantinedSnapshots(
+  storage?: SnapshotStorage,
+): Promise<QuarantineListing> {
+  const target = currentSnapshotStorage(storage);
+  return target.listQuarantined
+    ? await target.listQuarantined()
+    : { snapshots: [], error: null };
+}
+
+/** The text of one quarantined snapshot (`null` when it is gone); see `SnapshotStorage`. */
+export async function readQuarantinedSnapshot(
+  ref: QuarantinedSnapshotRef,
+  storage?: SnapshotStorage,
+): Promise<string | null> {
+  const target = currentSnapshotStorage(storage);
+  return target.readQuarantined ? await target.readQuarantined(ref) : null;
+}
+
+/** Removes one quarantined snapshot for good; see `SnapshotStorage`. */
+export async function removeQuarantinedSnapshot(
+  ref: QuarantinedSnapshotRef,
+  storage?: SnapshotStorage,
+): Promise<void> {
+  const target = currentSnapshotStorage(storage);
+  if (!target.removeQuarantined) {
+    throw new Error('This storage cannot remove a quarantined snapshot');
+  }
+  await target.removeQuarantined(ref);
+}
 
 /**
  * Writes a snapshot to browser storage right away (no debounce), so a snapshot the user just
@@ -1361,7 +1653,7 @@ export async function attachWasmSnapshotPersistence(
     }
   }
 
-  const handle = { persistNow };
+  const handle = { persistNow, storage };
   activePersistence = handle;
 
   const dispose = (): void => {

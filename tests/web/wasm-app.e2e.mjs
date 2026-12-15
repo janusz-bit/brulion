@@ -2635,6 +2635,145 @@ test('a damaged stored snapshot is kept; Retry restores the notebook once the st
   expect(keys.filter((key) => key.startsWith(QUARANTINE_PREFIX))).toEqual([]);
 });
 
+test('Backups lists the notebook "Start fresh" set aside: download, a refused restore, delete', async ({
+  page,
+}, testInfo) => {
+  const isMobile = testInfo.project.name === 'mobile';
+  const pageErrors = [];
+  page.on('pageerror', (err) => pageErrors.push(err?.stack || String(err)));
+
+  // A whole notebook this build cannot open, as a newer Brulion could have stored it.
+  const stored = JSON.stringify({
+    version: 99,
+    vaultPath: '/brulion-web',
+    files: {
+      'Zażółć gęślą jaźń.md': { encoding: 'utf8', data: '- ąćęłńóśźż ĄĆĘŁŃÓŚŹŻ — notatka z nowszej wersji 🦔\n' },
+    },
+  });
+  await openOriginWithoutApp(page);
+  await writeSnapshotStore(page, { [SNAPSHOT_KEY]: stored, [`${SNAPSHOT_KEY}:savedAt`]: Date.now() });
+
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  const recovery = page.getByTestId('persistence-dialog');
+  await expect(recovery).toHaveAttribute('data-kind', 'unrestorable');
+  // The dialog names the place where the notebook set aside is found afterwards.
+  await expect(recovery).toContainText('Ustawienia → Kopie zapasowe');
+  await page.getByTestId('persistence-start-fresh').click();
+  await expect(recovery).toHaveCount(0);
+  const KEPT = 'Po nowym początku ąćęłńóśźż';
+  await createPageInTab(page, KEPT);
+  await expect.poll(async () => (await readPersistedSnapshot(page))?.includes(KEPT) ?? false).toBe(true);
+
+  const quarantineKeys = async () =>
+    Object.keys(await readSnapshotStore(page)).filter((key) => key.startsWith(QUARANTINE_PREFIX));
+  const [quarantineKey, ...others] = await quarantineKeys();
+  expect(others).toEqual([]);
+  const quarantinedAt = quarantineKey.slice(QUARANTINE_PREFIX.length);
+
+  const openBackups = async () => {
+    await navigateViaChrome(page, isMobile, CORE_DESTINATIONS.find((d) => d.id === 'settings'));
+    const backupsNav = page.getByTestId('settings-view').getByTestId('settings-nav-backups');
+    await scrollCenter(backupsNav);
+    await backupsNav.click();
+    await expect(page.getByTestId('settings-browser-snapshot-card')).toBeVisible();
+  };
+
+  // Settings → Backups shows it with the time it was set aside and its size as a file.
+  await openBackups();
+  const section = page.getByTestId('quarantined-snapshots');
+  await scrollCenter(section);
+  await expect(section).toBeVisible();
+  await expect(section).toContainText('Bruliony odłożone przez „Zacznij od nowa”');
+  const row = section.getByTestId('quarantined-snapshot-row');
+  await expect(row).toHaveCount(1);
+  await expect(row).toHaveAttribute('data-key', quarantineKey);
+  await expect(row).toHaveAttribute('data-store', 'indexedDb');
+  const dateLabel = await page.evaluate(
+    (iso) => new Date(iso).toLocaleString('pl', { dateStyle: 'medium', timeStyle: 'short' }),
+    quarantinedAt,
+  );
+  await expect(row.getByTestId('quarantined-snapshot-date')).toHaveText(dateLabel);
+  const storedBytes = Buffer.byteLength(stored, 'utf8');
+  expect(storedBytes).toBeLessThan(1024);
+  await expect(row.getByTestId('quarantined-snapshot-size')).toHaveText(`${storedBytes} B`);
+  if (isMobile) {
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow, 'the list must not widen the phone page').toBeLessThanOrEqual(1);
+    // At phone width the actions are icons, so the whole date is on screen.
+    const cut = await row
+      .getByTestId('quarantined-snapshot-date')
+      .evaluate((el) => el.scrollWidth - el.clientWidth);
+    expect(cut, 'the date must not be cut short').toBeLessThanOrEqual(0);
+  }
+
+  // "Download" hands over the stored text, byte for byte, and chooses nothing.
+  const downloadPromise = page.waitForEvent('download');
+  await row.getByTestId('quarantined-snapshot-download').click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toBe(
+    `brulion-stored-notebook-${quarantinedAt.replace(/[:.]/g, '-')}.json`,
+  );
+  expect(readFileSync(await download.path(), 'utf8')).toBe(stored);
+  expect(await quarantineKeys()).toEqual([quarantineKey]);
+
+  // "Restore" goes through the snapshot import: this build rejects the copy, so the notebook in
+  // use stays, on screen and in the storage.
+  const confirm = page.getByTestId('quarantined-snapshot-confirm');
+  await row.getByTestId('quarantined-snapshot-restore').click();
+  await expect(page.getByRole('alertdialog', { name: 'Przywrócić ten brulion?' })).toBeVisible();
+  await expect(confirm).toContainText(dateLabel);
+  await confirm.getByTestId('quarantined-snapshot-confirm-ok').click();
+  await expect(confirm).toHaveCount(0);
+  await expect(
+    page.locator('.b-toast', { hasText: 'Unsupported vault snapshot version: 99' }),
+  ).toBeVisible();
+  await page.waitForTimeout(PAUSED_SAVE_WAIT_MS);
+  const afterRefusal = await readPersistedSnapshot(page);
+  expect(JSON.parse(afterRefusal).version).toBe(1);
+  expect(afterRefusal).toContain(KEPT);
+  await expect(row).toHaveCount(1);
+  expect((await readSnapshotStore(page))[quarantineKey]).toBe(stored);
+
+  // "Delete" asks first; "Cancel" and Escape remove nothing.
+  await row.getByTestId('quarantined-snapshot-delete').click();
+  await expect(page.getByRole('alertdialog', { name: 'Usunąć ten brulion na stałe?' })).toBeVisible();
+  await expect(confirm).toContainText(`${storedBytes} B`);
+  // The keyboard's first answer is the one that removes nothing.
+  await expect(confirm.getByTestId('quarantined-snapshot-confirm-cancel')).toBeFocused();
+  if (isMobile) {
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow, 'the confirmation must not widen the phone page').toBeLessThanOrEqual(1);
+  }
+  await confirm.getByTestId('quarantined-snapshot-confirm-cancel').click();
+  await expect(confirm).toHaveCount(0);
+  await row.getByTestId('quarantined-snapshot-delete').click();
+  await expect(confirm).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(confirm).toHaveCount(0);
+  expect(await quarantineKeys()).toEqual([quarantineKey]);
+
+  await row.getByTestId('quarantined-snapshot-delete').click();
+  await confirm.getByTestId('quarantined-snapshot-confirm-ok').click();
+  await expect(confirm).toHaveCount(0);
+  // The last copy takes the whole section with it, and the storage no longer holds the notebook.
+  await expect(section).toHaveCount(0);
+  expect(await quarantineKeys()).toEqual([]);
+  const afterDelete = await readPersistedSnapshot(page);
+  expect(JSON.parse(afterDelete).version).toBe(1);
+  expect(afterDelete).toContain(KEPT);
+
+  // A reload starts the notebook in use, with no dialog and nothing left to list.
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+  await expect(recovery).toHaveCount(0);
+  await openBackups();
+  await expect(section).toHaveCount(0);
+  await navigateViaChrome(page, isMobile, CORE_DESTINATIONS.find((d) => d.id === 'allPages'));
+  await expect(page.getByTestId('all-pages-view')).toContainText(KEPT);
+
+  expect(pageErrors, `Unexpected uncaught pageerror(s):\n${pageErrors.join('\n')}`).toEqual([]);
+});
+
 test('two tabs: the second is paused, takes over, and both notes survive a reload', async ({
   context,
   page: tabA,
