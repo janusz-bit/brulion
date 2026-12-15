@@ -38,12 +38,12 @@ Read before changing code:
   5 lockfiles, and `packaging/fdroid/io.github.januszbit.brulion.yml` — `rust/`, `src-tauri/`,
   `src-wasm/`, `plugins/`, `web/`, `packaging/fdroid/`; a version commit by `scripts/release.sh`
   also rebuilds the built-in WASM plugins and their `builtin/SOURCE_SHA256`), and signing.
-* `TODO.md` — the live, agent-executable engineering backlog worked through sequentially by the
-  hourly orchestrator loop until empty. Any AI agent that discovers a verified bug, regression,
-  missing test, or concrete improvement outside its current PR scope should append a concise,
-  self-contained item to `TODO.md` (citing files, acceptance criteria, and test plan; always
-  respect `docs/DECISIONS.md`). Once an item is fully implemented (tests, docs, i18n) and merged to
-  `main`, delete its entry in the same PR.
+* `TODO.md` — the live, agent-executable engineering backlog worked through by the recurring
+  orchestrator loop until `## Backlog` is empty. Read `TODO.md` ("Rules for AI agents") for the
+  active mode (sequential vs parallel, full backlog vs bug-fix-only) and ownership rules. During
+  active loops, only report verified out-of-scope **P0/P1 defects** (with `**Scope:**`, `file:line`,
+  acceptance criteria, and test plan; always respect `docs/DECISIONS.md`) — never edit `TODO.md`
+  from a parallel worker PR.
 * `docs/MANUAL_CHECKS.md` — physical-device, real-account, code-signing, and store-submission
   checks that cannot be verified by an automated agent loop. Put manual-only checks here instead of
   `TODO.md`.
