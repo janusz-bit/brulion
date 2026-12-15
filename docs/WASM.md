@@ -1,7 +1,7 @@
 # Brulion Browser WebAssembly Shell (`src-wasm/`)
 
 `src-wasm/` builds the standalone **`brulion-wasm`** crate (`cdylib` + `rlib`), wrapping Brulion's
-shared pure-Rust `brulion-app-shell` crate (all **221 typed JSON-RPC methods** and **9 `ShellEvent`
+shared pure-Rust `brulion-app-shell` crate (all **222 typed JSON-RPC methods** and **9 `ShellEvent`
 variants**, identical to `src-tauri/` and `web/src/rpc/protocol.ts`) over `wasm-bindgen` as
 Brulion's sole browser runtime (without a native Tauri host), including multi-notebook
 creation/deletion and the embedded offline **Brulion Documentation** (`docs/guide/{en,pl,de}`).
