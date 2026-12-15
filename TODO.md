@@ -28,26 +28,6 @@ empty and all open PRs merge.
 
 ## Backlog
 
-* **Unify remaining German "Lernkarten" wording and built-in assistant titles across web, plugins,
-  and demo vault** *(proposed by Fable 5.2 in PR #305, 2026-12-14)*
-  * **Scope:** `web/src/i18n/de.ts`, `plugins/fiszki/`,
-    `rust/crates/brulion-wasm-plugins/builtin/{fiszki.wasm,SOURCE_SHA256}`,
-    `rust/crates/brulion-extensions/builtin/fiszki.luau`, `src-tauri/src/extensions_vm.rs`,
-    `rust/crates/brulion-app-settings/`, `rust/crates/brulion-app-shell/src/extensions_m9b.rs`
-  * **Problem:** Several files outside PR #305 still say "Karteikarten" instead of "Lernkarten"
-    (`web/src/i18n/de.ts`, `plugins/fiszki/src/i18n.rs:354-379`,
-    `rust/crates/brulion-extensions/builtin/fiszki.luau:344-369`,
-    `src-tauri/src/extensions_vm.rs:1275`,
-    `rust/crates/brulion-app-settings/src/demovault_content.rs:895,1208` and
-    `tests/demovault.rs:239`), and `builtin_title_for` (`extensions_m9b.rs`) diverges from
-    `builtin_extension_title` for the assistant ("Assistent"/"KI-Assistent",
-    "Asystent"/"Asystent AI").
-  * **Done when:** All German flashcard strings use "Lernkarten" consistently (rebuilding
-    `plugins/fiszki` WASM blob and `builtin/SOURCE_SHA256` via `scripts/build-wasm-plugins.sh`),
-    and built-in extension titles come from a single shared table.
-  * **Tests:** `cargo test` in `rust/`, `src-tauri/`, and `plugins/` (including
-    `brulion-wasm-plugins` `builtin_freshness`), plus `npm --prefix web run check`.
-
 * **Restore full-text search across attachments (PDF, DOCX, PPTX, ODT, EPUB)** *(proposed by Opus
   5.5)*
   * **Scope:** `rust/crates/brulion-app-shell/{Cargo.toml,src/obsidian_features.rs,src/methods.rs}`,
