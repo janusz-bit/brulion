@@ -45,7 +45,9 @@ import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 
 private const val ALIAS_NOTIFICATIONS = "notifications"
 private const val ALIAS_STORAGE = "storage"
@@ -60,6 +62,49 @@ private const val KEY_PENDING_RINGTONE_KIND = "pendingRingtoneKind"
 private const val KEY_CAMERA_PHOTOS = "cameraPhotos"
 
 private const val TAG = "BrulionAndroid"
+
+/**
+ * Work the plugin hands to its `worker` executor instead of doing it on the UI thread, such as
+ * the notification channels and launcher shortcuts `load` used to set up before the WebView's
+ * first frame (Binder calls to system services).
+ *
+ * [run] returns at once; the tasks run one after another on one of the executor's threads. A
+ * task that fails is reported to `onError` and the next one still runs; when the executor no
+ * longer takes work (the activity was destroyed and `worker` shut down) or its thread is
+ * interrupted (`shutdownNow`), the rest is reported or dropped instead of crashing the app.
+ */
+internal object OffMainThread {
+  class Task(val name: String, val body: () -> Unit)
+
+  /** Returns false when [executor] refused the work (it has been shut down). */
+  fun run(executor: Executor, tasks: List<Task>, onError: (String, Throwable) -> Unit): Boolean {
+    if (tasks.isEmpty()) return true
+    return try {
+      executor.execute { runAll(tasks, onError) }
+      true
+    } catch (e: RejectedExecutionException) {
+      onError(tasks.joinToString { it.name }, e)
+      false
+    }
+  }
+
+  private fun runAll(tasks: List<Task>, onError: (String, Throwable) -> Unit) {
+    for (task in tasks) {
+      if (Thread.currentThread().isInterrupted) return
+      try {
+        task.body()
+      } catch (e: VirtualMachineError) {
+        throw e
+      } catch (e: Throwable) {
+        try {
+          onError(task.name, e)
+        } catch (_: Throwable) {
+          // Reporting must never take the worker thread (and with it the app) down.
+        }
+      }
+    }
+  }
+}
 
 @InvokeArg
 class ReminderArg {
@@ -227,6 +272,8 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
   private var pendingRingtoneKind: SoundKind = SoundKind.REMINDER
   private var pendingCameraFile: File? = null
   private val worker = Executors.newCachedThreadPool()
+  private val shortcutsLock = Any()
+  private var shortcutsLabelled = false
 
   override fun load(webView: WebView) {
     super.load(webView)
@@ -234,11 +281,31 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
     synchronized(pluginLock) { activePlugin = this }
     configureNativeChrome(webView)
     applySystemBars(light = !isSystemDark(), background = null)
-    ReminderNotifier.ensureChannels(activity)
-    QuickEntry.publishShortcuts(activity)
     registerLifecycleCallbacks()
     activationFrom(activity.intent)?.let { deliver(it) }
     flushPendingBridgeQueues()
+    // Binder calls to NotificationManager / ShortcutManager (and the sound settings read from
+    // disk) wait on `worker`, so the WebView's first frame does not wait for them.
+    OffMainThread.run(
+      worker,
+      listOf(
+        OffMainThread.Task("notification channels") { ReminderNotifier.ensureChannels(activity) },
+        OffMainThread.Task("launcher shortcuts") { publishDefaultShortcuts() }
+      ),
+      this::logOffMainThreadFailure
+    )
+  }
+
+  /** Publishes the launcher shortcuts with their default labels, unless the app has already
+   * published them with its own (`refreshShortcuts`): the deferred start never overwrites them. */
+  private fun publishDefaultShortcuts() {
+    synchronized(shortcutsLock) {
+      if (!shortcutsLabelled) QuickEntry.publishShortcuts(activity)
+    }
+  }
+
+  private fun logOffMainThreadFailure(what: String, error: Throwable) {
+    Log.w(TAG, "$what failed off the main thread", error)
   }
 
   private fun pluginPrefs(): SharedPreferences =
@@ -640,13 +707,16 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
   fun refreshShortcuts(invoke: Invoke) {
     try {
       val args = invoke.parseArgs(RefreshShortcutsArgs::class.java)
-      val count = QuickEntry.publishShortcuts(
-        activity,
-        noteLabel = args.noteLabel,
-        taskLabel = args.taskLabel,
-        todayLabel = args.todayLabel,
-        searchLabel = args.searchLabel
-      )
+      val count = synchronized(shortcutsLock) {
+        shortcutsLabelled = true
+        QuickEntry.publishShortcuts(
+          activity,
+          noteLabel = args.noteLabel,
+          taskLabel = args.taskLabel,
+          todayLabel = args.todayLabel,
+          searchLabel = args.searchLabel
+        )
+      }
       invoke.resolve(JSObject().apply { put("count", count) })
     } catch (e: Exception) {
       invoke.reject("refreshShortcuts failed: ${e.message}", e)
@@ -1122,7 +1192,14 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
     intent.removeExtra(Extras.LINE)
     intent.removeExtra(Extras.NOTIFICATION_ID)
     if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return null
-    if (notificationId != null) ReminderNotifier.cancel(activity, notificationId)
+    if (notificationId != null) {
+      // The tapped notification goes away without the UI thread waiting on NotificationManager.
+      OffMainThread.run(
+        worker,
+        listOf(OffMainThread.Task("cancel notification") { ReminderNotifier.cancel(activity, notificationId) }),
+        this::logOffMainThreadFailure
+      )
+    }
     if (path == null) return null
     val activation = JSObject()
     activation.put("path", path)

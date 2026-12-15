@@ -36,6 +36,7 @@ use crate::paths::{
     PersistedAiConfig, PersistedSyncConfig, PersistedVaultState, SyncProviderKind,
     load_vault_state, normalize_root_str, save_vault_state,
 };
+use crate::startup::StartupTimeline;
 use crate::watch::{FsEventDto, FsEventType};
 
 /// Maximum time after an RPC write during which a matching watcher event for the exact written
@@ -414,11 +415,37 @@ impl AppBackend {
     /// keeps each notebook's state in its own `.brulion/state`).
     pub fn with_persisted_and_legacy(
         state_path: Option<PathBuf>,
+        persisted: PersistedVaultState,
+        default_vault: Option<PathBuf>,
+        docs_base_dir: Option<PathBuf>,
+        legacy_qt: Option<LegacyQtSource>,
+        device_state: Option<DeviceStateConfig>,
+    ) -> Self {
+        Self::with_persisted_and_legacy_timed(
+            state_path,
+            persisted,
+            default_vault,
+            docs_base_dir,
+            legacy_qt,
+            device_state,
+            &mut StartupTimeline::new(),
+        )
+    }
+
+    /// [`AppBackend::with_persisted_and_legacy`], marking each of its steps on `timeline` for the
+    /// cold start's `startup: backend:` line (docs/TAURI.md "The cold start"): `legacy-import`
+    /// (returns at once once the import was done or a notebook is known, and only looks at the
+    /// process' environment otherwise), `shell-config`, `open-notebook` (opening and indexing it),
+    /// `restore-settings`, `default-notebook` (opening or creating the default notebook when none
+    /// was open) and `persist`.
+    pub fn with_persisted_and_legacy_timed(
+        state_path: Option<PathBuf>,
         mut persisted: PersistedVaultState,
         default_vault: Option<PathBuf>,
         docs_base_dir: Option<PathBuf>,
         legacy_qt: Option<LegacyQtSource>,
         device_state: Option<DeviceStateConfig>,
+        timeline: &mut StartupTimeline,
     ) -> Self {
         let resolved_docs_base = docs_base_dir
             .or_else(|| {
@@ -448,6 +475,7 @@ impl AppBackend {
                 state_path.as_deref(),
             )
         });
+        timeline.mark("legacy-import");
         let language = persisted
             .settings
             .as_ref()
@@ -469,6 +497,7 @@ impl AppBackend {
             device_state,
             ..ShellConfig::default()
         };
+        timeline.mark("shell-config");
         Self::from_parts(
             Arc::new(StdFs::new()),
             Arc::new(SystemHostClock::new()),
@@ -477,6 +506,7 @@ impl AppBackend {
             default_vault,
             persisted,
             legacy_imported,
+            timeline,
         )
     }
 
@@ -504,9 +534,19 @@ impl AppBackend {
         if config.spell_languages.is_none() {
             config.spell_languages = persisted.spell.as_ref().and_then(|s| s.languages.clone());
         }
-        Self::from_parts(fs, clock, config, state_path, None, persisted, false)
+        Self::from_parts(
+            fs,
+            clock,
+            config,
+            state_path,
+            None,
+            persisted,
+            false,
+            &mut StartupTimeline::new(),
+        )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn from_parts(
         fs: Arc<dyn VaultFs>,
         clock: Arc<dyn Clock>,
@@ -515,12 +555,14 @@ impl AppBackend {
         default_vault_dir: Option<PathBuf>,
         mut persisted: PersistedVaultState,
         mut should_persist_state: bool,
+        timeline: &mut StartupTimeline,
     ) -> Self {
         let active_language = persisted
             .settings
             .as_ref()
             .map_or(config.language, |s| s.language);
         let mut shell = AppShell::new(fs, clock, config);
+        timeline.mark("open-notebook");
         if let Some(saved_settings) = persisted.settings.as_ref() {
             if let Err(e) = shell.handle_rpc("settings.set", json!({ "patch": saved_settings })) {
                 log::warn!("cannot restore persisted settings: {e}");
@@ -530,6 +572,7 @@ impl AppBackend {
         if !persisted.extension_enabled.is_empty() {
             shell.restore_extension_enabled(persisted.extension_enabled.clone());
         }
+        timeline.mark("restore-settings");
         let mut active_vault_path = read_open_vault_status(&mut shell).map(|status| {
             persisted.merge_recent(&status.recent_vaults);
             persisted.last_vault = Some(status.path.clone());
@@ -590,9 +633,11 @@ impl AppBackend {
             own_write_echoes: Vec::new(),
             external_refreshes: ExternalRefreshCounts::default(),
         };
+        timeline.mark("default-notebook");
         if should_persist_state {
             backend.persist_state();
         }
+        timeline.mark("persist");
         backend
     }
 
@@ -1970,6 +2015,52 @@ mod tests {
         fn assert_sync<T: Sync>() {}
         assert_send::<AppBackend>();
         assert_sync::<Mutex<AppBackend>>();
+    }
+
+    /// The cold start's `startup: backend:` line: each step of opening the notebook on the
+    /// `brulion-startup` thread is timed on its own, in order, and the steps add up to the whole.
+    #[test]
+    fn a_timed_open_marks_each_step_of_opening_the_notebook() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let vault = tmp.path().join("Notatnik zażółć");
+        fs::create_dir_all(&vault).expect("vault dir");
+        fs::write(vault.join("Gęś.md"), "- Wpis o gęślej jaźni ąćęłńóśźż\n").expect("note");
+        let state_path = tmp.path().join("config/shell-state.json");
+        let mut timeline = StartupTimeline::new();
+        let backend = AppBackend::with_persisted_and_legacy_timed(
+            Some(state_path),
+            PersistedVaultState::default(),
+            Some(vault.clone()),
+            Some(tmp.path().join("docs")),
+            None,
+            None,
+            &mut timeline,
+        );
+        assert!(
+            backend
+                .active_vault_path()
+                .is_some_and(|p| p.ends_with("Notatnik zażółć")),
+            "{:?}",
+            backend.active_vault_path()
+        );
+        assert_eq!(
+            timeline.phase_names(),
+            [
+                "legacy-import",
+                "shell-config",
+                "open-notebook",
+                "restore-settings",
+                "default-notebook",
+                "persist"
+            ]
+        );
+        let sum: Duration = timeline.phases().iter().map(|(_, d)| *d).sum();
+        assert_eq!(sum, timeline.total());
+        assert!(
+            timeline
+                .summary("startup: backend")
+                .starts_with("startup: backend: legacy-import ")
+        );
     }
 
     #[test]

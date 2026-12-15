@@ -535,14 +535,20 @@ pub fn run() {
             let spawned = std::thread::Builder::new()
                 .name("brulion-startup".to_owned())
                 .spawn(move || {
-                    let backend = AppBackend::with_persisted_and_legacy(
+                    let mut backend_timeline = startup::StartupTimeline::new();
+                    let backend = AppBackend::with_persisted_and_legacy_timed(
                         state_path,
                         vault_state,
                         default_vault,
                         docs_base_dir,
                         Some(legacy_qt_source),
                         device_state,
+                        &mut backend_timeline,
                     );
+                    // Before the gate opens and off the main thread: no image of the notebook or
+                    // the gym photo cache is ever refused by the asset protocol.
+                    allow_startup_asset_scopes(&handle, &backend, &gym_photo_cache_runtime);
+                    backend_timeline.mark("asset-scopes");
                     timeline.mark("backend");
                     if let Some(dir) = backend.device_state_dir() {
                         log::info!("device state: {dir}");
@@ -550,6 +556,7 @@ pub fn run() {
                     if let Some(summary) = backend.index_load_summary() {
                         startup::emit(&format!("startup: index: {summary}"));
                     }
+                    backend_timeline.log("startup: backend");
                     let main_handle = handle.clone();
                     let dispatched = handle.run_on_main_thread(move || {
                         finish_setup(
@@ -631,9 +638,105 @@ struct SetupRuntimes {
     gym_photo_cache: gym_photo_cache::GymPhotoCacheRuntime,
 }
 
+/// Lets the WebView load the open notebook's files and the gym photo cache through the asset
+/// protocol. Runs on the `brulion-startup` thread before the gate opens, so the first journal's
+/// images never meet a scope that is not there yet, and the main thread does not wait for it.
+fn allow_startup_asset_scopes<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    backend: &AppBackend,
+    gym_photo_cache: &gym_photo_cache::GymPhotoCacheRuntime,
+) {
+    if let Some(root) = backend.active_vault_path()
+        && let Err(e) = shell::allow_vault_assets_sync(app, root)
+    {
+        log::warn!("cannot allow vault assets for {root}: {e}");
+    }
+    if let Err(e) = gym_photo_cache.allow_asset_scope(app) {
+        log::warn!("cannot allow gym photo cache assets: {e}");
+    }
+}
+
+/// Manages every runtime state the app's commands read with `app.state::<…>()`, before the
+/// startup gate opens, and starts nothing that can wait: only the reminder runtime (a thread of
+/// its own on a computer, nothing on Android) starts here, because it is the managed state.
+/// Marks `reminders` and `services` on `timeline` (the names of the `startup: setup:` line).
+/// Returns the notebook that was open.
+fn manage_runtime_state<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    backend: AppBackend,
+    runtimes: SetupRuntimes,
+    reminders_store_dir: Option<std::path::PathBuf>,
+    timeline: &mut startup::StartupTimeline,
+) -> Option<String> {
+    let SetupRuntimes {
+        integrations: integrations_state,
+        automation: automation_runtime,
+        services: services_runtime,
+        code_mode: code_mode_runtime,
+        acp: acp_runtime,
+        gym_photo_cache: gym_photo_cache_runtime,
+    } = runtimes;
+    if let Some(close_to_tray) = app.try_state::<tray::CloseToTray>() {
+        close_to_tray.set_enabled(backend.close_to_tray());
+    }
+    let initial_vault = backend.active_vault_path().map(str::to_owned);
+    app.manage(Mutex::new(backend));
+    app.manage(Mutex::new(integrations_state));
+    let reminder_runtime = reminders::ReminderRuntime::start(app.clone(), reminders_store_dir);
+    app.manage(reminder_runtime);
+    timeline.mark("reminders");
+    automation_runtime.set_background_loop_active(true);
+    app.manage(automation_runtime);
+    app.manage(services_runtime);
+    app.manage(code_mode_runtime);
+    app.manage(acp_runtime);
+    app.manage(gym_photo_cache_runtime);
+    timeline.mark("services");
+    initial_vault
+}
+
+/// What the start leaves until the gate is open, on the `brulion-startup-services` thread: the
+/// local webhook listener, the MCP and Chat Hooks servers (each when it is switched on; the MCP
+/// server reads the open notebook, which waits behind a command already holding it) and the
+/// device publisher (its status command answers "off" until it is managed). Each reads its
+/// settings now, so a change made by a command meanwhile is what starts. Returns the timeline
+/// for the `startup: services:` line.
+fn start_deferred_services<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+) -> startup::StartupTimeline {
+    let mut timeline = startup::StartupTimeline::new();
+    timeline.set_offset(startup::since_process_start());
+    let automation_runtime = app.state::<automation::AutomationRuntime>();
+    let (webhook_enabled, webhook_port) = automation_runtime.persisted_listener_config();
+    if webhook_enabled
+        && webhook_port >= 1024
+        && !automation_runtime.is_listener_running()
+        && let Err(e) = automation_runtime.start_listener_for_app(app.clone(), webhook_port)
+    {
+        log::warn!("cannot auto-start local webhook listener on 127.0.0.1:{webhook_port}: {e}");
+    }
+    timeline.mark("webhook");
+    let services_runtime = app.state::<services::ServicesRuntime>();
+    let (mcp_auto_start, hooks_auto_start) = services_runtime.persisted_enabled_flags();
+    if mcp_auto_start {
+        let _ = services_runtime.apply_mcp(app);
+    }
+    timeline.mark("mcp");
+    if hooks_auto_start {
+        let _ = services_runtime.apply_hook_server(app, None);
+    }
+    timeline.mark("hooks");
+    // A phone publishes its own conversations to the computers it is paired with.
+    remote_threads::start_device_publisher(app);
+    timeline.mark("device-publisher");
+    timeline
+}
+
 /// The second half of `.setup(...)`, on the main thread once the notebook is open: manages every
-/// runtime state in the order the setup always did, opens the startup gate (running the commands
-/// that arrived meanwhile) and starts what needs the open notebook.
+/// runtime state ([`manage_runtime_state`]), opens the startup gate at once (running the
+/// commands that arrived meanwhile, the first `app.bootstrap` among them), hands the servers
+/// that can wait to a thread of their own ([`start_deferred_services`]) and starts what needs
+/// the open notebook.
 #[allow(clippy::too_many_arguments)]
 fn finish_setup<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
@@ -645,62 +748,26 @@ fn finish_setup<R: tauri::Runtime>(
     ipc_runtime: &ipc_server::IpcRuntime,
     remote_control: bool,
 ) {
-    let SetupRuntimes {
-        integrations: integrations_state,
-        automation: automation_runtime,
-        services: services_runtime,
-        code_mode: code_mode_runtime,
-        acp: acp_runtime,
-        gym_photo_cache: gym_photo_cache_runtime,
-    } = runtimes;
-    app.state::<tray::CloseToTray>()
-        .set_enabled(backend.close_to_tray());
-    let initial_vault = backend.active_vault_path().map(str::to_owned);
-    app.manage(Mutex::new(backend));
-    app.manage(Mutex::new(integrations_state));
-    let reminder_runtime = reminders::ReminderRuntime::start(app.clone(), reminders_store_dir);
-    app.manage(reminder_runtime);
-    timeline.mark("reminders");
-    let (webhook_enabled, webhook_port) = automation_runtime.persisted_listener_config();
-    if webhook_enabled
-        && webhook_port >= 1024
-        && let Err(e) = automation_runtime.start_listener_for_app(app.clone(), webhook_port)
-    {
-        log::warn!("cannot auto-start local webhook listener on 127.0.0.1:{webhook_port}: {e}");
-    }
-    automation_runtime.set_background_loop_active(true);
-    app.manage(automation_runtime);
-    let (mcp_auto_start, hooks_auto_start) = services_runtime.persisted_enabled_flags();
-    if mcp_auto_start {
-        let _ = services_runtime.apply_mcp(app);
-    }
-    if hooks_auto_start {
-        let _ = services_runtime.apply_hook_server(app, None);
-    }
-    app.manage(services_runtime);
-    app.manage(code_mode_runtime);
-    app.manage(acp_runtime);
-    if let Err(e) = gym_photo_cache_runtime.allow_asset_scope(app) {
-        log::warn!("cannot allow gym photo cache assets: {e}");
-    }
-    app.manage(gym_photo_cache_runtime);
-    // A phone publishes its own conversations to the computers it is paired with.
-    remote_threads::start_device_publisher(app);
-    timeline.mark("services");
-    startup_guard.mark_ready();
-    timeline.mark("queued-commands");
+    let initial_vault =
+        manage_runtime_state(app, backend, runtimes, reminders_store_dir, &mut timeline);
+    let services_app = app.clone();
+    startup::open_gate_and_defer(
+        startup_guard,
+        &mut timeline,
+        "brulion-startup-services",
+        move || start_deferred_services(&services_app).log("startup: services"),
+    );
 
+    let mut after_ready = startup::StartupTimeline::new();
     if let Some(root) = initial_vault {
         let handle = app.clone();
-        if let Err(e) = shell::allow_vault_assets_sync(&handle, &root) {
-            log::warn!("cannot allow vault assets for {root}: {e}");
-        }
         tauri::async_runtime::spawn(async move {
             if let Err(e) = watch::start_for_root(handle, root.clone()).await {
                 log::warn!("cannot start watcher for {root}: {e}");
             }
         });
     }
+    after_ready.mark("watcher");
 
     spawn_search_warmup(app.clone());
     index_cache::spawn_keeper(app.clone());
@@ -743,11 +810,16 @@ fn finish_setup<R: tauri::Runtime>(
                 }
             }
         });
+    after_ready.mark("background-threads");
 
     tray::setup(app);
+    after_ready.mark("tray");
     platform_desktop::setup(app);
+    after_ready.mark("platform");
     webview_recovery::setup(app);
+    after_ready.mark("webview-recovery");
     ipc_runtime.start_if_desktop(app.clone(), remote_control);
+    after_ready.mark("remote-control");
 
     // Register deep-link listener (`brulion://open`, `new`, `capture`, `pair`, `today`).
     {
@@ -766,8 +838,10 @@ fn finish_setup<R: tauri::Runtime>(
             }
         });
     }
+    after_ready.mark("deep-links");
     timeline.mark("after-ready");
     timeline.log("startup: setup");
+    after_ready.log("startup: after-ready");
 }
 
 /// How long one step of the full-text index warm-up holds the backend (commands wait at most
@@ -809,6 +883,196 @@ fn spawn_search_warmup<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
                 ));
             }
         });
+}
+
+/// The order of the cold start around the startup gate (docs/TAURI.md "The cold start").
+#[cfg(test)]
+mod startup_order_tests {
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use tauri::Manager;
+
+    use super::*;
+
+    fn setup_runtimes() -> SetupRuntimes {
+        let shell_state = paths::StartupShellState::load(None);
+        SetupRuntimes {
+            integrations: integrations::IntegrationsState::from_persisted(
+                None,
+                shell_state.integrations,
+            ),
+            automation: automation::AutomationRuntime::from_persisted(
+                None,
+                shell_state.automation.clone(),
+            ),
+            services: services::ServicesRuntime::from_persisted(None, shell_state.automation),
+            code_mode: code_mode::CodeModeRuntime::from_persisted(None, shell_state.code_mode),
+            acp: acp_agents::AcpAgentsRuntime::with_paths(None, None, None),
+            gym_photo_cache: gym_photo_cache::GymPhotoCacheRuntime::new(None),
+        }
+    }
+
+    /// Which states a command finds when it runs.
+    #[derive(Debug, PartialEq, Eq)]
+    struct Managed {
+        backend: bool,
+        integrations: bool,
+        reminders: bool,
+        automation: bool,
+        services: bool,
+        code_mode: bool,
+        acp: bool,
+        gym_photo_cache: bool,
+        device_publisher: bool,
+    }
+
+    fn managed<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Managed {
+        Managed {
+            backend: app.try_state::<Mutex<AppBackend>>().is_some(),
+            integrations: app
+                .try_state::<Mutex<integrations::IntegrationsState>>()
+                .is_some(),
+            reminders: app.try_state::<reminders::ReminderRuntime>().is_some(),
+            automation: app.try_state::<automation::AutomationRuntime>().is_some(),
+            services: app.try_state::<services::ServicesRuntime>().is_some(),
+            code_mode: app.try_state::<code_mode::CodeModeRuntime>().is_some(),
+            acp: app.try_state::<acp_agents::AcpAgentsRuntime>().is_some(),
+            gym_photo_cache: app
+                .try_state::<gym_photo_cache::GymPhotoCacheRuntime>()
+                .is_some(),
+            device_publisher: app
+                .try_state::<remote_threads::DevicePublisherRuntime>()
+                .is_some(),
+        }
+    }
+
+    /// A command that arrived while the notebook was opening (the first `app.bootstrap`) runs as
+    /// soon as every state commands read with `app.state::<…>()` is managed, before the webhook,
+    /// MCP and Chat Hooks servers and the device publisher start; those follow on a thread of
+    /// their own. The `startup: setup:` line keeps the phase names the desktop E2E test reads.
+    #[test]
+    fn queued_commands_run_once_state_is_managed_and_before_the_deferred_services() {
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let gate = startup::StartupGate::new();
+        let guard = gate.begin_setup();
+        let seen = Arc::new(Mutex::new(None));
+        {
+            let seen = Arc::clone(&seen);
+            let handle = handle.clone();
+            gate.run_when_ready(move |outcome| {
+                assert_eq!(outcome, Ok(()));
+                *seen.lock().unwrap() = Some(managed(&handle));
+            });
+        }
+
+        let mut timeline = startup::StartupTimeline::new();
+        for phase in ["config", "runtimes", "backend"] {
+            timeline.mark(phase);
+        }
+        let docs = tempfile::tempdir().expect("tempdir");
+        let backend = AppBackend::with_paths(None, None, Some(docs.path().join("docs")));
+        let initial_vault =
+            manage_runtime_state(&handle, backend, setup_runtimes(), None, &mut timeline);
+        assert_eq!(initial_vault, None);
+        assert!(
+            seen.lock().unwrap().is_none(),
+            "no command runs before the gate opens"
+        );
+
+        let (services_tx, services_rx) = std::sync::mpsc::channel();
+        let services_app = handle.clone();
+        let spawned = startup::open_gate_and_defer(
+            guard,
+            &mut timeline,
+            "brulion-startup-services",
+            move || {
+                let thread = std::thread::current().name().map(str::to_owned);
+                services_tx
+                    .send((thread, start_deferred_services(&services_app)))
+                    .unwrap();
+            },
+        );
+        assert!(spawned);
+        timeline.mark("after-ready");
+
+        assert_eq!(
+            seen.lock().unwrap().take().expect("the queued command ran"),
+            Managed {
+                backend: true,
+                integrations: true,
+                reminders: true,
+                automation: true,
+                services: true,
+                code_mode: true,
+                acp: true,
+                gym_photo_cache: true,
+                device_publisher: false,
+            },
+            "every state is managed, and the deferred services have not held the command up"
+        );
+        assert_eq!(
+            timeline.phase_names(),
+            [
+                "config",
+                "runtimes",
+                "backend",
+                "reminders",
+                "services",
+                "queued-commands",
+                "after-ready"
+            ]
+        );
+
+        let (thread, services) = services_rx
+            .recv_timeout(Duration::from_secs(20))
+            .expect("the deferred services started");
+        assert_eq!(thread.as_deref(), Some("brulion-startup-services"));
+        assert_eq!(
+            services.phase_names(),
+            ["webhook", "mcp", "hooks", "device-publisher"]
+        );
+        assert!(
+            services
+                .summary("startup: services")
+                .starts_with("startup: services: webhook ")
+        );
+        assert!(managed(&handle).device_publisher);
+    }
+
+    /// The open notebook's images are allowed through the asset protocol on the startup thread,
+    /// before the gate opens, not after the first journal has asked for them.
+    #[test]
+    fn startup_asset_scopes_allow_the_open_notebooks_files() {
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let vault = tmp.path().join("Notatnik źdźbło");
+        std::fs::create_dir_all(vault.join("assets")).expect("vault dir");
+        std::fs::write(vault.join("Dziennik.md"), "- ![[gęś.png]]\n").expect("note");
+        let image = vault.join("assets/gęś.png");
+        std::fs::write(&image, b"\x89PNG\r\n").expect("image");
+        let outside = tmp.path().join("obcy.png");
+        std::fs::write(&outside, b"\x89PNG\r\n").expect("outside image");
+        let backend =
+            AppBackend::with_paths(None, Some(vault.clone()), Some(tmp.path().join("docs")));
+        assert!(backend.active_vault_path().is_some());
+        let scope = handle.asset_protocol_scope();
+        assert!(!scope.is_allowed(&image));
+
+        allow_startup_asset_scopes(
+            &handle,
+            &backend,
+            &gym_photo_cache::GymPhotoCacheRuntime::new(None),
+        );
+
+        assert!(scope.is_allowed(&image), "the notebook's image loads");
+        assert!(
+            !scope.is_allowed(&outside),
+            "nothing outside the notebook does"
+        );
+    }
 }
 
 /// Sanity checks of `tauri.conf.json`, capabilities, and `docs/TAURI.md` against the IPC contract.
